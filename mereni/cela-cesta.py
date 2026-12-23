@@ -1,0 +1,46 @@
+"""Měří celou místní cestu Jarvise: pojistky + model + převod na akci.
+
+python cela-cesta.py <jarvis.exe> <slozka-data> <povely.tsv> [další sady]
+"""
+import pathlib, re, subprocess, sys, time, unicodedata
+
+NAMES = {"hlasitost_nahoru": "Do(Volume(Up))", "hlasitost_dolu": "Do(Volume(Down))", "zvuk_vypnout": "Do(Volume(Mute))",
+         "zvuk_zapnout": "Do(Volume(Unmute))", "prehravani": "Do(Media(PlayPause))", "dalsi": "Do(Media(Next))",
+         "predchozi": "Do(Media(Previous))", "stav_pocitace": "Do(SystemStatus)"}
+UNITS = {"s": 1, "min": 60, "h": 3600}
+
+
+def plain(text):
+    text = unicodedata.normalize("NFD", text.lower())
+    return " ".join("".join(c if c.isalnum() else " " for c in text if not unicodedata.combining(c)).split())
+
+
+def correct(action, want, got):
+    if action == "claude": return got == "None"
+    if action in NAMES: return got == f"Some({NAMES[action]})"
+    if action == "otevri": return got.startswith("Some(Do(OpenApp(") and plain(want) in plain(got)
+    if action == "poznamka": return got.startswith("Some(Do(Note(") and plain(want) in plain(got)
+    if action == "hlasitost_nastav": return got == f"Some(Do(Volume(Set({want}))))"
+    if action == "casovac":
+        n, unit = want.split(); return f"Timer {{ seconds: {int(n) * UNITS[unit]}," in got
+    if action == "vypocet": return got.endswith(f' je {want}."))')
+    return got.startswith('Some(Say("' + {"cas": "Je ", "datum": "Dnes je "}[action])
+
+
+jarvis, data, *files = sys.argv[1:]
+jarvis = str(pathlib.Path(jarvis).resolve())
+for name in files:
+    cases = [(l.split("\t") + [""])[:3] for l in pathlib.Path(name).read_text("utf8").splitlines() if l and l[0] != "#"]
+    start = time.perf_counter()
+    out = subprocess.run([jarvis, "model", "--data", data], input="\n".join(c[0] for c in cases).encode(), capture_output=True, timeout=100)
+    took = time.perf_counter() - start
+    answers = [l.split("\t", 1)[1] for l in out.stdout.decode().splitlines()]
+    assert len(answers) == len(cases), out.stderr.decode()
+    bad = [(c, a) for c, a in zip(cases, answers) if not correct(*c[1:], a)]
+    local = [c for c in cases if c[1] != "claude"]
+    lost = [b for b in bad if b[0][1] != "claude"]
+    wrong = [b for b in bad if b[1] != "None"]
+    print(f"\n== {pathlib.Path(name).name}: správně {len(cases) - len(bad)}/{len(cases)}; místní {len(local) - len(lost)}/{len(local)}; "
+          f"zbytečně Claude {len(bad) - len(wrong)}; ŠPATNÁ AKCE {len(wrong)}; {took:.1f} s i s načtením")
+    for (text, action, want), got in bad: print(f"  „{text}“ chtěl {action} {want} -> {got}")
+    if out.stderr: print(out.stderr.decode())

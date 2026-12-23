@@ -123,6 +123,22 @@ mod os {
         result
     }
 
+    /// Běží v popředí hra, video nebo prezentace na celé obrazovce?
+    pub fn is_fullscreen() -> bool {
+        use windows_sys::Win32::UI::Shell::{
+            QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+            SHQueryUserNotificationState,
+        };
+        let mut state = 0;
+        // SAFETY: funkce jen vyplní předané číslo.
+        let result = unsafe { SHQueryUserNotificationState(&mut state) };
+        result == 0
+            && matches!(
+                state,
+                QUNS_BUSY | QUNS_PRESENTATION_MODE | QUNS_RUNNING_D3D_FULL_SCREEN
+            )
+    }
+
     /// Klávesa, kterou uživatel drží při mluvení. Jen se čte její stav, nikomu se nebere.
     pub struct PushToTalk(i32);
 
@@ -150,6 +166,9 @@ mod os {
     pub fn foreground_process() -> Option<String> {
         None
     }
+    pub fn is_fullscreen() -> bool {
+        false
+    }
     pub fn press(_: &[Key], _: Duration) -> Result<()> {
         bail!("stisk kláves zatím umí jen Windows")
     }
@@ -164,4 +183,4 @@ mod os {
     }
 }
 
-pub use os::{PushToTalk, foreground_process, press};
+pub use os::{PushToTalk, foreground_process, is_fullscreen, press};

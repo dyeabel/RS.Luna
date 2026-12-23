@@ -36,6 +36,20 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         return Some(Local::Spending);
     }
     if any(&[
+        "zruš časovač",
+        "zruš časovače",
+        "zruš všechny časovače",
+        "vypni časovač",
+    ]) {
+        return Some(Local::Do(Action::CancelTimers));
+    }
+    if any(&["kolik zbývá", "kolik zbývá času", "kolik zbývá na časovači"]) {
+        return Some(Local::Do(Action::TimerStatus));
+    }
+    if any(&["přečti poznámky", "přečti mi poznámky", "jaké mám poznámky"]) {
+        return Some(Local::Do(Action::SpeakNotes));
+    }
+    if any(&[
         "kolik je hodin",
         "kolik je",
         "kolik máme hodin",
@@ -72,6 +86,8 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     }
     if any(&[
         "pauza",
+        "dej pauzu",
+        "zapauzuj to",
         "zastav hudbu",
         "pozastav hudbu",
         "pusť hudbu",

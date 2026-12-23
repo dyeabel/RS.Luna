@@ -1,6 +1,11 @@
 //! Spojuje vstup, místní povely, Claude, hlas a HUD.
 
-use std::{io::BufRead, sync::Arc, thread, time::Duration};
+use std::{
+    io::BufRead,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use anyhow::Result;
 use tokio::{
@@ -17,10 +22,11 @@ use crate::{
     keys::parse_key,
     local::{self, Local},
     matcher::is_negated,
+    router::Router,
     settings::Store,
     speech::Speaker,
     spending::Spending,
-    tools::Tools,
+    tools::{Action, Tools},
 };
 
 pub enum Input {
@@ -41,13 +47,20 @@ pub struct Assistant {
     pub hud: Hud,
     pub store: Store,
     pub spending: Spending,
+    pub router: Router,
     turn: Option<JoinHandle<Result<()>>>,
     waiting: Option<oneshot::Sender<bool>>,
     /// Kanál právě běžící odpovědi. Zrušená odpověď ho ztratí i s větami ve frontě.
     answers: mpsc::UnboundedReceiver<Event>,
     /// Co zatím zaznělo v této odpovědi, pro HUD při vypnutém hlasu.
     said: String,
+    /// Kdy se Claude naposledy na něco zeptal. Odpověď patří jemu, ne místnímu modelu.
+    claude_asked: Option<Instant>,
+    last_upkeep: Instant,
 }
+
+/// Jak dlouho se další věta bere jako odpověď na otázku od Clauda.
+const REPLY_WINDOW: Duration = Duration::from_secs(45);
 
 impl Assistant {
     pub fn new(
@@ -57,6 +70,7 @@ impl Assistant {
         hud: Hud,
         store: Store,
         spending: Spending,
+        router: Router,
     ) -> Self {
         let brain = brain.map(|b| Arc::new(Mutex::new(b)));
         Self {
@@ -66,10 +80,13 @@ impl Assistant {
             hud,
             store,
             spending,
+            router,
             turn: None,
             waiting: None,
             answers: nothing(),
             said: String::new(),
+            claude_asked: None,
+            last_upkeep: Instant::now(),
         }
     }
 
@@ -99,6 +116,17 @@ impl Assistant {
                         self.said += &format!("{text} ");
                         self.say(&text);
                     }
+                    Event::AskingClaude => self.hud.source("Claude"),
+                    Event::Local(local) => {
+                        // Úloha tím končí, výsledek ukáže provedení akce.
+                        self.turn = None;
+                        self.perform(local).await;
+                    }
+                    Event::Refused { shown, spoken } => {
+                        self.turn = None;
+                        self.fail(shown);
+                        self.speak(spoken);
+                    }
                     Event::Working(what) => self.hud.set(State::Working, what),
                     Event::Confirm { question, answer } => {
                         self.waiting = Some(answer);
@@ -126,17 +154,31 @@ impl Assistant {
             self.waiting = None;
         }
         if self.turn.as_ref().is_some_and(JoinHandle::is_finished) {
+            if self.said.trim_end().ends_with('?') {
+                self.claude_asked = Some(Instant::now());
+            }
             match self.turn.take().unwrap().await {
                 Ok(Err(e)) => {
                     self.fail(&format!("{e:#}"));
                     self.speak("Omlouvám se, to se nepovedlo.");
                 }
                 Err(e) if e.is_panic() => self.fail("vnitřní chyba"),
+                _ if self.said.is_empty() => self.hud.set(State::Idle, ""),
                 _ if self.speaker.as_ref().is_some_and(Speaker::is_busy) => {}
                 _ => self.hud.set(State::Done, self.said.trim()),
             }
         }
+        if self.last_upkeep.elapsed() > Duration::from_secs(1) {
+            self.last_upkeep = Instant::now();
+            self.router.tick();
+        }
         let shown = self.hud.state();
+        // Do nahrávání časovač nemluví, počká na jeho konec.
+        if shown != State::Listening {
+            for notice in self.tools.due_timers() {
+                self.finish(&notice);
+            }
+        }
         // Otázka i nahrávání zůstávají vidět, i když Jarvis zrovna mluví.
         if self.waiting.is_some() || shown == State::Listening {
             return;
@@ -153,6 +195,8 @@ impl Assistant {
 
     /// Klávesa je dole: Jarvis ztichne a poslouchá. Čekající otázka platí dál.
     async fn interrupt(&mut self) {
+        // Načtení modelu proběhne, zatímco uživatel mluví.
+        self.router.wake();
         if let Some(speaker) = &self.speaker {
             speaker.stop();
         }
@@ -168,9 +212,6 @@ impl Assistant {
         if let Some(turn) = self.turn.take() {
             turn.abort();
             let _ = turn.await;
-            if let Some(brain) = &self.brain {
-                brain.lock().await.mark_interrupted();
-            }
         }
     }
 
@@ -208,17 +249,64 @@ impl Assistant {
             speaker.stop();
         }
 
-        match local::find(text, &self.tools) {
-            Some(Local::Silence) => self.hud.set(State::Idle, ""),
-            Some(Local::NewConversation) => {
-                self.new_conversation().await;
+        let reply_to_claude = self
+            .claude_asked
+            .take()
+            .is_some_and(|at| at.elapsed() < REPLY_WINDOW);
+        if let Some(local) = local::find(text, &self.tools) {
+            return self.perform(local).await;
+        }
+
+        self.hud.source("");
+        self.hud.set(State::Working, &format!("„{text}“"));
+        let (events, answers) = mpsc::unbounded_channel();
+        self.answers = answers;
+        self.said.clear();
+        let (router, tools, brain) = (
+            self.router.clone(),
+            Arc::clone(&self.tools),
+            self.brain.clone(),
+        );
+        let over_limit = self.spending.is_over(self.store.get().limit_mesicne);
+        let text = text.to_string();
+        self.turn = Some(tokio::spawn(async move {
+            if !reply_to_claude
+                && let Some(local) = router.choose(&text).await
+                && is_doable(&local, tools).await
+            {
+                let _ = events.send(Event::Local(local));
+                return Ok(());
             }
-            Some(Local::Spending) => {
+            let refusal = match brain {
+                Some(_) if over_limit => Event::Refused {
+                    shown: "měsíční limit útraty je vyčerpaný",
+                    spoken: "Měsíční limit na Claude je vyčerpaný. Místní povely fungují dál.",
+                },
+                Some(brain) => {
+                    let _ = events.send(Event::AskingClaude);
+                    return brain.lock().await.ask(&text, &events).await;
+                }
+                None => Event::Refused {
+                    shown: "na tohle potřebuji Claude",
+                    spoken: "Na to potřebuji připojení ke Claudovi.",
+                },
+            };
+            let _ = events.send(refusal);
+            Ok(())
+        }));
+    }
+
+    /// Vyřídí větu na tomto počítači.
+    async fn perform(&mut self, local: Local) {
+        self.hud.source("místně");
+        match local {
+            Local::Silence => self.hud.set(State::Idle, ""),
+            Local::NewConversation => self.new_conversation().await,
+            Local::Spending => {
                 self.finish(&self.spending.sentence(self.store.get().limit_mesicne));
             }
-            Some(Local::Say(answer)) => self.finish(&answer),
-            Some(Local::Do(action)) => {
-                self.hud.set(State::Working, text);
+            Local::Say(answer) => self.finish(&answer),
+            Local::Do(action) => {
                 let tools = Arc::clone(&self.tools);
                 match tokio::task::spawn_blocking(move || tools.run(&action)).await {
                     Ok(Ok(answer)) => self.finish(&answer),
@@ -229,28 +317,6 @@ impl Assistant {
                     Err(_) => self.fail("vnitřní chyba"),
                 }
             }
-            None if self.brain.is_some()
-                && self.spending.is_over(self.store.get().limit_mesicne) =>
-            {
-                self.fail("měsíční limit útraty je vyčerpaný");
-                self.speak("Měsíční limit na Claude je vyčerpaný. Místní povely fungují dál.");
-            }
-            None => match &self.brain {
-                Some(brain) => {
-                    self.hud.set(State::Working, &format!("„{text}“"));
-                    let (events, answers) = mpsc::unbounded_channel();
-                    self.answers = answers;
-                    self.said.clear();
-                    let (brain, text) = (Arc::clone(brain), text.to_string());
-                    self.turn = Some(tokio::spawn(async move {
-                        brain.lock().await.ask(&text, &events).await
-                    }));
-                }
-                None => {
-                    self.fail("bez přístupu ke Claude umím jen místní povely");
-                    self.speak("Na to potřebuji připojení ke Claudovi.");
-                }
-            },
         }
     }
 
@@ -284,6 +350,17 @@ impl Assistant {
     }
 }
 
+/// Aplikaci, kterou nabídka Start nezná, zkusí pochopit Claude („krom“ je Chrome).
+async fn is_doable(local: &Local, tools: Arc<Tools>) -> bool {
+    let Local::Do(Action::OpenApp(name)) = local else {
+        return true;
+    };
+    let name = name.clone();
+    tokio::task::spawn_blocking(move || tools.find_app(&name).is_ok())
+        .await
+        .unwrap_or(false)
+}
+
 fn nothing() -> mpsc::UnboundedReceiver<Event> {
     mpsc::unbounded_channel().1
 }
@@ -313,7 +390,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::tools::tests::{Fake, fake_tools};
+    use crate::{
+        router::tests::fake_model,
+        tools::tests::{Fake, fake_tools},
+    };
 
     struct Setup {
         api: MockHttpClient,
@@ -326,10 +406,19 @@ mod tests {
     }
 
     fn start(name: &str) -> Setup {
+        start_with(name, None)
+    }
+
+    /// `model` je pevná odpověď místního modelu.
+    fn start_with(name: &str, model: Option<&str>) -> Setup {
         let api = MockHttpClient::new();
         let (tools, fake) = fake_tools(name);
         let tools = Arc::new(tools);
         let (store, spending) = (Store::in_memory(), Spending::in_memory());
+        let router = match model {
+            Some(answer) => Router::connected(store.clone(), fake_model(answer)),
+            None => Router::new(store.clone(), || false),
+        };
         let brain = Brain::new(
             api.client(),
             store.clone(),
@@ -345,6 +434,7 @@ mod tests {
             hud.clone(),
             store,
             spending.clone(),
+            router,
         );
         Setup {
             api,
@@ -454,6 +544,81 @@ mod tests {
         s.say("kolik jsem utratil");
         s.wait_for(State::Done).await;
         assert!(s.hud.text().contains("100,00"));
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn local_model_acts_without_claude() {
+        let s = start_with("model-akce", Some(r#"{"akce":"hlasitost_dolu"}"#));
+        s.say("bolí mě z toho uši");
+        s.wait_for(State::Done).await;
+        assert_eq!(*s.fake.0.lock().unwrap(), ["volume Down"]);
+        assert!(s.api.requests().is_empty());
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn claude_gets_what_the_local_model_cannot_do() {
+        for (name, model, text) in [
+            (
+                "model-claude",
+                r#"{"akce":"claude"}"#,
+                "kdo byl Karel čtvrtý",
+            ),
+            (
+                "model-krom",
+                r#"{"akce":"otevri","text":"krom"}"#,
+                "ukaž mi krom",
+            ),
+            (
+                "model-zapor",
+                r#"{"akce":"hlasitost_nahoru"}"#,
+                "nezesiluj to prosím",
+            ),
+        ] {
+            let s = start_with(name, Some(model));
+            s.api.push_message_stream(BetaMessage::mock("Rozumím."));
+            s.say(text);
+            s.wait_for(State::Done).await;
+            assert_eq!(s.hud.text(), "Rozumím.", "{name}");
+            assert!(s.fake.0.lock().unwrap().is_empty(), "{name}");
+            s.end().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn answer_to_claudes_question_skips_the_local_model() {
+        let s = start_with("model-odpoved", Some(r#"{"akce":"hlasitost_nahoru"}"#));
+        s.api
+            .push_message_stream(BetaMessage::mock("Chcete to nahlas, nebo potichu?"));
+        // Záporná věta projde pojistkou rovnou ke Claudovi.
+        s.say("nezesiluj to prosím");
+        s.wait_for(State::Done).await;
+        s.api.push_message_stream(BetaMessage::mock("Dobře."));
+        s.say("radši trochu nahlas");
+        for _ in 0..200 {
+            if s.hud.text() == "Dobře." {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(s.api.requests().len(), 2);
+        assert!(s.fake.0.lock().unwrap().is_empty());
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn timer_announces_itself() {
+        let s = start_with(
+            "model-casovac",
+            Some(r#"{"akce":"casovac","cislo":1,"jednotka":"s"}"#),
+        );
+        s.say("za sekundu mi dej vědět");
+        s.wait_for(State::Done).await;
+        assert!(s.hud.text().contains("běží"));
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        assert!(s.hud.text().contains("skončil"), "{}", s.hud.text());
+        assert_eq!(*s.fake.0.lock().unwrap(), ["beep"]);
         s.end().await;
     }
 

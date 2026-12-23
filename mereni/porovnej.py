@@ -42,7 +42,7 @@ def correct(action, want, got):
 def ask(system, text):
     body = {"messages": [{"role": "system", "content": system}, {"role": "user", "content": f"„{text}“"}],
             "temperature": 0, "max_tokens": 120, "cache_prompt": True,
-            "grammar": (HERE / "gramatika.gbnf").read_text("utf8")}
+            "grammar": (HERE.parent / "model/gramatika.gbnf").read_text("utf8")}
     r = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
     start = time.perf_counter()
     answer = json.load(urllib.request.urlopen(r, timeout=60))
@@ -56,7 +56,7 @@ def vram():
 
 def main():
     tests, server, *models = sys.argv[1:]
-    system = (HERE / "zadani.txt").read_text("utf8")
+    system = (HERE.parent / "model/zadani.txt").read_text("utf8")
     cases = [(l.split("\t") + [""])[:3] for l in pathlib.Path(tests).read_text("utf8").splitlines() if l and l[0] != "#"]
     for model in models:
         before = vram()

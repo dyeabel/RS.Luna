@@ -1,0 +1,88 @@
+//! Poznámky: jeden řádek s datem na poznámku v obyčejném textovém souboru.
+
+use std::{fs, io::Write, path::PathBuf};
+
+use anyhow::{Context, Result, ensure};
+
+use crate::clock::Now;
+
+pub struct Notes(PathBuf);
+
+impl Notes {
+    pub fn new(path: PathBuf) -> Self {
+        Self(path)
+    }
+
+    pub fn add(&self, text: &str) -> Result<()> {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        ensure!(!text.is_empty(), "poznámka je prázdná");
+        ensure!(text.chars().count() <= 1000, "poznámka je příliš dlouhá");
+        if let Some(dir) = self.0.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let now = Now::local();
+        let mut file = fs::File::options()
+            .create(true)
+            .append(true)
+            .open(&self.0)
+            .context("poznámky")?;
+        writeln!(
+            file,
+            "{}-{:02}-{:02} {}\t{text}",
+            now.year,
+            now.month,
+            now.day,
+            now.time()
+        )?;
+        Ok(())
+    }
+
+    /// Posledních několik řádků, nejnovější na konci.
+    pub fn last(&self, count: usize) -> Result<Vec<String>> {
+        let text = match fs::read_to_string(&self.0) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e).context("poznámky"),
+        };
+        let lines: Vec<_> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        Ok(lines[lines.len().saturating_sub(count)..]
+            .iter()
+            .map(|l| (*l).to_string())
+            .collect())
+    }
+
+    /// Poslední tři poznámky k přečtení nahlas.
+    pub fn spoken(&self) -> Result<String> {
+        let notes = self.last(3)?;
+        if notes.is_empty() {
+            return Ok("Žádné poznámky nemáte.".into());
+        }
+        let texts: Vec<_> = notes
+            .iter()
+            .map(|n| n.split_once('\t').map_or(n.as_str(), |(_, t)| t))
+            .collect();
+        Ok(format!("Poslední poznámky: {}.", texts.join("; ")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notes_are_appended() {
+        let dir = std::env::temp_dir().join(format!("jarvis-poznamky-{}", std::process::id()));
+        let notes = Notes::new(dir.join("poznamky.txt"));
+        assert!(notes.spoken().unwrap().contains("Žádné"));
+        for text in ["jedna", "dva\ntři", "čtyři", "pět"] {
+            notes.add(text).unwrap();
+        }
+        assert!(notes.add(" ").is_err());
+        assert_eq!(notes.last(10).unwrap().len(), 4);
+        assert_eq!(
+            notes.spoken().unwrap(),
+            "Poslední poznámky: dva tři; čtyři; pět."
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

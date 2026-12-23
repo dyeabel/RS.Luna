@@ -15,6 +15,8 @@ use crate::{
     apps::{self, App},
     device::Device,
     memory::Memory,
+    notes::Notes,
+    timers::Timers,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,6 +45,17 @@ pub enum Action {
     SystemStatus,
     Remember(String),
     Forget(String),
+    Timer {
+        seconds: u32,
+        label: String,
+    },
+    CancelTimers,
+    TimerStatus,
+    Note(String),
+    /// Přečte poslední poznámky nahlas.
+    SpeakNotes,
+    /// Vrátí poznámky modelu.
+    ReadNotes,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -88,6 +101,19 @@ struct FactInput {
     fact: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct TimerInput {
+    /// Za kolik sekund, nejvýš 86400
+    seconds: u32,
+    /// Co se má po uplynutí připomenout, může být prázdné
+    label: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct NoteInput {
+    text: String,
+}
+
 pub fn definitions() -> Vec<BetaTool> {
     vec![
         BetaTool::for_type::<OpenAppInput>("open_app")
@@ -105,6 +131,12 @@ pub fn definitions() -> Vec<BetaTool> {
         ),
         BetaTool::for_type::<FactInput>("forget")
             .description("Smaže fakt z trvalé paměti. Zadej přesné znění z paměti."),
+        BetaTool::for_type::<TimerInput>("set_timer").description(
+            "Po uplynutí doby uživatele upozorní. Žádnou jinou akci odložit neumí.",
+        ),
+        BetaTool::for_type::<NoteInput>("add_note").description("Přidá poznámku do poznámek uživatele."),
+        BetaTool::for_type::<EmptyInput>("read_notes")
+            .description("Vrátí posledních 30 poznámek uživatele s datem."),
     ]
     .into_iter()
     .map(|t| t.eager_input_streaming(true))
@@ -138,6 +170,15 @@ impl Action {
             "system_status" => Self::SystemStatus,
             "remember" => Self::Remember(parse::<FactInput>(input)?.fact),
             "forget" => Self::Forget(parse::<FactInput>(input)?.fact),
+            "set_timer" => {
+                let t: TimerInput = parse(input)?;
+                Self::Timer {
+                    seconds: t.seconds,
+                    label: t.label,
+                }
+            }
+            "add_note" => Self::Note(parse::<NoteInput>(input)?.text),
+            "read_notes" => Self::ReadNotes,
             _ => bail!("neznámý nástroj {name}"),
         })
     }
@@ -150,6 +191,7 @@ impl Action {
             Self::Forget(fact) => Some(format!("Mám zapomenout: {fact}?")),
             Self::OpenUrl(url) if untrusted => Some(format!("Mám otevřít stránku {url}?")),
             Self::Remember(fact) if untrusted => Some(format!("Mám si zapamatovat: {fact}?")),
+            Self::Note(text) if untrusted => Some(format!("Mám si poznamenat: {text}?")),
             _ => None,
         }
     }
@@ -177,16 +219,29 @@ fn check_url(url: &str) -> Result<()> {
 pub struct Tools {
     device: Box<dyn Device>,
     pub memory: Memory,
+    pub notes: Notes,
+    pub timers: Timers,
     apps: OnceLock<Vec<App>>,
 }
 
 impl Tools {
-    pub fn new(device: Box<dyn Device>, memory: Memory) -> Self {
+    pub fn new(device: Box<dyn Device>, memory: Memory, notes: Notes) -> Self {
         Self {
             device,
             memory,
+            notes,
+            timers: Timers::default(),
             apps: OnceLock::new(),
         }
+    }
+
+    /// Oznámení časovačů, které právě doběhly. Upozorní i pípnutím.
+    pub fn due_timers(&self) -> Vec<String> {
+        let due = self.timers.due();
+        if !due.is_empty() {
+            self.device.beep();
+        }
+        due
     }
 
     /// Načtení trvá asi sekundu, proto se volá na pozadí hned po startu.
@@ -237,6 +292,18 @@ impl Tools {
                 self.memory.forget(fact)?;
                 "Zapomenuto.".into()
             }
+            Action::Timer { seconds, label } => self.timers.set(*seconds, label)?,
+            Action::CancelTimers => self.timers.cancel(),
+            Action::TimerStatus => self.timers.remaining(),
+            Action::Note(text) => {
+                self.notes.add(text)?;
+                format!("Poznamenáno: {}.", text.trim_end_matches('.'))
+            }
+            Action::SpeakNotes => self.notes.spoken()?,
+            Action::ReadNotes => match self.notes.last(30)? {
+                notes if notes.is_empty() => "Žádné poznámky.".into(),
+                notes => notes.join("\n"),
+            },
         })
     }
 }
@@ -294,6 +361,9 @@ pub mod tests {
         fn media(&self, key: MediaKey) -> Result<()> {
             self.log(format!("media {key:?}"))
         }
+        fn beep(&self) {
+            let _ = self.log("beep".into());
+        }
     }
 
     pub fn fake_tools(name: &str) -> (Tools, Fake) {
@@ -302,7 +372,8 @@ pub mod tests {
             .join("pamet.txt");
         let _ = std::fs::remove_file(&path);
         let fake = Fake::default();
-        let tools = Tools::new(Box::new(fake.clone()), Memory::open(path).unwrap());
+        let notes = Notes::new(path.with_file_name("poznamky.txt"));
+        let tools = Tools::new(Box::new(fake.clone()), Memory::open(path).unwrap(), notes);
         tools.set_apps(
             ["Spotify", "Google Chrome"]
                 .map(|n| App {

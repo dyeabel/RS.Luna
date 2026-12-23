@@ -13,6 +13,8 @@ pub trait Device: Send + Sync {
     /// Vrátí výslednou hlasitost v procentech.
     fn volume(&self, change: Volume) -> Result<u8>;
     fn media(&self, key: MediaKey) -> Result<()>;
+    /// Krátké systémové pípnutí.
+    fn beep(&self);
 }
 
 #[cfg(windows)]
@@ -30,13 +32,14 @@ mod win {
         },
         System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx},
     };
+    use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
     use windows_sys::Win32::UI::{
         Input::KeyboardAndMouse::{
             INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
             VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
         },
         Shell::ShellExecuteW,
-        WindowsAndMessaging::SW_SHOWNORMAL,
+        WindowsAndMessaging::{MB_ICONASTERISK, SW_SHOWNORMAL},
     };
 
     use super::*;
@@ -101,6 +104,11 @@ mod win {
                 }
                 Ok((endpoint.GetMasterVolumeLevelScalar()? * 100.0).round() as u8)
             }
+        }
+
+        fn beep(&self) {
+            // SAFETY: jen přehraje systémový zvuk.
+            unsafe { MessageBeep(MB_ICONASTERISK) };
         }
 
         fn media(&self, key: MediaKey) -> Result<()> {

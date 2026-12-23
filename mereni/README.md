@@ -2,7 +2,7 @@
 
 Lokální model má z volně řečené věty vybrat jednu akci, nebo ji předat Claudovi.
 Měřeno 23. 12. 2026 na RTX 4070, llama.cpp b13666 (Vulkan), teplota 0, výstup
-vynucený gramatikou `gramatika.gbnf`.
+vynucený gramatikou `model/gramatika.gbnf`.
 
 Rozhodující je sada `povely-nove.tsv`. Vznikla před úpravou zadání a zadání se
 podle ní neladilo.
@@ -24,4 +24,27 @@ a odložená akce („za hodinu ztiš zvuk“). Ty musí zachytit program.
 
 ```powershell
 python mereni/porovnej.py mereni/povely-nove.tsv <llama-server.exe> <model.gguf>
+```
+
+## Celá cesta s pojistkami
+
+`cela-cesta.py` měří Gemmu tak, jak ji používá Jarvis, tedy s pojistkami
+z `src/guard.rs`. Pevné povely se neměří, ty vyřizuje program předem.
+
+| Sada | první měření | po opravách |
+|---|---|---|
+| `povely.tsv` (80) | 78, špatná akce 2 | 79, špatná akce 1 |
+| `povely-nove.tsv` (55) | 51, špatná akce 0 | 51, špatná akce 0 |
+| `povely-kontrola.tsv` (39) | 36, špatná akce 2 | 38, špatná akce 0 |
+
+Pojistky vznikly podle chyb v prvních dvou sadách. Nezkreslený odhad proto dává
+jen první měření sady `povely-kontrola.tsv`. Její dvě špatné akce („uber na
+hlasitosti“ zesílilo, „v osm večer mě vzbuď“ nastavilo 24 h) jsou opravené,
+takže ani ta už pro další odhad neplatí.
+
+Zbylá „špatná akce“ je „otewři krom“. Aplikaci Krom Jarvis nenajde a větu předá
+Claudovi.
+
+```powershell
+python mereni/cela-cesta.py target/release/jarvis.exe data mereni/povely-nove.tsv
 ```

@@ -1,0 +1,40 @@
+# věta	akce	hodnota; sada napsaná až po pojistkách, nic se podle ní neladilo
+pustil bys mi vlc	otevri	vlc
+chci hrát otevři epic games	otevri	epic games
+najeď mi malování	otevri	malování
+skoro to není slyšet	hlasitost_nahoru
+ještě o fous víc	hlasitost_nahoru
+uber trochu na hlasitosti	hlasitost_dolu
+moc to duní	hlasitost_dolu
+zvuk na sedmdesát pět	hlasitost_nastav	75
+srovnej hlasitost na polovinu	hlasitost_nastav	50
+vypni mi ten zvuk prosím	zvuk_vypnout
+ať je zase slyšet zvuk zapni ho	zvuk_zapnout
+zapauzuj to	prehravani
+rozjeď zase tu hudbu	prehravani
+další song	dalsi
+ta předtím byla lepší vrať ji	predchozi
+kolik je teď	cas
+kterého je dneska	datum
+kolik procent bere procesor	stav_pocitace
+dej mi vědět za dvacet minut	casovac	20 min
+stopni mi čtyři minuty na čaj	casovac	4 min
+připomeň mi za hodinu zavolat mámě	casovac	1 h
+hoď do poznámek nový olej do auta	poznamka	nový olej do auta
+kolik je sedmnáct plus dvacet šest	vypocet	43
+tři sta děleno dvanácti	vypocet	25
+nepouštěj další písničku	claude
+nedávej to víc nahlas	claude
+otevři word a excel	claude
+ztlum zvuk a pusť časovač na pět minut	claude
+za chvíli vypni zvuk	claude
+v osm večer mě vzbuď	claude
+kolik je hodin v londýně	claude
+jaké datum měly loni velikonoce	claude
+kdo vymyslel časovač	claude
+kolik stojí nový procesor	claude
+poraď mi hudbu na běhání	claude
+ukonči steam	claude
+co znamená slovo hlasitost	claude
+napiš báseň o autě	claude
+kolik kalorií má rohlík	claude

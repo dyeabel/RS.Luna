@@ -75,6 +75,8 @@ impl State {
 struct Shown {
     state: State,
     text: String,
+    /// Kdo odpovídá: „místně“ nebo „Claude“.
+    source: &'static str,
     since: Instant,
 }
 
@@ -87,6 +89,7 @@ impl Hud {
         Self(Arc::new(Mutex::new(Shown {
             state: State::Idle,
             text: String::new(),
+            source: "",
             since: Instant::now(),
         })))
     }
@@ -113,9 +116,15 @@ impl Hud {
             *shown = Shown {
                 state,
                 text: text.to_string(),
+                source: shown.source,
                 since: Instant::now(),
             };
         }
+    }
+
+    /// Kdo vyřizuje aktuální větu. Platí, dokud se nezmění nebo neskončí.
+    pub fn source(&self, source: &'static str) {
+        self.0.lock().unwrap().source = source;
     }
 
     pub fn state(&self) -> State {
@@ -137,6 +146,7 @@ fn current(shown: &Mutex<Shown>) -> Shown {
         *shown = Shown {
             state: State::Idle,
             text: String::new(),
+            source: "",
             since: Instant::now(),
         };
     }
@@ -192,6 +202,7 @@ pub fn icon(size: u32) -> Vec<u8> {
 /// Vykreslí celý ukazatel. `t` je čas animace v sekundách.
 fn render(
     state: State,
+    source: &str,
     text: &str,
     t: f32,
     scale: f32,
@@ -230,11 +241,16 @@ fn render(
         return map;
     }
 
-    let label = state.label();
+    let label = match state {
+        State::Working | State::Speaking | State::Done if !source.is_empty() => {
+            format!("{} · {source}", state.label())
+        }
+        _ => state.label().to_string(),
+    };
     let lines: Vec<(String, f32, u8)> = match font {
         Some(font) if s.hud_text => {
             let room = WIDTH - 90.0;
-            let mut lines = vec![(fit(font, label, 12.0, room), 12.0, 200)];
+            let mut lines = vec![(fit(font, &label, 12.0, room), 12.0, 200)];
             if !text.is_empty() {
                 lines.push((fit(font, text, 15.0, room), 15.0, 255));
             }
@@ -570,7 +586,15 @@ mod window {
             }
             if moved || changed || (what.state.animated() && settings.hud) {
                 let t = clock.elapsed().as_secs_f32();
-                let image = render(what.state, &what.text, t, scale, font.as_ref(), settings);
+                let image = render(
+                    what.state,
+                    what.source,
+                    &what.text,
+                    t,
+                    scale,
+                    font.as_ref(),
+                    settings,
+                );
                 paint(hwnd, &image, at)?;
             }
             sleep(Duration::from_millis(if what.state.animated() {
@@ -688,7 +712,7 @@ mod tests {
     fn settings_change_the_picture() {
         let font = load_font();
         let columns = |s: &Settings| {
-            let map = render(State::Done, "Hotovo", 0.0, 1.0, font.as_ref(), s);
+            let map = render(State::Done, "", "Hotovo", 0.0, 1.0, font.as_ref(), s);
             let w = map.width() as usize;
             let xs: Vec<_> = (0..map.pixels().len())
                 .filter(|i| map.pixels()[*i].alpha() > 0)
@@ -713,7 +737,7 @@ mod tests {
     fn idle_is_small_and_other_states_are_visible() {
         let font = load_font();
         let painted = |s, t| {
-            render(s, t, 0.3, 1.0, font.as_ref(), &Settings::default())
+            render(s, "", t, 0.3, 1.0, font.as_ref(), &Settings::default())
                 .pixels()
                 .iter()
                 .filter(|p| p.alpha() > 0)
@@ -750,6 +774,7 @@ mod tests {
         for (i, (state, text)) in ALL.iter().enumerate() {
             let image = render(
                 *state,
+                ["Claude", "místně"][i % 2],
                 text,
                 0.3,
                 2.0,

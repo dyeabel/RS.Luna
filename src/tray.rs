@@ -23,6 +23,7 @@ use windows_sys::Win32::{
 use crate::{
     assistant::Input,
     hud::{Hud, State, icon},
+    router::{Phase, Router},
     settings::{Corner, Settings, Store},
     spending::{Spending, decimal},
 };
@@ -45,6 +46,7 @@ enum Command {
     Corner(Corner),
     Size(f32),
     Limit(f64),
+    ToggleModel,
     OpenFile,
     Quit,
 }
@@ -63,7 +65,7 @@ enum Item {
     },
 }
 
-fn menu(s: &Settings, spent: f64) -> Vec<Item> {
+fn menu(s: &Settings, spent: f64, phase: &str) -> Vec<Item> {
     let entry = |text: &str, checked: bool, command: Command| Item::Entry {
         text: text.into(),
         checked,
@@ -129,6 +131,9 @@ fn menu(s: &Settings, spent: f64) -> Vec<Item> {
             .into(),
         ),
         Item::Line,
+        entry("Místní model", s.mistni_model, Command::ToggleModel),
+        Item::Label(phase.into()),
+        Item::Line,
         Item::Label(if s.limit_mesicne > 0.0 {
             format!(
                 "Claude tento měsíc: {} $ z {} $",
@@ -156,6 +161,15 @@ fn menu(s: &Settings, spent: f64) -> Vec<Item> {
     ]
 }
 
+fn describe(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Off => "  není v paměti karty",
+        Phase::Loading => "  načítá se",
+        Phase::Ready => "  připravený v paměti karty",
+        Phase::Failed => "  nejde spustit",
+    }
+}
+
 /// Použije volbu z nabídky na nastavení. Ostatní volby nastavení nemění.
 fn apply(command: &Command, s: &mut Settings) {
     match command {
@@ -167,13 +181,20 @@ fn apply(command: &Command, s: &mut Settings) {
         Command::Corner(c) => s.hud_umisteni = *c,
         Command::Size(v) => s.hud_velikost = *v,
         Command::Limit(v) => s.limit_mesicne = *v,
+        Command::ToggleModel => s.mistni_model = !s.mistni_model,
         Command::NewConversation | Command::OpenFile | Command::Quit => {}
     }
 }
 
-pub fn start(store: Store, spending: Spending, hud: Hud, inputs: UnboundedSender<Input>) {
+pub fn start(
+    store: Store,
+    spending: Spending,
+    router: Router,
+    hud: Hud,
+    inputs: UnboundedSender<Input>,
+) {
     thread::spawn(move || {
-        if let Err(e) = run(&store, &spending, &hud, &inputs) {
+        if let Err(e) = run(&store, &spending, &router, &hud, &inputs) {
             eprintln!("! ikona u hodin: {e:#}");
         }
     });
@@ -204,6 +225,7 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
 fn run(
     store: &Store,
     spending: &Spending,
+    router: &Router,
     hud: &Hud,
     inputs: &UnboundedSender<Input>,
 ) -> Result<()> {
@@ -286,7 +308,14 @@ fn run(
                 ADD_AGAIN => {
                     Shell_NotifyIconW(NIM_ADD, &data);
                 }
-                OPEN_MENU => match choose(hwnd, &menu(&store.get(), spending.this_month())) {
+                OPEN_MENU => match choose(
+                    hwnd,
+                    &menu(
+                        &store.get(),
+                        spending.this_month(),
+                        describe(router.phase()),
+                    ),
+                ) {
                     None => {}
                     Some(Command::Quit) => {
                         Shell_NotifyIconW(NIM_DELETE, &data);
@@ -409,16 +438,19 @@ mod tests {
     /// Každá volba po použití platí, jde uložit a v nabídce je zaškrtnutá.
     #[test]
     fn every_choice_is_applied_and_checked() {
-        for (checked, command) in entries(&menu(&Settings::default(), 1.0)) {
+        for (checked, command) in entries(&menu(&Settings::default(), 1.0, "")) {
             let store = Store::in_memory();
             store.change(|s| apply(&command, s)).unwrap();
-            let after = entries(&menu(&store.get(), 1.0))
+            let after = entries(&menu(&store.get(), 1.0, ""))
                 .into_iter()
                 .find(|(_, c)| *c == command)
                 .unwrap()
                 .0;
             match command {
-                Command::ToggleVoice | Command::ToggleHud | Command::ToggleText => {
+                Command::ToggleVoice
+                | Command::ToggleHud
+                | Command::ToggleText
+                | Command::ToggleModel => {
                     assert_ne!(checked, after)
                 }
                 Command::NewConversation | Command::OpenFile | Command::Quit => assert!(!after),

@@ -19,6 +19,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::{
     clock::Now,
+    local::Local,
     settings::Store,
     spending::{Meter, Spending},
     tools::{Action, Tools, definitions},
@@ -59,6 +60,15 @@ pub enum Event {
     /// Celá věta, kterou lze hned přečíst.
     Sentence(String),
     Working(&'static str),
+    /// Větu dostal Claude.
+    AskingClaude,
+    /// Místní model vybral akci.
+    Local(Local),
+    /// Větu nemá kdo vyřídit.
+    Refused {
+        shown: &'static str,
+        spoken: &'static str,
+    },
     Confirm {
         question: String,
         answer: oneshot::Sender<bool>,
@@ -117,14 +127,16 @@ impl Brain {
         self.interrupted = false;
     }
 
-    /// Uživatel skočil do řeči. Nedokončená výměna se do historie neuložila.
-    pub fn mark_interrupted(&mut self) {
-        self.interrupted = true;
-    }
-
     /// Zpracuje jednu větu uživatele. Zahození této future rozhovor nepoškodí,
     /// historie se doplní až po dokončené odpovědi.
     pub async fn ask(&mut self, text: &str, events: &mpsc::UnboundedSender<Event>) -> Result<()> {
+        let result = self.answer(text, events).await;
+        // Sem se přerušený dotaz nedostane, takže značka zůstane pro příští zprávu.
+        self.interrupted = false;
+        result
+    }
+
+    async fn answer(&mut self, text: &str, events: &mpsc::UnboundedSender<Event>) -> Result<()> {
         if self.last_used.elapsed() > FORGET_AFTER {
             self.reset();
         }
@@ -136,6 +148,7 @@ impl Brain {
         } else {
             ""
         };
+        self.interrupted = true;
         let mut turn = vec![BetaMessageParam::user(format!(
             "[{}, {}.{note}]\n{text}",
             now.date(),
@@ -163,7 +176,6 @@ impl Brain {
                         turn.push(reply.into());
                         self.messages.append(&mut turn);
                     }
-                    self.interrupted = false;
                     self.last_used = Instant::now();
                     return Ok(());
                 }
@@ -404,7 +416,7 @@ mod tests {
                         said.push(format!("? {question}"));
                         let _ = answer.send(consent);
                     }
-                    Event::Working(_) => {}
+                    _ => {}
                 }
             }
             said

@@ -4,12 +4,13 @@ Osobní hlasový asistent pro Windows. Držíte klávesu, mluvíte česky a Jarv
 odpoví nahlas, otevře aplikaci, ztlumí zvuk nebo si něco zapamatuje.
 
 ```
-klávesa → Hex (přepis řeči) → místní povel          → akce → český hlas a HUD
-                            ↘ Claude (vše ostatní) ↗
+klávesa → Hex (přepis řeči) → pevný povel → místní model → Claude
+                                   ↓             ↓           ↓
+                                   akce → český hlas a ukazatel
 ```
 
 Přepis, hlas i jednoduché povely běží na tomto počítači zdarma. Placený model
-dostane jen text vět, na které místní povely nestačí.
+dostane jen text vět, na které pevné povely ani místní model nestačí.
 
 ## Spuštění
 
@@ -31,6 +32,24 @@ cargo run --release -- asistent
 Držte **pravý Ctrl**, řekněte větu a pusťte. Stiskem Jarvise i přerušíte.
 Bez mikrofonu ho vyzkoušíte s `--text`, bez zvuku s `--potichu`.
 
+## Místní model
+
+Volně řečené povely („bolí mě z toho uši“, „kolik je patnáct procent z dvou
+tisíc“) vybírá Gemma 4 E4B na vaší grafické kartě. Potřebuje
+[llama.cpp](https://github.com/ggml-org/llama.cpp/releases) a soubor modelu,
+cesty k nim jsou v `data/nastaveni.toml` (`mistni_model_server`,
+`mistni_model_soubor`). Bez nich jdou volné věty rovnou ke Claudovi.
+
+- **Paměť karty** (asi 3 GB) model zabírá jen při používání. Po 10 minutách
+  nečinnosti se uvolní (`mistni_model_uvolnit_po`) a znovu se načte při stisku
+  klávesy, asi za 3 s. Ukončením Jarvise skončí i model.
+- **Při hře nebo videu na celé obrazovce** se uvolní hned a nenačítá se. Pevné
+  povely fungují dál, volné věty dostane Claude. Změní to `mistni_model_ve_hre`.
+  Hru v běžném okně Jarvis nepozná, tam model vypněte v nabídce ikony.
+- **Pojistky** jsou v programu (`src/guard.rs`). Zápor, dva úkoly najednou
+  a odloženou akci dostane vždy Claude. Výpočty počítá program, ne model.
+- Co by model s větou udělal, ukáže bez provedení `cargo run --release -- model`.
+
 ## Jak poznáte, že funguje
 
 V rohu obrazovky je malý ukazatel. Propouští kliknutí a nebere fokus.
@@ -42,6 +61,7 @@ V rohu obrazovky je malý ukazatel. Propouští kliknutí a nebere fokus.
 | točící se kruh, „Přemýšlím“ | přepis nebo čekání na odpověď, ukazuje, co slyšel |
 | modré sloupky, „Jarvis“ | mluví |
 | oranžová tečka, „Potvrďte“ | čeká na „ano“ nebo „ne“, nejdéle 30 s |
+| „· místně“ / „· Claude“ | kdo větu vyřídil |
 | zelená fajfka / červený vykřičník | hotovo / chyba s důvodem |
 
 Přes hru v režimu výhradní celé obrazovky vidět není, v okně bez okrajů by být měl.
@@ -69,24 +89,30 @@ Po vyčerpání limitu fungují jen místní povely.
 
 ## Co umí
 
-| Bez modelu | Příklad |
+| Pevné povely | Příklad |
 |---|---|
 | čas a datum | „kolik je hodin“, „kolikátého je“ |
 | hlasitost | „zesil“, „zeslab“, „vypni zvuk“, „zapni zvuk“ |
 | hudba | „pauza“, „pusť hudbu“, „další skladba“ |
 | aplikace z nabídky Start | „otevři Spotify“ |
 | počítač | „stav systému“ |
+| časovač | „kolik zbývá“, „zruš časovač“ |
+| poznámky | „přečti poznámky“ |
 | rozhovor | „ticho“, „nová konverzace“, „kolik jsem utratil“ |
 
-S Claudem navíc volný rozhovor, hledání na webu, otevření stránky, přesná
-hlasitost a trvalá paměť („zapamatuj si, že…“).
+Místní model rozumí týmž akcím i jinými slovy a přidává časovač („dej mi vědět
+za dvacet minut“), poznámky („hoď do poznámek…“), výpočty a přesnou hlasitost.
+Časovače ukončením Jarvise zaniknou. Poznámky jsou v `data/poznamky.txt`.
+
+S Claudem navíc volný rozhovor, hledání na webu, otevření stránky a trvalá paměť („zapamatuj si, že…“).
 
 ### Soukromí a oprávnění
 
-- Zvuk počítač neopouští. Claude dostane text věty, dosavadní rozhovor a paměť.
+- Zvuk počítač neopouští. Claude dostane text věty, dosavadní rozhovor, paměť
+  a poznámky, když se na ně zeptáte.
 - Paměť je čitelný soubor `data/pamet.txt`. Složka `data` se do gitu neukládá.
 - Mazání z paměti vyžaduje vždy vaše „ano“. Jakmile Jarvis v rozhovoru hledal
-  na webu, ptá se i před otevřením stránky a zápisem do paměti. Hlídá to
+  na webu, ptá se i před otevřením stránky a zápisem do paměti nebo poznámek. Hlídá to
   program, ne model.
 - Jarvis neumí spouštět příkazy, mazat soubory ani posílat zprávy.
 - Rozhovor se po 30 minutách nečinnosti začne znovu.

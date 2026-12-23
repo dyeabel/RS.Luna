@@ -10,8 +10,11 @@ use jarvis::{
     device,
     hex::Hex,
     hud::{Hud, State},
+    input::is_fullscreen,
     memory::Memory,
+    notes::Notes,
     profile::Profile,
+    router::Router,
     settings::Store,
     speech::Speaker,
     spending::Spending,
@@ -30,6 +33,12 @@ struct Cli {
 enum Cmd {
     /// Asistent: rozhovor, ovládání počítače a paměť
     Asistent(Assist),
+    /// Ukáže, co by místní model udělal s větami ze vstupu, nic neprovede
+    Model {
+        /// Složka s nastavením asistenta
+        #[arg(long, default_value = "data")]
+        data: PathBuf,
+    },
     /// Hra: poslouchá přes Hex, dokud držíte klávesu
     Poslouchej(game::Listen),
     /// Hra: povely psané na klávesnici, bez mikrofonu
@@ -72,6 +81,16 @@ struct Assist {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Cmd::Asistent(args) => assistant(args)?,
+        Cmd::Model { data } => {
+            let router = Router::new(Store::open(&data.join("nastaveni.toml"))?, || false);
+            tokio::runtime::Runtime::new()?.block_on(async {
+                for line in std::io::stdin().lines() {
+                    let line = line?;
+                    println!("{line}\t{:?}", router.choose(&line).await);
+                }
+                anyhow::Ok(())
+            })?;
+        }
         Cmd::Poslouchej(args) => game::listen(args)?,
         Cmd::Text { profil, stiskni } => game::text(&profil, stiskni)?,
         Cmd::Zkontroluj { profil } => game::print_profile(&Profile::load(&profil)?),
@@ -91,10 +110,15 @@ fn assistant(args: Assist) -> Result<()> {
     let store = Store::open(&args.data.join("nastaveni.toml"))?;
     let memory = Memory::open(args.data.join("pamet.txt"))?;
     let spending = Spending::open(args.data.join("utrata.json"))?;
-    let tools = Arc::new(Tools::new(Box::new(device::Windows), memory));
+    let tools = Arc::new(Tools::new(
+        Box::new(device::Windows),
+        memory,
+        Notes::new(args.data.join("poznamky.txt")),
+    ));
     let apps = Arc::clone(&tools);
     std::thread::spawn(move || apps.load_apps());
 
+    let router = Router::new(store.clone(), is_fullscreen);
     let client = anthropic::Client::from_env();
     let brain = match client.clone() {
         Ok(client) => Some(Brain::new(
@@ -135,8 +159,16 @@ fn assistant(args: Assist) -> Result<()> {
     } else {
         Hud::start(store.clone())
     };
-    tray::start(store.clone(), spending.clone(), hud.clone(), tx);
+    tray::start(
+        store.clone(),
+        spending.clone(),
+        router.clone(),
+        hud.clone(),
+        tx,
+    );
     tokio::runtime::Runtime::new()?.block_on(async {
+        // Hned po startu se pozná, jestli model funguje.
+        router.wake();
         if let Ok(client) = client {
             let (hud, model) = (hud.clone(), store.get().model);
             tokio::spawn(async move {
@@ -152,7 +184,7 @@ fn assistant(args: Assist) -> Result<()> {
                 }
             });
         }
-        Assistant::new(tools, brain, speaker, hud, store, spending)
+        Assistant::new(tools, brain, speaker, hud, store, spending, router)
             .run(inputs)
             .await
     })

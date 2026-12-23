@@ -61,6 +61,11 @@ pub struct Settings {
     pub osloveni: String,
     pub model: String,
     pub limit_mesicne: f64,
+    pub mistni_model: bool,
+    pub mistni_model_server: String,
+    pub mistni_model_soubor: String,
+    pub mistni_model_uvolnit_po: u16,
+    pub mistni_model_ve_hre: bool,
 }
 
 impl Default for Settings {
@@ -77,6 +82,11 @@ impl Default for Settings {
             osloveni: "pane".into(),
             model: "claude-opus-5-6".into(),
             limit_mesicne: 20.0,
+            mistni_model: true,
+            mistni_model_server: String::new(),
+            mistni_model_soubor: String::new(),
+            mistni_model_uvolnit_po: 10,
+            mistni_model_ve_hre: false,
         }
     }
 }
@@ -143,6 +153,16 @@ osloveni = {}
 model = {}
 # Nejvyšší útrata za Claude v dolarech za měsíc, 0 = bez limitu
 limit_mesicne = {:?}
+
+# Místní model pro volně řečené povely; bez vyplněných cest se nepoužije
+mistni_model = {}
+# Cesta k llama-server.exe a k souboru modelu .gguf
+mistni_model_server = {}
+mistni_model_soubor = {}
+# Po kolika minutách nečinnosti uvolnit paměť karty, 0 = nikdy
+mistni_model_uvolnit_po = {}
+# Používat model i při hře nebo videu na celé obrazovce
+mistni_model_ve_hre = {}
 ",
             text(&self.klavesa),
             self.hlas,
@@ -155,6 +175,11 @@ limit_mesicne = {:?}
             text(&self.osloveni),
             text(&self.model),
             self.limit_mesicne,
+            self.mistni_model,
+            text(&self.mistni_model_server),
+            text(&self.mistni_model_soubor),
+            self.mistni_model_uvolnit_po,
+            self.mistni_model_ve_hre,
         )
     }
 }

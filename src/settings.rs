@@ -1,0 +1,306 @@
+//! Nastavení v čitelném souboru. Mění se z nabídky ikony u hodin i ručně v editoru.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::SystemTime,
+};
+
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+
+use crate::{input::PushToTalk, keys::parse_key};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corner {
+    VpravoDole,
+    VlevoDole,
+    VpravoNahore,
+    VlevoNahore,
+}
+
+impl Corner {
+    pub const ALL: [Self; 4] = [
+        Self::VpravoDole,
+        Self::VlevoDole,
+        Self::VpravoNahore,
+        Self::VlevoNahore,
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::VpravoDole => "vpravo-dole",
+            Self::VlevoDole => "vlevo-dole",
+            Self::VpravoNahore => "vpravo-nahore",
+            Self::VlevoNahore => "vlevo-nahore",
+        }
+    }
+
+    pub fn is_left(self) -> bool {
+        matches!(self, Self::VlevoDole | Self::VlevoNahore)
+    }
+
+    pub fn is_top(self) -> bool {
+        matches!(self, Self::VpravoNahore | Self::VlevoNahore)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Settings {
+    pub klavesa: String,
+    pub hlas: bool,
+    pub rychlost_reci: f64,
+    pub vyska_hlasu: f64,
+    pub hud: bool,
+    pub hud_text: bool,
+    pub hud_umisteni: Corner,
+    pub hud_velikost: f32,
+    pub osloveni: String,
+    pub model: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            klavesa: "RCtrl".into(),
+            hlas: true,
+            rychlost_reci: 1.15,
+            vyska_hlasu: 0.9,
+            hud: true,
+            hud_text: true,
+            hud_umisteni: Corner::VpravoDole,
+            hud_velikost: 1.0,
+            osloveni: "pane".into(),
+            model: "claude-opus-5-6".into(),
+        }
+    }
+}
+
+impl Settings {
+    fn parse(text: &str) -> Result<Self> {
+        let s: Self = toml::from_str(text)?;
+        // Funguje klávesa i na tomto rozložení klávesnice?
+        let key = parse_key(&s.klavesa).context("klavesa")?;
+        if cfg!(windows) {
+            PushToTalk::new(key).context("klavesa")?;
+        }
+        ensure!(
+            (0.5..=3.0).contains(&s.rychlost_reci),
+            "rychlost_reci musí být 0.5 až 3"
+        );
+        ensure!(
+            (0.0..=2.0).contains(&s.vyska_hlasu),
+            "vyska_hlasu musí být 0 až 2"
+        );
+        ensure!(
+            (0.5..=3.0).contains(&s.hud_velikost),
+            "hud_velikost musí být 0.5 až 3"
+        );
+        ensure!(!s.model.trim().is_empty(), "model nesmí být prázdný");
+        ensure!(
+            s.osloveni.chars().count() <= 40,
+            "osloveni je příliš dlouhé"
+        );
+        Ok(s)
+    }
+
+    fn to_toml(&self) -> String {
+        let text = |s: &str| toml::Value::String(s.into()).to_string();
+        format!(
+            "\
+# Nastavení Jarvise. Změny se načtou samy krátce po uložení.
+
+# Klávesa, kterou držíte při mluvení, např. RCtrl, RShift, F9, F13, ScrollLock
+klavesa = {}
+
+# Číst odpovědi nahlas
+hlas = {}
+# 1.0 je běžná rychlost
+rychlost_reci = {:?}
+# 1.0 je běžná výška, nižší číslo znamená hlubší hlas
+vyska_hlasu = {:?}
+
+# Ukazatel stavu na obrazovce
+hud = {}
+# Ukazovat i text, nejen symbol
+hud_text = {}
+# vpravo-dole, vlevo-dole, vpravo-nahore, vlevo-nahore
+hud_umisteni = {}
+hud_velikost = {:?}
+
+# Jak vás má Jarvis oslovovat; prázdné znamená bez oslovení (platí od nové konverzace)
+osloveni = {}
+# Model Claude (platí od nové konverzace)
+model = {}
+",
+            text(&self.klavesa),
+            self.hlas,
+            self.rychlost_reci,
+            self.vyska_hlasu,
+            self.hud,
+            self.hud_text,
+            text(self.hud_umisteni.id()),
+            self.hud_velikost,
+            text(&self.osloveni),
+            text(&self.model),
+        )
+    }
+}
+
+struct Inner {
+    path: Option<PathBuf>,
+    settings: Settings,
+    seen: Option<SystemTime>,
+}
+
+/// Sdílené nastavení. Každá část programu si čte aktuální hodnotu, takže se
+/// změna projeví hned bez restartu.
+#[derive(Clone)]
+pub struct Store(Arc<Mutex<Inner>>);
+
+impl Store {
+    /// Výchozí hodnoty bez souboru.
+    pub fn in_memory() -> Self {
+        Self(Arc::new(Mutex::new(Inner {
+            path: None,
+            settings: Settings::default(),
+            seen: None,
+        })))
+    }
+
+    /// Načte soubor, a když chybí, vytvoří ho s výchozími hodnotami.
+    pub fn open(path: &Path) -> Result<Self> {
+        let store = Self::in_memory();
+        store.0.lock().unwrap().path = Some(path.to_path_buf());
+        if path.exists() {
+            store.reload()?;
+        } else {
+            store.change(|_| {})?;
+        }
+        Ok(store)
+    }
+
+    pub fn get(&self) -> Settings {
+        self.0.lock().unwrap().settings.clone()
+    }
+
+    pub fn path(&self) -> Option<PathBuf> {
+        self.0.lock().unwrap().path.clone()
+    }
+
+    /// Načte soubor, pokud se od minula změnil. Při chybě platí dál staré hodnoty.
+    pub fn reload(&self) -> Result<bool> {
+        self.0.lock().unwrap().reload()
+    }
+
+    /// Změní a uloží nastavení. Ruční úpravy souboru se předtím načtou, aby se nepřepsaly.
+    pub fn change(&self, edit: impl FnOnce(&mut Settings)) -> Result<()> {
+        let mut inner = self.0.lock().unwrap();
+        inner.reload()?;
+        let mut next = inner.settings.clone();
+        edit(&mut next);
+        let text = next.to_toml();
+        let next = Settings::parse(&text)?;
+        if let Some(path) = inner.path.clone() {
+            if let Some(dir) = path.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            let tmp = path.with_extension("tmp");
+            fs::write(&tmp, text)?;
+            fs::rename(&tmp, &path).context("nastavení nejde uložit")?;
+            inner.seen = modified(&path);
+        }
+        inner.settings = next;
+        Ok(())
+    }
+}
+
+impl Inner {
+    fn reload(&mut self) -> Result<bool> {
+        let Some(path) = &self.path else {
+            return Ok(false);
+        };
+        let now = modified(path);
+        if now.is_none() || now == self.seen {
+            return Ok(false);
+        }
+        let text = fs::read_to_string(path)?;
+        let settings =
+            Settings::parse(&text).with_context(|| format!("chyba v {}", path.display()));
+        // Stejnou chybu stačí ohlásit jednou, změna z nabídky by ale soubor přepsala.
+        match settings {
+            Ok(settings) => {
+                self.seen = now;
+                self.settings = settings;
+                Ok(true)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).ok()?.modified().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_and_awkward_text_round_trip() {
+        let mut s = Settings::default();
+        assert_eq!(Settings::parse(&s.to_toml()).unwrap(), s);
+        assert_eq!(Settings::parse("").unwrap(), s);
+        s.osloveni = "\"šéfe\" \\ #1".into();
+        s.hud_velikost = 1.5;
+        s.rychlost_reci = 1.0;
+        s.hud_umisteni = Corner::VlevoNahore;
+        assert_eq!(Settings::parse(&s.to_toml()).unwrap(), s);
+    }
+
+    #[test]
+    fn mistakes_are_rejected() {
+        for text in [
+            "klavesa = \"Foo\"",
+            "hud_velikost = 90",
+            "hlsa = true",
+            "hud_umisteni = \"uprostred\"",
+        ] {
+            assert!(Settings::parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn manual_edits_survive_menu_changes() {
+        let dir = std::env::temp_dir().join(format!("jarvis-nastaveni-{}", std::process::id()));
+        let path = dir.join("nastaveni.toml");
+        let store = Store::open(&path).unwrap();
+        let edit = |text: &str, offset: u64| {
+            fs::write(&path, text).unwrap();
+            let time = SystemTime::now() + std::time::Duration::from_secs(offset);
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(time)
+                .unwrap();
+        };
+
+        edit("osloveni = \"šéfe\"", 10);
+        store.change(|s| s.hlas = false).unwrap();
+        let s = Store::open(&path).unwrap().get();
+        assert_eq!((s.osloveni.as_str(), s.hlas), ("šéfe", false));
+
+        // Rozepsaný soubor s chybou se nesmí přepsat a platí dál staré hodnoty.
+        edit("osloveni = ", 20);
+        assert!(store.reload().is_err());
+        assert!(store.change(|s| s.hlas = true).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "osloveni = ");
+        assert_eq!(store.get(), s);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

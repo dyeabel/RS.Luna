@@ -106,7 +106,7 @@ pub(crate) fn is_label(token: &str) -> bool {
     token.chars().any(|c| c.is_ascii_digit()) || token.chars().count() == 1
 }
 
-fn word_similarity(a: &str, b: &str) -> f64 {
+pub(crate) fn word_similarity(a: &str, b: &str) -> f64 {
     if a == b {
         return 1.0;
     }
@@ -173,6 +173,20 @@ fn score(heard: &[String], phrase: &[String]) -> f64 {
     } else {
         score
     }
+}
+
+/// Odpovídá věta dost přesně frázi? Pro pevné povely mimo herní profil.
+pub fn says(text: &str, phrase: &str) -> bool {
+    let mut heard = normalize(text);
+    heard.retain(|t| !FILLER.contains(&t.as_str()));
+    let phrase = normalize(phrase);
+    heard == phrase || (!is_negated(text) && score(&heard, &phrase) >= 0.88)
+}
+
+pub fn is_negated(text: &str) -> bool {
+    normalize(text)
+        .iter()
+        .any(|t| NEGATION.contains(&t.as_str()))
 }
 
 pub fn find(profile: &Profile, text: &str) -> Match {

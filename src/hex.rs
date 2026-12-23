@@ -5,9 +5,57 @@
 use std::{
     path::PathBuf,
     process::{Command, Output},
+    thread::sleep,
+    time::Duration,
 };
 
 use anyhow::{Context, Result, bail};
+
+use crate::input::PushToTalk;
+
+pub enum Voice {
+    /// Uživatel stiskl klávesu a začíná mluvit.
+    KeyDown,
+    Transcribing,
+    Text(String),
+    Silence,
+    Failed(String),
+}
+
+/// Nahrává, dokud je klávesa dole. Skončí, až `on` vrátí `false`.
+pub fn listen(hex: &Hex, key: impl Fn() -> Option<PushToTalk>, mut on: impl FnMut(Voice) -> bool) {
+    let pause = || sleep(Duration::from_millis(10));
+    loop {
+        // Klávesa se může v nastavení změnit, proto se zjišťuje pokaždé znovu.
+        let key = loop {
+            match key() {
+                Some(key) if key.is_down() => break key,
+                _ => pause(),
+            }
+        };
+        if !on(Voice::KeyDown) {
+            return;
+        }
+        let started = hex.start();
+        while key.is_down() {
+            pause();
+        }
+        let heard = match started {
+            Err(e) => Voice::Failed(format!("{e:#}")),
+            Ok(()) => {
+                on(Voice::Transcribing);
+                match hex.stop() {
+                    Ok(Some(text)) => Voice::Text(text),
+                    Ok(None) => Voice::Silence,
+                    Err(e) => Voice::Failed(format!("{e:#}")),
+                }
+            }
+        };
+        if !on(heard) {
+            return;
+        }
+    }
+}
 
 pub struct Hex {
     exe: PathBuf,

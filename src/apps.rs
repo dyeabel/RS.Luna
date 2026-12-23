@@ -1,0 +1,138 @@
+//! Aplikace z nabídky Start a jejich hledání podle toho, co uživatel řekl.
+
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+
+use crate::matcher::{normalize, word_similarity};
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct App {
+    pub name: String,
+    #[serde(rename = "AppID")]
+    pub id: String,
+}
+
+/// Seznam dává Windows, takže Jarvis nikdy nespouští cestu vymyšlenou modelem.
+pub fn installed() -> Result<Vec<App>> {
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg("[Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -Compress @(Get-StartApps)")
+        .output()
+        .context("seznam aplikací")?;
+    let apps: Vec<App> = serde_json::from_slice(&out.stdout).context("seznam aplikací")?;
+    Ok(apps.into_iter().filter(|a| !is_extra(&a.name)).collect())
+}
+
+/// Nápovědy, weby a odinstalátory v nabídce Start nejsou aplikace, které by chtěl otevřít.
+fn is_extra(name: &str) -> bool {
+    const EXTRA: &[&str] = &[
+        "uninstall",
+        "odinstalovat",
+        "help",
+        "readme",
+        "documentation",
+        "website",
+        "manual",
+        "license",
+        "release notes",
+        "faq",
+    ];
+    let name = name.to_lowercase();
+    EXTRA.iter().any(|e| name.contains(e))
+}
+
+pub fn find<'a>(apps: &'a [App], query: &str) -> Result<&'a App> {
+    let wanted = normalize(query);
+    if wanted.is_empty() {
+        bail!("chybí název aplikace");
+    }
+    let mut hits: Vec<(usize, &App)> = Vec::new();
+    for app in apps {
+        let name = normalize(&app.name);
+        if name == wanted {
+            return Ok(app);
+        }
+        let all_words = wanted
+            .iter()
+            .all(|w| name.iter().any(|n| word_similarity(w, n) > 0.0));
+        if all_words || (wanted.len() > 1 && wanted.concat() == name.concat()) {
+            hits.push((name.len(), app));
+        }
+    }
+    hits.sort_by_key(|(words, _)| *words);
+    match hits.as_slice() {
+        [] => bail!("aplikaci „{query}“ v nabídce Start nevidím"),
+        [(_, app)] => Ok(app),
+        // „chrome“ je spíš Google Chrome než Chrome Remote Desktop Host
+        [(a, app), (b, _), ..] if a < b => Ok(app),
+        many => {
+            let names: Vec<_> = many.iter().take(6).map(|(_, a)| a.name.as_str()).collect();
+            bail!("víc možností: {}", names.join(", "))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn apps() -> Vec<App> {
+        [
+            "Google Chrome",
+            "Chrome Remote Desktop Host",
+            "Kalkulačka",
+            "Spotify",
+            "Word",
+            "WordPad",
+            "Steam",
+            "Visual Studio Code",
+            "Visual Studio 2022",
+            "Notepad++",
+        ]
+        .map(|n| App {
+            name: n.into(),
+            id: n.into(),
+        })
+        .to_vec()
+    }
+
+    #[test]
+    fn finds_what_was_meant() {
+        let apps = apps();
+        for (query, name) in [
+            ("chrome", "Google Chrome"),
+            ("kalkulačku", "Kalkulačka"),
+            ("spotifaj", "Spotify"),
+            ("Spotify.", "Spotify"),
+            ("word", "Word"),
+            ("visual studio code", "Visual Studio Code"),
+            ("note pad", "Notepad++"),
+            ("okno", ""),
+            ("", ""),
+        ] {
+            let found = find(&apps, query)
+                .map(|a| a.name.clone())
+                .unwrap_or_default();
+            assert_eq!(found, name, "„{query}“");
+        }
+    }
+
+    #[test]
+    fn ambiguity_is_reported() {
+        let mut apps = apps();
+        apps.push(App {
+            name: "Visual Studio Tools".into(),
+            id: "x".into(),
+        });
+        assert!(
+            find(&apps, "visual studio")
+                .unwrap_err()
+                .to_string()
+                .contains("víc možností")
+        );
+        assert!(is_extra("7-Zip Help"));
+    }
+}

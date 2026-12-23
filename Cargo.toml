@@ -5,19 +5,45 @@ edition = "2024"
 publish = false
 
 [dependencies]
+ab_glyph = "0.2.33"
+anthropic = { version = "0.5.0", features = ["schemars"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+schemars = "1.2.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.157"
 strsim = "0.11"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+tiny-skia = "0.12.0"
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "sync", "time"] }
 toml = "0.9"
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Media_Core",
+    "Media_SpeechSynthesis",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
     "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+anthropic = { version = "0.5.0", features = ["test-util"] }

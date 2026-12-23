@@ -1,0 +1,772 @@
+//! Nenápadný ukazatel stavu v rohu obrazovky.
+//!
+//! Okno je průhledné, vždy nahoře, propouští kliknutí a nikdy nebere fokus.
+//! V klidu je vidět jen slabý kroužek, text se ukáže, až když se něco děje.
+
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
+use tiny_skia::{Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
+
+use crate::settings::{Settings, Store};
+
+const WIDTH: f32 = 460.0;
+const HEIGHT: f32 = 60.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    Idle,
+    Listening,
+    Working,
+    Speaking,
+    Confirm,
+    Done,
+    Error,
+}
+
+impl State {
+    fn color(self) -> (u8, u8, u8) {
+        match self {
+            Self::Idle | Self::Speaking => (90, 200, 250),
+            Self::Listening => (80, 230, 150),
+            Self::Working => (150, 170, 255),
+            Self::Confirm => (255, 180, 60),
+            Self::Done => (80, 230, 150),
+            Self::Error => (255, 95, 95),
+        }
+    }
+
+    /// Stav je poznat i bez barev, podle slova.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "",
+            Self::Listening => "Poslouchám",
+            Self::Working => "Přemýšlím",
+            Self::Speaking => "Jarvis",
+            Self::Confirm => "Potvrďte: ano / ne",
+            Self::Done => "Hotovo",
+            Self::Error => "Chyba",
+        }
+    }
+
+    /// Jak dlouho zůstane, než se ukazatel vrátí do klidu.
+    /// Delší text zůstane déle, aby se dal přečíst.
+    fn lifetime(self, text: &str) -> Option<Duration> {
+        let reading = Duration::from_millis(60 * text.chars().count().min(150) as u64);
+        match self {
+            Self::Done => Some(Duration::from_secs(3).max(reading)),
+            Self::Error => Some(Duration::from_secs(6)),
+            _ => None,
+        }
+    }
+
+    fn animated(self) -> bool {
+        matches!(
+            self,
+            Self::Listening | Self::Working | Self::Speaking | Self::Confirm
+        )
+    }
+}
+
+#[derive(Clone, PartialEq)]
+struct Shown {
+    state: State,
+    text: String,
+    since: Instant,
+}
+
+/// Bez okna (`Hud::off`) se volání jen ignorují.
+#[derive(Clone)]
+pub struct Hud(Arc<Mutex<Shown>>);
+
+impl Hud {
+    pub fn off() -> Self {
+        Self(Arc::new(Mutex::new(Shown {
+            state: State::Idle,
+            text: String::new(),
+            since: Instant::now(),
+        })))
+    }
+
+    pub fn start(store: Store) -> Self {
+        let hud = Self::off();
+        #[cfg(not(windows))]
+        let _ = store;
+        #[cfg(windows)]
+        {
+            let shown = Arc::clone(&hud.0);
+            std::thread::spawn(move || {
+                if let Err(e) = window::run(&shown, &store) {
+                    eprintln!("! HUD: {e:#}");
+                }
+            });
+        }
+        hud
+    }
+
+    pub fn set(&self, state: State, text: &str) {
+        let mut shown = self.0.lock().unwrap();
+        if shown.state != state || shown.text != text {
+            *shown = Shown {
+                state,
+                text: text.to_string(),
+                since: Instant::now(),
+            };
+        }
+    }
+
+    pub fn state(&self) -> State {
+        current(&self.0).state
+    }
+
+    pub fn text(&self) -> String {
+        current(&self.0).text
+    }
+}
+
+fn current(shown: &Mutex<Shown>) -> Shown {
+    let mut shown = shown.lock().unwrap();
+    if shown
+        .state
+        .lifetime(&shown.text)
+        .is_some_and(|l| shown.since.elapsed() > l)
+    {
+        *shown = Shown {
+            state: State::Idle,
+            text: String::new(),
+            since: Instant::now(),
+        };
+    }
+    shown.clone()
+}
+
+fn load_font() -> Option<FontVec> {
+    ["segoeui.ttf", "arial.ttf"].iter().find_map(|name| {
+        let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+        FontVec::try_from_vec(std::fs::read(format!(r"{dir}\Fonts\{name}")).ok()?).ok()
+    })
+}
+
+/// Ikona pro hlavní panel, čtverec RGBA bez násobení průhledností.
+pub fn icon(size: u32) -> Vec<u8> {
+    let mut map = Pixmap::new(size, size).unwrap();
+    let c = size as f32 / 2.0;
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
+    let (r, g, b) = State::Idle.color();
+    paint.set_color(Color::from_rgba8(r, g, b, 255));
+    let width = size as f32 * 0.12;
+    let ring = PathBuilder::from_circle(c, c, c - width).unwrap();
+    map.stroke_path(
+        &ring,
+        &paint,
+        &Stroke {
+            width,
+            ..Stroke::default()
+        },
+        Transform::identity(),
+        None,
+    );
+    let core = PathBuilder::from_circle(c, c, c * 0.38).unwrap();
+    map.fill_path(
+        &core,
+        &paint,
+        FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
+    map.pixels()
+        .iter()
+        .flat_map(|p| {
+            let p = p.demultiply();
+            [p.red(), p.green(), p.blue(), p.alpha()]
+        })
+        .collect()
+}
+
+/// Vykreslí celý ukazatel. `t` je čas animace v sekundách.
+fn render(
+    state: State,
+    text: &str,
+    t: f32,
+    scale: f32,
+    font: Option<&FontVec>,
+    s: &Settings,
+) -> Pixmap {
+    let left_side = s.hud_umisteni.is_left();
+    let mut map = Pixmap::new((WIDTH * scale) as u32, (HEIGHT * scale) as u32).unwrap();
+    if !s.hud {
+        return map;
+    }
+    let transform = Transform::from_scale(scale, scale);
+    let (r, g, b) = state.color();
+    let paint = |alpha: u8| {
+        let mut p = Paint {
+            anti_alias: true,
+            ..Paint::default()
+        };
+        p.set_color(Color::from_rgba8(r, g, b, alpha));
+        p
+    };
+    let (cx, cy) = (if left_side { 32.0 } else { WIDTH - 32.0 }, HEIGHT / 2.0);
+
+    if state == State::Idle {
+        let ring = PathBuilder::from_circle(cx, cy, 5.0).unwrap();
+        map.stroke_path(
+            &ring,
+            &paint(110),
+            &Stroke {
+                width: 2.0,
+                ..Stroke::default()
+            },
+            transform,
+            None,
+        );
+        return map;
+    }
+
+    let label = state.label();
+    let lines: Vec<(String, f32, u8)> = match font {
+        Some(font) if s.hud_text => {
+            let room = WIDTH - 90.0;
+            let mut lines = vec![(fit(font, label, 12.0, room), 12.0, 200)];
+            if !text.is_empty() {
+                lines.push((fit(font, text, 15.0, room), 15.0, 255));
+            }
+            lines
+        }
+        _ => Vec::new(),
+    };
+    let text_width = lines
+        .iter()
+        .map(|(s, size, _)| width(font.unwrap(), s, *size))
+        .fold(0.0, f32::max);
+
+    let extra = if text_width > 0.0 {
+        text_width + 16.0
+    } else {
+        0.0
+    };
+    let left = if left_side {
+        cx - 26.0
+    } else {
+        cx - 26.0 - extra
+    };
+    let text_x = if left_side { cx + 24.0 } else { left + 18.0 };
+    let mut back = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
+    back.set_color(Color::from_rgba8(10, 15, 24, 205));
+    let pill = rounded(left, 4.0, 52.0 + extra, HEIGHT - 8.0, 26.0);
+    map.fill_path(&pill, &back, FillRule::Winding, transform, None);
+    map.stroke_path(
+        &pill,
+        &paint(60),
+        &Stroke {
+            width: 1.0,
+            ..Stroke::default()
+        },
+        transform,
+        None,
+    );
+
+    let round = |width| Stroke {
+        width,
+        line_cap: LineCap::Round,
+        ..Stroke::default()
+    };
+    match state {
+        State::Listening | State::Confirm => {
+            let pulse = 0.5 + 0.5 * (t * 5.0).sin();
+            let halo = PathBuilder::from_circle(cx, cy, 11.0 + 4.0 * pulse).unwrap();
+            map.stroke_path(
+                &halo,
+                &paint((140.0 - 90.0 * pulse) as u8),
+                &round(2.0),
+                transform,
+                None,
+            );
+            let core = PathBuilder::from_circle(cx, cy, 6.0).unwrap();
+            map.fill_path(&core, &paint(255), FillRule::Winding, transform, None);
+        }
+        State::Working => {
+            let ring = PathBuilder::from_circle(cx, cy, 12.0).unwrap();
+            map.stroke_path(&ring, &paint(60), &round(2.5), transform, None);
+            for start in [t * 4.0, t * 4.0 + std::f32::consts::PI] {
+                map.stroke_path(
+                    &arc(cx, cy, 12.0, start, 1.2),
+                    &paint(255),
+                    &round(2.5),
+                    transform,
+                    None,
+                );
+            }
+        }
+        State::Speaking => {
+            for i in 0..5 {
+                let phase = t * 9.0 + i as f32 * 1.3;
+                let h = 4.0 + 8.0 * phase.sin().abs();
+                let bar = rounded(cx - 13.0 + i as f32 * 5.75, cy - h, 3.0, 2.0 * h, 1.5);
+                map.fill_path(&bar, &paint(255), FillRule::Winding, transform, None);
+            }
+        }
+        State::Done => {
+            let mut p = PathBuilder::new();
+            p.move_to(cx - 8.0, cy);
+            p.line_to(cx - 2.0, cy + 6.0);
+            p.line_to(cx + 9.0, cy - 6.0);
+            map.stroke_path(
+                &p.finish().unwrap(),
+                &paint(255),
+                &round(3.0),
+                transform,
+                None,
+            );
+        }
+        State::Error => {
+            let mut p = PathBuilder::new();
+            p.move_to(cx, cy - 9.0);
+            p.line_to(cx, cy + 2.0);
+            p.move_to(cx, cy + 8.5);
+            p.line_to(cx, cy + 9.0);
+            map.stroke_path(
+                &p.finish().unwrap(),
+                &paint(255),
+                &round(3.5),
+                transform,
+                None,
+            );
+        }
+        State::Idle => unreachable!(),
+    }
+
+    if let Some(font) = font {
+        let baselines: &[f32] = if lines.len() == 2 {
+            &[23.0, 42.0]
+        } else {
+            &[34.0]
+        };
+        for ((line, size, alpha), y) in lines.iter().zip(baselines) {
+            let tint = if *size < 15.0 {
+                (r, g, b)
+            } else {
+                (235, 242, 250)
+            };
+            draw_text(&mut map, font, line, text_x, *y, *size, scale, tint, *alpha);
+        }
+    }
+    map
+}
+
+fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> tiny_skia::Path {
+    let r = r.min(w / 2.0).min(h / 2.0);
+    // Kubická aproximace čtvrtkruhu.
+    let k = r * 0.5523;
+    let (right, bottom) = (x + w, y + h);
+    let mut p = PathBuilder::new();
+    p.move_to(x + r, y);
+    p.line_to(right - r, y);
+    p.cubic_to(right - r + k, y, right, y + r - k, right, y + r);
+    p.line_to(right, bottom - r);
+    p.cubic_to(
+        right,
+        bottom - r + k,
+        right - r + k,
+        bottom,
+        right - r,
+        bottom,
+    );
+    p.line_to(x + r, bottom);
+    p.cubic_to(x + r - k, bottom, x, bottom - r + k, x, bottom - r);
+    p.line_to(x, y + r);
+    p.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+    p.close();
+    p.finish()
+        .unwrap_or_else(|| PathBuilder::from_rect(Rect::from_xywh(x, y, 1.0, 1.0).unwrap()))
+}
+
+fn arc(cx: f32, cy: f32, r: f32, start: f32, sweep: f32) -> tiny_skia::Path {
+    let mut p = PathBuilder::new();
+    for i in 0..=16 {
+        let a = start + sweep * i as f32 / 16.0;
+        let (x, y) = (cx + r * a.cos(), cy + r * a.sin());
+        if i == 0 {
+            p.move_to(x, y)
+        } else {
+            p.line_to(x, y)
+        }
+    }
+    p.finish().unwrap()
+}
+
+fn width(font: &FontVec, text: &str, size: f32) -> f32 {
+    let font = font.as_scaled(PxScale::from(size * 1.33));
+    text.chars().map(|c| font.h_advance(font.glyph_id(c))).sum()
+}
+
+/// Zkrátí text, aby se vešel. U dlouhé věty je důležitý začátek.
+fn fit(font: &FontVec, text: &str, size: f32, room: f32) -> String {
+    if width(font, text, size) <= room {
+        return text.to_string();
+    }
+    let mut short: String = text.to_string();
+    while !short.is_empty() && width(font, &format!("{short}…"), size) > room {
+        short.pop();
+    }
+    format!("{}…", short.trim_end())
+}
+
+#[expect(clippy::too_many_arguments, reason = "jen vnitřní kreslicí pomůcka")]
+fn draw_text(
+    map: &mut Pixmap,
+    font: &FontVec,
+    text: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+    scale: f32,
+    (r, g, b): (u8, u8, u8),
+    alpha: u8,
+) {
+    let px = PxScale::from(size * 1.33 * scale);
+    let scaled = font.as_scaled(px);
+    let (w, h) = (map.width() as i32, map.height() as i32);
+    let mut pen = x * scale;
+    for c in text.chars() {
+        let id = scaled.glyph_id(c);
+        let glyph = id.with_scale_and_position(px, point(pen, y * scale));
+        pen += scaled.h_advance(id);
+        let Some(outline) = font.outline_glyph(glyph) else {
+            continue;
+        };
+        let origin = outline.px_bounds().min;
+        outline.draw(|gx, gy, coverage| {
+            let (px, py) = (origin.x as i32 + gx as i32, origin.y as i32 + gy as i32);
+            if px < 0 || py < 0 || px >= w || py >= h {
+                return;
+            }
+            let a = coverage.clamp(0.0, 1.0) * f32::from(alpha) / 255.0;
+            let at = (py * w + px) as usize * 4;
+            // Pixmapa má barvy vynásobené průhledností.
+            for (dst, src) in map.data_mut()[at..at + 4].iter_mut().zip([r, g, b, 255]) {
+                *dst = (f32::from(src) * a + f32::from(*dst) * (1.0 - a)).round() as u8;
+            }
+        });
+    }
+}
+
+#[cfg(windows)]
+mod window {
+    use std::{
+        ptr::{null, null_mut},
+        sync::Mutex,
+        thread::sleep,
+        time::{Duration, Instant},
+    };
+
+    use anyhow::{Result, bail};
+    use windows_sys::Win32::{
+        Foundation::{HWND, POINT, RECT, SIZE},
+        Graphics::Gdi::{
+            AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+            CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject,
+            SelectObject,
+        },
+        System::LibraryLoader::GetModuleHandleW,
+        UI::{
+            HiDpi::{
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem,
+                SetThreadDpiAwarenessContext,
+            },
+            WindowsAndMessaging::*,
+        },
+    };
+
+    use super::{HEIGHT, Shown, WIDTH, current, load_font, render};
+    use crate::settings::{Corner, Settings, Store};
+
+    pub fn run(shown: &Mutex<Shown>, store: &Store) -> Result<()> {
+        // SAFETY: okno vytváří, obsluhuje a používá jen toto vlákno.
+        let (hwnd, dpi) = unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let class: Vec<u16> = "JarvisHud\0".encode_utf16().collect();
+            let title: Vec<u16> = "Jarvis\0".encode_utf16().collect();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(DefWindowProcW),
+                hInstance: GetModuleHandleW(null()),
+                lpszClassName: class.as_ptr(),
+                ..std::mem::zeroed()
+            };
+            RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED
+                    | WS_EX_TRANSPARENT
+                    | WS_EX_TOPMOST
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                null_mut(),
+                null_mut(),
+                wc.hInstance,
+                null(),
+            );
+            if hwnd.is_null() {
+                bail!("okno nejde vytvořit: {}", std::io::Error::last_os_error());
+            }
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            (hwnd, GetDpiForSystem() as f32 / 96.0)
+        };
+
+        let font = load_font();
+        let clock = Instant::now();
+        let mut last: Option<(Shown, Settings)> = None;
+        let mut placed = Instant::now() - Duration::from_secs(60);
+        let mut at = POINT { x: 0, y: 0 };
+        loop {
+            // SAFETY: běžná smyčka zpráv vlastního okna.
+            unsafe {
+                let mut msg = std::mem::zeroed();
+                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    if msg.message == WM_QUIT {
+                        return Ok(());
+                    }
+                    DispatchMessageW(&msg);
+                }
+            }
+            let now = (current(shown), store.get());
+            let (what, settings) = &now;
+            let scale = dpi * settings.hud_velikost;
+            let changed = last.as_ref() != Some(&now);
+            // Hlavní panel nebo rozlišení se mohly změnit a jiné okno mohlo být výš.
+            let moved = placed.elapsed() > Duration::from_secs(2)
+                || last.as_ref().is_some_and(|(_, s)| s != settings);
+            if moved {
+                placed = Instant::now();
+                at = corner(scale, settings.hud_umisteni);
+                // SAFETY: platné okno, jen se mění pořadí.
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        HWND_TOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                    );
+                }
+            }
+            if moved || changed || (what.state.animated() && settings.hud) {
+                let t = clock.elapsed().as_secs_f32();
+                let image = render(what.state, &what.text, t, scale, font.as_ref(), settings);
+                paint(hwnd, &image, at)?;
+            }
+            sleep(Duration::from_millis(if what.state.animated() {
+                33
+            } else {
+                80
+            }));
+            last = Some(now);
+        }
+    }
+
+    fn corner(scale: f32, corner: Corner) -> POINT {
+        let mut area = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        // SAFETY: funkce vyplní předaný RECT.
+        unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut area).cast(), 0) };
+        POINT {
+            x: if corner.is_left() {
+                area.left
+            } else {
+                area.right - (WIDTH * scale) as i32
+            },
+            y: if corner.is_top() {
+                area.top
+            } else {
+                area.bottom - (HEIGHT * scale) as i32
+            },
+        }
+    }
+
+    fn paint(hwnd: HWND, image: &tiny_skia::Pixmap, at: POINT) -> Result<()> {
+        let (w, h) = (image.width() as i32, image.height() as i32);
+        // SAFETY: bitmapa má přesně w*h*4 bajtů a všechny objekty se na konci uvolní.
+        unsafe {
+            let dc = CreateCompatibleDC(null_mut());
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..std::mem::zeroed()
+                },
+                ..std::mem::zeroed()
+            };
+            let mut bits = null_mut();
+            let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+            if bitmap.is_null() || bits.is_null() {
+                DeleteDC(dc);
+                bail!("nejde vytvořit bitmapu");
+            }
+            let out = std::slice::from_raw_parts_mut(bits.cast::<u8>(), (w * h * 4) as usize);
+            let pixels = image.data().as_chunks::<4>().0;
+            for (dst, [r, g, b, a]) in out.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
+                *dst = [*b, *g, *r, *a];
+            }
+            let old = SelectObject(dc, bitmap);
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            let ok = UpdateLayeredWindow(
+                hwnd,
+                null_mut(),
+                &at,
+                &SIZE { cx: w, cy: h },
+                dc,
+                &POINT { x: 0, y: 0 },
+                0,
+                &blend,
+                ULW_ALPHA,
+            );
+            SelectObject(dc, old);
+            DeleteObject(bitmap);
+            DeleteDC(dc);
+            if ok == 0 {
+                bail!("okno nejde překreslit: {}", std::io::Error::last_os_error());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [(State, &str); 7] = [
+        (State::Idle, ""),
+        (State::Listening, ""),
+        (State::Working, "„jaké bude zítra v Brně počasí“"),
+        (
+            State::Speaking,
+            "Zítra bude v Brně zataženo, pane, a deštník by nebyl na škodu, jak už to tak bývá.",
+        ),
+        (State::Confirm, "Mám zapomenout: Pes se jmenuje Rex?"),
+        (State::Done, "Otevírám Spotify."),
+        (State::Error, "nemám spojení s Claudem"),
+    ];
+
+    fn with(edit: impl FnOnce(&mut Settings)) -> Settings {
+        let mut s = Settings::default();
+        edit(&mut s);
+        s
+    }
+
+    #[test]
+    fn settings_change_the_picture() {
+        let font = load_font();
+        let columns = |s: &Settings| {
+            let map = render(State::Done, "Hotovo", 0.0, 1.0, font.as_ref(), s);
+            let w = map.width() as usize;
+            let xs: Vec<_> = (0..map.pixels().len())
+                .filter(|i| map.pixels()[*i].alpha() > 0)
+                .map(|i| i % w)
+                .collect();
+            (xs.iter().min().copied(), xs.iter().max().copied())
+        };
+        assert_eq!(columns(&with(|s| s.hud = false)), (None, None));
+        assert!(columns(&with(|_| {})).0.unwrap() > 200);
+        assert!(
+            columns(&with(
+                |s| s.hud_umisteni = crate::settings::Corner::VlevoDole
+            ))
+            .1
+            .unwrap()
+                < 260
+        );
+        assert!(columns(&with(|s| s.hud_text = false)).0.unwrap() > 390);
+    }
+
+    #[test]
+    fn idle_is_small_and_other_states_are_visible() {
+        let font = load_font();
+        let painted = |s, t| {
+            render(s, t, 0.3, 1.0, font.as_ref(), &Settings::default())
+                .pixels()
+                .iter()
+                .filter(|p| p.alpha() > 0)
+                .count()
+        };
+        assert!(painted(State::Idle, "") < 150);
+        for (state, text) in &ALL[1..] {
+            assert!(painted(*state, text) > 1500, "{state:?}");
+        }
+    }
+
+    #[test]
+    fn result_disappears_by_itself() {
+        let hud = Hud::off();
+        hud.set(State::Done, "x");
+        assert_eq!(hud.state(), State::Done);
+        hud.0.lock().unwrap().since = Instant::now() - Duration::from_secs(10);
+        assert_eq!(hud.state(), State::Idle);
+        hud.set(State::Listening, "");
+        hud.0.lock().unwrap().since = Instant::now() - Duration::from_secs(100);
+        assert_eq!(hud.state(), State::Listening);
+    }
+
+    /// Náhled všech stavů: JARVIS_HUD_PNG=cesta.png cargo test preview
+    #[test]
+    fn preview() {
+        let Ok(path) = std::env::var("JARVIS_HUD_PNG") else {
+            return;
+        };
+        let font = load_font();
+        let (w, h) = ((WIDTH * 2.0) as u32, (HEIGHT * 2.0) as u32);
+        let mut sheet = Pixmap::new(w, h * ALL.len() as u32).unwrap();
+        sheet.fill(Color::from_rgba8(70, 90, 110, 255));
+        for (i, (state, text)) in ALL.iter().enumerate() {
+            let image = render(
+                *state,
+                text,
+                0.3,
+                2.0,
+                font.as_ref(),
+                &with(|s| {
+                    s.hud_umisteni = crate::settings::Corner::ALL[i % 2];
+                }),
+            );
+            sheet.draw_pixmap(
+                0,
+                (i as u32 * h) as i32,
+                image.as_ref(),
+                &tiny_skia::PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        sheet.save_png(path).unwrap();
+    }
+}

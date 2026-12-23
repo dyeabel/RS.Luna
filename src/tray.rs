@@ -1,0 +1,399 @@
+//! Ikona u hodin s nabídkou. HUD propouští kliknutí, takže se ovládá odsud.
+
+use std::{
+    ptr::{null, null_mut},
+    sync::atomic::{AtomicU32, Ordering},
+    thread,
+};
+
+use anyhow::{Result, bail};
+use tokio::sync::mpsc::UnboundedSender;
+use windows_sys::Win32::{
+    Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        Shell::{
+            NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+            Shell_NotifyIconW, ShellExecuteW,
+        },
+        WindowsAndMessaging::*,
+    },
+};
+
+use crate::{
+    assistant::Input,
+    hud::{Hud, State, icon},
+    settings::{Corner, Settings, Store},
+};
+
+const CALLBACK: u32 = WM_APP + 1;
+const OPEN_MENU: u32 = WM_APP + 2;
+const ADD_AGAIN: u32 = WM_APP + 3;
+
+/// Zpráva, kterou Windows ohlásí nový hlavní panel (po pádu Průzkumníka).
+static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+
+#[derive(Debug, Clone, PartialEq)]
+enum Command {
+    NewConversation,
+    ToggleVoice,
+    Speed(f64),
+    Key(&'static str),
+    ToggleHud,
+    ToggleText,
+    Corner(Corner),
+    Size(f32),
+    OpenFile,
+    Quit,
+}
+
+enum Item {
+    Label(String),
+    Line,
+    Entry {
+        text: String,
+        checked: bool,
+        command: Command,
+    },
+    Sub {
+        text: String,
+        items: Vec<Item>,
+    },
+}
+
+fn menu(s: &Settings) -> Vec<Item> {
+    let entry = |text: &str, checked: bool, command: Command| Item::Entry {
+        text: text.into(),
+        checked,
+        command,
+    };
+    let sub = |text: &str, items: Vec<Item>| Item::Sub {
+        text: text.into(),
+        items,
+    };
+    let mut keys: Vec<Item> = [
+        ("Pravý Ctrl", "RCtrl"),
+        ("Pravý Shift", "RShift"),
+        ("F9", "F9"),
+        ("F13", "F13"),
+        ("Scroll Lock", "ScrollLock"),
+    ]
+    .map(|(text, key)| entry(text, s.klavesa.eq_ignore_ascii_case(key), Command::Key(key)))
+    .into();
+    keys.push(Item::Label("Jinou zadáte v souboru".into()));
+    vec![
+        Item::Label(format!("Jarvis: držte {} a mluvte", s.klavesa)),
+        entry("Nová konverzace", false, Command::NewConversation),
+        Item::Line,
+        entry("Hlasové odpovědi", s.hlas, Command::ToggleVoice),
+        sub(
+            "Rychlost řeči",
+            [
+                ("Pomalá", 0.9),
+                ("Běžná", 1.0),
+                ("Svižná", 1.15),
+                ("Rychlá", 1.4),
+            ]
+            .map(|(text, v)| entry(text, (s.rychlost_reci - v).abs() < 0.01, Command::Speed(v)))
+            .into(),
+        ),
+        sub("Klávesa pro mluvení", keys),
+        Item::Line,
+        entry("Ukazatel na obrazovce", s.hud, Command::ToggleHud),
+        entry("Text v ukazateli", s.hud_text, Command::ToggleText),
+        sub(
+            "Umístění",
+            Corner::ALL
+                .map(|c| {
+                    let text = match c {
+                        Corner::VpravoDole => "Vpravo dole",
+                        Corner::VlevoDole => "Vlevo dole",
+                        Corner::VpravoNahore => "Vpravo nahoře",
+                        Corner::VlevoNahore => "Vlevo nahoře",
+                    };
+                    entry(text, s.hud_umisteni == c, Command::Corner(c))
+                })
+                .into(),
+        ),
+        sub(
+            "Velikost",
+            [
+                ("Malá", 0.8),
+                ("Běžná", 1.0),
+                ("Velká", 1.3),
+                ("Největší", 1.7),
+            ]
+            .map(|(text, v)| entry(text, (s.hud_velikost - v).abs() < 0.01, Command::Size(v)))
+            .into(),
+        ),
+        Item::Line,
+        entry("Otevřít soubor s nastavením", false, Command::OpenFile),
+        entry("Ukončit Jarvise", false, Command::Quit),
+    ]
+}
+
+/// Použije volbu z nabídky na nastavení. Ostatní volby nastavení nemění.
+fn apply(command: &Command, s: &mut Settings) {
+    match command {
+        Command::ToggleVoice => s.hlas = !s.hlas,
+        Command::Speed(v) => s.rychlost_reci = *v,
+        Command::Key(key) => s.klavesa = (*key).into(),
+        Command::ToggleHud => s.hud = !s.hud,
+        Command::ToggleText => s.hud_text = !s.hud_text,
+        Command::Corner(c) => s.hud_umisteni = *c,
+        Command::Size(v) => s.hud_velikost = *v,
+        Command::NewConversation | Command::OpenFile | Command::Quit => {}
+    }
+}
+
+pub fn start(store: Store, hud: Hud, inputs: UnboundedSender<Input>) {
+    thread::spawn(move || {
+        if let Err(e) = run(&store, &hud, &inputs) {
+            eprintln!("! ikona u hodin: {e:#}");
+        }
+    });
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // Zprávy mohou přijít mimo frontu, proto se jen přepošlou do smyčky.
+    // SAFETY: hwnd je okno, kterému zpráva právě přišla.
+    unsafe {
+        if msg == CALLBACK {
+            if matches!(l as u32, WM_LBUTTONUP | WM_RBUTTONUP) {
+                PostMessageW(hwnd, OPEN_MENU, 0, 0);
+            }
+            return 0;
+        }
+        if msg != 0 && msg == TASKBAR_CREATED.load(Ordering::Relaxed) {
+            PostMessageW(hwnd, ADD_AGAIN, 0, 0);
+            return 0;
+        }
+        DefWindowProcW(hwnd, msg, w, l)
+    }
+}
+
+fn run(store: &Store, hud: &Hud, inputs: &UnboundedSender<Input>) -> Result<()> {
+    // SAFETY: okno, ikonu i nabídku vytváří a používá jen toto vlákno.
+    unsafe {
+        TASKBAR_CREATED.store(
+            RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
+            Ordering::Relaxed,
+        );
+        let class = wide("JarvisTray");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(procedure),
+            hInstance: GetModuleHandleW(null()),
+            lpszClassName: class.as_ptr(),
+            ..std::mem::zeroed()
+        };
+        RegisterClassW(&wc);
+        let hwnd = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            class.as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            null_mut(),
+            null_mut(),
+            wc.hInstance,
+            null(),
+        );
+        if hwnd.is_null() {
+            bail!("okno nejde vytvořit: {}", std::io::Error::last_os_error());
+        }
+        let mut pixels = icon(32);
+        let mask = [0u8; 32 * 32 / 8];
+        // Ikona chce pořadí barev BGRA.
+        pixels
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .for_each(|p| p.swap(0, 2));
+        let mut data = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: hwnd,
+            uID: 1,
+            uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+            uCallbackMessage: CALLBACK,
+            hIcon: CreateIcon(wc.hInstance, 32, 32, 1, 32, mask.as_ptr(), pixels.as_ptr()),
+            ..std::mem::zeroed()
+        };
+        let tip = wide("Jarvis");
+        data.szTip[..tip.len()].copy_from_slice(&tip);
+        if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
+            bail!("Windows ikonu nepřidal");
+        }
+        // Jednou za sekundu se zkontroluje, zda uživatel neupravil soubor.
+        SetTimer(hwnd, 1, 1000, None);
+
+        let mut last_error = String::new();
+        let mut msg = std::mem::zeroed();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            match msg.message {
+                WM_TIMER => match store.reload() {
+                    Ok(changed) => {
+                        last_error.clear();
+                        if changed {
+                            hud.set(State::Done, "Nastavení načteno");
+                        }
+                    }
+                    Err(e) => {
+                        let text = format!("{e:#}");
+                        if text != last_error {
+                            eprintln!("! {text}");
+                            hud.set(State::Error, "V souboru s nastavením je chyba");
+                            last_error = text;
+                        }
+                    }
+                },
+                ADD_AGAIN => {
+                    Shell_NotifyIconW(NIM_ADD, &data);
+                }
+                OPEN_MENU => match choose(hwnd, &menu(&store.get())) {
+                    None => {}
+                    Some(Command::Quit) => {
+                        Shell_NotifyIconW(NIM_DELETE, &data);
+                        let _ = inputs.send(Input::Quit);
+                        return Ok(());
+                    }
+                    Some(Command::NewConversation) => {
+                        let _ = inputs.send(Input::NewConversation);
+                    }
+                    Some(Command::OpenFile) => {
+                        if let Some(path) = store.path() {
+                            // Poznámkový blok je vždy po ruce, .toml často nemá přiřazený program.
+                            let file =
+                                wide(&format!("\"{}\"", std::path::absolute(path)?.display()));
+                            ShellExecuteW(
+                                null_mut(),
+                                null(),
+                                wide("notepad.exe").as_ptr(),
+                                file.as_ptr(),
+                                null(),
+                                SW_SHOWNORMAL,
+                            );
+                        }
+                    }
+                    Some(command) => match store.change(|s| apply(&command, s)) {
+                        Ok(()) => hud.set(State::Done, "Nastavení uloženo"),
+                        Err(e) => {
+                            eprintln!("! {e:#}");
+                            hud.set(State::Error, "Nastavení nejde uložit");
+                        }
+                    },
+                },
+                _ => {
+                    DispatchMessageW(&msg);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Ukáže nabídku u kurzoru a počká na volbu.
+unsafe fn choose(hwnd: HWND, items: &[Item]) -> Option<Command> {
+    unsafe fn fill(menu: HMENU, items: &[Item], commands: &mut Vec<Command>) {
+        // SAFETY: nabídka je platná a texty žijí po dobu volání, Windows si je kopíruje.
+        unsafe {
+            for item in items {
+                match item {
+                    Item::Line => AppendMenuW(menu, MF_SEPARATOR, 0, null()),
+                    Item::Label(text) => {
+                        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(text).as_ptr())
+                    }
+                    Item::Entry {
+                        text,
+                        checked,
+                        command,
+                    } => {
+                        commands.push(command.clone());
+                        let flags = MF_STRING | if *checked { MF_CHECKED } else { 0 };
+                        AppendMenuW(menu, flags, commands.len(), wide(text).as_ptr())
+                    }
+                    Item::Sub { text, items } => {
+                        let sub = CreatePopupMenu();
+                        fill(sub, items, commands);
+                        AppendMenuW(
+                            menu,
+                            MF_STRING | MF_POPUP,
+                            sub as usize,
+                            wide(text).as_ptr(),
+                        )
+                    }
+                };
+            }
+        }
+    }
+    let mut commands = Vec::new();
+    // SAFETY: hwnd patří tomuto vláknu, podnabídky se uvolní spolu s hlavní nabídkou.
+    let picked = unsafe {
+        let menu = CreatePopupMenu();
+        fill(menu, items, &mut commands);
+        let mut at = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut at);
+        // Bez toho by nabídka po kliknutí jinam nezmizela.
+        SetForegroundWindow(hwnd);
+        let picked = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+            at.x,
+            at.y,
+            0,
+            hwnd,
+            null(),
+        );
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        DestroyMenu(menu);
+        picked
+    };
+    commands
+        .into_iter()
+        .nth(usize::try_from(picked).ok()?.checked_sub(1)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entries(items: &[Item]) -> Vec<(bool, Command)> {
+        items
+            .iter()
+            .flat_map(|i| match i {
+                Item::Entry {
+                    checked, command, ..
+                } => vec![(*checked, command.clone())],
+                Item::Sub { items, .. } => entries(items),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    /// Každá volba po použití platí, jde uložit a v nabídce je zaškrtnutá.
+    #[test]
+    fn every_choice_is_applied_and_checked() {
+        for (checked, command) in entries(&menu(&Settings::default())) {
+            let store = Store::in_memory();
+            store.change(|s| apply(&command, s)).unwrap();
+            let after = entries(&menu(&store.get()))
+                .into_iter()
+                .find(|(_, c)| *c == command)
+                .unwrap()
+                .0;
+            match command {
+                Command::ToggleVoice | Command::ToggleHud | Command::ToggleText => {
+                    assert_ne!(checked, after)
+                }
+                Command::NewConversation | Command::OpenFile | Command::Quit => assert!(!after),
+                _ => assert!(after, "{command:?}"),
+            }
+        }
+    }
+}

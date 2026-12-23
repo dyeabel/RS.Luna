@@ -1,22 +1,24 @@
-use std::{
-    io::{BufRead, Write},
-    path::PathBuf,
-    thread::sleep,
-    time::{Duration, Instant},
-};
+mod game;
 
-use anyhow::{Result, bail};
+use std::{path::PathBuf, sync::Arc};
+
+use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 use jarvis::{
-    engine::{Engine, Outcome},
+    assistant::{Assistant, read_lines, read_voice},
+    brain::{self, Brain},
+    device,
     hex::Hex,
-    input::{PushToTalk, Sent, foreground_process, send_to_game},
-    keys::parse_key,
-    matcher::Intent,
+    hud::{Hud, State},
+    memory::Memory,
     profile::Profile,
+    settings::Store,
+    speech::Speaker,
+    tools::Tools,
+    tray,
 };
 
-/// Jarvis: hlasové povely pro hry (prototyp)
+/// Jarvis: hlasový asistent a povely pro hry
 #[derive(Parser)]
 struct Cli {
     #[command(subcommand)]
@@ -25,59 +27,53 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Zkontroluje profil a vypíše povely
-    Zkontroluj { profil: PathBuf },
-    /// Povely psané na klávesnici, bez mikrofonu
+    /// Asistent: rozhovor, ovládání počítače a paměť
+    Asistent(Assist),
+    /// Hra: poslouchá přes Hex, dokud držíte klávesu
+    Poslouchej(game::Listen),
+    /// Hra: povely psané na klávesnici, bez mikrofonu
     Text {
         profil: PathBuf,
         /// Opravdu stisknout klávesy; po každém povelu počká, až přepnete do hry
         #[arg(long)]
         stiskni: bool,
     },
-    /// Přidá fráze z profilu do slovníku Hexu, aby je líp rozpoznal
+    /// Hra: zkontroluje profil a vypíše povely
+    Zkontroluj { profil: PathBuf },
+    /// Hra: přidá fráze z profilu do slovníku Hexu, aby je líp rozpoznal
     Slovnik {
         profil: PathBuf,
         /// Cesta k hex.com, pokud ho Jarvis nenajde sám
         #[arg(long)]
         hex: Option<PathBuf>,
     },
-    /// Poslouchá přes Hex, dokud držíte klávesu
-    Poslouchej(Listen),
 }
 
 #[derive(Args)]
-struct Listen {
-    profil: PathBuf,
-    /// Klávesa, kterou držíte při mluvení. V Hexu ani ve hře nesmí dělat nic jiného.
-    #[arg(long, default_value = "RCtrl")]
-    klavesa: String,
-    /// Jen vypisovat, nic nestisknout
+struct Assist {
+    /// Psát místo mluvení
     #[arg(long)]
-    nanecisto: bool,
+    text: bool,
+    /// Odpovědi jen vypisovat, nečíst nahlas
+    #[arg(long)]
+    potichu: bool,
+    /// Bez ukazatele v rohu obrazovky
+    #[arg(long)]
+    bez_hudu: bool,
+    /// Složka s nastavením a pamětí asistenta
+    #[arg(long, default_value = "data")]
+    data: PathBuf,
     /// Cesta k hex.com, pokud ho Jarvis nenajde sám
     #[arg(long)]
     hex: Option<PathBuf>,
 }
 
-#[derive(Clone, Copy)]
-enum Mode {
-    DryRun,
-    Send,
-    /// Povel přišel z terminálu, takže hra ještě není v popředí.
-    WaitForGame,
-}
-
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Cmd::Zkontroluj { profil } => print_profile(&Profile::load(&profil)?),
-        Cmd::Text { profil, stiskni } => text_loop(
-            profil,
-            if stiskni {
-                Mode::WaitForGame
-            } else {
-                Mode::DryRun
-            },
-        )?,
+        Cmd::Asistent(args) => assistant(args)?,
+        Cmd::Poslouchej(args) => game::listen(args)?,
+        Cmd::Text { profil, stiskni } => game::text(&profil, stiskni)?,
+        Cmd::Zkontroluj { profil } => game::print_profile(&Profile::load(&profil)?),
         Cmd::Slovnik { profil, hex } => {
             let terms = Profile::load(&profil)?.vocabulary();
             Hex::new(hex).teach(&terms)?;
@@ -86,159 +82,69 @@ fn main() -> Result<()> {
                 terms.len()
             );
         }
-        Cmd::Poslouchej(args) => listen(args)?,
     }
     Ok(())
 }
 
-fn print_profile(profile: &Profile) {
-    println!("{} (okno: {})", profile.name, profile.processes.join(", "));
-    for a in &profile.actions {
-        let phrases: Vec<_> = a.phrases.iter().map(|p| p.text.as_str()).collect();
-        let confirm = if a.confirm { "  [s potvrzením]" } else { "" };
-        println!(
-            "  {:<16} {:<14} {}{confirm}",
-            a.label,
-            a.keys_text,
-            phrases.join(" | ")
-        );
-    }
-}
+fn assistant(args: Assist) -> Result<()> {
+    let store = Store::open(&args.data.join("nastaveni.toml"))?;
+    let memory = Memory::open(args.data.join("pamet.txt"))?;
+    let tools = Arc::new(Tools::new(Box::new(device::Windows), memory));
+    let apps = Arc::clone(&tools);
+    std::thread::spawn(move || apps.load_apps());
 
-fn text_loop(path: PathBuf, mode: Mode) -> Result<()> {
-    let mut engine = Engine::new(Profile::load(&path)?);
-    print_profile(&engine.profile);
-    println!("\nPište povely, konec je Ctrl+C.");
-    let mut lines = std::io::stdin().lock().lines();
-    loop {
-        print!("> ");
-        std::io::stdout().flush()?;
-        let Some(line) = lines.next() else {
-            return Ok(());
-        };
-        run_command(&mut engine, &line?, mode);
-    }
-}
-
-fn listen(args: Listen) -> Result<()> {
-    let mut engine = Engine::new(Profile::load(&args.profil)?);
-    let key = parse_key(&args.klavesa)?;
-    // Držená klávesa by se s kombinací smíchala, nebo by povel sám spustil nahrávání.
-    if let Some(a) = engine
-        .profile
-        .actions
-        .iter()
-        .find(|a| a.keys.contains(&key))
-    {
-        bail!(
-            "klávesu {} používá povel „{}“, zvolte jinou přes --klavesa",
-            args.klavesa,
-            a.label
-        );
-    }
-    let ptt = PushToTalk::new(key)?;
-    let hex = Hex::new(args.hex);
-    hex.check()?;
-
-    print_profile(&engine.profile);
-    println!("\nDržte {} a mluvte. Konec je Ctrl+C.", args.klavesa);
-    let mode = if args.nanecisto {
-        Mode::DryRun
-    } else {
-        Mode::Send
+    let client = anthropic::Client::from_env();
+    let brain = match client.clone() {
+        Ok(client) => Some(Brain::new(client, store.clone(), Arc::clone(&tools))),
+        Err(e) => {
+            println!("! přihlášení ke Claude je špatně nastavené: {e}");
+            None
+        }
     };
-    loop {
-        wait_until(|| ptt.is_down());
-        if let Err(e) = hex.start() {
-            println!("! {e:#}");
-            wait_until(|| !ptt.is_down());
-            continue;
-        }
-        println!("● poslouchám");
-        wait_until(|| !ptt.is_down());
-
-        let released = Instant::now();
-        match hex.stop() {
-            Ok(Some(text)) => {
-                println!("„{text}“ (přepis {} ms)", released.elapsed().as_millis());
-                run_command(&mut engine, &text, mode);
-            }
-            Ok(None) => println!("  nic jsem neslyšel"),
-            Err(e) => println!("! {e:#}"),
-        }
+    let speaker = if args.potichu {
+        None
+    } else {
+        Speaker::start(store.clone())
+            .inspect_err(|e| println!("! hlas nefunguje: {e:#}"))
+            .ok()
+    };
+    // Vstup se ověří dřív, než se objeví HUD, který by tvrdil, že je Jarvis připravený.
+    let (tx, inputs) = tokio::sync::mpsc::unbounded_channel();
+    if args.text {
+        println!("Pište, konec je Ctrl+Z a Enter.");
+        read_lines(tx.clone());
+    } else {
+        let hex = Hex::new(args.hex);
+        hex.check()?;
+        println!(
+            "Držte {} a mluvte, stiskem Jarvise i přerušíte. Konec je Ctrl+C.",
+            store.get().klavesa
+        );
+        read_voice(hex, store.clone(), tx.clone());
     }
-}
-
-fn wait_until(condition: impl Fn() -> bool) {
-    while !condition() {
-        sleep(Duration::from_millis(10));
-    }
-}
-
-fn run_command(engine: &mut Engine, text: &str, mode: Mode) {
-    let outcome = engine.handle(text, Instant::now());
-    let label = |i: usize| engine.profile.actions[i].label.as_str();
-    match outcome {
-        Outcome::Press(plan) => {
-            let a = &engine.profile.actions[plan.action];
-            let what = format!("{} [{}]", a.label, a.keys_text);
-            if matches!(mode, Mode::WaitForGame) {
-                println!("  přepněte do hry (10 s)…");
-                let deadline = Instant::now() + Duration::from_secs(10);
-                wait_until(|| {
-                    Instant::now() > deadline
-                        || foreground_process()
-                            .is_some_and(|p| engine.profile.processes.contains(&p))
-                });
-            }
-            let sent = match mode {
-                Mode::DryRun => Ok(Sent::Yes),
-                _ => send_to_game(&engine.profile, &a.keys, a.hold_ms),
-            };
-            match sent {
-                Ok(Sent::Yes) => {
-                    let note = if matches!(mode, Mode::DryRun) {
-                        " (nanečisto)"
-                    } else {
-                        ""
-                    };
-                    println!("✔ {what}{note}");
-                    engine.done(&plan);
+    println!("Nastavení je v nabídce ikony Jarvise u hodin.");
+    let hud = if args.bez_hudu {
+        Hud::off()
+    } else {
+        Hud::start(store.clone())
+    };
+    tray::start(store.clone(), hud.clone(), tx);
+    tokio::runtime::Runtime::new()?.block_on(async {
+        if let Ok(client) = client {
+            let (hud, model) = (hud.clone(), store.get().model);
+            tokio::spawn(async move {
+                match brain::check(&client, &model).await {
+                    Ok(()) => {
+                        println!("Claude je připojený ({model}).");
+                        hud.set(State::Done, "Jarvis je připravený");
+                    }
+                    Err(e) => {
+                        println!("! {e}\n  Místní povely fungují i bez něj.");
+                        hud.set(State::Error, &e.to_string());
+                    }
                 }
-                Ok(Sent::WrongWindow(w)) => {
-                    println!("✘ {what}: v popředí není hra, ale „{w}“. Nic jsem nestiskl.")
-                }
-                Err(e) => println!("✘ {what}: {e:#}"),
-            }
+            });
         }
-        Outcome::AlreadySet { action, on } => println!(
-            "= {}: stav už je „{}“. Pokud ne, řekněte povel se slovem „znovu“.",
-            label(action),
-            if on { "zapnuto" } else { "vypnuto" }
-        ),
-        Outcome::NeedsConfirmation { action } => {
-            println!(
-                "? {}: opravdu? Řekněte „ano“ nebo „potvrzuji“ (8 s).",
-                label(action)
-            )
-        }
-        Outcome::Cancelled => println!("  dobře, nic nedělám"),
-        Outcome::Unsure(candidates) => {
-            println!("? nejsem si jistý. Mysleli jste:");
-            for c in candidates {
-                let direction = match c.intent {
-                    Intent::On => ", zapnout",
-                    Intent::Off => ", vypnout",
-                    Intent::Press => "",
-                };
-                println!(
-                    "    „{}“ ({}{direction}, shoda {:.0} %)",
-                    c.phrase,
-                    label(c.action),
-                    c.score * 100.0
-                );
-            }
-        }
-        Outcome::Unknown => println!("  takový povel neznám"),
-    }
+        Assistant::new(tools, brain, speaker, hud).run(inputs).await
+    })
 }

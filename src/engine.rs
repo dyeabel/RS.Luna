@@ -92,7 +92,7 @@ impl Engine {
     }
 }
 
-fn is_confirmation(text: &str) -> bool {
+pub fn is_confirmation(text: &str) -> bool {
     let words = normalize(text);
     !words.is_empty()
         // Přepis plete koncovky (potvrzuji/potvrzuje), „nepotvrzuji“ ale neprojde.

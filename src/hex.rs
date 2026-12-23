@@ -3,7 +3,7 @@
 //! `hex dictation stop --print` vrátí přepis na stdout místo vložení do okna.
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Output},
     thread::sleep,
     time::Duration,
@@ -16,6 +16,8 @@ use crate::input::PushToTalk;
 pub enum Voice {
     /// Uživatel stiskl klávesu a začíná mluvit.
     KeyDown,
+    /// Zaznělo jen „Jarvisi“, povel teprve přijde.
+    Called,
     Transcribing,
     Text(String),
     Silence,
@@ -57,6 +59,7 @@ pub fn listen(hex: &Hex, key: impl Fn() -> Option<PushToTalk>, mut on: impl FnMu
     }
 }
 
+#[derive(Clone)]
 pub struct Hex {
     exe: PathBuf,
 }
@@ -88,6 +91,30 @@ impl Hex {
     /// Ukončí nahrávání a vrátí přepis. `None`, když nebyla slyšet řeč.
     pub fn stop(&self) -> Result<Option<String>> {
         let out = self.run(&["dictation", "stop", "--print"])?;
+        if out.status.code() == Some(4) {
+            return Ok(None);
+        }
+        ok(&out)?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        Ok((!text.is_empty()).then_some(text))
+    }
+
+    /// Nahrává nebo přepisuje právě něco pro jinou aplikaci?
+    pub fn is_busy(&self) -> bool {
+        let status = self
+            .run(&["status", "--json"])
+            .ok()
+            .and_then(|out| serde_json::from_slice::<serde_json::Value>(&out.stdout).ok());
+        status.is_some_and(|s| s["capture"]["state"] != "idle" || s["capture"]["pending_jobs"] != 0)
+    }
+
+    /// Přepíše zvukový soubor. `None`, když v něm není řeč.
+    pub fn transcribe(&self, file: &Path) -> Result<Option<String>> {
+        let out = Command::new(&self.exe)
+            .args(["transcribe", "--language", "cs"])
+            .arg(file)
+            .output()
+            .context("Hex nejde spustit")?;
         if out.status.code() == Some(4) {
             return Ok(None);
         }

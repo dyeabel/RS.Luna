@@ -9,7 +9,7 @@ use jarvis::{
     brain::{self, Brain},
     device,
     games::Games,
-    hex::Hex,
+    hex::{Hex, Voice},
     hud::{Hud, State},
     input::is_fullscreen,
     memory::Memory,
@@ -21,6 +21,7 @@ use jarvis::{
     spending::Spending,
     tools::Tools,
     tray,
+    wake::{self, Ear},
 };
 
 /// Jarvis: hlasový asistent a povely pro hry
@@ -48,6 +49,8 @@ enum Cmd {
         #[arg(long, default_value = "data")]
         data: PathBuf,
     },
+    /// Ukáže, co by poslech na oslovení slyšel v nahrávkách WAV (16 bitů, mono)
+    Usi { soubory: Vec<PathBuf> },
     /// Hra: poslouchá přes Hex, dokud držíte klávesu
     Poslouchej(game::Listen),
     /// Hra: povely psané na klávesnici, bez mikrofonu
@@ -111,6 +114,28 @@ fn main() -> Result<()> {
             let store = Store::open(&data.join("nastaveni.toml"))?;
             std::fs::write(soubor, speech::to_wav(&store, &text)?)?;
         }
+        Cmd::Usi { soubory } => {
+            for file in soubory {
+                let data = std::fs::read(&file)?;
+                anyhow::ensure!(data.len() > 44, "{} není WAV", file.display());
+                let rate = u32::from_le_bytes(data[24..28].try_into()?);
+                let samples: Vec<f32> = data[44..]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0)
+                    .collect();
+                println!("{}", file.display());
+                wake::replay(Hex::new(None), &samples, rate, |v| {
+                    match v {
+                        Voice::Called => println!("  oslovení, čeká na povel"),
+                        Voice::Text(text) => println!("  povel: {text}"),
+                        _ => {}
+                    }
+                    true
+                });
+            }
+        }
         Cmd::Poslouchej(args) => game::listen(args)?,
         Cmd::Text { profil, stiskni } => game::text(&profil, stiskni)?,
         Cmd::Zkontroluj { profil } => game::print_profile(&Profile::load(&profil)?),
@@ -164,6 +189,7 @@ fn assistant(args: Assist) -> Result<()> {
             .ok()
     };
     // Vstup se ověří dřív, než se objeví HUD, který by tvrdil, že je Jarvis připravený.
+    let ear = Ear::default();
     let (tx, inputs) = tokio::sync::mpsc::unbounded_channel();
     if args.text {
         println!("Pište, konec je Ctrl+Z a Enter.");
@@ -171,11 +197,15 @@ fn assistant(args: Assist) -> Result<()> {
     } else {
         let hex = Hex::new(args.hex);
         hex.check()?;
+        let s = store.get();
+        if s.poslouchat_osloveni {
+            println!("Řekněte „Jarvisi“ a povel. Mikrofon zpracovává jen tento počítač.");
+        }
         println!(
-            "Držte {} a mluvte, stiskem Jarvise i přerušíte. Konec je Ctrl+C.",
-            store.get().klavesa
+            "Držet a mluvit jde i s {}, stiskem Jarvise přerušíte. Konec je Ctrl+C.",
+            s.klavesa
         );
-        read_voice(hex, store.clone(), tx.clone());
+        read_voice(hex, store.clone(), ear.clone(), tx.clone());
     }
     println!("Nastavení je v nabídce ikony Jarvise u hodin.");
     let hud = if args.bez_hudu {
@@ -210,8 +240,9 @@ fn assistant(args: Assist) -> Result<()> {
                 }
             });
         }
-        Assistant::new(tools, brain, speaker, hud, store, spending, router, games)
-            .run(inputs)
-            .await
+        let mut assistant =
+            Assistant::new(tools, brain, speaker, hud, store, spending, router, games);
+        assistant.ear = ear;
+        assistant.run(inputs).await
     })
 }

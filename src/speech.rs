@@ -16,7 +16,7 @@ use anyhow::{Result, anyhow, bail};
 use crate::{
     settings::{Settings, Store, WINDOWS_VOICE},
     spoken::in_words,
-    supertonic::Supertonic,
+    supertonic::{Supertonic, wav},
 };
 
 #[derive(Default)]
@@ -37,6 +37,19 @@ pub struct Speaker {
 /// Namluví text do WAV stejně, jako by ho řekl Jarvis.
 pub fn to_wav(store: &Store, text: &str) -> Result<Vec<u8>> {
     Voices::new().synthesize(text, &store.get())
+}
+
+/// Tiché pípnutí: Jarvis slyšel své jméno a čeká na povel.
+pub fn chime() {
+    let rate = 44100;
+    let samples: Vec<f32> = (0..rate / 8)
+        .map(|i| {
+            let t = i as f32 / rate as f32;
+            let fade = (t * 80.0).min(1.0) * (1.0 - t * 8.0).max(0.0);
+            (t * 880.0 * std::f32::consts::TAU).sin() * fade * 0.15
+        })
+        .collect();
+    thread::spawn(move || os::play(&wav(&samples, rate), || true));
 }
 
 /// Hlas podle nastavení. Když neuronový hlas selže, promluví ten z Windows.

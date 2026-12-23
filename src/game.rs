@@ -116,7 +116,7 @@ pub fn listen(args: Listen) -> Result<()> {
         || PushToTalk::new(key).ok(),
         |voice| {
             let (state, shown) = match voice {
-                Voice::KeyDown => (State::Listening, String::new()),
+                Voice::KeyDown | Voice::Called => (State::Listening, String::new()),
                 Voice::Transcribing => (State::Working, String::new()),
                 Voice::Text(text) => {
                     println!("„{text}“");

@@ -152,6 +152,18 @@ pub fn louder(text: &str) -> Option<bool> {
     (up != down).then_some(up)
 }
 
+/// Chce uživatel něco zavřít nebo odstranit? Model si to občas splete s otevřením.
+pub fn is_closing(text: &str) -> bool {
+    normalize(text).iter().any(|w| {
+        [
+            "ukonc", "zavr", "zavir", "vipn", "vipin", "zastav", "odinstal", "odstran", "smaz",
+            "maz", "zabij", "sesti", "zrus",
+        ]
+        .iter()
+        .any(|v| w.starts_with(v))
+    })
+}
+
 /// Mluví věta o době („za deset minut“), a ne o hodině na ciferníku („v osm“)?
 pub fn is_duration(text: &str) -> bool {
     let words = normalize(text);
@@ -179,6 +191,19 @@ mod tests {
         ] {
             assert_eq!(louder(text), up, "{text}");
         }
+    }
+
+    #[test]
+    fn closing_is_not_opening() {
+        for text in [
+            "ukonči steam",
+            "zavři word",
+            "Vypni Spotify",
+            "odinstaluj hru",
+        ] {
+            assert!(is_closing(text), "{text}");
+        }
+        assert!(!is_closing("otevři steam"));
     }
 
     #[test]

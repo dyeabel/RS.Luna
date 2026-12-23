@@ -33,3 +33,4 @@ pub mod timers;
 pub mod tools;
 #[cfg(windows)]
 pub mod tray;
+pub mod wake;

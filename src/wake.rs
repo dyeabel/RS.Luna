@@ -1,0 +1,614 @@
+//! Poslech na oslovení „Jarvisi“ bez držení klávesy.
+//!
+//! Zvuk z mikrofonu se dělí na promluvy podle hlasitosti a každou přepíše Hex
+//! na tomto počítači. Bez oslovení se přepis hned zahodí, nikam se neukládá ani
+//! neposílá. Výjimkou je chvíle po otázce od Jarvise, kdy stačí odpovědět.
+
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+use crate::{
+    hex::{Hex, Voice},
+    matcher::normalize,
+    settings::Store,
+    supertonic::wav,
+};
+
+const FRAME: f32 = 0.03;
+/// Ticho, kterým promluva končí.
+const PAUSE: f32 = 0.7;
+/// Kratší zvuk je klepnutí nebo kašel.
+const SHORTEST: f32 = 0.25;
+const LONGEST: f32 = 15.0;
+/// Kus zvuku před první hlasitou chvílí, ať se neusekne začátek slova.
+const BEFORE: f32 = 0.35;
+/// Tišší zvuk se nebere jako řeč ani v úplném tichu.
+const QUIET: f32 = 0.004;
+/// Jak dlouho se po samotném „Jarvisi“ čeká na povel.
+const AFTER_CALL: Duration = Duration::from_secs(8);
+
+/// Co ví asistent a potřebuje vědět i poslech.
+#[derive(Clone, Default)]
+pub struct Ear(Arc<Shared>);
+
+#[derive(Default)]
+struct Shared {
+    /// Jarvis se na něco zeptal, odpověď nemusí začínat oslovením.
+    expecting: AtomicBool,
+    /// Jarvis právě mluví a mikrofon ho může slyšet.
+    speaking: AtomicBool,
+    /// Kdy uživatel držel klávesu. Tu větu vyřizuje Hex sám.
+    key: Mutex<Option<(Instant, Option<Instant>)>>,
+}
+
+impl Ear {
+    pub fn update(&self, expecting: bool, speaking: bool) {
+        self.0.expecting.store(expecting, Ordering::Relaxed);
+        self.0.speaking.store(speaking, Ordering::Relaxed);
+    }
+
+    pub fn key(&self, down: bool) {
+        let mut key = self.0.key.lock().unwrap();
+        let now = Instant::now();
+        *key = match *key {
+            Some((since, _)) if !down => Some((since, Some(now))),
+            _ => Some((now, None)),
+        };
+    }
+
+    fn key_was_down(&self, since: Instant) -> bool {
+        self.0
+            .key
+            .lock()
+            .unwrap()
+            .is_some_and(|(_, up)| up.is_none_or(|up| up + Duration::from_millis(300) > since))
+    }
+}
+
+/// Rozdělí proud zvuku na promluvy.
+pub struct Segmenter {
+    rate: f32,
+    frame: Vec<f32>,
+    before: VecDeque<f32>,
+    speech: Vec<f32>,
+    /// Odhad hluku v místnosti.
+    noise: f32,
+    loud: f32,
+    silent: f32,
+    active: bool,
+}
+
+impl Segmenter {
+    pub fn new(rate: u32) -> Self {
+        Self {
+            rate: rate as f32,
+            frame: Vec::new(),
+            before: VecDeque::new(),
+            speech: Vec::new(),
+            noise: QUIET,
+            loud: 0.0,
+            silent: 0.0,
+            active: false,
+        }
+    }
+
+    /// Vrátí promluvu, která právě skončila.
+    pub fn push(&mut self, samples: &[f32]) -> Option<Vec<f32>> {
+        let size = (self.rate * FRAME) as usize;
+        let mut done = None;
+        for &sample in samples {
+            self.frame.push(sample);
+            if self.frame.len() == size {
+                let frame = std::mem::take(&mut self.frame);
+                done = self.step(&frame).or(done);
+            }
+        }
+        done
+    }
+
+    fn step(&mut self, frame: &[f32]) -> Option<Vec<f32>> {
+        let level = (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
+        let is_loud = level > QUIET.max(self.noise * 3.0);
+        // Hluk klesá rychle a roste pomalu, takže ho řeč s pauzami nezvedne.
+        self.noise = if level < self.noise {
+            self.noise * 0.7 + level * 0.3
+        } else {
+            (self.noise * 1.002).max(1e-5)
+        };
+        if !self.active {
+            self.before.extend(frame);
+            let keep = (self.rate * BEFORE) as usize;
+            self.before.drain(..self.before.len().saturating_sub(keep));
+            if !is_loud {
+                return None;
+            }
+            self.active = true;
+            self.speech.extend(self.before.drain(..));
+            (self.loud, self.silent) = (FRAME, 0.0);
+            return None;
+        }
+        self.speech.extend(frame);
+        if is_loud {
+            self.loud += FRAME;
+            self.silent = 0.0;
+        } else {
+            self.silent += FRAME;
+        }
+        if self.silent >= PAUSE || self.speech.len() as f32 > LONGEST * self.rate {
+            return self.cut();
+        }
+        None
+    }
+
+    /// Ukončí rozdělanou promluvu, i když ještě neskončila.
+    pub fn cut(&mut self) -> Option<Vec<f32>> {
+        self.active = false;
+        let speech = std::mem::take(&mut self.speech);
+        (self.loud >= SHORTEST).then_some(speech)
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+}
+
+/// Najde oslovení a vrátí, co se má udělat. Prázdný text znamená jen zavolání.
+///
+/// Přepis jméno komolí: „Žarvi si“, „Jarves“, „Hej jar, vy si otevři…“.
+pub fn addressed(text: &str) -> Option<String> {
+    // Oslovení může začínat kteroukoli větu promluvy.
+    let mut start = 0;
+    loop {
+        if let Some(rest) = after_name(&text[start..]) {
+            return Some(rest);
+        }
+        match text[start..].find(['.', '!', '?']) {
+            Some(end) if start + end + 1 < text.len() => start += end + 1,
+            _ => break,
+        }
+    }
+    // „Kolik je hodin, Jarvisi?“
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let (last, rest) = words.split_last()?;
+    (rest.len() <= 8 && !rest.is_empty() && distance(&letters(last)) == Some(0))
+        .then(|| rest.join(" ").trim_end_matches(',').to_string())
+}
+
+/// Slovo zhruba podle výslovnosti: „Jarvese“, „Yarvessy“ i „Ярвиси“ jsou „jarvisi“.
+fn letters(word: &str) -> String {
+    // Krátké slovo bez souvislostí přepíše Hex občas azbukou.
+    let latin: String = word
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'я' => "ja",
+            'а' => "a",
+            'р' => "r",
+            'в' => "v",
+            'и' | 'ы' | 'й' | 'е' | 'э' => "i",
+            'с' => "s",
+            'ж' => "z",
+            'д' => "d",
+            'х' => "h",
+            _ => "",
+        })
+        .collect();
+    let plain = if latin.is_empty() {
+        normalize(word).concat()
+    } else {
+        latin
+    };
+    let mut out = String::new();
+    for c in plain.chars() {
+        let c = if matches!(c, 'e' | 'y') { 'i' } else { c };
+        if !out.ends_with(c) {
+            out.push(c);
+        }
+    }
+    for (from, to) in [("ia", "ja"), ("dza", "ja"), ("dja", "ja"), ("za", "ja")] {
+        if let Some(rest) = out.strip_prefix(from) {
+            return format!("{to}{rest}");
+        }
+    }
+    out
+}
+
+/// Kolik písmen se liší od jména. `None`, když to jméno není.
+fn distance(letters: &str) -> Option<usize> {
+    // „Barvi si“ není Jarvis, přestože se liší jen prvním písmenem.
+    let name = ["hij", "hi", "i"]
+        .iter()
+        .find_map(|p| letters.strip_prefix(p).filter(|r| r.starts_with("ja")))
+        .or_else(|| letters.strip_prefix("hi").filter(|r| r.starts_with("ar")))
+        .unwrap_or(letters);
+    if !name.starts_with(['j', 'a', 'g', 'c']) {
+        return None;
+    }
+    ["jarvis", "jarvisi", "arvis"]
+        .iter()
+        .filter(|n| n.starts_with('j') || letters.starts_with("hi"))
+        .map(|n| strsim::osa_distance(name, n))
+        .min()
+        .filter(|d| *d <= 1)
+}
+
+fn after_name(sentence: &str) -> Option<String> {
+    let words: Vec<&str> = sentence.split_whitespace().collect();
+    let greeting = words.first().is_some_and(|w| {
+        [
+            "hej", "hei", "ahoj", "ok", "okej", "haló", "halo", "hele", "no", "tak",
+        ]
+        .contains(&w.to_lowercase().trim_matches(|c: char| !c.is_alphabetic()))
+    });
+    let from = usize::from(greeting);
+    // Jméno rozdělené až do tří slov. Přednost má nejpřesnější a nejdelší shoda.
+    let found = (1..=3)
+        .filter(|n| from + n <= words.len())
+        .filter_map(|n| {
+            let joined = words[from..from + n].concat();
+            // „Zařve si“ zní podobně, ale Hex by ř ve jméně nenapsal.
+            if joined.contains(['ř', 'Ř']) {
+                return None;
+            }
+            let distance = distance(&letters(&joined))?;
+            // „Zarvi to sem“: se Z na začátku musí zbytek jména sedět přesně.
+            (distance == 0 || !joined.to_lowercase().starts_with(['z', 'ž']))
+                .then_some((distance, n))
+        })
+        .min_by_key(|(d, n)| (*d, 3 - n));
+    let Some((_, length)) = found else {
+        // „Jarvisist lum zvuk“: jméno srostlé s povelem.
+        let word = words.get(from)?.to_lowercase();
+        let tail = word
+            .strip_prefix("jarvisi")
+            .or_else(|| word.strip_prefix("jarvis"))?;
+        let rest = words[from + 1..].join(" ");
+        return Some(format!("{tail}{rest}"));
+    };
+    let mut rest = &words[from + length..];
+    // „Jarvis si otevři“ je „Jarvisi, otevři“.
+    if rest
+        .first()
+        .is_some_and(|w| ["si", "i"].contains(&letters(w).as_str()))
+    {
+        rest = &rest[1..];
+    }
+    let rest = rest.join(" ");
+    Some(rest.trim_matches([',', ' ', '.', '!']).to_string())
+}
+
+/// Přepíše promluvu. Dočasný soubor hned zmizí.
+fn transcribe(hex: &Hex, speech: &[f32], rate: u32) -> anyhow::Result<Option<String>> {
+    struct Temporary(PathBuf);
+    impl Drop for Temporary {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let file =
+        Temporary(std::env::temp_dir().join(format!("jarvis-promluva-{}.wav", std::process::id())));
+    std::fs::write(&file.0, wav(speech, rate))?;
+    hex.transcribe(&file.0)
+}
+
+/// Rozhoduje, které promluvy patří Jarvisovi.
+struct Listener<F> {
+    hex: Hex,
+    ear: Ear,
+    on: F,
+    segments: Segmenter,
+    rate: u32,
+    since: Instant,
+    /// Zněl během promluvy hlas Jarvise?
+    echo: bool,
+    called: Option<Instant>,
+    last_error: String,
+    /// Vypisovat i to, co Jarvisovi nepatří. Jen pro zkoušení nahrávek.
+    verbose: bool,
+}
+
+impl<F: FnMut(Voice) -> bool> Listener<F> {
+    /// Vrátí `false`, když už nikdo neposlouchá.
+    fn feed(&mut self, samples: &[f32]) -> bool {
+        let speaking = self.ear.0.speaking.load(Ordering::Relaxed);
+        let was_active = self.segments.is_active();
+        let mut done = self.segments.push(samples);
+        // Jarvis domluvil: odpověď uživatele nesmí splynout s jeho hlasem.
+        if done.is_none() && self.echo && !speaking {
+            done = self.segments.cut();
+            if done.is_none() {
+                self.echo = false;
+            }
+        }
+        if self.segments.is_active() && !was_active {
+            self.since = Instant::now();
+            self.echo = speaking;
+        }
+        self.echo |= speaking && self.segments.is_active();
+        if let Some(speech) = done {
+            let echo = std::mem::take(&mut self.echo);
+            if !self.judge(&speech, echo) {
+                return false;
+            }
+        }
+        if self.called.is_some_and(|at| at.elapsed() > AFTER_CALL) && !self.segments.is_active() {
+            self.called = None;
+            return (self.on)(Voice::Silence);
+        }
+        true
+    }
+
+    fn judge(&mut self, speech: &[f32], echo: bool) -> bool {
+        if self.ear.key_was_down(self.since) || self.hex.is_busy() {
+            return true;
+        }
+        let text = match transcribe(&self.hex, speech, self.rate) {
+            Ok(Some(text)) => text,
+            Ok(None) => return true,
+            Err(e) => {
+                let error = format!("{e:#}");
+                if error != self.last_error {
+                    eprintln!("! poslech: {error}");
+                    self.last_error = error;
+                }
+                return true;
+            }
+        };
+        self.last_error.clear();
+        let expected = self.called.is_some() || self.ear.0.expecting.load(Ordering::Relaxed);
+        let heard = match addressed(&text) {
+            Some(rest) => rest,
+            // Vlastní hlas z reproduktorů nesmí nic povolit ani odpovědět.
+            None if expected && !echo => text,
+            None => {
+                if self.verbose {
+                    println!("  (nechává být: {text})");
+                }
+                return true;
+            }
+        };
+        if heard.is_empty() {
+            self.called = Some(Instant::now());
+            return (self.on)(Voice::Called);
+        }
+        self.called = None;
+        (self.on)(Voice::KeyDown) && (self.on)(Voice::Text(heard))
+    }
+}
+
+/// Co by poslech udělal s nahrávkou. Pro vyzkoušení bez mikrofonu.
+pub fn replay(hex: Hex, samples: &[f32], rate: u32, on: impl FnMut(Voice) -> bool) {
+    let mut listener = Listener {
+        hex,
+        ear: Ear::default(),
+        on,
+        segments: Segmenter::new(rate),
+        rate,
+        since: Instant::now(),
+        echo: false,
+        called: None,
+        last_error: String::new(),
+        verbose: true,
+    };
+    for part in samples.chunks(rate as usize / 100) {
+        listener.feed(part);
+    }
+    listener.feed(&vec![0.0; rate as usize]);
+}
+
+/// Poslouchá, dokud `on` nevrátí `false`. Mikrofon drží jen se zapnutým nastavením.
+#[cfg(windows)]
+pub fn listen(hex: &Hex, store: &Store, ear: &Ear, mut on: impl FnMut(Voice) -> bool) {
+    let mut last_error = String::new();
+    loop {
+        if store.get().poslouchat_osloveni {
+            match microphone() {
+                Ok((stream, rate, sound)) => {
+                    last_error.clear();
+                    let mut listener = Listener {
+                        hex: hex.clone(),
+                        ear: ear.clone(),
+                        on: &mut on,
+                        segments: Segmenter::new(rate),
+                        rate,
+                        since: Instant::now(),
+                        echo: false,
+                        called: None,
+                        last_error: String::new(),
+                        verbose: false,
+                    };
+                    // Kanál se zavře, když mikrofon zmizí.
+                    while store.get().poslouchat_osloveni {
+                        match sound.recv_timeout(Duration::from_secs(3)) {
+                            Ok(samples) if listener.feed(&samples) => {}
+                            Ok(_) => return,
+                            Err(_) => break,
+                        }
+                    }
+                    drop(stream);
+                }
+                Err(e) => {
+                    let error = format!("{e:#}");
+                    if error != last_error {
+                        eprintln!("! mikrofon pro oslovení: {error}");
+                        last_error = error;
+                    }
+                    std::thread::sleep(Duration::from_secs(3));
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+#[cfg(not(windows))]
+pub fn listen(_: &Hex, _: &Store, _: &Ear, _: impl FnMut(Voice) -> bool) {}
+
+#[cfg(windows)]
+fn microphone() -> anyhow::Result<(cpal::Stream, u32, mpsc::Receiver<Vec<f32>>)> {
+    use anyhow::{Context, bail};
+    use cpal::{
+        ErrorKind, FromSample, SampleFormat, SizedSample,
+        traits::{DeviceTrait, HostTrait, StreamTrait},
+    };
+
+    fn open<T: SizedSample>(
+        device: &cpal::Device,
+        config: cpal::StreamConfig,
+    ) -> anyhow::Result<(cpal::Stream, mpsc::Receiver<Vec<f32>>)>
+    where
+        f32: FromSample<T>,
+    {
+        let (sound, sounds) = mpsc::channel();
+        let sound = Arc::new(Mutex::new(Some(sound)));
+        let (sender, channels) = (Arc::clone(&sound), usize::from(config.channels));
+        let stream = device.build_input_stream(
+            config,
+            move |data: &[T], _: &_| {
+                let mono = data
+                    .chunks(channels)
+                    .map(|c| c.iter().map(|s| f32::from_sample_(*s)).sum::<f32>() / channels as f32)
+                    .collect();
+                if let Some(sound) = &*sender.lock().unwrap() {
+                    let _ = sound.send(mono);
+                }
+            },
+            move |e: cpal::Error| {
+                if !matches!(e.kind(), ErrorKind::Xrun | ErrorKind::RealtimeDenied) {
+                    sound.lock().unwrap().take();
+                }
+            },
+            None,
+        )?;
+        Ok((stream, sounds))
+    }
+
+    let device = cpal::default_host()
+        .default_input_device()
+        .context("žádný není připojený")?;
+    let supported = device.default_input_config()?;
+    let (format, config) = (supported.sample_format(), supported.config());
+    let rate = config.sample_rate;
+    let (stream, sounds) = match format {
+        SampleFormat::F32 => open::<f32>(&device, config)?,
+        SampleFormat::I16 => open::<i16>(&device, config)?,
+        SampleFormat::I32 => open::<i32>(&device, config)?,
+        other => bail!("neznámý formát zvuku {other}"),
+    };
+    stream.play()?;
+    Ok((stream, rate, sounds))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn name_is_found_even_when_garbled() {
+        for (text, rest) in [
+            ("Jarvisi, kolik je hodin?", "kolik je hodin?"),
+            ("Jarvis, je kolik je hodin?", "je kolik je hodin?"),
+            ("Žarvi si kolik je hodin.", "kolik je hodin"),
+            ("Hej jar, vy si otevři kalkulačku.", "otevři kalkulačku"),
+            ("Hej Jarvis si otevři kalkulačku.", "otevři kalkulačku"),
+            ("Džarvisi, zesil!", "zesil"),
+            ("Jarves", ""),
+            ("Jarvisi.", ""),
+            ("Jar vessy.", ""),
+            ("Jarve se.", ""),
+            ("Ярвесе.", ""),
+            ("Yarves.", ""),
+            ("Hejarvis jest slum zvuk.", "jest slum zvuk"),
+            ("Hei, Jarvisist lum Zwuk", "stlum Zwuk"),
+            ("Bylo to fajn. Jarvisi, ztlum zvuk.", "ztlum zvuk"),
+            ("Kolik je hodin, Jarvisi?", "Kolik je hodin"),
+        ] {
+            assert_eq!(addressed(text).as_deref(), Some(rest), "{text}");
+        }
+    }
+
+    #[test]
+    fn ordinary_talk_is_ignored() {
+        for text in [
+            "Včera jsme byli v kině a bylo to fajn.",
+            "Barvi si vlasy, jak chceš.",
+            "Na jaře si otevřu okno.",
+            "Jarda si koupil auto.",
+            "Ten film s Jarvisem se mi líbil.",
+            "Zarvi to sem.",
+            "Zařve si a jde domů.",
+            "Jarní úklid je hotový.",
+            "Harvard je škola.",
+            "Její auto stojí venku.",
+            "Já rád vařím.",
+            "Džíny si vezmu zítra.",
+            "Jaro je tady.",
+            "Službu dělá Jarmila.",
+            "",
+            "...",
+        ] {
+            assert_eq!(addressed(text), None, "{text}");
+        }
+    }
+
+    fn tone(seconds: f32, level: f32) -> Vec<f32> {
+        (0..(seconds * 16000.0) as usize)
+            .map(|i| (i as f32 * 0.2).sin() * level)
+            .collect()
+    }
+
+    #[test]
+    fn speech_is_cut_at_pauses() {
+        let mut s = Segmenter::new(16000);
+        let mut found = Vec::new();
+        for (seconds, level) in [
+            (1.0, 0.001),
+            (1.2, 0.1),
+            (0.4, 0.001), // krátká pauza větu nedělí
+            (0.8, 0.1),
+            (1.0, 0.001),
+            (0.1, 0.3), // klepnutí
+            (1.0, 0.001),
+            (1.0, 0.1),
+            (1.0, 0.001),
+        ] {
+            for part in tone(seconds, level).chunks(160) {
+                found.extend(s.push(part).map(|p| p.len() as f32 / 16000.0));
+            }
+        }
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            (3.0..3.8).contains(&found[0]) && (1.8..2.4).contains(&found[1]),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn steady_noise_stops_being_speech() {
+        let mut s = Segmenter::new(16000);
+        for part in tone(60.0, 0.02).chunks(160) {
+            s.push(part);
+        }
+        assert!(!s.is_active());
+    }
+
+    #[test]
+    fn key_press_owns_its_sentence() {
+        let ear = Ear::default();
+        let start = Instant::now();
+        assert!(!ear.key_was_down(start));
+        ear.key(true);
+        assert!(ear.key_was_down(Instant::now()));
+        ear.key(false);
+        assert!(ear.key_was_down(start));
+        assert!(!ear.key_was_down(Instant::now() + Duration::from_secs(1)));
+    }
+}

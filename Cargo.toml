@@ -22,6 +22,7 @@ toml = "0.9"
 unicode-normalization = "0.1.26"
 
 [target.'cfg(windows)'.dependencies]
+cpal = "0.18.2"
 windows = { version = "0.101", features = [
     "Foundation",
     "Foundation_Collections",

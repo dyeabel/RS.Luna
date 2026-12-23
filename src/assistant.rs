@@ -30,6 +30,7 @@ use crate::{
     speech::Speaker,
     spending::Spending,
     tools::{Action, Tools},
+    wake::{self, Ear},
 };
 
 pub enum Input {
@@ -76,12 +77,18 @@ pub struct Assistant {
     /// Kdy se Claude naposledy na něco zeptal. Odpověď patří jemu, ne místnímu modelu.
     claude_asked: Option<Instant>,
     last_upkeep: Instant,
+    /// Poslech na oslovení, který potřebuje vědět, kdy se Jarvis ptá a mluví.
+    pub ear: Ear,
+    /// Do kdy se po otázce čeká odpověď i bez oslovení.
+    expects_until: Option<Instant>,
     /// Herní povel, který čeká na „ano“, a do kdy.
     game_question: Option<(String, Instant)>,
 }
 
 /// Jak dlouho se další věta bere jako odpověď na otázku od Clauda.
 const REPLY_WINDOW: Duration = Duration::from_secs(45);
+/// Jak dlouho po své otázce Jarvis poslouchá i bez oslovení.
+const ANSWER_WINDOW: Duration = Duration::from_secs(10);
 /// Kolik předchozích otázek zná místní model a za jak dlouho je zapomene.
 const HISTORY: usize = 5;
 const FORGET_HISTORY: Duration = Duration::from_secs(10 * 60);
@@ -118,6 +125,8 @@ impl Assistant {
             last_exchange: Instant::now(),
             claude_asked: None,
             last_upkeep: Instant::now(),
+            ear: Ear::default(),
+            expects_until: None,
             game_question: None,
         }
     }
@@ -131,6 +140,12 @@ impl Assistant {
                 biased;
                 input = inputs.recv(), if !ending => match input {
                     Some(Input::Voice(Voice::KeyDown)) => self.interrupt().await,
+                    Some(Input::Voice(Voice::Called)) => {
+                        self.interrupt().await;
+                        if self.store.get().hlas && self.speaker.is_some() {
+                            crate::speech::chime();
+                        }
+                    }
                     Some(Input::Voice(Voice::Transcribing)) => self.hud.set(State::Working, ""),
                     Some(Input::Voice(Voice::Text(text))) => {
                         println!("Vy: {text}");
@@ -226,6 +241,16 @@ impl Assistant {
                 _ => self.hud.set(State::Done, self.said.trim()),
             }
         }
+        let speaking = self.speaker.as_ref().is_some_and(Speaker::is_busy);
+        if self.turn.is_none() && speaking && self.said.trim_end().ends_with('?') {
+            self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
+        }
+        self.ear.update(
+            self.waiting.is_some()
+                || self.game_question.is_some()
+                || self.expects_until.is_some_and(|t| t > Instant::now()),
+            self.speaker.as_ref().is_some_and(|s| s.current().is_some()),
+        );
         if self.last_upkeep.elapsed() > Duration::from_secs(1) {
             self.last_upkeep = Instant::now();
             self.router.tick();
@@ -300,6 +325,7 @@ impl Assistant {
             return self.settle();
         }
         self.game_question = None;
+        self.expects_until = None;
         if let Some(answer) = self.waiting.take() {
             let yes = is_confirmation(text);
             if yes || is_negated(text) {
@@ -610,9 +636,25 @@ pub fn read_lines(tx: mpsc::UnboundedSender<Input>) {
 }
 
 /// Hlas přes Hex, dokud uživatel drží klávesu.
-pub fn read_voice(hex: Hex, store: Store, tx: mpsc::UnboundedSender<Input>) {
+pub fn read_voice(hex: Hex, store: Store, ear: Ear, tx: mpsc::UnboundedSender<Input>) {
+    let (hex_too, store_too, ear_too, tx_too) =
+        (hex.clone(), store.clone(), ear.clone(), tx.clone());
+    thread::spawn(move || {
+        wake::listen(&hex_too, &store_too, &ear_too, |v| {
+            tx_too.send(Input::Voice(v)).is_ok()
+        });
+    });
     let key = move || PushToTalk::new(parse_key(&store.get().klavesa).ok()?).ok();
-    thread::spawn(move || listen(&hex, key, |v| tx.send(Input::Voice(v)).is_ok()));
+    thread::spawn(move || {
+        listen(&hex, key, |v| {
+            match v {
+                Voice::KeyDown => ear.key(true),
+                Voice::Transcribing | Voice::Called => {}
+                _ => ear.key(false),
+            }
+            tx.send(Input::Voice(v)).is_ok()
+        });
+    });
 }
 
 #[cfg(test)]
@@ -920,6 +962,24 @@ mod tests {
         let sent = format!("{:?}", s.api.requests());
         assert!(sent.contains("nebe modr"), "{sent}");
         assert!(sent.contains("Odpov"), "{sent}");
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn call_by_name_listens_and_keeps_a_pending_question() {
+        let s = start("zavolani");
+        let _ = s.input.send(Input::Voice(Voice::Called));
+        s.wait_for(State::Listening).await;
+        let _ = s.input.send(Input::Voice(Voice::Silence));
+        s.wait_for(State::Idle).await;
+        s.say("otevři registry editor");
+        s.wait_for(State::Confirm).await;
+        // Zavolání není souhlas a otázku nezruší.
+        let _ = s.input.send(Input::Voice(Voice::Called));
+        let _ = s.input.send(Input::Voice(Voice::Silence));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(s.hud.state(), State::Confirm);
+        assert!(s.fake.0.lock().unwrap().is_empty());
         s.end().await;
     }
 

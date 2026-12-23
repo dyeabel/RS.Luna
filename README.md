@@ -1,16 +1,16 @@
 # Jarvis
 
-Osobní hlasový asistent pro Windows. Držíte klávesu, mluvíte česky a Jarvis
+Osobní hlasový asistent pro Windows. Řeknete „Jarvisi“ a povel, on
 odpoví nahlas, otevře aplikaci, ztlumí zvuk, něco si zapamatuje nebo ve hře
 stiskne správnou klávesu.
 
 ```
-klávesa → Hex (přepis řeči) → pevný povel → místní model → Claude
-                                   ↓             ↓           ↓
-                                   akce → český hlas a ukazatel
+„Jarvisi“ nebo klávesa → Hex (přepis řeči) → pevný povel → místní model → Claude
+                                                ↓             ↓           ↓
+                                                akce → český hlas a ukazatel
 ```
 
-Přepis, hlas i jednoduché povely běží na tomto počítači zdarma. Placený model
+Přepis, hlas, povely i běžné otázky vyřídí tento počítač zdarma. Placený model
 dostane jen text vět, na které pevné povely ani místní model nestačí.
 
 ## Spuštění
@@ -30,8 +30,24 @@ ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.co
 cargo run --release -- asistent
 ```
 
-Držte **pravý Ctrl**, řekněte větu a pusťte. Stiskem Jarvise i přerušíte.
+Řekněte **„Jarvisi, kolik je hodin?“**, nebo jen „Jarvisi“ a po pípnutí povel.
+Druhá možnost je držet **pravý Ctrl**, říct větu a pustit. Stiskem Jarvise i přerušíte.
 Bez mikrofonu ho vyzkoušíte s `--text`, bez zvuku s `--potichu`.
+
+## Oslovení „Jarvisi“
+
+Jarvis poslouchá výchozí mikrofon Windows. Co řeknete, přepíše Hex na tomto
+počítači. Věta bez oslovení se hned zahodí, nikam se neposílá ani neukládá.
+
+- Bez oslovení stačí odpovědět, když se Jarvis na něco zeptal (nejdéle 10 s,
+  u potvrzení 30 s), a do 8 s po samotném „Jarvisi“. **V té chvíli bere
+  cokoli, co mikrofon zachytí**, i řeč jiných lidí nebo televizi.
+- Poslech vypnete v nabídce ikony nebo přes
+  `poslouchat_osloveni = false`. Mikrofon se tím uvolní a zůstane klávesa.
+- Jméno zní nejlépe na začátku věty. „Hej Jarvisi“ a jméno na konci fungují
+  o něco hůř.
+- Co by slyšel v nahrávce, ukáže `cargo run --release -- usi soubor.wav`
+  (WAV, 16 bitů, mono).
 
 ## Místní model
 
@@ -42,14 +58,18 @@ cesty k nim jsou v `data/nastaveni.toml` (`mistni_model_server`,
 `mistni_model_soubor`). Bez nich jdou volné věty rovnou ke Claudovi.
 
 - **Paměť karty** (asi 3 GB) model zabírá jen při používání. Po 10 minutách
-  nečinnosti se uvolní (`mistni_model_uvolnit_po`) a znovu se načte při stisku
-  klávesy, asi za 3 s. Ukončením Jarvise skončí i model.
+  nečinnosti se uvolní (`mistni_model_uvolnit_po`) a znovu se načte při oslovení
+  nebo stisku klávesy, asi za 3 s. Ukončením Jarvise skončí i model.
 - **Při hře s profilem a při čemkoli na celé obrazovce** se uvolní hned
   a nenačítá se. Pevné a herní povely fungují dál, volné věty dostane Claude.
   Změní to `mistni_model_ve_hre`. Hru v běžném okně bez profilu Jarvis nepozná,
   tam model vypněte v nabídce ikony.
-- **Pojistky** jsou v programu (`src/guard.rs`). Zápor, dva úkoly najednou
-  a odloženou akci dostane vždy Claude. Výpočty počítá program, ne model.
+- **Odpovídá i na otázky** z obecných znalostí. Co potřebuje internet, nebo čím
+  si není jistý, předá Claudovi. Přesto se může splést: řekněte „zeptej se
+  Clauda“ a předchozí otázku dostane Claude. Vypíná se to v nabídce ikony.
+- **Pojistky** jsou v programu (`src/guard.rs`). Zákaz („nevypínej to“) nic
+  neprovede, dva jednoduché povely se rozdělí, odloženou akci dostane Claude.
+  Výpočty počítá program, ne model.
 - Co by model s větou udělal, ukáže bez provedení `cargo run --release -- model`.
 
 ## Hlas
@@ -80,7 +100,7 @@ V rohu obrazovky je malý ukazatel. Propouští kliknutí a nebere fokus.
 | Ukazatel | Stav |
 |---|---|
 | slabý kroužek | připravený, čeká |
-| zelená tečka, „Poslouchám“ | držíte klávesu, nahrává se |
+| zelená tečka, „Poslouchám“ | slyšel své jméno nebo držíte klávesu |
 | točící se kruh, „Přemýšlím“ | přepis nebo čekání na odpověď, ukazuje, co slyšel |
 | modré sloupky, „Jarvis“ | mluví |
 | oranžová tečka, „Potvrďte“ | čeká na „ano“ nebo „ne“, nejdéle 30 s |
@@ -127,14 +147,32 @@ Místní model rozumí týmž akcím i jinými slovy a přidává časovač („
 za dvacet minut“), poznámky („hoď do poznámek…“), výpočty a přesnou hlasitost.
 Časovače ukončením Jarvise zaniknou. Poznámky jsou v `data/poznamky.txt`.
 
-S Claudem navíc volný rozhovor, hledání na webu, otevření stránky a trvalá paměť („zapamatuj si, že…“).
+Trvalá paměť („zapamatuj si, že…“) přežije i restart počítače.
+
+S Claudem navíc delší rozhovor, hledání na webu a otevření stránky.
+
+### Bezpečnostní pravidla
+
+Každá akce projde pravidly v `src/policy.rs`, ať ji vybral místní model, pevný
+povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
+
+| Co | Pravidlo |
+|---|---|
+| běžné aplikace, zvuk, časovače, poznámky | provede hned |
+| editor registru, správa a čištění disku, služby, instalátory, vzdálená plocha, programy jako správce | upozorní, co hrozí, a čeká na „ano“ |
+| hlasitost nad 80 %, mazání z paměti | upozorní a čeká na „ano“ |
+| odinstalátory | nespustí nikdy |
+| příkazy, mazání souborů, vypnutí počítače, zprávy | neumí |
+
+Jiná odpověď než „ano“ nebo 30 s ticha akci zruší. Rizikové aplikace se poznají
+podle názvu a souboru, takže neznámý nástroj může projít bez otázky.
 
 ### Soukromí a oprávnění
 
-- Zvuk počítač neopouští. Claude dostane text věty, dosavadní rozhovor, paměť,
+- Zvuk počítač neopouští. Úryvek k přepisu je v dočasné složce a hned se smaže. Claude dostane text věty, dosavadní rozhovor, paměť,
   název hry v popředí, pokud má profil, a poznámky, když se na ně zeptáte.
 - Paměť je čitelný soubor `data/pamet.txt`. Složka `data` se do gitu neukládá.
-- Mazání z paměti vyžaduje vždy vaše „ano“. Jakmile Jarvis v rozhovoru hledal
+- Jakmile Jarvis v rozhovoru hledal
   na webu, ptá se i před otevřením stránky a zápisem do paměti nebo poznámek. Hlídá to
   program, ne model.
 - Jarvis neumí spouštět příkazy, mazat soubory ani posílat zprávy.

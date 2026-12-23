@@ -39,6 +39,7 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 #[derive(Debug, Clone, PartialEq)]
 enum Command {
     NewConversation,
+    ToggleWake,
     ToggleVoice,
     Voice(&'static str),
     Speed(f64),
@@ -93,6 +94,11 @@ fn menu(s: &Settings, spent: f64, phase: &str, games: &str) -> Vec<Item> {
         Item::Label(format!("Jarvis: držte {} a mluvte", s.klavesa)),
         entry("Nová konverzace", false, Command::NewConversation),
         Item::Line,
+        entry(
+            "Poslouchat na „Jarvisi“",
+            s.poslouchat_osloveni,
+            Command::ToggleWake,
+        ),
         entry("Hlasové odpovědi", s.hlas, Command::ToggleVoice),
         sub(
             "Hlas",
@@ -198,6 +204,7 @@ fn describe(phase: Phase, (local, claude): (u32, u32)) -> String {
 fn apply(command: &Command, s: &mut Settings) {
     match command {
         Command::ToggleVoice => s.hlas = !s.hlas,
+        Command::ToggleWake => s.poslouchat_osloveni = !s.poslouchat_osloveni,
         Command::Voice(name) => s.hlas_jmeno = (*name).into(),
         Command::Speed(v) => s.rychlost_reci = *v,
         Command::Key(key) => s.klavesa = (*key).into(),
@@ -483,6 +490,7 @@ mod tests {
                 .0;
             match command {
                 Command::ToggleVoice
+                | Command::ToggleWake
                 | Command::ToggleHud
                 | Command::ToggleText
                 | Command::ToggleModel

@@ -442,6 +442,7 @@ struct Choice {
 impl Choice {
     fn into_local(self, heard: &str) -> Option<Local> {
         let action = match self.akce.as_str() {
+            "otevri" if guard::is_closing(heard) => return None,
             "otevri" => Action::OpenApp(self.text),
             "hlasitost_nahoru" | "hlasitost_dolu" => {
                 let up = guard::louder(heard).unwrap_or(self.akce == "hlasitost_nahoru");

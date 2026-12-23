@@ -54,6 +54,7 @@ pub const WINDOWS_VOICE: &str = "Jakub";
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub klavesa: String,
+    pub poslouchat_osloveni: bool,
     pub hlas: bool,
     pub hlas_jmeno: String,
     pub hlas_slozka: String,
@@ -79,6 +80,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             klavesa: "RCtrl".into(),
+            poslouchat_osloveni: true,
             hlas: true,
             hlas_jmeno: WINDOWS_VOICE.into(),
             hlas_slozka: String::new(),
@@ -152,6 +154,8 @@ impl Settings {
 
 # Klávesa, kterou držíte při mluvení, např. RCtrl, RShift, F9, F13, ScrollLock
 klavesa = {}
+# Poslouchat na oslovení „Jarvisi“; false = mluvit jen s podrženou klávesou
+poslouchat_osloveni = {}
 
 # Číst odpovědi nahlas
 hlas = {}
@@ -195,6 +199,7 @@ mistni_model_ve_hre = {}
 herni_povely = {}
 ",
             text(&self.klavesa),
+            self.poslouchat_osloveni,
             self.hlas,
             text(&self.hlas_jmeno),
             text(&self.hlas_slozka),

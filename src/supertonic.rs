@@ -256,7 +256,7 @@ fn noise(count: usize) -> Vec<f32> {
         .collect()
 }
 
-fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
+pub fn wav(samples: &[f32], rate: u32) -> Vec<u8> {
     let size = samples.len() as u32 * 2;
     let mut out = Vec::with_capacity(44 + size as usize);
     out.extend(b"RIFF");

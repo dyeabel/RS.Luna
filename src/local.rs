@@ -11,6 +11,8 @@ use crate::{
 pub enum Local {
     Say(String),
     Do(Action),
+    /// Víc akcí za sebou. Svolení se dává ke všem najednou.
+    All(Vec<Action>),
     Silence,
     NewConversation,
     Spending,
@@ -49,6 +51,19 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         return Some(Local::Spending);
     }
     if any(&[
+        "co šlo přes clauda",
+        "co šlo do clauda",
+        "co dělal claude",
+        "kdy jsi potřeboval clauda",
+        "proč jsi se ptal clauda",
+        "proč ses ptal clauda",
+        "co ti nejde",
+        "co ti moc nejde",
+        "co neumíš",
+    ]) {
+        return Some(Local::Do(Action::SpeakHandoffs));
+    }
+    if any(&[
         "zruš časovač",
         "zruš časovače",
         "zruš všechny časovače",
@@ -63,6 +78,16 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         "smaž připomínky",
     ]) {
         return Some(Local::Do(Action::CancelReminders));
+    }
+    if any(&["zapomeň naučené povely", "zapomeň co ses naučil"]) {
+        return Some(Local::Do(Action::ForgetLearned));
+    }
+    if any(&["to jsem nechtěl", "to jsem nechtěla", "to bylo špatně"])
+        && tools.learned.forget_last().unwrap_or(false)
+    {
+        return Some(Local::Say(
+            "Omlouvám se. Příště to tak dělat nebudu.".into(),
+        ));
     }
     if any(&[
         "smaž záznam",
@@ -182,12 +207,38 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     cancel_reminder(text)
         .or_else(|| uninstall(text))
         .or_else(|| open_app(text, tools))
+        .or_else(|| close_app(text, tools))
 }
 
-/// Slova za slovesem bez zdvořilostí: „odinstaluj mi prosím hru“ → „hru“.
-fn after_verb(text: &str, verbs: &[&str], skip: &[&str]) -> Option<String> {
+/// Slova povelu bez zdvořilostí a vaty: „dobře, tak mi ho prosím otevři znovu“.
+pub fn command_words(text: &str) -> Vec<String> {
     let mut words = normalize(text);
     words.retain(|w| !["jarvisi", "jarvis", "prosim", "te", "mi"].contains(&w.as_str()));
+    let lead = words
+        .iter()
+        .take_while(|w| {
+            [
+                "dobre", "dobra", "tak", "hele", "no", "jo", "ano", "ok", "a", "jeste", "ted",
+                "hned", "muzes", "muzete", "mohl", "mohla", "bis",
+            ]
+            .contains(&w.as_str())
+        })
+        .count();
+    words.drain(..lead);
+    while words.last().is_some_and(|w| {
+        [
+            "znovu", "opet", "zase", "hned", "ted", "jeste", "jednou", "uz",
+        ]
+        .contains(&w.as_str())
+    }) {
+        words.pop();
+    }
+    words
+}
+
+/// Slova za slovesem: „odinstaluj mi prosím hru“ → „hru“.
+fn after_verb(text: &str, verbs: &[&str], skip: &[&str]) -> Option<String> {
+    let words = command_words(text);
     let (verb, rest) = words.split_first()?;
     if !verbs.contains(&verb.as_str()) {
         return None;
@@ -220,31 +271,105 @@ fn uninstall(text: &str) -> Option<Local> {
         .then_some(Local::Do(Action::Uninstall(name)))
 }
 
-/// „Otevři Spotify“. Když aplikaci s jistotou nenajde, nechá větu na modelu.
-fn open_app(text: &str, tools: &Tools) -> Option<Local> {
-    let mut words = normalize(text);
-    words.retain(|w| {
-        ![
-            "jarvisi", "jarvis", "prosim", "te", "mi", "aplikaci", "program",
-        ]
-        .contains(&w.as_str())
-    });
-    let (verb, name) = words.split_first()?;
-    if is_negated(text)
-        || name.is_empty()
-        || name.len() > 4
-        || !["otevri", "spust", "zapni", "pust"].contains(&verb.as_str())
-    {
+const APP_WORDS: &[&str] = &["aplikaci", "program", "ten", "tu", "okno"];
+
+/// Aplikace podle jména, nebo ta, o které byla řeč: „otevři ho“.
+fn named_app(name: &str, tools: &Tools) -> Option<String> {
+    if ["ho", "ji", "jej"].contains(&name) {
+        return tools.last_app();
+    }
+    let words = name.split_whitespace().count();
+    if !(1..=4).contains(&words) {
         return None;
     }
-    let app = tools.find_app(&name.join(" ")).ok()?;
-    Some(Local::Do(Action::OpenApp(app.name.clone())))
+    Some(tools.find_app(name).ok()?.name.clone())
+}
+
+/// „Otevři Spotify“. Když aplikaci s jistotou nenajde, nechá větu na modelu.
+fn open_app(text: &str, tools: &Tools) -> Option<Local> {
+    let verbs = [
+        "otevri", "otevrit", "spust", "spustit", "zapni", "zapnout", "pust", "pustit",
+    ];
+    let name = after_verb(text, &verbs, APP_WORDS)?;
+    if is_negated(text) {
+        return None;
+    }
+    Some(Local::Do(Action::OpenApp(named_app(&name, tools)?)))
+}
+
+/// „Otevři Word a Excel“ jsou dva povely, když obě aplikace existují.
+pub fn both_apps(text: &str, tools: &Tools) -> Option<[String; 2]> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let joint = words.iter().position(|w| normalize(w) == ["a"])?;
+    let (first, second) = (words[..joint].join(" "), words[joint + 1..].join(" "));
+    let verb = words[..joint]
+        .iter()
+        .find(|w| crate::guard::is_command(w))?;
+    let second = format!("{verb} {second}");
+    (find(&first, tools).is_some() && find(&second, tools).is_some()).then_some([first, second])
+}
+
+/// „Zavři Discord“
+fn close_app(text: &str, tools: &Tools) -> Option<Local> {
+    let verbs = [
+        "zavri", "zavrit", "ukonci", "ukoncit", "vipni", "vipnout", "zabij",
+    ];
+    let name = after_verb(text, &verbs, APP_WORDS)?;
+    // Tohle jsou jiné povely než zavření stejně pojmenované aplikace.
+    let other = [
+        "zvuk",
+        "hudbu",
+        "pocitac",
+        "casovac",
+        "obrazovku",
+        "mikrofon",
+    ];
+    if is_negated(text) || other.iter().any(|w| name.split(' ').any(|n| n == *w)) {
+        return None;
+    }
+    // „Zavři to“ hned po otevření aplikace.
+    let name = if name == "to" {
+        tools.last_app()?
+    } else {
+        named_app(&name, tools)?
+    };
+    Some(Local::Do(Action::CloseApp(name)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tools::tests::fake_tools;
+
+    #[test]
+    fn apps_open_and_close_without_a_model() {
+        let (tools, _) = fake_tools("aplikace");
+        let find = |t| find(t, &tools);
+        let open = |n: &str| Some(Local::Do(Action::OpenApp(n.into())));
+        let close = |n: &str| Some(Local::Do(Action::CloseApp(n.into())));
+        assert_eq!(find("Otevři ho."), None);
+        tools.notice_app("Novinky z mého Spotify.");
+        assert_eq!(find("Otevři ho znovu."), open("Spotify"));
+        assert_eq!(find("Dobře, tak zavři Spotify."), close("Spotify"));
+        assert_eq!(find("Můžeš zavřít ten Spotify?"), close("Spotify"));
+        assert_eq!(
+            find("Jarvisi, ukonči prosím Chrome."),
+            close("Google Chrome")
+        );
+        assert_eq!(find("Zavři to."), close("Spotify"));
+        let both = both_apps("Jarvisi, otevři Spotify a Chrome.", &tools);
+        assert_eq!(both.unwrap()[1], "otevři Chrome.");
+        assert_eq!(both_apps("otevři Spotify a řekni vtip", &tools), None);
+        assert_eq!(find("Můžeš mi otevřít Chrome?"), open("Google Chrome"));
+        for text in [
+            "nezavírej Spotify",
+            "vypni hudbu",
+            "zavři všechna okna",
+            "zavři oči",
+        ] {
+            assert_eq!(find(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn simple_requests_stay_local() {

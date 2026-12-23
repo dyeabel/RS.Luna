@@ -24,11 +24,29 @@ const TIMER_VERBS: &[&str] = &[
 ];
 
 fn is_verb(token: &str) -> bool {
-    // „hodina“, „volná“ a „hraje“ jen začínají stejně jako „hoď“, „volej“ a „hraj“.
+    // „hodina“, „hodně“, „volná“ a „hraje“ jen začínají stejně jako „hoď“, „volej“ a „hraj“.
     VERBS.iter().any(|v| token.starts_with(v))
-        && !["hodin", "voln", "hraje"]
+        && !["hodin", "hodn", "voln", "hraje"]
             .iter()
             .any(|w| token.starts_with(w))
+}
+
+/// Začíná věta povelem? „Dobře, zavři ho“ ano, „ano, v pátek“ ne.
+pub fn is_command(text: &str) -> bool {
+    normalize(text)
+        .iter()
+        .take(4)
+        .any(|w| is_verb(w) || w.starts_with("ukonc"))
+}
+
+/// Jediný krátký povel, po kterém už není co dodat.
+pub fn is_plain_command(text: &str) -> bool {
+    is_command(text)
+        && !is_question(text)
+        && !is_risky(text)
+        && split(text).is_none()
+        && normalize(text).len() <= 8
+        && !normalize(text).iter().any(|w| w == "a")
 }
 
 fn is_negative(token: &str) -> bool {
@@ -50,8 +68,11 @@ fn is_time_unit(token: &str) -> bool {
 pub fn is_risky(text: &str) -> bool {
     let words = normalize(text);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    // „to už je hodně, ne“ se jen ptá na souhlas.
+    let tag = words.len() > 2 && words.last() == Some(&"ne") && !words.iter().any(|w| is_verb(w));
+    let checked = &words[..words.len() - usize::from(tag)];
     // „nechci žádný časovač“, „neotvírej“
-    if words.iter().any(|w| is_negative(w)) {
+    if checked.iter().any(|w| is_negative(w)) {
         return true;
     }
     // „zesil a přepni na další“
@@ -157,10 +178,21 @@ pub fn is_closing(text: &str) -> bool {
     normalize(text).iter().any(|w| {
         [
             "ukonc", "zavr", "zavir", "vipn", "vipin", "zastav", "odinstal", "odstran", "smaz",
-            "maz", "zabij", "sesti", "zrus",
+            "maz", "zabij", "sesti", "zrus", "shod", "zhas",
         ]
         .iter()
         .any(|v| w.starts_with(v))
+    })
+}
+
+/// Chce uživatel text zpracovat, ne jen přečíst? „Shrň mi poznámky“ je na Clauda.
+pub fn is_rework(text: &str) -> bool {
+    normalize(text).iter().any(|w| {
+        [
+            "shrn", "preloz", "prelozi", "porovn", "naplanu", "prepis", "vilepsi", "uprav",
+        ]
+        .iter()
+        .any(|p| w.starts_with(p))
     })
 }
 

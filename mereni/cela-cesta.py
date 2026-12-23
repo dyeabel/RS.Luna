@@ -4,6 +4,8 @@ python cela-cesta.py <jarvis.exe> <slozka-data> <povely.tsv> [další sady]
 """
 import pathlib, re, subprocess, sys, time, unicodedata
 
+sys.stdout.reconfigure(encoding="utf8")
+
 NAMES = {"hlasitost_nahoru": "Do(Volume(Up))", "hlasitost_dolu": "Do(Volume(Down))", "zvuk_vypnout": "Do(Volume(Mute))",
          "zvuk_zapnout": "Do(Volume(Unmute))", "prehravani": "Do(Media(PlayPause))", "dalsi": "Do(Media(Next))",
          "predchozi": "Do(Media(Previous))", "stav_pocitace": "Do(SystemStatus)",
@@ -28,6 +30,7 @@ def correct(action, want, got):
     if action == "otevri": return got.startswith("Some(Do(OpenApp(") and plain(want) in plain(got)
     if action == "poznamka": return got.startswith("Some(Do(Note(") and plain(want) in plain(got)
     if action == "pripominka": return got.startswith("Some(Do(Remind {") and plain(want) in plain(got)
+    if action == "zavri": return got.startswith("Some(Do(CloseApp(") and plain(want) in plain(got)
     if action == "odinstaluj": return got.startswith("Some(Do(Uninstall(") and plain(want) in plain(got)
     if action == "hlasitost_nastav": return got == f"Some(Do(Volume(Set({want}))))"
     if action == "casovac":

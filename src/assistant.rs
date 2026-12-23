@@ -17,7 +17,6 @@ use crate::{
     brain::{Brain, CONFIRM_TIMEOUT, Event, sentences},
     clock::Now,
     db,
-    engine::is_confirmation,
     games::{Games, Reply},
     guard,
     hex::{Hex, Voice, listen},
@@ -195,9 +194,9 @@ impl Assistant {
                         self.turn = None;
                         self.perform(local).await;
                     }
-                    Event::Approved(action) => {
+                    Event::Approved(actions) => {
                         self.turn = None;
-                        self.execute(action).await;
+                        self.execute(actions).await;
                     }
                     Event::Refused { shown, spoken } => {
                         self.turn = None;
@@ -242,14 +241,7 @@ impl Assistant {
             if matches!(result, Ok(Ok(()))) && !self.said.is_empty() {
                 let who = if self.by_claude { "Claude" } else { "Jarvis" };
                 self.tools.db.record(who, &self.said);
-                self.history.push(Exchange {
-                    question: std::mem::take(&mut self.asked),
-                    answer: self.said.trim().into(),
-                    told_claude: self.by_claude,
-                });
-                self.history
-                    .drain(..self.history.len().saturating_sub(HISTORY));
-                self.last_exchange = Instant::now();
+                self.remember(self.said.trim().into(), self.by_claude);
             }
             match result {
                 Ok(Err(e)) => {
@@ -296,7 +288,9 @@ impl Assistant {
         // Do nahrávání časovač nemluví, počká na jeho konec.
         if shown != State::Listening {
             for notice in self.tools.due() {
-                self.finish(&notice);
+                self.tools.db.record("Jarvis", &notice);
+                self.say(&notice);
+                self.hud.set(State::Done, &notice);
                 // Zůstane v centru oznámení, i když u počítače nikdo není.
                 #[cfg(all(windows, not(test)))]
                 crate::tray::notify(&notice);
@@ -393,8 +387,8 @@ impl Assistant {
             .map(|(sentence, _)| format!("{sentence} {text}"));
         let text = completed.as_deref().unwrap_or(text);
         if let Some(answer) = self.waiting.take() {
-            let yes = is_confirmation(text);
-            if yes && self.firm && !normalize(text).iter().any(|w| w.starts_with("potvr")) {
+            let yes = is_consent(text);
+            if yes && self.firm && !is_firm_consent(text) {
                 self.waiting = Some(answer);
                 self.speak("Na tohle potřebuji slovo potvrzuji.");
                 self.hud.set(State::Confirm, "řekněte „potvrzuji“");
@@ -420,11 +414,13 @@ impl Assistant {
         }
         self.cancel_turn().await;
         self.said.clear();
+        self.asked.clear();
         if let Some(speaker) = &self.speaker {
             speaker.stop();
         }
 
         let local = local::find(text, &self.tools);
+        self.tools.notice_app(text);
         let (games, heard, known) = (self.games.clone(), text.to_string(), local.is_some());
         let game = tokio::task::spawn_blocking(move || games.command(&heard, known)).await;
         match game {
@@ -451,6 +447,7 @@ impl Assistant {
             && !forced
         {
             self.router.count(false);
+            self.asked = text;
             return self.perform(local).await;
         }
         if self.last_exchange.elapsed() > FORGET_HISTORY {
@@ -492,7 +489,7 @@ impl Assistant {
         self.turn = Some(tokio::spawn(async move {
             let why = if forced {
                 "přál jste si to"
-            } else if reply_to_claude {
+            } else if reply_to_claude && !guard::is_command(&text) {
                 "odpověď na jeho otázku"
             } else {
                 let outcome = if recall {
@@ -515,6 +512,10 @@ impl Assistant {
                     decide(&router, &tools, &text, &talk).await
                 };
                 match outcome {
+                    // Na Claudovu otázku smí místně jen jasný povel, ne odpověď.
+                    Ok(done) if reply_to_claude && !matches!(done[..], [Event::Local(_), ..]) => {
+                        "odpověď na jeho otázku"
+                    }
                     Ok(done) => {
                         for event in done {
                             let _ = events.send(event);
@@ -525,6 +526,7 @@ impl Assistant {
                 }
             };
             println!("→ Claude: {why}");
+            tools.db.record(db::HANDOFF, &format!("{why}: {text}"));
             let refusal = match brain {
                 Some(_) if over_limit => Event::Refused {
                     shown: "měsíční limit útraty je vyčerpaný",
@@ -582,7 +584,8 @@ impl Assistant {
             Local::AskClaude => {}
             Local::NewConversation => self.new_conversation().await,
             Local::Spending => {
-                self.finish(&self.spending.sentence(self.store.get().limit_mesicne));
+                let spent = self.spending.sentence(self.store.get().limit_mesicne);
+                self.finish(&spent);
             }
             Local::Say(answer) => self.finish(&answer),
             Local::AskWhen { question, sentence } => {
@@ -592,23 +595,40 @@ impl Assistant {
                 self.said = question.into();
                 self.finish(question);
             }
-            Local::Do(action) => {
-                let (tools, judged) = (Arc::clone(&self.tools), action.clone());
-                let rule = tokio::task::spawn_blocking(move || tools.rule(&judged, false)).await;
-                match rule {
-                    Ok(Rule::Allow) => self.execute(action).await,
-                    Ok(Rule::Ask(question)) => self.ask_first(question, false, action),
-                    Ok(Rule::Firm(question)) => self.ask_first(question, true, action),
-                    // Příkazy smí navrhnout jen Claude.
-                    Ok(Rule::Window(_)) => self.fail("příkaz může připravit jen Claude"),
-                    Err(_) => self.fail("vnitřní chyba"),
-                }
-            }
+            Local::Do(action) => self.act(vec![action]).await,
+            Local::All(actions) => self.act(actions).await,
+        }
+    }
+
+    /// Provede akce, na rizikové se nejdřív jednou zeptá.
+    async fn act(&mut self, actions: Vec<Action>) {
+        let (tools, judged) = (Arc::clone(&self.tools), actions.clone());
+        let rules = tokio::task::spawn_blocking(move || {
+            judged
+                .iter()
+                .map(|a| tools.rule(a, false))
+                .collect::<Vec<_>>()
+        });
+        let Ok(rules) = rules.await else {
+            return self.fail("vnitřní chyba");
+        };
+        let firm = rules.iter().any(|r| matches!(r, Rule::Firm(_)));
+        let questions: Vec<String> = rules
+            .into_iter()
+            .filter_map(|r| match r {
+                Rule::Allow => None,
+                Rule::Ask(question) | Rule::Firm(question) => Some(question),
+            })
+            .collect();
+        if questions.is_empty() {
+            self.execute(actions).await;
+        } else {
+            self.ask_first(questions.join(" "), firm, actions);
         }
     }
 
     /// Rizikovou akci provede, jen když uživatel po upozornění řekne „ano“.
-    fn ask_first(&mut self, question: String, firm: bool, action: Action) {
+    fn ask_first(&mut self, question: String, firm: bool, actions: Vec<Action>) {
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
         self.said.clear();
@@ -620,20 +640,31 @@ impl Assistant {
                 answer,
             });
             if let Ok(Ok(true)) = tokio::time::timeout(CONFIRM_TIMEOUT, reply).await {
-                let _ = events.send(Event::Approved(action));
+                let _ = events.send(Event::Approved(actions));
             }
             Ok(())
         }));
     }
 
-    async fn execute(&mut self, action: Action) {
+    async fn execute(&mut self, actions: Vec<Action>) {
         let tools = Arc::clone(&self.tools);
-        match tokio::task::spawn_blocking(move || tools.run(&action)).await {
-            // Zápis udělaly už nástroje.
-            Ok(Ok(answer)) => self.announce(&answer),
-            Ok(Err(e)) => {
-                self.fail(&format!("{e:#}"));
-                self.speak("To se bohužel nepovedlo.");
+        let done = tokio::task::spawn_blocking(move || {
+            let mut said = Vec::new();
+            for action in &actions {
+                match tools.run(action) {
+                    Ok(answer) => said.push(answer),
+                    // Další akce by mohly na nepovedené stavět.
+                    Err(e) => return (said, Some(format!("{e:#}"))),
+                }
+            }
+            (said, None)
+        });
+        // Zápis udělaly už nástroje.
+        match done.await {
+            Ok((said, None)) => self.announce(&said.join(" ")),
+            Ok((said, Some(problem))) => {
+                self.fail(&problem);
+                self.speak(&format!("{} To se bohužel nepovedlo.", said.join(" ")));
             }
             Err(_) => self.fail("vnitřní chyba"),
         }
@@ -659,14 +690,29 @@ impl Assistant {
         self.speak(text);
     }
 
-    fn finish(&self, text: &str) {
+    fn finish(&mut self, text: &str) {
         self.tools.db.record("Jarvis", text);
         self.announce(text);
     }
 
-    fn announce(&self, text: &str) {
+    fn announce(&mut self, text: &str) {
+        // I místní povel patří do rozhovoru, další věta na něj může navazovat.
+        if !self.asked.is_empty() {
+            self.remember(text.into(), false);
+        }
         self.say(text);
         self.hud.set(State::Done, text);
+    }
+
+    fn remember(&mut self, answer: String, told_claude: bool) {
+        self.history.push(Exchange {
+            question: std::mem::take(&mut self.asked),
+            answer,
+            told_claude,
+        });
+        self.history
+            .drain(..self.history.len().saturating_sub(HISTORY));
+        self.last_exchange = Instant::now();
     }
 
     fn fail(&self, text: &str) {
@@ -674,6 +720,48 @@ impl Assistant {
         self.tools.db.record("chyba", text);
         self.hud.set(State::Error, text);
     }
+}
+
+/// Souhlas s tím, na co se Jarvis zeptal. Každé slovo věty musí patřit k souhlasu,
+/// „ano, ale nejdřív…“ jím není.
+fn is_consent(text: &str) -> bool {
+    let words = normalize(text);
+    let agrees = |w: &str| {
+        w == "ano"
+            || ["potvrz", "potvrd", "udelej", "proved"]
+                .iter()
+                .any(|p| w.starts_with(p))
+    };
+    // „Zavři ho“ na otázku „Mám ukončit Discord?“
+    let repeats = matches!(
+        words.iter().map(String::as_str).collect::<Vec<_>>()[..],
+        ["zavri" | "ukonci" | "spust", "ho" | "ji" | "jej" | "to"]
+    );
+    let polite = [
+        "jarvisi",
+        "jarvis",
+        "jo",
+        "jasne",
+        "prosim",
+        "to",
+        "tak",
+        "muzes",
+        "samozrejme",
+    ];
+    repeats
+        || (words.iter().any(|w| agrees(w))
+            && words
+                .iter()
+                .all(|w| agrees(w) || polite.contains(&w.as_str())))
+}
+
+/// Souhlas, který v řeči nepadne omylem.
+fn is_firm_consent(text: &str) -> bool {
+    normalize(text).iter().any(|w| {
+        ["potvr", "udelej", "proved"]
+            .iter()
+            .any(|p| w.starts_with(p))
+    })
 }
 
 /// Zkusí větu vyřídit na tomto počítači. Chyba je důvod, proč ji má dostat Claude.
@@ -687,9 +775,10 @@ async fn decide(
         let nothing = Local::Say("Dobře, nechám to být.".into());
         return Ok(vec![Event::Local(nothing)]);
     }
-    if let Some(parts) = guard::split(text) {
+    let parts = guard::split(text).or_else(|| local::both_apps(text, tools));
+    if let Some(parts) = parts {
         // Provede se obojí, nebo nic.
-        let mut done = Vec::new();
+        let mut actions = Vec::new();
         for part in &parts {
             let local = match local::find(part, tools) {
                 Some(local) => local,
@@ -701,17 +790,15 @@ async fn decide(
             if !is_doable(&local, Arc::clone(tools)).await {
                 return Err("aplikaci v nabídce Start nevidím");
             }
-            // Na upozornění musí být klid, rizikovou akci z dvojice vyřídí Claude.
-            if let Local::Do(action) = &local {
-                let (tools, action) = (Arc::clone(tools), action.clone());
-                let rule = tokio::task::spawn_blocking(move || tools.rule(&action, false)).await;
-                if !matches!(rule, Ok(Rule::Allow)) {
-                    return Err("jeden z úkolů potřebuje svolení");
-                }
+            match local {
+                Local::Do(action) => actions.push(action),
+                _ => return Err("víc úkolů najednou"),
             }
-            done.push(Event::Local(local));
         }
-        return Ok(done);
+        return Ok(vec![Event::Local(Local::All(actions))]);
+    }
+    if let Some(actions) = tools.learned.find(text) {
+        return Ok(vec![Event::Local(Local::All(actions))]);
     }
     match router.decide(text, talk).await {
         Verdict::Act(local) if is_doable(&local, Arc::clone(tools)).await => {
@@ -729,13 +816,16 @@ async fn decide(
 
 /// Aplikaci, kterou nabídka Start nezná, zkusí pochopit Claude („krom“ je Chrome).
 async fn is_doable(local: &Local, tools: Arc<Tools>) -> bool {
-    let Local::Do(Action::OpenApp(name)) = local else {
-        return true;
+    let (name, close) = match local {
+        Local::Do(Action::OpenApp(name)) => (name.clone(), false),
+        Local::Do(Action::CloseApp(name)) => (name.clone(), true),
+        _ => return true,
     };
-    let name = name.clone();
-    tokio::task::spawn_blocking(move || tools.find_app(&name).is_ok())
-        .await
-        .unwrap_or(false)
+    let known = move || match close {
+        true => tools.closable(&name).is_some(),
+        false => tools.find_app(&name).is_ok(),
+    };
+    tokio::task::spawn_blocking(known).await.unwrap_or(false)
 }
 
 fn nothing() -> mpsc::UnboundedReceiver<Event> {
@@ -1086,6 +1176,95 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn claude_helps_once_and_the_program_takes_over() {
+        let s = start("predani");
+        let calls = |list: &[(&str, serde_json::Value)]| {
+            let blocks: Vec<_> = list
+                .iter()
+                .enumerate()
+                .map(|(i, (name, input))| {
+                    BetaToolUseBlockParam::builder()
+                        .id(format!("toolu_{i}"))
+                        .name(*name)
+                        .input(input.clone())
+                        .build()
+                })
+                .collect();
+            BetaMessage::mock(blocks)
+        };
+        s.api.push_message_stream(calls(&[
+            ("open_app", serde_json::json!({"name": "Spotify"})),
+            (
+                "volume",
+                serde_json::json!({"change": "set", "percent": 30}),
+            ),
+            ("finish", serde_json::json!({})),
+        ]));
+        s.say("připrav mi poslechový koutek");
+        s.wait_for_text("Otevírám Spotify").await;
+        s.wait_for(State::Done).await;
+        // Výsledek oznámil program, druhý dotaz Claude nedostal.
+        assert_eq!(s.api.requests().len(), 1);
+        let first = s.fake.0.lock().unwrap().clone();
+        assert_eq!(first, ["app Spotify", "volume Set(30)"]);
+
+        // Navazující i stejná věta už jsou místní.
+        s.say("zavři ho");
+        s.wait_for(State::Confirm).await;
+        s.say("ano");
+        s.wait_for_text("už neběží").await;
+        s.say("Jarvisi, připrav mi prosím poslechový koutek.");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(s.fake.0.lock().unwrap()[3..], first[..]);
+        assert_eq!(s.api.requests().len(), 1);
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn app_is_closed_after_a_spoken_yes() {
+        for (name, reply, closes) in [
+            ("zavrit-ano", "ano, udělej to", true),
+            ("zavrit-znovu", "zavři ho", true),
+            ("zavrit-ne", "ne", false),
+        ] {
+            let s = start(name);
+            s.say("dobře, tak zavři Spotify");
+            s.wait_for(State::Confirm).await;
+            assert_eq!(s.hud.text(), "Mám ukončit Spotify?");
+            s.say(reply);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let done = s.fake.0.lock().unwrap().clone();
+            assert_eq!(done == ["close Spotify"], closes, "{reply}: {done:?}");
+            assert!(s.api.requests().is_empty());
+            s.end().await;
+        }
+    }
+
+    #[test]
+    fn consent_is_only_a_clear_yes() {
+        for text in [
+            "Ano.",
+            "Ano, udělej to.",
+            "Jo, proveď to.",
+            "Potvrzuji.",
+            "Zavři ho.",
+        ] {
+            assert!(is_consent(text), "{text}");
+        }
+        for text in [
+            "Jo.",
+            "Ano, ale až zítra.",
+            "Neprováděj to.",
+            "Neudělej to.",
+            "Zavři okno.",
+            "",
+        ] {
+            assert!(!is_consent(text), "{text}");
+        }
+        assert!(is_firm_consent("Udělej to.") && !is_firm_consent("Ano."));
+    }
+
+    #[tokio::test]
     async fn uninstall_needs_the_firm_word() {
         for (name, reply, runs) in [
             ("odinstalace-ne", "ne", false),
@@ -1218,6 +1397,19 @@ mod tests {
         s.say("vypni zvuk a pak otevři spotify");
         s.wait_for_text("Spotify").await;
         assert_eq!(*s.fake.0.lock().unwrap(), ["volume Mute", "app Spotify"]);
+        assert!(s.api.requests().is_empty());
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn several_risky_actions_are_confirmed_at_once() {
+        let s = start("dve-otazky");
+        s.say("zavři Spotify a ztlum zvuk");
+        s.wait_for(State::Confirm).await;
+        assert!(s.fake.0.lock().unwrap().is_empty());
+        s.say("ano");
+        s.wait_for_text("neběží").await;
+        assert_eq!(*s.fake.0.lock().unwrap(), ["close Spotify", "volume Mute"]);
         assert!(s.api.requests().is_empty());
         s.end().await;
     }

@@ -148,9 +148,17 @@ fn main() -> Result<()> {
                         println!("{line}\t{:?}", db.recall(&line, Now::local())?);
                         continue;
                     }
+                    // „předtím => odpověď => věta“ vyzkouší navazující větu.
+                    let parts: Vec<&str> = line.split(" => ").collect();
+                    let (history, line) = match parts[..] {
+                        [before, answer, now] => {
+                            (vec![(before.into(), answer.into())], now.to_string())
+                        }
+                        _ => (Vec::new(), line),
+                    };
                     let talk = Talk {
+                        history,
                         facts: memory.relevant(&line)?,
-                        ..Talk::default()
                     };
                     println!("{line}\t{:?}", router.decide(&line, &talk).await);
                 }

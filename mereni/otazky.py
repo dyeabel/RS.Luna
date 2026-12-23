@@ -4,6 +4,8 @@ python otazky.py <jarvis.exe> <slozka-data> [otazky.tsv]
 """
 import pathlib, subprocess, sys, time
 
+sys.stdout.reconfigure(encoding="utf8")
+
 jarvis, data, *rest = sys.argv[1:]
 source = pathlib.Path(rest[0]) if rest else pathlib.Path(__file__).with_name("otazky.tsv")
 cases = [(l.split("\t") + ["", ""])[:3] for l in source.read_text("utf8").splitlines() if l and l[0] != "#"]

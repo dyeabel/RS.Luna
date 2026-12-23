@@ -143,14 +143,14 @@ Po vyčerpání limitu fungují jen místní povely.
 | čas a datum | „kolik je hodin“, „kolikátého je“ |
 | hlasitost | „zesil“, „zeslab“, „vypni zvuk“, „zapni zvuk“ |
 | hudba | „pauza“, „pusť hudbu“, „další skladba“ |
-| aplikace z nabídky Start | „otevři Spotify“ |
+| aplikace z nabídky Start | „otevři Spotify“, „zavři ho“, „otevři Word a Excel“ |
 | počítač | „stav systému“ |
 | časovač | „kolik zbývá“, „zruš časovač“ |
 | připomínky | „zítra v osm mi připomeň zubaře“, „jaké mám připomínky“, „zruš připomínku na zubaře“ |
 | co se dělo | „co jsme včera řešili“, „kdy jsem naposledy otevřel Spotify“ |
 | vypnutí a programy | „vypni počítač“, „restartuj počítač“, „odinstaluj Skype“ |
 | poznámky | „přečti poznámky“ |
-| rozhovor | „ticho“, „nová konverzace“, „kolik jsem utratil“ |
+| rozhovor | „ticho“, „nová konverzace“, „kolik jsem utratil“, „co šlo přes Clauda“ |
 
 Místní model rozumí týmž akcím i jinými slovy a přidává časovač („dej mi vědět
 za dvacet minut“), poznámky („hoď do poznámek…“), výpočty a přesnou hlasitost.
@@ -158,6 +158,19 @@ Poznámky jsou v `data/poznamky.txt`.
 
 S Claudem navíc delší rozhovor, hledání na webu, otevření stránky a příkazy
 PowerShellu.
+
+### Claude pomůže a předá zpět
+
+Když si místní strana neporadí, Claude jen určí, které akce větu splní. Provede
+a oznámí je program a další povely zase bere místní model.
+
+- **Naučí se to.** Větu, kterou Claude převedl na opakovatelné akce, si program
+  zapamatuje a příště ji vyřídí bez Clauda. Pravidla a otázky na svolení platí dál.
+- Neučí se věty, které bez předchozí nedávají smysl („otevři ho“), jednorázové
+  věci (časovač, připomínka, příkaz) ani nic z rozhovoru, kde je text z webu.
+- „To jsem nechtěl“ hned po akci naučenou větu smaže, „zapomeň naučené povely“
+  smaže všechny.
+- **„Co šlo přes Clauda“** řekne, kolikrát za týden pomáhal a proč.
 
 ### Připomínky
 
@@ -193,16 +206,21 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | běžné aplikace, zvuk, časovače, poznámky | provede hned |
 | editor registru, správa a čištění disku, služby, instalátory, vzdálená plocha, programy jako správce | upozorní, co hrozí, a čeká na „ano“ |
 | hlasitost nad 80 %, mazání z paměti, všech připomínek a záznamu | upozorní a čeká na „ano“ |
-| vypnutí, restart, odinstalace programu | upozorní a čeká na slovo **„potvrzuji“**, „ano“ nestačí |
-| příkaz PowerShellu | ukáže ho celý v okně a čeká na kliknutí na OK |
+| vypnutí, restart, odinstalace programu | upozorní a čeká na slovo **„potvrzuji“** nebo „udělej to“, „ano“ nestačí |
+| zavření aplikace | zeptá se a čeká na „ano“ |
+| příkaz PowerShellu, který jen čte | řekne, k čemu je, a čeká na „ano“ |
+| příkaz, který může něco změnit, nebo je v rozhovoru text z webu | upozorní a čeká na slovo **„potvrzuji“** |
 | zprávy | neumí |
 
 - **Vypnutí** začne 15 s po potvrzení a cokoli řeknete, ho zastaví. Programy
   s neuloženou prací ho mohou zdržet, Jarvis je násilím neukončí.
 - **Odinstalace** jen spustí odinstalátor programu, ten se dál ptá sám.
+- **Zavření** je jako křížkem, takže se aplikace může zeptat na uložení, a takovou
+  Jarvis nechá být. Natvrdo ukončí jen to, co po zavření oken běží dál bez okna
+  (Discord u hodin). Programy z Windows neukončuje.
 - **Příkaz** smí navrhnout jen Claude, místní model ne. Běží bez práv správce,
-  nejdéle dvě minuty. Okno varuje, když může mazat nebo měnit systém. Rozhodujete
-  ale vy: příkazu, kterému nerozumíte, dejte Storno.
+  nejdéle dvě minuty. Přesné znění je v oznámení Windows a v záznamu. Příkazu,
+  kterému nerozumíte, řekněte „ne“.
 
 Jiná odpověď nebo 30 s ticha akci zruší. Rizikové aplikace se poznají
 podle názvu a souboru, takže neznámý nástroj může projít bez otázky.

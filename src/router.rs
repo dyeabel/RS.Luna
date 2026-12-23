@@ -25,7 +25,9 @@ use tokio::sync::watch;
 use crate::{
     clock::Now,
     guard,
+    learned::refers_back,
     local::Local,
+    matcher::normalize,
     policy,
     settings::{Settings, Store},
     tools::{Action, MediaKey, Power, Volume},
@@ -287,7 +289,16 @@ impl Router {
     }
 
     async fn ask_model(&self, port: u16, text: &str, talk: &Talk, risky: bool) -> Result<Verdict> {
-        let choice = self.request(port, text, CHOICE_TIMEOUT).await?;
+        // „Dej to ještě víc“ samo smysl nedává, model potřebuje i předchozí větu.
+        let before = talk.history.last().filter(|_| refers_back(text));
+        let sentence = match before {
+            Some((question, answer)) => {
+                let answer: String = answer.chars().take(150).collect();
+                format!("Předtím: „{question}“, odpověď: „{answer}“\nTeď: „{text}“")
+            }
+            None => format!("„{text}“"),
+        };
+        let choice = self.request(port, &sentence, CHOICE_TIMEOUT).await?;
         match choice.akce.as_str() {
             "odpoved" if self.0.store.get().mistni_model_odpovida => {
                 self.answer(port, text, talk).await
@@ -295,8 +306,9 @@ impl Router {
             "odpoved" => Ok(Verdict::Claude("odpovědi má na starosti Claude")),
             "claude" => Ok(Verdict::Claude("potřebuje internet nebo víc kroků")),
             _ if risky => Ok(Verdict::Claude("složitější povel")),
+            _ if guard::is_rework(text) => Ok(Verdict::Claude("má se text zpracovat")),
             _ => Ok(choice
-                .into_local(text)
+                .into_local(text, before.map(|(question, _)| question.as_str()))
                 .map_or(Verdict::Claude("nejasný povel"), Verdict::Act)),
         }
     }
@@ -359,7 +371,7 @@ impl Router {
         let body = json!({
             "messages": [
                 { "role": "system", "content": PROMPT },
-                { "role": "user", "content": format!("„{text}“") },
+                { "role": "user", "content": text },
             ],
             "temperature": 0,
             "max_tokens": 120,
@@ -441,12 +453,17 @@ struct Choice {
 }
 
 impl Choice {
-    fn into_local(self, heard: &str) -> Option<Local> {
+    /// `before` je předchozí věta, když na ni tahle navazuje.
+    fn into_local(self, heard: &str, before: Option<&str>) -> Option<Local> {
         let action = match self.akce.as_str() {
-            "otevri" if guard::is_closing(heard) => return None,
+            "otevri" if guard::is_uninstall(heard) => return None,
+            "otevri" if guard::is_closing(heard) => Action::CloseApp(self.text),
             "otevri" => Action::OpenApp(self.text),
             "hlasitost_nahoru" | "hlasitost_dolu" => {
-                let up = guard::louder(heard).unwrap_or(self.akce == "hlasitost_nahoru");
+                // „Ještě trochu“ po „ztiš to“ znamená zase ztišit.
+                let up = guard::louder(heard)
+                    .or_else(|| before.and_then(guard::louder))
+                    .unwrap_or(self.akce == "hlasitost_nahoru");
                 Action::Volume(if up { Volume::Up } else { Volume::Down })
             }
             "hlasitost_nastav" => Action::Volume(Volume::Set(
@@ -488,11 +505,14 @@ impl Choice {
             "pripominky_precti" => Action::SpeakReminders,
             "vypni_pocitac" if guard::is_closing(heard) => Action::Power(Power::Shutdown),
             "restartuj_pocitac" => Action::Power(Power::Restart),
+            "zavri" if guard::is_closing(heard) => Action::CloseApp(self.text),
             // „Ukonči Steam“ není žádost o odinstalaci.
             "odinstaluj" if guard::is_uninstall(heard) => Action::Uninstall(self.text),
             "casovac_zrus" => Action::CancelTimers,
             "casovac_stav" => Action::TimerStatus,
             "vypocet" => return crate::calc::answer(&self.text).map(Local::Say),
+            // „Kolik má den hodin“ není otázka na čas.
+            "cas" if normalize(heard).iter().any(|w| w == "ma") => return None,
             "cas" => return Some(Local::Say(format!("Je {}.", Now::local().time()))),
             "datum" => return Some(Local::Say(format!("Dnes je {}.", Now::local().date()))),
             _ => return None,

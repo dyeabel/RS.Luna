@@ -11,6 +11,8 @@ pub mod autostart;
 pub mod brain;
 pub mod calc;
 pub mod clock;
+#[cfg(windows)]
+pub mod closing;
 pub mod db;
 pub mod device;
 pub mod engine;
@@ -20,6 +22,7 @@ pub mod hex;
 pub mod hud;
 pub mod input;
 pub mod keys;
+pub mod learned;
 pub mod local;
 pub mod matcher;
 pub mod memory;

@@ -4,6 +4,7 @@ use anyhow::Result;
 
 use crate::{
     apps::App,
+    closing::Closed,
     tools::{MediaKey, Power, Volume},
 };
 
@@ -21,8 +22,9 @@ pub trait Device: Send + Sync {
     fn programs(&self) -> Result<Vec<App>>;
     /// Spustí odinstalátor, ten se dál ptá sám.
     fn launch(&self, file: &str, args: &str) -> Result<()>;
-    /// Okno s celým textem příkazu. Čeká na kliknutí, `cancelled` ho zavře.
-    fn consent(&self, text: &str, cancelled: &(dyn Fn() -> bool + Sync)) -> bool;
+    fn is_running(&self, name: &str) -> bool;
+    /// Zavře okna aplikace a ukončí ji, může se přitom zeptat na uložení.
+    fn close_app(&self, name: &str) -> Result<Closed>;
     fn shell(&self, command: &str) -> Result<String>;
 }
 
@@ -31,10 +33,7 @@ pub use win::Windows;
 
 #[cfg(windows)]
 mod win {
-    use std::{
-        ptr::{null, null_mut},
-        sync::atomic::{AtomicBool, Ordering},
-    };
+    use std::ptr::{null, null_mut};
 
     use anyhow::bail;
     use windows::Win32::{
@@ -51,10 +50,7 @@ mod win {
             VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
         },
         Shell::ShellExecuteW,
-        WindowsAndMessaging::{
-            FindWindowW, IDOK, MB_DEFBUTTON2, MB_ICONASTERISK, MB_ICONWARNING, MB_OKCANCEL,
-            MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW, PostMessageW, SW_SHOWNORMAL, WM_CLOSE,
-        },
+        WindowsAndMessaging::{MB_ICONASTERISK, SW_SHOWNORMAL},
     };
 
     use super::*;
@@ -148,42 +144,12 @@ mod win {
             shell_open(file, args)
         }
 
-        fn consent(&self, text: &str, cancelled: &(dyn Fn() -> bool + Sync)) -> bool {
-            // Jedinečný název, ať se nezavře cizí okno.
-            let title = wide(&format!("Jarvis: spustit příkaz? ({})", std::process::id()));
-            let text = wide(text);
-            let answered = AtomicBool::new(false);
-            std::thread::scope(|scope| {
-                scope.spawn(|| {
-                    while !answered.load(Ordering::Relaxed) {
-                        if cancelled() {
-                            // SAFETY: název je ukončený nulou, neplatné okno funkce odmítne.
-                            unsafe {
-                                let window = FindWindowW(null(), title.as_ptr());
-                                if !window.is_null() {
-                                    PostMessageW(window, WM_CLOSE, 0, 0);
-                                }
-                            }
-                        }
-                        std::thread::sleep(std::time::Duration::from_millis(100));
-                    }
-                });
-                // SAFETY: oba texty jsou ukončené nulou a žijí po dobu volání.
-                let button = unsafe {
-                    MessageBoxW(
-                        null_mut(),
-                        text.as_ptr(),
-                        title.as_ptr(),
-                        MB_OKCANCEL
-                            | MB_ICONWARNING
-                            | MB_DEFBUTTON2
-                            | MB_TOPMOST
-                            | MB_SETFOREGROUND,
-                    )
-                };
-                answered.store(true, Ordering::Relaxed);
-                button == IDOK && !cancelled()
-            })
+        fn is_running(&self, name: &str) -> bool {
+            crate::closing::is_running(name)
+        }
+
+        fn close_app(&self, name: &str) -> Result<Closed> {
+            crate::closing::close(name)
         }
 
         fn shell(&self, command: &str) -> Result<String> {
@@ -226,19 +192,7 @@ mod win {
 
 #[cfg(all(windows, test))]
 mod tests {
-    use std::time::{Duration, Instant};
-
     use super::*;
-
-    /// Na okamžik otevře okno, proto jen na vyžádání.
-    #[test]
-    #[ignore = "ukáže okno na obrazovce"]
-    fn interrupted_question_closes_its_window_as_a_refusal() {
-        let start = Instant::now();
-        let cancelled = || start.elapsed() > Duration::from_millis(500);
-        assert!(!Windows.consent("Zkouška, okno se hned zavře.", &cancelled));
-        assert!(start.elapsed() < Duration::from_secs(5));
-    }
 
     #[test]
     fn installed_programs_have_usable_uninstallers() {

@@ -5,8 +5,8 @@
 //! jen věta uživatele „ano“ nebo „potvrzuji“ po položené otázce.
 //!
 //! Vypnutí a odinstalace chtějí slovo „potvrzuji“, které v běžné řeči ani v televizi
-//! nepadne omylem. Příkaz se potvrzuje v okně, kde je vidět celý, a navrhnout ho smí
-//! jen Claude, místní model ne. Nová akce se bez zařazení do [`judge`] nepřeloží.
+//! nepadne omylem. Příkaz smí navrhnout jen Claude, místní model ne, a když může něco
+//! změnit, chce totéž slovo. Nová akce se bez zařazení do [`judge`] nepřeloží.
 
 use crate::{
     apps::App,
@@ -25,8 +25,6 @@ pub enum Rule {
     Ask(String),
     /// Otázka, na kterou nestačí „ano“.
     Firm(String),
-    /// Text do okna, které se potvrzuje kliknutím.
-    Window(String),
 }
 
 /// Části názvu nebo souboru aplikace a co s ní jde pokazit.
@@ -147,15 +145,23 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
             ))
         }),
         Action::Command { command, purpose } => {
-            let mut text = format!("{purpose}\n\nPříkaz pro PowerShell:\n\n{command}\n\n");
-            if shell::is_destructive(command) {
-                text += "POZOR: příkaz může mazat, měnit systém nebo spustit další program. Vrátit to nemusí jít.\n";
+            let web = if untrusted {
+                " V rozhovoru je text z webu, který mohl příkaz podstrčit."
+            } else {
+                ""
+            };
+            if untrusted || shell::is_destructive(command) {
+                Rule::Firm(format!(
+                    "Pozor, příkaz může něco změnit nebo smazat. {purpose}{web} Řekněte „potvrzuji“."
+                ))
+            } else {
+                Rule::Ask(format!("{purpose} Mám to spustit?"))
             }
-            if untrusted {
-                text += "POZOR: v rozhovoru je text z webu, který mohl příkaz podstrčit.\n";
-            }
-            Rule::Window(text + "OK příkaz spustí, Storno ho zahodí.")
         }
+        // Co neběží, ohlásí až provedení.
+        Action::CloseApp(_) => app.map_or(Rule::Allow, |app| {
+            Rule::Ask(format!("Mám ukončit {}?", app.name))
+        }),
         Action::ClearLog => Rule::Ask(
             "Pozor, smažu celý záznam, co jste říkal a co jsem dělal. Vrátit to nejde. Opravdu?"
                 .into(),
@@ -176,6 +182,8 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::SpeakReminders
         | Action::SearchLog { .. }
         | Action::SearchMemory(_)
+        | Action::ForgetLearned
+        | Action::SpeakHandoffs
         | Action::SpeakNotes
         | Action::ReadNotes => Rule::Allow,
     }
@@ -340,12 +348,16 @@ mod tests {
                     command: command.into(),
                     purpose: "Zkouška".into(),
                 };
-                let Rule::Window(text) = judge(&action, None, untrusted) else {
-                    panic!("{command}")
-                };
-                assert!(text.contains(command));
-                assert_eq!(text.contains("mazat"), dangerous);
-                assert_eq!(text.contains("z webu"), untrusted);
+                match judge(&action, None, untrusted) {
+                    Rule::Firm(text) => {
+                        assert!(dangerous || untrusted);
+                        assert_eq!(text.contains("z webu"), untrusted);
+                    }
+                    Rule::Ask(text) => {
+                        assert!(!dangerous && !untrusted && text.contains("Zkouška"))
+                    }
+                    Rule::Allow => panic!("{command}"),
+                }
             }
         }
     }

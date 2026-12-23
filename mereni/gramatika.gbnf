@@ -1,0 +1,5 @@
+root ::= "{\"akce\":\"" (jednoducha | s-textem | hlasitost | casovac) "}"
+jednoducha ::= ("claude" | "hlasitost_nahoru" | "hlasitost_dolu" | "zvuk_vypnout" | "zvuk_zapnout" | "prehravani" | "dalsi" | "predchozi" | "cas" | "datum" | "stav_pocitace") "\""
+s-textem ::= ("otevri" | "poznamka") "\",\"text\":\"" [^"\\\x00-\x1F]{1,120} "\"" | "vypocet\",\"text\":\"" [0-9.()+*/ -]{1,60} "\""
+hlasitost ::= "hlasitost_nastav\",\"cislo\":" ("100" | [1-9] [0-9] | [0-9])
+casovac ::= "casovac\",\"cislo\":" [1-9] [0-9]{0,3} ",\"jednotka\":\"" ("s" | "min" | "h") "\""

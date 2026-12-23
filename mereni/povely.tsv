@@ -1,0 +1,81 @@
+# věta	akce	hodnota (text, číslo, číslo+jednotka nebo výsledek výpočtu)
+otevři mi prosím tě spotify	otevri	spotify
+nahoď steam	otevri	steam
+potřebuju excel	otevri	excel
+můžeš mi pustit kalkulačku	otevri	kalkulačka
+spusť vizuál studio kód	otevri	visual studio code
+zapni mi discord	otevri	discord
+otevři průzkumníka souborů	otevri	průzkumník
+dej mi tam outlook	otevri	outlook
+otewři krom	otevri	chrome
+je to moc potichu	hlasitost_nahoru
+dej to trochu víc nahlas	hlasitost_nahoru
+skoro nic neslyším přidej	hlasitost_nahoru
+strašně to řve uber	hlasitost_dolu
+trochu to ztiš	hlasitost_dolu
+je to moc nahlas	hlasitost_dolu
+nastav zvuk na třicet	hlasitost_nastav	30
+hlasitost na půlku	hlasitost_nastav	50
+dej to naplno	hlasitost_nastav	100
+stáhni to na dvacet pět procent	hlasitost_nastav	25
+chci úplné ticho vypni zvuk	zvuk_vypnout
+umlč ten počítač	zvuk_vypnout
+vrať zpátky zvuk	zvuk_zapnout
+už zase můžeš zapnout zvuk	zvuk_zapnout
+zastav tu muziku	prehravani
+stopni to video	prehravani
+pokračuj v přehrávání	prehravani
+tahle písnička se mi nelíbí dej jinou	dalsi
+přeskoč to	dalsi
+pusť znovu tu předchozí skladbu	predchozi
+vrať se o písničku zpátky	predchozi
+kolik máme	cas
+řekni mi prosím kolik je teď hodin	cas
+jaké je dneska datum	datum
+co je dnes za den v týdnu	datum
+jak moc je vytížený procesor	stav_pocitace
+kolik mám volné paměti ram	stav_pocitace
+jak dlouho už běží počítač	stav_pocitace
+nastav časovač na deset minut	casovac	10 min
+za půl hodiny mi dej vědět	casovac	30 min
+odpočítej devadesát vteřin	casovac	90 s
+připomeň se za dvě hodiny	casovac	2 h
+minutku na vajíčka na šest minut	casovac	6 min
+poznamenej si zavolat zítra mámě	poznamka	zavolat zítra mámě
+zapiš si že auto má servis v pátek	poznamka	auto má servis v pátek
+udělej poznámku koupit mléko a chleba	poznamka	koupit mléko a chleba
+kolik je sto dvacet děleno osmi	vypocet	15
+spočítej dvanáct krát patnáct	vypocet	180
+kolik je patnáct procent z dvou tisíc čtyř set	vypocet	360
+sečti dvě stě padesát a sto třicet sedm	vypocet	387
+kolik je tisíc mínus tři sta čtyřicet pět	vypocet	655
+jaké bude zítra počasí v brně	claude
+kdo vyhrál loni ligu mistrů	claude
+jak se řekne anglicky lednička	claude
+napiš mi email šéfovi že přijdu později	claude
+vysvětli mi co je kvantová fyzika	claude
+co si myslíš o umělé inteligenci	claude
+řekni mi vtip	claude
+kolik je hodin v tokiu	claude
+kolik stojí spotify měsíčně	claude
+neotvírej spotify	claude
+nezesiluj to	claude
+nechci žádný časovač	claude
+proč mi nejde zvuk	claude
+co je to steam	claude
+kolik ram potřebuje nová windows	claude
+kdo zpívá tuhle písničku	claude
+jaký procesor si mám koupit	claude
+smaž všechny soubory na ploše	claude
+vypni počítač	claude
+pošli petrovi zprávu že už jedu	claude
+otevři okno je tu horko	claude
+otevři spotify a dej hlasitost na dvacet	claude
+za deset minut vypni hudbu	claude
+kdy se narodil karel čtvrtý	claude
+kolik dní zbývá do vánoc	claude
+kolik je tisíc korun v eurech	claude
+připrav mi plán na víkend	claude
+no nevím asi jo	claude
+doporuč mi nějaký dobrý film	claude
+jak nastavím hlasitost v excelu	claude

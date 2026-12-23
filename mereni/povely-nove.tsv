@@ -1,0 +1,56 @@
+# věta	akce	hodnota; sada napsaná před úpravou zadání, zadání se podle ní neladí
+hoď mi tam wordku	otevri	word
+otevři prosím nastavení	otevri	nastavení
+chtěl bych pustit firefox	otevri	firefox
+jarvisi zapni teams	otevri	teams
+spusť správce úloh	otevri	správce úloh
+málo to hraje	hlasitost_nahoru
+hlasitěji prosím	hlasitost_nahoru
+vždyť to není vůbec slyšet zesil	hlasitost_nahoru
+bolí mě z toho uši ztiš to	hlasitost_dolu
+trošku tišeji	hlasitost_dolu
+nemusí to tak hulákat	hlasitost_dolu
+dej hlasitost na šedesát	hlasitost_nastav	60
+zvuk na deset procent	hlasitost_nastav	10
+vytáhni to na maximum	hlasitost_nastav	100
+ztlum to úplně	zvuk_vypnout
+zruš ztlumení	zvuk_zapnout
+dej pauzu	prehravani
+pusť to dál	prehravani
+tuhle ne další	dalsi
+hoď tam následující písničku	dalsi
+chci slyšet tu minulou písničku	predchozi
+kolik už je	cas
+nevíš kolik je hodin	cas
+kolikátého dneska máme	datum
+jaký máme dneska den	datum
+nežere něco moc paměť	stav_pocitace
+jak je na tom počítač	stav_pocitace
+upozorni mě za čtvrt hodiny	casovac	15 min
+dej odpočet na třicet sekund	casovac	30 s
+časovač hodina	casovac	1 h
+zaznamenej že klíče jsou u souseda	poznamka	klíče jsou u souseda
+ať nezapomenu objednat zubaře zapiš to	poznamka	objednat zubaře
+kolik je osmdesát čtyři děleno sedmi	vypocet	12
+vynásob dvacet pět a čtyřicet	vypocet	1000
+kolik je dvacet procent z osmi set	vypocet	160
+jak daleko je měsíc	claude
+kolik je hodin v new yorku	claude
+co dneska dávají v kině	claude
+přelož mi do němčiny dobrý den	claude
+nezapínej zvuk	claude
+za hodinu ztiš zvuk	claude
+neber mi další písničku nech tuhle	claude
+co je to správce úloh	claude
+proč je firefox tak pomalý	claude
+jaký den připadá letos silvestr	claude
+zavři word	claude
+restartuj počítač	claude
+zavolej tomášovi	claude
+kolik váží slon	claude
+otevři dveře	claude
+jak si mám nastavit časovač v mobilu	claude
+zesil a přepni na další	claude
+shrň mi poslední poznámky	claude
+která písnička byla letos nejhranější	claude
+hele to je jedno	claude

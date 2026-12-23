@@ -1,0 +1,316 @@
+//! Přiřazení přepsané řeči k povelu z profilu.
+//!
+//! Přepis obsahuje chyby, takže se porovnává přibližně. Špatně stisknutá klávesa
+//! je ale horší než žádná, proto platí tvrdá pravidla: první písmeno slova musí
+//! sedět (zapnout/vypnout, aktivuj/deaktivuj), čísla i písmena musí sedět přesně
+//! a musí zaznít všechna slova fráze (jinak by „podvozek“ spustil „podvozek ven“).
+
+use crate::profile::Profile;
+
+const ACCEPT: f64 = 0.80;
+const SUGGEST: f64 = 0.50;
+/// O kolik musí nejlepší povel porazit jiný povel.
+const MARGIN: f64 = 0.08;
+const WORD_SIMILARITY: f64 = 0.70;
+
+const FILLER: &[&str] = &["jarvis", "jarvisi", "jarvise", "hej", "hei", "prosim", "te"];
+const NEGATION: &[&str] = &["ne", "nechci", "nedelej", "nic", "stop", "zrus"];
+const FORCE: &[&str] = &["znovu", "opet"];
+/// Jednopísmenné předložky a spojky nejsou označení věci.
+const ONE_LETTER_WORDS: &[&str] = &["a", "i", "k", "o", "s", "u", "v", "z"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intent {
+    Press,
+    On,
+    Off,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candidate {
+    pub action: usize,
+    pub intent: Intent,
+    pub phrase: String,
+    pub score: f64,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Match {
+    Found { hit: Candidate, force: bool },
+    /// Něco podobného existuje, ale ne dost jistě na stisk.
+    Unsure(Vec<Candidate>),
+    Negated,
+    None,
+}
+
+/// Malá písmena bez diakritiky a interpunkce, `y` jako `i`, číslovky jako číslice.
+pub fn normalize(text: &str) -> Vec<String> {
+    let cleaned: String = text
+        .to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'ä' => 'a',
+            'č' => 'c',
+            'ď' => 'd',
+            'é' | 'ě' => 'e',
+            'í' | 'ý' | 'y' => 'i',
+            'ľ' | 'ĺ' => 'l',
+            'ň' => 'n',
+            'ó' | 'ô' | 'ö' => 'o',
+            'ř' | 'ŕ' => 'r',
+            'š' => 's',
+            'ť' => 't',
+            'ú' | 'ů' | 'ü' => 'u',
+            'ž' => 'z',
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        })
+        .collect();
+    cleaned
+        .split_whitespace()
+        .map(|t| {
+            match t {
+                "nula" => "0",
+                "jedna" | "jednicka" | "jednicku" => "1",
+                "dva" | "dve" | "dvojka" | "dvojku" => "2",
+                "tri" | "trojka" | "trojku" => "3",
+                "ctiri" | "ctirka" | "ctirku" => "4",
+                "pet" | "petka" | "petku" => "5",
+                "sest" | "sestka" | "sestku" => "6",
+                "sedm" | "sedmicka" | "sedmicku" => "7",
+                "osm" | "osmicka" | "osmicku" => "8",
+                "devet" | "devitka" | "devitku" => "9",
+                "iks" => "x",
+                other => other,
+            }
+            .to_string()
+        })
+        .collect()
+}
+
+fn is_label(token: &str) -> bool {
+    token.chars().any(|c| c.is_ascii_digit()) || token.chars().count() == 1
+}
+
+fn word_similarity(a: &str, b: &str) -> f64 {
+    if a == b {
+        return 1.0;
+    }
+    let short = a.chars().count().min(b.chars().count()) <= 3;
+    if short || is_label(a) || is_label(b) || a.chars().next() != b.chars().next() {
+        return 0.0;
+    }
+    let s = strsim::normalized_levenshtein(a, b);
+    if s >= WORD_SIMILARITY { s } else { 0.0 }
+}
+
+fn score(heard: &[String], phrase: &[String]) -> f64 {
+    let weight = |t: &String| t.chars().count().max(3) as f64;
+    let mut used = vec![false; heard.len()];
+    let mut matched = 0.0;
+    let mut incomplete = false;
+
+    for p in phrase {
+        let best = heard
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !used[*i])
+            .map(|(i, h)| (i, word_similarity(h, p)))
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        match best {
+            Some((i, s)) if s > 0.0 => {
+                used[i] = true;
+                matched += s * (weight(p) + weight(&heard[i]));
+            }
+            _ if is_label(p) => return 0.0,
+            _ => incomplete = true,
+        }
+    }
+    // „zapni senzor 2“ nesmí spustit „zapni senzor“.
+    let stray_label = heard.iter().zip(&used).any(|(h, used)| {
+        !used && is_label(h) && !ONE_LETTER_WORDS.contains(&h.as_str())
+    });
+    if stray_label {
+        return 0.0;
+    }
+    let score = matched / heard.iter().chain(phrase).map(weight).sum::<f64>();
+    if incomplete { score.min(ACCEPT - 0.01) } else { score }
+}
+
+pub fn find(profile: &Profile, text: &str) -> Match {
+    let mut heard = normalize(text);
+    heard.retain(|t| !FILLER.contains(&t.as_str()));
+    if heard.is_empty() {
+        return Match::None;
+    }
+
+    // Přesná fráze má přednost, i kdyby obsahovala „stop“ nebo „znovu“.
+    let exact = profile.actions.iter().enumerate().find_map(|(action, a)| {
+        a.phrases.iter().find(|p| p.tokens == heard).map(|p| Candidate {
+            action,
+            intent: p.intent,
+            phrase: p.text.clone(),
+            score: 1.0,
+        })
+    });
+    if let Some(hit) = exact {
+        return Match::Found { hit, force: false };
+    }
+    if heard.iter().any(|t| NEGATION.contains(&t.as_str())) {
+        return Match::Negated;
+    }
+    let before = heard.len();
+    heard.retain(|t| !FORCE.contains(&t.as_str()));
+    let force = heard.len() != before;
+
+    // Nejlepší fráze pro každý povel (akce + směr).
+    let mut found: Vec<Candidate> = Vec::new();
+    for (action, a) in profile.actions.iter().enumerate() {
+        for p in &a.phrases {
+            let score = score(&heard, &p.tokens);
+            match found.iter_mut().find(|c| c.action == action && c.intent == p.intent) {
+                Some(c) if c.score >= score => {}
+                Some(c) => (c.score, c.phrase) = (score, p.text.clone()),
+                None => found.push(Candidate {
+                    action,
+                    intent: p.intent,
+                    phrase: p.text.clone(),
+                    score,
+                }),
+            }
+        }
+    }
+    found.retain(|c| c.score >= SUGGEST);
+    found.sort_by(|a, b| b.score.total_cmp(&a.score));
+
+    match found.as_slice() {
+        [] => Match::None,
+        [first, rest @ ..]
+            if first.score >= ACCEPT
+                && rest.first().is_none_or(|second| first.score - second.score >= MARGIN) =>
+        {
+            Match::Found { hit: first.clone(), force }
+        }
+        _ => {
+            found.truncate(3);
+            Match::Unsure(found)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile() -> Profile {
+        Profile::parse(
+            r#"
+            [hra]
+            nazev = "Test"
+            procesy = ["test.exe"]
+            [[akce]]
+            id = "senzor_x"
+            klavesy = "LCtrl+S"
+            typ = "prepinac"
+            fraze = ["přepni senzor X"]
+            zapnout = ["zapni senzor X", "zapnout senzor X", "aktivuj senzor X"]
+            vypnout = ["vypni senzor X", "vypnout senzor X", "deaktivuj senzor X"]
+            [[akce]]
+            id = "senzor_1"
+            klavesy = "1"
+            fraze = ["zapni senzor 1"]
+            [[akce]]
+            id = "senzor_2"
+            klavesy = "2"
+            fraze = ["zapni senzor 2"]
+            [[akce]]
+            id = "podvozek"
+            klavesy = "G"
+            typ = "prepinac"
+            zapnout = ["vysuň podvozek", "podvozek ven"]
+            vypnout = ["zasuň podvozek"]
+            [[akce]]
+            id = "svetla"
+            klavesy = "L"
+            fraze = ["světla", "rozsviť světla"]
+            [[akce]]
+            id = "motory"
+            klavesy = "M"
+            fraze = ["zastav motory", "stop motory"]
+            "#,
+        )
+        .unwrap()
+    }
+
+    fn hit(text: &str) -> Option<(String, Intent)> {
+        let p = profile();
+        match find(&p, text) {
+            Match::Found { hit, .. } => Some((p.actions[hit.action].id.clone(), hit.intent)),
+            _ => None,
+        }
+    }
+
+    #[track_caller]
+    fn expect(text: &str, id: &str, intent: Intent) {
+        assert_eq!(hit(text), Some((id.to_string(), intent)), "„{text}“");
+    }
+
+    #[test]
+    fn tolerates_transcription_noise() {
+        expect("Zapni senzor X.", "senzor_x", Intent::On);
+        expect("zapny senzor iks", "senzor_x", Intent::On);
+        expect("Jarvisi, prosím tě, zapni senzory X!", "senzor_x", Intent::On);
+        expect("zapni ten senzor X", "senzor_x", Intent::On);
+        expect("Zapni senzor jedna", "senzor_1", Intent::Press);
+        expect("vysun podvozek", "podvozek", Intent::On);
+        expect("rozsvit svetlo", "svetla", Intent::Press);
+    }
+
+    #[test]
+    fn never_swaps_opposites() {
+        for (text, intent) in [
+            ("vypni senzor X", Intent::Off),
+            ("vypnout senzory X", Intent::Off),
+            ("zapnout senzory X", Intent::On),
+            ("deaktivuj senzory X", Intent::Off),
+            ("aktivuj senzory X", Intent::On),
+        ] {
+            expect(text, "senzor_x", intent);
+        }
+        expect("zasun podvozky", "podvozek", Intent::Off);
+    }
+
+    #[test]
+    fn labels_must_match_exactly() {
+        expect("zapni senzor dva", "senzor_2", Intent::Press);
+        assert_eq!(hit("zapni senzor 3"), None);
+        assert_eq!(hit("zapni senzor"), None);
+        assert_eq!(hit("rozsviť světla 2"), None);
+    }
+
+    #[test]
+    fn missing_word_is_never_guessed() {
+        assert!(matches!(find(&profile(), "podvozek"), Match::Unsure(_)));
+        assert!(matches!(find(&profile(), "motory"), Match::Unsure(_) | Match::None));
+        expect("podvozek ven", "podvozek", Intent::On);
+    }
+
+    #[test]
+    fn does_nothing_on_negation_or_chatter() {
+        assert_eq!(find(&profile(), "nezapínej senzor X, ne"), Match::Negated);
+        for text in ["nezapínej senzor X", "nezapni senzor X", "", "ahoj, jak se máš",
+            "včera jsem si koupil nová světla do auta", "podvozek", "Titulky vytvořil JohnyX"] {
+            assert_eq!(hit(text), None, "„{text}“");
+        }
+        // „stop“ je součást skutečné fráze
+        expect("stop motory", "motory", Intent::Press);
+    }
+
+    #[test]
+    fn again_forces_a_toggle() {
+        assert!(matches!(
+            find(&profile(), "zapni znovu senzor X"),
+            Match::Found { force: true, .. }
+        ));
+    }
+}

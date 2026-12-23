@@ -1,0 +1,51 @@
+# Ukázkový profil. Zkopírujte ho a upravte podle ovládání své hry.
+
+[hra]
+nazev = "Ukázka"
+# Klávesy se pošlou jen tehdy, když je v popředí okno některého z těchto procesů.
+# Název zjistíte ve Správci úloh na kartě Podrobnosti.
+procesy = ["key_probe.exe"]
+# Jak dlouho klávesu držet. Hry velmi krátký stisk někdy nezachytí.
+drzet_ms = 50
+
+# Přepínač: jedna klávesa zapíná i vypíná, Jarvis si pamatuje stav.
+[[akce]]
+id = "senzor_x"
+popis = "Senzor X"
+klavesy = "LCtrl+S"
+typ = "prepinac"
+zapnuto_na_zacatku = false
+fraze = ["přepni senzor X"]
+zapnout = ["zapni senzor X", "aktivuj senzor X"]
+vypnout = ["vypni senzor X", "deaktivuj senzor X"]
+
+[[akce]]
+id = "podvozek"
+popis = "Podvozek"
+klavesy = "G"
+typ = "prepinac"
+zapnuto_na_zacatku = true
+zapnout = ["vysuň podvozek", "podvozek ven"]
+vypnout = ["zasuň podvozek", "podvozek dovnitř"]
+
+# Obyčejný stisk.
+[[akce]]
+id = "skok"
+popis = "Hyperskok"
+klavesy = "J"
+fraze = ["skoč", "proveď skok", "hyperskok"]
+
+[[akce]]
+id = "mapa"
+popis = "Mapa"
+klavesy = "F5"
+fraze = ["mapa", "otevři mapu", "ukaž mapu"]
+
+# Nevratná akce: provede se až po „ano“ nebo „potvrzuji“ do 8 sekund.
+[[akce]]
+id = "katapult"
+popis = "Katapultáž"
+klavesy = "LShift+Delete"
+potvrdit = true
+drzet_ms = 200
+fraze = ["katapultuj se", "katapultáž"]

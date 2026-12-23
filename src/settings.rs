@@ -8,11 +8,11 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{input::PushToTalk, keys::parse_key};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Corner {
     VpravoDole,
@@ -50,7 +50,7 @@ impl Corner {
 /// Hlas dodávaný s Windows. Ostatní názvy patří hlasům Supertonic.
 pub const WINDOWS_VOICE: &str = "Jakub";
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub klavesa: String,
@@ -106,7 +106,15 @@ impl Default for Settings {
 
 impl Settings {
     fn parse(text: &str) -> Result<Self> {
-        let s: Self = toml::from_str(text)?;
+        Self::default().merge(text)
+    }
+
+    /// Řádek, který v souboru chybí, nechá na dosavadní hodnotě. Starší verze
+    /// souboru uložená z editoru tak nesmaže nastavení, které ještě neznala.
+    fn merge(&self, text: &str) -> Result<Self> {
+        let mut all = toml::Table::try_from(self)?;
+        all.extend(toml::from_str::<toml::Table>(text)?);
+        let s: Self = all.try_into()?;
         // Funguje klávesa i na tomto rozložení klávesnice?
         let key = parse_key(&s.klavesa).context("klavesa")?;
         if cfg!(windows) {
@@ -139,6 +147,21 @@ impl Settings {
             "osloveni je příliš dlouhé"
         );
         Ok(s)
+    }
+
+    /// Složka s hlasy. Když v nastavení chybí nebo nesedí, zkusí ji najít vedle
+    /// místního modelu, ať se vybraný hlas neztratí kvůli jednomu řádku.
+    pub fn voice_dir(&self) -> PathBuf {
+        let set = PathBuf::from(&self.hlas_slozka);
+        if set.join("voice_styles").is_dir() {
+            return set;
+        }
+        Path::new(&self.mistni_model_soubor)
+            .ancestors()
+            .skip(1)
+            .map(|dir| dir.join("hlasy/supertonic-3"))
+            .find(|dir| dir.join("voice_styles").is_dir())
+            .unwrap_or(set)
     }
 
     /// Mluví Jarvis ženským hlasem?
@@ -301,8 +324,10 @@ impl Inner {
             return Ok(false);
         }
         let text = fs::read_to_string(path)?;
-        let settings =
-            Settings::parse(&text).with_context(|| format!("chyba v {}", path.display()));
+        let settings = self
+            .settings
+            .merge(&text)
+            .with_context(|| format!("chyba v {}", path.display()));
         // Stejnou chybu stačí ohlásit jednou, změna z nabídky by ale soubor přepsala.
         match settings {
             Ok(settings) => {
@@ -333,6 +358,26 @@ mod tests {
         s.rychlost_reci = 1.0;
         s.hud_umisteni = Corner::VlevoNahore;
         assert_eq!(Settings::parse(&s.to_toml()).unwrap(), s);
+    }
+
+    #[test]
+    fn voices_are_found_next_to_the_model() {
+        let dir = std::env::temp_dir().join(format!("jarvis-hlasy-{}", std::process::id()));
+        let voices = dir.join("hlasy/supertonic-3");
+        fs::create_dir_all(voices.join("voice_styles")).unwrap();
+        let mut s = Settings {
+            mistni_model_soubor: dir.join("modely/m.gguf").to_str().unwrap().into(),
+            ..Settings::default()
+        };
+        assert_eq!(s.voice_dir(), voices);
+        s.hlas_slozka = "nesmysl".into();
+        assert_eq!(s.voice_dir(), voices);
+        s.hlas_slozka = voices.to_str().unwrap().into();
+        s.mistni_model_soubor.clear();
+        assert_eq!(s.voice_dir(), voices);
+        fs::remove_dir_all(dir).unwrap();
+        s.hlas_slozka.clear();
+        assert_eq!(s.voice_dir(), PathBuf::new());
     }
 
     #[test]
@@ -368,6 +413,19 @@ mod tests {
         store.change(|s| s.hlas = false).unwrap();
         let s = Store::open(&path).unwrap().get();
         assert_eq!((s.osloveni.as_str(), s.hlas), ("šéfe", false));
+
+        // Chybějící řádky nic nesmažou.
+        edit(
+            "osloveni = \"šéfe\"\nhlas_jmeno = \"M5\"\nhlas_slozka = \"X\"",
+            12,
+        );
+        store.reload().unwrap();
+        edit("osloveni = \"šéfe\"", 14);
+        store.reload().unwrap();
+        assert_eq!(store.get().hlas_slozka, "X");
+        store
+            .change(|s| (s.hlas_jmeno, s.hlas_slozka) = (WINDOWS_VOICE.into(), String::new()))
+            .unwrap();
 
         // Rozepsaný soubor s chybou se nesmí přepsat a platí dál staré hodnoty.
         edit("osloveni = ", 20);

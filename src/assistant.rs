@@ -254,6 +254,14 @@ impl Assistant {
         if self.last_upkeep.elapsed() > Duration::from_secs(1) {
             self.last_upkeep = Instant::now();
             self.router.tick();
+            // Chyba počká, až bude na obrazovce místo.
+            if self.waiting.is_none()
+                && self.game_question.is_none()
+                && self.hud.state() == State::Idle
+                && let Some(problem) = self.speaker.as_ref().and_then(Speaker::problem)
+            {
+                self.fail(&problem);
+            }
         }
         let shown = self.hud.state();
         // Do nahrávání časovač nemluví, počká na jeho konec.

@@ -1,7 +1,7 @@
 //! Hlasové odpovědi. Běží celé na tomto počítači.
 
 use std::{
-    path::Path,
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -26,6 +26,8 @@ struct Shared {
     /// Věty ve frontě a ta, která právě zní.
     waiting: AtomicU64,
     current: Mutex<Option<String>>,
+    /// Proč vybraný hlas nemluví. Přečte se jednou.
+    problem: Mutex<Option<String>>,
 }
 
 pub struct Speaker {
@@ -52,12 +54,15 @@ pub fn chime() {
     thread::spawn(move || os::play(&wav(&samples, rate), || true));
 }
 
+const RETRY_AFTER: Duration = Duration::from_secs(30);
+
 /// Hlas podle nastavení. Když neuronový hlas selže, promluví ten z Windows.
 struct Voices {
     windows: Result<os::Voice>,
     neural: Option<Supertonic>,
-    /// Složka, kterou nešlo načíst. Znovu se zkusí až po změně nastavení.
-    broken: Option<String>,
+    /// Složka, kterou nešlo načíst, a kdy. Znovu se zkusí po chvíli.
+    broken: Option<(PathBuf, Instant)>,
+    problem: Option<String>,
 }
 
 impl Voices {
@@ -66,16 +71,23 @@ impl Voices {
             windows: os::Voice::new(),
             neural: None,
             broken: None,
+            problem: None,
         }
     }
 
     fn neural(&mut self, s: &Settings) -> Option<&mut Supertonic> {
-        if s.hlas_jmeno == WINDOWS_VOICE || self.broken.as_ref() == Some(&s.hlas_slozka) {
+        if s.hlas_jmeno == WINDOWS_VOICE {
             return None;
         }
-        let dir = Path::new(&s.hlas_slozka);
+        let dir = s.voice_dir();
+        if let Some((broken, at)) = &self.broken
+            && *broken == dir
+            && at.elapsed() < RETRY_AFTER
+        {
+            return None;
+        }
         if self.neural.as_ref().is_none_or(|n| n.dir() != dir) {
-            match Supertonic::load(dir) {
+            match Supertonic::load(&dir) {
                 Ok(mut voice) => {
                     // První výpočet je pomalejší, ať na něj uživatel nečeká.
                     let _ = voice.synthesize("Dobrý den.", &s.hlas_jmeno, 1.0);
@@ -83,16 +95,21 @@ impl Voices {
                     self.broken = None;
                 }
                 Err(e) => {
-                    eprintln!(
-                        "! hlas {}: {e:#}\n  Mluví náhradní hlas z Windows.",
-                        s.hlas_jmeno
-                    );
-                    self.broken = Some(s.hlas_slozka.clone());
+                    // Stejnou chybu stačí ukázat jednou.
+                    if self.broken.as_ref().is_none_or(|(d, _)| *d != dir) {
+                        self.report(format!("hlas {} nejde načíst: {e:#}", s.hlas_jmeno));
+                    }
+                    self.broken = Some((dir, Instant::now()));
                     return None;
                 }
             }
         }
         self.neural.as_mut()
+    }
+
+    fn report(&mut self, problem: String) {
+        eprintln!("! {problem}\n  Mluví náhradní hlas z Windows.");
+        self.problem = Some(problem);
     }
 
     fn synthesize(&mut self, text: &str, s: &Settings) -> Result<Vec<u8>> {
@@ -101,7 +118,7 @@ impl Voices {
             let speed = (s.rychlost_reci as f32 * 1.05).clamp(0.7, 2.0);
             match voice.synthesize(&in_words(text), &s.hlas_jmeno, speed) {
                 Ok(wav) => return Ok(wav),
-                Err(e) => eprintln!("! hlas {}: {e:#}", s.hlas_jmeno),
+                Err(e) => self.report(format!("hlas {} selhal: {e:#}", s.hlas_jmeno)),
             }
         }
         match &self.windows {
@@ -132,12 +149,16 @@ impl Speaker {
             }
             let _ = ready.send(Ok(()));
             voices.neural(&settings.get());
+            *state.problem.lock().unwrap() = voices.problem.take();
             for (generation, text) in sentences {
                 let valid = || state.generation.load(Ordering::SeqCst) == generation;
                 let wav = valid()
                     .then(|| voices.synthesize(&text, &settings.get()))
                     .and_then(|r| r.inspect_err(|e| eprintln!("! hlas: {e:#}")).ok())
                     .filter(|_| valid());
+                if let Some(problem) = voices.problem.take() {
+                    *state.problem.lock().unwrap() = Some(problem);
+                }
                 let sent = wav.is_some_and(|wav| prepared.send((generation, text, wav)).is_ok());
                 if !sent {
                     state.waiting.fetch_sub(1, Ordering::SeqCst);
@@ -183,6 +204,11 @@ impl Speaker {
 
     pub fn is_busy(&self) -> bool {
         self.shared.waiting.load(Ordering::SeqCst) > 0
+    }
+
+    /// Potíž s vybraným hlasem, kterou má uživatel vidět.
+    pub fn problem(&self) -> Option<String> {
+        self.shared.problem.lock().unwrap().take()
     }
 
     pub fn current(&self) -> Option<String> {

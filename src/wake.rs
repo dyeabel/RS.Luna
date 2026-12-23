@@ -232,23 +232,58 @@ fn distance(letters: &str) -> Option<usize> {
     if !name.starts_with(['j', 'a', 'g', 'c']) {
         return None;
     }
-    ["jarvis", "jarvisi", "arvis"]
-        .iter()
-        .filter(|n| n.starts_with('j') || letters.starts_with("hi"))
-        .map(|n| strsim::osa_distance(name, n))
-        .min()
-        .filter(|d| *d <= 1)
+    // „Jarvise“ a „Jarvisy“ zní po úpravě jako „jarvisi“.
+    [
+        "jarvis",
+        "jarvisi",
+        "jarvisovi",
+        "jarvisim",
+        "jarvisu",
+        "jarvisku",
+        "arvis",
+    ]
+    .iter()
+    .filter(|n| n.starts_with('j') || letters.starts_with("hi"))
+    .map(|n| strsim::osa_distance(name, n))
+    .min()
+    .filter(|d| *d <= 1)
 }
 
 fn after_name(sentence: &str) -> Option<String> {
     let words: Vec<&str> = sentence.split_whitespace().collect();
-    let greeting = words.first().is_some_and(|w| {
-        [
-            "hej", "hei", "ahoj", "ok", "okej", "haló", "halo", "hele", "no", "tak",
-        ]
-        .contains(&w.to_lowercase().trim_matches(|c: char| !c.is_alphabetic()))
-    });
-    let from = usize::from(greeting);
+    // „Hej“, „prosím tě“, „dobrý den“
+    let from = words
+        .iter()
+        .take(3)
+        .take_while(|w| {
+            [
+                "hej",
+                "hei",
+                "ahoj",
+                "ok",
+                "okej",
+                "haló",
+                "halo",
+                "hele",
+                "no",
+                "tak",
+                "prosím",
+                "tě",
+                "poslyš",
+                "poslouchej",
+                "dobrý",
+                "den",
+                "ráno",
+                "večer",
+                "čau",
+                "nazdar",
+                "milý",
+                "můj",
+                "a",
+            ]
+            .contains(&w.to_lowercase().trim_matches(|c: char| !c.is_alphabetic()))
+        })
+        .count();
     // Jméno rozdělené až do tří slov. Přednost má nejpřesnější a nejdelší shoda.
     let found = (1..=3)
         .filter(|n| from + n <= words.len())
@@ -522,6 +557,12 @@ mod tests {
             ("Džarvisi, zesil!", "zesil"),
             ("Jarves", ""),
             ("Jarvisi.", ""),
+            ("Jarvise, zesil.", "zesil"),
+            ("Jarvisovi, zesil.", "zesil"),
+            ("Jarvisku, zesil.", "zesil"),
+            ("Džárvisi, zesil.", "zesil"),
+            ("Prosím tě, Jarvisi, zesil.", "zesil"),
+            ("Dobrý den, Jarvisi.", ""),
             ("Jar vessy.", ""),
             ("Jarve se.", ""),
             ("Ярвесе.", ""),
@@ -551,6 +592,9 @@ mod tests {
             "Já rád vařím.",
             "Džíny si vezmu zítra.",
             "Jaro je tady.",
+            "Tak jaro už je tady.",
+            "Prosím tě, zavři dveře.",
+            "Jarda s Jarkou jedou domů.",
             "Službu dělá Jarmila.",
             "",
             "...",

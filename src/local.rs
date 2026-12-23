@@ -4,7 +4,7 @@ use crate::{
     clock::Now,
     matcher::{is_negated, normalize, says},
     reminders::{self, Request},
-    tools::{Action, MediaKey, Power, Tools, Topic, Volume},
+    tools::{Action, MediaKey, Place, Power, Screen, Tools, Topic, Volume},
 };
 
 #[derive(Debug, PartialEq)]
@@ -123,6 +123,33 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
             return Some(Local::Do(Action::Computer(topic)));
         }
     }
+    for (what, phrases) in [
+        (
+            Screen::Desktop,
+            &[
+                "ukaž plochu",
+                "schovej všechna okna",
+                "minimalizuj všechno",
+                "vrať okna",
+            ][..],
+        ),
+        (
+            Screen::Lock,
+            &["zamkni počítač", "zamkni obrazovku", "zamkni to"],
+        ),
+        (
+            Screen::Screenshot,
+            &[
+                "udělej snímek obrazovky",
+                "vyfoť obrazovku",
+                "udělej screenshot",
+            ],
+        ),
+    ] {
+        if any(phrases) {
+            return Some(Local::Do(Action::Screen(what)));
+        }
+    }
     if any(&[
         "co ses naučil",
         "co ses naučila",
@@ -140,7 +167,10 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Do(Action::SpeakFacts));
     }
-    if any(&["to si nepamatuj", "to o mně zapomeň", "tohle si nepamatuj"]) {
+    let words = normalize(text);
+    if words.iter().any(|w| w.starts_with("nepamatu"))
+        || (words.len() <= 5 && any(&["to o mně zapomeň", "tohle o mně zapomeň"]))
+    {
         return Some(Local::Say(match tools.memory.forget_last_from_talk() {
             Ok(Some(fact)) => format!("Zapomenuto: {}.", fact.trim_end_matches('.')),
             _ => "Nic takového jsem si z rozhovoru neuložil.".into(),
@@ -285,6 +315,8 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     }
     cancel_reminder(text)
         .or_else(|| uninstall(text))
+        .or_else(|| places(text, tools))
+        .or_else(|| arrange(text, tools))
         .or_else(|| open_app(text, tools))
         .or_else(|| close_app(text, tools))
 }
@@ -398,6 +430,106 @@ pub fn both_apps(text: &str, tools: &Tools) -> Option<[String; 2]> {
     (find(&first, tools).is_some() && find(&second, tools).is_some()).then_some([first, second])
 }
 
+/// „Přepni na Word“, „minimalizuj okno“, „dej Discord doleva“
+fn arrange(text: &str, tools: &Tools) -> Option<Local> {
+    if is_negated(text) {
+        return None;
+    }
+    let skip = [
+        "okno", "na", "to", "tohle", "aplikaci", "program", "se", "ten", "tu",
+    ];
+    let window = |name: &str, place| {
+        let app = match name.trim() {
+            "" | "okno" | "to" => None,
+            name => Some(named_app(name, tools)?),
+        };
+        Some(Local::Do(Action::Window { app, place }))
+    };
+    for (verbs, place) in [
+        (&["prepni", "prepnout", "skoc"][..], Place::Front),
+        (
+            &["minimalizuj", "minimalizovat", "schovej", "skri"],
+            Place::Minimized,
+        ),
+        (
+            &["maximalizuj", "maximalizovat", "roztahni"],
+            Place::Maximized,
+        ),
+    ] {
+        if let Some(name) = after_verb(text, verbs, &skip) {
+            // Bez jména není kam přepnout, „přepni to“ bývá skladba.
+            return window(&name, place).filter(|_| place != Place::Front || !name.is_empty());
+        }
+    }
+    let name = after_verb(text, &["dej", "hod", "posun", "presun", "prichit"], &skip)?;
+    let (name, side) = name.rsplit_once(' ').unwrap_or(("", &name));
+    let place = match side {
+        "vlevo" | "doleva" | "nalevo" => Place::Left,
+        "vpravo" | "doprava" | "napravo" => Place::Right,
+        "dopredu" => Place::Front,
+        _ => return None,
+    };
+    window(name, place)
+}
+
+/// „Otevři stažené soubory“, „najdi na webu levný stůl“, „ztlum Spotify“
+fn places(text: &str, tools: &Tools) -> Option<Local> {
+    if is_negated(text) {
+        return None;
+    }
+    let open = ["otevri", "otevrit", "ukaz", "ukazat"];
+    if let Some(name) = after_verb(text, &open, &["slozku", "slozka", "moje", "me", "s"])
+        && let Some((title, _)) = crate::places::folder(&name)
+        // „Otevři Dokumenty Google“ je aplikace.
+        && tools.find_app(&name).is_err()
+    {
+        return Some(Local::Do(Action::OpenFolder(title.into())));
+    }
+    let search = [
+        "najdi",
+        "vihledej",
+        "hledej",
+        "vigoogluj",
+        "vigugli",
+        "zadej",
+    ];
+    if let Some(found) = after_verb(text, &search, &[]) {
+        for place in [
+            "na webu ",
+            "na internetu ",
+            "na googlu ",
+            "v googlu ",
+            "v prohlizeci ",
+        ] {
+            if found.starts_with(place) {
+                // Hledá se původní znění s háčky, ne zjednodušené.
+                let words: Vec<&str> = text.split_whitespace().collect();
+                let at = words.iter().position(|w| {
+                    let w = normalize(w).concat();
+                    place.trim_end().ends_with(&w) && w.len() > 2
+                })?;
+                let query = words[at + 1..].join(" ");
+                let query = query.trim_end_matches(['.', '?', '!']).to_string();
+                return (!query.is_empty()).then_some(Local::Do(Action::WebSearch(query)));
+            }
+        }
+    }
+    let change = |verbs: &[&str], change| {
+        let name = after_verb(text, verbs, &["zvuk", "v", "ve", "u", "aplikaci", "hudbu"])?;
+        let app = named_app(&name, tools)?;
+        Some(Local::Do(Action::AppVolume { app, change }))
+    };
+    change(&["ztlum", "umlc", "ztlumit"], Volume::Mute)
+        .or_else(|| change(&["odtlum", "odmlc", "odtlumit"], Volume::Unmute))
+        .or_else(|| change(&["zesil", "zesilit", "pridej"], Volume::Up))
+        .or_else(|| {
+            change(
+                &["ztis", "zeslab", "ztisit", "uber", "stahni"],
+                Volume::Down,
+            )
+        })
+}
+
 /// „Zavři Discord“
 fn close_app(text: &str, tools: &Tools) -> Option<Local> {
     let name = after_verb(text, &CLOSE, APP_WORDS)?;
@@ -426,6 +558,50 @@ fn close_app(text: &str, tools: &Tools) -> Option<Local> {
 mod tests {
     use super::*;
     use crate::tools::tests::fake_tools;
+
+    #[test]
+    fn windows_folders_and_search_stay_local() {
+        let (tools, _) = fake_tools("okna");
+        let find = |t| match find(t, &tools) {
+            Some(Local::Do(action)) => format!("{action:?}"),
+            other => format!("{other:?}"),
+        };
+        let chrome = "Google Chrome";
+        for (text, action) in [
+            (
+                "Přepni na Chrome.",
+                format!("app: Some({chrome:?}), place: Front"),
+            ),
+            ("Minimalizuj to okno", "app: None, place: Minimized".into()),
+            (
+                "Dej Spotify doleva",
+                "app: Some(\"Spotify\"), place: Left".into(),
+            ),
+            ("Ukaž plochu", "Screen(Desktop)".into()),
+            (
+                "Otevři stažené soubory.",
+                "OpenFolder(\"Stažené soubory\")".into(),
+            ),
+            (
+                "Najdi na internetu levný psací stůl.",
+                "WebSearch(\"levný psací stůl\")".into(),
+            ),
+            ("Ztlum Spotify", "app: \"Spotify\", change: Mute".into()),
+            ("Ztlum zvuk", "Volume(Mute)".into()),
+        ] {
+            assert!(find(text).contains(&action), "{text}: {}", find(text));
+        }
+        for text in [
+            "Dej mi pokoj",
+            "Přepni to",
+            "Přepni na další skladbu",
+            "Najdi mi dobrý film",
+            "Hoď to do poznámek",
+        ] {
+            assert_eq!(find(text), "None", "{text}");
+        }
+        assert!(find("To si nepamatuj.").contains("neuložil"));
+    }
 
     #[test]
     fn apps_open_and_close_without_a_model() {

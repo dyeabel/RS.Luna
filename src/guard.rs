@@ -31,12 +31,29 @@ fn is_verb(token: &str) -> bool {
             .any(|w| token.starts_with(w))
 }
 
+/// Slovesa povelů, která v běžné řeči nic nespustí a [`VERBS`] je nepotřebuje.
+const COMMANDS: &[&str] = &[
+    "ukonc",
+    "zamkn",
+    "minimaliz",
+    "maximaliz",
+    "schov",
+    "ukaz",
+    "vifot",
+    "posun",
+    "presun",
+    "mrkn",
+    "vihled",
+    "umlc",
+    "odtlum",
+];
+
 /// Začíná věta povelem? „Dobře, zavři ho“ ano, „ano, v pátek“ ne.
 pub fn is_command(text: &str) -> bool {
     normalize(text)
         .iter()
         .take(4)
-        .any(|w| is_verb(w) || w.starts_with("ukonc"))
+        .any(|w| is_verb(w) || COMMANDS.iter().any(|c| w.starts_with(c)))
 }
 
 /// Jediný krátký povel, po kterém už není co dodat.
@@ -193,6 +210,16 @@ pub fn is_rework(text: &str) -> bool {
         ]
         .iter()
         .any(|p| w.starts_with(p))
+    })
+}
+
+/// Začíná některé slovo věty jedním z `starts`, i s předponou? „Vygoogluj“ má v sobě „goog“.
+pub fn has(text: &str, starts: &[&str]) -> bool {
+    normalize(text).iter().any(|w| {
+        let bare = w.strip_prefix("vi").unwrap_or(w);
+        starts
+            .iter()
+            .any(|s| w.starts_with(s) || bare.starts_with(s))
     })
 }
 

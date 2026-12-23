@@ -5,7 +5,7 @@ use anyhow::Result;
 use crate::{
     apps::App,
     closing::Closed,
-    tools::{MediaKey, Power, Volume},
+    tools::{MediaKey, Place, Power, Screen, Volume},
 };
 
 pub trait Device: Send + Sync {
@@ -23,6 +23,15 @@ pub trait Device: Send + Sync {
     /// Spustí odinstalátor, ten se dál ptá sám.
     fn launch(&self, file: &str, args: &str) -> Result<()>;
     fn is_running(&self, name: &str) -> bool;
+    /// Přepne na okno nebo ho přesune. Bez jména to v popředí.
+    fn arrange(&self, app: Option<&str>, place: Place) -> Result<()>;
+    fn screen(&self, what: Screen) -> Result<()>;
+    /// Hlasitost jedné aplikace. `None`, když zrovna nehraje.
+    fn app_volume(&self, app: &str, change: Volume) -> Result<Option<u8>>;
+    /// Cesta k dokumentu podle slov v názvu.
+    fn find_file(&self, name: &str) -> Result<String>;
+    /// Složka nebo dokument, nikdy program.
+    fn open_place(&self, target: &str) -> Result<()>;
     /// Zavře okna aplikace a ukončí ji, může se přitom zeptat na uložení.
     fn close_app(&self, name: &str) -> Result<Closed>;
     fn shell(&self, command: &str) -> Result<String>;
@@ -38,16 +47,17 @@ mod win {
     use anyhow::bail;
     use windows::Win32::{
         Media::Audio::{
-            Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole,
-            eRender,
+            Endpoints::IAudioEndpointVolume, IAudioSessionControl2, IAudioSessionManager2,
+            IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, eConsole, eRender,
         },
         System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx},
     };
-    use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
+    use windows::core::Interface;
+    use windows_sys::Win32::System::{Diagnostics::Debug::MessageBeep, Shutdown::LockWorkStation};
     use windows_sys::Win32::UI::{
         Input::KeyboardAndMouse::{
-            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-            VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_LWIN,
+            VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_SNAPSHOT,
         },
         Shell::ShellExecuteW,
         WindowsAndMessaging::{MB_ICONASTERISK, SW_SHOWNORMAL},
@@ -142,6 +152,74 @@ mod win {
 
         fn launch(&self, file: &str, args: &str) -> Result<()> {
             shell_open(file, args)
+        }
+
+        fn arrange(&self, app: Option<&str>, place: Place) -> Result<()> {
+            crate::window::arrange(app, place)
+        }
+
+        fn screen(&self, what: Screen) -> Result<()> {
+            match what {
+                Screen::Desktop => crate::window::press(&[VK_LWIN, u16::from(b'D')]),
+                // Snímek ukládá samo Windows do Obrázky\Snímky obrazovky.
+                Screen::Screenshot => crate::window::press(&[VK_LWIN, VK_SNAPSHOT]),
+                Screen::Lock => {
+                    // SAFETY: funkce nemá parametry.
+                    if unsafe { LockWorkStation() } == 0 {
+                        bail!("Windows počítač nezamkl");
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        fn app_volume(&self, app: &str, change: Volume) -> Result<Option<u8>> {
+            let ids = crate::closing::process_ids(app);
+            let mut result = None;
+            // SAFETY: běžná COM volání, ukazatele spravuje knihovna windows.
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let devices: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+                let manager: IAudioSessionManager2 = devices
+                    .GetDefaultAudioEndpoint(eRender, eConsole)?
+                    .Activate(CLSCTX_ALL, None)?;
+                let sessions = manager.GetSessionEnumerator()?;
+                for i in 0..sessions.GetCount()? {
+                    let session = sessions.GetSession(i)?;
+                    let owner: IAudioSessionControl2 = session.cast()?;
+                    if !ids.contains(&owner.GetProcessId().unwrap_or(0)) {
+                        continue;
+                    }
+                    let volume: ISimpleAudioVolume = session.cast()?;
+                    let level = volume.GetMasterVolume()?;
+                    let target = match change {
+                        Volume::Up => level + 0.2,
+                        Volume::Down => level - 0.2,
+                        Volume::Set(percent) => f32::from(percent) / 100.0,
+                        Volume::Mute | Volume::Unmute => {
+                            volume.SetMute(change == Volume::Mute, std::ptr::null())?;
+                            level
+                        }
+                    };
+                    let target = target.clamp(0.0, 1.0);
+                    volume.SetMasterVolume(target, std::ptr::null())?;
+                    result = Some((target * 100.0).round() as u8);
+                }
+            }
+            Ok(result)
+        }
+
+        fn find_file(&self, name: &str) -> Result<String> {
+            crate::places::find_file(name)
+        }
+
+        fn open_place(&self, target: &str) -> Result<()> {
+            let safe = target.starts_with("shell:") || crate::places::is_safe_file(target);
+            if !safe {
+                bail!("tohle není složka ani dokument");
+            }
+            shell_open(target, "")
         }
 
         fn is_running(&self, name: &str) -> bool {

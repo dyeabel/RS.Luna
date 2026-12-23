@@ -121,7 +121,11 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
     };
     match action {
         Action::OpenApp(_) => app.map_or(Rule::Allow, judge_app),
-        Action::Volume(Volume::Set(percent)) => ask_if(
+        Action::Volume(Volume::Set(percent))
+        | Action::AppVolume {
+            change: Volume::Set(percent),
+            ..
+        } => ask_if(
             *percent > LOUD,
             format!(
                 "Pozor, hlasitost {percent} procent může poškodit sluch. Opravdu ji mám nastavit?"
@@ -171,9 +175,16 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         Action::Remind { text, .. } => ask_if(untrusted, format!("Mám připomenout: {text}?")),
         Action::CancelReminder(text) => ask_if(untrusted, format!("Mám zrušit připomínku {text}?")),
         Action::OpenUrl(url) => ask_if(untrusted, format!("Mám otevřít stránku {url}?")),
+        // Adresa hledání by mohla vynést text z rozhovoru.
+        Action::WebSearch(query) => ask_if(untrusted, format!("Mám na webu hledat: {query}?")),
+        Action::OpenFile(name) => ask_if(untrusted, format!("Mám otevřít soubor {name}?")),
         Action::Remember(fact, _) => ask_if(untrusted, format!("Mám si zapamatovat: {fact}?")),
         Action::Note(text) => ask_if(untrusted, format!("Mám si poznamenat: {text}?")),
         Action::Volume(Volume::Up | Volume::Down | Volume::Mute | Volume::Unmute)
+        | Action::AppVolume { .. }
+        | Action::Window { .. }
+        | Action::Screen(_)
+        | Action::OpenFolder(_)
         | Action::Media(_)
         | Action::SystemStatus
         | Action::Timer { .. }

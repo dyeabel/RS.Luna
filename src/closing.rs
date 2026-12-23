@@ -204,6 +204,33 @@ fn matching(name: &str, processes: &[Process]) -> Vec<Window> {
         .collect()
 }
 
+/// Okno aplikace, které leží nejvýš.
+pub fn find_window(name: &str) -> Option<HWND> {
+    let processes = processes().ok()?;
+    let found = matching(name, &processes);
+    let shown = found.iter().find(|w| !is_overlay(w));
+    shown.or(found.first()).map(|w| w.handle)
+}
+
+/// Čísla procesů aplikace, třeba kvůli její hlasitosti.
+pub fn process_ids(name: &str) -> Vec<u32> {
+    let processes = processes().unwrap_or_default();
+    let mut ids: Vec<u32> = matching(name, &processes).iter().map(|w| w.pid).collect();
+    // Prohlížeče hrají z jiného procesu, než který má okno, ale ze stejného programu.
+    let programs: Vec<PathBuf> = ids
+        .iter()
+        .filter_map(|id| exe_of(*id, &processes))
+        .map(Path::to_path_buf)
+        .collect();
+    ids.extend(
+        processes
+            .iter()
+            .filter(|p| is_program(name, &p.exe) || programs.contains(&p.exe))
+            .map(|p| p.pid.as_u32()),
+    );
+    ids
+}
+
 /// Programy, které jde ukončit natvrdo.
 fn removable<'a>(name: &str, processes: &'a [Process]) -> Vec<&'a Process> {
     let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
@@ -276,7 +303,10 @@ pub fn close(name: &str) -> Result<Closed> {
 
 #[cfg(test)]
 mod tests {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsIconic};
+
     use super::*;
+    use crate::tools::Place;
 
     #[test]
     fn programs_and_titles_are_recognised() {
@@ -312,11 +342,27 @@ mod tests {
     #[test]
     #[ignore = "ukáže okno na obrazovce"]
     fn window_is_closed() {
-        let mut probe = std::process::Command::new("target/debug/examples/key_probe.exe")
+        let test = std::env::current_exe().unwrap();
+        let folder = test.ancestors().nth(2).unwrap();
+        let mut probe = std::process::Command::new(folder.join("examples/key_probe.exe"))
             .spawn()
             .unwrap();
         thread::sleep(Duration::from_secs(1));
         assert!(is_running("key probe"));
+        let side = |place| {
+            crate::window::arrange(Some("key probe"), place).unwrap();
+            thread::sleep(Duration::from_millis(300));
+            let window = find_window("key probe").unwrap();
+            // SAFETY: okno patří testu, výstup je platná struktura.
+            unsafe {
+                let mut area = std::mem::zeroed();
+                GetWindowRect(window, &mut area);
+                (area.left, IsIconic(window) != 0)
+            }
+        };
+        let (left, right) = (side(Place::Left), side(Place::Right));
+        assert!(left.0 < right.0, "{left:?} {right:?}");
+        assert!(side(Place::Minimized).1 && !side(Place::Front).1);
         assert_eq!(close("key probe").unwrap(), Closed::Done);
         assert!(!is_running("key probe"));
         let _ = probe.wait();

@@ -11,6 +11,8 @@ NAMES = {"hlasitost_nahoru": "Do(Volume(Up))", "hlasitost_dolu": "Do(Volume(Down
          "predchozi": "Do(Media(Previous))", "stav_pocitace": "Do(SystemStatus)",
          "misto_na_disku": "Do(Computer(Disks))", "otevrena_okna": "Do(Computer(Windows))",
          "vybaveni_pocitace": "Do(Computer(Hardware))",
+         "zmensi": "Do(Window { app: None, place: Minimized })", "zvetsi": "Do(Window { app: None, place: Maximized })",
+         "plocha": "Do(Screen(Desktop))", "zamkni": "Do(Screen(Lock))", "snimek": "Do(Screen(Screenshot))",
          "pripominky_precti": "Do(SpeakReminders)", "vypni_pocitac": "Do(Power(Shutdown))",
          "restartuj_pocitac": "Do(Power(Restart))"}
 UNITS = {"s": 1, "min": 60, "h": 3600}
@@ -32,6 +34,8 @@ def correct(action, want, got):
     if action == "otevri": return got.startswith("Some(Do(OpenApp(") and plain(want) in plain(got)
     if action == "poznamka": return got.startswith("Some(Do(Note(") and plain(want) in plain(got)
     if action == "pripominka": return got.startswith("Some(Do(Remind {") and plain(want) in plain(got)
+    for kind, start in ("prepni", "Window { app: Some("), ("slozka", "OpenFolder("), ("soubor", "OpenFile("), ("hledej", "WebSearch("):
+        if action == kind: return got.startswith(f"Some(Do({start}") and plain(want) in plain(got)
     if action == "zavri": return got.startswith("Some(Do(CloseApp(") and plain(want) in plain(got)
     if action == "odinstaluj": return got.startswith("Some(Do(Uninstall(") and plain(want) in plain(got)
     if action == "hlasitost_nastav": return got == f"Some(Do(Volume(Set({want}))))"

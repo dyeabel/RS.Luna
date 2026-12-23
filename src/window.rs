@@ -1,0 +1,152 @@
+//! Přepínání a skládání oken na obrazovce.
+
+use anyhow::{Context, Result, bail};
+use windows_sys::Win32::{
+    Foundation::{HWND, RECT},
+    Graphics::{
+        Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+        Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow},
+    },
+    UI::{
+        Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_MENU,
+        },
+        WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowRect, IsIconic, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+            SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow,
+        },
+    },
+};
+
+use crate::tools::Place;
+
+/// Stiskne klávesy naráz a zase je pustí.
+pub fn press(keys: &[u16]) {
+    let input = |key: u16, flags: u32| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: key,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let down = keys.iter().map(|k| input(*k, 0));
+    let up = keys.iter().rev().map(|k| input(*k, KEYEVENTF_KEYUP));
+    let all: Vec<INPUT> = down.chain(up).collect();
+    // SAFETY: pole je platné po dobu volání a velikost prvku odpovídá.
+    unsafe { SendInput(all.len() as u32, all.as_ptr(), size_of::<INPUT>() as i32) };
+}
+
+fn focus(window: HWND) -> bool {
+    // Windows dovolí vzít si popředí jen tomu, kdo naposledy dostal vstup.
+    press(&[VK_MENU]);
+    // SAFETY: neplatné okno funkce odmítnou.
+    unsafe {
+        if IsIconic(window) != 0 {
+            ShowWindow(window, SW_RESTORE);
+        }
+        SetForegroundWindow(window) != 0
+    }
+}
+
+/// Polovina obrazovky, na které okno je.
+fn half(window: HWND, left: bool) -> Result<RECT> {
+    // SAFETY: struktura je obyčejná data s vyplněnou velikostí.
+    let mut info: MONITORINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = size_of::<MONITORINFO>() as u32;
+    // SAFETY: viz výše.
+    let known = unsafe {
+        GetMonitorInfoW(
+            MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+            &mut info,
+        )
+    };
+    if known == 0 {
+        bail!("obrazovku okna nevidím");
+    }
+    let mut area = info.rcWork;
+    let middle = i32::midpoint(area.left, area.right);
+    if left {
+        area.right = middle;
+    } else {
+        area.left = middle;
+    }
+    Ok(area)
+}
+
+fn snap(window: HWND, left: bool) -> Result<()> {
+    let area = half(window, left)?;
+    // SAFETY: neplatné okno funkce odmítnou, výstupy mají správnou velikost.
+    unsafe {
+        ShowWindow(window, SW_RESTORE);
+        // Okna mají kolem sebe neviditelný okraj, bez opravy by mezi nimi byla mezera.
+        let (mut outer, mut inner): (RECT, RECT) = (std::mem::zeroed(), std::mem::zeroed());
+        let known = GetWindowRect(window, &mut outer) != 0
+            && DwmGetWindowAttribute(
+                window,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                (&raw mut inner).cast(),
+                size_of::<RECT>() as u32,
+            ) == 0;
+        if !known {
+            inner = outer;
+        }
+        let x = area.left - (inner.left - outer.left);
+        let y = area.top - (inner.top - outer.top);
+        let right = area.right + (outer.right - inner.right);
+        let bottom = area.bottom + (outer.bottom - inner.bottom);
+        let window_after = std::ptr::null_mut();
+        if SetWindowPos(
+            window,
+            window_after,
+            x,
+            y,
+            right - x,
+            bottom - y,
+            SWP_NOZORDER,
+        ) == 0
+        {
+            bail!("okno se nenechá přesunout, možná běží jako správce");
+        }
+    }
+    Ok(())
+}
+
+/// Bez jména platí okno v popředí.
+pub fn arrange(app: Option<&str>, place: Place) -> Result<()> {
+    let window = match app {
+        Some(name) => crate::closing::find_window(name)
+            .with_context(|| format!("{name} nemá otevřené okno"))?,
+        // SAFETY: bez parametrů, vrátí okno nebo nulu.
+        None => unsafe { GetForegroundWindow() },
+    };
+    if window.is_null() {
+        bail!("žádné okno není v popředí");
+    }
+    // SAFETY: neplatné okno funkce odmítne.
+    unsafe {
+        match place {
+            Place::Front => {
+                if !focus(window) {
+                    bail!("okno se nepodařilo dát dopředu");
+                }
+            }
+            Place::Minimized => {
+                ShowWindow(window, SW_MINIMIZE);
+            }
+            Place::Maximized => {
+                ShowWindow(window, SW_MAXIMIZE);
+                focus(window);
+            }
+            Place::Left | Place::Right => {
+                snap(window, place == Place::Left)?;
+                focus(window);
+            }
+        }
+    }
+    Ok(())
+}

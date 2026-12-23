@@ -35,6 +35,8 @@ const EXAMPLES: usize = 3;
 #[derive(Clone, Serialize, Deserialize)]
 struct Lesson {
     veta: String,
+    /// Jak to uživatel řekl, s háčky.
+    zneni: String,
     /// Prázdné znamená, že větu má rovnou dostat Claude.
     akce: Vec<Action>,
     /// Naučil ji uživatel sám, ne Claude.
@@ -122,6 +124,7 @@ impl Learned {
         }
         changed.push(Lesson {
             veta: veta.clone(),
+            zneni: text.trim().trim_end_matches(['.', '!', '?']).to_string(),
             akce: actions,
             vlastni: own,
         });
@@ -166,7 +169,7 @@ impl Learned {
         close.sort_by(|a, b| b.0.total_cmp(&a.0));
         close
             .into_iter()
-            .filter_map(|(_, l)| Some((l.veta.clone(), example(&l.akce)?.to_string())))
+            .filter_map(|(_, l)| Some((l.zneni.clone(), example(&l.akce)?.to_string())))
             .take(EXAMPLES)
             .collect()
     }
@@ -232,7 +235,7 @@ impl Learned {
                 .iter()
                 .rev()
                 .filter(|l| l.vlastni == own && !l.akce.is_empty());
-            chosen.map(|l| format!("„{}“", l.veta)).collect()
+            chosen.map(|l| format!("„{}“", l.zneni)).collect()
         };
         let list = |all: Vec<String>, what: &str| {
             (!all.is_empty()).then(|| {

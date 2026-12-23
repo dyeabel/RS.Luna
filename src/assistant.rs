@@ -1405,7 +1405,7 @@ mod tests {
         assert!(s.hud.text().contains("Chrome"), "{}", s.hud.text());
         s.say("ne");
         s.say("co ses naučil");
-        s.wait_for_text("pracovni rezim").await;
+        s.wait_for_text("pracovní režim").await;
         s.say("zapomeň povel pracovní režim");
         s.wait_for_text("je pryč").await;
         assert!(s.tools.learned.own("pracovní režim").is_none());

@@ -96,11 +96,17 @@ impl Memory {
 
     /// Uloží fakt z rozhovoru. Co už paměť ví, i jinými slovy, znovu nepřidá.
     pub fn remember_from_talk(&self, fact: &str) -> Result<bool> {
-        let words = stems(fact);
+        let own = |text: &str| -> Vec<String> {
+            let mut words = stems(text);
+            words.retain(|w| !w.contains("uzivat"));
+            words
+        };
+        let words = own(fact);
         let known = self.facts()?.iter().any(|f| {
-            let other = stems(f);
+            let other = own(f);
             let common = words.iter().filter(|w| other.contains(w)).count();
-            common * 3 >= words.len().max(other.len()) * 2
+            // Delší fakt může ten nový obsahovat celý.
+            common * 3 >= words.len() * 2
         });
         if words.is_empty() || known {
             return Ok(false);

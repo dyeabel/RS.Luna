@@ -30,6 +30,7 @@ pub mod memory;
 pub mod notes;
 #[cfg(windows)]
 pub mod pc;
+pub mod places;
 pub mod policy;
 pub mod profile;
 pub mod reflection;
@@ -47,3 +48,5 @@ pub mod tools;
 pub mod tray;
 pub mod wake;
 pub mod when;
+#[cfg(windows)]
+pub mod window;

@@ -30,7 +30,7 @@ use crate::{
     matcher::normalize,
     policy,
     settings::{Settings, Store},
-    tools::{Action, MediaKey, Power, Topic, Volume},
+    tools::{Action, MediaKey, Place, Power, Screen, Topic, Volume},
     when,
 };
 
@@ -490,7 +490,33 @@ struct Choice {
 impl Choice {
     /// `before` je předchozí věta, když na ni tahle navazuje.
     fn into_local(self, heard: &str, before: Option<&str>) -> Option<Local> {
+        let window = |app, place| Action::Window { app, place };
         let action = match self.akce.as_str() {
+            "prepni" => window(Some(self.text), Place::Front),
+            "zmensi" => window(None, Place::Minimized),
+            "zvetsi" => window(None, Place::Maximized),
+            "plocha" => Action::Screen(Screen::Desktop),
+            "zamkni" if guard::has(heard, &["umlc", "ztlum", "ztis"]) => {
+                Action::Volume(Volume::Mute)
+            }
+            "zamkni" => Action::Screen(Screen::Lock),
+            "snimek" => Action::Screen(Screen::Screenshot),
+            "slozka" => Action::OpenFolder(crate::places::folder(&self.text)?.0.into()),
+            // „Přejmenuj soubor“ a podobné zásahy na Clauda.
+            "soubor" if !guard::has(heard, &["otev", "ukaz", "najd", "kde", "hled"]) => {
+                return None;
+            }
+            "soubor" => Action::OpenFile(self.text),
+            // „Najeď mi malování“ není hledání na webu.
+            "hledej"
+                if !guard::has(
+                    heard,
+                    &["goog", "gugl", "web", "internet", "prohliz", "hled", "najd"],
+                ) =>
+            {
+                Action::OpenApp(self.text)
+            }
+            "hledej" => Action::WebSearch(self.text),
             "otevri" if guard::is_uninstall(heard) => return None,
             "otevri" if guard::is_closing(heard) => Action::CloseApp(self.text),
             "otevri" => Action::OpenApp(self.text),

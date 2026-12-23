@@ -21,7 +21,7 @@ use crate::{
     learned::Learned,
     memory::Memory,
     notes::Notes,
-    pc,
+    pc, places,
     policy::{self, Rule},
     reminders::Reminders,
     shell,
@@ -60,6 +60,28 @@ const TOPIC: Duration = Duration::from_secs(5 * 60);
 /// Čas na rozmyšlenou před vypnutím.
 const POWER_DELAY: Duration = Duration::from_secs(15);
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    /// Přepnout na okno
+    Front,
+    Minimized,
+    Maximized,
+    /// Levá polovina obrazovky
+    Left,
+    /// Pravá polovina obrazovky
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Screen {
+    /// Schovat nebo vrátit všechna okna
+    Desktop,
+    Lock,
+    Screenshot,
+}
+
 /// Na co se uživatel ptá ohledně počítače.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Topic {
@@ -76,6 +98,20 @@ pub enum Action {
     CloseApp(String),
     OpenUrl(String),
     Volume(Volume),
+    AppVolume {
+        app: String,
+        change: Volume,
+    },
+    /// Okno aplikace, nebo to v popředí.
+    Window {
+        app: Option<String>,
+        place: Place,
+    },
+    Screen(Screen),
+    OpenFolder(String),
+    /// Dokument podle slov v názvu.
+    OpenFile(String),
+    WebSearch(String),
     Media(MediaKey),
     SystemStatus,
     Computer(Topic),
@@ -148,6 +184,12 @@ impl Action {
                 | Self::CloseApp(_)
                 | Self::OpenUrl(_)
                 | Self::Volume(_)
+                | Self::AppVolume { .. }
+                | Self::Window { .. }
+                | Self::Screen(_)
+                | Self::OpenFolder(_)
+                | Self::OpenFile(_)
+                | Self::WebSearch(_)
                 | Self::Media(_)
                 | Self::SystemStatus
                 | Self::Computer(_)
@@ -187,11 +229,37 @@ struct VolumeInput {
     change: VolumeChange,
     /// Procenta 0 až 100, jen pro „set“
     percent: Option<u8>,
+    /// Název aplikace, když se má změnit jen její hlasitost
+    app: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 struct MediaInput {
     key: MediaKey,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct WindowInput {
+    /// Název aplikace, vynech pro okno v popředí
+    app: Option<String>,
+    place: Place,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ScreenInput {
+    what: Screen,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FolderInput {
+    /// Stažené, dokumenty, obrázky, hudba, videa, plocha, koš, snímky obrazovky nebo počítač
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FileInput {
+    /// Slova z názvu dokumentu
+    name: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -295,6 +363,13 @@ pub fn definitions() -> Vec<BetaTool> {
         BetaTool::for_type::<OpenAppInput>("close_app").description(
             "Zavře běžící aplikaci. Uživatel to musí potvrdit, na potvrzení se neptej ty.",
         ),
+        BetaTool::for_type::<WindowInput>("window")
+            .description("Přepne na okno aplikace, zmenší ho, zvětší nebo dá na půlku obrazovky."),
+        BetaTool::for_type::<ScreenInput>("screen")
+            .description("Ukáže plochu, zamkne počítač nebo uloží snímek obrazovky."),
+        BetaTool::for_type::<FolderInput>("open_folder").description("Otevře známou složku."),
+        BetaTool::for_type::<FileInput>("open_file")
+            .description("Najde dokument, obrázek nebo nahrávku podle názvu a otevře."),
         BetaTool::for_type::<OpenAppInput>("open_app")
             .description("Otevře aplikaci nainstalovanou na počítači uživatele."),
         BetaTool::for_type::<OpenUrlInput>("open_url")
@@ -360,6 +435,16 @@ impl Action {
         }
         Ok(match name {
             "open_app" => Self::OpenApp(parse::<OpenAppInput>(input)?.name),
+            "window" => {
+                let WindowInput { app, place } = parse(input)?;
+                Self::Window {
+                    app: app.filter(|a| !a.trim().is_empty()),
+                    place,
+                }
+            }
+            "screen" => Self::Screen(parse::<ScreenInput>(input)?.what),
+            "open_folder" => Self::OpenFolder(parse::<FolderInput>(input)?.name),
+            "open_file" => Self::OpenFile(parse::<FileInput>(input)?.name),
             "close_app" => {
                 let name = parse::<OpenAppInput>(input)?.name;
                 ensure!(!name.trim().is_empty(), "chybí název aplikace");
@@ -372,14 +457,18 @@ impl Action {
             }
             "volume" => {
                 let v: VolumeInput = parse(input)?;
-                Self::Volume(match (v.change, v.percent) {
+                let change = match (v.change, v.percent) {
                     (VolumeChange::Up, _) => Volume::Up,
                     (VolumeChange::Down, _) => Volume::Down,
                     (VolumeChange::Mute, _) => Volume::Mute,
                     (VolumeChange::Unmute, _) => Volume::Unmute,
                     (VolumeChange::Set, Some(p @ 0..=100)) => Volume::Set(p),
                     (VolumeChange::Set, _) => bail!("percent musí být 0 až 100"),
-                })
+                };
+                match v.app.filter(|a| !a.trim().is_empty()) {
+                    Some(app) => Self::AppVolume { app, change },
+                    None => Self::Volume(change),
+                }
             }
             "media" => Self::Media(parse::<MediaInput>(input)?.key),
             "system_status" => Self::SystemStatus,
@@ -672,6 +761,50 @@ impl Tools {
                     _ => format!("Hlasitost {percent} procent."),
                 }
             }
+            Action::AppVolume { app, change } => {
+                let name = self.closable(app).unwrap_or_else(|| app.clone());
+                match (self.device.app_volume(&name, *change)?, change) {
+                    (None, _) => format!("{name} teď nic nehraje."),
+                    (_, Volume::Mute) => format!("{name} je ztlumený."),
+                    (_, Volume::Unmute) => format!("{name} zase hraje."),
+                    (Some(percent), _) => format!("{name} má hlasitost {percent} procent."),
+                }
+            }
+            Action::Window { app, place } => {
+                let name = app
+                    .as_ref()
+                    .map(|a| self.closable(a).unwrap_or_else(|| a.clone()));
+                if let Some(name) = &name {
+                    self.set_last_app(name);
+                }
+                self.device.arrange(name.as_deref(), *place)?;
+                "Hotovo.".into()
+            }
+            Action::Screen(what) => {
+                self.device.screen(*what)?;
+                match what {
+                    Screen::Desktop => "Hotovo.",
+                    Screen::Lock => "Zamykám.",
+                    Screen::Screenshot => "Snímek je v obrázcích, ve složce snímků obrazovky.",
+                }
+                .into()
+            }
+            Action::OpenFolder(name) => {
+                let (title, target) =
+                    places::folder(name).with_context(|| format!("složku „{name}“ neznám"))?;
+                self.device.open_place(target)?;
+                format!("Otevírám složku {title}.")
+            }
+            Action::OpenFile(name) => {
+                let path = self.device.find_file(name)?;
+                self.device.open_place(&path)?;
+                let file = path.rsplit('\\').next().unwrap_or(&path);
+                format!("Otevírám {file}.")
+            }
+            Action::WebSearch(query) => {
+                self.device.open_url(&places::search_url(query))?;
+                format!("Hledám {}.", query.trim().trim_end_matches('.'))
+            }
             Action::Media(key) => {
                 self.device.media(*key)?;
                 "Hotovo.".into()
@@ -885,6 +1018,22 @@ pub mod tests {
         }
         fn is_running(&self, name: &str) -> bool {
             name == "Spotify"
+        }
+        fn arrange(&self, app: Option<&str>, place: Place) -> Result<()> {
+            self.log(format!("window {app:?} {place:?}"))
+        }
+        fn screen(&self, what: Screen) -> Result<()> {
+            self.log(format!("screen {what:?}"))
+        }
+        fn app_volume(&self, app: &str, change: Volume) -> Result<Option<u8>> {
+            self.log(format!("volume {app} {change:?}"))?;
+            Ok(Some(50))
+        }
+        fn open_place(&self, target: &str) -> Result<()> {
+            self.log(format!("place {target}"))
+        }
+        fn find_file(&self, name: &str) -> Result<String> {
+            Ok(format!(r"C:\doc\{name}.pdf"))
         }
         fn close_app(&self, name: &str) -> Result<Closed> {
             self.log(format!("close {name}"))?;

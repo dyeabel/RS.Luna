@@ -144,6 +144,10 @@ Po vyčerpání limitu fungují jen místní povely.
 | hlasitost | „zesil“, „zeslab“, „vypni zvuk“, „zapni zvuk“ |
 | hudba | „pauza“, „pusť hudbu“, „další skladba“ |
 | aplikace z nabídky Start | „otevři Spotify“, „zavři ho“, „otevři Word a Excel“ |
+| okna | „přepni na Word“, „minimalizuj okno“, „dej Word doleva a Excel doprava“, „ukaž plochu“ |
+| složky a soubory | „otevři stažené soubory“, „otevři ten excel s rozpočtem“ |
+| web a obrazovka | „najdi na webu…“, „udělej snímek obrazovky“, „zamkni počítač“ |
+| hlasitost jedné aplikace | „ztlum Spotify“, „zesil Chrome“ |
 | počítač | „stav systému“, „kolik mám místa na disku“, „co mám otevřené“, „co mám za počítač“ |
 | časovač | „kolik zbývá“, „zruš časovač“ |
 | připomínky | „zítra v osm mi připomeň zubaře“, „jaké mám připomínky“, „zruš připomínku na zubaře“ |
@@ -224,6 +228,7 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | editor registru, správa a čištění disku, služby, instalátory, vzdálená plocha, programy jako správce | upozorní, co hrozí, a čeká na „ano“ |
 | hlasitost nad 80 %, mazání z paměti, všech připomínek a záznamu | upozorní a čeká na „ano“ |
 | vypnutí, restart, odinstalace programu | upozorní a čeká na slovo **„potvrzuji“** nebo „udělej to“, „ano“ nestačí |
+| dokumenty a složky | otevře jen známé typy dokumentů, obrázků a médií, program ani skript ne; mazat a přejmenovávat neumí |
 | zavření aplikace | zeptá se a čeká na „ano“ |
 | příkaz PowerShellu, který jen čte | řekne, k čemu je, a čeká na „ano“ |
 | příkaz, který může něco změnit, nebo je v rozhovoru text z webu | upozorní a čeká na slovo **„potvrzuji“** |
@@ -251,7 +256,7 @@ podle názvu a souboru, takže neznámý nástroj může projít bez otázky.
 - Databáze není šifrovaná, přečte ji každý, kdo má přístup k vašemu účtu Windows.
   Složka `data` se do gitu neukládá.
 - Jakmile Jarvis v rozhovoru hledal
-  na webu, ptá se i před otevřením stránky a zápisem do paměti nebo poznámek. Hlídá to
+  na webu, ptá se i před otevřením stránky nebo souboru, hledáním a zápisem do paměti nebo poznámek. Hlídá to
   program, ne model.
 - Rozhovor se po 30 minutách nečinnosti začne znovu.
 - Když Claude otázku odmítne kvůli bezpečnostnímu filtru, automaticky se zkusí

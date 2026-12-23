@@ -13,7 +13,7 @@ const SUGGEST: f64 = 0.50;
 const MARGIN: f64 = 0.08;
 const WORD_SIMILARITY: f64 = 0.70;
 
-const FILLER: &[&str] = &[
+pub(crate) const FILLER: &[&str] = &[
     "jarvis", "jarvisi", "jarvise", "jarvi", "si", "hej", "hei", "prosim", "te",
 ];
 const NEGATION: &[&str] = &["ne", "nechci", "nedelej", "nic", "stop", "zrus"];

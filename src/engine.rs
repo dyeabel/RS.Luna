@@ -7,7 +7,7 @@ use crate::{
     profile::Profile,
 };
 
-const CONFIRM_WINDOW: Duration = Duration::from_secs(8);
+pub const CONFIRM_WINDOW: Duration = Duration::from_secs(8);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
@@ -84,6 +84,18 @@ impl Engine {
             return Outcome::NeedsConfirmation { action };
         }
         Outcome::Press(plan)
+    }
+
+    /// Čeká nějaká akce na potvrzení?
+    pub fn is_waiting(&self, now: Instant) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|(_, asked)| now.duration_since(*asked) <= CONFIRM_WINDOW)
+    }
+
+    /// Zruší čekající akci.
+    pub fn cancel(&mut self) {
+        self.pending = None;
     }
 
     /// Klávesy opravdu odešly. Bez toho by se stav rozešel s hrou.

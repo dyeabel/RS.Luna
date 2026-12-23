@@ -8,6 +8,7 @@ use jarvis::{
     assistant::{Assistant, read_lines, read_voice},
     brain::{self, Brain},
     device,
+    games::Games,
     hex::Hex,
     hud::{Hud, State},
     input::is_fullscreen,
@@ -31,7 +32,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Asistent: rozhovor, ovládání počítače a paměť
+    /// Asistent: rozhovor, ovládání počítače, paměť a povely her ze složky profily
     Asistent(Assist),
     /// Ukáže, co by místní model udělal s větami ze vstupu, nic neprovede
     Model {
@@ -73,6 +74,9 @@ struct Assist {
     /// Složka s nastavením a pamětí asistenta
     #[arg(long, default_value = "data")]
     data: PathBuf,
+    /// Složka s profily her
+    #[arg(long, default_value = "profily")]
+    profily: PathBuf,
     /// Cesta k hex.com, pokud ho Jarvis nenajde sám
     #[arg(long)]
     hex: Option<PathBuf>,
@@ -118,7 +122,11 @@ fn assistant(args: Assist) -> Result<()> {
     let apps = Arc::clone(&tools);
     std::thread::spawn(move || apps.load_apps());
 
-    let router = Router::new(store.clone(), is_fullscreen);
+    let games = Games::new(args.profily, store.clone());
+    let in_front = games.clone();
+    let router = Router::new(store.clone(), move || {
+        is_fullscreen() || in_front.playing().is_some()
+    });
     let client = anthropic::Client::from_env();
     let brain = match client.clone() {
         Ok(client) => Some(Brain::new(
@@ -159,10 +167,12 @@ fn assistant(args: Assist) -> Result<()> {
     } else {
         Hud::start(store.clone())
     };
+    games.watch(hud.clone());
     tray::start(
         store.clone(),
         spending.clone(),
         router.clone(),
+        games.clone(),
         hud.clone(),
         tx,
     );
@@ -184,7 +194,7 @@ fn assistant(args: Assist) -> Result<()> {
                 }
             });
         }
-        Assistant::new(tools, brain, speaker, hud, store, spending, router)
+        Assistant::new(tools, brain, speaker, hud, store, spending, router, games)
             .run(inputs)
             .await
     })

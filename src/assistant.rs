@@ -16,6 +16,7 @@ use tokio::{
 use crate::{
     brain::{Brain, Event},
     engine::is_confirmation,
+    games::{Games, Reply},
     hex::{Hex, Voice, listen},
     hud::{Hud, State},
     input::PushToTalk,
@@ -48,6 +49,7 @@ pub struct Assistant {
     pub store: Store,
     pub spending: Spending,
     pub router: Router,
+    pub games: Games,
     turn: Option<JoinHandle<Result<()>>>,
     waiting: Option<oneshot::Sender<bool>>,
     /// Kanál právě běžící odpovědi. Zrušená odpověď ho ztratí i s větami ve frontě.
@@ -57,12 +59,15 @@ pub struct Assistant {
     /// Kdy se Claude naposledy na něco zeptal. Odpověď patří jemu, ne místnímu modelu.
     claude_asked: Option<Instant>,
     last_upkeep: Instant,
+    /// Herní povel, který čeká na „ano“, a do kdy.
+    game_question: Option<(String, Instant)>,
 }
 
 /// Jak dlouho se další věta bere jako odpověď na otázku od Clauda.
 const REPLY_WINDOW: Duration = Duration::from_secs(45);
 
 impl Assistant {
+    #[allow(clippy::too_many_arguments)] // jedno místo volání, každá část má vlastní typ
     pub fn new(
         tools: Arc<Tools>,
         brain: Option<Brain>,
@@ -71,6 +76,7 @@ impl Assistant {
         store: Store,
         spending: Spending,
         router: Router,
+        games: Games,
     ) -> Self {
         let brain = brain.map(|b| Arc::new(Mutex::new(b)));
         Self {
@@ -81,12 +87,14 @@ impl Assistant {
             store,
             spending,
             router,
+            games,
             turn: None,
             waiting: None,
             answers: nothing(),
             said: String::new(),
             claude_asked: None,
             last_upkeep: Instant::now(),
+            game_question: None,
         }
     }
 
@@ -179,8 +187,19 @@ impl Assistant {
                 self.finish(&notice);
             }
         }
+        if self
+            .game_question
+            .as_ref()
+            .is_some_and(|(_, until)| *until < Instant::now())
+            && shown != State::Listening
+        {
+            self.game_question = None;
+            if shown == State::Confirm {
+                self.hud.set(State::Idle, "");
+            }
+        }
         // Otázka i nahrávání zůstávají vidět, i když Jarvis zrovna mluví.
-        if self.waiting.is_some() || shown == State::Listening {
+        if self.waiting.is_some() || self.game_question.is_some() || shown == State::Listening {
             return;
         }
         if let Some(sentence) = self.speaker.as_ref().and_then(Speaker::current) {
@@ -219,6 +238,8 @@ impl Assistant {
     fn settle(&self) {
         if self.waiting.is_some() {
             self.hud.set(State::Confirm, "ano / ne");
+        } else if let Some((name, _)) = &self.game_question {
+            self.hud.set(State::Confirm, name);
         } else {
             self.hud.set(State::Idle, "");
         }
@@ -228,9 +249,11 @@ impl Assistant {
         if text.trim().is_empty() {
             return self.settle();
         }
+        self.game_question = None;
         if let Some(answer) = self.waiting.take() {
             let yes = is_confirmation(text);
             if yes || is_negated(text) {
+                self.games.forget_question();
                 self.hud.set(
                     State::Working,
                     if yes {
@@ -249,11 +272,20 @@ impl Assistant {
             speaker.stop();
         }
 
+        let local = local::find(text, &self.tools);
+        let (games, heard, known) = (self.games.clone(), text.to_string(), local.is_some());
+        let game = tokio::task::spawn_blocking(move || games.command(&heard, known)).await;
+        match game {
+            Ok(Some(reply)) => return self.play(reply),
+            Ok(None) => {}
+            Err(_) => return self.fail("vnitřní chyba"),
+        }
+
         let reply_to_claude = self
             .claude_asked
             .take()
             .is_some_and(|at| at.elapsed() < REPLY_WINDOW);
-        if let Some(local) = local::find(text, &self.tools) {
+        if let Some(local) = local {
             return self.perform(local).await;
         }
 
@@ -267,6 +299,7 @@ impl Assistant {
             Arc::clone(&self.tools),
             self.brain.clone(),
         );
+        let game = self.games.playing();
         let over_limit = self.spending.is_over(self.store.get().limit_mesicne);
         let text = text.to_string();
         self.turn = Some(tokio::spawn(async move {
@@ -284,7 +317,9 @@ impl Assistant {
                 },
                 Some(brain) => {
                     let _ = events.send(Event::AskingClaude);
-                    return brain.lock().await.ask(&text, &events).await;
+                    let mut brain = brain.lock().await;
+                    brain.game = game;
+                    return brain.ask(&text, &events).await;
                 }
                 None => Event::Refused {
                     shown: "na tohle potřebuji Claude",
@@ -294,6 +329,32 @@ impl Assistant {
             let _ = events.send(refusal);
             Ok(())
         }));
+    }
+
+    /// Ukáže výsledek herního povelu. Povedený stisk je vidět ve hře, tak o něm nemluví.
+    fn play(&mut self, reply: Reply) {
+        self.hud.source("hra");
+        match reply {
+            Reply::Pressed(name) => {
+                println!("Hra: {name}");
+                self.hud.set(State::Done, &name);
+            }
+            Reply::AlreadySet(text) => self.finish(&text),
+            Reply::Confirm(name) => {
+                self.say(&format!("{name}, opravdu?"));
+                self.hud.set(State::Confirm, &name);
+                self.game_question = Some((name, Instant::now() + Reply::CONFIRM_WINDOW));
+            }
+            Reply::Cancelled => self.finish("Dobře, nechám to být."),
+            Reply::Unsure(options) => {
+                self.fail(&format!("Nejsem si jistý: {options}?"));
+                self.speak(&format!("Nejsem si jistý. {options}?"));
+            }
+            Reply::Failed(problem) => {
+                self.fail(&problem);
+                self.speak(&problem);
+            }
+        }
     }
 
     /// Vyřídí větu na tomto počítači.
@@ -391,6 +452,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        games::tests::{Log, fake_games},
         router::tests::fake_model,
         tools::tests::{Fake, fake_tools},
     };
@@ -401,6 +463,8 @@ mod tests {
         tools: Arc<Tools>,
         hud: Hud,
         spending: Spending,
+        front: Log,
+        pressed: Log,
         input: mpsc::UnboundedSender<Input>,
         running: JoinHandle<Result<()>>,
     }
@@ -426,6 +490,8 @@ mod tests {
             Arc::clone(&tools),
         );
         let hud = Hud::off();
+        let (games, front, pressed) = fake_games(name, store.clone());
+        front.lock().unwrap().push("explorer.exe".into());
         let (input, inputs) = mpsc::unbounded_channel();
         let assistant = Assistant::new(
             Arc::clone(&tools),
@@ -435,6 +501,7 @@ mod tests {
             store,
             spending.clone(),
             router,
+            games,
         );
         Setup {
             api,
@@ -442,6 +509,8 @@ mod tests {
             tools,
             hud,
             spending,
+            front,
+            pressed,
             input,
             running: tokio::spawn(assistant.run(inputs)),
         }
@@ -461,6 +530,16 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             panic!("čekal jsem {state:?}, je {:?}", self.hud.state());
+        }
+
+        async fn wait_for_text(&self, part: &str) {
+            for _ in 0..200 {
+                if self.hud.state() == State::Done && self.hud.text().contains(part) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("čekal jsem „{part}“, je „{}“", self.hud.text());
         }
 
         async fn end(self) {
@@ -619,6 +698,48 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(1300)).await;
         assert!(s.hud.text().contains("skončil"), "{}", s.hud.text());
         assert_eq!(*s.fake.0.lock().unwrap(), ["beep"]);
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn game_has_priority_only_while_in_front() {
+        let s = start("hra-prednost");
+        // „vypni zvuk“ zná asistent i profil hry.
+        s.say("vypni zvuk");
+        s.wait_for(State::Done).await;
+        assert_eq!(*s.fake.0.lock().unwrap(), ["volume Mute"]);
+        s.front.lock().unwrap().pop();
+        s.say("vypni zvuk");
+        s.wait_for_text("Motor").await;
+        assert_eq!(*s.pressed.lock().unwrap(), ["M"]);
+        // Co v profilu není, vyřídí asistent i ve hře.
+        s.say("otevři spotify");
+        s.wait_for_text("Spotify").await;
+        assert_eq!(*s.fake.0.lock().unwrap(), ["volume Mute", "app Spotify"]);
+        s.api.push_message_stream(BetaMessage::mock("Obejděte ho."));
+        s.say("jak porazím tohohle bosse");
+        s.wait_for_text("Obejděte ho.").await;
+        let sent = s.api.requests()[0].json().to_string();
+        assert!(sent.contains("právě hraje Letadlo"), "{sent}");
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn dangerous_game_command_waits_for_yes() {
+        let s = start("hra-potvrzeni");
+        s.front.lock().unwrap().pop();
+        s.say("katapultuj se");
+        s.wait_for(State::Confirm).await;
+        // Otázka vydrží ticho i údržbu ukazatele.
+        let _ = s.input.send(Input::Voice(Voice::KeyDown));
+        let _ = s.input.send(Input::Voice(Voice::Silence));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(s.hud.state(), State::Confirm);
+        assert!(s.pressed.lock().unwrap().is_empty());
+        s.say("ano");
+        s.wait_for(State::Done).await;
+        assert_eq!(*s.pressed.lock().unwrap(), ["LShift+Delete"]);
+        assert!(s.api.requests().is_empty());
         s.end().await;
     }
 

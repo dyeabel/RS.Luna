@@ -66,6 +66,7 @@ pub struct Settings {
     pub mistni_model_soubor: String,
     pub mistni_model_uvolnit_po: u16,
     pub mistni_model_ve_hre: bool,
+    pub herni_povely: bool,
 }
 
 impl Default for Settings {
@@ -87,6 +88,7 @@ impl Default for Settings {
             mistni_model_soubor: String::new(),
             mistni_model_uvolnit_po: 10,
             mistni_model_ve_hre: false,
+            herni_povely: true,
         }
     }
 }
@@ -161,8 +163,11 @@ mistni_model_server = {}
 mistni_model_soubor = {}
 # Po kolika minutách nečinnosti uvolnit paměť karty, 0 = nikdy
 mistni_model_uvolnit_po = {}
-# Používat model i při hře nebo videu na celé obrazovce
+# Používat model i při hře s profilem nebo čemkoli na celé obrazovce
 mistni_model_ve_hre = {}
+
+# Povely ze složky profily, když je v popředí hra, která tam má profil
+herni_povely = {}
 ",
             text(&self.klavesa),
             self.hlas,
@@ -180,6 +185,7 @@ mistni_model_ve_hre = {}
             text(&self.mistni_model_soubor),
             self.mistni_model_uvolnit_po,
             self.mistni_model_ve_hre,
+            self.herni_povely,
         )
     }
 }

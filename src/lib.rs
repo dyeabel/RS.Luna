@@ -11,6 +11,7 @@ pub mod calc;
 pub mod clock;
 pub mod device;
 pub mod engine;
+pub mod games;
 pub mod guard;
 pub mod hex;
 pub mod hud;

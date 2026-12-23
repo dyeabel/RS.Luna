@@ -112,6 +112,15 @@ impl Profile {
         terms
     }
 
+    /// Profil bez povelů, zastupuje soubor s chybou.
+    pub(crate) fn empty() -> Self {
+        Self {
+            name: String::new(),
+            processes: Vec::new(),
+            actions: Vec::new(),
+        }
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("nejde přečíst profil {}", path.display()))?;

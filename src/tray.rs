@@ -22,6 +22,7 @@ use windows_sys::Win32::{
 
 use crate::{
     assistant::Input,
+    games::Games,
     hud::{Hud, State, icon},
     router::{Phase, Router},
     settings::{Corner, Settings, Store},
@@ -47,6 +48,7 @@ enum Command {
     Size(f32),
     Limit(f64),
     ToggleModel,
+    ToggleGames,
     OpenFile,
     Quit,
 }
@@ -65,7 +67,7 @@ enum Item {
     },
 }
 
-fn menu(s: &Settings, spent: f64, phase: &str) -> Vec<Item> {
+fn menu(s: &Settings, spent: f64, phase: &str, games: &str) -> Vec<Item> {
     let entry = |text: &str, checked: bool, command: Command| Item::Entry {
         text: text.into(),
         checked,
@@ -133,6 +135,8 @@ fn menu(s: &Settings, spent: f64, phase: &str) -> Vec<Item> {
         Item::Line,
         entry("Místní model", s.mistni_model, Command::ToggleModel),
         Item::Label(phase.into()),
+        entry("Herní povely", s.herni_povely, Command::ToggleGames),
+        Item::Label(games.into()),
         Item::Line,
         Item::Label(if s.limit_mesicne > 0.0 {
             format!(
@@ -182,6 +186,7 @@ fn apply(command: &Command, s: &mut Settings) {
         Command::Size(v) => s.hud_velikost = *v,
         Command::Limit(v) => s.limit_mesicne = *v,
         Command::ToggleModel => s.mistni_model = !s.mistni_model,
+        Command::ToggleGames => s.herni_povely = !s.herni_povely,
         Command::NewConversation | Command::OpenFile | Command::Quit => {}
     }
 }
@@ -190,11 +195,12 @@ pub fn start(
     store: Store,
     spending: Spending,
     router: Router,
+    games: Games,
     hud: Hud,
     inputs: UnboundedSender<Input>,
 ) {
     thread::spawn(move || {
-        if let Err(e) = run(&store, &spending, &router, &hud, &inputs) {
+        if let Err(e) = run(&store, &spending, &router, &games, &hud, &inputs) {
             eprintln!("! ikona u hodin: {e:#}");
         }
     });
@@ -226,6 +232,7 @@ fn run(
     store: &Store,
     spending: &Spending,
     router: &Router,
+    games: &Games,
     hud: &Hud,
     inputs: &UnboundedSender<Input>,
 ) -> Result<()> {
@@ -314,6 +321,7 @@ fn run(
                         &store.get(),
                         spending.this_month(),
                         describe(router.phase()),
+                        &games.status(),
                     ),
                 ) {
                     None => {}
@@ -438,10 +446,10 @@ mod tests {
     /// Každá volba po použití platí, jde uložit a v nabídce je zaškrtnutá.
     #[test]
     fn every_choice_is_applied_and_checked() {
-        for (checked, command) in entries(&menu(&Settings::default(), 1.0, "")) {
+        for (checked, command) in entries(&menu(&Settings::default(), 1.0, "", "")) {
             let store = Store::in_memory();
             store.change(|s| apply(&command, s)).unwrap();
-            let after = entries(&menu(&store.get(), 1.0, ""))
+            let after = entries(&menu(&store.get(), 1.0, "", ""))
                 .into_iter()
                 .find(|(_, c)| *c == command)
                 .unwrap()
@@ -450,7 +458,8 @@ mod tests {
                 Command::ToggleVoice
                 | Command::ToggleHud
                 | Command::ToggleText
-                | Command::ToggleModel => {
+                | Command::ToggleModel
+                | Command::ToggleGames => {
                     assert_ne!(checked, after)
                 }
                 Command::NewConversation | Command::OpenFile | Command::Quit => assert!(!after),

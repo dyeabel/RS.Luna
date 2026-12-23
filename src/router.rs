@@ -66,15 +66,15 @@ struct Inner {
     server: Mutex<Option<Server>>,
     last_used: Mutex<Instant>,
     failed_at: Mutex<Option<Instant>>,
-    /// Hra na celé obrazovce potřebuje paměť karty víc.
-    fullscreen: fn() -> bool,
+    /// Běží hra, která potřebuje paměť karty víc?
+    game: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
 #[derive(Clone)]
 pub struct Router(Arc<Inner>);
 
 impl Router {
-    pub fn new(store: Store, fullscreen: fn() -> bool) -> Self {
+    pub fn new(store: Store, game: impl Fn() -> bool + Send + Sync + 'static) -> Self {
         Self(Arc::new(Inner {
             store,
             // Místní spojení nesmí jít přes firemní proxy.
@@ -86,7 +86,7 @@ impl Router {
             server: Mutex::new(None),
             last_used: Mutex::new(Instant::now()),
             failed_at: Mutex::new(None),
-            fullscreen,
+            game: Box::new(game),
         }))
     }
 
@@ -117,7 +117,7 @@ impl Router {
     pub fn wake(&self) {
         *self.0.last_used.lock().unwrap() = Instant::now();
         let settings = self.0.store.get();
-        if !settings.mistni_model_ve_hre && (self.0.fullscreen)() {
+        if !settings.mistni_model_ve_hre && (self.0.game)() {
             return;
         }
         let recently_failed = self
@@ -216,7 +216,7 @@ impl Router {
         let settings = self.0.store.get();
         let idle = Duration::from_secs(60 * u64::from(settings.mistni_model_uvolnit_po));
         let unused = !idle.is_zero() && self.0.last_used.lock().unwrap().elapsed() > idle;
-        let game = !settings.mistni_model_ve_hre && (self.0.fullscreen)();
+        let game = !settings.mistni_model_ve_hre && (self.0.game)();
         if !settings.mistni_model || game || (unused && self.phase() == Phase::Ready) {
             self.stop();
         }
@@ -536,7 +536,7 @@ pub mod tests {
         assert_eq!(router.phase(), Phase::Off);
 
         let mut router = Router::connected(store.clone(), 1);
-        Arc::get_mut(&mut router.0).unwrap().fullscreen = || true;
+        Arc::get_mut(&mut router.0).unwrap().game = Box::new(|| true);
         router.tick();
         assert_eq!(router.phase(), Phase::Off);
         router.wake();

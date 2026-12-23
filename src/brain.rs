@@ -87,6 +87,8 @@ pub struct Brain {
     untrusted: bool,
     last_used: Instant,
     interrupted: bool,
+    /// Hra v popředí, aby Claude věděl, na co se uživatel ptá.
+    pub game: Option<String>,
 }
 
 impl Brain {
@@ -102,6 +104,7 @@ impl Brain {
             untrusted: false,
             last_used: Instant::now(),
             interrupted: false,
+            game: None,
         };
         brain.reset();
         brain
@@ -143,11 +146,13 @@ impl Brain {
         self.last_used = Instant::now();
 
         let now = Now::local();
-        let note = if self.interrupted {
-            " Předchozí odpověď uživatel přerušil."
-        } else {
-            ""
-        };
+        let mut note = String::new();
+        if let Some(game) = &self.game {
+            note += &format!(" Uživatel právě hraje {game}.");
+        }
+        if self.interrupted {
+            note += " Předchozí odpověď uživatel přerušil.";
+        }
         self.interrupted = true;
         let mut turn = vec![BetaMessageParam::user(format!(
             "[{}, {}.{note}]\n{text}",

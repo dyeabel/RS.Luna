@@ -14,6 +14,7 @@ use jarvis::{
     profile::Profile,
     settings::Store,
     speech::Speaker,
+    spending::Spending,
     tools::Tools,
     tray,
 };
@@ -89,13 +90,19 @@ fn main() -> Result<()> {
 fn assistant(args: Assist) -> Result<()> {
     let store = Store::open(&args.data.join("nastaveni.toml"))?;
     let memory = Memory::open(args.data.join("pamet.txt"))?;
+    let spending = Spending::open(args.data.join("utrata.json"))?;
     let tools = Arc::new(Tools::new(Box::new(device::Windows), memory));
     let apps = Arc::clone(&tools);
     std::thread::spawn(move || apps.load_apps());
 
     let client = anthropic::Client::from_env();
     let brain = match client.clone() {
-        Ok(client) => Some(Brain::new(client, store.clone(), Arc::clone(&tools))),
+        Ok(client) => Some(Brain::new(
+            client,
+            store.clone(),
+            spending.clone(),
+            Arc::clone(&tools),
+        )),
         Err(e) => {
             println!("! přihlášení ke Claude je špatně nastavené: {e}");
             None
@@ -128,7 +135,7 @@ fn assistant(args: Assist) -> Result<()> {
     } else {
         Hud::start(store.clone())
     };
-    tray::start(store.clone(), hud.clone(), tx);
+    tray::start(store.clone(), spending.clone(), hud.clone(), tx);
     tokio::runtime::Runtime::new()?.block_on(async {
         if let Ok(client) = client {
             let (hud, model) = (hud.clone(), store.get().model);
@@ -145,6 +152,8 @@ fn assistant(args: Assist) -> Result<()> {
                 }
             });
         }
-        Assistant::new(tools, brain, speaker, hud).run(inputs).await
+        Assistant::new(tools, brain, speaker, hud, store, spending)
+            .run(inputs)
+            .await
     })
 }

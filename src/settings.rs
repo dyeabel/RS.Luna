@@ -60,6 +60,7 @@ pub struct Settings {
     pub hud_velikost: f32,
     pub osloveni: String,
     pub model: String,
+    pub limit_mesicne: f64,
 }
 
 impl Default for Settings {
@@ -75,6 +76,7 @@ impl Default for Settings {
             hud_velikost: 1.0,
             osloveni: "pane".into(),
             model: "claude-opus-5-6".into(),
+            limit_mesicne: 20.0,
         }
     }
 }
@@ -100,6 +102,10 @@ impl Settings {
             "hud_velikost musí být 0.5 až 3"
         );
         ensure!(!s.model.trim().is_empty(), "model nesmí být prázdný");
+        ensure!(
+            (0.0..=10_000.0).contains(&s.limit_mesicne),
+            "limit_mesicne musí být 0 až 10000"
+        );
         ensure!(
             s.osloveni.chars().count() <= 40,
             "osloveni je příliš dlouhé"
@@ -135,6 +141,8 @@ hud_velikost = {:?}
 osloveni = {}
 # Model Claude (platí od nové konverzace)
 model = {}
+# Nejvyšší útrata za Claude v dolarech za měsíc, 0 = bez limitu
+limit_mesicne = {:?}
 ",
             text(&self.klavesa),
             self.hlas,
@@ -146,6 +154,7 @@ model = {}
             self.hud_velikost,
             text(&self.osloveni),
             text(&self.model),
+            self.limit_mesicne,
         )
     }
 }

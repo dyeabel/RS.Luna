@@ -20,6 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{
     clock::Now,
     settings::Store,
+    spending::{Meter, Spending},
     tools::{Action, Tools, definitions},
 };
 
@@ -67,6 +68,7 @@ pub enum Event {
 pub struct Brain {
     client: Client,
     store: Store,
+    spending: Spending,
     model: String,
     tools: Arc<Tools>,
     system: String,
@@ -78,10 +80,11 @@ pub struct Brain {
 }
 
 impl Brain {
-    pub fn new(client: Client, store: Store, tools: Arc<Tools>) -> Self {
+    pub fn new(client: Client, store: Store, spending: Spending, tools: Arc<Tools>) -> Self {
         let mut brain = Self {
             client,
             store,
+            spending,
             model: String::new(),
             tools,
             system: String::new(),
@@ -177,6 +180,10 @@ impl Brain {
         turn: &[BetaMessageParam],
         events: &mpsc::UnboundedSender<Event>,
     ) -> Result<BetaMessage> {
+        // Hlídá se před každým dotazem, i mezi kroky jedné odpovědi.
+        if self.spending.is_over(self.store.get().limit_mesicne) {
+            bail!("měsíční limit útraty je vyčerpaný, změníte ho v nabídce u hodin");
+        }
         let messages: Vec<_> = self.messages.iter().chain(turn).cloned().collect();
         let mut params = MessageCreateParams::new(self.model.as_str(), messages, 16000)
             .system(self.system.as_str())
@@ -190,17 +197,31 @@ impl Brain {
             params = params.add_tool(tool);
         }
 
-        let mut stream = self
+        let size = serde_json::to_string(&params).map_or(0, |s| s.chars().count());
+        let mut meter = Meter::new(self.spending.clone(), &self.model, size);
+        let started = self
             .client
             .beta()
             .messages()
             .create_stream(params)
             .accumulate()
-            .await
-            .map_err(explain)?;
+            .await;
+        let mut stream = match started {
+            Ok(stream) => stream,
+            Err(e) => {
+                meter.cancel();
+                return Err(explain(e));
+            }
+        };
+        let mut reported = false;
         let mut sentences = Sentences::default();
         while let Some(event) = stream.try_next().await? {
+            if !reported && let Some(message) = stream.message_so_far() {
+                meter.started(message.model.as_str(), serde_json::json!(message.usage));
+                reported = true;
+            }
             if let Some(text) = event.text_delta() {
+                meter.received(text);
                 for sentence in sentences.push(text) {
                     let _ = events.send(Event::Sentence(sentence));
                 }
@@ -209,7 +230,9 @@ impl Brain {
         if let Some(rest) = sentences.finish() {
             let _ = events.send(Event::Sentence(rest));
         }
-        Ok(stream.final_message().await?)
+        let reply = stream.final_message().await?;
+        meter.finish(reply.model.as_str(), &serde_json::json!(reply.usage));
+        Ok(reply)
     }
 
     async fn run_tool(
@@ -345,12 +368,19 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    const DEFAULT: &str = "claude-opus-5-6";
     use crate::tools::tests::{Fake, fake_tools};
 
     fn setup(name: &str) -> (MockHttpClient, Brain, Fake) {
         let api = MockHttpClient::new();
         let (tools, fake) = fake_tools(name);
-        let brain = Brain::new(api.client(), Store::in_memory(), Arc::new(tools));
+        let brain = Brain::new(
+            api.client(),
+            Store::in_memory(),
+            Spending::in_memory(),
+            Arc::new(tools),
+        );
         (api, brain, fake)
     }
 
@@ -469,6 +499,36 @@ mod tests {
         let (result, _) = ask(&mut brain, "Ahoj", true).await;
         assert!(result.unwrap_err().to_string().contains("přihlášení"));
         assert!(brain.messages.is_empty());
+    }
+
+    #[tokio::test]
+    async fn spending_is_counted_and_limited() {
+        let (api, mut brain, _) = setup("utrata");
+        brain.store.change(|s| s.limit_mesicne = 5.0).unwrap();
+        let mut reply = BetaMessage::mock("Ano.");
+        reply.model = DEFAULT.into();
+        reply.usage.input_tokens = 1_000_000;
+        reply.usage.output_tokens = 100_000;
+        api.push_message_stream(reply);
+        ask(&mut brain, "první", true).await.0.unwrap();
+        assert!(
+            (brain.spending.this_month() - 6.0).abs() < 1e-6,
+            "{}",
+            brain.spending.this_month()
+        );
+
+        let error = ask(&mut brain, "druhá", true)
+            .await
+            .0
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("limit"), "{error}");
+        assert_eq!(api.requests().len(), 1);
+        // Odmítnutý dotaz nic nestojí.
+        brain.store.change(|s| s.limit_mesicne = 0.0).unwrap();
+        api.push_api_error(401, ErrorType::Authentication, "bad key");
+        assert!(ask(&mut brain, "třetí", true).await.0.is_err());
+        assert!((brain.spending.this_month() - 6.0).abs() < 1e-6);
     }
 
     #[tokio::test]

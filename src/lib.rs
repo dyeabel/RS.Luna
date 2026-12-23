@@ -19,6 +19,7 @@ pub mod memory;
 pub mod profile;
 pub mod settings;
 pub mod speech;
+pub mod spending;
 pub mod tools;
 #[cfg(windows)]
 pub mod tray;

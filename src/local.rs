@@ -12,6 +12,7 @@ pub enum Local {
     Do(Action),
     Silence,
     NewConversation,
+    Spending,
 }
 
 pub fn find(text: &str, tools: &Tools) -> Option<Local> {
@@ -24,6 +25,15 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     }
     if any(&["nová konverzace", "nový rozhovor", "začni znovu"]) {
         return Some(Local::NewConversation);
+    }
+    if any(&[
+        "kolik jsem utratil",
+        "kolik jsi utratil",
+        "kolik stojí claude",
+        "jaká je útrata",
+        "útrata",
+    ]) {
+        return Some(Local::Spending);
     }
     if any(&[
         "kolik je hodin",
@@ -148,6 +158,7 @@ mod tests {
             "",
             "zvuk",
             "proč je dnes ticho",
+            "kolik jsem utratil za benzín",
         ] {
             assert_eq!(find(text, &tools), None, "„{text}“");
         }

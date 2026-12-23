@@ -54,6 +54,19 @@ nová konverzace a ukončení. Změny platí hned a ukládají se do
 `data/nastaveni.toml`. Tam se dá navíc změnit výška hlasu, oslovení a model.
 Po uložení se soubor načte sám.
 
+## Útrata a limit
+
+V nabídce ikony vidíte, kolik Claude tento měsíc stál, a nastavíte měsíční
+limit (výchozí je 20 $). Zeptat se můžete i hlasem: „kolik jsem utratil“.
+Po vyčerpání limitu fungují jen místní povely.
+
+- Cena se počítá ze spotřeby, kterou hlásí API, a ceníku v `src/spending.rs`.
+  Při změně ceníku je potřeba ho upravit. Závazná částka je v Claude Console.
+- U přerušené odpovědi je spotřeba jen odhad.
+- Limit se kontroluje před každým dotazem, takže ho poslední dotaz může o pár
+  centů překročit.
+- Měsíční součty jsou v `data/utrata.json`.
+
 ## Co umí
 
 | Bez modelu | Příklad |
@@ -63,7 +76,7 @@ Po uložení se soubor načte sám.
 | hudba | „pauza“, „pusť hudbu“, „další skladba“ |
 | aplikace z nabídky Start | „otevři Spotify“ |
 | počítač | „stav systému“ |
-| rozhovor | „ticho“, „nová konverzace“ |
+| rozhovor | „ticho“, „nová konverzace“, „kolik jsem utratil“ |
 
 S Claudem navíc volný rozhovor, hledání na webu, otevření stránky, přesná
 hlasitost a trvalá paměť („zapamatuj si, že…“).

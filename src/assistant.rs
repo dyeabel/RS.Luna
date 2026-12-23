@@ -19,6 +19,7 @@ use crate::{
     matcher::is_negated,
     settings::Store,
     speech::Speaker,
+    spending::Spending,
     tools::Tools,
 };
 
@@ -38,6 +39,8 @@ pub struct Assistant {
     pub brain: Option<Arc<Mutex<Brain>>>,
     pub speaker: Option<Speaker>,
     pub hud: Hud,
+    pub store: Store,
+    pub spending: Spending,
     turn: Option<JoinHandle<Result<()>>>,
     waiting: Option<oneshot::Sender<bool>>,
     /// Kanál právě běžící odpovědi. Zrušená odpověď ho ztratí i s větami ve frontě.
@@ -52,6 +55,8 @@ impl Assistant {
         brain: Option<Brain>,
         speaker: Option<Speaker>,
         hud: Hud,
+        store: Store,
+        spending: Spending,
     ) -> Self {
         let brain = brain.map(|b| Arc::new(Mutex::new(b)));
         Self {
@@ -59,6 +64,8 @@ impl Assistant {
             brain,
             speaker,
             hud,
+            store,
+            spending,
             turn: None,
             waiting: None,
             answers: nothing(),
@@ -206,6 +213,9 @@ impl Assistant {
             Some(Local::NewConversation) => {
                 self.new_conversation().await;
             }
+            Some(Local::Spending) => {
+                self.finish(&self.spending.sentence(self.store.get().limit_mesicne));
+            }
             Some(Local::Say(answer)) => self.finish(&answer),
             Some(Local::Do(action)) => {
                 self.hud.set(State::Working, text);
@@ -218,6 +228,12 @@ impl Assistant {
                     }
                     Err(_) => self.fail("vnitřní chyba"),
                 }
+            }
+            None if self.brain.is_some()
+                && self.spending.is_over(self.store.get().limit_mesicne) =>
+            {
+                self.fail("měsíční limit útraty je vyčerpaný");
+                self.speak("Měsíční limit na Claude je vyčerpaný. Místní povely fungují dál.");
             }
             None => match &self.brain {
                 Some(brain) => {
@@ -304,6 +320,7 @@ mod tests {
         fake: Fake,
         tools: Arc<Tools>,
         hud: Hud,
+        spending: Spending,
         input: mpsc::UnboundedSender<Input>,
         running: JoinHandle<Result<()>>,
     }
@@ -312,15 +329,29 @@ mod tests {
         let api = MockHttpClient::new();
         let (tools, fake) = fake_tools(name);
         let tools = Arc::new(tools);
-        let brain = Brain::new(api.client(), Store::in_memory(), Arc::clone(&tools));
+        let (store, spending) = (Store::in_memory(), Spending::in_memory());
+        let brain = Brain::new(
+            api.client(),
+            store.clone(),
+            spending.clone(),
+            Arc::clone(&tools),
+        );
         let hud = Hud::off();
         let (input, inputs) = mpsc::unbounded_channel();
-        let assistant = Assistant::new(Arc::clone(&tools), Some(brain), None, hud.clone());
+        let assistant = Assistant::new(
+            Arc::clone(&tools),
+            Some(brain),
+            None,
+            hud.clone(),
+            store,
+            spending.clone(),
+        );
         Setup {
             api,
             fake,
             tools,
             hud,
+            spending,
             input,
             running: tokio::spawn(assistant.run(inputs)),
         }
@@ -409,6 +440,20 @@ mod tests {
         s.wait_for(State::Done).await;
         assert_eq!(s.hud.text(), "Je zataženo.");
         assert_eq!(s.tools.memory.facts().len(), 1);
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn over_the_limit_only_local_commands_work() {
+        let s = start("limit");
+        s.spending.add(100.0);
+        s.say("vyprávěj mi vtip");
+        s.wait_for(State::Error).await;
+        assert!(s.hud.text().contains("limit"));
+        assert!(s.api.requests().is_empty());
+        s.say("kolik jsem utratil");
+        s.wait_for(State::Done).await;
+        assert!(s.hud.text().contains("100,00"));
         s.end().await;
     }
 

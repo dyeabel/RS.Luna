@@ -24,6 +24,7 @@ use crate::{
     assistant::Input,
     hud::{Hud, State, icon},
     settings::{Corner, Settings, Store},
+    spending::{Spending, decimal},
 };
 
 const CALLBACK: u32 = WM_APP + 1;
@@ -43,6 +44,7 @@ enum Command {
     ToggleText,
     Corner(Corner),
     Size(f32),
+    Limit(f64),
     OpenFile,
     Quit,
 }
@@ -61,7 +63,7 @@ enum Item {
     },
 }
 
-fn menu(s: &Settings) -> Vec<Item> {
+fn menu(s: &Settings, spent: f64) -> Vec<Item> {
     let entry = |text: &str, checked: bool, command: Command| Item::Entry {
         text: text.into(),
         checked,
@@ -127,6 +129,28 @@ fn menu(s: &Settings) -> Vec<Item> {
             .into(),
         ),
         Item::Line,
+        Item::Label(if s.limit_mesicne > 0.0 {
+            format!(
+                "Claude tento měsíc: {} $ z {} $",
+                decimal(spent),
+                s.limit_mesicne
+            )
+        } else {
+            format!("Claude tento měsíc: {} $", decimal(spent))
+        }),
+        sub(
+            "Měsíční limit",
+            [
+                ("5 $", 5.0),
+                ("10 $", 10.0),
+                ("20 $", 20.0),
+                ("50 $", 50.0),
+                ("Bez limitu", 0.0),
+            ]
+            .map(|(text, v)| entry(text, (s.limit_mesicne - v).abs() < 0.01, Command::Limit(v)))
+            .into(),
+        ),
+        Item::Line,
         entry("Otevřít soubor s nastavením", false, Command::OpenFile),
         entry("Ukončit Jarvise", false, Command::Quit),
     ]
@@ -142,13 +166,14 @@ fn apply(command: &Command, s: &mut Settings) {
         Command::ToggleText => s.hud_text = !s.hud_text,
         Command::Corner(c) => s.hud_umisteni = *c,
         Command::Size(v) => s.hud_velikost = *v,
+        Command::Limit(v) => s.limit_mesicne = *v,
         Command::NewConversation | Command::OpenFile | Command::Quit => {}
     }
 }
 
-pub fn start(store: Store, hud: Hud, inputs: UnboundedSender<Input>) {
+pub fn start(store: Store, spending: Spending, hud: Hud, inputs: UnboundedSender<Input>) {
     thread::spawn(move || {
-        if let Err(e) = run(&store, &hud, &inputs) {
+        if let Err(e) = run(&store, &spending, &hud, &inputs) {
             eprintln!("! ikona u hodin: {e:#}");
         }
     });
@@ -176,7 +201,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
     }
 }
 
-fn run(store: &Store, hud: &Hud, inputs: &UnboundedSender<Input>) -> Result<()> {
+fn run(
+    store: &Store,
+    spending: &Spending,
+    hud: &Hud,
+    inputs: &UnboundedSender<Input>,
+) -> Result<()> {
     // SAFETY: okno, ikonu i nabídku vytváří a používá jen toto vlákno.
     unsafe {
         TASKBAR_CREATED.store(
@@ -256,7 +286,7 @@ fn run(store: &Store, hud: &Hud, inputs: &UnboundedSender<Input>) -> Result<()> 
                 ADD_AGAIN => {
                     Shell_NotifyIconW(NIM_ADD, &data);
                 }
-                OPEN_MENU => match choose(hwnd, &menu(&store.get())) {
+                OPEN_MENU => match choose(hwnd, &menu(&store.get(), spending.this_month())) {
                     None => {}
                     Some(Command::Quit) => {
                         Shell_NotifyIconW(NIM_DELETE, &data);
@@ -379,10 +409,10 @@ mod tests {
     /// Každá volba po použití platí, jde uložit a v nabídce je zaškrtnutá.
     #[test]
     fn every_choice_is_applied_and_checked() {
-        for (checked, command) in entries(&menu(&Settings::default())) {
+        for (checked, command) in entries(&menu(&Settings::default(), 1.0)) {
             let store = Store::in_memory();
             store.change(|s| apply(&command, s)).unwrap();
-            let after = entries(&menu(&store.get()))
+            let after = entries(&menu(&store.get(), 1.0))
                 .into_iter()
                 .find(|(_, c)| *c == command)
                 .unwrap()

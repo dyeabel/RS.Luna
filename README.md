@@ -35,7 +35,7 @@ Bez mikrofonu ho vyzkoušíte s `--text`, bez zvuku s `--potichu`.
 
 ## Místní model
 
-Volně řečené povely („bolí mě z toho uši“, „kolik je patnáct procent z dvou
+Volně řečené povely („je to moc nahlas“, „kolik je patnáct procent z dvou
 tisíc“) vybírá Gemma 4 E4B na vaší grafické kartě. Potřebuje
 [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) a soubor modelu,
 cesty k nim jsou v `data/nastaveni.toml` (`mistni_model_server`,

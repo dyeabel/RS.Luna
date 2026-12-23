@@ -81,7 +81,13 @@ mod os {
         let input = INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
-                ki: KEYBDINPUT { wVk: 0, wScan: key.scan, dwFlags: flags, time: 0, dwExtraInfo: 0 },
+                ki: KEYBDINPUT {
+                    wVk: 0,
+                    wScan: key.scan,
+                    dwFlags: flags,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
             },
         };
         // SAFETY: předává se jeden platný INPUT a jeho skutečná velikost.

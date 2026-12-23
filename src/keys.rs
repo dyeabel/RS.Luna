@@ -21,8 +21,14 @@ impl Key {
 
 pub fn parse_key(name: &str) -> Result<Key> {
     let upper = name.trim().to_ascii_uppercase();
-    let normal = |scan| Key { scan, extended: false };
-    let ext = |scan| Key { scan, extended: true };
+    let normal = |scan| Key {
+        scan,
+        extended: false,
+    };
+    let ext = |scan| Key {
+        scan,
+        extended: true,
+    };
 
     const ROWS: [(&str, u16); 4] = [
         ("1234567890", 0x02),
@@ -37,7 +43,10 @@ pub fn parse_key(name: &str) -> Result<Key> {
             }
         }
     }
-    if let Some(n) = upper.strip_prefix("NUM").and_then(|n| n.parse::<usize>().ok()) {
+    if let Some(n) = upper
+        .strip_prefix("NUM")
+        .and_then(|n| n.parse::<usize>().ok())
+    {
         const NUMPAD: [u16; 10] = [0x52, 0x4F, 0x50, 0x51, 0x4B, 0x4C, 0x4D, 0x47, 0x48, 0x49];
         if let Some(&scan) = NUMPAD.get(n) {
             return Ok(normal(scan));

@@ -23,8 +23,15 @@ cargo run --release --example key_probe
 ## Hlasem
 
 1. Nainstalujte a spusťte [Hex](https://github.com/anomalyco/hex) a v jeho
-   nastavení vyberte model Parakeet v3 (umí česky).
-2. Nejdřív nanečisto:
+   nastavení vyberte model Parakeet v3 (umí česky, na českých Windows je výchozí).
+2. Přidejte fráze z profilu do slovníku Hexu. Bez toho přepis komolí hlavně
+   názvy s písmenem, třeba „senzor X“ na „sensorix“:
+
+```powershell
+cargo run --release -- slovnik profily/ukazka.toml
+```
+
+3. Nejdřív nanečisto:
 
 ```powershell
 cargo run --release -- poslouchej profily/ukazka.toml --nanecisto
@@ -33,8 +40,10 @@ cargo run --release -- poslouchej profily/ukazka.toml --nanecisto
 Při mluvení držte pravý Ctrl. Jinou klávesu nastaví `--klavesa`, třeba `F13`.
 Nesmí to být klávesa, kterou k diktování používá sám Hex (výchozí je levý Alt).
 
-> Napojení na skutečný Hex zatím není vyzkoušené. Dokumentace Hexu si odporuje
-> v tom, zda ovládání z příkazové řádky na Windows už funguje.
+> Vyzkoušeno s Hexem 3.9.1 na nahrávkách syntetického českého hlasu, krátký
+> povel se přepíše asi za 0,1 s (RTX 4070). Živý mikrofon zatím ověřený není.
+
+Povely volte raději jako celá slova („zapni radar“) než jako písmena a zkratky.
 
 ## Profil hry
 

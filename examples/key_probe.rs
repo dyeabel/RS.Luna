@@ -13,8 +13,16 @@ fn main() {
     unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         match msg {
             WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP => {
-                let dir = if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) { "dolů  " } else { "nahoru" };
-                println!("{dir} scan=0x{:02X} ext={} vk=0x{w:02X}", (l >> 16) & 0xFF, (l >> 24) & 1);
+                let dir = if matches!(msg, WM_KEYDOWN | WM_SYSKEYDOWN) {
+                    "dolů  "
+                } else {
+                    "nahoru"
+                };
+                println!(
+                    "{dir} scan=0x{:02X} ext={} vk=0x{w:02X}",
+                    (l >> 16) & 0xFF,
+                    (l >> 24) & 1
+                );
                 let _ = std::io::stdout().flush();
                 0
             }
@@ -38,14 +46,28 @@ fn main() {
             ..std::mem::zeroed()
         };
         RegisterClassW(&wc);
-        let hwnd = CreateWindowExW(WS_EX_TOPMOST, class.as_ptr(), title.as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE, 200, 200, 420, 160,
-            std::ptr::null_mut(), std::ptr::null_mut(), wc.hInstance, null());
+        let hwnd = CreateWindowExW(
+            WS_EX_TOPMOST,
+            class.as_ptr(),
+            title.as_ptr(),
+            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            200,
+            200,
+            420,
+            160,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            wc.hInstance,
+            null(),
+        );
         SetForegroundWindow(hwnd);
         if let Some(s) = std::env::args().nth(1).and_then(|s| s.parse::<u32>().ok()) {
             SetTimer(hwnd, 1, s * 1000, None);
         }
-        println!("okno připraveno, v popředí: {}", GetForegroundWindow() == hwnd);
+        println!(
+            "okno připraveno, v popředí: {}",
+            GetForegroundWindow() == hwnd
+        );
         let mut msg = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             DispatchMessageW(&msg);

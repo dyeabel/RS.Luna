@@ -20,8 +20,13 @@ pub struct Plan {
 pub enum Outcome {
     /// Stiskni klávesy a po úspěchu zavolej [`Engine::done`].
     Press(Plan),
-    AlreadySet { action: usize, on: bool },
-    NeedsConfirmation { action: usize },
+    AlreadySet {
+        action: usize,
+        on: bool,
+    },
+    NeedsConfirmation {
+        action: usize,
+    },
     Cancelled,
     Unsure(Vec<Candidate>),
     Unknown,
@@ -36,7 +41,11 @@ pub struct Engine {
 impl Engine {
     pub fn new(profile: Profile) -> Self {
         let states = profile.actions.iter().map(|a| a.toggle).collect();
-        Self { profile, states, pending: None }
+        Self {
+            profile,
+            states,
+            pending: None,
+        }
     }
 
     pub fn handle(&mut self, text: &str, now: Instant) -> Outcome {
@@ -66,7 +75,10 @@ impl Engine {
         {
             return Outcome::AlreadySet { action, on };
         }
-        let plan = Plan { action, new_state: wanted };
+        let plan = Plan {
+            action,
+            new_state: wanted,
+        };
         if self.profile.actions[action].confirm {
             self.pending = Some((plan, now));
             return Outcome::NeedsConfirmation { action };
@@ -83,8 +95,11 @@ impl Engine {
 fn is_confirmation(text: &str) -> bool {
     let words = normalize(text);
     !words.is_empty()
+        // Přepis plete koncovky (potvrzuji/potvrzuje), „nepotvrzuji“ ale neprojde.
         && words.iter().all(|w| {
-            matches!(w.as_str(), "ano" | "potvrzuji" | "potvrzuju" | "potvrdit" | "potvrd" | "jarvisi")
+            matches!(w.as_str(), "ano" | "jarvisi")
+                || w.starts_with("potvrz")
+                || w.starts_with("potvrd")
         })
         && words.iter().any(|w| w != "jarvisi")
 }
@@ -128,9 +143,15 @@ mod tests {
     #[test]
     fn toggle_is_not_pressed_twice() {
         let (mut e, now) = (engine(), Instant::now());
-        assert!(matches!(e.handle("vypni senzor", now), Outcome::AlreadySet { on: false, .. }));
+        assert!(matches!(
+            e.handle("vypni senzor", now),
+            Outcome::AlreadySet { on: false, .. }
+        ));
         press(&mut e, "zapni senzor", now);
-        assert!(matches!(e.handle("zapni senzor", now), Outcome::AlreadySet { on: true, .. }));
+        assert!(matches!(
+            e.handle("zapni senzor", now),
+            Outcome::AlreadySet { on: true, .. }
+        ));
         press(&mut e, "přepni senzor", now);
         press(&mut e, "zapni senzor", now);
     }
@@ -140,7 +161,10 @@ mod tests {
         let (mut e, now) = (engine(), Instant::now());
         press(&mut e, "zapni senzor", now);
         press(&mut e, "zapni senzor znovu", now);
-        assert!(matches!(e.handle("zapni senzor", now), Outcome::AlreadySet { on: true, .. }));
+        assert!(matches!(
+            e.handle("zapni senzor", now),
+            Outcome::AlreadySet { on: true, .. }
+        ));
     }
 
     #[test]
@@ -155,19 +179,37 @@ mod tests {
         let (mut e, now) = (engine(), Instant::now());
         assert_eq!(e.handle("ano", now), Outcome::Unknown);
 
-        assert!(matches!(e.handle("katapultuj se", now), Outcome::NeedsConfirmation { .. }));
+        assert!(matches!(
+            e.handle("katapultuj se", now),
+            Outcome::NeedsConfirmation { .. }
+        ));
         assert!(matches!(e.handle("Potvrzuji.", now), Outcome::Press(_)));
-        assert_eq!(e.handle("ano", now), Outcome::Unknown, "potvrzení platí jednou");
+        assert_eq!(
+            e.handle("ano", now),
+            Outcome::Unknown,
+            "potvrzení platí jednou"
+        );
+
+        e.handle("Katapultuise.", now);
+        assert!(matches!(e.handle("Potvrzuje.", now), Outcome::Press(_)));
+        e.handle("katapultuj se", now);
+        assert!(!matches!(e.handle("nepotvrzuji", now), Outcome::Press(_)));
 
         e.handle("katapultuj se", now);
         assert_eq!(e.handle("ne", now), Outcome::Cancelled);
         assert_eq!(e.handle("ano", now), Outcome::Unknown);
 
         e.handle("katapultuj se", now);
-        assert_eq!(e.handle("ano", now + Duration::from_secs(9)), Outcome::Unknown);
+        assert_eq!(
+            e.handle("ano", now + Duration::from_secs(9)),
+            Outcome::Unknown
+        );
 
         // opakovaný povel není potvrzení
         e.handle("katapultuj se", now);
-        assert!(matches!(e.handle("katapultuj se", now), Outcome::NeedsConfirmation { .. }));
+        assert!(matches!(
+            e.handle("katapultuj se", now),
+            Outcome::NeedsConfirmation { .. }
+        ));
     }
 }

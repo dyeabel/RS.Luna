@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 use crate::{
     keys::{Key, parse_chord},
-    matcher::{Intent, normalize},
+    matcher::{Intent, is_label, normalize},
 };
 
 #[derive(Debug, Deserialize)]
@@ -88,6 +88,30 @@ pub struct Phrase {
 }
 
 impl Profile {
+    /// Výrazy, které mají pomoct přepisu řeči: všechny fráze a k nim názvy
+    /// s číslem nebo písmenem („senzor X“), které přepis nejčastěji zkomolí.
+    pub fn vocabulary(&self) -> Vec<String> {
+        let mut terms: Vec<String> = Vec::new();
+        let mut add = |term: String| {
+            if !terms
+                .iter()
+                .any(|t| t.to_lowercase() == term.to_lowercase())
+            {
+                terms.push(term);
+            }
+        };
+        for phrase in self.actions.iter().flat_map(|a| &a.phrases) {
+            let words: Vec<&str> = phrase.text.split_whitespace().collect();
+            if let [.., noun, label] = words[..]
+                && normalize(label).iter().all(|t| is_label(t))
+            {
+                add(format!("{noun} {label}"));
+            }
+            add(phrase.text.clone());
+        }
+        terms
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("nejde přečíst profil {}", path.display()))?;
@@ -104,11 +128,18 @@ impl Profile {
         let mut seen: HashMap<Vec<String>, String> = HashMap::new();
 
         for a in raw.akce {
-            ensure!(actions.iter().all(|b| b.id != a.id), "akce „{}“ je tu dvakrát", a.id);
+            ensure!(
+                actions.iter().all(|b| b.id != a.id),
+                "akce „{}“ je tu dvakrát",
+                a.id
+            );
             let keys = parse_chord(&a.klavesy).with_context(|| format!("akce „{}“", a.id))?;
             let is_toggle = a.typ == RawKind::Prepinac;
             if !is_toggle && !(a.zapnout.is_empty() && a.vypnout.is_empty()) {
-                bail!("akce „{}“: zapnout/vypnout patří jen k typ = \"prepinac\"", a.id);
+                bail!(
+                    "akce „{}“: zapnout/vypnout patří jen k typ = \"prepinac\"",
+                    a.id
+                );
             }
 
             let mut phrases = Vec::new();
@@ -119,11 +150,19 @@ impl Profile {
             ] {
                 for text in list {
                     let tokens = normalize(&text);
-                    ensure!(!tokens.is_empty(), "akce „{}“: prázdná fráze „{text}“", a.id);
+                    ensure!(
+                        !tokens.is_empty(),
+                        "akce „{}“: prázdná fráze „{text}“",
+                        a.id
+                    );
                     if let Some(other) = seen.insert(tokens.clone(), a.id.clone()) {
                         bail!("fráze „{text}“ je u akce „{}“ i „{other}“", a.id);
                     }
-                    phrases.push(Phrase { text, tokens, intent });
+                    phrases.push(Phrase {
+                        text,
+                        tokens,
+                        intent,
+                    });
                 }
             }
             ensure!(!phrases.is_empty(), "akce „{}“ nemá žádnou frázi", a.id);
@@ -164,11 +203,28 @@ mod tests {
     }
 
     #[test]
+    fn vocabulary_has_phrases_and_labelled_names() {
+        let p = with_actions(
+            "[[akce]]\nid='a'\nklavesy='A'\nfraze=['zapni senzor X', 'přepni senzor X', 'mapa']",
+        )
+        .unwrap();
+        assert_eq!(
+            p.vocabulary(),
+            ["senzor X", "zapni senzor X", "přepni senzor X", "mapa"]
+        );
+    }
+
+    #[test]
     fn rejects_ambiguous_or_broken_profiles() {
         let a = "[[akce]]\nid='a'\nklavesy='A'\nfraze=['světla']\n";
         assert!(with_actions(a).is_ok());
         // liší se jen diakritikou a velikostí, takže by šlo o stejný povel
-        assert!(with_actions(&format!("{a}[[akce]]\nid='b'\nklavesy='B'\nfraze=['Svetla']")).is_err());
+        assert!(
+            with_actions(&format!(
+                "{a}[[akce]]\nid='b'\nklavesy='B'\nfraze=['Svetla']"
+            ))
+            .is_err()
+        );
         assert!(with_actions("[[akce]]\nid='a'\nklavesy='A'\nzapnout=['x']").is_err());
         assert!(with_actions("[[akce]]\nid='a'\nklavesy='Blb'\nfraze=['x']").is_err());
         assert!(with_actions("[[akce]]\nid='a'\nklavesy='A'\nfraze=[]").is_err());

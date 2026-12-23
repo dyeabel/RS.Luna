@@ -34,6 +34,13 @@ enum Cmd {
         #[arg(long)]
         stiskni: bool,
     },
+    /// Přidá fráze z profilu do slovníku Hexu, aby je líp rozpoznal
+    Slovnik {
+        profil: PathBuf,
+        /// Cesta k hex.com, pokud ho Jarvis nenajde sám
+        #[arg(long)]
+        hex: Option<PathBuf>,
+    },
     /// Poslouchá přes Hex, dokud držíte klávesu
     Poslouchej(Listen),
 }
@@ -63,8 +70,21 @@ enum Mode {
 fn main() -> Result<()> {
     match Cli::parse().command {
         Cmd::Zkontroluj { profil } => print_profile(&Profile::load(&profil)?),
-        Cmd::Text { profil, stiskni } => {
-            text_loop(profil, if stiskni { Mode::WaitForGame } else { Mode::DryRun })?
+        Cmd::Text { profil, stiskni } => text_loop(
+            profil,
+            if stiskni {
+                Mode::WaitForGame
+            } else {
+                Mode::DryRun
+            },
+        )?,
+        Cmd::Slovnik { profil, hex } => {
+            let terms = Profile::load(&profil)?.vocabulary();
+            Hex::new(hex).teach(&terms)?;
+            println!(
+                "Do slovníku Hexu přidáno {} výrazů, síla nápovědy: strong.",
+                terms.len()
+            );
         }
         Cmd::Poslouchej(args) => listen(args)?,
     }
@@ -76,7 +96,12 @@ fn print_profile(profile: &Profile) {
     for a in &profile.actions {
         let phrases: Vec<_> = a.phrases.iter().map(|p| p.text.as_str()).collect();
         let confirm = if a.confirm { "  [s potvrzením]" } else { "" };
-        println!("  {:<16} {:<14} {}{confirm}", a.label, a.keys_text, phrases.join(" | "));
+        println!(
+            "  {:<16} {:<14} {}{confirm}",
+            a.label,
+            a.keys_text,
+            phrases.join(" | ")
+        );
     }
 }
 
@@ -88,7 +113,9 @@ fn text_loop(path: PathBuf, mode: Mode) -> Result<()> {
     loop {
         print!("> ");
         std::io::stdout().flush()?;
-        let Some(line) = lines.next() else { return Ok(()) };
+        let Some(line) = lines.next() else {
+            return Ok(());
+        };
         run_command(&mut engine, &line?, mode);
     }
 }
@@ -97,8 +124,17 @@ fn listen(args: Listen) -> Result<()> {
     let mut engine = Engine::new(Profile::load(&args.profil)?);
     let key = parse_key(&args.klavesa)?;
     // Držená klávesa by se s kombinací smíchala, nebo by povel sám spustil nahrávání.
-    if let Some(a) = engine.profile.actions.iter().find(|a| a.keys.contains(&key)) {
-        bail!("klávesu {} používá povel „{}“, zvolte jinou přes --klavesa", args.klavesa, a.label);
+    if let Some(a) = engine
+        .profile
+        .actions
+        .iter()
+        .find(|a| a.keys.contains(&key))
+    {
+        bail!(
+            "klávesu {} používá povel „{}“, zvolte jinou přes --klavesa",
+            args.klavesa,
+            a.label
+        );
     }
     let ptt = PushToTalk::new(key)?;
     let hex = Hex::new(args.hex);
@@ -106,7 +142,11 @@ fn listen(args: Listen) -> Result<()> {
 
     print_profile(&engine.profile);
     println!("\nDržte {} a mluvte. Konec je Ctrl+C.", args.klavesa);
-    let mode = if args.nanecisto { Mode::DryRun } else { Mode::Send };
+    let mode = if args.nanecisto {
+        Mode::DryRun
+    } else {
+        Mode::Send
+    };
     loop {
         wait_until(|| ptt.is_down());
         if let Err(e) = hex.start() {
@@ -157,7 +197,11 @@ fn run_command(engine: &mut Engine, text: &str, mode: Mode) {
             };
             match sent {
                 Ok(Sent::Yes) => {
-                    let note = if matches!(mode, Mode::DryRun) { " (nanečisto)" } else { "" };
+                    let note = if matches!(mode, Mode::DryRun) {
+                        " (nanečisto)"
+                    } else {
+                        ""
+                    };
                     println!("✔ {what}{note}");
                     engine.done(&plan);
                 }
@@ -173,7 +217,10 @@ fn run_command(engine: &mut Engine, text: &str, mode: Mode) {
             if on { "zapnuto" } else { "vypnuto" }
         ),
         Outcome::NeedsConfirmation { action } => {
-            println!("? {}: opravdu? Řekněte „ano“ nebo „potvrzuji“ (8 s).", label(action))
+            println!(
+                "? {}: opravdu? Řekněte „ano“ nebo „potvrzuji“ (8 s).",
+                label(action)
+            )
         }
         Outcome::Cancelled => println!("  dobře, nic nedělám"),
         Outcome::Unsure(candidates) => {
@@ -184,7 +231,12 @@ fn run_command(engine: &mut Engine, text: &str, mode: Mode) {
                     Intent::Off => ", vypnout",
                     Intent::Press => "",
                 };
-                println!("    „{}“ ({}{direction}, shoda {:.0} %)", c.phrase, label(c.action), c.score * 100.0);
+                println!(
+                    "    „{}“ ({}{direction}, shoda {:.0} %)",
+                    c.phrase,
+                    label(c.action),
+                    c.score * 100.0
+                );
             }
         }
         Outcome::Unknown => println!("  takový povel neznám"),

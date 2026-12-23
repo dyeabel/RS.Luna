@@ -26,8 +26,11 @@ impl Hex {
         Self { exe }
     }
 
+    /// Ověří, že Hex běží, má stažený model a poslouchá.
     pub fn check(&self) -> Result<()> {
-        ok(&self.run(&["status"])?)
+        let out = self.run(&["status", "--json"])?;
+        ok(&out)?;
+        check_status(&serde_json::from_slice(&out.stdout).context("nečekaná odpověď Hexu")?)
     }
 
     pub fn start(&self) -> Result<()> {
@@ -45,11 +48,40 @@ impl Hex {
         Ok((!text.is_empty()).then_some(text))
     }
 
-    fn run(&self, args: &[&str]) -> Result<Output> {
-        Command::new(&self.exe).args(args).output().with_context(|| {
-            format!("Hex nejde spustit ({}). Je nainstalovaný?", self.exe.display())
-        })
+    /// Napoví modelu řeči výrazy z profilu. Už přidané výrazy ničemu nevadí.
+    pub fn teach(&self, terms: &[String]) -> Result<()> {
+        for term in terms {
+            ok(&self.run(&["vocabulary", "add", term])?)
+                .with_context(|| format!("výraz „{term}“"))?;
+        }
+        ok(&self.run(&["settings", "set", "vocabulary_boost", "strong"])?)
     }
+
+    fn run(&self, args: &[&str]) -> Result<Output> {
+        Command::new(&self.exe)
+            .args(args)
+            .output()
+            .with_context(|| {
+                format!(
+                    "Hex nejde spustit ({}). Je nainstalovaný?",
+                    self.exe.display()
+                )
+            })
+    }
+}
+
+fn check_status(status: &serde_json::Value) -> Result<()> {
+    let model = &status["model"];
+    if model["installed"] == false {
+        bail!(
+            "Hex ještě nemá stažený model řeči {}",
+            model["name"].as_str().unwrap_or("?")
+        );
+    }
+    if status["listener"]["running"] == false {
+        bail!("Hex neposlouchá, zapněte ho v jeho okně nebo u hodin");
+    }
+    Ok(())
 }
 
 fn ok(out: &Output) -> Result<()> {
@@ -61,5 +93,29 @@ fn ok(out: &Output) -> Result<()> {
             code.map_or("?".into(), |c| c.to_string()),
             String::from_utf8_lossy(&out.stderr).trim()
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_status;
+    use serde_json::json;
+
+    #[test]
+    fn reports_why_hex_is_not_ready() {
+        let status = |installed, running| json!({"model": {"name": "Parakeet v3", "installed": installed}, "listener": {"running": running}});
+        assert!(check_status(&status(true, true)).is_ok());
+        assert!(
+            check_status(&status(false, false))
+                .unwrap_err()
+                .to_string()
+                .contains("model")
+        );
+        assert!(
+            check_status(&status(true, false))
+                .unwrap_err()
+                .to_string()
+                .contains("neposlouchá")
+        );
     }
 }

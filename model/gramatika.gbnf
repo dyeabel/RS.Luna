@@ -1,5 +1,5 @@
 root ::= "{\"akce\":\"" (jednoducha | s-textem | hlasitost | casovac) "}"
-jednoducha ::= ("claude" | "odpoved" | "poznamky_precti" | "casovac_zrus" | "casovac_stav" | "hlasitost_nahoru" | "hlasitost_dolu" | "zvuk_vypnout" | "zvuk_zapnout" | "prehravani" | "dalsi" | "predchozi" | "cas" | "datum" | "stav_pocitace") "\""
-s-textem ::= ("otevri" | "poznamka" | "zapamatuj") "\",\"text\":\"" [^"\\\x00-\x1F]{1,120} "\"" | "vypocet\",\"text\":\"" [0-9.()+*/ -]{1,60} "\""
+jednoducha ::= ("claude" | "odpoved" | "poznamky_precti" | "casovac_zrus" | "casovac_stav" | "pripominky_precti" | "vypni_pocitac" | "restartuj_pocitac" | "hlasitost_nahoru" | "hlasitost_dolu" | "zvuk_vypnout" | "zvuk_zapnout" | "prehravani" | "dalsi" | "predchozi" | "cas" | "datum" | "stav_pocitace") "\""
+s-textem ::= ("otevri" | "poznamka" | "zapamatuj" | "pripominka" | "odinstaluj") "\",\"text\":\"" [^"\\\x00-\x1F]{1,120} "\"" | "vypocet\",\"text\":\"" [0-9.()+*/ -]{1,60} "\""
 hlasitost ::= "hlasitost_nastav\",\"cislo\":" ("100" | [1-9] [0-9] | [0-9])
 casovac ::= "casovac\",\"cislo\":" [1-9] [0-9]{0,3} ",\"jednotka\":\"" ("s" | "min" | "h") "\""

@@ -1,0 +1,121 @@
+//! Spouštění po přihlášení do Windows. Zapíná se v nabídce ikony u hodin.
+
+use std::{io, path::Path, ptr::null, ptr::null_mut};
+
+use anyhow::{Result, ensure};
+use windows_sys::Win32::{
+    Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError},
+    System::{
+        Registry::{
+            HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
+            RegSetKeyValueW,
+        },
+        Threading::CreateMutexW,
+    },
+};
+
+const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const NAME: &str = "Jarvis";
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// Příkaz, kterým Windows Jarvise spustí. Pracovní složku určit nejde, proto celé cesty.
+pub fn command(data: &Path, profiles: &Path) -> io::Result<String> {
+    Ok(format!(
+        "\"{}\" asistent --na-pozadi --data \"{}\" --profily \"{}\"",
+        std::env::current_exe()?.display(),
+        std::path::absolute(data)?.display(),
+        std::path::absolute(profiles)?.display()
+    ))
+}
+
+pub fn is_on() -> bool {
+    is_set(KEY, NAME)
+}
+
+fn is_set(key: &str, name: &str) -> bool {
+    // SAFETY: názvy jsou ukončené nulou, data se nečtou.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+        ) == 0
+    }
+}
+
+pub fn set(command: Option<&str>) -> Result<()> {
+    write(KEY, NAME, command)
+}
+
+fn write(key: &str, name: &str, command: Option<&str>) -> Result<()> {
+    let (key, name) = (wide(key), wide(name));
+    // SAFETY: texty jsou ukončené nulou a délka dat odpovídá.
+    let code = unsafe {
+        match command {
+            Some(command) => {
+                let data = wide(command);
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    key.as_ptr(),
+                    name.as_ptr(),
+                    REG_SZ,
+                    data.as_ptr().cast(),
+                    size_of_val(data.as_slice()) as u32,
+                )
+            }
+            None => match RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) {
+                ERROR_FILE_NOT_FOUND => 0,
+                code => code,
+            },
+        }
+    };
+    ensure!(
+        code == 0,
+        "registr: {}",
+        io::Error::from_raw_os_error(code as i32)
+    );
+    Ok(())
+}
+
+/// Dva Jarvisové by poslouchali i odpovídali najednou. Vrátí `false`, když už jeden běží.
+pub fn is_first() -> bool {
+    // SAFETY: název je ukončený nulou. Handle zůstává otevřený do konce programu schválně.
+    unsafe {
+        let handle = CreateMutexW(null(), 0, wide(r"Local\JarvisAsistent").as_ptr());
+        handle.is_null() || GetLastError() != ERROR_ALREADY_EXISTS
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_round_trip() {
+        const KEY: &str = r"Software\JarvisTest";
+        let name = format!("t{}", std::process::id());
+        assert!(!is_set(KEY, &name));
+        write(KEY, &name, Some("\"x y\" z")).unwrap();
+        assert!(is_set(KEY, &name));
+        write(KEY, &name, None).unwrap();
+        write(KEY, &name, None).unwrap();
+        assert!(!is_set(KEY, &name));
+    }
+
+    #[test]
+    fn command_has_full_paths() {
+        let text = command(Path::new("data"), Path::new("profily")).unwrap();
+        assert!(
+            text.starts_with('"') && text.ends_with("\\profily\""),
+            "{text}"
+        );
+        assert_eq!(text.matches(":\\").count(), 3, "{text}");
+    }
+}

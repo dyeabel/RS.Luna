@@ -1,45 +1,69 @@
-//! Časovače. Žijí jen v paměti, takže ukončením Jarvise zaniknou.
+//! Časovače. Jsou v souboru, takže doběhnou i po restartu.
 
-use std::{
-    sync::Mutex,
-    time::{Duration, Instant},
-};
+use std::{path::PathBuf, sync::Mutex};
 
 use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    clock::Now,
+    reminders::{load, save},
+};
 
 const MAX: usize = 20;
 const LONGEST: u32 = 24 * 3600;
 
+#[derive(Clone, Serialize, Deserialize)]
 struct Timer {
-    ends: Instant,
+    /// Místní čas v sekundách, viz [`Now::stamp`].
+    ends: i64,
     seconds: u32,
     label: String,
 }
 
-#[derive(Default)]
-pub struct Timers(Mutex<Vec<Timer>>);
+pub struct Timers {
+    path: PathBuf,
+    list: Mutex<Vec<Timer>>,
+}
 
 impl Timers {
+    pub fn open(path: PathBuf) -> Result<Self> {
+        Ok(Self {
+            list: Mutex::new(load(&path)?),
+            path,
+        })
+    }
+
+    /// Nezapsaný časovač pořád běží, jen by nepřežil restart.
+    fn store(&self, timers: &[Timer]) {
+        if let Err(e) = save(&self.path, timers) {
+            eprintln!("! časovače nejdou uložit: {e:#}");
+        }
+    }
+
     pub fn set(&self, seconds: u32, label: &str) -> Result<String> {
         ensure!(
             (1..=LONGEST).contains(&seconds),
             "časovač může být nejvýš na 24 hodin"
         );
-        let mut timers = self.0.lock().unwrap();
+        let mut timers = self.list.lock().unwrap();
         ensure!(timers.len() < MAX, "běží už příliš mnoho časovačů");
         timers.push(Timer {
-            ends: Instant::now() + Duration::from_secs(seconds.into()),
+            ends: Now::local().stamp() + i64::from(seconds),
             seconds,
             label: label.trim().to_string(),
         });
+        self.store(&timers);
         Ok(format!("Časovač na {} běží.", spoken(seconds)))
     }
 
     /// Vyjme časovače, které právě doběhly, a vrátí, co se má oznámit.
     pub fn due(&self) -> Vec<String> {
         let mut done = Vec::new();
-        self.0.lock().unwrap().retain(|t| {
-            let ended = t.ends <= Instant::now();
+        let now = Now::local().stamp();
+        let mut timers = self.list.lock().unwrap();
+        timers.retain(|t| {
+            let ended = t.ends <= now;
             if ended {
                 let what = if t.label.is_empty() {
                     String::new()
@@ -49,17 +73,27 @@ impl Timers {
                         t.label.trim_end_matches(['.', '!', '?'])
                     )
                 };
-                done.push(format!("Časovač na {} skončil.{what}", spoken(t.seconds)));
+                let late = if now - t.ends > 60 { " už dávno" } else { "" };
+                done.push(format!(
+                    "Časovač na {}{late} skončil.{what}",
+                    spoken(t.seconds)
+                ));
             }
             !ended
         });
+        if !done.is_empty() {
+            self.store(&timers);
+        }
         done
     }
 
     pub fn cancel(&self) -> String {
-        let mut timers = self.0.lock().unwrap();
+        let mut timers = self.list.lock().unwrap();
         let count = timers.len();
         timers.clear();
+        if count > 0 {
+            self.store(&timers);
+        }
         match count {
             0 => "Žádný časovač neběží.".into(),
             1 => "Časovač je zrušený.".into(),
@@ -68,14 +102,11 @@ impl Timers {
     }
 
     pub fn remaining(&self) -> String {
-        let timers = self.0.lock().unwrap();
+        let timers = self.list.lock().unwrap();
         match timers.iter().map(|t| t.ends).min() {
             None => "Žádný časovač neběží.".into(),
             Some(ends) => {
-                let left = ends
-                    .saturating_duration_since(Instant::now())
-                    .as_secs_f64()
-                    .ceil() as u32;
+                let left = (ends - Now::local().stamp()).max(0) as u32;
                 format!("Do konce časovače zbývá {}.", spoken(left))
             }
         }
@@ -118,14 +149,17 @@ mod tests {
 
     #[test]
     fn runs_out_once() {
-        let timers = Timers::default();
+        let path =
+            std::env::temp_dir().join(format!("jarvis-casovace-{}.json", std::process::id()));
+        let timers = Timers::open(path.clone()).unwrap();
         assert!(timers.set(0, "").is_err());
         assert!(timers.set(LONGEST + 1, "").is_err());
         timers.set(60, "vypnout troubu.").unwrap();
         timers.set(600, "").unwrap();
         assert!(timers.due().is_empty());
-        assert!(timers.remaining().contains("1 minutu"));
-        timers.0.lock().unwrap()[0].ends = Instant::now();
+        assert!(timers.remaining().contains("1 minutu") || timers.remaining().contains("59"));
+        let timers = Timers::open(path.clone()).unwrap();
+        timers.list.lock().unwrap()[0].ends = Now::local().stamp();
         assert_eq!(
             timers.due(),
             ["Časovač na 1 minutu skončil. Zadání bylo: vypnout troubu."]
@@ -133,5 +167,6 @@ mod tests {
         assert!(timers.due().is_empty());
         assert_eq!(timers.cancel(), "Časovač je zrušený.");
         assert!(timers.remaining().contains("neběží"));
+        std::fs::remove_file(path).unwrap();
     }
 }

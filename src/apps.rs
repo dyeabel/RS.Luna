@@ -26,6 +26,22 @@ pub fn installed() -> Result<Vec<App>> {
     Ok(apps.into_iter().filter(|a| !is_extra(&a.name)).collect())
 }
 
+/// Nainstalované programy. Místo ID nesou odinstalační příkaz z registru Windows.
+pub fn programs() -> Result<Vec<App>> {
+    const SCRIPT: &str = r"[Console]::OutputEncoding=[Text.Encoding]::UTF8
+$keys = 'HKLM:\Software','HKLM:\Software\WOW6432Node','HKCU:\Software' | % { $_ + '\Microsoft\Windows\CurrentVersion\Uninstall\*' }
+$found = Get-ItemProperty $keys -ErrorAction SilentlyContinue |
+  ? { $_.DisplayName -and $_.UninstallString -and $_.SystemComponent -ne 1 -and -not $_.ParentKeyName } |
+  Sort-Object DisplayName -Unique |
+  % { [pscustomobject]@{ Name = $_.DisplayName; AppID = $_.UninstallString } }
+ConvertTo-Json -Compress @($found)";
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .output()
+        .context("seznam programů")?;
+    serde_json::from_slice(&out.stdout).context("seznam programů")
+}
+
 /// Nápovědy, weby a odinstalátory v nabídce Start nejsou aplikace, které by chtěl otevřít.
 fn is_extra(name: &str) -> bool {
     const EXTRA: &[&str] = &[

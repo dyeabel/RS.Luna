@@ -2,7 +2,10 @@
 
 use std::{
     ptr::{null, null_mut},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     thread,
 };
 
@@ -13,8 +16,8 @@ use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{
         Shell::{
-            NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
-            Shell_NotifyIconW, ShellExecuteW,
+            NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIIF_NOSOUND, NIM_ADD, NIM_DELETE,
+            NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW, ShellExecuteW,
         },
         WindowsAndMessaging::*,
     },
@@ -22,6 +25,7 @@ use windows_sys::Win32::{
 
 use crate::{
     assistant::Input,
+    autostart,
     games::Games,
     hud::{Hud, State, icon},
     router::{Phase, Router},
@@ -52,6 +56,7 @@ enum Command {
     ToggleModel,
     ToggleAnswers,
     ToggleGames,
+    ToggleStartup,
     OpenFile,
     Quit,
 }
@@ -70,7 +75,7 @@ enum Item {
     },
 }
 
-fn menu(s: &Settings, spent: f64, phase: &str, games: &str) -> Vec<Item> {
+fn menu(s: &Settings, spent: f64, phase: &str, games: &str, startup: bool) -> Vec<Item> {
     let entry = |text: &str, checked: bool, command: Command| Item::Entry {
         text: text.into(),
         checked,
@@ -185,6 +190,11 @@ fn menu(s: &Settings, spent: f64, phase: &str, games: &str) -> Vec<Item> {
             .into(),
         ),
         Item::Line,
+        entry(
+            "Spouštět po přihlášení do Windows",
+            startup,
+            Command::ToggleStartup,
+        ),
         entry("Otevřít soubor s nastavením", false, Command::OpenFile),
         entry("Ukončit Jarvise", false, Command::Quit),
     ]
@@ -216,7 +226,7 @@ fn apply(command: &Command, s: &mut Settings) {
         Command::ToggleModel => s.mistni_model = !s.mistni_model,
         Command::ToggleAnswers => s.mistni_model_odpovida = !s.mistni_model_odpovida,
         Command::ToggleGames => s.herni_povely = !s.herni_povely,
-        Command::NewConversation | Command::OpenFile | Command::Quit => {}
+        Command::NewConversation | Command::ToggleStartup | Command::OpenFile | Command::Quit => {}
     }
 }
 
@@ -226,10 +236,11 @@ pub fn start(
     router: Router,
     games: Games,
     hud: Hud,
+    startup: String,
     inputs: UnboundedSender<Input>,
 ) {
     thread::spawn(move || {
-        if let Err(e) = run(&store, &spending, &router, &games, &hud, &inputs) {
+        if let Err(e) = run(&store, &spending, &router, &games, &hud, &startup, &inputs) {
             eprintln!("! ikona u hodin: {e:#}");
         }
     });
@@ -263,6 +274,7 @@ fn run(
     router: &Router,
     games: &Games,
     hud: &Hud,
+    startup: &str,
     inputs: &UnboundedSender<Input>,
 ) -> Result<()> {
     // SAFETY: okno, ikonu i nabídku vytváří a používá jen toto vlákno.
@@ -325,22 +337,25 @@ fn run(
         let mut msg = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             match msg.message {
-                WM_TIMER => match store.reload() {
-                    Ok(changed) => {
-                        last_error.clear();
-                        if changed {
-                            hud.set(State::Done, "Nastavení načteno");
+                WM_TIMER => {
+                    show_notices(&data);
+                    match store.reload() {
+                        Ok(changed) => {
+                            last_error.clear();
+                            if changed {
+                                hud.set(State::Done, "Nastavení načteno");
+                            }
+                        }
+                        Err(e) => {
+                            let text = format!("{e:#}");
+                            if text != last_error {
+                                eprintln!("! {text}");
+                                hud.set(State::Error, "V souboru s nastavením je chyba");
+                                last_error = text;
+                            }
                         }
                     }
-                    Err(e) => {
-                        let text = format!("{e:#}");
-                        if text != last_error {
-                            eprintln!("! {text}");
-                            hud.set(State::Error, "V souboru s nastavením je chyba");
-                            last_error = text;
-                        }
-                    }
-                },
+                }
                 ADD_AGAIN => {
                     Shell_NotifyIconW(NIM_ADD, &data);
                 }
@@ -351,6 +366,7 @@ fn run(
                         spending.this_month(),
                         &describe(router.phase(), router.handled()),
                         &games.status(),
+                        autostart::is_on(),
                     ),
                 ) {
                     None => {}
@@ -361,6 +377,17 @@ fn run(
                     }
                     Some(Command::NewConversation) => {
                         let _ = inputs.send(Input::NewConversation);
+                    }
+                    Some(Command::ToggleStartup) => {
+                        let on = !autostart::is_on();
+                        match autostart::set(on.then_some(startup)) {
+                            Ok(()) if on => hud.set(State::Done, "Spustím se po přihlášení"),
+                            Ok(()) => hud.set(State::Done, "Po přihlášení se nespustím"),
+                            Err(e) => {
+                                eprintln!("! {e:#}");
+                                hud.set(State::Error, "Spouštění nejde nastavit");
+                            }
+                        }
                     }
                     Some(Command::OpenFile) => {
                         if let Some(path) = store.path() {
@@ -397,6 +424,35 @@ fn run(
         }
     }
     Ok(())
+}
+
+/// Oznámení, která čekají na vlákno s ikonou.
+static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Pošle text do oznámení Windows.
+pub fn notify(text: &str) {
+    NOTICES.lock().unwrap().push(text.into());
+}
+
+fn show_notices(icon: &NOTIFYICONDATAW) {
+    let notices = std::mem::take(&mut *NOTICES.lock().unwrap());
+    if notices.is_empty() {
+        return;
+    }
+    let mut data = *icon;
+    data.uFlags = NIF_INFO;
+    data.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND;
+    let copy = |to: &mut [u16], text: &str| {
+        // Poslední znak zůstává nula.
+        let room = to.len() - 1;
+        for (to, c) in to[..room].iter_mut().zip(text.encode_utf16()) {
+            *to = c;
+        }
+    };
+    copy(&mut data.szInfoTitle, "Jarvis");
+    copy(&mut data.szInfo, &notices.join("\n"));
+    // SAFETY: struktura je kopie té, se kterou se ikona přidala.
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
 }
 
 /// Ukáže nabídku u kurzoru a počká na volbu.
@@ -480,10 +536,10 @@ mod tests {
     /// Každá volba po použití platí, jde uložit a v nabídce je zaškrtnutá.
     #[test]
     fn every_choice_is_applied_and_checked() {
-        for (checked, command) in entries(&menu(&Settings::default(), 1.0, "", "")) {
+        for (checked, command) in entries(&menu(&Settings::default(), 1.0, "", "", false)) {
             let store = Store::in_memory();
             store.change(|s| apply(&command, s)).unwrap();
-            let after = entries(&menu(&store.get(), 1.0, "", ""))
+            let after = entries(&menu(&store.get(), 1.0, "", "", false))
                 .into_iter()
                 .find(|(_, c)| *c == command)
                 .unwrap()
@@ -498,7 +554,10 @@ mod tests {
                 | Command::ToggleGames => {
                     assert_ne!(checked, after)
                 }
-                Command::NewConversation | Command::OpenFile | Command::Quit => assert!(!after),
+                Command::NewConversation
+                | Command::ToggleStartup
+                | Command::OpenFile
+                | Command::Quit => assert!(!after),
                 _ => assert!(after, "{command:?}"),
             }
         }

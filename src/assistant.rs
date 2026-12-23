@@ -15,6 +15,7 @@ use tokio::{
 
 use crate::{
     brain::{Brain, CONFIRM_TIMEOUT, Event, sentences},
+    clock::Now,
     engine::is_confirmation,
     games::{Games, Reply},
     guard,
@@ -23,7 +24,7 @@ use crate::{
     input::PushToTalk,
     keys::parse_key,
     local::{self, Local},
-    matcher::is_negated,
+    matcher::{is_negated, normalize},
     policy::Rule,
     router::{Router, Talk, Verdict},
     settings::Store,
@@ -31,6 +32,7 @@ use crate::{
     spending::Spending,
     tools::{Action, Tools},
     wake::{self, Ear},
+    when,
 };
 
 pub enum Input {
@@ -65,6 +67,10 @@ pub struct Assistant {
     pub games: Games,
     turn: Option<JoinHandle<Result<()>>>,
     waiting: Option<oneshot::Sender<bool>>,
+    /// Na čekající otázku nestačí „ano“.
+    firm: bool,
+    /// Připomínka, u které chyběl čas, a kdy se na něj Jarvis zeptal.
+    unfinished: Option<(String, Instant)>,
     /// Kanál právě běžící odpovědi. Zrušená odpověď ho ztratí i s větami ve frontě.
     answers: mpsc::UnboundedReceiver<Event>,
     /// Co zatím zaznělo v této odpovědi, pro HUD při vypnutém hlasu.
@@ -117,6 +123,8 @@ impl Assistant {
             games,
             turn: None,
             waiting: None,
+            firm: false,
+            unfinished: None,
             answers: nothing(),
             said: String::new(),
             asked: String::new(),
@@ -190,8 +198,9 @@ impl Assistant {
                         self.speak(spoken);
                     }
                     Event::Working(what) => self.hud.set(State::Working, what),
-                    Event::Confirm { question, answer } => {
+                    Event::Confirm { question, firm, answer } => {
                         self.waiting = Some(answer);
+                        self.firm = firm;
                         self.say(&question);
                         self.hud.set(State::Confirm, &question);
                     }
@@ -266,8 +275,14 @@ impl Assistant {
         let shown = self.hud.state();
         // Do nahrávání časovač nemluví, počká na jeho konec.
         if shown != State::Listening {
-            for notice in self.tools.due_timers() {
+            for notice in self.tools.due() {
                 self.finish(&notice);
+                // Zůstane v centru oznámení, i když u počítače nikdo není.
+                #[cfg(all(windows, not(test)))]
+                crate::tray::notify(&notice);
+            }
+            if let Err(e) = self.tools.power_off_if_due() {
+                self.fail(&format!("{e:#}"));
             }
         }
         if self
@@ -320,7 +335,12 @@ impl Assistant {
     /// Nic nezaznělo: zpět k otázce, nebo do klidu.
     fn settle(&self) {
         if self.waiting.is_some() {
-            self.hud.set(State::Confirm, "ano / ne");
+            let options = if self.firm {
+                "potvrzuji / ne"
+            } else {
+                "ano / ne"
+            };
+            self.hud.set(State::Confirm, options);
         } else if let Some((name, _)) = &self.game_question {
             self.hud.set(State::Confirm, name);
         } else {
@@ -334,8 +354,27 @@ impl Assistant {
         }
         self.game_question = None;
         self.expects_until = None;
+        // Cokoli řečeného během odpočtu vypnutí zastaví.
+        if self.tools.cancel_power() {
+            return self.finish("Vypínání je zrušené.");
+        }
+        let completed = self
+            .unfinished
+            .take()
+            .filter(|(_, at)| {
+                let known = when::find(text, Now::local(), false).0;
+                at.elapsed() < REPLY_WINDOW && known != when::Found::Nothing
+            })
+            .map(|(sentence, _)| format!("{sentence} {text}"));
+        let text = completed.as_deref().unwrap_or(text);
         if let Some(answer) = self.waiting.take() {
             let yes = is_confirmation(text);
+            if yes && self.firm && !normalize(text).iter().any(|w| w.starts_with("potvr")) {
+                self.waiting = Some(answer);
+                self.speak("Na tohle potřebuji slovo potvrzuji.");
+                self.hud.set(State::Confirm, "řekněte „potvrzuji“");
+                return;
+            }
             if yes || is_negated(text) {
                 self.games.forget_question();
                 self.hud.set(
@@ -352,6 +391,7 @@ impl Assistant {
             // Jiná věta není souhlas, bere se jako nový požadavek.
         }
         self.cancel_turn().await;
+        self.said.clear();
         if let Some(speaker) = &self.speaker {
             speaker.stop();
         }
@@ -493,16 +533,22 @@ impl Assistant {
                 self.finish(&self.spending.sentence(self.store.get().limit_mesicne));
             }
             Local::Say(answer) => self.finish(&answer),
+            Local::AskWhen { question, sentence } => {
+                self.unfinished = Some((sentence, Instant::now()));
+                self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
+                // Podle otazníku se poslouchá i po domluvení.
+                self.said = question.into();
+                self.finish(question);
+            }
             Local::Do(action) => {
                 let (tools, judged) = (Arc::clone(&self.tools), action.clone());
                 let rule = tokio::task::spawn_blocking(move || tools.rule(&judged, false)).await;
                 match rule {
                     Ok(Rule::Allow) => self.execute(action).await,
-                    Ok(Rule::Ask(question)) => self.ask_first(question, action),
-                    Ok(Rule::Forbid(why)) => {
-                        self.fail(why);
-                        self.speak(why);
-                    }
+                    Ok(Rule::Ask(question)) => self.ask_first(question, false, action),
+                    Ok(Rule::Firm(question)) => self.ask_first(question, true, action),
+                    // Příkazy smí navrhnout jen Claude.
+                    Ok(Rule::Window(_)) => self.fail("příkaz může připravit jen Claude"),
                     Err(_) => self.fail("vnitřní chyba"),
                 }
             }
@@ -510,13 +556,17 @@ impl Assistant {
     }
 
     /// Rizikovou akci provede, jen když uživatel po upozornění řekne „ano“.
-    fn ask_first(&mut self, question: String, action: Action) {
+    fn ask_first(&mut self, question: String, firm: bool, action: Action) {
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
         self.said.clear();
         self.turn = Some(tokio::spawn(async move {
             let (answer, reply) = oneshot::channel();
-            let _ = events.send(Event::Confirm { question, answer });
+            let _ = events.send(Event::Confirm {
+                question,
+                firm,
+                answer,
+            });
             if let Ok(Ok(true)) = tokio::time::timeout(CONFIRM_TIMEOUT, reply).await {
                 let _ = events.send(Event::Approved(action));
             }
@@ -755,6 +805,16 @@ mod tests {
             panic!("čekal jsem {state:?}, je {:?}", self.hud.state());
         }
 
+        async fn wait_for_state_text(&self, state: State, part: &str) {
+            for _ in 0..200 {
+                if self.hud.state() == state && self.hud.text().contains(part) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("čekal jsem {state:?} „{part}“, je „{}“", self.hud.text());
+        }
+
         async fn wait_for_text(&self, part: &str) {
             for _ in 0..200 {
                 if self.hud.state() == State::Done && self.hud.text().contains(part) {
@@ -949,6 +1009,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shutdown_needs_the_firm_word_and_can_be_stopped() {
+        let s = start("vypnuti");
+        s.say("vypni počítač");
+        s.wait_for(State::Confirm).await;
+        // „Ano“ nestačí, ale otázka platí dál.
+        s.say("ano");
+        s.wait_for_state_text(State::Confirm, "potvrzuji").await;
+        assert!(!s.tools.cancel_power());
+        s.say("potvrzuji");
+        s.wait_for_text("za 15 sekund").await;
+        s.say("kolik je hodin");
+        s.wait_for_text("zrušené").await;
+        assert!(!s.tools.cancel_power());
+        assert!(s.fake.0.lock().unwrap().is_empty());
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn uninstall_needs_the_firm_word() {
+        for (name, reply, runs) in [
+            ("odinstalace-ne", "ne", false),
+            ("odinstalace-jine", "tak jo", false),
+            ("odinstalace-ano", "potvrzuji", true),
+        ] {
+            let s = start(name);
+            s.say("odinstaluj stará hra");
+            s.wait_for(State::Confirm).await;
+            assert!(s.hud.text().contains("Stará hra 2.1"), "{}", s.hud.text());
+            s.say(reply);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let done = s.fake.0.lock().unwrap().clone();
+            let expected = r"launch C:\Hry\Stará hra\unins000.exe [/x]";
+            assert_eq!(done == [expected], runs, "{name}: {done:?}");
+            s.say("ne");
+            s.end().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn reminder_without_time_is_completed_by_the_reply() {
+        let s = start("pripominka");
+        s.say("připomeň mi koupit mléko");
+        s.wait_for_text("Na kdy").await;
+        s.say("zítra v osm");
+        s.wait_for_text("zítra v 8:00: koupit mléko").await;
+        // Jiná věta otázku opustí.
+        s.say("připomeň mi zavolat");
+        s.wait_for_text("Na kdy").await;
+        s.say("vypni zvuk");
+        s.wait_for_text("Zvuk").await;
+        s.say("jaké mám připomínky");
+        s.wait_for_text("mléko").await;
+        assert!(!s.hud.text().contains("zavolat"));
+        assert!(s.api.requests().is_empty());
+        s.end().await;
+    }
+
+    #[tokio::test]
     async fn plain_refusal_needs_nobody() {
         let s = start("zakaz");
         s.say("nevypínej to");
@@ -988,6 +1106,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert_eq!(s.hud.state(), State::Confirm);
         assert!(s.fake.0.lock().unwrap().is_empty());
+        s.say("ne");
         s.end().await;
     }
 

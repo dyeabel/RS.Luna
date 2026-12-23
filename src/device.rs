@@ -4,7 +4,7 @@ use anyhow::Result;
 
 use crate::{
     apps::App,
-    tools::{MediaKey, Volume},
+    tools::{MediaKey, Power, Volume},
 };
 
 pub trait Device: Send + Sync {
@@ -15,6 +15,15 @@ pub trait Device: Send + Sync {
     fn media(&self, key: MediaKey) -> Result<()>;
     /// Krátké systémové pípnutí.
     fn beep(&self);
+    /// Řádně vypne nebo restartuje Windows. Programy se neukládanou prací to mohou zastavit.
+    fn power(&self, power: Power) -> Result<()>;
+    /// Nainstalované programy s odinstalačním příkazem místo ID.
+    fn programs(&self) -> Result<Vec<App>>;
+    /// Spustí odinstalátor, ten se dál ptá sám.
+    fn launch(&self, file: &str, args: &str) -> Result<()>;
+    /// Okno s celým textem příkazu. Čeká na kliknutí, `cancelled` ho zavře.
+    fn consent(&self, text: &str, cancelled: &(dyn Fn() -> bool + Sync)) -> bool;
+    fn shell(&self, command: &str) -> Result<String>;
 }
 
 #[cfg(windows)]
@@ -22,7 +31,10 @@ pub use win::Windows;
 
 #[cfg(windows)]
 mod win {
-    use std::ptr::{null, null_mut};
+    use std::{
+        ptr::{null, null_mut},
+        sync::atomic::{AtomicBool, Ordering},
+    };
 
     use anyhow::bail;
     use windows::Win32::{
@@ -39,22 +51,29 @@ mod win {
             VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
         },
         Shell::ShellExecuteW,
-        WindowsAndMessaging::{MB_ICONASTERISK, SW_SHOWNORMAL},
+        WindowsAndMessaging::{
+            FindWindowW, IDOK, MB_DEFBUTTON2, MB_ICONASTERISK, MB_ICONWARNING, MB_OKCANCEL,
+            MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW, PostMessageW, SW_SHOWNORMAL, WM_CLOSE,
+        },
     };
 
     use super::*;
 
     pub struct Windows;
 
-    fn shell_open(target: &str) -> Result<()> {
-        let wide: Vec<u16> = target.encode_utf16().chain([0]).collect();
-        // SAFETY: řetězec je ukončený nulou a žije po celou dobu volání.
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain([0]).collect()
+    }
+
+    fn shell_open(target: &str, args: &str) -> Result<()> {
+        let (file, args) = (wide(target), wide(args));
+        // SAFETY: řetězce jsou ukončené nulou a žijí po celou dobu volání.
         let code = unsafe {
             ShellExecuteW(
                 null_mut(),
                 null(),
-                wide.as_ptr(),
-                null(),
+                file.as_ptr(),
+                args.as_ptr(),
                 null(),
                 SW_SHOWNORMAL,
             )
@@ -67,11 +86,11 @@ mod win {
 
     impl Device for Windows {
         fn open_app(&self, app: &App) -> Result<()> {
-            shell_open(&format!(r"shell:AppsFolder\{}", app.id))
+            shell_open(&format!(r"shell:AppsFolder\{}", app.id), "")
         }
 
         fn open_url(&self, url: &str) -> Result<()> {
-            shell_open(url)
+            shell_open(url, "")
         }
 
         fn volume(&self, change: Volume) -> Result<u8> {
@@ -104,6 +123,71 @@ mod win {
                 }
                 Ok((endpoint.GetMasterVolumeLevelScalar()? * 100.0).round() as u8)
             }
+        }
+
+        fn power(&self, power: Power) -> Result<()> {
+            // Bez /f, ať se neztratí rozdělaná práce.
+            let how = match power {
+                Power::Shutdown => "/s",
+                Power::Restart => "/r",
+            };
+            let status = std::process::Command::new("shutdown.exe")
+                .args([how, "/t", "0"])
+                .status()?;
+            if !status.success() {
+                bail!("Windows vypnutí odmítl ({status})");
+            }
+            Ok(())
+        }
+
+        fn programs(&self) -> Result<Vec<App>> {
+            crate::apps::programs()
+        }
+
+        fn launch(&self, file: &str, args: &str) -> Result<()> {
+            shell_open(file, args)
+        }
+
+        fn consent(&self, text: &str, cancelled: &(dyn Fn() -> bool + Sync)) -> bool {
+            // Jedinečný název, ať se nezavře cizí okno.
+            let title = wide(&format!("Jarvis: spustit příkaz? ({})", std::process::id()));
+            let text = wide(text);
+            let answered = AtomicBool::new(false);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    while !answered.load(Ordering::Relaxed) {
+                        if cancelled() {
+                            // SAFETY: název je ukončený nulou, neplatné okno funkce odmítne.
+                            unsafe {
+                                let window = FindWindowW(null(), title.as_ptr());
+                                if !window.is_null() {
+                                    PostMessageW(window, WM_CLOSE, 0, 0);
+                                }
+                            }
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                });
+                // SAFETY: oba texty jsou ukončené nulou a žijí po dobu volání.
+                let button = unsafe {
+                    MessageBoxW(
+                        null_mut(),
+                        text.as_ptr(),
+                        title.as_ptr(),
+                        MB_OKCANCEL
+                            | MB_ICONWARNING
+                            | MB_DEFBUTTON2
+                            | MB_TOPMOST
+                            | MB_SETFOREGROUND,
+                    )
+                };
+                answered.store(true, Ordering::Relaxed);
+                button == IDOK && !cancelled()
+            })
+        }
+
+        fn shell(&self, command: &str) -> Result<String> {
+            crate::shell::run(command)
         }
 
         fn beep(&self) {

@@ -1,7 +1,10 @@
 //! Rozhovor s Claudem: streamuje věty k přečtení a spouští nástroje.
 
 use std::{
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -76,6 +79,8 @@ pub enum Event {
     },
     Confirm {
         question: String,
+        /// Nestačí „ano“, musí zaznít „potvrzuji“.
+        firm: bool,
         answer: oneshot::Sender<bool>,
     },
 }
@@ -278,6 +283,27 @@ impl Brain {
         Ok(reply)
     }
 
+    /// Ukáže příkaz v okně. Přerušení rozhovoru okno zavře a platí jako nesouhlas.
+    async fn consent(&self, text: String, events: &mpsc::UnboundedSender<Event>) -> bool {
+        struct CloseOnDrop(Arc<AtomicBool>);
+        impl Drop for CloseOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let _ = events.send(Event::Sentence(
+            "Příkaz máte na obrazovce. Přečtěte si ho a potvrďte ho v okně.".into(),
+        ));
+        let _ = events.send(Event::Working("Potvrďte příkaz v okně"));
+        let guard = CloseOnDrop(Arc::default());
+        let (tools, closed) = (Arc::clone(&self.tools), Arc::clone(&guard.0));
+        tokio::task::spawn_blocking(move || {
+            tools.consent(&text, &|| closed.load(Ordering::Relaxed))
+        })
+        .await
+        .unwrap_or(false)
+    }
+
     async fn run_tool(
         &self,
         call: &BetaToolUseBlock,
@@ -292,13 +318,23 @@ impl Brain {
         let rule = tokio::task::spawn_blocking(move || tools.rule(&judged, untrusted)).await;
         let question = match rule {
             Ok(Rule::Allow) => None,
-            Ok(Rule::Ask(question)) => Some(question),
-            Ok(Rule::Forbid(why)) => return call.error_result(why),
+            Ok(Rule::Ask(question)) => Some((question, false)),
+            Ok(Rule::Firm(question)) => Some((question, true)),
+            Ok(Rule::Window(text)) => {
+                if !self.consent(text, events).await {
+                    return call.error_result("Uživatel příkaz v okně nepovolil.");
+                }
+                None
+            }
             Err(_) => return call.error_result("nástroj selhal"),
         };
-        if let Some(question) = question {
+        if let Some((question, firm)) = question {
             let (answer, reply) = oneshot::channel();
-            let _ = events.send(Event::Confirm { question, answer });
+            let _ = events.send(Event::Confirm {
+                question,
+                firm,
+                answer,
+            });
             match tokio::time::timeout(CONFIRM_TIMEOUT, reply).await {
                 Ok(Ok(true)) => {}
                 _ => return call.error_result("Uživatel akci nepovolil."),
@@ -460,7 +496,9 @@ mod tests {
             while let Some(event) = rx.recv().await {
                 match event {
                     Event::Sentence(s) => said.push(s),
-                    Event::Confirm { question, answer } => {
+                    Event::Confirm {
+                        question, answer, ..
+                    } => {
                         said.push(format!("? {question}"));
                         let _ = answer.send(consent);
                     }
@@ -515,6 +553,50 @@ mod tests {
         assert_eq!(sent[0]["fallbacks"], "default");
         brain.reset();
         assert!(brain.messages.is_empty());
+    }
+
+    #[tokio::test]
+    async fn command_runs_only_after_the_click() {
+        for (name, agrees) in [("prikaz-ne", false), ("prikaz-ano", true)] {
+            let (api, mut brain, fake) = setup(name);
+            if agrees {
+                fake.0.lock().unwrap().push("souhlasím".into());
+            }
+            let command = "Get-Date\nRemove-Item x";
+            api.push_message_stream(call(
+                "run_command",
+                json!({"command": command, "purpose": "Smaže x."}),
+            ));
+            api.push_message_stream(BetaMessage::mock("Rozumím."));
+            // Hlasový souhlas okno nenahradí.
+            let (result, said) = ask(&mut brain, "smaž x", true).await;
+            result.unwrap();
+            assert!(said[0].contains("na obrazovce"), "{said:?}");
+            let done = done(&fake).join("|");
+            assert!(done.contains("window Smaže x.") && done.contains(command));
+            assert_eq!(done.contains("shell "), agrees, "{done}");
+            let sent = format!("{:?}", api.requests()[1].json());
+            assert_eq!(sent.contains("nepovolil"), !agrees, "{sent}");
+        }
+    }
+
+    #[tokio::test]
+    async fn claude_sets_reminders_and_asks_before_shutdown() {
+        let (api, mut brain, fake) = setup("claude-pripominky");
+        api.push_message_stream(call(
+            "set_reminder",
+            json!({"date": "2090-01-02", "time": "08:00", "text": "zubař", "repeat": "once"}),
+        ));
+        api.push_message_stream(BetaMessage::mock("Zařízeno."));
+        ask(&mut brain, "připomeň", false).await.0.unwrap();
+        assert!(brain.tools.reminders.spoken(Now::local()).contains("zubař"));
+
+        api.push_message_stream(call("power", json!({"action": "shutdown"})));
+        api.push_message_stream(BetaMessage::mock("Dobře."));
+        let (_, said) = ask(&mut brain, "vypni to", false).await;
+        assert!(said[0].contains("potvrzuji"), "{said:?}");
+        assert!(!brain.tools.cancel_power());
+        assert!(done(&fake).is_empty());
     }
 
     #[tokio::test]

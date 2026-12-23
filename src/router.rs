@@ -28,7 +28,8 @@ use crate::{
     local::Local,
     policy,
     settings::{Settings, Store},
-    tools::{Action, MediaKey, Volume},
+    tools::{Action, MediaKey, Power, Volume},
+    when,
 };
 
 const PROMPT: &str = include_str!("../model/zadani.txt");
@@ -472,6 +473,20 @@ impl Choice {
             "poznamka" => Action::Note(self.text),
             "poznamky_precti" => Action::SpeakNotes,
             "zapamatuj" => Action::Remember(self.text),
+            "pripominka" => {
+                let when::Found::At(when) = when::find(heard, Now::local(), false).0 else {
+                    return None;
+                };
+                Action::Remind {
+                    at: when.at,
+                    text: self.text,
+                    repeat: when.repeat,
+                }
+            }
+            "pripominky_precti" => Action::SpeakReminders,
+            "vypni_pocitac" if guard::is_closing(heard) => Action::Power(Power::Shutdown),
+            "restartuj_pocitac" => Action::Power(Power::Restart),
+            "odinstaluj" => Action::Uninstall(self.text),
             "casovac_zrus" => Action::CancelTimers,
             "casovac_stav" => Action::TimerStatus,
             "vypocet" => return crate::calc::answer(&self.text).map(Local::Say),

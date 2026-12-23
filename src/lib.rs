@@ -6,6 +6,8 @@
 
 pub mod apps;
 pub mod assistant;
+#[cfg(windows)]
+pub mod autostart;
 pub mod brain;
 pub mod calc;
 pub mod clock;
@@ -23,8 +25,10 @@ pub mod memory;
 pub mod notes;
 pub mod policy;
 pub mod profile;
+pub mod reminders;
 pub mod router;
 pub mod settings;
+pub mod shell;
 pub mod speech;
 pub mod spending;
 pub mod spoken;
@@ -34,3 +38,4 @@ pub mod tools;
 #[cfg(windows)]
 pub mod tray;
 pub mod wake;
+pub mod when;

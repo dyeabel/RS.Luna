@@ -4,14 +4,15 @@
 //! Rozhoduje program, takže je model nemůže přehlédnout ani obejít. Souhlas dává
 //! jen věta uživatele „ano“ nebo „potvrzuji“ po položené otázce.
 //!
-//! Mazat soubory, spouštět příkazy, měnit nastavení Windows, vypínat počítač ani
-//! posílat zprávy Jarvis neumí: taková [`Action`] neexistuje. Nová akce se bez
-//! zařazení do [`judge`] nepřeloží.
+//! Vypnutí a odinstalace chtějí slovo „potvrzuji“, které v běžné řeči ani v televizi
+//! nepadne omylem. Příkaz se potvrzuje v okně, kde je vidět celý, a navrhnout ho smí
+//! jen Claude, místní model ne. Nová akce se bez zařazení do [`judge`] nepřeloží.
 
 use crate::{
     apps::App,
     matcher::normalize,
-    tools::{Action, Volume},
+    shell,
+    tools::{Action, Power, Volume},
 };
 
 /// Hlasitější zvuk může ve sluchátkách poškodit sluch.
@@ -22,7 +23,10 @@ pub enum Rule {
     Allow,
     /// Otázka i s upozorněním, co hrozí.
     Ask(String),
-    Forbid(&'static str),
+    /// Otázka, na kterou nestačí „ano“.
+    Firm(String),
+    /// Text do okna, které se potvrzuje kliknutím.
+    Window(String),
 }
 
 /// Části názvu nebo souboru aplikace a co s ní jde pokazit.
@@ -128,7 +132,34 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         Action::Forget(fact) => Rule::Ask(format!(
             "Pozor, z paměti to smažu natrvalo: {fact}. Opravdu to mám zapomenout?"
         )),
+        Action::Power(power) => Rule::Firm(format!(
+            "Pozor, {} počítač. Neuloženou práci si nejdřív uložte. Řekněte „potvrzuji“.",
+            match power {
+                Power::Shutdown => "vypnu",
+                Power::Restart => "restartuji",
+            }
+        )),
+        // Program, který se nenašel, ohlásí až provedení.
+        Action::Uninstall(_) => app.map_or(Rule::Allow, |app| {
+            Rule::Firm(format!(
+                "Pozor, spustím odinstalaci programu {}. Řekněte „potvrzuji“.",
+                app.name
+            ))
+        }),
+        Action::Command { command, purpose } => {
+            let mut text = format!("{purpose}\n\nPříkaz pro PowerShell:\n\n{command}\n\n");
+            if shell::is_destructive(command) {
+                text += "POZOR: příkaz může mazat, měnit systém nebo spustit další program. Vrátit to nemusí jít.\n";
+            }
+            if untrusted {
+                text += "POZOR: v rozhovoru je text z webu, který mohl příkaz podstrčit.\n";
+            }
+            Rule::Window(text + "OK příkaz spustí, Storno ho zahodí.")
+        }
+        Action::CancelReminders => Rule::Ask("Pozor, smažu všechny připomínky. Opravdu?".into()),
         // Text z webu mohl akci podstrčit.
+        Action::Remind { text, .. } => ask_if(untrusted, format!("Mám připomenout: {text}?")),
+        Action::CancelReminder(text) => ask_if(untrusted, format!("Mám zrušit připomínku {text}?")),
         Action::OpenUrl(url) => ask_if(untrusted, format!("Mám otevřít stránku {url}?")),
         Action::Remember(fact) => ask_if(untrusted, format!("Mám si zapamatovat: {fact}?")),
         Action::Note(text) => ask_if(untrusted, format!("Mám si poznamenat: {text}?")),
@@ -138,6 +169,7 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::Timer { .. }
         | Action::CancelTimers
         | Action::TimerStatus
+        | Action::SpeakReminders
         | Action::SpeakNotes
         | Action::ReadNotes => Rule::Allow,
     }
@@ -156,7 +188,10 @@ fn judge_app(app: &App) -> Rule {
         name.contains(&normalize(part).join(" ")) || file.contains(part)
     };
     if ["uninst", "unins0", "odinstal"].iter().any(|p| is(p)) {
-        return Rule::Forbid("Odinstalovat program můžete jen vy sami.");
+        return Rule::Firm(format!(
+            "Pozor, {} odinstaluje program. Řekněte „potvrzuji“.",
+            app.name
+        ));
     }
     RISKY_APPS
         .iter()
@@ -213,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn risky_apps_need_consent_and_uninstallers_never_start() {
+    fn risky_apps_need_consent_and_uninstallers_a_firm_one() {
         for (name, id) in [
             ("Registry Editor", r"{F38BF404}\regedit.exe"),
             ("Editor registru", r"{F38BF404}\regedit.exe"),
@@ -243,7 +278,7 @@ mod tests {
             ("Bambu Studio", r"{6D}\Bambu Studio\Uninstall.exe"),
             ("vJoy", r"{6D}\vJoy\unins000.exe"),
         ] {
-            assert!(matches!(app(name, id), Rule::Forbid(_)), "{name}");
+            assert!(matches!(app(name, id), Rule::Firm(_)), "{name}");
         }
     }
 
@@ -279,6 +314,34 @@ mod tests {
         assert_eq!(rule(&remember, false), Rule::Allow);
         assert!(matches!(rule(&remember, true), Rule::Ask(_)));
         assert_eq!(rule(&Action::Volume(Volume::Up), true), Rule::Allow);
+    }
+
+    #[test]
+    fn power_uninstall_and_commands_always_ask() {
+        for untrusted in [false, true] {
+            for power in [Power::Shutdown, Power::Restart] {
+                let rule = judge(&Action::Power(power), None, untrusted);
+                assert!(matches!(rule, Rule::Firm(q) if q.contains("potvrzuji")));
+            }
+            let app = App {
+                name: "Hra".into(),
+                id: "x.exe".into(),
+            };
+            let rule = judge(&Action::Uninstall("hra".into()), Some(&app), untrusted);
+            assert!(matches!(rule, Rule::Firm(q) if q.contains("Hra")));
+            for (command, dangerous) in [("Get-Date", false), ("Remove-Item x", true)] {
+                let action = Action::Command {
+                    command: command.into(),
+                    purpose: "Zkouška".into(),
+                };
+                let Rule::Window(text) = judge(&action, None, untrusted) else {
+                    panic!("{command}")
+                };
+                assert!(text.contains(command));
+                assert_eq!(text.contains("mazat"), dangerous);
+                assert_eq!(text.contains("z webu"), untrusted);
+            }
+        }
     }
 
     #[test]

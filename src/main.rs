@@ -6,6 +6,7 @@ use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
 use jarvis::{
     assistant::{Assistant, read_lines, read_voice},
+    autostart,
     brain::{self, Brain},
     device,
     games::Games,
@@ -15,10 +16,12 @@ use jarvis::{
     memory::Memory,
     notes::Notes,
     profile::Profile,
+    reminders::Reminders,
     router::{Router, Talk},
     settings::Store,
     speech::{self, Speaker},
     spending::Spending,
+    timers::Timers,
     tools::Tools,
     tray,
     wake::{self, Ear},
@@ -91,6 +94,43 @@ struct Assist {
     /// Cesta k hex.com, pokud ho Jarvis nenajde sám
     #[arg(long)]
     hex: Option<PathBuf>,
+    /// Spustit bez okna; chyby jsou v data/jarvis.log
+    #[arg(long)]
+    na_pozadi: bool,
+    /// Po přihlášení nemusí Hex ještě běžet, chvíli na něj počkat
+    #[arg(long, hide = true)]
+    pockej: bool,
+}
+
+/// Spustí asistenta znovu bez okna konzole. Programy, které volá, pak okno také neukážou.
+fn start_hidden(args: &Assist) -> Result<()> {
+    std::fs::create_dir_all(&args.data)?;
+    // Jen chyby: co uživatel říká, se na disk nezapisuje.
+    let log = std::fs::File::create(args.data.join("jarvis.log"))?;
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command
+        .args(["asistent", "--pockej", "--data"])
+        .arg(&args.data)
+        .arg("--profily")
+        .arg(&args.profily)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(log);
+    for (flag, on) in [("--potichu", args.potichu), ("--bez-hudu", args.bez_hudu)] {
+        if on {
+            command.arg(flag);
+        }
+    }
+    if let Some(hex) = &args.hex {
+        command.arg("--hex").arg(hex);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    command.spawn()?;
+    Ok(())
 }
 
 fn main() -> Result<()> {
@@ -152,6 +192,16 @@ fn main() -> Result<()> {
 }
 
 fn assistant(args: Assist) -> Result<()> {
+    if args.na_pozadi {
+        return start_hidden(&args);
+    }
+    #[cfg(windows)]
+    anyhow::ensure!(
+        args.text || autostart::is_first(),
+        "Jarvis už běží, najdete ho v ikoně u hodin."
+    );
+    #[cfg(windows)]
+    let startup = autostart::command(&args.data, &args.profily)?;
     let store = Store::open(&args.data.join("nastaveni.toml"))?;
     let memory = Memory::open(args.data.join("pamet.txt"))?;
     let spending = Spending::open(args.data.join("utrata.json"))?;
@@ -159,6 +209,8 @@ fn assistant(args: Assist) -> Result<()> {
         Box::new(device::Windows),
         memory,
         Notes::new(args.data.join("poznamky.txt")),
+        Timers::open(args.data.join("casovace.json"))?,
+        Reminders::open(args.data.join("pripominky.json"))?,
     ));
     let apps = Arc::clone(&tools);
     std::thread::spawn(move || apps.load_apps());
@@ -196,7 +248,13 @@ fn assistant(args: Assist) -> Result<()> {
         read_lines(tx.clone());
     } else {
         let hex = Hex::new(args.hex);
-        hex.check()?;
+        let started = std::time::Instant::now();
+        while let Err(e) = hex.check() {
+            if !args.pockej || started.elapsed().as_secs() > 180 {
+                return Err(e);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
         let s = store.get();
         if s.poslouchat_osloveni {
             println!("Řekněte „Jarvisi“ a povel. Mikrofon zpracovává jen tento počítač.");
@@ -220,6 +278,7 @@ fn assistant(args: Assist) -> Result<()> {
         router.clone(),
         games.clone(),
         hud.clone(),
+        startup,
         tx,
     );
     tokio::runtime::Runtime::new()?.block_on(async {

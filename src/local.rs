@@ -3,7 +3,8 @@
 use crate::{
     clock::Now,
     matcher::{is_negated, normalize, says},
-    tools::{Action, MediaKey, Tools, Volume},
+    reminders::{self, Request},
+    tools::{Action, MediaKey, Power, Tools, Volume},
 };
 
 #[derive(Debug, PartialEq)]
@@ -15,6 +16,11 @@ pub enum Local {
     Spending,
     /// Položit Claudovi znovu předchozí otázku.
     AskClaude,
+    /// Připomínka bez času. Odpověď se připojí za `sentence`.
+    AskWhen {
+        question: &'static str,
+        sentence: String,
+    },
 }
 
 pub fn find(text: &str, tools: &Tools) -> Option<Local> {
@@ -49,6 +55,57 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         "vypni časovač",
     ]) {
         return Some(Local::Do(Action::CancelTimers));
+    }
+    if any(&[
+        "zruš všechny připomínky",
+        "smaž všechny připomínky",
+        "zruš připomínky",
+        "smaž připomínky",
+    ]) {
+        return Some(Local::Do(Action::CancelReminders));
+    }
+    if any(&[
+        "jaké mám připomínky",
+        "přečti připomínky",
+        "přečti mi připomínky",
+        "připomínky",
+        "co mám v plánu",
+        "co mám naplánováno",
+    ]) {
+        return Some(Local::Do(Action::SpeakReminders));
+    }
+    if any(&[
+        "vypni počítač",
+        "vypni pc",
+        "vypni windows",
+        "vypni celý počítač",
+    ]) {
+        return Some(Local::Do(Action::Power(Power::Shutdown)));
+    }
+    if any(&["restartuj počítač", "restartuj pc", "restartuj windows"]) {
+        return Some(Local::Do(Action::Power(Power::Restart)));
+    }
+    if any(&["zruš vypnutí", "zruš vypínání", "zruš restart"]) {
+        return Some(Local::Say("Žádné vypnutí neběží.".into()));
+    }
+    match reminders::request(text, tools.reminders.last(), Now::local()) {
+        // „Dej mi vědět za deset minut“ je časovač, jde u něj zjistit, kolik zbývá.
+        Some(Request::Set { at, text: what, .. })
+            if what.is_empty() && crate::guard::is_duration(text) =>
+        {
+            let seconds = (at - Now::local().stamp()).max(1);
+            return Some(Local::Do(Action::Timer {
+                seconds: seconds as u32,
+                label: what,
+            }));
+        }
+        Some(Request::Set { at, text, repeat }) => {
+            return Some(Local::Do(Action::Remind { at, text, repeat }));
+        }
+        Some(Request::AskWhen { question, sentence }) => {
+            return Some(Local::AskWhen { question, sentence });
+        }
+        None => {}
     }
     if any(&["kolik zbývá", "kolik zbývá času", "kolik zbývá na časovači"]) {
         return Some(Local::Do(Action::TimerStatus));
@@ -111,7 +168,45 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     if any(&["stav systému", "jak je na tom počítač", "stav počítače"]) {
         return Some(Local::Do(Action::SystemStatus));
     }
-    open_app(text, tools)
+    cancel_reminder(text)
+        .or_else(|| uninstall(text))
+        .or_else(|| open_app(text, tools))
+}
+
+/// Slova za slovesem bez zdvořilostí: „odinstaluj mi prosím hru“ → „hru“.
+fn after_verb(text: &str, verbs: &[&str], skip: &[&str]) -> Option<String> {
+    let mut words = normalize(text);
+    words.retain(|w| !["jarvisi", "jarvis", "prosim", "te", "mi"].contains(&w.as_str()));
+    let (verb, rest) = words.split_first()?;
+    if !verbs.contains(&verb.as_str()) {
+        return None;
+    }
+    let skipped = rest
+        .iter()
+        .take_while(|w| skip.contains(&w.as_str()))
+        .count();
+    Some(rest[skipped..].join(" "))
+}
+
+/// „Zruš připomínku na zubaře“
+fn cancel_reminder(text: &str) -> Option<Local> {
+    let rest = after_verb(text, &["zrus", "smaz", "vimaz"], &[])?;
+    let what = rest.strip_prefix("pripominku")?.trim();
+    let what = what.strip_prefix("na ").unwrap_or(what);
+    Some(Local::Do(Action::CancelReminder(what.into())))
+}
+
+/// „Odinstaluj Spotify“
+fn uninstall(text: &str) -> Option<Local> {
+    let name = after_verb(
+        text,
+        &["odinstaluj", "odinstalovat", "odinstalujte"],
+        &["program", "aplikaci", "hru"],
+    )?;
+    let words = name.split_whitespace().count();
+    // Delší věta může obsahovat i něco dalšího.
+    ((1..=5).contains(&words) && !is_negated(text) && !name.split(' ').any(|w| w == "a"))
+        .then_some(Local::Do(Action::Uninstall(name)))
 }
 
 /// „Otevři Spotify“. Když aplikaci s jistotou nenajde, nechá větu na modelu.
@@ -166,6 +261,31 @@ mod tests {
             Some(Local::Do(Action::OpenApp("Google Chrome".into())))
         );
         assert_eq!(find("Ticho!"), Some(Local::Silence));
+        for (text, action) in [
+            ("vypni počítač", Action::Power(Power::Shutdown)),
+            ("restartuj počítač", Action::Power(Power::Restart)),
+            (
+                "odinstaluj program Stará hra",
+                Action::Uninstall("stara hra".into()),
+            ),
+            (
+                "zruš připomínku na zubaře",
+                Action::CancelReminder("zubare".into()),
+            ),
+            ("zruš připomínku", Action::CancelReminder(String::new())),
+            ("zruš všechny připomínky", Action::CancelReminders),
+            ("jaké mám připomínky", Action::SpeakReminders),
+        ] {
+            assert_eq!(find(text), Some(Local::Do(action)), "{text}");
+        }
+        assert!(matches!(
+            find("připomeň mi zítra v osm zavolat mámě"),
+            Some(Local::Do(Action::Remind { text, .. })) if text == "zavolat mámě"
+        ));
+        assert!(matches!(
+            find("připomeň mi koupit mléko"),
+            Some(Local::AskWhen { .. })
+        ));
     }
 
     #[test]
@@ -182,6 +302,10 @@ mod tests {
             "zvuk",
             "proč je dnes ticho",
             "kolik jsem utratil za benzín",
+            "nevypínej počítač",
+            "vypni zvuk na počítači",
+            "odinstaluj hru a smaž soubory",
+            "jak odinstaluju hru",
         ] {
             assert_eq!(find(text, &tools), None, "„{text}“");
         }

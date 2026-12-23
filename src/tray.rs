@@ -49,6 +49,7 @@ enum Command {
     Size(f32),
     Limit(f64),
     ToggleModel,
+    ToggleAnswers,
     ToggleGames,
     OpenFile,
     Quit,
@@ -147,6 +148,11 @@ fn menu(s: &Settings, spent: f64, phase: &str, games: &str) -> Vec<Item> {
         ),
         Item::Line,
         entry("Místní model", s.mistni_model, Command::ToggleModel),
+        entry(
+            "Na otázky odpovídá místní model",
+            s.mistni_model_odpovida,
+            Command::ToggleAnswers,
+        ),
         Item::Label(phase.into()),
         entry("Herní povely", s.herni_povely, Command::ToggleGames),
         Item::Label(games.into()),
@@ -178,13 +184,14 @@ fn menu(s: &Settings, spent: f64, phase: &str, games: &str) -> Vec<Item> {
     ]
 }
 
-fn describe(phase: Phase) -> &'static str {
-    match phase {
-        Phase::Off => "  není v paměti karty",
-        Phase::Loading => "  načítá se",
-        Phase::Ready => "  připravený v paměti karty",
-        Phase::Failed => "  nejde spustit",
-    }
+fn describe(phase: Phase, (local, claude): (u32, u32)) -> String {
+    let phase = match phase {
+        Phase::Off => "není v paměti karty",
+        Phase::Loading => "načítá se",
+        Phase::Ready => "připravený v paměti karty",
+        Phase::Failed => "nejde spustit",
+    };
+    format!("  {phase}; od spuštění {local}× místně, {claude}× Claude")
 }
 
 /// Použije volbu z nabídky na nastavení. Ostatní volby nastavení nemění.
@@ -200,6 +207,7 @@ fn apply(command: &Command, s: &mut Settings) {
         Command::Size(v) => s.hud_velikost = *v,
         Command::Limit(v) => s.limit_mesicne = *v,
         Command::ToggleModel => s.mistni_model = !s.mistni_model,
+        Command::ToggleAnswers => s.mistni_model_odpovida = !s.mistni_model_odpovida,
         Command::ToggleGames => s.herni_povely = !s.herni_povely,
         Command::NewConversation | Command::OpenFile | Command::Quit => {}
     }
@@ -334,7 +342,7 @@ fn run(
                     &menu(
                         &store.get(),
                         spending.this_month(),
-                        describe(router.phase()),
+                        &describe(router.phase(), router.handled()),
                         &games.status(),
                     ),
                 ) {
@@ -478,6 +486,7 @@ mod tests {
                 | Command::ToggleHud
                 | Command::ToggleText
                 | Command::ToggleModel
+                | Command::ToggleAnswers
                 | Command::ToggleGames => {
                     assert_ne!(checked, after)
                 }

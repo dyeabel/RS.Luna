@@ -14,10 +14,15 @@ Akce:
 - stav_pocitace: vytížení, paměť, jak dlouho počítač běží
 - casovac: odpočet nebo upozornění za určitou dobu, bez další akce. cislo = počet, jednotka = s, min nebo h
 - poznamka: něco si zapsat. text = obsah poznámky
+- poznamky_precti: přečíst uložené poznámky
+- zapamatuj: trvale si zapamatovat něco o uživateli (zapamatuj si, pamatuj si, že…). text = celý fakt jednou větou
+- casovac_zrus: zrušit běžící časovač nebo připomínku
+- casovac_stav: kolik zbývá na časovači
 - vypocet: čistě číselný výpočet. text = výraz jen z čísel, závorek a + - * /
-- claude: všechno ostatní
+- odpoved: otázka nebo povídání, kde stačí obecné znalosti a rozum. Vysvětlení, rady, recepty, překlady, dějepis, zeměpis, věda, jazyk, nápady, vtipy, pozdravy, poděkování, otázky na tebe a na to, co o uživateli víš, doplňující otázky k rozhovoru
+- claude: potřebuje internet nebo dnešní stav světa (počasí, zprávy, výsledky, ceny, kurzy, program, otevírací doby, nejnovější verze), otevření webové stránky, vyhledání na webu, víc úkolů najednou, odložená akce, dlouhý text nebo program, akce, která v seznamu není
 
-Pravidlo: akci vyber, jen když přesně odpovídá celé větě. Otázky na znalosti, rady, počasí, zprávy, překlady, psaní textů, více úkolů najednou, zákazy typu „neotvírej“, nejasné věty a věci, které v seznamu nejsou, patří vždy do claude. Jinak řečený povel ze seznamu ale do claude nepatří.
+Pravidlo: akci vyber, jen když přesně odpovídá celé větě. Jinak řečený povel ze seznamu je pořád ten povel. Když uživatel chce něco udělat s počítačem, telefonem nebo domácností a v seznamu to není, patří to do claude, nikdy ne do odpoved. Ostatní otázky a povídání patří do odpoved, ledaže jsou potřeba čerstvé informace.
 
 Příklady:
 „hoď tam ten poznámkový blok“ -> {"akce":"otevri","text":"Poznámkový blok"}
@@ -31,5 +36,15 @@ Příklady:
 „napiš si že mám koupit rohlíky“ -> {"akce":"poznamka","text":"koupit rohlíky"}
 „nevypínej zvuk“ -> {"akce":"claude"}
 „za pět minut zavři hudbu“ -> {"akce":"claude"}
-„proč bývá počítač pomalý“ -> {"akce":"claude"}
+„proč bývá počítač pomalý“ -> {"akce":"odpoved"}
+„jak se řekne anglicky lžíce“ -> {"akce":"odpoved"}
+„kdo napsal babičku“ -> {"akce":"odpoved"}
+„a proč to tak je“ -> {"akce":"odpoved"}
+„díky moc“ -> {"akce":"odpoved"}
+„co víš o mojí práci“ -> {"akce":"odpoved"}
+„pamatuj si že piju kávu bez cukru“ -> {"akce":"zapamatuj","text":"Pije kávu bez cukru."}
+„bude zítra pršet“ -> {"akce":"claude"}
+„kdo je teď prezidentem francie“ -> {"akce":"claude"}
+„zavři všechna okna“ -> {"akce":"claude"}
+„pošli zprávu petrovi“ -> {"akce":"claude"}
 „ztlum to a otevři mapy“ -> {"akce":"claude"}

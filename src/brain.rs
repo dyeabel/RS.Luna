@@ -20,6 +20,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{
     clock::Now,
     local::Local,
+    policy::Rule,
     settings::Store,
     spending::{Meter, Spending},
     tools::{Action, Tools, definitions},
@@ -28,7 +29,7 @@ use crate::{
 const MAX_STEPS: usize = 8;
 /// Po delší pauze začne nový rozhovor, aby se stará historie neplatila znovu.
 const FORGET_AFTER: Duration = Duration::from_secs(30 * 60);
-const CONFIRM_TIMEOUT: Duration = Duration::from_secs(30);
+pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(30);
 
 const PERSONA: &str = "\
 Jsi Jarvis, osobní asistent po vzoru britského majordoma. Mluvíš česky a uživateli vykáš. Jsi věcný, pohotový a máš suchý, \
@@ -62,8 +63,12 @@ pub enum Event {
     Working(&'static str),
     /// Větu dostal Claude.
     AskingClaude,
+    /// Odpovídá místní model.
+    AnsweringLocally,
     /// Místní model vybral akci.
     Local(Local),
+    /// Uživatel po upozornění odsouhlasil rizikovou akci.
+    Approved(Action),
     /// Větu nemá kdo vyřídit.
     Refused {
         shown: &'static str,
@@ -89,6 +94,8 @@ pub struct Brain {
     interrupted: bool,
     /// Hra v popředí, aby Claude věděl, na co se uživatel ptá.
     pub game: Option<String>,
+    /// Otázky a odpovědi, které od minula vyřídil místní model.
+    pub missed: Vec<(String, String)>,
     /// Rod, ve kterém o sobě Jarvis v tomto rozhovoru mluví.
     female: bool,
 }
@@ -107,6 +114,7 @@ impl Brain {
             last_used: Instant::now(),
             interrupted: false,
             game: None,
+            missed: Vec::new(),
             female: false,
         };
         brain.reset();
@@ -164,6 +172,9 @@ impl Brain {
             let gender = if female { "ženském" } else { "mužském" };
             note += &format!(" Od teď máš jiný hlas, mluv o sobě v {gender} rodě.");
         }
+        for (question, answer) in &self.missed {
+            note += &format!(" Mezitím místní model na „{question}“ odpověděl „{answer}“.");
+        }
         if self.interrupted {
             note += " Předchozí odpověď uživatel přerušil.";
         }
@@ -194,6 +205,7 @@ impl Brain {
                     if !reply.content.is_empty() {
                         turn.push(reply.into());
                         self.messages.append(&mut turn);
+                        self.missed.clear();
                     }
                     self.last_used = Instant::now();
                     return Ok(());
@@ -275,7 +287,16 @@ impl Brain {
             Ok(action) => action,
             Err(e) => return call.error_result(format!("{e:#}")),
         };
-        if let Some(question) = action.question(self.untrusted) {
+        let tools = Arc::clone(&self.tools);
+        let (untrusted, judged) = (self.untrusted, action.clone());
+        let rule = tokio::task::spawn_blocking(move || tools.rule(&judged, untrusted)).await;
+        let question = match rule {
+            Ok(Rule::Allow) => None,
+            Ok(Rule::Ask(question)) => Some(question),
+            Ok(Rule::Forbid(why)) => return call.error_result(why),
+            Err(_) => return call.error_result("nástroj selhal"),
+        };
+        if let Some(question) = question {
             let (answer, reply) = oneshot::channel();
             let _ = events.send(Event::Confirm { question, answer });
             match tokio::time::timeout(CONFIRM_TIMEOUT, reply).await {
@@ -331,6 +352,14 @@ fn explain(error: CallError) -> anyhow::Error {
 /// Skládá streamovaný text do vět, aby čtení začalo dřív, než je odpověď celá.
 #[derive(Default)]
 struct Sentences(String);
+
+/// Rozdělí hotovou odpověď na věty k přečtení.
+pub fn sentences(text: &str) -> Vec<String> {
+    let mut parts = Sentences::default();
+    let mut out = parts.push(text);
+    out.extend(parts.finish());
+    out
+}
 
 impl Sentences {
     fn push(&mut self, text: &str) -> Vec<String> {

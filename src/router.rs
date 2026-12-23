@@ -1,7 +1,8 @@
-//! Místní model (llama.cpp), který z volně řečené věty vybere jednu akci.
+//! Místní model (llama.cpp): vybere z volně řečené věty akci nebo sám odpoví.
 //!
-//! Model jen vybírá. Co si není jisté, co má pojistka v [`guard`] za rizikové
-//! nebo co na počítači nejde provést, dostane Claude.
+//! Claude dostane jen to, na co místní model nestačí: čerstvé informace, čím si
+//! model není jistý, co má pojistka v [`guard`] za rizikové a co na počítači
+//! nejde provést.
 //! V paměti karty je jen při používání: načte se při stisku klávesy a po
 //! nastavené době nečinnosti se uvolní.
 
@@ -9,7 +10,10 @@ use std::{
     net::TcpListener,
     path::Path,
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -22,17 +26,37 @@ use crate::{
     clock::Now,
     guard,
     local::Local,
+    policy,
     settings::{Settings, Store},
     tools::{Action, MediaKey, Volume},
 };
 
 const PROMPT: &str = include_str!("../model/zadani.txt");
+const ANSWER_PROMPT: &str = include_str!("../model/odpoved.txt");
 const GRAMMAR: &str = include_str!("../model/gramatika.gbnf");
 const LOAD_TIMEOUT: Duration = Duration::from_secs(90);
 /// Déle se na načítání nečeká a větu dostane Claude.
-const WAIT_FOR_LOAD: Duration = Duration::from_secs(8);
-const ANSWER_TIMEOUT: Duration = Duration::from_secs(4);
+const WAIT_FOR_LOAD: Duration = Duration::from_secs(20);
+const CHOICE_TIMEOUT: Duration = Duration::from_secs(5);
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(12);
 const RETRY_AFTER: Duration = Duration::from_secs(60);
+
+/// Kdo a jak větu vyřídí.
+#[derive(Debug, PartialEq)]
+pub enum Verdict {
+    Act(Local),
+    Answer(String),
+    /// Důvod, proč to místní model nechal na Claudovi.
+    Claude(&'static str),
+}
+
+/// Co má místní model vědět, když sám odpovídá.
+#[derive(Default)]
+pub struct Talk {
+    /// Předchozí otázky a odpovědi, nejstarší první.
+    pub history: Vec<(String, String)>,
+    pub facts: Vec<String>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Phase {
@@ -66,6 +90,8 @@ struct Inner {
     server: Mutex<Option<Server>>,
     last_used: Mutex<Instant>,
     failed_at: Mutex<Option<Instant>>,
+    /// Kolik vět od spuštění vyřídil počítač a kolik Claude.
+    handled: [AtomicU32; 2],
     /// Běží hra, která potřebuje paměť karty víc?
     game: Box<dyn Fn() -> bool + Send + Sync>,
 }
@@ -86,6 +112,7 @@ impl Router {
             server: Mutex::new(None),
             last_used: Mutex::new(Instant::now()),
             failed_at: Mutex::new(None),
+            handled: Default::default(),
             game: Box::new(game),
         }))
     }
@@ -222,25 +249,98 @@ impl Router {
         }
     }
 
-    /// Vybere místní akci. `None` znamená, že větu má dostat Claude.
-    pub async fn choose(&self, text: &str) -> Option<Local> {
-        // Rizikové věty nemá smysl modelu ani ukazovat.
-        if guard::is_risky(text) {
-            return None;
+    pub fn count(&self, claude: bool) {
+        self.0.handled[usize::from(claude)].fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Kolik vět od spuštění vyřídil počítač a kolik Claude.
+    pub fn handled(&self) -> (u32, u32) {
+        let [local, claude] = &self.0.handled;
+        (
+            local.load(Ordering::Relaxed),
+            claude.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Rozhodne o větě a na otázku rovnou odpoví.
+    pub async fn decide(&self, text: &str, talk: &Talk) -> Verdict {
+        let risky = guard::is_risky(text);
+        if risky && !guard::is_question(text) {
+            return Verdict::Claude("složitější povel");
         }
         self.wake();
-        let port = self.ready_port().await?;
-        match self.request(port, text, ANSWER_TIMEOUT).await {
-            Ok(choice) => {
-                *self.0.last_used.lock().unwrap() = Instant::now();
-                choice.into_local(text)
+        let Some(port) = self.ready_port().await else {
+            return Verdict::Claude(if Self::enabled(&self.0.store.get()) {
+                "místní model není v paměti karty"
+            } else {
+                "místní model je vypnutý"
+            });
+        };
+        let verdict = self.ask_model(port, text, talk, risky).await;
+        *self.0.last_used.lock().unwrap() = Instant::now();
+        verdict.unwrap_or_else(|e| {
+            eprintln!("! místní model: {e:#}");
+            self.fail();
+            Verdict::Claude("místní model selhal")
+        })
+    }
+
+    async fn ask_model(&self, port: u16, text: &str, talk: &Talk, risky: bool) -> Result<Verdict> {
+        let choice = self.request(port, text, CHOICE_TIMEOUT).await?;
+        match choice.akce.as_str() {
+            "odpoved" if self.0.store.get().mistni_model_odpovida => {
+                self.answer(port, text, talk).await
             }
-            Err(e) => {
-                eprintln!("! místní model: {e:#}");
-                self.fail();
-                None
-            }
+            "odpoved" => Ok(Verdict::Claude("odpovědi má na starosti Claude")),
+            "claude" => Ok(Verdict::Claude("potřebuje internet nebo víc kroků")),
+            _ if risky => Ok(Verdict::Claude("složitější povel")),
+            _ => Ok(choice
+                .into_local(text)
+                .map_or(Verdict::Claude("nejasný povel"), Verdict::Act)),
         }
+    }
+
+    async fn answer(&self, port: u16, text: &str, talk: &Talk) -> Result<Verdict> {
+        let settings = self.0.store.get();
+        let mut system = ANSWER_PROMPT.to_string();
+        if settings.is_female() {
+            system += "\nMáš ženský hlas, mluv o sobě v ženském rodě.\n";
+        }
+        if !settings.osloveni.trim().is_empty() {
+            system += &format!("\nUživatele občas oslov „{}“.\n", settings.osloveni.trim());
+        }
+        if !talk.facts.is_empty() {
+            system += &format!("\nCo o uživateli víš:\n- {}\n", talk.facts.join("\n- "));
+        }
+        let mut messages = vec![json!({ "role": "system", "content": system })];
+        for (question, answer) in &talk.history {
+            messages.push(json!({ "role": "user", "content": question }));
+            messages.push(json!({ "role": "assistant", "content": answer }));
+        }
+        let now = Now::local();
+        messages.push(json!({
+            "role": "user",
+            "content": format!("[{}, {}]\n{text}", now.date(), now.time()),
+        }));
+        let body = json!({
+            "messages": messages,
+            "temperature": 0,
+            "max_tokens": 300,
+            "cache_prompt": true,
+            // Vlastní místo v paměti, ať se nepřepisuje zadání pro výběr akcí.
+            "id_slot": 1,
+        });
+        let (said, whole) = self.complete(port, &body, ANSWER_TIMEOUT).await?;
+        let said = said.replace(['*', '#', '`'], "").trim().to_string();
+        Ok(if said.is_empty() || said.contains("CLAUDE") {
+            Verdict::Claude("místní model si není jistý")
+        } else if policy::is_harmful_advice(&said) {
+            Verdict::Claude("rada zasahující do systému")
+        } else if !whole {
+            Verdict::Claude("dlouhá odpověď")
+        } else {
+            Verdict::Answer(said)
+        })
     }
 
     async fn ready_port(&self) -> Option<u16> {
@@ -263,23 +363,29 @@ impl Router {
             "temperature": 0,
             "max_tokens": 120,
             "cache_prompt": true,
+            "id_slot": 0,
             "grammar": GRAMMAR,
         });
+        let (content, _) = self.complete(port, &body, timeout).await?;
+        serde_json::from_str(&content).with_context(|| format!("nečekaná odpověď „{content}“"))
+    }
+
+    /// Vrátí text a jestli je celý.
+    async fn complete(&self, port: u16, body: &Value, timeout: Duration) -> Result<(String, bool)> {
         let answer: Value = self
             .0
             .http
             .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
             .timeout(timeout)
-            .json(&body)
+            .json(body)
             .send()
             .await?
             .error_for_status()?
             .json()
             .await?;
-        let content = answer["choices"][0]["message"]["content"]
-            .as_str()
-            .unwrap_or_default();
-        serde_json::from_str(content).with_context(|| format!("nečekaná odpověď „{content}“"))
+        let choice = &answer["choices"][0];
+        let text = choice["message"]["content"].as_str().unwrap_or_default();
+        Ok((text.into(), choice["finish_reason"] != "length"))
     }
 }
 
@@ -299,7 +405,7 @@ fn start(settings: &Settings) -> Result<Server> {
             "--port",
             &port.to_string(),
         ])
-        .args(["-ngl", "all", "-c", "4096", "-np", "1", "--offline"])
+        .args(["-ngl", "all", "-c", "8192", "-np", "2", "--offline"])
         .args(["--reasoning", "off", "--reasoning-budget", "0"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -363,6 +469,10 @@ impl Choice {
                 }
             }
             "poznamka" => Action::Note(self.text),
+            "poznamky_precti" => Action::SpeakNotes,
+            "zapamatuj" => Action::Remember(self.text),
+            "casovac_zrus" => Action::CancelTimers,
+            "casovac_stav" => Action::TimerStatus,
             "vypocet" => return crate::calc::answer(&self.text).map(Local::Say),
             "cas" => return Some(Local::Say(format!("Je {}.", Now::local().time()))),
             "datum" => return Some(Local::Say(format!("Dnes je {}.", Now::local().date()))),
@@ -431,9 +541,15 @@ pub mod tests {
 
     /// Falešný llama-server, který na každý dotaz vrátí totéž.
     pub fn fake_model(answer: &str) -> u16 {
+        fake_talker(answer, "Odpovídám místně.")
+    }
+
+    /// Na výběr akce vrátí `choice`, na žádost o odpověď `answer`.
+    pub fn fake_talker(choice: &str, answer: &str) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
-        let body = json!({"choices": [{"message": {"content": answer}}]}).to_string();
+        let [choice, answer] =
+            [choice, answer].map(|a| json!({"choices": [{"message": {"content": a}}]}).to_string());
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
                 let (mut data, mut part) = (Vec::new(), [0; 4096]);
@@ -452,6 +568,11 @@ pub mod tests {
                         break;
                     }
                 }
+                let body = if String::from_utf8_lossy(&data).contains("\"grammar\"") {
+                    &choice
+                } else {
+                    &answer
+                };
                 let _ = write!(
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -463,9 +584,12 @@ pub mod tests {
     }
 
     async fn choose(answer: &str, text: &str) -> Option<Local> {
-        Router::connected(Store::in_memory(), fake_model(answer))
-            .choose(text)
-            .await
+        let router = Router::connected(Store::in_memory(), fake_model(answer));
+        match router.decide(text, &Talk::default()).await {
+            Verdict::Act(local) => Some(local),
+            Verdict::Answer(text) => panic!("{text}"),
+            Verdict::Claude(_) => None,
+        }
     }
 
     #[tokio::test]
@@ -520,7 +644,10 @@ pub mod tests {
             .unwrap();
         let router = Router::new(store, || false);
         let start = Instant::now();
-        assert_eq!(router.choose("zesil trochu").await, None);
+        assert!(matches!(
+            router.decide("zesil trochu", &Talk::default()).await,
+            Verdict::Claude(_)
+        ));
         assert!(start.elapsed() < Duration::from_secs(3));
         assert_eq!(router.phase(), Phase::Failed);
     }

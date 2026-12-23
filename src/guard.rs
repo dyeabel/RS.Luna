@@ -75,6 +75,64 @@ pub fn is_risky(text: &str) -> bool {
     joined || delayed || (conditional && words.iter().any(|w| is_verb(w)))
 }
 
+/// „Zesil a přepni na další“ rozdělí na dva povely. Když si jistý není, vrátí `None`.
+pub fn split(text: &str) -> Option<[String; 2]> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let plain: Vec<String> = words.iter().map(|w| normalize(w).concat()).collect();
+    if plain.iter().any(|w| is_negative(w)) {
+        return None;
+    }
+    let mut joints = (1..words.len()).filter(|&i| {
+        matches!(plain[i].as_str(), "a" | "pak" | "potom" | "nasledne")
+            && plain[..i].iter().any(|w| is_verb(w))
+            && plain
+                .get(i + 1)
+                .is_some_and(|w| is_verb(w) || w == "pak" || w == "potom")
+    });
+    let joint = joints.next()?;
+    let rest = joint + 1 + usize::from(matches!(plain[joint + 1].as_str(), "pak" | "potom"));
+    let parts = [words[..joint].join(" "), words[rest..].join(" ")];
+    // Třetí úkol nebo odklad v kterékoli půlce už je na Clauda.
+    (!parts.iter().any(|p| is_risky(p) || p.is_empty())).then_some(parts)
+}
+
+/// Prostý zákaz „nevypínej to“: stačí nic neudělat.
+pub fn is_refusal(text: &str) -> bool {
+    let words = normalize(text);
+    let forbidden = |w: &String| w.strip_prefix("ne").is_some_and(is_verb);
+    words.len() <= 4
+        && words.iter().any(forbidden)
+        && !is_question(text)
+        && !words.iter().any(|w| is_verb(w) && !forbidden(w))
+}
+
+pub fn is_question(text: &str) -> bool {
+    text.trim_end().ends_with('?')
+        || normalize(text).iter().take(3).any(|w| {
+            [
+                "co", "kdo", "kde", "kdi", "kam", "jak", "proc", "kolik", "ktery", "kteri",
+                "ktera", "ktere", "cim", "ceho", "komu", "koho", "odkud", "jaky", "jaki", "jaka",
+                "jake",
+            ]
+            .contains(&w.as_str())
+        })
+}
+
+/// „Zeptej se Clauda na…“ vrátí otázku. Prázdná znamená tu předchozí.
+pub fn for_claude(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let plain: Vec<String> = words.iter().map(|w| normalize(w).concat()).collect();
+    let name = plain.iter().take(5).position(|w| {
+        ["claud", "klaud", "klod", "cloud", "kloud"]
+            .iter()
+            .any(|n| w.starts_with(n))
+    })?;
+    let asked = plain[..name]
+        .iter()
+        .any(|w| ["zeptej", "zeptat", "at", "nech", "pouzij", "poptej"].contains(&w.as_str()));
+    asked.then(|| words[name + 1..].join(" "))
+}
+
 /// Směr hlasitosti, když je z věty jasný. Model si ho občas splete.
 /// `Some(true)` znamená zesílit.
 pub fn louder(text: &str) -> Option<bool> {
@@ -105,7 +163,7 @@ pub fn is_duration(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_duration, is_risky, louder};
+    use super::*;
 
     #[test]
     fn volume_direction_is_checked() {
@@ -121,6 +179,43 @@ mod tests {
         ] {
             assert_eq!(louder(text), up, "{text}");
         }
+    }
+
+    #[test]
+    fn two_commands_are_split() {
+        let parts = |a: &str, b: &str| Some([a.to_string(), b.to_string()]);
+        assert_eq!(
+            split("Otevři Word a pak ztlum zvuk"),
+            parts("Otevři Word", "ztlum zvuk")
+        );
+        assert_eq!(
+            split("zesil a přepni na další"),
+            parts("zesil", "přepni na další")
+        );
+        for text in [
+            "kup mléko a chleba",
+            "zesil a přepni a otevři word",
+            "zesil a za hodinu to vypni",
+            "nezesiluj a otevři word",
+            "udělej poznámku koupit mléko a chleba",
+        ] {
+            assert_eq!(split(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn refusals_questions_and_requests_for_claude() {
+        assert!(is_refusal("nevypínej to"));
+        assert!(!is_refusal("nevypínej to a zesil"));
+        assert!(!is_refusal("proč nezapínáš zvuk"));
+        assert!(is_question("a proč je nebe modré"));
+        assert!(!is_question("za hodinu ztiš zvuk"));
+        assert_eq!(
+            for_claude("Zeptej se Clauda, proč prší").as_deref(),
+            Some("proč prší")
+        );
+        assert_eq!(for_claude("zeptej se klóda").as_deref(), Some(""));
+        assert_eq!(for_claude("kolik stojí Claude"), None);
     }
 
     #[test]

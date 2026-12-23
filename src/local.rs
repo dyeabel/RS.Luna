@@ -13,6 +13,8 @@ pub enum Local {
     Silence,
     NewConversation,
     Spending,
+    /// Položit Claudovi znovu předchozí otázku.
+    AskClaude,
 }
 
 pub fn find(text: &str, tools: &Tools) -> Option<Local> {
@@ -22,6 +24,11 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
 
     if any(&["ticho", "dost", "stačí", "přestaň", "buď zticha", "mlč"]) {
         return Some(Local::Silence);
+    }
+    if any(&["to není pravda zeptej se clauda"])
+        || crate::guard::for_claude(text).is_some_and(|q| q.is_empty())
+    {
+        return Some(Local::AskClaude);
     }
     if any(&["nová konverzace", "nový rozhovor", "začni znovu"]) {
         return Some(Local::NewConversation);

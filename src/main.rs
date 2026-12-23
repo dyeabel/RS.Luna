@@ -15,7 +15,7 @@ use jarvis::{
     memory::Memory,
     notes::Notes,
     profile::Profile,
-    router::Router,
+    router::{Router, Talk},
     settings::Store,
     speech::{self, Speaker},
     spending::Spending,
@@ -95,10 +95,14 @@ fn main() -> Result<()> {
         Cmd::Asistent(args) => assistant(args)?,
         Cmd::Model { data } => {
             let router = Router::new(Store::open(&data.join("nastaveni.toml"))?, || false);
+            let talk = Talk {
+                history: Vec::new(),
+                facts: Memory::open(data.join("pamet.txt"))?.facts(),
+            };
             tokio::runtime::Runtime::new()?.block_on(async {
                 for line in std::io::stdin().lines() {
                     let line = line?;
-                    println!("{line}\t{:?}", router.choose(&line).await);
+                    println!("{line}\t{:?}", router.decide(&line, &talk).await);
                 }
                 anyhow::Ok(())
             })?;

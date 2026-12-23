@@ -21,6 +21,7 @@ pub mod local;
 pub mod matcher;
 pub mod memory;
 pub mod notes;
+pub mod policy;
 pub mod profile;
 pub mod router;
 pub mod settings;

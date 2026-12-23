@@ -1,7 +1,4 @@
-//! Co Jarvis umí udělat a co k tomu potřebuje za svolení.
-//!
-//! O svolení rozhoduje tento kód, ne model. Text z webu by jinak mohl model
-//! přemluvit, aby otevřel cizí adresu nebo si zapamatoval podstrčený pokyn.
+//! Co Jarvis umí udělat. Co k tomu potřebuje za svolení, určuje [`policy`].
 
 use std::sync::OnceLock;
 
@@ -16,6 +13,7 @@ use crate::{
     device::Device,
     memory::Memory,
     notes::Notes,
+    policy::{self, Rule},
     timers::Timers,
 };
 
@@ -182,19 +180,6 @@ impl Action {
             _ => bail!("neznámý nástroj {name}"),
         })
     }
-
-    /// Otázka pro uživatele, když akce potřebuje jeho svolení.
-    ///
-    /// `untrusted`: v rozhovoru už je text z webu, který mohl akci podstrčit.
-    pub fn question(&self, untrusted: bool) -> Option<String> {
-        match self {
-            Self::Forget(fact) => Some(format!("Mám zapomenout: {fact}?")),
-            Self::OpenUrl(url) if untrusted => Some(format!("Mám otevřít stránku {url}?")),
-            Self::Remember(fact) if untrusted => Some(format!("Mám si zapamatovat: {fact}?")),
-            Self::Note(text) if untrusted => Some(format!("Mám si poznamenat: {text}?")),
-            _ => None,
-        }
-    }
 }
 
 fn check_url(url: &str) -> Result<()> {
@@ -260,6 +245,17 @@ impl Tools {
         apps::find(self.apps.get().map(Vec::as_slice).unwrap_or_default(), name)
     }
 
+    /// Co na akci říkají pravidla v [`policy`]. Posuzuje se aplikace, která se opravdu otevře.
+    ///
+    /// `untrusted`: v rozhovoru už je text z webu, který mohl akci podstrčit.
+    pub fn rule(&self, action: &Action, untrusted: bool) -> Rule {
+        let app = match action {
+            Action::OpenApp(name) => self.find_app(name).ok(),
+            _ => None,
+        };
+        policy::judge(action, app, untrusted)
+    }
+
     pub fn run(&self, action: &Action) -> Result<String> {
         Ok(match action {
             Action::OpenApp(name) => {
@@ -286,7 +282,7 @@ impl Tools {
             Action::SystemStatus => system_status()?,
             Action::Remember(fact) => {
                 self.memory.remember(fact)?;
-                "Zapamatováno.".into()
+                format!("Zapamatováno: {}.", fact.trim_end_matches('.'))
             }
             Action::Forget(fact) => {
                 self.memory.forget(fact)?;
@@ -375,7 +371,7 @@ pub mod tests {
         let notes = Notes::new(path.with_file_name("poznamky.txt"));
         let tools = Tools::new(Box::new(fake.clone()), Memory::open(path).unwrap(), notes);
         tools.set_apps(
-            ["Spotify", "Google Chrome"]
+            ["Spotify", "Google Chrome", "Registry Editor"]
                 .map(|n| App {
                     name: n.into(),
                     id: n.into(),
@@ -420,11 +416,9 @@ pub mod tests {
     #[test]
     fn web_content_requires_consent() {
         let url = Action::OpenUrl("https://a.cz".into());
-        assert!(url.question(false).is_none());
-        assert!(url.question(true).is_some());
-        assert!(Action::Remember("x".into()).question(true).is_some());
-        assert!(Action::Forget("x".into()).question(false).is_some());
-        assert!(Action::Volume(Volume::Up).question(true).is_none());
+        let rule = |a: &Action, untrusted| policy::judge(a, None, untrusted);
+        assert!(rule(&url, false) == Rule::Allow);
+        assert!(matches!(rule(&url, true), Rule::Ask(_)));
     }
 
     #[test]

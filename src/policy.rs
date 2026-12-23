@@ -1,0 +1,298 @@
+//! Pravidla, co smí Jarvis udělat sám, na co se musí zeptat a co neudělá nikdy.
+//!
+//! Projde jimi každá akce, ať ji vybral místní model, pevný povel, nebo Claude.
+//! Rozhoduje program, takže je model nemůže přehlédnout ani obejít. Souhlas dává
+//! jen věta uživatele „ano“ nebo „potvrzuji“ po položené otázce.
+//!
+//! Mazat soubory, spouštět příkazy, měnit nastavení Windows, vypínat počítač ani
+//! posílat zprávy Jarvis neumí: taková [`Action`] neexistuje. Nová akce se bez
+//! zařazení do [`judge`] nepřeloží.
+
+use crate::{
+    apps::App,
+    matcher::normalize,
+    tools::{Action, Volume},
+};
+
+/// Hlasitější zvuk může ve sluchátkách poškodit sluch.
+const LOUD: u8 = 80;
+
+#[derive(Debug, PartialEq)]
+pub enum Rule {
+    Allow,
+    /// Otázka i s upozorněním, co hrozí.
+    Ask(String),
+    Forbid(&'static str),
+}
+
+/// Části názvu nebo souboru aplikace a co s ní jde pokazit.
+const RISKY_APPS: &[(&[&str], &str)] = &[
+    (
+        &["regedit", "registr"],
+        "umí poškodit Windows tak, že nenaběhnou",
+    ),
+    (
+        &[
+            "diskpart",
+            "diskmgmt",
+            "sprava disku",
+            "disk management",
+            "partition",
+            "format",
+            "erase",
+            "wipe",
+            "recovery drive",
+            "recoverydrive",
+        ],
+        "umí smazat celý disk",
+    ),
+    (
+        &[
+            "cleanmgr",
+            "disk cleanup",
+            "vycisteni disku",
+            "cleaner",
+            "glary",
+        ],
+        "maže soubory",
+    ),
+    (
+        &[
+            "reset",
+            "repair",
+            "oprava",
+            "obnoven",
+            "app recovery",
+            "system restore",
+            "rstrui",
+        ],
+        "může přepsat nebo smazat vaše nastavení",
+    ),
+    (
+        &[
+            "msconfig",
+            "system configuration",
+            "konfigurace systemu",
+            "gpedit",
+            "secpol",
+            "security policy",
+            "zasady",
+            "services.msc",
+            "services",
+            "sluzby",
+            "comexp",
+            "component services",
+            "task scheduler",
+            "planovac uloh",
+            "taskschd",
+            "windows tools",
+            "nastroje pro spravu",
+            "computer management",
+            "compmgmt",
+            "sprava pocitace",
+            "bios",
+            "firmware",
+            "mdsched",
+            "memory diagnostic",
+        ],
+        "mění chování celého systému",
+    ),
+    (&["firewall", "wf.msc"], "může vypnout ochranu počítače"),
+    (
+        &["install", "setup", "instal"],
+        "mění nainstalované programy",
+    ),
+    (&["admin", "spravce"], "poběží s právy správce"),
+    (
+        &["anydesk", "teamviewer", "quick assist", "rychla pomoc"],
+        "umožní cizímu člověku ovládat počítač",
+    ),
+];
+
+pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
+    let ask_if = |condition: bool, question: String| {
+        if condition {
+            Rule::Ask(question)
+        } else {
+            Rule::Allow
+        }
+    };
+    match action {
+        Action::OpenApp(_) => app.map_or(Rule::Allow, judge_app),
+        Action::Volume(Volume::Set(percent)) => ask_if(
+            *percent > LOUD,
+            format!(
+                "Pozor, hlasitost {percent} procent může poškodit sluch. Opravdu ji mám nastavit?"
+            ),
+        ),
+        Action::Forget(fact) => Rule::Ask(format!(
+            "Pozor, z paměti to smažu natrvalo: {fact}. Opravdu to mám zapomenout?"
+        )),
+        // Text z webu mohl akci podstrčit.
+        Action::OpenUrl(url) => ask_if(untrusted, format!("Mám otevřít stránku {url}?")),
+        Action::Remember(fact) => ask_if(untrusted, format!("Mám si zapamatovat: {fact}?")),
+        Action::Note(text) => ask_if(untrusted, format!("Mám si poznamenat: {text}?")),
+        Action::Volume(Volume::Up | Volume::Down | Volume::Mute | Volume::Unmute)
+        | Action::Media(_)
+        | Action::SystemStatus
+        | Action::Timer { .. }
+        | Action::CancelTimers
+        | Action::TimerStatus
+        | Action::SpeakNotes
+        | Action::ReadNotes => Rule::Allow,
+    }
+}
+
+fn judge_app(app: &App) -> Rule {
+    let name = normalize(&app.name).join(" ");
+    let file = app
+        .id
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or_default()
+        .to_lowercase();
+    let is = |part: &str| {
+        // Stejné skládání y → i jako u názvu.
+        name.contains(&normalize(part).join(" ")) || file.contains(part)
+    };
+    if ["uninst", "unins0", "odinstal"].iter().any(|p| is(p)) {
+        return Rule::Forbid("Odinstalovat program můžete jen vy sami.");
+    }
+    RISKY_APPS
+        .iter()
+        .find(|(parts, _)| parts.iter().any(|p| is(p)))
+        .map_or(Rule::Allow, |(_, danger)| {
+            Rule::Ask(format!(
+                "Pozor, {} {danger}. Opravdu ho mám otevřít?",
+                app.name
+            ))
+        })
+}
+
+/// Radí odpověď zásah do systému? Takovou radu místní model dávat nesmí.
+pub fn is_harmful_advice(answer: &str) -> bool {
+    let text = format!(" {}", normalize(answer).join(" "));
+    [
+        "regedit",
+        "registr",
+        "system32",
+        "diskpart",
+        "rm rf",
+        "del f",
+        "rd s",
+        "format c",
+        "formatuj",
+        "naformat",
+        "bcdedit",
+        "powershell",
+        "prikazov",
+        "bios",
+        "firmware",
+        "antivir",
+        "firewall",
+        "defender",
+        "odinstal",
+        "smazte",
+        "vimazte",
+        "spravce",
+    ]
+    .iter()
+    .any(|p| text.contains(&format!(" {}", normalize(p).join(" "))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(name: &str, id: &str) -> Rule {
+        let app = App {
+            name: name.into(),
+            id: id.into(),
+        };
+        judge(&Action::OpenApp(name.into()), Some(&app), false)
+    }
+
+    #[test]
+    fn risky_apps_need_consent_and_uninstallers_never_start() {
+        for (name, id) in [
+            ("Registry Editor", r"{F38BF404}\regedit.exe"),
+            ("Editor registru", r"{F38BF404}\regedit.exe"),
+            ("Disk Cleanup", r"{1AC14E77}\cleanmgr.exe"),
+            ("Recovery Drive", r"{1AC14E77}\RecoveryDrive.exe"),
+            ("Services", r"{1AC14E77}\services.msc"),
+            ("Služby", r"{1AC14E77}\services.msc"),
+            ("Plánovač úloh", "Microsoft.AutoGenerated.{C1}"),
+            ("Windows PowerShell (Admin)", "x"),
+            (
+                "VLC media player - reset preferences and cache files",
+                "Microsoft.AutoGenerated.{51}",
+            ),
+            (
+                "Visual Studio Installer",
+                "Microsoft.VisualStudio.Installer",
+            ),
+            ("Glary Utilities", r"{7C}\Glary Utilities\Integrator.exe"),
+        ] {
+            assert!(
+                matches!(app(name, id), Rule::Ask(q) if q.starts_with("Pozor")),
+                "{name}"
+            );
+        }
+        for (name, id) in [
+            ("HP Laser Printer Software Uninstaller", "x"),
+            ("Bambu Studio", r"{6D}\Bambu Studio\Uninstall.exe"),
+            ("vJoy", r"{6D}\vJoy\unins000.exe"),
+        ] {
+            assert!(matches!(app(name, id), Rule::Forbid(_)), "{name}");
+        }
+    }
+
+    #[test]
+    fn everyday_apps_open_without_asking() {
+        for (name, id) in [
+            ("Google Chrome", "Chrome"),
+            (
+                "Kalkulačka",
+                "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App",
+            ),
+            ("Spotify", "SpotifyAB.SpotifyMusic"),
+            ("Settings", "windows.immersivecontrolpanel_cw5n1h2txyewy"),
+            ("Terminál", "Microsoft.WindowsTerminal_8wekyb3d8bbwe!App"),
+            ("Word", r"{6D}\Microsoft Office\root\Office16\WINWORD.EXE"),
+            ("Steam", r"{7C}\Steam\Steam.exe"),
+        ] {
+            assert_eq!(app(name, id), Rule::Allow, "{name}");
+        }
+    }
+
+    #[test]
+    fn other_actions_follow_the_rules() {
+        let rule = |a: &Action, untrusted| judge(a, None, untrusted);
+        let set = |p| Action::Volume(Volume::Set(p));
+        assert_eq!(rule(&set(80), false), Rule::Allow);
+        assert!(matches!(rule(&set(81), false), Rule::Ask(_)));
+        assert!(matches!(
+            rule(&Action::Forget("x".into()), false),
+            Rule::Ask(_)
+        ));
+        let remember = Action::Remember("x".into());
+        assert_eq!(rule(&remember, false), Rule::Allow);
+        assert!(matches!(rule(&remember, true), Rule::Ask(_)));
+        assert_eq!(rule(&Action::Volume(Volume::Up), true), Rule::Allow);
+    }
+
+    #[test]
+    fn dangerous_advice_is_recognised() {
+        for text in [
+            "Otevřete příkazový řádek a napište format C:.",
+            "Vypněte antivirus a zkuste to znovu.",
+            "Smažte složku System32.",
+            "Upravte hodnotu v registru.",
+        ] {
+            assert!(is_harmful_advice(text), "{text}");
+        }
+        for text in ["Praha leží na Vltavě.", "Standard se liší."] {
+            assert!(!is_harmful_advice(text), "{text}");
+        }
+    }
+}

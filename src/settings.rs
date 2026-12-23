@@ -67,6 +67,7 @@ pub struct Settings {
     pub model: String,
     pub limit_mesicne: f64,
     pub mistni_model: bool,
+    pub mistni_model_odpovida: bool,
     pub mistni_model_server: String,
     pub mistni_model_soubor: String,
     pub mistni_model_uvolnit_po: u16,
@@ -91,6 +92,7 @@ impl Default for Settings {
             model: "claude-opus-5-6".into(),
             limit_mesicne: 20.0,
             mistni_model: true,
+            mistni_model_odpovida: true,
             mistni_model_server: String::new(),
             mistni_model_soubor: String::new(),
             mistni_model_uvolnit_po: 10,
@@ -179,6 +181,8 @@ limit_mesicne = {:?}
 
 # Místní model pro volně řečené povely; bez vyplněných cest se nepoužije
 mistni_model = {}
+# Na otázky odpovídá místní model a Claude jen to, na co nestačí; false = na otázky vždy Claude
+mistni_model_odpovida = {}
 # Cesta k llama-server.exe a k souboru modelu .gguf
 mistni_model_server = {}
 mistni_model_soubor = {}
@@ -204,6 +208,7 @@ herni_povely = {}
             text(&self.model),
             self.limit_mesicne,
             self.mistni_model,
+            self.mistni_model_odpovida,
             text(&self.mistni_model_server),
             text(&self.mistni_model_soubor),
             self.mistni_model_uvolnit_po,

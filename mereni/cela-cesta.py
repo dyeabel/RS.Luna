@@ -15,6 +15,11 @@ def plain(text):
     return " ".join("".join(c if c.isalnum() else " " for c in text if not unicodedata.combining(c)).split())
 
 
+def unify(got):
+    """Odpověď i předání Claudovi znamenají, že se žádná akce neprovede."""
+    return got.replace("Act(", "Some(", 1) if got.startswith("Act(") else "None"
+
+
 def correct(action, want, got):
     if action == "claude": return got == "None"
     if action in NAMES: return got == f"Some({NAMES[action]})"
@@ -34,7 +39,7 @@ for name in files:
     start = time.perf_counter()
     out = subprocess.run([jarvis, "model", "--data", data], input="\n".join(c[0] for c in cases).encode(), capture_output=True, timeout=100)
     took = time.perf_counter() - start
-    answers = [l.split("\t", 1)[1] for l in out.stdout.decode().splitlines()]
+    answers = [unify(l.split("\t", 1)[1]) for l in out.stdout.decode().splitlines()]
     assert len(answers) == len(cases), out.stderr.decode()
     bad = [(c, a) for c, a in zip(cases, answers) if not correct(*c[1:], a)]
     local = [c for c in cases if c[1] != "claude"]

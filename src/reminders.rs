@@ -1,20 +1,18 @@
-//! Připomínky na datum a hodinu. Jsou v souboru, takže přežijí restart počítače.
+//! Připomínky na datum a hodinu. Jsou v databázi, takže přežijí restart počítače.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    sync::Mutex,
-};
+use std::sync::Mutex;
 
 use anyhow::{Context, Result, ensure};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     clock::Now,
+    db::Db,
     matcher::{normalize, word_similarity},
     when::{self, Found, Repeat, When},
 };
 
+const TABLE: &str = "pripominky";
 const MAX: usize = 100;
 const MAX_LENGTH: usize = 300;
 /// Později už se připomínka ohlásí jako zmeškaná.
@@ -36,42 +34,20 @@ impl Reminder {
 }
 
 pub struct Reminders {
-    path: PathBuf,
+    db: Db,
     list: Mutex<Vec<Reminder>>,
     /// Naposledy ohlášená, kvůli „odlož to o deset minut“.
     last: Mutex<Option<String>>,
 }
 
-/// Načte seznam z JSON. Chybějící soubor je prázdný seznam.
-pub fn load<T: DeserializeOwned>(path: &Path) -> Result<Vec<T>> {
-    match fs::read_to_string(path) {
-        Ok(text) => {
-            serde_json::from_str(&text).with_context(|| format!("chyba v {}", path.display()))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(e).with_context(|| path.display().to_string()),
-    }
-}
-
-/// Zápis přes dočasný soubor, aby ho pád uprostřed nepoškodil.
-pub fn save<T: Serialize>(path: &Path, list: &[T]) -> Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, serde_json::to_string_pretty(list)?)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
-}
-
 impl Reminders {
-    pub fn open(path: PathBuf) -> Result<Self> {
-        let list: Vec<Reminder> = load(&path)?;
+    pub fn open(db: Db) -> Result<Self> {
+        let list: Vec<Reminder> = db.load(TABLE)?;
         for r in &list {
-            Now::parse(&r.kdy).with_context(|| format!("chyba v {}", path.display()))?;
+            Now::parse(&r.kdy).with_context(|| format!("připomínka „{}“", r.text))?;
         }
         Ok(Self {
-            path,
+            db,
             list: Mutex::new(list),
             last: Mutex::new(None),
         })
@@ -93,7 +69,7 @@ impl Reminders {
             opakovat: repeat,
         });
         next.sort_by_key(Reminder::at);
-        save(&self.path, &next)?;
+        self.db.save(TABLE, &next)?;
         *list = next;
         let when = when::describe(at, repeat, now);
         Ok(if text.is_empty() {
@@ -141,7 +117,7 @@ impl Reminders {
         }
         next.sort_by_key(Reminder::at);
         *list = next;
-        if let Err(e) = save(&self.path, &list) {
+        if let Err(e) = self.db.save(TABLE, &list) {
             eprintln!("! připomínky nejdou uložit: {e:#}");
         }
         said
@@ -200,7 +176,7 @@ impl Reminders {
             [one] => {
                 let mut next = list.clone();
                 let gone = next.remove(*one);
-                save(&self.path, &next)?;
+                self.db.save(TABLE, &next)?;
                 *list = next;
                 let when = when::describe(gone.at(), gone.opakovat, now);
                 Ok(format!("Zrušeno: {when} {}.", gone.text).replace(" .", "."))
@@ -218,7 +194,7 @@ impl Reminders {
 
     pub fn cancel_all(&self) -> Result<String> {
         let mut list = self.list.lock().unwrap();
-        save::<Reminder>(&self.path, &[])?;
+        self.db.save::<Reminder>(TABLE, &[])?;
         list.clear();
         Ok("Všechny připomínky jsou zrušené.".into())
     }
@@ -382,6 +358,7 @@ pub fn request(text: &str, last: Option<String>, now: Now) -> Option<Request> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Store;
     use crate::when::tests::now;
 
     fn ask(text: &str) -> String {
@@ -450,10 +427,9 @@ mod tests {
 
     #[test]
     fn reminders_survive_restart_and_report_what_was_missed() {
-        let dir = std::env::temp_dir().join(format!("jarvis-pripominky-{}", std::process::id()));
-        let path = dir.join("pripominky.json");
+        let db = Db::in_memory(Store::in_memory());
         let at = |t: &str| Now::parse(t).unwrap();
-        let r = Reminders::open(path.clone()).unwrap();
+        let r = Reminders::open(db.clone()).unwrap();
         r.add(
             at("2026-12-23 11:00").stamp(),
             "zubař",
@@ -466,7 +442,7 @@ mod tests {
         assert!(r.add(now().stamp(), "x", Repeat::Jednou, now()).is_err());
         assert!(r.due(now()).is_empty());
 
-        let r = Reminders::open(path.clone()).unwrap();
+        let r = Reminders::open(db.clone()).unwrap();
         assert_eq!(r.due(at("2026-12-23 11:00")), ["Připomínka: zubař."]);
         assert_eq!(r.last().unwrap(), "zubař");
         // Počítač byl dva dny vypnutý: ohlásí se jednou a platí dál.
@@ -475,18 +451,13 @@ mod tests {
             ["Zmeškaná připomínka, ve středu 23. prosince ve 12:00: léky."]
         );
         assert!(r.due(at("2026-12-25 13:01")).is_empty());
-        let r = Reminders::open(path.clone()).unwrap();
+        let r = Reminders::open(db.clone()).unwrap();
         assert_eq!(r.spoken(now()), "Připomínky: každý den ve 12:00 léky.");
-
-        fs::write(&path, "[{").unwrap();
-        assert!(Reminders::open(path).is_err());
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn only_the_named_one_is_cancelled() {
-        let dir = std::env::temp_dir().join(format!("jarvis-ruseni-{}", std::process::id()));
-        let r = Reminders::open(dir.join("p.json")).unwrap();
+        let r = Reminders::open(Db::in_memory(Store::in_memory())).unwrap();
         assert!(r.cancel("", now()).is_err());
         let tomorrow = now().stamp() + 86_400;
         for text in ["objednat zubaře", "zavolat mámě"] {
@@ -500,6 +471,5 @@ mod tests {
         );
         assert!(r.cancel("", now()).unwrap().contains("mámě"));
         assert_eq!(r.spoken(now()), "Žádné připomínky nemáte.");
-        fs::remove_dir_all(dir).unwrap();
     }
 }

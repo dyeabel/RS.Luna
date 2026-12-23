@@ -1,0 +1,639 @@
+//! Místní databáze SQLite: záznam, co se dělo, paměť ([`crate::memory`])
+//! a seznamy připomínek a časovačů.
+//!
+//! Záznam drží, co uživatel řekl, co Jarvis odpověděl, co provedl a co mu uživatel povolil.
+//! Hledání nedbá na háčky a koncovky. Věty bez oslovení se sem nedostanou, zahodí je už
+//! poslech. Poznámky zůstávají v textu, aby je šlo upravovat ručně.
+
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+use anyhow::{Context, Result};
+use rusqlite::{Connection, OptionalExtension, params, types::Value};
+use serde::{Serialize, de::DeserializeOwned};
+
+use crate::{
+    clock::{DAY, Now},
+    matcher::normalize,
+    settings::Store,
+    when::{self, Repeat},
+};
+
+/// Delší text se zkrátí, na připomenutí stačí začátek.
+const MAX_LENGTH: usize = 1000;
+/// Kolik událostí Jarvis vyjmenuje a kolik znaků z každé přečte.
+const LISTED: usize = 5;
+const SPOKEN: usize = 120;
+const NOTHING: &str = "V záznamu o tom nic nemám.";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub at: i64,
+    pub kind: String,
+    pub text: String,
+}
+
+impl Entry {
+    pub fn line(&self) -> String {
+        let at = Now::from_stamp(self.at);
+        let text: String = self.text.chars().take(300).collect();
+        format!("{} {} | {}: {text}", at.date(), at.time(), self.kind)
+    }
+}
+
+#[derive(Clone)]
+pub struct Db {
+    db: Arc<Mutex<Connection>>,
+    store: Store,
+}
+
+impl Db {
+    pub fn open(path: &Path, store: Store) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let db = Connection::open(path).with_context(|| format!("záznam {}", path.display()))?;
+        db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
+        Self::with(db, store).with_context(|| format!("záznam {}", path.display()))
+    }
+
+    pub fn in_memory(store: Store) -> Self {
+        let db = Connection::open_in_memory().expect("databáze v paměti");
+        Self::with(db, store).expect("databáze v paměti")
+    }
+
+    fn with(db: Connection, store: Store) -> Result<Self> {
+        db.execute_batch(
+            "PRAGMA synchronous=NORMAL;
+             PRAGMA secure_delete=ON;
+             CREATE TABLE IF NOT EXISTS events(
+                 id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS lists(name TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS events_at ON events(at);
+             CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(
+                 text, content='events', content_rowid='id',
+                 tokenize='unicode61 remove_diacritics 2');
+             CREATE TRIGGER IF NOT EXISTS events_added AFTER INSERT ON events BEGIN
+                 INSERT INTO words(rowid, text) VALUES (new.id, new.text);
+             END;
+             CREATE TRIGGER IF NOT EXISTS events_removed AFTER DELETE ON events BEGIN
+                 INSERT INTO words(words, rowid, text) VALUES ('delete', old.id, old.text);
+             END;
+             INSERT INTO words(words, rank) VALUES ('secure-delete', 1);",
+        )?;
+        let db = Self {
+            db: Arc::new(Mutex::new(db)),
+            store,
+        };
+        db.forget_old(Now::local())?;
+        Ok(db)
+    }
+
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.db.lock().unwrap()
+    }
+
+    fn forget_old(&self, now: Now) -> Result<()> {
+        let days = i64::from(self.store.get().zaznam_dni);
+        if days > 0 {
+            self.db.lock().unwrap().execute(
+                "DELETE FROM events WHERE at < ?1",
+                [now.stamp() - days * DAY],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Zapíše událost. Chyba zápisu nesmí zastavit práci.
+    pub fn record(&self, kind: &str, text: &str) {
+        self.record_at(Now::local().stamp(), kind, text);
+    }
+
+    fn record_at(&self, at: i64, kind: &str, text: &str) {
+        if !self.store.get().zaznam || text.trim().is_empty() {
+            return;
+        }
+        let text: String = text.trim().chars().take(MAX_LENGTH).collect();
+        let written = self.db.lock().unwrap().execute(
+            "INSERT INTO events(at, kind, text) VALUES (?1, ?2, ?3)",
+            params![at, kind, text],
+        );
+        if let Err(e) = written {
+            eprintln!("! záznam: {e}");
+        }
+    }
+
+    /// Najde události podle slov a doby, nejnovější první. Bez slov vrátí vše z té doby.
+    pub fn search(
+        &self,
+        query: &str,
+        range: Option<(i64, i64)>,
+        limit: usize,
+    ) -> Result<Vec<Entry>> {
+        let stems = stems(query);
+        let (from, to) = range.unwrap_or((0, i64::MAX));
+        // Nejdřív všechna slova, potom aspoň některé.
+        for joint in [" AND ", " OR "] {
+            let found = self.select(&stems.join(joint), from, to, limit)?;
+            if !found.is_empty() || stems.len() < 2 {
+                return Ok(found);
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    fn select(&self, matching: &str, from: i64, to: i64, limit: usize) -> Result<Vec<Entry>> {
+        let db = self.db.lock().unwrap();
+        let filter = if matching.is_empty() {
+            ""
+        } else {
+            "AND id IN (SELECT rowid FROM words WHERE words MATCH ?4)"
+        };
+        let mut select = db.prepare_cached(&format!(
+            "SELECT at, kind, text FROM events WHERE at >= ?1 AND at < ?2 {filter}
+             ORDER BY id DESC LIMIT ?3"
+        ))?;
+        let mut values: Vec<Value> = vec![from.into(), to.into(), (limit as i64).into()];
+        if !matching.is_empty() {
+            values.push(matching.to_string().into());
+        }
+        let rows = select.query_map(rusqlite::params_from_iter(values), |row| {
+            Ok(Entry {
+                at: row.get(0)?,
+                kind: row.get(1)?,
+                text: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Odpoví na „co jsme včera řešili“ nebo „kdy jsem naposledy otevřel Spotify“.
+    ///
+    /// Skládá to program, místní model si časy a události domýšlel. `None` znamená, že otázka
+    /// chce víc než vyjmenovat události, a má ji dostat Claude.
+    pub fn recall(&self, question: &str, now: Now) -> Result<Option<String>> {
+        let words = normalize(question);
+        let any = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
+        if any(&["proc", "kolik", "kolikrat", "jak", "shrn", "porovnej"]) {
+            return Ok(None);
+        }
+        let range = range(question, now);
+        let mut found = self.search(question, range, 200)?;
+        // „Co jsme řešili v pondělí“ žádnou věc nejmenuje, vyjmenuje se všechno.
+        if found.is_empty() && stems(question).is_empty() {
+            found = self.search("", range, 200)?;
+        }
+        // Otázky na minulost jsou v záznamu také a nic neříkají.
+        found.retain(|e| !is_recall(&e.text) && !e.text.starts_with(NOTHING));
+        let by_user = |e: &Entry| e.kind == "uživatel";
+        let wanted: Vec<_> = found
+            .iter()
+            .filter(|e| by_user(e) != any(&["jsi", "jste"]))
+            .collect();
+        let chosen = if wanted.is_empty() {
+            found.iter().collect()
+        } else {
+            wanted
+        };
+        let Some(newest) = chosen.first() else {
+            return Ok(Some(NOTHING.into()));
+        };
+        let said = |e: &Entry| {
+            let mut text: String = e.text.chars().take(SPOKEN).collect();
+            if e.text.chars().count() > SPOKEN {
+                text.push('…');
+            }
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("„{}“", text.trim_end_matches(['.', ' ']))
+        };
+        let at = |e: &Entry| when::describe(e.at, Repeat::Jednou, now);
+        if any(&["kdi", "naposledi"]) {
+            return Ok(Some(format!("Naposledy {}: {}.", at(newest), said(newest))));
+        }
+        // Od nejstarší, den se řekne jen jednou.
+        let mut day = String::new();
+        let list: Vec<_> = chosen
+            .iter()
+            .take(LISTED)
+            .rev()
+            .map(|e| {
+                let full = at(e);
+                let (this, time) = full.rsplit_once(" v").unwrap_or(("", &full));
+                let when = if this == day {
+                    format!("v{time}")
+                } else {
+                    full.clone()
+                };
+                day = this.to_string();
+                format!("{when} {}", said(e))
+            })
+            .collect();
+        let more = match chosen.len().saturating_sub(LISTED) {
+            0 => String::new(),
+            n => format!(" Předtím je v záznamu ještě {n}."),
+        };
+        let mut text = format!("{}.{more}", list.join(", "));
+        if let Some(first) = text.chars().next() {
+            text.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
+        }
+        Ok(Some(text))
+    }
+
+    /// Načte uložený seznam. Co ještě neexistuje, je prázdné.
+    pub fn load<T: DeserializeOwned>(&self, name: &str) -> Result<Vec<T>> {
+        let json: Option<String> = self
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT json FROM lists WHERE name = ?1", [name], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        json.map_or(Ok(Vec::new()), |json| {
+            serde_json::from_str(&json).with_context(|| format!("databáze, {name}"))
+        })
+    }
+
+    pub fn save<T: Serialize>(&self, name: &str, list: &[T]) -> Result<()> {
+        self.db.lock().unwrap().execute(
+            "INSERT OR REPLACE INTO lists(name, json) VALUES (?1, ?2)",
+            [name, &serde_json::to_string(list)?],
+        )?;
+        Ok(())
+    }
+
+    /// Smaže záznam. Připomínky a časovače nechá být.
+    pub fn clear(&self) -> Result<()> {
+        let db = self.db.lock().unwrap();
+        db.execute("DELETE FROM events", [])?;
+        db.execute_batch("INSERT INTO words(words) VALUES ('optimize'); VACUUM;")?;
+        // Smazané věty nesmí zůstat ani v pomocném souboru.
+        db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
+    }
+}
+
+/// Ptá se věta na to, co se dělo mezi uživatelem a Jarvisem?
+pub fn is_recall(text: &str) -> bool {
+    let words = normalize(text);
+    let any = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
+    if any(&["zaznamu", "historii"]) && any(&["najdi", "hledej", "vihledej", "podivej", "mas"]) {
+        return true;
+    }
+    any(&["jsem", "jsme", "jsi", "jste"])
+        && crate::guard::is_question(text)
+        && any(&[
+            "resil",
+            "resili",
+            "delal",
+            "delali",
+            "udelal",
+            "rikal",
+            "rikali",
+            "rekl",
+            "rekli",
+            "bavili",
+            "mluvili",
+            "povidali",
+            "ptal",
+            "ptali",
+            "chtel",
+            "chtela",
+            "ptala",
+            "rikala",
+            "rekla",
+            "delala",
+            "resila",
+            "udelala",
+            "otevrel",
+            "otevrela",
+            "spustil",
+            "spustila",
+            "odpovedel",
+            "odpovedela",
+            "poradil",
+            "poradila",
+            "zadal",
+            "zadala",
+            "provedl",
+            "provedla",
+        ])
+}
+
+/// Slova otázky bez vaty, zkrácená o koncovku: „tiskárnou“ → "tiskárn"*.
+pub(crate) fn stems(query: &str) -> Vec<String> {
+    const NOISE: &[&str] = &[
+        "jsem",
+        "jsme",
+        "jsi",
+        "jste",
+        "bilo",
+        "bila",
+        "bili",
+        "bil",
+        "kdi",
+        "kde",
+        "jak",
+        "jaki",
+        "jake",
+        "jaka",
+        "kolik",
+        "kolikrat",
+        "proc",
+        "kdo",
+        "naposledi",
+        "posledni",
+        "dnes",
+        "dneska",
+        "vcera",
+        "predevcirem",
+        "tento",
+        "tiden",
+        "minuli",
+        "tidnu",
+        "rano",
+        "vecer",
+        "odpoledne",
+        "dopoledne",
+        "mi",
+        "me",
+        "si",
+        "se",
+        "to",
+        "ten",
+        "tom",
+        "tu",
+        "neco",
+        "vsechno",
+        "vsechni",
+        "delal",
+        "delali",
+        "delala",
+        "delo",
+        "resil",
+        "resili",
+        "rikal",
+        "rikali",
+        "rekl",
+        "rekla",
+        "rikala",
+        "povidali",
+        "mluvili",
+        "bavili",
+        "prosim",
+        "jarvisi",
+        "spolu",
+        "tady",
+        "pro",
+        "pri",
+        "nad",
+        "pod",
+        "podle",
+        "ktere",
+        "ktera",
+        "kteri",
+        "zaznam",
+        "zaznamu",
+        "historie",
+        "historii",
+        "chtel",
+        "chtela",
+        "jestli",
+        "nedavno",
+        "pondeli",
+        "uteri",
+        "stredu",
+        "ctvrtek",
+        "patek",
+        "sobotu",
+        "nedeli",
+        "co",
+        "mam",
+        "muj",
+        "moje",
+        "moji",
+        "mel",
+        "mela",
+        "jeho",
+        "jeji",
+        "bez",
+        "nebo",
+        "take",
+        "ale",
+        "ktery",
+        "uzivatel",
+        "uzivatele",
+        "jmenuje",
+        "rad",
+        "rada",
+        "ma",
+        "jako",
+        "aby",
+        "kdiz",
+        "pise",
+        "vubec",
+        "chci",
+        "muzes",
+        "rekni",
+        "mne",
+    ];
+    query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() >= 3)
+        .filter(|w| !NOISE.contains(&normalize(w).concat().as_str()))
+        .map(|w| {
+            let length = w.chars().count();
+            let ending = match length {
+                0..=5 => 1,
+                6..=9 => 2,
+                _ => 4,
+            };
+            let stem: String = w.chars().take((length - ending).max(3)).collect();
+            format!("\"{stem}\"*")
+        })
+        .collect()
+}
+
+/// Minulá doba, o které věta mluví.
+fn range(text: &str, now: Now) -> Option<(i64, i64)> {
+    let words = normalize(text);
+    let has = |w: &str| words.iter().any(|x| x == w);
+    let today = now.stamp().div_euclid(DAY);
+    // Pondělí je začátek týdne.
+    let monday = today - (i64::from(now.weekday) + 6).rem_euclid(7);
+    let (from, to) = if has("dnes") || has("dneska") {
+        (today, today + 1)
+    } else if has("vcera") {
+        (today - 1, today)
+    } else if has("predevcirem") {
+        (today - 2, today - 1)
+    } else if has("tiden") || has("tidnu") {
+        if words.iter().any(|w| w.starts_with("minul")) {
+            (monday - 7, monday)
+        } else {
+            (monday, today + 1)
+        }
+    } else {
+        const DAYS: [&str; 7] = [
+            "nedeli", "pondeli", "uteri", "stredu", "ctvrtek", "patek", "sobotu",
+        ];
+        let day = DAYS.iter().position(|d| has(d))? as i64;
+        let back = (i64::from(now.weekday) - day).rem_euclid(7);
+        let back = if back == 0 { 7 } else { back };
+        (today - back, today - back + 1)
+    };
+    Some((from * DAY, to * DAY))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::when::tests::now;
+
+    fn sample() -> Db {
+        let db = Db::in_memory(Store::in_memory());
+        let at = |t: &str| Now::parse(t).unwrap().stamp();
+        for (time, kind, text) in [
+            ("2026-12-21 09:00", "uživatel", "Otevři Spotify."),
+            ("2026-12-21 09:00", "akce", "Otevírám Spotify."),
+            ("2026-12-22 14:00", "uživatel", "Jak připojím tiskárnu?"),
+            (
+                "2026-12-22 14:01",
+                "Claude",
+                "Tiskárnu připojte kabelem USB.",
+            ),
+            ("2026-12-23 08:00", "uživatel", "Kolik je hodin?"),
+            ("2026-12-23 09:00", "uživatel", "Odinstaluj Skype."),
+        ] {
+            db.record_at(at(time), kind, text);
+        }
+        db
+    }
+
+    #[test]
+    fn search_ignores_accents_endings_and_syntax() {
+        let db = sample();
+        let texts = |q: &str| -> Vec<String> {
+            let found = db.search(q, None, 10).unwrap();
+            found.into_iter().map(|e| e.text).collect()
+        };
+        assert_eq!(texts("tiskarna").len(), 2);
+        assert_eq!(
+            texts("s tou tiskárnou")[0],
+            "Tiskárnu připojte kabelem USB."
+        );
+        assert_eq!(texts("spotify").len(), 2);
+        // Všechna slova najednou nikde nejsou, stačí některé.
+        assert_eq!(texts("spotify kabelem").len(), 3);
+        assert!(texts("traktor").is_empty());
+        for odd in [
+            "\"",
+            "a* OR (",
+            "NEAR(x",
+            "text:x",
+            "';DROP TABLE events;--",
+        ] {
+            db.search(odd, None, 10).unwrap();
+        }
+        assert_eq!(texts("").len(), 6);
+    }
+
+    #[test]
+    fn questions_about_the_past_are_answered_exactly() {
+        let db = sample();
+        let ask = |q: &str| db.recall(q, now()).unwrap();
+        for (question, answer) in [
+            (
+                "Co jsme včera řešili?",
+                "Včera ve 14:00 „Jak připojím tiskárnu?“.",
+            ),
+            (
+                "Kdy jsem naposledy otevřel Spotify?",
+                "Naposledy v pondělí 21. prosince v 9:00: „Otevři Spotify“.",
+            ),
+            (
+                "Co jsi mi poradil s tiskárnou?",
+                "Včera ve 14:01 „Tiskárnu připojte kabelem USB“.",
+            ),
+            (
+                "Co jsme řešili tento týden?",
+                "V pondělí 21. prosince v 9:00 „Otevři Spotify“, včera ve 14:00 \
+                 „Jak připojím tiskárnu?“, dnes v 8:00 „Kolik je hodin?“, v 9:00 \
+                 „Odinstaluj Skype“.",
+            ),
+            (
+                "Co jsem chtěl odinstalovat?",
+                "Dnes v 9:00 „Odinstaluj Skype“.",
+            ),
+            ("Co jsme říkali o autě?", NOTHING),
+            ("Co jsme dělali minulý týden?", NOTHING),
+        ] {
+            assert_eq!(ask(question).as_deref(), Some(answer), "{question}");
+        }
+        assert_eq!(ask("Proč jsme včera řešili tiskárnu?"), None);
+        for i in 0..9 {
+            db.record_at(now().stamp() + i, "uživatel", "Zesil");
+        }
+        let long = ask("Co jsem dneska říkal?").unwrap();
+        assert_eq!(
+            long.matches("dnes").count() + long.matches("Dnes").count(),
+            1
+        );
+        assert!(long.ends_with("ještě 6."), "{long}");
+    }
+
+    #[test]
+    fn recall_is_about_us_not_about_the_world() {
+        for text in [
+            "Co jsme včera řešili?",
+            "Na co jsem se tě ptal v pondělí?",
+            "Kdy jsem naposledy otevřel Spotify?",
+            "Co jsi dneska dělal?",
+            "Podívej se do záznamu na tiskárnu.",
+        ] {
+            assert!(is_recall(text), "{text}");
+        }
+        for text in [
+            "Kdo naposledy vyhrál mistrovství světa?",
+            "Jsem unavený.",
+            "Kolik jsem utratil?",
+            "Chtěl bych vypnout zvuk.",
+            "Co jsi zač?",
+        ] {
+            assert!(!is_recall(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn survives_restart_forgets_old_and_can_be_cleared() {
+        let dir = std::env::temp_dir().join(format!("jarvis-zaznam-{}", std::process::id()));
+        let path = dir.join("jarvis.db");
+        let store = Store::in_memory();
+        let now = Now::local().stamp();
+        let db = Db::open(&path, store.clone()).unwrap();
+        db.record_at(now - 400 * DAY, "uživatel", "pradávné tajemství");
+        db.record_at(now, "uživatel", "čerstvé tajemství");
+        drop(db);
+        let db = Db::open(&path, store.clone()).unwrap();
+        assert_eq!(db.search("tajemství", None, 9).unwrap().len(), 1);
+
+        store.change(|s| s.zaznam = false).unwrap();
+        db.record("uživatel", "tohle se nemá zapsat");
+        assert!(db.search("zapsat", None, 9).unwrap().is_empty());
+
+        db.save("seznam", &["a"]).unwrap();
+        db.clear().unwrap();
+        assert_eq!(db.load::<String>("seznam").unwrap(), ["a"]);
+        assert!(db.load::<String>("jiný").unwrap().is_empty());
+        assert!(db.search("", None, 9).unwrap().is_empty());
+        drop(db);
+        for file in std::fs::read_dir(&dir).unwrap() {
+            let bytes = std::fs::read(file.unwrap().path()).unwrap();
+            let secret = "tajemství".as_bytes();
+            assert!(!bytes.windows(secret.len()).any(|w| w == secret));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

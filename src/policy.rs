@@ -156,12 +156,16 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
             }
             Rule::Window(text + "OK příkaz spustí, Storno ho zahodí.")
         }
+        Action::ClearLog => Rule::Ask(
+            "Pozor, smažu celý záznam, co jste říkal a co jsem dělal. Vrátit to nejde. Opravdu?"
+                .into(),
+        ),
         Action::CancelReminders => Rule::Ask("Pozor, smažu všechny připomínky. Opravdu?".into()),
         // Text z webu mohl akci podstrčit.
         Action::Remind { text, .. } => ask_if(untrusted, format!("Mám připomenout: {text}?")),
         Action::CancelReminder(text) => ask_if(untrusted, format!("Mám zrušit připomínku {text}?")),
         Action::OpenUrl(url) => ask_if(untrusted, format!("Mám otevřít stránku {url}?")),
-        Action::Remember(fact) => ask_if(untrusted, format!("Mám si zapamatovat: {fact}?")),
+        Action::Remember(fact, _) => ask_if(untrusted, format!("Mám si zapamatovat: {fact}?")),
         Action::Note(text) => ask_if(untrusted, format!("Mám si poznamenat: {text}?")),
         Action::Volume(Volume::Up | Volume::Down | Volume::Mute | Volume::Unmute)
         | Action::Media(_)
@@ -170,6 +174,8 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::CancelTimers
         | Action::TimerStatus
         | Action::SpeakReminders
+        | Action::SearchLog { .. }
+        | Action::SearchMemory(_)
         | Action::SpeakNotes
         | Action::ReadNotes => Rule::Allow,
     }
@@ -310,7 +316,7 @@ mod tests {
             rule(&Action::Forget("x".into()), false),
             Rule::Ask(_)
         ));
-        let remember = Action::Remember("x".into());
+        let remember = Action::Remember("x".into(), Vec::new());
         assert_eq!(rule(&remember, false), Rule::Allow);
         assert!(matches!(rule(&remember, true), Rule::Ask(_)));
         assert_eq!(rule(&Action::Volume(Volume::Up), true), Rule::Allow);

@@ -28,7 +28,7 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     let volume = |v| Some(Local::Do(Action::Volume(v)));
     let media = |k| Some(Local::Do(Action::Media(k)));
 
-    if any(&["ticho", "dost", "stačí", "přestaň", "buď zticha", "mlč"]) {
+    if any(&["ticho", "přestaň", "buď zticha", "mlč"]) || crate::wake::is_goodbye(text) {
         return Some(Local::Silence);
     }
     if any(&["to není pravda zeptej se clauda"])
@@ -65,6 +65,15 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         return Some(Local::Do(Action::CancelReminders));
     }
     if any(&[
+        "smaž záznam",
+        "vymaž záznam",
+        "smaž historii",
+        "vymaž historii",
+        "smaž záznam o tom co se dělo",
+    ]) {
+        return Some(Local::Do(Action::ClearLog));
+    }
+    if any(&[
         "jaké mám připomínky",
         "přečti připomínky",
         "přečti mi připomínky",
@@ -91,7 +100,9 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     match reminders::request(text, tools.reminders.last(), Now::local()) {
         // „Dej mi vědět za deset minut“ je časovač, jde u něj zjistit, kolik zbývá.
         Some(Request::Set { at, text: what, .. })
-            if what.is_empty() && crate::guard::is_duration(text) =>
+            if what.is_empty()
+                && crate::guard::is_duration(text)
+                && at - Now::local().stamp() <= 86_400 =>
         {
             let seconds = (at - Now::local().stamp()).max(1);
             return Some(Local::Do(Action::Timer {
@@ -261,6 +272,7 @@ mod tests {
             Some(Local::Do(Action::OpenApp("Google Chrome".into())))
         );
         assert_eq!(find("Ticho!"), Some(Local::Silence));
+        assert_eq!(find("Děkuji, to je vše."), Some(Local::Silence));
         for (text, action) in [
             ("vypni počítač", Action::Power(Power::Shutdown)),
             ("restartuj počítač", Action::Power(Power::Restart)),

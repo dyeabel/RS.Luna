@@ -223,3 +223,35 @@ mod win {
         }
     }
 }
+
+#[cfg(all(windows, test))]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    /// Na okamžik otevře okno, proto jen na vyžádání.
+    #[test]
+    #[ignore = "ukáže okno na obrazovce"]
+    fn interrupted_question_closes_its_window_as_a_refusal() {
+        let start = Instant::now();
+        let cancelled = || start.elapsed() > Duration::from_millis(500);
+        assert!(!Windows.consent("Zkouška, okno se hned zavře.", &cancelled));
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn installed_programs_have_usable_uninstallers() {
+        let programs = Windows.programs().unwrap();
+        assert!(!programs.is_empty());
+        let usable = programs
+            .iter()
+            .filter(|p| crate::shell::split(&p.id).is_some())
+            .count();
+        assert!(
+            usable * 10 >= programs.len() * 9,
+            "{usable}/{}",
+            programs.len()
+        );
+    }
+}

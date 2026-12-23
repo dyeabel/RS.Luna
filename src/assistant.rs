@@ -16,6 +16,7 @@ use tokio::{
 use crate::{
     brain::{Brain, CONFIRM_TIMEOUT, Event, sentences},
     clock::Now,
+    db,
     engine::is_confirmation,
     games::{Games, Reply},
     guard,
@@ -69,6 +70,8 @@ pub struct Assistant {
     waiting: Option<oneshot::Sender<bool>>,
     /// Na čekající otázku nestačí „ano“.
     firm: bool,
+    /// Na co se Jarvis ptá, pro záznam souhlasu.
+    question: String,
     /// Připomínka, u které chyběl čas, a kdy se na něj Jarvis zeptal.
     unfinished: Option<(String, Instant)>,
     /// Kanál právě běžící odpovědi. Zrušená odpověď ho ztratí i s větami ve frontě.
@@ -87,6 +90,8 @@ pub struct Assistant {
     pub ear: Ear,
     /// Do kdy se po otázce čeká odpověď i bez oslovení.
     expects_until: Option<Instant>,
+    /// Kolik sekund ticha vydrží rozhovor bez oslovení.
+    patience: u16,
     /// Herní povel, který čeká na „ano“, a do kdy.
     game_question: Option<(String, Instant)>,
 }
@@ -124,6 +129,7 @@ impl Assistant {
             turn: None,
             waiting: None,
             firm: false,
+            question: String::new(),
             unfinished: None,
             answers: nothing(),
             said: String::new(),
@@ -135,6 +141,7 @@ impl Assistant {
             last_upkeep: Instant::now(),
             ear: Ear::default(),
             expects_until: None,
+            patience: 0,
             game_question: None,
         }
     }
@@ -203,6 +210,7 @@ impl Assistant {
                         self.firm = firm;
                         self.say(&question);
                         self.hud.set(State::Confirm, &question);
+                        self.question = question;
                     }
                 },
                 _ = tick.tick() => {
@@ -223,6 +231,8 @@ impl Assistant {
             .is_some_and(oneshot::Sender::is_closed)
         {
             self.waiting = None;
+            let missed = format!("bez odpovědi: {}", self.question);
+            self.tools.db.record("souhlas", &missed);
         }
         if self.turn.as_ref().is_some_and(JoinHandle::is_finished) {
             if self.by_claude && self.said.trim_end().ends_with('?') {
@@ -230,6 +240,8 @@ impl Assistant {
             }
             let result = self.turn.take().unwrap().await;
             if matches!(result, Ok(Ok(()))) && !self.said.is_empty() {
+                let who = if self.by_claude { "Claude" } else { "Jarvis" };
+                self.tools.db.record(who, &self.said);
                 self.history.push(Exchange {
                     question: std::mem::take(&mut self.asked),
                     answer: self.said.trim().into(),
@@ -259,14 +271,22 @@ impl Assistant {
                 || self.game_question.is_some()
                 || self.expects_until.is_some_and(|t| t > Instant::now()),
             self.speaker.as_ref().is_some_and(|s| s.current().is_some()),
+            self.turn.is_some() || speaking,
+            self.patience,
         );
         if self.last_upkeep.elapsed() > Duration::from_secs(1) {
             self.last_upkeep = Instant::now();
+            // Ve hře se mluví na spoluhráče, tam je oslovení potřeba vždy.
+            self.patience = if self.games.playing().is_some() {
+                0
+            } else {
+                self.store.get().rozhovor_sekund
+            };
             self.router.tick();
             // Chyba počká, až bude na obrazovce místo.
             if self.waiting.is_none()
                 && self.game_question.is_none()
-                && self.hud.state() == State::Idle
+                && matches!(self.hud.state(), State::Idle | State::Open)
                 && let Some(problem) = self.speaker.as_ref().and_then(Speaker::problem)
             {
                 self.fail(&problem);
@@ -306,6 +326,10 @@ impl Assistant {
             && !self.speaker.as_ref().is_some_and(Speaker::is_busy)
             && matches!(shown, State::Speaking | State::Confirm)
         {
+            self.hud.set(State::Idle, "");
+        } else if self.ear.is_open() && shown == State::Idle {
+            self.hud.set(State::Open, "");
+        } else if !self.ear.is_open() && shown == State::Open {
             self.hud.set(State::Idle, "");
         }
     }
@@ -352,6 +376,7 @@ impl Assistant {
         if text.trim().is_empty() {
             return self.settle();
         }
+        self.tools.db.record("uživatel", text);
         self.game_question = None;
         self.expects_until = None;
         // Cokoli řečeného během odpočtu vypnutí zastaví.
@@ -385,6 +410,9 @@ impl Assistant {
                         "Dobře, nechám to být"
                     },
                 );
+                let what = if yes { "povoleno" } else { "nepovoleno" };
+                let record = format!("{what}: {}", self.question);
+                self.tools.db.record("souhlas", &record);
                 let _ = answer.send(yes);
                 return;
             }
@@ -436,13 +464,17 @@ impl Assistant {
         self.said.clear();
         self.asked = text.clone();
         self.by_claude = false;
+        let recall = !forced && !reply_to_claude && db::is_recall(&text);
         let talk = Talk {
             history: self
                 .history
                 .iter()
                 .map(|e| (e.question.clone(), e.answer.clone()))
                 .collect(),
-            facts: self.tools.memory.facts(),
+            facts: self.tools.memory.relevant(&text).unwrap_or_else(|e| {
+                eprintln!("! paměť: {e:#}");
+                Vec::new()
+            }),
         };
         let untold: Vec<_> = self
             .history
@@ -463,7 +495,26 @@ impl Assistant {
             } else if reply_to_claude {
                 "odpověď na jeho otázku"
             } else {
-                match decide(&router, &tools, &text, &talk).await {
+                let outcome = if recall {
+                    let (tools, question) = (Arc::clone(&tools), text.clone());
+                    let found = tokio::task::spawn_blocking(move || {
+                        tools.db.recall(&question, Now::local())
+                    });
+                    match found.await {
+                        Ok(Ok(Some(answer))) => {
+                            let _ = events.send(Event::Local(Local::Say(answer)));
+                            return Ok(());
+                        }
+                        Ok(Ok(None)) => {}
+                        Ok(Err(e)) => eprintln!("! {e:#}"),
+                        Err(e) => eprintln!("! {e}"),
+                    }
+                    // Místní model by si minulost vymyslel.
+                    Err("potřebuje projít záznam")
+                } else {
+                    decide(&router, &tools, &text, &talk).await
+                };
+                match outcome {
                     Ok(done) => {
                         for event in done {
                             let _ = events.send(event);
@@ -502,6 +553,7 @@ impl Assistant {
         match reply {
             Reply::Pressed(name) => {
                 println!("Hra: {name}");
+                self.tools.db.record("hra", &name);
                 self.hud.set(State::Done, &name);
             }
             Reply::AlreadySet(text) => self.finish(&text),
@@ -577,7 +629,8 @@ impl Assistant {
     async fn execute(&mut self, action: Action) {
         let tools = Arc::clone(&self.tools);
         match tokio::task::spawn_blocking(move || tools.run(&action)).await {
-            Ok(Ok(answer)) => self.finish(&answer),
+            // Zápis udělaly už nástroje.
+            Ok(Ok(answer)) => self.announce(&answer),
             Ok(Err(e)) => {
                 self.fail(&format!("{e:#}"));
                 self.speak("To se bohužel nepovedlo.");
@@ -607,12 +660,18 @@ impl Assistant {
     }
 
     fn finish(&self, text: &str) {
+        self.tools.db.record("Jarvis", text);
+        self.announce(text);
+    }
+
+    fn announce(&self, text: &str) {
         self.say(text);
         self.hud.set(State::Done, text);
     }
 
     fn fail(&self, text: &str) {
         println!("! {text}");
+        self.tools.db.record("chyba", text);
         self.hud.set(State::Error, text);
     }
 }
@@ -862,7 +921,7 @@ mod tests {
     async fn only_a_spoken_yes_is_consent() {
         for (reply, remaining) in [("ne", 1), ("ano", 0)] {
             let s = start("souhlas");
-            let _ = s.tools.memory.remember("Pes je Rex");
+            let _ = s.tools.memory.remember("Pes je Rex", &[]);
             s.api.push_message_stream(forget());
             s.api
                 .push_message_stream(BetaMessage::mock("Jak si přejete."));
@@ -872,10 +931,10 @@ mod tests {
             let _ = s.input.send(Input::Voice(Voice::KeyDown));
             let _ = s.input.send(Input::Voice(Voice::Silence));
             s.wait_for(State::Confirm).await;
-            assert_eq!(s.tools.memory.facts().len(), 1);
+            assert_eq!(s.tools.memory.facts().unwrap().len(), 1);
             s.say(reply);
             s.wait_for(State::Done).await;
-            assert_eq!(s.tools.memory.facts().len(), remaining, "{reply}");
+            assert_eq!(s.tools.memory.facts().unwrap().len(), remaining, "{reply}");
             s.end().await;
         }
     }
@@ -883,7 +942,7 @@ mod tests {
     #[tokio::test]
     async fn another_request_replaces_an_unanswered_question() {
         let s = start("jiny-dotaz");
-        s.tools.memory.remember("Pes je Rex").unwrap();
+        s.tools.memory.remember("Pes je Rex", &[]).unwrap();
         s.api.push_message_stream(forget());
         s.say("zapomeň na psa");
         s.wait_for(State::Confirm).await;
@@ -891,7 +950,7 @@ mod tests {
         s.say("jak je venku");
         s.wait_for(State::Done).await;
         assert_eq!(s.hud.text(), "Je zataženo.");
-        assert_eq!(s.tools.memory.facts().len(), 1);
+        assert_eq!(s.tools.memory.facts().unwrap().len(), 1);
         s.end().await;
     }
 
@@ -1062,6 +1121,49 @@ mod tests {
         s.say("jaké mám připomínky");
         s.wait_for_text("mléko").await;
         assert!(!s.hud.text().contains("zavolat"));
+        assert!(s.api.requests().is_empty());
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn everything_is_recorded_with_consent() {
+        let s = start("zaznam");
+        s.say("vypni zvuk");
+        s.wait_for_text("Zvuk").await;
+        s.say("odinstaluj stará hra");
+        s.wait_for(State::Confirm).await;
+        s.say("ne");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let found = s.tools.db.search("", None, 20).unwrap();
+        let lines: Vec<_> = found
+            .iter()
+            .rev()
+            .map(|e| format!("{}: {}", e.kind, e.text))
+            .collect();
+        assert_eq!(
+            lines[..2],
+            ["uživatel: vypni zvuk", "akce: Zvuk je vypnutý."]
+        );
+        assert_eq!(lines[2], "uživatel: odinstaluj stará hra");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.starts_with("souhlas: nepovoleno: ") && l.contains("Stará hra 2.1")),
+            "{lines:?}"
+        );
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn questions_about_the_past_are_answered_from_the_record() {
+        let s = start("minulost");
+        // Prázdný záznam nepotřebuje model ani Clauda.
+        s.say("co jsme řešili včera");
+        s.wait_for_text("nic nemám").await;
+        s.say("vypni zvuk");
+        s.wait_for_text("Zvuk").await;
+        s.say("co jsme dělali dneska");
+        s.wait_for_text("„vypni zvuk“").await;
         assert!(s.api.requests().is_empty());
         s.end().await;
     }

@@ -19,6 +19,8 @@ const HEIGHT: f32 = 60.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Idle,
+    /// Rozhovor trvá, stačí mluvit bez oslovení.
+    Open,
     Listening,
     Working,
     Speaking,
@@ -31,7 +33,7 @@ impl State {
     fn color(self) -> (u8, u8, u8) {
         match self {
             Self::Idle | Self::Speaking => (90, 200, 250),
-            Self::Listening => (80, 230, 150),
+            Self::Listening | Self::Open => (80, 230, 150),
             Self::Working => (150, 170, 255),
             Self::Confirm => (255, 180, 60),
             Self::Done => (80, 230, 150),
@@ -43,6 +45,7 @@ impl State {
     fn label(self) -> &'static str {
         match self {
             Self::Idle => "",
+            Self::Open => "Poslouchám dál",
             Self::Listening => "Poslouchám",
             Self::Working => "Přemýšlím",
             Self::Speaking => "Jarvis",
@@ -226,11 +229,15 @@ fn render(
     };
     let (cx, cy) = (if left_side { 32.0 } else { WIDTH - 32.0 }, HEIGHT / 2.0);
 
-    if state == State::Idle {
+    if matches!(state, State::Idle | State::Open) {
+        if state == State::Open {
+            let core = PathBuilder::from_circle(cx, cy, 3.0).unwrap();
+            map.fill_path(&core, &paint(230), FillRule::Winding, transform, None);
+        }
         let ring = PathBuilder::from_circle(cx, cy, 5.0).unwrap();
         map.stroke_path(
             &ring,
-            &paint(110),
+            &paint(if state == State::Open { 230 } else { 110 }),
             &Stroke {
                 width: 2.0,
                 ..Stroke::default()
@@ -359,7 +366,7 @@ fn render(
                 None,
             );
         }
-        State::Idle => unreachable!(),
+        State::Idle | State::Open => unreachable!(),
     }
 
     if let Some(font) = font {
@@ -689,8 +696,9 @@ mod window {
 mod tests {
     use super::*;
 
-    const ALL: [(State, &str); 7] = [
+    const ALL: [(State, &str); 8] = [
         (State::Idle, ""),
+        (State::Open, ""),
         (State::Listening, ""),
         (State::Working, "„jaké bude zítra v Brně počasí“"),
         (
@@ -743,8 +751,9 @@ mod tests {
                 .filter(|p| p.alpha() > 0)
                 .count()
         };
-        assert!(painted(State::Idle, "") < 150);
-        for (state, text) in &ALL[1..] {
+        let (idle, open) = (painted(State::Idle, ""), painted(State::Open, ""));
+        assert!(idle < 150 && open < 150 && idle < open, "{idle} {open}");
+        for (state, text) in &ALL[2..] {
             assert!(painted(*state, text) > 1500, "{state:?}");
         }
     }

@@ -164,6 +164,42 @@ pub fn is_closing(text: &str) -> bool {
     })
 }
 
+/// Mluví věta o odebrání programu?
+pub fn is_uninstall(text: &str) -> bool {
+    normalize(text).iter().any(|w| {
+        [
+            "odinstal", "odstran", "odeber", "sundej", "smaz", "zbav", "viho",
+        ]
+        .iter()
+        .any(|p| w.starts_with(p))
+    })
+}
+
+/// Text poznámky z věty, která o ni výslovně žádá: „zapiš si, že…“.
+pub fn note(text: &str) -> Option<String> {
+    let mut words = text.split_whitespace().peekable();
+    let plain = |w: &str| normalize(w).concat();
+    let skip = ["jarvisi", "jarvis", "prosim", "te", "hej"];
+    while words
+        .peek()
+        .is_some_and(|w| skip.contains(&plain(w).as_str()))
+    {
+        words.next();
+    }
+    let verb = plain(words.next()?);
+    if !["poznamenej", "zapis", "poznac", "napis"].contains(&verb.as_str()) {
+        return None;
+    }
+    while words
+        .peek()
+        .is_some_and(|w| ["si", "ze", "mi", "prosim"].contains(&plain(w).as_str()))
+    {
+        words.next();
+    }
+    let rest = words.collect::<Vec<_>>().join(" ");
+    (!rest.is_empty()).then_some(rest)
+}
+
 /// Mluví věta o době („za deset minut“), a ne o hodině na ciferníku („v osm“)?
 pub fn is_duration(text: &str) -> bool {
     let words = normalize(text);
@@ -176,6 +212,18 @@ pub fn is_duration(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_and_uninstalling_must_be_asked_for() {
+        assert_eq!(
+            note("Jarvisi, zapiš si, že auto má servis v pátek.").unwrap(),
+            "auto má servis v pátek."
+        );
+        assert_eq!(note("zapiš si"), None);
+        assert_eq!(note("v pátek mám zubaře"), None);
+        assert!(is_uninstall("sundej mi ten Skype"));
+        assert!(!is_uninstall("ukonči Steam"));
+    }
 
     #[test]
     fn volume_direction_is_checked() {

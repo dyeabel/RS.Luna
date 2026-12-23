@@ -31,17 +31,22 @@ cargo run --release -- asistent
 ```
 
 Řekněte **„Jarvisi, kolik je hodin?“**, nebo jen „Jarvisi“ a po pípnutí povel.
+Pak můžete mluvit dál bez oslovení, dokud se nerozloučíte nebo nenastane půl minuty ticha.
 Druhá možnost je držet **pravý Ctrl**, říct větu a pustit. Stiskem Jarvise i přerušíte.
 Bez mikrofonu ho vyzkoušíte s `--text`, bez zvuku s `--potichu`.
 
 ## Oslovení „Jarvisi“
 
 Jarvis poslouchá výchozí mikrofon Windows. Co řeknete, přepíše Hex na tomto
-počítači. Věta bez oslovení se hned zahodí, nikam se neposílá ani neukládá.
+počítači. Věta mimo rozhovor se hned zahodí, nikam se neposílá ani neukládá.
 
-- Bez oslovení stačí odpovědět, když se Jarvis na něco zeptal (nejdéle 10 s,
-  u potvrzení 30 s), a do 8 s po samotném „Jarvisi“. **V té chvíli bere
-  cokoli, co mikrofon zachytí**, i řeč jiných lidí nebo televizi.
+- **Rozhovor** začne oslovením a dál už jméno říkat nemusíte. Skončí po 30 s
+  ticha, slovy „dost“, „stačí“ nebo „to je vše“, nejpozději 10 minut po
+  posledním oslovení. Že trvá, ukazuje jasný zelený kroužek v rohu.
+- **V rozhovoru bere cokoli, co mikrofon zachytí**, i řeč jiných lidí nebo
+  televizi. Dobu ticha změníte nebo rozhovor vypnete v nabídce ikony
+  (`rozhovor_sekund`). Ve hře s profilem je oslovení potřeba vždy.
+- Na otázku Jarvise stačí odpovědět bez oslovení (u potvrzení do 30 s).
 - Poslech vypnete v nabídce ikony nebo přes
   `poslouchat_osloveni = false`. Mikrofon se tím uvolní a zůstane klávesa.
 - Jméno zní nejlépe na začátku věty. „Hej Jarvisi“ a jméno na konci fungují
@@ -99,7 +104,8 @@ V rohu obrazovky je malý ukazatel. Propouští kliknutí a nebere fokus.
 
 | Ukazatel | Stav |
 |---|---|
-| slabý kroužek | připravený, čeká |
+| slabý kroužek | připravený, čeká na oslovení |
+| jasný zelený kroužek s tečkou | rozhovor trvá, mluvte bez oslovení |
 | zelená tečka, „Poslouchám“ | slyšel své jméno nebo držíte klávesu |
 | točící se kruh, „Přemýšlím“ | přepis nebo čekání na odpověď, ukazuje, co slyšel |
 | modré sloupky, „Jarvis“ | mluví |
@@ -140,16 +146,42 @@ Po vyčerpání limitu fungují jen místní povely.
 | aplikace z nabídky Start | „otevři Spotify“ |
 | počítač | „stav systému“ |
 | časovač | „kolik zbývá“, „zruš časovač“ |
+| připomínky | „zítra v osm mi připomeň zubaře“, „jaké mám připomínky“, „zruš připomínku na zubaře“ |
+| co se dělo | „co jsme včera řešili“, „kdy jsem naposledy otevřel Spotify“ |
+| vypnutí a programy | „vypni počítač“, „restartuj počítač“, „odinstaluj Skype“ |
 | poznámky | „přečti poznámky“ |
 | rozhovor | „ticho“, „nová konverzace“, „kolik jsem utratil“ |
 
 Místní model rozumí týmž akcím i jinými slovy a přidává časovač („dej mi vědět
 za dvacet minut“), poznámky („hoď do poznámek…“), výpočty a přesnou hlasitost.
-Časovače ukončením Jarvise zaniknou. Poznámky jsou v `data/poznamky.txt`.
+Poznámky jsou v `data/poznamky.txt`.
 
-Trvalá paměť („zapamatuj si, že…“) přežije i restart počítače.
+S Claudem navíc delší rozhovor, hledání na webu, otevření stránky a příkazy
+PowerShellu.
 
-S Claudem navíc delší rozhovor, hledání na webu a otevření stránky.
+### Připomínky
+
+Rozumí dnům, datům i opakování: „v pátek ve tři“, „24. prosince v osm“, „každý
+pracovní den v sedm“. Když čas chybí, zeptá se. Čas počítá program, ne model.
+
+- Připomínky i časovače přežijí restart. Co mezitím prošlo, ohlásí Jarvis po
+  spuštění. **Vypnutý nebo uspaný počítač neprobudí.**
+- Ohlášená připomínka zůstane i v oznámeních Windows.
+- Aby Jarvis po restartu běžel, zapněte v nabídce ikony **„Spouštět po
+  přihlášení do Windows“**. Poběží bez okna, chyby zapisuje do `data/jarvis.log`.
+
+### Paměť a záznam
+
+Obojí je v místní databázi SQLite `data/jarvis.db` s fulltextovým hledáním.
+
+- **Paměť** („zapamatuj si, že…“) jsou fakta propojená odkazy. K větě se vyberou
+  jen ta, která s ní souvisejí, a fakta s nimi propojená. Celou paměť dostane
+  model, jen dokud má do osmi faktů. Dřívější `data/pamet.txt` se převede sám.
+- **Záznam** drží, co jste řekl, co Jarvis odpověděl, co provedl a co jste mu
+  povolil nebo odmítl. Na jednoduché otázky odpovídá přímo program, na složitější
+  („proč jsme…“) si v něm hledá Claude.
+- Záznam starší než rok se při spuštění smaže (`zaznam_dni`). Vypnete ho
+  v nabídce ikony, celý ho smaže „smaž záznam“.
 
 ### Bezpečnostní pravidla
 
@@ -160,22 +192,31 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 |---|---|
 | běžné aplikace, zvuk, časovače, poznámky | provede hned |
 | editor registru, správa a čištění disku, služby, instalátory, vzdálená plocha, programy jako správce | upozorní, co hrozí, a čeká na „ano“ |
-| hlasitost nad 80 %, mazání z paměti | upozorní a čeká na „ano“ |
-| odinstalátory | nespustí nikdy |
-| příkazy, mazání souborů, vypnutí počítače, zprávy | neumí |
+| hlasitost nad 80 %, mazání z paměti, všech připomínek a záznamu | upozorní a čeká na „ano“ |
+| vypnutí, restart, odinstalace programu | upozorní a čeká na slovo **„potvrzuji“**, „ano“ nestačí |
+| příkaz PowerShellu | ukáže ho celý v okně a čeká na kliknutí na OK |
+| zprávy | neumí |
 
-Jiná odpověď než „ano“ nebo 30 s ticha akci zruší. Rizikové aplikace se poznají
+- **Vypnutí** začne 15 s po potvrzení a cokoli řeknete, ho zastaví. Programy
+  s neuloženou prací ho mohou zdržet, Jarvis je násilím neukončí.
+- **Odinstalace** jen spustí odinstalátor programu, ten se dál ptá sám.
+- **Příkaz** smí navrhnout jen Claude, místní model ne. Běží bez práv správce,
+  nejdéle dvě minuty. Okno varuje, když může mazat nebo měnit systém. Rozhodujete
+  ale vy: příkazu, kterému nerozumíte, dejte Storno.
+
+Jiná odpověď nebo 30 s ticha akci zruší. Rizikové aplikace se poznají
 podle názvu a souboru, takže neznámý nástroj může projít bez otázky.
 
 ### Soukromí a oprávnění
 
-- Zvuk počítač neopouští. Úryvek k přepisu je v dočasné složce a hned se smaže. Claude dostane text věty, dosavadní rozhovor, paměť,
-  název hry v popředí, pokud má profil, a poznámky, když se na ně zeptáte.
-- Paměť je čitelný soubor `data/pamet.txt`. Složka `data` se do gitu neukládá.
+- Zvuk počítač neopouští. Úryvek k přepisu je v dočasné složce a hned se smaže. Claude dostane text věty, dosavadní rozhovor, související fakta z paměti,
+  název hry v popředí, pokud má profil, poznámky, připomínky
+  a části záznamu, když si je k odpovědi vyžádá, a výstup příkazu, který povolíte.
+- Databáze není šifrovaná, přečte ji každý, kdo má přístup k vašemu účtu Windows.
+  Složka `data` se do gitu neukládá.
 - Jakmile Jarvis v rozhovoru hledal
   na webu, ptá se i před otevřením stránky a zápisem do paměti nebo poznámek. Hlídá to
   program, ne model.
-- Jarvis neumí spouštět příkazy, mazat soubory ani posílat zprávy.
 - Rozhovor se po 30 minutách nečinnosti začne znovu.
 - Když Claude otázku odmítne kvůli bezpečnostnímu filtru, automaticky se zkusí
   jiný model Claude (`fallbacks`).

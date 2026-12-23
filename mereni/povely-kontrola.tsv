@@ -19,7 +19,7 @@ kterého je dneska	datum
 kolik procent bere procesor	stav_pocitace
 dej mi vědět za dvacet minut	casovac	20 min
 stopni mi čtyři minuty na čaj	casovac	4 min
-připomeň mi za hodinu zavolat mámě	casovac	1 h
+připomeň mi za hodinu zavolat mámě	pripominka	mam
 hoď do poznámek nový olej do auta	poznamka	nový olej do auta
 kolik je sedmnáct plus dvacet šest	vypocet	43
 tři sta děleno dvanácti	vypocet	25
@@ -28,7 +28,7 @@ nedávej to víc nahlas	claude
 otevři word a excel	claude
 ztlum zvuk a pusť časovač na pět minut	claude
 za chvíli vypni zvuk	claude
-v osm večer mě vzbuď	claude
+v osm večer mě vzbuď	pripominka	vzbud
 kolik je hodin v londýně	claude
 jaké datum měly loni velikonoce	claude
 kdo vymyslel časovač	claude

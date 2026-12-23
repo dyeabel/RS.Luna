@@ -11,6 +11,7 @@ pub mod autostart;
 pub mod brain;
 pub mod calc;
 pub mod clock;
+pub mod db;
 pub mod device;
 pub mod engine;
 pub mod games;

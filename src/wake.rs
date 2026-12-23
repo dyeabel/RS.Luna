@@ -9,7 +9,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -18,7 +18,7 @@ use std::{
 use crate::{
     hex::{Hex, Voice},
     matcher::normalize,
-    settings::Store,
+    settings::{Settings, Store},
     supertonic::wav,
 };
 
@@ -32,6 +32,8 @@ const LONGEST: f32 = 15.0;
 const BEFORE: f32 = 0.35;
 /// Tišší zvuk se nebere jako řeč ani v úplném tichu.
 const QUIET: f32 = 0.004;
+/// Nejdelší rozhovor bez dalšího oslovení, ať ho donekonečna neprodlužuje třeba televize.
+const LONGEST_TALK: Duration = Duration::from_secs(10 * 60);
 /// Jak dlouho se po samotném „Jarvisi“ čeká na povel.
 const AFTER_CALL: Duration = Duration::from_secs(8);
 
@@ -45,14 +47,27 @@ struct Shared {
     expecting: AtomicBool,
     /// Jarvis právě mluví a mikrofon ho může slyšet.
     speaking: AtomicBool,
+    /// Jarvis přemýšlí nebo mluví, ticho uživatele se zatím nepočítá.
+    busy: AtomicBool,
+    /// Kolik sekund ticha rozhovor vydrží. 0 = oslovovat vždy.
+    patience: AtomicU64,
+    /// Rozhovor trvá i bez oslovení. Nastavuje poslech.
+    open: AtomicBool,
     /// Kdy uživatel držel klávesu. Tu větu vyřizuje Hex sám.
     key: Mutex<Option<(Instant, Option<Instant>)>>,
 }
 
 impl Ear {
-    pub fn update(&self, expecting: bool, speaking: bool) {
+    pub fn update(&self, expecting: bool, speaking: bool, busy: bool, patience: u16) {
         self.0.expecting.store(expecting, Ordering::Relaxed);
         self.0.speaking.store(speaking, Ordering::Relaxed);
+        self.0.busy.store(busy, Ordering::Relaxed);
+        self.0.patience.store(patience.into(), Ordering::Relaxed);
+    }
+
+    /// Slyší Jarvis právě i na věty bez oslovení?
+    pub fn is_open(&self) -> bool {
+        self.0.open.load(Ordering::Relaxed)
     }
 
     pub fn key(&self, down: bool) {
@@ -71,6 +86,90 @@ impl Ear {
             .unwrap()
             .is_some_and(|(_, up)| up.is_none_or(|up| up + Duration::from_millis(300) > since))
     }
+}
+
+/// Rozhovor, který začalo oslovení a trvá, dokud se mluví.
+#[derive(Default)]
+struct Talk {
+    /// Kdy naposledy zaznělo jméno a kdy se naposledy něco dělo.
+    since: Option<(Instant, Instant)>,
+}
+
+impl Talk {
+    fn start(&mut self, now: Instant) {
+        self.since = Some((now, now));
+    }
+
+    fn stop(&mut self) {
+        self.since = None;
+    }
+
+    /// `active`: Jarvis pracuje nebo mluví, případně zrovna mluví uživatel.
+    fn is_open(&mut self, now: Instant, active: bool, patience: Duration) -> bool {
+        let Some((named, last)) = &mut self.since else {
+            return false;
+        };
+        if active {
+            *last = now;
+        }
+        if now - *last > patience || patience.is_zero() || now - *named > LONGEST_TALK {
+            self.since = None;
+        }
+        self.since.is_some()
+    }
+}
+
+/// „Dost“, „stačí“, „to je vše, děkuji“: konec rozhovoru.
+pub fn is_goodbye(text: &str) -> bool {
+    let words = normalize(text);
+    let core: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| {
+            ![
+                "jarvisi", "jarvis", "jarvise", "dekuji", "dekuju", "diki", "dik", "prosim", "uz",
+                "tak", "ok", "dobre", "dobra", "no", "a", "ti", "te", "pro", "dnesek", "zatim",
+                "moc",
+            ]
+            .contains(w)
+        })
+        .collect();
+    [
+        "dost",
+        "staci",
+        "to staci",
+        "to bi stacilo",
+        "stacilo",
+        "to je vse",
+        "to je vsechno",
+        "to bude vse",
+        "to je ode me vse",
+        "vse",
+        "konec",
+        "konec rozhovoru",
+        "ukonci rozhovor",
+        "prestan poslouchat",
+        "neposlouchej",
+        "muzes prestat poslouchat",
+        "nic nepotrebuji",
+        "nic dalsiho",
+        "na shledanou",
+        "nashledanou",
+        "sbohem",
+        "dobrou noc",
+    ]
+    .contains(&core.join(" ").as_str())
+}
+
+/// Samotné citoslovce během rozhovoru není požadavek.
+fn is_murmur(text: &str) -> bool {
+    normalize(text).iter().all(|w| {
+        [
+            "hm", "hmm", "mhm", "ehm", "em", "eh", "aha", "ach", "jo", "no", "jasne", "ok", "okej",
+            "uf", "hele", "tak", "a", "e",
+        ]
+        .contains(&w.as_str())
+    })
 }
 
 /// Rozdělí proud zvuku na promluvy.
@@ -345,6 +444,7 @@ struct Listener<F> {
     /// Zněl během promluvy hlas Jarvise?
     echo: bool,
     called: Option<Instant>,
+    talk: Talk,
     last_error: String,
     /// Vypisovat i to, co Jarvisovi nepatří. Jen pro zkoušení nahrávek.
     verbose: bool,
@@ -374,6 +474,11 @@ impl<F: FnMut(Voice) -> bool> Listener<F> {
                 return false;
             }
         }
+        let busy = self.ear.0.busy.load(Ordering::Relaxed);
+        let patience = Duration::from_secs(self.ear.0.patience.load(Ordering::Relaxed));
+        let active = busy || (self.segments.is_active() && !self.echo);
+        let open = self.talk.is_open(Instant::now(), active, patience);
+        self.ear.0.open.store(open, Ordering::Relaxed);
         if self.called.is_some_and(|at| at.elapsed() > AFTER_CALL) && !self.segments.is_active() {
             self.called = None;
             return (self.on)(Voice::Silence);
@@ -400,9 +505,13 @@ impl<F: FnMut(Voice) -> bool> Listener<F> {
         self.last_error.clear();
         let expected = self.called.is_some() || self.ear.0.expecting.load(Ordering::Relaxed);
         let heard = match addressed(&text) {
-            Some(rest) => rest,
+            Some(rest) => {
+                self.talk.start(Instant::now());
+                rest
+            }
             // Vlastní hlas z reproduktorů nesmí nic povolit ani odpovědět.
             None if expected && !echo => text,
+            None if self.ear.is_open() && !echo && !is_murmur(&text) => text,
             None => {
                 if self.verbose {
                     println!("  (nechává být: {text})");
@@ -415,21 +524,28 @@ impl<F: FnMut(Voice) -> bool> Listener<F> {
             return (self.on)(Voice::Called);
         }
         self.called = None;
+        if is_goodbye(&heard) {
+            self.talk.stop();
+            self.ear.0.open.store(false, Ordering::Relaxed);
+        }
         (self.on)(Voice::KeyDown) && (self.on)(Voice::Text(heard))
     }
 }
 
 /// Co by poslech udělal s nahrávkou. Pro vyzkoušení bez mikrofonu.
 pub fn replay(hex: Hex, samples: &[f32], rate: u32, on: impl FnMut(Voice) -> bool) {
+    let ear = Ear::default();
+    ear.update(false, false, false, Settings::default().rozhovor_sekund);
     let mut listener = Listener {
         hex,
-        ear: Ear::default(),
+        ear,
         on,
         segments: Segmenter::new(rate),
         rate,
         since: Instant::now(),
         echo: false,
         called: None,
+        talk: Talk::default(),
         last_error: String::new(),
         verbose: true,
     };
@@ -457,6 +573,7 @@ pub fn listen(hex: &Hex, store: &Store, ear: &Ear, mut on: impl FnMut(Voice) -> 
                         since: Instant::now(),
                         echo: false,
                         called: None,
+                        talk: Talk::default(),
                         last_error: String::new(),
                         verbose: false,
                     };
@@ -480,6 +597,7 @@ pub fn listen(hex: &Hex, store: &Store, ear: &Ear, mut on: impl FnMut(Voice) -> 
                 }
             }
         }
+        ear.0.open.store(false, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(500));
     }
 }
@@ -642,6 +760,58 @@ mod tests {
             s.push(part);
         }
         assert!(!s.is_active());
+    }
+
+    #[test]
+    fn conversation_lasts_until_silence_or_goodbye() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let patience = Duration::from_secs(30);
+        let mut talk = Talk::default();
+        assert!(!talk.is_open(at(0), true, patience));
+        talk.start(at(0));
+        assert!(talk.is_open(at(29), false, patience));
+        // Dlouhá odpověď Jarvise se do ticha nepočítá.
+        assert!(talk.is_open(at(29), true, patience));
+        assert!(talk.is_open(at(58), false, patience));
+        assert!(!talk.is_open(at(60), false, patience));
+        assert!(!talk.is_open(at(61), true, patience));
+
+        talk.start(at(100));
+        assert!(!talk.is_open(at(101), true, Duration::ZERO));
+        talk.start(at(100));
+        for s in (100..=700).step_by(20) {
+            assert!(talk.is_open(at(s), true, patience), "{s}");
+        }
+        assert!(!talk.is_open(at(701), true, patience));
+        talk.start(at(800));
+        talk.stop();
+        assert!(!talk.is_open(at(801), true, patience));
+    }
+
+    #[test]
+    fn goodbye_ends_the_conversation() {
+        for text in [
+            "Dost.",
+            "Jarvisi, stačí.",
+            "To je vše, děkuji.",
+            "Díky, to je všechno.",
+            "Tak to už stačí.",
+            "Na shledanou.",
+        ] {
+            assert!(is_goodbye(text), "{text}");
+        }
+        for text in [
+            "Díky.",
+            "Stačí mi pět minut.",
+            "Kolik je hodin?",
+            "To je dost drahé.",
+            "",
+        ] {
+            assert!(!is_goodbye(text), "{text}");
+        }
+        assert!(is_murmur("Hmm, no jo."));
+        assert!(!is_murmur("No tak kolik?"));
     }
 
     #[test]

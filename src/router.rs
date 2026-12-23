@@ -472,7 +472,9 @@ impl Choice {
             }
             "poznamka" => Action::Note(self.text),
             "poznamky_precti" => Action::SpeakNotes,
-            "zapamatuj" => Action::Remember(self.text),
+            "zapamatuj" => Action::Remember(self.text, Vec::new()),
+            // „Zapiš si, že v pátek…“ je poznámka, i když je v ní den.
+            "pripominka" if guard::note(heard).is_some() => Action::Note(guard::note(heard)?),
             "pripominka" => {
                 let when::Found::At(when) = when::find(heard, Now::local(), false).0 else {
                     return None;
@@ -486,7 +488,8 @@ impl Choice {
             "pripominky_precti" => Action::SpeakReminders,
             "vypni_pocitac" if guard::is_closing(heard) => Action::Power(Power::Shutdown),
             "restartuj_pocitac" => Action::Power(Power::Restart),
-            "odinstaluj" => Action::Uninstall(self.text),
+            // „Ukonči Steam“ není žádost o odinstalaci.
+            "odinstaluj" if guard::is_uninstall(heard) => Action::Uninstall(self.text),
             "casovac_zrus" => Action::CancelTimers,
             "casovac_stav" => Action::TimerStatus,
             "vypocet" => return crate::calc::answer(&self.text).map(Local::Say),

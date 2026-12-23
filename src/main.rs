@@ -8,6 +8,8 @@ use jarvis::{
     assistant::{Assistant, read_lines, read_voice},
     autostart,
     brain::{self, Brain},
+    clock::Now,
+    db::{self, Db},
     device,
     games::Games,
     hex::{Hex, Voice},
@@ -16,12 +18,10 @@ use jarvis::{
     memory::Memory,
     notes::Notes,
     profile::Profile,
-    reminders::Reminders,
     router::{Router, Talk},
     settings::Store,
     speech::{self, Speaker},
     spending::Spending,
-    timers::Timers,
     tools::Tools,
     tray,
     wake::{self, Ear},
@@ -105,7 +105,7 @@ struct Assist {
 /// Spustí asistenta znovu bez okna konzole. Programy, které volá, pak okno také neukážou.
 fn start_hidden(args: &Assist) -> Result<()> {
     std::fs::create_dir_all(&args.data)?;
-    // Jen chyby: co uživatel říká, se na disk nezapisuje.
+    // Jen chyby. Co se dělo, je v databázi a jde to vypnout.
     let log = std::fs::File::create(args.data.join("jarvis.log"))?;
     let mut command = std::process::Command::new(std::env::current_exe()?);
     command
@@ -137,14 +137,21 @@ fn main() -> Result<()> {
     match Cli::parse().command {
         Cmd::Asistent(args) => assistant(args)?,
         Cmd::Model { data } => {
-            let router = Router::new(Store::open(&data.join("nastaveni.toml"))?, || false);
-            let talk = Talk {
-                history: Vec::new(),
-                facts: Memory::open(data.join("pamet.txt"))?.facts(),
-            };
+            let store = Store::open(&data.join("nastaveni.toml"))?;
+            let router = Router::new(store.clone(), || false);
+            let db = Db::open(&data.join("jarvis.db"), store)?;
+            let memory = Memory::new(db.clone())?;
             tokio::runtime::Runtime::new()?.block_on(async {
                 for line in std::io::stdin().lines() {
                     let line = line?;
+                    if db::is_recall(&line) {
+                        println!("{line}\t{:?}", db.recall(&line, Now::local())?);
+                        continue;
+                    }
+                    let talk = Talk {
+                        facts: memory.relevant(&line)?,
+                        ..Talk::default()
+                    };
                     println!("{line}\t{:?}", router.decide(&line, &talk).await);
                 }
                 anyhow::Ok(())
@@ -203,15 +210,13 @@ fn assistant(args: Assist) -> Result<()> {
     #[cfg(windows)]
     let startup = autostart::command(&args.data, &args.profily)?;
     let store = Store::open(&args.data.join("nastaveni.toml"))?;
-    let memory = Memory::open(args.data.join("pamet.txt"))?;
     let spending = Spending::open(args.data.join("utrata.json"))?;
     let tools = Arc::new(Tools::new(
         Box::new(device::Windows),
-        memory,
         Notes::new(args.data.join("poznamky.txt")),
-        Timers::open(args.data.join("casovace.json"))?,
-        Reminders::open(args.data.join("pripominky.json"))?,
-    ));
+        Db::open(&args.data.join("jarvis.db"), store.clone())?,
+    )?);
+    tools.memory.import(&args.data.join("pamet.txt"))?;
     let apps = Arc::clone(&tools);
     std::thread::spawn(move || apps.load_apps());
 

@@ -44,6 +44,8 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 enum Command {
     NewConversation,
     ToggleWake,
+    Conversation(u16),
+    ToggleLog,
     ToggleVoice,
     Voice(&'static str),
     Speed(f64),
@@ -103,6 +105,17 @@ fn menu(s: &Settings, spent: f64, phase: &str, games: &str, startup: bool) -> Ve
             "Poslouchat na „Jarvisi“",
             s.poslouchat_osloveni,
             Command::ToggleWake,
+        ),
+        sub(
+            "Poslouchat dál bez oslovení",
+            [
+                ("Ne, vždy oslovit", 0),
+                ("15 sekund ticha", 15),
+                ("30 sekund ticha", 30),
+                ("1 minutu ticha", 60),
+            ]
+            .map(|(text, v)| entry(text, s.rozhovor_sekund == v, Command::Conversation(v)))
+            .into(),
         ),
         entry("Hlasové odpovědi", s.hlas, Command::ToggleVoice),
         sub(
@@ -190,6 +203,7 @@ fn menu(s: &Settings, spent: f64, phase: &str, games: &str, startup: bool) -> Ve
             .into(),
         ),
         Item::Line,
+        entry("Zapisovat, co se dělo", s.zaznam, Command::ToggleLog),
         entry(
             "Spouštět po přihlášení do Windows",
             startup,
@@ -215,6 +229,8 @@ fn apply(command: &Command, s: &mut Settings) {
     match command {
         Command::ToggleVoice => s.hlas = !s.hlas,
         Command::ToggleWake => s.poslouchat_osloveni = !s.poslouchat_osloveni,
+        Command::ToggleLog => s.zaznam = !s.zaznam,
+        Command::Conversation(v) => s.rozhovor_sekund = *v,
         Command::Voice(name) => s.hlas_jmeno = (*name).into(),
         Command::Speed(v) => s.rychlost_reci = *v,
         Command::Key(key) => s.klavesa = (*key).into(),
@@ -547,6 +563,7 @@ mod tests {
             match command {
                 Command::ToggleVoice
                 | Command::ToggleWake
+                | Command::ToggleLog
                 | Command::ToggleHud
                 | Command::ToggleText
                 | Command::ToggleModel

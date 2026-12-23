@@ -55,6 +55,7 @@ pub const WINDOWS_VOICE: &str = "Jakub";
 pub struct Settings {
     pub klavesa: String,
     pub poslouchat_osloveni: bool,
+    pub rozhovor_sekund: u16,
     pub hlas: bool,
     pub hlas_jmeno: String,
     pub hlas_slozka: String,
@@ -67,6 +68,8 @@ pub struct Settings {
     pub osloveni: String,
     pub model: String,
     pub limit_mesicne: f64,
+    pub zaznam: bool,
+    pub zaznam_dni: u16,
     pub mistni_model: bool,
     pub mistni_model_odpovida: bool,
     pub mistni_model_server: String,
@@ -81,6 +84,7 @@ impl Default for Settings {
         Self {
             klavesa: "RCtrl".into(),
             poslouchat_osloveni: true,
+            rozhovor_sekund: 30,
             hlas: true,
             hlas_jmeno: WINDOWS_VOICE.into(),
             hlas_slozka: String::new(),
@@ -93,6 +97,8 @@ impl Default for Settings {
             osloveni: "pane".into(),
             model: "claude-opus-5-6".into(),
             limit_mesicne: 20.0,
+            zaznam: true,
+            zaznam_dni: 365,
             mistni_model: true,
             mistni_model_odpovida: true,
             mistni_model_server: String::new(),
@@ -137,6 +143,10 @@ impl Settings {
             (0.5..=3.0).contains(&s.hud_velikost),
             "hud_velikost musí být 0.5 až 3"
         );
+        ensure!(
+            s.rozhovor_sekund <= 600,
+            "rozhovor_sekund musí být 0 až 600"
+        );
         ensure!(!s.model.trim().is_empty(), "model nesmí být prázdný");
         ensure!(
             (0.0..=10_000.0).contains(&s.limit_mesicne),
@@ -179,6 +189,8 @@ impl Settings {
 klavesa = {}
 # Poslouchat na oslovení „Jarvisi“; false = mluvit jen s podrženou klávesou
 poslouchat_osloveni = {}
+# Kolik sekund ticha po oslovení ještě poslouchat bez „Jarvisi“, 0 = oslovit vždy
+rozhovor_sekund = {}
 
 # Číst odpovědi nahlas
 hlas = {}
@@ -206,6 +218,11 @@ model = {}
 # Nejvyšší útrata za Claude v dolarech za měsíc, 0 = bez limitu
 limit_mesicne = {:?}
 
+# Zapisovat, co jste řekl a co Jarvis udělal, do data/jarvis.db v tomto počítači
+zaznam = {}
+# Po kolika dnech se starší záznam při spuštění smaže, 0 = nikdy
+zaznam_dni = {}
+
 # Místní model pro volně řečené povely; bez vyplněných cest se nepoužije
 mistni_model = {}
 # Na otázky odpovídá místní model a Claude jen to, na co nestačí; false = na otázky vždy Claude
@@ -223,6 +240,7 @@ herni_povely = {}
 ",
             text(&self.klavesa),
             self.poslouchat_osloveni,
+            self.rozhovor_sekund,
             self.hlas,
             text(&self.hlas_jmeno),
             text(&self.hlas_slozka),
@@ -235,6 +253,8 @@ herni_povely = {}
             text(&self.osloveni),
             text(&self.model),
             self.limit_mesicne,
+            self.zaznam,
+            self.zaznam_dni,
             self.mistni_model,
             self.mistni_model_odpovida,
             text(&self.mistni_model_server),

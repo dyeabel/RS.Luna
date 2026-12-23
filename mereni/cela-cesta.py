@@ -6,7 +6,9 @@ import pathlib, re, subprocess, sys, time, unicodedata
 
 NAMES = {"hlasitost_nahoru": "Do(Volume(Up))", "hlasitost_dolu": "Do(Volume(Down))", "zvuk_vypnout": "Do(Volume(Mute))",
          "zvuk_zapnout": "Do(Volume(Unmute))", "prehravani": "Do(Media(PlayPause))", "dalsi": "Do(Media(Next))",
-         "predchozi": "Do(Media(Previous))", "stav_pocitace": "Do(SystemStatus)"}
+         "predchozi": "Do(Media(Previous))", "stav_pocitace": "Do(SystemStatus)",
+         "pripominky_precti": "Do(SpeakReminders)", "vypni_pocitac": "Do(Power(Shutdown))",
+         "restartuj_pocitac": "Do(Power(Restart))"}
 UNITS = {"s": 1, "min": 60, "h": 3600}
 
 
@@ -25,6 +27,8 @@ def correct(action, want, got):
     if action in NAMES: return got == f"Some({NAMES[action]})"
     if action == "otevri": return got.startswith("Some(Do(OpenApp(") and plain(want) in plain(got)
     if action == "poznamka": return got.startswith("Some(Do(Note(") and plain(want) in plain(got)
+    if action == "pripominka": return got.startswith("Some(Do(Remind {") and plain(want) in plain(got)
+    if action == "odinstaluj": return got.startswith("Some(Do(Uninstall(") and plain(want) in plain(got)
     if action == "hlasitost_nastav": return got == f"Some(Do(Volume(Set({want}))))"
     if action == "casovac":
         n, unit = want.split(); return f"Timer {{ seconds: {int(n) * UNITS[unit]}," in got

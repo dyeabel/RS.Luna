@@ -95,6 +95,8 @@ pub struct Brain {
     messages: Vec<BetaMessageParam>,
     /// V rozhovoru je text z webu, takže citlivější akce potřebují svolení.
     untrusted: bool,
+    /// Fakta z paměti, která už v tomto rozhovoru zazněla.
+    told: Vec<String>,
     last_used: Instant,
     interrupted: bool,
     /// Hra v popředí, aby Claude věděl, na co se uživatel ptá.
@@ -116,6 +118,7 @@ impl Brain {
             system: String::new(),
             messages: Vec::new(),
             untrusted: false,
+            told: Vec::new(),
             last_used: Instant::now(),
             interrupted: false,
             game: None,
@@ -127,8 +130,6 @@ impl Brain {
     }
 
     pub fn reset(&mut self) {
-        // Paměť se vkládá jen na začátku rozhovoru, aby se neměnil začátek uložený v cache.
-        let facts = self.tools.memory.facts();
         let settings = self.store.get();
         self.female = settings.is_female();
         self.system = PERSONA.to_string();
@@ -138,12 +139,9 @@ impl Brain {
         if !settings.osloveni.trim().is_empty() {
             self.system += &format!("\n\nUživatele občas oslov „{}“.", settings.osloveni.trim());
         }
-        if !facts.is_empty() {
-            self.system += "\n\nCo si o uživateli pamatuješ:\n";
-            for fact in facts {
-                self.system += &format!("- {fact}\n");
-            }
-        }
+        self.system += "\n\nCo si o uživateli pamatuješ a souvisí to s jeho větou, dostaneš \
+                        v hranatých závorkách. Zbytek paměti najdeš nástrojem search_memory.";
+        self.told.clear();
         self.model = settings.model;
         self.messages.clear();
         self.untrusted = false;
@@ -180,6 +178,18 @@ impl Brain {
         for (question, answer) in &self.missed {
             note += &format!(" Mezitím místní model na „{question}“ odpověděl „{answer}“.");
         }
+        // Jen fakta k věci, a každé jednou za rozhovor.
+        let facts = self.tools.memory.relevant(text).unwrap_or_else(|e| {
+            eprintln!("! paměť: {e:#}");
+            Vec::new()
+        });
+        let facts: Vec<_> = facts
+            .into_iter()
+            .filter(|f| !self.told.contains(f))
+            .collect();
+        if !facts.is_empty() {
+            note += &format!(" Z paměti: {}", facts.join(" | "));
+        }
         if self.interrupted {
             note += " Předchozí odpověď uživatel přerušil.";
         }
@@ -192,7 +202,11 @@ impl Brain {
 
         for _ in 0..MAX_STEPS {
             let mut reply = self.request(&turn, events).await?;
-            self.untrusted |= reply.content.iter().any(|b| b.kind() == "server_tool_use");
+            // V záznamu mohou být odpovědi opsané z webu.
+            self.untrusted |= reply.content.iter().any(|b| {
+                b.kind() == "server_tool_use"
+                    || matches!(b, BetaContentBlock::ToolUse(t) if t.name == "search_history")
+            });
             clean(&mut reply);
 
             match &reply.stop_reason {
@@ -211,6 +225,7 @@ impl Brain {
                         turn.push(reply.into());
                         self.messages.append(&mut turn);
                         self.missed.clear();
+                        self.told.extend(facts);
                     }
                     self.last_used = Instant::now();
                     return Ok(());
@@ -342,7 +357,7 @@ impl Brain {
         }
         let _ = events.send(Event::Working("Pracuji"));
         let tools = Arc::clone(&self.tools);
-        match tokio::task::spawn_blocking(move || tools.run(&action)).await {
+        match tokio::task::spawn_blocking(move || tools.run_for("akce Clauda", &action)).await {
             Ok(Ok(result)) => call.result(result),
             Ok(Err(e)) => call.error_result(format!("{e:#}")),
             Err(_) => call.error_result("nástroj selhal"),

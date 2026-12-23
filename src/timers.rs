@@ -1,14 +1,11 @@
-//! Časovače. Jsou v souboru, takže doběhnou i po restartu.
+//! Časovače. Jsou v databázi, takže doběhnou i po restartu.
 
-use std::{path::PathBuf, sync::Mutex};
+use std::sync::Mutex;
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    clock::Now,
-    reminders::{load, save},
-};
+use crate::{clock::Now, db::Db};
 
 const MAX: usize = 20;
 const LONGEST: u32 = 24 * 3600;
@@ -21,22 +18,24 @@ struct Timer {
     label: String,
 }
 
+const TABLE: &str = "casovace";
+
 pub struct Timers {
-    path: PathBuf,
+    db: Db,
     list: Mutex<Vec<Timer>>,
 }
 
 impl Timers {
-    pub fn open(path: PathBuf) -> Result<Self> {
+    pub fn open(db: Db) -> Result<Self> {
         Ok(Self {
-            list: Mutex::new(load(&path)?),
-            path,
+            list: Mutex::new(db.load(TABLE)?),
+            db,
         })
     }
 
     /// Nezapsaný časovač pořád běží, jen by nepřežil restart.
     fn store(&self, timers: &[Timer]) {
-        if let Err(e) = save(&self.path, timers) {
+        if let Err(e) = self.db.save(TABLE, timers) {
             eprintln!("! časovače nejdou uložit: {e:#}");
         }
     }
@@ -139,6 +138,7 @@ fn spoken(seconds: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Store;
 
     #[test]
     fn durations_sound_right() {
@@ -149,16 +149,15 @@ mod tests {
 
     #[test]
     fn runs_out_once() {
-        let path =
-            std::env::temp_dir().join(format!("jarvis-casovace-{}.json", std::process::id()));
-        let timers = Timers::open(path.clone()).unwrap();
+        let db = Db::in_memory(Store::in_memory());
+        let timers = Timers::open(db.clone()).unwrap();
         assert!(timers.set(0, "").is_err());
         assert!(timers.set(LONGEST + 1, "").is_err());
         timers.set(60, "vypnout troubu.").unwrap();
         timers.set(600, "").unwrap();
         assert!(timers.due().is_empty());
         assert!(timers.remaining().contains("1 minutu") || timers.remaining().contains("59"));
-        let timers = Timers::open(path.clone()).unwrap();
+        let timers = Timers::open(db.clone()).unwrap();
         timers.list.lock().unwrap()[0].ends = Now::local().stamp();
         assert_eq!(
             timers.due(),
@@ -167,6 +166,5 @@ mod tests {
         assert!(timers.due().is_empty());
         assert_eq!(timers.cancel(), "Časovač je zrušený.");
         assert!(timers.remaining().contains("neběží"));
-        std::fs::remove_file(path).unwrap();
     }
 }

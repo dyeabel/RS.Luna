@@ -1,104 +1,263 @@
-//! Trvalá paměť: jeden fakt na řádek v obyčejném textovém souboru.
+//! Trvalá paměť: fakta o uživateli v databázi, propojená odkazy.
+//!
+//! Do rozhovoru se nedává celá. K otázce se vyberou fakta, která s ní sdílejí slova,
+//! a k nim fakta propojená. Z „co koupit Petře“ se tak přes „Petra je moje sestra“ dojde
+//! i k „sestra má ráda orchideje“.
 
-use std::{fs, path::PathBuf, sync::Mutex};
+use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
+use rusqlite::{Connection, OptionalExtension, params};
 
-const MAX_FACTS: usize = 200;
+use crate::{
+    clock::Now,
+    db::{Db, stems},
+    matcher::normalize,
+};
+
+const MAX_FACTS: i64 = 5000;
 const MAX_LENGTH: usize = 300;
+/// Tak malá paměť se dá celá, vybírat z ní by jen něco vynechalo.
+const SMALL: usize = 8;
+/// Kolik faktů se vybere podle slov a kolik jich k nim přibude přes odkazy.
+const MATCHED: usize = 6;
+const LINKED: usize = 6;
+/// Kolik odkazů dostane nový fakt sám podle společných slov.
+const AUTO_LINKS: usize = 4;
+/// Kolik jich ukázat, když se uživatel ptá na celou paměť.
+const ALL: usize = 60;
 
-pub struct Memory {
-    path: PathBuf,
-    facts: Mutex<Vec<String>>,
-}
+pub struct Memory(Db);
 
 impl Memory {
-    pub fn open(path: PathBuf) -> Result<Self> {
-        let facts = match fs::read_to_string(&path) {
-            Ok(text) => text
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(Into::into)
-                .collect(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+    pub fn new(db: Db) -> Result<Self> {
+        db.lock().execute_batch(
+            "PRAGMA foreign_keys=ON;
+             CREATE TABLE IF NOT EXISTS facts(
+                 id INTEGER PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL UNIQUE);
+             CREATE TABLE IF NOT EXISTS links(
+                 a INTEGER NOT NULL REFERENCES facts(id) ON DELETE CASCADE,
+                 b INTEGER NOT NULL REFERENCES facts(id) ON DELETE CASCADE,
+                 PRIMARY KEY(a, b)) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS links_b ON links(b);
+             CREATE VIRTUAL TABLE IF NOT EXISTS fact_words USING fts5(
+                 text, content='facts', content_rowid='id',
+                 tokenize='unicode61 remove_diacritics 2');
+             CREATE TRIGGER IF NOT EXISTS facts_added AFTER INSERT ON facts BEGIN
+                 INSERT INTO fact_words(rowid, text) VALUES (new.id, new.text);
+             END;
+             CREATE TRIGGER IF NOT EXISTS facts_removed AFTER DELETE ON facts BEGIN
+                 INSERT INTO fact_words(fact_words, rowid, text)
+                 VALUES ('delete', old.id, old.text);
+             END;
+             INSERT INTO fact_words(fact_words, rank) VALUES ('secure-delete', 1);",
+        )?;
+        Ok(Self(db))
+    }
+
+    /// Převezme paměť z textového souboru starší verze a soubor odloží.
+    pub fn import(&self, path: &Path) -> Result<()> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(e).with_context(|| format!("paměť {}", path.display())),
         };
-        Ok(Self {
-            path,
-            facts: Mutex::new(facts),
-        })
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            self.remember(line, &[])
+                .with_context(|| format!("převod paměti, „{line}“"))?;
+        }
+        std::fs::rename(path, path.with_extension("prevedeno.txt"))?;
+        Ok(())
     }
 
-    pub fn facts(&self) -> Vec<String> {
-        self.facts.lock().unwrap().clone()
+    /// Všechna fakta, nejstarší první.
+    pub fn facts(&self) -> Result<Vec<String>> {
+        let db = self.0.lock();
+        let mut select = db.prepare_cached("SELECT text FROM facts ORDER BY id")?;
+        let rows = select.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    pub fn remember(&self, fact: &str) -> Result<()> {
-        // Nový řádek by z jednoho faktu udělal dva.
+    /// Zapamatuje si fakt a propojí ho s těmi, se kterými sdílí slova, a s `related`.
+    pub fn remember(&self, fact: &str, related: &[String]) -> Result<()> {
         let fact = fact.split_whitespace().collect::<Vec<_>>().join(" ");
         ensure!(!fact.is_empty(), "není co si pamatovat");
         ensure!(
             fact.chars().count() <= MAX_LENGTH,
             "příliš dlouhé, nejvýš {MAX_LENGTH} znaků"
         );
-        let mut facts = self.facts.lock().unwrap();
-        if facts.contains(&fact) {
-            return Ok(());
+        let mut db = self.0.lock();
+        let db = db.transaction()?;
+        let count: i64 = db.query_row("SELECT count(*) FROM facts", [], |r| r.get(0))?;
+        ensure!(count < MAX_FACTS, "paměť je plná");
+        let mut linked = matching(&db, &fact, AUTO_LINKS)?;
+        for other in related {
+            linked.extend(find(&db, other)?);
         }
-        ensure!(facts.len() < MAX_FACTS, "paměť je plná");
-        let mut next = facts.clone();
-        next.push(fact);
-        self.save(&next)?;
-        *facts = next;
+        db.execute(
+            "INSERT OR IGNORE INTO facts(at, text) VALUES (?1, ?2)",
+            params![Now::local().stamp(), fact],
+        )?;
+        let id = find(&db, &fact)?.context("fakt se neuložil")?;
+        for other in linked.into_iter().filter(|other| *other != id) {
+            db.execute(
+                "INSERT OR IGNORE INTO links(a, b) VALUES (?1, ?2)",
+                [id.min(other), id.max(other)],
+            )?;
+        }
+        db.commit()?;
         Ok(())
     }
 
     /// Smaže fakt podle přesného znění.
     pub fn forget(&self, fact: &str) -> Result<()> {
-        let mut facts = self.facts.lock().unwrap();
-        let next: Vec<_> = facts
-            .iter()
-            .filter(|f| f.as_str() != fact.trim())
-            .cloned()
-            .collect();
-        ensure!(next.len() < facts.len(), "takový fakt v paměti není");
-        self.save(&next)?;
-        *facts = next;
+        let removed = self
+            .0
+            .lock()
+            .execute("DELETE FROM facts WHERE text = ?1", [fact.trim()])?;
+        ensure!(removed > 0, "takový fakt v paměti není");
         Ok(())
     }
 
-    /// Zápis přes dočasný soubor, aby pád uprostřed paměť nepoškodil.
-    fn save(&self, facts: &[String]) -> Result<()> {
-        if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir)?;
+    /// Fakta, která s větou souvisejí: napřed podle slov, potom přes odkazy.
+    pub fn relevant(&self, text: &str) -> Result<Vec<String>> {
+        let mut all = self.facts()?;
+        if all.len() <= SMALL {
+            return Ok(all);
         }
-        let tmp = self.path.with_extension("tmp");
-        fs::write(&tmp, facts.join("\n") + "\n")?;
-        fs::rename(&tmp, &self.path)?;
-        Ok(())
+        if is_about_memory(text) {
+            // Nejnovější jsou nejspíš nejdůležitější.
+            return Ok(all.split_off(all.len().saturating_sub(ALL)));
+        }
+        self.search(text)
     }
+
+    pub fn search(&self, text: &str) -> Result<Vec<String>> {
+        let db = self.0.lock();
+        let mut ids = matching(&db, text, MATCHED)?;
+        let direct = ids.len();
+        let mut select = db.prepare_cached(
+            "SELECT b FROM links WHERE a = ?1 UNION SELECT a FROM links WHERE b = ?1",
+        )?;
+        'all: for i in 0..direct {
+            let linked = select.query_map([ids[i]], |r| r.get(0))?;
+            for id in linked.collect::<Result<Vec<i64>, _>>()? {
+                if ids.len() >= direct + LINKED {
+                    break 'all;
+                }
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        let mut select = db.prepare_cached("SELECT text FROM facts WHERE id = ?1")?;
+        ids.iter()
+            .map(|id| Ok(select.query_row([id], |r| r.get(0))?))
+            .collect()
+    }
+}
+
+fn find(db: &Connection, fact: &str) -> Result<Option<i64>> {
+    Ok(db
+        .query_row("SELECT id FROM facts WHERE text = ?1", [fact.trim()], |r| {
+            r.get(0)
+        })
+        .optional()?)
+}
+
+/// Fakta se společnými slovy, nejpodobnější první.
+fn matching(db: &Connection, text: &str, limit: usize) -> Result<Vec<i64>> {
+    let stems = stems(text);
+    if stems.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut select = db.prepare_cached(
+        "SELECT rowid FROM fact_words WHERE fact_words MATCH ?1 ORDER BY rank LIMIT ?2",
+    )?;
+    let rows = select.query_map(params![stems.join(" OR "), limit as i64], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// „Co si o mně pamatuješ?“
+fn is_about_memory(text: &str) -> bool {
+    let words = normalize(text);
+    let has = |w: &str| words.iter().any(|x| x == w);
+    has("pamatujes") || (has("vis") && has("mne"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::Store;
+
+    fn memory() -> Memory {
+        Memory::new(Db::in_memory(Store::in_memory())).unwrap()
+    }
 
     #[test]
-    fn survives_restart() {
-        let dir = std::env::temp_dir().join(format!("jarvis-pamet-{}", std::process::id()));
-        let path = dir.join("pamet.txt");
-        let m = Memory::open(path.clone()).unwrap();
-        m.remember("Kávu piju\n bez cukru").unwrap();
-        m.remember("Kávu piju bez cukru").unwrap();
-        m.remember("Pes se jmenuje Rex").unwrap();
-        assert!(m.remember("  ").is_err());
-
-        let m = Memory::open(path).unwrap();
-        assert_eq!(m.facts(), ["Kávu piju bez cukru", "Pes se jmenuje Rex"]);
+    fn remembers_once_and_forgets_exactly() {
+        let m = memory();
+        m.remember("Kávu piju\n bez cukru", &[]).unwrap();
+        m.remember("Kávu piju bez cukru", &[]).unwrap();
+        m.remember("Pes se jmenuje Rex", &[]).unwrap();
+        assert!(m.remember("  ", &[]).is_err());
+        let both = ["Kávu piju bez cukru", "Pes se jmenuje Rex"];
+        assert_eq!(m.facts().unwrap(), both);
+        // Malá paměť se dá celá.
+        assert_eq!(m.relevant("kolik je hodin").unwrap(), both);
         m.forget("Pes se jmenuje Rex").unwrap();
         assert!(m.forget("Pes se jmenuje Rex").is_err());
-        assert_eq!(m.facts().len(), 1);
-        fs::remove_dir_all(dir).unwrap();
+        assert_eq!(m.facts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn only_related_facts_are_chosen_and_links_are_followed() {
+        let m = memory();
+        for fact in [
+            "Kávu pije bez cukru.",
+            "Pracuje jako účetní v Brně.",
+            "Auto má v servisu u Nováka.",
+            "Petra je jeho sestra.",
+            "Sestra má ráda orchideje.",
+            "Pes se jmenuje Rex.",
+            "Hraje na kytaru.",
+            "Nejí houby.",
+            "Do práce jezdí vlakem.",
+        ] {
+            m.remember(fact, &[]).unwrap();
+        }
+        let about = |q: &str| m.relevant(q).unwrap();
+        assert_eq!(
+            about("Co mám koupit Petře k narozeninám?"),
+            ["Petra je jeho sestra.", "Sestra má ráda orchideje."]
+        );
+        assert_eq!(about("Chci kávu"), ["Kávu pije bez cukru."]);
+        assert!(about("Kolik je hodin?").is_empty());
+        assert_eq!(about("Co si o mně pamatuješ?").len(), 9);
+
+        // Odkaz, který ze slov poznat nejde.
+        m.remember(
+            "V pondělí nemůže řídit.",
+            &["Auto má v servisu u Nováka.".into()],
+        )
+        .unwrap();
+        assert!(about("Jak je na tom auto?").contains(&"V pondělí nemůže řídit.".to_string()));
+        // Se zapomenutým faktem zmizí i odkazy.
+        m.forget("Auto má v servisu u Nováka.").unwrap();
+        assert!(about("Jak je na tom auto?").is_empty());
+    }
+
+    #[test]
+    fn old_text_file_is_taken_over_once() {
+        let dir = std::env::temp_dir().join(format!("jarvis-pamet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pamet.txt");
+        std::fs::write(&path, "Pes je Rex\n\nNejí houby\n").unwrap();
+        let m = memory();
+        m.import(&path).unwrap();
+        m.import(&path).unwrap();
+        assert_eq!(m.facts().unwrap(), ["Pes je Rex", "Nejí houby"]);
+        assert!(!path.exists() && dir.join("pamet.prevedeno.txt").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

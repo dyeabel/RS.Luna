@@ -47,11 +47,16 @@ impl Corner {
     }
 }
 
+/// Hlas dodávaný s Windows. Ostatní názvy patří hlasům Supertonic.
+pub const WINDOWS_VOICE: &str = "Jakub";
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub klavesa: String,
     pub hlas: bool,
+    pub hlas_jmeno: String,
+    pub hlas_slozka: String,
     pub rychlost_reci: f64,
     pub vyska_hlasu: f64,
     pub hud: bool,
@@ -74,6 +79,8 @@ impl Default for Settings {
         Self {
             klavesa: "RCtrl".into(),
             hlas: true,
+            hlas_jmeno: WINDOWS_VOICE.into(),
+            hlas_slozka: String::new(),
             rychlost_reci: 1.15,
             vyska_hlasu: 0.9,
             hud: true,
@@ -105,6 +112,11 @@ impl Settings {
             (0.5..=3.0).contains(&s.rychlost_reci),
             "rychlost_reci musí být 0.5 až 3"
         );
+        let supertonic = matches!(s.hlas_jmeno.as_bytes(), [b'M' | b'F', b'1'..=b'5']);
+        ensure!(
+            supertonic || s.hlas_jmeno == WINDOWS_VOICE,
+            "hlas_jmeno musí být Jakub, M1 až M5 nebo F1 až F5"
+        );
         ensure!(
             (0.0..=2.0).contains(&s.vyska_hlasu),
             "vyska_hlasu musí být 0 až 2"
@@ -125,6 +137,11 @@ impl Settings {
         Ok(s)
     }
 
+    /// Mluví Jarvis ženským hlasem?
+    pub fn is_female(&self) -> bool {
+        self.hlas_jmeno.starts_with('F')
+    }
+
     fn to_toml(&self) -> String {
         let text = |s: &str| toml::Value::String(s.into()).to_string();
         format!(
@@ -136,9 +153,13 @@ klavesa = {}
 
 # Číst odpovědi nahlas
 hlas = {}
+# Jakub je hlas z Windows, M1 až M5 a F1 až F5 jsou hlasy Supertonic 3
+hlas_jmeno = {}
+# Složka Supertonic 3 s onnx, voice_styles a onnxruntime.dll
+hlas_slozka = {}
 # 1.0 je běžná rychlost
 rychlost_reci = {:?}
-# 1.0 je běžná výška, nižší číslo znamená hlubší hlas
+# 1.0 je běžná výška, nižší číslo znamená hlubší hlas (jen Jakub)
 vyska_hlasu = {:?}
 
 # Ukazatel stavu na obrazovce
@@ -171,6 +192,8 @@ herni_povely = {}
 ",
             text(&self.klavesa),
             self.hlas,
+            text(&self.hlas_jmeno),
+            text(&self.hlas_slozka),
             self.rychlost_reci,
             self.vyska_hlasu,
             self.hud,
@@ -309,6 +332,7 @@ mod tests {
             "hud_velikost = 90",
             "hlsa = true",
             "hud_umisteni = \"uprostred\"",
+            "hlas_jmeno = \"M6\"",
         ] {
             assert!(Settings::parse(text).is_err(), "{text}");
         }

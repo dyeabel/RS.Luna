@@ -26,6 +26,8 @@ pub mod router;
 pub mod settings;
 pub mod speech;
 pub mod spending;
+pub mod spoken;
+pub mod supertonic;
 pub mod timers;
 pub mod tools;
 #[cfg(windows)]

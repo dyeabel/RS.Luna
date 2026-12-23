@@ -89,6 +89,8 @@ pub struct Brain {
     interrupted: bool,
     /// Hra v popředí, aby Claude věděl, na co se uživatel ptá.
     pub game: Option<String>,
+    /// Rod, ve kterém o sobě Jarvis v tomto rozhovoru mluví.
+    female: bool,
 }
 
 impl Brain {
@@ -105,6 +107,7 @@ impl Brain {
             last_used: Instant::now(),
             interrupted: false,
             game: None,
+            female: false,
         };
         brain.reset();
         brain
@@ -114,8 +117,11 @@ impl Brain {
         // Paměť se vkládá jen na začátku rozhovoru, aby se neměnil začátek uložený v cache.
         let facts = self.tools.memory.facts();
         let settings = self.store.get();
-        self.model = settings.model;
+        self.female = settings.is_female();
         self.system = PERSONA.to_string();
+        if self.female {
+            self.system += "\n\nMáš ženský hlas, mluv o sobě v ženském rodě.";
+        }
         if !settings.osloveni.trim().is_empty() {
             self.system += &format!("\n\nUživatele občas oslov „{}“.", settings.osloveni.trim());
         }
@@ -125,6 +131,7 @@ impl Brain {
                 self.system += &format!("- {fact}\n");
             }
         }
+        self.model = settings.model;
         self.messages.clear();
         self.untrusted = false;
         self.interrupted = false;
@@ -149,6 +156,13 @@ impl Brain {
         let mut note = String::new();
         if let Some(game) = &self.game {
             note += &format!(" Uživatel právě hraje {game}.");
+        }
+        // Začátek rozhovoru se měnit nesmí, změna hlasu se proto oznámí ve zprávě.
+        let female = self.store.get().is_female();
+        if female != self.female {
+            self.female = female;
+            let gender = if female { "ženském" } else { "mužském" };
+            note += &format!(" Od teď máš jiný hlas, mluv o sobě v {gender} rodě.");
         }
         if self.interrupted {
             note += " Předchozí odpověď uživatel přerušil.";

@@ -52,6 +52,27 @@ cesty k nim jsou v `data/nastaveni.toml` (`mistni_model_server`,
   a odloženou akci dostane vždy Claude. Výpočty počítá program, ne model.
 - Co by model s větou udělal, ukáže bez provedení `cargo run --release -- model`.
 
+## Hlas
+
+Přirozeně zní hlasy [Supertonic 3](https://huggingface.co/Supertone/supertonic-3),
+počítají se na procesoru a grafickou kartu nezatěžují. Hlas přepnete v nabídce
+ikony: mužský M5, ženský F5 nebo Jakub z Windows. S ženským hlasem o sobě
+Jarvis mluví v ženském rodě.
+
+Do jedné složky patří `onnx` a `voice_styles` ze stránky modelu (asi 400 MB)
+a `onnxruntime.dll` ([ONNX Runtime](https://github.com/microsoft/onnxruntime/releases)
+1.24 nebo novější). V `data/nastaveni.toml` pak nastavte `hlas_slozka`
+a `hlas_jmeno`. Použít jdou i ostatní hlasy M1 až M5 a F1 až F5. Když se hlas
+nenačte, mluví Jakub.
+
+- Čísla, časy, jednotky a zkratky se hlasu předávají slovy (`src/spoken.rs`),
+  číslice by četl špatně. Ukazatel dál ukazuje původní text.
+- Hlas vyzkoušíte bez spuštění asistenta:
+  `cargo run --release -- hlas "Je 22:45." ukazka.wav`.
+- Model má licenci [OpenRAIL-M](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE),
+  která omezuje některá použití. V repozitáři není. Výpočet vychází z ukázky
+  výrobce pod licencí MIT.
+
 ## Jak poznáte, že funguje
 
 V rohu obrazovky je malý ukazatel. Propouští kliknutí a nebere fokus.
@@ -73,7 +94,7 @@ Přes hru v režimu výhradní celé obrazovky vidět není, v okně bez okrajů
 Klikněte na **ikonu Jarvise u hodin** (může být schovaná pod šipkou). V nabídce
 je hlas, rychlost řeči, klávesa, viditelnost, umístění a velikost ukazatele,
 nová konverzace a ukončení. Změny platí hned a ukládají se do
-`data/nastaveni.toml`. Tam se dá navíc změnit výška hlasu, oslovení a model.
+`data/nastaveni.toml`. Tam se dá navíc změnit výška hlasu Jakub, oslovení a model.
 Po uložení se soubor načte sám.
 
 ## Útrata a limit

@@ -34,6 +34,8 @@ pub enum Input {
     Voice(Voice),
     Line(String),
     NewConversation,
+    /// Uživatel změnil hlas a chce ho slyšet.
+    TryVoice,
     /// Konec vstupu: nejdřív se dokončí rozdělaná odpověď.
     End,
     /// Skončit hned.
@@ -116,6 +118,8 @@ impl Assistant {
                     Some(Input::Voice(Voice::Failed(e))) => self.fail(&e),
                     Some(Input::Line(text)) => self.hear(&text).await,
                     Some(Input::NewConversation) => self.new_conversation().await,
+                    // Rozdělanou odpověď ukázka nepřeruší.
+                    Some(Input::TryVoice) => self.speak("Dobrý den. Takhle teď budu znít."),
                     Some(Input::Quit) => return Ok(()),
                     Some(Input::End) | None => ending = true,
                 },
@@ -347,8 +351,8 @@ impl Assistant {
             }
             Reply::Cancelled => self.finish("Dobře, nechám to být."),
             Reply::Unsure(options) => {
-                self.fail(&format!("Nejsem si jistý: {options}?"));
-                self.speak(&format!("Nejsem si jistý. {options}?"));
+                self.fail(&format!("Nevím jistě: {options}?"));
+                self.speak(&format!("Nevím jistě. {options}?"));
             }
             Reply::Failed(problem) => {
                 self.fail(&problem);

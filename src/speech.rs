@@ -1,6 +1,7 @@
-//! Hlasové odpovědi přes český hlas Windows. Běží celé na tomto počítači.
+//! Hlasové odpovědi. Běží celé na tomto počítači.
 
 use std::{
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -10,9 +11,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::Result;
+use anyhow::{Result, anyhow, bail};
 
-use crate::settings::Store;
+use crate::{
+    settings::{Settings, Store, WINDOWS_VOICE},
+    spoken::in_words,
+    supertonic::Supertonic,
+};
 
 #[derive(Default)]
 struct Shared {
@@ -29,37 +34,112 @@ pub struct Speaker {
     store: Store,
 }
 
+/// Namluví text do WAV stejně, jako by ho řekl Jarvis.
+pub fn to_wav(store: &Store, text: &str) -> Result<Vec<u8>> {
+    Voices::new().synthesize(text, &store.get())
+}
+
+/// Hlas podle nastavení. Když neuronový hlas selže, promluví ten z Windows.
+struct Voices {
+    windows: Result<os::Voice>,
+    neural: Option<Supertonic>,
+    /// Složka, kterou nešlo načíst. Znovu se zkusí až po změně nastavení.
+    broken: Option<String>,
+}
+
+impl Voices {
+    fn new() -> Self {
+        Self {
+            windows: os::Voice::new(),
+            neural: None,
+            broken: None,
+        }
+    }
+
+    fn neural(&mut self, s: &Settings) -> Option<&mut Supertonic> {
+        if s.hlas_jmeno == WINDOWS_VOICE || self.broken.as_ref() == Some(&s.hlas_slozka) {
+            return None;
+        }
+        let dir = Path::new(&s.hlas_slozka);
+        if self.neural.as_ref().is_none_or(|n| n.dir() != dir) {
+            match Supertonic::load(dir) {
+                Ok(mut voice) => {
+                    // První výpočet je pomalejší, ať na něj uživatel nečeká.
+                    let _ = voice.synthesize("Dobrý den.", &s.hlas_jmeno, 1.0);
+                    self.neural = Some(voice);
+                    self.broken = None;
+                }
+                Err(e) => {
+                    eprintln!(
+                        "! hlas {}: {e:#}\n  Mluví náhradní hlas z Windows.",
+                        s.hlas_jmeno
+                    );
+                    self.broken = Some(s.hlas_slozka.clone());
+                    return None;
+                }
+            }
+        }
+        self.neural.as_mut()
+    }
+
+    fn synthesize(&mut self, text: &str, s: &Settings) -> Result<Vec<u8>> {
+        if let Some(voice) = self.neural(s) {
+            // Výrobce doporučuje jako běžnou rychlost 1,05.
+            let speed = (s.rychlost_reci as f32 * 1.05).clamp(0.7, 2.0);
+            match voice.synthesize(&in_words(text), &s.hlas_jmeno, speed) {
+                Ok(wav) => return Ok(wav),
+                Err(e) => eprintln!("! hlas {}: {e:#}", s.hlas_jmeno),
+            }
+        }
+        match &self.windows {
+            Ok(voice) => voice.synthesize(text, s.rychlost_reci, s.vyska_hlasu),
+            Err(e) => bail!("{e:#}"),
+        }
+    }
+}
+
 impl Speaker {
     pub fn start(store: Store) -> Result<Self> {
         let (queue, sentences) = mpsc::channel::<(u64, String)>();
+        // Další věta se počítá, zatímco předchozí zní, aby mezi nimi nebyla pauza.
+        let (prepared, playing) = mpsc::sync_channel::<(u64, String, Vec<u8>)>(1);
         let shared = Arc::new(Shared::default());
         let (ready, started) = mpsc::channel();
+
         let state = Arc::clone(&shared);
         let settings = store.clone();
         thread::spawn(move || {
-            let voice = match os::Voice::new() {
-                Ok(voice) => {
-                    let _ = ready.send(Ok(()));
-                    voice
-                }
-                Err(e) => {
+            let mut voices = Voices::new();
+            if let Err(e) = &voices.windows {
+                let e = anyhow!("{e:#}");
+                if voices.neural(&settings.get()).is_none() {
                     let _ = ready.send(Err(e));
                     return;
                 }
-            };
+            }
+            let _ = ready.send(Ok(()));
+            voices.neural(&settings.get());
             for (generation, text) in sentences {
                 let valid = || state.generation.load(Ordering::SeqCst) == generation;
+                let wav = valid()
+                    .then(|| voices.synthesize(&text, &settings.get()))
+                    .and_then(|r| r.inspect_err(|e| eprintln!("! hlas: {e:#}")).ok())
+                    .filter(|_| valid());
+                let sent = wav.is_some_and(|wav| prepared.send((generation, text, wav)).is_ok());
+                if !sent {
+                    state.waiting.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+        });
+
+        let state = Arc::clone(&shared);
+        thread::spawn(move || {
+            for (generation, text, wav) in playing {
+                let valid = || state.generation.load(Ordering::SeqCst) == generation;
                 if valid() {
-                    let s = settings.get();
-                    match voice.synthesize(&text, s.rychlost_reci, s.vyska_hlasu) {
-                        Ok(wav) if valid() => {
-                            *state.current.lock().unwrap() = Some(text);
-                            voice.play(&wav, valid);
-                            *state.current.lock().unwrap() = None;
-                        }
-                        Ok(_) => {}
-                        Err(e) => eprintln!("! hlas: {e:#}"),
-                    }
+                    *state.current.lock().unwrap() = Some(text);
+                    os::play(&wav, valid);
+                    *state.current.lock().unwrap() = None;
                 }
                 state.waiting.fetch_sub(1, Ordering::SeqCst);
             }
@@ -167,19 +247,19 @@ mod os {
             reader.ReadBytes(&mut wav)?;
             Ok(wav)
         }
+    }
 
-        pub fn play(&self, wav: &[u8], valid: impl Fn() -> bool) {
-            let Some(length) = duration(wav) else { return };
-            // SAFETY: přehrávání se před návratem zastaví, `wav` tedy žije po celou dobu.
-            unsafe {
-                PlaySoundW(
-                    wav.as_ptr().cast(),
-                    null_mut(),
-                    SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
-                );
-                wait(length, valid);
-                PlaySoundW(null(), null_mut(), 0);
-            }
+    pub fn play(wav: &[u8], valid: impl Fn() -> bool) {
+        let Some(length) = duration(wav) else { return };
+        // SAFETY: přehrávání se před návratem zastaví, `wav` tedy žije po celou dobu.
+        unsafe {
+            PlaySoundW(
+                wav.as_ptr().cast(),
+                null_mut(),
+                SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+            );
+            wait(length, valid);
+            PlaySoundW(null(), null_mut(), 0);
         }
     }
 }
@@ -194,8 +274,8 @@ mod os {
         pub fn synthesize(&self, _: &str, _: f64, _: f64) -> anyhow::Result<Vec<u8>> {
             Ok(Vec::new())
         }
-        pub fn play(&self, _: &[u8], _: impl Fn() -> bool) {}
     }
+    pub fn play(_: &[u8], _: impl Fn() -> bool) {}
 }
 
 #[cfg(all(test, windows))]

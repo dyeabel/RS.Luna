@@ -25,7 +25,7 @@ use crate::{
     games::Games,
     hud::{Hud, State, icon},
     router::{Phase, Router},
-    settings::{Corner, Settings, Store},
+    settings::{Corner, Settings, Store, WINDOWS_VOICE},
     spending::{Spending, decimal},
 };
 
@@ -40,6 +40,7 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 enum Command {
     NewConversation,
     ToggleVoice,
+    Voice(&'static str),
     Speed(f64),
     Key(&'static str),
     ToggleHud,
@@ -92,6 +93,18 @@ fn menu(s: &Settings, spent: f64, phase: &str, games: &str) -> Vec<Item> {
         entry("Nová konverzace", false, Command::NewConversation),
         Item::Line,
         entry("Hlasové odpovědi", s.hlas, Command::ToggleVoice),
+        sub(
+            "Hlas",
+            [
+                ("Mužský M5", "M5"),
+                ("Ženský F5", "F5"),
+                ("Jakub z Windows", WINDOWS_VOICE),
+            ]
+            .map(|(text, name)| entry(text, s.hlas_jmeno == name, Command::Voice(name)))
+            .into_iter()
+            .chain([Item::Label("Další zadáte v souboru".into())])
+            .collect(),
+        ),
         sub(
             "Rychlost řeči",
             [
@@ -178,6 +191,7 @@ fn describe(phase: Phase) -> &'static str {
 fn apply(command: &Command, s: &mut Settings) {
     match command {
         Command::ToggleVoice => s.hlas = !s.hlas,
+        Command::Voice(name) => s.hlas_jmeno = (*name).into(),
         Command::Speed(v) => s.rychlost_reci = *v,
         Command::Key(key) => s.klavesa = (*key).into(),
         Command::ToggleHud => s.hud = !s.hud,
@@ -349,7 +363,12 @@ fn run(
                         }
                     }
                     Some(command) => match store.change(|s| apply(&command, s)) {
-                        Ok(()) => hud.set(State::Done, "Nastavení uloženo"),
+                        Ok(()) => {
+                            hud.set(State::Done, "Nastavení uloženo");
+                            if matches!(command, Command::Voice(_) | Command::Speed(_)) {
+                                let _ = inputs.send(Input::TryVoice);
+                            }
+                        }
                         Err(e) => {
                             eprintln!("! {e:#}");
                             hud.set(State::Error, "Nastavení nejde uložit");

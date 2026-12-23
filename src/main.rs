@@ -17,7 +17,7 @@ use jarvis::{
     profile::Profile,
     router::Router,
     settings::Store,
-    speech::Speaker,
+    speech::{self, Speaker},
     spending::Spending,
     tools::Tools,
     tray,
@@ -36,6 +36,14 @@ enum Cmd {
     Asistent(Assist),
     /// Ukáže, co by místní model udělal s větami ze vstupu, nic neprovede
     Model {
+        /// Složka s nastavením asistenta
+        #[arg(long, default_value = "data")]
+        data: PathBuf,
+    },
+    /// Namluví text do souboru WAV hlasem z nastavení
+    Hlas {
+        text: String,
+        soubor: PathBuf,
         /// Složka s nastavením asistenta
         #[arg(long, default_value = "data")]
         data: PathBuf,
@@ -94,6 +102,10 @@ fn main() -> Result<()> {
                 }
                 anyhow::Ok(())
             })?;
+        }
+        Cmd::Hlas { text, soubor, data } => {
+            let store = Store::open(&data.join("nastaveni.toml"))?;
+            std::fs::write(soubor, speech::to_wav(&store, &text)?)?;
         }
         Cmd::Poslouchej(args) => game::listen(args)?,
         Cmd::Text { profil, stiskni } => game::text(&profil, stiskni)?,

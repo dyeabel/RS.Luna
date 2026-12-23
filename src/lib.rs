@@ -22,13 +22,17 @@ pub mod hex;
 pub mod hud;
 pub mod input;
 pub mod keys;
+pub mod knowledge;
 pub mod learned;
 pub mod local;
 pub mod matcher;
 pub mod memory;
 pub mod notes;
+#[cfg(windows)]
+pub mod pc;
 pub mod policy;
 pub mod profile;
+pub mod reflection;
 pub mod reminders;
 pub mod router;
 pub mod settings;

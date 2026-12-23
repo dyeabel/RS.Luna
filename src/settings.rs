@@ -68,6 +68,7 @@ pub struct Settings {
     pub osloveni: String,
     pub model: String,
     pub limit_mesicne: f64,
+    pub uceni: bool,
     pub zaznam: bool,
     pub zaznam_dni: u16,
     pub mistni_model: bool,
@@ -97,6 +98,7 @@ impl Default for Settings {
             osloveni: "pane".into(),
             model: "claude-opus-5-6".into(),
             limit_mesicne: 20.0,
+            uceni: true,
             zaznam: true,
             zaznam_dni: 365,
             mistni_model: true,
@@ -218,6 +220,8 @@ model = {}
 # Nejvyšší útrata za Claude v dolarech za měsíc, 0 = bez limitu
 limit_mesicne = {:?}
 
+# Učit se z rozhovorů: povely, stálé vědomosti a co o sobě řeknete. „Co ses naučil“ to vypíše.
+uceni = {}
 # Zapisovat, co jste řekl a co Jarvis udělal, do data/jarvis.db v tomto počítači
 zaznam = {}
 # Po kolika dnech se starší záznam při spuštění smaže, 0 = nikdy
@@ -253,6 +257,7 @@ herni_povely = {}
             text(&self.osloveni),
             text(&self.model),
             self.limit_mesicne,
+            self.uceni,
             self.zaznam,
             self.zaznam_dni,
             self.mistni_model,

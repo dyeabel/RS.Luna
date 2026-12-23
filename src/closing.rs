@@ -17,8 +17,8 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM},
     Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
     UI::WindowsAndMessaging::{
-        EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
-        WM_CLOSE,
+        EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
+        IsWindowVisible, PostMessageW, WM_CLOSE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
     },
 };
 
@@ -93,8 +93,7 @@ fn processes() -> Result<Vec<Process>> {
         .collect())
 }
 
-/// Uspaná aplikace z Microsoft Store má okno, které na obrazovce není.
-fn is_ghost(window: &Window, exe: &Path) -> bool {
+fn is_cloaked(window: &Window) -> bool {
     let mut cloaked = 0u32;
     // SAFETY: zapisuje se jedno u32 dané velikosti.
     unsafe {
@@ -105,7 +104,12 @@ fn is_ghost(window: &Window, exe: &Path) -> bool {
             size_of::<u32>() as u32,
         )
     };
-    cloaked != 0 && is_named(exe, "applicationframehost")
+    cloaked != 0
+}
+
+/// Uspaná aplikace z Microsoft Store má okno, které na obrazovce není.
+fn is_ghost(window: &Window, exe: &Path) -> bool {
+    is_named(exe, "applicationframehost") && is_cloaked(window)
 }
 
 fn is_named(exe: &Path, stem: &str) -> bool {
@@ -132,6 +136,51 @@ fn is_titled(name: &str, title: &str) -> bool {
         .unwrap_or(0);
     let (name, last) = (normalize(name), normalize(&title[start..]));
     !last.is_empty() && name.ends_with(&last)
+}
+
+/// Programy s oknem na obrazovce v pořadí, jak leží na sobě.
+pub fn open_programs() -> Vec<String> {
+    let Ok(processes) = processes() else {
+        return Vec::new();
+    };
+    let mut programs: Vec<String> = Vec::new();
+    for window in windows() {
+        let Some(exe) = exe_of(window.pid, &processes) else {
+            continue;
+        };
+        // Plocha, lišty a uspané aplikace nejsou nic otevřeného.
+        let desktop = is_named(exe, "explorer") && window.title == "Program Manager";
+        if desktop || is_cloaked(&window) || is_overlay(&window) {
+            continue;
+        }
+        let stem = exe.file_stem().unwrap_or_default().to_string_lossy();
+        let program = match stem.to_lowercase().as_str() {
+            // Aplikace z Microsoft Store mají společné hostitelské okno.
+            "applicationframehost" => window.title.clone(),
+            "explorer" => "Průzkumník".into(),
+            "systemsettings" => "Nastavení".into(),
+            "windowsterminal" => "Terminál".into(),
+            "msedge" => "Edge".into(),
+            "code" => "Visual Studio Code".into(),
+            "winword" => "Word".into(),
+            "powerpnt" => "PowerPoint".into(),
+            _ => {
+                let first = stem.chars().take(1).flat_map(char::to_uppercase);
+                first.chain(stem.chars().skip(1)).collect()
+            }
+        };
+        if !programs.contains(&program) {
+            programs.push(program);
+        }
+    }
+    programs
+}
+
+/// Lišta nebo překrytí, které se neukazuje mezi okny na hlavním panelu.
+fn is_overlay(window: &Window) -> bool {
+    // SAFETY: jen čte styl okna, neplatné vrátí nulu.
+    let style = unsafe { GetWindowLongPtrW(window.handle, GWL_EXSTYLE) } as u32;
+    style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0
 }
 
 fn exe_of(pid: u32, processes: &[Process]) -> Option<&Path> {

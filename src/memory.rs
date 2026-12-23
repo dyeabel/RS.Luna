@@ -52,6 +52,14 @@ impl Memory {
              END;
              INSERT INTO fact_words(fact_words, rank) VALUES ('secure-delete', 1);",
         )?;
+        {
+            // Starší databáze původ faktu neznala.
+            let db = db.lock();
+            let known = db.prepare("SELECT talk FROM facts LIMIT 0").is_ok();
+            if !known {
+                db.execute_batch("ALTER TABLE facts ADD COLUMN talk INTEGER NOT NULL DEFAULT 0")?;
+            }
+        }
         Ok(Self(db))
     }
 
@@ -76,6 +84,42 @@ impl Memory {
         let mut select = db.prepare_cached("SELECT text FROM facts ORDER BY id")?;
         let rows = select.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Fakta, která si Jarvis odvodil z rozhovorů sám, nejstarší první.
+    pub fn from_talks(&self) -> Result<Vec<String>> {
+        let db = self.0.lock();
+        let mut select = db.prepare_cached("SELECT text FROM facts WHERE talk = 1 ORDER BY id")?;
+        let rows = select.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Uloží fakt z rozhovoru. Co už paměť ví, i jinými slovy, znovu nepřidá.
+    pub fn remember_from_talk(&self, fact: &str) -> Result<bool> {
+        let words = stems(fact);
+        let known = self.facts()?.iter().any(|f| {
+            let other = stems(f);
+            let common = words.iter().filter(|w| other.contains(w)).count();
+            common * 3 >= words.len().max(other.len()) * 2
+        });
+        if words.is_empty() || known {
+            return Ok(false);
+        }
+        self.remember(fact, &[])?;
+        let fact = fact.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.0
+            .lock()
+            .execute("UPDATE facts SET talk = 1 WHERE text = ?1", [fact])?;
+        Ok(true)
+    }
+
+    /// „To si nepamatuj“: smaže poslední fakt odvozený z rozhovoru.
+    pub fn forget_last_from_talk(&self) -> Result<Option<String>> {
+        let Some(last) = self.from_talks()?.pop() else {
+            return Ok(None);
+        };
+        self.forget(&last)?;
+        Ok(Some(last))
     }
 
     /// Zapamatuje si fakt a propojí ho s těmi, se kterými sdílí slova, a s `related`.
@@ -207,6 +251,23 @@ mod tests {
         assert_eq!(m.relevant("kolik je hodin").unwrap(), both);
         m.forget("Pes se jmenuje Rex").unwrap();
         assert!(m.forget("Pes se jmenuje Rex").is_err());
+        assert_eq!(m.facts().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn facts_from_talks_are_marked_and_not_repeated() {
+        let m = memory();
+        m.remember("Uživatel pracuje v Brně jako účetní.", &[])
+            .unwrap();
+        assert!(
+            !m.remember_from_talk("Uživatel pracuje jako účetní v Brně")
+                .unwrap()
+        );
+        assert!(m.remember_from_talk("Uživatel má psa Rexe.").unwrap());
+        assert_eq!(m.from_talks().unwrap(), ["Uživatel má psa Rexe."]);
+        let last = m.forget_last_from_talk().unwrap();
+        assert_eq!(last.as_deref(), Some("Uživatel má psa Rexe."));
+        assert_eq!(m.forget_last_from_talk().unwrap(), None);
         assert_eq!(m.facts().unwrap().len(), 1);
     }
 

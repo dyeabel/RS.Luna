@@ -243,6 +243,32 @@ impl Db {
         Ok(Some(text))
     }
 
+    /// Věty uživatele po události `id`, nejstarší první.
+    pub fn said_since(&self, id: i64, limit: usize) -> Result<Vec<(i64, String)>> {
+        let db = self.db.lock().unwrap();
+        let mut select = db.prepare_cached(
+            "SELECT id, text FROM (SELECT id, text FROM events
+                 WHERE id > ?1 AND kind = 'uživatel' ORDER BY id DESC LIMIT ?2) ORDER BY id",
+        )?;
+        let rows = select.query_map(params![id, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Které aplikace uživatel přes Jarvise otevírá nejčastěji.
+    pub fn favourite_apps(&self) -> Result<Vec<(String, i64)>> {
+        let db = self.db.lock().unwrap();
+        let mut select = db.prepare_cached(
+            "SELECT text, count(*) AS n FROM events WHERE text LIKE 'Otevírám %'
+                 AND kind LIKE 'akce%' GROUP BY text ORDER BY n DESC, max(id) DESC LIMIT 5",
+        )?;
+        let rows = select.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+        let mut found = rows.collect::<Result<Vec<_>, _>>()?;
+        for (text, _) in &mut found {
+            *text = text["Otevírám ".len()..].trim_end_matches('.').to_string();
+        }
+        Ok(found)
+    }
+
     /// Proč poslední týden pomáhal Claude, nejčastější důvody napřed.
     pub fn handoffs(&self, now: Now) -> Result<String> {
         let all = self.search("", Some((now.stamp() - 7 * DAY, i64::MAX)), 5000)?;

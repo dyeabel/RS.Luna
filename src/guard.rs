@@ -196,6 +196,24 @@ pub fn is_rework(text: &str) -> bool {
     })
 }
 
+/// „Uvolni mi místo“, „co zabírá místo“: samotné číslo o disku nepomůže.
+pub fn is_cleanup(text: &str) -> bool {
+    normalize(text).iter().any(|w| {
+        ["uvoln", "vicist", "uklid", "smaz", "zabir"]
+            .iter()
+            .any(|p| w.starts_with(p))
+    })
+}
+
+/// Převod měn potřebuje dnešní kurz. „Tisíc korun děleno třemi“ ne.
+pub fn is_currency(text: &str) -> bool {
+    normalize(text).iter().any(|w| {
+        ["eur", "dolar", "libr", "zlot", "kurz", "bitcoin", "frank"]
+            .iter()
+            .any(|p| w.starts_with(p))
+    })
+}
+
 /// Mluví věta o odebrání programu?
 pub fn is_uninstall(text: &str) -> bool {
     normalize(text).iter().any(|w| {

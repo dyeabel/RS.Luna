@@ -15,9 +15,12 @@ use jarvis::{
     hex::{Hex, Voice},
     hud::{Hud, State},
     input::is_fullscreen,
+    knowledge::Knowledge,
+    learned::Learned,
     memory::Memory,
     notes::Notes,
     profile::Profile,
+    reflection,
     router::{Router, Talk},
     settings::Store,
     speech::{self, Speaker},
@@ -141,9 +144,18 @@ fn main() -> Result<()> {
             let router = Router::new(store.clone(), || false);
             let db = Db::open(&data.join("jarvis.db"), store)?;
             let memory = Memory::new(db.clone())?;
+            let (learned, knowledge) = (Learned::open(db.clone())?, Knowledge::open(db.clone())?);
             tokio::runtime::Runtime::new()?.block_on(async {
                 for line in std::io::stdin().lines() {
                     let line = line?;
+                    // „fakta: věta | věta“ ukáže, co by si o uživateli zapamatoval.
+                    if let Some(said) = line.strip_prefix("fakta: ") {
+                        let said: Vec<String> = said.split(" | ").map(Into::into).collect();
+                        let answer = router.facts(&said.join("\n")).await?.unwrap_or_default();
+                        let kept = reflection::choose(&answer, &said);
+                        println!("{line}\t{kept:?} z {answer:?}");
+                        continue;
+                    }
                     if db::is_recall(&line) {
                         println!("{line}\t{:?}", db.recall(&line, Now::local())?);
                         continue;
@@ -159,6 +171,8 @@ fn main() -> Result<()> {
                     let talk = Talk {
                         history,
                         facts: memory.relevant(&line)?,
+                        examples: learned.similar(&line),
+                        known: knowledge.related(&line)?,
                     };
                     println!("{line}\t{:?}", router.decide(&line, &talk).await);
                 }

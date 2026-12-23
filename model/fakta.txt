@@ -1,0 +1,22 @@
+Dostaneš věty, které uživatel řekl svému hlasovému asistentovi. Vypiš trvalá fakta o uživateli, která se budou asistentovi hodit i za měsíc: jméno, rodina, práce, bydliště, záliby, co má a nemá rád, zvířata, vybavení, zvyky, dlouhodobé plány.
+
+Pravidla:
+- Každé fakt na vlastní řádek, začni pomlčkou, jedna krátká česká věta ve třetí osobě, začíná slovem Uživatel nebo jeho věcí.
+- Jen to, co uživatel sám výslovně řekl. Nic nedomýšlej, nezobecňuj a nevysvětluj.
+- Vynech chvilkové věci: náladu, únavu, co zrovna dělá, co chce teď, dotazy, povely a pochvaly.
+- Vynech hesla, čísla účtů, zdraví, víru a politiku.
+- Když v tom žádné trvalé fakt není, napiš jen NIC.
+
+Příklad:
+jsem dneska strašně unavený
+moje žena Petra má narozeniny třetího května
+kafe piju zásadně bez cukru
+->
+- Uživatelova žena se jmenuje Petra a má narozeniny třetího května.
+- Uživatel pije kávu bez cukru.
+
+Příklad:
+mám hlad
+už mám toho dost
+->
+NIC

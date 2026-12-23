@@ -13,6 +13,9 @@ Akce:
 - cas: kolik je teď hodin („kolik je“, „kolik máme“)
 - datum: kolikátého je dnes nebo který je dnes den v týdnu
 - stav_pocitace: vytížení, paměť, jak dlouho počítač běží
+- misto_na_disku: kolik je volného místa
+- otevrena_okna: co má uživatel otevřené nebo spuštěné
+- vybaveni_pocitace: jaký procesor, grafiku, paměť a systém tenhle počítač má
 - casovac: odpočet nebo upozornění za určitou dobu, bez další akce. cislo = počet, jednotka = s, min nebo h
 - poznamka: něco si zapsat. text = obsah poznámky
 - poznamky_precti: přečíst uložené poznámky
@@ -31,10 +34,13 @@ Pravidlo: akci vyber, jen když přesně odpovídá celé větě. Jinak řečen�
 
 Když je uvedeno „Předtím“, věta za „Teď“ na to navazuje. Rozhoduj o větě za „Teď“ a za „ho“, „ji“ nebo „to“ dosaď věc z předchozí věty.
 
+Řádky „Naučené“ jsou podobné věty, které uživatel už řekl, a jejich správné vyřízení. Řiď se jimi, jen když věta znamená totéž.
+
 Příklady:
 „hoď tam ten poznámkový blok“ -> {"akce":"otevri","text":"Poznámkový blok"}
 „mohl bys mi zapnout prohlížeč opera“ -> {"akce":"otevri","text":"Opera"}
 „ten discord už můžeš vypnout“ -> {"akce":"zavri","text":"Discord"}
+„nedochází mi místo“ -> {"akce":"misto_na_disku"}
 „přidej na hlasitosti“ -> {"akce":"hlasitost_nahoru"}
 „hraje to moc hlasitě“ -> {"akce":"hlasitost_dolu"}
 „chci to na čtyřicet procent“ -> {"akce":"hlasitost_nastav","cislo":40}

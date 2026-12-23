@@ -4,7 +4,7 @@ use crate::{
     clock::Now,
     matcher::{is_negated, normalize, says},
     reminders::{self, Request},
-    tools::{Action, MediaKey, Power, Tools, Volume},
+    tools::{Action, MediaKey, Power, Tools, Topic, Volume},
 };
 
 #[derive(Debug, PartialEq)]
@@ -13,6 +13,11 @@ pub enum Local {
     Do(Action),
     /// Víc akcí za sebou. Svolení se dává ke všem najednou.
     All(Vec<Action>),
+    /// Uživatel naučil vlastní povel.
+    Teach {
+        phrase: String,
+        actions: Vec<Action>,
+    },
     Silence,
     NewConversation,
     Spending,
@@ -78,6 +83,80 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         "smaž připomínky",
     ]) {
         return Some(Local::Do(Action::CancelReminders));
+    }
+    for (topic, phrases) in [
+        (
+            Topic::Disks,
+            &[
+                "kolik mám místa na disku",
+                "kolik je místa na disku",
+                "místo na disku",
+            ][..],
+        ),
+        (
+            Topic::Windows,
+            &[
+                "co mám otevřené",
+                "co mám spuštěné",
+                "jaká okna mám otevřená",
+                "co všechno běží",
+            ],
+        ),
+        (
+            Topic::Hardware,
+            &[
+                "co mám za počítač",
+                "jaký mám počítač",
+                "co mám za grafiku",
+                "jaký mám procesor",
+            ],
+        ),
+        (
+            Topic::Habits,
+            &[
+                "co nejčastěji otevírám",
+                "jaké aplikace používám nejčastěji",
+            ],
+        ),
+    ] {
+        if any(phrases) {
+            return Some(Local::Do(Action::Computer(topic)));
+        }
+    }
+    if any(&[
+        "co ses naučil",
+        "co ses naučila",
+        "co jsi se naučil",
+        "co všechno ses naučil",
+        "jaké znáš moje povely",
+    ]) {
+        return Some(Local::Do(Action::SpeakLearned));
+    }
+    if any(&[
+        "co o mně víš",
+        "co všechno o mně víš",
+        "co si o mně pamatuješ",
+        "co víš o mně",
+    ]) {
+        return Some(Local::Do(Action::SpeakFacts));
+    }
+    if any(&["to si nepamatuj", "to o mně zapomeň", "tohle si nepamatuj"]) {
+        return Some(Local::Say(match tools.memory.forget_last_from_talk() {
+            Ok(Some(fact)) => format!("Zapomenuto: {}.", fact.trim_end_matches('.')),
+            _ => "Nic takového jsem si z rozhovoru neuložil.".into(),
+        }));
+    }
+    if let Some(phrase) = after_verb(text, &["zapomen", "smaz", "zrus"], &["muj", "naucenou"])
+        && let Some(phrase) = phrase
+            .strip_prefix("povel ")
+            .or_else(|| phrase.strip_prefix("vetu "))
+    {
+        let done = tools.learned.forget(phrase).unwrap_or(false);
+        return Some(Local::Say(if done {
+            format!("Povel „{phrase}“ je pryč.")
+        } else {
+            format!("Povel „{phrase}“ neznám.")
+        }));
     }
     if any(&["zapomeň naučené povely", "zapomeň co ses naučil"]) {
         return Some(Local::Do(Action::ForgetLearned));
@@ -271,6 +350,12 @@ fn uninstall(text: &str) -> Option<Local> {
         .then_some(Local::Do(Action::Uninstall(name)))
 }
 
+const OPEN: [&str; 8] = [
+    "otevri", "otevrit", "spust", "spustit", "zapni", "zapnout", "pust", "pustit",
+];
+const CLOSE: [&str; 7] = [
+    "zavri", "zavrit", "ukonci", "ukoncit", "vipni", "vipnout", "zabij",
+];
 const APP_WORDS: &[&str] = &["aplikaci", "program", "ten", "tu", "okno"];
 
 /// Aplikace podle jména, nebo ta, o které byla řeč: „otevři ho“.
@@ -285,12 +370,16 @@ fn named_app(name: &str, tools: &Tools) -> Option<String> {
     Some(tools.find_app(name).ok()?.name.clone())
 }
 
+/// Jméno, které uživatel řekl za „otevři“ nebo „zavři“, ať už aplikace existuje, nebo ne.
+pub fn said_app(text: &str) -> Option<String> {
+    after_verb(text, &OPEN, APP_WORDS)
+        .or_else(|| after_verb(text, &CLOSE, APP_WORDS))
+        .filter(|name| !name.is_empty())
+}
+
 /// „Otevři Spotify“. Když aplikaci s jistotou nenajde, nechá větu na modelu.
 fn open_app(text: &str, tools: &Tools) -> Option<Local> {
-    let verbs = [
-        "otevri", "otevrit", "spust", "spustit", "zapni", "zapnout", "pust", "pustit",
-    ];
-    let name = after_verb(text, &verbs, APP_WORDS)?;
+    let name = after_verb(text, &OPEN, APP_WORDS)?;
     if is_negated(text) {
         return None;
     }
@@ -311,10 +400,7 @@ pub fn both_apps(text: &str, tools: &Tools) -> Option<[String; 2]> {
 
 /// „Zavři Discord“
 fn close_app(text: &str, tools: &Tools) -> Option<Local> {
-    let verbs = [
-        "zavri", "zavrit", "ukonci", "ukoncit", "vipni", "vipnout", "zabij",
-    ];
-    let name = after_verb(text, &verbs, APP_WORDS)?;
+    let name = after_verb(text, &CLOSE, APP_WORDS)?;
     // Tohle jsou jiné povely než zavření stejně pojmenované aplikace.
     let other = [
         "zvuk",

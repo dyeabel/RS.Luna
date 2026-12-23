@@ -30,12 +30,13 @@ use crate::{
     matcher::normalize,
     policy,
     settings::{Settings, Store},
-    tools::{Action, MediaKey, Power, Volume},
+    tools::{Action, MediaKey, Power, Topic, Volume},
     when,
 };
 
 const PROMPT: &str = include_str!("../model/zadani.txt");
 const ANSWER_PROMPT: &str = include_str!("../model/odpoved.txt");
+const FACTS_PROMPT: &str = include_str!("../model/fakta.txt");
 const GRAMMAR: &str = include_str!("../model/gramatika.gbnf");
 const LOAD_TIMEOUT: Duration = Duration::from_secs(90);
 /// Déle se na načítání nečeká a větu dostane Claude.
@@ -59,6 +60,10 @@ pub struct Talk {
     /// Předchozí otázky a odpovědi, nejstarší první.
     pub history: Vec<(String, String)>,
     pub facts: Vec<String>,
+    /// Podobné naučené věty a jejich vyřízení, viz [`crate::learned`].
+    pub examples: Vec<(String, String)>,
+    /// Podobné otázky s ověřenou odpovědí, viz [`crate::knowledge`].
+    pub known: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -298,6 +303,12 @@ impl Router {
             }
             None => format!("„{text}“"),
         };
+        let examples: String = talk
+            .examples
+            .iter()
+            .map(|(said, answer)| format!("Naučené: „{said}“ -> {answer}\n"))
+            .collect();
+        let sentence = format!("{examples}{sentence}");
         let choice = self.request(port, &sentence, CHOICE_TIMEOUT).await?;
         match choice.akce.as_str() {
             "odpoved" if self.0.store.get().mistni_model_odpovida => {
@@ -313,6 +324,24 @@ impl Router {
         }
     }
 
+    /// Vypíše trvalá fakta z vět uživatele. `None`, když model zrovna není k dispozici.
+    pub async fn facts(&self, said: &str) -> Result<Option<String>> {
+        self.wake();
+        let Some(port) = self.ready_port().await else {
+            return Ok(None);
+        };
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": FACTS_PROMPT },
+                { "role": "user", "content": said },
+            ],
+            "temperature": 0,
+            "max_tokens": 200,
+            "id_slot": 1,
+        });
+        Ok(Some(self.complete(port, &body, ANSWER_TIMEOUT).await?.0))
+    }
+
     async fn answer(&self, port: u16, text: &str, talk: &Talk) -> Result<Verdict> {
         let settings = self.0.store.get();
         let mut system = ANSWER_PROMPT.to_string();
@@ -324,6 +353,12 @@ impl Router {
         }
         if !talk.facts.is_empty() {
             system += &format!("\nCo o uživateli víš:\n- {}\n", talk.facts.join("\n- "));
+        }
+        if !talk.known.is_empty() {
+            system += "\nOvěřené odpovědi na podobné otázky, drž se jich:\n";
+            for (question, answer) in &talk.known {
+                system += &format!("- {question} {answer}\n");
+            }
         }
         let mut messages = vec![json!({ "role": "system", "content": system })];
         for (question, answer) in &talk.history {
@@ -475,6 +510,10 @@ impl Choice {
             "dalsi" => Action::Media(MediaKey::Next),
             "predchozi" => Action::Media(MediaKey::Previous),
             "stav_pocitace" => Action::SystemStatus,
+            "misto_na_disku" if guard::is_cleanup(heard) => return None,
+            "misto_na_disku" => Action::Computer(Topic::Disks),
+            "otevrena_okna" => Action::Computer(Topic::Windows),
+            "vybaveni_pocitace" => Action::Computer(Topic::Hardware),
             "casovac" if guard::is_duration(heard) => {
                 let unit = match self.jednotka.as_str() {
                     "s" => 1,
@@ -510,6 +549,8 @@ impl Choice {
             "odinstaluj" if guard::is_uninstall(heard) => Action::Uninstall(self.text),
             "casovac_zrus" => Action::CancelTimers,
             "casovac_stav" => Action::TimerStatus,
+            // Kurz měny místní model nezná.
+            "vypocet" if guard::is_currency(heard) => return None,
             "vypocet" => return crate::calc::answer(&self.text).map(Local::Say),
             // „Kolik má den hodin“ není otázka na čas.
             "cas" if normalize(heard).iter().any(|w| w == "ma") => return None,

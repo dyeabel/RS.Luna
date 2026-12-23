@@ -46,6 +46,7 @@ enum Command {
     ToggleWake,
     Conversation(u16),
     ToggleLog,
+    ToggleLearning,
     ToggleVoice,
     Voice(&'static str),
     Speed(f64),
@@ -204,6 +205,7 @@ fn menu(s: &Settings, spent: f64, phase: &str, games: &str, startup: bool) -> Ve
         ),
         Item::Line,
         entry("Zapisovat, co se dělo", s.zaznam, Command::ToggleLog),
+        entry("Učit se z rozhovorů", s.uceni, Command::ToggleLearning),
         entry(
             "Spouštět po přihlášení do Windows",
             startup,
@@ -230,6 +232,7 @@ fn apply(command: &Command, s: &mut Settings) {
         Command::ToggleVoice => s.hlas = !s.hlas,
         Command::ToggleWake => s.poslouchat_osloveni = !s.poslouchat_osloveni,
         Command::ToggleLog => s.zaznam = !s.zaznam,
+        Command::ToggleLearning => s.uceni = !s.uceni,
         Command::Conversation(v) => s.rozhovor_sekund = *v,
         Command::Voice(name) => s.hlas_jmeno = (*name).into(),
         Command::Speed(v) => s.rychlost_reci = *v,
@@ -564,6 +567,7 @@ mod tests {
                 Command::ToggleVoice
                 | Command::ToggleWake
                 | Command::ToggleLog
+                | Command::ToggleLearning
                 | Command::ToggleHud
                 | Command::ToggleText
                 | Command::ToggleModel

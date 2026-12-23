@@ -254,6 +254,20 @@ impl Brain {
                 }
                 Some(BetaStopReason::PauseTurn) => turn.push(reply.into()),
                 Some(BetaStopReason::EndTurn) => {
+                    if step == 0 && !self.untrusted && self.game.is_none() && self.store.get().uceni
+                    {
+                        let answer: String = reply
+                            .content
+                            .iter()
+                            .filter_map(|b| match b {
+                                BetaContentBlock::Text(t) => Some(t.text.as_str()),
+                                _ => None,
+                            })
+                            .collect();
+                        if let Err(e) = self.tools.knowledge.learn(text, &answer) {
+                            eprintln!("! {e:#}");
+                        }
+                    }
                     if !reply.content.is_empty() {
                         turn.push(reply.into());
                         self.messages.append(&mut turn);
@@ -333,12 +347,15 @@ impl Brain {
 
     /// Příště tuhle větu vyřídí program bez Clauda.
     fn learn(&self, text: &str, calls: &[BetaToolUseBlock]) {
-        let calls = calls
+        if !self.store.get().uceni {
+            return;
+        }
+        let actions: Result<Vec<Action>> = calls
             .iter()
             .filter(|c| c.name != FINISH)
-            .map(|c| (c.name.clone(), serde_json::json!(c.input)))
+            .map(|c| Action::from_call(&c.name, &serde_json::json!(c.input)))
             .collect();
-        match self.tools.learned.learn(text, calls) {
+        match actions.and_then(|actions| self.tools.learned.learn(text, actions)) {
             Ok(true) => println!("Naučil jsem se: {text}"),
             Ok(false) => {}
             Err(e) => eprintln!("! {e:#}"),

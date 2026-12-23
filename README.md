@@ -144,7 +144,7 @@ Po vyčerpání limitu fungují jen místní povely.
 | hlasitost | „zesil“, „zeslab“, „vypni zvuk“, „zapni zvuk“ |
 | hudba | „pauza“, „pusť hudbu“, „další skladba“ |
 | aplikace z nabídky Start | „otevři Spotify“, „zavři ho“, „otevři Word a Excel“ |
-| počítač | „stav systému“ |
+| počítač | „stav systému“, „kolik mám místa na disku“, „co mám otevřené“, „co mám za počítač“ |
 | časovač | „kolik zbývá“, „zruš časovač“ |
 | připomínky | „zítra v osm mi připomeň zubaře“, „jaké mám připomínky“, „zruš připomínku na zubaře“ |
 | co se dělo | „co jsme včera řešili“, „kdy jsem naposledy otevřel Spotify“ |
@@ -164,13 +164,30 @@ PowerShellu.
 Když si místní strana neporadí, Claude jen určí, které akce větu splní. Provede
 a oznámí je program a další povely zase bere místní model.
 
-- **Naučí se to.** Větu, kterou Claude převedl na opakovatelné akce, si program
-  zapamatuje a příště ji vyřídí bez Clauda. Pravidla a otázky na svolení platí dál.
-- Neučí se věty, které bez předchozí nedávají smysl („otevři ho“), jednorázové
-  věci (časovač, připomínka, příkaz) ani nic z rozhovoru, kde je text z webu.
-- „To jsem nechtěl“ hned po akci naučenou větu smaže, „zapomeň naučené povely“
-  smaže všechny.
 - **„Co šlo přes Clauda“** řekne, kolikrát za týden pomáhal a proč.
+
+### Jak se učí
+
+Učí se jen data v místní databázi. Vlastní kód ani bezpečnostní pravidla Jarvis
+nemění a naučená akce se na svolení ptá stejně jako každá jiná.
+
+| Co se naučí | Jak |
+|---|---|
+| vlastní povely | „když řeknu pracovní režim, otevři Outlook a Teams a ztlum zvuk“ |
+| přezdívky aplikací | „když řeknu kompík, myslím Discord“ |
+| opravy | „ne, myslel jsem Discord“ hned po špatném povelu |
+| věty od Clauda | co Claude převedl na opakovatelné akce, příště jde bez něj; podobné věty slouží místnímu modelu jako příklady |
+| vědomosti | odpověď Clauda na neměnný fakt („kdo napsal…“) příště řekne sám; nic z webu, o čase ani o vás |
+| kdy nevěřit místnímu modelu | „zeptej se Clauda“ po špatné odpovědi pošle stejnou otázku příště rovnou jemu |
+| fakta o vás | dvě minuty po rozhovoru projde místní model, co jste o sobě řekl, a trvalá fakta uloží; nic přitom neopouští počítač |
+
+- **„Co ses naučil“** a **„co o mně víš“** to vypíše, „to si nepamatuj“ smaže
+  poslední fakt z rozhovoru, „zapomeň povel …“ jeden povel, „to jsem nechtěl“
+  naposledy použitý a „zapomeň naučené povely“ všechny povely i vědomosti.
+- Hesla, čísla karet, zdraví, víru, politiku a výplatu si sám neukládá. Na
+  výslovné „zapamatuj si“ ano.
+- Učení z rozhovorů vypnete v nabídce ikony (`uceni`). Povely, které ho
+  výslovně učíte, fungují dál.
 
 ### Připomínky
 
@@ -229,7 +246,8 @@ podle názvu a souboru, takže neznámý nástroj může projít bez otázky.
 
 - Zvuk počítač neopouští. Úryvek k přepisu je v dočasné složce a hned se smaže. Claude dostane text věty, dosavadní rozhovor, související fakta z paměti,
   název hry v popředí, pokud má profil, poznámky, připomínky
-  a části záznamu, když si je k odpovědi vyžádá, a výstup příkazu, který povolíte.
+  a části záznamu, když si je k odpovědi vyžádá, vybavení počítače a názvy
+  otevřených programů (titulky oken ne) a výstup příkazu, který povolíte.
 - Databáze není šifrovaná, přečte ji každý, kdo má přístup k vašemu účtu Windows.
   Složka `data` se do gitu neukládá.
 - Jakmile Jarvis v rozhovoru hledal

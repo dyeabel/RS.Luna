@@ -23,9 +23,11 @@ use crate::{
     hud::{Hud, State},
     input::PushToTalk,
     keys::parse_key,
+    learned::{self, Known},
     local::{self, Local},
     matcher::{is_negated, normalize},
     policy::Rule,
+    reflection,
     router::{Router, Talk, Verdict},
     settings::Store,
     speech::Speaker,
@@ -81,6 +83,11 @@ pub struct Assistant {
     asked: String,
     by_claude: bool,
     history: Vec<Exchange>,
+    /// Věta, kterou uživatel právě opravuje. Naučí se k ní akce z opravy.
+    correcting: Option<String>,
+    /// Běžící ohlédnutí za rozhovorem, viz [`reflection`], a kdy smí začít další.
+    looking_back: Option<JoinHandle<Result<Option<Vec<String>>>>>,
+    look_back_at: Option<Instant>,
     last_exchange: Instant,
     /// Kdy se Claude naposledy na něco zeptal. Odpověď patří jemu, ne místnímu modelu.
     claude_asked: Option<Instant>,
@@ -99,6 +106,10 @@ pub struct Assistant {
 const REPLY_WINDOW: Duration = Duration::from_secs(45);
 /// Jak dlouho po své otázce Jarvis poslouchá i bez oslovení.
 const ANSWER_WINDOW: Duration = Duration::from_secs(10);
+/// Jak dlouho po rozhovoru se Jarvis ohlédne, co se o uživateli dozvěděl, a kdy to zkusí
+/// znovu, když je grafická karta zabraná.
+const QUIET: Duration = Duration::from_secs(2 * 60);
+const RETRY: Duration = Duration::from_secs(20 * 60);
 /// Kolik předchozích otázek zná místní model a za jak dlouho je zapomene.
 const HISTORY: usize = 5;
 const FORGET_HISTORY: Duration = Duration::from_secs(10 * 60);
@@ -135,6 +146,9 @@ impl Assistant {
             asked: String::new(),
             by_claude: false,
             history: Vec::new(),
+            correcting: None,
+            looking_back: None,
+            look_back_at: Some(Instant::now() + QUIET),
             last_exchange: Instant::now(),
             claude_asked: None,
             last_upkeep: Instant::now(),
@@ -275,6 +289,7 @@ impl Assistant {
                 self.store.get().rozhovor_sekund
             };
             self.router.tick();
+            self.look_back().await;
             // Chyba počká, až bude na obrazovce místo.
             if self.waiting.is_none()
                 && self.game_question.is_none()
@@ -328,6 +343,39 @@ impl Assistant {
         }
     }
 
+    /// V klidu si projde, co o sobě uživatel řekl, a trvalá fakta uloží do paměti.
+    async fn look_back(&mut self) {
+        if let Some(done) = self.looking_back.take_if(|t| t.is_finished()) {
+            match done.await {
+                Ok(Ok(Some(facts))) => {
+                    for fact in facts {
+                        println!("Zapamatoval jsem si: {fact}");
+                        self.tools.db.record("učení", &fact);
+                    }
+                }
+                Ok(Ok(None)) => self.look_back_at = Some(Instant::now() + RETRY),
+                Ok(Err(e)) => eprintln!("! ohlédnutí: {e:#}"),
+                Err(e) => eprintln!("! ohlédnutí: {e}"),
+            }
+        }
+        let due = self.look_back_at.is_some_and(|at| at < Instant::now());
+        let settings = self.store.get();
+        if !due
+            || self.turn.is_some()
+            || self.looking_back.is_some()
+            || self.ear.is_open()
+            || self.games.playing().is_some()
+            || !(settings.uceni && settings.zaznam && settings.mistni_model)
+        {
+            return;
+        }
+        self.look_back_at = None;
+        let (tools, router) = (Arc::clone(&self.tools), self.router.clone());
+        self.looking_back = Some(tokio::spawn(async move {
+            reflection::look_back(&tools.db, &tools.memory, &router).await
+        }));
+    }
+
     /// Klávesa je dole: Jarvis ztichne a poslouchá. Čekající otázka platí dál.
     async fn interrupt(&mut self) {
         // Načtení modelu proběhne, zatímco uživatel mluví.
@@ -371,6 +419,7 @@ impl Assistant {
             return self.settle();
         }
         self.tools.db.record("uživatel", text);
+        self.look_back_at = Some(Instant::now() + QUIET);
         self.game_question = None;
         self.expects_until = None;
         // Cokoli řečeného během odpočtu vypnutí zastaví.
@@ -386,7 +435,12 @@ impl Assistant {
             })
             .map(|(sentence, _)| format!("{sentence} {text}"));
         let text = completed.as_deref().unwrap_or(text);
-        if let Some(answer) = self.waiting.take() {
+        self.correcting = None;
+        let corrected = self.corrected(text);
+        let text = corrected.as_deref().unwrap_or(text);
+        if corrected.is_none()
+            && let Some(answer) = self.waiting.take()
+        {
             let yes = is_consent(text);
             if yes && self.firm && !is_firm_consent(text) {
                 self.waiting = Some(answer);
@@ -419,7 +473,13 @@ impl Assistant {
             speaker.stop();
         }
 
-        let local = local::find(text, &self.tools);
+        let lesson = learned::lesson(text).is_some();
+        let local = match self.tools.learned.own(text) {
+            Some(actions) => Some(Local::All(actions)),
+            // V „když řeknu…, otevři…“ se nic otevírat nemá.
+            None if lesson => None,
+            None => local::find(text, &self.tools),
+        };
         self.tools.notice_app(text);
         let (games, heard, known) = (self.games.clone(), text.to_string(), local.is_some());
         let game = tokio::task::spawn_blocking(move || games.command(&heard, known)).await;
@@ -436,7 +496,11 @@ impl Assistant {
         // „Zeptej se Clauda“ platí pro předchozí otázku, „zeptej se Clauda na…“ pro tuhle.
         let (text, forced) = match (&local, guard::for_claude(text)) {
             (Some(Local::AskClaude), _) => match self.history.last() {
-                Some(last) => (last.question.clone(), true),
+                Some(last) => {
+                    let question = last.question.clone();
+                    self.doubt(&question);
+                    (question, true)
+                }
                 None => return self.finish("Na co se ho mám zeptat?"),
             },
             (Some(_), _) => (text.to_string(), false),
@@ -472,6 +536,8 @@ impl Assistant {
                 eprintln!("! paměť: {e:#}");
                 Vec::new()
             }),
+            examples: self.tools.learned.similar(&text),
+            known: self.tools.knowledge.related(&text).unwrap_or_default(),
         };
         let untold: Vec<_> = self
             .history
@@ -489,7 +555,7 @@ impl Assistant {
         self.turn = Some(tokio::spawn(async move {
             let why = if forced {
                 "přál jste si to"
-            } else if reply_to_claude && !guard::is_command(&text) {
+            } else if reply_to_claude && !lesson && !guard::is_command(&text) {
                 "odpověď na jeho otázku"
             } else {
                 let outcome = if recall {
@@ -595,13 +661,69 @@ impl Assistant {
                 self.said = question.into();
                 self.finish(question);
             }
+            Local::Teach { phrase, actions } => {
+                let named = format!("„{phrase}“");
+                let done = self.tools.learned.teach(&phrase, actions);
+                let said = match done {
+                    Ok(true) => format!("Dobře, povel {named} si pamatuji."),
+                    Ok(false) => format!("{named} jako povel použít nejde."),
+                    Err(e) => return self.fail(&format!("{e:#}")),
+                };
+                self.finish(&said);
+            }
             Local::Do(action) => self.act(vec![action]).await,
             Local::All(actions) => self.act(actions).await,
         }
     }
 
+    /// „Ne, myslel jsem Discord“ převede na celý povel a zapamatuje si, co se opravuje.
+    fn corrected(&mut self, text: &str) -> Option<String> {
+        let meant = learned::correction(text)?;
+        let asked = if self.asked.is_empty() {
+            let last = self.history.last()?;
+            if self.last_exchange.elapsed() > REPLY_WINDOW {
+                return None;
+            }
+            last.question.clone()
+        } else {
+            self.asked.clone()
+        };
+        let command = if guard::is_command(&meant) {
+            meant
+        } else {
+            // Stejné sloveso, jen jiná aplikace. Špatně slyšené jméno se stane přezdívkou.
+            let verb = asked.split_whitespace().find(|w| guard::is_command(w))?;
+            if let Some(said) = local::said_app(&asked)
+                && self.tools.find_app(&said).is_err()
+                && let Ok(app) = self.tools.find_app(&meant)
+                && let Err(e) = self.tools.learned.nickname(&said, &app.name)
+            {
+                eprintln!("! {e:#}");
+            }
+            format!("{verb} {meant}")
+        };
+        self.correcting = Some(asked);
+        Some(command)
+    }
+
+    /// Místní odpověď uživatele nepřesvědčila, příště ji dá rovnou Claude.
+    fn doubt(&self, question: &str) {
+        let forgotten = self.tools.knowledge.forget(question);
+        if self.store.get().uceni
+            && let Err(e) = forgotten.and_then(|_| self.tools.learned.doubt(question))
+        {
+            eprintln!("! {e:#}");
+        }
+    }
+
     /// Provede akce, na rizikové se nejdřív jednou zeptá.
     async fn act(&mut self, actions: Vec<Action>) {
+        if let Some(asked) = self.correcting.take()
+            && !learned::refers_back(&asked)
+            && let Ok(true) = self.tools.learned.teach(&asked, actions.clone())
+        {
+            println!("Naučil jsem se: {asked}");
+        }
         let (tools, judged) = (Arc::clone(&self.tools), actions.clone());
         let rules = tokio::task::spawn_blocking(move || {
             judged
@@ -775,6 +897,9 @@ async fn decide(
         let nothing = Local::Say("Dobře, nechám to být.".into());
         return Ok(vec![Event::Local(nothing)]);
     }
+    if let Some((phrase, rest)) = learned::lesson(text) {
+        return teach(router, tools, talk, phrase, &rest).await;
+    }
     let parts = guard::split(text).or_else(|| local::both_apps(text, tools));
     if let Some(parts) = parts {
         // Provede se obojí, nebo nic.
@@ -797,8 +922,15 @@ async fn decide(
         }
         return Ok(vec![Event::Local(Local::All(actions))]);
     }
-    if let Some(actions) = tools.learned.find(text) {
-        return Ok(vec![Event::Local(Local::All(actions))]);
+    if let Some(answer) = tools.knowledge.answer(text).unwrap_or(None) {
+        let mut events = vec![Event::AnsweringLocally];
+        events.extend(sentences(&answer).into_iter().map(Event::Sentence));
+        return Ok(events);
+    }
+    match tools.learned.find(text) {
+        Some(Known::Do(actions)) => return Ok(vec![Event::Local(Local::All(actions))]),
+        Some(Known::AskClaude) => return Err("minule jsem se v tom spletl"),
+        None => {}
     }
     match router.decide(text, talk).await {
         Verdict::Act(local) if is_doable(&local, Arc::clone(tools)).await => {
@@ -812,6 +944,40 @@ async fn decide(
         }
         Verdict::Claude(why) => Err(why),
     }
+}
+
+/// „Když řeknu pracovní režim, otevři Outlook a ztlum zvuk“
+async fn teach(
+    router: &Router,
+    tools: &Arc<Tools>,
+    talk: &Talk,
+    phrase: String,
+    rest: &str,
+) -> Result<Vec<Event>, &'static str> {
+    let say = |text: String| Ok(vec![Event::Local(Local::Say(text))]);
+    if let Some(name) = learned::meaning(rest) {
+        return match tools.find_app(&name) {
+            Ok(app) if tools.learned.nickname(&phrase, &app.name).is_ok() => {
+                say(format!("Dobře, „{phrase}“ je {}.", app.name))
+            }
+            _ => say(format!("Aplikaci „{name}“ v nabídce Start nevidím.")),
+        };
+    }
+    let mut actions = Vec::new();
+    for order in learned::orders(rest) {
+        let local = match local::find(&order, tools) {
+            Some(local) => Some(local),
+            None => match router.decide(&order, talk).await {
+                Verdict::Act(local) if is_doable(&local, Arc::clone(tools)).await => Some(local),
+                _ => None,
+            },
+        };
+        match local {
+            Some(Local::Do(action)) if action.is_repeatable() => actions.push(action),
+            _ => return say(format!("Krok „{order}“ do povelu dát neumím.")),
+        }
+    }
+    Ok(vec![Event::Local(Local::Teach { phrase, actions })])
 }
 
 /// Aplikaci, kterou nabídka Start nezná, zkusí pochopit Claude („krom“ je Chrome).
@@ -1217,6 +1383,54 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(s.fake.0.lock().unwrap()[3..], first[..]);
         assert_eq!(s.api.requests().len(), 1);
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn user_teaches_corrects_and_asks_what_was_learned() {
+        let s = start("uceni");
+        s.say("když řeknu pracovní režim, otevři Spotify a Chrome a ztlum zvuk");
+        s.wait_for_text("pamatuji").await;
+        assert!(s.fake.0.lock().unwrap().is_empty());
+        s.say("Jarvisi, pracovní režim.");
+        s.wait_for_text("Zvuk je vypnutý").await;
+        let all = ["app Spotify", "app Google Chrome", "volume Mute"];
+        assert_eq!(*s.fake.0.lock().unwrap(), all);
+
+        // Zkomolené jméno se opraví jednou, i uprostřed otázky na svolení.
+        s.say("zavři Spotify");
+        s.wait_for(State::Confirm).await;
+        s.say("ne, myslel jsem Chrome");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(s.hud.text().contains("Chrome"), "{}", s.hud.text());
+        s.say("ne");
+        s.say("co ses naučil");
+        s.wait_for_text("pracovni rezim").await;
+        s.say("zapomeň povel pracovní režim");
+        s.wait_for_text("je pryč").await;
+        assert!(s.tools.learned.own("pracovní režim").is_none());
+        assert!(s.api.requests().is_empty());
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn lasting_answer_is_asked_only_once() {
+        let s = start("vedomosti");
+        s.api
+            .push_message_stream(BetaMessage::mock("Napsal ho Karel Čapek."));
+        s.say("kdo napsal drama RUR");
+        s.wait_for_text("Čapek").await;
+        s.say("ztlum zvuk");
+        s.wait_for_text("vypnutý").await;
+        s.say("Jarvisi, kdo napsal drama RUR?");
+        s.wait_for_text("Čapek").await;
+        assert_eq!(s.api.requests().len(), 1);
+        // Nedůvěra odpověď smaže a zeptá se znovu.
+        s.api
+            .push_message_stream(BetaMessage::mock("Opravdu Karel Čapek."));
+        s.say("zeptej se Clauda");
+        s.wait_for_text("Opravdu").await;
+        assert_eq!(s.api.requests().len(), 2);
         s.end().await;
     }
 

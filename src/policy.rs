@@ -184,6 +184,10 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::SearchMemory(_)
         | Action::ForgetLearned
         | Action::SpeakHandoffs
+        | Action::SpeakLearned
+        | Action::SpeakFacts
+        | Action::Computer(_)
+        | Action::ComputerInfo
         | Action::SpeakNotes
         | Action::ReadNotes => Rule::Allow,
     }

@@ -8,7 +8,7 @@ use std::{
 use anthropic::types::beta::messages::BetaTool;
 use anyhow::{Context, Result, bail, ensure};
 use schemars::JsonSchema;
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
@@ -17,9 +17,11 @@ use crate::{
     closing::Closed,
     db::Db,
     device::Device,
+    knowledge::Knowledge,
     learned::Learned,
     memory::Memory,
     notes::Notes,
+    pc,
     policy::{self, Rule},
     reminders::Reminders,
     shell,
@@ -27,7 +29,7 @@ use crate::{
     when::Repeat,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Volume {
     Up,
     Down,
@@ -36,7 +38,7 @@ pub enum Volume {
     Set(u8),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaKey {
     PlayPause,
@@ -44,7 +46,7 @@ pub enum MediaKey {
     Previous,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Power {
     Shutdown,
@@ -58,7 +60,17 @@ const TOPIC: Duration = Duration::from_secs(5 * 60);
 /// Čas na rozmyšlenou před vypnutím.
 const POWER_DELAY: Duration = Duration::from_secs(15);
 
-#[derive(Debug, Clone, PartialEq)]
+/// Na co se uživatel ptá ohledně počítače.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Topic {
+    Hardware,
+    Disks,
+    Windows,
+    /// Nejčastěji otevírané aplikace.
+    Habits,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Action {
     OpenApp(String),
     CloseApp(String),
@@ -66,6 +78,9 @@ pub enum Action {
     Volume(Volume),
     Media(MediaKey),
     SystemStatus,
+    Computer(Topic),
+    /// Všechno o počítači najednou, pro Clauda.
+    ComputerInfo,
     /// Fakt a znění jiných faktů, se kterými souvisí.
     Remember(String, Vec<String>),
     Forget(String),
@@ -104,6 +119,10 @@ pub enum Action {
     ClearLog,
     SearchMemory(String),
     ForgetLearned,
+    /// Co se naučil o povelech, světě a uživateli.
+    SpeakLearned,
+    /// Co ví o uživateli.
+    SpeakFacts,
     /// S čím musel pomoct Claude.
     SpeakHandoffs,
 }
@@ -113,7 +132,11 @@ impl Action {
     pub fn is_spoken(&self) -> bool {
         !matches!(
             self,
-            Self::Command { .. } | Self::SearchLog { .. } | Self::SearchMemory(_) | Self::ReadNotes
+            Self::Command { .. }
+                | Self::SearchLog { .. }
+                | Self::SearchMemory(_)
+                | Self::ReadNotes
+                | Self::ComputerInfo
         )
     }
 
@@ -127,10 +150,12 @@ impl Action {
                 | Self::Volume(_)
                 | Self::Media(_)
                 | Self::SystemStatus
+                | Self::Computer(_)
                 | Self::SpeakNotes
                 | Self::SpeakReminders
                 | Self::TimerStatus
                 | Self::CancelTimers
+                | Self::Power(_)
         )
     }
 }
@@ -278,6 +303,10 @@ pub fn definitions() -> Vec<BetaTool> {
             .description("Změní hlasitost počítače. Vrací výslednou hodnotu v procentech."),
         BetaTool::for_type::<MediaInput>("media")
             .description("Ovládá přehrávání hudby nebo videa. play_pause mezi stavy přepíná."),
+        BetaTool::for_type::<EmptyInput>("computer_info").description(
+            "Vybavení tohoto počítače, vytížení, místo na discích a otevřené programy. Použij při \
+             radách k počítači a když se uživatel ptá na to, co má otevřené.",
+        ),
         BetaTool::for_type::<EmptyInput>("system_status")
             .description("Vytížení procesoru, paměť a doba od spuštění počítače."),
         BetaTool::for_type::<RememberInput>("remember").description(
@@ -354,6 +383,7 @@ impl Action {
             }
             "media" => Self::Media(parse::<MediaInput>(input)?.key),
             "system_status" => Self::SystemStatus,
+            "computer_info" => Self::ComputerInfo,
             "remember" => {
                 let r: RememberInput = parse(input)?;
                 Self::Remember(r.fact, r.related)
@@ -445,6 +475,7 @@ pub struct Tools {
     pub timers: Timers,
     pub reminders: Reminders,
     pub learned: Learned,
+    pub knowledge: Knowledge,
     pub db: Db,
     apps: OnceLock<Vec<App>>,
     /// Nainstalované programy, jak je viděla pravidla při otázce.
@@ -463,6 +494,7 @@ impl Tools {
             timers: Timers::open(db.clone())?,
             reminders: Reminders::open(db.clone())?,
             learned: Learned::open(db.clone())?,
+            knowledge: Knowledge::open(db.clone())?,
             db,
             apps: OnceLock::new(),
             programs: Mutex::default(),
@@ -552,6 +584,8 @@ impl Tools {
 
     pub fn find_app(&self, name: &str) -> Result<&App> {
         self.load_apps();
+        let real = self.learned.real_name(name);
+        let name = real.as_deref().unwrap_or(name);
         apps::find(self.apps.get().map(Vec::as_slice).unwrap_or_default(), name)
     }
 
@@ -643,6 +677,29 @@ impl Tools {
                 "Hotovo.".into()
             }
             Action::SystemStatus => system_status()?,
+            Action::Computer(Topic::Hardware) => pc::hardware()?,
+            Action::Computer(Topic::Disks) => pc::disks_spoken(),
+            Action::Computer(Topic::Windows) => pc::windows_spoken(),
+            Action::Computer(Topic::Habits) => {
+                let apps: Vec<_> = self
+                    .db
+                    .favourite_apps()?
+                    .into_iter()
+                    .map(|(name, n)| format!("{name} {n}krát"))
+                    .collect();
+                if apps.is_empty() {
+                    "Zatím jste přese mě žádnou aplikaci neotevřel.".into()
+                } else {
+                    format!("Nejčastěji otevírám {}.", apps.join(", "))
+                }
+            }
+            Action::ComputerInfo => format!(
+                "{}\n{}\n{}\n{}",
+                pc::hardware()?,
+                system_status()?,
+                pc::disks_spoken(),
+                pc::windows_spoken()
+            ),
             Action::Remember(fact, related) => {
                 self.memory.remember(fact, related)?;
                 format!("Zapamatováno: {}.", fact.trim_end_matches('.'))
@@ -709,7 +766,42 @@ impl Tools {
             Action::SpeakHandoffs => self.db.handoffs(Now::local())?,
             Action::ForgetLearned => {
                 self.learned.clear()?;
-                "Naučené povely jsem zapomněl.".into()
+                self.knowledge.clear()?;
+                "Naučené povely a vědomosti jsou pryč. Fakta o vás v paměti zůstala.".into()
+            }
+            Action::SpeakLearned => {
+                let mut said = self.learned.overview();
+                match self.knowledge.count()? {
+                    0 => {}
+                    n => said.push(format!("Ověřené odpovědi na otázky: {n}.")),
+                }
+                match self.memory.from_talks()?.as_slice() {
+                    [] => {}
+                    [.., last] => said.push(format!(
+                        "O vás z rozhovorů, naposledy: {}.",
+                        last.trim_end_matches('.')
+                    )),
+                }
+                if said.is_empty() {
+                    "Zatím nic. Naučit mě můžete třeba větou „když řeknu pracovní režim, otevři Outlook“."
+                        .into()
+                } else {
+                    said.join(" ")
+                }
+            }
+            Action::SpeakFacts => {
+                let facts = self.memory.facts()?;
+                let shown: Vec<_> = facts
+                    .iter()
+                    .rev()
+                    .take(8)
+                    .map(|f| f.trim_end_matches('.').to_string())
+                    .collect();
+                match facts.len().saturating_sub(shown.len()) {
+                    _ if shown.is_empty() => "Zatím o vás nic uloženého nemám.".into(),
+                    0 => format!("{}.", shown.join(". ")),
+                    n => format!("{}. A ještě {n} dalších věcí.", shown.join(". ")),
+                }
             }
             Action::ClearLog => {
                 self.db.clear()?;

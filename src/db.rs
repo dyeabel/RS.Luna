@@ -1,7 +1,7 @@
 //! Místní databáze SQLite: záznam, co se dělo, paměť ([`crate::memory`])
 //! a seznamy připomínek a časovačů.
 //!
-//! Záznam drží, co uživatel řekl, co Jarvis odpověděl, co provedl a co mu uživatel povolil.
+//! Záznam drží, co uživatel řekl, co Luna odpověděla, co provedla a co jí uživatel povolil.
 //! Hledání nedbá na háčky a koncovky. Věty bez oslovení se sem nedostanou, zahodí je už
 //! poslech. Poznámky zůstávají v textu, aby je šlo upravovat ručně.
 
@@ -25,7 +25,7 @@ use crate::{
 
 /// Delší text se zkrátí, na připomenutí stačí začátek.
 const MAX_LENGTH: usize = 1000;
-/// Kolik událostí Jarvis vyjmenuje a kolik znaků z každé přečte.
+/// Kolik událostí Luna vyjmenuje a kolik znaků z každé přečte.
 const LISTED: usize = 5;
 const SPOKEN: usize = 120;
 /// Druh události: věta, kterou musel dostat Claude, a proč.
@@ -66,7 +66,7 @@ impl Db {
             None => {
                 ensure!(
                     !path.exists() || is_plain(path)?,
-                    "Chybí klíč {}. Zadejte záchranný klíč příkazem „jarvis klic“",
+                    "Chybí klíč {}. Zadejte záchranný klíč příkazem „luna klic“",
                     key_file.display()
                 );
                 let key = Key::random()?;
@@ -309,7 +309,7 @@ impl Db {
         Ok(Some((last, found.into_iter().map(|(_, e)| e).collect())))
     }
 
-    /// Které aplikace uživatel přes Jarvise otevírá nejčastěji.
+    /// Které aplikace uživatel přes Lunu otevírá nejčastěji.
     pub fn favourite_apps(&self) -> Result<Vec<(String, i64)>> {
         let db = self.db.lock().unwrap();
         let mut select = db.prepare_cached(
@@ -370,7 +370,7 @@ impl Db {
         Ok(match (share(7, 0)?, share(14, 7)?) {
             (None, _) => "Za poslední týden nemám co hodnotit.".into(),
             (Some((new, said)), None) => {
-                format!("Za poslední týden jsem bez Clauda zvládl {new} procent z {said} vět.")
+                format!("Za poslední týden jsem bez Clauda zvládla {new} procent z {said} vět.")
             }
             (Some((new, said)), Some((old, _))) => {
                 let trend = match new.cmp(&old) {
@@ -379,7 +379,7 @@ impl Db {
                     std::cmp::Ordering::Less => "o něco hůř",
                 };
                 format!(
-                    "Za poslední týden jsem bez Clauda zvládl {new} procent z {said} vět, \
+                    "Za poslední týden jsem bez Clauda zvládla {new} procent z {said} vět, \
                      týden předtím {old} procent. Takže {trend}."
                 )
             }
@@ -401,7 +401,7 @@ impl Db {
         }
         let total: usize = reasons.iter().map(|(_, n, _)| n).sum();
         if total == 0 {
-            return Ok("Poslední týden jsem si se vším poradil bez Clauda.".into());
+            return Ok("Poslední týden jsem si se vším poradila bez Clauda.".into());
         }
         reasons.sort_by_key(|(_, n, _)| std::cmp::Reverse(*n));
         let list: Vec<_> = reasons
@@ -479,7 +479,7 @@ pub fn unlock(path: &Path, key: &Key) -> Result<Connection> {
         .with_context(|| {
             format!(
                 "Databázi {} nejde odemknout, je poškozená nebo k ní patří jiný klíč. \
-                 Ze zálohy ji vrátí příkaz „jarvis obnov“",
+                 Ze zálohy ji vrátí příkaz „luna obnov“",
                 path.display()
             )
         })?;
@@ -536,7 +536,7 @@ fn encrypt(path: &Path, key: &Key) -> Result<()> {
     Ok(())
 }
 
-/// Ptá se věta na to, co se dělo mezi uživatelem a Jarvisem?
+/// Ptá se věta na to, co se dělo mezi uživatelem a Lunou?
 pub fn is_recall(text: &str) -> bool {
     let words = normalize(text);
     let any = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
@@ -644,7 +644,7 @@ pub(crate) fn stems(query: &str) -> Vec<String> {
         "mluvili",
         "bavili",
         "prosim",
-        "jarvisi",
+        "luno",
         "spolu",
         "tady",
         "pro",
@@ -918,7 +918,7 @@ mod tests {
 
     #[test]
     fn survives_restart_forgets_old_and_can_be_cleared() {
-        let dir = std::env::temp_dir().join(format!("jarvis-zaznam-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("luna-zaznam-{}", std::process::id()));
         let path = dir.join("jarvis.db");
         let store = Store::in_memory();
         let now = Now::local().stamp();
@@ -949,7 +949,7 @@ mod tests {
 
     #[test]
     fn old_database_is_encrypted_with_everything_in_it() {
-        let dir = std::env::temp_dir().join(format!("jarvis-sifra-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("luna-sifra-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("jarvis.db");
         let store = Store::in_memory();
@@ -979,7 +979,7 @@ mod tests {
                 .unwrap(),
             1
         );
-        // Čitelná věta nesmí zůstat v žádném souboru, ani dokud Jarvis běží.
+        // Čitelná věta nesmí zůstat v žádném souboru, ani dokud Luna běží.
         for file in std::fs::read_dir(&dir).unwrap() {
             let bytes = std::fs::read(file.unwrap().path()).unwrap();
             assert!(!bytes.windows(secret.len()).any(|w| w == secret.as_bytes()));

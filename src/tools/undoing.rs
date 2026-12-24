@@ -104,7 +104,7 @@ impl Tools {
     /// Vrátí poslední povel a řekne, co se stalo.
     pub(super) fn take_back(&self) -> Result<String> {
         let Some(steps) = self.undo.take() else {
-            return Ok("Za poslední hodinu jsem nic nezměnil, není co vracet.".into());
+            return Ok("Za poslední hodinu jsem nic nezměnila, není co vracet.".into());
         };
         // Vracení samo se nezapisuje, další „vrať to“ jde o krok dál do minulosti.
         self.undo.quietly(|| {
@@ -134,7 +134,7 @@ impl Tools {
             }
             Step::Do(Action::Media(key)) => {
                 self.device.media(key)?;
-                "Přehrávání jsem vrátil.".into()
+                "Přehrávání jsem vrátila.".into()
             }
             Step::Do(action) => self.perform(&action)?,
             Step::Sound {
@@ -175,7 +175,7 @@ impl Tools {
             }
             Step::Learned(fact) => {
                 self.memory.forget(&fact)?;
-                "Zase jsem to zapomněl.".into()
+                "Zase jsem to zapomněla.".into()
             }
             Step::Forgotten(fact) => {
                 self.memory.remember(&fact, &[])?;

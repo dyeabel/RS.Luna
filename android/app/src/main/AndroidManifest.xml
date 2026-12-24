@@ -21,7 +21,7 @@
         </intent>
     </queries>
 
-    <!-- Klíč k Jarvisovi nesmí do zálohy ani do jiného telefonu. -->
+    <!-- Klíč k Luně nesmí do zálohy ani do jiného telefonu. -->
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/zalohy"
@@ -29,7 +29,7 @@
         android:icon="@mipmap/ikona"
         android:label="@string/app"
         android:supportsRtl="false"
-        android:theme="@style/Jarvis"
+        android:theme="@style/Luna"
         android:usesCleartextTraffic="false"
         tools:targetApi="31">
         <meta-data

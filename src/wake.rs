@@ -1,8 +1,8 @@
-//! Poslech na oslovení „Jarvisi“ bez držení klávesy.
+//! Poslech na oslovení „Luno“ bez držení klávesy.
 //!
 //! Zvuk z mikrofonu se dělí na promluvy podle hlasitosti a každou přepíše Hex
 //! na tomto počítači. Bez oslovení se přepis hned zahodí, nikam se neukládá ani
-//! neposílá. Výjimkou je chvíle po otázce od Jarvise, kdy stačí odpovědět.
+//! neposílá. Výjimkou je chvíle po otázce od Luny, kdy stačí odpovědět.
 
 use std::{
     collections::VecDeque,
@@ -33,7 +33,7 @@ const PAUSE: f32 = 0.7;
 const GLANCE: f32 = 0.3;
 const WHOLE: f32 = 0.4;
 const SOON: f32 = 0.5;
-/// Delší řeč, která Jarvisovi nepatří, se přepíše jen jednou.
+/// Delší řeč, která Luně nepatří, se přepíše jen jednou.
 const LONG_TALK: f32 = 5.0;
 /// Kratší zvuk je klepnutí nebo kašel.
 const SHORTEST: f32 = 0.25;
@@ -44,12 +44,12 @@ const BEFORE: f32 = 0.35;
 const QUIET: f32 = 0.004;
 /// Nejdelší rozhovor bez dalšího oslovení, ať ho donekonečna neprodlužuje třeba televize.
 const LONGEST_TALK: Duration = Duration::from_secs(10 * 60);
-/// Jak dlouho se po samotném „Jarvisi“ čeká na povel.
+/// Jak dlouho se po samotném „Luno“ čeká na povel.
 const AFTER_CALL: Duration = Duration::from_secs(8);
-/// Nejdéle, co Jarvis s odpovědí čeká, až uživatel domluví nebo až se věta přepíše.
+/// Nejdéle, co Luna s odpovědí čeká, až uživatel domluví nebo až se věta přepíše.
 const YIELD: Duration = Duration::from_secs(10);
 const TRANSCRIPT: Duration = Duration::from_secs(20);
-/// Po zvuku, ze kterého nic nebylo, Jarvis chvíli neustupuje. Jinak by ho umlčela hudba.
+/// Po zvuku, ze kterého nic nebylo, Luna chvíli neustupuje. Jinak by ho umlčela hudba.
 const STUBBORN: Duration = Duration::from_secs(4);
 
 /// Co ví asistent a potřebuje vědět i poslech.
@@ -58,13 +58,13 @@ pub struct Ear(Arc<Shared>);
 
 #[derive(Default)]
 struct Shared {
-    /// Jarvis se na něco zeptal, odpověď nemusí začínat oslovením.
+    /// Luna se na něco zeptala, odpověď nemusí začínat oslovením.
     expecting: AtomicBool,
-    /// Jarvis čeká na svolení. Do té otázky mu bez oslovení skočit nejde.
+    /// Luna čeká na svolení. Do té otázky jí bez oslovení skočit nejde.
     asking: AtomicBool,
-    /// Jarvis právě mluví a mikrofon ho může slyšet.
+    /// Luna právě mluví a mikrofon ji může slyšet.
     speaking: AtomicBool,
-    /// Jarvis přemýšlí nebo mluví, ticho uživatele se zatím nepočítá.
+    /// Luna přemýšlí nebo mluví, ticho uživatele se zatím nepočítá.
     busy: AtomicBool,
     /// Kolik sekund ticha rozhovor vydrží. 0 = oslovovat vždy.
     patience: AtomicU64,
@@ -75,7 +75,7 @@ struct Shared {
     open: AtomicBool,
     /// Kdy uživatel držel klávesu. Tu větu vyřizuje Hex sám.
     key: Mutex<Option<(Instant, Option<Instant>)>>,
-    /// Co se Jarvis naučil o hlasu uživatele a právě běžící doladění.
+    /// Co se Luna naučila o hlasu uživatele a právě běžící doladění.
     mine: Mutex<Mine>,
     tuning: Mutex<Option<Tuning>>,
     /// Kdy uživatel domluvil poslední předanou větu.
@@ -113,7 +113,7 @@ impl Ear {
         self.0.wait.store(wait, Ordering::Relaxed);
     }
 
-    /// Mluví právě uživatel? Jarvis zatím nic neříká ani nedělá.
+    /// Mluví právě uživatel? Luna zatím nic neříká ani nedělá.
     pub fn is_user_talking(&self) -> bool {
         self.0.stage.is_held()
     }
@@ -128,12 +128,12 @@ impl Ear {
         self.0.spoken.lock().unwrap().take()
     }
 
-    /// Slyší Jarvis právě i na věty bez oslovení?
+    /// Slyší Luna právě i na věty bez oslovení?
     pub fn is_open(&self) -> bool {
         self.0.open.load(Ordering::Relaxed)
     }
 
-    /// Začne doladění na hlas uživatele. Dokud běží, Jarvis na nic jiného neslyší.
+    /// Začne doladění na hlas uživatele. Dokud běží, Luna na nic jiného neslyší.
     pub fn tune(&self) {
         let mine = self.0.mine.lock().unwrap().clone();
         *self.0.tuning.lock().unwrap() = Some(Tuning::new(mine, Instant::now()));
@@ -196,7 +196,7 @@ impl Talk {
         self.since = None;
     }
 
-    /// `active`: Jarvis pracuje nebo mluví, případně zrovna mluví uživatel.
+    /// `active`: Luna pracuje nebo mluví, případně zrovna mluví uživatel.
     fn is_open(&mut self, now: Instant, active: bool, patience: Duration) -> bool {
         let Some((named, last)) = &mut self.since else {
             return false;
@@ -214,10 +214,9 @@ impl Talk {
 /// „Dost“, „stačí“, „pšt“, „už nic“, „to je vše, děkuji“: konec rozhovoru.
 pub fn is_goodbye(text: &str) -> bool {
     const POLITE: &[&str] = &[
-        "jarvisi", "jarvis", "jarvise", "dekuji", "dekuju", "diki", "dik", "prosim", "uz", "tak",
-        "ok", "okej", "dobre", "dobra", "no", "a", "ti", "te", "vam", "pro", "dnesek", "dnes",
-        "zatim", "prozatim", "ted", "moc", "jo", "jasne", "super", "fajn", "hele", "uplne",
-        "bohate", "ne",
+        "luno", "luna", "dekuji", "dekuju", "diki", "dik", "prosim", "uz", "tak", "ok", "okej",
+        "dobre", "dobra", "no", "a", "ti", "te", "vam", "pro", "dnesek", "dnes", "zatim",
+        "prozatim", "ted", "moc", "jo", "jasne", "super", "fajn", "hele", "uplne", "bohate", "ne",
     ];
     let words = normalize(text);
     let core: Vec<&str> = words
@@ -360,7 +359,7 @@ pub fn is_murmur(text: &str) -> bool {
     })
 }
 
-/// „Počkej“, „moment“: Jarvis má jen zmlknout, myšlenka bude pokračovat.
+/// „Počkej“, „moment“: Luna má jen zmlknout, myšlenka bude pokračovat.
 pub fn is_hush(text: &str) -> bool {
     let words = normalize(text);
     let is_key = |w: &String| {
@@ -382,7 +381,7 @@ pub fn is_hush(text: &str) -> bool {
         && words.iter().all(|w| {
             is_key(w)
                 || [
-                    "jeste", "tak", "no", "prosim", "te", "ne", "jarvisi", "jarvis", "hele",
+                    "jeste", "tak", "no", "prosim", "te", "ne", "luno", "luna", "hele",
                 ]
                 .contains(&w.as_str())
         })
@@ -548,12 +547,7 @@ fn is_whole(text: &str) -> bool {
     let core: Vec<&str> = words
         .iter()
         .map(String::as_str)
-        .filter(|w| {
-            ![
-                "jarvisi", "jarvis", "prosim", "te", "mi", "tu", "ten", "tak",
-            ]
-            .contains(w)
-        })
+        .filter(|w| !["luno", "luna", "prosim", "te", "mi", "tu", "ten", "tak"].contains(w))
         .collect();
     [
         "kolik je hodin",
@@ -573,21 +567,21 @@ fn is_whole(text: &str) -> bool {
     .contains(&core.join(" ").as_str())
 }
 
-/// Je to jen Jarvis sám z reproduktorů?
+/// Je to jen Luna sama z reproduktorů?
 fn is_own_voice(heard: &str, said: &str) -> bool {
     let (heard_words, said) = (normalize(heard), normalize(said));
     let known = heard_words.iter().filter(|w| said.contains(w)).count();
     known * 10 >= heard_words.len() * 6 && !is_goodbye(heard) && !is_hush(heard)
 }
 
-/// Pozná, že uživatel mluví přes Jarvise.
+/// Pozná, že uživatel mluví přes Lunu.
 ///
 /// Zesílení mezi reproduktory a mikrofonem nikdo nezná, proto se učí z toho, jak hlasitě se
-/// Jarvisův hlas vrací. Kdo je zřetelně hlasitější, je uživatel. Se sluchátky se nevrací nic.
+/// Lunin hlas vrací. Kdo je zřetelně hlasitější, je uživatel. Se sluchátky se nevrací nic.
 struct Overlap {
     size: usize,
     frame: Vec<f32>,
-    /// Kolikrát tišší je Jarvis v mikrofonu, než jak byl přehraný.
+    /// Kolikrát tišší je Luna v mikrofonu, než jak byla přehraná.
     ratios: VecDeque<f32>,
     /// Poslední chvíle. Do odhadu jdou až potom, ať si ho uživatel sám nezvedne.
     recent: VecDeque<(Option<f32>, bool)>,
@@ -601,7 +595,7 @@ impl Overlap {
     /// O kolik musí být uživatel hlasitější než ozvěna. S 1,2 se ještě skutečný hlas sám
     /// nepřerušil, zbytek je rezerva.
     const MARGIN: f32 = 1.4;
-    /// Tišší místo v Jarvisově řeči o zesílení nic neříká.
+    /// Tišší místo v Lunině řeči o zesílení nic neříká.
     const AUDIBLE: f32 = 0.01;
 
     fn new(rate: u32) -> Self {
@@ -613,7 +607,7 @@ impl Overlap {
         }
     }
 
-    /// `played`: jak hlasitě právě zní Jarvis, `floor`: od čeho je zvuk víc než hluk.
+    /// `played`: jak hlasitě právě zní Luna, `floor`: od čeho je zvuk víc než hluk.
     fn push(&mut self, samples: &[f32], played: f32, floor: f32) -> bool {
         let mut found = false;
         for &sample in samples {
@@ -648,7 +642,7 @@ impl Overlap {
         found
     }
 
-    /// Nejsilnější běžná ozvěna. `None`, dokud toho Jarvis neřekl dost.
+    /// Nejsilnější běžná ozvěna. `None`, dokud toho Luna neřekla dost.
     fn echo(&self) -> Option<f32> {
         if self.ratios.len() < Self::LEARNED {
             return None;
@@ -681,7 +675,7 @@ pub struct Segmenter {
     active: bool,
     /// Brát jako „pšt“ i neobvyklé syčení.
     wide: bool,
-    /// Nechat projít i krátký zvuk. Při doladění má uživatel vidět, že ho Jarvis slyšel.
+    /// Nechat projít i krátký zvuk. Při doladění má uživatel vidět, že ho Luna slyšela.
     short: bool,
 }
 
@@ -772,7 +766,7 @@ impl Segmenter {
         self.active && self.loud >= SHORTEST
     }
 
-    /// Promluva začala až teď, předtím zněl jen Jarvis.
+    /// Promluva začala až teď, předtím zněla jen Luna.
     fn restart(&mut self) {
         if !self.active {
             self.speech = self.before.drain(..).collect();
@@ -786,7 +780,7 @@ impl Segmenter {
 
 /// Najde oslovení a vrátí, co se má udělat. Prázdný text znamená jen zavolání.
 ///
-/// Přepis jméno komolí: „Žarvi si“, „Jarves“, „Hej jar, vy si otevři…“.
+/// Přepis jméno komolí málo, zato ho lepí k sousedům: „Hejluno“, „Lunoslum zvuk“.
 pub fn addressed(text: &str) -> Option<String> {
     // Oslovení může začínat kteroukoli větu promluvy.
     let mut start = 0;
@@ -799,88 +793,70 @@ pub fn addressed(text: &str) -> Option<String> {
             _ => break,
         }
     }
-    // „Kolik je hodin, Jarvisi?“
+    // „Kolik je hodin, Luno?“ Bez čárky je „luna“ na konci věty ta na obloze.
     let words: Vec<&str> = text.split_whitespace().collect();
     let (last, rest) = words.split_last()?;
-    (rest.len() <= 8 && !rest.is_empty() && distance(&letters(last)) == Some(0))
-        .then(|| rest.join(" ").trim_end_matches(',').to_string())
+    let before = rest.last()?;
+    let called = match name(last)? {
+        Name::Called => true,
+        Name::Plain => before.ends_with(',') || is_greeting(before),
+    };
+    (rest.len() <= 8 && called).then(|| rest.join(" ").trim_end_matches(',').to_string())
 }
 
-/// Slovo zhruba podle výslovnosti: „Jarvese“, „Yarvessy“ i „Ярвиси“ jsou „jarvisi“.
-fn letters(word: &str) -> String {
-    // Krátké slovo bez souvislostí přepíše Hex občas azbukou.
-    let latin: String = word
-        .to_lowercase()
-        .chars()
-        .map(|c| match c {
-            'я' => "ja",
-            'а' => "a",
-            'р' => "r",
-            'в' => "v",
-            'и' | 'ы' | 'й' | 'е' | 'э' => "i",
-            'с' => "s",
-            'ж' => "z",
-            'д' => "d",
-            'х' => "h",
-            _ => "",
-        })
-        .collect();
-    let plain = if latin.is_empty() {
-        normalize(word).concat()
-    } else {
-        latin
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Name {
+    /// „Luno“, „hej Luna“: takhle se jen oslovuje.
+    Called,
+    /// „Luna“ může být i ta na obloze, rozhodne zbytek věty.
+    Plain,
+}
+
+const GREETINGS: &[&str] = &[
+    "hej", "hei", "cej", "cei", "ej", "ei", "ahoj", "halo", "hele", "nazdar", "cau",
+];
+
+fn is_greeting(word: &str) -> bool {
+    GREETINGS.contains(&normalize(word).concat().as_str())
+}
+
+/// Je tohle jméno? Je krátké, takže musí sedět přesně, jinak by jím bylo i „lano“ a „plno“.
+fn name(word: &str) -> Option<Name> {
+    let plain = normalize(word).concat().replace("oo", "u");
+    let mut letters = plain.clone();
+    letters.dedup_letters();
+    let exact = |letters: &str| match letters {
+        "luno" | "pluno" => Some(Name::Called),
+        "luna" => Some(Name::Plain),
+        _ => None,
     };
-    let out = fold(&plain);
-    for (from, to) in [("ia", "ja"), ("dza", "ja"), ("dja", "ja"), ("za", "ja")] {
-        if let Some(rest) = out.strip_prefix(from) {
-            return format!("{to}{rest}");
-        }
-    }
-    out
+    exact(&letters).or_else(|| {
+        // „Hejluno“
+        let rest = GREETINGS.iter().find_map(|g| letters.strip_prefix(g))?;
+        exact(rest).map(|_| Name::Called)
+    })
 }
 
 /// Hlásky, které přepis plete, a zdvojená písmena splynou.
 pub fn fold(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars() {
-        let c = if matches!(c, 'e' | 'y') { 'i' } else { c };
-        if !out.ends_with(c) {
-            out.push(c);
-        }
-    }
+    let mut out: String = text
+        .chars()
+        .map(|c| if matches!(c, 'e' | 'y') { 'i' } else { c })
+        .collect();
+    out.dedup_letters();
     out
 }
 
-/// Kolik písmen se liší od jména. `None`, když to jméno není.
-fn distance(letters: &str) -> Option<usize> {
-    // „Barvi si“ není Jarvis, přestože se liší jen prvním písmenem.
-    let name = ["hij", "hi", "i"]
-        .iter()
-        .find_map(|p| letters.strip_prefix(p).filter(|r| r.starts_with("ja")))
-        .or_else(|| letters.strip_prefix("hi").filter(|r| r.starts_with("ar")))
-        .unwrap_or(letters);
-    if !name.starts_with(['j', 'a', 'g', 'c']) {
-        return None;
+trait DedupLetters {
+    /// „Luuna“ je „luna“.
+    fn dedup_letters(&mut self);
+}
+
+impl DedupLetters for String {
+    fn dedup_letters(&mut self) {
+        let mut last = None;
+        self.retain(|c| last.replace(c) != Some(c));
     }
-    // „Jarve“, „Yarbe“: takhle krátké jméno musí sedět přesně, jinak by jím bylo i „jarní“.
-    if ["jarvi", "jarbi"].contains(&name) {
-        return Some(0);
-    }
-    // „Jarvise“ a „Jarvisy“ zní po úpravě jako „jarvisi“.
-    [
-        "jarvis",
-        "jarvisi",
-        "jarvisovi",
-        "jarvisim",
-        "jarvisu",
-        "jarvisku",
-        "arvis",
-    ]
-    .iter()
-    .filter(|n| n.starts_with('j') || letters.starts_with("hi"))
-    .map(|n| strsim::osa_distance(name, n))
-    .min()
-    .filter(|d| *d <= 1)
 }
 
 fn after_name(sentence: &str) -> Option<String> {
@@ -890,71 +866,82 @@ fn after_name(sentence: &str) -> Option<String> {
         .iter()
         .take(3)
         .take_while(|w| {
-            [
-                "hej",
-                "hei",
-                "ahoj",
-                "ok",
-                "okej",
-                "haló",
-                "halo",
-                "hele",
-                "no",
-                "tak",
-                "prosím",
-                "tě",
-                "poslyš",
-                "poslouchej",
-                "dobrý",
-                "den",
-                "ráno",
-                "večer",
-                "čau",
-                "nazdar",
-                "milý",
-                "můj",
-                "a",
-            ]
-            .contains(&w.to_lowercase().trim_matches(|c: char| !c.is_alphabetic()))
+            is_greeting(w)
+                || [
+                    "ok",
+                    "okei",
+                    "no",
+                    "tak",
+                    "prosim",
+                    "te",
+                    "poslis",
+                    "poslouchej",
+                    "dobri",
+                    "den",
+                    "rano",
+                    "vecer",
+                    "mila",
+                    "moje",
+                    "a",
+                ]
+                .contains(&normalize(w).concat().as_str())
         })
         .count();
-    // Jméno rozdělené až do tří slov. Přednost má nejpřesnější a nejdelší shoda.
-    let found = (1..=3)
-        .filter(|n| from + n <= words.len())
-        .filter_map(|n| {
-            let joined = words[from..from + n].concat();
-            // „Zařve si“ zní podobně, ale Hex by ř ve jméně nenapsal.
-            if joined.contains(['ř', 'Ř']) {
-                return None;
-            }
-            let distance = distance(&letters(&joined))?;
-            // „Zarvi to sem“: se Z na začátku musí zbytek jména sedět přesně a být celý.
-            let joined = joined.to_lowercase();
-            let short = fold(&normalize(&joined).concat()) == "zarvi"
-                && !joined.starts_with("žárv")
-                && !joined.starts_with("žarve");
-            (distance == 0 && !short || !joined.starts_with(['z', 'ž'])).then_some((distance, n))
-        })
-        .min_by_key(|(d, n)| (*d, 3 - n));
-    let Some((_, length)) = found else {
-        // „Jarvisist lum zvuk“: jméno srostlé s povelem.
-        let word = words.get(from)?.to_lowercase();
-        let tail = word
-            .strip_prefix("jarvisi")
-            .or_else(|| word.strip_prefix("jarvis"))?;
-        let rest = words[from + 1..].join(" ");
-        return Some(format!("{tail}{rest}"));
+    let greeted = from > 0 && is_greeting(words[from - 1]);
+    // Přepis jméno někdy rozdělí: „Lu no“.
+    let found = (1..=2).find_map(|n| {
+        let joined = words.get(from..from + n)?.concat();
+        name(&joined).map(|name| (name, n))
+    });
+    let Some((name, length)) = found else {
+        return glued(&words[from..]);
     };
-    let mut rest = &words[from + length..];
-    // „Jarvis si otevři“ je „Jarvisi, otevři“.
-    if rest
-        .first()
-        .is_some_and(|w| ["si", "i"].contains(&letters(w).as_str()))
-    {
-        rest = &rest[1..];
+    let rest = words[from + length..].join(" ");
+    let rest = rest.trim_matches([',', ' ', '.', '!']);
+    let comma = words[from + length - 1].ends_with([',', '.', '!', '?']);
+    let called = name == Name::Called || greeted || rest.is_empty();
+    (called || is_for_her(rest, comma)).then(|| rest.to_string())
+}
+
+/// „Luna, otevři Spotify“ patří asistentce, „Luna svítí“ a „luna, která vyšla“ ne.
+fn is_for_her(rest: &str, comma: bool) -> bool {
+    let first = normalize(rest).into_iter().next().unwrap_or_default();
+    let relative = first.starts_with("kter") && !rest.ends_with('?');
+    if comma {
+        return !relative;
     }
-    let rest = rest.join(" ");
-    Some(rest.trim_matches([',', ' ', '.', '!']).to_string())
+    let asks = [
+        "co", "kdo", "kde", "kdi", "kam", "jak", "jaki", "jaka", "jake", "proc", "kolik", "muzes",
+    ];
+    asks.contains(&first.as_str()) || crate::guard::is_command(&first)
+}
+
+/// „Lunoslum zvuk“, „Lunos lum zvuk“: jméno srostlé s povelem.
+fn glued(words: &[&str]) -> Option<String> {
+    let word = words.first()?.to_lowercase();
+    let starts = |text: &str| {
+        let at = text.find("luno").or_else(|| text.find("luna"))?;
+        let before = normalize(&text[..at]).concat();
+        let greeted = before == "he" || GREETINGS.contains(&before.as_str());
+        (at == 0 || greeted).then_some(at + "luno".len())
+    };
+    if let Some(end) = starts(&word) {
+        let (tail, rest) = (&word[end..], words[1..].join(" "));
+        let said = match tail.chars().count() {
+            0..=2 => format!("{tail}{rest}"),
+            _ => format!("{tail} {rest}"),
+        };
+        // „Lunapark“ povel není.
+        let first = said.split_whitespace().next()?;
+        if crate::guard::is_command(first) || crate::mixed::mend(&said).is_some() {
+            return Some(said);
+        }
+    }
+    // „Helu unostlum zvuk“
+    let mut all = normalize(&words.iter().take(5).copied().collect::<Vec<_>>().join(" ")).concat();
+    all.dedup_letters();
+    words.get(5).is_none().then_some(())?;
+    crate::mixed::mend(&all[starts(&all)?..])
 }
 
 fn transcribe(hex: &Hex, speech: &[f32], rate: u32) -> anyhow::Result<Option<String>> {
@@ -971,7 +958,7 @@ pub fn transcribe_wav(hex: &Hex, wav: &[u8]) -> anyhow::Result<Option<String>> {
         }
     }
     let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-    let name = format!("jarvis-promluva-{}-{number}.wav", std::process::id());
+    let name = format!("luna-promluva-{}-{number}.wav", std::process::id());
     let file = Temporary(std::env::temp_dir().join(name));
     std::fs::write(&file.0, wav)?;
     hex.transcribe(&file.0)
@@ -1038,7 +1025,7 @@ struct Early {
     pause: f32,
 }
 
-/// Rozhoduje, které promluvy patří Jarvisovi.
+/// Rozhoduje, které promluvy patří Luně.
 struct Listener<F, T> {
     /// Přepis promluvy. `None`, když v ní nic není nebo patří někomu jinému.
     write: T,
@@ -1047,12 +1034,12 @@ struct Listener<F, T> {
     segments: Segmenter,
     overlap: Overlap,
     since: Instant,
-    /// Zněl během promluvy hlas Jarvise?
+    /// Zněl během promluvy hlas Luny?
     echo: bool,
-    /// Skočil uživatel Jarvisovi do řeči?
+    /// Skočil uživatel Luně do řeči?
     barged: bool,
     was_speaking: bool,
-    /// Dokdy Jarvis zvukům neustupuje.
+    /// Dokdy Luna zvukům neustupuje.
     stubborn: Option<Instant>,
     thought: Option<Thought>,
     called: Option<Instant>,
@@ -1063,7 +1050,7 @@ struct Listener<F, T> {
     tries: u8,
     /// Kdy skončila poslední promluva a jak dlouho se pak přepisovala.
     spoken: Option<Spoken>,
-    /// Vypisovat i to, co Jarvisovi nepatří. Jen pro zkoušení nahrávek.
+    /// Vypisovat i to, co Luně nepatří. Jen pro zkoušení nahrávek.
     verbose: bool,
 }
 
@@ -1104,7 +1091,7 @@ where
         self.segments.short = self.ear.is_tuning();
         self.segments.wide = self.segments.short || self.ear.0.mine.lock().unwrap().wide_hiss;
         let mut done = self.segments.push(samples);
-        // Jarvis domluvil: odpověď uživatele nesmí splynout s jeho hlasem. A když naopak
+        // Luna domluvila: odpověď uživatele nesmí splynout s jejím hlasem. A když naopak
         // začal mluvit do věty uživatele, platí, co zaznělo do té doby.
         let cut_in = speaking && !self.was_speaking && was_active && listening && !self.echo;
         if done.is_none() && (self.echo && !speaking || cut_in) {
@@ -1227,7 +1214,7 @@ where
                 (None, PAUSE)
             } else {
                 self.tries += 1;
-                // Během přepisu Jarvis mlčí, uživatel možná ještě nedomluvil.
+                // Během přepisu Luna mlčí, uživatel možná ještě nedomluvil.
                 if listening {
                     self.ear.0.stage.hold(TRANSCRIPT);
                 }
@@ -1251,14 +1238,14 @@ where
         pause < PAUSE && self.segments.silent >= pause
     }
 
-    /// Patří Jarvisovi i věta bez oslovení?
+    /// Patří Luně i věta bez oslovení?
     fn is_expected(&self) -> bool {
         self.called.is_some()
             || self.thought.is_some()
             || self.ear.0.expecting.load(Ordering::Relaxed)
     }
 
-    /// Co Jarvisovi z promluvy patří a jestli zaznělo jeho jméno.
+    /// Co Luně z promluvy patří a jestli zaznělo její jméno.
     fn judge(
         &mut self,
         speech: &[f32],
@@ -1529,36 +1516,38 @@ mod tests {
     #[test]
     fn name_is_found_even_when_garbled() {
         for (text, rest) in [
-            ("Jarvisi, kolik je hodin?", "kolik je hodin?"),
-            ("Jarvis, je kolik je hodin?", "je kolik je hodin?"),
-            ("Žarvi si kolik je hodin.", "kolik je hodin"),
-            ("Hej jar, vy si otevři kalkulačku.", "otevři kalkulačku"),
-            ("Hej Jarvis si otevři kalkulačku.", "otevři kalkulačku"),
-            ("Džarvisi, zesil!", "zesil"),
-            ("Jarves", ""),
-            ("Jarvisi.", ""),
-            ("Jarvise, zesil.", "zesil"),
-            ("Jarvisovi, zesil.", "zesil"),
-            ("Jarvisku, zesil.", "zesil"),
-            ("Džárvisi, zesil.", "zesil"),
-            ("Prosím tě, Jarvisi, zesil.", "zesil"),
-            ("Dobrý den, Jarvisi.", ""),
-            ("Jar vessy.", ""),
-            ("Jarve se.", ""),
-            ("Ярвесе.", ""),
-            ("Yarves.", ""),
-            ("Hejarvis jest slum zvuk.", "jest slum zvuk"),
-            ("Hei, Jarvisist lum Zwuk", "stlum Zwuk"),
-            ("Bylo to fajn. Jarvisi, ztlum zvuk.", "ztlum zvuk"),
-            ("Kolik je hodin, Jarvisi?", "Kolik je hodin"),
-            ("Jarve.", ""),
-            ("Jarve, zesil.", "zesil"),
-            ("Hej Jarvé, zesil.", "zesil"),
-            ("Žárve, zesil.", "zesil"),
-            ("Yarbe.", ""),
-            ("Jarvíku, zesil.", "zesil"),
-            ("Kolik je hodin Jarve?", "Kolik je hodin"),
-            ("To je všechno, Jarvé.", "To je všechno"),
+            ("Luno, kolik je hodin?", "kolik je hodin?"),
+            ("Luna, kolik je hodin?", "kolik je hodin?"),
+            ("Luna kolik je hodin?", "kolik je hodin?"),
+            ("Luna otevři kalkulačku.", "otevři kalkulačku"),
+            ("Luna.", ""),
+            ("Luna!", ""),
+            ("luno", ""),
+            ("Hej Luno, zesil.", "zesil"),
+            ("Hey Luna, zesil.", "zesil"),
+            ("Hey, Luna.", ""),
+            ("Hei Luuna", ""),
+            ("Ahoj Luna, jak se máš?", "jak se máš?"),
+            ("Prosím tě, Luno, zesil.", "zesil"),
+            ("Dobrý den, Luno.", ""),
+            ("Milá Luno, zesil.", "zesil"),
+            ("Luničko, zesil.", "zesil"),
+            ("Lunko, zesil.", "zesil"),
+            ("Bylo to fajn. Luno, ztlum zvuk.", "ztlum zvuk"),
+            ("Kolik je hodin, Luno?", "Kolik je hodin"),
+            ("Kolik je hodin Luno?", "Kolik je hodin"),
+            ("Kolik je hodin, Luna?", "Kolik je hodin"),
+            ("To je všechno, Luno.", "To je všechno"),
+            // Takhle to opravdu napsal Hex.
+            ("Hejluno, kolik je hodin?", "kolik je hodin?"),
+            ("Луно.", ""),
+            ("Хей Луна.", ""),
+            ("Эй, Луно.", ""),
+            ("pluno", ""),
+            ("Lunoslum zvuk.", "slum zvuk."),
+            ("Lunos lum zvuk.", "slum zvuk."),
+            ("Lu no, zesil.", "zesil"),
+            ("Helu unostlum zvuk.", "ztlum zvuk"),
         ] {
             assert_eq!(addressed(text).as_deref(), Some(rest), "{text}");
         }
@@ -1568,27 +1557,32 @@ mod tests {
     fn ordinary_talk_is_ignored() {
         for text in [
             "Včera jsme byli v kině a bylo to fajn.",
-            "Barvi si vlasy, jak chceš.",
-            "Na jaře si otevřu okno.",
-            "Jarda si koupil auto.",
-            "Ten film s Jarvisem se mi líbil.",
-            "Zarvi to sem.",
-            "Zařve si a jde domů.",
-            "Jarní úklid je hotový.",
-            "Harvard je škola.",
-            "Její auto stojí venku.",
-            "Já rád vařím.",
-            "Džíny si vezmu zítra.",
-            "Jaro je tady.",
-            "Tak jaro už je tady.",
+            "Luna svítí nad městem.",
+            "Luna je dnes v úplňku.",
+            "Luna, která vyšla nad lesem, byla obrovská.",
+            "A luna svítí.",
+            "Dnes je úplněk a luna svítí.",
+            "Dnes v noci krásně svítí luna.",
+            "Lunu dnes nevidím.",
+            "Ten film s Lunou se mi líbil.",
+            "Mluvili jsme o Luně.",
+            "Lunapark je zavřený.",
+            "Luna park otevírá v pět.",
+            "Lana drží stan.",
+            "Lano drží stan.",
+            "Vlna byla vysoká.",
+            "Bylo tam plno lidí.",
+            "Plno.",
+            "Kup, prosím, lnu trvina.",
+            "Ta blůza je z lnu.",
+            "Pojedeme do Brna.",
+            "Brno.",
+            "Lino je na podlaze.",
+            "Okno je otevřené.",
+            "Juno je jméno.",
+            "Dlouho jsme se neviděli.",
             "Prosím tě, zavři dveře.",
-            "Jarda s Jarkou jedou domů.",
-            "Službu dělá Jarmila.",
-            "Jarní.",
-            "Žárovka praskla.",
-            "Kde je Jarda?",
-            "Marve, kde jsi?",
-            "Karle, pojď sem.",
+            "Jarvisi, zesil.",
             "",
             "...",
         ] {
@@ -1701,8 +1695,8 @@ mod tests {
             std::mem::take(&mut *self.heard.lock().unwrap())
         }
 
-        /// Jarvis mluví a mikrofon ho slyší s danou hlasitostí.
-        fn jarvis_speaks(&mut self, text: &str) {
+        /// Luna mluví a mikrofon ji slyší s danou hlasitostí.
+        fn luna_speaks(&mut self, text: &str) {
             let levels = vec![0.2; 2000];
             self.stage.begin(text, levels, self.clock);
             (self.now.speaking, self.now.busy) = (true, true);
@@ -1713,7 +1707,7 @@ mod tests {
     #[test]
     fn pause_does_not_end_the_thought() {
         let mut room = Room::new(&[
-            "Jarvisi, chtěl bych najít recept na",
+            "Luno, chtěl bych najít recept na",
             "Guláš, který bude hotový do hodiny.",
             "Ehm.",
             "A bez masa.",
@@ -1745,9 +1739,9 @@ mod tests {
 
     #[test]
     fn clear_orders_end_sooner() {
-        // Po jakém tichu Jarvis zareaguje, když rozhovor už běží.
+        // Po jakém tichu Luna zareaguje, když rozhovor už běží.
         let after = |text: &'static str| {
-            let mut room = Room::new(&["Jarvisi, kolik je hodin?", text]);
+            let mut room = Room::new(&["Luno, kolik je hodin?", text]);
             room.sound(1.0, 0.0005);
             room.sound(1.0, 0.1);
             room.sound(1.0, 0.0005);
@@ -1780,7 +1774,7 @@ mod tests {
     #[test]
     fn early_transcript_never_outlives_its_sentence() {
         // Uživatel po krátké odmlce pokračuje: platí až přepis celé věty.
-        let mut room = Room::new(&["Jarvisi, otevři", "Jarvisi, otevři Discord.", "Zavři ho."]);
+        let mut room = Room::new(&["Luno, otevři", "Luno, otevři Discord.", "Zavři ho."]);
         room.sound(1.0, 0.0005);
         room.sound(0.6, 0.1);
         room.sound(0.45, 0.0005);
@@ -1792,7 +1786,7 @@ mod tests {
         room.sound(1.2, 0.1);
         room.sound(2.0, 0.0005);
         assert_eq!(room.heard(), ["ticho", "dál: Zavři ho."]);
-        // Řeč, která Jarvisovi nepatří, se přepíše nejvýš jednou navíc.
+        // Řeč, která Luně nepatří, se přepíše nejvýš jednou navíc.
         let mut room = Room::new(&["a", "b", "c", "d", "e"]);
         room.sound(1.0, 0.0005);
         for _ in 0..4 {
@@ -1809,16 +1803,12 @@ mod tests {
         assert_eq!(pause_after("Ano.", true, true), PAUSE);
         assert_eq!(pause_after("Otevři Discord.", true, true), PAUSE);
         assert_eq!(pause_after("Otevři Discord.", false, false), PAUSE);
-        assert_eq!(pause_after("Jarvisi.", false, false), PAUSE);
+        assert_eq!(pause_after("Luno.", false, false), PAUSE);
     }
 
     #[test]
     fn tuning_takes_everything_for_itself() {
-        let mut room = Room::new(&[
-            "Tarviso.",
-            "Jarvisi, vypni počítač.",
-            "Tarviso, kolik je hodin?",
-        ]);
+        let mut room = Room::new(&["Vuno.", "Luno, vypni počítač.", "Vuno, kolik je hodin?"]);
         room.ear.tune();
         room.sound(1.0, 0.0005);
         for _ in 0..2 {
@@ -1840,12 +1830,12 @@ mod tests {
         assert!(hidden.get().muj_hlas.is_empty());
     }
 
-    /// Doladění na nahrávkách: `JARVIS_DOLADENI` je složka, v ní `doladeni-*.wav` se slovy
-    /// v daném pořadí a `rec-*.wav` s běžnou řečí, na kterou Jarvis reagovat nemá.
+    /// Doladění na nahrávkách: `LUNA_DOLADENI` je složka, v ní `doladeni-*.wav` se slovy
+    /// v daném pořadí a `rec-*.wav` s běžnou řečí, na kterou Luna reagovat nemá.
     #[test]
     #[ignore = "potřebuje Hex a nahrávky"]
     fn tuning_on_recordings() {
-        let dir = PathBuf::from(std::env::var("JARVIS_DOLADENI").unwrap());
+        let dir = PathBuf::from(std::env::var("LUNA_DOLADENI").unwrap());
         let mut files: Vec<_> = std::fs::read_dir(dir)
             .unwrap()
             .map(|f| f.unwrap().path())
@@ -1914,15 +1904,15 @@ mod tests {
     }
 
     #[test]
-    fn user_can_talk_over_jarvis() {
-        // Mikrofon slyší Jarvise tiše ve sluchátkách, nebo hlasitě z reproduktorů.
+    fn user_can_talk_over_luna() {
+        // Mikrofon slyší Lunu tiše ve sluchátkách, nebo hlasitě z reproduktorů.
         for echo in [0.0005, 0.03] {
-            let mut room = Room::new(&["Jarvisi, jak se vaří guláš?", "To mi stačí krátce."]);
+            let mut room = Room::new(&["Luno, jak se vaří guláš?", "To mi stačí krátce."]);
             room.sound(1.0, 0.0005);
             room.sound(1.0, 0.1);
             room.sound(1.0, 0.0005);
             assert_eq!(room.heard().len(), 2);
-            room.jarvis_speaks("Guláš se vaří dlouho, nejdřív osmahněte cibuli.");
+            room.luna_speaks("Guláš se vaří dlouho, nejdřív osmahněte cibuli.");
             room.sound(5.0, echo);
             assert!(!room.ear.is_user_talking(), "{echo}");
             assert!(room.heard().is_empty());
@@ -1938,11 +1928,11 @@ mod tests {
         }
     }
 
-    /// Skutečné hlasy: `JARVIS_ZVUK` je složka s jarvis.wav a uzivatel.wav (16 bitů, mono).
+    /// Skutečné hlasy: `LUNA_ZVUK` je složka s luna.wav a uzivatel.wav (16 bitů, mono).
     #[test]
     #[ignore = "potřebuje nahrávky"]
     fn real_voices_are_told_apart() {
-        let dir = PathBuf::from(std::env::var("JARVIS_ZVUK").unwrap());
+        let dir = PathBuf::from(std::env::var("LUNA_ZVUK").unwrap());
         let load = |name: &str| {
             let data = std::fs::read(dir.join(name)).unwrap();
             let rate = u32::from_le_bytes(data[24..28].try_into().unwrap());
@@ -1954,8 +1944,8 @@ mod tests {
                 .collect();
             (samples, rate)
         };
-        let ((jarvis, rate), (user, _)) = (load("jarvis.wav"), load("uzivatel.wav"));
-        let levels: Vec<f32> = jarvis
+        let ((luna, rate), (user, _)) = (load("luna.wav"), load("uzivatel.wav"));
+        let levels: Vec<f32> = luna
             .chunks((rate as f32 * FRAME) as usize)
             .map(loudness)
             .collect();
@@ -1969,9 +1959,9 @@ mod tests {
                 // Místnost má ozvěnu zpožděnou o 120 ms, s dozvukem a slabým šumem.
                 let mut found = Vec::new();
                 let mut heard = Vec::new();
-                for i in 0..jarvis.len() {
+                for i in 0..luna.len() {
                     let back =
-                        |ms: usize| i.checked_sub(second * ms / 1000).map_or(0.0, |i| jarvis[i]);
+                        |ms: usize| i.checked_sub(second * ms / 1000).map_or(0.0, |i| luna[i]);
                     let room = back(120) + 0.4 * back(165) + 0.2 * back(240);
                     let noise = ((i * 7919 % 1000) as f32 / 1000.0 - 0.5) * 0.002;
                     let said = i
@@ -1989,27 +1979,22 @@ mod tests {
                 }
                 println!("ozvěna {echo}, uživatel {loud} v {after} s: {found:?}");
                 if loud == 0.0 {
-                    assert!(found.is_empty(), "Jarvis přerušil sám sebe");
+                    assert!(found.is_empty(), "Luna přerušila sama sebe");
                 }
             }
         }
     }
 
     #[test]
-    fn jarvis_does_not_interrupt_himself() {
-        let mut room = Room::new(&[
-            "Jarvisi, jak se vaří guláš?",
-            "osmahněte cibuli",
-            "",
-            "Ano.",
-        ]);
+    fn luna_does_not_interrupt_himself() {
+        let mut room = Room::new(&["Luno, jak se vaří guláš?", "osmahněte cibuli", "", "Ano."]);
         room.sound(1.0, 0.0005);
         room.sound(1.0, 0.1);
         room.sound(1.0, 0.0005);
         room.heard();
-        room.jarvis_speaks("Guláš se vaří dlouho, nejdřív osmahněte cibuli.");
+        room.luna_speaks("Guláš se vaří dlouho, nejdřív osmahněte cibuli.");
         room.sound(5.0, 0.03);
-        // Někdo zesílil reproduktory: Jarvis se zarazí, pozná se a mluví dál.
+        // Někdo zesílil reproduktory: Luna se zarazí, pozná se a mluví dál.
         room.sound(1.0, 0.2);
         room.sound(1.0, 0.0005);
         assert!(room.heard().is_empty());
@@ -2022,7 +2007,7 @@ mod tests {
 
         // Do otázky o svolení skočit nejde, „ano“ by mohlo zaznít z reproduktorů.
         room.now.asking = true;
-        room.jarvis_speaks("Mám to smazat? Řekněte ano, nebo ne.");
+        room.luna_speaks("Mám to smazat? Řekněte ano, nebo ne.");
         room.sound(1.0, 0.3);
         assert!(!room.ear.is_user_talking());
         room.sound(1.0, 0.0005);
@@ -2075,7 +2060,7 @@ mod tests {
         assert!(!talk.is_open(at(0), true, patience));
         talk.start(at(0));
         assert!(talk.is_open(at(29), false, patience));
-        // Dlouhá odpověď Jarvise se do ticha nepočítá.
+        // Dlouhá odpověď Luny se do ticha nepočítá.
         assert!(talk.is_open(at(29), true, patience));
         assert!(talk.is_open(at(58), false, patience));
         assert!(!talk.is_open(at(60), false, patience));
@@ -2097,7 +2082,7 @@ mod tests {
     fn goodbye_ends_the_conversation() {
         for text in [
             "Dost.",
-            "Jarvisi, stačí.",
+            "Luno, stačí.",
             "To je vše, děkuji.",
             "Díky, to je všechno.",
             "Tak to už stačí.",
@@ -2107,7 +2092,7 @@ mod tests {
             "Už nic.",
             "Ne, už nic, díky.",
             "Ne, děkuji, nic.",
-            "Dost, Jarve.",
+            "Dost, Luno.",
             "Už dost.",
             "To mi stačí.",
             "Nech toho.",
@@ -2177,7 +2162,7 @@ mod tests {
         assert!(!is_hiss(&with(hiss(0.6, 400.0, 0.1)), 16000, false));
         assert!(!is_hiss(&with(hiss(3.0, 3500.0, 0.1)), 16000, false));
 
-        let mut room = Room::new(&["Jarvisi, kolik je hodin?", "Zesil hudbu."]);
+        let mut room = Room::new(&["Luno, kolik je hodin?", "Zesil hudbu."]);
         let play = |room: &mut Room, sound: Vec<f32>| {
             for part in sound.chunks(160) {
                 room.clock += Duration::from_millis(10);

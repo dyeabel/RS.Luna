@@ -165,7 +165,6 @@ const MEASURES: &[(&str, [&str; 3], Gender)] = &[
 const SOUNDS: &[(&str, &str)] = &[
     ("Claude", "Klód"),
     ("Claud", "Klód"),
-    ("Jarvis", "Džárvis"),
     ("Spotify", "Spotifaj"),
     ("YouTube", "Jútúb"),
     ("Google", "Gúgl"),

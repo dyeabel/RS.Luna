@@ -1,4 +1,4 @@
-//! Co Jarvis řekne sám od sebe: dochází disk nebo baterie, dlouhé sezení.
+//! Co Luna řekne sama od sebe: dochází disk nebo baterie, dlouhé sezení.
 
 use std::{
     collections::HashMap,

@@ -1,4 +1,4 @@
-//! Pravidla, co smí Jarvis udělat sám, na co se musí zeptat a co neudělá nikdy.
+//! Pravidla, co smí Luna udělat sama, na co se musí zeptat a co neudělá nikdy.
 //!
 //! Projde jimi každá akce, ať ji vybral místní model, pevný povel, nebo Claude.
 //! Rozhoduje program, takže je model nemůže přehlédnout ani obejít. Souhlas dává
@@ -267,7 +267,7 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         // Uživatel tím právě odpověděl na otázku, víc se ptát není na co.
         Action::AnswerDialog(_) => ask_if(untrusted, "Mám odpovědět na dialog?".into()),
         Action::ClearLog => Rule::Ask(
-            "Pozor, smažu celý záznam, co jste říkal a co jsem dělal. Vrátit to nejde. Opravdu?"
+            "Pozor, smažu celý záznam, co jste říkal a co jsem dělala. Vrátit to nejde. Opravdu?"
                 .into(),
         ),
         Action::CancelReminders => Rule::Ask("Pozor, smažu všechny připomínky. Opravdu?".into()),

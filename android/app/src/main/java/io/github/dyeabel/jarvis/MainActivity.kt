@@ -93,7 +93,7 @@ class MainActivity : Obrazovka() {
     private val zaznam = mutableListOf<Zprava>()
     private val prilohy = mutableListOf<Priloha>()
 
-    /** Náhledy odeslaných fotek čekají, až Jarvis potvrdí, že větu dostal. */
+    /** Náhledy odeslaných fotek čekají, až Luna potvrdí, že větu dostala. */
     private val odeslane = ArrayDeque<List<Bitmap>>()
     private var hlaseni = ""
     private var ton = Ton.KLID
@@ -271,7 +271,7 @@ class MainActivity : Obrazovka() {
         volby.zeptanoUpozorneni = true
         dotaz(
             "Připomínky i se zavřenou aplikací",
-            "Telefon vám je může ohlásit, i když Jarvise zrovna nemáte otevřeného nebo nejste doma. " +
+            "Telefon vám je může ohlásit, i když Lunu zrovna nemáte otevřenou nebo nejste doma. " +
                 "Potřebuje povolit oznámení, a aby se ozval přesně, i „Budíky a připomínky“.",
             "Povolit",
             "Teď ne",
@@ -299,7 +299,7 @@ class MainActivity : Obrazovka() {
                     when {
                         chyba is Odmitnuto && chyba.stav == 401 -> odebran()
                         chyba is Odmitnuto -> ukazStav(chyba.message.orEmpty(), Ton.CHYBA)
-                        else -> ukazStav("Neodesláno, Jarvis není v síti", Ton.CHYBA)
+                        else -> ukazStav("Neodesláno, Luna není v síti", Ton.CHYBA)
                     }
                 }
             }
@@ -356,7 +356,7 @@ class MainActivity : Obrazovka() {
                 Odmlka.Stav.DOMLUVENO -> domluveno(true)
                 Odmlka.Stav.NIC -> {
                     domluveno(false)
-                    ukazStav("Nic jsem nezaslechl", Ton.KLID)
+                    ukazStav("Nic jsem nezaslechla", Ton.KLID)
                 }
             }
         }, 100)
@@ -365,7 +365,7 @@ class MainActivity : Obrazovka() {
     /** Google Play chce vysvětlení dřív, než se systém zeptá na povolení. */
     private fun vysvetliMikrofon() {
         dotaz(
-            "Mikrofon pro mluvení s Jarvisem",
+            "Mikrofon pro mluvení s Lunou",
             "Aplikace nahrává, jen když držíte tlačítko nebo jste ho ťuknutím zapnuli. " +
                 "Nahrávka jde šifrovaně rovnou do vašeho počítače, kde se přepíše na text a smaže. " +
                 "Nikomu dalšímu se neposílá.",
@@ -383,11 +383,11 @@ class MainActivity : Obrazovka() {
         ukazStav("Přepisuji", Ton.PRACUJE)
         if (prilohy.isNotEmpty()) {
             return naPozadi({ it.posliNove("/prepis", wav, "audio/wav") }) { odpoved ->
-                if (odpoved.isNull("text")) ukazStav("Nic jsem nezaslechl", Ton.KLID) else odesli(odpoved.getString("text"))
+                if (odpoved.isNull("text")) ukazStav("Nic jsem nezaslechla", Ton.KLID) else odesli(odpoved.getString("text"))
             }
         }
         naPozadi({ it.posli("/nahravka", wav, "audio/wav") }) { odpoved ->
-            if (odpoved.isNull("text")) ukazStav("Nic jsem nezaslechl", Ton.KLID)
+            if (odpoved.isNull("text")) ukazStav("Nic jsem nezaslechla", Ton.KLID)
         }
     }
 
@@ -397,7 +397,7 @@ class MainActivity : Obrazovka() {
         val moznosti = GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
         val nejde = { chyba: Throwable ->
-            Log.w("Jarvis", "čtečka kódů", chyba)
+            Log.w("Luna", "čtečka kódů", chyba)
             ukazStav("Čtečka kódů není připravená, zkuste to za chvíli", Ton.CHYBA)
         }
         runCatching {
@@ -409,7 +409,7 @@ class MainActivity : Obrazovka() {
 
     private fun sparuj(kod: String) {
         val pozvanka = Pozvanka.precti(kod)
-            ?: return ukazStav("Tohle není kód od Jarvise", Ton.CHYBA)
+            ?: return ukazStav("Tohle není kód od Luny", Ton.CHYBA)
         ukazStav("Páruji…", Ton.PRACUJE)
         prace.execute {
             val vysledek = runCatching { Spojeni.sparuj(pozvanka) }
@@ -421,7 +421,7 @@ class MainActivity : Obrazovka() {
                     prejdiNa(spojeniS(it))
                 }.onFailure {
                     val proc = if (it is Odmitnuto) it.message.orEmpty() else {
-                        "Počítač neodpovídá. Je telefon na stejné Wi‑Fi a povolil Jarvise firewall?"
+                        "Počítač neodpovídá. Je telefon na stejné Wi‑Fi a povolil Lunu firewall?"
                     }
                     ukazStav(proc, Ton.CHYBA)
                 }
@@ -470,9 +470,9 @@ class MainActivity : Obrazovka() {
         val obsah = sloupec().apply { gravity = Gravity.CENTER_VERTICAL }
         kruh = Reaktor(this, barvy)
         obsah.addView(kruh, LayoutParams(dp(150), dp(150)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-        obsah.addView(nadpis("Jarvis", 34f).apply { gravity = Gravity.CENTER }, sirka(4))
+        obsah.addView(nadpis("Luna", 34f).apply { gravity = Gravity.CENTER }, sirka(4))
         obsah.addView(
-            popisek("Mluvte s ním z domácí Wi‑Fi", 16f, barvy.tlumeny).apply { gravity = Gravity.CENTER },
+            popisek("Mluvte s ní z domácí Wi‑Fi", 16f, barvy.tlumeny).apply { gravity = Gravity.CENTER },
             sirka(2),
         )
         val postup = sloupec().apply {
@@ -481,7 +481,7 @@ class MainActivity : Obrazovka() {
         }
         listOf(
             "Buďte s telefonem na stejné Wi‑Fi jako počítač.",
-            "Řekněte u počítače „spáruj telefon“, nebo to zvolte v okně Jarvise na záložce Přehled.",
+            "Řekněte u počítače „spáruj telefon“, nebo to zvolte v okně Luny na záložce Přehled.",
             "Načtěte kód z obrazovky.",
         ).forEachIndexed { i, krok ->
             postup.addView(
@@ -562,7 +562,7 @@ class MainActivity : Obrazovka() {
         addView(kruh, LayoutParams(dp(44), dp(44)))
         addView(
             sloupec().apply {
-                addView(nadpis("Jarvis", 18f))
+                addView(nadpis("Luna", 18f))
                 addView(stav)
             },
             LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(10) },
@@ -593,7 +593,7 @@ class MainActivity : Obrazovka() {
         gravity = Gravity.BOTTOM
         background = pozadi(barvy.karta, 26, barvy.linka)
         val pole = EditText(context).apply {
-            hint = "Napište Jarvisovi"
+            hint = "Napište Luně"
             setText(rozepsane)
             textSize = 16f * volby.pismo
             setTextColor(barvy.text)
@@ -854,7 +854,7 @@ class MainActivity : Obrazovka() {
                 prilohy += nove.mapNotNull { it.getOrNull() }
                 ukazPrilohy()
                 val chyby = nove.mapNotNull { it.exceptionOrNull() }
-                chyby.forEach { Log.w("Jarvis", "soubor", it) }
+                chyby.forEach { Log.w("Luna", "soubor", it) }
                 when {
                     chyby.any { it is PrilisVelky } -> ukazStav("Soubory smí mít dohromady nejvýš 20 MB", Ton.CHYBA)
                     chyby.isNotEmpty() -> ukazStav("Soubor se nepodařilo otevřít", Ton.CHYBA)
@@ -869,7 +869,7 @@ class MainActivity : Obrazovka() {
         if (spojeni == null) return
         prilozeno.removeAllViews()
         prilozeno.visibility = viditelne(prilohy.isNotEmpty())
-        vstup?.hint = if (prilohy.isEmpty()) "Napište Jarvisovi" else "Co s tím?"
+        vstup?.hint = if (prilohy.isEmpty()) "Napište Luně" else "Co s tím?"
         if (prilohy.isEmpty()) return
         prilozeno.addView(
             posuvny { prilohy.toList().forEach { addView(nahledPrilohy(it), LayoutParams(LayoutParams.WRAP_CONTENT, dp(72)).apply { rightMargin = dp(8) }) } },
@@ -1042,7 +1042,7 @@ class MainActivity : Obrazovka() {
         val barva = if (o.pevna) barvy.pozor else barvy.zare
         karta.removeAllViews()
         karta.background = pozadi(barvy.karta, 22, barva)
-        karta.addView(popisek("Jarvis potřebuje svolení", 13f, barva))
+        karta.addView(popisek("Luna potřebuje svolení", 13f, barva))
         karta.addView(popisek(o.text, 17f * volby.pismo, barvy.text), sirka(4))
         if (o.detail != null) {
             karta.addView(
@@ -1080,7 +1080,7 @@ class MainActivity : Obrazovka() {
         karta.visibility = View.GONE
     }
 
-    private fun hledam() = ukazStav("Hledám Jarvise v síti…", Ton.MIMO)
+    private fun hledam() = ukazStav("Hledám Lunu v síti…", Ton.MIMO)
 
     private fun ukazStav(text: String, jaky: Ton) {
         hlaseni = text
@@ -1103,7 +1103,7 @@ class MainActivity : Obrazovka() {
     }
 
     companion object {
-        /** Je rozhovor na obrazovce a ve spojení? Připomínku pak řekne Jarvis, ne oznámení. */
+        /** Je rozhovor na obrazovce a ve spojení? Připomínku pak řekne Luna, ne oznámení. */
         @Volatile
         var vepredu = false
             private set

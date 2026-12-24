@@ -11,7 +11,7 @@ class PozvankaTest {
     private val dobra = "jarvis://sparovat?v=1&a=192.168.1.5&n=pc-doma&p=47800&o=$otisk&k=$kod"
 
     @Test
-    fun precteKodOdJarvise() =
+    fun precteKodOdLuny() =
         assertEquals(Pozvanka("192.168.1.5", "pc-doma", 47800, otisk, kod), Pozvanka.precti(dobra))
 
     @Test
@@ -46,7 +46,7 @@ class PozvankaTest {
         val novy = Polozka(300, "nový")
         // Bez spojení zůstane, co mělo zaznít, a z budoucnosti jen to, co je v novém plánu.
         assertEquals(listOf(dluh, novy), novyPlan(listOf(novy), listOf(dluh, Polozka(250, "zrušený")), 0, 200, false))
-        // Naživo to řekne Jarvis.
+        // Naživo to řekne Luna.
         assertEquals(listOf(novy), novyPlan(listOf(novy), listOf(dluh), 0, 200, true))
         // Už ohlášené se nevrátí, ani když je v plánu pořád.
         assertEquals(listOf(novy), novyPlan(listOf(stary, novy), emptyList(), 100, 101, false))

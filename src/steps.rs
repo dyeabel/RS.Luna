@@ -38,7 +38,7 @@ fn names_browser(text: &str) -> bool {
         .any(|w| w.starts_with("prohlizec") || w.starts_with("zaloz"))
 }
 
-/// Má se něco udělat v okně nebo na stránce? Otázky na Jarvisovy schopnosti sem nepatří.
+/// Má se něco udělat v okně nebo na stránce? Otázky na Lunaovy schopnosti sem nepatří.
 pub fn is_for(text: &str) -> bool {
     let first = normalize(text);
     let ability = first
@@ -135,7 +135,7 @@ pub async fn work(
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
     let say = |said: String| {
-        let note = "(pracoval jsem v okně uživatele)".into();
+        let note = "(pracovala jsem v okně uživatele)".into();
         Ok(vec![Event::Local(Local::Private { said, note })])
     };
     let look = |browser: bool, settle: bool| {
@@ -215,7 +215,7 @@ pub async fn work(
         }
         view = match look(opened, true).await {
             Ok(Ok(view)) => view,
-            // Akce proběhla a vepředu je teď okno, do kterého Jarvis nesmí.
+            // Akce proběhla a vepředu je teď okno, do kterého Luna nesmí.
             _ => return say("Hotovo.".into()),
         };
     }

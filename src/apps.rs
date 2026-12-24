@@ -15,7 +15,7 @@ pub struct App {
     pub id: String,
 }
 
-/// Seznam dává Windows, takže Jarvis nikdy nespouští cestu vymyšlenou modelem.
+/// Seznam dává Windows, takže Luna nikdy nespouští cestu vymyšlenou modelem.
 pub fn installed() -> Result<Vec<App>> {
     let out = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command"])

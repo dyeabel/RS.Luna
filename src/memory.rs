@@ -24,7 +24,7 @@ const MATCHED: usize = 6;
 const LINKED: usize = 6;
 /// Kolik odkazů dostane nový fakt sám podle společných slov.
 const AUTO_LINKS: usize = 4;
-/// Kolik přání o svém chování si Jarvis drží.
+/// Kolik přání o svém chování si Luna drží.
 const WISHES: usize = 8;
 /// Kolik jich ukázat, když se uživatel ptá na celou paměť.
 const ALL: usize = 60;
@@ -88,7 +88,7 @@ impl Memory {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Fakta, která si Jarvis odvodil z rozhovorů sám, nejstarší první.
+    /// Fakta, která si Luna odvodila z rozhovorů sama, nejstarší první.
     pub fn from_talks(&self) -> Result<Vec<String>> {
         let db = self.0.lock();
         let mut select = db.prepare_cached("SELECT text FROM facts WHERE talk > 0 ORDER BY id")?;
@@ -121,7 +121,7 @@ impl Memory {
         Ok(true)
     }
 
-    /// Uloží přání, jak se má Jarvis chovat. Novější přání nahradí starší o téže věci.
+    /// Uloží přání, jak se má Luna chovat. Novější přání nahradí starší o téže věci.
     pub fn remember_wish(&self, wish: &str) -> Result<bool> {
         let own = |text: &str| -> Vec<String> {
             let mut words: Vec<String> = normalize(text)
@@ -129,7 +129,8 @@ impl Memory {
                 .map(|w| w.chars().take(5).collect())
                 .collect();
             words.retain(|w| {
-                w.len() > 2 && !["uziva", "chce", "abi", "jarvi", "prist"].contains(&w.as_str())
+                w.len() > 2
+                    && !["uziva", "chce", "abi", "luna", "jarvi", "prist"].contains(&w.as_str())
             });
             words
         };
@@ -156,7 +157,7 @@ impl Memory {
         Ok(true)
     }
 
-    /// Jak má Jarvis mluvit a chovat se, nejstarší první.
+    /// Jak má Luna mluvit a chovat se, nejstarší první.
     pub fn wishes(&self) -> Result<Vec<String>> {
         let db = self.0.lock();
         let mut select = db.prepare_cached("SELECT text FROM facts WHERE talk = 2 ORDER BY id")?;
@@ -226,6 +227,10 @@ impl Memory {
         }
         // Přání o chování platí pro každou odpověď.
         let mut found = self.wishes()?;
+        // Přání z doby, kdy se asistentka jmenovala jinak.
+        for wish in &mut found {
+            *wish = wish.replace("Jarvis ", "Luna ");
+        }
         for fact in self.search(text)? {
             if !found.contains(&fact) {
                 found.push(fact);
@@ -303,9 +308,9 @@ mod tests {
             m.remember(&format!("nesouvisející fakt číslo {i}"), &[])
                 .unwrap();
         }
-        let short = "Uživatel chce, aby Jarvis odpovídal stručně.";
-        let long = "Uživatel chce, aby Jarvis odpovídal podrobně.";
-        let informal = "Uživatel chce, aby mu Jarvis tykal.";
+        let short = "Uživatel chce, aby Luna odpovídala stručně.";
+        let long = "Uživatel chce, aby Luna odpovídala podrobně.";
+        let informal = "Uživatel chce, aby mu Luna tykala.";
         assert!(m.remember_wish(short).unwrap() && m.remember_wish(informal).unwrap());
         assert!(!m.remember_wish(short).unwrap());
         assert!(m.remember_wish(long).unwrap());
@@ -387,7 +392,7 @@ mod tests {
 
     #[test]
     fn old_text_file_is_taken_over_once() {
-        let dir = std::env::temp_dir().join(format!("jarvis-pamet-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("luna-pamet-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("pamet.txt");
         std::fs::write(&path, "Pes je Rex\n\nNejí houby\n").unwrap();

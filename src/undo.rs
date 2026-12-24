@@ -1,4 +1,4 @@
-//! „Vrať to zpátky“: jak vrátit poslední věc, kterou Jarvis udělal.
+//! „Vrať to zpátky“: jak vrátit poslední věc, kterou Luna udělala.
 //!
 //! Zapisuje se před každou změnou a drží se jen v paměti. Co vrátit nejde, se zapíše také, jinak
 //! by se místo toho potichu vrátilo něco staršího.
@@ -21,7 +21,7 @@ use crate::{
 const MOST: usize = 10;
 const FRESH: Duration = Duration::from_secs(60 * 60);
 
-/// Kde okno bylo, než ho Jarvis přesunul.
+/// Kde okno bylo, než ho Luna přesunula.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Spot {
     pub window: isize,
@@ -167,7 +167,7 @@ pub fn never(action: &Action) -> Option<&'static str> {
     use Action as A;
     match action {
         A::OpenUrl(_) | A::WebSearch(_) | A::OpenFolder(_) | A::OpenFile(_) => {
-            Some("co jsem otevřel, zavřete prosím sami")
+            Some("co jsem otevřela, zavřete prosím sami")
         }
         A::Screen(crate::tools::Screen::Lock) => Some("počítač odemknete jen vy"),
         A::Screen(crate::tools::Screen::Screenshot) => Some("snímek už je uložený v obrázcích"),
@@ -259,7 +259,7 @@ pub fn sound(app: Option<&str>, percent: u8, muted: bool) -> [Action; 2] {
 /// „Vrať to zpátky“, „vrať to, jak to bylo“, „zruš poslední změnu“
 pub fn is_wanted(text: &str) -> bool {
     const AROUND: &[&str] = &[
-        "jarvisi", "jarvis", "hele", "ne", "no", "tak", "prosim", "te", "mi", "to", "ted", "hned",
+        "luno", "luna", "hele", "ne", "no", "tak", "prosim", "te", "mi", "to", "ted", "hned",
         "zase", "radeji", "jak", "bilo", "bila", "predtim", "puvodne", "vsechno", "vse", "muzes",
         "bis", "zpatki", "zpet", "nazpet", "posledni", "co", "jsi", "udelal", "a",
     ];
@@ -302,7 +302,7 @@ mod tests {
     fn wish_to_undo_is_recognized() {
         for text in [
             "Vrať to zpátky.",
-            "Jarvisi, vrať to",
+            "Luno, vrať to",
             "ne, vrať to zpět",
             "vrať to, jak to bylo",
             "můžeš to vrátit?",

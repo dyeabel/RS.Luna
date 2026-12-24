@@ -2370,47 +2370,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
-name = "jarvis"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "anthropic",
- "anyhow",
- "axum",
- "base64",
- "calamine",
- "clap",
- "cpal",
- "eframe",
- "encoding_rs",
- "futures-core",
- "getrandom 0.4.4",
- "ort",
- "pdf-extract",
- "qrcode",
- "quick-xml 0.42.0",
- "rcgen",
- "reqwest",
- "rqrr",
- "rusqlite",
- "schemars",
- "serde",
- "serde_json",
- "sha2 0.11.3",
- "strsim",
- "sysinfo",
- "tiny-skia",
- "tokio",
- "tokio-rustls",
- "toml",
- "unicode-normalization",
- "windows 0.101.0",
- "windows-sys 0.61.2",
- "winit",
- "zip",
-]
-
-[[package]]
 name = "jni"
 version = "0.22.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2649,6 +2608,47 @@ name = "lru-slab"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
+
+[[package]]
+name = "luna"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "anthropic",
+ "anyhow",
+ "axum",
+ "base64",
+ "calamine",
+ "clap",
+ "cpal",
+ "eframe",
+ "encoding_rs",
+ "futures-core",
+ "getrandom 0.4.4",
+ "ort",
+ "pdf-extract",
+ "qrcode",
+ "quick-xml 0.42.0",
+ "rcgen",
+ "reqwest",
+ "rqrr",
+ "rusqlite",
+ "schemars",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "strsim",
+ "sysinfo",
+ "tiny-skia",
+ "tokio",
+ "tokio-rustls",
+ "toml",
+ "unicode-normalization",
+ "windows 0.101.0",
+ "windows-sys 0.61.2",
+ "winit",
+ "zip",
+]
 
 [[package]]
 name = "mach2"

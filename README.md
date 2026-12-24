@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/uvod.png" alt="Jarvis, hlasový asistent pro Windows. Ukázka: spusť v terminálu git status, otázka na svolení a výsledek." width="100%">
+  <img src="assets/uvod.png" alt="Luna, hlasová asistentka pro Windows. Ukázka: spusť v terminálu git status, otázka na svolení a výsledek." width="100%">
 </p>
 
-Řeknete „Jarvisi“ a povel. Jarvis odpoví nahlas česky, otevře aplikaci, klikne na stránce,
+Řeknete „Luno“ a povel. Luna odpoví nahlas česky, otevře aplikaci, klikne na stránce,
 připomene schůzku nebo spustí příkaz. Řeč, povely i většinu otázek zpracuje **přímo váš
 počítač**, Claude pomáhá jen s tím, na co místní model nestačí.
 
@@ -19,7 +19,7 @@ počítač**, Claude pomáhá jen s tím, na co místní model nestačí.
 | **Rutiny** | „každý všední den v osm mi řekni počasí a úkoly“ |
 | **Paměť** | „zapamatuj si, že…“ · „co jsme včera řešili?“ · „zapni anonymní režim“ |
 | **Hry** | „zapni senzor X“ stiskne ve hře správnou klávesu |
-| **Telefon** | „spáruj telefon“ a mluvte s ním odkudkoli z domácí Wi‑Fi, posílejte mu fotky, soubory a odkazy |
+| **Telefon** | „spáruj telefon“ a mluvte s Lunou odkudkoli z domácí Wi‑Fi, posílejte jí fotky, soubory a odkazy |
 
 Všechny povely najdete v [návodu](docs/pouzivani.md).
 
@@ -36,17 +36,17 @@ Potřebujete Windows 11, [Rust](https://rustup.rs), mikrofon a kvůli šifrován
    ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
    ```
 
-3. Spusťte Jarvise a řekněte **„Jarvisi, kolik je hodin?“**
+3. Spusťte Lunu a řekněte **„Luno, kolik je hodin?“**
 
    ```powershell
    cargo run --release -- asistent
    ```
 
    Otevře se okno, kde můžete i psát a všechno nastavit. Příště stačí dvojklik na
-   `target\release\jarvis.exe`, poběží bez konzole.
+   `target\release\luna.exe`, poběží bez konzole.
 
 <p align="center">
-  <img src="assets/okno.png" alt="Okno Jarvise: rozhovor, otázka na svolení s tlačítky a pole pro psaní." width="80%">
+  <img src="assets/okno.png" alt="Okno Luny: rozhovor, otázka na svolení s tlačítky a pole pro psaní." width="80%">
 </p>
 
 Volně řečeným povelům a otázkám rozumí až s [místním modelem](docs/instalace.md#místní-model),
@@ -56,7 +56,7 @@ přirozeně mluví s [hlasem Supertonic](docs/instalace.md#hlas). Obojí je zdar
 
 ```mermaid
 flowchart LR
-    A["Jarvisi…"] --> B["Hex<br>přepis řeči"]
+    A["Luno…"] --> B["Hex<br>přepis řeči"]
     B --> C{"Pevný<br>povel?"}
     C -->|ano| P["Pravidla<br>a svolení"]
     C -->|ne| D{"Místní model<br>stačí?"}
@@ -69,7 +69,7 @@ flowchart LR
 - **O tom, co se smí, rozhoduje program, ne model.** Rizikové věci čekají na vaše „ano“,
   vypnutí počítače, platba nebo mazání až na slovo „potvrzuji“.
 - **Zvuk počítač neopouští.** Claude dostane text a obsah okna uvidí, jen když mu to dovolíte.
-- **Útrata má strop.** Měsíční limit pro Clauda nastavíte v okně Jarvise, výchozí je 20 $.
+- **Útrata má strop.** Měsíční limit pro Clauda nastavíte v okně Luny, výchozí je 20 $.
 
 ## Dokumentace
 

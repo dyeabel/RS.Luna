@@ -1,6 +1,6 @@
-"""Měří celou místní cestu Jarvise: pojistky + model + převod na akci.
+"""Měří celou místní cestu Luny: pojistky + model + převod na akci.
 
-python cela-cesta.py <jarvis.exe> <slozka-data> <povely.tsv> [další sady]
+python cela-cesta.py <luna.exe> <slozka-data> <povely.tsv> [další sady]
 """
 import pathlib, re, subprocess, sys, time, unicodedata
 
@@ -53,12 +53,12 @@ def correct(action, want, got):
     return got.startswith('Some(Say("' + {"cas": "Je ", "datum": "Dnes je "}[action])
 
 
-jarvis, data, *files = sys.argv[1:]
-jarvis = str(pathlib.Path(jarvis).resolve())
+luna, data, *files = sys.argv[1:]
+luna = str(pathlib.Path(luna).resolve())
 for name in files:
     cases = [(l.split("\t") + [""])[:3] for l in pathlib.Path(name).read_text("utf8").splitlines() if l and l[0] != "#"]
     start = time.perf_counter()
-    out = subprocess.run([jarvis, "model", "--data", data], input="\n".join(c[0] for c in cases).encode(), capture_output=True, timeout=100)
+    out = subprocess.run([luna, "model", "--data", data], input="\n".join(c[0] for c in cases).encode(), capture_output=True, timeout=100)
     took = time.perf_counter() - start
     answers = [unify(l.split("\t", 1)[1]) for l in out.stdout.decode().splitlines()]
     assert len(answers) == len(cases), out.stderr.decode()

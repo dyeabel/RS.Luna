@@ -11,7 +11,7 @@ class Volby(kde: Context) {
         get() = pamet.getBoolean("nahlas", true)
         set(v) = pamet.edit().putBoolean("nahlas", v).apply()
 
-    /** Kolikrát rychleji než u počítače Jarvis v telefonu mluví. */
+    /** Kolikrát rychleji než u počítače Luna v telefonu mluví. */
     var rychlost: Float
         get() = pamet.getFloat("rychlost", 1f)
         set(v) = pamet.edit().putFloat("rychlost", v).apply()

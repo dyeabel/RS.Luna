@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Souhlas s tím, na co se Jarvis zeptal. Každé slovo věty musí patřit k souhlasu,
+/// Souhlas s tím, na co se Luna zeptala. Každé slovo věty musí patřit k souhlasu,
 /// „ano, ale nejdřív…“ jím není.
 pub(super) fn is_consent(text: &str) -> bool {
     let words = normalize(text);
@@ -18,8 +18,8 @@ pub(super) fn is_consent(text: &str) -> bool {
         ["zavri" | "ukonci" | "spust", "ho" | "ji" | "jej" | "to"]
     );
     let polite = [
-        "jarvisi",
-        "jarvis",
+        "luno",
+        "luna",
         "jo",
         "jasne",
         "prosim",
@@ -123,7 +123,7 @@ pub(super) async fn decide(
     }
     match tools.learned.find(said) {
         Some(Known::Do(actions)) => return Ok(vec![Event::Local(Local::All(actions))]),
-        Some(Known::AskClaude) => return Err("minule jsem se v tom spletl"),
+        Some(Known::AskClaude) => return Err("minule jsem se v tom spletla"),
         None => {}
     }
     match router.decide(text, talk).await {
@@ -170,13 +170,13 @@ pub(super) async fn on_picture(
     let question = sight::question(asked);
     let pictures: Vec<_> = picture.iter().map(sight::Picture::url).collect();
     match router.see(&pictures, &page, &question).await {
-        Some(said) => answer(said, "řekl jsem, co je vidět na obrázku"),
+        Some(said) => answer(said, "řekla jsem, co je vidět na obrázku"),
         // Soubory z disku Claude nedostává, schránku po svolení ano.
         None if is_file => answer(
-            "Obrázek jsem našel, ale nepoznám, co na něm je. Když ho zkopírujete do schránky, \
+            "Obrázek jsem našla, ale nepoznám, co na něm je. Když ho zkopírujete do schránky, \
              můžu ho ukázat Claudovi."
                 .into(),
-            "obrázek jsem nepoznal",
+            "obrázek jsem nepoznala",
         ),
         None => Err("místní model to z obrázku nepoznal"),
     }
@@ -238,7 +238,7 @@ pub(super) async fn on_text(
         if length > job.limit() {
             said += "… Dál už je to dlouhé.";
         }
-        return answer(said, "přečetl jsem nahlas text");
+        return answer(said, "přečetla jsem nahlas text");
     }
     if length > job.limit() {
         return hand_over("text ve schránce je na místní model dlouhý");
@@ -247,7 +247,7 @@ pub(super) async fn on_text(
         return hand_over("místní model text nezpracoval");
     };
     if job.outcome == Outcome::Say {
-        return answer(done, "řekl jsem, co je v textu");
+        return answer(done, "řekla jsem, co je v textu");
     }
     let mut problem = None;
     if let Some(place) = place.filter(|p| p.editable) {
@@ -257,8 +257,8 @@ pub(super) async fn on_text(
         let (before, after) = (&place.text[..start], &place.text[start + kept.len()..]);
         if done == kept {
             return answer(
-                "Nic bych na tom neměnil.".into(),
-                "text jsem nechal, jak je",
+                "Nic bych na tom neměnila.".into(),
+                "text jsem nechala, jak je",
             );
         }
         let new = format!("{before}{done}{after}");
@@ -266,8 +266,8 @@ pub(super) async fn on_text(
         match tokio::task::spawn_blocking(move || device.replace(&place, &new)).await {
             Ok(Ok(())) => {
                 return answer(
-                    "Přepsal jsem to. Zpátky to vrátíte klávesami Ctrl a Z.".into(),
-                    "přepsal jsem označený text",
+                    "Přepsala jsem to. Zpátky to vrátíte klávesami Ctrl a Z.".into(),
+                    "přepsala jsem označený text",
                 );
             }
             Ok(Err(e)) => problem = Some(format!("{e:#}")),
@@ -281,12 +281,12 @@ pub(super) async fn on_text(
     }
     let said = match problem {
         Some(problem) => {
-            format!("Do okna jsem to nevložil, protože {problem}. Výsledek máte ve schránce.")
+            format!("Do okna jsem to nevložila, protože {problem}. Výsledek máte ve schránce.")
         }
         None if done.chars().count() <= 150 => format!("{done} Máte to ve schránce."),
         None => "Hotovo, výsledek máte ve schránce.".into(),
     };
-    answer(said, "upravil jsem text ve schránce")
+    answer(said, "upravila jsem text ve schránce")
 }
 
 /// Práce s textem, o kterou věta žádá. Uprostřed rozhovoru patří „přelož to“ k odpovědi,

@@ -1,6 +1,6 @@
 //! Povely, které mají něco otevřít nebo přehrát v telefonu, ne na počítači.
 //!
-//! Platí jen pro telefon, ze kterého zazněly. Jarvis mu pošle, co má udělat, a otevře to
+//! Platí jen pro telefon, ze kterého zazněly. Luna mu pošle, co má udělat, a otevře to
 //! aplikace v telefonu sama.
 
 use serde_json::{Value, json};
@@ -37,7 +37,7 @@ impl Open {
         }
     }
 
-    /// Co na to Jarvis řekne.
+    /// Co na to Luna řekne.
     pub fn said(&self) -> String {
         match self {
             Self::Link(_) => "Otevírám to v telefonu.".into(),
@@ -132,9 +132,7 @@ fn find(text: &str, here: bool) -> Option<Open> {
         None => {}
     }
     let named = named.is_some();
-    let polite = [
-        "jarvisi", "jarvis", "prosim", "mi", "tedi", "muzes", "tak", "a",
-    ];
+    let polite = ["luno", "luna", "prosim", "mi", "tedi", "muzes", "tak", "a"];
     let start = words
         .iter()
         .take_while(|w| polite.contains(&w.as_str()))
@@ -281,7 +279,7 @@ mod tests {
         for (text, open) in [
             ("Otevři v telefonu Spotify.", app("Spotify")),
             (
-                "Jarvisi, spusť mi na mobilu YouTube Music",
+                "Luno, spusť mi na mobilu YouTube Music",
                 app("YouTube Music"),
             ),
             ("otevři na mém telefonu aplikaci Mapy", app("Mapy")),

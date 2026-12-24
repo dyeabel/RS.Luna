@@ -1,12 +1,12 @@
 """Nechá věty vyslovit dvěma hlasy, přepíše je Hexem a uloží přepisy k měření. Nic se nepřehrává.
 
-python mereni/namluv.py <jarvis.exe> <slozka-data> <pracovni-slozka> <cestina-*.tsv> [další sady]
+python mereni/namluv.py <luna.exe> <slozka-data> <pracovni-slozka> <cestina-*.tsv> [další sady]
 """
 import concurrent.futures, os, pathlib, re, subprocess, sys, threading
 
 VOICES = ("M5", "F4")
-jarvis, data, work, *files = sys.argv[1:]
-jarvis, work = str(pathlib.Path(jarvis).resolve()), pathlib.Path(work)
+luna, data, work, *files = sys.argv[1:]
+luna, work = str(pathlib.Path(luna).resolve()), pathlib.Path(work)
 # Hex přepisuje jen jednu nahrávku najednou, další odmítne.
 one_at_a_time = threading.Lock()
 hexapp = os.environ["APPDATA"] + "/hex/bin/hex.com"
@@ -20,7 +20,7 @@ for voice in VOICES:
 def heard(job):
     text, voice, name = job
     wav = work / f"{name}-{voice}.wav"
-    subprocess.run([jarvis, "hlas", text, str(wav), "--data", str(work / f"hlas-{voice}")], check=True, capture_output=True)
+    subprocess.run([luna, "hlas", text, str(wav), "--data", str(work / f"hlas-{voice}")], check=True, capture_output=True)
     with one_at_a_time:
         out = subprocess.run([hexapp, "transcribe", "--language", "cs", str(wav)], capture_output=True)
     wav.unlink()

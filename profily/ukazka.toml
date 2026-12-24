@@ -8,7 +8,7 @@ procesy = ["key_probe.exe"]
 # Jak dlouho klávesu držet. Hry velmi krátký stisk někdy nezachytí.
 drzet_ms = 50
 
-# Přepínač: jedna klávesa zapíná i vypíná, Jarvis si pamatuje stav.
+# Přepínač: jedna klávesa zapíná i vypíná, Luna si pamatuje stav.
 [[akce]]
 id = "senzor_x"
 popis = "Senzor X"

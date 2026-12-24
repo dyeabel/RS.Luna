@@ -1,4 +1,4 @@
-//! Co Jarvis ví o počítači, na kterém běží: vybavení, místo na discích a co je otevřené.
+//! Co Luna ví o počítači, na kterém běží: vybavení, místo na discích a co je otevřené.
 
 use anyhow::Result;
 use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};

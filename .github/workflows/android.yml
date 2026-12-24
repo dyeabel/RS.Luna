@@ -26,7 +26,7 @@ jobs:
         run: cat app/build/reports/lint-results-debug.txt app/build/intermediates/lint_intermediate_text_report/*/*/*.txt 2>/dev/null || true
       - uses: actions/upload-artifact@v5
         with:
-          name: jarvis-aab
+          name: luna-aab
           path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
 

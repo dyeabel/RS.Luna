@@ -1,4 +1,4 @@
-//! Čemu se Jarvis naučil o povelech: věty a jejich akce, přezdívky aplikací a otázky,
+//! Čemu se Luna naučila o povelech: věty a jejich akce, přezdívky aplikací a otázky,
 //! na které místní model nestačil.
 //!
 //! Učí ho uživatel („když řeknu…, udělej…“, „ne, myslel jsem…“) i Claude tím, které akce
@@ -263,7 +263,7 @@ impl Learned {
     }
 }
 
-/// Slova, kterými se Jarvis ovládá a potvrzuje, nesmí znamenat nic jiného.
+/// Slova, kterými se Luna ovládá a potvrzuje, nesmí znamenat nic jiného.
 fn is_reserved(text: &str) -> bool {
     let words = normalize(text);
     words.iter().all(|w| {
@@ -275,8 +275,8 @@ fn is_reserved(text: &str) -> bool {
             "stop",
             "dost",
             "staci",
-            "jarvisi",
-            "jarvis",
+            "luno",
+            "luna",
             "potvrzuji",
             "potvrdit",
             "udelej",
@@ -424,7 +424,7 @@ pub fn correction(text: &str) -> Option<String> {
     // „Chtěl jsem se zeptat“ a „chtěl bych“ nic neopravuje.
     let opening = plain[..verb]
         .iter()
-        .all(|w| ["ne", "tim", "to", "jsem", "ale", "jarvisi", "spatne"].contains(&w.as_str()));
+        .all(|w| ["ne", "tim", "to", "jsem", "ale", "luno", "spatne"].contains(&w.as_str()));
     let past = plain[..words.len().min(verb + 3)]
         .iter()
         .any(|w| w == "jsem");
@@ -471,7 +471,7 @@ mod tests {
         assert!(!l.learn("Odpočítej mi čaj.", vec![timer]).unwrap());
 
         let l = Learned::open(db.clone()).unwrap();
-        let known = l.find("Jarvisi, nahoď mi prosím komunikátor");
+        let known = l.find("Luno, nahoď mi prosím komunikátor");
         assert_eq!(known, Some(Known::Do(open("Discord"))));
         assert_eq!(l.find("nahoď prohlížeč"), None);
         // Podobná věta poslouží jako příklad.
@@ -514,7 +514,7 @@ mod tests {
                 &["otevři Outlook", "otevři Teams", "ztlum zvuk"][..],
             ),
             (
-                "Jarvisi, až řeknu „jdu spát“, tak vypni počítač",
+                "Luno, až řeknu „jdu spát“, tak vypni počítač",
                 "jdu spát",
                 &["vypni počítač"],
             ),

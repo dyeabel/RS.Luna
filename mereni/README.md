@@ -28,7 +28,7 @@ python mereni/porovnej.py mereni/povely-nove.tsv <llama-server.exe> <model.gguf>
 
 ## Celá cesta s pojistkami
 
-`cela-cesta.py` měří Gemmu tak, jak ji používá Jarvis, tedy s pojistkami
+`cela-cesta.py` měří Gemmu tak, jak ji používá Luna, tedy s pojistkami
 z `src/guard.rs`. Pevné povely se neměří, ty vyřizuje program předem.
 
 | Sada | první měření | po opravách |
@@ -46,7 +46,7 @@ Zbylá „špatná akce“ je „otewři krom“. Tahle sada hledání aplikací
 podle zvuku Chrome najde.
 
 ```powershell
-python mereni/cela-cesta.py target/release/jarvis.exe data mereni/povely-nove.tsv
+python mereni/cela-cesta.py target/release/luna.exe data mereni/povely-nove.tsv
 ```
 
 ## Další sady (24. 12. 2026)
@@ -77,7 +77,7 @@ Zadání je pro oba modely stejné. Každý se měří samostatně na klidné ka
 Kroky v okně měří `kroky.py` na smyšlených výpisech ze složky `okna`:
 
 ```powershell
-python mereni/kroky.py target/release/jarvis.exe data
+python mereni/kroky.py target/release/luna.exe data
 ```
 
 Gemma 4 12B vybrala správný krok ve 29 z 30 případů, průměrně za 0,6 s a na dlouhé stránce
@@ -106,7 +106,7 @@ Zbylé chyby jsou skoro všechny přepisy, ve kterých se slovo úplně ztratilo
 do vodu“ místo „do Wordu“).
 
 ```powershell
-python mereni/namluv.py target/release/jarvis.exe data <pracovni-slozka> mereni/cestina-kontrola.tsv
-$env:JARVIS_DATA = "data"; $env:JARVIS_VETY = "<pracovni-slozka>/cestina-kontrola-prepisy.tsv"
+python mereni/namluv.py target/release/luna.exe data <pracovni-slozka> mereni/cestina-kontrola.tsv
+$env:LUNA_DATA = "data"; $env:LUNA_VETY = "<pracovni-slozka>/cestina-kontrola-prepisy.tsv"
 cargo test --lib speech_is_understood -- --ignored --nocapture
 ```

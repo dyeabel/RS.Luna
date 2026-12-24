@@ -59,12 +59,12 @@ async fn path(router: &Router, tools: &Arc<Tools>, text: &str) -> String {
     }
 }
 
-/// Věty ze souboru JARVIS_VETY (věta, co má vyjít, původní věta), model z JARVIS_DATA.
+/// Věty ze souboru LUNA_VETY (věta, co má vyjít, původní věta), model z LUNA_DATA.
 #[tokio::test]
 #[ignore = "potřebuje místní model"]
 async fn speech_is_understood() {
     let env = |name| std::env::var(name).unwrap();
-    let data = std::path::PathBuf::from(env("JARVIS_DATA"));
+    let data = std::path::PathBuf::from(env("LUNA_DATA"));
     let router = Router::new(Store::open(&data.join("nastaveni.toml")).unwrap(), || false);
     let (tools, _) = fake_tools("cestina");
     let apps = APPS.split(',').map(|n| App {
@@ -78,7 +78,7 @@ async fn speech_is_understood() {
         Verdict::Answer(_)
     ) {}
     let (mut good, mut all) = ([0, 0], [0, 0]);
-    for line in std::fs::read_to_string(env("JARVIS_VETY")).unwrap().lines() {
+    for line in std::fs::read_to_string(env("LUNA_VETY")).unwrap().lines() {
         let parts: Vec<&str> = line.split('\t').collect();
         let start = Instant::now();
         let got = path(&router, &tools, parts[0]).await;

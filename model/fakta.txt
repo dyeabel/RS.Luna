@@ -1,4 +1,4 @@
-Dostaneš věty, které uživatel řekl svému hlasovému asistentovi. Vypiš trvalá fakta o uživateli, která se budou asistentovi hodit i za měsíc: jméno, rodina, práce, bydliště, záliby, co má a nemá rád, zvířata, vybavení, zvyky, dlouhodobé plány.
+Dostaneš věty, které uživatel řekl své hlasové asistentce. Vypiš trvalá fakta o uživateli, která se budou asistentce hodit i za měsíc: jméno, rodina, práce, bydliště, záliby, co má a nemá rád, zvířata, vybavení, zvyky, dlouhodobé plány.
 
 Pravidla:
 - Každé fakt na vlastní řádek, začni pomlčkou, jedna krátká česká věta ve třetí osobě, začíná slovem Uživatel nebo jeho věcí.

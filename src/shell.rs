@@ -153,7 +153,7 @@ pub fn run(command: &str) -> Result<String> {
         if started.elapsed() > TIMEOUT {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("příkaz běžel déle než dvě minuty, tak jsem ho zastavil");
+            bail!("příkaz běžel déle než dvě minuty, tak jsem ho zastavila");
         }
         thread::sleep(Duration::from_millis(50));
     };

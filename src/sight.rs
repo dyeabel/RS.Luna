@@ -126,7 +126,7 @@ pub fn base64(data: &[u8]) -> String {
     BASE64_STANDARD.encode(data)
 }
 
-/// Kam se má Jarvis podívat, když to uživatel pojmenoval: „do prohlížeče na stránku Seznam“.
+/// Kam se má Luna podívat, když to uživatel pojmenoval: „do prohlížeče na stránku Seznam“.
 #[derive(Debug, PartialEq)]
 pub struct Inside {
     /// Slova za předložkou. Aplikace z nich je první jedno až tři.
@@ -744,10 +744,10 @@ mod tests {
     fn page_is_seen_and_clicked() {
         use std::{thread::sleep, time::Duration};
         let front = || {
-            crate::window::arrange(Some("Jarvis zkouska"), crate::tools::Place::Front).unwrap();
+            crate::window::arrange(Some("Luna zkouska"), crate::tools::Place::Front).unwrap();
             sleep(Duration::from_millis(700));
             // Cizí okno se fotit nesmí, i kdyby se mezitím dostalo dopředu.
-            let page = crate::closing::find_window("Jarvis zkouska").unwrap() as isize;
+            let page = crate::closing::find_window("Luna zkouska").unwrap() as isize;
             assert_eq!(crate::uia::front().unwrap().0, page);
         };
         front();
@@ -757,7 +757,7 @@ mod tests {
         // Claude vidí celé okno i se záložkami a adresou.
         assert_eq!(page.origin, whole.origin);
         assert_eq!(decode(&page.picture.png).unwrap(), page.picture);
-        if let Ok(file) = std::env::var("JARVIS_OBRAZEK") {
+        if let Ok(file) = std::env::var("LUNA_OBRAZEK") {
             std::fs::write(file, &page.picture.png).unwrap();
         }
         let view = crate::uia::view().unwrap();

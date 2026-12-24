@@ -1,4 +1,4 @@
-//! Co se stane s větou, kterou Jarvis slyšel.
+//! Co se stane s větou, kterou Luna slyšela.
 
 use super::*;
 
@@ -313,7 +313,7 @@ impl Assistant {
             }
             Local::Say(answer) => self.finish(&answer),
             Local::Private { said, note } => {
-                self.tools.db.record("Jarvis", &note);
+                self.tools.db.record("Luna", &note);
                 self.announce_as(&said, note);
             }
             Local::AskWhen { question, sentence } => {
@@ -363,7 +363,7 @@ impl Assistant {
                 },
             };
             // O čem se mluvilo, se s další otázkou ke Claudovi dostat nemá.
-            let note = "(řekl jsem týdenní souhrn)".into();
+            let note = "(řekla jsem týdenní souhrn)".into();
             let _ = events.send(Event::Local(Local::Private { said, note }));
             Ok(())
         }));
@@ -419,7 +419,7 @@ impl Assistant {
             && !learned::refers_back(&asked)
             && let Ok(true) = self.tools.learned.teach(&asked, actions.clone())
         {
-            crate::note!("Naučil jsem se: {asked}");
+            crate::note!("Naučila jsem se: {asked}");
         }
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
@@ -493,7 +493,7 @@ impl Assistant {
         match done.problem {
             // Obsah okna uživatel Claudovi ukázat nedovolil.
             None if done.private => {
-                self.announce_as(&done.said, "(pracoval jsem v okně uživatele)".into());
+                self.announce_as(&done.said, "(pracovala jsem v okně uživatele)".into());
             }
             None => self.announce(&done.said),
             Some(problem) => {

@@ -21,10 +21,10 @@ ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.co
 cargo run --release -- asistent
 ```
 
-Řekněte **„Jarvisi, kolik je hodin?“**, nebo jen „Jarvisi“ a po pípnutí povel.
+Řekněte **„Luno, kolik je hodin?“**, nebo jen „Luno“ a po pípnutí povel.
 Pak můžete mluvit dál bez oslovení, dokud se nerozloučíte nebo nenastane půl minuty ticha.
-Druhá možnost je držet **pravý Ctrl**, říct větu a pustit. Stiskem Jarvise i přerušíte.
-Bez mikrofonu ho vyzkoušíte s `--text`, bez zvuku s `--potichu`.
+Druhá možnost je držet **pravý Ctrl**, říct větu a pustit. Stiskem Lunu i přerušíte.
+Bez mikrofonu ji vyzkoušíte s `--text`, bez zvuku s `--potichu`.
 
 ## Místní model
 
@@ -39,17 +39,17 @@ cesty k nim jsou v `data/nastaveni.toml` (`mistni_model_server`,
   Windows ho z ní zčásti odsune a odpovídá i třikrát pomaleji.
 - **Plná karta.** Do `mistni_model_maly` dejte menší model, třeba E4B. Když se větší na kartu
   nevejde nebo na ní dvakrát po sobě výrazně zpomalí, odpovídá menší. Jakmile je zase místo, vrátí
-  se větší sám. Volnou paměť umí Jarvis zjistit jen u karet NVIDIA. Menší model nepopisuje obrázky.
+  se větší sám. Volnou paměť umí Luna zjistit jen u karet NVIDIA. Menší model nepopisuje obrázky.
 - **Obrázky** popíše s doplňkem `mmproj-….gguf` (`mistni_model_obraz`), který patří
   k jeho modelu. Čte je procesor, kartu nezatěžují.
 - **Běžná paměť (RAM).** Model leží na grafické kartě, v RAM si drží jen pracovní data
   a čtení obrázků, asi 1,5 až 3 GB.
 - **Paměť karty** model zabírá jen při používání. Po 10 minutách
   nečinnosti se uvolní (`mistni_model_uvolnit_po`) a znovu se načte při oslovení
-  nebo stisku klávesy, asi za 3 s. Ukončením Jarvise skončí i model.
+  nebo stisku klávesy, asi za 3 s. Ukončením Luny skončí i model.
 - **Při hře s profilem a při čemkoli na celé obrazovce** se uvolní hned
   a nenačítá se. Pevné a herní povely fungují dál, volné věty dostane Claude.
-  Změní to `mistni_model_ve_hre`. Hru v běžném okně bez profilu Jarvis nepozná,
+  Změní to `mistni_model_ve_hre`. Hru v běžném okně bez profilu Luna nepozná,
   tam model vypněte v nastavení.
 - **Odpovídá i na otázky** z obecných znalostí. Co potřebuje internet, nebo čím
   si není jistý, předá Claudovi. Přesto se může splést: řekněte „zeptej se
@@ -63,8 +63,8 @@ cesty k nim jsou v `data/nastaveni.toml` (`mistni_model_server`,
 
 Přirozeně zní hlasy [Supertonic 3](https://huggingface.co/Supertone/supertonic-3),
 počítají se na procesoru a grafickou kartu nezatěžují. Hlas přepnete v nastavení:
-M1 až M5 jsou mužské, F1 až F5 ženské, Jakub je z Windows. S ženským hlasem o sobě
-Jarvis mluví v ženském rodě.
+F1 až F5 jsou ženské (k Luně se hodí F5), M1 až M5 mužské, Jakub je z Windows. O sobě mluví
+Luna v ženském rodě s každým hlasem.
 
 Do jedné složky patří `onnx` a `voice_styles` ze stránky modelu (asi 400 MB)
 a `onnxruntime.dll` ([ONNX Runtime](https://github.com/microsoft/onnxruntime/releases)
@@ -82,13 +82,13 @@ nenačte, mluví Jakub.
 
 ## Nastavení
 
-Klikněte na **ikonu Jarvise u hodin** (může být schovaná pod šipkou) a v okně zvolte
+Klikněte na **ikonu Luny u hodin** (může být schovaná pod šipkou) a v okně zvolte
 **Nastavení**. Změny platí hned a ukládají se samy do `data/nastaveni.toml`. Soubor jde
 upravit i ručně, po uložení se sám načte.
 
 ## Útrata a limit
 
-V okně Jarvise na záložce **Přehled** vidíte, kolik Claude tento měsíc stál. V nastavení je měsíční
+V okně Luny na záložce **Přehled** vidíte, kolik Claude tento měsíc stál. V nastavení je měsíční
 limit (výchozí je 20 $). Zeptat se můžete i hlasem: „kolik jsem utratil“.
 Po vyčerpání limitu fungují jen místní povely.
 

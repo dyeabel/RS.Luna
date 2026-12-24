@@ -18,10 +18,10 @@ private const val NAHLED = 320
 const val NEJVIC_FOTEK = 4
 const val NEJVIC_SOUBORU = 4
 
-/** Kolik smí mít soubory dohromady, víc Jarvis nepřijme. */
+/** Kolik smí mít soubory dohromady, víc Luna nepřijme. */
 const val NEJVETSI_SOUBORY = 20 * 1024 * 1024
 
-/** Kolik znaků textu Jarvis přijme. */
+/** Kolik znaků textu Luna přijme. */
 const val NEJDELSI_TEXT = 100_000
 
 /** Co uživatel přidal k další větě. */
@@ -42,7 +42,7 @@ fun jeOdkaz(text: String) = Regex("https?://[^\\s/]+\\S*").matches(text.trim())
 
 /** Zmenší fotku a otočí ji podle značky v souboru. Poloha a ostatní údaje se tím zahodí. */
 fun nactiFotku(odkud: ContentResolver, kde: Uri): Priloha.Fotka {
-    // Jiná aplikace nesmí podstrčit soubor, ke kterému má přístup jen Jarvis.
+    // Jiná aplikace nesmí podstrčit soubor, ke kterému má přístup jen Luna.
     if (kde.scheme != "content") throw IOException("tohle není fotka")
     val fotka = ImageDecoder.decodeBitmap(ImageDecoder.createSource(odkud, kde)) { dekoder, o, _ ->
         val (sirka, vyska) = zmensi(o.size.width, o.size.height, NEJDELSI)
@@ -84,7 +84,7 @@ fun velikost(bajtu: Int) = when {
     else -> "${bajtu / (1024 * 1024)},${bajtu % (1024 * 1024) * 10 / (1024 * 1024)} MB"
 }
 
-/** Umí z něj Jarvis něco vyčíst? Ostatní jde jen uložit do počítače. */
+/** Umí z něj Luna něco vyčíst? Ostatní jde jen uložit do počítače. */
 fun jdeCist(jmeno: String) = jmeno.substringAfterLast('.', "").lowercase() in setOf(
     "pdf", "docx", "xlsx", "xlsm", "xls", "ods", "pptx", "odt", "odp", "txt", "md", "csv", "json", "xml", "html", "htm", "log",
 )

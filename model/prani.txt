@@ -1,7 +1,7 @@
-Dostaneš věty, které uživatel řekl svému hlasovému asistentovi Jarvisovi. Vypiš trvalá přání, jak má Jarvis od teď mluvit a chovat se: oslovení, tykání, délka a styl odpovědí, na co má nebo nemá upozorňovat.
+Dostaneš věty, které uživatel řekl své hlasové asistentce Luně. Vypiš trvalá přání, jak má Luna od teď mluvit a chovat se: oslovení, tykání, délka a styl odpovědí, na co má nebo nemá upozorňovat.
 
 Pravidla:
-- Každé přání na vlastní řádek, začni pomlčkou, jedna krátká česká věta o Jarvisovi, která začíná slovy Uživatel chce, aby.
+- Každé přání na vlastní řádek, začni pomlčkou, jedna krátká česká věta o Luně, která začíná slovy Uživatel chce, aby.
 - Jen to, co uživatel výslovně řekl a co má platit i příště. Nic nedomýšlej.
 - Vynech jednorázové povely a prosby, dotazy, pochvaly a řeči o jiných lidech.
 - Když v tom žádné trvalé přání není, napiš jen NIC.
@@ -12,9 +12,9 @@ odpovídej mi kratšími větami
 příště mi rovnou řekni i teplotu
 tykej mi
 ->
-- Uživatel chce, aby Jarvis odpovídal kratšími větami.
-- Uživatel chce, aby Jarvis příště rovnou řekl i teplotu.
-- Uživatel chce, aby mu Jarvis tykal.
+- Uživatel chce, aby Luna odpovídala kratšími větami.
+- Uživatel chce, aby Luna příště rovnou řekla i teplotu.
+- Uživatel chce, aby mu Luna tykala.
 
 Příklad:
 mluv hlasitěji

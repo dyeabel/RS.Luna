@@ -2,7 +2,7 @@
 //! spárovanými telefony.
 //!
 //! Spojení šifruje vlastní certifikát. Jeho otisk i jednorázový kód dostane telefon z QR
-//! kódu na obrazovce, takže se za Jarvise nemůže vydávat jiné zařízení v síti. Telefon pak
+//! kódu na obrazovce, takže se za Lunu nemůže vydávat jiné zařízení v síti. Telefon pak
 //! používá vlastní klíč, ze kterého je na disku jen otisk.
 
 use std::{
@@ -62,7 +62,7 @@ use crate::{
 /// Jak dlouho platí QR kód a kolik špatných pokusů vydrží.
 const PAIRING: Duration = Duration::from_secs(5 * 60);
 const TRIES: u8 = 10;
-/// Kolik zpráv si Jarvis drží v paměti pro telefon, který byl chvíli mimo dosah.
+/// Kolik zpráv si Luna drží v paměti pro telefon, který byl chvíli mimo dosah.
 const KEPT: usize = 50;
 /// Dvě minuty zvuku, 16 kHz a 16 bitů.
 const LONGEST_RECORDING: usize = 4 * 1024 * 1024;
@@ -86,7 +86,7 @@ pub enum Order {
     Stop,
 }
 
-/// Čísla zpráv rostou i přes restart Jarvise, telefon podle nich pozná, co už má.
+/// Čísla zpráv rostou i přes restart Luny, telefon podle nich pozná, co už má.
 fn next_id() -> u64 {
     static LAST: LazyLock<AtomicU64> = LazyLock::new(|| {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -175,7 +175,7 @@ impl Line {
         let _ = self.0.events.send(Some(message));
     }
 
-    /// Co řekl uživatel. Telefon to ukáže, až když to Jarvis opravdu dostal.
+    /// Co řekl uživatel. Telefon to ukáže, až když to Luna opravdu dostala.
     pub fn heard(&self, text: &str) {
         self.keep("vy", text);
     }
@@ -358,7 +358,7 @@ impl Default for Phones {
 }
 
 impl Phones {
-    /// `dir` je složka s daty Jarvise.
+    /// `dir` je složka s daty Luny.
     pub fn open(dir: &Path) -> Result<Self> {
         let dir = dir.join("telefon");
         let known = match std::fs::read(dir.join("telefony.json")) {
@@ -511,7 +511,7 @@ fn secret<const N: usize>() -> Result<String> {
     Ok(hex(&bytes))
 }
 
-/// Certifikát a klíč Jarvise. Vzniknou při prvním zapnutí a dál zůstávají stejné.
+/// Certifikát a klíč Luny. Vzniknou při prvním zapnutí a dál zůstávají stejné.
 fn identity(dir: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
     let (cert, key) = (dir.join("jarvis.cer"), dir.join("jarvis.key"));
     if let (Ok(cert), Ok(key)) = (std::fs::read(&cert), std::fs::read(&key)) {
@@ -520,7 +520,7 @@ fn identity(dir: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut about = rcgen::CertificateParams::new(vec!["jarvis.local".to_string()])?;
     about
         .distinguished_name
-        .push(rcgen::DnType::CommonName, "Jarvis");
+        .push(rcgen::DnType::CommonName, "Luna");
     about.not_before = rcgen::date_time_ymd(2026, 1, 1);
     about.not_after = rcgen::date_time_ymd(2056, 1, 1);
     let pair = rcgen::KeyPair::generate()?;
@@ -549,7 +549,7 @@ fn is_home(ip: Ipv4Addr) -> bool {
     ip.is_private() || ip.is_loopback() || ip.is_link_local()
 }
 
-/// Adresa a port, na kterých Jarvis čeká.
+/// Adresa a port, na kterých Luna čeká.
 type Place = (Ipv4Addr, u16);
 type Tasks = [JoinHandle<()>; 2];
 
@@ -672,7 +672,7 @@ impl Server {
         let link = invitation(&name, ip, self.store.get().telefon_port, &cert, &code);
         // Zkouška s virtuálním telefonem okno s kódem nepřečte. V ostrém sestavení tohle není.
         #[cfg(debug_assertions)]
-        if let Some(file) = std::env::var_os("JARVIS_KOD_DO_SOUBORU") {
+        if let Some(file) = std::env::var_os("LUNA_KOD_DO_SOUBORU") {
             return Ok(std::fs::write(file, link)?);
         }
         let qr = qrcode::QrCode::new(link.as_bytes()).map_err(|e| anyhow!("QR kód: {e}"))?;
@@ -803,7 +803,7 @@ async fn pair(Shared(server): Shared<Server>, Json(asked): Json<Pair>) -> Respon
                 .set(State::Done, &format!("Spárován telefon {name}"));
             #[cfg(all(windows, not(test)))]
             crate::tray::notify(&format!(
-                "Spárován telefon {name}. Odebrat ho můžete v okně Jarvise."
+                "Spárován telefon {name}. Odebrat ho můžete v okně Luny."
             ));
             Json(json!({ "klic": key })).into_response()
         }
@@ -995,7 +995,7 @@ async fn transcribe(line: &Line, server: &Server, wav: Bytes) -> Result<Option<S
     }
 }
 
-/// Namluví zprávu stejným hlasem, jaký má Jarvis u počítače.
+/// Namluví zprávu stejným hlasem, jaký má Luna u počítače.
 async fn sound(
     Paired(line): Paired,
     Shared(server): Shared<Server>,
@@ -1042,7 +1042,7 @@ async fn record(voice: &Narrator, text: &str, parts: usize) -> Response {
 pub mod tests {
     use super::*;
 
-    /// Telefon a zprávy, které mu Jarvis pošle.
+    /// Telefon a zprávy, které mu Luna pošle.
     pub fn fake_phone(name: &str) -> (Line, broadcast::Receiver<Option<Value>>) {
         let line = Line::new(name);
         let events = line.0.events.subscribe();
@@ -1080,7 +1080,7 @@ pub mod tests {
 
     #[test]
     fn phones_survive_a_restart_without_their_keys() {
-        let dir = std::env::temp_dir().join(format!("jarvis-telefon-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("luna-telefon-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let phones = Phones::open(&dir).unwrap();
         let code = phones.start_pairing().unwrap();
@@ -1180,7 +1180,7 @@ pub mod tests {
 
     #[tokio::test]
     async fn server_talks_only_to_paired_phones() {
-        let dir = std::env::temp_dir().join(format!("jarvis-server-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("luna-server-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let phones = Phones::open(&dir).unwrap();
         let store = Store::in_memory();

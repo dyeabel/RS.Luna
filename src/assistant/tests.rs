@@ -132,7 +132,7 @@ impl Setup {
     }
 }
 
-/// Uživatel mluví dál, zatímco Jarvis přemýšlí nebo už odpovídá.
+/// Uživatel mluví dál, zatímco Luna přemýšlí nebo už odpovídá.
 #[tokio::test]
 async fn interrupted_question_is_completed() {
     let (tools, _) = fake_tools("dokonceni");
@@ -720,7 +720,7 @@ async fn claude_helps_once_and_the_program_takes_over() {
     s.wait_for(State::Confirm).await;
     s.say("ano");
     s.wait_for_text("už neběží").await;
-    s.say("Jarvisi, připrav mi prosím poslechový koutek.");
+    s.say("Luno, připrav mi prosím poslechový koutek.");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(s.fake.0.lock().unwrap()[3..], first[..]);
     assert_eq!(s.api.requests().len(), 1);
@@ -728,7 +728,7 @@ async fn claude_helps_once_and_the_program_takes_over() {
 }
 
 #[tokio::test]
-async fn jarvis_learns_from_a_second_try() {
+async fn luna_learns_from_a_second_try() {
     let s = start_with("pouceni", Some("ANO"));
     for (kind, text) in [
         ("uživatel", "Otevři můj prohlížeč."),
@@ -761,7 +761,7 @@ async fn user_teaches_corrects_and_asks_what_was_learned() {
     s.say("když řeknu pracovní režim, otevři Spotify a Chrome a ztlum zvuk");
     s.wait_for_text("pamatuji").await;
     assert!(s.fake.0.lock().unwrap().is_empty());
-    s.say("Jarvisi, pracovní režim.");
+    s.say("Luno, pracovní režim.");
     s.wait_for_text("Zvuk je vypnutý").await;
     let all = ["app Spotify", "app Google Chrome", "volume Mute"];
     assert_eq!(*s.fake.0.lock().unwrap(), all);
@@ -957,7 +957,7 @@ async fn lasting_answer_is_asked_only_once() {
     s.wait_for_text("Čapek").await;
     s.say("ztlum zvuk");
     s.wait_for_text("vypnutý").await;
-    s.say("Jarvisi, kdo napsal drama RUR?");
+    s.say("Luno, kdo napsal drama RUR?");
     s.wait_for_text("Čapek").await;
     assert_eq!(s.api.requests().len(), 1);
     // Nedůvěra odpověď smaže a zeptá se znovu.

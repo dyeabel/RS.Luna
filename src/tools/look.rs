@@ -45,7 +45,7 @@ impl Tools {
         self.device.read_terminal(PAGE_FOR_SIGHT)
     }
 
-    /// Dá dopředu, kam se má Jarvis podívat. `None`, když to není prohlížeč ani otevřená
+    /// Dá dopředu, kam se má Luna podívat. `None`, když to není prohlížeč ani otevřená
     /// aplikace, `Some(false)`, když stránka otevřená není.
     pub fn go_inside(&self, to: &Inside) -> Option<Result<bool>> {
         if to.is_browser() || (to.place.is_empty() && to.page.is_some()) {
@@ -272,7 +272,7 @@ impl Tools {
         self.device.has_tab(name)
     }
 
-    /// Než se Claude podívá do okna, uhne Jarvisův vlastní terminál.
+    /// Než se Claude podívá do okna, uhne Lunin vlastní terminál.
     pub fn step_aside(&self) -> Result<()> {
         self.device.step_aside()
     }

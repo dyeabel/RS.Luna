@@ -1,7 +1,7 @@
-//! Ztišení hudby, když mluví uživatel nebo Jarvis.
+//! Ztišení hudby, když mluví uživatel nebo Luna.
 //!
 //! Každé aplikaci, která zrovna hraje, se na chvíli sníží hlasitost v mixéru Windows a pak
-//! vrátí. Windows si hlasitost aplikace pamatují, proto si Jarvis dluh poznamená do souboru
+//! vrátí. Windows si hlasitost aplikace pamatují, proto si Luna dluh poznamená do souboru
 //! a po pádu ji vrátí při dalším spuštění. V souboru jsou jen čísla, žádná jména.
 
 use std::{
@@ -201,7 +201,7 @@ pub fn quiet(on: bool) {
     send(Order::Quiet(on));
 }
 
-/// Vrátí hlasitost hned. Volá se, než s ní bude hýbat někdo jiný a než Jarvis skončí.
+/// Vrátí hlasitost hned. Volá se, než s ní bude hýbat někdo jiný a než Luna skončí.
 pub fn lift() {
     let (done, wait) = mpsc::channel();
     if send(Order::Lift(done)) {
@@ -358,7 +358,7 @@ mod tests {
     }
 
     fn ducker(name: &str, sounds: &[Sound]) -> Ducker<Fake> {
-        let file = std::env::temp_dir().join(format!("jarvis-{name}-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("luna-{name}-{}", std::process::id()));
         let _ = fs::remove_file(&file);
         Ducker::new(Fake(sounds.to_vec()), file, Duration::ZERO)
     }
@@ -394,7 +394,7 @@ mod tests {
     fn volume_is_returned_even_after_a_crash_or_a_closed_app() {
         let mut d = ducker("ztis-pad", &[sound(1, 0.8, true)]);
         d.down();
-        // Po pádu začíná nový Jarvis jen se souborem a zvuk má nové číslo.
+        // Po pádu začíná nová Luna jen se souborem a zvuk má nové číslo.
         let left = Sound {
             id: 7,
             ..d.mixer.0[0]
@@ -444,7 +444,7 @@ mod tests {
     #[test]
     #[ignore = "potřebuje reproduktory"]
     fn real_program_gets_quiet() {
-        let silence = std::env::temp_dir().join("jarvis-ticho.wav");
+        let silence = std::env::temp_dir().join("luna-ticho.wav");
         let (rate, seconds) = (8000u32, 8u32);
         let size = rate * seconds * 2;
         let mut wav = b"RIFF".to_vec();
@@ -467,7 +467,7 @@ mod tests {
             .args(["-NoProfile", "-Command", &play])
             .spawn()
             .unwrap();
-        let file = std::env::temp_dir().join("jarvis-ztis-zkouska");
+        let file = std::env::temp_dir().join("luna-ztis-zkouska");
         let mut d = Ducker::new(Ours(mixer, known), file, STEP);
         let waiting = Instant::now();
         while !d.mixer.sounds().iter().any(|s| s.plays) {

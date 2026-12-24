@@ -9,7 +9,10 @@ use std::{
 };
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
-use tiny_skia::{Color, FillRule, LineCap, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
+use tiny_skia::{
+    BlendMode, Color, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint, Path,
+    PathBuilder, Pixmap, PixmapPaint, Point, Rect, SpreadMode, Stroke, Transform,
+};
 
 use crate::settings::{Settings, Store};
 
@@ -48,7 +51,7 @@ impl State {
             Self::Open => "Poslouchám dál",
             Self::Listening => "Poslouchám",
             Self::Working => "Přemýšlím",
-            Self::Speaking => "Jarvis",
+            Self::Speaking => "Luna",
             Self::Confirm => "Potvrďte: ano / ne",
             Self::Done => "Hotovo",
             Self::Error => "Chyba",
@@ -163,37 +166,79 @@ fn load_font() -> Option<FontVec> {
     })
 }
 
-/// Ikona pro hlavní panel, čtverec RGBA bez násobení průhledností.
-pub fn icon(size: u32) -> Vec<u8> {
+/// Ikona: srpek měsíce a v něm „L“. Souřadnice jsou v podílech strany.
+fn picture(size: u32) -> Pixmap {
+    let side = size as f32;
+    let unit = Transform::from_scale(side, side);
+    let fade = |from: (u8, u8, u8), to: (u8, u8, u8)| Paint {
+        anti_alias: true,
+        shader: LinearGradient::new(
+            Point::from_xy(0.1, 0.1),
+            Point::from_xy(0.9, 0.9),
+            vec![
+                GradientStop::new(0.0, Color::from_rgba8(from.0, from.1, from.2, 255)),
+                GradientStop::new(1.0, Color::from_rgba8(to.0, to.1, to.2, 255)),
+            ],
+            SpreadMode::Pad,
+            Transform::identity(),
+        )
+        .unwrap(),
+        ..Paint::default()
+    };
+    let fill = |map: &mut Pixmap, path: &Path, paint: &Paint| {
+        map.fill_path(path, paint, FillRule::Winding, unit, None);
+    };
+    let circle = |x, y, r| PathBuilder::from_circle(x, y, r).unwrap();
     let mut map = Pixmap::new(size, size).unwrap();
-    let c = size as f32 / 2.0;
+    let mut path = PathBuilder::new();
+    let (low, high, round) = (0.02, 0.98, 0.24);
+    path.move_to(low + round, low);
+    path.line_to(high - round, low);
+    path.quad_to(high, low, high, low + round);
+    path.line_to(high, high - round);
+    path.quad_to(high, high, high - round, high);
+    path.line_to(low + round, high);
+    path.quad_to(low, high, low, high - round);
+    path.line_to(low, low + round);
+    path.quad_to(low, low, low + round, low);
+    path.close();
+    let tile = path.finish().unwrap();
+    fill(&mut map, &tile, &fade((86, 72, 172), (16, 18, 48)));
+
+    let mut moon = Pixmap::new(size, size).unwrap();
+    let light = fade((255, 255, 255), (176, 190, 255));
+    fill(&mut moon, &circle(0.49, 0.515, 0.345), &light);
+    let bite = Paint {
+        blend_mode: BlendMode::DestinationOut,
+        ..light
+    };
+    fill(&mut moon, &circle(0.615, 0.435, 0.285), &bite);
+    let plain = PixmapPaint::default();
+    map.draw_pixmap(0, 0, moon.as_ref(), &plain, Transform::identity(), None);
+
+    let mut path = PathBuilder::new();
+    path.move_to(0.585, 0.235);
+    path.line_to(0.585, 0.575);
+    path.line_to(0.755, 0.575);
     let mut paint = Paint {
         anti_alias: true,
         ..Paint::default()
     };
-    let (r, g, b) = State::Idle.color();
-    paint.set_color(Color::from_rgba8(r, g, b, 255));
-    let width = size as f32 * 0.12;
-    let ring = PathBuilder::from_circle(c, c, c - width).unwrap();
-    map.stroke_path(
-        &ring,
-        &paint,
-        &Stroke {
-            width,
-            ..Stroke::default()
-        },
-        Transform::identity(),
-        None,
-    );
-    let core = PathBuilder::from_circle(c, c, c * 0.38).unwrap();
-    map.fill_path(
-        &core,
-        &paint,
-        FillRule::Winding,
-        Transform::identity(),
-        None,
-    );
-    map.pixels()
+    paint.set_color_rgba8(92, 214, 255, 255);
+    let stroke = Stroke {
+        width: 0.1,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Stroke::default()
+    };
+    map.stroke_path(&path.finish().unwrap(), &paint, &stroke, unit, None);
+    map
+}
+
+/// Ikona aplikace v barvách RGBA.
+pub fn icon(size: u32) -> Vec<u8> {
+    picture(size)
+        .pixels()
         .iter()
         .flat_map(|p| {
             let p = p.demultiply();
@@ -541,7 +586,7 @@ fn code_card(modules: &[bool], size: usize, font: Option<&FontVec>) -> Pixmap {
         draw_text(
             &mut map,
             font,
-            "Načtěte kód aplikací Jarvis v telefonu",
+            "Načtěte kód aplikací Luna v telefonu",
             margin,
             40.0,
             14.0,
@@ -598,8 +643,8 @@ mod window {
         // SAFETY: okno vytváří, obsluhuje a používá jen toto vlákno.
         let (hwnd, dpi) = unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let class: Vec<u16> = "JarvisHud\0".encode_utf16().collect();
-            let title: Vec<u16> = "Jarvis\0".encode_utf16().collect();
+            let class: Vec<u16> = "LunaHud\0".encode_utf16().collect();
+            let title: Vec<u16> = "Luna\0".encode_utf16().collect();
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(DefWindowProcW),
                 hInstance: GetModuleHandleW(null()),
@@ -698,8 +743,8 @@ mod window {
         // SAFETY: okno vytváří, obsluhuje a ruší jen toto vlákno.
         unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let class: Vec<u16> = "JarvisKod\0".encode_utf16().collect();
-            let title: Vec<u16> = "Jarvis: spárovat telefon\0".encode_utf16().collect();
+            let class: Vec<u16> = "LunaKod\0".encode_utf16().collect();
+            let title: Vec<u16> = "Luna: spárovat telefon\0".encode_utf16().collect();
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(DefWindowProcW),
                 hInstance: GetModuleHandleW(null()),
@@ -850,6 +895,25 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "přepíše ikonu v assets, spouští se po změně kresby"]
+    fn icon_files_are_written() {
+        let sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
+        let pictures = sizes.map(|size| picture(size).encode_png().unwrap());
+        let mut ico = vec![0, 0, 1, 0, sizes.len() as u8, 0];
+        let mut at = 6 + 16 * sizes.len() as u32;
+        for (size, png) in sizes.iter().zip(&pictures) {
+            // Nula znamená 256.
+            ico.extend([*size as u8, *size as u8, 0, 0, 1, 0, 32, 0]);
+            ico.extend((png.len() as u32).to_le_bytes());
+            ico.extend(at.to_le_bytes());
+            at += png.len() as u32;
+        }
+        ico.extend(pictures.concat());
+        std::fs::write("assets/luna.ico", ico).unwrap();
+        std::fs::write("assets/ikona.png", picture(512).encode_png().unwrap()).unwrap();
+    }
+
+    #[test]
     fn settings_change_the_picture() {
         let font = load_font();
         let columns = |s: &Settings| {
@@ -903,7 +967,7 @@ mod tests {
         assert_eq!(hud.state(), State::Listening);
     }
 
-    /// Obrázky pro README a docs: JARVIS_OBRAZKY=slozka cargo test pictures_for_readme
+    /// Obrázky pro README a docs: LUNA_OBRAZKY=slozka cargo test pictures_for_readme
     /// Kód na kartě jde opravdu přečíst.
     #[test]
     fn code_card_can_be_scanned() {
@@ -919,7 +983,7 @@ mod tests {
             .map(|c| *c == qrcode::Color::Dark)
             .collect();
         let card = code_card(&modules, code.width(), load_font().as_ref());
-        if let Ok(dir) = std::env::var("JARVIS_OBRAZKY") {
+        if let Ok(dir) = std::env::var("LUNA_OBRAZKY") {
             card.save_png(std::path::Path::new(&dir).join("kod.png"))
                 .unwrap();
         }
@@ -935,7 +999,7 @@ mod tests {
 
     #[test]
     fn pictures_for_readme() {
-        let Ok(folder) = std::env::var("JARVIS_OBRAZKY") else {
+        let Ok(folder) = std::env::var("LUNA_OBRAZKY") else {
             return;
         };
         let font = load_font();
@@ -956,10 +1020,10 @@ mod tests {
         }
     }
 
-    /// Náhled všech stavů: JARVIS_HUD_PNG=cesta.png cargo test preview
+    /// Náhled všech stavů: LUNA_HUD_PNG=cesta.png cargo test preview
     #[test]
     fn preview() {
-        let Ok(path) = std::env::var("JARVIS_HUD_PNG") else {
+        let Ok(path) = std::env::var("LUNA_HUD_PNG") else {
             return;
         };
         let font = load_font();

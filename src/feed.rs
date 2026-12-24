@@ -1,4 +1,4 @@
-//! Co se děje, pro okno Jarvise: rozhovor, poznámky, chyby a čekající otázka.
+//! Co se děje, pro okno Luny: rozhovor, poznámky, chyby a čekající otázka.
 //! Je jen v paměti, trvalý záznam vede [`crate::db`].
 
 use std::{
@@ -15,7 +15,7 @@ pub enum Kind {
     User,
     /// Uživatel z telefonu.
     Phone,
-    Jarvis,
+    Luna,
     Note,
     Problem,
 }
@@ -94,16 +94,16 @@ impl Feed {
         }
     }
 
-    /// Věta Jarvise. `follows` znamená, že pokračuje v rozdělané odpovědi.
+    /// Věta Luny. `follows` znamená, že pokračuje v rozdělané odpovědi.
     pub fn answer(&self, text: &str, by_claude: bool, follows: bool) {
         if follows
             && let Some(last) = self.lock().entries.back_mut()
-            && last.kind == Kind::Jarvis
+            && last.kind == Kind::Luna
         {
             last.text = format!("{} {}", last.text, text.trim());
             return;
         }
-        self.add(Kind::Jarvis, text, by_claude);
+        self.add(Kind::Luna, text, by_claude);
     }
 
     pub fn entries(&self) -> Vec<Entry> {

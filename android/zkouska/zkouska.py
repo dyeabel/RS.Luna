@@ -1,4 +1,4 @@
-"""Projde aplikaci v emulátoru proti náhradnímu Jarvisovi: párování, povel, otázka, nastavení, připomínky, odebrání.
+"""Projde aplikaci v emulátoru proti náhradní Luně: párování, povel, otázka, nastavení, připomínky, odebrání.
 
 Potřebuje běžící emulátor, `adb` a `openssl`. Snímky uloží do složky z prvního argumentu,
 druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, fronta, vety,
@@ -29,8 +29,8 @@ ZVUK = struct.pack("<4sI8sIHHIIHH4sI", b"RIFF", 128036, b"WAVEfmt ", 16, 1, 1, 1
 prislo, zpravy = queue.Queue(), []
 zmena = threading.Condition()
 cislo = 1000
-# Kolik vět má zpráva a které zprávy umí Jarvis namluvit jen celé.
-vet, stary_jarvis = {}, set()
+# Kolik vět má zpráva a které zprávy umí Luna namluvit jen celé.
+vet, stary_luna = {}, set()
 plan = {"typ": "plan", "polozky": []}
 plati, neumi_prilohy = True, False
 
@@ -44,7 +44,7 @@ def rekni(typ, **dalsi):
         return cislo
 
 
-class Jarvis(http.server.BaseHTTPRequestHandler):
+class Luna(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, *_):
@@ -90,7 +90,7 @@ class Jarvis(http.server.BaseHTTPRequestHandler):
         if self.path.startswith("/zvuk/"):
             prislo.put((self.path, b""))
             _, _, id, *veta = self.path.split("/")
-            if veta and int(id) in stary_jarvis:
+            if veta and int(id) in stary_luna:
                 return self.odpovez(404)
             if veta and int(veta[0]) > 0:
                 time.sleep(2)  # Další věta se teprve namlouvá.
@@ -183,11 +183,11 @@ def pozvanka(otisk):
 
 subprocess.run(
     ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "9",
-     "-subj", "/CN=Jarvis", "-keyout", "klic.pem", "-out", "cert.pem"], check=True, capture_output=True)
+     "-subj", "/CN=Luna", "-keyout", "klic.pem", "-out", "cert.pem"], check=True, capture_output=True)
 otisk = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path("cert.pem").read_text())).hexdigest()
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 tls.load_cert_chain("cert.pem", "klic.pem")
-server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Jarvis)
+server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Luna)
 server.daemon_threads = True
 server.socket = tls.wrap_socket(server.socket, server_side=True)
 threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -229,7 +229,7 @@ def rozhovor():
     assert json.loads(dostal("/rekni"))["text"] == "Co mě dnes čeká?"
     print("OK návrh povelu")
 
-    tukni("Napište Jarvisovi")
+    tukni("Napište Luně")
     adb("shell", "input", "text", "kolik%sje%shodin")
     time.sleep(1)
     snimek("1-psani")
@@ -397,7 +397,7 @@ def pripominky():
     najdi("Připojeno")
     print("OK povolení a nejbližší připomínka")
 
-    # Otevřená aplikace: řekne to Jarvis, oznámení by bylo podruhé.
+    # Otevřená aplikace: řekne to Luna, oznámení by bylo podruhé.
     naplanuj(4, "Připomínka: otevřená.")
     time.sleep(3)
     rekni("oznameni", text="Připomínka: otevřená.")
@@ -405,7 +405,7 @@ def pripominky():
     dostal("/zvuk/")
     time.sleep(2)
     assert "otevřená" not in oznameni()
-    print("OK v otevřené aplikaci ji přečte Jarvis")
+    print("OK v otevřené aplikaci ji přečte Luna")
 
     # Zavřená aplikace bez procesu: ozve se telefon sám.
     naplanuj(9, "Připomínka: zavřená.")
@@ -482,7 +482,7 @@ def fronta():
     predtim = len(prehravani())
     for i in range(6, 12):
         rekni("jarvis", text=f"{i}. odpověď.")
-    tukni("Napište Jarvisovi")
+    tukni("Napište Luně")
     adb("shell", "input", "text", "dost")
     tukni("Poslat")
     time.sleep(1)
@@ -509,10 +509,10 @@ def vety():
     print("OK čtení po větách")
 
     predtim = len(prehravani())
-    stary_jarvis.add(cislo + 1)
-    rekni("jarvis", text="Starší Jarvis.")
-    pockej(lambda: len(prehravani()) - predtim >= 2, 10, "zpráva od staršího Jarvise")
-    print("OK starší Jarvis")
+    stary_luna.add(cislo + 1)
+    rekni("jarvis", text="Starší Luna.")
+    pockej(lambda: len(prehravani()) - predtim >= 2, 10, "zpráva od starší Luny")
+    print("OK starší Luna")
 
 
 def mluvit():
@@ -536,7 +536,7 @@ def mluvit():
     assert nahravani() > predtim, "nahrávání z dlaždice"
     snimek("11-dlazdice")
     # V emulátoru je ticho, nahrávání má samo skončit.
-    najdi("Nic jsem nezaslechl", 15)
+    najdi("Nic jsem nezaslechla", 15)
     print("OK dlaždice")
 
     tukni("Nastavení")
@@ -552,7 +552,7 @@ def mluvit():
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     time.sleep(2)
     snimek("11-widget-plocha")
-    widget = [u for u in okno() if u.get("content-desc") == "Otevře Jarvise a rovnou poslouchá"]
+    widget = [u for u in okno() if u.get("content-desc") == "Otevře Lunu a rovnou poslouchá"]
     assert widget, "widget na ploše není"
     a, b, c, d = map(int, re.findall(r"\d+", widget[0].get("bounds")))
     predtim = nahravani()
@@ -646,7 +646,7 @@ def prilohy():
     print("OK soubor", len(data), "B a fotka", len(foto), "B")
 
     # Zkopírovaný text přes nabídku u plus.
-    tukni("Napište Jarvisovi")
+    tukni("Napište Luně")
     adb("shell", "input", "text", "tohle%sje%sporada")
     adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
     adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_X")
@@ -660,12 +660,12 @@ def prilohy():
     najdi("15 znaků")
     neumi_prilohy = True
     tukni("Dej to do schránky počítače")
-    najdi("novější verzi Jarvise")
+    najdi("novější verzi Luny")
     # Neodeslaná příloha zůstane, odebrat ji jde ručně.
     neumi_prilohy = False
     tukni("Odebrat text")
-    najdi("Napište Jarvisovi")
-    print("OK schránka a starší Jarvis")
+    najdi("Napište Luně")
+    print("OK schránka a starší Luna")
 
     # Otázka hlasem se nejdřív přepíše a odejde až s přílohou.
     sdilej("text/plain", "--es", "android.intent.extra.TEXT", "https://a.cz")

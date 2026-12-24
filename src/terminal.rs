@@ -2,7 +2,7 @@
 //!
 //! Spustí se jen to, co uživatel předem slyšel nebo viděl a potvrdil, viz [`crate::policy`].
 //! Příkaz se napíše, na obrazovce se ověří, že na prázdném řádku stojí přesně on, a teprve
-//! potom přijde Enter. Do terminálu, ve kterém běží sám Jarvis, se nepíše nikdy: jeho vstup
+//! potom přijde Enter. Do terminálu, ve kterém běží sama Luna, se nepíše nikdy: jeho vstup
 //! jsou povely a příkaz by si tam mohl odsouhlasit sám sebe.
 
 use anyhow::{Result, ensure};
@@ -17,7 +17,7 @@ const MAX_OUTPUT: usize = 6000;
 pub enum Place {
     /// Terminál, který má uživatel vepředu.
     Front(isize),
-    /// Okno, které Jarvis otevřel dřív.
+    /// Okno, které Luna otevřela dřív.
     Own(isize),
     New,
 }
@@ -125,7 +125,7 @@ pub fn said(text: &str) -> Option<Said> {
         return None;
     }
     let polite = [
-        "prosim", "te", "vas", "jarvisi", "tak", "a", "ted", "muzes", "mi",
+        "prosim", "te", "vas", "luno", "tak", "a", "ted", "muzes", "mi",
     ];
     let first = words
         .iter()
@@ -416,10 +416,10 @@ mod win {
     /// Jak dlouho se čeká na výsledek. Delší příkaz běží dál a výsledek je v okně.
     const PATIENCE: Duration = Duration::from_secs(20);
 
-    /// Okno, které otevřel Jarvis.
+    /// Okno, které otevřela Luna.
     static OWN: Mutex<Option<isize>> = Mutex::new(None);
 
-    /// Běží v tom okně sám Jarvis?
+    /// Běží v tom okně sama Luna?
     fn is_ours(terminal: isize, app: &str) -> bool {
         // SAFETY: funkce jen čtou.
         unsafe {
@@ -436,7 +436,7 @@ mod win {
         }
     }
 
-    /// Otevřené terminály kromě toho s Jarvisem a co v nich je, vrchní první.
+    /// Otevřené terminály kromě toho s Lunou a co v nich je, vrchní první.
     pub fn all() -> Vec<(isize, String)> {
         closing::on_taskbar()
             .into_iter()
@@ -445,8 +445,8 @@ mod win {
             .collect()
     }
 
-    /// Když je vepředu okno, ve kterém Jarvis běží, dá dopředu to pod ním. „Podívej se“
-    /// nikdy neznamená Jarvisův vlastní výpis.
+    /// Když je vepředu okno, ve kterém Luna běží, dá dopředu to pod ním. „Podívej se“
+    /// nikdy neznamená Lunin vlastní výpis.
     pub fn step_aside() -> Result<()> {
         let (front, app) = uia::front()?;
         if !is_terminal(&app) || !is_ours(front, &app) {
@@ -498,7 +498,7 @@ mod win {
     fn open() -> Result<isize> {
         let start = Instant::now();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
-        let title = format!("Jarvis terminal {}", now.as_millis() % 1_000_000);
+        let title = format!("Luna terminala {}", now.as_millis() % 1_000_000);
         // Přes `start` dostane PowerShell vlastní vstup, jinak by hned skončil.
         let line = format!(
             "/d /c start \"\" conhost.exe powershell.exe -NoLogo -NoProfile -NoExit \
@@ -541,7 +541,7 @@ mod win {
         check(command)?;
         ensure!(
             place() == asked,
-            "vepředu je mezitím jiné okno, příkaz jsem nespustil"
+            "vepředu je mezitím jiné okno, příkaz jsem nespustila"
         );
         let window = match asked {
             Place::Front(window) | Place::Own(window) => window,
@@ -563,13 +563,13 @@ mod win {
                         window::press(&[VK_BACK]);
                     }
                 }
-                bail!("příkaz se v terminálu neukázal celý, tak jsem ho nespustil");
+                bail!("příkaz se v terminálu neukázal celý, tak jsem ho nespustila");
             }
             sleep(Duration::from_millis(150));
         }
         ensure!(
             is_front(window),
-            "vepředu je mezitím jiné okno, příkaz jsem nespustil"
+            "vepředu je mezitím jiné okno, příkaz jsem nespustila"
         );
         window::press(&[VK_RETURN]);
 
@@ -800,7 +800,7 @@ mod tests {
     fn front_terminal_runs_commands() {
         let (_, app) = crate::uia::front().unwrap();
         assert_eq!(app, "windowsterminal");
-        assert!(read(3000).unwrap().contains("zkouska jarvise"), "cizí okno");
+        assert!(read(3000).unwrap().contains("zkouska luna"), "cizí okno");
         let front = place();
         assert!(matches!(front, Place::Front(_)));
         let done = run(front, "echo 'žluťoučký \"kůň\" @ 100 %'").unwrap();

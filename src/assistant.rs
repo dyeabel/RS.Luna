@@ -83,7 +83,7 @@ pub enum Input {
     Stop,
     /// Uživatel změnil hlas a chce ho slyšet.
     TryVoice,
-    /// Hlídač Jarvise po pádu znovu spustil. Nese důvod.
+    /// Hlídač Luny po pádu znovu spustil. Nese důvod.
     Restarted(String),
     /// Konec vstupu: nejdřív se dokončí rozdělaná odpověď.
     End,
@@ -113,9 +113,9 @@ pub struct Assistant {
     waiting: Option<oneshot::Sender<bool>>,
     /// Na čekající otázku nestačí „ano“.
     firm: bool,
-    /// Na co se Jarvis ptá, pro záznam souhlasu.
+    /// Na co se Luna ptá, pro záznam souhlasu.
     question: String,
-    /// Připomínka, u které chyběl čas, a kdy se na něj Jarvis zeptal.
+    /// Připomínka, u které chyběl čas, a kdy se na něj Luna zeptala.
     unfinished: Option<(String, Instant)>,
     /// Kanál právě běžící odpovědi. Zrušená odpověď ho ztratí i s větami ve frontě.
     answers: mpsc::UnboundedReceiver<Event>,
@@ -124,12 +124,12 @@ pub struct Assistant {
     /// Na co se uživatel ptal v této odpovědi a jestli ji dává Claude.
     asked: String,
     by_claude: bool,
-    /// Co ukazuje okno Jarvise.
+    /// Co ukazuje okno Luny.
     pub feed: Feed,
     /// Udělal už Claude v této odpovědi něco?
     acted: bool,
     cut_short: Option<CutShort>,
-    /// Umlčela právě začatá věta Jarvise?
+    /// Umlčela právě začatá věta Luny?
     silenced: bool,
     history: Vec<Exchange>,
     /// Věta, kterou uživatel právě opravuje. Naučí se k ní akce z opravy.
@@ -151,9 +151,9 @@ pub struct Assistant {
     dictation: Option<dictation::Dictation>,
     /// Právě se dívá, jestli hlídané věci doběhly.
     watching: Option<JoinHandle<()>>,
-    /// Poslech na oslovení, který potřebuje vědět, kdy se Jarvis ptá a mluví.
+    /// Poslech na oslovení, který potřebuje vědět, kdy se Luna ptá a mluví.
     pub ear: Ear,
-    /// Poslouchal Jarvis bez oslovení už minule a kdy naposledy cinknul?
+    /// Poslouchala Luna bez oslovení už minule a kdy naposledy cinkla?
     was_open: bool,
     chimed_at: Option<Instant>,
     hush: Hush,
@@ -194,9 +194,9 @@ struct CutShort {
 const CONTINUE_WINDOW: Duration = Duration::from_secs(20);
 /// Jak dlouho se další věta bere jako odpověď na otázku od Clauda.
 const REPLY_WINDOW: Duration = Duration::from_secs(45);
-/// Jak dlouho po své otázce Jarvis poslouchá i bez oslovení.
+/// Jak dlouho po své otázce Luna poslouchá i bez oslovení.
 const ANSWER_WINDOW: Duration = Duration::from_secs(10);
-/// Jak dlouho po rozhovoru se Jarvis ohlédne, co se o uživateli dozvěděl, a kdy to zkusí
+/// Jak dlouho po rozhovoru se Luna ohlédne, co se o uživateli dozvěděla, a kdy to zkusí
 /// znovu, když je grafická karta zabraná.
 const QUIET: Duration = Duration::from_secs(2 * 60);
 const RETRY: Duration = Duration::from_secs(20 * 60);
@@ -277,7 +277,7 @@ impl Assistant {
         let mut ending = false;
         loop {
             tokio::select! {
-                // Vstup uživatele má přednost před tím, co právě říká Jarvis.
+                // Vstup uživatele má přednost před tím, co právě říká Luna.
                 biased;
                 input = inputs.recv(), if !ending => match input {
                     Some(Input::Phone(line, order)) => self.on_phone(line, order).await,
@@ -306,7 +306,7 @@ impl Assistant {
                             written: ended.elapsed(),
                         });
                         self.spoken = by_key.or(by_ear);
-                        // „Jarvisi, …“ zůstává povelem, odpověď na otázku odpovědí.
+                        // „Luno, …“ zůstává povelem, odpověď na otázku odpovědí.
                         let asked = self.waiting.is_some() || self.game_question.is_some();
                         if follows && self.is_dictating() && !asked {
                             self.dictate(&text).await;
@@ -345,9 +345,9 @@ impl Assistant {
                     // Rozdělanou odpověď ukázka nepřeruší.
                     Some(Input::TryVoice) => self.speak_here("Dobrý den. Takhle teď budu znít."),
                     Some(Input::Restarted(why)) => {
-                        crate::problem!("Jarvis spadl a znovu se spustil: {why}");
+                        crate::problem!("Luna spadla a znovu se spustila: {why}");
                         self.tools.db.record("chyba", &format!("pád: {why}"));
-                        let notice = "Omlouvám se, spadl jsem a znovu se spustil. \
+                        let notice = "Omlouvám se, spadla jsem a znovu se spustila. \
                                       Rozdělaný povel prosím zopakujte.";
                         self.speak_here(notice);
                         #[cfg(all(windows, not(test)))]
@@ -359,7 +359,7 @@ impl Assistant {
                 // Dokud uživatel mluví, nic se neřekne ani neudělá. Třeba větu ještě dokončí.
                 Some(event) = self.answers.recv(), if !self.ear.is_user_talking() => match event {
                     Event::Sentence(text) => {
-                        println!("Jarvis: {text}");
+                        println!("Luna: {text}");
                         let follows = !self.said.is_empty();
                         self.feed.answer(&text, self.by_claude, follows);
                         self.said += &format!("{text} ");
@@ -417,7 +417,7 @@ impl Assistant {
     }
 
     /// Povel přišel odjinud než minule. Otázka platí jen tam, kde zazněla, jinak by „ano“
-    /// z telefonu mohlo potvrdit, na co se Jarvis ptal u počítače.
+    /// z telefonu mohlo potvrdit, na co se Luna ptala u počítače.
     async fn switch_to(&mut self, phone: Option<Line>) {
         if self.phone == phone {
             return;
@@ -532,15 +532,15 @@ impl Assistant {
                 }
                 return;
             }
-            self.tools.db.record("Jarvis", &text);
-            println!("Jarvis: {text}");
+            self.tools.db.record("Luna", &text);
+            println!("Luna: {text}");
             self.feed.answer(&text, false, false);
             self.speak_here(&text);
             self.hud.set(State::Done, &text);
         }
     }
 
-    /// Teď by Jarvis neměl mluvit sám od sebe: rozhovor, diktování, hra nebo film.
+    /// Teď by Luna neměla mluvit sama od sebe: rozhovor, diktování, hra nebo film.
     fn is_quiet(&self) -> bool {
         self.turn.is_some()
             || self.waiting.is_some()
@@ -565,7 +565,7 @@ impl Assistant {
         }
     }
 
-    /// Klávesa je dole: Jarvis ztichne a poslouchá. Čekající otázka platí dál.
+    /// Klávesa je dole: Luna ztichne a poslouchá. Čekající otázka platí dál.
     async fn interrupt(&mut self) {
         // Načtení modelu proběhne, zatímco uživatel mluví.
         self.router.wake();
@@ -603,7 +603,7 @@ impl Assistant {
         }
     }
 
-    /// Celá myšlenka, pokud věta navazuje na přerušenou otázku. `None`, když má Jarvis jen
+    /// Celá myšlenka, pokud věta navazuje na přerušenou otázku. `None`, když má Luna jen
     /// počkat. `follows`: věta zazněla bez oslovení uprostřed rozhovoru.
     fn continued(&mut self, text: String, follows: bool) -> Option<String> {
         let cut = self
@@ -664,7 +664,7 @@ impl Assistant {
             None => Err(anyhow::anyhow!("spojení s telefonem tu nefunguje")),
         };
         match shown {
-            Ok(()) => self.finish("Kód je na obrazovce. Načtěte ho aplikací Jarvis v telefonu."),
+            Ok(()) => self.finish("Kód je na obrazovce. Načtěte ho aplikací Luna v telefonu."),
             Err(e) => {
                 self.fail(&format!("{e:#}"));
                 self.speak("Kód se nepodařilo ukázat.");
@@ -710,7 +710,7 @@ impl Assistant {
             self.store.set_anonymous(false);
             self.feed.forget_hidden();
             self.tools.focus.forget_hidden();
-            self.finish("Anonymní režim je vypnutý. Co v něm zaznělo, jsem zapomněl.");
+            self.finish("Anonymní režim je vypnutý. Co v něm zaznělo, jsem zapomněla.");
         }
     }
 
@@ -739,7 +739,7 @@ impl Assistant {
     }
 
     fn ask(&self, question: &str, detail: Option<&str>, firm: bool) {
-        println!("Jarvis: {question}");
+        println!("Luna: {question}");
         self.feed.answer(question, self.by_claude, false);
         match &self.phone {
             Some(phone) => phone.ask(question, detail, firm),
@@ -751,13 +751,13 @@ impl Assistant {
     }
 
     fn say(&self, text: &str) {
-        println!("Jarvis: {text}");
+        println!("Luna: {text}");
         self.feed.answer(text, self.by_claude, false);
         self.speak(text);
     }
 
     fn finish(&mut self, text: &str) {
-        self.tools.db.record("Jarvis", text);
+        self.tools.db.record("Luna", text);
         self.announce(text);
     }
 

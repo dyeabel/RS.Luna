@@ -3,6 +3,6 @@ plugins {
 }
 
 // Sestavené soubory můžou jít mimo repozitář.
-System.getenv("JARVIS_SESTAVENI")?.let { slozka ->
+System.getenv("LUNA_SESTAVENI")?.let { slozka ->
     allprojects { layout.buildDirectory = file("$slozka/$name") }
 }

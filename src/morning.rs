@@ -1,4 +1,4 @@
-//! Ranní přehled: Jarvis ho řekne sám, když uživatel ráno poprvé usedne k počítači.
+//! Ranní přehled: Luna ho řekne sama, když uživatel ráno poprvé usedne k počítači.
 
 use std::{
     ops::Range,
@@ -14,7 +14,7 @@ const TABLE: &str = "ranni_prehled";
 const HOURS: Range<u16> = 4..12;
 /// Po tak dlouhé pauze je další stisk klávesy příchod, ne pokračování noční práce.
 const NIGHT: i64 = 3 * 60 * 60;
-/// Chvíle na usazení, než Jarvis začne mluvit.
+/// Chvíle na usazení, než Luna začne mluvit.
 const SETTLE: Duration = Duration::from_secs(20);
 /// Do prázdné místnosti se nemluví.
 const HERE: i64 = 60;

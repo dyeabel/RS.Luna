@@ -233,7 +233,7 @@ mod tests {
             assert_eq!(file_name(name), clean, "{name}");
         }
         assert!(file_name(&format!("{}.pdf", "ř".repeat(500))).ends_with("ř.pdf"));
-        let folder = std::env::temp_dir().join(format!("jarvis-ulozeni-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("luna-ulozeni-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let first = save(&folder, "a.txt", b"1").unwrap();
         let second = save(&folder, "a.txt", b"2").unwrap();

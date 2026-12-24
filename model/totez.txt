@@ -1,4 +1,4 @@
-Uživatel něco řekl hlasovému asistentovi, ten to nesplnil a uživatel to vzápětí řekl znovu jinak. Rozhodni, jestli obě věty chtějí úplně totéž. První věta může být zkomolená přepisem řeči.
+Uživatel něco řekl hlasové asistentce, ta to nesplnila a uživatel to vzápětí řekl znovu jinak. Rozhodni, jestli obě věty chtějí úplně totéž. První věta může být zkomolená přepisem řeči.
 
 Odpověz ANO, jen když by splnění druhé věty splnilo i první. Když se liší akce, věc nebo hodnota, odpověz NE.
 

@@ -1,14 +1,14 @@
 """Měří, jestli místní model vybere správný krok v okně. Výpisy oken jsou smyšlené.
 
-python kroky.py <jarvis.exe> <slozka-data>
+python kroky.py <luna.exe> <slozka-data>
 """
 import json, pathlib, re, subprocess, sys, time
 
 sys.stdout.reconfigure(encoding="utf8")
-jarvis, data = sys.argv[1:3]
+luna, data = sys.argv[1:3]
 here = pathlib.Path(__file__).parent
 cases = [(l.split("\t") + [""] * 5)[:5] for l in (here / "kroky.tsv").read_text("utf8").splitlines() if l and l[0] != "#"]
-run = subprocess.Popen([str(pathlib.Path(jarvis).resolve()), "model", "--data", data], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+run = subprocess.Popen([str(pathlib.Path(luna).resolve()), "model", "--data", data], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
 
 def ask(page, wish, done):

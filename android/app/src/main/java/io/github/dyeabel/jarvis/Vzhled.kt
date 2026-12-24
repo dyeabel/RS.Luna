@@ -32,7 +32,7 @@ const val POVOLIT_UPOZORNENI = 2
 
 enum class Motiv(val jmeno: String) { TMAVY("Tmavý"), SVETLY("Světlý"), TELEFON("Podle telefonu") }
 
-/** Barva, kterou Jarvis svítí. Na světlém pozadí musí být tmavší, aby šla přečíst. */
+/** Barva, kterou Luna svítí. Na světlém pozadí musí být tmavší, aby šla přečíst. */
 enum class Odstin(val jmeno: String, val natmavem: Int, val nasvetlem: Int) {
     MODRA("Modrá", 0xFF5CD6FF.toInt(), 0xFF0B6E94.toInt()),
     ZELENA("Zelená", 0xFF5FE3A1.toInt(), 0xFF1B7A4B.toInt()),

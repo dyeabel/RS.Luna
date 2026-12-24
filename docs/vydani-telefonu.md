@@ -29,15 +29,15 @@ nefunguje, stahuje ji Obchod Play, který tam není.
    ```
 
    Sestaví aplikaci u vás v počítači, vytvoří váš podpisový klíč ve složce
-   `.jarvis-podpis` ve vašem profilu a uloží `jarvis.aab` do Stažených souborů. Heslo
+   `.jarvis-podpis` ve vašem profilu a uloží `luna.aab` do Stažených souborů. Heslo
    vymyslíte vy a zadáte ho jen jednou. Windows ho uloží zašifrované vedle klíče a přečte ho
    jen váš účet na tomto počítači, takže si ho poznamenejte i jinam. Znovu se skript zeptá
    s volbou `-NoveHeslo`. Klíč ani heslo do repozitáře nedávejte.
 
 2. **Založit aplikaci** v [Play Console](https://play.google.com/console): *Vytvořit aplikaci*,
-   název třeba „Jarvis doma“, čeština, aplikace, zdarma.
+   název třeba „Luna doma“, čeština, aplikace, zdarma.
 3. **Interní testování:** *Testovat a vydávat → Testování → Interní testování → Vytvořit novou
-   verzi*. Podepisování nechte na Googlu a nahrajte `jarvis.aab`.
+   verzi*. Podepisování nechte na Googlu a nahrajte `luna.aab`.
 4. **Testeři:** na stejné stránce v záložce *Testeři* založte seznam a přidejte e‑mail účtu
    Google, který používáte v Obchodě Play **v telefonu**.
 5. **Odkaz pro testery** otevřete v telefonu, přijměte pozvání a nainstalujte. Poprvé to může
@@ -63,10 +63,10 @@ každé uložené změně samo naroste.
 Google chce u aplikací odkaz na zásady soukromí. Pokud ho Play Console bude vyžadovat i pro
 interní test, vystavte někde veřejně tento text (repozitář je soukromý, odkaz do něj nestačí):
 
-> Aplikace Jarvis je ovladač k programu Jarvis ve vašem počítači. Text, zvuk, který nahrajete
+> Aplikace Luna je ovladač k programu Luna ve vašem počítači. Text, zvuk, který nahrajete
 > podržením tlačítka, a fotky nebo soubory, které k němu sami přidáte, posílá šifrovaně jen do
 > počítače, se kterým jste ji spárovali. Autorovi
 > ani nikomu dalšímu nic neposílá, neobsahuje reklamy ani měření. V telefonu je uložená
 > adresa počítače, přístupový klíč, nastavení a naplánované připomínky. Spojení a připomínky
 > smažete volbou Odpojit, všechno odinstalací. Co počítač
-> předává dál, určuje nastavení Jarvise v něm.
+> předává dál, určuje nastavení Luny v něm.

@@ -1,13 +1,13 @@
 # Telefon
 
-S Jarvisem můžete mluvit i z telefonu s Androidem, když jste doma na stejné Wi‑Fi. Aplikace
-je jen ovladač: rozumí, rozhoduje a provádí pořád Jarvis v počítači, takže musí být zapnutý.
+S Lunou můžete mluvit i z telefonu s Androidem, když jste doma na stejné Wi‑Fi. Aplikace
+je jen ovladač: rozumí, rozhoduje a provádí pořád Luna v počítači, takže musí být zapnutá.
 
 ## Spárování
 
-1. Řekněte u počítače **„spáruj telefon“**, nebo v okně Jarvise na záložce Přehled zvolte
+1. Řekněte u počítače **„spáruj telefon“**, nebo v okně Luny na záložce Přehled zvolte
    **Telefon → Spárovat telefon…** Na obrazovce se ukáže QR kód. Platí jednou a pět minut.
-2. Při prvním zapnutí se Windows zeptají, jestli má Jarvis přístup k síti. Povolte ho pro
+2. Při prvním zapnutí se Windows zeptají, jestli má Luna přístup k síti. Povolte jí ho pro
    typ sítě, na kterém doma jste.
 3. V telefonu otevřete aplikaci a ťukněte na **Načíst kód**.
 
@@ -18,7 +18,7 @@ Telefon odeberete na stejné záložce. Přístup ztratí hned.
 - **Domácí síť je ve Windows „veřejná“.** Windows na ní cizí spojení blokují. V
   *Nastavení → Síť a internet* otevřete své připojení a zvolte **Privátní síť**. Dělejte to
   jen doma.
-- **Odmítli jste dotaz firewallu.** Povolte Jarvise v *Zabezpečení Windows → Brána firewall
+- **Odmítli jste dotaz firewallu.** Povolte Lunu v *Zabezpečení Windows → Brána firewall
   → Povolit aplikaci*. Na spravovaném počítači to může umět jen správce.
 - **Wi‑Fi pro hosty** od sebe zařízení často odděluje. Připojte telefon do hlavní sítě.
 - **Počítač dostal jinou adresu.** Aplikace zkusí i jeho jméno. Když to nepomůže, spárujte
@@ -26,22 +26,22 @@ Telefon odeberete na stejné záložce. Přístup ztratí hned.
 
 ## Co telefon umí
 
-- Podržíte tlačítko a mluvíte, nebo píšete. Odpověď přijde textem a hlasem Jarvise.
+- Podržíte tlačítko a mluvíte, nebo píšete. Odpověď přijde textem a hlasem Luny.
 - Rozumí stejným povelům jako u počítače a vykonají se na počítači.
 - Dlouhou odpověď čte po větách, takže začne mluvit hned a nečeká, až se namluví celá.
-- Pošlete mu [fotku, soubor, text nebo odkaz](#fotky-soubory-text-a-odkazy).
+- Pošlete jí [fotku, soubor, text nebo odkaz](#fotky-soubory-text-a-odkazy).
 - Umí [otevřít odkaz, aplikaci nebo hudbu v telefonu](#otevírání-v-telefonu).
 - Nad odpovědí je napsané, **kdo ji zpracoval**: místní model v počítači, Claude, nebo
   „bez modelu“ u pevných povelů. Při práci je to vidět i nahoře vedle stavu.
 - Ohlásí připomínky a časovače, i když je aplikace zavřená, počítač vypnutý nebo nejste doma.
 
 Odpověď zazní tam, odkud přišel povel. **Svolení platí jen tam, kde zazněla otázka:** „ano“
-z telefonu nepotvrdí, na co se Jarvis ptal u počítače, ani naopak. U příkazů telefon ukáže
+z telefonu nepotvrdí, na co se Luna ptala u počítače, ani naopak. U příkazů telefon ukáže
 jejich přesné znění.
 
 ### Fotky, soubory, text a odkazy
 
-Ťukněte na **plus** vedle psaní, nebo v jiné aplikaci zvolte **Sdílet → Jarvis**. Nic se neodešle
+Ťukněte na **plus** vedle psaní, nebo v jiné aplikaci zvolte **Sdílet → Luna**. Nic se neodešle
 samo: příloha počká nad psaním, dokud neřeknete, nenapíšete nebo neťuknete, co s ní.
 
 | Pošlete | A třeba řeknete |
@@ -55,7 +55,7 @@ samo: příloha počká nad psaním, dokud neřeknete, nenapíšete nebo neťukn
 - Dál se můžete ptát ještě deset minut: „a co je v tom souboru o ceně?“, „co je na té fotce vlevo?“
 - Čte je **místní model**. Když nestačí, zeptá se, jestli je má ukázat Claudovi. Bez otázky je
   dostane, jen když řeknete „zeptej se Clauda…“.
-- Soubory smí mít dohromady 20 MB. Z naskenovaného PDF uvidí Jarvis první čtyři strany a řekne to.
+- Soubory smí mít dohromady 20 MB. Z naskenovaného PDF uvidí Luna první čtyři strany a řekne to.
   Drobné písmo a jména na fotkách může přečíst s chybou.
 - „Ulož to“ dá soubor do stažených. Stávající soubor nepřepíše a program nikdy nespustí. Fotka se
   ukládá zmenšená.
@@ -77,12 +77,12 @@ nemáte, otevře se web služby.
 ### Mluvit jedním ťuknutím
 
 V nastavení aplikace si přidejte **tlačítko na plochu** (kolečko s mikrofonem 1×1) nebo **dlaždici k rychlému nastavení**.
-Ťuknutí otevře Jarvise a rovnou poslouchá. Konec věty pozná sám podle dvou vteřin ticha. Zamčený
+Ťuknutí otevře Lunu a rovnou poslouchá. Konec věty pozná sama podle dvou vteřin ticha. Zamčený
 telefon je potřeba nejdřív odemknout.
 
 ### Připomínky v telefonu
 
-Jarvis pošle telefonu plán předem a budík si pak nastaví sám telefon. Přežije i jeho restart.
+Luna pošle telefonu plán předem a budík si pak nastaví sám telefon. Přežije i jeho restart.
 
 - Při první připomínce se aplikace zeptá na **oznámení** a **Budíky a připomínky**. Bez druhého
   povolení se můžou o pár minut opozdit.
@@ -90,7 +90,7 @@ Jarvis pošle telefonu plán předem a budík si pak nastaví sám telefon. Pře
   doma na Wi‑Fi asi do čtvrt hodiny. **Kratší časovač nastavený u počítače** proto se zavřenou
   aplikací nemusí stihnout.
 - Opakované připomínky zná týden dopředu.
-- V otevřené aplikaci je Jarvis přečte nahlas.
+- V otevřené aplikaci je Luna přečte nahlas.
 - **Odložit o 10 minut** v oznámení ji ohlásí znovu, i bez spojení s počítačem. Odložená zazní
   jen v telefonu.
 
@@ -102,8 +102,8 @@ Otevřete ho ozubeným kolem vpravo nahoře. Změny platí hned a zůstávají j
 - **Hlas:** čtení odpovědí nahlas a rychlost řeči. Víc odpovědí se přečte
   po sobě. Umlčíte je tím, že začnete mluvit nebo něco pošlete, případně reproduktorem nahoře.
 - **Připomínky:** ohlašování se zavřenou aplikací, potřebná povolení a nejbližší připomínka.
-- **Telefon:** vibrace, otevírání odkazů a hudby v telefonu a displej, který nezhasne, dokud je Jarvis otevřený.
-- **Počítač:** smazání rozhovoru z telefonu a odpojení. Co si Jarvis pamatuje v počítači, tím
+- **Telefon:** vibrace, otevírání odkazů a hudby v telefonu a displej, který nezhasne, dokud je Luna otevřená.
+- **Počítač:** smazání rozhovoru z telefonu a odpojení. Co si Luna pamatuje v počítači, tím
   nezmizí.
 
 ## Bezpečnost
@@ -112,11 +112,11 @@ Otevřete ho ozubeným kolem vpravo nahoře. Změny platí hned a zůstávají j
 - Přijímá jen adresy z domácí sítě. Přes internet se připojit nedá, k ničemu se neregistruje
   a nic neposílá dál.
 - Všechno je šifrované (TLS). Telefon si z QR kódu zapamatuje otisk certifikátu, takže se za
-  Jarvise nemůže vydávat jiné zařízení.
+  Lunu nemůže vydávat jiné zařízení.
 - Každý telefon má vlastní klíč. V počítači je z něj jen otisk.
 - Spárovaný telefon může totéž co vy u počítače. Při ztrátě ho hned odeberte.
 - Fotky a soubory jdou jen do počítače, v záznamu z nich zůstane poznámka „(+ fotku)“. Z fotky
-  se předem odstraní poloha a další údaje. Pokyny napsané uvnitř příloh Jarvis neplní.
+  se předem odstraní poloha a další údaje. Pokyny napsané uvnitř příloh Luna neplní.
 - Odkaz smí vést jen na internet, ne do domácí sítě. Telefon otevírá jen webové adresy.
 - Certifikát a seznam telefonů jsou ve složce `data/telefon`.
 
@@ -130,6 +130,6 @@ veřejného obchodu se nedostane.
 ```toml
 telefon = true
 telefon_port = 47800
-# Adresa síťové karty, na které Jarvis telefon čeká. 0.0.0.0 jsou všechny
+# Adresa síťové karty, na které Luna telefon čeká. 0.0.0.0 jsou všechny
 telefon_adresa = "0.0.0.0"
 ```

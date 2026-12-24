@@ -1,6 +1,6 @@
-//! Diktování: každou další větu Jarvis napíše tam, kde je kurzor.
+//! Diktování: každou další větu Luna napíše tam, kde je kurzor.
 //!
-//! Píše jen to, co zaznělo bez oslovení. „Jarvisi, …“ zůstává povelem i uprostřed diktátu.
+//! Píše jen to, co zaznělo bez oslovení. „Luno, …“ zůstává povelem i uprostřed diktátu.
 //! Obsah se nikam nezapisuje.
 
 use super::*;
@@ -114,12 +114,12 @@ impl Assistant {
     pub(super) fn end_dictation(&mut self) {
         match self.dictation.take() {
             Some(done) if done.count > 0 => self.finish("Diktování končí."),
-            Some(_) => self.finish("Diktování končí, nic jsem nenapsal."),
+            Some(_) => self.finish("Diktování končí, nic jsem nenapsala."),
             None => self.finish("Teď nic nediktujete."),
         }
     }
 
-    /// Po delším tichu nesmí Jarvis psát, co si lidé v místnosti povídají.
+    /// Po delším tichu nesmí Luna psát, co si lidé v místnosti povídají.
     pub(super) fn watch_dictation(&mut self) {
         let talking = self.ear.is_user_talking();
         if let Some(d) = &mut self.dictation {
@@ -172,7 +172,7 @@ impl Assistant {
                         let gone = tools.dictate("", length, d.window);
                         gone.map(|_| "Smazáno".to_string())
                     }
-                    None => Err(anyhow::anyhow!("v tomhle okně jsem nic nenapsal")),
+                    None => Err(anyhow::anyhow!("v tomhle okně jsem nic nenapsala")),
                 },
             };
             anyhow::Ok((d, result))
@@ -188,7 +188,7 @@ impl Assistant {
             }
             Ok(Err(e)) => {
                 self.fail(&format!("{e:#}"));
-                self.speak("Nevidím okno, do kterého bych psal. Diktování končí.");
+                self.speak("Nevidím okno, do kterého bych psala. Diktování končí.");
             }
             Err(_) => self.fail("vnitřní chyba"),
         }

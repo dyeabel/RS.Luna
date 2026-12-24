@@ -273,7 +273,7 @@ impl Device for Fake {
 
 pub fn fake_tools(name: &str) -> (Tools, Fake) {
     let path = std::env::temp_dir()
-        .join(format!("jarvis-test-{}-{name}", std::process::id()))
+        .join(format!("luna-test-{}-{name}", std::process::id()))
         .join("poznamky.txt");
     let _ = std::fs::remove_file(&path);
     let fake = Fake::default();
@@ -699,7 +699,7 @@ fn focus_keeps_news_for_the_end() {
     assert_eq!(tools.focus.hold(news()), Some(news()));
 
     let said = tools.run(&Action::Focus(Now::local().stamp() + 3600));
-    assert!(said.unwrap().ends_with("Zvuk jsem vypnul: Slack."));
+    assert!(said.unwrap().ends_with("Zvuk jsem vypnula: Slack."));
     assert_eq!(done(), ["mute Slack true", "mute WhatsApp true"]);
     // Na aplikaci se sahá jen jednou, uživatel si ji může zapnout zpátky.
     tools.check_focus();

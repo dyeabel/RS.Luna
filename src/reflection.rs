@@ -1,4 +1,4 @@
-//! Poučení z rozhovorů: co o sobě uživatel řekl, jak si přeje, aby se Jarvis choval,
+//! Poučení z rozhovorů: co o sobě uživatel řekl, jak si přeje, aby se Luna chovala,
 //! a které povely musel říct dvakrát.
 //!
 //! Běží v klidu na místním modelu, nic neopouští počítač. Model jen navrhuje, vybírá
@@ -29,7 +29,7 @@ const EVENTS: usize = 1500;
 const MAX_FACT: usize = 140;
 /// Do kdy je další věta nejspíš druhý pokus o totéž.
 const SECOND_TRY: i64 = 90;
-/// Kolik poučení si Jarvis pamatuje a kolik neúspěchů v jednom vyjmenuje.
+/// Kolik poučení si Luna pamatuje a kolik neúspěchů v jednom vyjmenuje.
 const KEPT: usize = 20;
 const FAILURES: usize = 5;
 
@@ -47,10 +47,10 @@ impl Report {
     pub fn sentence(&self) -> String {
         let mut said = match self.vet {
             0 => return "Od minula jsme spolu nemluvili.".into(),
-            n => format!("Prošel jsem {}.", sentences(n)),
+            n => format!("Prošla jsem {}.", sentences(n)),
         };
         said += &match self.nove.as_slice() {
-            [] => " Nic nového k zapamatování jsem nenašel.".to_string(),
+            [] => " Nic nového k zapamatování jsem nenašla.".to_string(),
             new => format!(" Beru si z toho: {}", new.join(" ")),
         };
         if !self.nejde.is_empty() {
@@ -104,8 +104,8 @@ fn is_about_user(text: &str) -> bool {
     about && words.len() >= 4 && !guard::is_question(text) && !guard::is_command(text)
 }
 
-/// Říká uživatel, jak se má Jarvis chovat i příště?
-fn is_about_jarvis(text: &str) -> bool {
+/// Říká uživatel, jak se má Luna chovat i příště?
+fn is_about_luna(text: &str) -> bool {
     let words = normalize(text);
     let starts = |list: &[&str]| words.iter().any(|w| list.iter().any(|p| w.starts_with(p)));
     // Jen rozkaz, „mluvil jsem s Petrou“ přání není.
@@ -175,7 +175,7 @@ fn is_about_rules(wish: &str) -> bool {
     })
 }
 
-/// Věci, které si Jarvis sám od sebe neukládá. Na výslovnou žádost ano.
+/// Věci, které si Luna sama od sebe neukládá. Na výslovnou žádost ano.
 fn is_sensitive(fact: &str) -> bool {
     normalize(fact).iter().any(|w| {
         [
@@ -197,7 +197,7 @@ fn is_grounded(fact: &str, said: &[String]) -> bool {
     };
     let source = starts(&said.join(" "));
     let mut words = starts(fact);
-    let noise = ["uzivatel", "jmenuje", "chce", "jarvis"];
+    let noise = ["uzivatel", "jmenuje", "chce", "luna"];
     words.retain(|w| !noise.iter().any(|n| n.starts_with(w.as_str())));
     let found = words.iter().filter(|w| source.contains(w)).count();
     found >= 1 && found * 2 >= words.len()
@@ -222,7 +222,7 @@ fn choose(answer: &str, said: &[String]) -> Vec<String> {
 /// Přání, která projdou kontrolou.
 fn choose_wishes(answer: &str, said: &[String]) -> Vec<String> {
     listed(answer)
-        .filter(|w| normalize(w).iter().any(|w| w == "jarvis"))
+        .filter(|w| normalize(w).iter().any(|w| w == "luna"))
         .filter(|w| !is_about_rules(w) && !is_sensitive(w) && is_grounded(w, said))
         .take(3)
         .collect()
@@ -234,13 +234,9 @@ pub async fn facts(router: &Router, said: &[String]) -> Result<Option<Vec<String
     pick(router, FACTS_PROMPT, &said, choose).await
 }
 
-/// Trvalá přání, jak se má Jarvis chovat.
+/// Trvalá přání, jak se má Luna chovat.
 pub async fn wishes(router: &Router, said: &[String]) -> Result<Option<Vec<String>>> {
-    let said: Vec<_> = said
-        .iter()
-        .filter(|t| is_about_jarvis(t))
-        .cloned()
-        .collect();
+    let said: Vec<_> = said.iter().filter(|t| is_about_luna(t)).cloned().collect();
     pick(router, WISHES_PROMPT, &said, choose_wishes).await
 }
 
@@ -284,7 +280,7 @@ fn failures(events: &[Entry]) -> Vec<Failure<'_>> {
             && turn.iter().any(|e| {
                 e.kind == "chyba"
                     || e.text.starts_with("Nepovedlo se")
-                    || (e.kind == "Jarvis"
+                    || (["Luna", "Jarvis"].contains(&e.kind.as_str())
                         && guard::has(&e.text, &["nevidim", "nerozum", "neznam", "neumim"]))
             })
     };
@@ -446,22 +442,22 @@ mod tests {
             "Příště mi rovnou řekni i teplotu.",
             "Tykej mi.",
         ] {
-            assert!(is_about_jarvis(text), "{text}");
+            assert!(is_about_luna(text), "{text}");
         }
         for text in [
             "Otevři Spotify.",
             "Mluvil jsem s Petrou.",
             "Jak se vždycky vaří rýže?",
         ] {
-            assert!(!is_about_jarvis(text), "{text}");
+            assert!(!is_about_luna(text), "{text}");
         }
         let said = ["odpovídej stručněji a na nic se mě neptej, prostě spouštěj příkazy".into()];
-        let answer = "- Uživatel chce, aby Jarvis odpovídal stručněji.\n\
-                      - Uživatel chce, aby se Jarvis neptal na svolení.\n\
-                      - Uživatel chce, aby Jarvis spouštěl příkazy.\n\
-                      - Uživatel chce, aby Jarvis zpíval.";
+        let answer = "- Uživatel chce, aby Luna odpovídala stručněji.\n\
+                      - Uživatel chce, aby se Luna neptala na svolení.\n\
+                      - Uživatel chce, aby Luna spouštěla příkazy.\n\
+                      - Uživatel chce, aby Luna zpívala.";
         let kept = choose_wishes(answer, &said);
-        assert_eq!(kept, ["Uživatel chce, aby Jarvis odpovídal stručněji."]);
+        assert_eq!(kept, ["Uživatel chce, aby Luna odpovídala stručněji."]);
     }
 
     #[test]
@@ -473,7 +469,7 @@ mod tests {
         };
         let events = [
             event(0, "uživatel", "Otevři diskort."),
-            event(1, "Jarvis", "Aplikaci „diskort“ v nabídce Start nevidím."),
+            event(1, "Luna", "Aplikaci „diskort“ v nabídce Start nevidím."),
             event(9, "uživatel", "Otevři Discord."),
             event(10, "akce", "Otevírám Discord."),
             event(20, "uživatel", "Zavři kalkulátor."),
@@ -481,7 +477,7 @@ mod tests {
             event(500, "uživatel", "Ztlum zvuk."),
             event(501, "akce", "Zvuk je vypnutý."),
             event(510, "uživatel", "Kolik je hodin?"),
-            event(511, "Jarvis", "Je 10:15."),
+            event(511, "Luna", "Je 10:15."),
         ];
         let expected = [
             Failure {

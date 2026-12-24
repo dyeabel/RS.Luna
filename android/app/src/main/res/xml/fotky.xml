@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Jediné místo, kam smí fotoaparát uložit snímek pro Jarvise. -->
+<!-- Jediné místo, kam smí fotoaparát uložit snímek pro Lunu. -->
 <paths>
     <cache-path
         name="fotka"

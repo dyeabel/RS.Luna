@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "jarvis"
+rootProject.name = "luna"
 include(":app")

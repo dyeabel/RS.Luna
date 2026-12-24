@@ -31,7 +31,7 @@ fun <T> vyberAplikaci(jmeno: String, vsechny: List<Pair<String, T>>): T? {
         ?.second
 }
 
-/** Otevírá odkazy a aplikace, o které si uživatel u Jarvise řekl. */
+/** Otevírá odkazy a aplikace, o které si uživatel u Luny řekl. */
 class Otevirani(private val kde: Activity) {
     /** Vrátí, proč to nejde, nebo nic. */
     fun proved(zprava: JSONObject): String? {

@@ -2,11 +2,11 @@
 
 # Obrazovka, web a terminál
 
-Jarvis umí číst okno, které máte vepředu, klikat v něm, popsat obrázek a spustit příkaz v terminálu.
+Luna umí číst okno, které máte vepředu, klikat v něm, popsat obrázek a spustit příkaz v terminálu.
 
 ## Myš, klikání a web
 
-Jarvis čte celé okno vepředu přes rozhraní Windows pro čtečky obrazovky: text, odkazy,
+Luna čte celé okno vepředu přes rozhraní Windows pro čtečky obrazovky: text, odkazy,
 tlačítka a pole, u prohlížeče i adresu, všechny záložky a tlačítka lišty. Nejdřív bere to,
 co je právě vidět, pak zbytek stránky. Na obrázky má [pohled](#pohled-na-obrazovku-a-obrázky).
 Do prohlížeče není potřeba žádný doplněk.
@@ -31,19 +31,19 @@ Do prohlížeče není potřeba žádný doplněk.
   vepředu, „co je na celé obrazovce“ celý monitor. Snímek se nikam neukládá.
 - **„Podívej se do prohlížeče na stránku Seznam“** přepne na prohlížeč, najde otevřenou záložku a
   popíše ji. Když otevřená není, otevře ji Claude. Stejně funguje „podívej se do Discordu“.
-- Když je vepředu okno Jarvise nebo konzole, ve které běží, dívá se na to pod ním. Do
+- Když je vepředu okno Luny nebo konzole, ve které běží, dívá se na to pod ním. Do
   vlastního okna nikdy neklikne ani nenapíše.
 - **„Co je na tom obrázku?“** vezme obrázek ze schránky (Win+Shift+S), „co je na fotce
   dovolená“ ho najde na disku podle názvu.
 - **Popisuje místní model.** Z okna mu stačí text. Na obrázky potřebuje v nastavení
   `mistni_model_obraz` soubor `mmproj-….gguf`, který patří k jeho modelu. Když si neporadí,
-  Jarvis se zeptá, jestli může obrázek ukázat Claudovi. Soubory z disku Claudovi nedává.
+  Luna se zeptá, jestli může obrázek ukázat Claudovi. Soubory z disku Claudovi nedává.
 - **Kliknutí podle snímku** umí Claude. Program si na tom místě sám ověří, co tam je,
   a když to okno neprozradí, poprvé se zeptá.
 - Claude po vašem svolení vidí celé okno. U prohlížeče i adresu a názvy všech záložek, na to
   vás otázka upozorní. Z adresy se vynechají přihlašovací klíče. Snímek nedostane, když přes
   okno leží jiné, nebo je v něm vyplněná platební karta či jiný soukromý údaj.
-- Správce hesel a peněženku v liště prohlížeče Jarvis neotevře.
+- Správce hesel a peněženku v liště prohlížeče Luna neotevře.
 
 ## Terminál
 
@@ -57,7 +57,7 @@ Do prohlížeče není potřeba žádný doplněk.
   stojí přesně schválený příkaz, takže se nedostane do dotazu na heslo ani za rozepsaný text.
 - Claude vidí jen výstup svého příkazu, zbytek okna až po dalším svolení. Klíče a hesla,
   které jde poznat, jsou začerněné.
-- Do okna, ve kterém běží sám Jarvis, se nepíše nikdy.
-- Vypíná se v okně Jarvise nebo přes `terminal` v nastavení.
+- Do okna, ve kterém běží sama Luna, se nepíše nikdy.
+- Vypíná se v okně Luny nebo přes `terminal` v nastavení.
 - **Neumí:** terminál spuštěný jako správce, programy na celé okno (vim) a výzvy, které
   nekončí znakem jako `>`, `$`, `#` nebo `❯`.

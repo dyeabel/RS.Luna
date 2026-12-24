@@ -35,7 +35,7 @@ const COMPUTER: &[&str] = &[
 /// Slova bez vlastního významu, která smí stát vedle předmětu.
 const LOOSE: &[&str] = &[
     "to", "tu", "ten", "tenhle", "tuhle", "tohle", "tento", "tuto", "toto", "tomu", "it", "this",
-    "the", "mi", "mne", "please", "prosim", "te", "hned", "ted", "uz", "now", "jarvisi", "jarvis",
+    "the", "mi", "mne", "please", "prosim", "te", "hned", "ted", "uz", "now", "luno", "luna",
 ];
 
 const VERBS: &[Verb] = &[
@@ -165,9 +165,9 @@ const DICTATES: &[&str] = &[
 
 /// Slova před povelem: „Hele, můžeš mi prosím…“, „could you please…“
 const LEAD: &[&str] = &[
-    "jarvisi", "jarvis", "hei", "hele", "tak", "no", "jo", "ok", "okei", "okai", "dobre", "ted",
-    "hned", "prosim", "te", "mi", "muzes", "muzete", "mohl", "mohla", "bis", "please", "can",
-    "could", "iou", "a", "pak", "potom", "and", "then", "jeste",
+    "luno", "luna", "hei", "hele", "tak", "no", "jo", "ok", "okei", "okai", "dobre", "ted", "hned",
+    "prosim", "te", "mi", "muzes", "muzete", "mohl", "mohla", "bis", "please", "can", "could",
+    "iou", "a", "pak", "potom", "and", "then", "jeste",
 ];
 const JOINTS: &[&str] = &["a", "pak", "potom", "and", "then"];
 
@@ -184,7 +184,7 @@ const SOUNDS: &[(&[&str], &str)] = &[
 ];
 /// Jen z těchto hlásek je to, co přepis řeči před sloveso přidá: „jest slum“, „sistlum“.
 const NOISE: &str = "aehijstzd";
-/// Co před povelem zbyde z konce oslovení: „Jarvisi, zesil“ → „je zesil“.
+/// Co přepis před povel přidá, aby začínal snáz: „zesil“ → „je zesil“.
 const STUBS: &[&str] = &["je", "ji", "jsi", "jesi", "ze", "jest", "ist"];
 
 /// Opraví povel, který zní správně, ale přepis ho zkomolil: „Слом звук“, „ist lum zvuk“.
@@ -219,10 +219,12 @@ pub fn mend(text: &str) -> Option<String> {
     };
     words.push(glued);
     let lead = words.iter().take_while(|w| LEAD.contains(w)).count();
-    // „Hejarvislum“: jméno splynulo s povelem.
+    // „Helunalum“: jméno splynulo s povelem.
     let said = words[lead..].concat();
-    let said = said.replace("arves", "arvis");
-    let said = said.split("arvis").last().unwrap_or_default();
+    let said = ["luno", "luna"]
+        .iter()
+        .find_map(|name| said.rsplit_once(name))
+        .map_or(said.as_str(), |(_, rest)| rest);
     // Polské koncovky z přepisu: „zamknie“, „zapnij“.
     let short = said.strip_suffix(['e', 'j']).unwrap_or(said);
     let (_, czech) = SOUNDS.iter().find(|(tails, czech)| {
@@ -447,8 +449,8 @@ mod tests {
             ("jest slum zvuk", "ztlum zvuk"),
             ("sistlum zvuk", "ztlum zvuk"),
             ("istlumzwuk", "ztlum zvuk"),
-            ("Hejarvislum zvuk", "ztlum zvuk"),
-            ("Hei Arvisist Lum Zwuk", "ztlum zvuk"),
+            ("Helunalum zvuk", "ztlum zvuk"),
+            ("Hej lunoist Lum Zwuk", "ztlum zvuk"),
             ("Слумзвук.", "ztlum zvuk"),
             ("Slom hudbov.", "ztlum hudbu"),
             ("Slum Hudebo, prosím.", "ztlum hudbu"),
@@ -487,7 +489,7 @@ mod tests {
         ] {
             assert_eq!(mend(text), None, "{text}");
         }
-        // Žádná z vět, na kterých se Jarvis měří, zkomolený povel není.
+        // Žádná z vět, na kterých se Luna měří, zkomolený povel není.
         let sets = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/mereni")).unwrap();
         for file in sets.map(|f| f.unwrap().path()) {
             if file.extension().is_none_or(|e| e != "tsv") {

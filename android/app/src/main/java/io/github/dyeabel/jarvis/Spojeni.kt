@@ -14,7 +14,7 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
-/** Jarvis požadavek odmítl. */
+/** Luna požadavek odmítla. */
 class Odmitnuto(val stav: Int, duvod: String) : IOException(duvod)
 
 /** Spárovaný počítač. */
@@ -49,7 +49,7 @@ data class Pocitac(
     }
 }
 
-/** Šifrované volání Jarvise. Všechno tu blokuje, volá se mimo hlavní vlákno. */
+/** Šifrované volání Luny. Všechno tu blokuje, volá se mimo hlavní vlákno. */
 class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boolean = { false }) {
     /** Adresa z QR kódu, a když ji router změnil, jméno počítače v síti. */
     private val adresy = buildList {
@@ -64,7 +64,7 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
     private var funguje = adresy.first()
 
     private val tls = SSLContext.getInstance("TLS").apply {
-        init(null, arrayOf(JenJarvis(pocitac.otisk)), null)
+        init(null, arrayOf(JenLuna(pocitac.otisk)), null)
     }.socketFactory
 
     /** Místo jména se ověřuje přímo certifikát. */
@@ -130,20 +130,20 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
         return if (odpoved.isBlank()) JSONObject() else JSONObject(odpoved)
     }
 
-    /** Pošle něco, co starší Jarvis ještě neumí. */
+    /** Pošle něco, co starší Luna ještě neumí. */
     fun posliNove(cesta: String, telo: ByteArray, typ: String = "application/json"): JSONObject = try {
         posli(cesta, telo, typ)
     } catch (e: Odmitnuto) {
         throw if (e.stav == 404) stary() else e
     } catch (e: IOException) {
-        // Velké tělo starší Jarvis nedočte a spojení zavře dřív, než jde přečíst odpověď.
+        // Velké tělo starší Luna nedočte a spojení zavře dřív, než jde přečíst odpověď.
         val stav = runCatching { zavolej(cesta).disconnect() }.exceptionOrNull() as? Odmitnuto
         throw if (stav?.stav == 404) stary() else e
     }
 
-    private fun stary() = Odmitnuto(404, "Na tohle potřebuje počítač novější verzi Jarvise")
+    private fun stary() = Odmitnuto(404, "Na tohle potřebuje počítač novější verzi Luny")
 
-    /** Namluvená [veta] zprávy. Starší Jarvis umí jen celou zprávu najednou. */
+    /** Namluvená [veta] zprávy. Starší Luna umí jen celou zprávu najednou. */
     fun zvuk(id: Long, veta: Int): Zvuk = try {
         val spojeni = zavolej("/zvuk/$id/$veta")
         Zvuk(data(spojeni), spojeni.getHeaderFieldInt("X-Casti", 1))
@@ -157,7 +157,7 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
 
     private fun data(spojeni: HttpURLConnection) = spojeni.inputStream.use { it.readBytes() }
 
-    /** Čte zprávy, dokud se spojení nepřeruší. Jarvis se ozve aspoň každých 15 sekund. */
+    /** Čte zprávy, dokud se spojení nepřeruší. Luna se ozve aspoň každých 15 sekund. */
     fun zpravy(od: Long, pripojeno: (HttpURLConnection) -> Unit, zprava: (JSONObject) -> Unit) {
         val spojeni = zavolej("/zpravy?od=$od", cekat = 40_000)
         pripojeno(spojeni)
@@ -188,10 +188,10 @@ private fun otisk(certifikat: X509Certificate): String =
 
 /** Věří jedinému certifikátu, tomu z QR kódu. Žádné autority nepotřebuje. */
 @Suppress("CustomX509TrustManager")
-private class JenJarvis(private val otisk: String) : X509TrustManager {
+private class JenLuna(private val otisk: String) : X509TrustManager {
     override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
         if (chain.isEmpty() || otisk(chain[0]) != otisk) {
-            throw CertificateException("tohle není spárovaný Jarvis")
+            throw CertificateException("tohle není spárovaná Luna")
         }
     }
 

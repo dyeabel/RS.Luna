@@ -19,7 +19,7 @@ use crate::{
 const DATABASE: &str = "jarvis.db";
 /// Soubory vedle databáze, které se zálohují s ní. Spárování telefonu se obnoví novým kódem.
 const OTHERS: [&str; 3] = [vault::FILE, "nastaveni.toml", "poznamky.txt"];
-const PREFIX: &str = "jarvis-";
+const PREFIX: &str = "luna-";
 /// Odpojený disk se zkusí znovu za hodinu.
 const RETRY: Duration = Duration::from_secs(60 * 60);
 
@@ -157,7 +157,7 @@ fn name(now: Now) -> String {
     format!("{PREFIX}{:04}-{:02}-{:02}", now.year, now.month, now.day)
 }
 
-/// „jarvis-2026-12-24“ → „24. 12. 2026“
+/// „luna-2026-12-24“ → „24. 12. 2026“
 fn spoken(name: &str) -> String {
     let parts: Vec<u32> = name[PREFIX.len()..]
         .split('-')
@@ -224,7 +224,7 @@ pub fn restore(
     for file in [DATABASE, "jarvis.db-wal", "jarvis.db-shm", vault::FILE] {
         if data.join(file).exists() {
             std::fs::rename(data.join(file), aside.join(file))
-                .with_context(|| format!("{file} používá jiný program, ukončete Jarvise"))?;
+                .with_context(|| format!("{file} používá jiný program, ukončete Lunu"))?;
         }
     }
     std::fs::copy(&copy, data.join(DATABASE))?;
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn backups_rotate_and_bring_the_memory_back() {
-        let data = std::env::temp_dir().join(format!("jarvis-zaloha-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("luna-zaloha-{}", std::process::id()));
         std::fs::create_dir_all(&data).unwrap();
         let store = Store::open(&data.join("nastaveni.toml")).unwrap();
         store.change(|s| s.zaloh = 2).unwrap();

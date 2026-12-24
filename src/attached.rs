@@ -163,7 +163,7 @@ impl Attached {
                 .context("čtení trvá moc dlouho")???;
             if let Some(all) = read.all_pages {
                 let pages = read.pages.len();
-                self.partial = format!("Viděl jsem jen první {pages} strany z {all}.");
+                self.partial = format!("Viděla jsem jen první {pages} strany z {all}.");
             }
             self.photos.extend(read.pages);
             if !read.text.trim().is_empty() {
@@ -175,12 +175,12 @@ impl Attached {
         }
         if self.photos.len() > document::MOST_PAGES {
             self.photos.truncate(document::MOST_PAGES);
-            self.partial = "Všechno se mi najednou nevešlo, viděl jsem jen začátek.".into();
+            self.partial = "Všechno se mi najednou nevešlo, viděla jsem jen začátek.".into();
         }
         self.text = self.text.trim().into();
         if let Some((end, _)) = self.text.char_indices().nth(LONGEST_TEXT) {
             self.text.truncate(end);
-            self.partial = "Je to moc dlouhé, přečetl jsem jen začátek.".into();
+            self.partial = "Je to moc dlouhé, přečetla jsem jen začátek.".into();
         }
         ensure!(
             !self.photos.is_empty() || !self.text.is_empty(),
@@ -283,7 +283,7 @@ async fn read(router: &Router, asked: &str, text: &str) -> Option<String> {
     router.rework(&order, &notes.join("\n\n")).await
 }
 
-/// Adresa na internetu. Odkaz ani přesměrování nesmí Jarvise poslat do domácí sítě.
+/// Adresa na internetu. Odkaz ani přesměrování nesmí Lunu poslat do domácí sítě.
 fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
@@ -681,13 +681,11 @@ mod tests {
         assert!(photos(&vec!["/9j/".to_string(); 5]).is_err());
     }
 
-    /// `JARVIS_STRANKA=https://… cargo test real_page -- --ignored --nocapture`
+    /// `LUNA_STRANKA=https://… cargo test real_page -- --ignored --nocapture`
     #[tokio::test]
     #[ignore = "čte stránku z internetu"]
     async fn real_page_is_readable() {
-        let text = page(&std::env::var("JARVIS_STRANKA").unwrap())
-            .await
-            .unwrap();
+        let text = page(&std::env::var("LUNA_STRANKA").unwrap()).await.unwrap();
         println!(
             "{} znaků\n{}",
             text.chars().count(),

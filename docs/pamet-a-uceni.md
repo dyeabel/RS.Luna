@@ -11,7 +11,7 @@ Obojí je v místní databázi SQLite `data/jarvis.db` s fulltextovým hledání
 - **Paměť** („zapamatuj si, že…“) jsou fakta propojená odkazy. K větě se vyberou
   jen ta, která s ní souvisejí, a fakta s nimi propojená. Celou paměť dostane
   model, jen dokud má do osmi faktů. Dřívější `data/pamet.txt` se převede sám.
-- **Záznam** drží, co jste řekl, co Jarvis odpověděl, co provedl a co jste mu
+- **Záznam** drží, co jste řekl, co Luna odpověděla, co provedla a co jste jí
   povolil nebo odmítl. Na jednoduché otázky odpovídá přímo program, na složitější
   („proč jsme…“) si v něm hledá Claude.
 - Záznam starší než rok se při spuštění smaže (`zaznam_dni`). Vypnete ho
@@ -20,12 +20,12 @@ Obojí je v místní databázi SQLite `data/jarvis.db` s fulltextovým hledání
 ## Šifrování
 
 Databáze `data/jarvis.db` je celá zašifrovaná (SQLCipher, AES-256). Starší nešifrovanou
-Jarvis převede sám při prvním spuštění nové verze.
+Luna převede sama při prvním spuštění nové verze.
 
 - Klíč je v `data/jarvis.klic` a otevře ho jen **váš účet Windows na tomto počítači**.
   Zkopírovaná databáze je jinde nečitelná.
 - **Opište si záchranný klíč**, dokud počítač funguje: v okně **Přehled → Záloha paměti →
-  Ukázat záchranný klíč**, nebo `jarvis klic`. Po přeinstalaci Windows nebo na novém počítači
+  Ukázat záchranný klíč**, nebo `luna klic`. Po přeinstalaci Windows nebo na novém počítači
   bez něj paměť ani zálohy nikdo neotevře.
 - Nechrání před programem, který běží pod vaším účtem. Zašifrované nejsou poznámky
   `data/poznamky.txt` ani nastavení.
@@ -37,14 +37,14 @@ posledních 7 (`zaloh`, nula zálohy vypne). Hned ji uděláte větou „zálohu
 
 - Nastavte `zaloha_slozka` na **jiný disk**. Bez toho jsou zálohy v `data/zalohy` a s diskem
   odejdou i ony.
-- Obnovení: ukončete Jarvise a spusťte `jarvis obnov` (nejnovější) nebo `jarvis obnov složka`.
+- Obnovení: ukončete Lunu a spusťte `luna obnov` (nejnovější) nebo `luna obnov složka`.
   Na jiném počítači se zeptá na záchranný klíč. Telefon pak znovu spárujte, spárování v záloze není.
 - „Smaž záznam“ smaže i starší zálohy. Jeden zapomenutý fakt v nich zůstane, dokud je
   nevystřídají novější.
 
 ## Jak se učí
 
-Učí se jen data v místní databázi. Vlastní kód ani bezpečnostní pravidla Jarvis
+Učí se jen data v místní databázi. Vlastní kód ani bezpečnostní pravidla Luna
 nemění a naučená akce se na svolení ptá stejně jako každá jiná.
 
 | Co se naučí | Jak |
@@ -53,7 +53,7 @@ nemění a naučená akce se na svolení ptá stejně jako každá jiná.
 | přezdívky aplikací | „když řeknu kompík, myslím Discord“ |
 | opravy | „ne, myslel jsem Discord“ hned po špatném povelu |
 | věty od Clauda | co Claude převedl na opakovatelné akce, příště jde bez něj; podobné věty slouží místnímu modelu jako příklady |
-| vědomosti | odpověď Clauda na neměnný fakt („kdo napsal…“) příště řekne sám; nic z webu, o čase ani o vás |
+| vědomosti | odpověď Clauda na neměnný fakt („kdo napsal…“) příště řekne sama; nic z webu, o čase ani o vás |
 | kdy nevěřit místnímu modelu | „zeptej se Clauda“ po špatné odpovědi pošle stejnou otázku příště rovnou jemu |
 | fakta o vás | „moje žena se jmenuje Petra“ |
 | jak má mluvit | „odpovídej stručněji“, „tykej mi“ platí i příště; novější přání nahradí starší o téže věci |
@@ -65,33 +65,33 @@ počítač. Neběží ve hře a v anonymním režimu. Když je karta plná, zkus
 
 - Hned ho spustíte větou „vyhodnoť rozhovory“ nebo v okně na záložce **Paměť**. Tam je i výsledek
   a povely, které se nepovedly ani napodruhé.
-- Přání, aby se neptal na svolení nebo spouštěl příkazy, neuloží. O tom rozhodují jen
+- Přání, aby se neptala na svolení nebo spouštěla příkazy, neuloží. O tom rozhodují jen
   [bezpečnostní pravidla](bezpecnost.md).
 - **„Co ses naučil“** a **„co o mně víš“** to vypíše, „to si nepamatuj“ smaže
   poslední fakt z rozhovoru, „zapomeň povel …“ jeden povel, „to jsem nechtěl“
   naposledy použitý a „zapomeň naučené povely“ všechny povely i vědomosti.
-- Hesla, čísla karet, zdraví, víru, politiku a výplatu si sám neukládá. Na
+- Hesla, čísla karet, zdraví, víru, politiku a výplatu si sama neukládá. Na
   výslovné „zapamatuj si“ ano.
 - Učení z rozhovorů vypnete v nastavení (`uceni`). Povely, které ho
   výslovně učíte, fungují dál.
 
 ## Týdenní souhrn
 
-Na „týdenní souhrn“ Jarvis řekne, kolik vět vyřídil a kolik z nich bez Clauda, kolik Claude
-stál, co se nejčastěji nepovedlo a co se naučil. Čísla počítá program ze záznamu, hlavní témata
-shrne místní model. Claude z toho nedostane nic. První ráno v novém týdnu ho Jarvis sám nabídne.
+Na „týdenní souhrn“ Luna řekne, kolik vět vyřídila a kolik z nich bez Clauda, kolik Claude
+stál, co se nejčastěji nepovedlo a co se naučila. Čísla počítá program ze záznamu, hlavní témata
+shrne místní model. Claude z toho nedostane nic. První ráno v novém týdnu ho Luna sama nabídne.
 
-Útrata se po dnech počítá až od verze z 24. 12. 2026, do té doby Jarvis dodá, od kdy ji zná.
+Útrata se po dnech počítá až od verze z 24. 12. 2026, do té doby Luna dodá, od kdy ji zná.
 
 ## Anonymní režim
 
 „Zapni anonymní režim“ (nebo přepínač „Anonymně“ v okně) platí, dokud neřeknete
-„konec anonymního režimu“ nebo Jarvise neukončíte. Ukazatel je po tu dobu fialový.
+„konec anonymního režimu“ nebo Lunu neukončíte. Ukazatel je po tu dobu fialový.
 
-- Nezapisuje se, co říkáte, co Jarvis odpověděl ani co udělal. Neučí se z toho a na konci
+- Nezapisuje se, co říkáte, co Luna odpověděla ani co udělala. Neučí se z toho a na konci
   zapomene i samotný rozhovor.
 - „Zapamatuj si“, poznámky a nové připomínky odmítne. Časovač běží, ale restart
   nepřežije, a ani jeho zazvonění se nikam nezapíše. Oznámení Windows se neposílají.
-- Hlas s podrženou klávesou nahrává Jarvis sám, protože Hex by si větu nechal v historii.
-- Co už bylo uložené dřív, zůstává a Jarvis to dál používá.
+- Hlas s podrženou klávesou nahrává Luna sama, protože Hex by si větu nechal v historii.
+- Co už bylo uložené dřív, zůstává a Luna to dál používá.
 - Těžší otázky dál odcházejí Claudovi. Počítá se jen jejich cena.

@@ -1,4 +1,4 @@
-//! Souhrn posledního týdne: kolik toho Jarvis zvládl, co se nepovedlo a kolik stál Claude.
+//! Souhrn posledního týdne: kolik toho Luna zvládla, co se nepovedlo a kolik stál Claude.
 //!
 //! Čísla počítá program ze záznamu. Témata rozhovorů shrne místní model, Claude je nedostane.
 
@@ -33,7 +33,7 @@ pub fn summary(db: &Db, spending: &Spending, store: &Store, now: Now) -> Result<
     }
     let alone = heard.saturating_sub(of(HANDOFF).count()) * 100 / heard;
     let mut said = format!(
-        "Za poslední týden jsem dostal {}, bez Clauda jsem jich zvládl {alone} procent.",
+        "Za poslední týden jsem dostala {}, bez Clauda jsem jich zvládla {alone} procent.",
         count(heard, "větu", "věty", "vět")
     );
     let spent = spending.last_days(7, now);
@@ -72,7 +72,7 @@ pub fn summary(db: &Db, spending: &Spending, store: &Store, now: Now) -> Result<
     let lessons = of("učení").count();
     if lessons > 0 {
         said += &format!(
-            " Poučil jsem se {}.",
+            " Poučila jsem se {}.",
             count(lessons, "jednou", "krát", "krát").replace("1 jednou", "jednou")
         );
     }

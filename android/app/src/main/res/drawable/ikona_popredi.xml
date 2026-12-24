@@ -1,19 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Srpek měsíce a „L“, stejné jako v src/hud.rs. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:pathData="M54,32a22,22 0 1,0 0.01,0z"
-        android:strokeColor="#5CD6FF"
-        android:strokeWidth="4" />
+        android:fillColor="#EEF1FF"
+        android:pathData="M54.67,28.96A26.22,26.22 0 1 0 77.61,64.81A21.66,21.66 0 0 1 54.67,28.96z" />
     <path
-        android:pathData="M54,40a14,14 0 1,0 0.01,0z"
-        android:strokeAlpha="0.5"
+        android:pathData="M60.46,33.86L60.46,59.70L73.38,59.70"
         android:strokeColor="#5CD6FF"
-        android:strokeWidth="2" />
-    <path
-        android:fillColor="#EBF9FF"
-        android:pathData="M54,47a7,7 0 1,0 0.01,0z" />
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="7.60" />
 </vector>

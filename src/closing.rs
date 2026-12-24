@@ -431,7 +431,7 @@ fn question(name: &str, processes: &[Process], modal: bool) -> Option<Dialog> {
             return None;
         }
         let found = dialog::read(&uia::dialog(w.handle as isize).ok()?, separate)?;
-        // V nastavení zabezpečení a ve správcích hesel Jarvis jiná tlačítka nemačká.
+        // V nastavení zabezpečení a ve správcích hesel Luna jiná tlačítka nemačká.
         if matches!(found, Question::Choice(_)) {
             let app = uia::app_of(w.handle as isize).ok()?;
             crate::screen::check_app(&app, false).ok()?;
@@ -737,8 +737,8 @@ mod tests {
     #[test]
     #[ignore = "ukáže okna na obrazovce"]
     fn dialogs_are_answered() {
-        const NAME: &str = "Jarvis probe";
-        let folder = std::env::temp_dir().join(format!("jarvis-dialog-{}", std::process::id()));
+        const NAME: &str = "Luna probe";
+        let folder = std::env::temp_dir().join(format!("luna-dialog-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let open = |mode: &str| {

@@ -13,9 +13,7 @@ const SUGGEST: f64 = 0.50;
 const MARGIN: f64 = 0.08;
 const WORD_SIMILARITY: f64 = 0.70;
 
-pub(crate) const FILLER: &[&str] = &[
-    "jarvis", "jarvisi", "jarvise", "jarvi", "si", "hej", "hei", "prosim", "te",
-];
+pub(crate) const FILLER: &[&str] = &["luna", "luno", "si", "hej", "hei", "prosim", "te"];
 const NEGATION: &[&str] = &["ne", "nechci", "nedelej", "nic", "stop", "zrus"];
 const FORCE: &[&str] = &["znovu", "opet"];
 /// Jednopísmenné předložky a spojky nejsou označení věci.
@@ -102,8 +100,8 @@ pub fn normalize(text: &str) -> Vec<String> {
                 "pulhodku" => "pulhodinu",
                 "zejtra" => "zitra",
                 "jakej" => "jaki",
-                // Zdrobněliny jména platí všude stejně jako „Jarvisi“.
-                "jarve" | "jarvi" | "jarviku" | "jarvicku" | "jarvisku" | "jarvinku" => "jarvisi",
+                // Zdrobněliny jména platí všude stejně jako „Luno“.
+                "lunko" | "lunicko" | "lunecko" => "luno",
                 "kerej" | "kterej" => "kteri",
                 // „Hlasitějc“, „rychlejc“
                 w if w.len() > 6 && w.ends_with("ejc") => return format!("{}i", &w[..w.len() - 1]),
@@ -363,11 +361,7 @@ mod tests {
     fn tolerates_transcription_noise() {
         expect("Zapni senzor X.", "senzor_x", Intent::On);
         expect("zapny senzor iks", "senzor_x", Intent::On);
-        expect(
-            "Jarvisi, prosím tě, zapni senzory X!",
-            "senzor_x",
-            Intent::On,
-        );
+        expect("Luno, prosím tě, zapni senzory X!", "senzor_x", Intent::On);
         expect("zapni ten senzor X", "senzor_x", Intent::On);
         // skutečné výstupy modelu Parakeet v3
         expect("Aktywuj senzor X.", "senzor_x", Intent::On);
@@ -409,7 +403,7 @@ mod tests {
         expect("vysunpodvozek", "podvozek", Intent::On);
         expect("zasuń pod vozek", "podvozek", Intent::Off);
         expect(
-            "Jarvi si, prosím tě, zapni senzor x",
+            "Hej Luno, prosím tě, zapni senzor x",
             "senzor_x",
             Intent::On,
         );

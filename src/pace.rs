@@ -53,7 +53,7 @@ pub struct Voiced {
 }
 
 impl Turn {
-    /// Za jak dlouho po poslední slabice se Jarvis ozval.
+    /// Za jak dlouho po poslední slabice se Luna ozvala.
     fn wait(&self) -> u32 {
         self.mysleni + self.hlas.map_or(0, |h| h.ticho + h.prepis + h.reci)
     }

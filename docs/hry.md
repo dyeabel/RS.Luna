@@ -2,19 +2,19 @@
 
 # Povely pro hry
 
-Řeknete „zapni senzor X“ a Jarvis ve hře stiskne `LCtrl+S`. Běží to celé bez
+Řeknete „zapni senzor X“ a Luna ve hře stiskne `LCtrl+S`. Běží to celé bez
 modelu, takže to nezatěžuje kartu.
 
-Stačí mít puštěného asistenta a profil hry ve složce `profily`. Jakmile je hra
-v popředí, Jarvis to ukáže a začne poslouchat její povely:
+Stačí mít puštěnou Lunu a profil hry ve složce `profily`. Jakmile je hra
+v popředí, Luna to ukáže a začne poslouchat její povely:
 
-- Povel z profilu má přednost před stejným povelem asistenta.
+- Povel z profilu má přednost před stejným povelem Luny.
 - Všechno ostatní („kolik je hodin“, „jak porazím tohohle bosse“) vyřídí
-  asistent jako jindy.
-- Mimo hru se nic nestiskne a věta patří asistentovi.
-- Povedený stisk Jarvis jen ukáže. Nahlas se ozve, když se ptá nebo něco nejde.
+  Luna jako jindy.
+- Mimo hru se nic nestiskne a věta patří Luně.
+- Povedený stisk Luna jen ukáže. Nahlas se ozve, když se ptá nebo něco nejde.
 - Nový nebo upravený profil se načte sám. Chybu v něm ukáže ukazatel.
-- Povely vypnete v nastavení Jarvise položkou „Herní povely“.
+- Povely vypnete v nastavení Luny položkou „Herní povely“.
 
 Samostatný režim bez asistenta zůstává jako `poslouchej`, hodí se k vyzkoušení
 profilu nanečisto.
@@ -25,7 +25,7 @@ profilu nanečisto.
 cargo run --release -- text profily/ukazka.toml
 ```
 
-Píšete povely a Jarvis vypisuje, co by stiskl. S `--stiskni` klávesy opravdu
+Píšete povely a Luna vypisuje, co by stiskla. S `--stiskni` klávesy opravdu
 pošle, jakmile přepnete do hry. Jako náhradní hra slouží testovací okno:
 
 ```powershell
@@ -63,7 +63,7 @@ Každý program smí mít jen jeden profil. Kontrola: `cargo run -- zkontroluj s
 
 | Pole | Význam |
 |---|---|
-| `procesy` | Program hry, např. `hra.exe`. Do jiného okna Jarvis nic nepošle. |
+| `procesy` | Program hry, např. `hra.exe`. Do jiného okna Luna nic nepošle. |
 | `klavesy` | Např. `G`, `F5`, `LCtrl+LShift+S`, `Num5`, `PageUp` |
 | `typ = "prepinac"` | Jedna klávesa zapíná i vypíná. Fráze patří do `zapnout` a `vypnout`. |
 | `zapnuto_na_zacatku` | Výchozí stav přepínače |
@@ -79,12 +79,12 @@ Každý program smí mít jen jeden profil. Kontrola: `cargo run -- zkontroluj s
 - Překlepy a koncovky nevadí, ale musí zaznít všechna slova fráze.
 - První písmeno slova, čísla a samostatná písmena musí sedět, aby se
   nezaměnilo „zapnout“ a „vypnout“ nebo senzor 1 a 2.
-- Když si Jarvis není jistý, nabídne možnosti a nic nestiskne.
+- Když si Luna není jistá, nabídne možnosti a nic nestiskne.
 - Stav přepínače si jen pamatuje. Když se rozejde s hrou, řekněte
   „zapni **znovu** senzor X“.
 
 ## Omezení
 
-- Pokud hra běží jako správce, Windows klávesy od Jarvise nepustí.
+- Pokud hra běží jako správce, Windows klávesy od Luny nepustí.
 - Některé hry simulované klávesy ignorují nebo makra zakazují. Pravidla si
   ověřte, hlavně u kompetitivních online her.

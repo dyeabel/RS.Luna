@@ -1,6 +1,6 @@
-//! Okno Jarvise: rozhovor s psaním, nastavení, paměť a přehled. Otevírá se z ikony u hodin.
+//! Okno Luny: rozhovor s psaním, nastavení, paměť a přehled. Otevírá se z ikony u hodin.
 //!
-//! Vznikne až při prvním otevření. Křížek ho jen schová, Jarvis běží dál.
+//! Vznikne až při prvním otevření. Křížek ho jen schová, Luna běží dál.
 
 use std::{
     sync::{Arc, Mutex},
@@ -112,7 +112,7 @@ impl Window {
             std::thread::spawn(move || {
                 let hud = parts.hud.clone();
                 if let Err(e) = run(parts, shared, options()) {
-                    problem!("okno Jarvise: {e}");
+                    problem!("okno Luny: {e}");
                     hud.set(State::Error, "Okno se nepodařilo otevřít");
                 }
             });
@@ -130,7 +130,7 @@ fn options() -> eframe::NativeOptions {
     };
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Jarvis")
+            .with_title("Luna")
             .with_icon(icon)
             .with_inner_size([920.0, 680.0])
             .with_min_inner_size([640.0, 440.0]),
@@ -145,7 +145,7 @@ fn options() -> eframe::NativeOptions {
 
 fn run(parts: Parts, shared: Arc<Shared>, options: eframe::NativeOptions) -> eframe::Result {
     eframe::run_native(
-        "Jarvis",
+        "Luna",
         options,
         Box::new(|cc| {
             dress(&cc.egui_ctx);
@@ -313,7 +313,7 @@ impl App {
             let paint = ui.painter();
             paint.circle_stroke(area.center(), 11.0, Stroke::new(3.0, color));
             paint.circle_filled(area.center(), 4.0, color);
-            ui.label(RichText::new("Jarvis").size(20.0).strong());
+            ui.label(RichText::new("Luna").size(20.0).strong());
         });
         ui.add_space(12.0);
         for (tab, name) in [
@@ -336,7 +336,7 @@ impl App {
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.add_space(6.0);
-            let quit = Button::new(RichText::new("Ukončit Jarvise").color(DIM))
+            let quit = Button::new(RichText::new("Ukončit Lunu").color(DIM))
                 .fill(Color32::TRANSPARENT)
                 .min_size(vec2(ui.available_width(), 32.0));
             if ui.add(quit).clicked() {
@@ -427,7 +427,7 @@ impl App {
             ui.label(RichText::new("Co pro vás mohu udělat?").size(24.0));
             let s = self.parts.store.get();
             let how = if s.poslouchat_osloveni {
-                "Řekněte „Jarvisi“, nebo to napište dole.".to_string()
+                "Řekněte „Luno“, nebo to napište dole.".to_string()
             } else {
                 format!("Podržte {} a mluvte, nebo to napište dole.", s.klavesa)
             };
@@ -472,7 +472,7 @@ impl App {
     fn typing(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let field = TextEdit::singleline(&mut self.text)
-                .hint_text("Napište Jarvisovi…")
+                .hint_text("Napište Luně…")
                 .margin(Margin::symmetric(12, 9))
                 .desired_width(ui.available_width() - 100.0);
             let field = ui.add(field);
@@ -525,7 +525,7 @@ impl App {
             toggle(
                 ui,
                 &mut s.poslouchat_osloveni,
-                "Poslouchat na „Jarvisi“",
+                "Poslouchat na „Luno“",
                 "Mikrofon zpracovává jen tento počítač.",
             );
             row(
@@ -556,18 +556,18 @@ impl App {
                 ui,
                 &mut s.zvuky,
                 "Cinknout na začátku a na konci",
-                "Tichý tón nahoru, když Jarvis začne poslouchat, a dolů, když přestane.",
+                "Tichý tón nahoru, když Luna začne poslouchat, a dolů, když přestane.",
             );
             toggle(
                 ui,
                 &mut s.ztisit_hudbu,
                 "Ztišit hudbu při rozhovoru",
-                "Když mluvíte nebo Jarvis odpovídá. Hovor v Teams a podobně se neztišuje.",
+                "Když mluvíte nebo Luna odpovídá. Hovor v Teams a podobně se neztišuje.",
             );
             row(
                 ui,
                 "Klávesa pro mluvení",
-                "Držte ji a mluvte. Zároveň Jarvise přeruší.",
+                "Držte ji a mluvte. Zároveň Lunu přeruší.",
                 |ui| {
                     let names = ["RCtrl", "RShift", "F9", "F13", "ScrollLock"];
                     let name = key_name(&s.klavesa).to_string();
@@ -739,7 +739,7 @@ impl App {
             toggle(
                 ui,
                 &mut s.upozorneni,
-                "Sám upozornit",
+                "Sama upozornit",
                 "Na plný disk, slabou baterii a dlouhé sezení.",
             );
             row(
@@ -754,7 +754,7 @@ impl App {
                 ui,
                 &mut s.ranni_prehled,
                 "Ranní přehled",
-                "Řekne ho sám, když ráno poprvé usednete k počítači.",
+                "Řekne ho sama, když ráno poprvé usednete k počítači.",
             );
         });
         card(ui, "Soukromí a učení", |ui| {
@@ -820,7 +820,7 @@ impl App {
                 ui,
                 &mut startup,
                 "Spouštět po přihlášení do Windows",
-                "Poběží na pozadí, najdete ho u hodin.",
+                "Poběží na pozadí, najdete ji u hodin.",
             ) {
                 let command = startup.then_some(self.parts.startup.as_str());
                 if let Err(e) = autostart::set(command) {
@@ -892,7 +892,7 @@ impl App {
     fn memory(&mut self, ui: &mut Ui) {
         ui.heading("Paměť");
         ui.label(
-            RichText::new("Co o vás Jarvis ví a co se naučil. Je to jen v tomto počítači.")
+            RichText::new("Co o vás Luna ví a co se naučila. Je to jen v tomto počítači.")
                 .color(DIM),
         );
         ScrollArea::vertical()
@@ -979,7 +979,7 @@ impl App {
 
     fn lessons(&mut self, ui: &mut Ui) {
         let hint = match self.slow.lessons.last() {
-            None => "Jarvis si rozhovory projde po chvíli klidu, nejpozději za hodinu.".into(),
+            None => "Luna si rozhovory projde po chvíli klidu, nejpozději za hodinu.".into(),
             Some(last) => format!(
                 "Naposledy {} prošel {}.",
                 when::describe(last.at, Repeat::Jednou, Now::local()),
@@ -1252,7 +1252,7 @@ fn tuning(ui: &mut Ui, parts: &Parts, s: &Settings) {
         let Some(now) = ear.tuning() else {
             let mine = Mine::of(s);
             let blocked = if !s.poslouchat_osloveni {
-                "Nejdřív zapněte poslouchání na „Jarvisi“."
+                "Nejdřív zapněte poslouchání na „Luno“."
             } else if parts.store.is_anonymous() {
                 "V anonymním režimu se nic neukládá, nejdřív ho vypněte."
             } else {
@@ -1300,18 +1300,21 @@ fn tuning(ui: &mut Ui, parts: &Parts, s: &Settings) {
         for (say, heard) in now.results.iter().rev().take(4).rev() {
             let (text, color) = match heard {
                 Heard::Known => (format!("{say}: rozumím"), DIM),
-                Heard::Learned(as_) => {
-                    (format!("{say}: slyšel jsem „{as_}“, zapamatuji si"), ACCENT)
+                Heard::Learned(as_) => (
+                    format!("{say}: slyšela jsem „{as_}“, zapamatuji si"),
+                    ACCENT,
+                ),
+                Heard::Missed(as_) if as_.is_empty() => (format!("{say}: nerozuměla jsem"), WARN),
+                Heard::Missed(as_) => {
+                    (format!("{say}: slyšela jsem „{as_}“, to je moc jiné"), WARN)
                 }
-                Heard::Missed(as_) if as_.is_empty() => (format!("{say}: nerozuměl jsem"), WARN),
-                Heard::Missed(as_) => (format!("{say}: slyšel jsem „{as_}“, to je moc jiné"), WARN),
             };
             ui.label(RichText::new(text).color(color));
         }
         let Some(wanted) = now.wanted() else {
             let count = |f: fn(&Heard) -> bool| now.results.iter().filter(|r| f(&r.1)).count();
             ui.label(format!(
-                "Hotovo. Rozuměl jsem {} z {}, nově poznám {}.",
+                "Hotovo. Rozuměla jsem {} z {}, nově poznám {}.",
                 count(|h| *h == Heard::Known),
                 now.results.len(),
                 count(|h| matches!(h, Heard::Learned(_))),
@@ -1324,7 +1327,7 @@ fn tuning(ui: &mut Ui, parts: &Parts, s: &Settings) {
         ui.label(RichText::new(format!("Řekněte: {wanted}")).size(24.0));
         ui.label(
             RichText::new(format!(
-                "{} z {}. Jarvis teď na nic jiného nereaguje.",
+                "{} z {}. Luna teď na nic jiného nereaguje.",
                 now.at() + 1,
                 Tuning::total()
             ))
@@ -1412,7 +1415,7 @@ fn pick<T: PartialEq + Clone, N: Into<String>>(
         });
 }
 
-/// Jedna promluva. Uživatel vpravo, Jarvis vlevo, poznámky drobně.
+/// Jedna promluva. Uživatel vpravo, Luna vlevo, poznámky drobně.
 fn bubble(ui: &mut Ui, entry: &Entry) {
     let mine = matches!(entry.kind, Kind::User | Kind::Phone);
     if matches!(entry.kind, Kind::Note | Kind::Problem) {
@@ -1454,7 +1457,7 @@ fn bubble(ui: &mut Ui, entry: &Entry) {
         });
         let from = match entry.kind {
             Kind::Phone => " z telefonu",
-            Kind::Jarvis if entry.by_claude => " Claude",
+            Kind::Luna if entry.by_claude => " Claude",
             _ => "",
         };
         let small = RichText::new(format!("{}{from}", entry.time))
@@ -1529,11 +1532,11 @@ pub mod tests {
         assert!(!app.draft.hlas);
     }
 
-    /// Celé okno se vykreslí mimo obrazovku do složky `JARVIS_OKNO`, bez převzetí klávesnice.
+    /// Celé okno se vykreslí mimo obrazovku do složky `LUNA_OKNO`, bez převzetí klávesnice.
     #[test]
     #[ignore = "otevře okno mimo obrazovku"]
     fn window_is_painted() {
-        let dir = std::path::PathBuf::from(std::env::var("JARVIS_OKNO").unwrap());
+        let dir = std::path::PathBuf::from(std::env::var("LUNA_OKNO").unwrap());
         let (parts, _inputs) = fake_parts("okno-obrazky");
         let feed = parts.feed.clone();
         feed.push(Kind::Note, "Claude je připojený (claude-sonnet-5-6).");
@@ -1566,7 +1569,7 @@ pub mod tests {
             vet: 23,
             nove: vec![
                 "„Pusť mi muzičku“ znamená „Pusť hudbu“.".into(),
-                "Uživatel chce, aby Jarvis odpovídal stručněji.".into(),
+                "Uživatel chce, aby Luna odpovídala stručněji.".into(),
             ],
             nejde: vec!["„Zavři kalkulátor“".into()],
         };
@@ -1593,7 +1596,7 @@ pub mod tests {
         }
         parts.ear.tune();
         parts.ear.change_tuning(|t| {
-            for text in ["Jarvisi.", "Tarviso.", "Barvy."] {
+            for text in ["Luno.", "Vuno.", "Vlna."] {
                 t.hear(&[], 16000, Some(text.into()), Instant::now());
             }
         });
@@ -1651,7 +1654,7 @@ pub mod tests {
             // Křížek okno jen schová a jde znovu otevřít.
             let visible = || {
                 std::thread::sleep(Duration::from_millis(400));
-                let title: Vec<u16> = "Jarvis zkouška\0".encode_utf16().collect();
+                let title: Vec<u16> = "Luna zkouška\0".encode_utf16().collect();
                 // SAFETY: název je ukončený nulou.
                 unsafe {
                     let window = FindWindowW(std::ptr::null(), title.as_ptr());
@@ -1689,7 +1692,7 @@ pub mod tests {
         options.centered = false;
         options.viewport = options
             .viewport
-            .with_title("Jarvis zkouška")
+            .with_title("Luna zkouška")
             .with_position([-5000.0, 100.0])
             .with_active(false)
             .with_taskbar(false);

@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
-use jarvis::{
+use luna::{
     assistant::{Assistant, Input, read_lines, read_voice},
     autostart, backup,
     brain::{self, Brain},
@@ -33,7 +33,7 @@ use jarvis::{
     watchdog,
 };
 
-/// Jarvis: hlasový asistent a povely pro hry
+/// Luna: hlasová asistentka a povely pro hry
 #[derive(Parser)]
 struct Cli {
     /// Bez příkazu se spustí asistent na pozadí a otevře svoje okno
@@ -89,7 +89,7 @@ enum Cmd {
     /// Hra: přidá fráze z profilu do slovníku Hexu, aby je líp rozpoznal
     Slovnik {
         profil: PathBuf,
-        /// Cesta k hex.com, pokud ho Jarvis nenajde sám
+        /// Cesta k hex.com, pokud ho Luna nenajde sama
         #[arg(long)]
         hex: Option<PathBuf>,
     },
@@ -112,10 +112,10 @@ struct Assist {
     /// Složka s profily her
     #[arg(long, default_value = "profily")]
     profily: PathBuf,
-    /// Cesta k hex.com, pokud ho Jarvis nenajde sám
+    /// Cesta k hex.com, pokud ho Luna nenajde sama
     #[arg(long)]
     hex: Option<PathBuf>,
-    /// Spustit bez okna; chyby jsou v data/jarvis.log
+    /// Spustit bez okna; chyby jsou v data/luna.log
     #[arg(long)]
     na_pozadi: bool,
     /// Běží na pozadí, okno se samo neotevírá
@@ -124,10 +124,10 @@ struct Assist {
     /// Otevřít okno i při spuštění na pozadí
     #[arg(long, hide = true)]
     okno: bool,
-    /// Jen hlídá Jarvise na pozadí a po pádu ho spustí znovu
+    /// Jen hlídá Lunu na pozadí a po pádu ji spustí znovu
     #[arg(long, hide = true)]
     hlidej: bool,
-    /// Proč Jarvis naposledy spadl
+    /// Proč Luna naposledy spadla
     #[arg(long, hide = true)]
     po_padu: Option<String>,
 }
@@ -150,7 +150,7 @@ fn watch_over(args: &Assist) -> Result<()> {
     })
 }
 
-/// Stejný Jarvis bez okna konzole, v dané roli.
+/// Stejný Luna bez okna konzole, v dané roli.
 fn background(args: &Assist, role: &str) -> Result<std::process::Command> {
     let mut command = std::process::Command::new(std::env::current_exe()?);
     command
@@ -210,7 +210,7 @@ fn main() -> Result<()> {
         Cmd::Asistent(args) => {
             let hidden = args.pockej || args.hlidej;
             let done = assistant(args);
-            // Bez konzole by uživatel nevěděl, proč se Jarvis neukázal.
+            // Bez konzole by uživatel nevěděl, proč se Luna neukázala.
             #[cfg(windows)]
             if hidden && let Err(e) = &done {
                 tray::startup_failed(&format!("{e:#}"));
@@ -246,7 +246,7 @@ fn main() -> Result<()> {
                         .strip_prefix("obraz: ")
                         .and_then(|l| l.split_once(" | "))
                     {
-                        let picture = jarvis::sight::decode(&std::fs::read(file)?)?;
+                        let picture = luna::sight::decode(&std::fs::read(file)?)?;
                         println!(
                             "{line}\t{:?}",
                             router.see(&[picture.url()], "", asked).await
@@ -258,14 +258,14 @@ fn main() -> Result<()> {
                         .strip_prefix("priloha: ")
                         .and_then(|l| l.split_once(" | "))
                     {
-                        let mut attached = jarvis::attached::Attached::default();
+                        let mut attached = luna::attached::Attached::default();
                         match what {
                             link if link.starts_with("http") => attached.text = link.into(),
                             photo if photo.ends_with(".jpg") => {
                                 attached.photos.push(std::fs::read(photo)?);
                             }
-                            file => attached.files.push(jarvis::attached::File {
-                                name: jarvis::places::file_name(file),
+                            file => attached.files.push(luna::attached::File {
+                                name: luna::places::file_name(file),
                                 data: std::fs::read(file)?,
                             }),
                         }
@@ -317,7 +317,7 @@ fn main() -> Result<()> {
                         known: knowledge.related(&line)?,
                     };
                     // Stejně jako v asistentovi dostane model povel česky.
-                    let czech = jarvis::mixed::to_czech(&line);
+                    let czech = luna::mixed::to_czech(&line);
                     let said = czech.as_deref().unwrap_or(&line);
                     println!("{line}\t{:?}", router.decide(said, &talk).await);
                 }
@@ -335,12 +335,12 @@ fn main() -> Result<()> {
             ),
             _ => {
                 backup::replace_key(&data, &ask_key()?)?;
-                println!("Klíč je uložený, můžete spustit Jarvise.");
+                println!("Klíč je uložený, můžete spustit Lunu.");
             }
         },
         Cmd::Obnov { zaloha, data } => {
             #[cfg(windows)]
-            anyhow::ensure!(autostart::is_first(), "Nejdřív ukončete Jarvise.");
+            anyhow::ensure!(autostart::is_first(), "Nejdřív ukončete Lunu.");
             let set = Store::open(&data.join("nastaveni.toml"))
                 .map(|s| s.get().zaloha_slozka)
                 .unwrap_or_default();
@@ -348,7 +348,7 @@ fn main() -> Result<()> {
                 Some(from) => from,
                 None => backup::folder(&data, &set)
                     .and_then(|f| Some(backup::all(&f).pop()?.1))
-                    .context("Žádnou zálohu jsem nenašel, zadejte její složku.")?,
+                    .context("Žádnou zálohu jsem nenašla, zadejte její složku.")?,
             };
             let aside = backup::restore(&data, &from, Now::local(), ask_key)?;
             println!(
@@ -420,10 +420,16 @@ fn assistant(args: Assist) -> Result<()> {
     #[cfg(windows)]
     if !args.text && !autostart::is_first() {
         tray::open_running();
-        anyhow::bail!("Jarvis už běží, najdete ho v ikoně u hodin.");
+        anyhow::bail!("Luna už běží, najdete ji v ikoně u hodin.");
     }
     #[cfg(windows)]
     let startup = autostart::command(&args.data, &args.profily)?;
+    #[cfg(windows)]
+    if !args.text
+        && let Err(e) = autostart::take_over(&startup)
+    {
+        luna::problem!("spouštění po přihlášení: {e}");
+    }
     let store = Store::open(&args.data.join("nastaveni.toml"))?;
     let spending = Spending::open(args.data.join("utrata.json"))?;
     let tools = Arc::new(Tools::new(
@@ -449,7 +455,7 @@ fn assistant(args: Assist) -> Result<()> {
             Arc::clone(&tools),
         )),
         Err(e) => {
-            jarvis::problem!("přihlášení ke Claudovi je špatně nastavené: {e}");
+            luna::problem!("přihlášení ke Claudovi je špatně nastavené: {e}");
             None
         }
     };
@@ -457,10 +463,10 @@ fn assistant(args: Assist) -> Result<()> {
         None
     } else {
         Speaker::start(store.clone())
-            .inspect_err(|e| jarvis::problem!("hlas nefunguje: {e:#}"))
+            .inspect_err(|e| luna::problem!("hlas nefunguje: {e:#}"))
             .ok()
     };
-    // Vstup se ověří dřív, než se objeví HUD, který by tvrdil, že je Jarvis připravený.
+    // Vstup se ověří dřív, než se objeví HUD, který by tvrdil, že je Luna připravená.
     let ear = Ear::new(speaker.as_ref().map(Speaker::stage).unwrap_or_default());
     let hex_path = args.hex.clone();
     let phones = Phones::open(&args.data)?;
@@ -473,10 +479,10 @@ fn assistant(args: Assist) -> Result<()> {
     } else {
         let s = store.get();
         if s.poslouchat_osloveni {
-            println!("Řekněte „Jarvisi“ a povel. Mikrofon zpracovává jen tento počítač.");
+            println!("Řekněte „Luno“ a povel. Mikrofon zpracovává jen tento počítač.");
         }
         println!(
-            "Držet a mluvit jde i s {}, stiskem Jarvise přerušíte. Konec je Ctrl+C.",
+            "Držet a mluvit jde i s {}, stiskem Lunu přerušíte. Konec je Ctrl+C.",
             s.klavesa
         );
         let (hex, store, ear, tx) = (Hex::new(args.hex), store.clone(), ear.clone(), tx.clone());
@@ -485,7 +491,7 @@ fn assistant(args: Assist) -> Result<()> {
         std::thread::spawn(move || {
             while let Err(e) = hex.check() {
                 if patience == 0 {
-                    jarvis::problem!("{e:#} Zatím můžete psát, hlas se připojí sám.");
+                    luna::problem!("{e:#} Zatím můžete psát, hlas se připojí sám.");
                 }
                 patience -= 1;
                 std::thread::sleep(std::time::Duration::from_secs(5));
@@ -493,7 +499,7 @@ fn assistant(args: Assist) -> Result<()> {
             read_voice(hex, store, ear, tx);
         });
     }
-    println!("Okno s rozhovorem a nastavením otevřete ikonou Jarvise u hodin.");
+    println!("Okno s rozhovorem a nastavením otevřete ikonou Luny u hodin.");
     let phone_hex = Arc::new(Hex::new(hex_path));
     let hud = if args.bez_hudu {
         Hud::off()
@@ -509,7 +515,7 @@ fn assistant(args: Assist) -> Result<()> {
         hex: phone_hex,
         voice,
     };
-    let feed = jarvis::feed::shared();
+    let feed = luna::feed::shared();
     #[cfg(windows)]
     let window = Window::new(Parts {
         store: store.clone(),
@@ -539,11 +545,11 @@ fn assistant(args: Assist) -> Result<()> {
             tokio::spawn(async move {
                 match brain::check(&client, &model).await {
                     Ok(()) => {
-                        jarvis::note!("Claude je připojený ({model}).");
-                        hud.set(State::Done, "Jarvis je připravený");
+                        luna::note!("Claude je připojený ({model}).");
+                        hud.set(State::Done, "Luna je připravený");
                     }
                     Err(e) => {
-                        jarvis::problem!("{e}. Místní povely fungují i bez Clauda.");
+                        luna::problem!("{e}. Místní povely fungují i bez Clauda.");
                         hud.set(State::Error, &e.to_string());
                     }
                 }
@@ -559,9 +565,9 @@ fn assistant(args: Assist) -> Result<()> {
         assistant.phones = phones;
         assistant.show_code = Some(Box::new(move || pairing.show_code()));
         #[cfg(windows)]
-        jarvis::duck::start(&args.data);
+        luna::duck::start(&args.data);
         let done = assistant.run(inputs).await;
-        jarvis::duck::lift();
+        luna::duck::lift();
         done
     })
 }

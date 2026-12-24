@@ -233,7 +233,7 @@ pub fn has(text: &str, starts: &[&str]) -> bool {
     })
 }
 
-/// Tvrdí odpověď, že Jarvis něco neumí? Místní model nezná všechny jeho nástroje, takže
+/// Tvrdí odpověď, že Luna něco neumí? Místní model nezná všechny jeho nástroje, takže
 /// se mu to nevěří a větu dostane Claude, který je má.
 pub fn denies_ability(answer: &str) -> bool {
     let said = format!(" {} ", normalize(answer).join(" "));
@@ -335,7 +335,7 @@ pub fn is_uninstall(text: &str) -> bool {
 pub fn note(text: &str) -> Option<String> {
     let mut words = text.split_whitespace().peekable();
     let plain = |w: &str| normalize(w).concat();
-    let skip = ["jarvisi", "jarvis", "prosim", "te", "hej"];
+    let skip = ["luno", "luna", "prosim", "te", "hej"];
     while words
         .peek()
         .is_some_and(|w| skip.contains(&plain(w).as_str()))
@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn notes_and_uninstalling_must_be_asked_for() {
         assert_eq!(
-            note("Jarvisi, zapiš si, že auto má servis v pátek.").unwrap(),
+            note("Luno, zapiš si, že auto má servis v pátek.").unwrap(),
             "auto má servis v pátek."
         );
         assert_eq!(note("zapiš si"), None);

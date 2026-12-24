@@ -5,10 +5,10 @@ klíče. Přečte ho jen váš účet na tomto počítači, do repozitáře se n
 #>
 param(
     [string]$Klic = (Join-Path $HOME '.jarvis-podpis\nahravaci-klic.jks'),
-    [string]$Kam = (Join-Path $HOME 'Downloads\jarvis.aab'),
+    [string]$Kam = (Join-Path $HOME 'Downloads\luna.aab'),
     # Jinak ANDROID_HOME nebo řádek sdk.dir v souboru android\local.properties.
     [string]$Sdk = $env:ANDROID_HOME,
-    [string]$Sestaveni = (Join-Path ([IO.Path]::GetTempPath()) 'jarvis-android'),
+    [string]$Sestaveni = (Join-Path ([IO.Path]::GetTempPath()) 'luna-android'),
     # Smaže uložené heslo a zeptá se na něj znovu.
     [switch]$NoveHeslo,
     # Jen zkoušky, kontrola a sestavení bez podpisu.
@@ -36,8 +36,8 @@ if (-not (Test-Path (Join-Path $Sdk 'platforms\android-37*'))) { throw "V $Sdk c
 
 $env:JAVA_HOME = $jdk
 $env:ANDROID_HOME = $Sdk
-$env:JARVIS_SESTAVENI = $Sestaveni
-$env:JARVIS_VERZE = git -C $PSScriptRoot rev-list --count HEAD
+$env:LUNA_SESTAVENI = $Sestaveni
+$env:LUNA_VERZE = git -C $PSScriptRoot rev-list --count HEAD
 if ($LASTEXITCODE) { throw 'Číslo verze nejde zjistit z gitu.' }
 & $gradle -p $PSScriptRoot --project-cache-dir (Join-Path $Sestaveni 'gradle') --console=plain testDebugUnitTest lintDebug assembleDebug bundleRelease
 if ($LASTEXITCODE) { throw 'Sestavení se nepovedlo.' }
@@ -63,18 +63,18 @@ try {
         $nove = -not $heslo
         if ($nove) { $heslo = Read-Host 'Heslo ke klíči (příště už se ptát nebudu)' -AsSecureString }
         # Přes proměnnou prostředí, v příkazové řádce by heslo viděly ostatní programy.
-        $env:JARVIS_HESLO = [Net.NetworkCredential]::new('', $heslo).Password
-        & "$jdk\bin\keytool.exe" -list -keystore $Klic -alias jarvis -storepass:env JARVIS_HESLO *> $null
+        $env:LUNA_HESLO = [Net.NetworkCredential]::new('', $heslo).Password
+        & "$jdk\bin\keytool.exe" -list -keystore $Klic -alias jarvis -storepass:env LUNA_HESLO *> $null
         if (-not $LASTEXITCODE) { break }
         Write-Host 'Heslo ke klíči nesedí.'
         $heslo = $null
     }
     if ($nove) { $heslo | ConvertFrom-SecureString | Set-Content $ulozene }
     Write-Host 'Podepisuji.'
-    & "$jdk\bin\jarsigner.exe" -keystore $Klic -storepass:env JARVIS_HESLO -sigalg SHA256withRSA -digestalg SHA-256 $aab jarvis
+    & "$jdk\bin\jarsigner.exe" -keystore $Klic -storepass:env LUNA_HESLO -sigalg SHA256withRSA -digestalg SHA-256 $aab jarvis
     if ($LASTEXITCODE) { throw 'Podpis se nepovedl.' }
 } finally {
-    Remove-Item Env:JARVIS_HESLO -ErrorAction SilentlyContinue
+    Remove-Item Env:LUNA_HESLO -ErrorAction SilentlyContinue
 }
 Copy-Item $aab $Kam -Force
 Write-Host "Hotovo. Do Google Play nahrajte: $Kam"

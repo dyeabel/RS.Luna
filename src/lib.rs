@@ -1,4 +1,4 @@
-//! Jarvis: hlasový asistent a povely pro hry.
+//! Luna: hlasová asistentka a povely pro hry.
 //!
 //! Hry:      text -> [`matcher`] -> [`engine`] (stav, potvrzení) -> [`input`] (klávesy)
 //! Asistent: text -> [`local`] (pevné povely) -> [`router`] (místní model) ->

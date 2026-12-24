@@ -5,7 +5,7 @@ data class Pozvanka(
     val adresa: String,
     val jmeno: String,
     val port: Int,
-    /** SHA-256 certifikátu, podle kterého telefon Jarvise pozná. */
+    /** SHA-256 certifikátu, podle kterého telefon Luny pozná. */
     val otisk: String,
     val kod: String,
 ) {

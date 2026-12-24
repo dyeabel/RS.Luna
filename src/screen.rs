@@ -648,6 +648,7 @@ const CLOSED: &[&str] = &[
     "consent",
     "securityhealth",
     "systemsettings",
+    "luna",
     "jarvis",
     "logonui",
     "lockapp",

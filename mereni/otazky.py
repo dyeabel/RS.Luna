@@ -1,15 +1,15 @@
 """Měří, na co místní model odpoví sám a co nechá Claudovi.
 
-python otazky.py <jarvis.exe> <slozka-data> [otazky.tsv]
+python otazky.py <luna.exe> <slozka-data> [otazky.tsv]
 """
 import pathlib, subprocess, sys, time
 
 sys.stdout.reconfigure(encoding="utf8")
 
-jarvis, data, *rest = sys.argv[1:]
+luna, data, *rest = sys.argv[1:]
 source = pathlib.Path(rest[0]) if rest else pathlib.Path(__file__).with_name("otazky.tsv")
 cases = [(l.split("\t") + ["", ""])[:3] for l in source.read_text("utf8").splitlines() if l and l[0] != "#"]
-run = subprocess.Popen([str(pathlib.Path(jarvis).resolve()), "model", "--data", data], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+run = subprocess.Popen([str(pathlib.Path(luna).resolve()), "model", "--data", data], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 score = {"odpoved": [0, 0], "claude": [0, 0], "oba": [0, 0]}
 for text, want, must in [("ahoj", "", "")] + cases:
     start = time.perf_counter()

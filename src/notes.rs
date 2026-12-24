@@ -86,7 +86,7 @@ mod tests {
 
     #[test]
     fn notes_are_appended() {
-        let dir = std::env::temp_dir().join(format!("jarvis-poznamky-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("luna-poznamky-{}", std::process::id()));
         let notes = Notes::new(dir.join("poznamky.txt"));
         assert!(notes.spoken().unwrap().contains("Žádné"));
         for text in ["jedna", "dva\ntři", "čtyři", "pět"] {

@@ -9,7 +9,7 @@ use std::{
 
 use anyhow::{Result, bail};
 use clap::Args;
-use jarvis::{
+use luna::{
     engine::{Engine, Outcome},
     hex::{self, Hex, Voice},
     hud::{Hud, State},
@@ -32,7 +32,7 @@ pub struct Listen {
     /// Bez ukazatele v rohu obrazovky
     #[arg(long)]
     bez_hudu: bool,
-    /// Cesta k hex.com, pokud ho Jarvis nenajde sám
+    /// Cesta k hex.com, pokud ho Luna nenajde sama
     #[arg(long)]
     hex: Option<PathBuf>,
 }
@@ -124,7 +124,7 @@ pub fn listen(args: Listen) -> Result<()> {
                     run_command(&mut engine, &text, mode)
                 }
                 Voice::Silence => {
-                    println!("  nic jsem neslyšel");
+                    println!("  nic jsem neslyšela");
                     (State::Idle, String::new())
                 }
                 Voice::Failed(e) => {
@@ -180,7 +180,7 @@ fn run_command(engine: &mut Engine, text: &str, mode: Mode) -> (State, String) {
                     (State::Done, name)
                 }
                 Ok(Sent::WrongWindow(w)) => {
-                    println!("✘ {what}: v popředí není hra, ale „{w}“. Nic jsem nestiskl.");
+                    println!("✘ {what}: v popředí není hra, ale „{w}“. Nic jsem nestiskla.");
                     (State::Error, format!("{name}: v popředí není hra"))
                 }
                 Err(e) => {
@@ -209,7 +209,7 @@ fn run_command(engine: &mut Engine, text: &str, mode: Mode) -> (State, String) {
             (State::Idle, String::new())
         }
         Outcome::Unsure(candidates) => {
-            println!("? nejsem si jistý. Mysleli jste:");
+            println!("? nejsem si jistá. Mysleli jste:");
             for c in candidates {
                 let direction = match c.intent {
                     Intent::On => ", zapnout",

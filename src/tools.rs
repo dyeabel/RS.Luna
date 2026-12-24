@@ -1,4 +1,4 @@
-//! Co Jarvis umí udělat. Co k tomu potřebuje za svolení, určuje [`policy`].
+//! Co Luna umí udělat. Co k tomu potřebuje za svolení, určuje [`policy`].
 
 mod calls;
 mod look;
@@ -269,7 +269,7 @@ pub enum Action {
     SetCity(String),
     /// Ranní přehled.
     Today,
-    /// Přehled, který Jarvis řekne ráno sám.
+    /// Přehled, který Luna řekne ráno sama.
     Morning,
     /// Zapnout nebo vypnout [`Action::Morning`].
     SetMorning(bool),

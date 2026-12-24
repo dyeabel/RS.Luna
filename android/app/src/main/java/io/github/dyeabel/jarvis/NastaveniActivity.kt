@@ -131,7 +131,7 @@ class NastaveniActivity : Obrazovka() {
     }
 
     private fun zvuk(kam: LinearLayout) = sekce(kam, "Hlas") {
-        prepinac("Číst odpovědi nahlas", "Stejným hlasem, jaký má Jarvis u počítače.", volby.nahlas) { volby.nahlas = it }
+        prepinac("Číst odpovědi nahlas", "Stejným hlasem, jaký má Luna u počítače.", volby.nahlas) { volby.nahlas = it }
         vyber("Rychlost řeči", listOf("0,8×" to 0.8f, "1×" to 1f, "1,2×" to 1.2f, "1,4×" to 1.4f), volby.rychlost) {
             volby.rychlost = it
             ukaz()
@@ -176,7 +176,7 @@ class NastaveniActivity : Obrazovka() {
 
     private fun rychle(kam: LinearLayout) = sekce(kam, "Mluvit jedním ťuknutím") {
         addView(
-            popisek("Otevře Jarvise a rovnou poslouchá. Konec věty pozná sám.", 14f, barvy.tlumeny),
+            popisek("Otevře Lunu a rovnou poslouchá. Konec věty pozná sama.", 14f, barvy.tlumeny),
             sirka(8),
         )
         val plocha = getSystemService(AppWidgetManager::class.java)
@@ -210,18 +210,18 @@ class NastaveniActivity : Obrazovka() {
             "I bez slov „v telefonu“. Na počítači je pak otevře „na počítači“.",
             volby.otviratTady,
         ) { volby.otviratTady = it }
-        prepinac("Nezhasínat displej", "Dokud je Jarvis otevřený. Víc vybíjí baterii.", volby.nezhasinat) { volby.nezhasinat = it }
+        prepinac("Nezhasínat displej", "Dokud je Luna otevřená. Víc vybíjí baterii.", volby.nezhasinat) { volby.nezhasinat = it }
     }
 
     private fun pocitac(kam: LinearLayout) = sekce(kam, "Počítač") {
         val pocitac = Pocitac.nacti(volby.pamet)
-        addView(popisek(pocitac?.jmeno?.uppercase().orEmpty().ifEmpty { "Počítač s Jarvisem" }, 16f, barvy.text), sirka(12))
+        addView(popisek(pocitac?.jmeno?.uppercase().orEmpty().ifEmpty { "Počítač s Lunou" }, 16f, barvy.text), sirka(12))
         pocitac?.let { addView(popisek("Adresa ${it.adresa}", 13f, barvy.tlumeny)) }
         addView(
             tlacitko("Smazat rozhovor z telefonu", barvy.linka) {
                 dotaz(
                     "Smazat rozhovor?",
-                    "Zmizí jen z telefonu. Co si Jarvis pamatuje, zůstane v počítači.",
+                    "Zmizí jen z telefonu. Co si Luna pamatuje, zůstane v počítači.",
                     "Smazat",
                     "Zrušit",
                 ) {
@@ -232,10 +232,10 @@ class NastaveniActivity : Obrazovka() {
             sirka(14),
         )
         addView(
-            tlacitko("Odpojit od Jarvise", barvy.linka) {
+            tlacitko("Odpojit od Luny", barvy.linka) {
                 dotaz(
-                    "Odpojit od Jarvise?",
-                    "Příště bude potřeba telefon znovu spárovat. Ze seznamu v počítači ho odeberete v okně Jarvise na záložce Přehled.",
+                    "Odpojit od Luny?",
+                    "Příště bude potřeba telefon znovu spárovat. Ze seznamu v počítači ho odeberete v okně Luny na záložce Přehled.",
                     "Odpojit",
                     "Zrušit",
                 ) {

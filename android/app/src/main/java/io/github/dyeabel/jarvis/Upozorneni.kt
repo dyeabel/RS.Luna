@@ -48,7 +48,7 @@ fun kdyJe(zapis: String, zona: ZoneId): Long? = try {
  * Nový plán místo starého.
  *
  * Co telefon do [hotovoDo] ohlásil, se nevrátí, i kdyby se hodiny počítače opozdily. Naopak co
- * už mělo zaznít a nezaznělo, zůstane, pokud to [naZive] neohlásí sám Jarvis.
+ * už mělo zaznít a nezaznělo, zůstane, pokud to [naZive] neohlásí sama Luna.
  */
 fun novyPlan(nove: List<Polozka>, stare: List<Polozka>, hotovoDo: Long, ted: Long, naZive: Boolean): List<Polozka> {
     val dluh = stare.filter { it.odlozena || (!naZive && it.kdy <= ted) }
@@ -57,7 +57,7 @@ fun novyPlan(nove: List<Polozka>, stare: List<Polozka>, hotovoDo: Long, ted: Lon
 
 /**
  * Ohlašuje připomínky a časovače, i když je aplikace zavřená, počítač vypnutý nebo telefon mimo
- * domov. Jarvis pošle plán předem a budík pak nastaví sám telefon.
+ * domov. Luna pošle plán předem a budík pak nastaví sám telefon.
  */
 class Upozorneni(private val kde: Context) {
     private val volby = Volby(kde)
@@ -87,7 +87,7 @@ class Upozorneni(private val kde: Context) {
         if (ted.isNotEmpty()) {
             volby.hotovoDo = ted.last().kdy
             uloz(potom)
-            // V otevřené aplikaci je řekne Jarvis sám, o odložených ale neví.
+            // V otevřené aplikaci je řekne Luna sama, o odložených ale neví.
             if (volby.upozornovat) ted.filter { it.odlozena || !MainActivity.vepredu }.forEach(::ukaz)
         }
         naplanuj()
@@ -130,7 +130,7 @@ class Upozorneni(private val kde: Context) {
     /** Aplikace je otevřená, oznámení už nejsou potřeba. */
     fun uklid() = oznameni.cancelAll()
 
-    /** Telefon už k Jarvisovi nepatří. */
+    /** Telefon už k Luně nepatří. */
     fun odpoj() = synchronized(ZAMEK) {
         Pocitac.zapomen(volby.pamet)
         uloz(emptyList())
@@ -160,7 +160,7 @@ class Upozorneni(private val kde: Context) {
         )
         val hlaseni = Notification.Builder(kde, KANAL)
             .setSmallIcon(R.drawable.upozorneni)
-            .setContentTitle(if (pripominka) "Připomínka" else "Jarvis")
+            .setContentTitle(if (pripominka) "Připomínka" else "Luna")
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setCategory(Notification.CATEGORY_REMINDER)
@@ -205,7 +205,7 @@ class Budik : BroadcastReceiver() {
     }
 }
 
-/** Zeptá se Jarvise na plán, když aplikace neběží. */
+/** Zeptá se Luny na plán, když aplikace neběží. */
 class Dohled : JobService() {
     override fun onStartJob(prace: JobParameters): Boolean {
         val pocitac = Pocitac.nacti(Volby(this).pamet) ?: return false

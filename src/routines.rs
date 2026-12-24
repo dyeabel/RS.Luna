@@ -1,8 +1,8 @@
-//! Rutiny: povel, který Jarvis sám provede v určený čas („každý všední den v osm mi řekni
+//! Rutiny: povel, který Luna sama provede v určený čas („každý všední den v osm mi řekni
 //! počasí a úkoly“).
 //!
 //! Ukládá se věta, ne akce. V určený čas se vyřídí, jako by ji uživatel zrovna řekl, takže na
-//! všechno, co chce svolení, se Jarvis zeptá i tehdy. Rutinu zakládá jen uživatel svým hlasem
+//! všechno, co chce svolení, se Luna zeptá i tehdy. Rutinu zakládá jen uživatel svým hlasem
 //! nebo psaním, Claude ani místní model na to nástroj nemají.
 
 use std::sync::Mutex;
@@ -258,8 +258,8 @@ fn plan(text: &str, now: Now) -> Option<Request> {
 /// Povel bez zdvořilostí na začátku: „mi, prosím, řekni počasí“ → „řekni počasí“
 fn command(rest: &[String]) -> Option<&[String]> {
     let polite = [
-        "jarvisi",
-        "jarvis",
+        "luno",
+        "luna",
         "prosim",
         "mi",
         "me",
@@ -311,7 +311,7 @@ mod tests {
                 "každý pracovní den v 8:00 | řekni počasí a úkoly",
             ),
             (
-                "Jarvisi, každý den v sedm večer ztlum zvuk a otevři Spotify",
+                "Luno, každý den v sedm večer ztlum zvuk a otevři Spotify",
                 "každý den v 19:00 | ztlum zvuk a otevři Spotify",
             ),
             (

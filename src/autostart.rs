@@ -1,4 +1,4 @@
-//! Spouštění po přihlášení do Windows. Zapíná se v okně Jarvise.
+//! Spouštění po přihlášení do Windows. Zapíná se v okně Luny.
 
 use std::{io, path::Path, ptr::null, ptr::null_mut};
 
@@ -15,14 +15,17 @@ use windows_sys::Win32::{
 };
 
 const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const NAME: &str = "Jarvis";
+const NAME: &str = "Luna";
+/// Dřívější jméno programu. Pod ním může být spouštění zapnuté ještě od starší verze.
+const OLD_NAME: &str = "Jarvis";
+/// Jméno zůstává i po přejmenování, aby se nová verze nespustila vedle starší.
 const RUNNING: &str = r"Local\JarvisAsistent";
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Příkaz, kterým Windows Jarvise spustí. Pracovní složku určit nejde, proto celé cesty.
+/// Příkaz, kterým Windows Lunu spustí. Pracovní složku určit nejde, proto celé cesty.
 pub fn command(data: &Path, profiles: &Path) -> io::Result<String> {
     Ok(format!(
         "\"{}\" asistent --na-pozadi --data \"{}\" --profily \"{}\"",
@@ -33,7 +36,7 @@ pub fn command(data: &Path, profiles: &Path) -> io::Result<String> {
 }
 
 pub fn is_on() -> bool {
-    is_set(KEY, NAME)
+    is_set(KEY, NAME) || is_set(KEY, OLD_NAME)
 }
 
 fn is_set(key: &str, name: &str) -> bool {
@@ -84,7 +87,16 @@ pub fn default_browser() -> Option<&'static str> {
 }
 
 pub fn set(command: Option<&str>) -> Result<()> {
-    write(KEY, NAME, command)
+    write(KEY, NAME, command)?;
+    write(KEY, OLD_NAME, None)
+}
+
+/// Převezme spouštění zapnuté ještě pod dřívějším jménem.
+pub fn take_over(command: &str) -> Result<()> {
+    match is_set(KEY, OLD_NAME) {
+        true => set(Some(command)),
+        false => Ok(()),
+    }
 }
 
 fn write(key: &str, name: &str, command: Option<&str>) -> Result<()> {
@@ -117,7 +129,7 @@ fn write(key: &str, name: &str, command: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// Běží už Jarvis? Na rozdíl od [`is_first`] jeho místo nezabere.
+/// Běží už Luna? Na rozdíl od [`is_first`] její místo nezabere.
 pub fn is_running() -> bool {
     // SAFETY: název je ukončený nulou a získaný handle se hned zavře.
     unsafe {
@@ -126,7 +138,7 @@ pub fn is_running() -> bool {
     }
 }
 
-/// Dva Jarvisové by poslouchali i odpovídali najednou. Vrátí `false`, když už jeden běží.
+/// Dvě Luny by poslouchali i odpovídali najednou. Vrátí `false`, když už jeden běží.
 pub fn is_first() -> bool {
     // SAFETY: název je ukončený nulou. Handle zůstává otevřený do konce programu schválně.
     unsafe {
@@ -147,7 +159,7 @@ mod tests {
 
     #[test]
     fn registry_round_trip() {
-        const KEY: &str = r"Software\JarvisTest";
+        const KEY: &str = r"Software\LunaTest";
         let name = format!("t{}", std::process::id());
         assert!(!is_set(KEY, &name));
         write(KEY, &name, Some("\"x y\" z")).unwrap();

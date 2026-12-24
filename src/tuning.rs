@@ -14,7 +14,7 @@ use crate::{
     wake::{addressed, fold, is_goodbye, is_hiss},
 };
 
-const NAME: &str = "Jarvisi";
+const NAME: &str = "Luno";
 /// Povely, které přepis nejčastěji komolí. Smí tu být jen takové, které nic nepokazí, když se
 /// naučí špatně. Souhlas nikdy.
 const COMMANDS: &[&str] = &[
@@ -27,8 +27,9 @@ const COMMANDS: &[&str] = &[
 /// Co má uživatel říct a kolikrát.
 const STEPS: &[(&str, usize)] = &[
     (NAME, 3),
-    ("Jarve", 3),
-    ("Jarvisi, kolik je hodin?", 2),
+    ("Luna", 2),
+    ("Hej Luno", 2),
+    ("Luno, kolik je hodin?", 2),
     ("Ztlum zvuk", 2),
     ("Zeslab zvuk", 1),
     ("Zesil zvuk", 1),
@@ -44,14 +45,16 @@ const STEPS: &[(&str, usize)] = &[
 const LIMIT: Duration = Duration::from_secs(60);
 /// Slova, která jménu nebo konci rozhovoru zní podobně, ale znamenají něco jiného.
 const ORDINARY: &[&str] = &[
-    "ano", "ne", "jaro", "jarni", "jari", "jarda", "jardo", "jarka", "jarko", "jarmila", "jasne",
-    "javor", "jablko", "jeste", "jarmark", "zarovka", "zavri", "zapni", "harvard", "stari",
-    "stara", "stare", "stavi", "stav", "stat", "stati", "start", "most", "host", "post", "kost",
-    "jest", "dort", "dopis", "dobre", "hudba", "nikdi", "neco", "nech", "noc", "pet", "vsechni",
-    "barvi", "barva", "larvi", "jardi", "jarki", "javi", "pes", "past", "rost", "jist",
+    "ano", "ne", "lano", "lana", "lunu", "luni", "lune", "lino", "lina", "lupa", "lupu", "luka",
+    "louka", "louna", "louno", "louni", "launa", "duna", "duno", "guma", "runa", "runo", "tuna",
+    "kuna", "suna", "uno", "una", "plno", "plna", "vlna", "vlno", "brno", "juno", "bluma", "huno",
+    "lumo", "lula", "lunapark", "jasne", "jeste", "zavri", "zapni", "stari", "stara", "stare",
+    "stavi", "stav", "stat", "stati", "start", "most", "host", "post", "kost", "jest", "dort",
+    "dopis", "dobre", "hudba", "nikdi", "neco", "nech", "noc", "pet", "vsechni", "pes", "past",
+    "rost", "jist",
 ];
 
-/// Co se Jarvis o hlasu uživatele naučil.
+/// Co se Luna o hlasu uživatele naučila.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Mine {
     /// Zkomolený přepis a co opravdu zaznělo.
@@ -103,7 +106,7 @@ impl Mine {
         if let Some(meant) = self.words.get(&key(&text)) {
             return meant.clone();
         }
-        // „Jarvisi, slun zvuk“
+        // „Luno, slun zvuk“
         if let Some(rest) = addressed(&text).filter(|r| !r.is_empty())
             && let Some(meant) = self.words.get(&key(&rest))
             && COMMANDS.contains(&meant.as_str())
@@ -127,7 +130,7 @@ fn key(text: &str) -> String {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Heard {
-    /// Jarvis by to poznal i bez doladění.
+    /// Luna by to poznala i bez doladění.
     Known,
     /// Přepis byl jiný, ale příště ho pozná.
     Learned(String),
@@ -219,7 +222,7 @@ impl Tuning {
 
     fn learn(&mut self, wanted: &str, text: Option<String>) -> Heard {
         let text = text.unwrap_or_default();
-        let is_name = ["Jarvisi", "Jarve"].contains(&wanted);
+        let is_name = [NAME, "Luna", "Hej Luno"].contains(&wanted);
         let sentence = wanted.ends_with('?');
         let command = COMMANDS.contains(&wanted);
         let written = crate::mixed::to_czech(&text).unwrap_or_else(|| text.clone());
@@ -237,7 +240,8 @@ impl Tuning {
         let far = |word: &str| strsim::osa_distance(&heard, word);
         // Oslovení se hledá ve všem, co v místnosti zazní, musí tedy být podobnější.
         let is_close = if is_name {
-            far("jarvisi") <= 2 || length >= 4 && far("jarvi") <= 1
+            let short = ["luno", "luna"].iter().any(|n| far(n) <= 1);
+            length >= 4 && short || far("hijluno") <= 2
         } else {
             far(&target) <= (target.chars().count() + 1) / 3
         };
@@ -271,17 +275,19 @@ mod tests {
     #[test]
     fn garbled_words_are_learned() {
         let mut t = Tuning::new(Mine::default(), Instant::now());
-        assert_eq!(t.wanted(), Some("Jarvisi"));
-        assert_eq!(say(&mut t, "Žarvi si."), Heard::Known);
-        assert_eq!(say(&mut t, "Tarviso."), Heard::Learned("Tarviso.".into()));
+        assert_eq!(t.wanted(), Some("Luno"));
+        assert_eq!(say(&mut t, "Pluno."), Heard::Known);
+        assert_eq!(say(&mut t, "Vuno."), Heard::Learned("Vuno.".into()));
         // Obyčejné slovo se jménem stát nesmí, ani když se ozve místo něj.
-        assert_eq!(say(&mut t, "Jarní."), Heard::Missed("Jarní.".into()));
-        assert_eq!(t.wanted(), Some("Jarve"));
-        assert_eq!(say(&mut t, "Yarbe."), Heard::Known);
+        assert_eq!(say(&mut t, "Lano."), Heard::Missed("Lano.".into()));
+        assert_eq!(t.wanted(), Some("Luna"));
+        assert_eq!(say(&mut t, "Луна."), Heard::Known);
         assert_eq!(say(&mut t, ""), Heard::Missed(String::new()));
+        assert_eq!(t.wanted(), Some("Hej Luno"));
         t.skip();
-        assert_eq!(t.wanted(), Some("Jarvisi, kolik je hodin?"));
-        assert_eq!(say(&mut t, "Jarvisi, kolik je hodin?"), Heard::Known);
+        t.skip();
+        assert_eq!(t.wanted(), Some("Luno, kolik je hodin?"));
+        assert_eq!(say(&mut t, "Luno, kolik je hodin?"), Heard::Known);
         assert!(matches!(say(&mut t, "Kolik je hodin?"), Heard::Missed(_)));
         assert_eq!(say(&mut t, "Слом звук."), Heard::Known);
         assert!(matches!(say(&mut t, "Stlun svuk."), Heard::Learned(_)));
@@ -297,11 +303,11 @@ mod tests {
         let mine = t.learned().unwrap();
         assert_eq!(mine.len(), 3);
         for (heard, meant) in [
-            ("Tarviso!", "Jarvisi"),
-            ("Tarviso, ztlum zvuk.", "Jarvisi, ztlum zvuk."),
+            ("Vuno!", "Luno"),
+            ("Vuno, ztlum zvuk.", "Luno, ztlum zvuk."),
             ("Ztočí", "Stačí"),
             ("Stlun svuk", "Ztlum zvuk"),
-            ("Hej Jarvisi, stlun svuk.", "Jarvisi, Ztlum zvuk"),
+            ("Hej Luno, stlun svuk.", "Luno, Ztlum zvuk"),
             ("Ztočí se to samo.", "Ztočí se to samo."),
             ("Kolik je hodin?", "Kolik je hodin?"),
         ] {

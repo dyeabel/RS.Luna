@@ -436,9 +436,9 @@ impl Tools {
             Action::SetAlerts(on) => {
                 self.db.store().change(|s| s.upozorneni = *on)?;
                 match on {
-                    true => "Dobře, na důležité věci upozorním sám.",
+                    true => "Dobře, na důležité věci upozorním sama.",
                     false => {
-                        "Dobře, sám od sebe se ozývat nebudu. Připomínky a časovače platí dál."
+                        "Dobře, sama od sebe se ozývat nebudu. Připomínky a časovače platí dál."
                     }
                 }
                 .into()
@@ -461,7 +461,7 @@ impl Tools {
             Action::SetMorning(on) => {
                 self.db.store().change(|s| s.ranni_prehled = *on)?;
                 if *on {
-                    "Dobře, ráno vám sám řeknu, co vás čeká.".into()
+                    "Dobře, ráno vám sama řeknu, co vás čeká.".into()
                 } else {
                     "Dobře, ranní přehled řeknu, jen když si o něj řeknete.".into()
                 }
@@ -515,7 +515,7 @@ impl Tools {
             }
             Action::StopTerminal => {
                 self.device.stop_terminal(self.asked_terminal()?)?;
-                "Zastavil jsem to.".into()
+                "Zastavila jsem to.".into()
             }
             Action::ReadTerminal => {
                 self.allow_terminal()?;

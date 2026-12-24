@@ -22,7 +22,7 @@ use crate::{
     watchdog::vital,
 };
 
-/// Po kolika sekundách se měří hlasitost toho, co Jarvis říká.
+/// Po kolika sekundách se měří hlasitost toho, co Luna říká.
 const LEVEL: f32 = 0.03;
 /// Za jak dlouho nejvýš se hlas z reproduktorů objeví v mikrofonu.
 const ECHO: Duration = Duration::from_millis(450);
@@ -31,13 +31,13 @@ const BACK: Duration = Duration::from_millis(400);
 /// Jak dlouho si pamatuje, co řekl. Podle toho se pozná vlastní hlas v přepisu.
 const REMEMBER: Duration = Duration::from_secs(20);
 
-/// Co o hlasu Jarvise potřebuje vědět poslech. Když mluví uživatel, Jarvis počká.
+/// Co o hlasu Luny potřebuje vědět poslech. Když mluví uživatel, Luna počká.
 #[derive(Clone, Default)]
 pub struct Stage(Arc<Mutex<Playing>>);
 
 #[derive(Default)]
 struct Playing {
-    /// Do kdy má Jarvis mlčet. Lhůta, ne přepínač: kdyby poslech skončil, hlas neoněmí.
+    /// Do kdy má Luna mlčet. Lhůta, ne přepínač: kdyby poslech skončil, hlas neoněmí.
     held: Option<Instant>,
     /// Začátek a hlasitost posledních vět.
     sounds: VecDeque<(Instant, Vec<f32>)>,
@@ -59,7 +59,7 @@ impl Stage {
         held.is_some_and(|until| until > Instant::now())
     }
 
-    /// Jak hlasitě Jarvis zněl těsně před okamžikem `at`.
+    /// Jak hlasitě Luna zněla těsně před okamžikem `at`.
     pub fn loudness(&self, at: Instant) -> f32 {
         let playing = self.0.lock().unwrap();
         let mut loudest = 0.0_f32;
@@ -75,7 +75,7 @@ impl Stage {
         loudest
     }
 
-    /// Co Jarvis řekl v posledních vteřinách.
+    /// Co Luna řekla v posledních vteřinách.
     pub fn said(&self) -> String {
         let playing = self.0.lock().unwrap();
         let recent = playing
@@ -147,7 +147,7 @@ impl Narrator {
     }
 }
 
-/// Namluví text do WAV stejně, jako by ho řekl Jarvis.
+/// Namluví text do WAV stejně, jako by ho řekla Luna.
 pub fn to_wav(store: &Store, text: &str) -> Result<Vec<u8>> {
     Voices::new().synthesize(text, &store.get())
 }
@@ -155,7 +155,7 @@ pub fn to_wav(store: &Store, text: &str) -> Result<Vec<u8>> {
 /// Windows přehrají jen jeden zvuk naráz, druhý by ten první uťal.
 static SOUND: Mutex<()> = Mutex::new(());
 
-/// Tiché cinknutí nahoru, když Jarvis začne poslouchat, a dolů, když přestane.
+/// Tiché cinknutí nahoru, když Luna začne poslouchat, a dolů, když přestane.
 /// Dokud mluví, neozve se.
 pub fn chime(starts: bool) {
     let sound = tones(if starts {
@@ -330,7 +330,7 @@ impl Speaker {
                     on.end();
                     drop(turn);
                     *state.current.lock().unwrap() = None;
-                    // Uživatel do toho promluvil. Když nic nechtěl, Jarvis větu dořekne.
+                    // Uživatel do toho promluvil. Když nic nechtěl, Luna větu dořekne.
                     match rest(&wav, played.saturating_sub(BACK)) {
                         Some(left) if duration(&wav).is_some_and(|all| played < all) => wav = left,
                         _ => break,

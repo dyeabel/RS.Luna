@@ -1,8 +1,8 @@
 //! Režim soustředění: „hodinu se soustředím“, „neruš mě do tří“.
 //!
-//! Do konce Jarvis ohlašuje jen připomínky a časovače, zbytek si nechá a na konci ho řekne
+//! Do konce Luna ohlašuje jen připomínky a časovače, zbytek si nechá a na konci ho řekne
 //! najednou. Vybraným aplikacím vypne zvuk. Windows si vypnutý zvuk pamatují, proto se
-//! ukládá, komu ho vrátit, i přes restart Jarvise a zavření té aplikace.
+//! ukládá, komu ho vrátit, i přes restart Luny a zavření té aplikace.
 
 use std::{
     sync::Mutex,
@@ -38,7 +38,7 @@ pub enum Request {
 struct State {
     /// Konec v místním čase, dokud soustředění trvá.
     konec: Option<i64>,
-    /// Komu Jarvis vypnul zvuk a dluží jeho zapnutí.
+    /// Komu Luna vypnula zvuk a dluží jeho zapnutí.
     ztlumene: Vec<String>,
     /// Aplikace, na které už sáhl. Kdo si zvuk zapne zpátky, tomu se nechá.
     #[serde(skip)]
@@ -93,7 +93,7 @@ impl Focus {
         let muted = self.state.lock().unwrap().ztlumene.join(", ");
         let muted = match muted.as_str() {
             "" => String::new(),
-            names => format!(" Zvuk jsem vypnul: {names}."),
+            names => format!(" Zvuk jsem vypnula: {names}."),
         };
         Ok(format!(
             "Dobře, do {} vás nebudu rušit, ozvou se jen připomínky a časovače.{muted}",
@@ -205,7 +205,7 @@ impl Focus {
 /// „Hodinu se soustředím“, „neruš mě do tří“, „konec soustředění“
 pub fn request(text: &str, now: Now) -> Option<Request> {
     const AROUND: &[&str] = &[
-        "jarvisi",
+        "luno",
         "tak",
         "ted",
         "hele",
@@ -241,7 +241,7 @@ pub fn request(text: &str, now: Now) -> Option<Request> {
     ];
     let words = normalize(text);
     let has = |all: &[&str]| words.iter().any(|w| all.contains(&w.as_str()));
-    // „Soustřeď se“ patří Jarvisovi a „nemůžu se soustředit“ není povel.
+    // „Soustřeď se“ patří Luně a „nemůžu se soustředit“ není povel.
     let is_topic =
         |w: &str| w.starts_with("soustredi") || w.starts_with("soustreden") || is_undisturbed(w);
     let topic = words.iter().position(|w| is_topic(w));
@@ -314,7 +314,7 @@ mod tests {
         let now = Now::parse("2026-12-24 10:00:00").unwrap();
         for (text, end) in [
             ("Hodinu se soustředím.", "11:00"),
-            ("Jarvisi, teď se budu půl hodiny soustředit", "10:30"),
+            ("Luno, teď se budu půl hodiny soustředit", "10:30"),
             ("Zapni režim soustředění na 45 minut", "10:45"),
             ("neruš mě do tří", "15:00"),
             ("Nerušit dvě hodiny.", "12:00"),
@@ -357,7 +357,7 @@ mod tests {
         ] {
             assert_eq!(request(text, now), None, "{text}");
         }
-        // Věty, na kterých se Jarvis měří, chtějí něco jiného.
+        // Věty, na kterých se Luna měří, chtějí něco jiného.
         let sets = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/mereni")).unwrap();
         let sets = sets.map(|f| f.unwrap().path());
         for file in sets.filter(|f| f.extension().is_some_and(|e| e == "tsv")) {

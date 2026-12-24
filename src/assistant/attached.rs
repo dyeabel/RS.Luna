@@ -65,12 +65,12 @@ impl Assistant {
                 Err(e) => return format!("Uložit to nejde: {e:#}."),
             };
             if open && !crate::places::is_safe_file(&path) {
-                return "Uložil jsem to do stažených souborů, ale tenhle druh sám neotevírám."
+                return "Uložila jsem to do stažených souborů, ale tenhle druh sama neotevírám."
                     .into();
             }
             if open && let Err(e) = self.tools.open_place(&path) {
                 return format!(
-                    "Uložil jsem to do stažených souborů, ale otevřít to nejde: {e:#}."
+                    "Uložila jsem to do stažených souborů, ale otevřít to nejde: {e:#}."
                 );
             }
         }
@@ -167,7 +167,7 @@ impl Assistant {
                 match attached.answer(&router, &asked).await {
                     Ok(said) => {
                         let said = format!("{said} {}", attached.partial).trim().to_string();
-                        let note = format!("odpověděl jsem na {what} z telefonu");
+                        let note = format!("odpověděla jsem na {what} z telefonu");
                         let _ = events.send(Event::Local(private(&said, &note)));
                         return Ok(());
                     }
@@ -183,18 +183,18 @@ impl Assistant {
                     let _ = events.send(match brain {
                         Some(_) => Event::Refused {
                             shown: "měsíční limit útraty je vyčerpaný",
-                            spoken: "Sám na to nestačím a měsíční limit na Claude je vyčerpaný.",
+                            spoken: "Sama na to nestačím a měsíční limit na Claude je vyčerpaný.",
                         },
                         None => Event::Refused {
                             shown: "na tohle potřebuji Claude",
-                            spoken: "Sám na to nestačím a ke Claudovi nejsem připojený.",
+                            spoken: "Sama na to nestačím a ke Claudovi nejsem připojená.",
                         },
                     });
                     return Ok(());
                 }
             };
             if forced.is_none() {
-                let question = format!("Sám na to nestačím. Mám {what} ukázat Claudovi?");
+                let question = format!("Sama na to nestačím. Mám {what} ukázat Claudovi?");
                 let (answer, reply) = oneshot::channel();
                 let _ = events.send(Event::Confirm {
                     shown: question.clone(),

@@ -1,4 +1,4 @@
-//! Co Jarvis ví od Clauda: otázky na neměnná fakta a jejich odpovědi.
+//! Co Luna ví od Clauda: otázky na neměnná fakta a jejich odpovědi.
 //!
 //! Stejnou otázku příště zodpoví program sám, u podobné dostane odpověď místní model
 //! jako oporu. Neukládá se nic, co závisí na čase, na uživateli nebo pochází z webu.
@@ -200,7 +200,7 @@ mod tests {
         assert!(k.learn("Kdo napsal drama RUR?", answer).unwrap());
         assert!(k.learn("Kdo napsal drama RUR?", answer).unwrap());
         assert_eq!(k.count().unwrap(), 1);
-        let same = k.answer("Jarvisi, kdo napsal to drama RUR");
+        let same = k.answer("Luno, kdo napsal to drama RUR");
         assert_eq!(same.unwrap().as_deref(), Some(answer));
         assert_eq!(
             k.answer("drama RUR napsal kdo").unwrap().as_deref(),

@@ -66,13 +66,13 @@ fn menu(s: &Settings) -> Vec<Item> {
         command,
     };
     vec![
-        entry("Otevřít Jarvise", false, Command::Open(Tab::Talk)),
+        entry("Otevřít Lunu", false, Command::Open(Tab::Talk)),
         entry("Nastavení", false, Command::Open(Tab::Settings)),
         entry("Přehled", false, Command::Open(Tab::Overview)),
         Item::Line,
         entry("Nová konverzace", false, Command::NewConversation),
         entry(
-            "Poslouchat na „Jarvisi“",
+            "Poslouchat na „Luno“",
             s.poslouchat_osloveni,
             Command::ToggleWake,
         ),
@@ -84,7 +84,7 @@ fn menu(s: &Settings) -> Vec<Item> {
         ),
         Item::Line,
         Item::Label(format!("Mluvit jde i s {}", s.klavesa)),
-        entry("Ukončit Jarvise", false, Command::Quit),
+        entry("Ukončit Lunu", false, Command::Quit),
     ]
 }
 
@@ -109,14 +109,14 @@ pub fn open_running() -> bool {
     }
 }
 
-/// Jarvis se nespustil a vlastní okno ještě nemá, důvod ukáže okno Windows.
+/// Luna se nespustila a vlastní okno ještě nemá, důvod ukáže okno Windows.
 pub fn startup_failed(why: &str) {
     // SAFETY: oba texty jsou ukončené nulou a přežijí volání.
     unsafe {
         MessageBoxW(
             null_mut(),
             wide(why).as_ptr(),
-            wide("Jarvis se nespustil").as_ptr(),
+            wide("Luna se nespustila").as_ptr(),
             MB_ICONERROR | MB_SETFOREGROUND,
         );
     }
@@ -198,7 +198,7 @@ fn run(window: &Window) -> Result<()> {
             hIcon: CreateIcon(wc.hInstance, 32, 32, 1, 32, mask.as_ptr(), pixels.as_ptr()),
             ..std::mem::zeroed()
         };
-        let tip = wide("Jarvis");
+        let tip = wide("Luna");
         data.szTip[..tip.len()].copy_from_slice(&tip);
         if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
             bail!("Windows ikonu nepřidal");
@@ -293,7 +293,7 @@ fn show_notices(icon: &NOTIFYICONDATAW) {
             *to = c;
         }
     };
-    copy(&mut data.szInfoTitle, "Jarvis");
+    copy(&mut data.szInfoTitle, "Luna");
     copy(&mut data.szInfo, &notices.join("\n"));
     // SAFETY: struktura je kopie té, se kterou se ikona přidala.
     unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };

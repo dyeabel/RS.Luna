@@ -125,7 +125,7 @@ pub fn pid_of(window: isize) -> u32 {
     if inner.1 == 0 { pid } else { inner.1 }
 }
 
-/// Do vlastního okna Jarvis neklikne ani nenapíše. Odsouhlasil by si tak vlastní otázky.
+/// Do vlastního okna Luna neklikne ani nenapíše. Odsouhlasil by si tak vlastní otázky.
 pub fn not_own() -> Result<()> {
     // SAFETY: bez parametrů.
     let front = unsafe { GetForegroundWindow() } as isize;
@@ -146,7 +146,7 @@ pub fn app_of(window: isize) -> Result<String> {
     Ok(name.to_string_lossy().to_lowercase())
 }
 
-/// Okno, které má uživatel před sebou. Píše-li zrovna do okna Jarvise, myslí to pod ním,
+/// Okno, které má uživatel před sebou. Píše-li zrovna do okna Luny, myslí to pod ním,
 /// a to se dá dopředu.
 pub fn front() -> Result<(isize, String)> {
     // SAFETY: bez parametrů, vrátí okno nebo nulu.
@@ -875,7 +875,7 @@ pub fn write(field: Option<(&View, usize)>, text: &str) -> Result<()> {
     }
     front()?;
     // Název pole rozhoduje i tady, kurzor může být v čísle karty.
-    let focused = focused().context("nevidím, kam bych psal")?;
+    let focused = focused().context("nevidím, kam bych psala")?;
     ensure!(
         !crate::screen::is_private_field(&focused),
         "hesla a platební údaje nevyplňuji"
@@ -968,7 +968,7 @@ pub fn dictate(text: &str, erase: usize, last: Option<isize>) -> Result<isize> {
     let (window, app) = front()?;
     crate::screen::check_app(&app, false)?;
     ensure!(
-        !crate::screen::is_private_field(&focused().context("nevidím, kam bych psal")?),
+        !crate::screen::is_private_field(&focused().context("nevidím, kam bych psala")?),
         "hesla a platební údaje nevyplňuji"
     );
     let is_front = || {
@@ -980,7 +980,7 @@ pub fn dictate(text: &str, erase: usize, last: Option<isize>) -> Result<isize> {
     };
     ensure!(
         erase == 0 || last == Some(window),
-        "v tomhle okně jsem nic nenapsal"
+        "v tomhle okně jsem nic nenapsala"
     );
     for _ in 0..erase {
         is_front()?;
@@ -1145,22 +1145,18 @@ mod tests {
         assert_eq!(app_of(window as isize).unwrap(), "systemsettings");
     }
 
-    /// Uloží výpis okna, jehož název obsahuje JARVIS_OKNO, do souboru JARVIS_VYPIS.
+    /// Uloží výpis okna, jehož název obsahuje LUNA_OKNO, do souboru LUNA_VYPIS.
     #[test]
     #[ignore = "čte zvolené okno"]
     fn window_is_listed() {
-        let name = std::env::var("JARVIS_OKNO").unwrap();
+        let name = std::env::var("LUNA_OKNO").unwrap();
         let open = crate::closing::on_taskbar();
         let window = open.iter().find(|w| w.title.contains(&name)).unwrap();
         let start = std::time::Instant::now();
         let view = view_of(window.window, window.app.clone()).unwrap();
         println!("{} prvků za {:?}", view.elements.len(), start.elapsed());
         let most = crate::screen::PAGE_FOR_LOCAL;
-        std::fs::write(
-            std::env::var("JARVIS_VYPIS").unwrap(),
-            view.listing_in(most),
-        )
-        .unwrap();
+        std::fs::write(std::env::var("LUNA_VYPIS").unwrap(), view.listing_in(most)).unwrap();
     }
 
     /// Potřebuje vlastní okno Edge se třemi záložkami. Nehýbe myší ani ho nedává dopředu.
@@ -1169,7 +1165,7 @@ mod tests {
     fn whole_browser_is_read_and_tabs_switch() {
         let window = || {
             let open = crate::closing::on_taskbar();
-            let mine = open.iter().find(|w| w.title.contains("Jarvis zkouska"));
+            let mine = open.iter().find(|w| w.title.contains("Luna zkouska"));
             mine.expect("stránka není otevřená").window
         };
         let window = window();
@@ -1177,7 +1173,7 @@ mod tests {
         let view = view_of(window, app_of(window).unwrap()).unwrap();
         println!("{:?}\n{}", start.elapsed(), view.listing());
         assert!(view.tabs().count() == 3 && view.tabs().any(|(_, t)| t.chosen));
-        for name in ["Jarvis zkouska B", "Jarvis zkouska C", "Jarvis zkouska A"] {
+        for name in ["Luna zkouska B", "Luna zkouska C", "Luna zkouska A"] {
             let view = view_of(window, "msedge".into()).unwrap();
             let (at, _) = view
                 .tabs()
@@ -1198,11 +1194,11 @@ mod tests {
     }
 
     /// Potřebuje otevřenou zkušební stránku a hýbe myší, proto jen na vyžádání:
-    /// `JARVIS_STRANKA=1 cargo test page_is_read_and_used -- --ignored`
+    /// `LUNA_STRANKA=1 cargo test page_is_read_and_used -- --ignored`
     #[test]
     #[ignore = "hýbe myší"]
     fn page_is_read_and_used() {
-        let window = crate::closing::find_window("Jarvis zkouska").expect("stránka není otevřená");
+        let window = crate::closing::find_window("Luna zkouska").expect("stránka není otevřená");
         let window = window as isize;
         let app = app_of(window).unwrap();
         let look = || {
@@ -1241,7 +1237,7 @@ mod tests {
         println!("{}", look().aloud());
     }
 
-    /// Pole v okně „Jarvis zkouska“ vepředu se přepíše a nadiktuje se do něj.
+    /// Pole v okně „Luna zkouska“ vepředu se přepíše a nadiktuje se do něj.
     #[test]
     #[ignore = "píše do okna vepředu"]
     fn field_is_edited_and_dictated() {
@@ -1255,7 +1251,7 @@ mod tests {
                     title.len() as i32,
                 )
             };
-            String::from_utf16_lossy(&title[..length.max(0) as usize]).contains("Jarvis zkouska")
+            String::from_utf16_lossy(&title[..length.max(0) as usize]).contains("Luna zkouska")
         };
         let waited = (0..50).any(|_| {
             sleep(Duration::from_millis(200));

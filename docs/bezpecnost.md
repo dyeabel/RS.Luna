@@ -2,9 +2,9 @@
 
 # Bezpečnost a soukromí
 
-Co Jarvis udělá hned, na co se zeptá a co neudělá vůbec.
+Co Luna udělá hned, na co se zeptá a co neudělá vůbec.
 
-## Na co se Jarvis zeptá
+## Na co se Luna zeptá
 
 Každá akce projde pravidly v `src/policy.rs`, ať ji vybral místní model, pevný
 povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
@@ -38,9 +38,9 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | zprávy | neumí |
 
 - **Vypnutí** začne 15 s po potvrzení a cokoli řeknete, ho zastaví. Programy
-  s neuloženou prací ho mohou zdržet, Jarvis je násilím neukončí.
+  s neuloženou prací ho mohou zdržet, Luna je násilím neukončí.
 - **Odinstalace** jen spustí odinstalátor programu, ten se dál ptá sám.
-- **Zavření** je nejdřív jako křížkem. Když se aplikace zeptá na uložení, Jarvis otázku
+- **Zavření** je nejdřív jako křížkem. Když se aplikace zeptá na uložení, Luna otázku
   řekne a tlačítko stiskne podle odpovědi: „ulož“, „neukládej“ nebo „smaž“, „nech to“.
   Samotné „ne“ nic nezahodí, okno zůstane otevřené. U nového souboru se zeptá na jméno
   a před přepsáním jiného souboru ještě jednou. Jiné dialogy nabídne podle tlačítek.
@@ -63,22 +63,22 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
 ## Soukromí a oprávnění
 
 - **Zvuk** počítač neopouští. Úryvek k přepisu je v dočasné složce a hned se smaže.
-  Platí to i pro doladění na váš hlas: v `data/nastaveni.toml` zůstane jen dvojice jako „tarviso“ =
-  „Jarvisi“. Naučit se jde pouze jméno a slova na konec rozhovoru, nikdy souhlas ani povel.
+  Platí to i pro doladění na váš hlas: v `data/nastaveni.toml` zůstane jen dvojice jako „vuno“ =
+  „Luno“. Naučit se jde pouze jméno a slova na konec rozhovoru, nikdy souhlas ani povel.
 - **Claude dostane vždy** text věty, dosavadní rozhovor, související fakta z paměti a název
   hry v popředí, pokud má profil.
 - **Claude dostane, když si o to řekne,** poznámky, připomínky, části záznamu, vybavení
   počítače a názvy otevřených programů (titulky oken ne).
-- **Svolení dáváte jen vy**, hlasem, psaním nebo tlačítkem v okně. Jarvis do svého okna
-  klikat ani psát neumí, takže si nic neodsouhlasí sám.
+- **Svolení dáváte jen vy**, hlasem, psaním nebo tlačítkem v okně. Luna do svého okna
+  klikat ani psát neumí, takže si nic neodsouhlasí sama.
 - **Jen s vaším svolením** dostane obsah okna, terminálu nebo schránky, přílohu z telefonu a výstup příkazu.
 - **Spárovaný telefon** dostane odpovědi a připomínky, šifrovaně a jen v domácí síti.
-  Bez [zapnutí](telefon.md) Jarvis žádná spojení nepřijímá.
+  Bez [zapnutí](telefon.md) Luna žádná spojení nepřijímá.
 - **Hlídané okno nebo terminál** čte jen tento počítač a nic z něj neukládá. Diktát ani
   přepisovaný text se do záznamu nedostanou.
 - Databáze je [šifrovaná](pamet-a-uceni.md#šifrování), programy pod vaším účtem Windows ji ale
   přečíst mohou. Složka `data` se do gitu neukládá.
-- Jakmile Jarvis v rozhovoru hledal
+- Jakmile Luna v rozhovoru hledala
   na webu, ptá se i před otevřením stránky nebo souboru, hledáním a zápisem do paměti nebo poznámek. Hlídá to
   program, ne model.
 - Rozhovor se po 30 minutách nečinnosti začne znovu.

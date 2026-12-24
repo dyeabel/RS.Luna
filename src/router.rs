@@ -500,7 +500,7 @@ impl Router {
             .collect();
         let sentence = format!("{examples}{sentence}");
         // Zkoušky s falešným modelem nečekají, měření s opravdovým má čas jako asistent.
-        let quick = cfg!(test) && std::env::var_os("JARVIS_DATA").is_none();
+        let quick = cfg!(test) && std::env::var_os("LUNA_DATA").is_none();
         let limit = if quick {
             Duration::from_secs(1)
         } else {
@@ -669,10 +669,7 @@ impl Router {
             return None;
         }
         let port = self.ready_port().await?;
-        let mut system = SIGHT_PROMPT.to_string();
-        if self.0.store.get().is_female() {
-            system += "\nMáš ženský hlas, mluv o sobě v ženském rodě.\n";
-        }
+        let system = SIGHT_PROMPT.to_string();
         let mut order = String::new();
         if !page.trim().is_empty() {
             order += &format!("Text okna:\n<text>\n{page}\n</text>\n\n");
@@ -709,9 +706,6 @@ impl Router {
         let settings = self.0.store.get();
         let mut system = ANSWER_PROMPT.to_string();
         system += settings.styl.local_order();
-        if settings.is_female() {
-            system += "\nMáš ženský hlas, mluv o sobě v ženském rodě.\n";
-        }
         if !settings.osloveni.trim().is_empty() {
             system += &format!("\nUživatele občas oslov „{}“.\n", settings.osloveni.trim());
         }
@@ -924,7 +918,7 @@ fn start(settings: &Settings) -> Result<Server> {
     let child = command.spawn().context("llama-server nejde spustit")?;
     #[cfg(windows)]
     let job = job::Job::with(&child)
-        .inspect_err(|e| crate::problem!("místní model po pádu Jarvise zůstane běžet: {e}"))
+        .inspect_err(|e| crate::problem!("místní model po pádu Luny zůstane běžet: {e}"))
         .ok();
     Ok(Server {
         child: Some(child),
@@ -1075,7 +1069,7 @@ impl Choice {
     }
 }
 
-/// Zajistí, že server skončí spolu s Jarvisem, i když Jarvise někdo zabije.
+/// Zajistí, že server skončí spolu s Lunou, i když Lunu někdo zabije.
 #[cfg(windows)]
 mod job {
     use std::{io, os::windows::io::AsRawHandle, process::Child, ptr::null};
@@ -1202,7 +1196,7 @@ pub mod tests {
     #[tokio::test]
     #[ignore = "potřebuje místní model"]
     async fn model_fits_the_card() {
-        let data = std::path::PathBuf::from(std::env::var("JARVIS_DATA").unwrap());
+        let data = std::path::PathBuf::from(std::env::var("LUNA_DATA").unwrap());
         let router = Router::new(Store::open(&data.join("nastaveni.toml")).unwrap(), || false);
         println!("volno {} MB", card::free().unwrap() >> 20);
         for said in ["proč je nebe modré", "zesil zvuk na čtyřicet"] {
@@ -1217,7 +1211,7 @@ pub mod tests {
         let small = router.is_small();
         println!("menší: {small}, volno {} MB", card::free().unwrap() >> 20);
         // Uvolnění karty: menší model se má sám vyměnit za větší.
-        if small && std::env::var_os("JARVIS_CEKEJ").is_some() {
+        if small && std::env::var_os("LUNA_CEKEJ").is_some() {
             println!("uvolněte kartu");
             let start = Instant::now();
             while router.is_small() && start.elapsed() < Duration::from_secs(60) {
@@ -1304,11 +1298,11 @@ pub mod tests {
         }
     }
 
-    /// Opravdový model podle nastavení ve složce JARVIS_DATA, jen na vyžádání.
+    /// Opravdový model podle nastavení ve složce LUNA_DATA, jen na vyžádání.
     #[tokio::test]
     #[ignore = "potřebuje místní model"]
     async fn real_model_reworks_text() {
-        let data = std::env::var("JARVIS_DATA").unwrap();
+        let data = std::env::var("LUNA_DATA").unwrap();
         let store = Store::open(&std::path::Path::new(&data).join("nastaveni.toml")).unwrap();
         let router = Router::new(store, || false);
         for (order, text) in [

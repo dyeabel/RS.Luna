@@ -1,6 +1,6 @@
-//! Hlídač: když Jarvis spadne, spustí ho znovu a poví proč.
+//! Hlídač: když Luna spadne, spustí ji znovu a poví proč.
 //!
-//! Běží jako druhý, malý proces a jen čeká na konec toho prvního. Když Jarvise ukončí
+//! Běží jako druhý, malý proces a jen čeká na konec toho prvního. Když Lunu ukončí
 //! uživatel, třeba i ze Správce úloh, zůstane vypnutý.
 
 use std::{
@@ -17,20 +17,20 @@ use anyhow::Result;
 
 use crate::clock::Now;
 
-/// Konec, který ohlásil sám Jarvis, protože mu spadla nějaká důležitá část.
+/// Konec, který ohlásil sama Luna, protože jí spadla nějaká důležitá část.
 pub const BROKEN: i32 = 101;
 /// Chyby běhu programu ve Windows, například přístup do cizí paměti.
 const FAULTS: std::ops::RangeInclusive<u32> = 0xC000_0000..=0xCFFF_FFFF;
 /// Ctrl+C a zavření okna konzole pád nejsou.
 const CLOSED: u32 = 0xC000_013A;
-/// Tolikrát během [`PERIOD`] se Jarvis spustí znovu, pak už by jen blikal.
+/// Tolikrát během [`PERIOD`] se Luna spustí znovu, pak už by jen blikal.
 const MOST: usize = 3;
 const PERIOD: Duration = Duration::from_secs(10 * 60);
 /// Zápis o pádech nesmí růst donekonečna.
 const LONGEST: u64 = 100_000;
 
-pub const LOG: &str = "jarvis.log";
-const PREVIOUS: &str = "jarvis.minule.log";
+pub const LOG: &str = "luna.log";
+const PREVIOUS: &str = "luna.minule.log";
 const CRASHES: &str = "pady.log";
 
 static WATCHED: AtomicBool = AtomicBool::new(false);
@@ -54,7 +54,7 @@ fn reason(log: &str, code: Option<i32>) -> String {
     format!("kód {:#X}", code.unwrap_or_default() as u32)
 }
 
-/// Spouští Jarvise, dokud padá. `start` dostane důvod posledního pádu.
+/// Spouští Lunu, dokud padá. `start` dostane důvod posledního pádu.
 pub fn run(data: &Path, mut start: impl FnMut(Stdio, Option<&str>) -> Result<Child>) -> Result<()> {
     let mut crashes: Vec<Instant> = Vec::new();
     let mut why = None;
@@ -75,7 +75,7 @@ pub fn run(data: &Path, mut start: impl FnMut(Stdio, Option<&str>) -> Result<Chi
         crashes.push(Instant::now());
         if crashes.len() > MOST {
             note(data, "padá pořád dokola, znovu se nespustí");
-            anyhow::bail!("Jarvis několikrát po sobě spadl: {what}");
+            anyhow::bail!("Luna několikrát po sobě spadla: {what}");
         }
         why = Some(what);
         thread::sleep(Duration::from_secs(2));
@@ -117,7 +117,7 @@ fn without_content(what: &str) -> String {
         .collect()
 }
 
-/// Vlákno, bez kterého Jarvis neposlouchá nebo nemluví. Když spadne, spustí se celý znovu,
+/// Vlákno, bez kterého Luna neposlouchá nebo nemluví. Když spadne, spustí se celý znovu,
 /// jinak by zůstal běžet hluchý nebo němý.
 pub fn vital(name: &'static str, work: impl FnOnce() + Send + 'static) {
     let run = move || {
@@ -126,7 +126,7 @@ pub fn vital(name: &'static str, work: impl FnOnce() + Send + 'static) {
             if WATCHED.load(Ordering::Relaxed) {
                 std::process::exit(BROKEN);
             }
-            crate::problem!("{name} přestal fungovat, spusťte Jarvise znovu");
+            crate::problem!("{name} přestal fungovat, spusťte Lunu znovu");
         }
     };
     let _ = thread::Builder::new().name(name.into()).spawn(run);
@@ -147,7 +147,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_crashes_start_jarvis_again() {
+    fn only_crashes_start_luna_again() {
         for code in [101, 0xC000_0005_u32 as i32, 0xC000_0409_u32 as i32] {
             assert!(is_crash(Some(code)), "{code:#x}");
         }
@@ -177,8 +177,8 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn jarvis_comes_back_until_he_ends_well() {
-        let data = std::env::temp_dir().join(format!("jarvis-hlidac-{}", std::process::id()));
+    fn luna_comes_back_until_he_ends_well() {
+        let data = std::env::temp_dir().join(format!("luna-hlidac-{}", std::process::id()));
         fs::create_dir_all(&data).unwrap();
         let mut seen = Vec::new();
         run(&data, |log, why| {

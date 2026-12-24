@@ -316,7 +316,8 @@ pub fn request(text: &str, last: Option<String>, now: Now) -> Option<Request> {
                     "vzbud",
                     "probud",
                     "prosim",
-                    "jarvis",
+                    "luno",
+                    "luna",
                 ],
             ) || [
                 "mi",

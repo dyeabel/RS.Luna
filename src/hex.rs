@@ -17,7 +17,7 @@ use crate::input::PushToTalk;
 pub enum Voice {
     /// Uživatel stiskl klávesu a začíná mluvit.
     KeyDown,
-    /// Zaznělo jen „Jarvisi“, povel teprve přijde.
+    /// Zaznělo jen „Luno“, povel teprve přijde.
     Called,
     Transcribing,
     Text(String),

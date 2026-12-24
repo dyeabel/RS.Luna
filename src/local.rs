@@ -151,7 +151,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         Some(watch::Request::Cancel) => return Some(Local::Do(Action::CancelWatches)),
         Some(watch::Request::Then) => {
             return Some(Local::Say(
-                "Nic odloženého sám neprovedu, ale ozvat se umím. Řekněte třeba: \
+                "Nic odloženého sama neprovedu, ale ozvat se umím. Řekněte třeba: \
                  řekni mi, až se to stáhne."
                     .into(),
             ));
@@ -617,7 +617,7 @@ fn kept_words(text: &str) -> Vec<(String, usize)> {
         .enumerate()
         .flat_map(|(i, raw)| normalize(raw).into_iter().map(move |w| (w, i)))
         .collect();
-    words.retain(|(w, _)| !["jarvisi", "jarvis", "prosim", "te", "mi"].contains(&w.as_str()));
+    words.retain(|(w, _)| !["luno", "luna", "prosim", "te", "mi"].contains(&w.as_str()));
     let lead = words
         .iter()
         .take_while(|(w, _)| {
@@ -845,7 +845,10 @@ fn anonymous(text: &str, is_on: bool) -> Option<Local> {
 /// Pozdrav a poděkování. Malý model v nich dělal chyby a říkal pořád totéž.
 fn courtesy(text: &str, tools: &Tools) -> Option<String> {
     let words = normalize(text);
-    let words: Vec<_> = words.iter().filter(|w| !w.starts_with("jarvis")).collect();
+    let words: Vec<_> = words
+        .iter()
+        .filter(|w| !["luno", "luna"].contains(&w.as_str()))
+        .collect();
     let joined = words
         .iter()
         .map(|w| w.as_str())
@@ -957,7 +960,7 @@ fn errands(text: &str) -> Option<Local> {
         .find_map(|w| rest.strip_prefix(w))
     {
         let task = original(text, count(what.into()), true);
-        let polite = [" prosím", " Jarvisi"]
+        let polite = [" prosím", " Luno"]
             .iter()
             .find_map(|p| task.strip_suffix(p));
         let task = tidy(&[polite.unwrap_or(&task)]);
@@ -1570,7 +1573,7 @@ mod tests {
         let named = |n: &str| Which::Named(n.into());
         for (text, step) in [
             ("přepni na další záložku", Tabs::Go(Which::Next)),
-            ("Jarvisi, další záložka.", Tabs::Go(Which::Next)),
+            ("Luno, další záložka.", Tabs::Go(Which::Next)),
             ("přepni na předchozí kartu", Tabs::Go(Which::Previous)),
             ("přepni na třetí záložku", Tabs::Go(Which::At(2))),
             ("jdi na záložku číslo dva", Tabs::Go(Which::At(1))),
@@ -1733,7 +1736,7 @@ mod tests {
         for (text, url) in [
             ("Otevři stránku seznam cz", "https://seznam.cz"),
             (
-                "Jarvisi, otevři mi prosím www.zbozi.cz.",
+                "Luno, otevři mi prosím www.zbozi.cz.",
                 "https://www.zbozi.cz",
             ),
             ("Jdi na youtube tečka com", "https://youtube.com"),
@@ -1793,7 +1796,7 @@ mod tests {
             Some(Local::Do(Action::Forget("Pes je Rex".into())))
         );
         assert!(run("Zlepšuješ se?").contains("týden"));
-        assert!(!run("Díky moc, Jarvisi.").is_empty() && !run("Jak se máš?").is_empty());
+        assert!(!run("Díky moc, Luno.").is_empty() && !run("Jak se máš?").is_empty());
         assert!(run("Ahoj!").starts_with("Dobr"));
         assert_eq!(find("díky tomu to nefunguje", &tools), None);
     }
@@ -1896,10 +1899,7 @@ mod tests {
         assert_eq!(find("Otevři ho znovu."), open("Spotify"));
         assert_eq!(find("Dobře, tak zavři Spotify."), close("Spotify"));
         assert_eq!(find("Můžeš zavřít ten Spotify?"), close("Spotify"));
-        assert_eq!(
-            find("Jarvisi, ukonči prosím Chrome."),
-            close("Google Chrome")
-        );
+        assert_eq!(find("Luno, ukonči prosím Chrome."), close("Google Chrome"));
         assert_eq!(find("Zavři to."), close("Spotify"));
         for (text, reply) in [
             ("Zavři Spotify a ulož to.", Reply::Save),
@@ -1915,7 +1915,7 @@ mod tests {
             let wanted = Action::close(app.into(), Some(reply));
             assert_eq!(find(text), Some(Local::Do(wanted)), "{text}");
         }
-        let both = both_apps("Jarvisi, otevři Spotify a Chrome.", &tools);
+        let both = both_apps("Luno, otevři Spotify a Chrome.", &tools);
         assert_eq!(both.unwrap()[1], "otevři Chrome.");
         assert_eq!(both_apps("otevři Spotify a řekni vtip", &tools), None);
         assert_eq!(find("Můžeš mi otevřít Chrome?"), open("Google Chrome"));
@@ -1933,10 +1933,7 @@ mod tests {
     fn simple_requests_stay_local() {
         let (tools, _) = fake_tools("local");
         let find = |t| find(t, &tools);
-        assert!(matches!(
-            find("Jarvisi, kolik je hodin?"),
-            Some(Local::Say(_))
-        ));
+        assert!(matches!(find("Luno, kolik je hodin?"), Some(Local::Say(_))));
         assert_eq!(find("Zesil."), Some(Local::Do(Action::Volume(Volume::Up))));
         assert_eq!(
             find("Wypnij zwuk."),

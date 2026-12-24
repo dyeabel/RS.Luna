@@ -35,7 +35,7 @@ fn main() {
     }
 
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let (class, title) = (wide("JarvisKeyProbe"), wide("Jarvis: testovací okno"));
+    let (class, title) = (wide("LunaKeyProbe"), wide("Luna: testovací okno"));
     // SAFETY: řetězce žijí po celou dobu a okno patří tomuto vláknu.
     unsafe {
         let wc = WNDCLASSW {

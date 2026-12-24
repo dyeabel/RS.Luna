@@ -34,7 +34,7 @@ impl Key {
         };
         let bytes = dpapi(&sealed, false).with_context(|| {
             format!(
-                "Klíč {} patří jinému účtu Windows. Zadejte záchranný klíč příkazem „jarvis klic“",
+                "Klíč {} patří jinému účtu Windows. Zadejte záchranný klíč příkazem „luna klic“",
                 path.display()
             )
         })?;
@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn key_is_sealed_and_can_be_typed_back() {
         let key = Key::random().unwrap();
-        let path = std::env::temp_dir().join(format!("jarvis-klic-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("luna-klic-{}", std::process::id()));
         assert!(Key::load(&path).unwrap().is_none());
         key.save(&path).unwrap();
         assert!(Key::load(&path).unwrap() == Some(key.clone()));

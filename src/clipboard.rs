@@ -80,7 +80,7 @@ pub fn job(text: &str, fresh: bool) -> Option<Job> {
     // Bez zmínky o schránce jen jasný rozkaz, „kdy mi to opraví“ schránku přepsat nesmí.
     let order = words
         .iter()
-        .find(|w| !w.starts_with("jarvis") && !["prosim", "muzes", "mi"].contains(&w.as_str()));
+        .find(|w| !["luno", "luna", "prosim", "muzes", "mi"].contains(&w.as_str()));
     let bare = fresh
         && words.len() <= 6
         && words.iter().any(|w| w == "to" || w == "tohle")

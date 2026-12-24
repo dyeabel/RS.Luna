@@ -1,4 +1,4 @@
-//! Nastavení v čitelném souboru. Mění se v okně Jarvise i ručně v editoru.
+//! Nastavení v čitelném souboru. Mění se v okně Luny i ručně v editoru.
 
 use std::{
     collections::BTreeMap,
@@ -49,7 +49,7 @@ impl Corner {
     }
 }
 
-/// Jak Jarvis mluví.
+/// Jak Luna mluví.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Style {
@@ -86,7 +86,7 @@ impl Style {
             Self::Strucny => "Mluv co nejstručněji a čistě věcně, bez humoru.",
             Self::Majordom => "Máš suchý, nenápadný humor, který nikdy nezdržuje.",
             Self::Kamarad => {
-                "Mluv uvolněně a přátelsky, rád zavtipkuj nebo si uživatele jemně dober, \
+                "Mluv uvolněně a přátelsky, ráda zavtipkuj nebo si uživatele jemně dober, \
                  ale u vážných věcí a problémů humor vynech. Vykání zachovej."
             }
         }
@@ -285,28 +285,23 @@ impl Settings {
             .unwrap_or(set)
     }
 
-    /// Mluví Jarvis ženským hlasem?
-    pub fn is_female(&self) -> bool {
-        self.hlas_jmeno.starts_with('F')
-    }
-
     fn to_toml(&self) -> String {
         let text = |s: &str| toml::Value::String(s.into()).to_string();
         format!(
             "\
-# Nastavení Jarvise. Změny se načtou samy krátce po uložení.
+# Nastavení Luny. Změny se načtou samy krátce po uložení.
 
 # Klávesa, kterou držíte při mluvení, např. RCtrl, RShift, F9, F13, ScrollLock
 klavesa = {}
-# Poslouchat na oslovení „Jarvisi“; false = mluvit jen s podrženou klávesou
+# Poslouchat na oslovení „Luno“; false = mluvit jen s podrženou klávesou
 poslouchat_osloveni = {}
-# Kolik sekund ticha po oslovení ještě poslouchat bez „Jarvisi“, 0 = oslovit vždy
+# Kolik sekund ticha po oslovení ještě poslouchat bez „Luno“, 0 = oslovit vždy
 rozhovor_sekund = {}
 # Kolik sekund navíc počkat, jestli delší větu ještě nedokončíte. Povely nečekají, 0 = nikdy
 pauza_sekund = {:?}
-# Tiché cinknutí, když Jarvis začne a přestane poslouchat bez oslovení
+# Tiché cinknutí, když Luna začne a přestane poslouchat bez oslovení
 zvuky = {}
-# Ztišit hudbu a video, když mluvíte nebo Jarvis odpovídá. Hovor se neztišuje
+# Ztišit hudbu a video, když mluvíte nebo Luna odpovídá. Hovor se neztišuje
 ztisit_hudbu = {}
 
 # Číst odpovědi nahlas
@@ -328,7 +323,7 @@ hud_text = {}
 hud_umisteni = {}
 hud_velikost = {:?}
 
-# Jak vás má Jarvis oslovovat; prázdné znamená bez oslovení (platí od nové konverzace)
+# Jak vás má Luna oslovovat; prázdné znamená bez oslovení (platí od nové konverzace)
 osloveni = {}
 # strucny, majordom (suchý humor), kamarad (uvolněný a vtipný); platí od nové konverzace
 styl = {}
@@ -341,13 +336,13 @@ limit_mesicne = {:?}
 
 # Učit se z rozhovorů: povely, stálé vědomosti a co o sobě řeknete. „Co ses naučil“ to vypíše.
 uceni = {}
-# Sám upozornit na plný disk, slabou baterii a dlouhé sezení. Ve hře a u filmu mlčí.
+# Sama upozornit na plný disk, slabou baterii a dlouhé sezení. Ve hře a u filmu mlčí.
 upozorneni = {}
 # Komu při soustředění („hodinu se soustředím“) vypnout zvuk, oddělené čárkou
 soustredeni_ztlumit = {}
-# Říct ráno sám, co vás dnes čeká, když poprvé usednete k počítači
+# Říct ráno sama, co vás dnes čeká, když poprvé usednete k počítači
 ranni_prehled = {}
-# Zapisovat, co jste řekl a co Jarvis udělal, do data/jarvis.db v tomto počítači
+# Zapisovat, co jste řekl a co Luna udělala, do data/jarvis.db v tomto počítači
 zaznam = {}
 # Po kolika dnech se starší záznam při spuštění smaže, 0 = nikdy
 zaznam_dni = {}
@@ -378,13 +373,13 @@ herni_povely = {}
 # Spouštět příkazy v okně terminálu, každý až po vašem potvrzení
 terminal = {}
 
-# Spojení se spárovaným telefonem v domácí síti. Telefon spárujete v okně Jarvise, záložka Přehled
+# Spojení se spárovaným telefonem v domácí síti. Telefon spárujete v okně Luny, záložka Přehled
 telefon = {}
 telefon_port = {}
-# Adresa síťové karty, na které Jarvis telefon čeká. 0.0.0.0 jsou všechny
+# Adresa síťové karty, na které Luna telefon čeká. 0.0.0.0 jsou všechny
 telefon_adresa = {}
 
-# Doladění na váš hlas z okna Jarvise: jak Hex slova přepsal a co jste opravdu řekl
+# Doladění na váš hlas z okna Luny: jak Hex slova přepsal a co jste opravdu řekl
 pst_sirsi = {}
 [muj_hlas]
 {}",
@@ -568,7 +563,7 @@ mod tests {
 
     #[test]
     fn voices_are_found_next_to_the_model() {
-        let dir = std::env::temp_dir().join(format!("jarvis-hlasy-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("luna-hlasy-{}", std::process::id()));
         let voices = dir.join("hlasy/supertonic-3");
         fs::create_dir_all(voices.join("voice_styles")).unwrap();
         let mut s = Settings {
@@ -601,7 +596,7 @@ mod tests {
 
     #[test]
     fn manual_edits_survive_menu_changes() {
-        let dir = std::env::temp_dir().join(format!("jarvis-nastaveni-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("luna-nastaveni-{}", std::process::id()));
         let path = dir.join("nastaveni.toml");
         let store = Store::open(&path).unwrap();
         let edit = |text: &str, offset: u64| {

@@ -24,5 +24,5 @@ Pravidla:
 Příklady:
 Přání „přepni na tu záložku s filmy“, záložky [3] „Seznam“ a [4] „ČSFD.cz – filmy“ -> {"krok":"klikni","cislo":4}
 Přání „najdi v obchodě psací stůl“, pole [12] „Hledat“ -> {"krok":"napis_odesli","cislo":12,"text":"psací stůl"}
-Stejné přání, hotové kroky „napsáno a odesláno: psací stůl“ a na stránce jsou výsledky -> {"krok":"hotovo","text":"Našel jsem psací stoly."}
+Stejné přání, hotové kroky „napsáno a odesláno: psací stůl“ a na stránce jsou výsledky -> {"krok":"hotovo","text":"Našla jsem psací stoly."}
 Přání „kolik stojí ta židle“, ve výpisu „Židle Arna 1 290 Kč“ -> {"krok":"hotovo","text":"Židle Arna stojí 1290 korun."}

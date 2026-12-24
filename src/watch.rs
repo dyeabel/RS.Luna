@@ -1,8 +1,8 @@
 //! Hlídání na pozadí: „řekni mi, až se to stáhne“, „až doběhne příkaz v terminálu“, „až skončí
 //! HandBrake“ nebo „až se v okně objeví hotovo“.
 //!
-//! Hlídá se jen čtením a jen v tomto počítači. Co Jarvis v okně přečte, nikam nezapisuje.
-//! Po skončení se pouze ozve, nic dalšího sám neudělá. Restart Jarvise hlídání nepřežije.
+//! Hlídá se jen čtením a jen v tomto počítači. Co Luna v okně přečte, nikam nezapisuje.
+//! Po skončení se pouze ozve, nic dalšího sama neudělá. Restart Luny hlídání nepřežije.
 
 use std::{
     path::PathBuf,
@@ -47,7 +47,7 @@ pub enum Request {
     Start(Object),
     Speak,
     Cancel,
-    /// „Až se to stáhne, vypni počítač.“ To Jarvis bez uživatele neudělá.
+    /// „Až se to stáhne, vypni počítač.“ To Luna bez uživatele neudělá.
     Then,
 }
 
@@ -347,7 +347,7 @@ const TERMINAL: &[&str] = &[
     "terminal", "prikaz", "skript", "build", "sestav", "kompil", "zkompil", "test", "konzol",
     "pover",
 ];
-/// Co by se mělo stát potom. To Jarvis sám nedělá.
+/// Co by se mělo stát potom. To Luna sama nedělá.
 const ORDERS: &[&str] = &[
     "vipni",
     "uspi",

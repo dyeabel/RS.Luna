@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn survives_restart_and_enforces_limit() {
-        let dir = std::env::temp_dir().join(format!("jarvis-utrata-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("luna-utrata-{}", std::process::id()));
         let path = dir.join("utrata.json");
         Spending::open(path.clone()).unwrap().add(1.5);
         let spending = Spending::open(path.clone()).unwrap();

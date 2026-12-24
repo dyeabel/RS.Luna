@@ -55,7 +55,7 @@ struct Inner {
     dir: PathBuf,
     store: Store,
     games: Mutex<Vec<Game>>,
-    /// Naposledy rozpoznaná hra. Po otevření okna Jarvise už v popředí není.
+    /// Naposledy rozpoznaná hra. Po otevření okna Luny už v popředí není.
     last: Mutex<Option<String>>,
     front: Front,
     press: Press,
@@ -341,7 +341,7 @@ pub mod tests {
 
     /// Hra s profilem, okno v popředí a záznam stisků.
     pub fn fake_games(name: &str, store: Store) -> (Games, Log, Log) {
-        let dir = std::env::temp_dir().join(format!("jarvis-hry-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("luna-hry-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("letadlo.toml"), PROFILE).unwrap();

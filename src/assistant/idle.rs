@@ -1,4 +1,4 @@
-//! Co Jarvis dělá sám od sebe: hlídá čas, ohlašuje a poučí se z rozhovorů.
+//! Co Luna dělá sama od sebe: hlídá čas, ohlašuje a poučí se z rozhovorů.
 
 use super::*;
 
@@ -20,7 +20,7 @@ impl Assistant {
             }
             let result = self.turn.take().unwrap().await;
             if matches!(result, Ok(Ok(()))) && !self.said.is_empty() {
-                let who = if self.by_claude { "Claude" } else { "Jarvis" };
+                let who = if self.by_claude { "Claude" } else { "Luna" };
                 self.tools.db.record(who, &self.said);
                 self.remember(self.said.trim().into(), self.by_claude);
             }
@@ -116,9 +116,9 @@ impl Assistant {
         if shown != State::Listening {
             for (notice, hidden) in self.tools.due() {
                 if !hidden {
-                    self.tools.db.record("Jarvis", &notice);
+                    self.tools.db.record("Luna", &notice);
                 }
-                println!("Jarvis: {notice}");
+                println!("Luna: {notice}");
                 self.feed.answer(&notice, false, false);
                 self.speak_here(&notice);
                 if !hidden {
@@ -146,7 +146,7 @@ impl Assistant {
                 self.hud.set(State::Idle, "");
             }
         }
-        // Otázka i nahrávání zůstávají vidět, i když Jarvis zrovna mluví.
+        // Otázka i nahrávání zůstávají vidět, i když Luna zrovna mluví.
         if self.waiting.is_some() || self.game_question.is_some() || shown == State::Listening {
             return;
         }
@@ -182,7 +182,7 @@ impl Assistant {
         }
     }
 
-    /// Dá uchem poznat, jestli Jarvis poslouchá i bez oslovení.
+    /// Dá uchem poznat, jestli Luna poslouchá i bez oslovení.
     pub(super) fn chime(&mut self, starts: bool) {
         // Zavolání jménem rozhovor zároveň začíná, stačí cinknout jednou.
         let again = starts && self.chimed_at.is_some_and(|at| at.elapsed().as_secs() < 1);
@@ -235,7 +235,7 @@ impl Assistant {
             let said = match done.await {
                 Ok(Ok(Some(report))) => {
                     for new in &report.nove {
-                        crate::note!("Poučil jsem se: {new}");
+                        crate::note!("Poučila jsem se: {new}");
                         self.tools.db.record("učení", new);
                     }
                     report.sentence()

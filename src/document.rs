@@ -1,6 +1,6 @@
 //! Text z dokumentů, které uživatel pošle z telefonu.
 //!
-//! Soubor je cizí: čte se jen v paměti, nic se z něj nespouští a poškozený nesmí Jarvise shodit.
+//! Soubor je cizí: čte se jen v paměti, nic se z něj nespouští a poškozený nesmí Lunu shodit.
 
 use std::io::{Cursor, Read};
 
@@ -36,7 +36,7 @@ fn extension(name: &str) -> String {
     end.to_lowercase()
 }
 
-/// Umí z toho Jarvis něco vyčíst?
+/// Umí z toho Luna něco vyčíst?
 pub fn is_readable(name: &str) -> bool {
     let end = extension(name);
     let end = end.as_str();
@@ -341,11 +341,11 @@ mod tests {
         assert!(is_readable("Smlouva.PDF") && !is_readable("hra.exe") && !is_readable("README"));
     }
 
-    /// `JARVIS_SOUBOR=C:/a.pdf cargo test real_document -- --ignored --nocapture`
+    /// `LUNA_SOUBOR=C:/a.pdf cargo test real_document -- --ignored --nocapture`
     #[test]
     #[ignore = "čte zadaný soubor"]
     fn real_document_is_readable() {
-        for path in std::env::var("JARVIS_SOUBOR").unwrap().split(';') {
+        for path in std::env::var("LUNA_SOUBOR").unwrap().split(';') {
             let start = std::time::Instant::now();
             match read(path, &std::fs::read(path).unwrap()) {
                 Ok(found) => {

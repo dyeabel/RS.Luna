@@ -11,7 +11,7 @@ import android.os.SystemClock
 import android.view.View
 
 /**
- * Svítící kruh Jarvise. Hýbe se, jen když Jarvis pracuje nebo poslouchá, jinak nic nekreslí.
+ * Svítící kruh Luny. Hýbe se, jen když Luna pracuje nebo poslouchá, jinak nic nekreslí.
  *
  * S [obrazek] uprostřed slouží jako tlačítko.
  */

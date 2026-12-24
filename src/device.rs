@@ -58,7 +58,7 @@ pub trait Device: Send + Sync {
     fn front_window(&self) -> Result<(isize, String)>;
     /// Text okna, i když není vepředu. `None`, když už neexistuje.
     fn text_in(&self, window: isize) -> Result<Option<String>>;
-    /// Otevřené terminály a jejich text, vrchní první. Ten s Jarvisem mezi nimi není.
+    /// Otevřené terminály a jejich text, vrchní první. Ten s Lunou mezi nimi není.
     fn terminals(&self) -> Vec<(isize, String)>;
     /// Soubory ve složce stažených.
     fn downloads(&self) -> Result<Vec<Download>>;
@@ -74,7 +74,7 @@ pub trait Device: Send + Sync {
     fn has_tab(&self, name: &str) -> bool;
     /// Výchozí prohlížeč názvem z nabídky Start.
     fn default_browser(&self) -> Option<&'static str>;
-    /// Když je vepředu okno, ve kterém Jarvis běží, dá dopředu to pod ním.
+    /// Když je vepředu okno, ve kterém Luna běží, dá dopředu to pod ním.
     fn step_aside(&self) -> Result<()>;
     fn click(&self, view: &View, index: usize) -> Result<()>;
     fn write(&self, field: Option<(&View, usize)>, text: &str) -> Result<()>;

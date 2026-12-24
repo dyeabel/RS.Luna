@@ -1,6 +1,6 @@
 //! Dialogy, kterými se aplikace při zavírání ptají, a odpovědi uživatele na ně.
 //!
-//! Jarvis otázku řekne nahlas a stiskne tlačítko podle odpovědi. Co si aplikace opravdu
+//! Luna otázku řekne nahlas a stiskne tlačítko podle odpovědi. Co si aplikace opravdu
 //! přeje, pozná z popisků tlačítek, česky i anglicky. Okna obsluhuje [`crate::closing`].
 
 use serde::{Deserialize, Serialize};
@@ -86,7 +86,7 @@ const FRAME: &[&str] = &[
     "Nápověda",
     "Zavřít",
 ];
-/// Anglické popisky, jak je Jarvis řekne.
+/// Anglické popisky, jak je Luna řekne.
 const CZECH: &[(&str, &str)] = &[
     ("Yes", "Ano"),
     ("No", "Ne"),
@@ -258,7 +258,7 @@ impl Dialog {
     pub fn reply(&self, text: &str, fresh: bool) -> Option<Reply> {
         let words: Vec<String> = normalize(text)
             .into_iter()
-            .filter(|w| !["jarvisi", "jarvis", "prosim", "tak", "dobre"].contains(&w.as_str()))
+            .filter(|w| !["luno", "luna", "prosim", "tak", "dobre"].contains(&w.as_str()))
             .collect();
         let plain = words.join(" ");
         let yes = fresh && YES_WORDS.contains(&plain.as_str());
@@ -376,7 +376,7 @@ fn file_name_from(text: &str) -> Option<String> {
         .take_while(|w| {
             let w = normalize(w).concat();
             [
-                "jarvisi", "uloz", "jmenuj", "pojmenuj", "nazvi", "treba", "bude", "at", "se",
+                "luno", "uloz", "jmenuj", "pojmenuj", "nazvi", "treba", "bude", "at", "se",
                 "jmenuje", "ho", "to", "jako", "prosim", "jmenovat",
             ]
             .contains(&w.as_str())

@@ -543,6 +543,15 @@ impl Tools {
                 }
             }
             Action::Undo => self.take_back()?,
+            Action::Focus(until) => {
+                let device = self.device.as_ref();
+                self.focus.start(*until, Now::local(), device)?
+            }
+            Action::EndFocus => match self.focus.end(self.device.as_ref()) {
+                Some((said, _)) => said,
+                None => "Soustředění teď zapnuté není.".into(),
+            },
+            Action::SpeakFocus => self.focus.spoken(Now::local()),
             Action::SpeakHandoffs => self.db.handoffs(Now::local())?,
             Action::ForgetLearned => {
                 self.learned.clear()?;

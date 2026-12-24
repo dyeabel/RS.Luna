@@ -340,6 +340,9 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::BackUp
         | Action::SpeakHandoffs
         | Action::Undo
+        | Action::Focus(_)
+        | Action::EndFocus
+        | Action::SpeakFocus
         | Action::SpeakLearned
         | Action::SpeakFacts
         | Action::Computer(_)

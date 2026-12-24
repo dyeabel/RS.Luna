@@ -82,6 +82,18 @@ impl Device for Fake {
         self.log(format!("volume {app} {change:?}"))?;
         Ok(Some(50))
     }
+    fn mute(&self, app: &str, on: bool) -> Result<Option<bool>> {
+        // Slack hraje, WhatsApp už uživatel ztlumil sám a Discord neběží.
+        let was = match app {
+            "Slack" => Some(!on),
+            "WhatsApp" => Some(true),
+            _ => None,
+        };
+        if was.is_some() {
+            self.log(format!("mute {app} {on}"))?;
+        }
+        Ok(was)
+    }
     fn sound(&self, app: Option<&str>) -> Result<Option<(u8, bool)>> {
         Ok(Some((if app.is_some() { 60 } else { 70 }, false)))
     }
@@ -675,4 +687,39 @@ fn undo_asks_like_the_action_itself() {
         .push(Step::Do(Action::CloseApp("Spotify".into())));
     let close = tools.rule(&Action::CloseApp("Spotify".into()), false);
     assert_eq!(tools.rule(&Action::Undo, false), close);
+}
+
+#[test]
+fn focus_keeps_news_for_the_end() {
+    let (tools, fake) = fake_tools("soustredeni");
+    let done = || std::mem::take(&mut *fake.0.lock().unwrap());
+    let set = |s: &mut Settings| s.soustredeni_ztlumit = "Discord, Slack, WhatsApp".into();
+    tools.db.store().change(set).unwrap();
+    let news = || ("Stahování skončilo.".to_string(), false);
+    assert_eq!(tools.focus.hold(news()), Some(news()));
+
+    let said = tools.run(&Action::Focus(Now::local().stamp() + 3600));
+    assert!(said.unwrap().ends_with("Zvuk jsem vypnul: Slack."));
+    assert_eq!(done(), ["mute Slack true", "mute WhatsApp true"]);
+    // Na aplikaci se sahá jen jednou, uživatel si ji může zapnout zpátky.
+    tools.check_focus();
+    assert!(done().is_empty());
+    assert_eq!(tools.focus.hold(news()), None);
+    assert!(tools.due().is_empty());
+
+    // Po restartu soustředění trvá a ví se, komu zvuk vrátit.
+    let again = Focus::open(tools.db.clone()).unwrap();
+    assert!(again.is_on());
+
+    let said = tools.run(&Action::EndFocus).unwrap();
+    assert_eq!(said, "Soustředění skončilo. Mezitím: Stahování skončilo.");
+    assert_eq!(done(), ["mute Slack false"]);
+    assert!(!tools.focus.is_on() && !tools.focus.is_due());
+
+    // Čas vyprší sám.
+    tools.run(&Action::Focus(Now::local().stamp() + 1)).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let due = tools.due();
+    assert_eq!(due.len(), 1);
+    assert!(due[0].0.ends_with("Nic vám neuteklo."));
 }

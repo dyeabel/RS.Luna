@@ -91,6 +91,10 @@ impl Assistant {
                 let look = move || tools.check_watches();
                 self.watching = Some(tokio::task::spawn_blocking(look));
             }
+            if self.tools.focus.is_due() {
+                let tools = Arc::clone(&self.tools);
+                tokio::task::spawn_blocking(move || tools.check_focus());
+            }
             if let Some(upcoming) = self.tools.upcoming() {
                 self.phones.plan(&upcoming);
             }

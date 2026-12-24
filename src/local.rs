@@ -3,7 +3,7 @@
 use crate::terminal::Said;
 use crate::{
     clock::Now,
-    dialog,
+    dialog, focus,
     matcher::{is_negated, normalize, says},
     reminders::{self, Request},
     routines,
@@ -116,6 +116,13 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     }
     if let Some(local) = dictation(text) {
         return Some(local);
+    }
+    if let Some(wish) = focus::request(text, Now::local()) {
+        return Some(Local::Do(match wish {
+            focus::Request::Start(until) => Action::Focus(until),
+            focus::Request::End => Action::EndFocus,
+            focus::Request::Ask => Action::SpeakFocus,
+        }));
     }
     if crate::week::is_wanted(text) {
         return Some(Local::Week);

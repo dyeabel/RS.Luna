@@ -742,6 +742,14 @@ impl App {
                 "Sám upozornit",
                 "Na plný disk, slabou baterii a dlouhé sezení.",
             );
+            row(
+                ui,
+                "Ztlumit při soustředění",
+                "Komu vypnout zvuk po „hodinu se soustředím“. Názvy oddělte čárkou.",
+                |ui| {
+                    ui.add(TextEdit::singleline(&mut s.soustredeni_ztlumit).desired_width(260.0));
+                },
+            );
             toggle(
                 ui,
                 &mut s.ranni_prehled,

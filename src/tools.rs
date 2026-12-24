@@ -28,6 +28,7 @@ use crate::{
     db::Db,
     device::Device,
     dialog::{Dialog, Question, Reply},
+    focus::Focus,
     knowledge::Knowledge,
     learned::Learned,
     memory::Memory,
@@ -324,6 +325,10 @@ pub enum Action {
     SpeakHandoffs,
     /// Vrátit poslední změnu, viz [`crate::undo`].
     Undo,
+    /// Nerušit do daného času, viz [`crate::focus`].
+    Focus(i64),
+    EndFocus,
+    SpeakFocus,
 }
 
 impl Action {
@@ -461,6 +466,7 @@ pub struct Tools {
     /// Jak dlouho uživatel čeká na odpověď.
     pub pace: Pace,
     pub undo: Undo,
+    pub focus: Focus,
     pub db: Db,
     apps: OnceLock<Vec<App>>,
     /// Nainstalované programy, jak je viděla pravidla při otázce.
@@ -503,6 +509,7 @@ impl Tools {
             backup: Backup::new(db.clone()),
             pace: Pace::open(db.clone())?,
             undo: Undo::default(),
+            focus: Focus::open(db.clone())?,
             db,
             apps: OnceLock::new(),
             programs: Mutex::default(),
@@ -527,7 +534,10 @@ impl Tools {
         let hidden = self.db.is_anonymous();
         let reminders = self.reminders.due(Now::local());
         due.extend(reminders.into_iter().map(|text| (text, hidden)));
-        due.extend(self.watches.take_done());
+        // Při soustředění počkají, co nemá svůj čas od uživatele.
+        let done = self.watches.take_done().into_iter();
+        due.extend(done.filter_map(|notice| self.focus.hold(notice)));
+        due.extend(self.focus.due(Now::local(), self.device.as_ref()));
         if !due.is_empty() {
             self.device.beep();
         }
@@ -703,6 +713,11 @@ impl Tools {
             _ => None,
         };
         policy::judge(action, app.as_ref(), untrusted)
+    }
+
+    /// Aplikacím, které mají při soustředění mlčet, vypne nebo vrátí zvuk.
+    pub fn check_focus(&self) {
+        self.focus.check(self.device.as_ref());
     }
 
     pub fn check_watches(&self) {

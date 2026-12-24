@@ -124,6 +124,7 @@ pub struct Settings {
     pub limit_mesicne: f64,
     pub uceni: bool,
     pub upozorneni: bool,
+    pub soustredeni_ztlumit: String,
     pub ranni_prehled: bool,
     pub zaznam: bool,
     pub zaznam_dni: u16,
@@ -174,6 +175,7 @@ impl Default for Settings {
             limit_mesicne: 20.0,
             uceni: true,
             upozorneni: true,
+            soustredeni_ztlumit: "Discord, Slack, WhatsApp, Telegram, Signal".into(),
             ranni_prehled: true,
             zaznam: true,
             zaznam_dni: 365,
@@ -341,6 +343,8 @@ limit_mesicne = {:?}
 uceni = {}
 # Sám upozornit na plný disk, slabou baterii a dlouhé sezení. Ve hře a u filmu mlčí.
 upozorneni = {}
+# Komu při soustředění („hodinu se soustředím“) vypnout zvuk, oddělené čárkou
+soustredeni_ztlumit = {}
 # Říct ráno sám, co vás dnes čeká, když poprvé usednete k počítači
 ranni_prehled = {}
 # Zapisovat, co jste řekl a co Jarvis udělal, do data/jarvis.db v tomto počítači
@@ -406,6 +410,7 @@ pst_sirsi = {}
             self.limit_mesicne,
             self.uceni,
             self.upozorneni,
+            text(&self.soustredeni_ztlumit),
             self.ranni_prehled,
             self.zaznam,
             self.zaznam_dni,

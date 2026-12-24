@@ -75,6 +75,7 @@ impl Tools {
                 Some(Step::Do(Action::CloseApp(app.name.clone())))
             }
             Action::Screen(Screen::Desktop) => Some(Step::Do(Action::Screen(Screen::Desktop))),
+            Action::Focus(_) => Some(Step::Do(Action::EndFocus)),
             Action::Media(key) => Some(Step::Do(Action::Media(match key {
                 MediaKey::PlayPause => MediaKey::PlayPause,
                 MediaKey::Next => MediaKey::Previous,

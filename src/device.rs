@@ -36,6 +36,8 @@ pub trait Device: Send + Sync {
     fn screen(&self, what: Screen) -> Result<()>;
     /// Hlasitost jedné aplikace. `None`, když zrovna nehraje.
     fn app_volume(&self, app: &str, change: Volume) -> Result<Option<u8>>;
+    /// Vypne nebo zapne zvuk aplikace. Vrátí, jestli byl vypnutý, `None`, když nehrála.
+    fn mute(&self, app: &str, on: bool) -> Result<Option<bool>>;
     /// Hlasitost v procentech a jestli je zvuk vypnutý, případně jen u jedné aplikace.
     fn sound(&self, app: Option<&str>) -> Result<Option<(u8, bool)>>;
     /// Kde je okno a co je vepředu. Bez jména to vepředu.
@@ -280,6 +282,35 @@ mod win {
                 }
             }
             Ok(result)
+        }
+
+        fn mute(&self, app: &str, on: bool) -> Result<Option<bool>> {
+            let ids = crate::closing::process_ids(app);
+            let mut was = None;
+            if ids.is_empty() {
+                return Ok(was);
+            }
+            // SAFETY: běžná COM volání, ukazatele spravuje knihovna windows.
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let devices: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+                let manager: IAudioSessionManager2 = devices
+                    .GetDefaultAudioEndpoint(eRender, eConsole)?
+                    .Activate(CLSCTX_ALL, None)?;
+                let sessions = manager.GetSessionEnumerator()?;
+                for i in 0..sessions.GetCount()? {
+                    let session = sessions.GetSession(i)?;
+                    let owner: IAudioSessionControl2 = session.cast()?;
+                    if ids.contains(&owner.GetProcessId().unwrap_or(0)) {
+                        let volume: ISimpleAudioVolume = session.cast()?;
+                        let muted = volume.GetMute()?.as_bool();
+                        was = Some(was.unwrap_or(true) && muted);
+                        volume.SetMute(on, std::ptr::null())?;
+                    }
+                }
+            }
+            Ok(was)
         }
 
         fn sound(&self, app: Option<&str>) -> Result<Option<(u8, bool)>> {

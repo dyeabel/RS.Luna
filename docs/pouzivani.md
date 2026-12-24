@@ -106,6 +106,7 @@ Mluvte, jak jste zvyklí. Jarvis bere hovorovou češtinu, anglické povely i je
 | čas a datum | „kolik je hodin“, „kolikátého je“ |
 | hlasitost | „zesil“, „zeslab“, „vypni zvuk“, „zapni zvuk“ |
 | vrácení | „vrať to zpátky“, „zruš poslední změnu“ |
+| soustředění | „hodinu se soustředím“, „neruš mě do tří“, „konec soustředění“ |
 | hudba | „pauza“, „pusť hudbu“, „další skladba“ |
 | aplikace z nabídky Start | „otevři Spotify“, „zavři ho“, „zavři Word a ulož to“, „otevři Word a Excel“ |
 | okna | „přepni na Word“, „minimalizuj okno“, „dej Word doleva a Excel doprava“, „ukaž plochu“ |
@@ -147,6 +148,19 @@ z poslední hodiny, jen do vypnutí nebo nové konverzace.
 - **Nevrátí** třeba kliknutí, napsaný text, příkaz v terminálu nebo smazaný záznam. Řekne to
   hned a proč, a nic staršího místo toho nevrátí.
 - Na co se ptá normálně, na to se zeptá i při vracení, třeba na zavření aplikace.
+
+### Režim soustředění
+
+„Hodinu se soustředím“ nebo „neruš mě do tří“, bez času platí hodinu.
+
+- **Ozvou se** jen připomínky, časovače, rutiny a slabá baterie. Dokončené hlídání, plný disk
+  a ranní přehled počkají a Jarvis je na konci řekne najednou.
+- **Zvuk vypne** Discordu, Slacku, WhatsAppu, Telegramu a Signalu a na konci ho vrátí. Seznam
+  změníte v nastavení (`soustredeni_ztlumit`). Teams v něm nejsou, neslyšel byste schůzku.
+- **Bublin Windows** od jiných programů se to netýká, ty Jarvis vypnout ani přečíst neumí. Na ně
+  má Windows vlastní „Nerušit“ v centru oznámení.
+- „Jak dlouho se ještě soustředím?“ řekne zbývající čas, „konec soustředění“ skončí hned.
+  Mluvit s Jarvisem můžete celou dobu normálně.
 
 ## Práce s textem a přehled dne
 

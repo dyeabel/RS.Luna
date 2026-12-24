@@ -188,8 +188,10 @@ pub fn never(action: &Action) -> Option<&'static str> {
         A::Watch(_) => Some("hlídání zrušíte slovy „zruš hlídání“"),
         A::CancelWatches => Some("o hlídání si prosím řekněte znovu"),
         A::Power(_) => Some("počítač už se vypíná"),
+        A::EndFocus => Some("odložená oznámení už zazněla, řekněte si o soustředění znovu"),
         A::BackUp => Some("záloha je hotová a nic nemění"),
         A::OpenApp(_)
+        | A::Focus(_)
         | A::CloseApp(_)
         | A::CloseAnd { .. }
         | A::AnswerDialog(_)
@@ -236,6 +238,7 @@ pub fn never(action: &Action) -> Option<&'static str> {
         | A::SpeakLearned
         | A::SpeakFacts
         | A::SpeakHandoffs
+        | A::SpeakFocus
         | A::Undo => None,
     }
 }

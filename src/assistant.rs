@@ -27,6 +27,7 @@ use tokio::{
 };
 
 use crate::{
+    alerts::About,
     alerts::{self, Alerts},
     attached::Attached,
     brain::{self, Brain, CONFIRM_TIMEOUT, Event, sentences},
@@ -523,7 +524,14 @@ impl Assistant {
         }
         self.last_alert = Instant::now();
         let quiet = self.is_quiet();
-        if let Some(text) = self.alerts.check(Instant::now(), &alerts::status(), quiet) {
+        if let Some((about, text)) = self.alerts.check(Instant::now(), &alerts::status(), quiet) {
+            // Vybitá baterie na konec soustředění nepočká, protažení se už nepřipomíná.
+            if self.tools.focus.is_on() && about != About::Battery {
+                if about == About::Disk {
+                    self.tools.focus.hold((text, self.store.is_anonymous()));
+                }
+                return;
+            }
             self.tools.db.record("Jarvis", &text);
             println!("Jarvis: {text}");
             self.feed.answer(&text, false, false);
@@ -548,7 +556,8 @@ impl Assistant {
     /// Ráno sám řekne, co uživatele čeká.
     fn greet(&mut self) {
         let due = self.tools.morning.is_due(Now::local(), alerts::idle());
-        if due && self.store.get().ranni_prehled && !self.is_quiet() {
+        let free = !self.is_quiet() && !self.tools.focus.is_on();
+        if due && self.store.get().ranni_prehled && free {
             self.phone = None;
             self.correcting = None;
             self.asked.clear();
@@ -700,6 +709,7 @@ impl Assistant {
             self.tools.forget_last_app();
             self.store.set_anonymous(false);
             self.feed.forget_hidden();
+            self.tools.focus.forget_hidden();
             self.finish("Anonymní režim je vypnutý. Co v něm zaznělo, jsem zapomněl.");
         }
     }

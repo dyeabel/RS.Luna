@@ -26,6 +26,7 @@ pub mod document;
 pub mod duck;
 pub mod engine;
 pub mod feed;
+pub mod focus;
 pub mod games;
 pub mod guard;
 #[cfg(windows)]

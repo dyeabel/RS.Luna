@@ -22,6 +22,14 @@ pub struct Status {
     pub idle: Duration,
 }
 
+/// Čeho se upozornění týká.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum About {
+    Battery,
+    Disk,
+    Sitting,
+}
+
 #[derive(Default)]
 pub struct Alerts {
     said: HashMap<String, Instant>,
@@ -31,7 +39,7 @@ pub struct Alerts {
 impl Alerts {
     /// Vrátí nejvýš jedno upozornění, ostatní počkají na příště. `quiet` = hra, film nebo
     /// rozdělaný rozhovor; čas sezení běží dál, ale nic nezazní.
-    pub fn check(&mut self, now: Instant, status: &Status, quiet: bool) -> Option<String> {
+    pub fn check(&mut self, now: Instant, status: &Status, quiet: bool) -> Option<(About, String)> {
         if status.idle >= BREAK {
             self.sitting_since = None;
         } else {
@@ -47,16 +55,14 @@ impl Alerts {
         if let Some(percent) = status.battery.filter(|b| *b <= 15)
             && self.first(now, "baterie")
         {
-            return Some(format!(
-                "Baterie má už jen {percent} procent, připojte nabíječku."
-            ));
+            let text = format!("Baterie má už jen {percent} procent, připojte nabíječku.");
+            return Some((About::Battery, text));
         }
         for (letter, free, total) in &status.disks {
             if *free < 10 * GB && free * 20 < *total && self.first(now, &format!("disk {letter}")) {
-                return Some(format!(
-                    "Na disku {letter} dochází místo, zbývá {} gigabajtů.",
-                    free / GB
-                ));
+                let left = free / GB;
+                let text = format!("Na disku {letter} dochází místo, zbývá {left} gigabajtů.");
+                return Some((About::Disk, text));
             }
         }
         if self
@@ -64,7 +70,8 @@ impl Alerts {
             .is_some_and(|s| now.duration_since(s) >= SITTING)
         {
             self.sitting_since = Some(now);
-            return Some("Sedíte tu už dvě hodiny v kuse. Krátké protažení by neškodilo.".into());
+            let text = "Sedíte tu už dvě hodiny v kuse. Krátké protažení by neškodilo.";
+            return Some((About::Sitting, text.into()));
         }
         None
     }
@@ -153,12 +160,14 @@ mod tests {
             alerts
                 .check(at(1), &full, false)
                 .unwrap()
+                .1
                 .contains("12 procent")
         );
         assert!(
             alerts
                 .check(at(2), &full, false)
                 .unwrap()
+                .1
                 .contains("disku C")
         );
         assert_eq!(alerts.check(at(3), &full, false), None);
@@ -169,6 +178,7 @@ mod tests {
             alerts
                 .check(at(5), &full, false)
                 .unwrap()
+                .1
                 .contains("Baterie")
         );
     }
@@ -191,6 +201,7 @@ mod tests {
             alerts
                 .check(at(121), &here, false)
                 .unwrap()
+                .1
                 .contains("dvě hodiny")
         );
         assert_eq!(alerts.check(at(122), &here, false), None);

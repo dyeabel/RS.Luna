@@ -174,13 +174,18 @@ const JOINTS: &[&str] = &["a", "pak", "potom", "and", "then"];
 /// Povely, které přepis řeči komolí nejčastěji, protože začínají shlukem souhlásek: jak
 /// končí, ať už před tím stojí cokoli, a co znamenají.
 const SOUNDS: &[(&[&str], &str)] = &[
-    (&["lum", "lom"], "ztlum"),
+    (&["lum", "lom", "tum"], "ztlum"),
     (&["slab", "slap"], "zeslab"),
-    (&["sil", "sel"], "zesil"),
+    (&["sil", "sel", "sl"], "zesil"),
+    (&["pust", "put", "pus"], "pusť"),
+    (&["zapni", "zapn"], "zapni"),
+    (&["vipni", "vipn"], "vypni"),
     (&["zamkni", "samkni"], "zamkni"),
 ];
 /// Jen z těchto hlásek je to, co přepis řeči před sloveso přidá: „jest slum“, „sistlum“.
 const NOISE: &str = "aehijstzd";
+/// Co před povelem zbyde z konce oslovení: „Jarvisi, zesil“ → „je zesil“.
+const STUBS: &[&str] = &["je", "ji", "jsi", "jesi", "ze", "jest", "ist"];
 
 /// Opraví povel, který zní správně, ale přepis ho zkomolil: „Слом звук“, „ist lum zvuk“.
 ///
@@ -190,16 +195,24 @@ pub fn mend(text: &str) -> Option<String> {
     if plain.len() > 8 {
         return None;
     }
+    // Rozkazovací způsob po „je“ v češtině nestojí.
+    if let [stub, verb, ..] = &plain[..]
+        && STUBS.contains(&stub.as_str())
+        && (guard::is_command(verb) || verb == "kolik")
+    {
+        let rest = text.trim_start().split_once(char::is_whitespace)?.1;
+        return Some(mend(rest).unwrap_or_else(|| rest.into()));
+    }
     let mut words: Vec<&str> = plain.iter().map(String::as_str).collect();
     while words.len() > 1 && words.last().is_some_and(|w| LOOSE.contains(w)) {
         words.pop();
     }
     let last = words.pop()?;
-    let (glued, object) = ["zvuk", "hudb", "hudeb", "pocit", "poczit"]
+    let (glued, object) = ["zvuk", "zuk", "hudb", "hudeb", "pocit", "poczit"]
         .iter()
         .find_map(|start| last.find(start).map(|at| last.split_at(at)))?;
     let object = match object {
-        "zvuk" | "zvuku" => "zvuk",
+        "zvuk" | "zvuku" | "zuk" => "zvuk",
         "pocitac" | "poczitac" | "pocitacz" => "počítač",
         o if o.starts_with("hud") && o.len() <= 6 => "hudbu",
         _ => return None,
@@ -208,6 +221,7 @@ pub fn mend(text: &str) -> Option<String> {
     let lead = words.iter().take_while(|w| LEAD.contains(w)).count();
     // „Hejarvislum“: jméno splynulo s povelem.
     let said = words[lead..].concat();
+    let said = said.replace("arves", "arvis");
     let said = said.split("arvis").last().unwrap_or_default();
     // Polské koncovky z přepisu: „zamknie“, „zapnij“.
     let short = said.strip_suffix(['e', 'j']).unwrap_or(said);
@@ -215,7 +229,7 @@ pub fn mend(text: &str) -> Option<String> {
         (*czech == "zamkni") == (object == "počítač")
             && tails.iter().any(|tail| {
                 let noise = short.strip_suffix(tail);
-                noise.is_some_and(|n| n.len() <= 5 && n.chars().all(|c| NOISE.contains(c)))
+                noise.is_some_and(|n| n.len() <= 6 && n.chars().all(|c| NOISE.contains(c)))
             })
     })?;
     let mended = format!("{czech} {object}");
@@ -442,6 +456,12 @@ mod tests {
             ("Заслаб звук.", "zeslab zvuk"),
             ("Zasel zvuk.", "zesil zvuk"),
             ("Zamknie poczytać.", "zamkni počítač"),
+            ("Jesi za slab zvuk.", "zeslab zvuk"),
+            ("puť hudbu", "pusť hudbu"),
+            ("zapni zuk", "zapni zvuk"),
+            ("je zesil hudbu", "zesil hudbu"),
+            ("je ukaž plochu", "ukaž plochu"),
+            ("je kolik je hodin?", "kolik je hodin?"),
         ] {
             assert_eq!(to_czech(said).as_deref(), Some(czech), "{said}");
         }
@@ -460,6 +480,10 @@ mod tests {
             "koupil jsem počítač",
             "zesílil někdo zvuk",
             "slum",
+            "je hodně hodin",
+            "ji neznám",
+            "nezapni zvuk",
+            "nevypni zvuk",
         ] {
             assert_eq!(mend(text), None, "{text}");
         }

@@ -53,6 +53,12 @@ Mluvte, jak jste zvyklí. Jarvis bere hovorovou češtinu, anglické povely i je
 - Aplikaci pozná i podle zvuku nebo zkratky: „týmsy“, „slek“, „krom“, „VS Code“.
 - Když přepis řeči slovo zkomolí úplně, větu většinou dostane Claude. Co Jarvis slyšel,
   ukazuje v rohu.
+- Slovo, které Hex opakovaně píše špatně, mu přidejte do slovníku i s tím, co místo něj
+  píše. Platí to i pro vaše ostatní diktování, takže jako výslovnost nedávejte běžné české slovo.
+
+```powershell
+& "$env:APPDATA\hex\bin\hex.com" vocabulary add "CurseForge" --sounds-like "kruzforč,krůsfórdž"
+```
 
 ## Povely
 

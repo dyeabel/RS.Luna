@@ -51,7 +51,7 @@ const VERBS: &[Verb] = &[
     verb(&["minimiz", "minimajz", "minimaliz"], "minimalizuj"),
     verb(&["maximiz", "maximajz", "maximaliz"], "maximalizuj"),
     Verb {
-        stems: &["mute", "mut", "zmut", "mjut", "miut", "zmjut"],
+        stems: &["mute", "mut", "zmut", "mjut", "miut", "zmjut", "zmiut"],
         czech: "ztlum",
         whole: Some(("ztlum zvuk", SOUND)),
     },
@@ -178,7 +178,7 @@ fn is_form(word: &str, stem: &str) -> bool {
             "", "i", "e", "n", "ni", "ne", "nu", "nout", "nul", "nete", "nite", "nito", "nio",
             "uj", "ujte", "ovat",
             "noul", // Polské koncovky z přepisu řeči: „kancelnie“, „lokniemy“
-            "nie", "nij", "niemi", "ij",
+            "ie", "nie", "nij", "niemi", "ij",
         ]
         .contains(&end)
     })
@@ -346,7 +346,8 @@ mod tests {
             ("Kancelnie ten timer.", "zruš ten časovač."),
             ("Lokniemy komb.", "zamkni počítač."),
             ("Квітни Spotify", "ukonči Spotify"),
-            ("Opni nový tab.", "otevři nový tab."),
+            ("Opnie nový tab.", "otevři nový tab."),
+            ("Zmiútni to a zavři týmsi.", "ztlum zvuk a zavři týmsi."),
             ("shut down the computer", "vypni počítač"),
             ("Prosím tě, lockni mi komp", "Prosím tě, zamkni počítač"),
             ("nastav volume na třicet", "nastav hlasitost na třicet"),

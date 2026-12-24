@@ -4,7 +4,7 @@ use super::*;
 
 /// Souhlas s tím, na co se Luna zeptala. Každé slovo věty musí patřit k souhlasu,
 /// „ano, ale nejdřív…“ jím není.
-pub(super) fn is_consent(text: &str) -> bool {
+pub(crate) fn is_consent(text: &str) -> bool {
     let words = normalize(text);
     let agrees = |w: &str| {
         w == "ano"

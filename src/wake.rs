@@ -17,12 +17,13 @@ use std::{
 
 use crate::{
     hex::{Hex, Voice},
-    matcher::normalize,
+    matcher::{is_negated, normalize},
     pace::Spoken,
     settings::{Settings, Store},
     speech::Stage,
     supertonic::wav,
     tuning::{Mine, Tuning},
+    voiceprint::{self, Model, Owner, Print, Reading, Whose},
 };
 
 const FRAME: f32 = 0.03;
@@ -52,6 +53,9 @@ const TRANSCRIPT: Duration = Duration::from_secs(20);
 /// Po zvuku, ze kterého nic nebylo, Luna chvíli neustupuje. Jinak by ho umlčela hudba.
 const STUBBORN: Duration = Duration::from_secs(4);
 
+/// Krátké „ano“ hlas neprozradí. Tak dlouho platí, kdo mluvil v předchozí delší větě.
+const SAME_PERSON: Duration = Duration::from_secs(2 * 60);
+
 /// Co ví asistent a potřebuje vědět i poslech.
 #[derive(Clone, Default)]
 pub struct Ear(Arc<Shared>);
@@ -80,6 +84,16 @@ struct Shared {
     tuning: Mutex<Option<Tuning>>,
     /// Kdy uživatel domluvil poslední předanou větu.
     spoken: Mutex<Option<Spoken>>,
+    /// Hlas uživatele, jestli se má poznávat a jeho právě běžící čtení.
+    owner: Mutex<Option<Owner>>,
+    recognises: AtomicBool,
+    reading: Mutex<Option<Reading>>,
+    /// Nový otisk, který ještě není v databázi.
+    fresh: Mutex<Option<Owner>>,
+    /// Kdo mluvil naposledy, pokud to bylo jisté.
+    known: Mutex<Option<(Whose, Instant)>>,
+    /// Jak dopadla poslední věta. Jen pro okno s nastavením.
+    judged: Mutex<Option<(Whose, f32)>>,
 }
 
 /// Co se u asistenta právě děje.
@@ -118,6 +132,16 @@ impl Ear {
         self.0.stage.is_held()
     }
 
+    /// Příští větu Luna připíše tomuhle člověku.
+    #[cfg(test)]
+    pub fn hears(&self, whose: Whose) {
+        *self.0.spoken.lock().unwrap() = Some(Spoken {
+            ended: Instant::now(),
+            written: Duration::ZERO,
+            whose: Some(whose),
+        });
+    }
+
     #[cfg(test)]
     pub fn is_expecting(&self) -> bool {
         self.0.expecting.load(Ordering::Relaxed)
@@ -153,9 +177,66 @@ impl Ear {
         *self.0.tuning.lock().unwrap() = None;
     }
 
+    /// Zkouší teď uživatel slova, nebo čte věty? Na nic jiného Luna neslyší.
     fn is_tuning(&self) -> bool {
         let tuning = self.0.tuning.lock().unwrap();
-        tuning.as_ref().is_some_and(|t| t.wanted().is_some())
+        tuning.as_ref().is_some_and(|t| t.wanted().is_some()) || self.is_reading()
+    }
+
+    /// Hlas uživatele, `None` ho zapomene.
+    pub fn recognise(&self, owner: Option<Owner>) {
+        *self.0.owner.lock().unwrap() = owner;
+        *self.0.judged.lock().unwrap() = None;
+        *self.0.known.lock().unwrap() = None;
+    }
+
+    pub fn knows_owner(&self) -> bool {
+        self.0.owner.lock().unwrap().is_some()
+    }
+
+    /// Začne čtení vět, ze kterých vznikne otisk hlasu.
+    pub fn read(&self) {
+        *self.0.reading.lock().unwrap() = Some(Reading::new(Instant::now()));
+    }
+
+    pub fn reading(&self) -> Option<Reading> {
+        self.0.reading.lock().unwrap().clone()
+    }
+
+    pub fn stop_reading(&self) {
+        *self.0.reading.lock().unwrap() = None;
+    }
+
+    fn is_reading(&self) -> bool {
+        self.0.reading.lock().unwrap().is_some()
+    }
+
+    /// Nový otisk k uložení do databáze.
+    pub fn take_fresh_owner(&self) -> Option<Owner> {
+        self.0.fresh.lock().unwrap().take()
+    }
+
+    pub fn last_judged(&self) -> Option<(Whose, f32)> {
+        *self.0.judged.lock().unwrap()
+    }
+
+    /// Klávesu drží a do okna píše jen ten, kdo u počítače sedí.
+    pub fn vouch(&self) {
+        *self.0.known.lock().unwrap() = Some((Whose::Owner, Instant::now()));
+    }
+
+    /// Doplní nejistou větu podle toho, kdo mluvil těsně před ní.
+    fn settle(&self, whose: Whose, now: Instant) -> Whose {
+        let mut known = self.0.known.lock().unwrap();
+        if whose != Whose::Unsure {
+            *known = Some((whose, now));
+            return whose;
+        }
+        let recent = known.filter(|(_, at)| now.saturating_duration_since(*at) < SAME_PERSON);
+        match recent {
+            Some((Whose::Owner, _)) => Whose::Owner,
+            _ => Whose::Unsure,
+        }
     }
 
     pub fn learn(&self, mine: Mine) {
@@ -163,6 +244,7 @@ impl Ear {
     }
 
     pub fn key(&self, down: bool) {
+        self.vouch();
         let mut key = self.0.key.lock().unwrap();
         let now = Instant::now();
         *key = match *key {
@@ -181,7 +263,7 @@ impl Ear {
 }
 
 /// Rozhovor, který začalo oslovení a trvá, dokud se mluví.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Talk {
     /// Kdy naposledy zaznělo jméno a kdy se naposledy něco dělo.
     since: Option<(Instant, Instant)>,
@@ -1015,6 +1097,15 @@ struct Thought {
     text: String,
     named: bool,
     due: Instant,
+    /// Ze všech částí platí ta nejméně jistá.
+    whose: Option<Whose>,
+}
+
+/// Promluva, která Luně patří.
+struct Said {
+    text: String,
+    named: bool,
+    whose: Option<Whose>,
 }
 
 /// Co je vidět z promluvy, než je jisté, že skončila.
@@ -1025,10 +1116,14 @@ struct Early {
     pause: f32,
 }
 
+type Printer = Box<dyn FnMut(&[f32]) -> Option<Print>>;
+
 /// Rozhoduje, které promluvy patří Luně.
 struct Listener<F, T> {
     /// Přepis promluvy. `None`, když v ní nic není nebo patří někomu jinému.
     write: T,
+    /// Otisk hlasu. `None`, když ho nejde spočítat.
+    print: Printer,
     ear: Ear,
     on: F,
     segments: Segmenter,
@@ -1044,6 +1139,8 @@ struct Listener<F, T> {
     thought: Option<Thought>,
     called: Option<Instant>,
     talk: Talk,
+    /// Jak na tom byl rozhovor, než promluva začala. Cizí řeč ho neprodlužuje.
+    before: Talk,
     /// Přepis pořízený už během ticha, a po jak dlouhém tichu promluva končí.
     early: Option<Early>,
     /// Kolikrát se rozdělaná promluva už přepsala.
@@ -1062,6 +1159,7 @@ where
     fn new(write: T, ear: Ear, rate: u32, start: Instant, on: F) -> Self {
         Self {
             write,
+            print: Box::new(|_| None),
             ear,
             on,
             segments: Segmenter::new(rate),
@@ -1074,6 +1172,7 @@ where
             thought: None,
             called: None,
             talk: Talk::default(),
+            before: Talk::default(),
             early: None,
             spoken: None,
             tries: 0,
@@ -1106,6 +1205,7 @@ where
         self.was_speaking = speaking;
         if self.segments.is_active() && !was_active {
             self.since = at;
+            self.before = self.talk;
             self.echo = speaking;
             (self.early, self.tries) = (None, 0);
         }
@@ -1133,7 +1233,12 @@ where
                 .take()
                 .filter(|e| e.loud == self.segments.loud && e.pause < PAUSE);
             if self.ear.is_tuning() {
-                if !echo && !barged {
+                if !echo && !barged && self.ear.is_reading() {
+                    let print = (self.print)(&speech);
+                    if let Some(reading) = &mut *self.ear.0.reading.lock().unwrap() {
+                        reading.hear(print, Instant::now());
+                    }
+                } else if !echo && !barged {
                     let rate = self.segments.rate as u32;
                     let text = (self.write)(&speech);
                     self.ear
@@ -1154,12 +1259,13 @@ where
                 self.spoken = Some(Spoken {
                     ended,
                     written: begun.elapsed(),
+                    whose: None,
                 });
             }
             if heard.is_none() && !echo {
                 self.stubborn = Some(at + STUBBORN);
             }
-            if heard.is_some_and(|(text, named)| !self.take(text, named, at)) {
+            if heard.is_some_and(|said| !self.take(said, at)) {
                 return false;
             }
             if self.thought.is_none() {
@@ -1245,7 +1351,19 @@ where
             || self.ear.0.expecting.load(Ordering::Relaxed)
     }
 
-    /// Co Luně z promluvy patří a jestli zaznělo její jméno.
+    /// Komu patří hlas v promluvě. `None`, když se nemá poznávat.
+    fn whose(&mut self, speech: &[f32]) -> Option<Whose> {
+        if !self.ear.0.recognises.load(Ordering::Relaxed) {
+            return None;
+        }
+        let owner = self.ear.0.owner.lock().unwrap().clone()?;
+        let print = (self.print)(speech);
+        let judged = print.map_or((Whose::Unsure, 0.0), |p| owner.judge(&p));
+        *self.ear.0.judged.lock().unwrap() = Some(judged);
+        Some(judged.0)
+    }
+
+    /// Co Luně z promluvy patří.
     fn judge(
         &mut self,
         speech: &[f32],
@@ -1253,7 +1371,7 @@ where
         echo: bool,
         barged: bool,
         at: Instant,
-    ) -> Option<(String, bool)> {
+    ) -> Option<Said> {
         if self.ear.key_was_down(self.since) {
             // Rozdělanou větu uživatel dopoví s klávesou.
             self.thought = None;
@@ -1264,7 +1382,11 @@ where
         let listening = self.ear.is_open() || self.called.is_some() || self.thought.is_some();
         let asking = self.ear.0.asking.load(Ordering::Relaxed);
         if is_hiss(speech, self.segments.rate as u32, mine.wide_hiss) {
-            return (listening && !echo && !asking).then(|| ("Pšt.".into(), false));
+            return (listening && !echo && !asking).then(|| Said {
+                text: "Pšt.".into(),
+                named: false,
+                whose: None,
+            });
         }
         let text = match early {
             Some(text) => text,
@@ -1272,12 +1394,35 @@ where
         };
         if let Some(rest) = addressed(&text) {
             self.talk.start(at);
-            return Some((rest, true));
+            let whose = self.whose(speech).map(|w| self.ear.settle(w, at));
+            return Some(Said {
+                text: rest,
+                named: true,
+                whose,
+            });
         }
         // Vlastní hlas z reproduktorů nesmí nic povolit ani odpovědět.
         let own = echo || barged && is_own_voice(&text, &self.ear.0.stage.said());
         if !own && (self.is_expected() || self.ear.is_open() && !is_murmur(&text)) {
-            return Some((text, false));
+            let whose = self.whose(speech);
+            // Kdo Lunu oslovil, smí větu i dopovědět. Zmlknout a neudělat něco jde vždycky.
+            let begun = self.thought.as_ref().map(|t| t.whose);
+            let theirs = self.called.is_some() || begun == Some(Some(Whose::Other));
+            let harmless = is_goodbye(&text) || is_hush(&text);
+            // Na souhlas cizím hlasem Luna odpoví, že ho nebere.
+            let reply = asking && (crate::assistant::is_consent(&text) || is_negated(&text));
+            if whose == Some(Whose::Other) && !(theirs || harmless || reply) {
+                self.talk = self.before;
+                if self.verbose {
+                    println!("  (cizí hlas: {text})");
+                }
+                return None;
+            }
+            return Some(Said {
+                text,
+                named: false,
+                whose: whose.map(|w| self.ear.settle(w, at)),
+            });
         }
         if self.verbose {
             println!("  (nechává být: {text})");
@@ -1286,7 +1431,8 @@ where
     }
 
     /// Připojí větu k rozdělané myšlence, nebo ji rovnou předá.
-    fn take(&mut self, text: String, named: bool, at: Instant) -> bool {
+    fn take(&mut self, said: Said, at: Instant) -> bool {
+        let Said { text, named, whose } = said;
         let wait = Duration::from_millis(self.ear.0.wait.load(Ordering::Relaxed));
         if let Some(thought) = &mut self.thought
             && (text.is_empty() || is_murmur(&text))
@@ -1308,12 +1454,20 @@ where
         if begun.is_none() && !(self.on)(Voice::KeyDown) {
             return false;
         }
-        let (text, named) = match begun {
-            Some(begun) => (join(&begun.text, &text), begun.named),
-            None => (text, named),
+        let (text, named, whose) = match begun {
+            Some(begun) => {
+                let whose = begun.whose.zip(whose).map(|(a, b)| a.min(b));
+                (join(&begun.text, &text), begun.named, whose)
+            }
+            None => (text, named, whose),
         };
         let due = at + wait_after(&text, wait);
-        let thought = Thought { text, named, due };
+        let thought = Thought {
+            text,
+            named,
+            due,
+            whose,
+        };
         if due > at && !goodbye {
             self.thought = Some(thought);
             return true;
@@ -1322,7 +1476,8 @@ where
     }
 
     fn say(&mut self, thought: Thought) -> bool {
-        *self.ear.0.spoken.lock().unwrap() = self.spoken.take();
+        let whose = thought.whose;
+        *self.ear.0.spoken.lock().unwrap() = self.spoken.take().map(|s| Spoken { whose, ..s });
         (self.on)(if thought.named {
             Voice::Text(thought.text)
         } else {
@@ -1369,6 +1524,33 @@ fn writer(hex: Hex, rate: u32) -> impl FnMut(&[f32]) -> Option<String> {
     }
 }
 
+/// Otisk hlasu. Model se načte, až když je poprvé potřeba.
+fn printer(store: Store, rate: u32) -> impl FnMut(&[f32]) -> Option<Print> {
+    let mut model: Option<Model> = None;
+    let mut last_error = String::new();
+    move |speech| {
+        let mut print = || {
+            if model.is_none() {
+                let s = store.get();
+                let file = voiceprint::model_file(&s.poznat_hlas_model, &s.mistni_model_soubor);
+                model = Some(Model::load(&file, &s.voice_dir())?);
+            }
+            model.as_mut().unwrap().print(speech, rate)
+        };
+        match print() {
+            Ok(print) => print,
+            Err(e) => {
+                let error = format!("{e:#}");
+                if error != last_error {
+                    crate::problem!("poznávání hlasu: {error}");
+                    last_error = error;
+                }
+                None
+            }
+        }
+    }
+}
+
 /// Co by poslech udělal s nahrávkou. Pro vyzkoušení bez mikrofonu.
 pub fn replay(hex: Hex, samples: &[f32], rate: u32, on: impl FnMut(Voice) -> bool) {
     let (ear, settings) = (Ear::default(), Settings::default());
@@ -1403,6 +1585,7 @@ pub fn listen(hex: &Hex, store: &Store, ear: &Ear, mut on: impl FnMut(Voice) -> 
                     let write = writer(hex.clone(), rate);
                     let mut listener =
                         Listener::new(write, ear.clone(), rate, Instant::now(), &mut on);
+                    listener.print = Box::new(printer(store.clone(), rate));
                     // Kanál se zavře, když mikrofon zmizí.
                     while store.get().poslouchat_osloveni {
                         match sound.recv_timeout(Duration::from_secs(3)) {
@@ -1436,6 +1619,20 @@ pub fn listen(hex: &Hex, store: &Store, ear: &Ear, mut on: impl FnMut(Voice) -> 
 
 /// Uloží, co se naučilo dokončené doladění. Vypnuté okno ho ukončí po chvíli ticha.
 fn tuned(store: &Store, ear: &Ear) {
+    let known = store.get().poznat_hlas;
+    ear.0.recognises.store(known, Ordering::Relaxed);
+    if let Some(reading) = ear.reading() {
+        if store.is_anonymous() || reading.is_abandoned(Instant::now()) {
+            ear.stop_reading();
+        } else if let Some(owner) = reading.owner() {
+            ear.stop_reading();
+            ear.recognise(Some(owner.clone()));
+            *ear.0.fresh.lock().unwrap() = Some(owner);
+            if let Err(e) = store.change(|s| s.poznat_hlas = true) {
+                crate::problem!("poznávání hlasu nejde zapnout: {e:#}");
+            }
+        }
+    }
     ear.change_tuning(|t| t.expire(Instant::now()));
     if store.is_anonymous() {
         return;
@@ -1632,6 +1829,8 @@ mod tests {
         sentences: Arc<Mutex<VecDeque<&'static str>>>,
         clock: Instant,
         heard: Arc<Mutex<Vec<String>>>,
+        /// Podobnost hlasu a délka řeči v další větě.
+        voice: Arc<Mutex<(f32, f32)>>,
         feed: Feed,
     }
 
@@ -1667,6 +1866,12 @@ mod tests {
             };
             let clock = Instant::now();
             let mut listener = Listener::new(write, ear.clone(), 16000, clock, on);
+            let voice = Arc::new(Mutex::new((1.0, 3.0)));
+            let speaker = Arc::clone(&voice);
+            listener.print = Box::new(move |_| {
+                let (alike, seconds) = *speaker.lock().unwrap();
+                Some(voiceprint::sample(alike, seconds).1)
+            });
             let now = Situation {
                 patience: 30,
                 wait: Duration::from_secs(1),
@@ -1680,6 +1885,7 @@ mod tests {
                 sentences,
                 clock,
                 heard,
+                voice,
                 feed: Box::new(move |samples, at| listener.feed(samples, at)),
             }
         }
@@ -1689,6 +1895,15 @@ mod tests {
                 self.clock += Duration::from_millis(10);
                 assert!((self.feed)(part, self.clock));
             }
+        }
+
+        /// Řekne větu tímhle hlasem a vrátí, co se dostalo k Luně a komu to připsala.
+        fn says(&mut self, alike: f32, seconds: f32) -> (Vec<String>, Option<Whose>) {
+            *self.voice.lock().unwrap() = (alike, seconds);
+            self.sound(1.0, 0.1);
+            self.sound(1.0, 0.0005);
+            let whose = self.ear.take_spoken().and_then(|s| s.whose);
+            (self.heard(), whose)
         }
 
         fn heard(&self) -> Vec<String> {
@@ -1702,6 +1917,95 @@ mod tests {
             (self.now.speaking, self.now.busy) = (true, true);
             self.ear.update(self.now);
         }
+    }
+
+    const ME: f32 = 0.85;
+    const TV: f32 = 0.1;
+
+    fn with_owner(sentences: &[&'static str]) -> Room {
+        let mut room = Room::new(sentences);
+        room.ear.recognise(Some(voiceprint::sample(1.0, 1.0).0));
+        room.ear.0.recognises.store(true, Ordering::Relaxed);
+        room.sound(1.0, 0.0005);
+        room
+    }
+
+    #[test]
+    fn strangers_need_the_name() {
+        let mut room = with_owner(&[
+            "Luno, zesil zvuk.",
+            "Zavři okno.",
+            "Ztlum zvuk.",
+            "Luno, kolik je hodin?",
+            "Zavři okno.",
+            "Další písničku.",
+            "Stačí.",
+        ]);
+        let heard = |text: &str| vec!["ticho".to_string(), text.to_string()];
+        let owner = Some(Whose::Owner);
+        assert_eq!(room.says(ME, 2.0), (heard("povel: zesil zvuk"), owner));
+        assert_eq!(room.says(TV, 3.0), (vec![], None));
+        // Krátká věta se neposoudí, patří tomu, kdo mluvil naposledy.
+        assert_eq!(room.says(TV, 0.5), (heard("dál: Ztlum zvuk."), owner));
+        let other = Some(Whose::Other);
+        assert_eq!(room.says(TV, 3.0), (heard("povel: kolik je hodin?"), other));
+        assert_eq!(room.says(TV, 3.0), (vec![], None));
+        assert_eq!(room.says(ME, 0.5).1, Some(Whose::Unsure));
+        // Konec rozhovoru smí říct kdokoli.
+        assert_eq!(room.says(TV, 3.0).0, heard("dál: Stačí."));
+        assert!(!room.ear.is_open());
+    }
+
+    #[test]
+    fn television_does_not_keep_the_talk_open() {
+        let mut sentences = vec!["Luno, zesil zvuk."];
+        sentences.extend(["Dobrý večer, začínají zprávy."; 7]);
+        let mut room = with_owner(&sentences);
+        room.says(ME, 2.0);
+        assert!(room.ear.is_open());
+        for _ in 0..7 {
+            room.says(TV, 3.0);
+            room.sound(3.0, 0.0005);
+        }
+        assert!(!room.ear.is_open());
+    }
+
+    #[test]
+    fn stranger_cannot_consent_quietly() {
+        let mut room = with_owner(&["Ano.", "Otevři Discord.", "Ne.", "Ano.", "Ano, prosím."]);
+        (room.now.asking, room.now.expecting) = (true, true);
+        room.ear.update(room.now);
+        assert_eq!(room.says(TV, 2.0).1, Some(Whose::Other));
+        assert!(room.says(TV, 2.0).0.is_empty());
+        assert_eq!(room.says(TV, 2.0).0, ["ticho", "dál: Ne."]);
+        // Klávesu drží jen ten, kdo u počítače sedí.
+        room.ear.key(true);
+        room.ear.key(false);
+        room.sound(1.0, 0.0005);
+        assert_eq!(room.says(ME, 0.4).1, Some(Whose::Owner));
+        // Bez zapnutého poznávání se neposuzuje nic.
+        room.ear.0.recognises.store(false, Ordering::Relaxed);
+        assert_eq!(
+            room.says(TV, 2.0),
+            (vec!["ticho".into(), "dál: Ano, prosím.".into()], None)
+        );
+    }
+
+    #[test]
+    fn reading_makes_the_voiceprint() {
+        let mut room = with_owner(&["Luno, zesil zvuk."]);
+        room.ear.recognise(None);
+        room.ear.read();
+        assert!(room.says(ME, 0.5).0.is_empty());
+        assert!(!room.ear.reading().unwrap().trouble.is_empty());
+        let store = Store::in_memory();
+        for _ in 0..Reading::total() {
+            assert!(room.says(ME, 3.0).0.is_empty());
+            tuned(&store, &room.ear);
+        }
+        assert!(room.ear.reading().is_none() && room.ear.knows_owner());
+        assert!(room.ear.take_fresh_owner().is_some() && store.get().poznat_hlas);
+        assert_eq!(room.says(ME, 3.0).0, ["ticho", "povel: zesil zvuk"]);
     }
 
     #[test]
@@ -2192,5 +2496,75 @@ mod tests {
         ear.key(false);
         assert!(ear.key_was_down(start));
         assert!(!ear.key_was_down(Instant::now() + Duration::from_secs(1)));
+    }
+
+    /// Celá cesta s Hexem i modelem. `LUNA_HLASY`: nahrávky jako u `voiceprint::voices_differ`,
+    /// první věta `LUNA_ZACATEK` musí Lunu oslovit hlasem `LUNA_KDO`.
+    #[test]
+    #[ignore = "potřebuje Hex, model a nahrávky"]
+    fn only_the_owner_talks_without_the_name() {
+        let var = |name| std::env::var(name).unwrap();
+        let (dir, who) = (PathBuf::from(var("LUNA_HLASY")), var("LUNA_KDO"));
+        let store = Store::in_memory();
+        store
+            .change(|s| {
+                s.poznat_hlas_model =
+                    "E:/Jarvis/hlas-uzivatele/wespeaker_en_voxceleb_resnet34_LM.onnx".into();
+                s.hlas_slozka = "E:/Jarvis/hlasy/supertonic-3".into();
+            })
+            .unwrap();
+        let ear = Ear::default();
+        ear.update(Situation {
+            patience: 60,
+            ..Situation::default()
+        });
+        let (sentence, rate) = voiceprint::recording(&dir.join(format!("{who}_z_0.wav")));
+        let start = Instant::now();
+        let on = |voice| {
+            if let Voice::Text(text) | Voice::More(text) = voice {
+                println!("  slyší: {text}");
+            }
+            true
+        };
+        let mut listener =
+            Listener::new(writer(Hex::new(None), rate), ear.clone(), rate, start, on);
+        listener.print = Box::new(printer(store.clone(), rate));
+        listener.verbose = true;
+        let mut clock = start;
+        let mut play = |sound: &[f32]| {
+            let silence = vec![0.0; rate as usize * 12 / 10];
+            for part in sound
+                .iter()
+                .chain(&silence)
+                .copied()
+                .collect::<Vec<_>>()
+                .chunks(441)
+            {
+                clock += Duration::from_millis(10);
+                listener.feed(part, clock);
+            }
+        };
+        ear.read();
+        play(&sentence);
+        for n in 1..Reading::total() {
+            play(&voiceprint::recording(&dir.join(format!("{who}_z_{n}.wav"))).0);
+        }
+        tuned(&store, &ear);
+        assert!(ear.knows_owner());
+        ear.0.recognises.store(true, Ordering::Relaxed);
+        play(&voiceprint::recording(&PathBuf::from(var("LUNA_ZACATEK"))).0);
+        for (voice, file) in [
+            ("F3", "3_0r"),
+            (&who, "2_1p"),
+            ("M1", "5_0p"),
+            ("F1", "3_1p"),
+            (&who, "1_2p"),
+            ("M4", "2_0p"),
+            (&who, "3_1r"),
+        ] {
+            println!("{voice} {file}");
+            play(&voiceprint::recording(&dir.join(format!("{voice}_{file}.wav"))).0);
+            println!("  {:?}", ear.last_judged());
+        }
     }
 }

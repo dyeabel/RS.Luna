@@ -444,6 +444,14 @@ impl Db {
         Ok(())
     }
 
+    /// Smaže seznam tak, aby po něm nezůstalo nic ani v pomocném souboru.
+    pub fn erase(&self, name: &str) -> Result<()> {
+        let db = self.db.lock().unwrap();
+        db.execute("DELETE FROM lists WHERE name = ?1", [name])?;
+        db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+        Ok(())
+    }
+
     /// Smaže záznam. Připomínky a časovače nechá být.
     pub fn clear(&self) -> Result<()> {
         let db = self.db.lock().unwrap();

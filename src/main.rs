@@ -468,6 +468,7 @@ fn assistant(args: Assist) -> Result<()> {
     };
     // Vstup se ověří dřív, než se objeví HUD, který by tvrdil, že je Luna připravená.
     let ear = Ear::new(speaker.as_ref().map(Speaker::stage).unwrap_or_default());
+    ear.recognise(tools.db.load(luna::voiceprint::LIST)?.pop());
     let hex_path = args.hex.clone();
     let phones = Phones::open(&args.data)?;
     let voice = speaker.as_ref().map(Speaker::narrator);

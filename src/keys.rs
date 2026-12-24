@@ -122,6 +122,16 @@ pub fn parse_chord(text: &str) -> Result<Vec<Key>> {
     Ok(keys)
 }
 
+/// Jak se klávesa jmenuje česky.
+pub fn key_name(key: &str) -> &str {
+    match key {
+        "RCtrl" => "Pravý Ctrl",
+        "RShift" => "Pravý Shift",
+        "ScrollLock" => "Scroll Lock",
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

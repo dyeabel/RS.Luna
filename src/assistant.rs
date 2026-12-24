@@ -59,11 +59,13 @@ use crate::{
     terminal::{self, Said},
     tools::{Action, NOT_SAVED, Target, Tools},
     undo::{Change, Step},
+    voiceprint::Whose,
     wake::{self, Ear, Situation},
     watch::Object,
     week, when,
 };
 
+pub(crate) use decide::is_consent;
 use decide::*;
 pub use entry::{read_lines, read_voice};
 
@@ -304,6 +306,7 @@ impl Assistant {
                         let by_key = self.released.take().map(|ended| Spoken {
                             ended,
                             written: ended.elapsed(),
+                            whose: None,
                         });
                         self.spoken = by_key.or(by_ear);
                         // „Luno, …“ zůstává povelem, odpověď na otázku odpovědí.
@@ -318,6 +321,9 @@ impl Assistant {
                         }
                         self.feed.push(Kind::User, &text);
                         self.switch_to(None).await;
+                        if self.is_doubtful(&text) {
+                            continue;
+                        }
                         if let Some(text) = self.continued(text, follows) {
                             self.hear(&text).await;
                         }
@@ -325,6 +331,7 @@ impl Assistant {
                     Some(Input::Voice(Voice::Silence)) => self.settle(),
                     Some(Input::Voice(Voice::Failed(e))) => self.fail(&e),
                     Some(Input::Line(text)) => {
+                        self.ear.vouch();
                         self.feed.push(Kind::User, &text);
                         self.switch_to(None).await;
                         self.hear(&text).await;

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     clock::{DAY, Now},
     db::Db,
+    voiceprint::Whose,
 };
 
 const LIST: &str = "tempo";
@@ -64,6 +65,8 @@ impl Turn {
 pub struct Spoken {
     pub ended: Instant,
     pub written: Duration,
+    /// Komu věta patří. `None`, když se hlas nepoznává nebo uživatel držel klávesu.
+    pub whose: Option<Whose>,
 }
 
 /// Právě vyřizovaná věta.
@@ -273,7 +276,14 @@ mod tests {
         let ended = Instant::now();
         let after = |ms| ended + Duration::from_millis(ms);
         let written = Duration::from_millis(300);
-        let running = Running::new(Some(Spoken { ended, written }), after(800));
+        let running = Running::new(
+            Some(Spoken {
+                ended,
+                written,
+                whose: None,
+            }),
+            after(800),
+        );
         let turn = running.done(Who::Mistni, after(1200), Some(after(1350)));
         let voiced = Voiced {
             ticho: 500,

@@ -80,6 +80,17 @@ nenačte, mluví Jakub.
   která omezuje některá použití. V repozitáři není. Výpočet vychází z ukázky
   výrobce pod licencí MIT.
 
+## Poznání hlasu
+
+[Nepovinné](pouzivani.md#poznání-vašeho-hlasu). Stáhněte
+[wespeaker_en_voxceleb_resnet34_LM.onnx](https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx)
+(27 MB) do složky `hlas-uzivatele` vedle složky s místním modelem, nebo cestu k souboru zapište
+do `poznat_hlas_model` v `data/nastaveni.toml`. Počítá ho stejný `onnxruntime.dll` jako
+[hlas Supertonic](#hlas), musí tedy být ve složce s hlasy.
+
+- Model je z projektu [WeSpeaker](https://github.com/wenet-e2e/wespeaker), licence CC BY 4.0.
+  V repozitáři není. Běží na procesoru.
+
 ## Nastavení
 
 Klikněte na **ikonu Luny u hodin** (může být schovaná pod šipkou) a v okně zvolte

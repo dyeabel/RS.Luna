@@ -253,6 +253,41 @@ async fn only_a_spoken_yes_is_consent() {
     }
 }
 
+#[tokio::test]
+async fn consent_needs_the_voice_of_the_user() {
+    let s = start("cizi-souhlas");
+    let _ = s.tools.memory.remember("Pes je Rex", &[]);
+    s.api.push_message_stream(forget());
+    s.api
+        .push_message_stream(BetaMessage::mock("Jak si přejete."));
+    s.say("zapomeň na psa");
+    s.wait_for(State::Confirm).await;
+    for whose in [Whose::Other, Whose::Unsure] {
+        s.ear.hears(whose);
+        s.say("ano");
+        s.wait_for_state_text(State::Confirm, "nepoznala").await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(s.tools.memory.facts().unwrap().len(), 1);
+    }
+    // Otázka platí dál a delší věta uživatele ji potvrdí.
+    s.ear.hears(Whose::Owner);
+    s.say("Ano, Luno, prosím, udělej to.");
+    s.wait_for(State::Done).await;
+    assert!(s.tools.memory.facts().unwrap().is_empty());
+    // Odmítnout smí kdokoli.
+    let _ = s.tools.memory.remember("Pes je Rex", &[]);
+    s.api.push_message_stream(forget());
+    s.api
+        .push_message_stream(BetaMessage::mock("Jak si přejete."));
+    s.say("zapomeň na psa");
+    s.wait_for(State::Confirm).await;
+    s.ear.hears(Whose::Other);
+    s.say("ne");
+    s.wait_for(State::Done).await;
+    assert_eq!(s.tools.memory.facts().unwrap().len(), 1);
+    s.end().await;
+}
+
 /// Počká na zprávu daného druhu.
 async fn told(
     events: &mut tokio::sync::broadcast::Receiver<Option<serde_json::Value>>,

@@ -65,11 +65,16 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
 - **Zvuk** počítač neopouští. Úryvek k přepisu je v dočasné složce a hned se smaže.
   Platí to i pro doladění na váš hlas: v `data/nastaveni.toml` zůstane jen dvojice jako „vuno“ =
   „Luno“. Naučit se jde pouze jméno a slova na konec rozhovoru, nikdy souhlas ani povel.
+- **Otisk vašeho hlasu**, pokud si [poznávání](pouzivani.md#poznání-vašeho-hlasu) zapnete, je 256
+  čísel v zašifrované databázi. Zvuk ani věty se z něj složit nedají a počítač neopouští. Smažete
+  ho v nastavení, ze záloh zmizí, až je nahradí novější.
 - **Claude dostane vždy** text věty, dosavadní rozhovor, související fakta z paměti a název
   hry v popředí, pokud má profil.
 - **Claude dostane, když si o to řekne,** poznámky, připomínky, části záznamu, vybavení
   počítače a názvy otevřených programů (titulky oken ne).
-- **Svolení dáváte jen vy**, hlasem, psaním nebo tlačítkem v okně. Luna do svého okna
+- **Svolení dáváte jen vy**, hlasem, psaním nebo tlačítkem v okně. Bez poznávání hlasu ale Luna
+  vezme „ano“ od kohokoli v místnosti. I s ním je to pojistka proti omylu, ne zámek: krátké „ano“
+  přičte tomu, kdo mluvil před ním. Luna do svého okna
   klikat ani psát neumí, takže si nic neodsouhlasí sama.
 - **Jen s vaším svolením** dostane obsah okna, terminálu nebo schránky, přílohu z telefonu a výstup příkazu.
 - **Spárovaný telefon** dostane odpovědi a připomínky, šifrovaně a jen v domácí síti.

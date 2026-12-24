@@ -3,6 +3,36 @@
 use super::*;
 
 impl Assistant {
+    /// Povoluje větou něco někdo, v kom Luna uživatele nepoznala? Otázka pak platí dál.
+    pub(super) fn is_doubtful(&mut self, text: &str) -> bool {
+        let whose = match self.spoken.and_then(|s| s.whose) {
+            None | Some(Whose::Owner) => return false,
+            Some(whose) => whose,
+        };
+        let asked = self.waiting.is_some() || self.game_question.is_some();
+        let allows = asked && is_consent(text) || !asked && self.tools.is_dialog_reply(text);
+        if !allows {
+            return false;
+        }
+        self.tools.db.record("uživatel", text);
+        if let Some((_, until)) = &mut self.game_question {
+            *until = Instant::now() + Reply::CONFIRM_WINDOW;
+        }
+        let key = crate::keys::key_name(&self.store.get().klavesa).to_string();
+        self.speak(&match whose {
+            Whose::Other => format!(
+                "Tohle smíte povolit jen vy a hlas mi nesedí. \
+                 Jestli jste to vy, podržte {key} a řekněte to znovu."
+            ),
+            _ if asked => "Z krátkého slova vás po hlase nepoznám. \
+                           Řekněte prosím: Ano, Luno, prosím, udělej to."
+                .to_string(),
+            _ => "Z krátkého slova vás po hlase nepoznám. Řekněte to prosím celou větou.".into(),
+        });
+        self.hud.set(State::Confirm, "nepoznala jsem váš hlas");
+        true
+    }
+
     pub(super) async fn hear(&mut self, text: &str) {
         let (spoken, started) = (self.spoken.take(), Instant::now());
         if text.trim().is_empty() {

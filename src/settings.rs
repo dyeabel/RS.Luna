@@ -143,6 +143,8 @@ pub struct Settings {
     pub telefon: bool,
     pub telefon_port: u16,
     pub telefon_adresa: Ipv4Addr,
+    pub poznat_hlas: bool,
+    pub poznat_hlas_model: String,
     pub pst_sirsi: bool,
     /// Přepisy, které u hlasu uživatele znamenají něco jiného. V souboru je to tabulka,
     /// proto musí zůstat poslední.
@@ -194,6 +196,8 @@ impl Default for Settings {
             telefon: false,
             telefon_port: 47800,
             telefon_adresa: Ipv4Addr::UNSPECIFIED,
+            poznat_hlas: false,
+            poznat_hlas_model: String::new(),
             pst_sirsi: false,
             muj_hlas: BTreeMap::new(),
         }
@@ -379,6 +383,11 @@ telefon_port = {}
 # Adresa síťové karty, na které Luna telefon čeká. 0.0.0.0 jsou všechny
 telefon_adresa = {}
 
+# Bez oslovení reagovat jen na váš hlas a od cizího nebrat souhlas. Hlas Luně ukážete v okně, záložka Nastavení
+poznat_hlas = {}
+# Model na poznávání hlasu (wespeaker_….onnx), prázdné = hledat ve složce hlas-uzivatele vedle místního modelu
+poznat_hlas_model = {}
+
 # Doladění na váš hlas z okna Luny: jak Hex slova přepsal a co jste opravdu řekl
 pst_sirsi = {}
 [muj_hlas]
@@ -424,6 +433,8 @@ pst_sirsi = {}
             self.telefon,
             self.telefon_port,
             text(&self.telefon_adresa.to_string()),
+            self.poznat_hlas,
+            text(&self.poznat_hlas_model),
             self.pst_sirsi,
             self.muj_hlas
                 .iter()

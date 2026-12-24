@@ -816,6 +816,17 @@ impl Tools {
         reply
     }
 
+    /// Je to odpověď na otázku zavírané aplikace? Nic tím neodpoví.
+    pub fn is_dialog_reply(&self, text: &str) -> bool {
+        let pending = self.dialog.lock().unwrap();
+        pending.as_ref().is_some_and(|(dialog, at, fresh)| {
+            at.elapsed() < TOPIC
+                && dialog
+                    .reply(text, *fresh && at.elapsed() < ANSWER_IN)
+                    .is_some()
+        })
+    }
+
     /// Na otázku zavírané aplikace už odpověď nepřijde, okno zůstane otevřené.
     pub fn forget_dialog(&self) {
         *self.dialog.lock().unwrap() = None;

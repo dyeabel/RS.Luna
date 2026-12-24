@@ -83,21 +83,26 @@ fn tensor<T: ort::value::PrimitiveTensorElementType + std::fmt::Debug + Clone + 
     Tensor::from_array((shape.to_vec(), data)).map_err(|e| anyhow!("{e}"))
 }
 
+/// Knihovna, která počítá modely ONNX. Leží ve složce s hlasy.
+pub fn environment(dir: &Path) -> Result<ort::environment::Environment> {
+    let library = dir.join(if cfg!(windows) {
+        "onnxruntime.dll"
+    } else {
+        "libonnxruntime.so"
+    });
+    ensure!(library.is_file(), "chybí {}", library.display());
+    ort::init_from(&library)
+        .map_err(|e| anyhow!("{e}"))?
+        // Sestavení od Microsoftu jinak hlásí údaje o použití.
+        .with_telemetry(false)
+        .build()
+        .map_err(|e| anyhow!("{e}"))
+}
+
 impl Supertonic {
     /// Ve složce jsou `onnx`, `voice_styles` a `onnxruntime.dll`.
     pub fn load(dir: &Path) -> Result<Self> {
-        let library = dir.join(if cfg!(windows) {
-            "onnxruntime.dll"
-        } else {
-            "libonnxruntime.so"
-        });
-        ensure!(library.is_file(), "chybí {}", library.display());
-        let environment = ort::init_from(&library)
-            .map_err(|e| anyhow!("{e}"))?
-            // Sestavení od Microsoftu jinak hlásí údaje o použití.
-            .with_telemetry(false)
-            .build()
-            .map_err(|e| anyhow!("{e}"))?;
+        let environment = environment(dir)?;
         let session = |name: &str| -> Result<Session> {
             let path = dir.join("onnx").join(name);
             Session::builder(&environment)

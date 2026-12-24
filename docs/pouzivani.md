@@ -48,6 +48,26 @@ doladění skončí samo.
 Naučená slova jsou vypsaná pod tlačítkem a každé jde zapomenout. Obyčejná slova („ano“, „lano“,
 „vlna“) se nenaučí. V anonymním režimu doladění nejde spustit.
 
+### Poznání vašeho hlasu
+
+Aby Luna uprostřed rozhovoru nereagovala na televizi nebo na někoho v místnosti, může se naučit
+váš hlas. Potřebuje k tomu [malý model](instalace.md#poznání-hlasu). V **Nastavení → Poznat můj
+hlas** dejte **Začít** a přečtěte šest vět. Pak platí:
+
+| Kdo mluví | „Luno, …“ | Bez oslovení | Souhlas („ano“, „potvrzuji“) |
+|---|---|---|---|
+| vy | ano | ano | ano |
+| někdo jiný | ano | ne | ne, Luna to řekne |
+
+- **Krátké slovo** hlas neprozradí. „Ano“ proto Luna přičte tomu, kdo mluvil v předchozí delší
+  větě. Když neví, požádá o delší: „Ano, Luno, prosím, udělej to.“
+- **Klávesy, okna a telefonu** se to netýká, tam platí vše jako dřív. Držte klávesu i tehdy, když
+  vás Luna kvůli nachlazení nepozná.
+- Zmlknout, skončit nebo něco neudělat smí Luně říct kdokoli.
+- Pod přepínačem vidíte, komu připsala poslední větu. Když se plete, přečtěte věty znovu,
+  třeba po výměně mikrofonu.
+- **Není to zámek.** Nahrávku nebo napodobeninu vašeho hlasu nerozezná.
+
 ## Okno Luny
 
 Otevře se po spuštění a kliknutím na ikonu u hodin. Křížek ho jen schová, Luna běží dál.

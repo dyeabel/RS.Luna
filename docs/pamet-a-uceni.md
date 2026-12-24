@@ -93,5 +93,6 @@ shrne místní model. Claude z toho nedostane nic. První ráno v novém týdnu 
 - „Zapamatuj si“, poznámky a nové připomínky odmítne. Časovač běží, ale restart
   nepřežije, a ani jeho zazvonění se nikam nezapíše. Oznámení Windows se neposílají.
 - Hlas s podrženou klávesou nahrává Luna sama, protože Hex by si větu nechal v historii.
+- Otisk hlasu se pořídit nedá. Dřív pořízený dál platí.
 - Co už bylo uložené dřív, zůstává a Luna to dál používá.
 - Těžší otázky dál odcházejí Claudovi. Počítá se jen jejich cena.

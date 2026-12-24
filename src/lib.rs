@@ -76,6 +76,7 @@ pub mod tuning;
 pub mod uia;
 pub mod undo;
 pub mod vault;
+pub mod voiceprint;
 pub mod wake;
 pub mod watch;
 pub mod watchdog;

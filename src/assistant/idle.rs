@@ -80,6 +80,11 @@ impl Assistant {
                     }
                 });
             }
+            if let Some(owner) = self.ear.take_fresh_owner()
+                && let Err(e) = self.tools.db.save(crate::voiceprint::LIST, &[owner])
+            {
+                crate::problem!("otisk hlasu nejde uložit: {e:#}");
+            }
             self.run_routine().await;
             self.watch_dictation();
             self.greet();

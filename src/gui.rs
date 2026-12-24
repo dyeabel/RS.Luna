@@ -21,6 +21,7 @@ use crate::{
     feed::{Entry, Feed, Kind, Question},
     games::Games,
     hud::{Hud, State},
+    keys::key_name,
     pace::seconds,
     phone::Server,
     problem,
@@ -30,6 +31,7 @@ use crate::{
     spending::{Spending, decimal},
     tools::Tools,
     tuning::{Heard, Mine, Tuning},
+    voiceprint::{self, Reading, Whose},
     wake::Ear,
     when::{self, Repeat},
 };
@@ -582,6 +584,7 @@ impl App {
             );
         });
         tuning(ui, &self.parts, s);
+        recognition(ui, &self.parts, s);
         let mut try_voice = false;
         card(ui, "Hlas", |ui| {
             toggle(ui, &mut s.hlas, "Odpovídat nahlas", "");
@@ -1204,15 +1207,6 @@ pub fn open_file(store: &Store) {
     }
 }
 
-fn key_name(key: &str) -> &str {
-    match key {
-        "RCtrl" => "Pravý Ctrl",
-        "RShift" => "Pravý Shift",
-        "ScrollLock" => "Scroll Lock",
-        other => other,
-    }
-}
-
 fn voice_name(voice: &str) -> String {
     match voice.as_bytes() {
         [b'M', _] => format!("Mužský {voice}"),
@@ -1266,6 +1260,7 @@ fn tuning(ui: &mut Ui, parts: &Parts, s: &Settings) {
             row(ui, "Naučit se, jak mluvíte", hint, |ui| {
                 let start = Button::new("Začít");
                 if ui.add_enabled(blocked.is_empty(), start).clicked() {
+                    ear.stop_reading();
                     ear.tune();
                 }
             });
@@ -1347,6 +1342,98 @@ fn tuning(ui: &mut Ui, parts: &Parts, s: &Settings) {
                 ear.change_tuning(Tuning::stop);
             }
         });
+    });
+}
+
+/// Poznávání hlasu uživatele.
+fn recognition(ui: &mut Ui, parts: &Parts, s: &mut Settings) {
+    let ear = &parts.ear;
+    card(ui, "Poznat můj hlas", |ui| {
+        if let Some(now) = ear.reading() {
+            let Some(wanted) = now.wanted() else {
+                ui.label("Ukládám otisk hlasu.");
+                return;
+            };
+            ui.label("Přečtěte nahlas, tak jak běžně mluvíte:");
+            ui.label(RichText::new(wanted).size(20.0));
+            if !now.trouble.is_empty() {
+                ui.label(RichText::new(now.trouble).color(WARN));
+            } else if now.silent() > Duration::from_secs(20) {
+                ui.label(RichText::new("Nic neslyším. Máte zapnutý správný mikrofon?").color(WARN));
+            }
+            let at = format!("Věta {} z {}.", now.at() + 1, Reading::total());
+            ui.label(RichText::new(at).color(DIM));
+            if ui.button("Ukončit").clicked() {
+                ear.stop_reading();
+            }
+            return;
+        }
+        let model = voiceprint::model_file(&s.poznat_hlas_model, &s.mistni_model_soubor);
+        let blocked = if !model.is_file() {
+            "Chybí model na poznávání hlasu. Kde ho vzít, je v návodu k instalaci."
+        } else if !s.poslouchat_osloveni {
+            "Nejdřív zapněte poslouchání na „Luno“."
+        } else if parts.store.is_anonymous() {
+            "V anonymním režimu se nic neukládá, nejdřív ho vypněte."
+        } else {
+            ""
+        };
+        let known = ear.knows_owner();
+        let hint = match (blocked, known) {
+            ("", false) => {
+                "Přečtete šest vět. Uloží se jen číselný otisk hlasu do zašifrované databáze, zvuk ne."
+            }
+            ("", true) => "Hodí se po výměně mikrofonu, nebo když vás Luna nepoznává.",
+            _ => blocked,
+        };
+        let name = if known {
+            "Přečíst věty znovu"
+        } else {
+            "Ukázat Luně svůj hlas"
+        };
+        row(ui, name, hint, |ui| {
+            if ui
+                .add_enabled(blocked.is_empty(), Button::new("Začít"))
+                .clicked()
+            {
+                ear.close_tuning();
+                ear.read();
+            }
+        });
+        if !known {
+            return;
+        }
+        toggle(
+            ui,
+            &mut s.poznat_hlas,
+            "Bez oslovení reagovat jen na mě",
+            "Cizí hlas musí říct „Luno“ a nic nepovolí. Není to zámek, nahrávku vašeho hlasu nerozezná.",
+        );
+        if s.poznat_hlas
+            && let Some((whose, alike)) = ear.last_judged()
+        {
+            let (text, color) = match whose {
+                Whose::Owner => ("váš hlas", ACCENT),
+                Whose::Unsure => ("moc krátká, nebo nejistá", DIM),
+                Whose::Other => ("cizí hlas", WARN),
+            };
+            let text = format!("Poslední věta: {text} (podobnost {:.0} %)", alike * 100.0);
+            ui.label(RichText::new(text).color(color));
+        }
+        row(
+            ui,
+            "Zapomenout můj hlas",
+            "Smaže otisk z databáze. Ze záloh zmizí, až je nahradí novější.",
+            |ui| {
+                if ui.button("Smazat").clicked() {
+                    ear.recognise(None);
+                    s.poznat_hlas = false;
+                    if let Err(e) = parts.tools.db.erase(voiceprint::LIST) {
+                        problem!("otisk hlasu nejde smazat: {e:#}");
+                    }
+                }
+            },
+        );
     });
 }
 
@@ -1647,6 +1734,18 @@ pub mod tests {
                 .unwrap();
             ear.close_tuning();
             shot("naucene");
+            // Čtení vět a hotový otisk hlasu.
+            let anything = std::env::current_exe().unwrap().display().to_string();
+            learned.change(|s| s.poznat_hlas_model = anything).unwrap();
+            let size = |height| ViewportCommand::InnerSize(egui::vec2(920.0, height));
+            ctx.send_viewport_cmd(size(1000.0));
+            ear.read();
+            shot("cteni");
+            ear.stop_reading();
+            ear.recognise(Some(voiceprint::sample(1.0, 1.0).0));
+            learned.change(|s| s.poznat_hlas = true).unwrap();
+            shot("poznat");
+            ctx.send_viewport_cmd(size(680.0));
             feed.settled();
             feed.clear();
             *remote.wanted.lock().unwrap() = Some(Tab::Talk);

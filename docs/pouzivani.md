@@ -1,0 +1,119 @@
+[← Zpět na úvod](../README.md)
+
+# Používání
+
+Jak s Jarvisem mluvit a co všechno mu můžete říct.
+
+## Oslovení „Jarvisi“
+
+Jarvis poslouchá výchozí mikrofon Windows. Co řeknete, přepíše Hex na tomto
+počítači. Věta mimo rozhovor se hned zahodí, nikam se neposílá ani neukládá.
+
+- **Rozhovor** začne oslovením a dál už jméno říkat nemusíte. Skončí po 30 s
+  ticha, slovy „dost“, „stačí“ nebo „to je vše“, nejpozději 10 minut po
+  posledním oslovení. Že trvá, ukazuje jasný zelený kroužek v rohu.
+- **V rozhovoru bere cokoli, co mikrofon zachytí**, i řeč jiných lidí nebo
+  televizi. Dobu ticha změníte nebo rozhovor vypnete v nabídce ikony
+  (`rozhovor_sekund`). Ve hře s profilem je oslovení potřeba vždy.
+- Na otázku Jarvise stačí odpovědět bez oslovení (u potvrzení do 30 s).
+- Poslech vypnete v nabídce ikony nebo přes
+  `poslouchat_osloveni = false`. Mikrofon se tím uvolní a zůstane klávesa.
+- Jméno zní nejlépe na začátku věty. „Hej Jarvisi“ a jméno na konci fungují
+  o něco hůř.
+- Co by slyšel v nahrávce, ukáže `cargo run --release -- usi soubor.wav`
+  (WAV, 16 bitů, mono).
+
+## Jak poznáte, že funguje
+
+V rohu obrazovky je malý ukazatel. Propouští kliknutí a nebere fokus.
+
+| Ukazatel | Vzhled | Stav |
+|---|---|---|
+| <img src="../assets/stav-ceka.png" height="12" alt=""> | slabý kroužek | připravený, čeká na oslovení |
+| <img src="../assets/stav-rozhovor.png" height="12" alt=""> | jasný zelený kroužek s tečkou | rozhovor trvá, mluvte bez oslovení |
+| <img src="../assets/stav-posloucha.png" height="36" alt=""> | zelená tečka, „Poslouchám“ | slyšel své jméno nebo držíte klávesu |
+| <img src="../assets/stav-premysli.png" height="36" alt=""> | točící se kruh, „Přemýšlím“ | přepis nebo čekání na odpověď, ukazuje, co slyšel |
+| <img src="../assets/stav-mluvi.png" height="36" alt=""> | modré sloupky, „Jarvis“ | mluví |
+| <img src="../assets/stav-potvrdit.png" height="36" alt=""> | oranžová tečka, „Potvrďte“ | čeká na „ano“ nebo „ne“, nejdéle 30 s |
+| <img src="../assets/stav-hotovo.png" height="36" alt=""> | zelená fajfka | hotovo |
+| <img src="../assets/stav-chyba.png" height="36" alt=""> | červený vykřičník | chyba s důvodem |
+
+Slovo „hra“, „místně“ nebo „Claude“ za stavem říká, kdo větu vyřídil.
+
+Přes hru v režimu výhradní celé obrazovky vidět není, v okně bez okrajů by být měl.
+
+## Povely
+
+| Pevné povely | Příklad |
+|---|---|
+| čas a datum | „kolik je hodin“, „kolikátého je“ |
+| hlasitost | „zesil“, „zeslab“, „vypni zvuk“, „zapni zvuk“ |
+| hudba | „pauza“, „pusť hudbu“, „další skladba“ |
+| aplikace z nabídky Start | „otevři Spotify“, „zavři ho“, „zavři Word a ulož to“, „otevři Word a Excel“ |
+| okna | „přepni na Word“, „minimalizuj okno“, „dej Word doleva a Excel doprava“, „ukaž plochu“ |
+| složky a soubory | „otevři stažené soubory“, „otevři ten excel s rozpočtem“ |
+| web a obrazovka | „otevři seznam.cz“, „najdi na webu…“, „udělej snímek obrazovky“, „zamkni počítač“ |
+| co je na obrazovce | „klikni na Přihlásit“, „posuň dolů“, „napiš do vyhledávání levný stůl“, „přečti mi tuhle stránku“ |
+| hlasitost jedné aplikace | „ztlum Spotify“, „zesil Chrome“ |
+| soukromí | „zapni anonymní režim“, „teď si nic neukládej“, „konec anonymního režimu“ |
+| počítač | „stav systému“, „kolik mám místa na disku“, „co mám otevřené“, „co mám za počítač“ |
+| schránka | „shrň mi text ve schránce“, „přelož označený text do angličtiny“, „oprav to“ |
+| pohled | „co vidíš?“, „co je to za chybu?“, „co je na tom obrázku?“ |
+| terminál | „spusť v terminálu git status“, „co je to za chybu v terminálu?“, „zastav to v terminálu“ |
+| den | „co mě dnes čeká“, „jaké bude počasí“, „kdo má zítra svátek“ |
+| úkoly | „přidej úkol zavolat účetní“, „jaké mám úkoly“, „odškrtni účetní“ |
+| povaha | „buď vtipnější“, „mluv stručně“, „mluv normálně“, „oslovuj mě šéfe“ |
+| časovač | „kolik zbývá“, „zruš časovač“ |
+| připomínky | „zítra v osm mi připomeň zubaře“, „jaké mám připomínky“, „zruš připomínku na zubaře“ |
+| co se dělo | „co jsme včera řešili“, „kdy jsem naposledy otevřel Spotify“ |
+| vypnutí a programy | „vypni počítač“, „restartuj počítač“, „odinstaluj Skype“ |
+| poznámky | „přečti poznámky“ |
+| rozhovor | „ticho“, „nová konverzace“, „kolik jsem utratil“, „co šlo přes Clauda“ |
+
+Místní model rozumí týmž akcím i jinými slovy a přidává časovač („dej mi vědět
+za dvacet minut“), poznámky („hoď do poznámek…“), výpočty a přesnou hlasitost.
+Poznámky jsou v `data/poznamky.txt`.
+
+S Claudem navíc delší rozhovor, hledání na webu, otevření stránky a příkazy
+PowerShellu.
+
+## Práce s textem a přehled dne
+
+- **Text** ze schránky nebo označený v okně zpracuje místní model. Překlad, oprava
+  a přepis se vrátí do schránky, shrnutí zazní nahlas. „Oprav to“ a „shrň to“
+  znamenají schránku jen na začátku rozhovoru, jinak mluví o předchozí odpovědi.
+  Text delší než asi 3500 znaků (shrnutí 7000) může po souhlasu převzít Claude.
+- Co správce hesel označil jako chráněné, Jarvis ze schránky nečte.
+- **Počasí** potřebuje město: „moje město je Brno“. Název a poloha města odchází službě
+  [Open-Meteo](https://open-meteo.com) (data CC BY 4.0, zdarma pro osobní použití).
+- **„Co mě dnes čeká“** nebo „dobré ráno“ řekne datum, svátek, počasí, připomínky a úkoly.
+  Jména v kalendáři jsou z Wikipedie, nejde o úřední seznam.
+
+## Připomínky
+
+Rozumí dnům, datům i opakování: „v pátek ve tři“, „24. prosince v osm“, „každý
+pracovní den v sedm“. Když čas chybí, zeptá se. Čas počítá program, ne model.
+
+- Připomínky i časovače přežijí restart. Co mezitím prošlo, ohlásí Jarvis po
+  spuštění. **Vypnutý nebo uspaný počítač neprobudí.**
+- Ohlášená připomínka zůstane i v oznámeních Windows.
+- Aby Jarvis po restartu běžel, zapněte v nabídce ikony **„Spouštět po
+  přihlášení do Windows“**. Poběží bez okna, chyby zapisuje do `data/jarvis.log`.
+
+## Povaha, návaznost a vlastní upozornění
+
+- **Povaha** má tři polohy: stručný, majordom se suchým humorem a uvolněný kamarád.
+  Platí pro místní model i Clauda od nové konverzace.
+- **Návaznost:** na začátku rozhovoru Jarvis ví, na co jste se ptal v minulých čtyřech
+  dnech. Claude z toho dostane jen otázky, které už tehdy řešil sám.
+- **Sám se ozve**, když na disku zbývá pod 5 % a 10 GB, baterie klesne na 15 % nebo
+  sedíte dvě hodiny bez pětiminutové přestávky. Stejný disk hlásí nejvýš jednou denně.
+  Ve hře, u filmu na celé obrazovce a během rozhovoru mlčí. Vypne ho „neupozorňuj mě“.
+- **„Zlepšuješ se?“** porovná, kolik vět zvládl bez Clauda tento a minulý týden.
+
+## Claude pomůže a předá zpět
+
+Když si místní strana neporadí, Claude jen určí, které akce větu splní. Provede
+a oznámí je program a další povely zase bere místní model.
+
+- **„Co šlo přes Clauda“** řekne, kolikrát za týden pomáhal a proč.

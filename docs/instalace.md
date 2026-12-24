@@ -1,0 +1,94 @@
+[← Zpět na úvod](../README.md)
+
+# Instalace a nastavení
+
+Od spuštění přes místní model a hlas až po limit útraty.
+
+## Spuštění a oslovení
+
+1. Nainstalujte a spusťte [Hex](https://github.com/anomalyco/hex) a v jeho
+   nastavení vyberte model Parakeet v3 (umí česky).
+2. Pro rozhovor připojte Claude. Účtuje se podle spotřeby přes Claude Console,
+   což je jiný účet než claude.ai. Bez připojení fungují jen místní povely.
+
+```powershell
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+3. Spusťte asistenta:
+
+```powershell
+cargo run --release -- asistent
+```
+
+Řekněte **„Jarvisi, kolik je hodin?“**, nebo jen „Jarvisi“ a po pípnutí povel.
+Pak můžete mluvit dál bez oslovení, dokud se nerozloučíte nebo nenastane půl minuty ticha.
+Druhá možnost je držet **pravý Ctrl**, říct větu a pustit. Stiskem Jarvise i přerušíte.
+Bez mikrofonu ho vyzkoušíte s `--text`, bez zvuku s `--potichu`.
+
+## Místní model
+
+Volně řečené povely („je to moc nahlas“, „kolik je patnáct procent z dvou
+tisíc“) vybírá Gemma 4 E4B na vaší grafické kartě. Potřebuje
+[llama.cpp](https://github.com/ggml-org/llama.cpp/releases) a soubor modelu,
+cesty k nim jsou v `data/nastaveni.toml` (`mistni_model_server`,
+`mistni_model_soubor`). Bez nich jdou volné věty rovnou ke Claudovi.
+
+- **Větší model** Gemma 4 12B umí líp česky a přesněji vybírá povely, potřebuje ale asi
+  8 GB volné paměti karty. Když se nevejde, odpovídá i desetkrát pomaleji.
+- **Paměť karty** (asi 3 GB) model zabírá jen při používání. Po 10 minutách
+  nečinnosti se uvolní (`mistni_model_uvolnit_po`) a znovu se načte při oslovení
+  nebo stisku klávesy, asi za 3 s. Ukončením Jarvise skončí i model.
+- **Při hře s profilem a při čemkoli na celé obrazovce** se uvolní hned
+  a nenačítá se. Pevné a herní povely fungují dál, volné věty dostane Claude.
+  Změní to `mistni_model_ve_hre`. Hru v běžném okně bez profilu Jarvis nepozná,
+  tam model vypněte v nabídce ikony.
+- **Odpovídá i na otázky** z obecných znalostí. Co potřebuje internet, nebo čím
+  si není jistý, předá Claudovi. Přesto se může splést: řekněte „zeptej se
+  Clauda“ a předchozí otázku dostane Claude. Vypíná se to v nabídce ikony.
+- **Pojistky** jsou v programu (`src/guard.rs`). Zákaz („nevypínej to“) nic
+  neprovede, dva jednoduché povely se rozdělí, odloženou akci dostane Claude.
+  Výpočty počítá program, ne model.
+- Co by model s větou udělal, ukáže bez provedení `cargo run --release -- model`.
+
+## Hlas
+
+Přirozeně zní hlasy [Supertonic 3](https://huggingface.co/Supertone/supertonic-3),
+počítají se na procesoru a grafickou kartu nezatěžují. Hlas přepnete v nabídce
+ikony: mužský M5, ženský F5 nebo Jakub z Windows. S ženským hlasem o sobě
+Jarvis mluví v ženském rodě.
+
+Do jedné složky patří `onnx` a `voice_styles` ze stránky modelu (asi 400 MB)
+a `onnxruntime.dll` ([ONNX Runtime](https://github.com/microsoft/onnxruntime/releases)
+1.24 nebo novější). V `data/nastaveni.toml` pak nastavte `hlas_slozka`
+a `hlas_jmeno`. Použít jdou i ostatní hlasy M1 až M5 a F1 až F5. Když se hlas
+nenačte, mluví Jakub.
+
+- Čísla, časy, jednotky a zkratky se hlasu předávají slovy (`src/spoken.rs`),
+  číslice by četl špatně. Ukazatel dál ukazuje původní text.
+- Hlas vyzkoušíte bez spuštění asistenta:
+  `cargo run --release -- hlas "Je 22:45." ukazka.wav`.
+- Model má licenci [OpenRAIL-M](https://huggingface.co/Supertone/supertonic-3/blob/main/LICENSE),
+  která omezuje některá použití. V repozitáři není. Výpočet vychází z ukázky
+  výrobce pod licencí MIT.
+
+## Nastavení
+
+Klikněte na **ikonu Jarvise u hodin** (může být schovaná pod šipkou). V nabídce
+je hlas, rychlost řeči, klávesa, viditelnost, umístění a velikost ukazatele,
+nová konverzace a ukončení. Změny platí hned a ukládají se do
+`data/nastaveni.toml`. Tam se dá navíc změnit výška hlasu Jakub, oslovení a model.
+Po uložení se soubor načte sám.
+
+## Útrata a limit
+
+V nabídce ikony vidíte, kolik Claude tento měsíc stál, a nastavíte měsíční
+limit (výchozí je 20 $). Zeptat se můžete i hlasem: „kolik jsem utratil“.
+Po vyčerpání limitu fungují jen místní povely.
+
+- Cena se počítá ze spotřeby, kterou hlásí API, a ceníku v `src/spending.rs`.
+  Při změně ceníku je potřeba ho upravit. Závazná částka je v Claude Console.
+- U přerušené odpovědi je spotřeba jen odhad.
+- Limit se kontroluje před každým dotazem, takže ho poslední dotaz může o pár
+  centů překročit.
+- Měsíční součty jsou v `data/utrata.json`.

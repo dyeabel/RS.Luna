@@ -784,6 +784,30 @@ mod tests {
         assert_eq!(hud.state(), State::Listening);
     }
 
+    /// Obrázky pro README a docs: JARVIS_OBRAZKY=slozka cargo test pictures_for_readme
+    #[test]
+    fn pictures_for_readme() {
+        let Ok(folder) = std::env::var("JARVIS_OBRAZKY") else {
+            return;
+        };
+        let font = load_font();
+        let left = with(|s| s.hud_umisteni = crate::settings::Corner::VlevoDole);
+        for (name, state, text) in [
+            ("ceka", State::Idle, ""),
+            ("rozhovor", State::Open, ""),
+            ("posloucha", State::Listening, ""),
+            ("premysli", State::Working, "„spusť v terminálu git status“"),
+            ("potvrdit", State::Confirm, "Mám spustit příkaz git status?"),
+            ("mluvi", State::Speaking, "Hotovo, výsledek je v terminálu."),
+            ("hotovo", State::Done, "Otevírám Spotify."),
+            ("chyba", State::Error, "nemám spojení s Claudem"),
+        ] {
+            render(state, "místně", text, 0.3, 2.0, font.as_ref(), &left)
+                .save_png(std::path::Path::new(&folder).join(format!("{name}.png")))
+                .unwrap();
+        }
+    }
+
     /// Náhled všech stavů: JARVIS_HUD_PNG=cesta.png cargo test preview
     #[test]
     fn preview() {

@@ -1,0 +1,76 @@
+[← Zpět na úvod](../README.md)
+
+# Bezpečnost a soukromí
+
+Co Jarvis udělá hned, na co se zeptá a co neudělá vůbec.
+
+## Na co se Jarvis zeptá
+
+Každá akce projde pravidly v `src/policy.rs`, ať ji vybral místní model, pevný
+povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
+
+| Co | Pravidlo |
+|---|---|
+| běžné aplikace, zvuk, časovače, poznámky | provede hned |
+| editor registru, správa a čištění disku, služby, instalátory, vzdálená plocha, programy jako správce | upozorní, co hrozí, a čeká na „ano“ |
+| hlasitost nad 80 %, mazání z paměti, všech připomínek a záznamu | upozorní a čeká na „ano“ |
+| vypnutí, restart, odinstalace programu | upozorní a čeká na slovo **„potvrzuji“** nebo „udělej to“, „ano“ nestačí |
+| dokumenty a složky | otevře jen známé typy dokumentů, obrázků a médií, program ani skript ne; mazat a přejmenovávat neumí |
+| text a obrázek ze schránky pro Clauda | zeptá se pokaždé |
+| obsah okna pro Clauda | zeptá se jednou za rozhovor a program; z prohlížeče jde jen stránka, ne adresa ani ostatní karty |
+| kliknutí na nákup, platbu, smazání | upozorní a čeká na slovo **„potvrzuji“** |
+| Enter na placení, nebo v poli na stránce, kde je tlačítko k placení | upozorní a čeká na slovo **„potvrzuji“**, ve vyhledávání ne |
+| Claude klikne podle snímku na místo, které okno nepopisuje | zeptá se jednou za rozhovor a program |
+| kliknutí na odeslání, souhlas, přihlášení | Claude se zeptá; když tlačítko celým jménem řeknete vy, klikne hned |
+| psaní do stránky | Claude se zeptá, kromě hledání slov, která jste sám řekl |
+| hesla, karty, čísla účtů, kódy z SMS | nečte a nevyplňuje, pozná je podle názvu pole i podle obsahu |
+| Claude mimo okno, které jste mu ukázal | neklikne, nenapíše ani nepřečte nic |
+| klikání a volné psaní v příkazové řádce, správci hesel, nastavení Windows | neovládá vůbec |
+| příkaz v okně terminálu | řekne který a kde, čeká na „ano“, u měnícího na slovo **„potvrzuji“** |
+| obsah terminálu pro Clauda | zeptá se pokaždé |
+| zavření aplikace, i programu z Windows | zeptá se a čeká na „ano“ |
+| neuložené změny při zavírání | zeptá se, jestli je uložit, zahodit, nebo nechat okno otevřené |
+| ukončení natvrdo | upozorní, že se neuložené změny ztratí, a čeká na „ano“ |
+| příkaz PowerShellu, který jen čte | řekne, k čemu je, a čeká na „ano“ |
+| příkaz, který může něco změnit, nebo je v rozhovoru text z webu | upozorní a čeká na slovo **„potvrzuji“** |
+| zprávy | neumí |
+
+- **Vypnutí** začne 15 s po potvrzení a cokoli řeknete, ho zastaví. Programy
+  s neuloženou prací ho mohou zdržet, Jarvis je násilím neukončí.
+- **Odinstalace** jen spustí odinstalátor programu, ten se dál ptá sám.
+- **Zavření** je nejdřív jako křížkem. Když se aplikace zeptá na uložení, Jarvis otázku
+  řekne a tlačítko stiskne podle odpovědi: „ulož“, „neukládej“ nebo „smaž“, „nech to“.
+  Samotné „ne“ nic nezahodí, okno zůstane otevřené. U nového souboru se zeptá na jméno
+  a před přepsáním jiného souboru ještě jednou. Jiné dialogy nabídne podle tlačítek.
+- **Naráz** to jde říct „zavři Word a ulož to“ nebo „zavři Word bez uložení“, platí to pro
+  všechny jeho dokumenty.
+- **Natvrdo** ukončí po dalším „ano“ aplikaci, která nereaguje nebo se nezavřela, nebo
+  hned na povel „ukonči hru natvrdo“. Co po zavření běží dál bez okna (Discord u hodin),
+  ukončí bez další otázky.
+- **Programy z Windows** zavírá také, třeba správce úloh nebo poznámkový blok. Program
+  spuštěný jako správce až po povolení, které potvrdíte v okně Windows. Neukončí jen části,
+  bez kterých by zmizela plocha nebo spadl systém.
+- **Příkaz** smí navrhnout jen Claude, místní model ne. Běží bez práv správce,
+  nejdéle dvě minuty. Přesné znění je v oznámení Windows a v záznamu. Příkazu,
+  kterému nerozumíte, řekněte „ne“.
+
+Jiná odpověď nebo 30 s ticha akci zruší. Nebezpečné tlačítko se pozná podle nápisu, takže
+nenápadně pojmenované může projít bez otázky. U nákupů a formulářů proto sledujte, co se
+děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj může projít taky.
+
+## Soukromí a oprávnění
+
+- **Zvuk** počítač neopouští. Úryvek k přepisu je v dočasné složce a hned se smaže.
+- **Claude dostane vždy** text věty, dosavadní rozhovor, související fakta z paměti a název
+  hry v popředí, pokud má profil.
+- **Claude dostane, když si o to řekne,** poznámky, připomínky, části záznamu, vybavení
+  počítače a názvy otevřených programů (titulky oken ne).
+- **Jen s vaším svolením** dostane obsah okna, terminálu nebo schránky a výstup příkazu.
+- Databáze není šifrovaná, přečte ji každý, kdo má přístup k vašemu účtu Windows.
+  Složka `data` se do gitu neukládá.
+- Jakmile Jarvis v rozhovoru hledal
+  na webu, ptá se i před otevřením stránky nebo souboru, hledáním a zápisem do paměti nebo poznámek. Hlídá to
+  program, ne model.
+- Rozhovor se po 30 minutách nečinnosti začne znovu.
+- Když Claude otázku odmítne kvůli bezpečnostnímu filtru, automaticky se zkusí
+  jiný model Claude (`fallbacks`).

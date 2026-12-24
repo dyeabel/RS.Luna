@@ -7,6 +7,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -14,6 +15,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -246,9 +248,15 @@ class MainActivity : Activity() {
     private fun nactiKod() {
         val moznosti = GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-        GmsBarcodeScanning.getClient(this, moznosti).startScan()
-            .addOnSuccessListener { sparuj(it.rawValue.orEmpty()) }
-            .addOnFailureListener { ukazStav("Čtečka kódů není připravená, zkuste to za chvíli", R.color.chyba) }
+        val nejde = { chyba: Throwable ->
+            Log.w("Jarvis", "čtečka kódů", chyba)
+            ukazStav("Čtečka kódů není připravená, zkuste to za chvíli", R.color.chyba)
+        }
+        runCatching {
+            GmsBarcodeScanning.getClient(this, moznosti).startScan()
+                .addOnSuccessListener { sparuj(it.rawValue.orEmpty()) }
+                .addOnFailureListener(nejde)
+        }.onFailure(nejde)
     }
 
     private fun sparuj(kod: String) {
@@ -302,6 +310,12 @@ class MainActivity : Activity() {
                     WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime(),
                 )
                 v.setPadding(kraj.left + dp(16), kraj.top + dp(12), kraj.right + dp(16), kraj.bottom + dp(12))
+                // Naležato by se vedle klávesnice nevešlo celé.
+                if (spojeni != null && nahravka == null) {
+                    val nalezato = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                    val pise = okraje.isVisible(WindowInsets.Type.ime())
+                    mikrofon.visibility = if (nalezato && pise) View.GONE else View.VISIBLE
+                }
                 WindowInsets.CONSUMED
             }
         }

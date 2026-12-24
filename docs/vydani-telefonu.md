@@ -7,8 +7,18 @@ celé nastavení obchodu a pravidlo o dvanácti testerech pro něj neplatí.
 ## Co je potřeba
 
 Java JDK 17 nebo novější, Gradle 9.6 nebo novější a Android SDK s balíčky
-`platforms;android-36` a `build-tools;36.0.0`. Skript hledá SDK v `ANDROID_HOME`, jinak v
-`E:\Jarvis\android-sdk`.
+`platforms;android-37.0` a `build-tools;36.0.0`. Skript hledá SDK v `ANDROID_HOME`, jinak podle
+řádku `sdk.dir=…` v souboru `android/local.properties`. Do SDK nic nedoinstaluje. Knihovny
+aplikace si Gradle poprvé stáhne sám.
+
+Sestavit a zkontrolovat bez podpisu jde takto:
+
+```powershell
+pwsh -File android/podepis.ps1 -BezPodpisu
+```
+
+Aplikaci pak projde `android/zkouska/zkouska.py` ve spuštěném emulátoru. Čtečka QR kódů v něm
+nefunguje, stahuje ji Obchod Play, který tam není.
 
 ## Poprvé
 

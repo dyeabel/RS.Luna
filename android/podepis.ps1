@@ -5,7 +5,8 @@ Při prvním spuštění klíč vytvoří. Heslo zadáváte jen vy, nikam se neu
 param(
     [string]$Klic = (Join-Path $HOME '.jarvis-podpis\nahravaci-klic.jks'),
     [string]$Kam = (Join-Path $HOME 'Downloads\jarvis.aab'),
-    [string]$Sdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { 'E:\Jarvis\android-sdk' }),
+    # Jinak ANDROID_HOME nebo řádek sdk.dir v souboru android\local.properties.
+    [string]$Sdk = $env:ANDROID_HOME,
     [string]$Sestaveni = (Join-Path ([IO.Path]::GetTempPath()) 'jarvis-android'),
     # Jen zkoušky, kontrola a sestavení bez podpisu.
     [switch]$BezPodpisu
@@ -22,7 +23,13 @@ if (-not $gradle) {
         Select-Object -Last 1 -ExpandProperty FullName
 }
 if (-not $gradle) { throw 'Chybí Gradle 9.' }
-if (-not (Test-Path (Join-Path $Sdk 'platforms\android-36'))) { throw "V $Sdk chybí Android SDK (platforms;android-36)." }
+$mistni = Join-Path $PSScriptRoot 'local.properties'
+if (-not $Sdk -and (Test-Path $mistni)) {
+    $radek = Get-Content $mistni | Where-Object { $_ -match '^sdk\.dir=' } | Select-Object -First 1
+    $Sdk = $radek -replace '^sdk\.dir=' -replace '\\(.)', '$1'
+}
+if (-not $Sdk) { throw 'Kde je Android SDK? Zadejte -Sdk, ANDROID_HOME nebo sdk.dir v android\local.properties.' }
+if (-not (Test-Path (Join-Path $Sdk 'platforms\android-37*'))) { throw "V $Sdk chybí Android SDK (platforms;android-37.0)." }
 
 $env:JAVA_HOME = $jdk
 $env:ANDROID_HOME = $Sdk

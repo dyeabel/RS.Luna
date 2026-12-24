@@ -581,6 +581,11 @@ impl Server {
         let code = self.phones.start_pairing()?;
         let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "jarvis".into());
         let link = invitation(&name, ip, self.store.get().telefon_port, &cert, &code);
+        // Zkouška s virtuálním telefonem okno s kódem nepřečte. V ostrém sestavení tohle není.
+        #[cfg(debug_assertions)]
+        if let Some(file) = std::env::var_os("JARVIS_KOD_DO_SOUBORU") {
+            return Ok(std::fs::write(file, link)?);
+        }
         let qr = qrcode::QrCode::new(link.as_bytes()).map_err(|e| anyhow!("QR kód: {e}"))?;
         let modules = qr
             .to_colors()

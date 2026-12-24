@@ -4,7 +4,8 @@ plugins {
 
 android {
     namespace = "io.github.dyeabel.jarvis"
-    compileSdk = 36
+    compileSdk = 37
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
         // Po prvním nahrání do Google Play už jméno změnit nejde.
@@ -23,7 +24,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "pravidla.pro")
         }
     }
     lint {

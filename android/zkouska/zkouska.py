@@ -111,7 +111,8 @@ def najdi(text, sekund=25):
     while time.time() < konec:
         uzly = okno()
         for uzel in uzly:
-            if text in uzel.get("text", ""):
+            # Tlačítka v oknech píše Android velkými písmeny.
+            if text.lower() in uzel.get("text", "").lower():
                 return uzel
         time.sleep(0.5)
     snimek("chyba")

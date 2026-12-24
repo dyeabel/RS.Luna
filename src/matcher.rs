@@ -285,6 +285,21 @@ pub fn find(profile: &Profile, text: &str) -> Match {
     }
 }
 
+/// Je `name` totéž jméno, které přepis řeči jen jinak rozdělil nebo o písmeno zkomolil?
+/// „Scrunchy Roll“ je Crunchyroll. Krátká jména by se pletla, ta musí sedět po slovech.
+pub fn is_garbled(said: &str, name: &str) -> bool {
+    let said = normalize(said).concat();
+    let words = normalize(name);
+    let size = said.chars().count();
+    size >= 7
+        && (0..words.len()).any(|from| {
+            (from + 1..=words.len().min(from + 4)).any(|to| {
+                let name = words[from..to].concat();
+                name.chars().count() >= 7 && strsim::normalized_levenshtein(&said, &name) >= 0.8
+            })
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,5 +454,24 @@ mod tests {
             find(&profile(), "Zapnij znowu senzor X."),
             Match::Found { force: true, .. }
         ));
+    }
+
+    #[test]
+    fn garbled_names_are_recognised() {
+        for (said, name) in [
+            ("Scrunchy Roll", "Pavouk 15. díl - Crunchyroll"),
+            ("Crunchy roll", "Crunchyroll"),
+            ("vocap", "WhatsApp"),
+        ] {
+            assert_eq!(is_garbled(said, name), said != "vocap", "{said}");
+        }
+        for (said, name) in [
+            ("Facebook", "Facelift knihy"),
+            ("nastavení", "nastal den"),
+            ("Outlook", "Outline"),
+            ("Word", "World"),
+        ] {
+            assert!(!is_garbled(said, name), "{said}");
+        }
     }
 }

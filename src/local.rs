@@ -82,17 +82,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if any(&["nová konverzace", "nový rozhovor", "začni znovu"]) {
         return Some(Local::NewConversation);
     }
-    let words = normalize(text);
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    if matches!(
-        words[..],
-        ["sparuj" | "pripoj" | "pridej", "telefon" | "mobil"]
-            | [
-                "sparuj" | "pripoj" | "pridej",
-                "muj" | "novi",
-                "telefon" | "mobil"
-            ]
-    ) {
+    if is_pairing(text) {
         return Some(Local::PairPhone);
     }
     if any(&[
@@ -273,6 +263,17 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         "smaž záznam o tom co se dělo",
     ]) {
         return Some(Local::Do(Action::ClearLog));
+    }
+    if any(&[
+        "zálohuj paměť",
+        "zálohuj se",
+        "zálohuj databázi",
+        "zálohuj data",
+        "udělej zálohu",
+        "udělej zálohu paměti",
+        "vytvoř zálohu",
+    ]) {
+        return Some(Local::Do(Action::BackUp));
     }
     if any(&[
         "jaké mám připomínky",
@@ -532,7 +533,7 @@ fn kept_words(text: &str) -> Vec<(String, usize)> {
         .take_while(|(w, _)| {
             [
                 "dobre", "dobra", "tak", "hele", "no", "jo", "ano", "ok", "a", "jeste", "ted",
-                "hned", "muzes", "muzete", "mohl", "mohla", "bis",
+                "hned", "muzes", "muzete", "umis", "umite", "dokazes", "mohl", "mohla", "bis",
             ]
             .contains(&w.as_str())
         })
@@ -547,6 +548,50 @@ fn kept_words(text: &str) -> Vec<(String, usize)> {
         words.pop();
     }
     words
+}
+
+/// „Spáruj telefon“, „chci udělat propojení s telefonem“, „neobjevil se mi kód pro telefon“
+fn is_pairing(text: &str) -> bool {
+    let words = normalize(text);
+    let has = |starts: &[&str]| {
+        words
+            .iter()
+            .any(|w| starts.iter().any(|s| w.starts_with(s)))
+    };
+    let phone = ["telefon", "mobil"];
+    if !has(&phone) || words.len() > 14 || is_negated(text) {
+        return false;
+    }
+    // „Přidej telefon do úkolů“ je něco jiného, u obecných sloves nesmí nic následovat.
+    if matches!(
+        &words.iter().map(String::as_str).collect::<Vec<_>>()[..],
+        ["pripoj" | "pridej", rest @ ..]
+            if rest.iter().all(|w| phone.contains(w) || ["muj", "novi"].contains(w))
+    ) {
+        return true;
+    }
+    // Propojení s telefonem je i program z Windows, telefon se páruje i s jinými přístroji.
+    let elsewhere = [
+        "otevri",
+        "spust",
+        "zapni",
+        "zavri",
+        "televi",
+        "sluchat",
+        "bluetooth",
+        "reprodukt",
+        "aut",
+        "hodink",
+        "tiskar",
+        "uz",
+        "rozpoj",
+        "odpoj",
+        "zrus",
+    ];
+    has(&["sparuj", "sparov", "propoj", "sparuv"]) && !has(&elsewhere)
+        || has(&["kod"])
+            && has(&["ukaz", "zobraz", "neobjev", "nevidim", "chci"])
+            && !has(&elsewhere)
 }
 
 /// Slova za slovesem: „odinstaluj mi prosím hru“ → „hru“.
@@ -991,11 +1036,28 @@ fn tab(text: &str) -> Option<Local> {
                 .contains(&named)
                 .then(|| Which::Named(original(text, named, true)))
         });
+    let closes = ["zavri", "zavrit", "zrus", "vipni"].contains(&first);
+    // „Zavři poslední dvě záložky“
+    let many = words[..at].iter().find_map(|w| match w.as_str() {
+        "dve" => Some(2),
+        "tri" => Some(3),
+        "ctiri" => Some(4),
+        "pet" => Some(5),
+        w => w.parse::<usize>().ok().filter(|n| (2..=9).contains(n)),
+    });
+    if closes
+        && after.is_empty()
+        && has(&["posledni"])
+        && let Some(many) = many
+    {
+        let one = Action::Tab(Tabs::Close(Some(Which::Last)));
+        return Some(Local::All(vec![one; many]));
+    }
     // „Zavři všechny záložky kromě téhle“ je na víc kroků.
     if has(&["vsechn", "ostatn", "krome", "obe"]) || after.contains(&"a") {
         return None;
     }
-    if ["zavri", "zavrit", "zrus", "vipni"].contains(&first) {
+    if closes {
         return go(Tabs::Close(which));
     }
     let goes = [
@@ -1410,6 +1472,11 @@ mod tests {
     #[test]
     fn tabs_are_switched_by_voice() {
         let (tools, _) = fake_tools("zalozky");
+        let last = || Action::Tab(Tabs::Close(Some(Which::Last)));
+        assert_eq!(
+            find("zavři poslední dvě záložky", &tools),
+            Some(Local::All(vec![last(), last()]))
+        );
         let named = |n: &str| Which::Named(n.into());
         for (text, step) in [
             ("přepni na další záložku", Tabs::Go(Which::Next)),
@@ -1475,11 +1542,22 @@ mod tests {
     #[test]
     fn phone_is_paired_only_by_a_clear_command() {
         let (tools, _) = fake_tools("parovani");
-        for text in ["Spáruj telefon.", "připoj můj mobil", "přidej nový telefon"] {
+        for text in [
+            "Spáruj telefon.",
+            "připoj můj mobil",
+            "přidej nový telefon",
+            "chci udělat propojení s telefonem",
+            "Chci zkusit znovu propojit džise s telefonem.",
+            "Chci udělat propojení s telefonem v rámci této aplikace.",
+            "ukaž mi kód pro telefon",
+        ] {
             assert_eq!(find(text, &tools), Some(Local::PairPhone), "{text}");
         }
         for text in [
             "připoj telefon k televizi",
+            "propoj telefon se sluchátky",
+            "otevři propojení s telefonem",
+            "přidej telefon do úkolů",
             "kde mám telefon",
             "nespáruj telefon",
         ] {

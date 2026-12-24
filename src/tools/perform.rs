@@ -183,8 +183,14 @@ impl Tools {
                 if let Some(name) = &name {
                     self.set_last_app(name);
                 }
-                self.device.arrange(name.as_deref(), *place)?;
-                "Hotovo.".into()
+                match (self.device.arrange(name.as_deref(), *place), name) {
+                    (Ok(()), _) => "Hotovo.".into(),
+                    // Přepnout na aplikaci, která neběží, znamená ji otevřít.
+                    (Err(_), Some(name)) if *place == Place::Front && self.is_installed(&name) => {
+                        return self.perform(&Action::OpenApp(name));
+                    }
+                    (Err(e), _) => return Err(e),
+                }
             }
             Action::Screen(what) => {
                 self.device.screen(*what)?;
@@ -535,7 +541,16 @@ impl Tools {
             }
             Action::ClearLog => {
                 self.db.clear()?;
-                "Záznam je smazaný.".into()
+                match self.backup.start_over(Now::local()) {
+                    Ok(()) => "Záznam je smazaný.".into(),
+                    Err(_) => "Záznam je smazaný, ale ve starších zálohách zůstal. Nejdou teď \
+                               přepsat, možná je odpojený disk."
+                        .into(),
+                }
+            }
+            Action::BackUp => {
+                self.backup.make(Now::local())?;
+                "Paměť je zálohovaná.".into()
             }
             Action::ReadNotes => match self.notes.last(30)? {
                 notes if notes.is_empty() => "Žádné poznámky.".into(),

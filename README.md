@@ -23,7 +23,8 @@ Všechny povely najdete v [návodu](docs/pouzivani.md).
 
 ## Rychlý start
 
-Potřebujete Windows 11, [Rust](https://rustup.rs) a mikrofon.
+Potřebujete Windows 11, [Rust](https://rustup.rs), mikrofon a kvůli šifrování paměti OpenSSL
+(`winget install ShiningLight.OpenSSL.Dev`).
 
 1. Nainstalujte a spusťte [Hex](https://github.com/anomalyco/hex) a vyberte v něm model
    **Parakeet v3**. Přepisuje řeč na text.

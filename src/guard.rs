@@ -135,6 +135,15 @@ pub fn split(text: &str) -> Option<[String; 2]> {
     (!parts.iter().any(|p| is_risky(p) || p.is_empty())).then_some(parts)
 }
 
+/// „Ne, zavři poslední dvě záložky“ → „zavři poslední dvě záložky“. Odmítá se to předchozí,
+/// za čárkou je nový povel.
+pub fn after_no(text: &str) -> Option<&str> {
+    let (no, rest) = text.trim_start().split_once(',')?;
+    let rest = rest.trim();
+    (normalize(no) == ["ne"] && is_command(rest) && !is_negative(normalize(rest).first()?))
+        .then_some(rest)
+}
+
 /// Prostý zákaz „nevypínej to“: stačí nic neudělat.
 pub fn is_refusal(text: &str) -> bool {
     let words = normalize(text);

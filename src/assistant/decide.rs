@@ -97,7 +97,7 @@ pub(super) async fn decide(
         // Provede se obojí, nebo nic.
         let mut actions = Vec::new();
         for part in &parts {
-            let local = match local::find(part, tools) {
+            let mut local = match local::find(part, tools) {
                 Some(local) => local,
                 None => match router.decide(part, talk).await {
                     Verdict::Act(local) => local,
@@ -105,7 +105,9 @@ pub(super) async fn decide(
                 },
             };
             if !is_doable(&local, Arc::clone(tools)).await {
-                return Err("aplikaci v nabídce Start nevidím");
+                local = meant(router, tools, local)
+                    .await
+                    .ok_or("aplikaci v nabídce Start nevidím")?;
             }
             match local {
                 Local::Do(action) => actions.push(action),
@@ -128,7 +130,10 @@ pub(super) async fn decide(
         Verdict::Act(local) if is_doable(&local, Arc::clone(tools)).await => {
             Ok(vec![Event::Local(local)])
         }
-        Verdict::Act(_) => Err("aplikaci v nabídce Start nevidím"),
+        Verdict::Act(local) => match meant(router, tools, local).await {
+            Some(local) => Ok(vec![Event::Local(local)]),
+            None => Err("aplikaci v nabídce Start nevidím"),
+        },
         Verdict::Answer(answer) => {
             let mut events = vec![Event::AnsweringLocally];
             events.extend(sentences(&answer).into_iter().map(Event::Sentence));
@@ -276,6 +281,9 @@ pub(super) async fn is_doable(local: &Local, tools: Arc<Tools>) -> bool {
         Local::Do(Action::CloseApp(name) | Action::CloseAnd { app: name, .. }) => {
             (name.clone(), true)
         }
+        Local::Do(Action::Window {
+            app: Some(name), ..
+        }) => (name.clone(), true),
         _ => return true,
     };
     let known = move || match close {
@@ -283,4 +291,21 @@ pub(super) async fn is_doable(local: &Local, tools: Arc<Tools>) -> bool {
         false => tools.find_app(&name).is_ok(),
     };
     tokio::task::spawn_blocking(known).await.unwrap_or(false)
+}
+
+/// Tentýž povel s aplikací, kterou uživatel asi myslel. Přepis ji zkomolil, vybírá místní model.
+async fn meant(router: &Router, tools: &Tools, mut local: Local) -> Option<Local> {
+    let name = match &mut local {
+        Local::Do(
+            Action::OpenApp(name)
+            | Action::CloseApp(name)
+            | Action::CloseAnd { app: name, .. }
+            | Action::Window {
+                app: Some(name), ..
+            },
+        ) => name,
+        _ => return None,
+    };
+    *name = router.which_app(name, &tools.app_names()).await?;
+    Some(local)
 }

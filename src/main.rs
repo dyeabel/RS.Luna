@@ -2,11 +2,11 @@ mod game;
 
 use std::{path::PathBuf, sync::Arc};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 use jarvis::{
     assistant::{Assistant, read_lines, read_voice},
-    autostart,
+    autostart, backup,
     brain::{self, Brain},
     clock::Now,
     db::{self, Db},
@@ -28,7 +28,7 @@ use jarvis::{
     speech::{self, Speaker},
     spending::Spending,
     tools::Tools,
-    tray,
+    tray, vault,
     wake::{self, Ear},
 };
 
@@ -54,6 +54,20 @@ enum Cmd {
     Hlas {
         text: String,
         soubor: PathBuf,
+        /// Složka s nastavením asistenta
+        #[arg(long, default_value = "data")]
+        data: PathBuf,
+    },
+    /// Ukáže záchranný klíč k databázi. Když uložený klíč patří jinému účtu Windows, zeptá se na něj
+    Klic {
+        /// Složka s nastavením asistenta
+        #[arg(long, default_value = "data")]
+        data: PathBuf,
+    },
+    /// Vrátí paměť ze zálohy, dosavadní databázi odloží stranou
+    Obnov {
+        /// Složka jedné zálohy, jinak nejnovější
+        zaloha: Option<PathBuf>,
         /// Složka s nastavením asistenta
         #[arg(long, default_value = "data")]
         data: PathBuf,
@@ -173,7 +187,16 @@ fn main() -> Result<()> {
         None => return start_from_icon(),
     };
     match command {
-        Cmd::Asistent(args) => assistant(args)?,
+        Cmd::Asistent(args) => {
+            let hidden = args.pockej;
+            let done = assistant(args);
+            // Bez konzole by uživatel nevěděl, proč se Jarvis neukázal.
+            #[cfg(windows)]
+            if hidden && let Err(e) = &done {
+                tray::startup_failed(&format!("{e:#}"));
+            }
+            done?;
+        }
         Cmd::Model { data } => {
             let store = Store::open(&data.join("nastaveni.toml"))?;
             let router = Router::new(store.clone(), || false);
@@ -256,6 +279,35 @@ fn main() -> Result<()> {
             let store = Store::open(&data.join("nastaveni.toml"))?;
             std::fs::write(soubor, speech::to_wav(&store, &text)?)?;
         }
+        Cmd::Klic { data } => match vault::Key::load(&data.join(vault::FILE)) {
+            Ok(Some(key)) => println!(
+                "Záchranný klíč, opište si ho mimo tento počítač:\n{}",
+                key.rescue()
+            ),
+            _ => {
+                backup::replace_key(&data, &ask_key()?)?;
+                println!("Klíč je uložený, můžete spustit Jarvise.");
+            }
+        },
+        Cmd::Obnov { zaloha, data } => {
+            #[cfg(windows)]
+            anyhow::ensure!(autostart::is_first(), "Nejdřív ukončete Jarvise.");
+            let set = Store::open(&data.join("nastaveni.toml"))
+                .map(|s| s.get().zaloha_slozka)
+                .unwrap_or_default();
+            let from = match zaloha {
+                Some(from) => from,
+                None => backup::folder(&data, &set)
+                    .and_then(|f| Some(backup::all(&f).pop()?.1))
+                    .context("Žádnou zálohu jsem nenašel, zadejte její složku.")?,
+            };
+            let aside = backup::restore(&data, &from, Now::local(), ask_key)?;
+            println!(
+                "Obnoveno z {}. Předchozí databáze je v {}.",
+                from.display(),
+                aside.display()
+            );
+        }
         Cmd::Usi { soubory } => {
             for file in soubory {
                 let data = std::fs::read(&file)?;
@@ -291,6 +343,13 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn ask_key() -> Result<String> {
+    println!("Napište záchranný klíč a stiskněte Enter:");
+    let mut typed = String::new();
+    std::io::stdin().read_line(&mut typed)?;
+    Ok(typed)
 }
 
 fn assistant(args: Assist) -> Result<()> {

@@ -19,6 +19,7 @@ use serde_json::Value;
 
 use crate::{
     apps::{self, App},
+    backup::Backup,
     clock::{DAY, Now},
     closing::Closed,
     day,
@@ -296,6 +297,8 @@ pub enum Action {
         range: Option<(i64, i64)>,
     },
     ClearLog,
+    /// Záloha paměti hned teď.
+    BackUp,
     SearchMemory(String),
     ForgetLearned,
     /// Co se naučil o povelech, světě a uživateli.
@@ -434,6 +437,7 @@ pub struct Tools {
     pub tasks: Tasks,
     pub learned: Learned,
     pub knowledge: Knowledge,
+    pub backup: Backup,
     pub db: Db,
     apps: OnceLock<Vec<App>>,
     /// Nainstalované programy, jak je viděla pravidla při otázce.
@@ -470,6 +474,7 @@ impl Tools {
             tasks: Tasks::open(db.clone())?,
             learned: Learned::open(db.clone())?,
             knowledge: Knowledge::open(db.clone())?,
+            backup: Backup::new(db.clone()),
             db,
             apps: OnceLock::new(),
             programs: Mutex::default(),
@@ -574,6 +579,17 @@ impl Tools {
                 .find(|name| self.device.is_running(name))
                 .map(Into::into),
         }
+    }
+
+    /// Názvy aplikací z nabídky Start.
+    pub fn app_names(&self) -> Vec<&str> {
+        self.load_apps();
+        let apps = self.apps.get().map(Vec::as_slice).unwrap_or_default();
+        apps.iter().map(|a| a.name.as_str()).collect()
+    }
+
+    fn is_installed(&self, name: &str) -> bool {
+        self.find_app(name).is_ok()
     }
 
     fn find_program(&self, name: &str) -> Result<App> {

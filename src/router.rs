@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::{
+    card,
     clock::Now,
     guard,
     learned::refers_back,
@@ -42,6 +43,7 @@ const SIGHT_PROMPT: &str = include_str!("../model/pohled.txt");
 const TEXT_PROMPT: &str = include_str!("../model/text.txt");
 pub const FACTS_PROMPT: &str = include_str!("../model/fakta.txt");
 pub const WISHES_PROMPT: &str = include_str!("../model/prani.txt");
+const APP_PROMPT: &str = include_str!("../model/jmeno.txt");
 const SAME_PROMPT: &str = include_str!("../model/totez.txt");
 const STEPS_PROMPT: &str = include_str!("../model/kroky.txt");
 const STEPS_GRAMMAR: &str = include_str!("../model/kroky.gbnf");
@@ -59,6 +61,16 @@ const TEXT_TIMEOUT: Duration = Duration::from_secs(60);
 const STEP_TIMEOUT: Duration = Duration::from_secs(25);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(12);
 const RETRY_AFTER: Duration = Duration::from_secs(60);
+/// Kolik paměti karty model potřebuje navíc ke svému souboru. Naměřeno 1,2 GB, chybějících
+/// pár set MB ale Windows uvolní jinde.
+const OVERHEAD: u64 = 900 << 20;
+/// O kolik víc musí být volno, než se vrátí větší model. Jinak by se modely střídaly.
+const SPARE: u64 = 500 << 20;
+/// Jak dlouho po zpomalení zůstane menší model.
+const SQUEEZED: Duration = Duration::from_secs(10 * 60);
+const LOOK_AT_CARD: Duration = Duration::from_secs(30);
+/// Pod touto částí své nejlepší rychlosti model nejspíš přetekl z karty do RAM.
+const SLOW: f64 = 0.55;
 
 /// Kdo a jak větu vyřídí.
 #[derive(Debug, PartialEq)]
@@ -117,10 +129,70 @@ struct Inner {
     failed_at: Mutex<Option<Instant>>,
     /// Předchozí dotaz nestihl odpovědět. Jeden model nevypne, dva po sobě ano.
     was_slow: AtomicBool,
+    space: Mutex<Space>,
     /// Kolik vět od spuštění vyřídil počítač a kolik Claude.
     handled: [AtomicU32; 2],
     /// Běží hra, která potřebuje paměť karty víc?
     game: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+/// Jak se větší model vejde do paměti karty.
+#[derive(Default)]
+struct Space {
+    /// Je načtený menší model?
+    small: bool,
+    /// Nejlepší naměřená rychlost většího modelu ve slovech za sekundu.
+    best: f64,
+    /// Kolik odpovědí po sobě bylo pomalých.
+    slow: u32,
+    squeezed: Option<Instant>,
+    looked: Option<Instant>,
+}
+
+impl Space {
+    /// Zapíše rychlost odpovědi většího modelu.
+    fn measure(&mut self, speed: f64) {
+        if self.small {
+            return;
+        }
+        self.best = self.best.max(speed);
+        self.slow = if speed < self.best * SLOW {
+            self.slow + 1
+        } else {
+            0
+        };
+    }
+
+    fn is_squeezed(&self) -> bool {
+        self.squeezed.is_some_and(|at| at.elapsed() < SQUEEZED)
+    }
+
+    /// Má se načíst menší model? `free` je volná paměť karty, `need` potřeba většího.
+    fn prefers_small(&self, free: Option<u64>, need: u64) -> bool {
+        self.is_squeezed() || free.is_some_and(|free| free < need)
+    }
+
+    /// Který model má být místo načteného: `Some(true)` menší, `None` nechat.
+    fn change(&mut self, free: impl Fn() -> Option<u64>, big: u64, small: u64) -> Option<bool> {
+        if !self.small {
+            // Jedna pomalá odpověď může být souběh s jiným programem.
+            return (self.slow >= 2).then(|| {
+                self.slow = 0;
+                self.squeezed = Some(Instant::now());
+                true
+            });
+        }
+        if self.is_squeezed() || self.looked.is_some_and(|at| at.elapsed() < LOOK_AT_CARD) {
+            return None;
+        }
+        self.looked = Some(Instant::now());
+        (free()? + small >= big + SPARE).then_some(false)
+    }
+}
+
+/// Kolik paměti karty model zabere.
+fn need(model: &str) -> u64 {
+    std::fs::metadata(model).map_or(0, |m| m.len() + OVERHEAD)
 }
 
 #[derive(Clone)]
@@ -140,6 +212,7 @@ impl Router {
             last_used: Mutex::new(Instant::now()),
             failed_at: Mutex::new(None),
             was_slow: AtomicBool::new(false),
+            space: Mutex::default(),
             handled: Default::default(),
             game: Box::new(game),
         }))
@@ -197,17 +270,45 @@ impl Router {
             starts
         });
         if starts {
-            let router = self.clone();
-            tokio::spawn(async move {
-                if let Err(e) = router.load(&settings).await {
-                    // Zastavení během načítání není chyba.
-                    if router.phase() == Phase::Loading {
-                        crate::problem!("místní model: {e:#}");
-                        router.fail();
-                    }
-                }
-            });
+            let small = has_small(&settings)
+                && self
+                    .0
+                    .space
+                    .lock()
+                    .unwrap()
+                    .prefers_small(card::free(), need(&settings.mistni_model_soubor));
+            self.spawn(settings, small);
         }
+    }
+
+    /// Načte model na pozadí. Fáze už musí být [`Phase::Loading`].
+    fn spawn(&self, settings: Settings, small: bool) {
+        let router = self.clone();
+        tokio::spawn(async move {
+            // Plná karta umí načítání shodit. Menší model má pak ještě jeden pokus.
+            let tries = [small, true];
+            let count = if has_small(&settings) { 2 } else { 1 };
+            for (i, small) in tries.into_iter().take(count).enumerate() {
+                router.0.space.lock().unwrap().small = small;
+                let mut settings = settings.clone();
+                if small {
+                    settings.mistni_model_soubor = std::mem::take(&mut settings.mistni_model_maly);
+                    // Doplněk na obrázky patří k většímu modelu.
+                    settings.mistni_model_obraz.clear();
+                }
+                let Err(e) = router.load(&settings).await else {
+                    return;
+                };
+                // Zastavení během načítání není chyba.
+                if router.phase() != Phase::Loading {
+                    return;
+                }
+                crate::problem!("místní model: {e:#}");
+                if i + 1 == count {
+                    router.fail();
+                }
+            }
+        });
     }
 
     async fn load(&self, settings: &Settings) -> Result<()> {
@@ -279,7 +380,40 @@ impl Router {
         let game = !settings.mistni_model_ve_hre && (self.0.game)();
         if !settings.mistni_model || game || (unused && self.phase() == Phase::Ready) {
             self.stop();
+        } else if self.phase() == Phase::Ready && has_small(&settings) {
+            self.fit(settings);
         }
+    }
+
+    /// Vymění model, když se větší do karty nevejde, nebo se tam zase vejde.
+    fn fit(&self, settings: Settings) {
+        // Rozdělaná odpověď a navazující věta mají přednost.
+        if self.0.last_used.lock().unwrap().elapsed() < Duration::from_secs(5) {
+            return;
+        }
+        let (big, small) = (
+            need(&settings.mistni_model_soubor),
+            need(&settings.mistni_model_maly),
+        );
+        let change = self.0.space.lock().unwrap().change(card::free, big, small);
+        if let Some(small) = change {
+            crate::note!(
+                "Místní model: {}.",
+                if small {
+                    "karta je plná, beru menší"
+                } else {
+                    "na kartě je zase místo, beru větší"
+                }
+            );
+            self.0.phase.send_replace(Phase::Loading);
+            *self.0.server.lock().unwrap() = None;
+            self.spawn(settings, small);
+        }
+    }
+
+    /// Odpovídá zrovna menší model, protože je karta plná?
+    pub fn is_small(&self) -> bool {
+        self.0.space.lock().unwrap().small
     }
 
     pub fn count(&self, claude: bool) {
@@ -370,6 +504,22 @@ impl Router {
         let grammar = r#"root ::= "ANO" | "NE""#;
         let answer = self.pick_with(SAME_PROMPT, &said, grammar).await?;
         Ok(answer.map(|a| a.trim() == "ANO"))
+    }
+
+    /// Kterou z aplikací `names` myslel uživatel zkomoleným `said`? Nic jiného než název ze
+    /// seznamu nevrátí.
+    pub async fn which_app(&self, said: &str, names: &[&str]) -> Option<String> {
+        if names.is_empty() || self.phase() != Phase::Ready {
+            return None;
+        }
+        let quoted: Vec<String> = names.iter().map(|n| json!(n).to_string()).collect();
+        let grammar = format!("root ::= \"NIC\" | {}", quoted.join(" | "));
+        let said = format!("Seznam: {}\n\nUživatel řekl: {said}", names.join(", "));
+        let answer = self.pick_with(APP_PROMPT, &said, &grammar).await.ok()??;
+        names
+            .iter()
+            .find(|n| **n == answer.trim())
+            .map(|n| n.to_string())
     }
 
     /// Vypíše z vět uživatele, co chce `prompt`: trvalá fakta, nebo přání.
@@ -469,11 +619,12 @@ impl Router {
         question: &str,
     ) -> Option<String> {
         // Bez doplňku na obrázky zbývá text okna, pokud nějaký je.
-        let picture = picture.filter(|_| !self.0.store.get().mistni_model_obraz.is_empty());
+        self.wake();
+        let picture = picture
+            .filter(|_| !self.0.store.get().mistni_model_obraz.is_empty() && !self.is_small());
         if picture.is_none() && page.trim().is_empty() {
             return None;
         }
-        self.wake();
         let port = self.ready_port().await?;
         let mut system = SIGHT_PROMPT.to_string();
         if self.0.store.get().is_female() {
@@ -611,10 +762,20 @@ impl Router {
             .error_for_status()?
             .json()
             .await?;
+        let timings = &answer["timings"];
+        if let Some(speed) = timings["predicted_per_second"].as_f64()
+            && timings["predicted_n"].as_u64() >= Some(8)
+        {
+            self.0.space.lock().unwrap().measure(speed);
+        }
         let choice = &answer["choices"][0];
         let text = choice["message"]["content"].as_str().unwrap_or_default();
         Ok((text.into(), choice["finish_reason"] != "length"))
     }
+}
+
+fn has_small(settings: &Settings) -> bool {
+    Path::new(&settings.mistni_model_maly).is_file()
 }
 
 fn is_timeout(error: &anyhow::Error) -> bool {
@@ -947,6 +1108,73 @@ pub mod tests {
             }
         });
         port
+    }
+
+    /// Který model se s dnešní volnou kartou načte a jak rychle odpovídá.
+    #[tokio::test]
+    #[ignore = "potřebuje místní model"]
+    async fn model_fits_the_card() {
+        let data = std::path::PathBuf::from(std::env::var("JARVIS_DATA").unwrap());
+        let router = Router::new(Store::open(&data.join("nastaveni.toml")).unwrap(), || false);
+        println!("volno {} MB", card::free().unwrap() >> 20);
+        for said in ["proč je nebe modré", "zesil zvuk na čtyřicet"] {
+            while router.phase() != Phase::Ready {
+                router.wake();
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            let start = Instant::now();
+            let verdict = router.decide(said, &Talk::default()).await;
+            println!("{:.1} s {verdict:?}", start.elapsed().as_secs_f32());
+        }
+        let small = router.is_small();
+        println!("menší: {small}, volno {} MB", card::free().unwrap() >> 20);
+        // Uvolnění karty: menší model se má sám vyměnit za větší.
+        if small && std::env::var_os("JARVIS_CEKEJ").is_some() {
+            println!("uvolněte kartu");
+            let start = Instant::now();
+            while router.is_small() && start.elapsed() < Duration::from_secs(60) {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                router.tick();
+            }
+            println!(
+                "po {} s menší: {}",
+                start.elapsed().as_secs(),
+                router.is_small()
+            );
+        }
+        router.stop();
+    }
+
+    #[test]
+    fn smaller_model_steps_in_when_the_card_is_full() {
+        const GB: u64 = 1 << 30;
+        let mut space = Space::default();
+        assert!(!space.prefers_small(None, 8 * GB), "bez měření jako dřív");
+        assert!(!space.prefers_small(Some(9 * GB), 8 * GB));
+        assert!(space.prefers_small(Some(6 * GB), 8 * GB));
+
+        // Jedno zaváhání nic neznamená, dvě po sobě ano.
+        for speed in [50.0, 20.0, 45.0, 22.0] {
+            space.measure(speed);
+            assert_eq!(space.change(|| Some(0), 8 * GB, 5 * GB), None);
+        }
+        space.measure(21.0);
+        assert_eq!(space.change(|| Some(0), 8 * GB, 5 * GB), Some(true));
+        space.small = true;
+        // Menší model je rychlejší, do měření většího nepatří.
+        space.measure(90.0);
+        assert_eq!(space.best, 50.0);
+        assert!(space.prefers_small(Some(9 * GB), 8 * GB), "chvíli počká");
+        assert_eq!(space.change(|| Some(9 * GB), 8 * GB, 5 * GB), None);
+        space.squeezed = Instant::now().checked_sub(SQUEEZED);
+        assert_eq!(space.change(|| Some(3 * GB), 8 * GB, 5 * GB), None);
+        assert_eq!(
+            space.change(|| Some(4 * GB), 8 * GB, 5 * GB),
+            None,
+            "ptá se zřídka"
+        );
+        space.looked = None;
+        assert_eq!(space.change(|| Some(4 * GB), 8 * GB, 5 * GB), Some(false));
     }
 
     #[tokio::test]

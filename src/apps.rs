@@ -5,7 +5,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-use crate::matcher::{normalize, word_similarity};
+use crate::matcher::{is_garbled, normalize, word_similarity};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -125,6 +125,8 @@ pub fn find<'a>(apps: &'a [App], query: &str) -> Result<&'a App> {
             .and_then(|name| find_named(apps, name).ok())
             .or_else(|| find_by_initials(apps, query))
             .or_else(|| find_by_sound(apps, query))
+            .or_else(|| find_garbled(apps, query))
+            .or_else(|| find(apps, &without_kind(query)?).ok())
             .ok_or(e),
     }
 }
@@ -215,6 +217,23 @@ fn find_by_sound<'a>(apps: &'a [App], query: &str) -> Option<&'a App> {
                 .all(|w| name.iter().any(|n| w == n || same(w, n)))
     });
     hits.next().filter(|_| hits.next().is_none())
+}
+
+/// „Scrunchy Roll“ je Crunchyroll. Musí být jediné.
+fn find_garbled<'a>(apps: &'a [App], query: &str) -> Option<&'a App> {
+    let mut hits = apps.iter().filter(|a| is_garbled(query, &a.name));
+    hits.next().filter(|_| hits.next().is_none())
+}
+
+/// „Claude Desktop“ i „aplikace Claude“ je v nabídce Start jen Claude.
+fn without_kind(query: &str) -> Option<String> {
+    let kind = |w: &&str| {
+        let plain = normalize(w).concat();
+        plain == "desktop" || plain == "app" || plain.starts_with("aplikac")
+    };
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let kept: Vec<&str> = words.iter().copied().filter(|w| !kind(w)).collect();
+    (!kept.is_empty() && kept.len() < words.len()).then(|| kept.join(" "))
 }
 
 fn find_named<'a>(apps: &'a [App], query: &str) -> Result<&'a App> {

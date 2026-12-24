@@ -9,8 +9,10 @@ pub mod apps;
 pub mod assistant;
 #[cfg(windows)]
 pub mod autostart;
+pub mod backup;
 pub mod brain;
 pub mod calc;
+pub mod card;
 pub mod clipboard;
 pub mod clock;
 #[cfg(windows)]
@@ -63,6 +65,7 @@ pub mod tools;
 pub mod tray;
 #[cfg(windows)]
 pub mod uia;
+pub mod vault;
 pub mod wake;
 pub mod when;
 #[cfg(windows)]

@@ -10,7 +10,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params, types::Value};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -19,6 +19,7 @@ use crate::{
     matcher::normalize,
     reflection,
     settings::Store,
+    vault::{self, Key},
     when::{self, Repeat},
 };
 
@@ -50,24 +51,55 @@ impl Entry {
 pub struct Db {
     db: Arc<Mutex<Connection>>,
     store: Store,
+    key: Option<Key>,
 }
 
 impl Db {
+    /// Otevře zašifrovanou databázi. Nešifrovanou ze starší verze nejdřív zašifruje.
     pub fn open(path: &Path, store: Store) -> Result<Self> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let db = Connection::open(path).with_context(|| format!("záznam {}", path.display()))?;
+        let key_file = path.with_file_name(vault::FILE);
+        let key = match Key::load(&key_file)? {
+            Some(key) => key,
+            None => {
+                ensure!(
+                    !path.exists() || is_plain(path)?,
+                    "Chybí klíč {}. Zadejte záchranný klíč příkazem „jarvis klic“",
+                    key_file.display()
+                );
+                let key = Key::random()?;
+                key.save(&key_file)?;
+                key
+            }
+        };
+        if is_plain(path)? {
+            encrypt(path, &key).with_context(|| format!("šifrování {}", path.display()))?;
+        }
+        let db = unlock(path, &key)?;
         db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
-        Self::with(db, store).with_context(|| format!("záznam {}", path.display()))
+        Self::with(db, store, Some(key)).with_context(|| format!("záznam {}", path.display()))
     }
 
     pub fn in_memory(store: Store) -> Self {
         let db = Connection::open_in_memory().expect("databáze v paměti");
-        Self::with(db, store).expect("databáze v paměti")
+        Self::with(db, store, None).expect("databáze v paměti")
     }
 
-    fn with(db: Connection, store: Store) -> Result<Self> {
+    /// Klíč, kterým je databáze zašifrovaná.
+    pub fn key(&self) -> Option<&Key> {
+        self.key.as_ref()
+    }
+
+    /// Zapíše celou databázi zašifrovanou do nového souboru a ověří ji.
+    pub fn copy_to(&self, path: &Path) -> Result<()> {
+        let key = self.key.as_ref().context("databáze není na disku")?;
+        export(&self.lock(), path, key)?;
+        check(path, key)
+    }
+
+    fn with(db: Connection, store: Store, key: Option<Key>) -> Result<Self> {
         db.execute_batch(
             "PRAGMA synchronous=NORMAL;
              PRAGMA secure_delete=ON;
@@ -89,6 +121,7 @@ impl Db {
         let db = Self {
             db: Arc::new(Mutex::new(db)),
             store,
+            key,
         };
         db.forget_old(Now::local())?;
         Ok(db)
@@ -425,6 +458,82 @@ impl Db {
         db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
         Ok(())
     }
+}
+
+/// Databáze ze starší verze začíná čitelnou hlavičkou, zašifrovaná náhodnými bajty.
+fn is_plain(path: &Path) -> Result<bool> {
+    use std::io::{ErrorKind, Read};
+    let mut start = [0; 16];
+    match std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut start)) {
+        Ok(()) => Ok(&start == b"SQLite format 3\0"),
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::UnexpectedEof) => Ok(false),
+        Err(e) => Err(e).with_context(|| format!("databáze {}", path.display())),
+    }
+}
+
+/// Otevře databázi klíčem. Špatný klíč se pozná až prvním čtením.
+pub fn unlock(path: &Path, key: &Key) -> Result<Connection> {
+    let db = Connection::open(path).with_context(|| format!("databáze {}", path.display()))?;
+    db.execute_batch(&format!("PRAGMA key = {};", key.sql()))?;
+    db.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
+        .with_context(|| {
+            format!(
+                "Databázi {} nejde odemknout, je poškozená nebo k ní patří jiný klíč. \
+                 Ze zálohy ji vrátí příkaz „jarvis obnov“",
+                path.display()
+            )
+        })?;
+    Ok(db)
+}
+
+/// Zkopíruje otevřenou databázi do nového zašifrovaného souboru.
+fn export(db: &Connection, path: &Path, key: &Key) -> Result<()> {
+    let name = path.to_str().context("cesta k databázi není text")?;
+    db.execute(&format!("ATTACH ?1 AS kopie KEY {}", key.sql()), [name])?;
+    let done = db.query_row("SELECT sqlcipher_export('kopie')", [], |_| Ok(()));
+    let closed = db.execute_batch("DETACH kopie");
+    done?;
+    Ok(closed?)
+}
+
+/// Jde kopie otevřít a je celá?
+pub fn check(path: &Path, key: &Key) -> Result<()> {
+    let db = unlock(path, key)?;
+    let found: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+    ensure!(found == "ok", "kopie databáze je poškozená: {found}");
+    Ok(())
+}
+
+/// Nahradí čitelnou databázi zašifrovanou. Původní zmizí, až když je nová celá a ověřená.
+fn encrypt(path: &Path, key: &Key) -> Result<()> {
+    let new = path.with_extension("sifruje-se");
+    if new.exists() {
+        std::fs::remove_file(&new)?;
+    }
+    let old = Connection::open(path)?;
+    // Zapíše i věty, které zatím čekají v pomocném souboru, a zruší ho.
+    let mode: String = old.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
+    ensure!(mode == "delete", "databázi má otevřenou jiný program");
+    let count = |db: &Connection| -> Result<Vec<i64>> {
+        let mut tables = db.prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table'
+             AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        )?;
+        let names: Vec<String> = tables
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        names
+            .iter()
+            .map(|n| Ok(db.query_row(&format!("SELECT count(*) FROM \"{n}\""), [], |r| r.get(0))?))
+            .collect()
+    };
+    export(&old, &new, key)?;
+    check(&new, key)?;
+    let copied = unlock(&new, key)?;
+    ensure!(count(&old)? == count(&copied)?, "v kopii něco chybí");
+    drop((old, copied));
+    std::fs::rename(&new, path)?;
+    Ok(())
 }
 
 /// Ptá se věta na to, co se dělo mezi uživatelem a Jarvisem?
@@ -835,6 +944,50 @@ mod tests {
             let secret = "tajemství".as_bytes();
             assert!(!bytes.windows(secret.len()).any(|w| w == secret));
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn old_database_is_encrypted_with_everything_in_it() {
+        let dir = std::env::temp_dir().join(format!("jarvis-sifra-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("jarvis.db");
+        let store = Store::in_memory();
+        let secret = "tajemství";
+        {
+            let plain = Connection::open(&path).unwrap();
+            plain
+                .query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))
+                .unwrap();
+            let db = Db::with(plain, store.clone(), None).unwrap();
+            db.record("uživatel", secret);
+            db.save("seznam", &["a"]).unwrap();
+        }
+        assert!(is_plain(&path).unwrap());
+        let db = Db::open(&path, store.clone()).unwrap();
+        assert_eq!(db.search(secret, None, 9).unwrap().len(), 1);
+        assert_eq!(db.load::<String>("seznam").unwrap(), ["a"]);
+
+        let copy = dir.join("kopie.db");
+        db.copy_to(&copy).unwrap();
+        let key = db.key().unwrap().clone();
+        assert!(check(&copy, &Key::random().unwrap()).is_err());
+        assert_eq!(
+            unlock(&copy, &key)
+                .unwrap()
+                .query_row("SELECT count(*) FROM events", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        // Čitelná věta nesmí zůstat v žádném souboru, ani dokud Jarvis běží.
+        for file in std::fs::read_dir(&dir).unwrap() {
+            let bytes = std::fs::read(file.unwrap().path()).unwrap();
+            assert!(!bytes.windows(secret.len()).any(|w| w == secret.as_bytes()));
+        }
+        drop(db);
+        std::fs::remove_file(dir.join(vault::FILE)).unwrap();
+        let refused = Db::open(&path, store).err().unwrap().to_string();
+        assert!(refused.contains("záchranný klíč"), "{refused}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

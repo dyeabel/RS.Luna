@@ -37,6 +37,9 @@ cesty k nim jsou v `data/nastaveni.toml` (`mistni_model_server`,
 - **Větší model** Gemma 4 12B umí líp česky a přesněji vybírá povely. Na kartě s 12 GB
   zabere asi 7,5 GB a píše 53 tokenů za sekundu (E4B 3 GB a 120). Když je karta plná,
   Windows ho z ní zčásti odsune a odpovídá i třikrát pomaleji.
+- **Plná karta.** Do `mistni_model_maly` dejte menší model, třeba E4B. Když se větší na kartu
+  nevejde nebo na ní dvakrát po sobě výrazně zpomalí, odpovídá menší. Jakmile je zase místo, vrátí
+  se větší sám. Volnou paměť umí Jarvis zjistit jen u karet NVIDIA. Menší model nepopisuje obrázky.
 - **Obrázky** popíše s doplňkem `mmproj-….gguf` (`mistni_model_obraz`), který patří
   k jeho modelu. Čte je procesor, kartu nezatěžují.
 - **Běžná paměť (RAM).** Model leží na grafické kartě, v RAM si drží jen pracovní data

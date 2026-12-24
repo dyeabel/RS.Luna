@@ -8,7 +8,7 @@ const APPS: &str = "Spotify,Google Chrome,Brave,Discord,Visual Studio Code,Visua
         File Explorer,Task Manager,Settings,Calculator,Snipping Tool,Microsoft Edge,WhatsApp,Slack,\
         GitHub Desktop,Docker Desktop,Postman,Figma,Blender,VLC media player,Terminal,\
         Epic Games Launcher,Battle.net,NVIDIA App,Microsoft To Do,Photos,Paint,Zoom Workplace,\
-        7-Zip File Manager,Power BI Desktop,Adobe Acrobat,Control Panel,Command Prompt,Clock";
+        7-Zip File Manager,Claude,Power BI Desktop,Adobe Acrobat,Control Panel,Command Prompt,Clock";
 
 async fn path(router: &Router, tools: &Arc<Tools>, text: &str) -> String {
     if guard::is_refusal(text) {

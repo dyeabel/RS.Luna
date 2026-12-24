@@ -63,6 +63,14 @@ impl Assistant {
             self.wait = self.store.get().wait();
             self.router.tick();
             self.look_back().await;
+            if self.tools.backup.is_due(Now::local()) {
+                let tools = Arc::clone(&self.tools);
+                tokio::task::spawn_blocking(move || {
+                    if let Err(e) = tools.backup.make(Now::local()) {
+                        crate::problem!("záloha paměti: {e:#}");
+                    }
+                });
+            }
             self.alert();
             if let Some(upcoming) = self.tools.upcoming() {
                 self.phones.plan(&upcoming);

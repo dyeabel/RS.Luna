@@ -1,0 +1,1 @@
+Přepis řeči zkomolil název aplikace. Vyber ze seznamu tu, kterou uživatel myslel. Rozhoduje, jak název zní, ne o čem aplikace je. Názvy často zní anglicky a přepis je zapíše česky („klód“ nebo „colo“ je Claude, „vocap“ je WhatsApp). Když žádná nezní podobně, odpověz NIC.

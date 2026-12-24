@@ -1,0 +1,5 @@
+# Šifrování databáze (SQLCipher) používá OpenSSL. Jinde nainstalovaný určete proměnnou
+# OPENSSL_INCLUDE_DIR. Knihovnu k ní najde a přilinkuje build.rs.
+[env]
+OPENSSL_INCLUDE_DIR = "C:/Program Files/OpenSSL-Win64/include"
+OPENSSL_LIB_DIR = { value = "assets", relative = true }

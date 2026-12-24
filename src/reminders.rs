@@ -314,6 +314,12 @@ pub fn request(text: &str, last: Option<String>, now: Now) -> Option<Request> {
                 "vedet",
                 "at",
                 "muzes",
+                "muzete",
+                "umis",
+                "umite",
+                "dokazes",
+                "udelat",
+                "vitvorit",
                 "mohl",
                 "mohla",
                 "bis",
@@ -347,6 +353,14 @@ pub fn request(text: &str, last: Option<String>, now: Now) -> Option<Request> {
         skip += usize::from(["mam", "musim", "mame", "musime", "je"].contains(&word(skip)));
     } else if ["abich", "abichom"].contains(&word(skip)) {
         skip += 1;
+    }
+    // „připomínku za pět minut, která mi zazní na telefonu“ popisuje připomínku, ne její text.
+    let described = plain[skip..].first().is_some_and(|w| w.starts_with("kter"))
+        && plain[skip..]
+            .iter()
+            .any(|w| starts(w, &["zazni", "zazvon", "ozve", "prijde", "ukaze", "objevi"]));
+    if described {
+        skip = rest.len();
     }
     let mut what = rest[skip..]
         .join(" ")

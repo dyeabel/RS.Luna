@@ -123,11 +123,14 @@ pub struct Settings {
     pub upozorneni: bool,
     pub zaznam: bool,
     pub zaznam_dni: u16,
+    pub zaloh: u8,
+    pub zaloha_slozka: String,
     pub mistni_model: bool,
     pub mistni_model_odpovida: bool,
     pub mistni_model_server: String,
     pub mistni_model_soubor: String,
     pub mistni_model_obraz: String,
+    pub mistni_model_maly: String,
     pub mistni_model_uvolnit_po: u16,
     pub mistni_model_ve_hre: bool,
     pub herni_povely: bool,
@@ -163,11 +166,14 @@ impl Default for Settings {
             upozorneni: true,
             zaznam: true,
             zaznam_dni: 365,
+            zaloh: 7,
+            zaloha_slozka: String::new(),
             mistni_model: true,
             mistni_model_odpovida: true,
             mistni_model_server: String::new(),
             mistni_model_soubor: String::new(),
             mistni_model_obraz: String::new(),
+            mistni_model_maly: String::new(),
             mistni_model_uvolnit_po: 10,
             mistni_model_ve_hre: false,
             herni_povely: true,
@@ -322,6 +328,10 @@ upozorneni = {}
 zaznam = {}
 # Po kolika dnech se starší záznam při spuštění smaže, 0 = nikdy
 zaznam_dni = {}
+# Kolik denních záloh paměti držet, 0 = nezálohovat
+zaloh = {}
+# Složka záloh, nejlépe na jiném disku; prázdné = data/zalohy
+zaloha_slozka = {}
 
 # Místní model pro volně řečené povely; bez vyplněných cest se nepoužije
 mistni_model = {}
@@ -332,6 +342,8 @@ mistni_model_server = {}
 mistni_model_soubor = {}
 # Doplněk modelu na obrázky a pohled na obrazovku (mmproj-….gguf), prázdné = bez něj
 mistni_model_obraz = {}
+# Menší model (.gguf) na dobu, kdy se větší do paměti karty nevejde, prázdné = bez něj
+mistni_model_maly = {}
 # Po kolika minutách nečinnosti uvolnit paměť karty, 0 = nikdy
 mistni_model_uvolnit_po = {}
 # Používat model i při hře s profilem nebo čemkoli na celé obrazovce
@@ -371,11 +383,14 @@ telefon_adresa = {}
             self.upozorneni,
             self.zaznam,
             self.zaznam_dni,
+            self.zaloh,
+            text(&self.zaloha_slozka),
             self.mistni_model,
             self.mistni_model_odpovida,
             text(&self.mistni_model_server),
             text(&self.mistni_model_soubor),
             text(&self.mistni_model_obraz),
+            text(&self.mistni_model_maly),
             self.mistni_model_uvolnit_po,
             self.mistni_model_ve_hre,
             self.herni_povely,

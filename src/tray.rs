@@ -109,6 +109,19 @@ pub fn open_running() -> bool {
     }
 }
 
+/// Jarvis se nespustil a vlastní okno ještě nemá, důvod ukáže okno Windows.
+pub fn startup_failed(why: &str) {
+    // SAFETY: oba texty jsou ukončené nulou a přežijí volání.
+    unsafe {
+        MessageBoxW(
+            null_mut(),
+            wide(why).as_ptr(),
+            wide("Jarvis se nespustil").as_ptr(),
+            MB_ICONERROR | MB_SETFOREGROUND,
+        );
+    }
+}
+
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }

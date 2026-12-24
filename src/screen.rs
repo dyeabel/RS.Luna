@@ -6,7 +6,7 @@ use anyhow::{Result, bail};
 
 use crate::{
     guard,
-    matcher::{normalize, word_similarity},
+    matcher::{is_garbled, normalize, word_similarity},
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -696,13 +696,15 @@ pub fn is_browser(app: &str) -> bool {
 
 /// Je to stránka, kterou uživatel jmenoval? Přepis řeči jména webů často rozdělí.
 pub fn names_page(said: &str, title: &str) -> bool {
+    let garbled = is_garbled(said, title);
     let (said, title) = (normalize(said), normalize(title));
     let (joined, whole) = (said.concat(), title.concat());
     !said.is_empty()
         && (said
             .iter()
             .all(|w| title.iter().any(|t| word_similarity(w, t) > 0.0))
-            || (joined.len() >= 5 && whole.contains(&joined)))
+            || (joined.len() >= 5 && whole.contains(&joined))
+            || garbled)
 }
 
 /// Potřebuje věta vidět, co je na obrazovce? Takovou místní model nevyřídí.

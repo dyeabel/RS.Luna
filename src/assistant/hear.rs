@@ -75,6 +75,7 @@ impl Assistant {
             self.asked = text.to_string();
             return self.perform(Local::Do(Action::AnswerDialog(reply))).await;
         }
+        let text = guard::after_no(text).unwrap_or(text);
         let lesson = learned::lesson(text).is_some();
         let local = match self.tools.learned.own(text) {
             Some(actions) => Some(Local::All(actions)),

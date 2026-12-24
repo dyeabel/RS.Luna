@@ -17,6 +17,31 @@ Obojí je v místní databázi SQLite `data/jarvis.db` s fulltextovým hledání
 - Záznam starší než rok se při spuštění smaže (`zaznam_dni`). Vypnete ho
   v nastavení, celý ho smaže „smaž záznam“.
 
+## Šifrování
+
+Databáze `data/jarvis.db` je celá zašifrovaná (SQLCipher, AES-256). Starší nešifrovanou
+Jarvis převede sám při prvním spuštění nové verze.
+
+- Klíč je v `data/jarvis.klic` a otevře ho jen **váš účet Windows na tomto počítači**.
+  Zkopírovaná databáze je jinde nečitelná.
+- **Opište si záchranný klíč**, dokud počítač funguje: v okně **Přehled → Záloha paměti →
+  Ukázat záchranný klíč**, nebo `jarvis klic`. Po přeinstalaci Windows nebo na novém počítači
+  bez něj paměť ani zálohy nikdo neotevře.
+- Nechrání před programem, který běží pod vaším účtem. Zašifrované nejsou poznámky
+  `data/poznamky.txt` ani nastavení.
+
+## Záloha
+
+Jednou denně, když je klid, se uloží kopie databáze, klíče, nastavení a poznámek. Drží se
+posledních 7 (`zaloh`, nula zálohy vypne). Hned ji uděláte větou „zálohuj paměť“ nebo v okně.
+
+- Nastavte `zaloha_slozka` na **jiný disk**. Bez toho jsou zálohy v `data/zalohy` a s diskem
+  odejdou i ony.
+- Obnovení: ukončete Jarvise a spusťte `jarvis obnov` (nejnovější) nebo `jarvis obnov složka`.
+  Na jiném počítači se zeptá na záchranný klíč. Telefon pak znovu spárujte, spárování v záloze není.
+- „Smaž záznam“ smaže i starší zálohy. Jeden zapomenutý fakt v nich zůstane, dokud je
+  nevystřídají novější.
+
 ## Jak se učí
 
 Učí se jen data v místní databázi. Vlastní kód ani bezpečnostní pravidla Jarvis

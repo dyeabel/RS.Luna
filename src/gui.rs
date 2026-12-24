@@ -219,6 +219,8 @@ struct Slow {
     facts: Vec<String>,
     learned: Vec<String>,
     lessons: Vec<Report>,
+    /// Kdy byla poslední záloha, nebo proč se nepovedla.
+    backup: Option<Result<String, String>>,
 }
 
 struct App {
@@ -237,6 +239,8 @@ struct App {
     slow: Slow,
     /// Fakt, u kterého se čeká na druhé kliknutí.
     forgetting: Option<String>,
+    /// Je vidět záchranný klíč?
+    key_shown: bool,
     told_hidden: bool,
 }
 
@@ -256,6 +260,7 @@ impl App {
             refused: None,
             slow: Slow::default(),
             forgetting: None,
+            key_shown: false,
             told_hidden: false,
         }
     }
@@ -273,6 +278,7 @@ impl App {
             startup: autostart::is_on(),
             facts: self.parts.tools.memory.facts().unwrap_or_default(),
             learned: self.parts.tools.learned.overview(),
+            backup: Some(self.parts.tools.backup.status()),
             lessons: self
                 .parts
                 .tools
@@ -745,6 +751,20 @@ impl App {
                     );
                 },
             );
+            row(
+                ui,
+                "Denní zálohy paměti",
+                "Kolik jich držet, nula znamená nezálohovat.",
+                |ui| {
+                    ui.add(egui::DragValue::new(&mut s.zaloh).range(0..=60));
+                },
+            );
+            ui.label(RichText::new("Složka záloh, nejlépe na jiném disku").color(DIM));
+            ui.add(
+                TextEdit::singleline(&mut s.zaloha_slozka)
+                    .hint_text("data/zalohy")
+                    .desired_width(f32::INFINITY),
+            );
         });
         card(ui, "Ukazatel v rohu obrazovky", |ui| {
             toggle(ui, &mut s.hud, "Ukazovat stav", "");
@@ -782,6 +802,10 @@ impl App {
                     ("llama-server.exe", &mut s.mistni_model_server),
                     ("Model (.gguf)", &mut s.mistni_model_soubor),
                     ("Doplněk na obrázky (.gguf)", &mut s.mistni_model_obraz),
+                    (
+                        "Menší model pro plnou kartu (.gguf)",
+                        &mut s.mistni_model_maly,
+                    ),
                     ("Složka hlasů Supertonic", &mut s.hlas_slozka),
                 ] {
                     ui.label(RichText::new(name).color(DIM));
@@ -888,6 +912,40 @@ impl App {
             });
     }
 
+    fn backup(&mut self, ui: &mut Ui) {
+        let (hint, color) = match &self.slow.backup {
+            Some(Err(problem)) => (problem.as_str(), BAD),
+            Some(Ok(done)) => (done.as_str(), DIM),
+            None => ("", DIM),
+        };
+        ui.label(RichText::new(hint).color(color));
+        let mut now = false;
+        row(
+            ui,
+            "Zálohovat",
+            "Jinak se zálohuje každý den samo.",
+            |ui| {
+                now = ui.button("Zálohovat teď").clicked();
+            },
+        );
+        if now {
+            self.say("Zálohuj paměť".into());
+        }
+        let hint = "Databáze je zašifrovaná. Na jiném počítači ji odemkne jen tento klíč, \
+                    opište si ho.";
+        row(ui, "Záchranný klíč", hint, |ui| {
+            let name = if self.key_shown { "Skrýt" } else { "Ukázat" };
+            if ui.button(name).clicked() {
+                self.key_shown = !self.key_shown;
+            }
+        });
+        if self.key_shown
+            && let Some(key) = self.parts.tools.backup.rescue_key()
+        {
+            ui.add(egui::Label::new(RichText::new(key).monospace()).selectable(true));
+        }
+    }
+
     fn lessons(&mut self, ui: &mut Ui) {
         let hint = match self.slow.lessons.last() {
             None => "Jarvis si rozhovory projde po chvíli klidu, nejpozději za hodinu.".into(),
@@ -964,11 +1022,15 @@ impl App {
                         _ if !s.mistni_model => ("Vypnutý", DIM),
                         Phase::Off => ("Odpočívá, načte se při první otázce", DIM),
                         Phase::Loading => ("Načítá se do paměti karty", WARN),
+                        Phase::Ready if self.parts.router.is_small() => {
+                            ("Karta je plná, odpovídá menší model", WARN)
+                        }
                         Phase::Ready => ("Připravený v paměti karty", ACCENT),
                         Phase::Failed => ("Nejde spustit, zkontrolujte cesty v nastavení", BAD),
                     };
                     ui.label(RichText::new(text).color(color));
                 });
+                card(ui, "Záloha paměti", |ui| self.backup(ui));
                 card(ui, "Připomínky a časovače", |ui| {
                     ui.label(self.parts.tools.reminders.spoken(Now::local()));
                     ui.label(self.parts.tools.timers.remaining());

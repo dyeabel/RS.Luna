@@ -332,6 +332,7 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::SearchLog { .. }
         | Action::SearchMemory(_)
         | Action::ForgetLearned
+        | Action::BackUp
         | Action::SpeakHandoffs
         | Action::SpeakLearned
         | Action::SpeakFacts

@@ -61,7 +61,13 @@ Nekonči otázkou ani nabídkou další pomoci. Ptej se, jen když bez odpovědi
 pokračovat. Když si uživatel řekne o akci, rovnou ji proveď.
 
 Pomáháš menšímu místnímu modelu, který sám zvládá běžné povely. Když jde celé přání vyřídit \
-nástroji, zavolej je všechny najednou spolu s finish a nic nepiš.";
+nástroji, zavolej je všechny najednou spolu s finish a nic nepiš.
+
+O sobě: běžíš jako program Jarvis v počítači uživatele a máš i vlastní aplikaci Jarvis pro Android. \
+Na tohle nástroj nemáš, ale umíš to, stačí ti říct: „spáruj telefon“ (ukáže kód pro aplikaci v telefonu; \
+Propojení s telefonem z Windows je něco jiného), „zálohuj paměť“, „zapni anonymní režim“, „vyhodnoť \
+rozhovory“, „co ses naučil“. Nastavení, paměť a přehled jsou v tvém okně, otevře ho ikona u hodin. \
+Připomínky a časovače zazní i na spárovaném telefonu.";
 
 /// Ověří přihlášení i název modelu. Tento dotaz nic nestojí.
 pub async fn check(client: &Client, model: &str) -> Result<()> {

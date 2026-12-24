@@ -46,6 +46,7 @@ enum Command {
     ToggleAnonymous,
     ToggleWake,
     Conversation(u16),
+    Pause(f32),
     ToggleLog,
     ToggleLearning,
     ToggleVoice,
@@ -128,6 +129,17 @@ fn menu(
                 ("1 minutu ticha", 60),
             ]
             .map(|(text, v)| entry(text, s.rozhovor_sekund == v, Command::Conversation(v)))
+            .into(),
+        ),
+        sub(
+            "Čekat na dokončení myšlenky",
+            [
+                ("Ne, odpovídat hned", 0.0),
+                ("Krátce (1 s)", 1.0),
+                ("Déle (2 s)", 2.0),
+                ("Dlouho (3 s)", 3.0),
+            ]
+            .map(|(text, v)| entry(text, s.pauza_sekund == v, Command::Pause(v)))
             .into(),
         ),
         entry("Hlasové odpovědi", s.hlas, Command::ToggleVoice),
@@ -272,6 +284,7 @@ fn apply(command: &Command, s: &mut Settings) {
         Command::ToggleLog => s.zaznam = !s.zaznam,
         Command::ToggleLearning => s.uceni = !s.uceni,
         Command::Conversation(v) => s.rozhovor_sekund = *v,
+        Command::Pause(v) => s.pauza_sekund = *v,
         Command::Voice(name) => s.hlas_jmeno = (*name).into(),
         Command::Speed(v) => s.rychlost_reci = *v,
         Command::Key(key) => s.klavesa = (*key).into(),

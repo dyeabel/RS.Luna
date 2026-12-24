@@ -20,6 +20,8 @@ pub enum Voice {
     Called,
     Transcribing,
     Text(String),
+    /// Věta bez oslovení uprostřed rozhovoru. Může navazovat na předchozí.
+    More(String),
     Silence,
     Failed(String),
 }

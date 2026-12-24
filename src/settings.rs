@@ -104,6 +104,7 @@ pub struct Settings {
     pub klavesa: String,
     pub poslouchat_osloveni: bool,
     pub rozhovor_sekund: u16,
+    pub pauza_sekund: f32,
     pub hlas: bool,
     pub hlas_jmeno: String,
     pub hlas_slozka: String,
@@ -143,6 +144,7 @@ impl Default for Settings {
             klavesa: "RCtrl".into(),
             poslouchat_osloveni: true,
             rozhovor_sekund: 30,
+            pauza_sekund: 1.0,
             hlas: true,
             hlas_jmeno: WINDOWS_VOICE.into(),
             hlas_slozka: String::new(),
@@ -214,6 +216,10 @@ impl Settings {
             s.rozhovor_sekund <= 600,
             "rozhovor_sekund musí být 0 až 600"
         );
+        ensure!(
+            (0.0..=5.0).contains(&s.pauza_sekund),
+            "pauza_sekund musí být 0 až 5"
+        );
         ensure!(!s.model.trim().is_empty(), "model nesmí být prázdný");
         ensure!(
             (0.0..=10_000.0).contains(&s.limit_mesicne),
@@ -225,6 +231,10 @@ impl Settings {
         );
         ensure!(s.mesto.chars().count() <= 60, "mesto je příliš dlouhé");
         Ok(s)
+    }
+
+    pub fn wait(&self) -> std::time::Duration {
+        std::time::Duration::from_secs_f32(self.pauza_sekund.max(0.0))
     }
 
     /// Složka s hlasy. Když v nastavení chybí nebo nesedí, zkusí ji najít vedle
@@ -259,6 +269,8 @@ klavesa = {}
 poslouchat_osloveni = {}
 # Kolik sekund ticha po oslovení ještě poslouchat bez „Jarvisi“, 0 = oslovit vždy
 rozhovor_sekund = {}
+# Kolik sekund navíc počkat, jestli delší větu ještě nedokončíte. Povely nečekají, 0 = nikdy
+pauza_sekund = {:?}
 
 # Číst odpovědi nahlas
 hlas = {}
@@ -328,6 +340,7 @@ telefon_adresa = {}
             text(&self.klavesa),
             self.poslouchat_osloveni,
             self.rozhovor_sekund,
+            self.pauza_sekund,
             self.hlas,
             text(&self.hlas_jmeno),
             text(&self.hlas_slozka),

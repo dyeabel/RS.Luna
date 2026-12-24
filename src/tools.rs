@@ -1080,6 +1080,10 @@ impl Tools {
         self.power.lock().unwrap().take().is_some()
     }
 
+    pub fn is_powering_off(&self) -> bool {
+        self.power.lock().unwrap().is_some()
+    }
+
     /// Aplikace, o které byla naposledy řeč, kvůli „zavři ho“.
     pub fn last_app(&self) -> Option<String> {
         let last = self.last_app.lock().unwrap();

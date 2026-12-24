@@ -15,6 +15,13 @@ počítači. Věta mimo rozhovor se hned zahodí, nikam se neposílá ani neukl�
 - **V rozhovoru bere cokoli, co mikrofon zachytí**, i řeč jiných lidí nebo
   televizi. Dobu ticha změníte nebo rozhovor vypnete v nabídce ikony
   (`rozhovor_sekund`). Ve hře s profilem je oslovení potřeba vždy.
+- **Mluvit můžete i s pauzami.** Po delší větě Jarvis sekundu počká, po nedokončené („najdi mi
+  recept na…“) ještě déle. Jasný povel a otázka nečekají. Dobu změníte v nabídce ikony
+  (`pauza_sekund`). Když budete pokračovat, až když přemýšlí, spojí to s předchozí větou.
+- **Do řeči mu skočit můžete.** Jakmile v rozhovoru promluvíte, zmlkne a poslouchá.
+  „Počkej“ nebo „stop“ ho jen umlčí. Když nic nechcete a třeba zakašlete, větu dořekne.
+  Se sluchátky to jde vždy. Hlasité reproduktory vás ale přehluší, pak ho přerušíte
+  klávesou. Do otázky, jestli smí něco udělat, mu bez oslovení skočit nejde.
 - Na otázku Jarvise stačí odpovědět bez oslovení (u potvrzení do 30 s).
 - Poslech vypnete v nabídce ikony nebo přes
   `poslouchat_osloveni = false`. Mikrofon se tím uvolní a zůstane klávesa.

@@ -230,7 +230,7 @@ fn main() -> Result<()> {
                 wake::replay(Hex::new(None), &samples, rate, |v| {
                     match v {
                         Voice::Called => println!("  oslovení, čeká na povel"),
-                        Voice::Text(text) => println!("  povel: {text}"),
+                        Voice::Text(text) | Voice::More(text) => println!("  povel: {text}"),
                         _ => {}
                     }
                     true
@@ -300,7 +300,7 @@ fn assistant(args: Assist) -> Result<()> {
             .ok()
     };
     // Vstup se ověří dřív, než se objeví HUD, který by tvrdil, že je Jarvis připravený.
-    let ear = Ear::default();
+    let ear = Ear::new(speaker.as_ref().map(Speaker::stage).unwrap_or_default());
     let hex_path = args.hex.clone();
     let phones = Phones::open(&args.data)?;
     let voice = speaker.as_ref().map(Speaker::narrator);

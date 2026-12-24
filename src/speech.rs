@@ -1,6 +1,7 @@
 //! Hlasové odpovědi. Běží celé na tomto počítači.
 
 use std::{
+    collections::VecDeque,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -20,6 +21,92 @@ use crate::{
     supertonic::{Supertonic, wav},
 };
 
+/// Po kolika sekundách se měří hlasitost toho, co Jarvis říká.
+const LEVEL: f32 = 0.03;
+/// Za jak dlouho nejvýš se hlas z reproduktorů objeví v mikrofonu.
+const ECHO: Duration = Duration::from_millis(450);
+/// O kolik se po vyrušení vrátí, aby navázal srozumitelně.
+const BACK: Duration = Duration::from_millis(400);
+/// Jak dlouho si pamatuje, co řekl. Podle toho se pozná vlastní hlas v přepisu.
+const REMEMBER: Duration = Duration::from_secs(20);
+
+/// Co o hlasu Jarvise potřebuje vědět poslech. Když mluví uživatel, Jarvis počká.
+#[derive(Clone, Default)]
+pub struct Stage(Arc<Mutex<Playing>>);
+
+#[derive(Default)]
+struct Playing {
+    /// Do kdy má Jarvis mlčet. Lhůta, ne přepínač: kdyby poslech skončil, hlas neoněmí.
+    held: Option<Instant>,
+    /// Začátek a hlasitost posledních vět.
+    sounds: VecDeque<(Instant, Vec<f32>)>,
+    said: VecDeque<(Instant, String)>,
+}
+
+impl Stage {
+    pub fn hold(&self, time: Duration) {
+        self.0.lock().unwrap().held = Some(Instant::now() + time);
+    }
+
+    pub fn release(&self) {
+        self.0.lock().unwrap().held = None;
+    }
+
+    /// Mluví právě uživatel?
+    pub fn is_held(&self) -> bool {
+        let held = self.0.lock().unwrap().held;
+        held.is_some_and(|until| until > Instant::now())
+    }
+
+    /// Jak hlasitě Jarvis zněl těsně před okamžikem `at`.
+    pub fn loudness(&self, at: Instant) -> f32 {
+        let playing = self.0.lock().unwrap();
+        let mut loudest = 0.0_f32;
+        for (start, levels) in &playing.sounds {
+            let index =
+                |at: Instant| (at.saturating_duration_since(*start).as_secs_f32() / LEVEL) as usize;
+            let end = if at < *start { 0 } else { index(at) + 1 };
+            let from = at.checked_sub(ECHO).map_or(0, index);
+            for level in levels.iter().take(end).skip(from) {
+                loudest = loudest.max(*level);
+            }
+        }
+        loudest
+    }
+
+    /// Co Jarvis řekl v posledních vteřinách.
+    pub fn said(&self) -> String {
+        let playing = self.0.lock().unwrap();
+        let recent = playing
+            .said
+            .iter()
+            .filter(|(at, _)| at.elapsed() < REMEMBER);
+        recent
+            .map(|(_, text)| text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    pub fn begin(&self, text: &str, levels: Vec<f32>, at: Instant) {
+        let mut playing = self.0.lock().unwrap();
+        playing.sounds.push_back((at, levels));
+        playing.said.push_back((at, text.into()));
+        while playing.sounds.len() > 3 {
+            playing.sounds.pop_front();
+        }
+        while playing.said.len() > 8 {
+            playing.said.pop_front();
+        }
+    }
+
+    /// Ztichl dřív, než větu dořekl.
+    fn end(&self) {
+        if let Some((start, levels)) = self.0.lock().unwrap().sounds.back_mut() {
+            levels.truncate((start.elapsed().as_secs_f32() / LEVEL) as usize + 1);
+        }
+    }
+}
+
 #[derive(Default)]
 struct Shared {
     /// Zvýší se při každém přerušení, takže starší věty ve frontě už nezazní.
@@ -35,6 +122,7 @@ pub struct Speaker {
     queue: mpsc::Sender<Job>,
     shared: Arc<Shared>,
     store: Store,
+    stage: Stage,
 }
 
 enum Job {
@@ -196,14 +284,30 @@ impl Speaker {
             }
         });
 
-        let state = Arc::clone(&shared);
+        let stage = Stage::default();
+        let (state, on) = (Arc::clone(&shared), stage.clone());
         thread::spawn(move || {
-            for (generation, text, wav) in playing {
+            for (generation, text, mut wav) in playing {
                 let valid = || state.generation.load(Ordering::SeqCst) == generation;
-                if valid() {
-                    *state.current.lock().unwrap() = Some(text);
-                    os::play(&wav, valid);
+                loop {
+                    while valid() && on.is_held() {
+                        thread::sleep(Duration::from_millis(15));
+                    }
+                    if !valid() {
+                        break;
+                    }
+                    *state.current.lock().unwrap() = Some(text.clone());
+                    let start = Instant::now();
+                    on.begin(&text, levels(&wav), start);
+                    os::play(&wav, || valid() && !on.is_held());
+                    let played = start.elapsed();
+                    on.end();
                     *state.current.lock().unwrap() = None;
+                    // Uživatel do toho promluvil. Když nic nechtěl, Jarvis větu dořekne.
+                    match rest(&wav, played.saturating_sub(BACK)) {
+                        Some(left) if duration(&wav).is_some_and(|all| played < all) => wav = left,
+                        _ => break,
+                    }
                 }
                 state.waiting.fetch_sub(1, Ordering::SeqCst);
             }
@@ -213,7 +317,12 @@ impl Speaker {
             queue,
             shared,
             store,
+            stage,
         })
+    }
+
+    pub fn stage(&self) -> Stage {
+        self.stage.clone()
     }
 
     pub fn narrator(&self) -> Narrator {
@@ -250,8 +359,8 @@ impl Speaker {
     }
 }
 
-/// Délka zvuku podle hlavičky WAV.
-fn duration(wav: &[u8]) -> Option<Duration> {
+/// Kde ve WAV začíná zvuk, kolik má bajtů a kolik jich je na sekundu.
+fn layout(wav: &[u8]) -> Option<(usize, usize, u32)> {
     let u32_at = |i: usize| Some(u32::from_le_bytes(wav.get(i..i + 4)?.try_into().ok()?));
     if wav.get(..4)? != b"RIFF" || wav.get(8..12)? != b"WAVE" {
         return None;
@@ -261,14 +370,49 @@ fn duration(wav: &[u8]) -> Option<Duration> {
         match id {
             b"fmt " => byte_rate = u32_at(at + 16)?,
             b"data" if byte_rate > 0 => {
-                let size = (size as usize).min(wav.len() - at - 8);
-                return Some(Duration::from_secs_f64(size as f64 / f64::from(byte_rate)));
+                return Some((at + 8, (size as usize).min(wav.len() - at - 8), byte_rate));
             }
             _ => {}
         }
         at = at.checked_add(8 + size as usize + (size as usize & 1))?;
     }
     None
+}
+
+fn duration(wav: &[u8]) -> Option<Duration> {
+    let (_, size, byte_rate) = layout(wav)?;
+    Some(Duration::from_secs_f64(size as f64 / f64::from(byte_rate)))
+}
+
+/// Zbytek zvuku od daného místa. Oba hlasy dávají jeden kanál po 16 bitech.
+fn rest(wav: &[u8], from: Duration) -> Option<Vec<u8>> {
+    let (start, size, byte_rate) = layout(wav)?;
+    let skip = (from.as_secs_f64() * f64::from(byte_rate)) as usize & !3;
+    let sound = wav.get(start + skip.min(size)..start + size)?;
+    let mut out = wav[..start].to_vec();
+    out[start - 4..].copy_from_slice(&(sound.len() as u32).to_le_bytes());
+    out.extend(sound);
+    let whole = (out.len() - 8) as u32;
+    out[4..8].copy_from_slice(&whole.to_le_bytes());
+    Some(out)
+}
+
+fn levels(wav: &[u8]) -> Vec<f32> {
+    let Some((start, size, byte_rate)) = layout(wav) else {
+        return Vec::new();
+    };
+    let step = ((byte_rate as f32 * LEVEL) as usize & !1).max(2);
+    wav[start..start + size]
+        .chunks(step)
+        .map(|part| {
+            let samples = part.as_chunks::<2>().0;
+            let power: f32 = samples
+                .iter()
+                .map(|b| (f32::from(i16::from_le_bytes(*b)) / 32768.0).powi(2))
+                .sum();
+            (power / samples.len().max(1) as f32).sqrt()
+        })
+        .collect()
 }
 
 fn wait(length: Duration, valid: impl Fn() -> bool) {
@@ -354,6 +498,40 @@ mod os {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interrupted_sentence_goes_on_where_it_stopped() {
+        let tone: Vec<f32> = (0..32000)
+            .map(|i| {
+                if i < 16000 {
+                    0.0
+                } else {
+                    (i as f32 * 0.2).sin() * 0.5
+                }
+            })
+            .collect();
+        let sound = wav(&tone, 16000);
+        assert_eq!(duration(&sound), Some(Duration::from_secs(2)));
+        let left = rest(&sound, Duration::from_millis(1500)).unwrap();
+        assert_eq!(duration(&left), Some(Duration::from_millis(500)));
+        assert_eq!(left[44..], sound[44 + 48000..]);
+        assert_eq!(rest(&sound, Duration::from_secs(9)).unwrap().len(), 44);
+
+        // V první vteřině je ticho, ve druhé tón. Dozvuk ještě chvíli platí.
+        let (stage, start) = (Stage::default(), Instant::now());
+        stage.begin("Dobrý den.", levels(&sound), start);
+        let at = |ms| stage.loudness(start + Duration::from_millis(ms));
+        assert!(at(900) < 0.01, "{}", at(900));
+        assert!((0.3..0.4).contains(&at(1200)), "{}", at(1200));
+        assert!(at(2200) > 0.3 && at(2700) < 0.01);
+        assert_eq!(stage.said(), "Dobrý den.");
+
+        assert!(!stage.is_held());
+        stage.hold(Duration::from_secs(5));
+        assert!(stage.is_held());
+        stage.release();
+        assert!(!stage.is_held());
+    }
 
     #[test]
     fn synthesizes_czech_without_playing_it() {

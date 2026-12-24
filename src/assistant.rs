@@ -39,7 +39,7 @@ use crate::{
     steps,
     terminal::{self, Said},
     tools::{Action, NOT_SAVED, Target, Tools},
-    wake::{self, Ear},
+    wake::{self, Ear, Situation},
     when,
 };
 
@@ -91,6 +91,11 @@ pub struct Assistant {
     /// Na co se uživatel ptal v této odpovědi a jestli ji dává Claude.
     asked: String,
     by_claude: bool,
+    /// Udělal už Claude v této odpovědi něco?
+    acted: bool,
+    cut_short: Option<CutShort>,
+    /// Umlčela právě začatá věta Jarvise?
+    silenced: bool,
     history: Vec<Exchange>,
     /// Věta, kterou uživatel právě opravuje. Naučí se k ní akce z opravy.
     correcting: Option<String>,
@@ -109,6 +114,8 @@ pub struct Assistant {
     expects_until: Option<Instant>,
     /// Kolik sekund ticha vydrží rozhovor bez oslovení.
     patience: u16,
+    /// Kolik navíc počkat, jestli uživatel větu nedokončí.
+    wait: Duration,
     /// Herní povel, který čeká na „ano“, a do kdy.
     game_question: Option<(String, Instant)>,
     /// Spárované telefony, dostávají i připomínky.
@@ -119,6 +126,18 @@ pub struct Assistant {
     phone: Option<Line>,
 }
 
+/// Odpověď, kterou uživatel přerušil, protože ještě mluvil.
+struct CutShort {
+    question: String,
+    /// Už něco zaznělo?
+    answered: bool,
+    /// Něco se už stalo, takže se otázka nesmí poslat celá znovu.
+    acted: bool,
+    at: Instant,
+}
+
+/// Jak dlouho se dá na přerušenou otázku navázat.
+const CONTINUE_WINDOW: Duration = Duration::from_secs(20);
 /// Jak dlouho se další věta bere jako odpověď na otázku od Clauda.
 const REPLY_WINDOW: Duration = Duration::from_secs(45);
 /// Jak dlouho po své otázce Jarvis poslouchá i bez oslovení.
@@ -162,6 +181,9 @@ impl Assistant {
             said: String::new(),
             asked: String::new(),
             by_claude: false,
+            acted: false,
+            cut_short: None,
+            silenced: false,
             history: Vec::new(),
             correcting: None,
             looking_back: None,
@@ -174,6 +196,7 @@ impl Assistant {
             ear: Ear::default(),
             expects_until: None,
             patience: 0,
+            wait: Duration::ZERO,
             game_question: None,
             phones: Phones::default(),
             show_code: None,
@@ -202,13 +225,20 @@ impl Assistant {
                         }
                     }
                     Some(Input::Voice(Voice::Transcribing)) => self.hud.set(State::Working, ""),
-                    Some(Input::Voice(Voice::Text(text))) => {
+                    Some(Input::Voice(voice @ (Voice::Text(_) | Voice::More(_)))) => {
+                        let (text, follows) = match voice {
+                            Voice::More(text) => (text, true),
+                            Voice::Text(text) => (text, false),
+                            _ => unreachable!(),
+                        };
                         // Okno příkazové řádky si může uživatel ukládat.
                         if !self.store.is_anonymous() {
                             println!("Vy: {text}");
                         }
                         self.switch_to(None).await;
-                        self.hear(&text).await;
+                        if let Some(text) = self.continued(text, follows) {
+                            self.hear(&text).await;
+                        }
                     }
                     Some(Input::Voice(Voice::Silence)) => self.settle(),
                     Some(Input::Voice(Voice::Failed(e))) => self.fail(&e),
@@ -229,7 +259,8 @@ impl Assistant {
                     Some(Input::Quit) => return Ok(()),
                     Some(Input::End) | None => ending = true,
                 },
-                Some(event) = self.answers.recv() => match event {
+                // Dokud uživatel mluví, nic se neřekne ani neudělá. Třeba větu ještě dokončí.
+                Some(event) = self.answers.recv(), if !self.ear.is_user_talking() => match event {
                     Event::Sentence(text) => {
                         self.said += &format!("{text} ");
                         self.say(&text);
@@ -258,7 +289,10 @@ impl Assistant {
                         self.fail(shown);
                         self.speak(spoken);
                     }
-                    Event::Working(what) => self.hud.set(State::Working, what),
+                    Event::Working(what) => {
+                        self.acted = true;
+                        self.hud.set(State::Working, what);
+                    }
                     Event::Confirm { shown, note, question, detail, firm, answer } => {
                         self.waiting = Some(answer);
                         self.firm = firm;
@@ -376,7 +410,8 @@ impl Assistant {
             let missed = format!("bez odpovědi: {}", self.question);
             self.tools.db.record("souhlas", &missed);
         }
-        if self.turn.as_ref().is_some_and(JoinHandle::is_finished) {
+        // Nevyzvednuté věty čekají, až uživatel domluví.
+        if self.turn.as_ref().is_some_and(JoinHandle::is_finished) && self.answers.is_empty() {
             if self.by_claude && self.said.trim_end().ends_with('?') {
                 self.claude_asked = Some(Instant::now());
             }
@@ -405,12 +440,15 @@ impl Assistant {
         let expecting = self.waiting.is_some()
             || self.game_question.is_some()
             || self.expects_until.is_some_and(|t| t > Instant::now());
-        self.ear.update(
-            expecting && self.phone.is_none(),
-            self.speaker.as_ref().is_some_and(|s| s.current().is_some()),
-            self.turn.is_some() || speaking,
-            self.patience,
-        );
+        let asking = self.waiting.is_some() || self.game_question.is_some();
+        self.ear.update(Situation {
+            expecting: expecting && self.phone.is_none(),
+            asking: asking && self.phone.is_none(),
+            speaking: self.speaker.as_ref().is_some_and(|s| s.current().is_some()),
+            busy: self.turn.is_some() || speaking,
+            patience: self.patience,
+            wait: self.wait,
+        });
         if self.last_upkeep.elapsed() > Duration::from_secs(1) {
             self.last_upkeep = Instant::now();
             // Ve hře se mluví na spoluhráče, tam je oslovení potřeba vždy.
@@ -419,6 +457,7 @@ impl Assistant {
             } else {
                 self.store.get().rozhovor_sekund
             };
+            self.wait = self.store.get().wait();
             self.router.tick();
             self.look_back().await;
             self.alert();
@@ -521,13 +560,65 @@ impl Assistant {
     async fn interrupt(&mut self) {
         // Načtení modelu proběhne, zatímco uživatel mluví.
         self.router.wake();
+        self.silenced = self.turn.is_some() || self.speaker.as_ref().is_some_and(Speaker::is_busy);
         if let Some(speaker) = &self.speaker {
             speaker.stop();
         }
         if self.waiting.is_none() {
+            self.cut_short();
             self.cancel_turn().await;
         }
         self.hud.set(State::Listening, "");
+    }
+
+    /// Poznamená si přerušenou odpověď, aby na ni další věta mohla navázat.
+    fn cut_short(&mut self) {
+        if self.turn.is_none() {
+            // „Počkej“ po dokončené odpovědi už nemá na co navazovat.
+            self.cut_short.take_if(|c| c.at.elapsed() > CONTINUE_WINDOW);
+            return;
+        }
+        while let Ok(event) = self.answers.try_recv() {
+            self.acted |= matches!(event, Event::Working(_) | Event::Confirm { .. });
+        }
+        let said = std::mem::take(&mut self.said);
+        self.cut_short = (!self.asked.is_empty()).then(|| CutShort {
+            question: self.asked.clone(),
+            answered: !said.is_empty(),
+            acted: self.acted,
+            at: Instant::now(),
+        });
+        if !said.is_empty() {
+            self.remember(format!("{} (uživatel mě přerušil)", said.trim()), false);
+        }
+    }
+
+    /// Celá myšlenka, pokud věta navazuje na přerušenou otázku. `None`, když má Jarvis jen
+    /// počkat. `follows`: věta zazněla bez oslovení uprostřed rozhovoru.
+    fn continued(&mut self, text: String, follows: bool) -> Option<String> {
+        let cut = self
+            .cut_short
+            .take()
+            .filter(|c| c.at.elapsed() < CONTINUE_WINDOW && self.waiting.is_none());
+        // Samotné „stop“ jinak patří hudbě nebo hře.
+        let hush = wake::is_hush(&text) || self.silenced && normalize(&text) == ["stop"];
+        if hush && self.waiting.is_none() && !self.tools.is_powering_off() {
+            self.cut_short = cut.map(|c| CutShort {
+                at: Instant::now(),
+                ..c
+            });
+            self.settle();
+            return None;
+        }
+        let Some(cut) = cut.filter(|c| !c.acted) else {
+            return Some(text);
+        };
+        // „Ne, myslel jsem…“ a jiný povel začínají znovu.
+        let fresh = guard::is_command(&text) || is_negated(&text) || wake::is_goodbye(&text);
+        if wake::continues(&text) || follows && !cut.answered && !fresh {
+            return Some(wake::join(&cut.question, &text));
+        }
+        Some(text)
     }
 
     async fn cancel_turn(&mut self) {
@@ -688,6 +779,7 @@ impl Assistant {
         self.said.clear();
         self.asked = text.clone();
         self.by_claude = false;
+        self.acted = false;
         let recall = !forced && !reply_to_claude && db::is_recall(&text);
         let talk = Talk {
             history: self
@@ -1693,6 +1785,78 @@ mod tests {
             let _ = self.input.send(Input::End);
             self.running.await.unwrap().unwrap();
         }
+    }
+
+    /// Uživatel mluví dál, zatímco Jarvis přemýšlí nebo už odpovídá.
+    #[tokio::test]
+    async fn interrupted_question_is_completed() {
+        let (tools, _) = fake_tools("dokonceni");
+        let store = tools.db.store();
+        let (games, ..) = fake_games("dokonceni", store.clone());
+        let mut a = Assistant::new(
+            Arc::new(tools),
+            None,
+            None,
+            Hud::off(),
+            store.clone(),
+            Spending::in_memory(),
+            Router::new(store, || false),
+            games,
+        );
+        let whole = "Jak se vaří guláš pro deset lidí";
+        for (said, acted, text, follows, expected) in [
+            ("", false, "Pro deset lidí", true, whole),
+            (
+                "Osmahněte cibuli.",
+                false,
+                "Kolik je hodin?",
+                true,
+                "Kolik je hodin?",
+            ),
+            (
+                "Osmahněte cibuli.",
+                false,
+                "A bez masa",
+                true,
+                "Jak se vaří guláš a bez masa",
+            ),
+            // Co se už stalo, se nesmí zopakovat.
+            ("", true, "A bez masa", true, "A bez masa"),
+            // S oslovením, povelem nebo opravou začíná nová věta.
+            ("", false, "Pro deset lidí", false, "Pro deset lidí"),
+            ("", false, "Zesil hudbu", true, "Zesil hudbu"),
+            (
+                "",
+                false,
+                "Ne, jak se vaří svíčková?",
+                true,
+                "Ne, jak se vaří svíčková?",
+            ),
+        ] {
+            a.turn = Some(tokio::spawn(std::future::pending()));
+            (a.asked, a.said, a.acted) = ("Jak se vaří guláš".into(), said.into(), acted);
+            a.interrupt().await;
+            assert!(a.turn.is_none());
+            let heard = a.continued(text.into(), follows);
+            assert_eq!(heard.as_deref(), Some(expected), "{said} {acted} {text}");
+        }
+        let last = a.history.last().unwrap();
+        assert!(
+            last.answer
+                .contains("Osmahněte cibuli. (uživatel mě přerušil)")
+        );
+
+        // „Počkej“ jen umlčí a myšlenka může pokračovat.
+        a.turn = Some(tokio::spawn(std::future::pending()));
+        (a.asked, a.said, a.acted) = ("Jak se vaří guláš".into(), String::new(), false);
+        a.interrupt().await;
+        assert_eq!(a.continued("Počkej, moment.".into(), true), None);
+        a.interrupt().await;
+        assert_eq!(
+            a.continued("pro deset lidí".into(), true).as_deref(),
+            Some(whole)
+        );
+        assert_eq!(a.continued("stop".into(), true), Some("stop".into()));
     }
 
     fn forget() -> BetaMessage {

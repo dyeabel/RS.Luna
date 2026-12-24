@@ -623,6 +623,9 @@ fn start(settings: &Settings) -> Result<Server> {
         // Úspornější mezipaměť a menší dávky ušetří stovky MB. Plná karta zpomalí
         // psaní na polovinu, protože Windows část modelu odsune do RAM.
         .args(["-ctk", "q8_0", "-ctv", "q8_0", "-ub", "128"])
+        // Výchozí načtení nechá kopii celého modelu i v RAM. Mezipaměť starších dotazů by v ní
+        // zabrala až 8 GB a nic nezrychlí, oba druhy dotazů se drží ve svých místech.
+        .args(["--load-mode", "none", "--cache-ram", "0"])
         // Jinak Vulkan bere paměť karty přes malé okno viditelné procesorem, větší model
         // přeteče do RAM a odpovídá třikrát pomaleji.
         .env("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1");

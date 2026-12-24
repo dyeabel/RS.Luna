@@ -511,8 +511,13 @@ def mluvit():
     predtim = nahravani()
     adb("shell", "cmd", "statusbar", "expand-settings")
     time.sleep(2)
-    adb("shell", "cmd", "statusbar", "click-tile", dlazdice)
-    pockej(lambda: nahravani() > predtim, 10, "nahrávání z dlaždice")
+    # Po instalaci si systém dlaždici chvíli připojuje a první ťuknutí zahodí.
+    for _ in range(3):
+        adb("shell", "cmd", "statusbar", "click-tile", dlazdice)
+        time.sleep(3)
+        if nahravani() > predtim:
+            break
+    assert nahravani() > predtim, "nahrávání z dlaždice"
     snimek("11-dlazdice")
     # V emulátoru je ticho, nahrávání má samo skončit.
     najdi("Nic jsem nezaslechl", 15)

@@ -1,9 +1,7 @@
 name: Aplikace pro Android
 
+# Aplikace se sestavuje u uživatele v počítači (android/podepis.ps1). Tady jen na ruční spuštění.
 on:
-  push:
-    branches: [main]
-    paths: ["android/**", ".github/workflows/android.yml"]
   workflow_dispatch:
 
 permissions:

@@ -4,6 +4,12 @@ Aplikace se do telefonu dostane přes **interní testování** v Google Play. Je
 nainstalují si ji jen lidé, jejichž e‑mail přidáte, nejvýš sto. Nemusí se kvůli tomu dokončit
 celé nastavení obchodu a pravidlo o dvanácti testerech pro něj neplatí.
 
+## Co je potřeba
+
+Java JDK 17 nebo novější, Gradle 9.6 nebo novější a Android SDK s balíčky
+`platforms;android-36` a `build-tools;36.0.0`. Skript hledá SDK v `ANDROID_HOME`, jinak v
+`E:\Jarvis\android-sdk`.
+
 ## Poprvé
 
 1. **Podepsat.** V kořeni repozitáře spusťte:
@@ -12,7 +18,7 @@ celé nastavení obchodu a pravidlo o dvanácti testerech pro něj neplatí.
    pwsh -File android/podepis.ps1
    ```
 
-   Stáhne poslední sestavení z GitHubu, vytvoří váš podpisový klíč ve složce
+   Sestaví aplikaci u vás v počítači, vytvoří váš podpisový klíč ve složce
    `.jarvis-podpis` ve vašem profilu a uloží `jarvis.aab` do Stažených souborů. Heslo
    vymyslíte vy. Klíč ani heslo do repozitáře nedávejte.
 
@@ -30,8 +36,8 @@ Před prvním nahráním si rozmyslete jméno balíčku `io.github.dyeabel.jarvi
 
 ## Další verze
 
-Po každé změně ve složce `android` sestaví GitHub novou verzi s vyšším číslem. Spusťte znovu
-`podepis.ps1` a nahrajte nový soubor.
+Spusťte znovu `podepis.ps1` a nahrajte nový soubor. Číslo verze je počet commitů, takže po
+každé uložené změně samo naroste.
 
 ## Na co se můžete zeptat správce
 

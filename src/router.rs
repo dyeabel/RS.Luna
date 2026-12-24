@@ -272,6 +272,10 @@ impl Router {
 
     /// Rozhodne o větě a na otázku rovnou odpoví.
     pub async fn decide(&self, text: &str, talk: &Talk) -> Verdict {
+        // Obrazovku místní model nevidí a její obsah by si vymyslel.
+        if crate::screen::is_about(text) {
+            return Verdict::Claude("potřebuje vidět obrazovku");
+        }
         let risky = guard::is_risky(text);
         if risky && !guard::is_question(text) {
             return Verdict::Claude("složitější povel");

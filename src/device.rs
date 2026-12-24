@@ -5,7 +5,8 @@ use anyhow::Result;
 use crate::{
     apps::App,
     closing::Closed,
-    tools::{MediaKey, Place, Power, Screen, Volume},
+    screen::View,
+    tools::{MediaKey, PageKey, Place, Power, Screen, Volume},
 };
 
 pub trait Device: Send + Sync {
@@ -28,6 +29,13 @@ pub trait Device: Send + Sync {
     fn screen(&self, what: Screen) -> Result<()>;
     /// Hlasitost jedné aplikace. `None`, když zrovna nehraje.
     fn app_volume(&self, app: &str, change: Volume) -> Result<Option<u8>>;
+    /// Jméno programu v okně vepředu.
+    fn front_app(&self) -> Result<String>;
+    /// Obsah okna vepředu. `settle`: počkat, až se po předchozí akci ustálí.
+    fn view(&self, settle: bool) -> Result<View>;
+    fn click(&self, view: &View, index: usize) -> Result<()>;
+    fn write(&self, field: Option<(&View, usize)>, text: &str) -> Result<()>;
+    fn press_key(&self, key: PageKey) -> Result<()>;
     /// Cesta k dokumentu podle slov v názvu.
     fn find_file(&self, name: &str) -> Result<String>;
     /// Složka nebo dokument, nikdy program.
@@ -56,8 +64,9 @@ mod win {
     use windows_sys::Win32::System::{Diagnostics::Debug::MessageBeep, Shutdown::LockWorkStation};
     use windows_sys::Win32::UI::{
         Input::KeyboardAndMouse::{
-            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_LWIN,
-            VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_SNAPSHOT,
+            INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL,
+            VK_END, VK_ESCAPE, VK_F5, VK_HOME, VK_LEFT, VK_LWIN, VK_MEDIA_NEXT_TRACK,
+            VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_MENU, VK_RETURN, VK_SNAPSHOT, VK_TAB,
         },
         Shell::ShellExecuteW,
         WindowsAndMessaging::{MB_ICONASTERISK, SW_SHOWNORMAL},
@@ -208,6 +217,42 @@ mod win {
                 }
             }
             Ok(result)
+        }
+
+        fn front_app(&self) -> Result<String> {
+            Ok(crate::uia::front()?.1)
+        }
+
+        fn view(&self, settle: bool) -> Result<View> {
+            if settle {
+                crate::uia::settled()
+            } else {
+                crate::uia::view()
+            }
+        }
+
+        fn click(&self, view: &View, index: usize) -> Result<()> {
+            crate::uia::click(view, index)
+        }
+
+        fn write(&self, field: Option<(&View, usize)>, text: &str) -> Result<()> {
+            crate::uia::write(field, text)
+        }
+
+        fn press_key(&self, key: PageKey) -> Result<()> {
+            let keys: &[u16] = match key {
+                PageKey::Down => return crate::uia::scroll(-6),
+                PageKey::Up => return crate::uia::scroll(6),
+                PageKey::Top => &[VK_CONTROL, VK_HOME],
+                PageKey::Bottom => &[VK_CONTROL, VK_END],
+                PageKey::Enter => &[VK_RETURN],
+                PageKey::Escape => &[VK_ESCAPE],
+                PageKey::Tab => &[VK_TAB],
+                PageKey::Back => &[VK_MENU, VK_LEFT],
+                PageKey::Reload => &[VK_F5],
+            };
+            crate::window::press(keys);
+            Ok(())
         }
 
         fn find_file(&self, name: &str) -> Result<String> {

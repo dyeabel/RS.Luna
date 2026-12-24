@@ -4,7 +4,7 @@ use crate::{
     clock::Now,
     matcher::{is_negated, normalize, says},
     reminders::{self, Request},
-    tools::{Action, MediaKey, Place, Power, Screen, Tools, Topic, Volume},
+    tools::{Action, MediaKey, PageKey, Place, Power, Screen, Target, Tools, Topic, Volume},
 };
 
 #[derive(Debug, PartialEq)]
@@ -320,6 +320,7 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     }
     cancel_reminder(text)
         .or_else(|| uninstall(text))
+        .or_else(|| on_screen(text, tools))
         .or_else(|| places(text, tools))
         .or_else(|| arrange(text, tools))
         .or_else(|| open_app(text, tools))
@@ -509,6 +510,188 @@ fn anonymous(text: &str, is_on: bool) -> Option<Local> {
         .then_some(Local::Anonymous(false))
 }
 
+/// Konec věty od slova `from` v původním znění, s háčky a velkými písmeny.
+fn original(text: &str, last: usize) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let words = &words[words.len().saturating_sub(last)..];
+    words
+        .join(" ")
+        .trim_end_matches(['.', '!', '?'])
+        .to_string()
+}
+
+/// „Klikni na Přihlásit“, „posuň dolů“, „napiš do vyhledávání levný stůl“, „přečti mi to“
+fn on_screen(text: &str, tools: &Tools) -> Option<Local> {
+    if is_negated(text) {
+        return None;
+    }
+    let words = command_words(text);
+    let joined = words.join(" ");
+    let key = |k| Some(Local::Do(Action::PressKey(k)));
+    for (key_name, phrases) in [
+        (
+            PageKey::Bottom,
+            &["na konec stranki", "uplne dolu", "na spodek stranki"][..],
+        ),
+        (
+            PageKey::Top,
+            &["na zacatek stranki", "uplne nahoru", "na vrch stranki"],
+        ),
+        (
+            PageKey::Back,
+            &[
+                "o stranku zpet",
+                "zpet na predchozi stranku",
+                "na predchozi stranku",
+                "predchozi stranka",
+            ],
+        ),
+        (
+            PageKey::Reload,
+            &[
+                "obnov stranku",
+                "nacti stranku znovu",
+                "aktualizuj stranku",
+                "nacti stranku",
+            ],
+        ),
+    ] {
+        if words.len() <= 6 && phrases.iter().any(|p| joined.ends_with(p)) {
+            return key(key_name);
+        }
+    }
+    let skip = [
+        "na", "tu", "ten", "to", "tlacitko", "odkaz", "polozku", "klavesu", "s", "strankou",
+        "stranku", "okno", "o", "kousek", "trochu", "kus",
+    ];
+    let scroll = [
+        "posun",
+        "sjed",
+        "vijed",
+        "skroluj",
+        "scrolluj",
+        "roluj",
+        "odskroluj",
+        "sroluj",
+    ];
+    match after_verb(text, &scroll, &skip).as_deref() {
+        Some("dolu" | "niz" | "nize" | "dal") => return key(PageKey::Down),
+        Some("nahoru" | "vis" | "vise") => return key(PageKey::Up),
+        _ => {}
+    }
+    let press = [
+        "klikni",
+        "kliknout",
+        "klepni",
+        "klepnout",
+        "rozklikni",
+        "odklikni",
+        "zmackni",
+        "stiskni",
+        "zaskrtni",
+    ];
+    if let Some(name) = after_verb(text, &press, &skip) {
+        match name.as_str() {
+            "enter" => return key(PageKey::Enter),
+            "escape" | "esc" => return key(PageKey::Escape),
+            "tabulator" | "tab" => return key(PageKey::Tab),
+            "" => return None,
+            _ => {}
+        }
+        // „Stiskni ctrl s“ není tlačítko a „klikni na první výsledek“ potřebuje vidět souvislosti.
+        let hard = [
+            "ctrl",
+            "alt",
+            "shift",
+            "prvni",
+            "druhi",
+            "treti",
+            "posledni",
+            "nejlevnejsi",
+            "nejlepsi",
+            "nekter",
+            "kazd",
+            "vsechn",
+            "a",
+            "pak",
+            "potom",
+            "kde",
+            "ktere",
+            "ktera",
+            "kteri",
+        ];
+        let count = name.split(' ').count();
+        if count > 6
+            || name.split(' ').any(|w| {
+                hard.iter()
+                    .any(|h| w == *h || (h.len() > 4 && w.starts_with(h)))
+            })
+        {
+            return None;
+        }
+        return Some(Local::Do(Action::Click(Target::Named(original(
+            text, count,
+        )))));
+    }
+    if [
+        "precti stranku",
+        "precti tuhle stranku",
+        "precti tu stranku",
+        "precti ten clanek",
+        "precti clanek",
+        "precti tenhle clanek",
+        "precti co je na obrazovce",
+        "precti obrazovku",
+        "precti text na obrazovce",
+    ]
+    .contains(&joined.as_str())
+    {
+        return Some(Local::Do(Action::ReadAloud));
+    }
+    // „Napiš do vyhledávání levný stůl“, „napiš sem dobrý den“
+    let rest = after_verb(text, &["napis", "napsat", "vepis", "vloz", "zadej"], &[])?;
+    let mut rest: Vec<&str> = rest.split(' ').collect();
+    let submit = rest.ends_with(&["a", "odesli"]) || rest.ends_with(&["a", "enter"]);
+    let tail = if submit { 2 } else { 0 };
+    let field = match *rest.first()? {
+        "sem" => {
+            rest.remove(0);
+            None
+        }
+        "do" if rest.len() >= 3 => {
+            rest.remove(0);
+            if rest[0] == "pole" || rest[0] == "policka" {
+                rest.remove(0);
+            }
+            let name = rest.remove(0);
+            // Do poznámek, kalendáře a jiných aplikací se píše jinak.
+            let elsewhere = [
+                "poznam", "kalendar", "zprav", "mail", "email", "denik", "seznam",
+            ];
+            if elsewhere.iter().any(|e| name.starts_with(e)) || tools.find_app(name).is_ok() {
+                return None;
+            }
+            (!["okna", "okinka", "dokumentu", "textu"].contains(&name))
+                .then(|| Target::Named(name.to_string()))
+        }
+        _ => return None,
+    };
+    if rest.len() <= tail {
+        return None;
+    }
+    let mut said = original(text, rest.len());
+    if submit {
+        let kept: Vec<&str> = said.split_whitespace().collect();
+        said = kept[..kept.len() - tail].join(" ");
+    }
+    let said = said.trim_end_matches([',', ' ']).to_string();
+    Some(Local::Do(Action::Write {
+        field,
+        text: said,
+        submit,
+    }))
+}
+
 /// „Přepni na Word“, „minimalizuj okno“, „dej Discord doleva“
 fn arrange(text: &str, tools: &Tools) -> Option<Local> {
     if is_negated(text) {
@@ -637,6 +820,51 @@ fn close_app(text: &str, tools: &Tools) -> Option<Local> {
 mod tests {
     use super::*;
     use crate::tools::tests::fake_tools;
+
+    #[test]
+    fn screen_commands_keep_the_original_words() {
+        let (tools, _) = fake_tools("obrazovka");
+        let find = |t| match on_screen(t, &tools) {
+            Some(Local::Do(action)) => format!("{action:?}"),
+            other => format!("{other:?}"),
+        };
+        for (text, action) in [
+            ("Klikni na Přihlásit se.", "Click(Named(\"Přihlásit se\"))"),
+            (
+                "Klikni prosím na tlačítko Odeslat",
+                "Click(Named(\"Odeslat\"))",
+            ),
+            ("Posuň stránku dolů", "PressKey(Down)"),
+            ("sjeď trochu dolů", "PressKey(Down)"),
+            ("posuň tu stránku nahoru", "PressKey(Up)"),
+            ("vrať se na předchozí stránku", "PressKey(Back)"),
+            ("obnov stránku", "PressKey(Reload)"),
+            ("můžeš kliknout na košík", "Click(Named(\"košík\"))"),
+            ("Zmáčkni enter.", "PressKey(Enter)"),
+            ("Jdi o stránku zpět", "PressKey(Back)"),
+            ("Přečti mi tuhle stránku", "ReadAloud"),
+            (
+                "Napiš do vyhledávání levný psací stůl a odešli",
+                "Named(\"vihledavani\")), text: \"levný psací stůl\", submit: true",
+            ),
+            (
+                "Napiš sem: Dobrý den, přijdu později.",
+                "field: None, text: \"Dobrý den, přijdu později\"",
+            ),
+        ] {
+            assert!(find(text).contains(action), "{text}: {}", find(text));
+        }
+        for text in [
+            "Klikni na první výsledek",
+            "Neklikej na to",
+            "Napiš mi báseň",
+            "Napiš do poznámek koupit mléko",
+            "Posuň schůzku na pátek",
+            "Stiskni ctrl a s",
+        ] {
+            assert_eq!(find(text), "None", "{text}");
+        }
+    }
 
     #[test]
     fn anonymous_mode_is_recognized() {

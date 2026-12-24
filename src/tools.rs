@@ -24,6 +24,7 @@ use crate::{
     pc, places,
     policy::{self, Rule},
     reminders::Reminders,
+    screen::{self, Found, Kind, View},
     shell,
     timers::Timers,
     when::Repeat,
@@ -82,6 +83,30 @@ pub enum Screen {
     Screenshot,
 }
 
+/// Prvek na obrazovce: jak mu řekl uživatel, nebo číslo z výpisu pro Clauda.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Target {
+    Named(String),
+    Number(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PageKey {
+    /// Posunout dolů
+    Down,
+    /// Posunout nahoru
+    Up,
+    Top,
+    Bottom,
+    Enter,
+    Escape,
+    Tab,
+    /// Předchozí stránka
+    Back,
+    Reload,
+}
+
 /// Na co se uživatel ptá ohledně počítače.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Topic {
@@ -108,6 +133,18 @@ pub enum Action {
         place: Place,
     },
     Screen(Screen),
+    /// Přečíst Claudovi okno vepředu.
+    ReadScreen,
+    /// Přečíst uživateli text z okna vepředu.
+    ReadAloud,
+    Click(Target),
+    Write {
+        /// Bez pole se píše tam, kde je kurzor.
+        field: Option<Target>,
+        text: String,
+        submit: bool,
+    },
+    PressKey(PageKey),
     OpenFolder(String),
     /// Dokument podle slov v názvu.
     OpenFile(String),
@@ -263,6 +300,26 @@ struct FileInput {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct ClickInput {
+    /// Číslo prvku z posledního výpisu obrazovky
+    number: usize,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct WriteInput {
+    /// Číslo pole z posledního výpisu obrazovky
+    number: usize,
+    text: String,
+    /// Odeslat pole klávesou Enter
+    submit: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PageKeyInput {
+    key: PageKey,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct EmptyInput {}
 
 #[derive(Deserialize, JsonSchema)]
@@ -367,6 +424,18 @@ pub fn definitions() -> Vec<BetaTool> {
             .description("Přepne na okno aplikace, zmenší ho, zvětší nebo dá na půlku obrazovky."),
         BetaTool::for_type::<ScreenInput>("screen")
             .description("Ukáže plochu, zamkne počítač nebo uloží snímek obrazovky."),
+        BetaTool::for_type::<EmptyInput>("read_screen").description(
+            "Přečte okno, které má uživatel vepředu, třeba webovou stránku: text, odkazy, tlačítka \
+             a pole s čísly. Použij, když se přání týká toho, co má na obrazovce. Stránku, která \
+             ještě není otevřená, nejdřív otevři přes open_url.",
+        ),
+        BetaTool::for_type::<ClickInput>("click")
+            .description("Klikne na prvek z výpisu a vrátí nový výpis. Nákup, odeslání a mazání si program nechá od uživatele potvrdit sám."),
+        BetaTool::for_type::<WriteInput>("type_text").description(
+            "Napíše text do pole z výpisu a vrátí nový výpis. Hesla a platební údaje nevyplňuje.",
+        ),
+        BetaTool::for_type::<PageKeyInput>("page_key")
+            .description("Posune okno, vrátí se o stránku nebo stiskne Enter, Escape či Tab. Vrátí nový výpis."),
         BetaTool::for_type::<FolderInput>("open_folder").description("Otevře známou složku."),
         BetaTool::for_type::<FileInput>("open_file")
             .description("Najde dokument, obrázek nebo nahrávku podle názvu a otevře."),
@@ -443,6 +512,21 @@ impl Action {
                 }
             }
             "screen" => Self::Screen(parse::<ScreenInput>(input)?.what),
+            "read_screen" => Self::ReadScreen,
+            "click" => Self::Click(Target::Number(parse::<ClickInput>(input)?.number)),
+            "type_text" => {
+                let WriteInput {
+                    number,
+                    text,
+                    submit,
+                } = parse(input)?;
+                Self::Write {
+                    field: Some(Target::Number(number)),
+                    text,
+                    submit,
+                }
+            }
+            "page_key" => Self::PressKey(parse::<PageKeyInput>(input)?.key),
             "open_folder" => Self::OpenFolder(parse::<FolderInput>(input)?.name),
             "open_file" => Self::OpenFile(parse::<FileInput>(input)?.name),
             "close_app" => {
@@ -576,6 +660,8 @@ pub struct Tools {
     /// Potvrzené vypnutí, které ještě jde zrušit.
     power: Mutex<Option<(Instant, Power)>>,
     last_app: Mutex<Option<(String, Instant)>>,
+    /// Poslední pohled na okno. Podle něj se posuzuje i kliká, čísla patří k němu.
+    view: Mutex<Option<View>>,
 }
 
 impl Tools {
@@ -593,6 +679,7 @@ impl Tools {
             programs: Mutex::default(),
             power: Mutex::default(),
             last_app: Mutex::default(),
+            view: Mutex::default(),
         })
     }
 
@@ -690,6 +777,9 @@ impl Tools {
     ///
     /// `untrusted`: v rozhovoru už je text z webu, který mohl akci podstrčit.
     pub fn rule(&self, action: &Action, untrusted: bool) -> Rule {
+        if matches!(action, Action::Click(_) | Action::Write { .. }) {
+            return self.screen_rule(action);
+        }
         let app = match action {
             Action::OpenApp(name) => self.find_app(name).ok().cloned(),
             Action::CloseApp(name) => self
@@ -709,6 +799,96 @@ impl Tools {
             _ => None,
         };
         policy::judge(action, app.as_ref(), untrusted)
+    }
+
+    pub fn front_app(&self) -> Result<String> {
+        self.device.front_app()
+    }
+
+    /// Podívá se na okno vepředu a pohled si nechá pro následující kliknutí.
+    fn look(&self, settle: bool) -> Result<View> {
+        let view = self.device.view(settle)?;
+        *self.view.lock().unwrap() = Some(view.clone());
+        Ok(view)
+    }
+
+    /// Prvek v posledním pohledu. Chyba je věta pro uživatele.
+    fn element(&self, target: &Target, field: bool) -> std::result::Result<(View, usize), String> {
+        let view = self.view.lock().unwrap().clone();
+        let view = view.ok_or("Nejdřív se musím podívat na obrazovku.")?;
+        let wanted =
+            |k: Kind| k != Kind::Text && (!field || matches!(k, Kind::Field | Kind::Choice));
+        let index = match target {
+            Target::Number(n) => *n,
+            Target::Named(name) => match view.find(name, wanted) {
+                Found::One(index) => index,
+                Found::Several(names) => {
+                    return Err(format!(
+                        "Vidím jich víc: {}. Kterou myslíte?",
+                        names.join("; ")
+                    ));
+                }
+                Found::None => return Err(format!("„{name}“ na obrazovce nevidím.")),
+            },
+        };
+        match view.elements.get(index) {
+            Some(e) if wanted(e.kind) => Ok((view, index)),
+            _ => Err("Prvek s tímto číslem ve výpisu není.".into()),
+        }
+    }
+
+    /// Pravidla pro klikání a psaní. Rozhoduje, co je na obrazovce, ne co tvrdí model.
+    fn screen_rule(&self, action: &Action) -> Rule {
+        let (target, field) = match action {
+            Action::Click(target) => (target, false),
+            Action::Write {
+                field: Some(target),
+                ..
+            } => (target, true),
+            _ => return Rule::Allow,
+        };
+        // Jméno řekl uživatel teď, takže se hledá v čerstvém pohledu.
+        if matches!(target, Target::Named(_)) && self.look(false).is_err() {
+            return Rule::Allow;
+        }
+        // Co se nenašlo, ohlásí až provedení.
+        let Ok((view, index)) = self.element(target, field) else {
+            return Rule::Allow;
+        };
+        let e = &view.elements[index];
+        policy::judge_screen(action, e)
+    }
+
+    /// Píše se do vyhledávání něco, co řekl sám uživatel?
+    pub fn is_plain_search(&self, action: &Action, asked: &str) -> bool {
+        let Action::Write {
+            field: Some(target),
+            text,
+            ..
+        } = action
+        else {
+            return false;
+        };
+        self.element(target, true).is_ok_and(|(view, i)| {
+            screen::is_search(&view.elements[i]) && screen::is_from_user(text, asked)
+        })
+    }
+
+    /// Výsledek pro Clauda je nový výpis, uživateli stačí slovo.
+    pub fn after_action(&self, target: Option<&Target>, before: &str) -> Result<String> {
+        if matches!(target, Some(Target::Named(_))) {
+            return Ok("Hotovo.".into());
+        }
+        let view = self.look(true)?;
+        if view.app != before {
+            // Jiný program uživatel Claudovi číst nedovolil.
+            *self.view.lock().unwrap() = None;
+            return Ok(format!(
+                "Hotovo. Vepředu je teď {}, přečti ho znovu.",
+                view.app
+            ));
+        }
+        Ok(format!("Hotovo.\n{}", view.listing()))
     }
 
     pub fn run(&self, action: &Action) -> Result<String> {
@@ -732,6 +912,15 @@ impl Tools {
                 | Action::SpeakNotes,
                 Ok(_),
             ) => {}
+            // Obsah obrazovky a psaný text do záznamu nepatří.
+            (
+                Action::ReadScreen
+                | Action::ReadAloud
+                | Action::Click(_)
+                | Action::Write { .. }
+                | Action::PressKey(_),
+                Ok(_),
+            ) => self.db.record(who, &self.screen_note(action)),
             (Action::Command { command, .. }, Ok(output)) => {
                 self.db.record(who, &format!("Příkaz {command}\n{output}"));
             }
@@ -741,6 +930,16 @@ impl Tools {
                 .record(who, &format!("Nepovedlo se {action:?}: {e:#}")),
         }
         result
+    }
+
+    fn screen_note(&self, action: &Action) -> String {
+        match action {
+            Action::Click(Target::Named(name)) => format!("Kliknuto na „{name}“."),
+            Action::Click(_) => "Kliknuto na obrazovce.".into(),
+            Action::Write { .. } => "Napsán text do okna.".into(),
+            Action::PressKey(key) => format!("Klávesa v okně: {key:?}."),
+            _ => "Přečtena obrazovka.".into(),
+        }
     }
 
     fn perform(&self, action: &Action) -> Result<String> {
@@ -806,6 +1005,58 @@ impl Tools {
                     Screen::Screenshot => "Snímek je v obrázcích, ve složce snímků obrazovky.",
                 }
                 .into()
+            }
+            Action::ReadScreen => {
+                screen::check_app(&self.device.front_app()?, true)?;
+                self.look(true)?.listing()
+            }
+            Action::ReadAloud => match self.look(false)?.aloud() {
+                text if text.is_empty() => "Žádný souvislý text tu nevidím.".into(),
+                text => text,
+            },
+            Action::Click(target) => {
+                let (view, index) = match self.element(target, false) {
+                    Ok(found) => found,
+                    Err(problem) => return Ok(problem),
+                };
+                screen::check_app(&view.app, matches!(target, Target::Number(_)))?;
+                self.device.click(&view, index)?;
+                self.after_action(Some(target), &view.app)?
+            }
+            Action::Write {
+                field,
+                text,
+                submit,
+            } => {
+                let claude = matches!(field, Some(Target::Number(_)));
+                let found = match field.as_ref().map(|t| self.element(t, true)).transpose() {
+                    Ok(found) => found,
+                    Err(problem) => return Ok(problem),
+                };
+                let app = match &found {
+                    Some((view, _)) => view.app.clone(),
+                    None => self.device.front_app()?,
+                };
+                screen::check_app(&app, claude)?;
+                if let Some((view, index)) = &found
+                    && screen::is_private_field(&view.elements[*index])
+                {
+                    return Ok("Hesla a platební údaje vyplňte prosím sám.".into());
+                }
+                self.device
+                    .write(found.as_ref().map(|(v, i)| (v, *i)), text)?;
+                if *submit {
+                    self.device.press_key(PageKey::Enter)?;
+                }
+                match field {
+                    Some(target) => self.after_action(Some(target), &app)?,
+                    None => "Napsáno.".into(),
+                }
+            }
+            Action::PressKey(key) => {
+                screen::check_app(&self.device.front_app()?, false)?;
+                self.device.press_key(*key)?;
+                "Hotovo.".into()
             }
             Action::OpenFolder(name) => {
                 let (title, target) =
@@ -996,7 +1247,7 @@ pub mod tests {
     use super::*;
 
     #[derive(Clone, Default)]
-    pub struct Fake(pub Arc<Mutex<Vec<String>>>);
+    pub struct Fake(pub Arc<Mutex<Vec<String>>>, pub Arc<Mutex<View>>);
 
     impl Fake {
         fn log(&self, what: String) -> Result<()> {
@@ -1049,6 +1300,22 @@ pub mod tests {
         }
         fn open_place(&self, target: &str) -> Result<()> {
             self.log(format!("place {target}"))
+        }
+        fn front_app(&self) -> Result<String> {
+            Ok(self.1.lock().unwrap().app.clone())
+        }
+        fn view(&self, _: bool) -> Result<View> {
+            Ok(self.1.lock().unwrap().clone())
+        }
+        fn click(&self, view: &View, index: usize) -> Result<()> {
+            self.log(format!("click {}", view.elements[index].name))
+        }
+        fn write(&self, field: Option<(&View, usize)>, text: &str) -> Result<()> {
+            let field = field.map_or("", |(v, i)| v.elements[i].name.as_str());
+            self.log(format!("write {field}: {text}"))
+        }
+        fn press_key(&self, key: PageKey) -> Result<()> {
+            self.log(format!("key {key:?}"))
         }
         fn find_file(&self, name: &str) -> Result<String> {
             Ok(format!(r"C:\doc\{name}.pdf"))

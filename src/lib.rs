@@ -36,6 +36,8 @@ pub mod profile;
 pub mod reflection;
 pub mod reminders;
 pub mod router;
+pub mod screen;
+
 pub mod settings;
 pub mod shell;
 pub mod speech;
@@ -46,6 +48,8 @@ pub mod timers;
 pub mod tools;
 #[cfg(windows)]
 pub mod tray;
+#[cfg(windows)]
+pub mod uia;
 pub mod wake;
 pub mod when;
 #[cfg(windows)]

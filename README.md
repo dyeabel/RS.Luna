@@ -147,6 +147,7 @@ Po vyčerpání limitu fungují jen místní povely.
 | okna | „přepni na Word“, „minimalizuj okno“, „dej Word doleva a Excel doprava“, „ukaž plochu“ |
 | složky a soubory | „otevři stažené soubory“, „otevři ten excel s rozpočtem“ |
 | web a obrazovka | „najdi na webu…“, „udělej snímek obrazovky“, „zamkni počítač“ |
+| co je na obrazovce | „klikni na Přihlásit“, „posuň dolů“, „napiš do vyhledávání levný stůl“, „přečti mi tuhle stránku“ |
 | hlasitost jedné aplikace | „ztlum Spotify“, „zesil Chrome“ |
 | soukromí | „zapni anonymní režim“, „teď si nic neukládej“, „konec anonymního režimu“ |
 | počítač | „stav systému“, „kolik mám místa na disku“, „co mám otevřené“, „co mám za počítač“ |
@@ -163,6 +164,17 @@ Poznámky jsou v `data/poznamky.txt`.
 
 S Claudem navíc delší rozhovor, hledání na webu, otevření stránky a příkazy
 PowerShellu.
+
+### Myš, klikání a web
+
+Jarvis čte okno vepředu přes rozhraní Windows pro čtečky obrazovky. Vidí text,
+odkazy, tlačítka a pole, ne obrázky. Do prohlížeče není potřeba žádný doplněk.
+
+- **Sám a zdarma:** kliknout na něco, co pojmenujete, posunout, vrátit se o stránku,
+  napsat text do pole nebo „napiš sem…“ tam, kde je kurzor, a přečíst stránku.
+- **S Claudem:** „shrň mi tuhle stránku“, „najdi tady nejlevnější pračku a dej ji do
+  košíku“. Claude postupuje krok po kroku, nejvýš 25 kroků. Zastaví ho jakákoli věta.
+- **Neumí:** hry, mapy, obrázky, plátna (Figma) a okna spuštěná jako správce.
 
 ### Claude pomůže a předá zpět
 
@@ -242,6 +254,12 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | hlasitost nad 80 %, mazání z paměti, všech připomínek a záznamu | upozorní a čeká na „ano“ |
 | vypnutí, restart, odinstalace programu | upozorní a čeká na slovo **„potvrzuji“** nebo „udělej to“, „ano“ nestačí |
 | dokumenty a složky | otevře jen známé typy dokumentů, obrázků a médií, program ani skript ne; mazat a přejmenovávat neumí |
+| obsah okna pro Clauda | zeptá se jednou za rozhovor a program; z prohlížeče jde jen stránka, ne adresa ani ostatní karty |
+| kliknutí na nákup, platbu, smazání | upozorní a čeká na slovo **„potvrzuji“** |
+| kliknutí na odeslání, souhlas, přihlášení | Claude se zeptá; když tlačítko celým jménem řeknete vy, klikne hned |
+| psaní do stránky | Claude se zeptá, kromě hledání slov, která jste sám řekl |
+| hesla, karty, čísla účtů | nečte a nevyplňuje |
+| příkazová řádka, správci hesel, nastavení Windows | neovládá vůbec |
 | zavření aplikace | zeptá se a čeká na „ano“ |
 | příkaz PowerShellu, který jen čte | řekne, k čemu je, a čeká na „ano“ |
 | příkaz, který může něco změnit, nebo je v rozhovoru text z webu | upozorní a čeká na slovo **„potvrzuji“** |
@@ -257,7 +275,8 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
   nejdéle dvě minuty. Přesné znění je v oznámení Windows a v záznamu. Příkazu,
   kterému nerozumíte, řekněte „ne“.
 
-Jiná odpověď nebo 30 s ticha akci zruší. Rizikové aplikace se poznají
+Jiná odpověď nebo 30 s ticha akci zruší. Nebezpečné tlačítko se pozná podle nápisu, takže
+nenápadně pojmenované může projít bez otázky. U nákupů a formulářů proto sledujte, co se děje. Rizikové aplikace se poznají
 podle názvu a souboru, takže neznámý nástroj může projít bez otázky.
 
 ### Soukromí a oprávnění
@@ -265,7 +284,7 @@ podle názvu a souboru, takže neznámý nástroj může projít bez otázky.
 - Zvuk počítač neopouští. Úryvek k přepisu je v dočasné složce a hned se smaže. Claude dostane text věty, dosavadní rozhovor, související fakta z paměti,
   název hry v popředí, pokud má profil, poznámky, připomínky
   a části záznamu, když si je k odpovědi vyžádá, vybavení počítače a názvy
-  otevřených programů (titulky oken ne) a výstup příkazu, který povolíte.
+  otevřených programů (titulky oken ne), výstup příkazu, který povolíte, a obsah okna vepředu, když mu ho dovolíte přečíst.
 - Databáze není šifrovaná, přečte ji každý, kdo má přístup k vašemu účtu Windows.
   Složka `data` se do gitu neukládá.
 - Jakmile Jarvis v rozhovoru hledal

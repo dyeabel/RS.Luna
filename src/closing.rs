@@ -183,6 +183,18 @@ fn is_overlay(window: &Window) -> bool {
     style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) != 0
 }
 
+/// Cesta k programu běžícího procesu.
+pub fn exe_path(pid: u32) -> Option<PathBuf> {
+    let pid = sysinfo::Pid::from_u32(pid);
+    let mut system = System::new().ok()?;
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[pid]),
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+    );
+    Some(system.process(pid)?.exe()?.to_path_buf())
+}
+
 fn exe_of(pid: u32, processes: &[Process]) -> Option<&Path> {
     processes
         .iter()

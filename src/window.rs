@@ -43,7 +43,8 @@ pub fn press(keys: &[u16]) {
 
 fn focus(window: HWND) -> bool {
     // Windows dovolí vzít si popředí jen tomu, kdo naposledy dostal vstup.
-    press(&[VK_MENU]);
+    // Samotný Alt by otevřel nabídku a spolkl první kliknutí, prázdná klávesa tomu zabrání.
+    press(&[VK_MENU, 0xE8]);
     // SAFETY: neplatné okno funkce odmítnou.
     unsafe {
         if IsIconic(window) != 0 {
@@ -51,6 +52,18 @@ fn focus(window: HWND) -> bool {
         }
         SetForegroundWindow(window) != 0
     }
+}
+
+/// Dá okno dopředu. Vrátí `false`, když už tam bylo.
+pub fn bring(window: HWND) -> Result<bool> {
+    // SAFETY: bez parametrů.
+    if unsafe { GetForegroundWindow() } == window {
+        return Ok(false);
+    }
+    if !focus(window) {
+        bail!("okno se nepodařilo dát dopředu");
+    }
+    Ok(true)
 }
 
 /// Polovina obrazovky, na které okno je.

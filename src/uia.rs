@@ -1,0 +1,422 @@
+//! Čtení a ovládání oken přes UI Automation, viz [`crate::screen`].
+
+use std::{path::Path, thread::sleep, time::Duration};
+
+use anyhow::{Context, Result, bail, ensure};
+use windows::{
+    Win32::{
+        Foundation::{HWND, POINT},
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+        },
+        System::Variant::VARIANT,
+        UI::Accessibility::{
+            CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationScrollItemPattern,
+            TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_CONTROLTYPE_ID,
+            UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_IsEnabledPropertyId,
+            UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_NamePropertyId,
+            UIA_ScrollItemPatternId, UIA_ToggleToggleStatePropertyId, UIA_ValueValuePropertyId,
+        },
+    },
+    core::BSTR,
+};
+use windows_sys::Win32::{
+    Foundation::POINT as Point,
+    UI::{
+        HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+        Input::KeyboardAndMouse::{
+            INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
+            KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_WHEEL,
+            MOUSEINPUT, SendInput, VK_CONTROL,
+        },
+        WindowsAndMessaging::{
+            GA_ROOTOWNER, GetAncestor, GetForegroundWindow, GetWindowRect,
+            GetWindowThreadProcessId, SetCursorPos, WindowFromPoint,
+        },
+    },
+};
+
+use crate::screen::{Element, Kind, View, is_browser};
+
+/// Obří stránky se dál nečtou.
+const MOST: i32 = 3000;
+
+fn kind(id: UIA_CONTROLTYPE_ID) -> Option<Kind> {
+    Some(match id.0 {
+        50000 | 50031 => Kind::Button,
+        50005 => Kind::Link,
+        50004 => Kind::Field,
+        50002 | 50013 => Kind::Check,
+        50003 => Kind::Choice,
+        50007 | 50011 | 50024 | 50029 => Kind::Item,
+        50019 => Kind::Tab,
+        50020 => Kind::Text,
+        _ => return None,
+    })
+}
+
+fn text_of(text: BSTR) -> String {
+    String::from_utf16_lossy(&text)
+}
+
+fn automation() -> Result<IUIAutomation> {
+    // SAFETY: běžná COM volání, ukazatele spravuje knihovna windows.
+    unsafe {
+        // Bez toho by polohy na displeji se zvětšením neseděly s myší.
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        Ok(CoCreateInstance(
+            &CUIAutomation8,
+            None,
+            CLSCTX_INPROC_SERVER,
+        )?)
+    }
+}
+
+/// Jméno programu, kterému okno patří.
+fn app_of(window: isize) -> Result<String> {
+    let mut pid = 0;
+    // SAFETY: neplatné okno vrátí nulu.
+    unsafe { GetWindowThreadProcessId(window as _, &mut pid) };
+    ensure!(pid != 0, "okno už neexistuje");
+    let path = crate::closing::exe_path(pid).context("nevidím, čí je okno vepředu")?;
+    let name = Path::new(&path).file_stem().unwrap_or_default();
+    Ok(name.to_string_lossy().to_lowercase())
+}
+
+pub fn front() -> Result<(isize, String)> {
+    // SAFETY: bez parametrů, vrátí okno nebo nulu.
+    let window = unsafe { GetForegroundWindow() } as isize;
+    ensure!(window != 0, "vepředu není žádné okno");
+    Ok((window, app_of(window)?))
+}
+
+/// Prvky okna i s ukazateli, aby na ně šlo hned kliknout.
+fn elements(window: isize, app: &str) -> Result<Vec<(Element, IUIAutomationElement)>> {
+    let uia = automation()?;
+    // SAFETY: běžná COM volání, neplatné okno vrátí chybu.
+    unsafe {
+        let request = uia.CreateCacheRequest()?;
+        for property in [
+            UIA_NamePropertyId,
+            UIA_ControlTypePropertyId,
+            UIA_BoundingRectanglePropertyId,
+            UIA_IsEnabledPropertyId,
+            UIA_IsOffscreenPropertyId,
+            UIA_IsPasswordPropertyId,
+            UIA_ValueValuePropertyId,
+            UIA_ToggleToggleStatePropertyId,
+        ] {
+            request.AddProperty(property)?;
+        }
+        let mut root = uia.ElementFromHandle(HWND(window as _))?;
+        // Z prohlížeče jen stránka. Názvy ostatních karet a adresa jsou soukromé.
+        if is_browser(app) {
+            let page = uia.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_DocumentControlTypeId.0),
+            )?;
+            let pages = root.FindAllBuildCache(TreeScope_Subtree, &page, &request)?;
+            let shown = (0..pages.Length()?)
+                .filter_map(|i| pages.GetElement(i).ok())
+                .find(|p| !p.CachedIsOffscreen().is_ok_and(|o| o.as_bool()));
+            let Some(page) = shown else {
+                return Ok(Vec::new());
+            };
+            root = page;
+        }
+        let all =
+            root.FindAllBuildCache(TreeScope_Subtree, &uia.ControlViewCondition()?, &request)?;
+        let mut found: Vec<(Element, IUIAutomationElement)> = Vec::new();
+        for i in 0..all.Length()?.min(MOST) {
+            let e = all.GetElement(i)?;
+            let Ok(id) = e.CachedControlType() else {
+                continue;
+            };
+            let Some(kind) = kind(id) else {
+                continue;
+            };
+            let name = e.CachedName().map(text_of).unwrap_or_default();
+            let secret = e.CachedIsPassword().is_ok_and(|p| p.as_bool());
+            let value = if secret {
+                String::new()
+            } else {
+                e.GetCachedPropertyValue(UIA_ValueValuePropertyId)
+                    .ok()
+                    .and_then(|v| BSTR::try_from(&v).ok())
+                    .map(text_of)
+                    .unwrap_or_default()
+            };
+            let checked = e
+                .GetCachedPropertyValue(UIA_ToggleToggleStatePropertyId)
+                .ok()
+                .and_then(|v| i32::try_from(&v).ok())
+                == Some(1);
+            let area = e.CachedBoundingRectangle().unwrap_or_default();
+            let empty = area.right <= area.left || area.bottom <= area.top;
+            if (name.trim().is_empty() && kind == Kind::Text) || empty {
+                continue;
+            }
+            // Text uvnitř odkazu nebo nadpisu už zazněl jako jeho název.
+            if kind == Kind::Text
+                && found
+                    .last()
+                    .is_some_and(|(last, _)| last.name.contains(name.trim()))
+            {
+                continue;
+            }
+            found.push((
+                Element {
+                    kind,
+                    name: name.trim().to_string(),
+                    value,
+                    secret,
+                    visible: !e.CachedIsOffscreen().is_ok_and(|o| o.as_bool()),
+                    enabled: e.CachedIsEnabled().is_ok_and(|o| o.as_bool()),
+                    checked,
+                    at: (
+                        i32::midpoint(area.left, area.right),
+                        i32::midpoint(area.top, area.bottom),
+                    ),
+                },
+                e,
+            ));
+        }
+        Ok(found)
+    }
+}
+
+/// Přečte okno vepředu.
+pub fn view() -> Result<View> {
+    let (window, app) = front()?;
+    crate::screen::check_app(&app, false)?;
+    view_of(window, app)
+}
+
+fn view_of(window: isize, app: String) -> Result<View> {
+    let mut found = elements(window, &app)?;
+    // Prohlížeč začne stránku popisovat, až když se někdo zeptá.
+    for _ in 0..12 {
+        if !is_browser(&app) || found.len() > 3 {
+            break;
+        }
+        sleep(Duration::from_millis(250));
+        found = elements(window, &app)?;
+    }
+    Ok(View {
+        window,
+        app,
+        elements: found.into_iter().map(|(e, _)| e).collect(),
+    })
+}
+
+/// Pohled na stejné okno, až se po akci ustálí.
+pub fn settled() -> Result<View> {
+    let mut last = usize::MAX;
+    for _ in 0..8 {
+        sleep(Duration::from_millis(400));
+        let now = view()?;
+        if now.elements.len() == last {
+            return Ok(now);
+        }
+        last = now.elements.len();
+    }
+    view()
+}
+
+fn send(inputs: &[INPUT]) -> Result<()> {
+    // SAFETY: pole je platné po dobu volání a velikost prvku odpovídá.
+    let sent = unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr(),
+            size_of::<INPUT>() as i32,
+        )
+    };
+    ensure!(
+        sent as usize == inputs.len(),
+        "Windows vstup odmítl, okno možná běží jako správce"
+    );
+    Ok(())
+}
+
+fn mouse(flags: u32, data: i32) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouseData: data as u32,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// Je na tom místě opravdu dané okno, a ne jiné přes něj?
+fn belongs(window: isize, (x, y): (i32, i32)) -> bool {
+    // SAFETY: funkce jen čtou, neplatné okno vrátí nulu.
+    unsafe {
+        let there = WindowFromPoint(Point { x, y });
+        !there.is_null()
+            && GetAncestor(there, GA_ROOTOWNER) == GetAncestor(window as _, GA_ROOTOWNER)
+    }
+}
+
+/// Klikne na prvek z pohledu. Najde ho znovu, stránka se mezitím mohla změnit.
+pub fn click(view: &View, index: usize) -> Result<()> {
+    let wanted = view.elements.get(index).context("takový prvek tu není")?;
+    ensure!(app_of(view.window)? == view.app, "okno se mezitím změnilo");
+    if crate::window::bring(view.window as _)? {
+        sleep(Duration::from_millis(250));
+    }
+    let same = |e: &Element| e.kind == wanted.kind && e.name == wanted.name;
+    // Kolikátý stejně pojmenovaný to byl, třeba druhé „Přidat do košíku“.
+    let order = view.elements[..index].iter().filter(|e| same(e)).count();
+    let total = view.elements.iter().filter(|e| same(e)).count();
+    let now = elements(view.window, &view.app)?;
+    let mut alike: Vec<_> = now.into_iter().filter(|(e, _)| same(e)).collect();
+    if alike.len() != total {
+        bail!("stránka se mezitím změnila, podívám se znovu");
+    }
+    let (found, element) = alike.swap_remove(order);
+    ensure!(found.enabled, "„{}“ teď nejde použít", found.name);
+    // SAFETY: běžná COM volání nad živým prvkem.
+    let at = unsafe {
+        if !found.visible
+            && let Ok(scroll) = element
+                .GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId)
+        {
+            scroll.ScrollIntoView()?;
+            sleep(Duration::from_millis(350));
+        }
+        let mut point = POINT::default();
+        match element.GetClickablePoint(&mut point) {
+            Ok(ok) if ok.as_bool() => (point.x, point.y),
+            _ => {
+                let area = element.CurrentBoundingRectangle()?;
+                (
+                    i32::midpoint(area.left, area.right),
+                    i32::midpoint(area.top, area.bottom),
+                )
+            }
+        }
+    };
+    ensure!(
+        belongs(view.window, at),
+        "„{}“ zakrývá jiné okno",
+        found.name
+    );
+    // SAFETY: jen posune kurzor.
+    unsafe { SetCursorPos(at.0, at.1) };
+    // Stránky reagují i na najetí myší, třeba rozbalením nabídky.
+    sleep(Duration::from_millis(80));
+    send(&[mouse(MOUSEEVENTF_LEFTDOWN, 0), mouse(MOUSEEVENTF_LEFTUP, 0)])
+}
+
+/// Napíše text tam, kde je kurzor, nebo do pole z pohledu.
+pub fn write(field: Option<(&View, usize)>, text: &str) -> Result<()> {
+    if let Some((view, index)) = field {
+        click(view, index)?;
+        sleep(Duration::from_millis(150));
+        if !view.elements[index].value.is_empty() {
+            crate::window::press(&[VK_CONTROL, u16::from(b'A')]);
+        }
+    }
+    let uia = automation()?;
+    // SAFETY: běžná COM volání.
+    let secret = unsafe {
+        uia.GetFocusedElement()
+            .and_then(|e| e.CurrentIsPassword())
+            .is_ok_and(|p| p.as_bool())
+    };
+    ensure!(!secret, "hesla nevyplňuji");
+    let key = |unit: u16, flags: u32| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: 0,
+                wScan: unit,
+                dwFlags: KEYEVENTF_UNICODE | flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    // Konec řádku by mohl zprávu rovnou odeslat.
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    for part in text.encode_utf16().collect::<Vec<_>>().chunks(20) {
+        let keys: Vec<INPUT> = part
+            .iter()
+            .flat_map(|u| [key(*u, 0), key(*u, KEYEVENTF_KEYUP)])
+            .collect();
+        send(&keys)?;
+        sleep(Duration::from_millis(15));
+    }
+    Ok(())
+}
+
+/// Posune obsah okna kolečkem, záporně dolů.
+pub fn scroll(steps: i32) -> Result<()> {
+    let (window, _) = front()?;
+    automation()?;
+    // SAFETY: funkce vyplní předanou strukturu, kurzor se jen posune.
+    unsafe {
+        let mut area = std::mem::zeroed();
+        ensure!(GetWindowRect(window as _, &mut area) != 0, "okno zmizelo");
+        let at = (
+            i32::midpoint(area.left, area.right),
+            i32::midpoint(area.top, area.bottom),
+        );
+        ensure!(belongs(window, at), "okno zakrývá jiné");
+        SetCursorPos(at.0, at.1);
+    }
+    send(&[mouse(MOUSEEVENTF_WHEEL, steps * 120)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::screen::Found;
+
+    /// Potřebuje otevřenou zkušební stránku a hýbe myší, proto jen na vyžádání:
+    /// `JARVIS_STRANKA=1 cargo test page_is_read_and_used -- --ignored`
+    #[test]
+    #[ignore = "hýbe myší"]
+    fn page_is_read_and_used() {
+        let window = crate::closing::find_window("Jarvis zkouska").expect("stránka není otevřená");
+        let window = window as isize;
+        let app = app_of(window).unwrap();
+        let look = || {
+            sleep(Duration::from_millis(700));
+            view_of(window, app.clone()).unwrap()
+        };
+        let find = |v: &View, name: &str| match v.find(name, |k| k != Kind::Text) {
+            Found::One(i) => i,
+            other => panic!("{name}: {other:?}\n{}", v.listing()),
+        };
+        let view = look();
+        println!("{}", view.listing());
+        assert!(!view.listing().contains("tajneheslo"));
+        assert!(!view.listing().to_lowercase().contains("adresní řádek"));
+        click(&view, find(&view, "přidat do košíku")).unwrap();
+        let view = look();
+        assert!(view.listing().contains("V košíku: 1"), "{}", view.listing());
+        write(Some((&view, find(&view, "hledat"))), "Žluťoučký stůl 100 %").unwrap();
+        let view = look();
+        assert!(
+            view.listing().contains("Žluťoučký stůl 100 %"),
+            "{}",
+            view.listing()
+        );
+        assert!(write(Some((&view, find(&view, "heslo"))), "x").is_err());
+        let far = find(&view, "úplně dole");
+        assert!(!view.elements[far].visible);
+        click(&view, far).unwrap();
+        assert!(look().listing().contains("Dole kliknuto"));
+        println!("{}", look().aloud());
+    }
+}

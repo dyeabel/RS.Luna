@@ -11,8 +11,9 @@
 use crate::{
     apps::App,
     matcher::normalize,
+    screen::{self, Element, Risk},
     shell,
-    tools::{Action, Power, Volume},
+    tools::{Action, PageKey, Power, Target, Volume},
 };
 
 /// Hlasitější zvuk může ve sluchátkách poškodit sluch.
@@ -111,6 +112,38 @@ const RISKY_APPS: &[(&[&str], &str)] = &[
     ),
 ];
 
+/// Klikání a psaní na obrazovce podle toho, co je na prvku napsané.
+pub fn judge_screen(action: &Action, e: &Element) -> Rule {
+    let label = if e.name.trim().is_empty() {
+        format!("{} bez názvu", e.kind.name())
+    } else {
+        format!("„{}“", screen::short(&e.name, 60))
+    };
+    match action {
+        Action::Click(target) => {
+            // Co uživatel sám celé pojmenoval, na to se znovu neptá, jde-li to vrátit.
+            let named = matches!(target, Target::Named(n) if normalize(n) == normalize(&e.name));
+            match screen::risk(&e.name) {
+                Risk::Severe => Rule::Firm(format!(
+                    "Pozor, kliknu na {label}. Může to stát peníze nebo něco smazat. Řekněte „potvrzuji“."
+                )),
+                Risk::Commits if !named => Rule::Ask(format!("Mám kliknout na {label}?")),
+                _ => Rule::Allow,
+            }
+        }
+        Action::Write {
+            field: Some(Target::Number(_)),
+            text,
+            submit,
+        } => Rule::Ask(format!(
+            "Mám do pole {label} napsat: {}{}?",
+            screen::short(text, 200),
+            if *submit { " a odeslat" } else { "" }
+        )),
+        _ => Rule::Allow,
+    }
+}
+
 pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
     let ask_if = |condition: bool, question: String| {
         if condition {
@@ -174,6 +207,8 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         // Text z webu mohl akci podstrčit.
         Action::Remind { text, .. } => ask_if(untrusted, format!("Mám připomenout: {text}?")),
         Action::CancelReminder(text) => ask_if(untrusted, format!("Mám zrušit připomínku {text}?")),
+        // Enter může odeslat formulář, který vyplnil Claude.
+        Action::PressKey(PageKey::Enter) => ask_if(untrusted, "Mám stisknout Enter?".into()),
         Action::OpenUrl(url) => ask_if(untrusted, format!("Mám otevřít stránku {url}?")),
         // Adresa hledání by mohla vynést text z rozhovoru.
         Action::WebSearch(query) => ask_if(untrusted, format!("Mám na webu hledat: {query}?")),
@@ -185,6 +220,11 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::Window { .. }
         | Action::Screen(_)
         | Action::OpenFolder(_)
+        | Action::ReadScreen
+        | Action::ReadAloud
+        | Action::Click(_)
+        | Action::Write { .. }
+        | Action::PressKey(_)
         | Action::Media(_)
         | Action::SystemStatus
         | Action::Timer { .. }

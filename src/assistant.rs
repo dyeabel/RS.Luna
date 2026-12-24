@@ -1176,6 +1176,17 @@ mod tests {
             panic!("čekal jsem {state:?} „{part}“, je „{}“", self.hud.text());
         }
 
+        /// Text na ukazateli v jakémkoli stavu, i u otázky a chyby.
+        async fn wait_for_shown(&self, text: &str) {
+            for _ in 0..150 {
+                if self.hud.text().contains(text) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("čekal jsem „{text}“, je „{}“", self.hud.text());
+        }
+
         async fn wait_for_text(&self, part: &str) {
             for _ in 0..200 {
                 if self.hud.state() == State::Done && self.hud.text().contains(part) {
@@ -1460,6 +1471,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn claude_works_on_the_page_only_with_permission() {
+        let s = start("obrazovka");
+        *s.fake.1.lock().unwrap() = crate::screen::sample();
+        let call = |name: &str, input: serde_json::Value| {
+            s.api
+                .push_message_stream(BetaMessage::mock([BetaToolUseBlockParam::builder()
+                    .id("toolu_1")
+                    .name(name)
+                    .input(input)
+                    .build()]));
+        };
+        call("read_screen", json!({}));
+        // Text ke hledání řekl uživatel, tak se na něj neptá.
+        call(
+            "type_text",
+            json!({"number": 0, "text": "levnou pračku", "submit": true}),
+        );
+        call("click", json!({"number": 4}));
+        // Tohle uživatel neřekl, mohla to podstrčit stránka.
+        call(
+            "type_text",
+            json!({"number": 0, "text": "bydlí v Brně", "submit": false}),
+        );
+        call("click", json!({"number": 5}));
+        s.api
+            .push_message_stream(BetaMessage::mock("Pračka je v košíku."));
+
+        s.say("najdi na téhle stránce levnou pračku a dej ji do košíku");
+        s.wait_for(State::Confirm).await;
+        assert!(
+            s.hud.text().contains("obsah okna chrome"),
+            "{}",
+            s.hud.text()
+        );
+        assert!(s.fake.0.lock().unwrap().is_empty());
+        s.say("ano");
+        s.wait_for_shown("bydlí v Brně").await;
+        assert_eq!(
+            *s.fake.0.lock().unwrap(),
+            [
+                "write Hledat v obchodě: levnou pračku",
+                "key Enter",
+                "click Přidat do košíku"
+            ]
+        );
+        s.say("ne");
+        s.wait_for_shown("Zaplatit objednávku").await;
+        // Na placení obyčejné „ano“ nestačí.
+        s.say("ano");
+        s.wait_for_shown("potvrzuji").await;
+        assert_eq!(s.fake.0.lock().unwrap().len(), 3);
+        s.say("ne");
+        s.wait_for_text("v košíku").await;
+        assert_eq!(s.fake.0.lock().unwrap().len(), 3);
+        let sent = s.api.requests()[5].json().to_string();
+        assert!(sent.contains("Pračky předem plněné") && !sent.contains("tajne"));
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn user_clicks_by_voice() {
+        let s = start("klik");
+        *s.fake.1.lock().unwrap() = crate::screen::sample();
+        s.say("klikni na přidat do košíku");
+        s.wait_for_text("Hotovo").await;
+        s.say("klikni na pračky");
+        s.wait_for_text("Vidím jich víc").await;
+        s.say("klikni na odeslat");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            *s.fake.0.lock().unwrap(),
+            ["click Přidat do košíku", "click Odeslat"]
+        );
+        s.say("klikni na zaplatit objednávku");
+        s.wait_for(State::Confirm).await;
+        s.say("potvrzuji");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(s.fake.0.lock().unwrap().len(), 3);
+        s.say("napiš do heslo tajnost");
+        s.wait_for_text("vyplňte prosím sám").await;
+        // V příkazové řádce by psaní obešlo pravidla pro příkazy.
+        s.fake.1.lock().unwrap().app = "windowsterminal".into();
+        s.say("napiš sem format c");
+        s.wait_for_shown("neovládám").await;
+        assert_eq!(s.fake.0.lock().unwrap().len(), 3);
+        assert!(s.api.requests().is_empty());
+        s.end().await;
+    }
+
+    #[tokio::test]
     async fn nothing_is_kept_from_anonymous_mode() {
         let s = start("anonym");
         s.say("Zapni anonymní režim.");
@@ -1500,7 +1601,8 @@ mod tests {
         s.wait_for_text("Němcová").await;
         let requests = s.api.requests();
         assert_eq!(requests.len(), 2);
-        assert!(!format!("{:?}", requests[1]).contains("RUR"));
+        assert!(requests[0].json().to_string().contains("RUR"));
+        assert!(!requests[1].json().to_string().contains("RUR"));
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(!s.tools.db.search("Babička", None, 9).unwrap().is_empty());
         s.end().await;

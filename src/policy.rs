@@ -165,7 +165,8 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
             ),
         ),
         Action::Forget(fact) => Rule::Ask(format!(
-            "Pozor, z paměti to smažu natrvalo: {fact}. Opravdu to mám zapomenout?"
+            "Pozor, z paměti to smažu natrvalo: {}. Opravdu to mám zapomenout?",
+            fact.trim_end_matches('.')
         )),
         Action::Power(power) => Rule::Firm(format!(
             "Pozor, {} počítač. Neuloženou práci si nejdřív uložte. Řekněte „potvrzuji“.",

@@ -183,10 +183,15 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     if words.iter().any(|w| w.starts_with("nepamatu"))
         || (words.len() <= 5 && any(&["to o mně zapomeň", "tohle o mně zapomeň"]))
     {
-        return Some(Local::Say(match tools.memory.forget_last_from_talk() {
-            Ok(Some(fact)) => format!("Zapomenuto: {}.", fact.trim_end_matches('.')),
-            _ => "Nic takového jsem si z rozhovoru neuložil.".into(),
-        }));
+        if let Ok(Some(fact)) = tools.memory.forget_last_from_talk() {
+            let fact = fact.trim_end_matches('.');
+            return Some(Local::Say(format!("Zapomenuto: {fact}.")));
+        }
+        // Co uživatel nadiktoval sám, se maže až po dotazu.
+        return Some(match tools.memory.facts().ok().and_then(|mut f| f.pop()) {
+            Some(fact) => Local::Do(Action::Forget(fact)),
+            None => Local::Say("V paměti o vás nic nemám.".into()),
+        });
     }
     if let Some(phrase) = after_verb(text, &["zapomen", "smaz", "zrus"], &["muj", "naucenou"])
         && let Some(phrase) = phrase
@@ -1160,6 +1165,11 @@ mod tests {
         );
         run("Neoslovuj mě.");
         assert_eq!(tools.db.store().get().osloveni, "");
+        tools.memory.remember("Pes je Rex", &[]).unwrap();
+        assert_eq!(
+            find("To si nepamatuj.", &tools),
+            Some(Local::Do(Action::Forget("Pes je Rex".into())))
+        );
         assert!(run("Zlepšuješ se?").contains("týden"));
         assert!(!run("Díky moc, Jarvisi.").is_empty() && !run("Jak se máš?").is_empty());
         assert!(run("Ahoj!").starts_with("Dobr"));
@@ -1250,7 +1260,7 @@ mod tests {
         ] {
             assert_eq!(find(text), "None", "{text}");
         }
-        assert!(find("To si nepamatuj.").contains("neuložil"));
+        assert!(find("To si nepamatuj.").contains("nic nemám"));
     }
 
     #[test]

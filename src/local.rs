@@ -29,6 +29,7 @@ pub enum Local {
     },
     Silence,
     NewConversation,
+    PairPhone,
     /// Zapnout nebo vypnout anonymní režim.
     Anonymous(bool),
     Spending,
@@ -71,6 +72,19 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     }
     if any(&["nová konverzace", "nový rozhovor", "začni znovu"]) {
         return Some(Local::NewConversation);
+    }
+    let words = normalize(text);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    if matches!(
+        words[..],
+        ["sparuj" | "pripoj" | "pridej", "telefon" | "mobil"]
+            | [
+                "sparuj" | "pripoj" | "pridej",
+                "muj" | "novi",
+                "telefon" | "mobil"
+            ]
+    ) {
+        return Some(Local::PairPhone);
     }
     if any(&[
         "kolik jsem utratil",
@@ -1217,6 +1231,21 @@ fn close_app(text: &str, tools: &Tools) -> Option<Local> {
 mod tests {
     use super::*;
     use crate::{dialog::Reply, tools::tests::fake_tools};
+
+    #[test]
+    fn phone_is_paired_only_by_a_clear_command() {
+        let (tools, _) = fake_tools("parovani");
+        for text in ["Spáruj telefon.", "připoj můj mobil", "přidej nový telefon"] {
+            assert_eq!(find(text, &tools), Some(Local::PairPhone), "{text}");
+        }
+        for text in [
+            "připoj telefon k televizi",
+            "kde mám telefon",
+            "nespáruj telefon",
+        ] {
+            assert_ne!(find(text, &tools), Some(Local::PairPhone), "{text}");
+        }
+    }
 
     #[test]
     fn screen_commands_keep_the_original_words() {

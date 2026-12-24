@@ -1,0 +1,1027 @@
+//! Telefon v domácí síti. Server běží, jen když ho uživatel zapne, a mluví jen se
+//! spárovanými telefony.
+//!
+//! Spojení šifruje vlastní certifikát. Jeho otisk i jednorázový kód dostane telefon z QR
+//! kódu na obrazovce, takže se za Jarvise nemůže vydávat jiné zařízení v síti. Telefon pak
+//! používá vlastní klíč, ze kterého je na disku jen otisk.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::{
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    task::{Context, Poll},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context as _, Result, anyhow};
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, FromRequestParts, Path as Url, Query, State as Shared},
+    http::{StatusCode, header, request::Parts},
+    response::{
+        IntoResponse, Response,
+        sse::{Event as Sent, KeepAlive, Sse},
+    },
+    routing::{get, post},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use tokio::{
+    net::{TcpListener, TcpStream},
+    sync::{broadcast, mpsc},
+    task::JoinHandle,
+};
+use tokio_rustls::{
+    TlsAcceptor,
+    rustls::{
+        ServerConfig,
+        crypto::aws_lc_rs,
+        pki_types::{CertificateDer, PrivatePkcs8KeyDer},
+    },
+    server::TlsStream,
+};
+
+use crate::{
+    assistant::Input,
+    hex::Hex,
+    hud::{Hud, State},
+    settings::Store,
+    speech::Narrator,
+};
+
+/// Jak dlouho platí QR kód a kolik špatných pokusů vydrží.
+const PAIRING: Duration = Duration::from_secs(5 * 60);
+const TRIES: u8 = 10;
+/// Kolik zpráv si Jarvis drží v paměti pro telefon, který byl chvíli mimo dosah.
+const KEPT: usize = 50;
+/// Dvě minuty zvuku, 16 kHz a 16 bitů.
+const LONGEST_RECORDING: usize = 4 * 1024 * 1024;
+const LONGEST_TEXT: usize = 2000;
+
+/// Co telefon poslal.
+#[derive(Debug, PartialEq)]
+pub enum Order {
+    Text(String),
+    /// Odpověď tlačítkem na otázku s tímto číslem.
+    Answer {
+        question: u64,
+        yes: bool,
+    },
+    Stop,
+}
+
+/// Čísla zpráv rostou i přes restart Jarvise, telefon podle nich pozná, co už má.
+fn next_id() -> u64 {
+    static LAST: LazyLock<AtomicU64> = LazyLock::new(|| {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        AtomicU64::new(now.map_or(1, |t| t.as_millis() as u64))
+    });
+    LAST.fetch_add(1, Ordering::Relaxed)
+}
+
+#[derive(Clone, PartialEq)]
+struct Asked {
+    id: u64,
+    firm: bool,
+    message: Value,
+}
+
+struct Wire {
+    device: String,
+    /// `None` spojení ukončí.
+    events: broadcast::Sender<Option<Value>>,
+    kept: Mutex<VecDeque<(u64, Value)>>,
+    state: Mutex<Value>,
+    question: Mutex<Option<Asked>>,
+}
+
+/// Spojení s jedním telefonem. Zprávy počkají, i když zrovna není v dosahu.
+#[derive(Clone)]
+pub struct Line(Arc<Wire>);
+
+impl PartialEq for Line {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.device == other.0.device
+    }
+}
+
+impl Line {
+    fn new(device: &str) -> Self {
+        Self(Arc::new(Wire {
+            device: device.into(),
+            events: broadcast::Sender::new(64),
+            kept: Mutex::default(),
+            state: Mutex::new(state_message(State::Idle, "")),
+            question: Mutex::default(),
+        }))
+    }
+
+    fn keep(&self, kind: &str, text: &str) {
+        let id = next_id();
+        let message = json!({ "typ": kind, "id": id, "text": text });
+        let mut kept = self.0.kept.lock().unwrap();
+        kept.push_back((id, message.clone()));
+        if kept.len() > KEPT {
+            kept.pop_front();
+        }
+        let _ = self.0.events.send(Some(message));
+    }
+
+    /// Co řekl uživatel. Telefon to ukáže, až když to Jarvis opravdu dostal.
+    pub fn heard(&self, text: &str) {
+        self.keep("vy", text);
+    }
+
+    pub fn say(&self, text: &str) {
+        self.keep("jarvis", text);
+    }
+
+    /// Připomínka nebo časovač.
+    pub fn notice(&self, text: &str) {
+        self.keep("oznameni", text);
+    }
+
+    /// Otázka na svolení. `detail` je přesné znění příkazu.
+    pub fn ask(&self, question: &str, detail: Option<&str>, firm: bool) {
+        let id = next_id();
+        let message = json!({
+            "typ": "otazka", "id": id, "text": question, "detail": detail, "pevne": firm,
+        });
+        *self.0.question.lock().unwrap() = Some(Asked {
+            id,
+            firm,
+            message: message.clone(),
+        });
+        let _ = self.0.events.send(Some(message));
+    }
+
+    /// Číslo čekající otázky a jestli na ni nestačí „ano“.
+    pub fn question(&self) -> Option<(u64, bool)> {
+        let question = self.0.question.lock().unwrap();
+        question.as_ref().map(|q| (q.id, q.firm))
+    }
+
+    /// Otázka už neplatí, ať na ni telefon nenabízí tlačítka.
+    pub fn settled(&self) {
+        if let Some(asked) = self.0.question.lock().unwrap().take() {
+            let _ = self
+                .0
+                .events
+                .send(Some(json!({ "typ": "vyrizeno", "id": asked.id })));
+        }
+    }
+
+    pub fn state(&self, state: State, text: &str) {
+        let message = state_message(state, text);
+        let mut last = self.0.state.lock().unwrap();
+        if *last != message {
+            *last = message.clone();
+            let _ = self.0.events.send(Some(message));
+        }
+    }
+
+    /// Všechno, co telefon od zprávy `after` zmeškal, a pak nové zprávy.
+    fn follow(&self, after: u64) -> mpsc::Receiver<Value> {
+        let mut events = self.0.events.subscribe();
+        let missed: Vec<Value> = {
+            let kept = self.0.kept.lock().unwrap();
+            let question = self.0.question.lock().unwrap();
+            kept.iter()
+                .filter(|(id, _)| *id > after)
+                .map(|(_, m)| m.clone())
+                .chain(question.as_ref().map(|q| q.message.clone()))
+                .chain([self.0.state.lock().unwrap().clone()])
+                .collect()
+        };
+        let (out, stream) = mpsc::channel(64);
+        tokio::spawn(async move {
+            for message in missed {
+                if out.send(message).await.is_err() {
+                    return;
+                }
+            }
+            loop {
+                tokio::select! {
+                    () = out.closed() => return,
+                    event = events.recv() => match event {
+                        Ok(Some(message)) => {
+                            if out.send(message).await.is_err() {
+                                return;
+                            }
+                        }
+                        // Pomalý telefon se připojí znovu a zmeškané si vyžádá.
+                        Ok(None) | Err(_) => return,
+                    },
+                }
+            }
+        });
+        stream
+    }
+
+    fn text_of(&self, id: u64) -> Option<String> {
+        let kept = self.0.kept.lock().unwrap();
+        let (_, message) = kept.iter().find(|(i, _)| *i == id)?;
+        Some(message["text"].as_str()?.into())
+    }
+
+    fn close(&self) {
+        let _ = self.0.events.send(None);
+    }
+}
+
+fn state_message(state: State, text: &str) -> Value {
+    let name = match state {
+        State::Idle | State::Open | State::Listening | State::Speaking => "klid",
+        State::Working => "pracuji",
+        State::Confirm => "ceka",
+        State::Done => "hotovo",
+        State::Error => "chyba",
+    };
+    let text = if name == "klid" { "" } else { text };
+    json!({ "typ": "stav", "stav": name, "text": text })
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Device {
+    id: String,
+    jmeno: String,
+    /// Otisk klíče, klíč sám zná jen telefon.
+    klic: String,
+}
+
+struct Pairing {
+    code: String,
+    until: Instant,
+    tries: u8,
+}
+
+struct Inner {
+    dir: Option<PathBuf>,
+    known: Mutex<Vec<Device>>,
+    pairing: Mutex<Option<Pairing>>,
+    lines: Mutex<HashMap<String, Line>>,
+}
+
+/// Spárované telefony.
+#[derive(Clone)]
+pub struct Phones(Arc<Inner>);
+
+impl Default for Phones {
+    /// Bez disku a bez telefonů.
+    fn default() -> Self {
+        Self(Arc::new(Inner {
+            dir: None,
+            known: Mutex::default(),
+            pairing: Mutex::default(),
+            lines: Mutex::default(),
+        }))
+    }
+}
+
+impl Phones {
+    /// `dir` je složka s daty Jarvise.
+    pub fn open(dir: &Path) -> Result<Self> {
+        let dir = dir.join("telefon");
+        let known = match std::fs::read(dir.join("telefony.json")) {
+            Ok(data) => serde_json::from_slice(&data)
+                .context("seznam telefonů telefony.json je poškozený")?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e).context("seznam telefonů nejde přečíst"),
+        };
+        Ok(Self(Arc::new(Inner {
+            dir: Some(dir),
+            known: Mutex::new(known),
+            pairing: Mutex::default(),
+            lines: Mutex::default(),
+        })))
+    }
+
+    fn save(&self, known: &[Device]) -> Result<()> {
+        let Some(dir) = &self.0.dir else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(dir)?;
+        let (file, new) = (dir.join("telefony.json"), dir.join("telefony.tmp"));
+        std::fs::write(&new, serde_json::to_vec_pretty(known)?)?;
+        std::fs::rename(&new, &file).context("seznam telefonů nejde uložit")
+    }
+
+    /// Číslo a jméno každého telefonu.
+    pub fn list(&self) -> Vec<(String, String)> {
+        let known = self.0.known.lock().unwrap();
+        known
+            .iter()
+            .map(|d| (d.id.clone(), d.jmeno.clone()))
+            .collect()
+    }
+
+    /// Telefon přijde o přístup hned, i když je zrovna připojený.
+    pub fn remove(&self, id: &str) -> Result<()> {
+        let mut known = self.0.known.lock().unwrap();
+        known.retain(|d| d.id != id);
+        if let Some(line) = self.0.lines.lock().unwrap().remove(id) {
+            line.close();
+        }
+        self.save(&known)
+    }
+
+    pub fn notice(&self, text: &str) {
+        for (id, _) in self.list() {
+            self.line(&id).notice(text);
+        }
+    }
+
+    fn line(&self, id: &str) -> Line {
+        let mut lines = self.0.lines.lock().unwrap();
+        lines
+            .entry(id.into())
+            .or_insert_with(|| Line::new(id))
+            .clone()
+    }
+
+    fn close_all(&self) {
+        for line in self.0.lines.lock().unwrap().values() {
+            line.close();
+        }
+    }
+
+    /// Nový jednorázový kód. Předchozí tím přestane platit.
+    fn start_pairing(&self) -> Result<String> {
+        let code = secret::<16>()?;
+        *self.0.pairing.lock().unwrap() = Some(Pairing {
+            code: digest(code.as_bytes()),
+            until: Instant::now() + PAIRING,
+            tries: 0,
+        });
+        Ok(code)
+    }
+
+    fn is_pairing(&self, code: &str) -> bool {
+        let pairing = self.0.pairing.lock().unwrap();
+        pairing
+            .as_ref()
+            .is_some_and(|p| p.code == digest(code.as_bytes()) && p.until > Instant::now())
+    }
+
+    /// Za správný kód dá telefonu jeho klíč. Kód platí jednou.
+    fn pair(&self, code: &str, name: &str) -> Result<Option<(String, String)>> {
+        {
+            let mut pairing = self.0.pairing.lock().unwrap();
+            let Some(open) = pairing.as_mut() else {
+                return Ok(None);
+            };
+            if open.until < Instant::now() || open.tries >= TRIES {
+                *pairing = None;
+                return Ok(None);
+            }
+            if open.code != digest(code.as_bytes()) {
+                open.tries += 1;
+                return Ok(None);
+            }
+            *pairing = None;
+        }
+        let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
+        let name = match name.trim() {
+            "" => "Telefon".to_string(),
+            name => name.to_string(),
+        };
+        let key = secret::<32>()?;
+        let mut known = self.0.known.lock().unwrap();
+        known.push(Device {
+            id: secret::<8>()?,
+            jmeno: name.clone(),
+            klic: digest(key.as_bytes()),
+        });
+        self.save(&known)?;
+        Ok(Some((key, name)))
+    }
+
+    fn by_key(&self, key: &str) -> Option<Line> {
+        let digest = digest(key.as_bytes());
+        let id = {
+            let known = self.0.known.lock().unwrap();
+            known.iter().find(|d| d.klic == digest)?.id.clone()
+        };
+        Some(self.line(&id))
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn digest(data: &[u8]) -> String {
+    hex(&Sha256::digest(data))
+}
+
+fn secret<const N: usize>() -> Result<String> {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).map_err(|e| anyhow!("systém nedal náhodná čísla: {e}"))?;
+    Ok(hex(&bytes))
+}
+
+/// Certifikát a klíč Jarvise. Vzniknou při prvním zapnutí a dál zůstávají stejné.
+fn identity(dir: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
+    let (cert, key) = (dir.join("jarvis.cer"), dir.join("jarvis.key"));
+    if let (Ok(cert), Ok(key)) = (std::fs::read(&cert), std::fs::read(&key)) {
+        return Ok((cert, key));
+    }
+    let mut about = rcgen::CertificateParams::new(vec!["jarvis.local".to_string()])?;
+    about
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "Jarvis");
+    about.not_before = rcgen::date_time_ymd(2026, 1, 1);
+    about.not_after = rcgen::date_time_ymd(2056, 1, 1);
+    let pair = rcgen::KeyPair::generate()?;
+    let made = (
+        about.self_signed(&pair)?.der().to_vec(),
+        pair.serialize_der(),
+    );
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(&key, &made.1)?;
+    std::fs::write(&cert, &made.0)?;
+    Ok(made)
+}
+
+/// Adresa počítače v domácí síti. Nic se neposílá, systém jen vybere síťovou kartu.
+fn own_address() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("192.0.2.1:9").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if is_home(ip) => Some(ip),
+        _ => None,
+    }
+}
+
+/// Je to adresa z domácí sítě, ne z internetu?
+fn is_home(ip: Ipv4Addr) -> bool {
+    ip.is_private() || ip.is_loopback() || ip.is_link_local()
+}
+
+/// Adresa a port, na kterých Jarvis čeká.
+type Place = (Ipv4Addr, u16);
+type Tasks = [JoinHandle<()>; 2];
+
+#[derive(Clone)]
+pub struct Server {
+    pub phones: Phones,
+    pub store: Store,
+    pub inputs: mpsc::UnboundedSender<Input>,
+    pub hud: Hud,
+    pub hex: Arc<Hex>,
+    /// Hlas pro telefon. Bez něj odpovídá jen textem.
+    pub voice: Option<Narrator>,
+}
+
+impl Server {
+    /// Sleduje nastavení a podle něj server zapíná a vypíná.
+    pub async fn run(self) {
+        let mut running: Option<(Place, Tasks)> = None;
+        let mut failed = None;
+        loop {
+            let settings = self.store.get();
+            let place = (settings.telefon_adresa, settings.telefon_port);
+            let wanted = settings.telefon.then_some(place);
+            if running.as_ref().map(|(place, _)| *place) != wanted {
+                if let Some((_, tasks)) = running.take() {
+                    tasks.iter().for_each(JoinHandle::abort);
+                    self.phones.close_all();
+                }
+                if let Some(place) = wanted
+                    && failed != wanted
+                {
+                    match self.listen(place).await {
+                        Ok(tasks) => running = Some((place, tasks)),
+                        Err(e) => {
+                            failed = wanted;
+                            eprintln!("! spojení s telefonem: {e:#}");
+                            self.hud
+                                .set(State::Error, "Spojení s telefonem nejde zapnout");
+                        }
+                    }
+                }
+                if wanted.is_none() {
+                    failed = None;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    async fn listen(&self, place: Place) -> Result<Tasks> {
+        let dir = self
+            .phones
+            .0
+            .dir
+            .as_deref()
+            .context("chybí složka s daty")?;
+        let (cert, key) = identity(dir)?;
+        let mut tls = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()?
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from(cert)],
+                PrivatePkcs8KeyDer::from(key).into(),
+            )
+            .context("certifikát ve složce data/telefon je poškozený")?;
+        tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let listener = TcpListener::bind(place)
+            .await
+            .with_context(|| format!("na {}:{} nejde čekat", place.0, place.1))?;
+        let address = listener.local_addr()?;
+        let (ready, accepted) = mpsc::channel(8);
+        let doorman = tokio::spawn(accept(listener, TlsAcceptor::from(Arc::new(tls)), ready));
+        let app = self.clone().routes();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(Accepted { accepted, address }, app).await;
+        });
+        Ok([doorman, server])
+    }
+
+    fn routes(self) -> Router {
+        let recording = post(recording).layer(DefaultBodyLimit::max(LONGEST_RECORDING));
+        Router::new()
+            .route("/sparovat", post(pair))
+            .route("/zpravy", get(messages))
+            .route("/rekni", post(say))
+            .route("/odpovez", post(answer))
+            .route("/ticho", post(quiet))
+            .route("/zvuk/{id}", get(sound))
+            .layer(DefaultBodyLimit::max(16 * 1024))
+            .route("/nahravka", recording)
+            .with_state(self)
+    }
+
+    /// Ukáže na obrazovce QR kód. Zmizí po spárování, kliknutí nebo vypršení.
+    pub fn show_code(&self) -> Result<()> {
+        let dir = self
+            .phones
+            .0
+            .dir
+            .as_deref()
+            .context("chybí složka s daty")?;
+        let ip = match self.store.get().telefon_adresa {
+            Ipv4Addr::UNSPECIFIED => own_address().context("počítač není v domácí síti")?,
+            chosen => chosen,
+        };
+        let (cert, _) = identity(dir)?;
+        self.store.change(|s| s.telefon = true)?;
+        let code = self.phones.start_pairing()?;
+        let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "jarvis".into());
+        let link = invitation(&name, ip, self.store.get().telefon_port, &cert, &code);
+        let qr = qrcode::QrCode::new(link.as_bytes()).map_err(|e| anyhow!("QR kód: {e}"))?;
+        let modules = qr
+            .to_colors()
+            .iter()
+            .map(|c| *c == qrcode::Color::Dark)
+            .collect();
+        let phones = self.phones.clone();
+        crate::hud::show_code(modules, qr.width(), move || phones.is_pairing(&code));
+        Ok(())
+    }
+
+    fn send(&self, line: Line, order: Order) -> StatusCode {
+        match self.inputs.send(Input::Phone(line, order)) {
+            Ok(()) => StatusCode::ACCEPTED,
+            Err(_) => StatusCode::SERVICE_UNAVAILABLE,
+        }
+    }
+}
+
+/// Obsah QR kódu. Jméno počítače pomůže, když router později přidělí jinou adresu.
+fn invitation(name: &str, ip: Ipv4Addr, port: u16, cert: &[u8], code: &str) -> String {
+    let safe = |c: &char| c.is_ascii_alphanumeric() || *c == '-';
+    let name: String = name.chars().filter(safe).collect::<String>().to_lowercase();
+    let print = digest(cert);
+    format!("jarvis://sparovat?v=1&a={ip}&n={name}&p={port}&o={print}&k={code}")
+}
+
+/// Přijímá spojení jen z domácí sítě. Každé se domlouvá zvlášť, takže pomalé nezdrží ostatní.
+async fn accept(
+    listener: TcpListener,
+    tls: TlsAcceptor,
+    ready: mpsc::Sender<(TlsStream<TcpStream>, SocketAddr)>,
+) {
+    let waiting = Arc::new(tokio::sync::Semaphore::new(32));
+    loop {
+        let Ok((stream, from)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
+        if !matches!(from.ip(), IpAddr::V4(ip) if is_home(ip)) {
+            continue;
+        }
+        let Ok(place) = Arc::clone(&waiting).try_acquire_owned() else {
+            continue;
+        };
+        let (tls, ready) = (tls.clone(), ready.clone());
+        tokio::spawn(async move {
+            let _ = stream.set_nodelay(true);
+            let shake = tokio::time::timeout(Duration::from_secs(10), tls.accept(stream));
+            if let Ok(Ok(stream)) = shake.await {
+                let _ = ready.send((stream, from)).await;
+            }
+            drop(place);
+        });
+    }
+}
+
+struct Accepted {
+    accepted: mpsc::Receiver<(TlsStream<TcpStream>, SocketAddr)>,
+    address: SocketAddr,
+}
+
+impl axum::serve::Listener for Accepted {
+    type Io = TlsStream<TcpStream>;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        match self.accepted.recv().await {
+            Some(connection) => connection,
+            None => std::future::pending().await,
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        Ok(self.address)
+    }
+}
+
+fn refuse(status: StatusCode, why: &str) -> Response {
+    (status, Json(json!({ "chyba": why }))).into_response()
+}
+
+/// Požadavek od spárovaného telefonu. Bez platného klíče se tělo ani nečte.
+struct Paired(Line);
+
+impl FromRequestParts<Server> for Paired {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, server: &Server) -> Result<Self, Response> {
+        // Už navázané spojení vypnutí serveru přežije.
+        if !server.store.get().telefon {
+            return Err(refuse(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "spojení je vypnuté",
+            ));
+        }
+        parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok()?.strip_prefix("Bearer "))
+            .and_then(|key| server.phones.by_key(key))
+            .map(Self)
+            .ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "telefon není spárovaný"))
+    }
+}
+
+#[derive(Deserialize)]
+struct Pair {
+    kod: String,
+    jmeno: String,
+}
+
+async fn pair(Shared(server): Shared<Server>, Json(asked): Json<Pair>) -> Response {
+    if !server.store.get().telefon {
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, "spojení je vypnuté");
+    }
+    match server.phones.pair(&asked.kod, &asked.jmeno) {
+        Ok(Some((key, name))) => {
+            server
+                .hud
+                .set(State::Done, &format!("Spárován telefon {name}"));
+            #[cfg(all(windows, not(test)))]
+            crate::tray::notify(&format!(
+                "Spárován telefon {name}. Odebrat ho můžete v nabídce Jarvise."
+            ));
+            Json(json!({ "klic": key })).into_response()
+        }
+        Ok(None) => refuse(StatusCode::FORBIDDEN, "kód neplatí, ukažte si nový"),
+        Err(e) => {
+            eprintln!("! párování telefonu: {e:#}");
+            refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "telefon se nepodařilo uložit",
+            )
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct After {
+    #[serde(default)]
+    od: u64,
+}
+
+struct Messages(mpsc::Receiver<Value>);
+
+impl futures_core::Stream for Messages {
+    type Item = Result<Sent, axum::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0
+            .poll_recv(cx)
+            .map(|message| message.map(|m| Sent::default().json_data(m)))
+    }
+}
+
+async fn messages(
+    Paired(line): Paired,
+    Query(after): Query<After>,
+) -> Sse<impl futures_core::Stream<Item = Result<Sent, axum::Error>>> {
+    Sse::new(Messages(line.follow(after.od)))
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+}
+
+#[derive(Deserialize)]
+struct Say {
+    text: String,
+}
+
+async fn say(
+    Paired(line): Paired,
+    Shared(server): Shared<Server>,
+    Json(said): Json<Say>,
+) -> Response {
+    let text = said.text.trim();
+    if text.is_empty() || text.chars().count() > LONGEST_TEXT {
+        return refuse(StatusCode::BAD_REQUEST, "text je prázdný nebo moc dlouhý");
+    }
+    server.send(line, Order::Text(text.into())).into_response()
+}
+
+#[derive(Deserialize)]
+struct Answer {
+    id: u64,
+    ano: bool,
+}
+
+async fn answer(
+    Paired(line): Paired,
+    Shared(server): Shared<Server>,
+    Json(said): Json<Answer>,
+) -> Response {
+    let order = Order::Answer {
+        question: said.id,
+        yes: said.ano,
+    };
+    server.send(line, order).into_response()
+}
+
+async fn quiet(Paired(line): Paired, Shared(server): Shared<Server>) -> StatusCode {
+    server.send(line, Order::Stop)
+}
+
+/// Přepíše nahrávku a rovnou ji vyřídí jako větu.
+async fn recording(Paired(line): Paired, Shared(server): Shared<Server>, wav: Bytes) -> Response {
+    if wav.get(..4) != Some(b"RIFF") || wav.get(8..12) != Some(b"WAVE") {
+        return refuse(StatusCode::BAD_REQUEST, "nahrávka není WAV");
+    }
+    line.state(State::Working, "Přepisuji");
+    let hex = Arc::clone(&server.hex);
+    let heard = tokio::task::spawn_blocking(move || crate::wake::transcribe_wav(&hex, &wav)).await;
+    match heard {
+        Ok(Ok(Some(text))) => {
+            server.send(line, Order::Text(text.clone()));
+            Json(json!({ "text": text })).into_response()
+        }
+        Ok(Ok(None)) => {
+            line.state(State::Idle, "");
+            Json(json!({ "text": null })).into_response()
+        }
+        Ok(Err(e)) => {
+            line.state(State::Error, "Přepis řeči nefunguje");
+            refuse(StatusCode::SERVICE_UNAVAILABLE, &format!("{e:#}"))
+        }
+        Err(_) => refuse(StatusCode::INTERNAL_SERVER_ERROR, "vnitřní chyba"),
+    }
+}
+
+/// Namluví zprávu stejným hlasem, jaký má Jarvis u počítače.
+async fn sound(
+    Paired(line): Paired,
+    Shared(server): Shared<Server>,
+    Url(id): Url<u64>,
+) -> Response {
+    let Some(text) = line.text_of(id) else {
+        return refuse(StatusCode::NOT_FOUND, "zprávu už nemám");
+    };
+    let Some(voice) = &server.voice else {
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, "hlas je vypnutý");
+    };
+    match voice.record(&text).await {
+        Some(wav) => ([(header::CONTENT_TYPE, "audio/wav")], wav).into_response(),
+        None => refuse(StatusCode::SERVICE_UNAVAILABLE, "hlas nefunguje"),
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// Telefon a zprávy, které mu Jarvis pošle.
+    pub fn fake_phone(name: &str) -> (Line, broadcast::Receiver<Option<Value>>) {
+        let line = Line::new(name);
+        let events = line.0.events.subscribe();
+        (line, events)
+    }
+
+    #[test]
+    fn code_pairs_one_phone_and_only_once() {
+        let phones = Phones::default();
+        assert!(phones.pair("cokoli", "X").unwrap().is_none());
+        let code = phones.start_pairing().unwrap();
+        assert_eq!(code.len(), 32);
+        assert!(phones.is_pairing(&code) && !phones.is_pairing("jiný"));
+        assert!(phones.pair("jiný", "X").unwrap().is_none());
+        let (key, name) = phones.pair(&code, "Pixel\n 8 ").unwrap().unwrap();
+        assert_eq!(name, "Pixel 8");
+        assert!(phones.pair(&code, "Druhý").unwrap().is_none());
+        assert!(!phones.is_pairing(&code));
+        assert!(phones.by_key(&key).is_some());
+        assert!(phones.by_key("").is_none() && phones.by_key(&code).is_none());
+        let id = phones.list()[0].0.clone();
+        phones.remove(&id).unwrap();
+        assert!(phones.by_key(&key).is_none() && phones.list().is_empty());
+    }
+
+    #[test]
+    fn guessing_cancels_the_code() {
+        let phones = Phones::default();
+        let code = phones.start_pairing().unwrap();
+        for _ in 0..TRIES {
+            assert!(phones.pair("špatně", "X").unwrap().is_none());
+        }
+        assert!(phones.pair(&code, "X").unwrap().is_none());
+    }
+
+    #[test]
+    fn phones_survive_a_restart_without_their_keys() {
+        let dir = std::env::temp_dir().join(format!("jarvis-telefon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let phones = Phones::open(&dir).unwrap();
+        let code = phones.start_pairing().unwrap();
+        let (key, _) = phones.pair(&code, "Pixel").unwrap().unwrap();
+        let stored = std::fs::read_to_string(dir.join("telefon/telefony.json")).unwrap();
+        assert!(stored.contains("Pixel") && !stored.contains(&key));
+        assert!(Phones::open(&dir).unwrap().by_key(&key).is_some());
+        // Poškozený seznam se nesmí tiše zahodit.
+        std::fs::write(dir.join("telefon/telefony.json"), "{").unwrap();
+        assert!(Phones::open(&dir).is_err());
+        let first = identity(&dir).unwrap();
+        assert_eq!(first, identity(&dir).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_home_addresses_are_let_in() {
+        for ip in ["192.168.1.7", "10.0.0.3", "172.20.1.1", "127.0.0.1"] {
+            assert!(is_home(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in ["8.8.8.8", "172.32.0.1", "100.64.0.1", "0.0.0.0"] {
+            assert!(!is_home(ip.parse().unwrap()), "{ip}");
+        }
+    }
+
+    #[tokio::test]
+    async fn phone_gets_what_it_missed() {
+        let line = Line::new("a");
+        line.say("první");
+        let first = line.0.kept.lock().unwrap()[0].0;
+        line.say("druhá");
+        line.ask("Mám?", Some("git push"), true);
+        let mut stream = line.follow(first);
+        let mut kinds = Vec::new();
+        for _ in 0..3 {
+            let message = stream.recv().await.unwrap();
+            kinds.push(message["typ"].as_str().unwrap().to_string());
+            assert_ne!(message["text"], "první");
+        }
+        assert_eq!(kinds, ["jarvis", "otazka", "stav"]);
+        line.settled();
+        assert_eq!(stream.recv().await.unwrap()["typ"], "vyrizeno");
+        line.close();
+        assert!(stream.recv().await.is_none());
+    }
+
+    /// Jeden požadavek přes skutečné šifrované spojení. Vrátí stav a tělo.
+    async fn call(port: u16, cert: &[u8], key: &str, what: &str, body: &str) -> (u16, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio_rustls::{TlsConnector, rustls};
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(CertificateDer::from(cert.to_vec())).unwrap();
+        let config =
+            rustls::ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+        let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let name = "jarvis.local".try_into().unwrap();
+        let mut stream = TlsConnector::from(Arc::new(config))
+            .connect(name, stream)
+            .await
+            .unwrap();
+        let request = format!(
+            "{what} HTTP/1.1\r\nHost: jarvis.local\r\nAuthorization: Bearer {key}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer).await;
+        let answer = String::from_utf8_lossy(&answer).to_string();
+        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+        (head[9..12].parse().unwrap(), body.into())
+    }
+
+    #[tokio::test]
+    async fn server_talks_only_to_paired_phones() {
+        let dir = std::env::temp_dir().join(format!("jarvis-server-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let phones = Phones::open(&dir).unwrap();
+        let store = Store::in_memory();
+        store.change(|s| s.telefon = true).unwrap();
+        let (inputs, mut received) = mpsc::unbounded_channel();
+        let server = Server {
+            phones: phones.clone(),
+            store: store.clone(),
+            inputs,
+            hud: Hud::off(),
+            hex: Arc::new(Hex::new(Some("neni".into()))),
+            voice: None,
+        };
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .unwrap()
+            .port();
+        let tasks = server.listen((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        let (cert, _) = identity(&dir.join("telefon")).unwrap();
+        let hello = r#"{"text":"kolik je hodin"}"#;
+        for path in ["/rekni", "/odpovez", "/ticho", "/nahravka", "/sparovat"] {
+            let (status, _) = call(port, &cert, "x", &format!("POST {path}"), hello).await;
+            assert!([401, 422].contains(&status), "{path}: {status}");
+        }
+        for path in ["/zpravy", "/zvuk/1"] {
+            assert_eq!(
+                call(port, &cert, "", &format!("GET {path}"), "").await.0,
+                401
+            );
+        }
+        let wrong = r#"{"kod":"x","jmeno":"Cizí"}"#;
+        assert_eq!(call(port, &cert, "", "POST /sparovat", wrong).await.0, 403);
+        assert!(received.try_recv().is_err());
+
+        let code = phones.start_pairing().unwrap();
+        let pair = json!({ "kod": code, "jmeno": "Pixel" }).to_string();
+        let (status, body) = call(port, &cert, "", "POST /sparovat", &pair).await;
+        assert_eq!(status, 200, "{body}");
+        let key = serde_json::from_str::<Value>(&body).unwrap()["klic"].clone();
+        let key = key.as_str().unwrap();
+        assert_eq!(call(port, &cert, key, "POST /rekni", hello).await.0, 202);
+        let Some(Input::Phone(_, order)) = received.recv().await else {
+            panic!("povel nedorazil");
+        };
+        assert_eq!(order, Order::Text("kolik je hodin".into()));
+        for (path, body, expected) in [
+            ("POST /rekni", r#"{"text":" "}"#, 400),
+            ("POST /nahravka", "tohle není zvuk", 400),
+            ("GET /zvuk/1", "", 404),
+        ] {
+            assert_eq!(
+                call(port, &cert, key, path, body).await.0,
+                expected,
+                "{path}"
+            );
+        }
+        // Odebraný telefon i vypnuté spojení: konec hned.
+        store.change(|s| s.telefon = false).unwrap();
+        assert_eq!(call(port, &cert, key, "POST /rekni", hello).await.0, 503);
+        store.change(|s| s.telefon = true).unwrap();
+        phones.remove(&phones.list()[0].0).unwrap();
+        assert_eq!(call(port, &cert, key, "POST /rekni", hello).await.0, 401);
+        tasks.iter().for_each(JoinHandle::abort);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn invitation_has_everything_the_phone_needs() {
+        let link = invitation(
+            "PC-Doma_1",
+            Ipv4Addr::new(192, 168, 1, 5),
+            47800,
+            b"x",
+            "abc",
+        );
+        assert!(link.starts_with("jarvis://sparovat?v=1&a=192.168.1.5&n=pc-doma1&p=47800&o="));
+        assert!(link.ends_with("&k=abc"));
+        assert!(qrcode::QrCode::new(link).is_ok());
+    }
+}

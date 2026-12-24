@@ -34,6 +34,7 @@ pub mod memory;
 pub mod notes;
 #[cfg(windows)]
 pub mod pc;
+pub mod phone;
 pub mod places;
 pub mod policy;
 pub mod profile;

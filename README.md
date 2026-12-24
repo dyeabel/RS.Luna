@@ -17,6 +17,7 @@ počítač**, Claude pomáhá jen s tím, na co místní model nestačí.
 | **Den** | „co mě dnes čeká?“ · „zítra v osm mi připomeň zubaře“ · „přidej úkol zavolat účetní“ |
 | **Paměť** | „zapamatuj si, že…“ · „co jsme včera řešili?“ · „zapni anonymní režim“ |
 | **Hry** | „zapni senzor X“ stiskne ve hře správnou klávesu |
+| **Telefon** | „spáruj telefon“ a mluvte s ním odkudkoli z domácí Wi‑Fi |
 
 Všechny povely najdete v [návodu](docs/pouzivani.md).
 
@@ -67,6 +68,7 @@ flowchart LR
 | [Instalace a nastavení](docs/instalace.md) | místní model, hlas, nastavení, útrata |
 | [Používání](docs/pouzivani.md) | oslovení, ukazatel, přehled povelů, připomínky |
 | [Obrazovka, web a terminál](docs/obrazovka-a-terminal.md) | klikání, obrázky, příkazy |
+| [Telefon](docs/telefon.md) | spárování, co umí, zabezpečení |
 | [Paměť a učení](docs/pamet-a-uceni.md) | co si pamatuje, jak se učí, anonymní režim |
 | [Bezpečnost a soukromí](docs/bezpecnost.md) | na co se ptá, co neudělá, co se kam posílá |
 | [Povely pro hry](docs/hry.md) | profily her a jejich zkoušení |

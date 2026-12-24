@@ -498,6 +498,72 @@ fn draw_text(
     }
 }
 
+/// Ukáže uprostřed obrazovky QR kód, dokud platí `open` nebo dokud na něj uživatel neklikne.
+pub fn show_code(modules: Vec<bool>, size: usize, open: impl Fn() -> bool + Send + 'static) {
+    let image = code_card(&modules, size, load_font().as_ref());
+    #[cfg(windows)]
+    std::thread::spawn(move || {
+        if let Err(e) = window::show(&image, open) {
+            eprintln!("! QR kód: {e:#}");
+        }
+    });
+    #[cfg(not(windows))]
+    drop((image, open));
+}
+
+fn code_card(modules: &[bool], size: usize, font: Option<&FontVec>) -> Pixmap {
+    // Kolem kódu musí zůstat bílý okraj čtyř čtverečků, jinak ho telefon nepřečte.
+    let side = 480 / (size + 8);
+    let edge = (side * (size + 8)) as f32;
+    let (margin, head) = (28.0, 92.0);
+    let (w, h) = (edge + 2.0 * margin, edge + head + margin);
+    let mut map = Pixmap::new(w as u32, h as u32).unwrap();
+    map.fill(Color::from_rgba8(16, 22, 32, 255));
+    let mut paint = Paint::default();
+    paint.set_color(Color::WHITE);
+    let mut fill = |x: f32, y: f32, side: f32, paint: &Paint| {
+        let square = tiny_skia::Rect::from_xywh(x, y, side, side).unwrap();
+        map.fill_rect(square, paint, Transform::identity(), None);
+    };
+    fill(margin, head, edge, &paint);
+    paint.set_color(Color::BLACK);
+    for (i, _) in modules.iter().enumerate().filter(|(_, dark)| **dark) {
+        let at = |n: usize| ((n + 4) * side) as f32;
+        fill(
+            margin + at(i % size),
+            head + at(i / size),
+            side as f32,
+            &paint,
+        );
+    }
+    if let Some(font) = font {
+        let white = (235, 240, 246);
+        draw_text(
+            &mut map,
+            font,
+            "Načtěte kód aplikací Jarvis v telefonu",
+            margin,
+            40.0,
+            14.0,
+            1.0,
+            white,
+            255,
+        );
+        draw_text(
+            &mut map,
+            font,
+            "Platí jednou a 5 minut. Kliknutím ho zavřete.",
+            margin,
+            68.0,
+            11.0,
+            1.0,
+            white,
+            170,
+        );
+    }
+    map
+}
+
 #[cfg(windows)]
 mod window {
     use std::{
@@ -624,6 +690,59 @@ mod window {
                 80
             }));
             last = Some(now);
+        }
+    }
+
+    /// Okno s obrázkem uprostřed obrazovky. Na snímcích obrazovky vidět není.
+    pub fn show(image: &tiny_skia::Pixmap, open: impl Fn() -> bool) -> Result<()> {
+        // SAFETY: okno vytváří, obsluhuje a ruší jen toto vlákno.
+        unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let class: Vec<u16> = "JarvisKod\0".encode_utf16().collect();
+            let title: Vec<u16> = "Jarvis: spárovat telefon\0".encode_utf16().collect();
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(DefWindowProcW),
+                hInstance: GetModuleHandleW(null()),
+                hCursor: LoadCursorW(null_mut(), IDC_HAND),
+                lpszClassName: class.as_ptr(),
+                ..std::mem::zeroed()
+            };
+            RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                class.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                null_mut(),
+                null_mut(),
+                wc.hInstance,
+                null(),
+            );
+            if hwnd.is_null() {
+                bail!("okno nejde vytvořit: {}", std::io::Error::last_os_error());
+            }
+            SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            let at = POINT {
+                x: (GetSystemMetrics(SM_CXSCREEN) - image.width() as i32) / 2,
+                y: (GetSystemMetrics(SM_CYSCREEN) - image.height() as i32) / 2,
+            };
+            let painted = paint(hwnd, image, at);
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let mut clicked = false;
+            while painted.is_ok() && open() && !clicked {
+                let mut msg = std::mem::zeroed();
+                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    clicked |= msg.message == WM_LBUTTONUP;
+                    DispatchMessageW(&msg);
+                }
+                sleep(Duration::from_millis(50));
+            }
+            DestroyWindow(hwnd);
+            painted
         }
     }
 
@@ -785,6 +904,35 @@ mod tests {
     }
 
     /// Obrázky pro README a docs: JARVIS_OBRAZKY=slozka cargo test pictures_for_readme
+    /// Kód na kartě jde opravdu přečíst.
+    #[test]
+    fn code_card_can_be_scanned() {
+        let link = format!(
+            "jarvis://sparovat?v=1&a=192.168.100.200&n=pocitac-v-obyvaku&p=47800&o={}&k={}",
+            "ab".repeat(32),
+            "cd".repeat(16)
+        );
+        let code = qrcode::QrCode::new(&link).unwrap();
+        let modules: Vec<bool> = code
+            .to_colors()
+            .iter()
+            .map(|c| *c == qrcode::Color::Dark)
+            .collect();
+        let card = code_card(&modules, code.width(), load_font().as_ref());
+        if let Ok(dir) = std::env::var("JARVIS_OBRAZKY") {
+            card.save_png(std::path::Path::new(&dir).join("kod.png"))
+                .unwrap();
+        }
+        let mut seen = rqrr::PreparedImage::prepare_from_greyscale(
+            card.width() as usize,
+            card.height() as usize,
+            |x, y| card.pixel(x as u32, y as u32).unwrap().green(),
+        );
+        let grids = seen.detect_grids();
+        assert_eq!(grids.len(), 1);
+        assert_eq!(grids[0].decode().unwrap().1, link);
+    }
+
     #[test]
     fn pictures_for_readme() {
         let Ok(folder) = std::env::var("JARVIS_OBRAZKY") else {

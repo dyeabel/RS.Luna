@@ -291,6 +291,14 @@ impl Action {
         matches!(self, Self::ReadScreen | Self::Look)
     }
 
+    /// Přesné znění příkazu, který se má spustit.
+    pub fn command(&self) -> Option<&str> {
+        match self {
+            Self::Command { command, .. } | Self::Terminal { command, .. } => Some(command),
+            _ => None,
+        }
+    }
+
     /// Jak se otázka na svolení zapíše. Popisky a text z okna do záznamu nepatří.
     pub fn consent_note(&self, question: &str) -> String {
         if self.is_on_screen() {
@@ -1140,6 +1148,11 @@ impl Tools {
         let reply = dialog.reply(text, *fresh && at.elapsed() < ANSWER_IN);
         *fresh = false;
         reply
+    }
+
+    /// Na otázku zavírané aplikace už odpověď nepřijde, okno zůstane otevřené.
+    pub fn forget_dialog(&self) {
+        *self.dialog.lock().unwrap() = None;
     }
 
     /// Čerstvý pohled pro povel uživatele. Když se nepovede, starý se zahodí, ať se podle

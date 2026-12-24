@@ -19,6 +19,7 @@ use jarvis::{
     learned::Learned,
     memory::Memory,
     notes::Notes,
+    phone::{self, Phones},
     profile::Profile,
     reflection,
     router::{Router, Talk},
@@ -288,6 +289,9 @@ fn assistant(args: Assist) -> Result<()> {
     };
     // Vstup se ověří dřív, než se objeví HUD, který by tvrdil, že je Jarvis připravený.
     let ear = Ear::default();
+    let hex_path = args.hex.clone();
+    let phones = Phones::open(&args.data)?;
+    let voice = speaker.as_ref().map(Speaker::narrator);
     let (tx, inputs) = tokio::sync::mpsc::unbounded_channel();
     if args.text {
         println!("Pište, konec je Ctrl+Z a Enter.");
@@ -312,12 +316,21 @@ fn assistant(args: Assist) -> Result<()> {
         read_voice(hex, store.clone(), ear.clone(), tx.clone());
     }
     println!("Nastavení je v nabídce ikony Jarvise u hodin.");
+    let phone_hex = Arc::new(Hex::new(hex_path));
     let hud = if args.bez_hudu {
         Hud::off()
     } else {
         Hud::start(store.clone())
     };
     games.watch(hud.clone());
+    let phone = phone::Server {
+        phones: phones.clone(),
+        store: store.clone(),
+        inputs: tx.clone(),
+        hud: hud.clone(),
+        hex: phone_hex,
+        voice,
+    };
     tray::start(
         store.clone(),
         spending.clone(),
@@ -325,11 +338,13 @@ fn assistant(args: Assist) -> Result<()> {
         games.clone(),
         hud.clone(),
         startup,
-        tx,
+        phone.clone(),
     );
     tokio::runtime::Runtime::new()?.block_on(async {
         // Hned po startu se pozná, jestli model funguje.
         router.wake();
+        let pairing = phone.clone();
+        tokio::spawn(phone.run());
         if let Ok(client) = client {
             let (hud, model) = (hud.clone(), store.get().model);
             tokio::spawn(async move {
@@ -348,6 +363,8 @@ fn assistant(args: Assist) -> Result<()> {
         let mut assistant =
             Assistant::new(tools, brain, speaker, hud, store, spending, router, games);
         assistant.ear = ear;
+        assistant.phones = phones;
+        assistant.show_code = Some(Box::new(move || pairing.show_code()));
         assistant.run(inputs).await
     })
 }

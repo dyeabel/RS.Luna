@@ -101,6 +101,8 @@ pub enum Event {
         shown: String,
         note: String,
         question: String,
+        /// Přesné znění příkazu pro telefon, na kterém oznámení Windows vidět není.
+        detail: Option<String>,
         /// Nestačí „ano“, musí zaznít „potvrzuji“.
         firm: bool,
         answer: oneshot::Sender<bool>,
@@ -466,6 +468,7 @@ impl Brain {
                 shown: shown.unwrap_or_else(|| question.clone()),
                 note: action.consent_note(&question),
                 question,
+                detail: action.command().map(Into::into),
                 firm,
                 answer,
             });

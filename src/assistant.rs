@@ -28,6 +28,7 @@ use crate::{
     learned::{self, Known},
     local::{self, Local},
     matcher::{is_negated, normalize},
+    phone::{Line, Order, Phones},
     policy::Rule,
     reflection,
     router::{Router, Talk, Verdict},
@@ -44,6 +45,8 @@ use crate::{
 pub enum Input {
     Voice(Voice),
     Line(String),
+    /// Povel, odpověď nebo „ticho“ z telefonu.
+    Phone(Line, Order),
     NewConversation,
     Anonymous(bool),
     /// Uživatel změnil hlas a chce ho slyšet.
@@ -107,6 +110,12 @@ pub struct Assistant {
     patience: u16,
     /// Herní povel, který čeká na „ano“, a do kdy.
     game_question: Option<(String, Instant)>,
+    /// Spárované telefony, dostávají i připomínky.
+    pub phones: Phones,
+    /// Ukáže na obrazovce QR kód pro spárování.
+    pub show_code: Option<Box<dyn Fn() -> Result<()> + Send>>,
+    /// Telefon, ze kterého přišel poslední povel. Odpověď a otázky patří jen jemu.
+    phone: Option<Line>,
 }
 
 /// Jak dlouho se další věta bere jako odpověď na otázku od Clauda.
@@ -165,6 +174,9 @@ impl Assistant {
             expects_until: None,
             patience: 0,
             game_question: None,
+            phones: Phones::default(),
+            show_code: None,
+            phone: None,
         }
     }
 
@@ -176,8 +188,13 @@ impl Assistant {
                 // Vstup uživatele má přednost před tím, co právě říká Jarvis.
                 biased;
                 input = inputs.recv(), if !ending => match input {
-                    Some(Input::Voice(Voice::KeyDown)) => self.interrupt().await,
+                    Some(Input::Phone(line, order)) => self.on_phone(line, order).await,
+                    Some(Input::Voice(Voice::KeyDown)) => {
+                        self.switch_to(None).await;
+                        self.interrupt().await;
+                    }
                     Some(Input::Voice(Voice::Called)) => {
+                        self.switch_to(None).await;
                         self.interrupt().await;
                         if self.store.get().hlas && self.speaker.is_some() {
                             crate::speech::chime();
@@ -189,15 +206,25 @@ impl Assistant {
                         if !self.store.is_anonymous() {
                             println!("Vy: {text}");
                         }
+                        self.switch_to(None).await;
                         self.hear(&text).await;
                     }
                     Some(Input::Voice(Voice::Silence)) => self.settle(),
                     Some(Input::Voice(Voice::Failed(e))) => self.fail(&e),
-                    Some(Input::Line(text)) => self.hear(&text).await,
-                    Some(Input::NewConversation) => self.new_conversation().await,
-                    Some(Input::Anonymous(on)) => self.anonymous(on).await,
+                    Some(Input::Line(text)) => {
+                        self.switch_to(None).await;
+                        self.hear(&text).await;
+                    }
+                    Some(Input::NewConversation) => {
+                        self.switch_to(None).await;
+                        self.new_conversation().await;
+                    }
+                    Some(Input::Anonymous(on)) => {
+                        self.switch_to(None).await;
+                        self.anonymous(on).await;
+                    }
                     // Rozdělanou odpověď ukázka nepřeruší.
-                    Some(Input::TryVoice) => self.speak("Dobrý den. Takhle teď budu znít."),
+                    Some(Input::TryVoice) => self.speak_here("Dobrý den. Takhle teď budu znít."),
                     Some(Input::Quit) => return Ok(()),
                     Some(Input::End) | None => ending = true,
                 },
@@ -231,16 +258,17 @@ impl Assistant {
                         self.speak(spoken);
                     }
                     Event::Working(what) => self.hud.set(State::Working, what),
-                    Event::Confirm { shown, note, question, firm, answer } => {
+                    Event::Confirm { shown, note, question, detail, firm, answer } => {
                         self.waiting = Some(answer);
                         self.firm = firm;
-                        self.say(&question);
+                        self.ask(&question, detail.as_deref(), firm);
                         self.hud.set(State::Confirm, &shown);
                         self.question = note;
                     }
                 },
                 _ = tick.tick() => {
                     self.tick().await;
+                    self.tell_phone();
                     let busy = self.turn.is_some() || self.speaker.as_ref().is_some_and(Speaker::is_busy);
                     if ending && !busy && self.answers.is_empty() {
                         return Ok(());
@@ -248,6 +276,72 @@ impl Assistant {
                 }
             }
         }
+    }
+
+    /// Povel přišel odjinud než minule. Otázka platí jen tam, kde zazněla, jinak by „ano“
+    /// z telefonu mohlo potvrdit, na co se Jarvis ptal u počítače.
+    async fn switch_to(&mut self, phone: Option<Line>) {
+        if self.phone == phone {
+            return;
+        }
+        if self.waiting.is_some() {
+            let missed = format!("bez odpovědi: {}", self.question);
+            self.tools.db.record("souhlas", &missed);
+        }
+        self.cancel_turn().await;
+        self.game_question = None;
+        self.games.forget_question();
+        self.tools.forget_dialog();
+        self.unfinished = None;
+        self.expects_until = None;
+        self.claude_asked = None;
+        if let Some(left) = std::mem::replace(&mut self.phone, phone) {
+            left.settled();
+            left.state(State::Idle, "");
+        }
+    }
+
+    async fn on_phone(&mut self, line: Line, order: Order) {
+        match order {
+            Order::Text(text) => {
+                self.switch_to(Some(line.clone())).await;
+                self.router.wake();
+                line.heard(&text);
+                if !self.store.is_anonymous() {
+                    println!("Telefon: {text}");
+                }
+                self.hear(&text).await;
+            }
+            // Tlačítko platí jen pro otázku, pod kterou na telefonu bylo.
+            Order::Answer { question, yes } => {
+                let open = self.waiting.is_some() || self.game_question.is_some();
+                match line.question() {
+                    Some((id, _))
+                        if id == question && open && self.phone.as_ref() == Some(&line) =>
+                    {
+                        self.hear(if yes { "potvrzuji" } else { "ne" }).await;
+                    }
+                    _ => line.say("Tahle otázka už neplatí."),
+                }
+            }
+            Order::Stop => {
+                if self.phone.as_ref() == Some(&line) {
+                    self.cancel_turn().await;
+                    self.tools.cancel_power();
+                    self.hud.set(State::Idle, "");
+                }
+            }
+        }
+        self.tell_phone();
+    }
+
+    /// Telefon vidí totéž co ukazatel, ale jen u vlastních povelů.
+    fn tell_phone(&self) {
+        let Some(phone) = &self.phone else { return };
+        if self.waiting.is_none() && self.game_question.is_none() {
+            phone.settled();
+        }
+        phone.state(self.hud.state(), &self.hud.text());
     }
 
     /// Sám se ozve, jen když se nic neděje.
@@ -265,7 +359,8 @@ impl Assistant {
         let quiet = busy || self.games.playing().is_some() || crate::input::is_fullscreen();
         if let Some(text) = self.alerts.check(Instant::now(), &alerts::status(), quiet) {
             self.tools.db.record("Jarvis", &text);
-            self.say(&text);
+            println!("Jarvis: {text}");
+            self.speak_here(&text);
             self.hud.set(State::Done, &text);
         }
     }
@@ -340,7 +435,11 @@ impl Assistant {
                 if !hidden {
                     self.tools.db.record("Jarvis", &notice);
                 }
-                self.say(&notice);
+                println!("Jarvis: {notice}");
+                self.speak_here(&notice);
+                if !hidden {
+                    self.phones.notice(&notice);
+                }
                 self.hud.set(State::Done, &notice);
                 // Zůstane v centru oznámení, i když u počítače nikdo není.
                 #[cfg(all(windows, not(test)))]
@@ -683,7 +782,7 @@ impl Assistant {
             }
             Reply::AlreadySet(text) => self.finish(&text),
             Reply::Confirm(name) => {
-                self.say(&format!("{name}, opravdu?"));
+                self.ask(&format!("{name}, opravdu?"), None, false);
                 self.hud.set(State::Confirm, &name);
                 self.game_question = Some((name, Instant::now() + Reply::CONFIRM_WINDOW));
             }
@@ -706,6 +805,7 @@ impl Assistant {
             Local::Silence => self.hud.set(State::Idle, ""),
             Local::AskClaude => {}
             Local::NewConversation => self.new_conversation().await,
+            Local::PairPhone => self.pair_phone(),
             Local::Anonymous(on) => self.anonymous(on).await,
             Local::Spending => {
                 let spent = self.spending.sentence(self.store.get().limit_mesicne);
@@ -814,11 +914,14 @@ impl Assistant {
             }
             if !questions.is_empty() {
                 let question = questions.join(" ");
+                let commands: Vec<_> = actions.iter().filter_map(Action::command).collect();
+                let detail = (!commands.is_empty()).then(|| commands.join("\n"));
                 let (answer, reply) = oneshot::channel();
                 let _ = events.send(Event::Confirm {
                     shown: question.clone(),
                     note: notes.join(" "),
                     question,
+                    detail,
                     firm,
                     answer,
                 });
@@ -867,6 +970,22 @@ impl Assistant {
         }
     }
 
+    /// QR kód je na obrazovce počítače, takže další telefon přidá jen ten, kdo je u ní.
+    fn pair_phone(&mut self) {
+        let shown = match &self.show_code {
+            _ if self.phone.is_some() => return self.finish("Nový telefon spárujete u počítače."),
+            Some(show) => show(),
+            None => Err(anyhow::anyhow!("spojení s telefonem tu nefunguje")),
+        };
+        match shown {
+            Ok(()) => self.finish("Kód je na obrazovce. Načtěte ho aplikací Jarvis v telefonu."),
+            Err(e) => {
+                self.fail(&format!("{e:#}"));
+                self.speak("Kód se nepodařilo ukázat.");
+            }
+        }
+    }
+
     async fn new_conversation(&mut self) {
         self.cancel_turn().await;
         self.forget_conversation().await;
@@ -905,9 +1024,25 @@ impl Assistant {
         }
     }
 
+    /// Odpoví tam, odkud přišel povel.
     fn speak(&self, text: &str) {
+        match &self.phone {
+            Some(phone) => phone.say(text),
+            None => self.speak_here(text),
+        }
+    }
+
+    fn speak_here(&self, text: &str) {
         if let Some(speaker) = &self.speaker {
             speaker.say(text);
+        }
+    }
+
+    fn ask(&self, question: &str, detail: Option<&str>, firm: bool) {
+        println!("Jarvis: {question}");
+        match &self.phone {
+            Some(phone) => phone.ask(question, detail, firm),
+            None => self.speak_here(question),
         }
     }
 
@@ -1289,6 +1424,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::phone::tests::fake_phone;
     use crate::{
         games::tests::{Log, fake_games},
         router::tests::fake_model,
@@ -1355,6 +1491,10 @@ mod tests {
     }
 
     impl Setup {
+        fn phone(&self, line: &Line, order: Order) {
+            let _ = self.input.send(Input::Phone(line.clone(), order));
+        }
+
         fn say(&self, text: &str) {
             let _ = self.input.send(Input::Voice(Voice::KeyDown));
             let _ = self.input.send(Input::Voice(Voice::Text(text.into())));
@@ -1454,6 +1594,84 @@ mod tests {
             assert_eq!(s.tools.memory.facts().unwrap().len(), remaining, "{reply}");
             s.end().await;
         }
+    }
+
+    /// Počká na zprávu daného druhu.
+    async fn told(
+        events: &mut tokio::sync::broadcast::Receiver<Option<serde_json::Value>>,
+        kind: &str,
+    ) -> serde_json::Value {
+        let wait = async {
+            loop {
+                if let Some(message) = events.recv().await.unwrap()
+                    && message["typ"] == kind
+                {
+                    return message;
+                }
+            }
+        };
+        let told = tokio::time::timeout(Duration::from_secs(3), wait).await;
+        told.unwrap_or_else(|_| panic!("telefon nedostal „{kind}“"))
+    }
+
+    #[tokio::test]
+    async fn phone_asks_and_gets_the_answer() {
+        let s = start("telefon");
+        let (line, mut events) = fake_phone("a");
+        s.phone(&line, Order::Text("kolik je hodin".into()));
+        assert_eq!(told(&mut events, "vy").await["text"], "kolik je hodin");
+        let answer = told(&mut events, "jarvis").await;
+        assert!(answer["text"].as_str().unwrap().starts_with("Je "));
+        // Co se řekne u počítače, telefon nedostane.
+        s.say("kolikátého je dnes");
+        s.wait_for_text("Dnes je").await;
+        while let Ok(message) = events.try_recv() {
+            assert_ne!(message.unwrap()["typ"], "jarvis");
+        }
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn consent_counts_only_where_the_question_was_asked() {
+        let opened = |s: &Setup| !s.fake.0.lock().unwrap().is_empty();
+        let ask = "otevři registry editor";
+        let (line, mut events) = fake_phone("a");
+        let (other, mut others) = fake_phone("b");
+
+        // Otázku u počítače telefon nepotvrdí, ani když ji pak zopakuje mikrofon.
+        let s = start("svoleni-pocitac");
+        s.say(ask);
+        s.wait_for(State::Confirm).await;
+        s.phone(&line, Order::Text("ano".into()));
+        told(&mut events, "vy").await;
+        s.say("ano");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!opened(&s));
+        s.end().await;
+
+        // Otázku na telefonu nepotvrdí počítač, jiný telefon ani tlačítko staré otázky.
+        let s = start("svoleni-telefon");
+        s.phone(&line, Order::Text(ask.into()));
+        let id = told(&mut events, "otazka").await["id"].as_u64().unwrap();
+        let press = |question, yes| Order::Answer { question, yes };
+        s.phone(&other, press(id, true));
+        told(&mut others, "jarvis").await;
+        s.phone(&line, press(id - 1, true));
+        told(&mut events, "jarvis").await;
+        assert!(!opened(&s));
+        s.say("ano");
+        assert_eq!(told(&mut events, "vyrizeno").await["id"], id);
+        s.phone(&line, press(id, true));
+        told(&mut events, "jarvis").await;
+        assert!(!opened(&s));
+
+        // Správné tlačítko ano.
+        s.phone(&line, Order::Text(ask.into()));
+        let id = told(&mut events, "otazka").await["id"].as_u64().unwrap();
+        s.phone(&line, press(id, true));
+        told(&mut events, "jarvis").await;
+        assert_eq!(*s.fake.0.lock().unwrap(), ["app Registry Editor"]);
+        s.end().await;
     }
 
     #[tokio::test]

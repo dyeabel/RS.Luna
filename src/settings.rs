@@ -2,6 +2,7 @@
 
 use std::{
     fs,
+    net::Ipv4Addr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::SystemTime,
@@ -130,6 +131,9 @@ pub struct Settings {
     pub mistni_model_ve_hre: bool,
     pub herni_povely: bool,
     pub terminal: bool,
+    pub telefon: bool,
+    pub telefon_port: u16,
+    pub telefon_adresa: Ipv4Addr,
 }
 
 impl Default for Settings {
@@ -166,6 +170,9 @@ impl Default for Settings {
             mistni_model_ve_hre: false,
             herni_povely: true,
             terminal: true,
+            telefon: false,
+            telefon_port: 47800,
+            telefon_adresa: Ipv4Addr::UNSPECIFIED,
         }
     }
 }
@@ -311,6 +318,12 @@ herni_povely = {}
 
 # Spouštět příkazy v okně terminálu, každý až po vašem potvrzení
 terminal = {}
+
+# Spojení se spárovaným telefonem v domácí síti. Telefon spárujete v nabídce u hodin
+telefon = {}
+telefon_port = {}
+# Adresa síťové karty, na které Jarvis telefon čeká. 0.0.0.0 jsou všechny
+telefon_adresa = {}
 ",
             text(&self.klavesa),
             self.poslouchat_osloveni,
@@ -342,6 +355,9 @@ terminal = {}
             self.mistni_model_ve_hre,
             self.herni_povely,
             self.terminal,
+            self.telefon,
+            self.telefon_port,
+            text(&self.telefon_adresa.to_string()),
         )
     }
 }

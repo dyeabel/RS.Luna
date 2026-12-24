@@ -66,6 +66,8 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
 - **Claude dostane, když si o to řekne,** poznámky, připomínky, části záznamu, vybavení
   počítače a názvy otevřených programů (titulky oken ne).
 - **Jen s vaším svolením** dostane obsah okna, terminálu nebo schránky a výstup příkazu.
+- **Spárovaný telefon** dostane odpovědi a připomínky, šifrovaně a jen v domácí síti.
+  Bez [zapnutí](telefon.md) Jarvis žádná spojení nepřijímá.
 - Databáze není šifrovaná, přečte ji každý, kdo má přístup k vašemu účtu Windows.
   Složka `data` se do gitu neukládá.
 - Jakmile Jarvis v rozhovoru hledal

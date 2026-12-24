@@ -419,17 +419,23 @@ fn after_name(sentence: &str) -> Option<String> {
     Some(rest.trim_matches([',', ' ', '.', '!']).to_string())
 }
 
-/// Přepíše promluvu. Dočasný soubor hned zmizí.
 fn transcribe(hex: &Hex, speech: &[f32], rate: u32) -> anyhow::Result<Option<String>> {
+    transcribe_wav(hex, &wav(speech, rate))
+}
+
+/// Přepíše promluvu. Dočasný soubor hned zmizí.
+pub fn transcribe_wav(hex: &Hex, wav: &[u8]) -> anyhow::Result<Option<String>> {
+    static NUMBER: AtomicU64 = AtomicU64::new(0);
     struct Temporary(PathBuf);
     impl Drop for Temporary {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.0);
         }
     }
-    let file =
-        Temporary(std::env::temp_dir().join(format!("jarvis-promluva-{}.wav", std::process::id())));
-    std::fs::write(&file.0, wav(speech, rate))?;
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let name = format!("jarvis-promluva-{}-{number}.wav", std::process::id());
+    let file = Temporary(std::env::temp_dir().join(name));
+    std::fs::write(&file.0, wav)?;
     hex.transcribe(&file.0)
 }
 

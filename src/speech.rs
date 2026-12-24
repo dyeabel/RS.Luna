@@ -12,6 +12,7 @@ use std::{
 };
 
 use anyhow::{Result, anyhow, bail};
+use tokio::sync::oneshot;
 
 use crate::{
     settings::{Settings, Store, WINDOWS_VOICE},
@@ -31,9 +32,28 @@ struct Shared {
 }
 
 pub struct Speaker {
-    queue: mpsc::Sender<(u64, String)>,
+    queue: mpsc::Sender<Job>,
     shared: Arc<Shared>,
     store: Store,
+}
+
+enum Job {
+    /// Říct u počítače, pokud mezitím nepřišlo přerušení.
+    Say(u64, String),
+    /// Namluvit pro telefon.
+    Record(String, oneshot::Sender<Vec<u8>>),
+}
+
+/// Stejný hlas, ale zvuk místo přehrání vrátí.
+#[derive(Clone)]
+pub struct Narrator(mpsc::Sender<Job>);
+
+impl Narrator {
+    pub async fn record(&self, text: &str) -> Option<Vec<u8>> {
+        let (done, wav) = oneshot::channel();
+        self.0.send(Job::Record(text.into(), done)).ok()?;
+        wav.await.ok()
+    }
 }
 
 /// Namluví text do WAV stejně, jako by ho řekl Jarvis.
@@ -130,7 +150,7 @@ impl Voices {
 
 impl Speaker {
     pub fn start(store: Store) -> Result<Self> {
-        let (queue, sentences) = mpsc::channel::<(u64, String)>();
+        let (queue, sentences) = mpsc::channel::<Job>();
         // Další věta se počítá, zatímco předchozí zní, aby mezi nimi nebyla pauza.
         let (prepared, playing) = mpsc::sync_channel::<(u64, String, Vec<u8>)>(1);
         let shared = Arc::new(Shared::default());
@@ -150,7 +170,17 @@ impl Speaker {
             let _ = ready.send(Ok(()));
             voices.neural(&settings.get());
             *state.problem.lock().unwrap() = voices.problem.take();
-            for (generation, text) in sentences {
+            for job in sentences {
+                let (generation, text) = match job {
+                    Job::Say(generation, text) => (generation, text),
+                    Job::Record(text, done) => {
+                        match voices.synthesize(&text, &settings.get()) {
+                            Ok(wav) => drop(done.send(wav)),
+                            Err(e) => eprintln!("! hlas: {e:#}"),
+                        }
+                        continue;
+                    }
+                };
                 let valid = || state.generation.load(Ordering::SeqCst) == generation;
                 let wav = valid()
                     .then(|| voices.synthesize(&text, &settings.get()))
@@ -186,13 +216,17 @@ impl Speaker {
         })
     }
 
+    pub fn narrator(&self) -> Narrator {
+        Narrator(self.queue.clone())
+    }
+
     pub fn say(&self, text: &str) {
         if !self.store.get().hlas {
             return;
         }
         self.shared.waiting.fetch_add(1, Ordering::SeqCst);
         let generation = self.shared.generation.load(Ordering::SeqCst);
-        if self.queue.send((generation, text.to_string())).is_err() {
+        if self.queue.send(Job::Say(generation, text.into())).is_err() {
             self.shared.waiting.fetch_sub(1, Ordering::SeqCst);
         }
     }

@@ -10,7 +10,6 @@ use std::{
 };
 
 use anyhow::{Result, bail};
-use tokio::sync::mpsc::UnboundedSender;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
     System::LibraryLoader::GetModuleHandleW,
@@ -28,6 +27,7 @@ use crate::{
     autostart,
     games::Games,
     hud::{Hud, State, icon},
+    phone::Server,
     router::{Phase, Router},
     settings::{Corner, Settings, Store, WINDOWS_VOICE},
     spending::{Spending, decimal},
@@ -61,6 +61,9 @@ enum Command {
     ToggleAnswers,
     ToggleGames,
     ToggleTerminal,
+    TogglePhone,
+    PairPhone,
+    RemovePhone(String),
     ToggleStartup,
     OpenFile,
     Quit,
@@ -80,7 +83,14 @@ enum Item {
     },
 }
 
-fn menu(s: &Settings, spent: f64, phase: &str, games: &str, startup: bool) -> Vec<Item> {
+fn menu(
+    s: &Settings,
+    spent: f64,
+    phase: &str,
+    games: &str,
+    startup: bool,
+    phones: &[(String, String)],
+) -> Vec<Item> {
     let entry = |text: &str, checked: bool, command: Command| Item::Entry {
         text: text.into(),
         checked,
@@ -188,6 +198,22 @@ fn menu(s: &Settings, spent: f64, phase: &str, games: &str, startup: bool) -> Ve
             Command::ToggleTerminal,
         ),
         Item::Label(games.into()),
+        sub(
+            "Telefon",
+            [
+                entry("Spojení v domácí síti", s.telefon, Command::TogglePhone),
+                entry("Spárovat telefon…", false, Command::PairPhone),
+            ]
+            .into_iter()
+            .chain(phones.iter().map(|(id, name)| {
+                entry(
+                    &format!("Odebrat {name}"),
+                    false,
+                    Command::RemovePhone(id.clone()),
+                )
+            }))
+            .collect(),
+        ),
         Item::Line,
         Item::Label(if s.limit_mesicne > 0.0 {
             format!(
@@ -258,8 +284,11 @@ fn apply(command: &Command, s: &mut Settings) {
         Command::ToggleAnswers => s.mistni_model_odpovida = !s.mistni_model_odpovida,
         Command::ToggleGames => s.herni_povely = !s.herni_povely,
         Command::ToggleTerminal => s.terminal = !s.terminal,
+        Command::TogglePhone => s.telefon = !s.telefon,
         Command::NewConversation
         | Command::ToggleAnonymous
+        | Command::PairPhone
+        | Command::RemovePhone(_)
         | Command::ToggleStartup
         | Command::OpenFile
         | Command::Quit => {}
@@ -273,10 +302,10 @@ pub fn start(
     games: Games,
     hud: Hud,
     startup: String,
-    inputs: UnboundedSender<Input>,
+    phone: Server,
 ) {
     thread::spawn(move || {
-        if let Err(e) = run(&store, &spending, &router, &games, &hud, &startup, &inputs) {
+        if let Err(e) = run(&store, &spending, &router, &games, &hud, &startup, &phone) {
             eprintln!("! ikona u hodin: {e:#}");
         }
     });
@@ -311,7 +340,7 @@ fn run(
     games: &Games,
     hud: &Hud,
     startup: &str,
-    inputs: &UnboundedSender<Input>,
+    phone: &Server,
 ) -> Result<()> {
     // SAFETY: okno, ikonu i nabídku vytváří a používá jen toto vlákno.
     unsafe {
@@ -403,20 +432,34 @@ fn run(
                         &describe(router.phase(), router.handled()),
                         &games.status(),
                         autostart::is_on(),
+                        &phone.phones.list(),
                     ),
                 ) {
                     None => {}
                     Some(Command::Quit) => {
                         Shell_NotifyIconW(NIM_DELETE, &data);
-                        let _ = inputs.send(Input::Quit);
+                        let _ = phone.inputs.send(Input::Quit);
                         return Ok(());
                     }
                     Some(Command::NewConversation) => {
-                        let _ = inputs.send(Input::NewConversation);
+                        let _ = phone.inputs.send(Input::NewConversation);
                     }
                     Some(Command::ToggleAnonymous) => {
-                        let _ = inputs.send(Input::Anonymous(!store.is_anonymous()));
+                        let _ = phone.inputs.send(Input::Anonymous(!store.is_anonymous()));
                     }
+                    Some(Command::PairPhone) => {
+                        if let Err(e) = phone.show_code() {
+                            eprintln!("! párování telefonu: {e:#}");
+                            hud.set(State::Error, &format!("{e:#}"));
+                        }
+                    }
+                    Some(Command::RemovePhone(id)) => match phone.phones.remove(&id) {
+                        Ok(()) => hud.set(State::Done, "Telefon už nemá přístup"),
+                        Err(e) => {
+                            eprintln!("! {e:#}");
+                            hud.set(State::Error, "Seznam telefonů nejde uložit");
+                        }
+                    },
                     Some(Command::ToggleStartup) => {
                         let on = !autostart::is_on();
                         match autostart::set(on.then_some(startup)) {
@@ -447,7 +490,7 @@ fn run(
                         Ok(()) => {
                             hud.set(State::Done, "Nastavení uloženo");
                             if matches!(command, Command::Voice(_) | Command::Speed(_)) {
-                                let _ = inputs.send(Input::TryVoice);
+                                let _ = phone.inputs.send(Input::TryVoice);
                             }
                         }
                         Err(e) => {
@@ -575,10 +618,10 @@ mod tests {
     /// Každá volba po použití platí, jde uložit a v nabídce je zaškrtnutá.
     #[test]
     fn every_choice_is_applied_and_checked() {
-        for (checked, command) in entries(&menu(&Settings::default(), 1.0, "", "", false)) {
+        for (checked, command) in entries(&menu(&Settings::default(), 1.0, "", "", false, &[])) {
             let store = Store::in_memory();
             store.change(|s| apply(&command, s)).unwrap();
-            let after = entries(&menu(&store.get(), 1.0, "", "", false))
+            let after = entries(&menu(&store.get(), 1.0, "", "", false, &[]))
                 .into_iter()
                 .find(|(_, c)| *c == command)
                 .unwrap()
@@ -593,11 +636,13 @@ mod tests {
                 | Command::ToggleModel
                 | Command::ToggleAnswers
                 | Command::ToggleGames
-                | Command::ToggleTerminal => {
+                | Command::ToggleTerminal
+                | Command::TogglePhone => {
                     assert_ne!(checked, after)
                 }
                 Command::NewConversation
                 | Command::ToggleAnonymous
+                | Command::PairPhone
                 | Command::ToggleStartup
                 | Command::OpenFile
                 | Command::Quit => assert!(!after),

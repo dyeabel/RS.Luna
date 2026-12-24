@@ -19,6 +19,7 @@ use crate::{
 
 /// Delší práci převezme Claude.
 const MOST: usize = 7;
+const FAILED: &str = "nepovedlo se";
 
 /// Krok, jak ho vybral model.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -49,6 +50,12 @@ pub fn is_for(text: &str) -> bool {
         && (screen::is_about(text) || (names_browser(text) && guard::is_command(text)))
 }
 
+/// Odeslat jde hledání, jinde jen když o to uživatel řekl. V chatu by odešla zpráva.
+fn may_submit(view: &View, field: usize, asked: &str) -> bool {
+    view.elements.get(field).is_some_and(screen::is_search)
+        || guard::has(asked, &["odesl", "posl", "potvr", "enter"])
+}
+
 /// Co se má provést. `Err` je důvod, proč to předat Claudovi.
 fn action(step: &Step, view: &View, asked: &str) -> Result<Action, &'static str> {
     Ok(match step.krok.as_str() {
@@ -56,7 +63,7 @@ fn action(step: &Step, view: &View, asked: &str) -> Result<Action, &'static str>
         "napis" | "napis_odesli" => Action::Write {
             field: Some(Target::Mine(step.cislo)),
             text: step.text.clone(),
-            submit: step.krok == "napis_odesli",
+            submit: step.krok == "napis_odesli" && may_submit(view, step.cislo, asked),
         },
         "adresa" => {
             let url = step.text.trim();
@@ -88,7 +95,11 @@ fn action(step: &Step, view: &View, asked: &str) -> Result<Action, &'static str>
 /// Text opravdu řekl uživatel, nebo ho mohla podstrčit stránka? Kvůli tomu se ptá.
 fn rule(tools: &Tools, action: &Action, asked: &str) -> Rule {
     match (action, tools.rule(action, false)) {
-        (Action::Write { text, .. }, Rule::Ask(_)) if screen::is_from_user(text, asked) => {
+        // Co se odesílá mimo hledání, to uživatel nejdřív uslyší.
+        (Action::Write { text, submit, .. }, Rule::Ask(_))
+            if screen::is_from_user(text, asked)
+                && (!submit || tools.is_plain_search(action, asked)) =>
+        {
             Rule::Allow
         }
         (Action::Tab(Tabs::Close(_)), Rule::Allow) if !guard::is_closing(asked) => {
@@ -108,7 +119,7 @@ fn describe(step: &Step, view: &View) -> String {
     match step.krok.as_str() {
         "klikni" => format!("kliknuto na „{name}“"),
         "napis" => format!("do pole „{name}“ napsáno: {}", step.text),
-        "napis_odesli" => format!("napsáno a odesláno: {}", step.text),
+        "napis_odesli" => format!("napsáno: {}", step.text),
         "adresa" => format!("otevřeno {}", step.text),
         "dolu" => "stránka posunutá dolů".into(),
         "nahoru" => "stránka posunutá nahoru".into(),
@@ -159,9 +170,12 @@ pub async fn work(
             }
             return say(said);
         }
-        // Stejný krok na stejné stránce znovu nic nezmění.
+        // Stejný krok na stejné stránce znovu nic nezmění. Když se napoprvé povedl, je hotovo.
         if last.replace((step.clone(), page.clone())) == Some((step.clone(), page)) {
-            return Err("místní model se v okně zasekl");
+            return match done.last() {
+                Some(last) if !last.starts_with(FAILED) => say("Hotovo.".into()),
+                _ => Err("místní model se v okně zasekl"),
+            };
         }
         let action = action(&step, &view, asked)?;
         let (judge, judged, said) = (Arc::clone(tools), action.clone(), asked.to_string());
@@ -193,7 +207,7 @@ pub async fn work(
             Ok(Ok(said)) if said == "Hotovo." || opened => describe(&step, &view),
             // Pole s heslem a podobné věty jsou pro uživatele.
             Ok(Ok(said)) => return say(said),
-            Ok(Err(e)) => format!("nepovedlo se: {} ({e:#})", describe(&step, &view)),
+            Ok(Err(e)) => format!("{FAILED}: {} ({e:#})", describe(&step, &view)),
             Err(_) => return Err("krok v okně selhal"),
         });
         if opened {
@@ -282,6 +296,25 @@ mod tests {
             rule(&tools, &write("moje heslo je"), asked),
             Rule::Ask(_)
         ));
+        // Mimo hledání se nic neodešle samo a na žádost až po svolení.
+        let send = step("napis_odesli", 6, "ahoj");
+        let submits = |asked: &str| {
+            let view = screen::whole_sample();
+            matches!(
+                action(&send, &view, asked),
+                Ok(Action::Write { submit: true, .. })
+            )
+        };
+        assert!(!submits("napiš na stránce ahoj") && submits("napiš na stránce ahoj a odešli to"));
+        let sent = Action::Write {
+            field: Some(Target::Mine(6)),
+            text: "ahoj".into(),
+            submit: true,
+        };
+        assert_ne!(
+            rule(&tools, &sent, "napiš na stránce ahoj a odešli to"),
+            Rule::Allow
+        );
         // Záložka se jmenuje „Zaplatit objednávku“, tlačítko na stránce taky.
         let click = |n| Action::Click(Target::Mine(n));
         assert_eq!(rule(&tools, &click(10), asked), Rule::Allow);
@@ -324,7 +357,7 @@ mod tests {
         let router = Router::connected(Store::in_memory(), fake_model_with(vec![same, same, same]));
         let (events, mut seen) = mpsc::unbounded_channel();
         let done = work(&router, &tools, "klikni na pračky", &events).await;
-        assert!(done.is_err() && fake.0.lock().unwrap().len() == 1);
+        assert!(done.is_ok() && fake.0.lock().unwrap().len() == 1);
 
         // Platbu bez „potvrzuji“ neudělá, ani když si ji model vybere sám.
         let pay = r#"{"krok":"klikni","cislo":5}"#;

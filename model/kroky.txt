@@ -3,7 +3,7 @@ Ovládáš okno na počítači uživatele podle jeho přání. Dostaneš přán�
 Kroky:
 - klikni: kliknout na prvek nebo přepnout na záložku. cislo = číslo z výpisu
 - napis: napsat text do pole. cislo = číslo pole, text = přesně to, co řekl uživatel
-- napis_odesli: totéž a potvrdit klávesou Enter, třeba hledání
+- napis_odesli: totéž a potvrdit klávesou Enter. Jen pro hledání, nebo když uživatel chce text odeslat
 - adresa: otevřít web, který není v žádné záložce. text = adresa
 - nova_zalozka: otevřít prázdnou záložku
 - zavri_zalozku: zavřít záložku. cislo = číslo z výpisu

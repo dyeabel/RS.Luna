@@ -1,6 +1,7 @@
 //! Odkud věty přicházejí: klávesnice a hlas.
 
 use super::*;
+use crate::watchdog::vital;
 
 /// Řádky ze standardního vstupu.
 pub fn read_lines(tx: mpsc::UnboundedSender<Input>) {
@@ -16,14 +17,14 @@ pub fn read_lines(tx: mpsc::UnboundedSender<Input>) {
 pub fn read_voice(hex: Hex, store: Store, ear: Ear, tx: mpsc::UnboundedSender<Input>) {
     let (hex_too, store_too, ear_too, tx_too) =
         (hex.clone(), store.clone(), ear.clone(), tx.clone());
-    thread::spawn(move || {
+    vital("poslech", move || {
         wake::listen(&hex_too, &store_too, &ear_too, |v| {
             tx_too.send(Input::Voice(v)).is_ok()
         });
     });
     let store_key = store.clone();
     let key = move || PushToTalk::new(parse_key(&store_key.get().klavesa).ok()?).ok();
-    thread::spawn(move || {
+    vital("klávesa pro mluvení", move || {
         listen(
             &hex,
             key,

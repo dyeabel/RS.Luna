@@ -171,6 +171,57 @@ const LEAD: &[&str] = &[
 ];
 const JOINTS: &[&str] = &["a", "pak", "potom", "and", "then"];
 
+/// Povely, které přepis řeči komolí nejčastěji, protože začínají shlukem souhlásek: jak
+/// končí, ať už před tím stojí cokoli, a co znamenají.
+const SOUNDS: &[(&[&str], &str)] = &[
+    (&["lum", "lom"], "ztlum"),
+    (&["slab", "slap"], "zeslab"),
+    (&["sil", "sel"], "zesil"),
+    (&["zamkni", "samkni"], "zamkni"),
+];
+/// Jen z těchto hlásek je to, co přepis řeči před sloveso přidá: „jest slum“, „sistlum“.
+const NOISE: &str = "aehijstzd";
+
+/// Opraví povel, který zní správně, ale přepis ho zkomolil: „Слом звук“, „ist lum zvuk“.
+///
+/// Platí jen pro celou větu složenou ze slovesa a předmětu, kterým se nedá ublížit.
+pub fn mend(text: &str) -> Option<String> {
+    let plain = normalize(text);
+    if plain.len() > 8 {
+        return None;
+    }
+    let mut words: Vec<&str> = plain.iter().map(String::as_str).collect();
+    while words.len() > 1 && words.last().is_some_and(|w| LOOSE.contains(w)) {
+        words.pop();
+    }
+    let last = words.pop()?;
+    let (glued, object) = ["zvuk", "hudb", "hudeb", "pocit", "poczit"]
+        .iter()
+        .find_map(|start| last.find(start).map(|at| last.split_at(at)))?;
+    let object = match object {
+        "zvuk" | "zvuku" => "zvuk",
+        "pocitac" | "poczitac" | "pocitacz" => "počítač",
+        o if o.starts_with("hud") && o.len() <= 6 => "hudbu",
+        _ => return None,
+    };
+    words.push(glued);
+    let lead = words.iter().take_while(|w| LEAD.contains(w)).count();
+    // „Hejarvislum“: jméno splynulo s povelem.
+    let said = words[lead..].concat();
+    let said = said.split("arvis").last().unwrap_or_default();
+    // Polské koncovky z přepisu: „zamknie“, „zapnij“.
+    let short = said.strip_suffix(['e', 'j']).unwrap_or(said);
+    let (_, czech) = SOUNDS.iter().find(|(tails, czech)| {
+        (*czech == "zamkni") == (object == "počítač")
+            && tails.iter().any(|tail| {
+                let noise = short.strip_suffix(tail);
+                noise.is_some_and(|n| n.len() <= 5 && n.chars().all(|c| NOISE.contains(c)))
+            })
+    })?;
+    let mended = format!("{czech} {object}");
+    (!plain.join(" ").contains(&normalize(&mended).join(" "))).then_some(mended)
+}
+
 /// „refreshni“, „refreshnout“, „refresh“ i přepisové „refresně“
 fn is_form(word: &str, stem: &str) -> bool {
     word.strip_prefix(stem).is_some_and(|end| {
@@ -186,6 +237,9 @@ fn is_form(word: &str, stem: &str) -> bool {
 
 /// Věta s českým povelem. `None`, když v ní není co převádět.
 pub fn to_czech(text: &str) -> Option<String> {
+    if let Some(mended) = mend(text) {
+        return Some(mended);
+    }
     let raw: Vec<&str> = text.split_whitespace().collect();
     let plain: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
     // Příkaz do terminálu se bere doslova, delší řeč není povel.
@@ -368,6 +422,57 @@ mod tests {
             ),
         ] {
             assert_eq!(to_czech(said).as_deref(), Some(czech), "{said}");
+        }
+    }
+
+    #[test]
+    fn garbled_commands_are_mended() {
+        for (said, czech) in [
+            ("Слом, звук.", "ztlum zvuk"),
+            ("ist lum zvuk", "ztlum zvuk"),
+            ("jest slum zvuk", "ztlum zvuk"),
+            ("sistlum zvuk", "ztlum zvuk"),
+            ("istlumzwuk", "ztlum zvuk"),
+            ("Hejarvislum zvuk", "ztlum zvuk"),
+            ("Hei Arvisist Lum Zwuk", "ztlum zvuk"),
+            ("Слумзвук.", "ztlum zvuk"),
+            ("Slom hudbov.", "ztlum hudbu"),
+            ("Slum Hudebo, prosím.", "ztlum hudbu"),
+            ("ze slab zvuk", "zeslab zvuk"),
+            ("Заслаб звук.", "zeslab zvuk"),
+            ("Zasel zvuk.", "zesil zvuk"),
+            ("Zamknie poczytać.", "zamkni počítač"),
+        ] {
+            assert_eq!(to_czech(said).as_deref(), Some(czech), "{said}");
+        }
+        for text in [
+            "Ztlum zvuk.",
+            "zesil hudbu",
+            "slyším hudbu",
+            "došel zvuk",
+            "nemám zvuk",
+            "jaký je zvuk",
+            "umlč zvuk",
+            "poslouchal jsem hudbu",
+            "neztlum zvuk",
+            "nezesil hudbu",
+            "odemkni počítač",
+            "koupil jsem počítač",
+            "zesílil někdo zvuk",
+            "slum",
+        ] {
+            assert_eq!(mend(text), None, "{text}");
+        }
+        // Žádná z vět, na kterých se Jarvis měří, zkomolený povel není.
+        let sets = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/mereni")).unwrap();
+        for file in sets.map(|f| f.unwrap().path()) {
+            if file.extension().is_none_or(|e| e != "tsv") {
+                continue;
+            }
+            for line in std::fs::read_to_string(&file).unwrap().lines() {
+                let text = line.split('\t').next().unwrap();
+                assert_eq!(mend(text), None, "{text}");
+            }
         }
     }
 

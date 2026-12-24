@@ -15,11 +15,25 @@ use crate::{
 };
 
 const NAME: &str = "Jarvisi";
+/// Povely, které přepis nejčastěji komolí. Smí tu být jen takové, které nic nepokazí, když se
+/// naučí špatně. Souhlas nikdy.
+const COMMANDS: &[&str] = &[
+    "Ztlum zvuk",
+    "Zeslab zvuk",
+    "Zesil zvuk",
+    "Zastav hudbu",
+    "Další písničku",
+];
 /// Co má uživatel říct a kolikrát.
 const STEPS: &[(&str, usize)] = &[
     (NAME, 3),
     ("Jarve", 3),
     ("Jarvisi, kolik je hodin?", 2),
+    ("Ztlum zvuk", 2),
+    ("Zeslab zvuk", 1),
+    ("Zesil zvuk", 1),
+    ("Zastav hudbu", 1),
+    ("Další písničku", 1),
     ("Stačí", 2),
     ("Dost", 2),
     ("Už nic", 2),
@@ -88,6 +102,13 @@ impl Mine {
         }
         if let Some(meant) = self.words.get(&key(&text)) {
             return meant.clone();
+        }
+        // „Jarvisi, slun zvuk“
+        if let Some(rest) = addressed(&text).filter(|r| !r.is_empty())
+            && let Some(meant) = self.words.get(&key(&rest))
+            && COMMANDS.contains(&meant.as_str())
+        {
+            return format!("{NAME}, {meant}");
         }
         let words: Vec<&str> = text.split_whitespace().collect();
         for n in (1..=3.min(words.len().saturating_sub(1))).rev() {
@@ -200,9 +221,12 @@ impl Tuning {
         let text = text.unwrap_or_default();
         let is_name = ["Jarvisi", "Jarve"].contains(&wanted);
         let sentence = wanted.ends_with('?');
+        let command = COMMANDS.contains(&wanted);
+        let written = crate::mixed::to_czech(&text).unwrap_or_else(|| text.clone());
         let known = match addressed(&text) {
             Some(rest) if sentence => !rest.is_empty(),
             Some(rest) if is_name => rest.is_empty(),
+            _ if command => normalize(&written) == normalize(wanted),
             _ => !is_name && !sentence && is_goodbye(&text),
         };
         if known {
@@ -220,7 +244,9 @@ impl Tuning {
         let is_ordinary = ORDINARY.iter().any(|w| fold(w) == heard)
             || crate::guard::is_command(&text)
             || crate::guard::is_question(&text);
-        let fits = is_close && (3..=12).contains(&length) && text.split_whitespace().count() <= 3;
+        let fits = is_close
+            && (3..=if command { 16 } else { 12 }).contains(&length)
+            && text.split_whitespace().count() <= 3;
         // Celá věta se učit nedá a přepis se dvěma významy by škodil.
         let meant = if is_name { NAME } else { wanted };
         let taken = self.mine.words.get(&heard).is_some_and(|m| m != meant);
@@ -257,16 +283,25 @@ mod tests {
         assert_eq!(t.wanted(), Some("Jarvisi, kolik je hodin?"));
         assert_eq!(say(&mut t, "Jarvisi, kolik je hodin?"), Heard::Known);
         assert!(matches!(say(&mut t, "Kolik je hodin?"), Heard::Missed(_)));
+        assert_eq!(say(&mut t, "Слом звук."), Heard::Known);
+        assert!(matches!(say(&mut t, "Stlun svuk."), Heard::Learned(_)));
+        // Jiný povel se za tenhle nevydává.
+        assert!(matches!(say(&mut t, "Zesil zvuk."), Heard::Missed(_)));
+        assert_eq!(say(&mut t, "Zesil zvuk."), Heard::Known);
+        assert!(matches!(say(&mut t, "Ano."), Heard::Missed(_)));
+        t.skip();
         assert_eq!(say(&mut t, "Сточи."), Heard::Known);
         assert!(matches!(say(&mut t, "Ztočí."), Heard::Learned(_)));
         assert_eq!(t.learned(), None);
         t.stop();
         let mine = t.learned().unwrap();
-        assert_eq!(mine.len(), 2);
+        assert_eq!(mine.len(), 3);
         for (heard, meant) in [
             ("Tarviso!", "Jarvisi"),
             ("Tarviso, ztlum zvuk.", "Jarvisi, ztlum zvuk."),
             ("Ztočí", "Stačí"),
+            ("Stlun svuk", "Ztlum zvuk"),
+            ("Hej Jarvisi, stlun svuk.", "Jarvisi, Ztlum zvuk"),
             ("Ztočí se to samo.", "Ztočí se to samo."),
             ("Kolik je hodin?", "Kolik je hodin?"),
         ] {

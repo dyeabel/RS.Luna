@@ -79,6 +79,8 @@ pub enum Input {
     Stop,
     /// Uživatel změnil hlas a chce ho slyšet.
     TryVoice,
+    /// Hlídač Jarvise po pádu znovu spustil. Nese důvod.
+    Restarted(String),
     /// Konec vstupu: nejdřív se dokončí rozdělaná odpověď.
     End,
     /// Skončit hned.
@@ -319,6 +321,15 @@ impl Assistant {
                     }
                     // Rozdělanou odpověď ukázka nepřeruší.
                     Some(Input::TryVoice) => self.speak_here("Dobrý den. Takhle teď budu znít."),
+                    Some(Input::Restarted(why)) => {
+                        crate::problem!("Jarvis spadl a znovu se spustil: {why}");
+                        self.tools.db.record("chyba", &format!("pád: {why}"));
+                        let notice = "Omlouvám se, spadl jsem a znovu se spustil. \
+                                      Rozdělaný povel prosím zopakujte.";
+                        self.speak_here(notice);
+                        #[cfg(all(windows, not(test)))]
+                        crate::tray::notify(notice);
+                    }
                     Some(Input::Quit) => return Ok(()),
                     Some(Input::End) | None => ending = true,
                 },

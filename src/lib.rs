@@ -74,6 +74,7 @@ pub mod uia;
 pub mod vault;
 pub mod wake;
 pub mod watch;
+pub mod watchdog;
 pub mod week;
 pub mod when;
 #[cfg(windows)]

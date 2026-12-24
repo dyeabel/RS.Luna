@@ -194,6 +194,8 @@ pracovní den v sedm“. Když čas chybí, zeptá se. Čas počítá program, n
 - Ohlášená připomínka zůstane i v oznámeních Windows.
 - Aby Jarvis po restartu běžel, zapněte v nastavení **„Spouštět po
   přihlášení do Windows“**. Poběží bez okna, chyby zapisuje do `data/jarvis.log`.
+- Když Jarvis spadne, malý hlídač ho do pár vteřin spustí znovu a Jarvis vám to řekne. Důvod je
+  v `data/pady.log`. Po třech pádech za deset minut to vzdá. Když ho ukončíte sami, zůstane vypnutý.
 
 ## Povaha, návaznost a vlastní upozornění
 

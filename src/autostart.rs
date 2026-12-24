@@ -4,18 +4,19 @@ use std::{io, path::Path, ptr::null, ptr::null_mut};
 
 use anyhow::{Result, ensure};
 use windows_sys::Win32::{
-    Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError},
+    Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError},
     System::{
         Registry::{
             HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
             RegSetKeyValueW,
         },
-        Threading::CreateMutexW,
+        Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE},
     },
 };
 
 const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const NAME: &str = "Jarvis";
+const RUNNING: &str = r"Local\JarvisAsistent";
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
@@ -116,11 +117,20 @@ fn write(key: &str, name: &str, command: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// Běží už Jarvis? Na rozdíl od [`is_first`] jeho místo nezabere.
+pub fn is_running() -> bool {
+    // SAFETY: název je ukončený nulou a získaný handle se hned zavře.
+    unsafe {
+        let handle = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, wide(RUNNING).as_ptr());
+        !handle.is_null() && CloseHandle(handle) != 0
+    }
+}
+
 /// Dva Jarvisové by poslouchali i odpovídali najednou. Vrátí `false`, když už jeden běží.
 pub fn is_first() -> bool {
     // SAFETY: název je ukončený nulou. Handle zůstává otevřený do konce programu schválně.
     unsafe {
-        let handle = CreateMutexW(null(), 0, wide(r"Local\JarvisAsistent").as_ptr());
+        let handle = CreateMutexW(null(), 0, wide(RUNNING).as_ptr());
         handle.is_null() || GetLastError() != ERROR_ALREADY_EXISTS
     }
 }

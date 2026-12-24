@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 use jarvis::{
-    assistant::{Assistant, read_lines, read_voice},
+    assistant::{Assistant, Input, read_lines, read_voice},
     autostart, backup,
     brain::{self, Brain},
     clock::Now,
@@ -30,6 +30,7 @@ use jarvis::{
     tools::Tools,
     tray, vault,
     wake::{self, Ear},
+    watchdog,
 };
 
 /// Jarvis: hlasový asistent a povely pro hry
@@ -123,26 +124,48 @@ struct Assist {
     /// Otevřít okno i při spuštění na pozadí
     #[arg(long, hide = true)]
     okno: bool,
+    /// Jen hlídá Jarvise na pozadí a po pádu ho spustí znovu
+    #[arg(long, hide = true)]
+    hlidej: bool,
+    /// Proč Jarvis naposledy spadl
+    #[arg(long, hide = true)]
+    po_padu: Option<String>,
 }
 
 /// Spustí asistenta znovu bez okna konzole. Programy, které volá, pak okno také neukážou.
 fn start_hidden(args: &Assist) -> Result<()> {
     std::fs::create_dir_all(&args.data)?;
-    // Jen chyby. Co se dělo, je v databázi a jde to vypnout.
-    let log = std::fs::File::create(args.data.join("jarvis.log"))?;
+    background(args, "--hlidej")?.spawn()?;
+    Ok(())
+}
+
+/// Hlídač na pozadí. Zápis chyb nese jen chyby, co se dělo, je v databázi a jde to vypnout.
+fn watch_over(args: &Assist) -> Result<()> {
+    watchdog::run(&args.data, |log, why| {
+        let mut command = background(args, "--pockej")?;
+        if let Some(why) = why {
+            command.arg("--po-padu").arg(why);
+        }
+        Ok(command.stderr(log).spawn()?)
+    })
+}
+
+/// Stejný Jarvis bez okna konzole, v dané roli.
+fn background(args: &Assist, role: &str) -> Result<std::process::Command> {
     let mut command = std::process::Command::new(std::env::current_exe()?);
     command
-        .args(["asistent", "--pockej", "--data"])
+        .args(["asistent", role, "--data"])
         .arg(&args.data)
         .arg("--profily")
         .arg(&args.profily)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(log);
+        .stderr(std::process::Stdio::null());
     for (flag, on) in [
         ("--potichu", args.potichu),
         ("--bez-hudu", args.bez_hudu),
-        ("--okno", args.okno),
+        // Po pádu se okno samo otevírat nemá.
+        ("--okno", args.okno && args.po_padu.is_none()),
     ] {
         if on {
             command.arg(flag);
@@ -151,13 +174,8 @@ fn start_hidden(args: &Assist) -> Result<()> {
     if let Some(hex) = &args.hex {
         command.arg("--hex").arg(hex);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    command.spawn()?;
-    Ok(())
+    watchdog::without_console(&mut command);
+    Ok(command)
 }
 
 /// Spuštění dvojklikem. Data nejsou vedle programu, ale v některé složce nad ním.
@@ -178,6 +196,8 @@ fn start_from_icon() -> Result<()> {
         na_pozadi: true,
         pockej: false,
         okno: true,
+        hlidej: false,
+        po_padu: None,
     })
 }
 
@@ -188,7 +208,7 @@ fn main() -> Result<()> {
     };
     match command {
         Cmd::Asistent(args) => {
-            let hidden = args.pockej;
+            let hidden = args.pockej || args.hlidej;
             let done = assistant(args);
             // Bez konzole by uživatel nevěděl, proč se Jarvis neukázal.
             #[cfg(windows)]
@@ -383,11 +403,19 @@ fn ask_key() -> Result<String> {
 
 fn assistant(args: Assist) -> Result<()> {
     #[cfg(windows)]
-    if args.na_pozadi && args.okno && tray::open_running() {
+    if args.na_pozadi && autostart::is_running() {
+        // Druhý hlídač by tomu prvnímu vzal zápis chyb.
+        tray::open_running();
         return Ok(());
     }
     if args.na_pozadi {
         return start_hidden(&args);
+    }
+    if args.hlidej {
+        return watch_over(&args);
+    }
+    if args.pockej {
+        watchdog::is_watched();
     }
     #[cfg(windows)]
     if !args.text && !autostart::is_first() {
@@ -438,6 +466,7 @@ fn assistant(args: Assist) -> Result<()> {
     let phones = Phones::open(&args.data)?;
     let voice = speaker.as_ref().map(Speaker::narrator);
     let (tx, inputs) = tokio::sync::mpsc::unbounded_channel();
+    let restarted = tx.clone();
     if args.text {
         println!("Pište, konec je Ctrl+Z a Enter.");
         read_lines(tx.clone());
@@ -519,6 +548,9 @@ fn assistant(args: Assist) -> Result<()> {
                     }
                 }
             });
+        }
+        if let Some(why) = args.po_padu {
+            let _ = restarted.send(Input::Restarted(why));
         }
         let mut assistant =
             Assistant::new(tools, brain, speaker, hud, store, spending, router, games);

@@ -19,6 +19,7 @@ use crate::{
     settings::{Settings, Store, WINDOWS_VOICE},
     spoken::in_words,
     supertonic::{Supertonic, wav},
+    watchdog::vital,
 };
 
 /// Po kolika sekundách se měří hlasitost toho, co Jarvis říká.
@@ -267,7 +268,7 @@ impl Speaker {
 
         let state = Arc::clone(&shared);
         let settings = store.clone();
-        thread::spawn(move || {
+        vital("hlas", move || {
             let mut voices = Voices::new();
             if let Err(e) = &voices.windows {
                 let e = anyhow!("{e:#}");
@@ -307,7 +308,7 @@ impl Speaker {
 
         let stage = Stage::default();
         let (state, on) = (Arc::clone(&shared), stage.clone());
-        thread::spawn(move || {
+        vital("hlas", move || {
             for (generation, text, mut wav) in playing {
                 let valid = || state.generation.load(Ordering::SeqCst) == generation;
                 loop {

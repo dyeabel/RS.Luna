@@ -1069,6 +1069,46 @@ fn arrange(text: &str, tools: &Tools) -> Option<Local> {
     window(name, place)
 }
 
+/// „Otevři stránku seznam.cz“, „otevři youtube tečka com“. Adresu musí uživatel říct celou.
+fn web_page(text: &str) -> Option<String> {
+    let verbs = [
+        "otevri", "otevrit", "ukaz", "jdi", "prejdi", "nacti", "spust",
+    ];
+    let skip = ["stranku", "stranki", "veb", "vebovou", "adresu", "na"];
+    let named = after_verb(text, &verbs, &skip)?;
+    let said = original(text, named.split(' ').count(), false).to_lowercase();
+    let host = said
+        .trim_start_matches("https://")
+        .replace(" tečka ", ".")
+        .replace(" pomlčka ", "-");
+    let mut parts: Vec<&str> = host.split(['.', ' ']).collect();
+    let end = parts.pop()?;
+    let known = [
+        "cz", "sk", "com", "org", "net", "eu", "io", "tv", "info", "pl", "de",
+    ];
+    // „Otevři seznam cz“ ano, „otevři dopis pro firmu z eu“ ne.
+    if !known.contains(&end) || !(1..=3).contains(&parts.len()) {
+        return None;
+    }
+    if host.contains(' ') && parts.len() > 1 {
+        return None;
+    }
+    // Bez háčků, ale s y a w.
+    let plain = |part: &str| -> String {
+        part.chars()
+            .flat_map(|c| match c {
+                '-' => vec!["-".to_string()],
+                c => normalize(&c.to_string()),
+            })
+            .collect()
+    };
+    let parts: Vec<String> = parts.into_iter().map(plain).collect();
+    parts
+        .iter()
+        .all(|p| !p.is_empty() && !p.starts_with('-') && !p.ends_with('-'))
+        .then(|| format!("https://{}.{end}", parts.join(".")))
+}
+
 /// „Otevři stažené soubory“, „najdi na webu levný stůl“, „ztlum Spotify“
 fn places(text: &str, tools: &Tools) -> Option<Local> {
     if is_negated(text) {
@@ -1081,6 +1121,11 @@ fn places(text: &str, tools: &Tools) -> Option<Local> {
         && tools.find_app(&name).is_err()
     {
         return Some(Local::Do(Action::OpenFolder(title.into())));
+    }
+    if let Some(url) = web_page(text)
+        && open_app(text, tools).is_none()
+    {
+        return Some(Local::Do(Action::OpenUrl(url)));
     }
     let search = [
         "najdi",
@@ -1231,6 +1276,30 @@ mod tests {
         );
         run("Neoslovuj mě.");
         assert_eq!(tools.db.store().get().osloveni, "");
+        for (text, url) in [
+            ("Otevři stránku seznam cz", "https://seznam.cz"),
+            (
+                "Jarvisi, otevři mi prosím www.zbozi.cz.",
+                "https://www.zbozi.cz",
+            ),
+            ("Jdi na youtube tečka com", "https://youtube.com"),
+            ("otevři web mapy.cz", "https://mapy.cz"),
+            ("Otevři Alza.cz", "https://alza.cz"),
+        ] {
+            let open = Some(Local::Do(Action::OpenUrl(url.into())));
+            assert_eq!(find(text, &tools), open, "{text}");
+        }
+        for text in [
+            "Otevři dopis pro firmu z eu",
+            "Neotvírej seznam.cz",
+            "Otevři seznam",
+            "Otevři evil.exe",
+        ] {
+            assert!(
+                !matches!(find(text, &tools), Some(Local::Do(Action::OpenUrl(_)))),
+                "{text}"
+            );
+        }
         // Slova „mi“, „hned“ a „prosím“ se z obsahu neztratí.
         assert!(run("Přidej úkol koupit mi mléko hned, prosím.").contains("koupit mi mléko hned."));
         let write = |text: &str, submit| {

@@ -146,7 +146,7 @@ Po vyčerpání limitu fungují jen místní povely.
 | aplikace z nabídky Start | „otevři Spotify“, „zavři ho“, „otevři Word a Excel“ |
 | okna | „přepni na Word“, „minimalizuj okno“, „dej Word doleva a Excel doprava“, „ukaž plochu“ |
 | složky a soubory | „otevři stažené soubory“, „otevři ten excel s rozpočtem“ |
-| web a obrazovka | „najdi na webu…“, „udělej snímek obrazovky“, „zamkni počítač“ |
+| web a obrazovka | „otevři seznam.cz“, „najdi na webu…“, „udělej snímek obrazovky“, „zamkni počítač“ |
 | co je na obrazovce | „klikni na Přihlásit“, „posuň dolů“, „napiš do vyhledávání levný stůl“, „přečti mi tuhle stránku“ |
 | hlasitost jedné aplikace | „ztlum Spotify“, „zesil Chrome“ |
 | soukromí | „zapni anonymní režim“, „teď si nic neukládej“, „konec anonymního režimu“ |

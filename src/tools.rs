@@ -32,6 +32,7 @@ use crate::{
     memory::Memory,
     morning::Morning,
     notes::Notes,
+    pace::Pace,
     pc, places,
     policy::{self, Rule},
     reminders::Reminders,
@@ -453,6 +454,8 @@ pub struct Tools {
     pub learned: Learned,
     pub knowledge: Knowledge,
     pub backup: Backup,
+    /// Jak dlouho uživatel čeká na odpověď.
+    pub pace: Pace,
     pub db: Db,
     apps: OnceLock<Vec<App>>,
     /// Nainstalované programy, jak je viděla pravidla při otázce.
@@ -493,6 +496,7 @@ impl Tools {
             learned: Learned::open(db.clone())?,
             knowledge: Knowledge::open(db.clone())?,
             backup: Backup::new(db.clone()),
+            pace: Pace::open(db.clone())?,
             db,
             apps: OnceLock::new(),
             programs: Mutex::default(),

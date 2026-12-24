@@ -36,6 +36,7 @@ impl Assistant {
             }
         }
         let speaking = self.speaker.as_ref().is_some_and(Speaker::is_busy);
+        self.measure(speaking);
         if self.turn.is_none() && speaking && self.said.trim_end().ends_with('?') {
             self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
         }
@@ -151,6 +152,24 @@ impl Assistant {
         }
     }
 
+    /// Zapíše, jak dlouho uživatel čekal, jakmile odpověď začne znít nebo úloha skončí.
+    fn measure(&mut self, speaking: bool) {
+        let marks = self.speaker.as_ref().map(Speaker::first);
+        let (said, sounded) = marks.unwrap_or_default();
+        let over = self.turn.is_none() && !speaking && self.answers.is_empty();
+        if (sounded.is_some() || over)
+            && let Some(running) = self.running.take()
+        {
+            let who = match self.router.used() {
+                _ if self.by_claude => Who::Claude,
+                Some(_) => Who::Mistni,
+                None => Who::Pevne,
+            };
+            let said = said.unwrap_or_else(Instant::now);
+            self.tools.pace.add(running.done(who, said, sounded));
+        }
+    }
+
     /// Dá uchem poznat, jestli Jarvis poslouchá i bez oslovení.
     pub(super) fn chime(&mut self, starts: bool) {
         // Zavolání jménem rozhovor zároveň začíná, stačí cinknout jednou.
@@ -177,6 +196,8 @@ impl Assistant {
             // Odpověď i případná otázka patří k počítači, ne telefonu z minulého povelu.
             self.phone = None;
             self.hear(&sentence).await;
+            // Na rutinu nikdo nečeká.
+            self.running = None;
         }
     }
 

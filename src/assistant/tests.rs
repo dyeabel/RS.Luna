@@ -1322,3 +1322,22 @@ async fn weekly_summary_stays_out_of_the_conversation() {
     let log = s.tools.db.search("tajná", None, 10).unwrap();
     assert_eq!(log.len(), 1);
 }
+
+#[tokio::test]
+async fn waiting_is_measured() {
+    let s = start("tempo");
+    for _ in 0..4 {
+        s.say("kolik je hodin");
+        s.wait_for(State::Done).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        s.hud.set(State::Idle, "");
+    }
+    s.api.push_message_stream(BetaMessage::mock("Dobrý večer."));
+    s.say("jaké jsou dnes zprávy");
+    s.wait_for(State::Done).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let report = s.tools.pace.report(Now::local()).unwrap();
+    assert_eq!((report.count, report.by_claude), (5, 1));
+    assert!(!report.reasons[0].0.is_empty());
+    s.end().await;
+}

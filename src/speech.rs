@@ -117,6 +117,8 @@ struct Shared {
     current: Mutex<Option<String>>,
     /// Proč vybraný hlas nemluví. Přečte se jednou.
     problem: Mutex<Option<String>>,
+    /// Kdy od posledního ztišení dostal první větu a kdy začala znít.
+    first: Mutex<(Option<Instant>, Option<Instant>)>,
 }
 
 pub struct Speaker {
@@ -322,6 +324,7 @@ impl Speaker {
                     *state.current.lock().unwrap() = Some(text.clone());
                     let start = Instant::now();
                     on.begin(&text, levels(&wav), start);
+                    state.first.lock().unwrap().1.get_or_insert(start);
                     os::play(&wav, || valid() && !on.is_held());
                     let played = start.elapsed();
                     on.end();
@@ -354,6 +357,9 @@ impl Speaker {
     }
 
     pub fn say(&self, text: &str) {
+        let mut first = self.shared.first.lock().unwrap();
+        first.0.get_or_insert_with(Instant::now);
+        drop(first);
         if !self.store.get().hlas {
             return;
         }
@@ -367,6 +373,12 @@ impl Speaker {
     /// Okamžitě ztichne a zahodí vše, co mělo teprve zaznít.
     pub fn stop(&self) {
         self.shared.generation.fetch_add(1, Ordering::SeqCst);
+        *self.shared.first.lock().unwrap() = (None, None);
+    }
+
+    /// Kdy od posledního ztišení dostal první větu a kdy začala znít.
+    pub fn first(&self) -> (Option<Instant>, Option<Instant>) {
+        *self.shared.first.lock().unwrap()
     }
 
     pub fn is_busy(&self) -> bool {

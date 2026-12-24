@@ -43,6 +43,7 @@ use crate::{
     learned::{self, Known},
     local::{self, Local},
     matcher::{is_negated, normalize},
+    pace::{Running, Spoken, Who},
     phone::{Line, Order, Phones},
     policy::Rule,
     reflection::{self, Report},
@@ -168,6 +169,11 @@ pub struct Assistant {
     seen: Option<(Attached, Instant)>,
     /// Telefon, ze kterého přišel poslední povel. Odpověď a otázky patří jen jemu.
     phone: Option<Line>,
+    /// Kdy uživatel pustil klávesu a kdy domluvil větu, která se teď předává.
+    released: Option<Instant>,
+    spoken: Option<Spoken>,
+    /// Věta, u které se měří, jak dlouho trvá odpověď.
+    running: Option<Running>,
 }
 
 /// Odpověď, kterou uživatel přerušil, protože ještě mluvil.
@@ -255,6 +261,9 @@ impl Assistant {
             show_code: None,
             seen: None,
             phone: None,
+            released: None,
+            spoken: None,
+            running: None,
         }
     }
 
@@ -276,13 +285,22 @@ impl Assistant {
                         self.interrupt().await;
                         self.chime(true);
                     }
-                    Some(Input::Voice(Voice::Transcribing)) => self.hud.set(State::Working, ""),
+                    Some(Input::Voice(Voice::Transcribing)) => {
+                        self.released = Some(Instant::now());
+                        self.hud.set(State::Working, "");
+                    }
                     Some(Input::Voice(voice @ (Voice::Text(_) | Voice::More(_)))) => {
                         let (text, follows) = match voice {
                             Voice::More(text) => (text, true),
                             Voice::Text(text) => (text, false),
                             _ => unreachable!(),
                         };
+                        let by_ear = self.ear.take_spoken();
+                        let by_key = self.released.take().map(|ended| Spoken {
+                            ended,
+                            written: ended.elapsed(),
+                        });
+                        self.spoken = by_key.or(by_ear);
                         // „Jarvisi, …“ zůstává povelem, odpověď na otázku odpovědí.
                         let asked = self.waiting.is_some() || self.game_question.is_some();
                         if follows && self.is_dictating() && !asked {
@@ -342,7 +360,10 @@ impl Assistant {
                         self.said += &format!("{text} ");
                         self.speak(&text);
                     }
-                    Event::AskingClaude => {
+                    Event::AskingClaude(why) => {
+                        if let Some(running) = &mut self.running {
+                            running.why = why;
+                        }
                         self.by_claude = true;
                         self.router.count(true);
                         self.hud.source("Claude");
@@ -535,6 +556,7 @@ impl Assistant {
     async fn interrupt(&mut self) {
         // Načtení modelu proběhne, zatímco uživatel mluví.
         self.router.wake();
+        self.running = None;
         self.silenced = self.turn.is_some() || self.speaker.as_ref().is_some_and(Speaker::is_busy);
         if let Some(speaker) = &self.speaker {
             speaker.stop();

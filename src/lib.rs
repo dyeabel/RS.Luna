@@ -42,6 +42,7 @@ pub mod mixed;
 pub mod morning;
 pub mod notes;
 pub mod on_phone;
+pub mod pace;
 #[cfg(windows)]
 pub mod pc;
 pub mod phone;

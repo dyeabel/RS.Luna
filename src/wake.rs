@@ -18,6 +18,7 @@ use std::{
 use crate::{
     hex::{Hex, Voice},
     matcher::normalize,
+    pace::Spoken,
     settings::{Settings, Store},
     speech::Stage,
     supertonic::wav,
@@ -77,6 +78,8 @@ struct Shared {
     /// Co se Jarvis naučil o hlasu uživatele a právě běžící doladění.
     mine: Mutex<Mine>,
     tuning: Mutex<Option<Tuning>>,
+    /// Kdy uživatel domluvil poslední předanou větu.
+    spoken: Mutex<Option<Spoken>>,
 }
 
 /// Co se u asistenta právě děje.
@@ -118,6 +121,11 @@ impl Ear {
     #[cfg(test)]
     pub fn is_expecting(&self) -> bool {
         self.0.expecting.load(Ordering::Relaxed)
+    }
+
+    /// Kdy uživatel domluvil větu, kterou poslech právě předal.
+    pub fn take_spoken(&self) -> Option<Spoken> {
+        self.0.spoken.lock().unwrap().take()
     }
 
     /// Slyší Jarvis právě i na věty bez oslovení?
@@ -1053,6 +1061,8 @@ struct Listener<F, T> {
     early: Option<Early>,
     /// Kolikrát se rozdělaná promluva už přepsala.
     tries: u8,
+    /// Kdy skončila poslední promluva a jak dlouho se pak přepisovala.
+    spoken: Option<Spoken>,
     /// Vypisovat i to, co Jarvisovi nepatří. Jen pro zkoušení nahrávek.
     verbose: bool,
 }
@@ -1078,6 +1088,7 @@ where
             called: None,
             talk: Talk::default(),
             early: None,
+            spoken: None,
             tries: 0,
             verbose: false,
         }
@@ -1149,7 +1160,15 @@ where
             if !echo && listening && yields {
                 stage.hold(TRANSCRIPT);
             }
+            let quiet = Duration::try_from_secs_f32(self.segments.silent).unwrap_or_default();
+            let (ended, begun) = (at.checked_sub(quiet).unwrap_or(at), Instant::now());
             let heard = self.judge(&speech, early.and_then(|e| e.text), echo, barged, at);
+            if heard.is_some() {
+                self.spoken = Some(Spoken {
+                    ended,
+                    written: begun.elapsed(),
+                });
+            }
             if heard.is_none() && !echo {
                 self.stubborn = Some(at + STUBBORN);
             }
@@ -1316,6 +1335,7 @@ where
     }
 
     fn say(&mut self, thought: Thought) -> bool {
+        *self.ear.0.spoken.lock().unwrap() = self.spoken.take();
         (self.on)(if thought.named {
             Voice::Text(thought.text)
         } else {

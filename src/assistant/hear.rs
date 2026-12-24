@@ -4,6 +4,7 @@ use super::*;
 
 impl Assistant {
     pub(super) async fn hear(&mut self, text: &str) {
+        let (spoken, started) = (self.spoken.take(), Instant::now());
         if text.trim().is_empty() {
             return self.settle();
         }
@@ -72,6 +73,7 @@ impl Assistant {
         if let Some(speaker) = &self.speaker {
             speaker.stop();
         }
+        self.running = Some(Running::new(spoken, started));
 
         if let Some(reply) = reply {
             self.asked = text.to_string();
@@ -223,7 +225,7 @@ impl Assistant {
                     spoken: "Měsíční limit na Claude je vyčerpaný. Místní povely fungují dál.",
                 },
                 Some(brain) => {
-                    let _ = events.send(Event::AskingClaude);
+                    let _ = events.send(Event::AskingClaude(why));
                     let mut brain = brain.lock().await;
                     brain.game = game;
                     brain.missed = untold;

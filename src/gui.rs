@@ -21,6 +21,7 @@ use crate::{
     feed::{Entry, Feed, Kind, Question},
     games::Games,
     hud::{Hud, State},
+    pace::seconds,
     phone::Server,
     problem,
     reflection::{self, Report},
@@ -1000,6 +1001,42 @@ impl App {
         }
     }
 
+    fn pace(&self, ui: &mut Ui) {
+        let dim = |text: String| RichText::new(text).color(DIM);
+        let Some(report) = self.parts.tools.pace.report(Now::local()) else {
+            ui.label(dim("Zatím mám změřeno málo vět.".into()));
+            return;
+        };
+        for (who, wait) in &report.waits {
+            row(ui, who.name(), "", |ui| {
+                ui.label(format!("obvykle {}", seconds(*wait)));
+            });
+        }
+        if let Some((_, most)) = report.slowest() {
+            ui.label(dim("Z čeho se čekání skládá, průměrně:".into()));
+            for (part, wait) in &report.parts {
+                row(ui, part, "", |ui| {
+                    ui.label(seconds(*wait));
+                    let color = if *wait == most { WARN } else { ACCENT };
+                    ui.add(
+                        ProgressBar::new((wait / most.max(0.001)).clamp(0.0, 1.0))
+                            .fill(color)
+                            .desired_width(130.0)
+                            .desired_height(8.0),
+                    );
+                });
+            }
+        }
+        let share = report.by_claude * 100 / report.count;
+        ui.label(dim(format!(
+            "Za poslední týden dostal Claude {share} % z posledních {} vět.",
+            report.count
+        )));
+        for (why, n) in &report.reasons {
+            ui.label(dim(format!("{n}× {why}")));
+        }
+    }
+
     fn overview(&mut self, ui: &mut Ui) {
         ui.heading("Přehled");
         ScrollArea::vertical()
@@ -1033,6 +1070,7 @@ impl App {
                         .color(DIM),
                     );
                 });
+                card(ui, "Jak rychle odpovídám", |ui| self.pace(ui));
                 card(ui, "Poslední týden", |ui| {
                     if ui.button("Říct týdenní souhrn").clicked() {
                         self.say("Týdenní souhrn".into());
@@ -1416,6 +1454,7 @@ fn bubble(ui: &mut Ui, entry: &Entry) {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::pace::{Turn, Voiced, Who};
     use crate::{games::tests::fake_games, phone::Phones, tools::tests::fake_tools};
     use tokio::sync::mpsc;
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsWindowVisible};
@@ -1519,6 +1558,25 @@ pub mod tests {
         };
         parts.tools.db.save(reflection::REPORTS, &[lesson]).unwrap();
         parts.spending.add(4.2);
+        for (kdo, mysleni) in [
+            (Who::Pevne, 5),
+            (Who::Pevne, 9),
+            (Who::Mistni, 620),
+            (Who::Mistni, 480),
+            (Who::Claude, 3100),
+        ] {
+            parts.tools.pace.add(Turn {
+                kdy: Now::local().stamp(),
+                kdo,
+                proc: "delší plánování".into(),
+                hlas: Some(Voiced {
+                    ticho: 510,
+                    prepis: 280,
+                    reci: 140,
+                }),
+                mysleni,
+            });
+        }
         parts.ear.tune();
         parts.ear.change_tuning(|t| {
             for text in ["Jarvisi.", "Tarviso.", "Barvy."] {

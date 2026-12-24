@@ -576,6 +576,7 @@ impl Tools {
             }
             Action::ClearLog => {
                 self.db.clear()?;
+                self.pace.clear()?;
                 match self.backup.start_over(Now::local()) {
                     Ok(()) => "Záznam je smazaný.".into(),
                     Err(_) => "Záznam je smazaný, ale ve starších zálohách zůstal. Nejdou teď \

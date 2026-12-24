@@ -207,7 +207,7 @@ impl Assistant {
                     return Ok(());
                 }
             }
-            let _ = events.send(Event::AskingClaude);
+            let _ = events.send(Event::AskingClaude("příloha z telefonu"));
             let mut brain = brain.lock().await;
             brain.attached = Some(attached);
             brain.ask(&asked, &events).await

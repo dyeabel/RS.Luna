@@ -164,6 +164,14 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         return Some(Local::Spending);
     }
     if any(&[
+        "jak rychle odpovídáš",
+        "jak dlouho ti trvá odpověď",
+        "co tě zdržuje",
+        "proč ti to tak trvá",
+    ]) {
+        return Some(Local::Say(tools.pace.spoken(Now::local())));
+    }
+    if any(&[
         "co šlo přes clauda",
         "co šlo do clauda",
         "co dělal claude",

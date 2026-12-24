@@ -95,8 +95,8 @@ pub enum Event {
     /// Celá věta, kterou lze hned přečíst.
     Sentence(String),
     Working(&'static str),
-    /// Větu dostal Claude.
-    AskingClaude,
+    /// Větu dostal Claude a proč.
+    AskingClaude(&'static str),
     /// Odpovídá místní model.
     AnsweringLocally,
     /// Místní model vybral akci.

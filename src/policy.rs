@@ -214,6 +214,17 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         Action::WebSearch(query) => ask_if(untrusted, format!("Mám na webu hledat: {query}?")),
         Action::OpenFile(name) => ask_if(untrusted, format!("Mám otevřít soubor {name}?")),
         Action::Remember(fact, _) => ask_if(untrusted, format!("Mám si zapamatovat: {fact}?")),
+        Action::ReadClipboard => {
+            Rule::Ask("Kvůli tomu pošlu Claudovi text ze schránky. Můžu?".into())
+        }
+        // Vložený text by se v příkazové řádce mohl spustit.
+        Action::Copy(_) => ask_if(untrusted, "Mám výsledek dát do schránky?".into()),
+        Action::AddTask(text) => ask_if(untrusted, format!("Mám přidat úkol: {text}?")),
+        Action::TaskDone(text) => ask_if(untrusted, format!("Mám odškrtnout úkol {text}?")),
+        // Název města odchází na internet.
+        Action::Weather {
+            city: Some(city), ..
+        } => ask_if(untrusted, format!("Mám zjistit počasí pro {city}?")),
         Action::Note(text) => ask_if(untrusted, format!("Mám si poznamenat: {text}?")),
         Action::Volume(Volume::Up | Volume::Down | Volume::Mute | Volume::Unmute)
         | Action::AppVolume { .. }
@@ -231,6 +242,10 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::CancelTimers
         | Action::TimerStatus
         | Action::SpeakReminders
+        | Action::SpeakTasks
+        | Action::Weather { city: None, .. }
+        | Action::SetCity(_)
+        | Action::Today
         | Action::SearchLog { .. }
         | Action::SearchMemory(_)
         | Action::ForgetLearned

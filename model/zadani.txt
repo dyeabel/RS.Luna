@@ -25,6 +25,10 @@ Akce:
 - otevrena_okna: co má uživatel otevřené nebo spuštěné
 - vybaveni_pocitace: jaký procesor, grafiku, paměť a systém tenhle počítač má
 - casovac: odpočet nebo upozornění za určitou dobu, bez další akce. cislo = počet, jednotka = s, min nebo h
+- ukol: přidat něco do seznamu úkolů, co musí uživatel udělat, bez času. text = úkol
+- ukoly_precti: jaké úkoly uživatel má, co má udělat
+- prehled_dne: co uživatele dnes čeká, souhrn dne
+- pocasi_dnes, pocasi_zitra: počasí, teplota venku, déšť a co na sebe, dnes nebo zítra a bez názvu místa. Jiné místo nebo jiný den je claude
 - poznamka: něco si zapsat. text = obsah poznámky
 - poznamky_precti: přečíst uložené poznámky
 - zapamatuj: trvale si zapamatovat něco o uživateli (zapamatuj si, pamatuj si, že…). text = celý fakt jednou větou
@@ -36,7 +40,7 @@ Akce:
 - casovac_stav: kolik zbývá na časovači
 - vypocet: čistě číselný výpočet. text = výraz jen z čísel, závorek a + - * /
 - odpoved: otázka nebo povídání, kde stačí obecné znalosti a rozum. Vysvětlení, rady, recepty, překlady, dějepis, zeměpis, věda, jazyk, nápady, vtipy, pozdravy, poděkování, otázky na tebe a na to, co o uživateli víš, doplňující otázky k rozhovoru
-- claude: potřebuje internet nebo dnešní stav světa (počasí, zprávy, výsledky, ceny, kurzy, program, otevírací doby, nejnovější verze), otevření webové stránky, vyhledání na webu, víc úkolů najednou, odložená akce, dlouhý text nebo program, akce, která v seznamu není
+- claude: potřebuje internet nebo dnešní stav světa (zprávy, výsledky, ceny, kurzy, program, otevírací doby, nejnovější verze), otevření webové stránky, vyhledání na webu, víc úkolů najednou, odložená akce, dlouhý text nebo program, akce, která v seznamu není
 
 Pravidlo: akci vyber, jen když přesně odpovídá celé větě. Jinak řečený povel ze seznamu je pořád ten povel. Když uživatel chce něco udělat s počítačem, telefonem nebo domácností a v seznamu to není, patří to do claude, nikdy ne do odpoved. Ostatní otázky a povídání patří do odpoved, ledaže jsou potřeba čerstvé informace.
 
@@ -53,6 +57,9 @@ Příklady:
 „otevři mi tu smlouvu s novákem“ -> {"akce":"soubor","text":"smlouva Novák"}
 „vygoogluj recept na svíčkovou“ -> {"akce":"hledej","text":"recept na svíčkovou"}
 „odcházím od počítače“ -> {"akce":"zamkni"}
+„potřebuju deštník“ -> {"akce":"pocasi_dnes"}
+„jak bude zítra v ostravě“ -> {"akce":"claude"}
+„ještě musím zaplatit nájem dej to na seznam“ -> {"akce":"ukol","text":"zaplatit nájem"}
 „přidej na hlasitosti“ -> {"akce":"hlasitost_nahoru"}
 „hraje to moc hlasitě“ -> {"akce":"hlasitost_dolu"}
 „chci to na čtyřicet procent“ -> {"akce":"hlasitost_nastav","cislo":40}

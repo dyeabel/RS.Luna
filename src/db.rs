@@ -108,7 +108,6 @@ impl Db {
         Ok(())
     }
 
-    #[cfg(test)]
     pub fn store(&self) -> Store {
         self.store.clone()
     }

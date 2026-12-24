@@ -36,6 +36,10 @@ def correct(action, want, got):
     if action == "pripominka": return got.startswith("Some(Do(Remind {") and plain(want) in plain(got)
     for kind, start in ("prepni", "Window { app: Some("), ("slozka", "OpenFolder("), ("soubor", "OpenFile("), ("hledej", "WebSearch("):
         if action == kind: return got.startswith(f"Some(Do({start}") and plain(want) in plain(got)
+    if action == "ukol": return got.startswith("Some(Do(AddTask(") and plain(want) in plain(got)
+    if action == "pocasi": return got == "Some(Do(Weather { city: None, tomorrow: %s }))" % want
+    if action == "ukoly": return got == "Some(Do(SpeakTasks))"
+    if action == "den": return got == "Some(Do(Today))"
     if action == "klik": return got.startswith("Some(Do(Click(Named(") and plain(want) in plain(got)
     if action == "klavesa": return got == f"Some(Do(PressKey({want})))"
     if action == "cti": return got == "Some(Do(ReadAloud))"

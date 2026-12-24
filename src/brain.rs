@@ -224,7 +224,7 @@ impl Brain {
             self.untrusted |= reply.content.iter().any(|b| {
                 b.kind() == "server_tool_use"
                     || matches!(b, BetaContentBlock::ToolUse(t)
-                        if ["search_history", "read_screen"].contains(&t.name.as_str()))
+                        if ["search_history", "read_screen", "read_clipboard"].contains(&t.name.as_str()))
             });
             if reply.tool_uses().any(|t| t.name == "read_screen") {
                 steps = SCREEN_STEPS;

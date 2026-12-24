@@ -10,6 +10,12 @@ use crate::{
 #[derive(Debug, PartialEq)]
 pub enum Local {
     Say(String),
+    /// Obsah z uživatelova okna nebo schránky. Řekne se, ale do záznamu a rozhovoru jde
+    /// jen poznámka, jinak by se s další otázkou dostal ke Claudovi.
+    Private {
+        said: String,
+        note: String,
+    },
     Do(Action),
     /// Víc akcí za sebou. Svolení se dává ke všem najednou.
     All(Vec<Action>),
@@ -260,6 +266,65 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     if any(&["kolik zbývá", "kolik zbývá času", "kolik zbývá na časovači"]) {
         return Some(Local::Do(Action::TimerStatus));
     }
+    if let Some(answer) = crate::day::name_day_answer(text, Now::local()) {
+        return Some(Local::Say(answer));
+    }
+    if any(&[
+        "dobré ráno",
+        "ranní přehled",
+        "co mě dnes čeká",
+        "co mám dnes v plánu",
+        "co mám dneska v plánu",
+        "přehled dne",
+        "jaký mám dnes program",
+    ]) {
+        return Some(Local::Do(Action::Today));
+    }
+    if any(&[
+        "jaké mám úkoly",
+        "přečti úkoly",
+        "přečti mi úkoly",
+        "co mám za úkoly",
+        "úkoly",
+        "seznam úkolů",
+    ]) {
+        return Some(Local::Do(Action::SpeakTasks));
+    }
+    for (phrases, tomorrow) in [
+        (
+            &[
+                "jaké bude počasí",
+                "jaké je počasí",
+                "jaké bude dnes počasí",
+                "počasí",
+                "jak je venku",
+                "kolik je venku stupňů",
+                "bude pršet",
+                "bude dnes pršet",
+            ][..],
+            false,
+        ),
+        (
+            &[
+                "jaké bude zítra počasí",
+                "počasí na zítra",
+                "počasí zítra",
+                "bude zítra pršet",
+                "jak bude zítra",
+            ],
+            true,
+        ),
+    ] {
+        if any(phrases) {
+            return Some(Local::Do(Action::Weather {
+                city: None,
+                tomorrow,
+            }));
+        }
+    }
+    if let Some(local) = errands(text) {
+        return Some(local);
+    }
     if any(&["přečti poznámky", "přečti mi poznámky", "jaké mám poznámky"]) {
         return Some(Local::Do(Action::SpeakNotes));
     }
@@ -508,6 +573,40 @@ fn anonymous(text: &str, is_on: bool) -> Option<Local> {
     }
     (is_on && has(&["zase", "uz", "muzes"]) && has(STORE) && !is_negated(text))
         .then_some(Local::Anonymous(false))
+}
+
+/// „Přidej úkol zavolat účetní“, „odškrtni účetní“, „moje město je Brno“
+fn errands(text: &str) -> Option<Local> {
+    if is_negated(text) {
+        return None;
+    }
+    let count = |rest: String| rest.split_whitespace().count();
+    if let Some(rest) = after_verb(
+        text,
+        &["pridej", "zapis", "dej", "novi"],
+        &["si", "me", "novi", "mezi", "do"],
+    ) && let Some(what) = ["ukol ", "ukolu ", "ukoli "]
+        .iter()
+        .find_map(|w| rest.strip_prefix(w))
+    {
+        return Some(Local::Do(Action::AddTask(original(
+            text,
+            count(what.into()),
+        ))));
+    }
+    if let Some(rest) = after_verb(
+        text,
+        &["odskrtni", "odskrtnout", "splneno", "splnil", "splnila"],
+        &["ukol", "jsem", "uz", "si"],
+    ) && !rest.is_empty()
+    {
+        return Some(Local::Do(Action::TaskDone(original(text, count(rest)))));
+    }
+    let words = normalize(text);
+    let city = words.strip_prefix(&["moje", "mesto", "je"].map(String::from)[..])?;
+    (1..=4)
+        .contains(&city.len())
+        .then(|| Local::Do(Action::SetCity(original(text, city.len()))))
 }
 
 /// Konec věty od slova `from` v původním znění, s háčky a velkými písmeny.
@@ -864,6 +963,28 @@ mod tests {
         ] {
             assert_eq!(find(text), "None", "{text}");
         }
+    }
+
+    #[test]
+    fn the_day_is_planned_locally() {
+        let (tools, fake) = fake_tools("den");
+        let run = |t: &str| match find(t, &tools) {
+            Some(Local::Do(action)) => tools.run(&action).unwrap(),
+            Some(Local::Say(answer)) => answer,
+            other => panic!("{t}: {other:?}"),
+        };
+        assert!(run("Jaké bude počasí?").contains("moje město je"));
+        assert!(fake.0.lock().unwrap().is_empty());
+        assert!(run("Moje město je Ústí nad Labem.").contains("Ústí nad Labem"));
+        assert!(run("Jaké bude zítra počasí?").contains("Ústí nad Labem: zítra"));
+        assert!(run("Přidej úkol zavolat účetní Janě.").contains("zavolat účetní Janě"));
+        let day = run("Co mě dnes čeká?");
+        assert!(
+            day.contains("zavolat účetní Janě") && day.contains("zataženo"),
+            "{day}"
+        );
+        assert!(run("Odškrtni účetní").contains("prázdný"));
+        assert!(run("Kdo má dnes svátek?").starts_with("Dnes"));
     }
 
     #[test]

@@ -127,6 +127,16 @@ impl Reminders {
         self.last.lock().unwrap().clone()
     }
 
+    /// Co připadá na dnešek, s hodinou.
+    pub fn today(&self, now: Now) -> Vec<String> {
+        let day = now.stamp().div_euclid(crate::clock::DAY);
+        let list = self.list.lock().unwrap();
+        list.iter()
+            .filter(|r| r.at().div_euclid(crate::clock::DAY) == day)
+            .map(|r| format!("v {} {}", Now::from_stamp(r.at()).time(), r.text))
+            .collect()
+    }
+
     pub fn spoken(&self, now: Now) -> String {
         let list = self.list.lock().unwrap();
         if list.is_empty() {

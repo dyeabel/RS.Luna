@@ -1,0 +1,254 @@
+//! Práce s textem ve schránce nebo označeným v okně: shrnout, přeložit, opravit.
+
+use crate::matcher::{is_negated, normalize};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Outcome {
+    /// Přečíst text tak, jak je.
+    Read,
+    /// Odpověď nahlas.
+    Say,
+    /// Nový text zpátky do schránky.
+    Replace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Job {
+    /// Text se nejdřív zkopíruje z označení v okně vepředu.
+    pub selection: bool,
+    pub outcome: Outcome,
+}
+
+impl Job {
+    /// Kolik znaků zvládne místní model. Výsledek překladu je stejně dlouhý jako vstup
+    /// a obojí se musí vejít do jeho paměti.
+    pub fn limit(self) -> usize {
+        match self.outcome {
+            Outcome::Replace => 3500,
+            Outcome::Say => 7000,
+            Outcome::Read => 1500,
+        }
+    }
+}
+
+/// `fresh` = v rozhovoru zatím nic nezaznělo, takže „shrň to“ nemůže mluvit o odpovědi.
+pub fn job(text: &str, fresh: bool) -> Option<Job> {
+    let words = normalize(text);
+    if words.len() > 25 || is_negated(text) {
+        return None;
+    }
+    let starts = |list: &[&str]| words.iter().any(|w| list.iter().any(|s| w.starts_with(s)));
+    let selection = starts(&["oznacen", "vibran"]);
+    let named = selection || starts(&["schrank", "schranc", "zkopirov"]);
+    let bare = fresh && words.len() <= 6 && words.iter().any(|w| w == "to" || w == "tohle");
+    if !named && !bare {
+        return None;
+    }
+    let outcome = if starts(&[
+        "preloz", "prelozi", "oprav", "uprav", "prepis", "zkrat", "vilepsi",
+    ]) || (named && starts(&["odpove", "odepis", "formaln", "zdvoril"]))
+    {
+        Outcome::Replace
+    } else if starts(&["shrn", "visvetl"]) || (named && starts(&["cem", "znamen", "rika"])) {
+        Outcome::Say
+    } else if named && starts(&["prect", "co"]) && words.len() <= 7 {
+        Outcome::Read
+    } else {
+        return None;
+    };
+    Some(Job { selection, outcome })
+}
+
+#[cfg(windows)]
+mod win {
+    use std::{ptr, thread::sleep, time::Duration};
+
+    use anyhow::{Result, bail, ensure};
+    use windows_sys::{
+        Win32::{
+            Foundation::GlobalFree,
+            System::{
+                DataExchange::{
+                    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+                    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
+                    SetClipboardData,
+                },
+                Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
+            },
+            UI::Input::KeyboardAndMouse::VK_CONTROL,
+        },
+        w,
+    };
+
+    /// Text ve formátu UTF-16.
+    const TEXT: u32 = 13;
+
+    struct Open;
+
+    impl Open {
+        fn new() -> Result<Self> {
+            // Schránku může mít na okamžik otevřenou jiný program.
+            for _ in 0..10 {
+                // SAFETY: bez okna patří otevření tomuto vláknu, zavře ho `drop`.
+                if unsafe { OpenClipboard(ptr::null_mut()) } != 0 {
+                    return Ok(Self);
+                }
+                sleep(Duration::from_millis(30));
+            }
+            bail!("schránku teď používá jiný program")
+        }
+    }
+
+    impl Drop for Open {
+        fn drop(&mut self) {
+            // SAFETY: otevřelo ji toto vlákno.
+            unsafe { CloseClipboard() };
+        }
+    }
+
+    /// Prázdný text, když ve schránce žádný není.
+    pub fn read() -> Result<String> {
+        let _open = Open::new()?;
+        // Správci hesel tak značí, co nemají jiné programy číst.
+        for name in [
+            w!("ExcludeClipboardContentFromMonitorProcessing"),
+            w!("Clipboard Viewer Ignore"),
+        ] {
+            // SAFETY: jméno je řetězec ukončený nulou.
+            let hidden = unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(name)) };
+            ensure!(
+                hidden == 0,
+                "ve schránce je heslo nebo jiný chráněný údaj, ten nečtu"
+            );
+        }
+        // SAFETY: paměť patří schránce a je platná, dokud je otevřená. Čte se nejvýš
+        // její skutečná velikost.
+        unsafe {
+            let handle = GetClipboardData(TEXT);
+            if handle.is_null() {
+                return Ok(String::new());
+            }
+            let data = GlobalLock(handle).cast::<u16>();
+            if data.is_null() {
+                return Ok(String::new());
+            }
+            let all = std::slice::from_raw_parts(data, GlobalSize(handle) / 2);
+            let end = all.iter().position(|c| *c == 0).unwrap_or(all.len());
+            let text = String::from_utf16_lossy(&all[..end]);
+            GlobalUnlock(handle);
+            Ok(text)
+        }
+    }
+
+    pub fn write(text: &str) -> Result<()> {
+        let data: Vec<u16> = text
+            .replace("\r\n", "\n")
+            .replace('\n', "\r\n")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let _open = Open::new()?;
+        // SAFETY: přidělená paměť má velikost dat a po úspěchu patří schránce.
+        unsafe {
+            let memory = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2);
+            ensure!(!memory.is_null(), "na text nezbyla paměť");
+            let target = GlobalLock(memory).cast::<u16>();
+            if target.is_null() {
+                GlobalFree(memory);
+                bail!("na text nezbyla paměť");
+            }
+            ptr::copy_nonoverlapping(data.as_ptr(), target, data.len());
+            GlobalUnlock(memory);
+            EmptyClipboard();
+            if SetClipboardData(TEXT, memory).is_null() {
+                GlobalFree(memory);
+                bail!("do schránky se nepodařilo zapsat");
+            }
+        }
+        Ok(())
+    }
+
+    /// Zkopíruje, co je v okně vepředu označené.
+    pub fn copy_selection() -> Result<()> {
+        // SAFETY: bez parametrů.
+        let number = || unsafe { GetClipboardSequenceNumber() };
+        let before = number();
+        crate::window::press(&[VK_CONTROL, u16::from(b'C')]);
+        for _ in 0..20 {
+            sleep(Duration::from_millis(40));
+            if number() != before {
+                // Program může zapisovat ve víc krocích.
+                sleep(Duration::from_millis(60));
+                return Ok(());
+            }
+        }
+        bail!("v okně vepředu není nic označené")
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use windows_sys::Win32::System::StationsAndDesktops::{
+            CreateWindowStationW, SetProcessWindowStation,
+        };
+
+        use super::*;
+
+        /// Schránka patří stanici oken. S vlastní stanicí se té uživatelovy nedotkne,
+        /// platí ale pro celý proces, takže se test pouští samostatně.
+        #[test]
+        #[ignore = "přepíná stanici oken celého procesu"]
+        fn text_survives_the_clipboard() {
+            // SAFETY: stanice beze jména a s výchozími právy, platí do konce procesu.
+            unsafe {
+                let station = CreateWindowStationW(ptr::null(), 0, 0x37F, ptr::null());
+                assert!(!station.is_null());
+                assert!(SetProcessWindowStation(station) != 0);
+            }
+            assert_eq!(read().unwrap(), "");
+            write("Žluťoučký kůň\nněco €").unwrap();
+            assert_eq!(read().unwrap(), "Žluťoučký kůň\r\nněco €");
+        }
+    }
+}
+
+#[cfg(windows)]
+pub use win::{copy_selection, read, write};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_about_the_clipboard_are_recognized() {
+        let find = |t: &str, fresh| job(t, fresh).map(|j| (j.selection, j.outcome));
+        let read = Some((false, Outcome::Read));
+        let say = Some((false, Outcome::Say));
+        let replace = Some((false, Outcome::Replace));
+        for (text, want) in [
+            ("Přečti mi schránku.", read),
+            ("Co mám ve schránce?", read),
+            ("Shrň mi, co jsem zkopíroval", say),
+            ("O čem je ten text ve schránce", say),
+            ("Přelož text ve schránce do angličtiny", replace),
+            (
+                "Oprav chyby v označeném textu",
+                Some((true, Outcome::Replace)),
+            ),
+            ("Vysvětli mi označený text", Some((true, Outcome::Say))),
+            (
+                "Napiš zdvořilou odpověď na zprávu, co mám ve schránce",
+                replace,
+            ),
+            ("Neopravuj ten text ve schránce", None),
+            ("Shrň mi druhou světovou válku", None),
+            ("Kolik stojí schránka na dopisy", None),
+        ] {
+            assert_eq!(find(text, false), want, "{text}");
+        }
+        // „To“ je schránka, jen když nemůže jít o předchozí odpověď.
+        assert_eq!(find("Přelož to do angličtiny", true), replace);
+        assert_eq!(find("Přelož to do angličtiny", false), None);
+        assert_eq!(find("Shrň to", true), say);
+        assert_eq!(find("Zesil to", true), None);
+    }
+}

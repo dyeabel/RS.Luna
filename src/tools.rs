@@ -15,6 +15,7 @@ use crate::{
     apps::{self, App},
     clock::{DAY, Now},
     closing::Closed,
+    day,
     db::Db,
     device::Device,
     knowledge::Knowledge,
@@ -26,6 +27,7 @@ use crate::{
     reminders::Reminders,
     screen::{self, Found, Kind, View},
     shell,
+    tasks::Tasks,
     timers::Timers,
     when::Repeat,
 };
@@ -135,6 +137,9 @@ pub enum Action {
     Screen(Screen),
     /// Přečíst Claudovi okno vepředu.
     ReadScreen,
+    /// Text ze schránky pro Clauda.
+    ReadClipboard,
+    Copy(String),
     /// Přečíst uživateli text z okna vepředu.
     ReadAloud,
     Click(Target),
@@ -168,6 +173,18 @@ pub enum Action {
     SpeakNotes,
     /// Vrátí poznámky modelu.
     ReadNotes,
+    AddTask(String),
+    TaskDone(String),
+    SpeakTasks,
+    /// Bez města platí to z nastavení.
+    Weather {
+        city: Option<String>,
+        tomorrow: bool,
+    },
+    /// Město pro předpověď.
+    SetCity(String),
+    /// Ranní přehled.
+    Today,
     Remind {
         /// Místní čas, viz [`Now::stamp`].
         at: i64,
@@ -209,6 +226,7 @@ impl Action {
                 | Self::SearchLog { .. }
                 | Self::SearchMemory(_)
                 | Self::ReadNotes
+                | Self::ReadClipboard
                 | Self::ComputerInfo
         )
     }
@@ -232,6 +250,9 @@ impl Action {
                 | Self::Computer(_)
                 | Self::SpeakNotes
                 | Self::SpeakReminders
+                | Self::SpeakTasks
+                | Self::Weather { .. }
+                | Self::Today
                 | Self::TimerStatus
                 | Self::CancelTimers
                 | Self::Power(_)
@@ -317,6 +338,14 @@ struct WriteInput {
 #[derive(Deserialize, JsonSchema)]
 struct PageKeyInput {
     key: PageKey,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct WeatherInput {
+    /// Město v 1. pádě, vynech pro město uživatele
+    city: Option<String>,
+    /// Zítra místo dneška
+    tomorrow: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -424,6 +453,12 @@ pub fn definitions() -> Vec<BetaTool> {
             .description("Přepne na okno aplikace, zmenší ho, zvětší nebo dá na půlku obrazovky."),
         BetaTool::for_type::<ScreenInput>("screen")
             .description("Ukáže plochu, zamkne počítač nebo uloží snímek obrazovky."),
+        BetaTool::for_type::<EmptyInput>("read_clipboard").description(
+            "Vrátí text ze schránky. Jen když uživatel mluví o schránce, zkopírovaném nebo označeném textu, případně o „tom“, co v rozhovoru není.",
+        ),
+        BetaTool::for_type::<NoteInput>("write_clipboard").description(
+            "Uloží hotový text do schránky, aby ho uživatel mohl vložit. Pro překlad, opravu a napsaný text; nahlas pak řekni jen, že je ve schránce.",
+        ),
         BetaTool::for_type::<EmptyInput>("read_screen").description(
             "Přečte okno, které má uživatel vepředu, třeba webovou stránku: text, odkazy, tlačítka \
              a pole s čísly. Použij, když se přání týká toho, co má na obrazovce. Stránku, která \
@@ -462,6 +497,10 @@ pub fn definitions() -> Vec<BetaTool> {
             "Po uplynutí doby uživatele upozorní. Žádnou jinou akci odložit neumí.",
         ),
         BetaTool::for_type::<NoteInput>("add_note").description("Přidá poznámku do poznámek uživatele."),
+        BetaTool::for_type::<WeatherInput>("weather").description("Předpověď počasí na dnešek nebo zítřek."),
+        BetaTool::for_type::<NoteInput>("add_task").description("Přidá uživateli úkol."),
+        BetaTool::for_type::<NoteInput>("task_done").description("Odškrtne úkol podle slov z jeho textu."),
+        BetaTool::for_type::<EmptyInput>("list_tasks").description("Vrátí nesplněné úkoly."),
         BetaTool::for_type::<EmptyInput>("read_notes")
             .description("Vrátí posledních 30 poznámek uživatele s datem."),
         BetaTool::for_type::<ReminderInput>("set_reminder").description(
@@ -513,6 +552,8 @@ impl Action {
             }
             "screen" => Self::Screen(parse::<ScreenInput>(input)?.what),
             "read_screen" => Self::ReadScreen,
+            "read_clipboard" => Self::ReadClipboard,
+            "write_clipboard" => Self::Copy(parse::<NoteInput>(input)?.text),
             "click" => Self::Click(Target::Number(parse::<ClickInput>(input)?.number)),
             "type_text" => {
                 let WriteInput {
@@ -585,6 +626,16 @@ impl Action {
                     },
                 }
             }
+            "weather" => {
+                let WeatherInput { city, tomorrow } = parse(input)?;
+                Self::Weather {
+                    city: city.filter(|c| !c.trim().is_empty()),
+                    tomorrow,
+                }
+            }
+            "add_task" => Self::AddTask(parse::<NoteInput>(input)?.text),
+            "task_done" => Self::TaskDone(parse::<NoteInput>(input)?.text),
+            "list_tasks" => Self::SpeakTasks,
             "list_reminders" => Self::SpeakReminders,
             "cancel_reminder" => {
                 let text = parse::<CancelReminderInput>(input)?.text;
@@ -645,12 +696,18 @@ fn check_url(url: &str) -> Result<()> {
 pub const NOT_SAVED: &str =
     "V anonymním režimu si nic neukládám. Nejdřív řekněte konec anonymního režimu.";
 
+/// Delší text by Claudovi jen prodražil dotaz.
+const CLIPBOARD_MAX: usize = 40_000;
+const NO_CITY: &str = "Nevím, pro které město. Řekněte třeba „moje město je Brno“. \
+     Název pak posílám jen předpovědi počasí Open-Meteo.";
+
 pub struct Tools {
     device: Box<dyn Device>,
     pub memory: Memory,
     pub notes: Notes,
     pub timers: Timers,
     pub reminders: Reminders,
+    pub tasks: Tasks,
     pub learned: Learned,
     pub knowledge: Knowledge,
     pub db: Db,
@@ -672,6 +729,7 @@ impl Tools {
             notes,
             timers: Timers::open(db.clone())?,
             reminders: Reminders::open(db.clone())?,
+            tasks: Tasks::open(db.clone())?,
             learned: Learned::open(db.clone())?,
             knowledge: Knowledge::open(db.clone())?,
             db,
@@ -801,6 +859,14 @@ impl Tools {
         policy::judge(action, app.as_ref(), untrusted)
     }
 
+    pub fn copied(&self, selection: bool) -> Result<String> {
+        self.device.copied(selection)
+    }
+
+    pub fn copy(&self, text: &str) -> Result<()> {
+        self.device.copy(text)
+    }
+
     pub fn front_app(&self) -> Result<String> {
         self.device.front_app()
     }
@@ -915,6 +981,8 @@ impl Tools {
             // Obsah obrazovky a psaný text do záznamu nepatří.
             (
                 Action::ReadScreen
+                | Action::ReadClipboard
+                | Action::Copy(_)
                 | Action::ReadAloud
                 | Action::Click(_)
                 | Action::Write { .. }
@@ -932,19 +1000,57 @@ impl Tools {
         result
     }
 
+    fn today(&self, now: Now) -> String {
+        let hello = match now.hour {
+            4..=9 => "Dobré ráno.",
+            18.. => "Dobrý večer.",
+            _ => "Dobrý den.",
+        };
+        let mut out = format!("{hello} Je {}", now.date());
+        if let Some(name) = day::name_day(now) {
+            out += &format!(", {name}");
+        }
+        if let Some(day) = day::holiday(now) {
+            out += &format!(", a je {day}");
+        }
+        out += ".";
+        let city = self.db.store().get().mesto;
+        // Bez internetu se přehled obejde bez počasí.
+        if !city.trim().is_empty()
+            && let Ok(weather) = self.device.weather(&city, false)
+        {
+            out += &format!(" {}", weather.spoken(false));
+        }
+        let today = self.reminders.today(now);
+        out += &match today.len() {
+            0 => " Dnes nemáte žádnou připomínku.".to_string(),
+            _ => format!(" Dnes: {}.", today.join("; ")),
+        };
+        if self.tasks.count() > 0 {
+            out += &format!(" {}", self.tasks.spoken());
+        }
+        out
+    }
+
     fn screen_note(&self, action: &Action) -> String {
         match action {
             Action::Click(Target::Named(name)) => format!("Kliknuto na „{name}“."),
             Action::Click(_) => "Kliknuto na obrazovce.".into(),
             Action::Write { .. } => "Napsán text do okna.".into(),
             Action::PressKey(key) => format!("Klávesa v okně: {key:?}."),
+            Action::ReadClipboard => "Claude dostal text ze schránky.".into(),
+            Action::Copy(_) => "Text dán do schránky.".into(),
             _ => "Přečtena obrazovka.".into(),
         }
     }
 
     fn perform(&self, action: &Action) -> Result<String> {
         Ok(match action {
-            Action::Remember(..) | Action::Note(_) | Action::Remind { .. }
+            Action::Remember(..)
+            | Action::Note(_)
+            | Action::Remind { .. }
+            | Action::AddTask(_)
+            | Action::SetCity(_)
                 if self.db.is_anonymous() =>
             {
                 NOT_SAVED.into()
@@ -1005,6 +1111,15 @@ impl Tools {
                     Screen::Screenshot => "Snímek je v obrázcích, ve složce snímků obrazovky.",
                 }
                 .into()
+            }
+            Action::ReadClipboard => {
+                let text = self.device.copied(false)?;
+                ensure!(!text.trim().is_empty(), "ve schránce není text");
+                text.chars().take(CLIPBOARD_MAX).collect()
+            }
+            Action::Copy(text) => {
+                self.device.copy(text)?;
+                "Máte to ve schránce.".into()
             }
             Action::ReadScreen => {
                 screen::check_app(&self.device.front_app()?, true)?;
@@ -1121,6 +1236,30 @@ impl Tools {
             Action::Remind { at, text, repeat } => {
                 self.reminders.add(*at, text, *repeat, Now::local())?
             }
+            Action::AddTask(text) => self.tasks.add(text)?,
+            Action::TaskDone(text) => self.tasks.done(text)?,
+            Action::SpeakTasks => self.tasks.spoken(),
+            Action::Weather { city, tomorrow } => {
+                let home = self.db.store().get().mesto;
+                let city = city.clone().unwrap_or(home);
+                if city.trim().is_empty() {
+                    return Ok(NO_CITY.into());
+                }
+                self.device.weather(&city, *tomorrow)?.spoken(*tomorrow)
+            }
+            Action::SetCity(city) => {
+                // Uloží se název, který služba opravdu zná.
+                let found = self.device.weather(city, false)?;
+                self.db
+                    .store()
+                    .change(|s| s.mesto.clone_from(&found.place))?;
+                format!(
+                    "Počasí budu hlásit pro {}. {}",
+                    found.place,
+                    found.spoken(false)
+                )
+            }
+            Action::Today => self.today(Now::local()),
             Action::SpeakReminders => self.reminders.spoken(Now::local()),
             // „Je jich víc“ není porucha, uživatel to má slyšet.
             Action::CancelReminder(text) => self
@@ -1245,9 +1384,14 @@ pub mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::day::Weather;
 
     #[derive(Clone, Default)]
-    pub struct Fake(pub Arc<Mutex<Vec<String>>>, pub Arc<Mutex<View>>);
+    pub struct Fake(
+        pub Arc<Mutex<Vec<String>>>,
+        pub Arc<Mutex<View>>,
+        pub Arc<Mutex<String>>,
+    );
 
     impl Fake {
         fn log(&self, what: String) -> Result<()> {
@@ -1300,6 +1444,26 @@ pub mod tests {
         }
         fn open_place(&self, target: &str) -> Result<()> {
             self.log(format!("place {target}"))
+        }
+        fn copied(&self, selection: bool) -> Result<String> {
+            self.log(format!("copied {selection}"))?;
+            Ok(self.2.lock().unwrap().clone())
+        }
+        fn copy(&self, text: &str) -> Result<()> {
+            *self.2.lock().unwrap() = text.into();
+            self.log("copy".into())
+        }
+        fn weather(&self, city: &str, tomorrow: bool) -> Result<Weather> {
+            self.log(format!("weather {city} {tomorrow}"))?;
+            Ok(Weather {
+                place: city.into(),
+                now: None,
+                low: 0.0,
+                high: 5.0,
+                code: 3,
+                rain: None,
+                wind: 0.0,
+            })
         }
         fn front_app(&self) -> Result<String> {
             Ok(self.1.lock().unwrap().app.clone())

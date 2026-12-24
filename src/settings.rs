@@ -69,6 +69,7 @@ pub struct Settings {
     pub hud_umisteni: Corner,
     pub hud_velikost: f32,
     pub osloveni: String,
+    pub mesto: String,
     pub model: String,
     pub limit_mesicne: f64,
     pub uceni: bool,
@@ -100,6 +101,7 @@ impl Default for Settings {
             hud_umisteni: Corner::VpravoDole,
             hud_velikost: 1.0,
             osloveni: "pane".into(),
+            mesto: String::new(),
             model: "claude-opus-5-6".into(),
             limit_mesicne: 20.0,
             uceni: true,
@@ -162,6 +164,7 @@ impl Settings {
             s.osloveni.chars().count() <= 40,
             "osloveni je příliš dlouhé"
         );
+        ensure!(s.mesto.chars().count() <= 60, "mesto je příliš dlouhé");
         Ok(s)
     }
 
@@ -219,6 +222,8 @@ hud_velikost = {:?}
 
 # Jak vás má Jarvis oslovovat; prázdné znamená bez oslovení (platí od nové konverzace)
 osloveni = {}
+# Město pro předpověď počasí. Posílá se službě Open-Meteo, prázdné = počasí nehlásit
+mesto = {}
 # Model Claude (platí od nové konverzace)
 model = {}
 # Nejvyšší útrata za Claude v dolarech za měsíc, 0 = bez limitu
@@ -259,6 +264,7 @@ herni_povely = {}
             text(self.hud_umisteni.id()),
             self.hud_velikost,
             text(&self.osloveni),
+            text(&self.mesto),
             text(&self.model),
             self.limit_mesicne,
             self.uceni,

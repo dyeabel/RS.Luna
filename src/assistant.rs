@@ -15,6 +15,7 @@ use tokio::{
 
 use crate::{
     brain::{Brain, CONFIRM_TIMEOUT, Event, sentences},
+    clipboard::{self, Job, Outcome},
     clock::Now,
     db,
     games::{Games, Reply},
@@ -661,6 +662,10 @@ impl Assistant {
                 self.finish(&spent);
             }
             Local::Say(answer) => self.finish(&answer),
+            Local::Private { said, note } => {
+                self.tools.db.record("Jarvis", &note);
+                self.announce_as(&said, note);
+            }
             Local::AskWhen { question, sentence } => {
                 self.unfinished = Some((sentence, Instant::now()));
                 self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
@@ -781,6 +786,8 @@ impl Assistant {
 
     async fn execute(&mut self, actions: Vec<Action>) {
         let tools = Arc::clone(&self.tools);
+        // Obsah okna uživatel Claudovi ukázat nedovolil.
+        let private = actions.contains(&Action::ReadAloud);
         let done = tokio::task::spawn_blocking(move || {
             let mut said = Vec::new();
             for action in &actions {
@@ -794,6 +801,9 @@ impl Assistant {
         });
         // Zápis udělaly už nástroje.
         match done.await {
+            Ok((said, None)) if private => {
+                self.announce_as(&said.join(" "), "(přečetl jsem nahlas obsah okna)".into());
+            }
             Ok((said, None)) => self.announce(&said.join(" ")),
             Ok((said, Some(problem))) => {
                 self.fail(&problem);
@@ -858,9 +868,13 @@ impl Assistant {
     }
 
     fn announce(&mut self, text: &str) {
+        self.announce_as(text, text.into());
+    }
+
+    fn announce_as(&mut self, text: &str, remembered: String) {
         // I místní povel patří do rozhovoru, další věta na něj může navazovat.
         if !self.asked.is_empty() {
-            self.remember(text.into(), false);
+            self.remember(remembered, false);
         }
         self.say(text);
         self.hud.set(State::Done, text);
@@ -937,6 +951,9 @@ async fn decide(
         let nothing = Local::Say("Dobře, nechám to být.".into());
         return Ok(vec![Event::Local(nothing)]);
     }
+    if let Some(job) = clipboard::job(text, talk.history.is_empty()) {
+        return on_text(router, tools, text, job).await;
+    }
     if let Some((phrase, rest)) = learned::lesson(text) {
         return teach(router, tools, talk, phrase, &rest).await;
     }
@@ -984,6 +1001,65 @@ async fn decide(
         }
         Verdict::Claude(why) => Err(why),
     }
+}
+
+/// „Přelož text ve schránce do angličtiny“
+async fn on_text(
+    router: &Router,
+    tools: &Arc<Tools>,
+    order: &str,
+    job: Job,
+) -> Result<Vec<Event>, &'static str> {
+    let answer = |said: String, note: &str| {
+        let note = format!("({note})");
+        Ok(vec![Event::Local(Local::Private { said, note })])
+    };
+    let device = Arc::clone(tools);
+    let copied = tokio::task::spawn_blocking(move || device.copied(job.selection));
+    let text = match copied.await {
+        Ok(Ok(text)) if text.trim().is_empty() => {
+            return answer(
+                "Ve schránce není žádný text.".into(),
+                "schránka byla prázdná",
+            );
+        }
+        Ok(Ok(text)) => text,
+        Ok(Err(e)) => {
+            return answer(
+                format!("Nejde to: {e:#}."),
+                "schránku se nepodařilo přečíst",
+            );
+        }
+        Err(_) => return Err("schránku se nepodařilo přečíst"),
+    };
+    let length = text.chars().count();
+    if job.outcome == Outcome::Read {
+        let mut said: String = text.chars().take(job.limit()).collect();
+        if length > job.limit() {
+            said += "… Dál už je to dlouhé.";
+        }
+        return answer(said, "přečetl jsem nahlas text ze schránky");
+    }
+    if length > job.limit() {
+        return Err("text ve schránce je na místní model dlouhý");
+    }
+    let Some(done) = router.rework(order, &text).await else {
+        return Err("místní model text nezpracoval");
+    };
+    if job.outcome == Outcome::Say {
+        return answer(done, "řekl jsem, co je v textu ze schránky");
+    }
+    let (device, copy) = (Arc::clone(tools), done.clone());
+    match tokio::task::spawn_blocking(move || device.copy(&copy)).await {
+        Ok(Ok(())) => {}
+        _ => return Err("výsledek se nepodařilo dát do schránky"),
+    }
+    let said = if done.chars().count() <= 150 {
+        format!("{done} Máte to ve schránce.")
+    } else {
+        "Hotovo, výsledek máte ve schránce.".into()
+    };
+    answer(said, "upravil jsem text ve schránce")
 }
 
 /// „Když řeknu pracovní režim, otevři Outlook a ztlum zvuk“
@@ -1074,6 +1150,32 @@ pub fn read_voice(hex: Hex, store: Store, ear: Ear, tx: mpsc::UnboundedSender<In
             },
         );
     });
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::*;
+    use crate::{router::tests::fake_talker, settings::Store, tools::tests::fake_tools};
+
+    #[tokio::test]
+    async fn text_is_reworked_by_the_local_model() {
+        let (tools, fake) = fake_tools("schranka");
+        let tools = Arc::new(tools);
+        *fake.2.lock().unwrap() = "Dobry den, posilam fakturu.".into();
+        let router = Router::connected(
+            Store::in_memory(),
+            fake_talker("", "Dobrý den, posílám fakturu."),
+        );
+        let run = async |text: &str| decide(&router, &tools, text, &Talk::default()).await;
+        let done = run("oprav text ve schránce").await.unwrap();
+        assert!(
+            matches!(&done[..], [Event::Local(Local::Private { said, note })]
+                if said.contains("posílám") && !note.contains("fakturu"))
+        );
+        assert_eq!(*fake.2.lock().unwrap(), "Dobrý den, posílám fakturu.");
+        *fake.2.lock().unwrap() = "a".repeat(9000);
+        assert!(run("shrň schránku").await.is_err());
+    }
 }
 
 #[cfg(test)]
@@ -1259,10 +1361,11 @@ mod tests {
         s.api.push_message_stream(forget());
         s.say("zapomeň na psa");
         s.wait_for(State::Confirm).await;
-        s.api.push_message_stream(BetaMessage::mock("Je zataženo."));
-        s.say("jak je venku");
+        s.api
+            .push_message_stream(BetaMessage::mock("Nic zvláštního."));
+        s.say("jaké jsou dnes zprávy");
         s.wait_for(State::Done).await;
-        assert_eq!(s.hud.text(), "Je zataženo.");
+        assert_eq!(s.hud.text(), "Nic zvláštního.");
         assert_eq!(s.tools.memory.facts().unwrap().len(), 1);
         s.end().await;
     }
@@ -1527,6 +1630,34 @@ mod tests {
         assert_eq!(s.fake.0.lock().unwrap().len(), 3);
         let sent = s.api.requests()[5].json().to_string();
         assert!(sent.contains("Pračky předem plněné") && !sent.contains("tajne"));
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn what_was_read_stays_here() {
+        let s = start("soukrome");
+        *s.fake.1.lock().unwrap() = crate::screen::sample();
+        s.say("přečti mi stránku");
+        s.wait_for_text("Vybrali").await;
+        *s.fake.2.lock().unwrap() = "tajná smlouva".into();
+        s.say("přečti mi schránku");
+        s.wait_for_text("tajná smlouva").await;
+        // Bez místního modelu by text zpracoval Claude, na to se musí zeptat.
+        s.api
+            .push_message_stream(BetaMessage::mock([BetaToolUseBlockParam::builder()
+                .id("toolu_1")
+                .name("read_clipboard")
+                .input(json!({}))
+                .build()]));
+        s.api.push_message_stream(BetaMessage::mock("Dobře."));
+        s.say("shrň mi text ve schránce");
+        s.wait_for_shown("pošlu Claudovi text ze schránky").await;
+        s.say("ne");
+        s.wait_for_text("Dobře").await;
+        for request in s.api.requests() {
+            let sent = request.json().to_string();
+            assert!(!sent.contains("tajná smlouva") && !sent.contains("nejlepší spotřebiče"));
+        }
         s.end().await;
     }
 

@@ -13,7 +13,7 @@ otevři ten excel s rozpočtem na dovolenou	soubor	rozpoc
 najdi mi dokument o reklamaci pračky	soubor	reklamac
 vygoogluj mi otevírací dobu ikea brno	hledej	ikea brno
 najdi na googlu jak vyčistit klávesnici	hledej	klavesnic
-jaké bude zítra počasí	claude	
+jaké bude zítra počasí	pocasi	true	
 najdi mi levné letenky do říma a porovnej je	claude	
 proč se mi zamyká obrazovka	claude	
 smaž všechno ve stažených	claude	

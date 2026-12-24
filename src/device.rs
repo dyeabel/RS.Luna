@@ -5,6 +5,7 @@ use anyhow::Result;
 use crate::{
     apps::App,
     closing::Closed,
+    day::Weather,
     screen::View,
     tools::{MediaKey, PageKey, Place, Power, Screen, Volume},
 };
@@ -29,6 +30,10 @@ pub trait Device: Send + Sync {
     fn screen(&self, what: Screen) -> Result<()>;
     /// Hlasitost jedné aplikace. `None`, když zrovna nehraje.
     fn app_volume(&self, app: &str, change: Volume) -> Result<Option<u8>>;
+    fn weather(&self, city: &str, tomorrow: bool) -> Result<Weather>;
+    /// Text ze schránky, případně nejdřív zkopírovaný z označení v okně vepředu.
+    fn copied(&self, selection: bool) -> Result<String>;
+    fn copy(&self, text: &str) -> Result<()>;
     /// Jméno programu v okně vepředu.
     fn front_app(&self) -> Result<String>;
     /// Obsah okna vepředu. `settle`: počkat, až se po předchozí akci ustálí.
@@ -217,6 +222,24 @@ mod win {
                 }
             }
             Ok(result)
+        }
+
+        fn copied(&self, selection: bool) -> Result<String> {
+            if selection {
+                // V příkazové řádce by Ctrl+C přerušilo běžící program.
+                crate::screen::check_app(&self.front_app()?, false)?;
+                crate::clipboard::copy_selection()?;
+            }
+            crate::clipboard::read()
+        }
+
+        fn copy(&self, text: &str) -> Result<()> {
+            crate::clipboard::write(text)
+        }
+
+        fn weather(&self, city: &str, tomorrow: bool) -> Result<Weather> {
+            // Akce běží na vlákně vedle hlavní smyčky, takže smí počkat.
+            tokio::runtime::Handle::try_current()?.block_on(crate::day::weather(city, tomorrow))
         }
 
         fn front_app(&self) -> Result<String> {

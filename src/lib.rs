@@ -10,9 +10,11 @@ pub mod assistant;
 pub mod autostart;
 pub mod brain;
 pub mod calc;
+pub mod clipboard;
 pub mod clock;
 #[cfg(windows)]
 pub mod closing;
+pub mod day;
 pub mod db;
 pub mod device;
 pub mod engine;
@@ -44,6 +46,7 @@ pub mod speech;
 pub mod spending;
 pub mod spoken;
 pub mod supertonic;
+pub mod tasks;
 pub mod timers;
 pub mod tools;
 #[cfg(windows)]

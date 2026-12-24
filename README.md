@@ -151,6 +151,9 @@ Po vyčerpání limitu fungují jen místní povely.
 | hlasitost jedné aplikace | „ztlum Spotify“, „zesil Chrome“ |
 | soukromí | „zapni anonymní režim“, „teď si nic neukládej“, „konec anonymního režimu“ |
 | počítač | „stav systému“, „kolik mám místa na disku“, „co mám otevřené“, „co mám za počítač“ |
+| schránka | „shrň mi text ve schránce“, „přelož označený text do angličtiny“, „oprav to“ |
+| den | „co mě dnes čeká“, „jaké bude počasí“, „kdo má zítra svátek“ |
+| úkoly | „přidej úkol zavolat účetní“, „jaké mám úkoly“, „odškrtni účetní“ |
 | časovač | „kolik zbývá“, „zruš časovač“ |
 | připomínky | „zítra v osm mi připomeň zubaře“, „jaké mám připomínky“, „zruš připomínku na zubaře“ |
 | co se dělo | „co jsme včera řešili“, „kdy jsem naposledy otevřel Spotify“ |
@@ -175,6 +178,18 @@ odkazy, tlačítka a pole, ne obrázky. Do prohlížeče není potřeba žádný
 - **S Claudem:** „shrň mi tuhle stránku“, „najdi tady nejlevnější pračku a dej ji do
   košíku“. Claude postupuje krok po kroku, nejvýš 25 kroků. Zastaví ho jakákoli věta.
 - **Neumí:** hry, mapy, obrázky, plátna (Figma) a okna spuštěná jako správce.
+
+### Práce s textem a přehled dne
+
+- **Text** ze schránky nebo označený v okně zpracuje místní model. Překlad, oprava
+  a přepis se vrátí do schránky, shrnutí zazní nahlas. „Oprav to“ a „shrň to“
+  znamenají schránku jen na začátku rozhovoru, jinak mluví o předchozí odpovědi.
+  Text delší než asi 3500 znaků (shrnutí 7000) může po souhlasu převzít Claude.
+- Co správce hesel označil jako chráněné, Jarvis ze schránky nečte.
+- **Počasí** potřebuje město: „moje město je Brno“. Název a poloha města odchází službě
+  [Open-Meteo](https://open-meteo.com) (data CC BY 4.0, zdarma pro osobní použití).
+- **„Co mě dnes čeká“** nebo „dobré ráno“ řekne datum, svátek, počasí, připomínky a úkoly.
+  Jména v kalendáři jsou z Wikipedie, nejde o úřední seznam.
 
 ### Claude pomůže a předá zpět
 
@@ -254,6 +269,7 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | hlasitost nad 80 %, mazání z paměti, všech připomínek a záznamu | upozorní a čeká na „ano“ |
 | vypnutí, restart, odinstalace programu | upozorní a čeká na slovo **„potvrzuji“** nebo „udělej to“, „ano“ nestačí |
 | dokumenty a složky | otevře jen známé typy dokumentů, obrázků a médií, program ani skript ne; mazat a přejmenovávat neumí |
+| text ze schránky pro Clauda | zeptá se pokaždé |
 | obsah okna pro Clauda | zeptá se jednou za rozhovor a program; z prohlížeče jde jen stránka, ne adresa ani ostatní karty |
 | kliknutí na nákup, platbu, smazání | upozorní a čeká na slovo **„potvrzuji“** |
 | kliknutí na odeslání, souhlas, přihlášení | Claude se zeptá; když tlačítko celým jménem řeknete vy, klikne hned |

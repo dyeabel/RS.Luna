@@ -36,12 +36,15 @@ use crate::{
 
 const PROMPT: &str = include_str!("../model/zadani.txt");
 const ANSWER_PROMPT: &str = include_str!("../model/odpoved.txt");
+const TEXT_PROMPT: &str = include_str!("../model/text.txt");
 const FACTS_PROMPT: &str = include_str!("../model/fakta.txt");
 const GRAMMAR: &str = include_str!("../model/gramatika.gbnf");
 const LOAD_TIMEOUT: Duration = Duration::from_secs(90);
 /// Déle se na načítání nečeká a větu dostane Claude.
 const WAIT_FOR_LOAD: Duration = Duration::from_secs(20);
 const CHOICE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Překlad celé stránky trvá.
+const TEXT_TIMEOUT: Duration = Duration::from_secs(60);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(12);
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
@@ -346,6 +349,31 @@ impl Router {
         Ok(Some(self.complete(port, &body, ANSWER_TIMEOUT).await?.0))
     }
 
+    /// Zpracuje text podle pokynu. `None`, když na to místní model nestačí.
+    pub async fn rework(&self, order: &str, text: &str) -> Option<String> {
+        self.wake();
+        let port = self.ready_port().await?;
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": TEXT_PROMPT },
+                { "role": "user", "content": format!("{order}\n<text>\n{text}\n</text>") },
+            ],
+            "temperature": 0,
+            "max_tokens": 1800,
+            "id_slot": 1,
+        });
+        let done = self.complete(port, &body, TEXT_TIMEOUT).await;
+        *self.0.last_used.lock().unwrap() = Instant::now();
+        match done {
+            Ok((done, true)) if !done.trim().is_empty() => Some(done.trim().into()),
+            Ok(_) => None,
+            Err(e) => {
+                eprintln!("! místní model: {e:#}");
+                None
+            }
+        }
+    }
+
     async fn answer(&self, port: u16, text: &str, talk: &Talk) -> Result<Verdict> {
         let settings = self.0.store.get();
         let mut system = ANSWER_PROMPT.to_string();
@@ -499,10 +527,10 @@ impl Choice {
             "prepni" => window(Some(self.text), Place::Front),
             "zmensi" => window(None, Place::Minimized),
             "zvetsi" => window(None, Place::Maximized),
-            "plocha" => Action::Screen(Screen::Desktop),
-            "zamkni" if guard::has(heard, &["umlc", "ztlum", "ztis"]) => {
+            "zamkni" | "plocha" if guard::has(heard, &["umlc", "ztlum", "ztis"]) => {
                 Action::Volume(Volume::Mute)
             }
+            "plocha" => Action::Screen(Screen::Desktop),
             "zamkni" => Action::Screen(Screen::Lock),
             "snimek" => Action::Screen(Screen::Screenshot),
             "slozka" => Action::OpenFolder(crate::places::folder(&self.text)?.0.into()),
@@ -556,6 +584,25 @@ impl Choice {
                     label: heard.into(),
                 }
             }
+            // „Zapiš to“ bez zmínky o úkolech je poznámka.
+            "ukol"
+                if guard::has(heard, &["zapis", "poznam"])
+                    && !guard::has(heard, &["ukol", "seznam"]) =>
+            {
+                Action::Note(self.text)
+            }
+            "ukol" => Action::AddTask(self.text),
+            "ukoly_precti" => Action::SpeakTasks,
+            // Přehled umí jen dnešek.
+            "prehled_dne" if guard::has(heard, &["zitr", "vikend", "tiden", "tidn"]) => {
+                Action::SpeakReminders
+            }
+            "prehled_dne" => Action::Today,
+            "pocasi_dnes" | "pocasi_zitra" if guard::elsewhere(heard) => return None,
+            "pocasi_dnes" | "pocasi_zitra" => Action::Weather {
+                city: None,
+                tomorrow: self.akce == "pocasi_zitra",
+            },
             "poznamka" => Action::Note(self.text),
             "poznamky_precti" => Action::SpeakNotes,
             "zapamatuj" => Action::Remember(self.text, Vec::new()),

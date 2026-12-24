@@ -223,6 +223,23 @@ pub fn has(text: &str, starts: &[&str]) -> bool {
     })
 }
 
+/// Počasí jinde než doma nebo jindy než dnes a zítra: „o víkendu na Šumavě“.
+pub fn elsewhere(text: &str) -> bool {
+    const DAYS: [&str; 11] = [
+        "vikend", "tiden", "tidn", "pozitri", "pondel", "uter", "stred", "ctvrt", "patek", "sobot",
+        "nedel",
+    ];
+    let words = normalize(text);
+    words.iter().any(|w| DAYS.iter().any(|d| w.starts_with(d)))
+        || words.windows(2).any(|p| {
+            ["v", "ve", "na"].contains(&p[0].as_str())
+                && ![
+                    "sebe", "zitra", "zitrek", "dnes", "dnesek", "noci", "sobe", "to", "co", "me",
+                ]
+                .contains(&p[1].as_str())
+        })
+}
+
 /// „Uvolni mi místo“, „co zabírá místo“: samotné číslo o disku nepomůže.
 pub fn is_cleanup(text: &str) -> bool {
     normalize(text).iter().any(|w| {

@@ -572,7 +572,7 @@ def restart():
     time.sleep(2)
     adb("reboot")
     subprocess.run(["adb", "wait-for-device"], check=True, timeout=90)
-    pockej(lambda: b"1" in adb("shell", "getprop", "sys.boot_completed"), 60, "naběhnutí telefonu")
+    pockej(lambda: b"1" in adb("shell", "getprop", "sys.boot_completed"), 180, "naběhnutí telefonu")
     pockej(lambda: "po restartu" in oznameni(), 90, "oznámení po restartu")
     print("OK připomínka po restartu telefonu")
 

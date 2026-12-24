@@ -1374,7 +1374,7 @@ fn recognition(ui: &mut Ui, parts: &Parts, s: &mut Settings) {
             ui.label("Přečtěte nahlas, tak jak běžně mluvíte:");
             ui.label(RichText::new(wanted).size(20.0));
             if !now.trouble.is_empty() {
-                ui.label(RichText::new(now.trouble).color(WARN));
+                ui.label(RichText::new(&now.trouble).color(WARN));
             } else if now.silent() > Duration::from_secs(20) {
                 ui.label(RichText::new("Nic neslyším. Máte zapnutý správný mikrofon?").color(WARN));
             }

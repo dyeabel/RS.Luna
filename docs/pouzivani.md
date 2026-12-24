@@ -52,7 +52,7 @@ Naučená slova jsou vypsaná pod tlačítkem a každé jde zapomenout. Obyčejn
 
 Aby Luna uprostřed rozhovoru nereagovala na televizi nebo na někoho v místnosti, může se naučit
 váš hlas. Potřebuje k tomu [malý model](instalace.md#poznání-hlasu). V **Nastavení → Poznat můj
-hlas** dejte **Začít** a přečtěte šest vět. Pak platí:
+hlas** dejte **Začít** a přečtěte šest vět. Nadechnout se uprostřed věty nevadí. Pak platí:
 
 | Kdo mluví | „Luno, …“ | Bez oslovení | Souhlas („ano“, „potvrzuji“) |
 |---|---|---|---|

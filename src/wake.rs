@@ -29,6 +29,8 @@ use crate::{
 const FRAME: f32 = 0.03;
 /// Ticho, kterým promluva končí.
 const PAUSE: f32 = 0.7;
+/// Při čtení nahlas se člověk nadechne i uprostřed věty.
+const READING_PAUSE: f32 = 1.3;
 /// Po jakém tichu se promluva poprvé přepíše, kdy smí skončit povel, za kterým už nic
 /// nepřijde, a kdy jiný jasný povel.
 const GLANCE: f32 = 0.3;
@@ -755,6 +757,8 @@ pub struct Segmenter {
     loud: f32,
     silent: f32,
     active: bool,
+    /// Jak dlouhé ticho promluvu ukončí.
+    pause: f32,
     /// Brát jako „pšt“ i neobvyklé syčení.
     wide: bool,
     /// Nechat projít i krátký zvuk. Při doladění má uživatel vidět, že ho Luna slyšela.
@@ -772,6 +776,7 @@ impl Segmenter {
             loud: 0.0,
             silent: 0.0,
             active: false,
+            pause: PAUSE,
             wide: false,
             short: false,
         }
@@ -819,7 +824,7 @@ impl Segmenter {
         } else {
             self.silent += FRAME;
         }
-        if self.silent >= PAUSE || self.speech.len() as f32 > LONGEST * self.rate {
+        if self.silent >= self.pause || self.speech.len() as f32 > LONGEST * self.rate {
             return self.cut();
         }
         None
@@ -1116,7 +1121,7 @@ struct Early {
     pause: f32,
 }
 
-type Printer = Box<dyn FnMut(&[f32]) -> Option<Print>>;
+type Printer = Box<dyn FnMut(&[f32]) -> anyhow::Result<Option<Print>>>;
 
 /// Rozhoduje, které promluvy patří Luně.
 struct Listener<F, T> {
@@ -1124,6 +1129,8 @@ struct Listener<F, T> {
     write: T,
     /// Otisk hlasu. `None`, když ho nejde spočítat.
     print: Printer,
+    /// Kus věty čtené kvůli otisku, který sám nestačil.
+    begun: Vec<f32>,
     ear: Ear,
     on: F,
     segments: Segmenter,
@@ -1159,7 +1166,8 @@ where
     fn new(write: T, ear: Ear, rate: u32, start: Instant, on: F) -> Self {
         Self {
             write,
-            print: Box::new(|_| None),
+            print: Box::new(|_| Ok(None)),
+            begun: Vec::new(),
             ear,
             on,
             segments: Segmenter::new(rate),
@@ -1188,6 +1196,11 @@ where
         let listening = self.ear.is_open() || self.is_expected();
         let was_active = self.segments.is_active();
         self.segments.short = self.ear.is_tuning();
+        self.segments.pause = if self.ear.is_reading() {
+            READING_PAUSE
+        } else {
+            PAUSE
+        };
         self.segments.wide = self.segments.short || self.ear.0.mine.lock().unwrap().wide_hiss;
         let mut done = self.segments.push(samples);
         // Luna domluvila: odpověď uživatele nesmí splynout s jejím hlasem. A když naopak
@@ -1234,9 +1247,15 @@ where
                 .filter(|e| e.loud == self.segments.loud && e.pause < PAUSE);
             if self.ear.is_tuning() {
                 if !echo && !barged && self.ear.is_reading() {
-                    let print = (self.print)(&speech);
-                    if let Some(reading) = &mut *self.ear.0.reading.lock().unwrap() {
-                        reading.hear(print, Instant::now());
+                    // Po delším nádechu přijde zbytek věty jako další promluva.
+                    self.begun.extend(speech);
+                    let print = (self.print)(&self.begun);
+                    let mut reading = self.ear.0.reading.lock().unwrap();
+                    let more = reading
+                        .as_mut()
+                        .is_some_and(|r| r.hear(print, Instant::now()));
+                    if !more || self.begun.len() as f32 > LONGEST * self.segments.rate {
+                        self.begun.clear();
                     }
                 } else if !echo && !barged {
                     let rate = self.segments.rate as u32;
@@ -1246,6 +1265,7 @@ where
                 }
                 return true;
             }
+            self.begun.clear();
             if self.verbose {
                 println!("  konec po {:.2} s ticha", self.segments.silent);
             }
@@ -1358,7 +1378,11 @@ where
         }
         let owner = self.ear.0.owner.lock().unwrap().clone()?;
         let print = (self.print)(speech);
-        let judged = print.map_or((Whose::Unsure, 0.0), |p| owner.judge(&p));
+        // Bez modelu si Luna uživatelem jistá není, souhlas tedy nevezme.
+        let judged = print
+            .ok()
+            .flatten()
+            .map_or((Whose::Unsure, 0.0), |p| owner.judge(&p));
         *self.ear.0.judged.lock().unwrap() = Some(judged);
         Some(judged.0)
     }
@@ -1525,7 +1549,7 @@ fn writer(hex: Hex, rate: u32) -> impl FnMut(&[f32]) -> Option<String> {
 }
 
 /// Otisk hlasu. Model se načte, až když je poprvé potřeba.
-fn printer(store: Store, rate: u32) -> impl FnMut(&[f32]) -> Option<Print> {
+fn printer(store: Store, rate: u32) -> impl FnMut(&[f32]) -> anyhow::Result<Option<Print>> {
     let mut model: Option<Model> = None;
     let mut last_error = String::new();
     move |speech| {
@@ -1537,17 +1561,15 @@ fn printer(store: Store, rate: u32) -> impl FnMut(&[f32]) -> Option<Print> {
             }
             model.as_mut().unwrap().print(speech, rate)
         };
-        match print() {
-            Ok(print) => print,
-            Err(e) => {
-                let error = format!("{e:#}");
-                if error != last_error {
-                    crate::problem!("poznávání hlasu: {error}");
-                    last_error = error;
-                }
-                None
+        let print = print();
+        if let Err(e) = &print {
+            let error = format!("{e:#}");
+            if error != last_error {
+                crate::problem!("poznávání hlasu: {error}");
+                last_error = error;
             }
         }
+        print
     }
 }
 
@@ -1870,7 +1892,7 @@ mod tests {
             let speaker = Arc::clone(&voice);
             listener.print = Box::new(move |_| {
                 let (alike, seconds) = *speaker.lock().unwrap();
-                Some(voiceprint::sample(alike, seconds).1)
+                Ok(Some(voiceprint::sample(alike, seconds).1))
             });
             let now = Situation {
                 patience: 30,
@@ -1901,7 +1923,8 @@ mod tests {
         fn says(&mut self, alike: f32, seconds: f32) -> (Vec<String>, Option<Whose>) {
             *self.voice.lock().unwrap() = (alike, seconds);
             self.sound(1.0, 0.1);
-            self.sound(1.0, 0.0005);
+            // Při čtení vět Luna čeká na konec déle.
+            self.sound(1.5, 0.0005);
             let whose = self.ear.take_spoken().and_then(|s| s.whose);
             (self.heard(), whose)
         }
@@ -2496,6 +2519,57 @@ mod tests {
         ear.key(false);
         assert!(ear.key_was_down(start));
         assert!(!ear.key_was_down(Instant::now() + Duration::from_secs(1)));
+    }
+
+    /// Přečtení všech vět, když v programu běží i vlastní hlas Luny. `LUNA_SLOZKA`: složka
+    /// Supertonicu, `LUNA_MODEL`: model na poznávání hlasu. Nic nepřehrává.
+    #[test]
+    #[ignore = "potřebuje oba modely"]
+    fn reading_works_next_to_own_voice() {
+        let var = |name: &str| std::env::var(name).unwrap();
+        let store = Store::in_memory();
+        store
+            .change(|s| {
+                s.hlas_slozka = var("LUNA_SLOZKA");
+                s.poznat_hlas_model = var("LUNA_MODEL");
+            })
+            .unwrap();
+        let mut voice = crate::supertonic::Supertonic::load(&store.get().voice_dir()).unwrap();
+        let mut say = |text: &str| -> Vec<f32> {
+            let wav = voice.synthesize(text, "M2", 1.1).unwrap();
+            let bytes = wav[44..].as_chunks::<2>().0;
+            bytes
+                .iter()
+                .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0)
+                .collect()
+        };
+        let rate = 44_100;
+        let ear = Ear::default();
+        let clock = Instant::now();
+        let mut listener = Listener::new(|_: &[f32]| None, ear.clone(), rate, clock, |_| true);
+        listener.print = Box::new(printer(store.clone(), rate));
+        ear.read();
+        let (mut at, mut count) = (clock, 0);
+        while let Some(sentence) = ear.reading().and_then(|r| r.wanted()) {
+            assert!(count < Reading::total(), "věta se nepočítala");
+            // Nadechnutí po čárce větu neukončí.
+            let (first, second) = sentence.split_once(',').unwrap();
+            let mut sound = say(first);
+            sound.extend(vec![0.0; rate as usize * 6 / 10]);
+            sound.extend(say(second));
+            sound.extend(vec![0.0; rate as usize * 2]);
+            for part in sound.chunks(rate as usize / 100) {
+                at += Duration::from_millis(10);
+                assert!(listener.feed(part, at));
+            }
+            count += 1;
+            if let Some(reading) = ear.reading() {
+                println!("{count}: přečteno {} {}", reading.at(), reading.trouble);
+                assert_eq!((reading.at(), reading.trouble.as_str()), (count, ""));
+            }
+            tuned(&store, &ear);
+        }
+        assert!(ear.knows_owner() && store.get().poznat_hlas);
     }
 
     /// Celá cesta s Hexem i modelem. `LUNA_HLASY`: nahrávky jako u `voiceprint::voices_differ`,

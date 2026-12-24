@@ -6,10 +6,11 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
 
 use anyhow::{Context, Result, anyhow, ensure};
-use ort::{session::Session, value::Tensor};
+use ort::{environment::Environment, session::Session, value::Tensor};
 use serde::{Deserialize, de::DeserializeOwned};
 use unicode_normalization::UnicodeNormalization;
 
@@ -84,7 +85,20 @@ fn tensor<T: ort::value::PrimitiveTensorElementType + std::fmt::Debug + Clone + 
 }
 
 /// Knihovna, která počítá modely ONNX. Leží ve složce s hlasy.
-pub fn environment(dir: &Path) -> Result<ort::environment::Environment> {
+///
+/// V programu smí být jen jednou, proto ji hlas Luny i poznávání uživatele sdílejí.
+pub fn environment(dir: &Path) -> Result<Environment> {
+    static SHARED: Mutex<Option<Environment>> = Mutex::new(None);
+    let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(ready) = &*shared {
+        return Ok(ready.clone());
+    }
+    let new = open(dir)?;
+    *shared = Some(new.clone());
+    Ok(new)
+}
+
+fn open(dir: &Path) -> Result<Environment> {
     let library = dir.join(if cfg!(windows) {
         "onnxruntime.dll"
     } else {

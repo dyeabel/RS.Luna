@@ -34,7 +34,7 @@ const SENTENCES: &[&str] = &[
     "Zavři prohlížeč, ulož rozdělaný dokument a potom vypni monitor.",
 ];
 /// Kratší čtení hlas dost nepopíše.
-const ENOUGH: f32 = 2.0;
+const ENOUGH: f32 = 1.5;
 /// Věty jednoho člověka se při čtení liší méně než takhle.
 const SAME: f32 = 0.45;
 /// Po takové době ticha čtení skončí samo.
@@ -98,7 +98,7 @@ impl Owner {
 pub struct Reading {
     prints: Vec<Print>,
     /// Proč se poslední věta nepočítala.
-    pub trouble: &'static str,
+    pub trouble: String,
     active: Instant,
 }
 
@@ -106,7 +106,7 @@ impl Reading {
     pub fn new(now: Instant) -> Self {
         Self {
             prints: Vec::new(),
-            trouble: "",
+            trouble: String::new(),
             active: now,
         }
     }
@@ -133,19 +133,35 @@ impl Reading {
         now.saturating_duration_since(self.active) > LIMIT
     }
 
-    pub fn hear(&mut self, print: Option<Print>, now: Instant) {
+    /// `print`: chyba znamená, že nejde spustit model. Za tu uživatel nemůže.
+    /// Vrátí `true`, když řeči bylo málo a má se k ní přidat další kus.
+    pub fn hear(&mut self, print: Result<Option<Print>>, now: Instant) -> bool {
         self.active = now;
-        let Some(print) = print.filter(|p| p.seconds >= ENOUGH) else {
-            self.trouble = "To bylo moc krátké. Přečtěte prosím celou větu najednou.";
-            return;
+        let print = match print {
+            Ok(print) => print,
+            Err(e) => {
+                self.trouble =
+                    format!("Vaše věta je v pořádku, ale poznávání hlasu nefunguje: {e:#}");
+                return false;
+            }
+        };
+        let seconds = print.as_ref().map_or(0.0, |p| p.seconds);
+        let Some(print) = print.filter(|_| seconds >= ENOUGH) else {
+            let heard = format!("{seconds:.1}").replace('.', ",");
+            self.trouble = format!(
+                "Zatím jsem slyšela jen {heard} s řeči. Pokračujte, nebo větu přečtěte znovu a blíž k mikrofonu."
+            );
+            return true;
         };
         let so_far = common(self.prints.iter().map(|p| p.voice.as_slice()));
         if !self.prints.is_empty() && likeness(&so_far, &print.voice) < SAME {
-            self.trouble = "Tahle věta zněla jinak než ty předchozí. Přečtěte ji prosím znovu.";
-            return;
+            self.trouble =
+                "Tahle věta zněla jinak než ty předchozí. Přečtěte ji prosím znovu.".into();
+            return false;
         }
-        self.trouble = "";
+        self.trouble.clear();
         self.prints.push(print);
+        false
     }
 
     pub fn owner(&self) -> Option<Owner> {
@@ -482,15 +498,17 @@ mod tests {
     fn reading_needs_whole_sentences_of_one_voice() {
         let now = Instant::now();
         let mut reading = Reading::new(now);
-        reading.hear(None, now);
-        reading.hear(Some(print(1.0, 1.0)), now);
+        reading.hear(Err(anyhow!("model nejde spustit")), now);
+        assert!(reading.at() == 0 && reading.trouble.contains("model nejde spustit"));
+        reading.hear(Ok(None), now);
+        reading.hear(Ok(Some(print(1.0, 1.0))), now);
         assert!(reading.at() == 0 && !reading.trouble.is_empty());
-        reading.hear(Some(print(1.0, 3.0)), now);
-        reading.hear(Some(print(0.1, 3.0)), now);
+        reading.hear(Ok(Some(print(1.0, 3.0))), now);
+        reading.hear(Ok(Some(print(0.1, 3.0))), now);
         assert!(reading.at() == 1 && !reading.trouble.is_empty());
         while reading.wanted().is_some() {
             assert!(reading.owner().is_none());
-            reading.hear(Some(print(0.98, 3.0)), now);
+            reading.hear(Ok(Some(print(0.98, 3.0))), now);
         }
         assert!(reading.trouble.is_empty());
         let owner = reading.owner().unwrap();

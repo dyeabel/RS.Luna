@@ -68,6 +68,7 @@ pub mod timers;
 pub mod tools;
 #[cfg(windows)]
 pub mod tray;
+pub mod tuning;
 #[cfg(windows)]
 pub mod uia;
 pub mod vault;

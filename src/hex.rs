@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::input::PushToTalk;
 
+#[derive(Debug)]
 pub enum Voice {
     /// Uživatel stiskl klávesu a začíná mluvit.
     KeyDown,

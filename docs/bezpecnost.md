@@ -63,6 +63,8 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
 ## Soukromí a oprávnění
 
 - **Zvuk** počítač neopouští. Úryvek k přepisu je v dočasné složce a hned se smaže.
+  Platí to i pro doladění na váš hlas: v `data/nastaveni.toml` zůstane jen dvojice jako „tarviso“ =
+  „Jarvisi“. Naučit se jde pouze jméno a slova na konec rozhovoru, nikdy souhlas ani povel.
 - **Claude dostane vždy** text věty, dosavadní rozhovor, související fakta z paměti a název
   hry v popředí, pokud má profil.
 - **Claude dostane, když si o to řekne,** poznámky, připomínky, části záznamu, vybavení

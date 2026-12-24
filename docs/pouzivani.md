@@ -12,11 +12,14 @@ počítači. Místo „Jarvisi“ stačí i „Jarve“ nebo „Jarvíku“, na 
 - **Rozhovor** začne oslovením a dál už jméno říkat nemusíte. Skončí po 30 s
   ticha, slovy „dost“, „stačí“, „pšt“, „už nic“, „to je vše“, „nech toho“, „ticho“ nebo
   „přestaň“, nejpozději 10 minut po posledním oslovení. Že trvá, ukazuje jasný zelený kroužek v rohu.
+- **Tiché cinknutí** nahoru znamená, že Jarvis začal poslouchat, dolů, že přestal. Vypnete ho
+  v nastavení (`zvuky = false`).
 - **V rozhovoru bere cokoli, co mikrofon zachytí**, i řeč jiných lidí nebo
   televizi. Dobu ticha změníte nebo rozhovor vypnete v nastavení
   (`rozhovor_sekund`). Ve hře s profilem je oslovení potřeba vždy.
 - **Mluvit můžete i s pauzami.** Po delší větě Jarvis sekundu počká, po nedokončené („najdi mi
-  recept na…“) ještě déle. Jasný povel a otázka nečekají. Dobu změníte v nastavení
+  recept na…“) ještě déle. Jasný povel a otázka nečekají: „stačí“ nebo „další písničku“ platí
+  po necelé půlvteřině ticha, „otevři Discord“ po půl vteřině. Dobu změníte v nastavení
   (`pauza_sekund`). Když budete pokračovat, až když přemýšlí, spojí to s předchozí větou.
 - **Do řeči mu skočit můžete.** Jakmile v rozhovoru promluvíte, zmlkne a poslouchá.
   „Počkej“ nebo „stop“ ho jen umlčí. Když nic nechcete a třeba zakašlete, větu dořekne.
@@ -29,6 +32,16 @@ počítači. Místo „Jarvisi“ stačí i „Jarve“ nebo „Jarvíku“, na 
   o něco hůř.
 - Co by slyšel v nahrávce, ukáže `cargo run --release -- usi soubor.wav`
   (WAV, 16 bitů, mono).
+
+### Doladění na váš hlas
+
+Když vám Jarvis nerozumí jméno nebo „stačí“, otevřete **Nastavení → Doladit na můj hlas** a dejte
+**Začít**. Asi minutu opakujete slova, která vidíte. Jarvis u každého ukáže, co slyšel, a co přepis
+zkomolil, to si zapamatuje. Mezitím na nic jiného nereaguje. Slovo jde přeskočit a po minutě ticha
+doladění skončí samo.
+
+Naučená slova jsou vypsaná pod tlačítkem a každé jde zapomenout. Obyčejná slova („ano“, „jaro“,
+„barvy“) se nenaučí. V anonymním režimu doladění nejde spustit.
 
 ## Okno Jarvise
 

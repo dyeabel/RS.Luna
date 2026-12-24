@@ -491,6 +491,7 @@ fn assistant(args: Assist) -> Result<()> {
         phone: phone.clone(),
         tools: Arc::clone(&tools),
         feed: feed.clone(),
+        ear: ear.clone(),
         startup,
     });
     #[cfg(windows)]

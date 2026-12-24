@@ -1,6 +1,7 @@
 //! Nastavení v čitelném souboru. Mění se v okně Jarvise i ručně v editoru.
 
 use std::{
+    collections::BTreeMap,
     fs,
     net::Ipv4Addr,
     path::{Path, PathBuf},
@@ -105,6 +106,7 @@ pub struct Settings {
     pub poslouchat_osloveni: bool,
     pub rozhovor_sekund: u16,
     pub pauza_sekund: f32,
+    pub zvuky: bool,
     pub hlas: bool,
     pub hlas_jmeno: String,
     pub hlas_slozka: String,
@@ -139,6 +141,10 @@ pub struct Settings {
     pub telefon: bool,
     pub telefon_port: u16,
     pub telefon_adresa: Ipv4Addr,
+    pub pst_sirsi: bool,
+    /// Přepisy, které u hlasu uživatele znamenají něco jiného. V souboru je to tabulka,
+    /// proto musí zůstat poslední.
+    pub muj_hlas: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -149,6 +155,7 @@ impl Default for Settings {
             poslouchat_osloveni: true,
             rozhovor_sekund: 30,
             pauza_sekund: 1.0,
+            zvuky: true,
             hlas: true,
             hlas_jmeno: WINDOWS_VOICE.into(),
             hlas_slozka: String::new(),
@@ -183,6 +190,8 @@ impl Default for Settings {
             telefon: false,
             telefon_port: 47800,
             telefon_adresa: Ipv4Addr::UNSPECIFIED,
+            pst_sirsi: false,
+            muj_hlas: BTreeMap::new(),
         }
     }
 }
@@ -291,6 +300,8 @@ poslouchat_osloveni = {}
 rozhovor_sekund = {}
 # Kolik sekund navíc počkat, jestli delší větu ještě nedokončíte. Povely nečekají, 0 = nikdy
 pauza_sekund = {:?}
+# Tiché cinknutí, když Jarvis začne a přestane poslouchat bez oslovení
+zvuky = {}
 
 # Číst odpovědi nahlas
 hlas = {}
@@ -364,11 +375,16 @@ telefon = {}
 telefon_port = {}
 # Adresa síťové karty, na které Jarvis telefon čeká. 0.0.0.0 jsou všechny
 telefon_adresa = {}
-",
+
+# Doladění na váš hlas z okna Jarvise: jak Hex slova přepsal a co jste opravdu řekl
+pst_sirsi = {}
+[muj_hlas]
+{}",
             text(&self.klavesa),
             self.poslouchat_osloveni,
             self.rozhovor_sekund,
             self.pauza_sekund,
+            self.zvuky,
             self.hlas,
             text(&self.hlas_jmeno),
             text(&self.hlas_slozka),
@@ -403,6 +419,11 @@ telefon_adresa = {}
             self.telefon,
             self.telefon_port,
             text(&self.telefon_adresa.to_string()),
+            self.pst_sirsi,
+            self.muj_hlas
+                .iter()
+                .map(|(heard, meant)| format!("{} = {}\n", text(heard), text(meant)))
+                .collect::<String>(),
         )
     }
 }

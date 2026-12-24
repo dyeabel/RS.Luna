@@ -28,6 +28,8 @@ use crate::{
     settings::{Corner, Settings, Store, Style, WINDOWS_VOICE},
     spending::{Spending, decimal},
     tools::Tools,
+    tuning::{Heard, Mine, Tuning},
+    wake::Ear,
     when::{self, Repeat},
 };
 
@@ -66,6 +68,7 @@ pub struct Parts {
     pub phone: Server,
     pub tools: Arc<Tools>,
     pub feed: Feed,
+    pub ear: Ear,
     /// Příkaz pro spouštění po přihlášení.
     pub startup: String,
 }
@@ -548,6 +551,12 @@ impl App {
                     );
                 },
             );
+            toggle(
+                ui,
+                &mut s.zvuky,
+                "Cinknout na začátku a na konci",
+                "Tichý tón nahoru, když Jarvis začne poslouchat, a dolů, když přestane.",
+            );
             row(
                 ui,
                 "Klávesa pro mluvení",
@@ -565,6 +574,7 @@ impl App {
                 },
             );
         });
+        tuning(ui, &self.parts, s);
         let mut try_voice = false;
         card(ui, "Hlas", |ui| {
             toggle(ui, &mut s.hlas, "Odpovídat nahlas", "");
@@ -1183,6 +1193,108 @@ fn card(ui: &mut Ui, title: &str, inside: impl FnOnce(&mut Ui)) {
         });
 }
 
+/// Doladění poslechu na hlas uživatele.
+fn tuning(ui: &mut Ui, parts: &Parts, s: &Settings) {
+    let ear = &parts.ear;
+    card(ui, "Doladit na můj hlas", |ui| {
+        let Some(now) = ear.tuning() else {
+            let mine = Mine::of(s);
+            let blocked = if !s.poslouchat_osloveni {
+                "Nejdřív zapněte poslouchání na „Jarvisi“."
+            } else if parts.store.is_anonymous() {
+                "V anonymním režimu se nic neukládá, nejdřív ho vypněte."
+            } else {
+                ""
+            };
+            let hint = if blocked.is_empty() {
+                "Asi minutu budete opakovat jméno a slova na konec rozhovoru. Zvuk se neuloží, jen to, jak ho Hex přepsal."
+            } else {
+                blocked
+            };
+            row(ui, "Naučit se, jak mluvíte", hint, |ui| {
+                let start = Button::new("Začít");
+                if ui.add_enabled(blocked.is_empty(), start).clicked() {
+                    ear.tune();
+                }
+            });
+            if mine.is_empty() {
+                return;
+            }
+            let mut left = mine.clone();
+            for (heard, meant) in mine.words() {
+                ui.horizontal(|ui| {
+                    ui.label(format!("„{heard}“ znamená „{meant}“"));
+                    if ui.small_button("Zapomenout").clicked() {
+                        left.forget(heard);
+                    }
+                });
+            }
+            if mine.wide_hiss {
+                ui.horizontal(|ui| {
+                    ui.label("„Pšt“ pozná i podle vašeho syčení");
+                    if ui.small_button("Zapomenout").clicked() {
+                        left.wide_hiss = false;
+                    }
+                });
+            }
+            if left != mine {
+                ear.learn(left.clone());
+                if let Err(e) = parts.store.change(|s| left.save(s)) {
+                    problem!("doladění hlasu nejde uložit: {e:#}");
+                }
+            }
+            return;
+        };
+        for (say, heard) in now.results.iter().rev().take(4).rev() {
+            let (text, color) = match heard {
+                Heard::Known => (format!("{say}: rozumím"), DIM),
+                Heard::Learned(as_) => {
+                    (format!("{say}: slyšel jsem „{as_}“, zapamatuji si"), ACCENT)
+                }
+                Heard::Missed(as_) if as_.is_empty() => (format!("{say}: nerozuměl jsem"), WARN),
+                Heard::Missed(as_) => (format!("{say}: slyšel jsem „{as_}“, to je moc jiné"), WARN),
+            };
+            ui.label(RichText::new(text).color(color));
+        }
+        let Some(wanted) = now.wanted() else {
+            let count = |f: fn(&Heard) -> bool| now.results.iter().filter(|r| f(&r.1)).count();
+            ui.label(format!(
+                "Hotovo. Rozuměl jsem {} z {}, nově poznám {}.",
+                count(|h| *h == Heard::Known),
+                now.results.len(),
+                count(|h| matches!(h, Heard::Learned(_))),
+            ));
+            if ui.button("Zavřít").clicked() {
+                ear.close_tuning();
+            }
+            return;
+        };
+        ui.label(RichText::new(format!("Řekněte: {wanted}")).size(24.0));
+        ui.label(
+            RichText::new(format!(
+                "{} z {}. Jarvis teď na nic jiného nereaguje.",
+                now.at() + 1,
+                Tuning::total()
+            ))
+            .color(DIM),
+        );
+        if now.silent() > Duration::from_secs(12) {
+            ui.label(
+                RichText::new("Nic neslyším. Běží Hex a máte zapnutý správný mikrofon?")
+                    .color(WARN),
+            );
+        }
+        ui.horizontal(|ui| {
+            if ui.button("Přeskočit").clicked() {
+                ear.change_tuning(Tuning::skip);
+            }
+            if ui.button("Ukončit").clicked() {
+                ear.change_tuning(Tuning::stop);
+            }
+        });
+    });
+}
+
 /// Popis vlevo, ovládání vpravo.
 fn row(ui: &mut Ui, name: &str, hint: &str, control: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
@@ -1330,6 +1442,7 @@ pub mod tests {
             },
             tools: Arc::new(tools),
             feed: Feed::default(),
+            ear: Ear::default(),
             startup: String::new(),
         };
         (parts, received)
@@ -1406,11 +1519,18 @@ pub mod tests {
         };
         parts.tools.db.save(reflection::REPORTS, &[lesson]).unwrap();
         parts.spending.add(4.2);
+        parts.ear.tune();
+        parts.ear.change_tuning(|t| {
+            for text in ["Jarvisi.", "Tarviso.", "Barvy."] {
+                t.hear(&[], 16000, Some(text.into()), Instant::now());
+            }
+        });
+        let ear = parts.ear.clone();
         let shared = Arc::new(Shared {
             quiet: true,
             ..Shared::default()
         });
-        let (remote, feed) = (Arc::clone(&shared), feed.clone());
+        let (remote, feed, learned) = (Arc::clone(&shared), feed.clone(), parts.store.clone());
         let _painter = std::thread::spawn(move || {
             let ctx = loop {
                 std::thread::sleep(Duration::from_millis(100));
@@ -1443,6 +1563,15 @@ pub mod tests {
                 ctx.request_repaint();
                 shot(name);
             }
+            // Naučená slova po dokončeném doladění.
+            ear.change_tuning(Tuning::stop);
+            *remote.wanted.lock().unwrap() = Some(Tab::Settings);
+            shot("doladeno");
+            learned
+                .change(|s| ear.tuning().unwrap().learned().unwrap().save(s))
+                .unwrap();
+            ear.close_tuning();
+            shot("naucene");
             feed.settled();
             feed.clear();
             *remote.wanted.lock().unwrap() = Some(Tab::Talk);

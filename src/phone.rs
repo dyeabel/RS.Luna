@@ -1169,6 +1169,8 @@ pub mod tests {
             body.len()
         );
         stream.write_all(request.as_bytes()).await.unwrap();
+        // Bez toho zůstane konec velkého požadavku viset v šifrování.
+        stream.flush().await.unwrap();
         let mut answer = Vec::new();
         let _ = stream.read_to_end(&mut answer).await;
         let answer = String::from_utf8_lossy(&answer).to_string();

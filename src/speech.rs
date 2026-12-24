@@ -149,17 +149,38 @@ pub fn to_wav(store: &Store, text: &str) -> Result<Vec<u8>> {
     Voices::new().synthesize(text, &store.get())
 }
 
-/// Tiché pípnutí: Jarvis slyšel své jméno a čeká na povel.
-pub fn chime() {
-    let rate = 44100;
-    let samples: Vec<f32> = (0..rate / 8)
-        .map(|i| {
-            let t = i as f32 / rate as f32;
-            let fade = (t * 80.0).min(1.0) * (1.0 - t * 8.0).max(0.0);
-            (t * 880.0 * std::f32::consts::TAU).sin() * fade * 0.15
+/// Windows přehrají jen jeden zvuk naráz, druhý by ten první uťal.
+static SOUND: Mutex<()> = Mutex::new(());
+
+/// Tiché cinknutí nahoru, když Jarvis začne poslouchat, a dolů, když přestane.
+/// Dokud mluví, neozve se.
+pub fn chime(starts: bool) {
+    let sound = tones(if starts {
+        [660.0, 880.0]
+    } else {
+        [740.0, 494.0]
+    });
+    thread::spawn(move || {
+        if let Ok(_turn) = SOUND.try_lock() {
+            os::play(&sound, || true);
+        }
+    });
+}
+
+fn tones(pitches: [f32; 2]) -> Vec<u8> {
+    const RATE: u32 = 44100;
+    const EACH: f32 = 0.09;
+    let samples: Vec<f32> = pitches
+        .iter()
+        .flat_map(|pitch| {
+            (0..(RATE as f32 * EACH) as usize).map(move |i| {
+                let t = i as f32 / RATE as f32;
+                let fade = (t * 120.0).min(1.0) * (1.0 - t / EACH);
+                (t * pitch * std::f32::consts::TAU).sin() * fade * 0.12
+            })
         })
         .collect();
-    thread::spawn(move || os::play(&wav(&samples, rate), || true));
+    wav(&samples, RATE)
 }
 
 const RETRY_AFTER: Duration = Duration::from_secs(30);
@@ -296,12 +317,14 @@ impl Speaker {
                     if !valid() {
                         break;
                     }
+                    let turn = SOUND.lock().unwrap_or_else(|e| e.into_inner());
                     *state.current.lock().unwrap() = Some(text.clone());
                     let start = Instant::now();
                     on.begin(&text, levels(&wav), start);
                     os::play(&wav, || valid() && !on.is_held());
                     let played = start.elapsed();
                     on.end();
+                    drop(turn);
                     *state.current.lock().unwrap() = None;
                     // Uživatel do toho promluvil. Když nic nechtěl, Jarvis větu dořekne.
                     match rest(&wav, played.saturating_sub(BACK)) {
@@ -498,6 +521,13 @@ mod os {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chime_is_too_short_to_be_heard_as_speech() {
+        let sound = tones([660.0, 880.0]);
+        assert!(duration(&sound).unwrap() < Duration::from_millis(200));
+        assert!(levels(&sound).iter().all(|l| *l < 0.1));
+    }
 
     #[test]
     fn interrupted_sentence_goes_on_where_it_stopped() {

@@ -147,6 +147,9 @@ pub struct Assistant {
     watching: Option<JoinHandle<()>>,
     /// Poslech na oslovení, který potřebuje vědět, kdy se Jarvis ptá a mluví.
     pub ear: Ear,
+    /// Poslouchal Jarvis bez oslovení už minule a kdy naposledy cinknul?
+    was_open: bool,
+    chimed_at: Option<Instant>,
     /// Do kdy se po otázce čeká odpověď i bez oslovení.
     expects_until: Option<Instant>,
     /// Kolik sekund ticha vydrží rozhovor bez oslovení.
@@ -240,6 +243,8 @@ impl Assistant {
             dictation: None,
             watching: None,
             ear: Ear::default(),
+            was_open: false,
+            chimed_at: None,
             expects_until: None,
             patience: 0,
             wait: Duration::ZERO,
@@ -267,9 +272,7 @@ impl Assistant {
                     Some(Input::Voice(Voice::Called)) => {
                         self.switch_to(None).await;
                         self.interrupt().await;
-                        if self.store.get().hlas && self.speaker.is_some() {
-                            crate::speech::chime();
-                        }
+                        self.chime(true);
                     }
                     Some(Input::Voice(Voice::Transcribing)) => self.hud.set(State::Working, ""),
                     Some(Input::Voice(voice @ (Voice::Text(_) | Voice::More(_)))) => {

@@ -94,6 +94,10 @@ impl Assistant {
                 self.fail(&problem);
             }
         }
+        let open = self.ear.is_open();
+        if std::mem::replace(&mut self.was_open, open) != open {
+            self.chime(open);
+        }
         let shown = self.hud.state();
         // Do nahrávání časovač nemluví, počká na jeho konec.
         if shown != State::Listening {
@@ -144,6 +148,16 @@ impl Assistant {
             self.hud.set(State::Open, "");
         } else if !(self.ear.is_open() || self.is_dictating()) && shown == State::Open {
             self.hud.set(State::Idle, "");
+        }
+    }
+
+    /// Dá uchem poznat, jestli Jarvis poslouchá i bez oslovení.
+    pub(super) fn chime(&mut self, starts: bool) {
+        // Zavolání jménem rozhovor zároveň začíná, stačí cinknout jednou.
+        let again = starts && self.chimed_at.is_some_and(|at| at.elapsed().as_secs() < 1);
+        if self.speaker.is_some() && self.store.get().zvuky && !again {
+            crate::speech::chime(starts);
+            self.chimed_at = starts.then(Instant::now);
         }
     }
 

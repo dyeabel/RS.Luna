@@ -21,11 +21,19 @@ use crate::{
     settings::{Settings, Store},
     speech::Stage,
     supertonic::wav,
+    tuning::{Mine, Tuning},
 };
 
 const FRAME: f32 = 0.03;
 /// Ticho, kterým promluva končí.
 const PAUSE: f32 = 0.7;
+/// Po jakém tichu se promluva poprvé přepíše, kdy smí skončit povel, za kterým už nic
+/// nepřijde, a kdy jiný jasný povel.
+const GLANCE: f32 = 0.3;
+const WHOLE: f32 = 0.4;
+const SOON: f32 = 0.5;
+/// Delší řeč, která Jarvisovi nepatří, se přepíše jen jednou.
+const LONG_TALK: f32 = 5.0;
 /// Kratší zvuk je klepnutí nebo kašel.
 const SHORTEST: f32 = 0.25;
 const LONGEST: f32 = 15.0;
@@ -66,6 +74,9 @@ struct Shared {
     open: AtomicBool,
     /// Kdy uživatel držel klávesu. Tu větu vyřizuje Hex sám.
     key: Mutex<Option<(Instant, Option<Instant>)>>,
+    /// Co se Jarvis naučil o hlasu uživatele a právě běžící doladění.
+    mine: Mutex<Mine>,
+    tuning: Mutex<Option<Tuning>>,
 }
 
 /// Co se u asistenta právě děje.
@@ -112,6 +123,35 @@ impl Ear {
     /// Slyší Jarvis právě i na věty bez oslovení?
     pub fn is_open(&self) -> bool {
         self.0.open.load(Ordering::Relaxed)
+    }
+
+    /// Začne doladění na hlas uživatele. Dokud běží, Jarvis na nic jiného neslyší.
+    pub fn tune(&self) {
+        let mine = self.0.mine.lock().unwrap().clone();
+        *self.0.tuning.lock().unwrap() = Some(Tuning::new(mine, Instant::now()));
+    }
+
+    pub fn tuning(&self) -> Option<Tuning> {
+        self.0.tuning.lock().unwrap().clone()
+    }
+
+    pub fn change_tuning(&self, change: impl FnOnce(&mut Tuning)) {
+        if let Some(tuning) = &mut *self.0.tuning.lock().unwrap() {
+            change(tuning);
+        }
+    }
+
+    pub fn close_tuning(&self) {
+        *self.0.tuning.lock().unwrap() = None;
+    }
+
+    fn is_tuning(&self) -> bool {
+        let tuning = self.0.tuning.lock().unwrap();
+        tuning.as_ref().is_some_and(|t| t.wanted().is_some())
+    }
+
+    pub fn learn(&self, mine: Mine) {
+        *self.0.mine.lock().unwrap() = mine;
     }
 
     pub fn key(&self, down: bool) {
@@ -263,8 +303,14 @@ fn is_garbled_goodbye(text: &str) -> bool {
 }
 
 /// Celá promluva jen syčí jako „pšt“ nebo „ššš“. Přepis z ní většinou neudělá nic.
-fn is_hiss(speech: &[f32], rate: u32) -> bool {
-    const SOUND: std::ops::RangeInclusive<f32> = 2000.0..=9000.0;
+///
+/// `wide`: uživatel v doladění syčel jinak, než je obvyklé.
+pub fn is_hiss(speech: &[f32], rate: u32, wide: bool) -> bool {
+    let sound = if wide {
+        1300.0..=12_000.0
+    } else {
+        2000.0..=9000.0
+    };
     let frames: Vec<(f32, f32)> = speech
         .chunks_exact((rate as f32 * FRAME) as usize)
         .map(|f| {
@@ -284,12 +330,15 @@ fn is_hiss(speech: &[f32], rate: u32) -> bool {
         return false;
     };
     let loud = frames.iter().filter(|f| is_loud(f)).count();
-    let hissing = frames
-        .iter()
-        .filter(|f| is_loud(f) && SOUND.contains(&f.1))
-        .count();
+    // První a poslední úsek bývá syčením vyplněný jen zčásti, o jeho povaze nic neříká.
+    let inside = frames.get(first + 1..last).unwrap_or_default();
+    let inside: Vec<_> = inside.iter().filter(|f| is_loud(f)).collect();
+    let hissing = inside.iter().filter(|f| sound.contains(&f.1)).count();
     // Psaní na klávesnici syčí taky, ale s mezerami.
-    (5..=50).contains(&loud) && last - first < loud + 3 && hissing * 5 >= loud * 4
+    (if wide { 4..=60 } else { 5..=50 }).contains(&loud)
+        && last - first < loud + 3
+        && hissing > 1
+        && hissing * 5 >= inside.len() * 4
 }
 
 /// Samotné citoslovce během rozhovoru není požadavek.
@@ -446,6 +495,76 @@ fn wait_after(text: &str, wait: Duration) -> Duration {
     if is_done { Duration::ZERO } else { wait }
 }
 
+/// Po jak dlouhém tichu je jisté, že promluva skončila.
+fn pause_after(text: &str, listening: bool, asked: bool) -> f32 {
+    let named = addressed(text);
+    let order = match &named {
+        Some(rest) => rest.as_str(),
+        None if listening => text,
+        None => return PAUSE,
+    };
+    // Po samotném jménu povel teprve přijde.
+    if order.is_empty() {
+        return PAUSE;
+    }
+    if is_goodbye(order) || is_hush(order) || is_whole(order) {
+        return if asked { SOON } else { WHOLE };
+    }
+    let words = normalize(order);
+    let has = |starts: &[&str]| {
+        words
+            .iter()
+            .any(|w| starts.iter().any(|s| w.starts_with(s)))
+    };
+    // Za číslem bývá jednotka a tahle slovesa mají za sebou libovolně dlouhý text.
+    let is_open = words
+        .last()
+        .is_none_or(|w| w.chars().any(|c| c.is_ascii_digit()))
+        || has(&[
+            "napis", "zapis", "poznamen", "pripom", "najd", "hledej", "vihledej", "vigoogl",
+            "rekni", "prelo", "pridej", "zkrat", "prepis", "pust", "prehra", "zahra", "hraj",
+            "diktu", "naplanuj",
+        ]);
+    let is_clear = words.len() >= 2
+        && !asked
+        && !is_open
+        && crate::guard::is_plain_command(order)
+        && wait_after(order, Duration::from_secs(1)).is_zero()
+        && !is_dangling(order);
+    if is_clear { SOON } else { PAUSE }
+}
+
+/// Celé povely, které se už nijak nedoplňují.
+fn is_whole(text: &str) -> bool {
+    let words = normalize(text);
+    let core: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| {
+            ![
+                "jarvisi", "jarvis", "prosim", "te", "mi", "tu", "ten", "tak",
+            ]
+            .contains(w)
+        })
+        .collect();
+    [
+        "kolik je hodin",
+        "dalsi pisnicka",
+        "dalsi pisnicku",
+        "dalsi skladba",
+        "dalsi skladbu",
+        "predchozi pisnicka",
+        "predchozi pisnicku",
+        "predchozi skladba",
+        "predchozi skladbu",
+        "vipni zvuk",
+        "zapni zvuk",
+        "zastav hudbu",
+        "pozastav hudbu",
+    ]
+    .contains(&core.join(" ").as_str())
+}
+
 /// Je to jen Jarvis sám z reproduktorů?
 fn is_own_voice(heard: &str, said: &str) -> bool {
     let (heard_words, said) = (normalize(heard), normalize(said));
@@ -552,6 +671,10 @@ pub struct Segmenter {
     loud: f32,
     silent: f32,
     active: bool,
+    /// Brát jako „pšt“ i neobvyklé syčení.
+    wide: bool,
+    /// Nechat projít i krátký zvuk. Při doladění má uživatel vidět, že ho Jarvis slyšel.
+    short: bool,
 }
 
 impl Segmenter {
@@ -565,6 +688,8 @@ impl Segmenter {
             loud: 0.0,
             silent: 0.0,
             active: false,
+            wide: false,
+            short: false,
         }
     }
 
@@ -620,8 +745,9 @@ impl Segmenter {
     pub fn cut(&mut self) -> Option<Vec<f32>> {
         self.active = false;
         let speech = std::mem::take(&mut self.speech);
+        let least = if self.short { SHORTEST / 2.0 } else { SHORTEST };
         // „Pšt“ je kratší než jiná slova.
-        (self.loud >= SHORTEST || is_hiss(&speech, self.rate as u32)).then_some(speech)
+        (self.loud >= least || is_hiss(&speech, self.rate as u32, self.wide)).then_some(speech)
     }
 
     pub fn is_active(&self) -> bool {
@@ -706,7 +832,7 @@ fn letters(word: &str) -> String {
 }
 
 /// Hlásky, které přepis plete, a zdvojená písmena splynou.
-fn fold(text: &str) -> String {
+pub fn fold(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
         let c = if matches!(c, 'e' | 'y') { 'i' } else { c };
@@ -896,6 +1022,14 @@ struct Thought {
     due: Instant,
 }
 
+/// Co je vidět z promluvy, než je jisté, že skončila.
+struct Early {
+    /// Kolik řeči v ní bylo. Když přibude další, přepis už neplatí.
+    loud: f32,
+    text: Option<String>,
+    pause: f32,
+}
+
 /// Rozhoduje, které promluvy patří Jarvisovi.
 struct Listener<F, T> {
     /// Přepis promluvy. `None`, když v ní nic není nebo patří někomu jinému.
@@ -915,6 +1049,10 @@ struct Listener<F, T> {
     thought: Option<Thought>,
     called: Option<Instant>,
     talk: Talk,
+    /// Přepis pořízený už během ticha, a po jak dlouhém tichu promluva končí.
+    early: Option<Early>,
+    /// Kolikrát se rozdělaná promluva už přepsala.
+    tries: u8,
     /// Vypisovat i to, co Jarvisovi nepatří. Jen pro zkoušení nahrávek.
     verbose: bool,
 }
@@ -939,6 +1077,8 @@ where
             thought: None,
             called: None,
             talk: Talk::default(),
+            early: None,
+            tries: 0,
             verbose: false,
         }
     }
@@ -950,6 +1090,8 @@ where
         let asking = self.ear.0.asking.load(Ordering::Relaxed);
         let listening = self.ear.is_open() || self.is_expected();
         let was_active = self.segments.is_active();
+        self.segments.short = self.ear.is_tuning();
+        self.segments.wide = self.segments.short || self.ear.0.mine.lock().unwrap().wide_hiss;
         let mut done = self.segments.push(samples);
         // Jarvis domluvil: odpověď uživatele nesmí splynout s jeho hlasem. A když naopak
         // začal mluvit do věty uživatele, platí, co zaznělo do té doby.
@@ -960,10 +1102,14 @@ where
                 self.echo = false;
             }
         }
+        if done.is_none() && !speaking && !self.echo && self.is_over(listening) {
+            done = self.segments.cut();
+        }
         self.was_speaking = speaking;
         if self.segments.is_active() && !was_active {
             self.since = at;
             self.echo = speaking;
+            (self.early, self.tries) = (None, 0);
         }
         self.echo |= speaking && self.segments.is_active();
         let yields = self.stubborn.is_none_or(|until| at > until);
@@ -973,6 +1119,7 @@ where
                 .push(samples, stage.loudness(at), self.segments.floor());
             if loud && done.is_none() && yields && !asking && self.ear.is_open() {
                 self.segments.restart();
+                (self.early, self.tries) = (None, 0);
                 (self.echo, self.barged, self.since) = (false, true, at);
             }
         } else {
@@ -982,10 +1129,27 @@ where
         if let Some(speech) = done {
             let echo = std::mem::take(&mut self.echo);
             let barged = std::mem::take(&mut self.barged);
+            // Bez ticha na konci je přepis horší, platí tedy jen u povelu, který už ukončil.
+            let early = self
+                .early
+                .take()
+                .filter(|e| e.loud == self.segments.loud && e.pause < PAUSE);
+            if self.ear.is_tuning() {
+                if !echo && !barged {
+                    let rate = self.segments.rate as u32;
+                    let text = (self.write)(&speech);
+                    self.ear
+                        .change_tuning(|t| t.hear(&speech, rate, text, Instant::now()));
+                }
+                return true;
+            }
+            if self.verbose {
+                println!("  konec po {:.2} s ticha", self.segments.silent);
+            }
             if !echo && listening && yields {
                 stage.hold(TRANSCRIPT);
             }
-            let heard = self.judge(&speech, echo, barged, at);
+            let heard = self.judge(&speech, early.and_then(|e| e.text), echo, barged, at);
             if heard.is_none() && !echo {
                 self.stubborn = Some(at + STUBBORN);
             }
@@ -1025,6 +1189,49 @@ where
         true
     }
 
+    /// Skončila promluva dřív, než uplyne celá pauza? Přepíše ji už během ticha.
+    fn is_over(&mut self, listening: bool) -> bool {
+        let s = &self.segments;
+        if !s.active || s.silent < GLANCE || self.ear.is_tuning() {
+            return false;
+        }
+        if self.early.as_ref().is_none_or(|e| e.loud != s.loud) {
+            // Cizí řeč v místnosti stojí nejvýš jeden přepis navíc.
+            if self.tries >= if listening { 3 } else { 1 } {
+                return false;
+            }
+            let is_long = s.speech.len() as f32 > LONG_TALK * s.rate;
+            let wide = self.ear.0.mine.lock().unwrap().wide_hiss;
+            let (text, pause) = if is_hiss(&s.speech, s.rate as u32, wide) {
+                (None, if listening { WHOLE } else { PAUSE })
+            } else if !s.is_speech() || !listening && is_long || self.ear.key_was_down(self.since) {
+                (None, PAUSE)
+            } else {
+                self.tries += 1;
+                // Během přepisu Jarvis mlčí, uživatel možná ještě nedomluvil.
+                if listening {
+                    self.ear.0.stage.hold(TRANSCRIPT);
+                }
+                let text = (self.write)(&s.speech).map(|t| self.ear.0.mine.lock().unwrap().fix(t));
+                if listening {
+                    self.ear.0.stage.hold(Duration::from_millis(500));
+                }
+                let asked = self.ear.0.expecting.load(Ordering::Relaxed);
+                let pause = text
+                    .as_ref()
+                    .map_or(PAUSE, |t| pause_after(t, listening, asked));
+                (text, pause)
+            };
+            self.early = Some(Early {
+                loud: self.segments.loud,
+                text,
+                pause,
+            });
+        }
+        let pause = self.early.as_ref().map_or(PAUSE, |e| e.pause);
+        pause < PAUSE && self.segments.silent >= pause
+    }
+
     /// Patří Jarvisovi i věta bez oslovení?
     fn is_expected(&self) -> bool {
         self.called.is_some()
@@ -1036,6 +1243,7 @@ where
     fn judge(
         &mut self,
         speech: &[f32],
+        early: Option<String>,
         echo: bool,
         barged: bool,
         at: Instant,
@@ -1045,13 +1253,17 @@ where
             self.thought = None;
             return None;
         }
+        let mine = self.ear.0.mine.lock().unwrap().clone();
         // Na otázku o svolení se odpovídá slovy.
         let listening = self.ear.is_open() || self.called.is_some() || self.thought.is_some();
         let asking = self.ear.0.asking.load(Ordering::Relaxed);
-        if is_hiss(speech, self.segments.rate as u32) {
+        if is_hiss(speech, self.segments.rate as u32, mine.wide_hiss) {
             return (listening && !echo && !asking).then(|| ("Pšt.".into(), false));
         }
-        let text = (self.write)(speech)?;
+        let text = match early {
+            Some(text) => text,
+            None => mine.fix((self.write)(speech)?),
+        };
         if let Some(rest) = addressed(&text) {
             self.talk.start(at);
             return Some((rest, true));
@@ -1180,13 +1392,14 @@ pub fn listen(hex: &Hex, store: &Store, ear: &Ear, mut on: impl FnMut(Voice) -> 
             match microphone() {
                 Ok((stream, rate, sound)) => {
                     last_error.clear();
+                    ear.learn(Mine::of(&store.get()));
                     let write = writer(hex.clone(), rate);
                     let mut listener =
                         Listener::new(write, ear.clone(), rate, Instant::now(), &mut on);
                     // Kanál se zavře, když mikrofon zmizí.
                     while store.get().poslouchat_osloveni {
                         match sound.recv_timeout(Duration::from_secs(3)) {
-                            Ok((at, samples)) if listener.feed(&samples, at) => {}
+                            Ok((at, samples)) if listener.feed(&samples, at) => tuned(store, ear),
                             Ok(_) => return,
                             Err(_) => break,
                         }
@@ -1211,6 +1424,23 @@ pub fn listen(hex: &Hex, store: &Store, ear: &Ear, mut on: impl FnMut(Voice) -> 
         }
         ear.0.open.store(false, Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+/// Uloží, co se naučilo dokončené doladění. Vypnuté okno ho ukončí po chvíli ticha.
+fn tuned(store: &Store, ear: &Ear) {
+    ear.change_tuning(|t| t.expire(Instant::now()));
+    if store.is_anonymous() {
+        return;
+    }
+    let Some(mine) = ear.tuning().and_then(|t| t.learned()) else {
+        return;
+    };
+    if mine != *ear.0.mine.lock().unwrap() {
+        ear.learn(mine.clone());
+        if let Err(e) = store.change(|s| mine.save(s)) {
+            crate::problem!("doladění hlasu nejde uložit: {e:#}");
+        }
     }
 }
 
@@ -1399,9 +1629,17 @@ mod tests {
             let heard = Arc::new(Mutex::new(Vec::new()));
             let (queue, log): (Arc<Mutex<VecDeque<&str>>>, _) =
                 (Arc::clone(&sentences), Arc::clone(&heard));
-            let write = move |_: &[f32]| {
-                let text = queue.lock().unwrap().pop_front().unwrap_or("");
-                (!text.is_empty()).then(|| text.to_string())
+            // Celá věta se po dřívějším přepisu přepíše znovu a vyjde z ní totéž.
+            let mut last = (0, "");
+            let write = move |speech: &[f32]| {
+                let silence = speech.iter().rev().take_while(|s| s.abs() < 0.01).count();
+                let loud = speech.iter().filter(|s| s.abs() > 0.01).count();
+                let is_whole = silence > 16000 * 6 / 10;
+                if !(is_whole && last.0 == loud) {
+                    last.1 = queue.lock().unwrap().pop_front().unwrap_or("");
+                }
+                last.0 = if is_whole { 0 } else { loud };
+                (!last.1.is_empty()).then(|| last.1.to_string())
             };
             let on = move |voice| {
                 log.lock().unwrap().push(match voice {
@@ -1483,6 +1721,176 @@ mod tests {
         room.sound(0.8, 0.0005);
         assert_eq!(room.heard(), ["ticho", "dál: Zesil hudbu."]);
         assert!(!room.ear.is_user_talking());
+    }
+
+    #[test]
+    fn clear_orders_end_sooner() {
+        // Po jakém tichu Jarvis zareaguje, když rozhovor už běží.
+        let after = |text: &'static str| {
+            let mut room = Room::new(&["Jarvisi, kolik je hodin?", text]);
+            room.sound(1.0, 0.0005);
+            room.sound(1.0, 0.1);
+            room.sound(1.0, 0.0005);
+            assert_eq!(room.heard().len(), 2);
+            room.sound(1.0, 0.1);
+            let mut silence = 0.0;
+            while room.heard().is_empty() {
+                room.sound(0.01, 0.0005);
+                silence += 0.01;
+                assert!(silence < 3.0, "{text}");
+            }
+            silence
+        };
+        for (text, least, most) in [
+            ("Stačí.", 0.38, 0.45),
+            ("Další písničku.", 0.38, 0.45),
+            ("Otevři Discord.", 0.48, 0.55),
+            // Za tímhle ještě něco bývá.
+            ("Zesil zvuk na 50", 0.68, 0.75),
+            ("Najdi recept.", 0.68, 0.75),
+            ("Pusť hudbu.", 0.68, 0.75),
+            ("Připomeň mi schůzku.", 0.68, 0.75),
+            ("Otevři složku na", 0.68, 0.75),
+        ] {
+            let silence = after(text);
+            assert!((least..most).contains(&silence), "{text}: {silence}");
+        }
+    }
+
+    #[test]
+    fn early_transcript_never_outlives_its_sentence() {
+        // Uživatel po krátké odmlce pokračuje: platí až přepis celé věty.
+        let mut room = Room::new(&["Jarvisi, otevři", "Jarvisi, otevři Discord.", "Zavři ho."]);
+        room.sound(1.0, 0.0005);
+        room.sound(0.6, 0.1);
+        room.sound(0.45, 0.0005);
+        assert!(room.heard().is_empty());
+        room.sound(0.6, 0.1);
+        room.sound(1.0, 0.0005);
+        assert_eq!(room.heard(), ["ticho", "povel: otevři Discord"]);
+        // Stejně dlouhá další promluva nedostane přepis té předchozí.
+        room.sound(1.2, 0.1);
+        room.sound(2.0, 0.0005);
+        assert_eq!(room.heard(), ["ticho", "dál: Zavři ho."]);
+        // Řeč, která Jarvisovi nepatří, se přepíše nejvýš jednou navíc.
+        let mut room = Room::new(&["a", "b", "c", "d", "e"]);
+        room.sound(1.0, 0.0005);
+        for _ in 0..4 {
+            room.sound(0.6, 0.1);
+            room.sound(0.45, 0.0005);
+        }
+        room.sound(1.0, 0.0005);
+        assert_eq!(room.sentences.lock().unwrap().len(), 3);
+        assert!(room.heard().is_empty());
+    }
+
+    #[test]
+    fn consent_waits_for_the_whole_answer() {
+        assert_eq!(pause_after("Ano.", true, true), PAUSE);
+        assert_eq!(pause_after("Otevři Discord.", true, true), PAUSE);
+        assert_eq!(pause_after("Otevři Discord.", false, false), PAUSE);
+        assert_eq!(pause_after("Jarvisi.", false, false), PAUSE);
+    }
+
+    #[test]
+    fn tuning_takes_everything_for_itself() {
+        let mut room = Room::new(&[
+            "Tarviso.",
+            "Jarvisi, vypni počítač.",
+            "Tarviso, kolik je hodin?",
+        ]);
+        room.ear.tune();
+        room.sound(1.0, 0.0005);
+        for _ in 0..2 {
+            room.sound(0.6, 0.1);
+            room.sound(1.0, 0.0005);
+        }
+        assert!(room.heard().is_empty() && !room.ear.is_open());
+        room.ear.change_tuning(Tuning::stop);
+        let store = Store::in_memory();
+        tuned(&store, &room.ear);
+        assert_eq!(store.get().muj_hlas.len(), 1);
+        room.sound(0.8, 0.1);
+        room.sound(1.0, 0.0005);
+        assert_eq!(room.heard(), ["ticho", "povel: kolik je hodin?"]);
+        // V anonymním režimu se nic neuloží.
+        let hidden = Store::in_memory();
+        hidden.set_anonymous(true);
+        tuned(&hidden, &room.ear);
+        assert!(hidden.get().muj_hlas.is_empty());
+    }
+
+    /// Doladění na nahrávkách: `JARVIS_DOLADENI` je složka, v ní `doladeni-*.wav` se slovy
+    /// v daném pořadí a `rec-*.wav` s běžnou řečí, na kterou Jarvis reagovat nemá.
+    #[test]
+    #[ignore = "potřebuje Hex a nahrávky"]
+    fn tuning_on_recordings() {
+        let dir = PathBuf::from(std::env::var("JARVIS_DOLADENI").unwrap());
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .collect();
+        files.sort();
+        let named = |start: &str| {
+            let is_named =
+                |f: &&PathBuf| f.file_name().unwrap().to_str().unwrap().starts_with(start);
+            files.iter().filter(is_named).collect::<Vec<_>>()
+        };
+        let play = |file: &PathBuf, ear: &Ear, on: &mut dyn FnMut(Voice) -> bool| {
+            let bytes = std::fs::read(file).unwrap();
+            let rate = u32::from_le_bytes(bytes[24..28].try_into().unwrap());
+            let sound: Vec<f32> = bytes[44..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0)
+                .collect();
+            let start = Instant::now();
+            let mut listener =
+                Listener::new(writer(Hex::new(None), rate), ear.clone(), rate, start, on);
+            for (i, part) in sound.chunks(rate as usize / 100).enumerate() {
+                listener.feed(part, start + Duration::from_millis(10) * i as u32);
+            }
+        };
+        for file in named("rec-") {
+            let bytes = std::fs::read(file).unwrap();
+            let rate = u32::from_le_bytes(bytes[24..28].try_into().unwrap());
+            let samples = bytes[44..].as_chunks::<2>().0.iter();
+            let sound: Vec<f32> = samples
+                .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.0)
+                .collect();
+            let mut segments = Segmenter::new(rate);
+            segments.wide = true;
+            let all: Vec<_> = sound.chunks(160).filter_map(|p| segments.push(p)).collect();
+            let count = |wide| all.iter().filter(|s| is_hiss(s, rate, wide)).count();
+            println!(
+                "{} promluv, pšt {} běžně, {} volněji",
+                all.len(),
+                count(false),
+                count(true)
+            );
+        }
+        for file in named("doladeni-") {
+            let ear = Ear::default();
+            ear.tune();
+            play(file, &ear, &mut |_| panic!("doladění nesmí nic spustit"));
+            let mut tuning = ear.tuning().unwrap();
+            println!("{}", file.display());
+            for (say, heard) in &tuning.results {
+                println!("  {say}: {heard:?}");
+            }
+            tuning.stop();
+            let mine = tuning.learned().unwrap();
+            println!("  naučeno: {mine:?}");
+            for file in named("rec-") {
+                let ear = Ear::default();
+                ear.learn(mine.clone());
+                play(file, &ear, &mut |v| {
+                    println!("  FALEŠNĚ {}: {v:?}", file.display());
+                    true
+                });
+            }
+        }
     }
 
     #[test]
@@ -1737,17 +2145,17 @@ mod tests {
     fn hush_sound_ends_the_conversation() {
         let quiet = || tone(0.7, 0.0005);
         let with = |sound: Vec<f32>| [quiet(), sound, quiet()].concat();
-        assert!(is_hiss(&with(hiss(0.4, 3500.0, 0.1)), 16000));
-        assert!(is_hiss(&with(hiss(1.0, 5000.0, 0.02)), 16000));
+        assert!(is_hiss(&with(hiss(0.4, 3500.0, 0.1)), 16000, false));
+        assert!(is_hiss(&with(hiss(1.0, 5000.0, 0.02)), 16000, false));
         // Klepnutí, hlas, hučení a dlouhé syčení nejsou „pšt“.
-        assert!(!is_hiss(&with(hiss(0.08, 3500.0, 0.3)), 16000));
+        assert!(!is_hiss(&with(hiss(0.08, 3500.0, 0.3)), 16000, false));
         let click = || [hiss(0.04, 3500.0, 0.3), tone(0.1, 0.0005)].concat();
         let typing: Vec<f32> = (0..12).flat_map(|_| click()).collect();
-        assert!(!is_hiss(&with(typing), 16000));
-        assert!(!is_hiss(&quiet(), 16000) && !is_hiss(&[], 16000));
-        assert!(!is_hiss(&with(tone(0.5, 0.1)), 16000));
-        assert!(!is_hiss(&with(hiss(0.6, 400.0, 0.1)), 16000));
-        assert!(!is_hiss(&with(hiss(3.0, 3500.0, 0.1)), 16000));
+        assert!(!is_hiss(&with(typing), 16000, false));
+        assert!(!is_hiss(&quiet(), 16000, false) && !is_hiss(&[], 16000, false));
+        assert!(!is_hiss(&with(tone(0.5, 0.1)), 16000, false));
+        assert!(!is_hiss(&with(hiss(0.6, 400.0, 0.1)), 16000, false));
+        assert!(!is_hiss(&with(hiss(3.0, 3500.0, 0.1)), 16000, false));
 
         let mut room = Room::new(&["Jarvisi, kolik je hodin?", "Zesil hudbu."]);
         let play = |room: &mut Room, sound: Vec<f32>| {

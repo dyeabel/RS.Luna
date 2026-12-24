@@ -38,6 +38,21 @@ impl Notes {
     }
 
     /// Posledních několik řádků, nejnovější na konci.
+    /// Smaže poslední poznámku, pokud je to pořád tahle.
+    pub fn drop_last(&self, text: &str) -> Result<bool> {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let all = fs::read_to_string(&self.0).context("poznámky")?;
+        let kept = all.trim_end();
+        let start = kept.rfind('\n').map_or(0, |at| at + 1);
+        let is_same = kept[start..]
+            .split_once('\t')
+            .is_some_and(|(_, t)| t == text);
+        if is_same {
+            fs::write(&self.0, &all[..start]).context("poznámky")?;
+        }
+        Ok(is_same)
+    }
+
     pub fn last(&self, count: usize) -> Result<Vec<String>> {
         let text = match fs::read_to_string(&self.0) {
             Ok(text) => text,

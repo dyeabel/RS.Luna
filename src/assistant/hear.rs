@@ -247,6 +247,10 @@ impl Assistant {
         match reply {
             Reply::Pressed(name) => {
                 crate::note!("Hra: {name}");
+                self.tools.undo.begin();
+                self.tools
+                    .undo
+                    .push(Step::Never("co se stalo ve hře, vrátíte jen tam"));
                 self.tools.db.record("hra", &name);
                 self.hud.set(State::Done, &name);
             }
@@ -279,6 +283,7 @@ impl Assistant {
             Local::PairPhone => self.pair_phone(),
             Local::Routine(request) => {
                 let (routines, now) = (&self.tools.routines, Now::local());
+                let before = routines.all();
                 let done = match request {
                     routines::Request::Add(_) if self.tools.db.is_anonymous() => {
                         return self.finish(NOT_SAVED);
@@ -288,6 +293,10 @@ impl Assistant {
                     routines::Request::CancelAll => routines.cancel_all(),
                     routines::Request::Speak => Ok(routines.spoken(now)),
                 };
+                if let Some(change) = Change::between(&before, &routines.all()) {
+                    self.tools.undo.begin();
+                    self.tools.undo.push(Step::Routines(change));
+                }
                 match done {
                     Ok(said) => self.finish(&said),
                     Err(e) => self.finish(&format!("Nejde to: {e:#}.")),
@@ -319,7 +328,11 @@ impl Assistant {
                 let named = format!("„{phrase}“");
                 let done = self.tools.learned.teach(&phrase, actions);
                 let said = match done {
-                    Ok(true) => format!("Dobře, povel {named} si pamatuji."),
+                    Ok(true) => {
+                        self.tools.undo.begin();
+                        self.tools.undo.push(Step::Command(phrase));
+                        format!("Dobře, povel {named} si pamatuji.")
+                    }
                     Ok(false) => format!("{named} jako povel použít nejde."),
                     Err(e) => return self.fail(&format!("{e:#}")),
                 };
@@ -453,6 +466,9 @@ impl Assistant {
             let private = actions.iter().any(Action::is_on_screen);
             let done = tokio::task::spawn_blocking(move || {
                 let mut said = Vec::new();
+                if actions != [Action::Undo] {
+                    tools.undo.begin();
+                }
                 for action in &actions {
                     match tools.run(action) {
                         Ok(answer) => said.push(answer),

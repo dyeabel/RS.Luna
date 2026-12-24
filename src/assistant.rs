@@ -33,6 +33,7 @@ use crate::{
     clipboard::{self, Job, Outcome, Selected, Source},
     clock::Now,
     db,
+    duck::{self, Hush},
     feed::{Feed, Kind},
     games::{Games, Reply},
     guard,
@@ -56,6 +57,7 @@ use crate::{
     steps,
     terminal::{self, Said},
     tools::{Action, NOT_SAVED, Target, Tools},
+    undo::{Change, Step},
     wake::{self, Ear, Situation},
     watch::Object,
     week, when,
@@ -153,6 +155,7 @@ pub struct Assistant {
     /// Poslouchal Jarvis bez oslovení už minule a kdy naposledy cinknul?
     was_open: bool,
     chimed_at: Option<Instant>,
+    hush: Hush,
     /// Do kdy se po otázce čeká odpověď i bez oslovení.
     expects_until: Option<Instant>,
     /// Kolik sekund ticha vydrží rozhovor bez oslovení.
@@ -253,6 +256,7 @@ impl Assistant {
             ear: Ear::default(),
             was_open: false,
             chimed_at: None,
+            hush: Hush::default(),
             expects_until: None,
             patience: 0,
             wait: Duration::ZERO,

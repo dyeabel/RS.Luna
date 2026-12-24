@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 
 use super::*;
-use crate::{day::Weather, screen::Element, watch::Download};
+use crate::{day::Weather, screen::Element, settings::Settings, undo::Spot, watch::Download};
 
 #[derive(Clone, Default)]
 pub struct Fake(
@@ -81,6 +81,20 @@ impl Device for Fake {
     fn app_volume(&self, app: &str, change: Volume) -> Result<Option<u8>> {
         self.log(format!("volume {app} {change:?}"))?;
         Ok(Some(50))
+    }
+    fn sound(&self, app: Option<&str>) -> Result<Option<(u8, bool)>> {
+        Ok(Some((if app.is_some() { 60 } else { 70 }, false)))
+    }
+    fn spot(&self, _: Option<&str>) -> Option<Spot> {
+        Some(Spot {
+            window: 5,
+            show: 1,
+            area: [0, 0, 800, 600],
+            front: 6,
+        })
+    }
+    fn put_back(&self, spot: &Spot) -> Result<()> {
+        self.log(format!("window {} back", spot.window))
     }
     fn save(&self, name: &str, _: &[u8]) -> Result<String> {
         self.log(format!("save {name}"))?;
@@ -570,4 +584,95 @@ fn every_tool_is_handled() {
             tool.name
         );
     }
+}
+
+#[test]
+fn last_change_goes_back() {
+    let (tools, fake) = fake_tools("zpatky");
+    let run = |action: Action| {
+        if action != Action::Undo {
+            tools.undo.begin();
+        }
+        let said = tools.run(&action).unwrap();
+        (said, std::mem::take(&mut *fake.0.lock().unwrap()))
+    };
+    assert!(run(Action::Undo).0.contains("není co vracet"));
+
+    run(Action::Volume(Volume::Mute));
+    let (said, done) = run(Action::Undo);
+    assert_eq!(done, ["volume Set(70)", "volume Unmute"]);
+    assert_eq!(said, "Hlasitost je zpátky na 70 procentech.");
+
+    run(Action::Window {
+        app: None,
+        place: Place::Left,
+    });
+    assert_eq!(run(Action::Undo).1, ["window 5 back"]);
+
+    // Spotify běží, znovu otevřít se dá jen zavřená aplikace.
+    run(Action::CloseApp("Spotify".into()));
+    assert_eq!(run(Action::Undo).1, ["app Spotify"]);
+    fake.4.lock().unwrap().push(Question::Save);
+    run(Action::CloseApp("Spotify".into()));
+    assert!(run(Action::Undo).0.contains("není co vracet"));
+
+    run(Action::AddTask("koupit mléko".into()));
+    run(Action::AddTask("zavolat účetní".into()));
+    run(Action::TaskDone("mléko".into()));
+    assert_eq!(tools.tasks.count(), 1);
+    run(Action::Undo);
+    assert_eq!(tools.tasks.spoken(), "Úkoly: koupit mléko; zavolat účetní.");
+    run(Action::Undo);
+    assert_eq!(tools.tasks.spoken(), "Úkoly: koupit mléko.");
+    run(Action::Undo);
+    assert_eq!(tools.tasks.count(), 0);
+
+    run(Action::Timer {
+        seconds: 600,
+        label: String::new(),
+    });
+    run(Action::CancelTimers);
+    run(Action::Undo);
+    assert!(tools.timers.remaining().contains("zbývá"));
+
+    let at = Now::local().stamp() + 3600;
+    let remind = Action::Remind {
+        at,
+        text: "zubař".into(),
+        repeat: Repeat::default(),
+    };
+    run(remind);
+    run(Action::CancelReminders);
+    run(Action::Undo);
+    assert_eq!(tools.reminders.all().len(), 1);
+
+    run(Action::SetAlerts(false));
+    run(Action::SetStyle(Style::Kamarad));
+    run(Action::Undo);
+    let set = tools.db.store().get();
+    assert_eq!(
+        (set.styl, set.upozorneni),
+        (Settings::default().styl, false)
+    );
+
+    run(Action::Note("první".into()));
+    run(Action::Note("druhá".into()));
+    run(Action::Undo);
+    assert_eq!(tools.notes.last(5).unwrap().len(), 1);
+
+    // Co vrátit nejde, se řekne a nevrátí se místo toho něco staršího.
+    run(Action::OpenUrl("https://a.cz".into()));
+    assert!(run(Action::Undo).0.starts_with("Tohle vrátit nejde"));
+    assert_eq!(tools.notes.last(5).unwrap().len(), 1);
+}
+
+#[test]
+fn undo_asks_like_the_action_itself() {
+    let (tools, _) = fake_tools("zpatky-svoleni");
+    tools.undo.begin();
+    tools
+        .undo
+        .push(Step::Do(Action::CloseApp("Spotify".into())));
+    let close = tools.rule(&Action::CloseApp("Spotify".into()), false);
+    assert_eq!(tools.rule(&Action::Undo, false), close);
 }

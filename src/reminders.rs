@@ -9,6 +9,7 @@ use crate::{
     clock::Now,
     db::Db,
     matcher::{normalize, word_similarity},
+    undo::Change,
     when::{self, Found, Repeat, When},
 };
 
@@ -19,7 +20,7 @@ const MAX_LENGTH: usize = 300;
 const LATE: i64 = 3 * 60;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Reminder {
+pub struct Reminder {
     /// „2026-12-24 08:00:00“, místní čas
     kdy: String,
     text: String,
@@ -221,6 +222,23 @@ impl Reminders {
                 anyhow::bail!("Je jich víc, řekněte kterou: {}.", texts.join("; "))
             }
         }
+    }
+
+    pub fn all(&self) -> Vec<Reminder> {
+        self.list.lock().unwrap().clone()
+    }
+
+    /// Vrátí dřívější změnu. `false`, když na všechny zrušené mezitím přišel čas.
+    pub fn put_back(&self, change: &Change<Reminder>, now: Now) -> Result<bool> {
+        let past = |r: &Reminder| change.is_removed(r) && r.at() <= now.stamp();
+        let mut list = self.list.lock().unwrap();
+        let mut next = change.undone(&list);
+        next.retain(|r| !past(r));
+        next.sort_by_key(Reminder::at);
+        let changed = next != *list;
+        self.db.save(TABLE, &next)?;
+        *list = next;
+        Ok(changed)
     }
 
     pub fn cancel_all(&self) -> Result<String> {

@@ -9,6 +9,7 @@ use crate::{
     clock::Now,
     db::Db,
     matcher::{normalize, word_similarity},
+    undo::Change,
 };
 
 const TABLE: &str = "ukoly";
@@ -52,6 +53,20 @@ impl Tasks {
         self.db.save(TABLE, &next)?;
         *list = next;
         Ok(format!("Přidávám úkol: {text}."))
+    }
+
+    pub fn all(&self) -> Vec<Task> {
+        self.list.lock().unwrap().clone()
+    }
+
+    /// Vrátí dřívější změnu.
+    pub fn put_back(&self, change: &Change<Task>) -> Result<()> {
+        let mut list = self.list.lock().unwrap();
+        let mut next = change.undone(&list);
+        next.sort_by_key(|t| t.od);
+        self.db.save(TABLE, &next)?;
+        *list = next;
+        Ok(())
     }
 
     pub fn count(&self) -> usize {

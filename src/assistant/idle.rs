@@ -37,6 +37,14 @@ impl Assistant {
         }
         let speaking = self.speaker.as_ref().is_some_and(Speaker::is_busy);
         self.measure(speaking);
+        // Ve hře by se ztišila celá hra.
+        let quiet = self.store.get().ztisit_hudbu && self.games.playing().is_none();
+        let heard = speaking || self.ear.is_user_talking() || self.hud.state() == State::Listening;
+        let thinks = self.turn.is_some() && self.phone.is_none();
+        let change = self
+            .hush
+            .update(quiet && heard, quiet && thinks, Instant::now());
+        change.into_iter().for_each(duck::quiet);
         if self.turn.is_none() && speaking && self.said.trim_end().ends_with('?') {
             self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
         }

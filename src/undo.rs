@@ -1,0 +1,356 @@
+//! „Vrať to zpátky“: jak vrátit poslední věc, kterou Jarvis udělal.
+//!
+//! Zapisuje se před každou změnou a drží se jen v paměti. Co vrátit nejde, se zapíše také, jinak
+//! by se místo toho potichu vrátilo něco staršího.
+
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use crate::{
+    matcher::normalize,
+    settings::Settings,
+    tools::{Action, Volume},
+};
+
+/// Kolik posledních povelů jde vrátit a jak dlouho.
+const MOST: usize = 10;
+const FRESH: Duration = Duration::from_secs(60 * 60);
+
+/// Kde okno bylo, než ho Jarvis přesunul.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spot {
+    pub window: isize,
+    /// Zmenšené, zvětšené, nebo obyčejné, jak to zná Windows.
+    pub show: u32,
+    /// Levý, horní, pravý a dolní okraj.
+    pub area: [i32; 4],
+    /// Okno, které bylo do té doby vepředu.
+    pub front: isize,
+}
+
+/// Co se změnilo v jednom ze seznamů.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change<T> {
+    added: Vec<T>,
+    /// I s místem, na kterém bylo.
+    removed: Vec<(usize, T)>,
+}
+
+impl<T: PartialEq + Clone> Change<T> {
+    pub fn between(before: &[T], after: &[T]) -> Option<Self> {
+        let missing = |from: &[T], other: &[T]| -> Vec<(usize, T)> {
+            let all = from.iter().cloned().enumerate();
+            all.filter(|(_, x)| !other.contains(x)).collect()
+        };
+        let added = missing(after, before).into_iter().map(|(_, x)| x);
+        let change = Self {
+            added: added.collect(),
+            removed: missing(before, after),
+        };
+        (!change.added.is_empty() || !change.removed.is_empty()).then_some(change)
+    }
+
+    /// Seznam, jako by se změna nestala. Co se v něm stalo mezitím, zůstane.
+    pub fn undone(&self, now: &[T]) -> Vec<T> {
+        let mut list: Vec<T> = now.to_vec();
+        list.retain(|x| !self.added.contains(x));
+        for (at, old) in &self.removed {
+            if !list.contains(old) {
+                list.insert((*at).min(list.len()), old.clone());
+            }
+        }
+        list
+    }
+
+    pub fn is_removed(&self, what: &T) -> bool {
+        self.removed.iter().any(|(_, old)| old == what)
+    }
+}
+
+pub enum Step {
+    /// Stačí jiná akce. Platí pro ni stejná pravidla, jako kdyby si o ni uživatel řekl.
+    Do(Action),
+    /// Hlasitost v procentech a jestli byl zvuk vypnutý. S názvem jen u jedné aplikace.
+    Sound {
+        app: Option<String>,
+        percent: u8,
+        muted: bool,
+    },
+    Window(Spot),
+    Tasks(Change<crate::tasks::Task>),
+    Reminders(Change<crate::reminders::Reminder>),
+    Timers(Change<crate::timers::Timer>),
+    Routines(Change<crate::routines::Routine>),
+    Setting(Box<dyn FnOnce(&mut Settings) + Send>),
+    /// Nový fakt v paměti, nebo naopak smazaný.
+    Learned(String),
+    Forgotten(String),
+    Note(String),
+    /// Vlastní povel, který uživatel naučil.
+    Command(String),
+    /// Vrátit to nejde a proč.
+    Never(&'static str),
+}
+
+#[derive(Default)]
+pub struct Undo {
+    commands: Mutex<Vec<(Instant, Vec<Step>)>>,
+    quiet: AtomicBool,
+}
+
+impl Undo {
+    /// Začíná nový povel. Jeho kroky se vrátí naráz.
+    pub fn begin(&self) {
+        let mut all = self.commands.lock().unwrap();
+        all.retain(|(at, steps)| !steps.is_empty() && at.elapsed() < FRESH);
+        let old = all.len().saturating_sub(MOST - 1);
+        all.drain(..old);
+        all.push((Instant::now(), Vec::new()));
+    }
+
+    /// Co se stane uvnitř, se nezapíše.
+    pub fn quietly<T>(&self, work: impl FnOnce() -> T) -> T {
+        self.quiet.store(true, Ordering::Relaxed);
+        let done = work();
+        self.quiet.store(false, Ordering::Relaxed);
+        done
+    }
+
+    pub fn push(&self, step: Step) {
+        if self.quiet.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut all = self.commands.lock().unwrap();
+        match all.last_mut() {
+            Some((at, steps)) => {
+                *at = Instant::now();
+                steps.push(step);
+            }
+            None => all.push((Instant::now(), vec![step])),
+        }
+    }
+
+    /// Kroky posledního povelu, naposledy provedený první.
+    pub fn take(&self) -> Option<Vec<Step>> {
+        let mut all = self.commands.lock().unwrap();
+        all.retain(|(at, steps)| !steps.is_empty() && at.elapsed() < FRESH);
+        let (_, mut steps) = all.pop()?;
+        steps.reverse();
+        Some(steps)
+    }
+
+    /// Akce, kterými by se teď vracelo.
+    pub fn actions(&self) -> Vec<Action> {
+        let all = self.commands.lock().unwrap();
+        let last = all.iter().rev().find(|(_, steps)| !steps.is_empty());
+        let steps = last.iter().flat_map(|(_, steps)| steps.iter().rev());
+        steps
+            .filter_map(|s| match s {
+                Step::Do(action) => Some(action.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn clear(&self) {
+        self.commands.lock().unwrap().clear();
+    }
+}
+
+/// Proč se po akci nic nevrátí. `None` u těch, které nic nemění nebo si krok zapíší samy.
+pub fn never(action: &Action) -> Option<&'static str> {
+    use Action as A;
+    match action {
+        A::OpenUrl(_) | A::WebSearch(_) | A::OpenFolder(_) | A::OpenFile(_) => {
+            Some("co jsem otevřel, zavřete prosím sami")
+        }
+        A::Screen(crate::tools::Screen::Lock) => Some("počítač odemknete jen vy"),
+        A::Screen(crate::tools::Screen::Screenshot) => Some("snímek už je uložený v obrázcích"),
+        A::Click(_) | A::ClickAt { .. } => Some("kliknutí vzít zpátky neumím"),
+        A::Write { .. } | A::WriteHere { .. } => {
+            Some("napsaný text vrátíte v tom okně klávesami Ctrl+Z")
+        }
+        A::PressKey(_) | A::KeyForClaude(_) => Some("stisk klávesy vzít zpátky neumím"),
+        A::Tab(crate::tools::Tabs::List) => None,
+        A::Tab(_) | A::TabForClaude(_) => Some("přepnutou záložku vrátit neumím"),
+        A::Copy(_) => Some("co bylo ve schránce předtím, nevím"),
+        A::Command { .. } | A::Terminal { .. } | A::StopTerminal => {
+            Some("příkaz už proběhl a jeho následky neznám")
+        }
+        A::Uninstall(_) => Some("odinstalovaný program se musí nainstalovat znovu"),
+        A::ClearLog => Some("smazaný záznam je pryč"),
+        A::ForgetLearned => Some("naučené povely jsou smazané"),
+        A::Watch(_) => Some("hlídání zrušíte slovy „zruš hlídání“"),
+        A::CancelWatches => Some("o hlídání si prosím řekněte znovu"),
+        A::Power(_) => Some("počítač už se vypíná"),
+        A::BackUp => Some("záloha je hotová a nic nemění"),
+        A::OpenApp(_)
+        | A::CloseApp(_)
+        | A::CloseAnd { .. }
+        | A::AnswerDialog(_)
+        | A::Volume(_)
+        | A::AppVolume { .. }
+        | A::Window { .. }
+        | A::Screen(crate::tools::Screen::Desktop)
+        | A::Media(_)
+        | A::Remember(..)
+        | A::Forget(_)
+        | A::Timer { .. }
+        | A::CancelTimers
+        | A::Note(_)
+        | A::AddTask(_)
+        | A::TaskDone(_)
+        | A::SetCity(_)
+        | A::SetMorning(_)
+        | A::SetStyle(_)
+        | A::SetAddress(_)
+        | A::SetAlerts(_)
+        | A::Remind { .. }
+        | A::CancelReminder(_)
+        | A::CancelReminders => None,
+        A::ReadScreen
+        | A::Look
+        | A::LookAtClipboard
+        | A::ReadClipboard
+        | A::ReadAloud
+        | A::SystemStatus
+        | A::Computer(_)
+        | A::ComputerInfo
+        | A::TimerStatus
+        | A::SpeakNotes
+        | A::ReadNotes
+        | A::SpeakTasks
+        | A::Weather { .. }
+        | A::Today
+        | A::Morning
+        | A::SpeakWatches
+        | A::SpeakReminders
+        | A::ReadTerminal
+        | A::SearchLog { .. }
+        | A::SearchMemory(_)
+        | A::SpeakLearned
+        | A::SpeakFacts
+        | A::SpeakHandoffs
+        | A::Undo => None,
+    }
+}
+
+/// Zvuk, jaký byl.
+pub fn sound(app: Option<&str>, percent: u8, muted: bool) -> [Action; 2] {
+    let change = |change| match app {
+        Some(app) => Action::AppVolume {
+            app: app.into(),
+            change,
+        },
+        None => Action::Volume(change),
+    };
+    let mute = if muted { Volume::Mute } else { Volume::Unmute };
+    [change(Volume::Set(percent)), change(mute)]
+}
+
+/// „Vrať to zpátky“, „vrať to, jak to bylo“, „zruš poslední změnu“
+pub fn is_wanted(text: &str) -> bool {
+    const AROUND: &[&str] = &[
+        "jarvisi", "jarvis", "hele", "ne", "no", "tak", "prosim", "te", "mi", "to", "ted", "hned",
+        "zase", "radeji", "jak", "bilo", "bila", "predtim", "puvodne", "vsechno", "vse", "muzes",
+        "bis", "zpatki", "zpet", "nazpet", "posledni", "co", "jsi", "udelal", "a",
+    ];
+    let words = normalize(text);
+    let is = |w: &String, all: &[&str]| all.contains(&w.as_str());
+    let verb = |w: &String| {
+        is(
+            w,
+            &[
+                "vrat", "vratit", "vratte", "vracej", "undo", "undni", "odvolej",
+            ],
+        )
+    };
+    let object = |w: &String| is(w, &["krok", "akci", "zmenu", "povel", "prikaz"]);
+    let back = words.iter().any(|w| is(w, &["zpatki", "zpet", "nazpet"]));
+    let gives = words.iter().any(|w| is(w, &["dej", "vem", "vezmi"])) && back;
+    let cancels = words.iter().any(|w| is(w, &["zrus", "zrusit"]))
+        && words.iter().any(|w| is(w, &["posledni"]))
+        && words.iter().any(object);
+    let returns = words.iter().any(verb)
+        && (back
+            || words
+                .iter()
+                .any(|w| is(w, &["to", "undo", "undni"]) || object(w)));
+    words.len() <= 9
+        && (gives || cancels || returns)
+        && words.iter().all(|w| {
+            is(w, AROUND)
+                || verb(w)
+                || object(w)
+                || is(w, &["dej", "vem", "vezmi", "zrus", "zrusit"])
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wish_to_undo_is_recognized() {
+        for text in [
+            "Vrať to zpátky.",
+            "Jarvisi, vrať to",
+            "ne, vrať to zpět",
+            "vrať to, jak to bylo",
+            "můžeš to vrátit?",
+            "dej to zpátky",
+            "zruš poslední změnu",
+            "vrať poslední krok",
+        ] {
+            assert!(is_wanted(text), "{text}");
+        }
+        for text in [
+            "vrať se zpátky",
+            "vrať se na předchozí stránku",
+            "vrať okna",
+            "vrať zavřenou záložku",
+            "vrať zpátky zvuk",
+            "zruš poslední připomínku",
+            "zruš to",
+            "dej to na zítra",
+            "kdy to vrátí obchod",
+            "vrátit",
+        ] {
+            assert!(!is_wanted(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn list_keeps_what_changed_meanwhile() {
+        let change = Change::between(&["a", "b"], &["b", "c"]).unwrap();
+        assert!(change.is_removed(&"a") && !change.is_removed(&"c"));
+        assert_eq!(change.undone(&["b", "c", "d"]), ["a", "b", "d"]);
+        assert_eq!(Change::between(&["a"], &["a"]), None);
+    }
+
+    #[test]
+    fn steps_go_back_by_commands() {
+        let undo = Undo::default();
+        undo.begin();
+        undo.push(Step::Note("1".into()));
+        undo.begin();
+        undo.push(Step::Note("2".into()));
+        undo.push(Step::Do(Action::CancelTimers));
+        undo.begin();
+        assert_eq!(undo.actions(), [Action::CancelTimers]);
+        let notes = |steps: Vec<Step>| steps.len();
+        assert_eq!(undo.take().map(notes), Some(2));
+        assert_eq!(undo.take().map(notes), Some(1));
+        assert!(undo.take().is_none());
+        for _ in 0..30 {
+            undo.begin();
+            undo.push(Step::Never("x"));
+        }
+        assert_eq!(std::iter::from_fn(|| undo.take()).count(), MOST);
+    }
+}

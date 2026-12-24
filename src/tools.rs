@@ -5,6 +5,7 @@ mod look;
 mod perform;
 #[cfg(test)]
 pub mod tests;
+mod undoing;
 
 use std::{
     sync::{Mutex, OnceLock},
@@ -44,6 +45,7 @@ use crate::{
     tasks::Tasks,
     terminal,
     timers::Timers,
+    undo::{Step, Undo},
     watch::{Object, Watches},
     when::Repeat,
 };
@@ -320,6 +322,8 @@ pub enum Action {
     SpeakFacts,
     /// S čím musel pomoct Claude.
     SpeakHandoffs,
+    /// Vrátit poslední změnu, viz [`crate::undo`].
+    Undo,
 }
 
 impl Action {
@@ -456,6 +460,7 @@ pub struct Tools {
     pub backup: Backup,
     /// Jak dlouho uživatel čeká na odpověď.
     pub pace: Pace,
+    pub undo: Undo,
     pub db: Db,
     apps: OnceLock<Vec<App>>,
     /// Nainstalované programy, jak je viděla pravidla při otázce.
@@ -497,6 +502,7 @@ impl Tools {
             knowledge: Knowledge::open(db.clone())?,
             backup: Backup::new(db.clone()),
             pace: Pace::open(db.clone())?,
+            undo: Undo::default(),
             db,
             apps: OnceLock::new(),
             programs: Mutex::default(),
@@ -573,6 +579,7 @@ impl Tools {
 
     pub fn forget_last_app(&self) {
         *self.last_app.lock().unwrap() = None;
+        self.undo.clear();
     }
 
     fn set_last_app(&self, name: &str) {
@@ -661,6 +668,13 @@ impl Tools {
     pub fn rule(&self, action: &Action, untrusted: bool) -> Rule {
         if action.is_on_screen() {
             return self.screen_rule(action);
+        }
+        if *action == Action::Undo {
+            // Zavřít znovu otevřenou aplikaci chce totéž svolení jako kterékoli zavření.
+            let rules = self.undo.actions().into_iter();
+            let mut rules = rules.map(|a| self.rule(&a, untrusted));
+            let asks = rules.find(|r| *r != Rule::Allow);
+            return asks.unwrap_or(Rule::Allow);
         }
         if let Action::Terminal { command, purpose } = action {
             let place = self.device.terminal();
@@ -758,6 +772,13 @@ impl Tools {
 
     /// Výsledek zavření jako věta. Otázku aplikace si zapamatuje, další věta na ni odpoví.
     fn closed(&self, name: &str, closed: Closed) -> String {
+        if closed == Closed::Done {
+            self.undo.push(if self.is_installed(name) {
+                Step::Do(Action::OpenApp(name.into()))
+            } else {
+                Step::Never("aplikaci nemám v nabídce Start")
+            });
+        }
         match closed {
             Closed::Done => format!("Hotovo, {name} už neběží."),
             Closed::Kept => format!("Dobře, okno {name} nechávám otevřené."),

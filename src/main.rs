@@ -558,6 +558,10 @@ fn assistant(args: Assist) -> Result<()> {
         assistant.feed = feed;
         assistant.phones = phones;
         assistant.show_code = Some(Box::new(move || pairing.show_code()));
-        assistant.run(inputs).await
+        #[cfg(windows)]
+        jarvis::duck::start(&args.data);
+        let done = assistant.run(inputs).await;
+        jarvis::duck::lift();
+        done
     })
 }

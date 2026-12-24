@@ -107,6 +107,7 @@ pub struct Settings {
     pub rozhovor_sekund: u16,
     pub pauza_sekund: f32,
     pub zvuky: bool,
+    pub ztisit_hudbu: bool,
     pub hlas: bool,
     pub hlas_jmeno: String,
     pub hlas_slozka: String,
@@ -156,6 +157,7 @@ impl Default for Settings {
             rozhovor_sekund: 30,
             pauza_sekund: 1.0,
             zvuky: true,
+            ztisit_hudbu: true,
             hlas: true,
             hlas_jmeno: WINDOWS_VOICE.into(),
             hlas_slozka: String::new(),
@@ -302,6 +304,8 @@ rozhovor_sekund = {}
 pauza_sekund = {:?}
 # Tiché cinknutí, když Jarvis začne a přestane poslouchat bez oslovení
 zvuky = {}
+# Ztišit hudbu a video, když mluvíte nebo Jarvis odpovídá. Hovor se neztišuje
+ztisit_hudbu = {}
 
 # Číst odpovědi nahlas
 hlas = {}
@@ -385,6 +389,7 @@ pst_sirsi = {}
             self.rozhovor_sekund,
             self.pauza_sekund,
             self.zvuky,
+            self.ztisit_hudbu,
             self.hlas,
             text(&self.hlas_jmeno),
             text(&self.hlas_slozka),

@@ -12,6 +12,7 @@ use crate::{
     sight::{Frame, Picture, Shot},
     terminal,
     tools::{MediaKey, PageKey, Place, Power, Screen, Tabs, Volume},
+    undo::Spot,
     watch::Download,
 };
 
@@ -35,6 +36,11 @@ pub trait Device: Send + Sync {
     fn screen(&self, what: Screen) -> Result<()>;
     /// Hlasitost jedné aplikace. `None`, když zrovna nehraje.
     fn app_volume(&self, app: &str, change: Volume) -> Result<Option<u8>>;
+    /// Hlasitost v procentech a jestli je zvuk vypnutý, případně jen u jedné aplikace.
+    fn sound(&self, app: Option<&str>) -> Result<Option<(u8, bool)>>;
+    /// Kde je okno a co je vepředu. Bez jména to vepředu.
+    fn spot(&self, app: Option<&str>) -> Option<Spot>;
+    fn put_back(&self, spot: &Spot) -> Result<()>;
     fn weather(&self, city: &str, tomorrow: bool) -> Result<Weather>;
     /// Text ze schránky, případně nejdřív zkopírovaný z označení v okně vepředu.
     fn copied(&self, selection: bool) -> Result<String>;
@@ -238,6 +244,8 @@ mod win {
         }
 
         fn app_volume(&self, app: &str, change: Volume) -> Result<Option<u8>> {
+            // Počítá se s hlasitostí, jakou nastavil uživatel.
+            crate::duck::lift();
             let ids = crate::closing::process_ids(app);
             let mut result = None;
             // SAFETY: běžná COM volání, ukazatele spravuje knihovna windows.
@@ -272,6 +280,46 @@ mod win {
                 }
             }
             Ok(result)
+        }
+
+        fn sound(&self, app: Option<&str>) -> Result<Option<(u8, bool)>> {
+            if app.is_some() {
+                crate::duck::lift();
+            }
+            let ids = app.map(crate::closing::process_ids);
+            let percent = |level: f32| (level * 100.0).round() as u8;
+            // SAFETY: běžná COM volání, ukazatele spravuje knihovna windows.
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                let devices: IMMDeviceEnumerator =
+                    CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+                let speakers = devices.GetDefaultAudioEndpoint(eRender, eConsole)?;
+                let Some(ids) = ids else {
+                    let all: IAudioEndpointVolume = speakers.Activate(CLSCTX_ALL, None)?;
+                    let level = all.GetMasterVolumeLevelScalar()?;
+                    return Ok(Some((percent(level), all.GetMute()?.as_bool())));
+                };
+                let manager: IAudioSessionManager2 = speakers.Activate(CLSCTX_ALL, None)?;
+                let sessions = manager.GetSessionEnumerator()?;
+                for i in 0..sessions.GetCount()? {
+                    let session = sessions.GetSession(i)?;
+                    let owner: IAudioSessionControl2 = session.cast()?;
+                    if ids.contains(&owner.GetProcessId().unwrap_or(0)) {
+                        let volume: ISimpleAudioVolume = session.cast()?;
+                        let level = volume.GetMasterVolume()?;
+                        return Ok(Some((percent(level), volume.GetMute()?.as_bool())));
+                    }
+                }
+            }
+            Ok(None)
+        }
+
+        fn spot(&self, app: Option<&str>) -> Option<Spot> {
+            crate::window::spot(app)
+        }
+
+        fn put_back(&self, spot: &Spot) -> Result<()> {
+            crate::window::put_back(spot)
         }
 
         fn copied(&self, selection: bool) -> Result<String> {

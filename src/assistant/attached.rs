@@ -41,6 +41,10 @@ impl Assistant {
         self.router.count(false);
         // Telefon hned přepne jinam a další zprávy by si přečetl až po návratu.
         self.finish(&open.said());
+        self.tools.undo.begin();
+        self.tools
+            .undo
+            .push(Step::Never("co se otevřelo v telefonu, zavřete tam"));
         if !phone.open(&open) {
             self.fail("telefon není připojený");
         }

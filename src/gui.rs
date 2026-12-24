@@ -558,6 +558,12 @@ impl App {
                 "Cinknout na začátku a na konci",
                 "Tichý tón nahoru, když Jarvis začne poslouchat, a dolů, když přestane.",
             );
+            toggle(
+                ui,
+                &mut s.ztisit_hudbu,
+                "Ztišit hudbu při rozhovoru",
+                "Když mluvíte nebo Jarvis odpovídá. Hovor v Teams a podobně se neztišuje.",
+            );
             row(
                 ui,
                 "Klávesa pro mluvení",

@@ -14,6 +14,10 @@ počítači. Místo „Jarvisi“ stačí i „Jarve“ nebo „Jarvíku“, na 
   „přestaň“, nejpozději 10 minut po posledním oslovení. Že trvá, ukazuje jasný zelený kroužek v rohu.
 - **Tiché cinknutí** nahoru znamená, že Jarvis začal poslouchat, dolů, že přestal. Vypnete ho
   v nastavení (`zvuky = false`).
+- **Hudba se ztiší**, když mluvíte nebo Jarvis odpovídá, a za vteřinu a půl po posledním slově
+  se vrátí. Platí pro každou aplikaci, která zrovna hraje, kromě hovorů (Teams, Zoom, Discord…)
+  a kromě hry s profilem. Schůzku v prohlížeči od hudby nepozná. Vypnete to v nastavení
+  (`ztisit_hudbu = false`).
 - **V rozhovoru bere cokoli, co mikrofon zachytí**, i řeč jiných lidí nebo
   televizi. Dobu ticha změníte nebo rozhovor vypnete v nastavení
   (`rozhovor_sekund`). Ve hře s profilem je oslovení potřeba vždy.
@@ -53,7 +57,8 @@ Otevře se po spuštění a kliknutím na ikonu u hodin. Křížek ho jen schov�
   i tlačítkem. Texty jdou označit a zkopírovat. Po ukončení Jarvise se výpis smaže.
 - **Nastavení** má všechny volby, změny platí hned.
 - **Paměť** ukazuje, co o vás Jarvis ví. Co nemá vědět, tam zapomene.
-- **Přehled** má útratu za Clauda, stav místního modelu, připomínky a telefon.
+- **Přehled** má útratu za Clauda, stav místního modelu, jak dlouho čekáte na odpověď a co ji
+  zdržuje, připomínky a telefon.
 
 Psaní funguje, i když Hex neběží. Povely pro obrazovku platí pro okno pod Jarvisem.
 
@@ -100,6 +105,7 @@ Mluvte, jak jste zvyklí. Jarvis bere hovorovou češtinu, anglické povely i je
 |---|---|
 | čas a datum | „kolik je hodin“, „kolikátého je“ |
 | hlasitost | „zesil“, „zeslab“, „vypni zvuk“, „zapni zvuk“ |
+| vrácení | „vrať to zpátky“, „zruš poslední změnu“ |
 | hudba | „pauza“, „pusť hudbu“, „další skladba“ |
 | aplikace z nabídky Start | „otevři Spotify“, „zavři ho“, „zavři Word a ulož to“, „otevři Word a Excel“ |
 | okna | „přepni na Word“, „minimalizuj okno“, „dej Word doleva a Excel doprava“, „ukaž plochu“ |
@@ -129,6 +135,18 @@ Poznámky jsou v `data/poznamky.txt`.
 
 S Claudem navíc delší rozhovor, hledání na webu, otevření stránky a příkazy
 PowerShellu.
+
+### „Vrať to zpátky“
+
+Vrátí poslední povel, dalším „vrať to“ jdete o krok dál. Jarvis si pamatuje deset povelů
+z poslední hodiny, jen do vypnutí nebo nové konverzace.
+
+- **Vrátí** hlasitost, posunuté okno, zavřenou aplikaci (znovu ji otevře), otevřenou aplikaci,
+  úkol, připomínku, časovač, rutinu, poznámku, zapamatovanou věc, naučený povel a změnu města,
+  povahy nebo oslovení.
+- **Nevrátí** třeba kliknutí, napsaný text, příkaz v terminálu nebo smazaný záznam. Řekne to
+  hned a proč, a nic staršího místo toho nevrátí.
+- Na co se ptá normálně, na to se zeptá i při vracení, třeba na zavření aplikace.
 
 ## Práce s textem a přehled dne
 

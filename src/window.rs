@@ -12,13 +12,14 @@ use windows_sys::Win32::{
             INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_MENU,
         },
         WindowsAndMessaging::{
-            GetForegroundWindow, GetWindowRect, IsIconic, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
-            SWP_NOZORDER, SetForegroundWindow, SetWindowPos, ShowWindow,
+            GetForegroundWindow, GetWindowPlacement, GetWindowRect, IsIconic, IsWindow,
+            SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SWP_NOZORDER,
+            SetForegroundWindow, SetWindowPos, ShowWindow, WINDOWPLACEMENT,
         },
     },
 };
 
-use crate::tools::Place;
+use crate::{tools::Place, undo::Spot};
 
 /// Stiskne klávesy naráz a zase je pustí.
 pub fn press(keys: &[u16]) {
@@ -124,6 +125,66 @@ fn snap(window: HWND, left: bool) -> Result<()> {
         ) == 0
         {
             bail!("okno se nenechá přesunout, možná běží jako správce");
+        }
+    }
+    Ok(())
+}
+
+/// Kde okno je. Bez jména to v popředí.
+pub fn spot(app: Option<&str>) -> Option<Spot> {
+    // SAFETY: bez parametrů, struktury jsou obyčejná data a neplatné okno funkce odmítnou.
+    unsafe {
+        let front = GetForegroundWindow();
+        let window = match app {
+            Some(name) => crate::closing::find_window(name)?,
+            None => front,
+        };
+        let mut place: WINDOWPLACEMENT = std::mem::zeroed();
+        place.length = size_of::<WINDOWPLACEMENT>() as u32;
+        let mut area: RECT = std::mem::zeroed();
+        if GetWindowPlacement(window, &mut place) == 0 || GetWindowRect(window, &mut area) == 0 {
+            return None;
+        }
+        // U zmenšeného okna je skutečné místo jen v umístění.
+        if place.showCmd == SW_SHOWMINIMIZED as u32 {
+            area = place.rcNormalPosition;
+        }
+        Some(Spot {
+            window: window as isize,
+            show: place.showCmd,
+            area: [area.left, area.top, area.right, area.bottom],
+            front: front as isize,
+        })
+    }
+}
+
+pub fn put_back(spot: &Spot) -> Result<()> {
+    let window = spot.window as HWND;
+    // SAFETY: neplatné okno funkce odmítnou.
+    unsafe {
+        if IsWindow(window) == 0 {
+            bail!("to okno už neexistuje");
+        }
+        match spot.show as i32 {
+            SW_SHOWMAXIMIZED => {
+                ShowWindow(window, SW_MAXIMIZE);
+            }
+            SW_SHOWMINIMIZED => {
+                ShowWindow(window, SW_MINIMIZE);
+            }
+            _ => {
+                ShowWindow(window, SW_RESTORE);
+                let [left, top, right, bottom] = spot.area;
+                let after = std::ptr::null_mut();
+                let (width, height) = (right - left, bottom - top);
+                if SetWindowPos(window, after, left, top, width, height, SWP_NOZORDER) == 0 {
+                    bail!("okno se nenechá přesunout, možná běží jako správce");
+                }
+            }
+        }
+        let front = spot.front as HWND;
+        if IsWindow(front) != 0 {
+            focus(front);
         }
     }
     Ok(())

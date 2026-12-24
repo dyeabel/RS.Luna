@@ -23,6 +23,7 @@ pub mod db;
 pub mod device;
 pub mod dialog;
 pub mod document;
+pub mod duck;
 pub mod engine;
 pub mod feed;
 pub mod games;
@@ -72,6 +73,7 @@ pub mod tray;
 pub mod tuning;
 #[cfg(windows)]
 pub mod uia;
+pub mod undo;
 pub mod vault;
 pub mod wake;
 pub mod watch;

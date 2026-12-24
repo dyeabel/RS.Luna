@@ -11,7 +11,15 @@ impl Tools {
     pub fn run_for(&self, who: &str, action: &Action) -> Result<String> {
         // Dlouhý příkaz může doběhnout až po konci anonymního režimu.
         let anonymous = self.db.is_anonymous();
+        if who != "akce" {
+            self.undo.begin();
+        }
+        let before = self.before(action);
         let result = self.perform(action);
+        // Vrácení se nezapisuje, jinak by se dalším „vrať to“ jen provedlo znovu.
+        if result.is_ok() && *action != Action::Undo {
+            self.noticed(before);
+        }
         if anonymous {
             return result;
         }
@@ -534,6 +542,7 @@ impl Tools {
                     found.join("\n").chars().take(6000).collect()
                 }
             }
+            Action::Undo => self.take_back()?,
             Action::SpeakHandoffs => self.db.handoffs(Now::local())?,
             Action::ForgetLearned => {
                 self.learned.clear()?;

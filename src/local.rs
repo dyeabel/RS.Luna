@@ -91,6 +91,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if any(&["ticho", "přestaň", "buď zticha", "mlč"]) || crate::wake::is_goodbye(text) {
         return Some(Local::Silence);
     }
+    if crate::undo::is_wanted(text) {
+        return Some(Local::Do(Action::Undo));
+    }
     if let Some(local) = anonymous(text, tools.db.is_anonymous()) {
         return Some(local);
     }

@@ -1,0 +1,197 @@
+//! Zapisování změn a jejich vracení, viz [`crate::undo`].
+
+use super::*;
+use crate::{
+    reminders::Reminder,
+    tasks::Task,
+    timers::Timer,
+    undo::{self, Change, Step},
+};
+
+/// Jak to vypadalo před akcí.
+pub(super) struct Before {
+    steps: Vec<Step>,
+    tasks: Vec<Task>,
+    reminders: Vec<Reminder>,
+    timers: Vec<Timer>,
+}
+
+impl Tools {
+    pub(super) fn before(&self, action: &Action) -> Before {
+        Before {
+            steps: self.step_for(action).into_iter().collect(),
+            tasks: self.tasks.all(),
+            reminders: self.reminders.all(),
+            timers: self.timers.all(),
+        }
+    }
+
+    /// Akce se povedla, zapíše se, jak ji vrátit.
+    pub(super) fn noticed(&self, before: Before) {
+        for step in before.steps {
+            self.undo.push(step);
+        }
+        let tasks = Change::between(&before.tasks, &self.tasks.all());
+        let reminders = Change::between(&before.reminders, &self.reminders.all());
+        let timers = Change::between(&before.timers, &self.timers.all());
+        let steps = tasks
+            .map(Step::Tasks)
+            .into_iter()
+            .chain(reminders.map(Step::Reminders))
+            .chain(timers.map(Step::Timers));
+        steps.for_each(|s| self.undo.push(s));
+    }
+
+    fn step_for(&self, action: &Action) -> Option<Step> {
+        if let Some(why) = undo::never(action) {
+            return Some(Step::Never(why));
+        }
+        let old = self.db.store().get();
+        let sound = |app: Option<String>| {
+            let (percent, muted) = self.device.sound(app.as_deref()).ok()??;
+            Some(Step::Sound {
+                app,
+                percent,
+                muted,
+            })
+        };
+        match action {
+            Action::Volume(_) => sound(None),
+            Action::AppVolume { app, .. } => {
+                sound(Some(self.closable(app).unwrap_or_else(|| app.clone())))
+            }
+            Action::Window { app, .. } => {
+                let name = app
+                    .as_ref()
+                    .map(|a| self.closable(a).unwrap_or_else(|| a.clone()));
+                self.device.spot(name.as_deref()).map(Step::Window)
+            }
+            Action::OpenApp(name) => {
+                let app = self.find_app(name).ok()?;
+                if self.device.is_running(&app.name) {
+                    // Okno se jen dá dopředu, zpátky půjde to, které tam bylo.
+                    return self.device.spot(None).map(Step::Window);
+                }
+                Some(Step::Do(Action::CloseApp(app.name.clone())))
+            }
+            Action::Screen(Screen::Desktop) => Some(Step::Do(Action::Screen(Screen::Desktop))),
+            Action::Media(key) => Some(Step::Do(Action::Media(match key {
+                MediaKey::PlayPause => MediaKey::PlayPause,
+                MediaKey::Next => MediaKey::Previous,
+                MediaKey::Previous => MediaKey::Next,
+            }))),
+            Action::Remember(fact, _) => {
+                let fact = fact.split_whitespace().collect::<Vec<_>>().join(" ");
+                let known = self.memory.facts().ok()?.contains(&fact);
+                (!known).then_some(Step::Learned(fact))
+            }
+            Action::Forget(fact) => Some(Step::Forgotten(fact.trim().into())),
+            Action::Note(text) => Some(Step::Note(text.clone())),
+            Action::SetCity(_) => Some(Step::Setting(Box::new(|s| s.mesto = old.mesto))),
+            Action::SetMorning(_) => Some(Step::Setting(Box::new(move |s| {
+                s.ranni_prehled = old.ranni_prehled;
+            }))),
+            Action::SetStyle(_) => Some(Step::Setting(Box::new(move |s| s.styl = old.styl))),
+            Action::SetAddress(_) => Some(Step::Setting(Box::new(|s| s.osloveni = old.osloveni))),
+            Action::SetAlerts(_) => Some(Step::Setting(Box::new(move |s| {
+                s.upozorneni = old.upozorneni;
+            }))),
+            _ => None,
+        }
+    }
+
+    /// Vrátí poslední povel a řekne, co se stalo.
+    pub(super) fn take_back(&self) -> Result<String> {
+        let Some(steps) = self.undo.take() else {
+            return Ok("Za poslední hodinu jsem nic nezměnil, není co vracet.".into());
+        };
+        // Vracení samo se nezapisuje, další „vrať to“ jde o krok dál do minulosti.
+        self.undo.quietly(|| {
+            let mut said: Vec<String> = Vec::new();
+            for step in steps {
+                let done = self.back(step)?;
+                if !said.contains(&done) {
+                    said.push(done);
+                }
+            }
+            Ok(said.join(" "))
+        })
+    }
+
+    fn back(&self, step: Step) -> Result<String> {
+        let late = |kept: bool, back: &str| {
+            if kept {
+                back.to_string()
+            } else {
+                "Vrátit už to nejde, čas mezitím uplynul.".into()
+            }
+        };
+        Ok(match step {
+            Step::Do(Action::Screen(what)) => {
+                self.device.screen(what)?;
+                "Okna jsou zpátky.".into()
+            }
+            Step::Do(Action::Media(key)) => {
+                self.device.media(key)?;
+                "Přehrávání jsem vrátil.".into()
+            }
+            Step::Do(action) => self.perform(&action)?,
+            Step::Sound {
+                app,
+                percent,
+                muted,
+            } => {
+                for action in undo::sound(app.as_deref(), percent, muted) {
+                    self.perform(&action)?;
+                }
+                let whose = app.map_or("Hlasitost".into(), |a| format!("{a}: hlasitost"));
+                let quiet = if muted { " a zvuk je vypnutý" } else { "" };
+                format!("{whose} je zpátky na {percent} procentech{quiet}.")
+            }
+            Step::Window(spot) => {
+                self.device.put_back(&spot)?;
+                "Okno je zpátky, jak bylo.".into()
+            }
+            Step::Tasks(change) => {
+                self.tasks.put_back(&change)?;
+                "Úkoly jsou zpátky, jak byly.".into()
+            }
+            Step::Reminders(change) => {
+                let kept = self.reminders.put_back(&change, Now::local())?;
+                late(kept, "Připomínky jsou zpátky, jak byly.")
+            }
+            Step::Timers(change) => late(
+                self.timers.put_back(&change),
+                "Časovače jsou zpátky, jak byly.",
+            ),
+            Step::Routines(change) => {
+                self.routines.put_back(&change)?;
+                "Rutiny jsou zpátky, jak byly.".into()
+            }
+            Step::Setting(change) => {
+                self.db.store().change(|s| change(s))?;
+                "Nastavení je zpátky.".into()
+            }
+            Step::Learned(fact) => {
+                self.memory.forget(&fact)?;
+                "Zase jsem to zapomněl.".into()
+            }
+            Step::Forgotten(fact) => {
+                self.memory.remember(&fact, &[])?;
+                "Už si to zase pamatuji.".into()
+            }
+            Step::Note(text) => {
+                if self.notes.drop_last(&text)? {
+                    "Poznámka je smazaná.".into()
+                } else {
+                    "Poznámku už na konci souboru nevidím, nechávám ji být.".into()
+                }
+            }
+            Step::Command(phrase) => {
+                self.learned.forget(&phrase)?;
+                format!("Povel „{phrase}“ je pryč.")
+            }
+            Step::Never(why) => format!("Tohle vrátit nejde, {why}."),
+        })
+    }
+}

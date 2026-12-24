@@ -15,6 +15,7 @@ use crate::{
     db::Db,
     guard,
     matcher::{is_negated, normalize, word_similarity},
+    undo::Change,
     when::{self, Found, Repeat, When},
 };
 
@@ -26,7 +27,7 @@ const MAX_LENGTH: usize = 300;
 const LATE: i64 = 30 * 60;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Routine {
+pub struct Routine {
     /// Kdy je na řadě, „2026-12-24 08:00:00“, místní čas
     kdy: String,
     veta: String,
@@ -103,6 +104,17 @@ impl Routines {
             return None;
         }
         (now.stamp() - planned <= LATE).then_some(sentence)
+    }
+
+    pub fn all(&self) -> Vec<Routine> {
+        self.list.lock().unwrap().clone()
+    }
+
+    /// Vrátí dřívější změnu. Čas, který mezitím minul, se posune na příště.
+    pub fn put_back(&self, change: &Change<Routine>) -> Result<()> {
+        let mut list = self.list.lock().unwrap();
+        let next = change.undone(&list);
+        self.save(&mut list, next)
     }
 
     pub fn spoken(&self, now: Now) -> String {

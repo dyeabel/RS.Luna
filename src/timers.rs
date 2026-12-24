@@ -5,13 +5,13 @@ use std::sync::Mutex;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::{clock::Now, db::Db};
+use crate::{clock::Now, db::Db, undo::Change};
 
 const MAX: usize = 20;
 const LONGEST: u32 = 24 * 3600;
 
-#[derive(Clone, Serialize, Deserialize)]
-struct Timer {
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Timer {
     /// Místní čas v sekundách, viz [`Now::stamp`].
     ends: i64,
     seconds: u32,
@@ -96,6 +96,22 @@ impl Timers {
         let timers = self.list.lock().unwrap();
         let known = timers.iter().filter(|t| !t.anonymous);
         known.map(|t| (t.ends, t.announced(false))).collect()
+    }
+
+    pub fn all(&self) -> Vec<Timer> {
+        self.list.lock().unwrap().clone()
+    }
+
+    /// Vrátí dřívější změnu. `false`, když zrušené časovače mezitím doběhly.
+    pub fn put_back(&self, change: &Change<Timer>) -> bool {
+        let now = Now::local().stamp();
+        let mut timers = self.list.lock().unwrap();
+        let mut next = change.undone(&timers);
+        next.retain(|t| t.ends > now || !change.is_removed(t));
+        let changed = next != *timers;
+        self.store(&next);
+        *timers = next;
+        changed
     }
 
     pub fn cancel(&self) -> String {

@@ -23,10 +23,12 @@ use crate::{
     hud::{Hud, State},
     phone::Server,
     problem,
+    reflection::{self, Report},
     router::{Phase, Router},
     settings::{Corner, Settings, Store, Style, WINDOWS_VOICE},
     spending::{Spending, decimal},
     tools::Tools,
+    when::{self, Repeat},
 };
 
 const BACK: Color32 = Color32::from_rgb(13, 17, 23);
@@ -216,6 +218,7 @@ struct Slow {
     startup: bool,
     facts: Vec<String>,
     learned: Vec<String>,
+    lessons: Vec<Report>,
 }
 
 struct App {
@@ -270,6 +273,12 @@ impl App {
             startup: autostart::is_on(),
             facts: self.parts.tools.memory.facts().unwrap_or_default(),
             learned: self.parts.tools.learned.overview(),
+            lessons: self
+                .parts
+                .tools
+                .db
+                .load(reflection::REPORTS)
+                .unwrap_or_default(),
         };
     }
 
@@ -875,7 +884,46 @@ impl App {
                         ui.label(line);
                     }
                 });
+                card(ui, "Poučení z rozhovorů", |ui| self.lessons(ui));
             });
+    }
+
+    fn lessons(&mut self, ui: &mut Ui) {
+        let hint = match self.slow.lessons.last() {
+            None => "Jarvis si rozhovory projde po chvíli klidu, nejpozději za hodinu.".into(),
+            Some(last) => format!(
+                "Naposledy {} prošel {}.",
+                when::describe(last.at, Repeat::Jednou, Now::local()),
+                reflection::sentences(last.vet)
+            ),
+        };
+        let mut now = false;
+        row(ui, "Vyhodnocení", &hint, |ui| {
+            now = ui.button("Vyhodnotit teď").clicked();
+        });
+        if now {
+            self.say("Vyhodnoť rozhovory".into());
+        }
+        let new = self.slow.lessons.iter().rev().flat_map(|r| &r.nove);
+        for line in new.take(8) {
+            ui.label(line);
+        }
+        let mut failed: Vec<&String> = Vec::new();
+        for said in self.slow.lessons.iter().rev().flat_map(|r| &r.nejde) {
+            if failed.len() < 5 && !failed.contains(&said) {
+                failed.push(said);
+            }
+        }
+        if !failed.is_empty() {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Tohle se nepovedlo. Naučíte ho to větou „když řeknu…, otevři…“.")
+                    .color(DIM),
+            );
+            for said in failed {
+                ui.label(said);
+            }
+        }
     }
 
     fn overview(&mut self, ui: &mut Ui) {
@@ -1266,6 +1314,16 @@ pub mod tests {
             .memory
             .remember("Uživatel má rád kávu bez cukru.", &[])
             .unwrap();
+        let lesson = Report {
+            at: Now::local().stamp(),
+            vet: 23,
+            nove: vec![
+                "„Pusť mi muzičku“ znamená „Pusť hudbu“.".into(),
+                "Uživatel chce, aby Jarvis odpovídal stručněji.".into(),
+            ],
+            nejde: vec!["„Zavři kalkulátor“".into()],
+        };
+        parts.tools.db.save(reflection::REPORTS, &[lesson]).unwrap();
         parts.spending.add(4.2);
         let shared = Arc::new(Shared {
             quiet: true,

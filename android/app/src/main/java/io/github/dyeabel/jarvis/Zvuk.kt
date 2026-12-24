@@ -10,6 +10,8 @@ import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.concurrent.thread
+import kotlin.math.log10
+import kotlin.math.sqrt
 
 private const val VZORKU = 16_000
 
@@ -22,6 +24,17 @@ fun wav(zvuk: ByteArray): ByteArray =
         .put("data".toByteArray()).putInt(zvuk.size).put(zvuk)
         .array()
 
+/** Hlasitost 16bitového zvuku od 0 do 1. Běžná řeč vychází kolem poloviny. */
+fun hlasitost(zvuk: ByteArray, delka: Int): Float {
+    val vzorky = ByteBuffer.wrap(zvuk, 0, delka).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+    if (!vzorky.hasRemaining()) return 0f
+    var soucet = 0.0
+    val pocet = vzorky.remaining()
+    while (vzorky.hasRemaining()) vzorky.get().toDouble().let { soucet += it * it }
+    val decibely = 20 * log10(sqrt(soucet / pocet).coerceAtLeast(1.0) / Short.MAX_VALUE)
+    return ((decibely + 60) / 50).toFloat().coerceIn(0f, 1f)
+}
+
 /** Nahrává od vytvoření do [konec], nejdéle dvě minuty. */
 @SuppressLint("MissingPermission") // Povolení ověřuje MainActivity před vytvořením.
 class Nahravka {
@@ -31,6 +44,11 @@ class Nahravka {
 
     @Volatile
     private var bezi = true
+
+    /** Jak hlasitý je právě mikrofon, od 0 do 1. */
+    @Volatile
+    var hlasitost = 0f
+        private set
 
     init {
         val format = AudioFormat.ENCODING_PCM_16BIT
@@ -50,6 +68,7 @@ class Nahravka {
                 val precteno = mikrofon.read(kus, 0, kus.size)
                 if (precteno <= 0) break
                 zvuk.write(kus, 0, precteno)
+                hlasitost = hlasitost(kus, precteno)
             }
         }
     }
@@ -68,13 +87,14 @@ class Nahravka {
 class Prehravac {
     private var hraje: MediaPlayer? = null
 
-    fun prehraj(wav: ByteArray) {
+    fun prehraj(wav: ByteArray, rychlost: Float) {
         ticho()
         hraje = MediaPlayer().apply {
             setDataSource(Pamet(wav))
             setOnCompletionListener { ticho() }
             prepare()
             start()
+            if (rychlost != 1f) playbackParams = playbackParams.setSpeed(rychlost)
         }
     }
 

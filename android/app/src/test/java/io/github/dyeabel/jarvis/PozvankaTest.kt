@@ -3,6 +3,7 @@ package io.github.dyeabel.jarvis
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.time.ZoneId
 
 class PozvankaTest {
     private val otisk = "ab".repeat(32)
@@ -36,5 +37,35 @@ class PozvankaTest {
         assertEquals("RIFF", soubor.copyOfRange(0, 4).decodeToString())
         assertEquals("WAVE", soubor.copyOfRange(8, 12).decodeToString())
         assertEquals(100, soubor[40].toInt())
+    }
+
+    @Test
+    fun planDrziCoJesteNezaznelo() {
+        val stary = Polozka(100, "starý")
+        val dluh = Polozka(190, "dluh")
+        val novy = Polozka(300, "nový")
+        // Bez spojení zůstane, co mělo zaznít, a z budoucnosti jen to, co je v novém plánu.
+        assertEquals(listOf(dluh, novy), novyPlan(listOf(novy), listOf(dluh, Polozka(250, "zrušený")), 0, 200, false))
+        // Naživo to řekne Jarvis.
+        assertEquals(listOf(novy), novyPlan(listOf(novy), listOf(dluh), 0, 200, true))
+        // Už ohlášené se nevrátí, ani když je v plánu pořád.
+        assertEquals(listOf(novy), novyPlan(listOf(stary, novy), emptyList(), 100, 101, false))
+    }
+
+    @Test
+    fun casJePodleHodinTelefonu() {
+        val praha = ZoneId.of("Europe/Prague")
+        assertEquals(1_798_095_600_000, kdyJe("2026-12-24 08:00:00", praha))
+        assertEquals(3_600_000L * 24 * 200 - 3_600_000, kdyJe("2027-07-12 08:00:00", praha)!! - 1_798_095_600_000)
+        assertNull(kdyJe("zítra", praha))
+    }
+
+    @Test
+    fun hlasitostRozliseTichoARec() {
+        fun zvuk(vyska: Int) = ByteArray(3200) { if (it % 2 == 0) (vyska and 0xFF).toByte() else (vyska shr 8).toByte() }
+        assertEquals(0f, hlasitost(ByteArray(3200), 3200), 0f)
+        assertEquals(0f, hlasitost(ByteArray(0), 0), 0f)
+        assertEquals(0.5f, hlasitost(zvuk(600), 3200), 0.1f)
+        assertEquals(1f, hlasitost(zvuk(Short.MAX_VALUE.toInt()), 3200), 0f)
     }
 }

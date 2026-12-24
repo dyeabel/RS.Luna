@@ -1,19 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app">Jarvis</string>
+    <!-- Jen pro ikonu a chvíli před prvním vykreslením, ostatní barvy jsou ve Vzhled.kt. -->
     <color name="pozadi">#101620</color>
-    <color name="karta">#1B2533</color>
-    <color name="moje">#1F4B66</color>
-    <color name="text">#EBF0F6</color>
-    <color name="tlumeny">#9AA9BB</color>
-    <color name="zare">#5CD6FF</color>
-    <color name="chyba">#FF8A80</color>
-    <color name="pozor">#FFC857</color>
 
     <style name="Jarvis" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/pozadi</item>
-        <item name="android:colorAccent">@color/zare</item>
-        <item name="android:textColorPrimary">@color/text</item>
-        <item name="android:textColorHint">@color/tlumeny</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>

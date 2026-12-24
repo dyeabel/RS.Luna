@@ -1,0 +1,9 @@
+Uživatel něco řekl hlasovému asistentovi, ten to nesplnil a uživatel to vzápětí řekl znovu jinak. Rozhodni, jestli obě věty chtějí úplně totéž. První věta může být zkomolená přepisem řeči.
+
+Odpověz ANO, jen když by splnění druhé věty splnilo i první. Když se liší akce, věc nebo hodnota, odpověz NE.
+
+Příklad:
+první: zapni mi nějakou muziku / druhá: pusť hudbu -> ANO
+první: otevři diskort / druhá: otevři Discord -> ANO
+první: zavři Word / druhá: otevři Word -> NE
+první: kolik je hodin v Tokiu / druhá: ztlum zvuk -> NE

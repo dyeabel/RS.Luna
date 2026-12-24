@@ -1,0 +1,70 @@
+package io.github.dyeabel.jarvis
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/** Nastavení aplikace. Zůstává jen v tomto telefonu. */
+class Volby(kde: Context) {
+    val pamet: SharedPreferences = kde.getSharedPreferences("jarvis", Context.MODE_PRIVATE)
+
+    var nahlas: Boolean
+        get() = pamet.getBoolean("nahlas", true)
+        set(v) = pamet.edit().putBoolean("nahlas", v).apply()
+
+    /** Kolikrát rychleji než u počítače Jarvis v telefonu mluví. */
+    var rychlost: Float
+        get() = pamet.getFloat("rychlost", 1f)
+        set(v) = pamet.edit().putFloat("rychlost", v).apply()
+
+    var vibrace: Boolean
+        get() = pamet.getBoolean("vibrace", true)
+        set(v) = pamet.edit().putBoolean("vibrace", v).apply()
+
+    var nezhasinat: Boolean
+        get() = pamet.getBoolean("nezhasinat", false)
+        set(v) = pamet.edit().putBoolean("nezhasinat", v).apply()
+
+    var motiv: Motiv
+        get() = vyber(pamet.getString("motiv", null), Motiv.TMAVY)
+        set(v) = pamet.edit().putString("motiv", v.name).apply()
+
+    var odstin: Odstin
+        get() = vyber(pamet.getString("odstin", null), Odstin.MODRA)
+        set(v) = pamet.edit().putString("odstin", v.name).apply()
+
+    /** Násobek běžné velikosti písma v rozhovoru. */
+    var pismo: Float
+        get() = pamet.getFloat("pismo", 1f)
+        set(v) = pamet.edit().putFloat("pismo", v).apply()
+
+    /** Číslo poslední zprávy, kterou uživatel z rozhovoru smazal. */
+    var smazanoDo: Long
+        get() = pamet.getLong("smazanoDo", 0)
+        set(v) = pamet.edit().putLong("smazanoDo", v).apply()
+
+    /** Ohlašovat připomínky a časovače i se zavřenou aplikací. */
+    var upozornovat: Boolean
+        get() = pamet.getBoolean("upozornovat", true)
+        set(v) = pamet.edit().putBoolean("upozornovat", v).apply()
+
+    /** O povolení oznámení si aplikace sama řekne jen jednou. */
+    var zeptanoUpozorneni: Boolean
+        get() = pamet.getBoolean("zeptanoUpozorneni", false)
+        set(v) = pamet.edit().putBoolean("zeptanoUpozorneni", v).apply()
+
+    /** Co a kdy ohlásit, spravuje [Upozorneni]. */
+    var plan: String
+        get() = pamet.getString("plan", null) ?: "[]"
+        set(v) = pamet.edit().putString("plan", v).apply()
+
+    var hotovoDo: Long
+        get() = pamet.getLong("hotovoDo", 0)
+        set(v) = pamet.edit().putLong("hotovoDo", v).apply()
+
+    /** Všechno, co mění vzhled. Když se liší, je potřeba obrazovku překreslit. */
+    val podoba get() = listOf(motiv, odstin, pismo)
+}
+
+/** Neznámou hodnotu, třeba z jiné verze aplikace, nahradí výchozí. */
+private inline fun <reified T : Enum<T>> vyber(jmeno: String?, vychozi: T): T =
+    enumValues<T>().find { it.name == jmeno } ?: vychozi

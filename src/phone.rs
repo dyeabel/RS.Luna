@@ -50,6 +50,7 @@ use tokio_rustls::{
 
 use crate::{
     assistant::Input,
+    clock::Now,
     hex::Hex,
     hud::{Hud, State},
     settings::Store,
@@ -100,6 +101,7 @@ struct Wire {
     kept: Mutex<VecDeque<(u64, Value)>>,
     state: Mutex<Value>,
     question: Mutex<Option<Asked>>,
+    plan: Mutex<Option<Value>>,
 }
 
 /// Spojení s jedním telefonem. Zprávy počkají, i když zrovna není v dosahu.
@@ -120,7 +122,17 @@ impl Line {
             kept: Mutex::default(),
             state: Mutex::new(state_message(State::Idle, "")),
             question: Mutex::default(),
+            plan: Mutex::default(),
         }))
+    }
+
+    /// Připomínky a časovače, které má telefon ohlásit, i když zrovna nebude ve spojení.
+    fn plan(&self, plan: &Value) {
+        let mut last = self.0.plan.lock().unwrap();
+        if last.as_ref() != Some(plan) {
+            *last = Some(plan.clone());
+            let _ = self.0.events.send(Some(plan.clone()));
+        }
     }
 
     fn keep(&self, kind: &str, text: &str) {
@@ -196,6 +208,7 @@ impl Line {
             kept.iter()
                 .filter(|(id, _)| *id > after)
                 .map(|(_, m)| m.clone())
+                .chain(self.0.plan.lock().unwrap().clone())
                 .chain(question.as_ref().map(|q| q.message.clone()))
                 .chain([self.0.state.lock().unwrap().clone()])
                 .collect()
@@ -274,6 +287,13 @@ struct Inner {
     lines: Mutex<HashMap<String, Line>>,
 }
 
+/// Čas je místní. Telefon ho bere podle svých hodin, takže sedí i po změně letního času.
+fn plan_message(upcoming: &[(i64, String)]) -> Value {
+    let item =
+        |(at, text): &(i64, String)| json!({ "kdy": Now::from_stamp(*at).written(), "text": text });
+    json!({ "typ": "plan", "polozky": upcoming.iter().map(item).collect::<Vec<_>>() })
+}
+
 /// Spárované telefony.
 #[derive(Clone)]
 pub struct Phones(Arc<Inner>);
@@ -335,6 +355,18 @@ impl Phones {
             line.close();
         }
         self.save(&known)
+    }
+
+    /// Pošle telefonům nový plán, když se od minula změnil.
+    pub fn plan(&self, upcoming: &[(i64, String)]) {
+        let phones = self.list();
+        if phones.is_empty() {
+            return;
+        }
+        let plan = plan_message(upcoming);
+        for (id, _) in phones {
+            self.line(&id).plan(&plan);
+        }
     }
 
     pub fn notice(&self, text: &str) {
@@ -555,6 +587,7 @@ impl Server {
         Router::new()
             .route("/sparovat", post(pair))
             .route("/zpravy", get(messages))
+            .route("/plan", get(plan))
             .route("/rekni", post(say))
             .route("/odpovez", post(answer))
             .route("/ticho", post(quiet))
@@ -750,6 +783,14 @@ async fn messages(
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
 }
 
+/// Plán připomínek pro telefon, který se probudil jen na chvíli a zprávy nečeká.
+async fn plan(Paired(line): Paired) -> Response {
+    match line.0.plan.lock().unwrap().clone() {
+        Some(plan) => Json(plan).into_response(),
+        None => refuse(StatusCode::SERVICE_UNAVAILABLE, "plán ještě není"),
+    }
+}
+
 #[derive(Deserialize)]
 struct Say {
     text: String,
@@ -919,6 +960,16 @@ pub mod tests {
         assert_eq!(line.text_of(first).unwrap(), "první");
         line.settled();
         assert_eq!(stream.recv().await.unwrap()["typ"], "vyrizeno");
+        // Plán přijde, jen když se změní. Kdo se připojí později, dostane ho taky.
+        let plan = |at| plan_message(&[(at, "Připomínka: zubař.".into())]);
+        line.plan(&plan(1));
+        line.plan(&plan(1));
+        line.plan(&plan(2));
+        for expected in ["1970-01-01 00:00:01", "1970-01-01 00:00:02"] {
+            let message = stream.recv().await.unwrap();
+            assert_eq!(message["polozky"][0]["kdy"], expected);
+        }
+        assert_eq!(line.follow(u64::MAX).recv().await.unwrap()["typ"], "plan");
         line.close();
         assert!(stream.recv().await.is_none());
     }
@@ -981,7 +1032,7 @@ pub mod tests {
             let (status, _) = call(port, &cert, "x", &format!("POST {path}"), hello).await;
             assert!([401, 422].contains(&status), "{path}: {status}");
         }
-        for path in ["/zpravy", "/zvuk/1"] {
+        for path in ["/zpravy", "/zvuk/1", "/plan"] {
             assert_eq!(
                 call(port, &cert, "", &format!("GET {path}"), "").await.0,
                 401
@@ -1013,6 +1064,13 @@ pub mod tests {
                 "{path}"
             );
         }
+        assert_eq!(call(port, &cert, key, "GET /plan", "").await.0, 503);
+        phones.plan(&[(0, "Připomínka: zubař.".into())]);
+        let (status, body) = call(port, &cert, key, "GET /plan", "").await;
+        assert_eq!(status, 200);
+        let plan = serde_json::from_str::<Value>(&body).unwrap();
+        let item = json!({ "kdy": "1970-01-01 00:00:00", "text": "Připomínka: zubař." });
+        assert_eq!(plan["polozky"], json!([item]));
         // Odebraný telefon i vypnuté spojení: konec hned.
         store.change(|s| s.telefon = false).unwrap();
         assert_eq!(call(port, &cert, key, "POST /rekni", hello).await.0, 503);

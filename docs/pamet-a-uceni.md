@@ -30,8 +30,18 @@ nemění a naučená akce se na svolení ptá stejně jako každá jiná.
 | věty od Clauda | co Claude převedl na opakovatelné akce, příště jde bez něj; podobné věty slouží místnímu modelu jako příklady |
 | vědomosti | odpověď Clauda na neměnný fakt („kdo napsal…“) příště řekne sám; nic z webu, o čase ani o vás |
 | kdy nevěřit místnímu modelu | „zeptej se Clauda“ po špatné odpovědi pošle stejnou otázku příště rovnou jemu |
-| fakta o vás | dvě minuty po rozhovoru projde místní model, co jste o sobě řekl, a trvalá fakta uloží; nic přitom neopouští počítač |
+| fakta o vás | „moje žena se jmenuje Petra“ |
+| jak má mluvit | „odpovídej stručněji“, „tykej mi“ platí i příště; novější přání nahradí starší o téže věci |
+| druhé pokusy | „otevři diskort“ se nepovede a hned řeknete „otevři Discord“: příště pochopí i první větu |
 
+Poslední tři řádky vznikají při **vyhodnocení rozhovorů**. Místní model je projde dvě minuty
+po konci rozhovoru, a když si povídáte dlouho, tak nejpozději za hodinu. Nic přitom neopouští
+počítač. Neběží ve hře a v anonymním režimu. Když je karta plná, zkusí to za dvacet minut.
+
+- Hned ho spustíte větou „vyhodnoť rozhovory“ nebo v okně na záložce **Paměť**. Tam je i výsledek
+  a povely, které se nepovedly ani napodruhé.
+- Přání, aby se neptal na svolení nebo spouštěl příkazy, neuloží. O tom rozhodují jen
+  [bezpečnostní pravidla](bezpecnost.md).
 - **„Co ses naučil“** a **„co o mně víš“** to vypíše, „to si nepamatuj“ smaže
   poslední fakt z rozhovoru, „zapomeň povel …“ jeden povel, „to jsem nechtěl“
   naposledy použitý a „zapomeň naučené povely“ všechny povely i vědomosti.

@@ -2,15 +2,11 @@ package io.github.dyeabel.jarvis
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.Activity
-import android.app.AlertDialog
-import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
+import android.media.RingtoneManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -21,6 +17,8 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
@@ -40,30 +38,45 @@ import kotlin.concurrent.thread
 /** Kratší stisk tlačítka nahrávání jen zapne, delší trvá do puštění. */
 private const val STISK_MS = 400L
 
-class MainActivity : Activity() {
+/** Co říká stav nahoře: text dostane barvu a kruh vedle něj pohyb. */
+private enum class Ton { KLID, MIMO, PRACUJE, CEKA, CHYBA }
+
+private class Zprava(val id: Long, val typ: String, val text: String)
+
+private class Otazka(val id: Long, val text: String, val detail: String?, val pevna: Boolean)
+
+class MainActivity : Obrazovka() {
     private val hlavni = Handler(Looper.getMainLooper())
     private val prace = Executors.newSingleThreadExecutor()
     private val mluvi = Executors.newSingleThreadExecutor()
     private val prehravac = Prehravac()
-    private val pamet by lazy { getSharedPreferences("jarvis", Context.MODE_PRIVATE) }
 
     private var spojeni: Spojeni? = null
     private var sledovani: Sledovani? = null
     private var nahravka: Nahravka? = null
-    private var otazka = 0L
+    private var otazka: Otazka? = null
     private var naposledy = 0L
 
+    // Podle tohohle jde obrazovka kdykoli nakreslit znovu, třeba v jiných barvách.
+    private val zaznam = mutableListOf<Zprava>()
+    private var hlaseni = ""
+    private var ton = Ton.KLID
+
+    private lateinit var kruh: Reaktor
     private lateinit var stav: TextView
-    private lateinit var hlas: TextView
     private lateinit var rozhovor: LinearLayout
     private lateinit var posuvnik: ScrollView
     private lateinit var karta: LinearLayout
-    private lateinit var vstup: EditText
-    private lateinit var mikrofon: Button
+    private lateinit var mikrofon: LinearLayout
+    private lateinit var mikrofonKruh: Reaktor
+    private lateinit var mikrofonPopis: TextView
+    private var vstup: EditText? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        spojeni = Pocitac.nacti(pamet)?.let(::Spojeni)
+        spojeni = Pocitac.nacti(volby.pamet)?.let(::Spojeni)
+        naposledy = volby.smazanoDo
+        if (spojeni != null) hledam()
         ukaz()
         // Zkouška v emulátoru nemá kameru. Ve vydané verzi tahle cesta není.
         if (BuildConfig.DEBUG) intent.getStringExtra("kod")?.let(::sparuj)
@@ -71,6 +84,16 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        // Mezitím mohl uživatel něco změnit v nastavení.
+        if (spojeni != null && Pocitac.nacti(volby.pamet) == null) prejdiNa(null)
+        if (zaznam.removeAll { it.id <= volby.smazanoDo }) ukaz() else prekresliPriZmene()
+        val nezhasinat = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        if (volby.nezhasinat) window.addFlags(nezhasinat) else window.clearFlags(nezhasinat)
+        if (spojeni != null) {
+            upozorneni.uklid()
+            upozorneni.ohlas()
+            upozorneni.sleduj()
+        }
         sleduj()
     }
 
@@ -108,18 +131,21 @@ class MainActivity : Activity() {
                     // Do prvního stavu chodí, co telefon zmeškal. To už se nahlas neříká.
                     var zive = false
                     try {
-                        pres.zpravy(naposledy, { otevrene = it; naHlavnim { odlozOtazku(otazka) } }) { zprava ->
+                        pres.zpravy(naposledy, { otevrene = it; naHlavnim { odlozOtazku() } }) { zprava ->
                             val nahlas = zive
                             if (zprava.optString("typ") == "stav") zive = true
                             naHlavnim { prijmi(zprava, nahlas) }
                         }
                     } catch (e: Odmitnuto) {
                         if (e.stav == 401) return@thread naHlavnim { odebran() }
-                        naHlavnim { ukazStav(e.message.orEmpty(), R.color.chyba) }
+                        naHlavnim { ukazStav(e.message.orEmpty(), Ton.CHYBA) }
                     } catch (_: IOException) {
-                        naHlavnim { ukazStav("Hledám Jarvise v síti…", R.color.tlumeny) }
+                        naHlavnim { hledam() }
                     }
-                    if (bezi) SystemClock.sleep(2_000)
+                    if (bezi) {
+                        vepredu = false
+                        SystemClock.sleep(2_000)
+                    }
                 }
             }
         }
@@ -130,6 +156,7 @@ class MainActivity : Activity() {
 
         fun konec() {
             bezi = false
+            vepredu = false
             // Zavření spojení čeká na síť, na hlavní vlákno nepatří.
             thread { otevrene?.disconnect() }
         }
@@ -139,24 +166,62 @@ class MainActivity : Activity() {
         val id = zprava.optLong("id")
         val text = zprava.optString("text")
         when (zprava.optString("typ")) {
-            "stav" -> when (zprava.optString("stav")) {
-                "pracuji" -> ukazStav(text.ifEmpty { "Pracuji" }, R.color.zare)
-                "ceka" -> ukazStav("Čeká na vaši odpověď", R.color.pozor)
-                "chyba" -> ukazStav(text, R.color.chyba)
-                else -> ukazStav("Připojeno", R.color.tlumeny)
+            "stav" -> {
+                vepredu = true
+                when (zprava.optString("stav")) {
+                    "pracuji" -> ukazStav(text.ifEmpty { "Pracuji" }, Ton.PRACUJE)
+                    "ceka" -> ukazStav("Čeká na vaši odpověď", Ton.CEKA)
+                    "chyba" -> ukazStav(text, Ton.CHYBA)
+                    else -> ukazStav("Připojeno", Ton.KLID)
+                }
             }
-            "vyrizeno" -> odlozOtazku(id)
+            "plan" -> {
+                upozorneni.prijmi(zprava, naZive = true)
+                nabidniUpozorneni()
+            }
+            "vyrizeno" -> if (id == otazka?.id) odlozOtazku()
             "otazka" -> {
-                zeptejSe(id, text, zprava.takeUnless { it.isNull("detail") }?.optString("detail"), zprava.optBoolean("pevne"))
+                val detail = zprava.takeUnless { it.isNull("detail") }?.optString("detail")
+                otazka = Otazka(id, text, detail, zprava.optBoolean("pevne")).also(::ukazOtazku)
+                zavibruj(karta)
                 if (nahlas) rekni(id)
             }
             "vy", "jarvis", "oznameni" -> if (id > naposledy) {
                 naposledy = id
                 val typ = zprava.optString("typ")
-                bublina(text, typ)
+                pridej(Zprava(id, typ, text), nahlas)
                 if (typ == "jarvis" && nahlas) rekni(id)
-                if (typ == "oznameni") rozhovor.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                if (typ == "oznameni") {
+                    zavibruj(rozhovor)
+                    if (nahlas) {
+                        cinkni()
+                        rekni(id)
+                    }
+                }
             }
+        }
+    }
+
+    /** Zeptá se, až když má smysl odpovědět ano: něco už naplánované je. */
+    private fun nabidniUpozorneni() {
+        val chybi = !upozorneni.povolena || !upozorneni.presna
+        if (!chybi || !volby.upozornovat || volby.zeptanoUpozorneni) return
+        if (upozorneni.nejblizsi == null || nahravka != null || otazka != null) return
+        volby.zeptanoUpozorneni = true
+        dotaz(
+            "Připomínky i se zavřenou aplikací",
+            "Telefon vám je může ohlásit, i když Jarvise zrovna nemáte otevřeného nebo nejste doma. " +
+                "Potřebuje povolit oznámení, a aby se ozval přesně, i „Budíky a připomínky“.",
+            "Povolit",
+            "Teď ne",
+        ) { povolUpozorneni() }
+    }
+
+    /** Hlas může být vypnutý, připomínka má být slyšet i tak. */
+    private fun cinkni() {
+        if (nahravka != null) return
+        runCatching {
+            RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))?.play()
         }
     }
 
@@ -172,8 +237,8 @@ class MainActivity : Activity() {
                 vysledek.onSuccess(potom).onFailure { chyba ->
                     when {
                         chyba is Odmitnuto && chyba.stav == 401 -> odebran()
-                        chyba is Odmitnuto -> ukazStav(chyba.message.orEmpty(), R.color.chyba)
-                        else -> ukazStav("Neodesláno, Jarvis není v síti", R.color.chyba)
+                        chyba is Odmitnuto -> ukazStav(chyba.message.orEmpty(), Ton.CHYBA)
+                        else -> ukazStav("Neodesláno, Jarvis není v síti", Ton.CHYBA)
                     }
                 }
             }
@@ -182,17 +247,15 @@ class MainActivity : Activity() {
 
     // Hlas
 
-    private fun jeNahlas() = pamet.getBoolean("nahlas", true)
-
     private fun rekni(id: Long) {
         val pres = spojeni ?: return
-        if (!jeNahlas() || nahravka != null) return
+        if (!volby.nahlas || nahravka != null) return
         mluvi.execute {
             // Hlas může být u počítače vypnutý. Text je na obrazovce tak jako tak.
             val wav = runCatching { pres.zvuk(id) }.getOrNull() ?: return@execute
             hlavni.post {
-                if (sledovani != null && nahravka == null && jeNahlas()) {
-                    runCatching { prehravac.prehraj(wav) }
+                if (sledovani != null && nahravka == null && volby.nahlas) {
+                    runCatching { prehravac.prehraj(wav, volby.rychlost) }
                 }
             }
         }
@@ -208,38 +271,33 @@ class MainActivity : Activity() {
         nahravka = try {
             Nahravka()
         } catch (_: IllegalStateException) {
-            return ukazStav("Mikrofon používá jiná aplikace", R.color.chyba)
+            return ukazStav("Mikrofon používá jiná aplikace", Ton.CHYBA)
         }
-        mikrofon.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-        mikrofon.text = "Poslouchám… pusťte nebo ťukněte"
-        mikrofon.background = pozadi(R.color.pozor, 28f)
+        zavibruj(mikrofon, HapticFeedbackConstants.VIRTUAL_KEY)
+        popisMikrofon()
     }
 
     /** Google Play chce vysvětlení dřív, než se systém zeptá na povolení. */
     private fun vysvetliMikrofon() {
-        AlertDialog.Builder(this)
-            .setTitle("Mikrofon pro mluvení s Jarvisem")
-            .setMessage(
-                "Aplikace nahrává, jen když držíte tlačítko nebo jste ho ťuknutím zapnuli. " +
-                    "Nahrávka jde šifrovaně rovnou do vašeho počítače, kde se přepíše na text a smaže. " +
-                    "Nikomu dalšímu se neposílá.",
-            )
-            .setPositiveButton("Pokračovat") { _, _ ->
-                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-            }
-            .setNegativeButton("Teď ne", null)
-            .show()
+        dotaz(
+            "Mikrofon pro mluvení s Jarvisem",
+            "Aplikace nahrává, jen když držíte tlačítko nebo jste ho ťuknutím zapnuli. " +
+                "Nahrávka jde šifrovaně rovnou do vašeho počítače, kde se přepíše na text a smaže. " +
+                "Nikomu dalšímu se neposílá.",
+            "Pokračovat",
+            "Teď ne",
+        ) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }
     }
 
     private fun domluveno(odeslat: Boolean) {
         val wav = nahravka?.konec()
         nahravka = null
-        mikrofon.text = "Podržte a mluvte"
-        mikrofon.background = pozadi(R.color.zare, 28f)
+        popisMikrofon()
+        prekresliPriZmene()
         if (!odeslat || wav == null) return
-        ukazStav("Přepisuji", R.color.zare)
+        ukazStav("Přepisuji", Ton.PRACUJE)
         naPozadi({ it.posli("/nahravka", wav, "audio/wav") }) { odpoved ->
-            if (odpoved.isNull("text")) ukazStav("Nic jsem nezaslechl", R.color.tlumeny)
+            if (odpoved.isNull("text")) ukazStav("Nic jsem nezaslechl", Ton.KLID)
         }
     }
 
@@ -250,7 +308,7 @@ class MainActivity : Activity() {
             .setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
         val nejde = { chyba: Throwable ->
             Log.w("Jarvis", "čtečka kódů", chyba)
-            ukazStav("Čtečka kódů není připravená, zkuste to za chvíli", R.color.chyba)
+            ukazStav("Čtečka kódů není připravená, zkuste to za chvíli", Ton.CHYBA)
         }
         runCatching {
             GmsBarcodeScanning.getClient(this, moznosti).startScan()
@@ -261,203 +319,322 @@ class MainActivity : Activity() {
 
     private fun sparuj(kod: String) {
         val pozvanka = Pozvanka.precti(kod)
-            ?: return ukazStav("Tohle není kód od Jarvise", R.color.chyba)
-        ukazStav("Páruji…", R.color.zare)
+            ?: return ukazStav("Tohle není kód od Jarvise", Ton.CHYBA)
+        ukazStav("Páruji…", Ton.PRACUJE)
         prace.execute {
             val vysledek = runCatching { Spojeni.sparuj(pozvanka) }
             hlavni.post {
                 if (isDestroyed) return@post
                 vysledek.onSuccess {
-                    it.uloz(pamet)
+                    it.uloz(volby.pamet)
+                    volby.smazanoDo = 0
                     prejdiNa(Spojeni(it))
                 }.onFailure {
                     val proc = if (it is Odmitnuto) it.message.orEmpty() else {
                         "Počítač neodpovídá. Je telefon na stejné Wi‑Fi a povolil Jarvise firewall?"
                     }
-                    ukazStav(proc, R.color.chyba)
+                    ukazStav(proc, Ton.CHYBA)
                 }
             }
         }
     }
 
     private fun odebran() {
-        zapomen()
-        ukazStav("Telefon už nemá přístup, spárujte ho znovu", R.color.chyba)
-    }
-
-    private fun zapomen() {
-        pamet.edit().remove("klic").apply()
+        upozorneni.odpoj()
         prejdiNa(null)
+        ukazStav("Telefon už nemá přístup, spárujte ho znovu", Ton.CHYBA)
     }
 
     private fun prejdiNa(nove: Spojeni?) {
         sledovani?.konec()
         sledovani = null
         spojeni = nove
-        otazka = 0
+        otazka = null
         naposledy = 0
+        zaznam.clear()
+        if (nove == null) ukazStav("", Ton.KLID) else hledam()
         ukaz()
         sleduj()
     }
 
     // Vzhled
 
-    private fun ukaz() {
-        val obsah = sloupec().apply {
-            setBackgroundColor(getColor(R.color.pozadi))
-            setOnApplyWindowInsetsListener { v, okraje ->
-                val kraj = okraje.getInsets(
-                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime(),
-                )
-                v.setPadding(kraj.left + dp(16), kraj.top + dp(12), kraj.right + dp(16), kraj.bottom + dp(12))
-                // Naležato by se vedle klávesnice nevešlo celé.
-                if (spojeni != null && nahravka == null) {
-                    val nalezato = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                    val pise = okraje.isVisible(WindowInsets.Type.ime())
-                    mikrofon.visibility = if (nalezato && pise) View.GONE else View.VISIBLE
-                }
-                WindowInsets.CONSUMED
-            }
-        }
-        stav = popisek("", 14f, R.color.tlumeny).apply {
+    /** Při nahrávání se nekreslí, tlačítko by zmizelo pod prstem. */
+    override fun prekresliPriZmene() {
+        if (nahravka == null) super.prekresliPriZmene()
+    }
+
+    override fun ukaz() {
+        pripravBarvy()
+        val rozepsane = vstup?.text?.toString().orEmpty()
+        vstup = null
+        stav = popisek("", 14f, barvy.tlumeny).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        if (spojeni == null) uvod(obsah) else hovor(obsah)
-        setContentView(obsah)
-        obsah.requestApplyInsets()
+        if (spojeni == null) uvod() else hovor(rozepsane)
+        ukazStav(hlaseni, ton)
     }
 
-    private fun uvod(obsah: LinearLayout) {
-        obsah.gravity = Gravity.CENTER_VERTICAL
-        obsah.addView(popisek("Jarvis", 34f, R.color.zare))
+    private fun uvod() {
+        val obsah = sloupec().apply { gravity = Gravity.CENTER_VERTICAL }
+        kruh = Reaktor(this, barvy)
+        obsah.addView(kruh, LayoutParams(dp(150), dp(150)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        obsah.addView(nadpis("Jarvis", 34f).apply { gravity = Gravity.CENTER }, sirka(4))
         obsah.addView(
-            popisek(
-                "Mluvte se svým Jarvisem z domácí Wi‑Fi.\n\n" +
-                    "Řekněte u počítače „spáruj telefon“, nebo to vyberte v nabídce Jarvise u hodin. " +
-                    "Pak načtěte kód z obrazovky.",
-                17f,
-                R.color.text,
-            ),
-            sirka(12),
+            popisek("Mluvte s ním z domácí Wi‑Fi", 16f, barvy.tlumeny).apply { gravity = Gravity.CENTER },
+            sirka(2),
         )
-        obsah.addView(tlacitko("Načíst kód", R.color.zare) { nactiKod() }, sirka(28))
-        obsah.addView(stav, sirka(16))
-    }
-
-    @SuppressLint("ClickableViewAccessibility") // Klepnutí ze čtečky obrazovky řeší OnClickListener.
-    private fun hovor(obsah: LinearLayout) {
-        hlas = popisek("", 14f, R.color.zare).apply {
-            setPadding(dp(12), dp(14), dp(4), dp(14))
-            setOnClickListener {
-                pamet.edit().putBoolean("nahlas", !jeNahlas()).apply()
-                if (!jeNahlas()) ticho()
-                popisHlas()
-            }
+        val postup = sloupec().apply {
+            background = pozadi(barvy.karta, 22)
+            setPadding(dp(16), dp(6), dp(16), dp(16))
         }
-        popisHlas()
-        val odpojit = popisek("Odpojit", 14f, R.color.tlumeny).apply {
-            setPadding(dp(12), dp(14), 0, dp(14))
-            setOnClickListener { zeptejSeNaOdpojeni() }
+        listOf(
+            "Buďte s telefonem na stejné Wi‑Fi jako počítač.",
+            "Řekněte u počítače „spáruj telefon“, nebo to zvolte v okně Jarvise na záložce Přehled.",
+            "Načtěte kód z obrazovky.",
+        ).forEachIndexed { i, krok ->
+            postup.addView(
+                LinearLayout(this).apply {
+                    addView(
+                        popisek("${i + 1}", 14f, barvy.zare).apply {
+                            gravity = Gravity.CENTER
+                            setLineSpacing(0f, 1f)
+                            background = pozadi(pruhledna(barvy.zare, 0.16f), 14)
+                        },
+                        LayoutParams(dp(28), dp(28)),
+                    )
+                    addView(
+                        popisek(krok, 16f, barvy.text),
+                        LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(12) },
+                    )
+                },
+                sirka(10),
+            )
         }
-        obsah.addView(
-            LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(stav, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-                addView(hlas)
-                addView(odpojit)
+        obsah.addView(postup, sirka(24))
+        obsah.addView(tlacitko("Načíst kód", barvy.zare) { nactiKod() }, sirka(20))
+        obsah.addView(stav.apply { gravity = Gravity.CENTER }, sirka(14))
+        odsad(
+            ScrollView(this).apply {
+                isFillViewport = true
+                addView(obsah)
             },
         )
-        ukazStav("Hledám Jarvise v síti…", R.color.tlumeny)
+    }
 
-        rozhovor = sloupec().apply { gravity = Gravity.BOTTOM }
+    private fun hovor(rozepsane: String) {
+        val obsah = sloupec()
+        obsah.addView(hlavicka())
+
+        rozhovor = sloupec().apply { setPadding(0, 0, 0, dp(8)) }
         posuvnik = ScrollView(this).apply {
             isFillViewport = true
+            isVerticalScrollBarEnabled = false
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(20))
             addView(rozhovor)
         }
         obsah.addView(posuvnik, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
         karta = sloupec().apply {
-            background = pozadi(R.color.karta, 18f)
             setPadding(dp(16), dp(14), dp(16), dp(14))
             visibility = View.GONE
         }
-        obsah.addView(karta, sirka(10))
+        obsah.addView(karta, sirka(8))
 
-        vstup = EditText(this).apply {
+        mikrofon = mikrofon()
+        val radek = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(psani(rozepsane), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        }
+        obsah.addView(radek, sirka(8))
+        if (nalezato()) {
+            radek.addView(mikrofon, LayoutParams(dp(72), dp(72)).apply { leftMargin = dp(8) })
+        } else {
+            obsah.addView(mikrofon, sirka(4))
+        }
+
+        if (zaznam.isEmpty()) napoveda() else zaznam.forEach { bublina(it) }
+        otazka?.let(::ukazOtazku)
+        odsad(obsah) { okraje ->
+            // S klávesnicí by na rozhovor nezbylo místo.
+            if (nahravka == null) mikrofon.visibility = viditelne(!okraje.isVisible(WindowInsets.Type.ime()))
+        }
+    }
+
+    private fun hlavicka() = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        kruh = Reaktor(context, barvy)
+        addView(kruh, LayoutParams(dp(44), dp(44)))
+        addView(
+            sloupec().apply {
+                addView(nadpis("Jarvis", 18f))
+                addView(stav)
+            },
+            LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(10) },
+        )
+        addView(hlasitost())
+        addView(ikona(R.drawable.nastaveni, "Nastavení", barvy.tlumeny) {
+            startActivity(Intent(context, NastaveniActivity::class.java).putExtra(NASTAVENI_NAPOSLEDY, naposledy))
+        })
+    }
+
+    private fun hlasitost(): View {
+        val tlacitko = ikona(R.drawable.hlas, "", barvy.zare) {}
+        fun popis() {
+            tlacitko.setImageResource(if (volby.nahlas) R.drawable.hlas else R.drawable.ticho)
+            tlacitko.imageTintList = ColorStateList.valueOf(if (volby.nahlas) barvy.zare else barvy.tlumeny)
+            tlacitko.contentDescription = if (volby.nahlas) "Vypnout hlas" else "Zapnout hlas"
+        }
+        popis()
+        tlacitko.setOnClickListener {
+            volby.nahlas = !volby.nahlas
+            if (!volby.nahlas) ticho()
+            popis()
+        }
+        return tlacitko
+    }
+
+    private fun psani(rozepsane: String) = LinearLayout(this).apply {
+        gravity = Gravity.BOTTOM
+        background = pozadi(barvy.karta, 26, barvy.linka)
+        val pole = EditText(context).apply {
             hint = "Napište Jarvisovi"
+            setText(rozepsane)
+            textSize = 16f * volby.pismo
+            setTextColor(barvy.text)
+            setHintTextColor(barvy.tlumeny)
             maxLines = 4
+            minHeight = dp(52)
+            gravity = Gravity.CENTER_VERTICAL
             imeOptions = EditorInfo.IME_ACTION_SEND
             inputType = EditorInfo.TYPE_CLASS_TEXT or EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES
-            background = pozadi(R.color.karta, 24f)
-            setPadding(dp(18), dp(12), dp(18), dp(12))
+            background = null
+            setPadding(dp(18), dp(12), dp(4), dp(12))
             setOnEditorActionListener { _, akce, _ -> (akce == EditorInfo.IME_ACTION_SEND).also { if (it) odesliText() } }
         }
-        obsah.addView(
-            LinearLayout(this).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(vstup, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-                addView(
-                    tlacitko("Poslat", R.color.karta) { odesliText() },
-                    LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { leftMargin = dp(8) },
-                )
-            },
-            sirka(12),
+        vstup = pole
+        addView(pole, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        addView(
+            ikona(R.drawable.poslat, "Poslat", barvy.zare) { odesliText() },
+            LayoutParams(dp(48), dp(48)).apply { setMargins(0, 0, dp(3), dp(2)) },
         )
+    }
 
-        var stisknuto = 0L
-        mikrofon = tlacitko("Podržte a mluvte", R.color.zare) {
-            if (nahravka == null) nahravej() else domluveno(true)
-        }.apply {
-            minHeight = dp(64)
-            setOnTouchListener { _, dotek ->
-                when (dotek.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> if (nahravka == null) {
-                        stisknuto = SystemClock.uptimeMillis()
-                        nahravej()
-                    } else {
-                        stisknuto = 0
-                    }
-                    MotionEvent.ACTION_UP ->
-                        if (nahravka != null && SystemClock.uptimeMillis() - stisknuto > STISK_MS) domluveno(true)
-                    MotionEvent.ACTION_CANCEL -> if (nahravka != null) domluveno(false)
-                }
-                true
+    @SuppressLint("ClickableViewAccessibility") // Klepnutí ze čtečky obrazovky řeší OnClickListener.
+    private fun mikrofon() = sloupec().apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+        mikrofonKruh = Reaktor(context, barvy, R.drawable.mikrofon).apply { hlasitost = { nahravka?.hlasitost ?: 0f } }
+        mikrofonPopis = popisek("", 14f, barvy.tlumeny).apply { visibility = viditelne(!nalezato()) }
+        val velikost = dp(if (nalezato()) 72 else 116)
+        addView(mikrofonKruh, LayoutParams(velikost, velikost))
+        addView(mikrofonPopis, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        accessibilityDelegate = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Button::class.java.name
             }
         }
-        obsah.addView(mikrofon, sirka(12))
+        setOnClickListener { if (nahravka == null) nahravej() else domluveno(true) }
+        var stisknuto = 0L
+        setOnTouchListener { _, dotek ->
+            when (dotek.actionMasked) {
+                MotionEvent.ACTION_DOWN -> if (nahravka == null) {
+                    stisknuto = SystemClock.uptimeMillis()
+                    nahravej()
+                } else {
+                    stisknuto = 0
+                }
+                MotionEvent.ACTION_UP ->
+                    if (nahravka != null && SystemClock.uptimeMillis() - stisknuto > STISK_MS) domluveno(true)
+                MotionEvent.ACTION_CANCEL -> if (nahravka != null) domluveno(false)
+            }
+            true
+        }
+        popisMikrofon(this)
     }
 
-    private fun popisHlas() {
-        hlas.text = if (jeNahlas()) "Hlas zapnutý" else "Hlas vypnutý"
-        hlas.setTextColor(getColor(if (jeNahlas()) R.color.zare else R.color.tlumeny))
+    private fun popisMikrofon(tlacitko: View = mikrofon) {
+        val posloucha = nahravka != null
+        val popis = if (posloucha) "Poslouchám… pusťte nebo ťukněte" else "Podržte a mluvte"
+        mikrofonPopis.text = popis
+        mikrofonPopis.setTextColor(if (posloucha) barvy.pozor else barvy.tlumeny)
+        tlacitko.contentDescription = popis
+        mikrofonKruh.stav = if (posloucha) Reaktor.Stav.POSLOUCHA else Reaktor.Stav.KLID
     }
 
-    private fun zeptejSeNaOdpojeni() {
-        AlertDialog.Builder(this)
-            .setTitle("Odpojit od Jarvise?")
-            .setMessage("Příště bude potřeba telefon znovu spárovat. V počítači ho odeberete v nabídce u hodin.")
-            .setPositiveButton("Odpojit") { _, _ -> zapomen() }
-            .setNegativeButton("Zrušit", null)
-            .show()
+    private fun viditelne(ano: Boolean) = if (ano) View.VISIBLE else View.GONE
+
+    private fun zavibruj(kde: View, jak: Int = HapticFeedbackConstants.LONG_PRESS) {
+        if (volby.vibrace) kde.performHapticFeedback(jak)
     }
 
     private fun odesliText() {
-        val text = vstup.text.toString().trim()
-        if (text.isEmpty()) return
+        val text = vstup?.text.toString().trim()
+        if (text.isNotEmpty()) odesli(text)
+    }
+
+    private fun odesli(text: String) {
         ticho()
         naPozadi({ it.posli("/rekni", JSONObject().put("text", text)) }) {
             // Nepovedené odeslání text ve vstupu nechá.
-            if (vstup.text.toString().trim() == text) vstup.text.clear()
+            vstup?.run { if (this.text.toString().trim() == text) this.text.clear() }
         }
     }
 
-    private fun bublina(text: String, typ: String) {
-        val moje = typ == "vy"
-        val bublina = popisek(if (typ == "oznameni") "⏰ $text" else text, 17f, R.color.text).apply {
-            background = pozadi(if (moje) R.color.moje else R.color.karta, 18f)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+    /** Než v rozhovoru něco je, poradí, čím začít. */
+    private fun napoveda() {
+        rozhovor.gravity = Gravity.CENTER
+        rozhovor.addView(nadpis("Co pro vás můžu udělat?", 22f).apply { gravity = Gravity.CENTER })
+        listOf("Co umíš?", "Co mě dnes čeká?", "Kolik je hodin?").forEach { veta ->
+            rozhovor.addView(
+                popisek(veta, 16f, barvy.text).apply {
+                    gravity = Gravity.CENTER
+                    minHeight = dp(48)
+                    background = tukaci(barvy.karta, 24, barvy.linka)
+                    setPadding(dp(20), dp(10), dp(20), dp(10))
+                    setOnClickListener { odesli(veta) }
+                },
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = dp(12)
+                },
+            )
+        }
+    }
+
+    private fun pridej(zprava: Zprava, zive: Boolean) {
+        if (zaznam.isEmpty()) rozhovor.removeAllViews()
+        zaznam += zprava
+        val nova = bublina(zprava)
+        if (zive) {
+            nova.alpha = 0f
+            nova.translationY = dp(12).toFloat()
+            nova.animate().alpha(1f).translationY(0f).setDuration(180)
+        }
+        if (zaznam.size > 200) {
+            zaznam.removeAt(0)
+            rozhovor.removeViewAt(0)
+        }
+    }
+
+    private fun bublina(zprava: Zprava): View {
+        val moje = zprava.typ == "vy"
+        val oznameni = zprava.typ == "oznameni"
+        val text = if (oznameni) "⏰ ${zprava.text}" else zprava.text
+        val bublina = popisek(text, 16f * volby.pismo, barvy.text).apply {
+            background = pozadi(if (moje) barvy.moje else barvy.karta, 20, if (oznameni) barvy.pozor else null).apply {
+                // Roh u toho, kdo mluví, je ostřejší.
+                val velky = dp(20).toFloat()
+                val maly = dp(6).toFloat()
+                val vlevo = if (moje) velky else maly
+                val vpravo = if (moje) maly else velky
+                cornerRadii = floatArrayOf(velky, velky, velky, velky, vpravo, vpravo, vlevo, vlevo)
+            }
+            setPadding(dp(16), dp(10), dp(16), dp(10))
             setTextIsSelectable(true)
         }
+        rozhovor.gravity = Gravity.BOTTOM
         rozhovor.addView(
             bublina,
             LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
@@ -466,84 +643,80 @@ class MainActivity : Activity() {
                 if (moje) leftMargin = dp(48) else rightMargin = dp(48)
             },
         )
-        if (rozhovor.childCount > 200) rozhovor.removeViewAt(0)
-        posuvnik.post { posuvnik.fullScroll(View.FOCUS_DOWN) }
+        dolu()
+        return bublina
     }
 
-    private fun zeptejSe(id: Long, text: String, detail: String?, pevne: Boolean) {
-        otazka = id
+    private fun dolu() = posuvnik.post { posuvnik.fullScroll(View.FOCUS_DOWN) }
+
+    private fun ukazOtazku(o: Otazka) {
+        val barva = if (o.pevna) barvy.pozor else barvy.zare
         karta.removeAllViews()
-        karta.addView(popisek(text, 17f, R.color.text))
-        if (detail != null) {
+        karta.background = pozadi(barvy.karta, 22, barva)
+        karta.addView(popisek("Jarvis potřebuje svolení", 13f, barva))
+        karta.addView(popisek(o.text, 17f * volby.pismo, barvy.text), sirka(4))
+        if (o.detail != null) {
             karta.addView(
-                popisek(detail, 14f, R.color.pozor).apply {
+                popisek(o.detail, 14f * volby.pismo, barvy.text).apply {
                     typeface = Typeface.MONOSPACE
+                    background = pozadi(barvy.pozadi, 12)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
                     setTextIsSelectable(true)
                 },
-                sirka(8),
+                sirka(10),
             )
         }
         karta.addView(
             LinearLayout(this).apply {
-                addView(tlacitko("Ne", R.color.pozadi) { odpovez(id, false) }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                addView(tlacitko("Ne", barvy.linka) { odpovez(o.id, false) }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                 addView(
-                    tlacitko(if (pevne) "Potvrzuji" else "Ano", if (pevne) R.color.pozor else R.color.zare) { odpovez(id, true) },
+                    tlacitko(if (o.pevna) "Potvrzuji" else "Ano", barva) { odpovez(o.id, true) },
                     LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(10) },
                 )
             },
             sirka(12),
         )
         karta.visibility = View.VISIBLE
-        karta.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        posuvnik.post { posuvnik.fullScroll(View.FOCUS_DOWN) }
+        dolu()
     }
 
     private fun odpovez(id: Long, ano: Boolean) {
         ticho()
-        odlozOtazku(id)
+        odlozOtazku()
         posli("/odpovez", JSONObject().put("id", id).put("ano", ano))
     }
 
-    private fun odlozOtazku(id: Long) {
-        if (id == otazka) {
-            otazka = 0
-            karta.visibility = View.GONE
+    private fun odlozOtazku() {
+        otazka = null
+        karta.visibility = View.GONE
+    }
+
+    private fun hledam() = ukazStav("Hledám Jarvise v síti…", Ton.MIMO)
+
+    private fun ukazStav(text: String, jaky: Ton) {
+        hlaseni = text
+        ton = jaky
+        if (!::stav.isInitialized) return
+        if (stav.text.toString() != text) stav.text = text
+        stav.setTextColor(
+            when (jaky) {
+                Ton.KLID, Ton.MIMO -> barvy.tlumeny
+                Ton.PRACUJE -> barvy.zare
+                Ton.CEKA -> barvy.pozor
+                Ton.CHYBA -> barvy.chyba
+            },
+        )
+        kruh.stav = when (jaky) {
+            Ton.PRACUJE -> Reaktor.Stav.PRACUJE
+            Ton.MIMO -> Reaktor.Stav.MIMO
+            else -> Reaktor.Stav.KLID
         }
     }
 
-    private fun ukazStav(text: String, barva: Int) {
-        stav.text = text
-        stav.setTextColor(getColor(barva))
-    }
-
-    private fun dp(kolik: Int) = (kolik * resources.displayMetrics.density).toInt()
-
-    private fun sloupec() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-    private fun sirka(nad: Int) =
-        LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = dp(nad) }
-
-    private fun popisek(text: String, velikost: Float, barva: Int) = TextView(this).apply {
-        this.text = text
-        textSize = velikost
-        setTextColor(getColor(barva))
-        setLineSpacing(0f, 1.15f)
-    }
-
-    private fun pozadi(barva: Int, roh: Float) = GradientDrawable().apply {
-        setColor(getColor(barva))
-        cornerRadius = roh * resources.displayMetrics.density
-    }
-
-    private fun tlacitko(text: String, barva: Int, akce: () -> Unit) = Button(this).apply {
-        this.text = text
-        isAllCaps = false
-        textSize = 16f
-        stateListAnimator = null
-        val tmave = barva == R.color.zare || barva == R.color.pozor
-        setTextColor(getColor(if (tmave) R.color.pozadi else R.color.text))
-        background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), pozadi(barva, 28f), null)
-        setPadding(dp(18), dp(12), dp(18), dp(12))
-        setOnClickListener { akce() }
+    companion object {
+        /** Je rozhovor na obrazovce a ve spojení? Připomínku pak řekne Jarvis, ne oznámení. */
+        @Volatile
+        var vepredu = false
+            private set
     }
 }

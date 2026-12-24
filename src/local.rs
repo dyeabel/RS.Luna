@@ -30,6 +30,8 @@ pub enum Local {
         actions: Vec<Action>,
     },
     Silence,
+    /// Projít rozhovory hned a říct, co z nich vyšlo.
+    LookBack,
     NewConversation,
     PairPhone,
     /// Zapnout nebo vypnout anonymní režim.
@@ -198,6 +200,17 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         if any(phrases) {
             return Some(Local::Do(Action::Screen(what)));
         }
+    }
+    if any(&[
+        "vyhodnoť rozhovor",
+        "vyhodnoť rozhovory",
+        "vyhodnoť naše rozhovory",
+        "pouč se z rozhovorů",
+        "pouč se z našich rozhovorů",
+        "projdi naše rozhovory",
+        "projdi si naše rozhovory",
+    ]) {
+        return Some(Local::LookBack);
     }
     if any(&[
         "co ses naučil",

@@ -24,6 +24,8 @@ const MATCHED: usize = 6;
 const LINKED: usize = 6;
 /// Kolik odkazů dostane nový fakt sám podle společných slov.
 const AUTO_LINKS: usize = 4;
+/// Kolik přání o svém chování si Jarvis drží.
+const WISHES: usize = 8;
 /// Kolik jich ukázat, když se uživatel ptá na celou paměť.
 const ALL: usize = 60;
 
@@ -89,7 +91,7 @@ impl Memory {
     /// Fakta, která si Jarvis odvodil z rozhovorů sám, nejstarší první.
     pub fn from_talks(&self) -> Result<Vec<String>> {
         let db = self.0.lock();
-        let mut select = db.prepare_cached("SELECT text FROM facts WHERE talk = 1 ORDER BY id")?;
+        let mut select = db.prepare_cached("SELECT text FROM facts WHERE talk > 0 ORDER BY id")?;
         let rows = select.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -117,6 +119,49 @@ impl Memory {
             .lock()
             .execute("UPDATE facts SET talk = 1 WHERE text = ?1", [fact])?;
         Ok(true)
+    }
+
+    /// Uloží přání, jak se má Jarvis chovat. Novější přání nahradí starší o téže věci.
+    pub fn remember_wish(&self, wish: &str) -> Result<bool> {
+        let own = |text: &str| -> Vec<String> {
+            let mut words: Vec<String> = normalize(text)
+                .iter()
+                .map(|w| w.chars().take(5).collect())
+                .collect();
+            words.retain(|w| {
+                w.len() > 2 && !["uziva", "chce", "abi", "jarvi", "prist"].contains(&w.as_str())
+            });
+            words
+        };
+        let words = own(wish);
+        let known = self.wishes()?;
+        if words.is_empty() || known.iter().any(|w| own(w) == words) {
+            return Ok(false);
+        }
+        let mut kept = 0;
+        for old in known.iter().rev() {
+            let replaced = own(old).iter().any(|w| words.contains(w));
+            // Zadání modelu nesmí růst donekonečna, nejstarší přání ustoupí.
+            if replaced || kept == WISHES - 1 {
+                self.forget(old)?;
+            } else {
+                kept += 1;
+            }
+        }
+        self.remember(wish, &[])?;
+        let wish = wish.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.0
+            .lock()
+            .execute("UPDATE facts SET talk = 2 WHERE text = ?1", [wish])?;
+        Ok(true)
+    }
+
+    /// Jak má Jarvis mluvit a chovat se, nejstarší první.
+    pub fn wishes(&self) -> Result<Vec<String>> {
+        let db = self.0.lock();
+        let mut select = db.prepare_cached("SELECT text FROM facts WHERE talk = 2 ORDER BY id")?;
+        let rows = select.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// „To si nepamatuj“: smaže poslední fakt odvozený z rozhovoru.
@@ -179,7 +224,14 @@ impl Memory {
             // Nejnovější jsou nejspíš nejdůležitější.
             return Ok(all.split_off(all.len().saturating_sub(ALL)));
         }
-        self.search(text)
+        // Přání o chování platí pro každou odpověď.
+        let mut found = self.wishes()?;
+        for fact in self.search(text)? {
+            if !found.contains(&fact) {
+                found.push(fact);
+            }
+        }
+        Ok(found)
     }
 
     pub fn search(&self, text: &str) -> Result<Vec<String>> {
@@ -242,6 +294,25 @@ mod tests {
 
     fn memory() -> Memory {
         Memory::new(Db::in_memory(Store::in_memory())).unwrap()
+    }
+
+    #[test]
+    fn newer_wish_replaces_the_older_one() {
+        let m = memory();
+        for i in 0..12 {
+            m.remember(&format!("nesouvisející fakt číslo {i}"), &[])
+                .unwrap();
+        }
+        let short = "Uživatel chce, aby Jarvis odpovídal stručně.";
+        let long = "Uživatel chce, aby Jarvis odpovídal podrobně.";
+        let informal = "Uživatel chce, aby mu Jarvis tykal.";
+        assert!(m.remember_wish(short).unwrap() && m.remember_wish(informal).unwrap());
+        assert!(!m.remember_wish(short).unwrap());
+        assert!(m.remember_wish(long).unwrap());
+        assert_eq!(m.wishes().unwrap(), [informal, long]);
+        // Platí i pro větu, která s nimi nemá společné slovo.
+        assert_eq!(m.relevant("jaké bude počasí").unwrap(), [informal, long]);
+        assert_eq!(m.forget_last_from_talk().unwrap().as_deref(), Some(long));
     }
 
     #[test]

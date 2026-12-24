@@ -17,6 +17,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::{
     clock::{DAY, Now},
     matcher::normalize,
+    reflection,
     settings::Store,
     when::{self, Repeat},
 };
@@ -253,15 +254,26 @@ impl Db {
         Ok(Some(text))
     }
 
-    /// Věty uživatele po události `id`, nejstarší první.
-    pub fn said_since(&self, id: i64, limit: usize) -> Result<Vec<(i64, String)>> {
+    /// Číslo poslední události a nejnovější události po `id`, nejstarší první.
+    pub fn since(&self, id: i64, limit: usize) -> Result<Option<(i64, Vec<Entry>)>> {
         let db = self.db.lock().unwrap();
         let mut select = db.prepare_cached(
-            "SELECT id, text FROM (SELECT id, text FROM events
-                 WHERE id > ?1 AND kind = 'uživatel' ORDER BY id DESC LIMIT ?2) ORDER BY id",
+            "SELECT id, at, kind, text FROM events WHERE id > ?1 ORDER BY id DESC LIMIT ?2",
         )?;
-        let rows = select.query_map(params![id, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        let rows = select.query_map(params![id, limit as i64], |r| {
+            let entry = Entry {
+                at: r.get(1)?,
+                kind: r.get(2)?,
+                text: r.get(3)?,
+            };
+            Ok((r.get(0)?, entry))
+        })?;
+        let mut found: Vec<(i64, Entry)> = rows.collect::<Result<_, _>>()?;
+        let Some(&(last, _)) = found.first() else {
+            return Ok(None);
+        };
+        found.reverse();
+        Ok(Some((last, found.into_iter().map(|(_, e)| e).collect())))
     }
 
     /// Které aplikace uživatel přes Jarvise otevírá nejčastěji.
@@ -403,6 +415,11 @@ impl Db {
     pub fn clear(&self) -> Result<()> {
         let db = self.db.lock().unwrap();
         db.execute("DELETE FROM events", [])?;
+        // Poučení cituje věty ze záznamu. Značka by ukazovala za konec prázdného záznamu.
+        db.execute(
+            "DELETE FROM lists WHERE name IN (?1, ?2)",
+            [reflection::MARK, reflection::REPORTS],
+        )?;
         db.execute_batch("INSERT INTO words(words) VALUES ('optimize'); VACUUM;")?;
         // Smazané věty nesmí zůstat ani v pomocném souboru.
         db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;

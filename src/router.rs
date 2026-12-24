@@ -40,7 +40,9 @@ const PROMPT: &str = include_str!("../model/zadani.txt");
 const ANSWER_PROMPT: &str = include_str!("../model/odpoved.txt");
 const SIGHT_PROMPT: &str = include_str!("../model/pohled.txt");
 const TEXT_PROMPT: &str = include_str!("../model/text.txt");
-const FACTS_PROMPT: &str = include_str!("../model/fakta.txt");
+pub const FACTS_PROMPT: &str = include_str!("../model/fakta.txt");
+pub const WISHES_PROMPT: &str = include_str!("../model/prani.txt");
+const SAME_PROMPT: &str = include_str!("../model/totez.txt");
 const STEPS_PROMPT: &str = include_str!("../model/kroky.txt");
 const STEPS_GRAMMAR: &str = include_str!("../model/kroky.gbnf");
 const GRAMMAR: &str = include_str!("../model/gramatika.gbnf");
@@ -362,23 +364,44 @@ impl Router {
         }
     }
 
-    /// Vypíše trvalá fakta z vět uživatele. `None`, když model zrovna není k dispozici.
-    pub async fn facts(&self, said: &str) -> Result<Option<String>> {
+    /// Chtěl uživatel oběma větami totéž? `None`, když model zrovna není k dispozici.
+    pub async fn is_same(&self, first: &str, second: &str) -> Result<Option<bool>> {
+        let said = format!("první: {first} / druhá: {second} ->");
+        let grammar = r#"root ::= "ANO" | "NE""#;
+        let answer = self.pick_with(SAME_PROMPT, &said, grammar).await?;
+        Ok(answer.map(|a| a.trim() == "ANO"))
+    }
+
+    /// Vypíše z vět uživatele, co chce `prompt`: trvalá fakta, nebo přání.
+    /// `None`, když model zrovna není k dispozici.
+    pub async fn pick(&self, prompt: &str, said: &str) -> Result<Option<String>> {
+        self.pick_with(prompt, said, SPEAKABLE).await
+    }
+
+    async fn pick_with(&self, prompt: &str, said: &str, grammar: &str) -> Result<Option<String>> {
         self.wake();
-        let Some(port) = self.ready_port().await else {
-            return Ok(None);
+        // Nikdo na to nečeká, model má čas se načíst. Načítání samo skončí nejpozději
+        // po LOAD_TIMEOUT.
+        let port = loop {
+            match self.ready_port().await {
+                Some(port) => break port,
+                None if self.phase() == Phase::Loading => {}
+                None => return Ok(None),
+            }
         };
         let body = json!({
             "messages": [
-                { "role": "system", "content": FACTS_PROMPT },
+                { "role": "system", "content": prompt },
                 { "role": "user", "content": said },
             ],
             "temperature": 0,
             "max_tokens": 200,
             "id_slot": 1,
-            "grammar": SPEAKABLE,
+            "grammar": grammar,
         });
-        Ok(Some(self.complete(port, &body, ANSWER_TIMEOUT).await?.0))
+        let answer = self.complete(port, &body, ANSWER_TIMEOUT).await;
+        *self.0.last_used.lock().unwrap() = Instant::now();
+        Ok(Some(answer?.0))
     }
 
     /// Další krok k přání v okně, které popisuje `page`. `None`, když model neodpověděl.
@@ -900,8 +923,8 @@ pub mod tests {
             for mut stream in listener.incoming().flatten() {
                 let data = read_request(&mut stream);
                 let data = String::from_utf8_lossy(&data);
-                let body = if data.contains("\"max_tokens\":120") || data.contains("Hotové kroky")
-                {
+                let choosing = ["\"max_tokens\":120", "Hotové kroky", "druhá: "];
+                let body = if choosing.iter().any(|c| data.contains(c)) {
                     &choice
                 } else {
                     &answer

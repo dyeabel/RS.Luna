@@ -63,6 +63,7 @@ interní test, vystavte někde veřejně tento text (repozitář je soukromý, o
 
 > Aplikace Jarvis je ovladač k programu Jarvis ve vašem počítači. Text a zvuk, který nahrajete
 > podržením tlačítka, posílá šifrovaně jen do počítače, se kterým jste ji spárovali. Autorovi
-> ani nikomu dalšímu nic neposílá, neobsahuje reklamy ani měření. V telefonu je uložená jen
-> adresa počítače a přístupový klíč. Smažete je volbou Odpojit nebo odinstalací. Co počítač
+> ani nikomu dalšímu nic neposílá, neobsahuje reklamy ani měření. V telefonu je uložená
+> adresa počítače, přístupový klíč, nastavení a naplánované připomínky. Spojení a připomínky
+> smažete volbou Odpojit, všechno odinstalací. Co počítač
 > předává dál, určuje nastavení Jarvise v něm.

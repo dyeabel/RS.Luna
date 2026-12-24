@@ -33,6 +33,15 @@ impl Reminder {
     }
 }
 
+impl Reminder {
+    fn what(&self) -> &str {
+        match self.text.trim_end_matches(['.', '!']) {
+            "" => "čas vypršel",
+            text => text,
+        }
+    }
+}
+
 pub struct Reminders {
     db: Db,
     list: Mutex<Vec<Reminder>>,
@@ -92,16 +101,11 @@ impl Reminders {
                 next.push(r);
                 continue;
             }
-            let text = if r.text.is_empty() {
-                "čas vypršel"
-            } else {
-                r.text.trim_end_matches(['.', '!'])
-            };
             said.push(if now.stamp() - at > LATE {
                 let when = when::describe(at, Repeat::Jednou, now);
-                format!("Zmeškaná připomínka, {when}: {text}.")
+                format!("Zmeškaná připomínka, {when}: {}.", r.what())
             } else {
-                format!("Připomínka: {text}.")
+                format!("Připomínka: {}.", r.what())
             });
             *self.last.lock().unwrap() = Some(r.text.clone());
             if r.opakovat != Repeat::Jednou {
@@ -121,6 +125,23 @@ impl Reminders {
             crate::problem!("připomínky nejdou uložit: {e:#}");
         }
         said
+    }
+
+    /// Kdy se co ohlásí. Opakované připomínky rozepíše na `days` dní dopředu.
+    pub fn upcoming(&self, now: Now, days: i64) -> Vec<(i64, String)> {
+        let end = now.stamp() + days * crate::clock::DAY;
+        let mut all = Vec::new();
+        for r in self.list.lock().unwrap().iter() {
+            let mut at = r.at();
+            loop {
+                all.push((at, format!("Připomínka: {}.", r.what())));
+                at = when::next(at, r.opakovat);
+                if r.opakovat == Repeat::Jednou || at > end {
+                    break;
+                }
+            }
+        }
+        all
     }
 
     pub fn last(&self) -> Option<String> {
@@ -379,6 +400,21 @@ mod tests {
             Some(Request::AskWhen { .. }) => "kdy?".into(),
             None => "-".into(),
         }
+    }
+
+    #[test]
+    fn phone_gets_a_week_of_repeated_reminders() {
+        let reminders = Reminders::open(Db::in_memory(Store::in_memory())).unwrap();
+        let start = now().stamp();
+        let add = |after: i64, text: &str, repeat| {
+            reminders.add(start + after, text, repeat, now()).unwrap();
+        };
+        add(3600, "léky.", Repeat::Denne);
+        add(30 * crate::clock::DAY, "", Repeat::Jednou);
+        let upcoming = reminders.upcoming(now(), 7);
+        assert_eq!(upcoming.len(), 8);
+        assert_eq!(upcoming[0], (start + 3600, "Připomínka: léky.".into()));
+        assert_eq!(upcoming[7].1, "Připomínka: čas vypršel.");
     }
 
     #[test]

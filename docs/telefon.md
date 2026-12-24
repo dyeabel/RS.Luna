@@ -28,11 +28,34 @@ Telefon odeberete na stejné záložce. Přístup ztratí hned.
 
 - Podržíte tlačítko a mluvíte, nebo píšete. Odpověď přijde textem a hlasem Jarvise.
 - Rozumí stejným povelům jako u počítače a vykonají se na počítači.
-- Dostává připomínky a časovače, dokud je aplikace otevřená.
+- Ohlásí připomínky a časovače, i když je aplikace zavřená, počítač vypnutý nebo nejste doma.
 
 Odpověď zazní tam, odkud přišel povel. **Svolení platí jen tam, kde zazněla otázka:** „ano“
 z telefonu nepotvrdí, na co se Jarvis ptal u počítače, ani naopak. U příkazů telefon ukáže
 jejich přesné znění.
+
+### Připomínky v telefonu
+
+Jarvis pošle telefonu plán předem a budík si pak nastaví sám telefon. Přežije i jeho restart.
+
+- Při první připomínce se aplikace zeptá na **oznámení** a **Budíky a připomínky**. Bez druhého
+  povolení se můžou o pár minut opozdit.
+- Co zadáte z telefonu, ví hned. Změnu zadanou u počítače zjistí při otevření aplikace, jinak
+  doma na Wi‑Fi asi do čtvrt hodiny. **Kratší časovač nastavený u počítače** proto se zavřenou
+  aplikací nemusí stihnout.
+- Opakované připomínky zná týden dopředu.
+- V otevřené aplikaci je Jarvis přečte nahlas.
+
+## Nastavení v telefonu
+
+Otevřete ho ozubeným kolem vpravo nahoře. Změny platí hned a zůstávají jen v telefonu.
+
+- **Vzhled:** tmavý, světlý nebo podle telefonu, čtyři barvy a velikost písma v rozhovoru.
+- **Hlas:** čtení odpovědí nahlas a rychlost řeči. Vypnout ho jde i reproduktorem nahoře.
+- **Připomínky:** ohlašování se zavřenou aplikací, potřebná povolení a nejbližší připomínka.
+- **Telefon:** vibrace a displej, který nezhasne, dokud je Jarvis otevřený.
+- **Počítač:** smazání rozhovoru z telefonu a odpojení. Co si Jarvis pamatuje v počítači, tím
+  nezmizí.
 
 ## Bezpečnost
 
@@ -50,7 +73,7 @@ jejich přesné znění.
 Aplikaci si [vydáte sami](vydani-telefonu.md) přes interní testování v Google Play. Do
 veřejného obchodu se nedostane.
 
-## Nastavení
+## Nastavení v počítači
 
 ```toml
 telefon = true

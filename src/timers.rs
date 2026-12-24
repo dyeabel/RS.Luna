@@ -21,6 +21,17 @@ struct Timer {
     anonymous: bool,
 }
 
+impl Timer {
+    fn announced(&self, late: bool) -> String {
+        let what = match self.label.trim_end_matches(['.', '!', '?']) {
+            "" => String::new(),
+            label => format!(" Zadání bylo: {label}."),
+        };
+        let late = if late { " už dávno" } else { "" };
+        format!("Časovač na {}{late} skončil.{what}", spoken(self.seconds))
+    }
+}
+
 const TABLE: &str = "casovace";
 
 pub struct Timers {
@@ -69,16 +80,7 @@ impl Timers {
         timers.retain(|t| {
             let ended = t.ends <= now;
             if ended {
-                let what = if t.label.is_empty() {
-                    String::new()
-                } else {
-                    format!(
-                        " Zadání bylo: {}.",
-                        t.label.trim_end_matches(['.', '!', '?'])
-                    )
-                };
-                let late = if now - t.ends > 60 { " už dávno" } else { "" };
-                let text = format!("Časovač na {}{late} skončil.{what}", spoken(t.seconds));
+                let text = t.announced(now - t.ends > 60);
                 done.push((text, t.anonymous || self.db.is_anonymous()));
             }
             !ended
@@ -87,6 +89,13 @@ impl Timers {
             self.store(&timers);
         }
         done
+    }
+
+    /// Kdy který časovač skončí a co se pak ohlásí. Bez těch z anonymního režimu.
+    pub fn upcoming(&self) -> Vec<(i64, String)> {
+        let timers = self.list.lock().unwrap();
+        let known = timers.iter().filter(|t| !t.anonymous);
+        known.map(|t| (t.ends, t.announced(false))).collect()
     }
 
     pub fn cancel(&self) -> String {
@@ -158,6 +167,9 @@ mod tests {
         assert!(timers.set(LONGEST + 1, "").is_err());
         timers.set(60, "vypnout troubu.").unwrap();
         timers.set(600, "").unwrap();
+        let upcoming = timers.upcoming();
+        assert_eq!(upcoming.len(), 2);
+        assert_eq!(upcoming[1].1, "Časovač na 10 minut skončil.");
         assert!(timers.due().is_empty());
         assert!(timers.remaining().contains("1 minutu") || timers.remaining().contains("59"));
         let timers = Timers::open(db.clone()).unwrap();

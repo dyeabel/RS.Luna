@@ -1062,6 +1062,19 @@ impl Tools {
         due
     }
 
+    /// Co a kdy se bude ohlašovat, aby to telefon zvládl i bez spojení. V anonymním režimu
+    /// zůstane, co už telefon ví.
+    pub fn upcoming(&self) -> Option<Vec<(i64, String)>> {
+        if self.db.is_anonymous() {
+            return None;
+        }
+        let mut all = self.timers.upcoming();
+        all.extend(self.reminders.upcoming(Now::local(), 7));
+        all.sort();
+        all.truncate(100);
+        Some(all)
+    }
+
     /// Provede potvrzené vypnutí, když uplynul čas na rozmyšlenou.
     pub fn power_off_if_due(&self) -> Result<()> {
         let due = self

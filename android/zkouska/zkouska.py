@@ -1,6 +1,7 @@
-"""Projde aplikaci v emulátoru proti náhradnímu Jarvisovi: párování, povel, otázka, výpadek, odebrání.
+"""Projde aplikaci v emulátoru proti náhradnímu Jarvisovi: párování, povel, otázka, nastavení, připomínky, odebrání.
 
-Potřebuje běžící emulátor, `adb` a `openssl`. Snímky uloží do složky z prvního argumentu.
+Potřebuje běžící emulátor, `adb` a `openssl`. Snímky uloží do složky z prvního argumentu,
+druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, pripominky, restart, odebrani.
 """
 import hashlib
 import http.server
@@ -9,6 +10,7 @@ import pathlib
 import queue
 import re
 import ssl
+import struct
 import subprocess
 import sys
 import threading
@@ -19,10 +21,13 @@ SNIMKY = pathlib.Path(sys.argv[1])
 SNIMKY.mkdir(parents=True, exist_ok=True)
 APK = sys.argv[2]
 BALIK = "io.github.dyeabel.jarvis"
-KOD, KLIC, PORT = "cd" * 16, "ef" * 32, 47800
+KOD, KLIC, PORT = "cd" * 16, "ef" * 32, 47801
+# Čtyři vteřiny ticha, ať se zkouší i přehrávání.
+ZVUK = struct.pack("<4sI8sIHHIIHH4sI", b"RIFF", 128036, b"WAVEfmt ", 16, 1, 1, 16000, 32000, 2, 16, b"data", 128000) + bytes(128000)
 prislo, zpravy = queue.Queue(), []
 zmena = threading.Condition()
 cislo = 1000
+plan = {"typ": "plan", "polozky": []}
 plati = True
 
 
@@ -70,20 +75,26 @@ class Jarvis(http.server.BaseHTTPRequestHandler):
             return
         if self.path.startswith("/zvuk/"):
             prislo.put((self.path, b""))
-            return self.odpovez(503)
+            return self.odpovez(200, ZVUK, "audio/wav")
+        if self.path == "/plan":
+            prislo.put((self.path, b""))
+            return self.odpovez(200, json.dumps(plan).encode())
         od = int(self.path.split("od=")[1])
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")
         self.end_headers()
         dalsi = 0
-        self.posli([z for z in zpravy if z["id"] > od and z["typ"] in ("vy", "jarvis")] + [{"typ": "stav", "stav": "klid", "text": ""}])
+        self.posli([z for z in zpravy if z["id"] > od and z["typ"] in ("vy", "jarvis")] + [plan, {"typ": "stav", "stav": "klid", "text": ""}])
         dalsi = len(zpravy)
         while plati:
             with zmena:
                 zmena.wait(5)
                 nove, dalsi = zpravy[dalsi:], len(zpravy)
-            self.posli(nove)
+            try:
+                self.posli(nove)
+            except OSError:
+                break  # Aplikace odešla na pozadí a spojení zavřela.
         self.close_connection = True
 
     def posli(self, nove):
@@ -112,7 +123,7 @@ def najdi(text, sekund=25):
         uzly = okno()
         for uzel in uzly:
             # Tlačítka v oknech píše Android velkými písmeny.
-            if text.lower() in uzel.get("text", "").lower():
+            if text.lower() in uzel.get("text", "").lower() or text.lower() in uzel.get("content-desc", "").lower():
                 return uzel
         time.sleep(0.5)
     snimek("chyba")
@@ -162,69 +173,280 @@ server.daemon_threads = True
 server.socket = tls.wrap_socket(server.socket, server_side=True)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
+def ulozeno():
+    vypis = adb("shell", "run-as", BALIK, "cat", "shared_prefs/jarvis.xml").decode()
+    return {u.get("name"): u.get("value") or u.text for u in ET.fromstring(vypis)}
+
+
+def posun(kam):
+    adb("shell", "input", "swipe", "500", "1700", "500", str(1700 - kam), "300")
+    time.sleep(0.7)
+
+
+def sparuj():
+    adb("shell", "pm", "clear", BALIK)
+    zpravy.clear()
+    plan["polozky"] = []
+    spust("--es", "kod", pozvanka(otisk))
+    najdi("Připojeno")
+
+
+def rozhovor():
+    adb("shell", "pm", "clear", BALIK)
+    spust()
+    najdi("Načíst kód")
+    snimek("1-uvod")
+
+    # Jiný certifikát, než je v QR kódu: spojit se nesmí.
+    spust("--es", "kod", pozvanka("00" * 32))
+    najdi("Počítač neodpovídá")
+    print("OK cizí certifikát odmítnut")
+
+    sparuj()
+    print("OK spárováno")
+    najdi("Co pro vás můžu udělat?")
+    snimek("1-prazdny")
+    tukni("Co mě dnes čeká?")
+    assert json.loads(dostal("/rekni"))["text"] == "Co mě dnes čeká?"
+    print("OK návrh povelu")
+
+    tukni("Napište Jarvisovi")
+    adb("shell", "input", "text", "kolik%sje%shodin")
+    time.sleep(1)
+    snimek("1-psani")
+    tukni("Poslat")
+    napsal = json.loads(dostal("/rekni"))["text"].lower()
+    assert napsal == "kolik je hodin", napsal
+    rekni("vy", text="Kolik je hodin?")
+    rekni("jarvis", text="Je 10:15.")
+    najdi("Je 10:15.")
+    dostal("/zvuk/")
+    print("OK povel a odpověď")
+
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    rekni("vy", text="Nahraj změny na GitHub")
+    otazka = rekni("otazka", text="Mám spustit tenhle příkaz v terminálu?", detail="git push", pevne=True)
+    najdi("git push")
+    time.sleep(1)
+    snimek("2-otazka")
+    tukni("Potvrzuji")
+    assert json.loads(dostal("/odpovez")) == {"id": otazka, "ano": True}
+    rekni("vyrizeno", id=otazka)
+    rekni("jarvis", text="Hotovo, změny jsou nahrané.")
+    rekni("oznameni", text="Připomínka: zavolat účetní.")
+    najdi("zavolat účetní")
+    time.sleep(1)
+    snimek("3-rozhovor")
+    print("OK otázka a připomínka")
+
+    tukni("Podržte a mluvte")
+    najdi("Nikomu dalšímu se neposílá")
+    snimek("3-dotaz")
+    tukni("Teď ne")
+    adb("shell", "pm", "grant", BALIK, "android.permission.RECORD_AUDIO")
+    a, b, c, d = map(int, re.findall(r"\d+", najdi("Podržte a mluvte").get("bounds")))
+    stred = [str((a + c) // 2), str((b + d) // 2)]
+    drzi = subprocess.Popen(["adb", "shell", "input", "swipe", *stred, *stred, "2500"])
+    time.sleep(1.5)
+    snimek("3-nahravani")
+    drzi.wait(20)
+    nahravka = dostal("/nahravka")
+    assert nahravka[:4] == b"RIFF" and len(nahravka) > 20000, len(nahravka)
+    print("OK nahrávka", len(nahravka), "B")
+
+
+def nastaveni():
+    sparuj()
+    rekni("vy", text="Nahraj změny na GitHub")
+    rekni("jarvis", text="Hotovo, změny jsou nahrané.")
+    rekni("oznameni", text="Připomínka: zavolat účetní.")
+    najdi("zavolat účetní")
+    tukni("Nastavení")
+    najdi("Vzhled")
+    snimek("4-nastaveni")
+    tukni("Světlý")
+    tukni("Zelená")
+    tukni("Větší")
+    time.sleep(0.5)
+    snimek("5-nastaveni-svetle")
+    tukni("1,2×")
+    rekni("jarvis", text="Tohle čtu rychleji.")
+    tukni("Číst odpovědi nahlas")
+    posun(1400)
+    tukni("Nezhasínat displej")
+    time.sleep(0.5)
+    snimek("6-nastaveni-dole")
+    volby = ulozeno()
+    assert (volby["motiv"], volby["odstin"], volby["pismo"], volby["nahlas"], volby["rychlost"], volby["nezhasinat"]) == (
+        "SVETLY", "ZELENA", "1.2", "false", "1.2", "true"), volby
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    najdi("Připojeno")
+    najdi("Zapnout hlas")
+    najdi("Tohle čtu rychleji")
+    rekni("stav", stav="pracuji", text="Přemýšlím")
+    najdi("Přemýšlím")
+    snimek("7-rozhovor-svetly")
+    assert "KEEP_SCREEN_ON" in adb("shell", "dumpsys", "window", "windows").decode("utf8", "replace")
+    print("OK nastavení platí a zůstalo")
+
+    rekni("stav", stav="klid", text="")
+    tukni("Zapnout hlas")
+    rekni("jarvis", text="A tohle taky.")
+    uid = re.search(r"uid:(\d+)", adb("shell", "pm", "list", "packages", "-U", BALIK).decode())[1]
+    hraje = rf"u/pid:{uid}/.*state:started"
+    pockej(lambda: re.search(hraje, adb("shell", "dumpsys", "audio").decode("utf8", "replace")), 8, "přehrávání")
+    print("OK zvuk jinou rychlostí")
+
+    # Otočení telefonu nesmí rozhovor ztratit.
+    adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+    adb("shell", "settings", "put", "system", "user_rotation", "1")
+    time.sleep(2)
+    najdi("A tohle taky")
+    snimek("8-nalezato")
+    adb("shell", "settings", "put", "system", "user_rotation", "0")
+    time.sleep(2)
+    print("OK otočení")
+
+    # Po novém spuštění zůstane spárovaný a dostane, co zmeškal.
+    spust()
+    najdi("změny jsou nahrané")
+    print("OK pokračuje po spuštění")
+
+    tukni("Nastavení")
+    najdi("Vzhled")
+    posun(1400)
+    tukni("Smazat rozhovor z telefonu")
+    najdi("Zmizí jen z telefonu")
+    for uzel in okno():
+        if uzel.get("text", "").lower() == "smazat":
+            a, b, c, d = map(int, re.findall(r"\d+", uzel.get("bounds")))
+            adb("shell", "input", "tap", str((a + c) // 2), str((b + d) // 2))
+    time.sleep(0.5)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    najdi("Co pro vás můžu udělat?")
+    spust()
+    najdi("Připojeno")
+    najdi("Co pro vás můžu udělat?")
+    print("OK smazaný rozhovor se nevrátí")
+
+
+def naplanuj(za, text):
+    """Pošle plán s jednou položkou, čas je podle hodin telefonu."""
+    kdy = int(adb("shell", "date", "+%s")) + za
+    zapis = adb("shell", "date", "-d", f"@{kdy}", "'+%Y-%m-%d %H:%M:%S'").decode().strip()
+    plan["polozky"] = [{"kdy": zapis, "text": text}]
+    with zmena:
+        zpravy.append({"id": 0, **plan, "polozky": list(plan["polozky"])})
+        zmena.notify_all()
+
+
+def oznameni():
+    return adb("shell", "dumpsys", "notification", "--noredact").decode("utf8", "replace").split("Notification List", 1)[-1].split("mArchive")[0]
+
+
+def pockej(co, sekund, popis):
+    konec = time.time() + sekund
+    while time.time() < konec:
+        if co():
+            return
+        time.sleep(0.5)
+    snimek("chyba")
+    raise SystemExit(f"nestalo se: {popis}")
+
+
+def pripominky():
+    sparuj()
+    naplanuj(3600, "Připomínka: zubař.")
+    najdi("Připomínky i se zavřenou aplikací")
+    snimek("9-povoleni")
+    tukni("Teď ne")
+    tukni("Nastavení")
+    najdi("Vzhled")
+    posun(900)
+    najdi("Povolit oznámení")
+    snimek("9-nastaveni-chybi")
+    adb("shell", "pm", "grant", BALIK, "android.permission.POST_NOTIFICATIONS")
+    adb("shell", "appops", "set", BALIK, "SCHEDULE_EXACT_ALARM", "allow")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    najdi("Připojeno")
+    tukni("Nastavení")
+    najdi("Vzhled")
+    posun(900)
+    najdi("zubař")
+    snimek("9-nastaveni-povoleno")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    najdi("Připojeno")
+    print("OK povolení a nejbližší připomínka")
+
+    # Otevřená aplikace: řekne to Jarvis, oznámení by bylo podruhé.
+    naplanuj(4, "Připomínka: otevřená.")
+    time.sleep(3)
+    rekni("oznameni", text="Připomínka: otevřená.")
+    najdi("otevřená")
+    dostal("/zvuk/")
+    time.sleep(2)
+    assert "otevřená" not in oznameni()
+    print("OK v otevřené aplikaci ji přečte Jarvis")
+
+    # Zavřená aplikace bez procesu: ozve se telefon sám.
+    naplanuj(9, "Připomínka: zavřená.")
+    time.sleep(1)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(1)
+    adb("shell", "am", "kill", BALIK)
+    pockej(lambda: "zavřená" in oznameni(), 15, "oznámení se zavřenou aplikací")
+    adb("shell", "cmd", "statusbar", "expand-notifications")
+    time.sleep(1.5)
+    snimek("9-oznameni")
+    adb("shell", "cmd", "statusbar", "collapse")
+    print("OK oznámení se zavřenou aplikací")
+
+    # Změnu zadanou u počítače si zavřená aplikace zjistí sama. Zrušená připomínka mlčí.
+    plan["polozky"] = []
+    naplanuj(10, "Časovač na 5 minut skončil.")
+    adb("shell", "cmd", "jobscheduler", "run", "-f", BALIK, "1")
+    dostal("/plan")
+    pockej(lambda: "Časovač na 5 minut" in oznameni(), 20, "oznámení ze zjištěného plánu")
+    print("OK změna plánu bez otevření aplikace")
+
+    # Otevření aplikace oznámení uklidí.
+    spust()
+    najdi("Připojeno")
+    pockej(lambda: "Časovač na 5 minut" not in oznameni(), 5, "úklid oznámení")
+    print("OK úklid oznámení")
+
+
+def restart():
+    """Naplánovaná připomínka přežije restart telefonu, i když aplikaci nikdo neotevře."""
+    sparuj()
+    adb("shell", "pm", "grant", BALIK, "android.permission.POST_NOTIFICATIONS")
+    adb("shell", "appops", "set", BALIK, "SCHEDULE_EXACT_ALARM", "allow")
+    naplanuj(75, "Připomínka: po restartu.")
+    time.sleep(2)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(2)
+    adb("reboot")
+    subprocess.run(["adb", "wait-for-device"], check=True, timeout=90)
+    pockej(lambda: b"1" in adb("shell", "getprop", "sys.boot_completed"), 60, "naběhnutí telefonu")
+    pockej(lambda: "po restartu" in oznameni(), 90, "oznámení po restartu")
+    print("OK připomínka po restartu telefonu")
+
+
+def odebrani():
+    global plati
+    sparuj()
+    plati = False
+    with zmena:
+        zmena.notify_all()
+    najdi("Telefon už nemá přístup")
+    najdi("Načíst kód")
+    print("OK odebraný telefon")
+
+
 adb("install", "-r", APK)
-adb("shell", "pm", "clear", BALIK)
-spust()
-najdi("Načíst kód")
-snimek("1-uvod")
-
-# Jiný certifikát, než je v QR kódu: spojit se nesmí.
-spust("--es", "kod", pozvanka("00" * 32))
-najdi("Počítač neodpovídá")
-print("OK cizí certifikát odmítnut")
-
-spust("--es", "kod", pozvanka(otisk))
-najdi("Připojeno")
-print("OK spárováno")
-
-tukni("Napište Jarvisovi")
-adb("shell", "input", "text", "kolik%sje%shodin")
-tukni("Poslat")
-assert json.loads(dostal("/rekni"))["text"].lower() == "kolik je hodin"
-rekni("vy", text="Kolik je hodin?")
-rekni("jarvis", text="Je 10:15.")
-najdi("Je 10:15.")
-dostal("/zvuk/")
-print("OK povel a odpověď")
-
-adb("shell", "input", "keyevent", "KEYCODE_BACK")
-rekni("vy", text="Nahraj změny na GitHub")
-otazka = rekni("otazka", text="Mám spustit tenhle příkaz v terminálu?", detail="git push", pevne=True)
-najdi("git push")
-time.sleep(1)
-snimek("2-otazka")
-tukni("Potvrzuji")
-assert json.loads(dostal("/odpovez")) == {"id": otazka, "ano": True}
-rekni("vyrizeno", id=otazka)
-rekni("jarvis", text="Hotovo, změny jsou nahrané.")
-rekni("oznameni", text="Připomínka: zavolat účetní.")
-najdi("zavolat účetní")
-time.sleep(1)
-snimek("3-rozhovor")
-print("OK otázka a připomínka")
-
-tukni("Podržte a mluvte")
-najdi("Nikomu dalšímu se neposílá")
-tukni("Teď ne")
-adb("shell", "pm", "grant", BALIK, "android.permission.RECORD_AUDIO")
-a, b, c, d = map(int, re.findall(r"\d+", najdi("Podržte a mluvte").get("bounds")))
-stred = [str((a + c) // 2), str((b + d) // 2)]
-adb("shell", "input", "swipe", *stred, *stred, "1500")
-nahravka = dostal("/nahravka")
-assert nahravka[:4] == b"RIFF" and len(nahravka) > 20000, len(nahravka)
-print("OK nahrávka", len(nahravka), "B")
-
-# Po novém spuštění zůstane spárovaný a dostane, co zmeškal.
-spust()
-najdi("změny jsou nahrané")
-print("OK pokračuje po spuštění")
-
-plati = False
-with zmena:
-    zmena.notify_all()
-najdi("Telefon už nemá přístup")
-najdi("Načíst kód")
-print("OK odebraný telefon")
+CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "pripominky": pripominky, "restart": restart, "odebrani": odebrani}
+for cast in sys.argv[3:] or CASTI:
+    CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")
 assert BALIK not in pady, pady[-3000:]
 print("VŠE V POŘÁDKU")

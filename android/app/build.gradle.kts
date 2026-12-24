@@ -21,6 +21,11 @@ android {
         buildConfig = true
     }
     buildTypes {
+        // Zkouška v emulátoru umí spárovat jen ladicí verzi, takhle projde i zmenšený kód.
+        debug {
+            isMinifyEnabled = System.getenv("JARVIS_ZMENSIT") != null
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "pravidla.pro")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

@@ -34,6 +34,8 @@ data class Pocitac(
         .apply()
 
     companion object {
+        fun zapomen(kde: SharedPreferences) = kde.edit().remove("klic").apply()
+
         fun nacti(odkud: SharedPreferences): Pocitac? {
             val klic = odkud.getString("klic", null) ?: return null
             return Pocitac(
@@ -125,6 +127,9 @@ class Spojeni(private val pocitac: Pocitac) {
     }
 
     fun zvuk(id: Long): ByteArray = data(zavolej("/zvuk/$id"))
+
+    /** Připomínky a časovače, které má telefon ohlásit sám. */
+    fun plan() = JSONObject(data(zavolej("/plan", cekat = 10_000)).decodeToString())
 
     private fun data(spojeni: HttpURLConnection) = spojeni.inputStream.use { it.readBytes() }
 

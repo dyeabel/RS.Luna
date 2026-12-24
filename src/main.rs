@@ -183,12 +183,19 @@ fn main() -> Result<()> {
             tokio::runtime::Runtime::new()?.block_on(async {
                 for line in std::io::stdin().lines() {
                     let line = line?;
-                    // „fakta: věta | věta“ ukáže, co by si o uživateli zapamatoval.
-                    if let Some(said) = line.strip_prefix("fakta: ") {
+                    // „fakta: věta | věta“ a „prani: věta | věta“ ukáže, co by si z nich
+                    // zapamatoval, „totez: věta | věta“ jestli je bere jako jedno přání.
+                    let lesson = ["fakta: ", "prani: ", "totez: "]
+                        .iter()
+                        .find_map(|p| Some((*p, line.strip_prefix(p)?)));
+                    if let Some((what, said)) = lesson {
                         let said: Vec<String> = said.split(" | ").map(Into::into).collect();
-                        let answer = router.facts(&said.join("\n")).await?.unwrap_or_default();
-                        let kept = reflection::choose(&answer, &said);
-                        println!("{line}\t{kept:?} z {answer:?}");
+                        let kept = match what {
+                            "fakta: " => format!("{:?}", reflection::facts(&router, &said).await?),
+                            "prani: " => format!("{:?}", reflection::wishes(&router, &said).await?),
+                            _ => format!("{:?}", router.is_same(&said[0], &said[1]).await?),
+                        };
+                        println!("{line}\t{kept}");
                         continue;
                     }
                     // „obraz: C:\\cesta.png | otázka“ popíše obrázek.

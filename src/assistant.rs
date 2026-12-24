@@ -31,7 +31,7 @@ use crate::{
     matcher::{is_negated, normalize},
     phone::{Line, Order, Phones},
     policy::Rule,
-    reflection,
+    reflection::{self, Report},
     router::{Router, Talk, Verdict},
     settings::Store,
     sight,
@@ -110,8 +110,12 @@ pub struct Assistant {
     /// Věta, kterou uživatel právě opravuje. Naučí se k ní akce z opravy.
     correcting: Option<String>,
     /// Běžící ohlédnutí za rozhovorem, viz [`reflection`], a kdy smí začít další.
-    looking_back: Option<JoinHandle<Result<Option<Vec<String>>>>>,
+    looking_back: Option<JoinHandle<Result<Option<Report>>>>,
     look_back_at: Option<Instant>,
+    /// Dokdy se ohlédne, i když rozhovor pořád běží.
+    look_back_by: Option<Instant>,
+    /// Řekl si o ohlédnutí uživatel? Pak čeká na výsledek.
+    look_back_asked: bool,
     last_exchange: Instant,
     /// Kdy se Claude naposledy na něco zeptal. Odpověď patří jemu, ne místnímu modelu.
     claude_asked: Option<Instant>,
@@ -156,6 +160,8 @@ const ANSWER_WINDOW: Duration = Duration::from_secs(10);
 /// znovu, když je grafická karta zabraná.
 const QUIET: Duration = Duration::from_secs(2 * 60);
 const RETRY: Duration = Duration::from_secs(20 * 60);
+/// Dlouhý rozhovor klid mít nemusí, nejpozději za hodinu se projde i tak.
+const REGULARLY: Duration = Duration::from_secs(60 * 60);
 /// Kolik předchozích otázek zná místní model a za jak dlouho je zapomene.
 const HISTORY: usize = 5;
 const FORGET_HISTORY: Duration = Duration::from_secs(10 * 60);
@@ -199,6 +205,8 @@ impl Assistant {
             correcting: None,
             looking_back: None,
             look_back_at: Some(Instant::now() + QUIET),
+            look_back_by: None,
+            look_back_asked: false,
             last_exchange: Instant::now(),
             claude_asked: None,
             last_upkeep: Instant::now(),
@@ -507,6 +515,9 @@ impl Assistant {
             self.router.tick();
             self.look_back().await;
             self.alert();
+            if let Some(upcoming) = self.tools.upcoming() {
+                self.phones.plan(&upcoming);
+            }
             // Chyba počká, až bude na obrazovce místo.
             if self.waiting.is_none()
                 && self.game_question.is_none()
@@ -569,27 +580,59 @@ impl Assistant {
         }
     }
 
-    /// V klidu si projde, co o sobě uživatel řekl, a trvalá fakta uloží do paměti.
+    /// „Vyhodnoť rozhovory“
+    fn look_back_now(&mut self) {
+        let settings = self.store.get();
+        if settings.anonymni {
+            return self.finish(NOT_SAVED);
+        }
+        if !(settings.uceni && settings.zaznam && settings.mistni_model) {
+            return self.finish("Učení, záznam nebo místní model máte v nastavení vypnuté.");
+        }
+        self.look_back_asked = true;
+        self.look_back_at = Some(Instant::now());
+        self.look_back_by = self.look_back_at;
+        self.finish("Projdu si, o čem jsme mluvili.");
+    }
+
+    /// Pravidelně si projde rozhovory a poučí se z nich, viz [`reflection`].
     async fn look_back(&mut self) {
         if let Some(done) = self.looking_back.take_if(|t| t.is_finished()) {
-            match done.await {
-                Ok(Ok(Some(facts))) => {
-                    for fact in facts {
-                        crate::note!("Zapamatoval jsem si: {fact}");
-                        self.tools.db.record("učení", &fact);
+            let asked = std::mem::take(&mut self.look_back_asked);
+            let said = match done.await {
+                Ok(Ok(Some(report))) => {
+                    for new in &report.nove {
+                        crate::note!("Poučil jsem se: {new}");
+                        self.tools.db.record("učení", new);
                     }
+                    report.sentence()
                 }
-                Ok(Ok(None)) => self.look_back_at = Some(Instant::now() + RETRY),
-                Ok(Err(e)) => crate::problem!("ohlédnutí: {e:#}"),
-                Err(e) => crate::problem!("ohlédnutí: {e}"),
+                Ok(Ok(None)) => {
+                    let again = Instant::now() + RETRY;
+                    self.look_back_at.get_or_insert(again);
+                    self.look_back_by.get_or_insert(again);
+                    "Místní model teď nemám v paměti karty, projdu si to později.".into()
+                }
+                Ok(Err(e)) => {
+                    crate::problem!("poučení: {e:#}");
+                    "Rozhovory se mi projít nepovedlo.".into()
+                }
+                Err(e) => {
+                    crate::problem!("poučení: {e}");
+                    "Rozhovory se mi projít nepovedlo.".into()
+                }
+            };
+            if asked && self.turn.is_none() {
+                self.finish(&said);
             }
         }
-        let due = self.look_back_at.is_some_and(|at| at < Instant::now());
+        let past = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
+        let overdue = past(self.look_back_by);
         let settings = self.store.get();
-        if !due
+        if !(overdue || past(self.look_back_at) && !self.ear.is_open())
             || self.turn.is_some()
             || self.looking_back.is_some()
-            || self.ear.is_open()
+            || self.speaker.as_ref().is_some_and(Speaker::is_busy)
             || self.games.playing().is_some()
             || settings.anonymni
             || !(settings.uceni && settings.zaznam && settings.mistni_model)
@@ -597,9 +640,10 @@ impl Assistant {
             return;
         }
         self.look_back_at = None;
+        self.look_back_by = None;
         let (tools, router) = (Arc::clone(&self.tools), self.router.clone());
         self.looking_back = Some(tokio::spawn(async move {
-            reflection::look_back(&tools.db, &tools.memory, &router).await
+            reflection::look_back(&tools, &router).await
         }));
     }
 
@@ -699,6 +743,7 @@ impl Assistant {
         }
         self.tools.db.record("uživatel", text);
         self.look_back_at = Some(Instant::now() + QUIET);
+        self.look_back_by.get_or_insert(Instant::now() + REGULARLY);
         self.game_question = None;
         self.expects_until = None;
         // Cokoli řečeného během odpočtu vypnutí zastaví.
@@ -958,6 +1003,7 @@ impl Assistant {
             Local::AskClaude => {}
             Local::NewConversation => self.new_conversation().await,
             Local::PairPhone => self.pair_phone(),
+            Local::LookBack => self.look_back_now(),
             Local::Anonymous(on) => self.anonymous(on).await,
             Local::Spending => {
                 let spent = self.spending.sentence(self.store.get().limit_mesicne);
@@ -2255,6 +2301,34 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(s.fake.0.lock().unwrap()[3..], first[..]);
         assert_eq!(s.api.requests().len(), 1);
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn jarvis_learns_from_a_second_try() {
+        let s = start_with("pouceni", Some("ANO"));
+        for (kind, text) in [
+            ("uživatel", "Otevři můj prohlížeč."),
+            ("chyba", "na tohle potřebuji Claude"),
+            ("uživatel", "Otevři Chrome."),
+            ("akce", "Otevírám Google Chrome."),
+        ] {
+            s.tools.db.record(kind, text);
+        }
+        s.say("vyhodnoť rozhovory");
+        s.wait_for_text("znamená „Otevři Chrome“").await;
+        s.say("otevři můj prohlížeč");
+        s.wait_for_text("Otevírám Google Chrome").await;
+        assert_eq!(*s.fake.0.lock().unwrap(), ["app Google Chrome"]);
+        assert!(s.api.requests().is_empty());
+
+        // V anonymním režimu se z ničeho neučí.
+        s.say("zapni anonymní režim");
+        s.wait_for_text("nonymní").await;
+        s.say("vyhodnoť rozhovory");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let reports: Vec<Report> = s.tools.db.load(reflection::REPORTS).unwrap();
+        assert_eq!(reports.len(), 1, "{reports:?}");
         s.end().await;
     }
 

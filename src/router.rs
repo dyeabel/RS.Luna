@@ -490,6 +490,8 @@ impl Router {
         let said = said.replace(['*', '#', '`'], "").trim().to_string();
         Ok(if said.is_empty() || said.contains("CLAUDE") {
             Verdict::Claude("místní model si není jistý")
+        } else if guard::denies_ability(&said) {
+            Verdict::Claude("místní model tvrdil, že to neumím")
         } else if policy::is_harmful_advice(&said) {
             Verdict::Claude("rada zasahující do systému")
         } else if !whole {

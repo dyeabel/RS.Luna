@@ -65,6 +65,11 @@ impl Ear {
         self.0.patience.store(patience.into(), Ordering::Relaxed);
     }
 
+    #[cfg(test)]
+    pub fn is_expecting(&self) -> bool {
+        self.0.expecting.load(Ordering::Relaxed)
+    }
+
     /// Slyší Jarvis právě i na věty bez oslovení?
     pub fn is_open(&self) -> bool {
         self.0.open.load(Ordering::Relaxed)

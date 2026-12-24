@@ -400,10 +400,12 @@ impl Assistant {
         if self.turn.is_none() && speaking && self.said.trim_end().ends_with('?') {
             self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
         }
+        // Na otázku z telefonu mikrofon u počítače nečeká, řeč v místnosti by ji zrušila.
+        let expecting = self.waiting.is_some()
+            || self.game_question.is_some()
+            || self.expects_until.is_some_and(|t| t > Instant::now());
         self.ear.update(
-            self.waiting.is_some()
-                || self.game_question.is_some()
-                || self.expects_until.is_some_and(|t| t > Instant::now()),
+            expecting && self.phone.is_none(),
             self.speaker.as_ref().is_some_and(|s| s.current().is_some()),
             self.turn.is_some() || speaking,
             self.patience,
@@ -1145,6 +1147,22 @@ async fn decide(
         Some(Said::Prepare) => return Err("příkaz pro terminál připraví Claude"),
         _ => {}
     }
+    if let Some(to) = sight::inside(text) {
+        let device = Arc::clone(tools);
+        let (page, steps) = (to.page.is_some(), to.steps);
+        let went = tokio::task::spawn_blocking(move || device.go_inside(&to)).await;
+        match went.unwrap_or(None) {
+            Some(Ok(true)) if steps => return Err("na stránce je potřeba víc kroků"),
+            Some(Ok(true)) => {
+                return on_picture(router, tools, text, Some(sight::Source::Window)).await;
+            }
+            Some(_) if page => return Err("stránka není otevřená, najde ji Claude"),
+            Some(Err(e)) => {
+                return Ok(vec![Event::Local(Local::Say(format!("Nejde to: {e:#}.")))]);
+            }
+            _ => {}
+        }
+    }
     if let Some(source) = sight::wanted(text) {
         return on_picture(router, tools, text, Some(source)).await;
     }
@@ -1440,6 +1458,7 @@ mod tests {
         front: Log,
         pressed: Log,
         input: mpsc::UnboundedSender<Input>,
+        ear: Ear,
         running: JoinHandle<Result<()>>,
     }
 
@@ -1486,6 +1505,7 @@ mod tests {
             front,
             pressed,
             input,
+            ear: assistant.ear.clone(),
             running: tokio::spawn(assistant.run(inputs)),
         }
     }
@@ -1642,6 +1662,8 @@ mod tests {
         let s = start("svoleni-pocitac");
         s.say(ask);
         s.wait_for(State::Confirm).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(s.ear.is_expecting());
         s.phone(&line, Order::Text("ano".into()));
         told(&mut events, "vy").await;
         s.say("ano");
@@ -1653,6 +1675,9 @@ mod tests {
         let s = start("svoleni-telefon");
         s.phone(&line, Order::Text(ask.into()));
         let id = told(&mut events, "otazka").await["id"].as_u64().unwrap();
+        // Řeč v místnosti u počítače otázku na telefonu nezruší.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(!s.ear.is_expecting());
         let press = |question, yes| Order::Answer { question, yes };
         s.phone(&other, press(id, true));
         told(&mut others, "jarvis").await;

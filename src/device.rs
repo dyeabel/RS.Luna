@@ -41,6 +41,10 @@ pub trait Device: Send + Sync {
     fn front_app(&self) -> Result<String>;
     /// Obsah okna vepředu. `settle`: počkat, až se po předchozí akci ustálí.
     fn view(&self, settle: bool) -> Result<View>;
+    /// Dá dopředu prohlížeč, případně i kartu s danou stránkou. `false`, když otevřená není.
+    fn browser(&self, page: Option<&str>) -> Result<bool>;
+    /// Když je vepředu okno, ve kterém Jarvis běží, dá dopředu to pod ním.
+    fn step_aside(&self) -> Result<()>;
     fn click(&self, view: &View, index: usize) -> Result<()>;
     fn write(&self, field: Option<(&View, usize)>, text: &str) -> Result<()>;
     fn shot(&self, frame: Frame) -> Result<Shot>;
@@ -265,6 +269,14 @@ mod win {
 
         fn front_app(&self) -> Result<String> {
             Ok(crate::uia::front()?.1)
+        }
+
+        fn browser(&self, page: Option<&str>) -> Result<bool> {
+            crate::uia::browser(page)
+        }
+
+        fn step_aside(&self) -> Result<()> {
+            terminal::step_aside()
         }
 
         fn view(&self, settle: bool) -> Result<View> {

@@ -12,13 +12,14 @@ use windows::{
         System::Variant::VARIANT,
         UI::Accessibility::{
             CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-            IUIAutomationScrollItemPattern, IUIAutomationTextPattern, IUIAutomationValuePattern,
-            TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_CONTROLTYPE_ID,
-            UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_InvokePatternId,
-            UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
+            IUIAutomationScrollItemPattern, IUIAutomationSelectionItemPattern,
+            IUIAutomationTextPattern, IUIAutomationValuePattern, TreeScope_Subtree,
+            UIA_BoundingRectanglePropertyId, UIA_CONTROLTYPE_ID, UIA_ControlTypePropertyId,
+            UIA_DocumentControlTypeId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
+            UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
             UIA_IsTextPatternAvailablePropertyId, UIA_NamePropertyId, UIA_ScrollItemPatternId,
-            UIA_TextPatternId, UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId,
-            UIA_ValueValuePropertyId,
+            UIA_SelectionItemPatternId, UIA_TabItemControlTypeId, UIA_TextPatternId,
+            UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId, UIA_ValueValuePropertyId,
         },
     },
     core::BSTR,
@@ -43,7 +44,7 @@ use windows_sys::{
     core::BOOL,
 };
 
-use crate::screen::{Element, Kind, View, is_browser};
+use crate::screen::{Element, Kind, View, is_browser, names_page};
 
 /// Obří stránky se dál nečtou.
 const MOST: i32 = 3000;
@@ -246,6 +247,76 @@ pub fn page_area(window: isize) -> Result<[i32; 4]> {
         }
         bail!("stránku v prohlížeči nevidím")
     }
+}
+
+/// Karty prohlížeče, na které se dá přepnout. Karty uvnitř stránky mezi ně nepatří.
+fn tabs(window: isize) -> Result<Vec<(String, IUIAutomationSelectionItemPattern)>> {
+    let uia = automation()?;
+    // SAFETY: běžná COM volání, neplatné okno vrátí chybu.
+    unsafe {
+        let request = uia.CreateCacheRequest()?;
+        request.AddProperty(UIA_NamePropertyId)?;
+        request.AddPattern(UIA_SelectionItemPatternId)?;
+        let tab = uia.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_TabItemControlTypeId.0),
+        )?;
+        let window = uia.ElementFromHandle(HWND(window as _))?;
+        let found = window.FindAllBuildCache(TreeScope_Subtree, &tab, &request)?;
+        let walker = uia.ControlViewWalker()?;
+        let in_page = |tab: &IUIAutomationElement| {
+            let mut at = walker.GetParentElement(tab).ok();
+            while let Some(parent) = at {
+                if parent.CurrentControlType() == Ok(UIA_DocumentControlTypeId) {
+                    return true;
+                }
+                at = walker.GetParentElement(&parent).ok();
+            }
+            false
+        };
+        Ok((0..found.Length()?.min(200))
+            .filter_map(|i| found.GetElement(i).ok())
+            .filter(|tab| !in_page(tab))
+            .filter_map(|tab| {
+                let name = tab.CachedName().map(text_of).ok()?;
+                let pick = tab.GetCurrentPatternAs(UIA_SelectionItemPatternId).ok()?;
+                Some((name, pick))
+            })
+            .collect())
+    }
+}
+
+/// Dá dopředu prohlížeč, případně i kartu s danou stránkou. `false`, když otevřená není.
+pub fn browser(page: Option<&str>) -> Result<bool> {
+    let open: Vec<_> = crate::closing::on_taskbar()
+        .into_iter()
+        .filter(|w| is_browser(&w.app))
+        .collect();
+    let first = open.first().context("žádný prohlížeč není otevřený")?;
+    let shown = match page {
+        None => Some(first),
+        Some(page) => open.iter().find(|w| names_page(page, &w.title)),
+    };
+    let window = match (shown, page) {
+        (Some(shown), _) => shown.window,
+        (None, page) => {
+            let page = page.unwrap_or_default();
+            let tab = open.iter().take(5).find_map(|w| {
+                let tabs = tabs(w.window).ok()?;
+                let (_, pick) = tabs.into_iter().find(|(name, _)| names_page(page, name))?;
+                Some((w.window, pick))
+            });
+            let Some((window, pick)) = tab else {
+                return Ok(false);
+            };
+            // SAFETY: běžné COM volání nad živým prvkem.
+            unsafe { pick.Select()? };
+            window
+        }
+    };
+    crate::window::bring(window as _)?;
+    sleep(Duration::from_millis(400));
+    Ok(true)
 }
 
 /// Přečte okno vepředu.
@@ -626,6 +697,25 @@ pub fn scroll(steps: i32) -> Result<()> {
 mod tests {
     use super::*;
     use crate::screen::Found;
+
+    #[test]
+    #[ignore = "čte karty otevřeného prohlížeče, vypíše jen počty"]
+    fn browser_tabs_are_found() {
+        for w in crate::closing::on_taskbar()
+            .iter()
+            .filter(|w| is_browser(&w.app))
+        {
+            let start = std::time::Instant::now();
+            let tabs = tabs(w.window).unwrap();
+            let named = tabs.iter().filter(|(n, _)| !n.trim().is_empty()).count();
+            println!(
+                "{}: {} karet, {named} se jménem, {:?}",
+                w.app,
+                tabs.len(),
+                start.elapsed()
+            );
+        }
+    }
 
     #[test]
     #[ignore = "potřebuje otevřené Nastavení Windows"]

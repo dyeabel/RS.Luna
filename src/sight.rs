@@ -130,6 +130,101 @@ pub fn base64(data: &[u8]) -> String {
     out
 }
 
+/// Kam se má Jarvis podívat, když to uživatel pojmenoval: „do prohlížeče na stránku Seznam“.
+#[derive(Debug, PartialEq)]
+pub struct Inside {
+    /// Slova za předložkou. Aplikace z nich je první jedno až tři.
+    pub place: Vec<String>,
+    pub page: Option<String>,
+    /// Nestačí se podívat, něco se tam má udělat.
+    pub steps: bool,
+}
+
+impl Inside {
+    pub fn is_browser(&self) -> bool {
+        self.place
+            .first()
+            .is_some_and(|w| normalize(w).concat().starts_with("prohlizec"))
+    }
+}
+
+pub fn inside(text: &str) -> Option<Inside> {
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    let words: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
+    let at = words.iter().take(5).position(|w| {
+        ["podivej", "mrkn", "koukn", "prohledni"]
+            .iter()
+            .any(|v| w.starts_with(v))
+    })?;
+    if words.len() > 30 || crate::matcher::is_negated(text) {
+        return None;
+    }
+    let is_page = |w: &str| {
+        ["strank", "strance", "veb", "kart", "zalozk"]
+            .iter()
+            .any(|p| w.starts_with(p))
+    };
+    let filler = |w: &str| {
+        w.starts_with("vebov")
+            || w.starts_with("internetov")
+            || ["muj", "meho", "mem", "toho", "tom", "ten", "me"].contains(&w)
+    };
+    let ends = |i: usize| raw[i].ends_with([',', '.', '?', '!', ';']);
+    let mut next = at + 1;
+    let place = (next..words.len().saturating_sub(1))
+        .find(|&i| ["do", "v", "ve"].contains(&words[i].as_str()))
+        .and_then(|i| (i + 1..words.len()).find(|&i| !filler(&words[i])));
+    let mut named = Vec::new();
+    if let Some(from) = place {
+        named = raw[from..]
+            .iter()
+            .take(3)
+            .map(|w| w.trim_matches([',', '.', '?', '!']).into())
+            .collect();
+        next = from + 1;
+    }
+    // „na stránku Seznam“, po prohlížeči i jen „na Seznam“
+    let on = (next..words.len()).find(|&i| words[i] == "na");
+    let page = on.and_then(|on| {
+        let mut from = on + 1;
+        while words.get(from).is_some_and(|w| filler(w) && !is_page(w)) {
+            from += 1;
+        }
+        let said = words.get(from).is_some_and(|w| is_page(w) && !filler(w));
+        if said && ends(from) || !said && place.is_none() {
+            return None;
+        }
+        from += usize::from(said);
+        let mut name = Vec::new();
+        for i in from..words.len().min(from + 4) {
+            let other = [
+                "a", "co", "kde", "kdo", "kolik", "jestli", "jak", "ktera", "kterou", "tam", "tu",
+                "s", "o", "od", "pro", "v", "ve", "do", "mi", "prosim", "ted",
+            ];
+            if other.contains(&words[i].as_str()) {
+                break;
+            }
+            name.push(raw[i].trim_matches(['„', '“', '"', ',', '.', '?', '!', ';']));
+            if ends(i) {
+                break;
+            }
+        }
+        (!name.is_empty()).then(|| name.join(" "))
+    });
+    if named.is_empty() && page.is_none() {
+        return None;
+    }
+    let steps = [
+        "najd", "viber", "projd", "porovn", "pridej", "objedn", "klikn", "pust", "prehr", "vipln",
+        "napis", "stahn", "prihlas", "shrn",
+    ];
+    Some(Inside {
+        place: named,
+        page,
+        steps: guard::has(text, &steps),
+    })
+}
+
 /// Chce uživatel vědět, co je vidět? Klikání a vyplňování sem nepatří.
 pub fn wanted(text: &str) -> Option<Source> {
     let words = normalize(text);
@@ -251,7 +346,13 @@ pub fn question(text: &str) -> String {
     let bare = ["podivej", "podivejte", "mrkni", "koukni"]
         .iter()
         .any(|v| words.iter().take(3).any(|w| w == v))
-        && words.len() <= 5;
+        && !words.iter().any(|w| {
+            [
+                "a", "co", "kde", "kdo", "kolik", "jestli", "zda", "jak", "proc", "ktere", "ktera",
+                "kteri", "jaki", "jaka", "jake",
+            ]
+            .contains(&w.as_str())
+        });
     if bare {
         "Co je tu vidět a co se tu děje?".into()
     } else {
@@ -516,6 +617,50 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn named_place_is_recognised() {
+        for (text, first, page, steps) in [
+            (
+                "Podívej se ke mně do prohlížeče na stránku Crunchyroll.",
+                "prohlížeče",
+                Some("Crunchyroll"),
+                false,
+            ),
+            ("podívej se do prohlížeče", "prohlížeče", None, false),
+            (
+                "Mrkni do webového prohlížeče na Seznam zprávy, co je nového",
+                "prohlížeče",
+                Some("Seznam zprávy"),
+                false,
+            ),
+            (
+                "podívej se na stránku Alza a najdi nejlevnější myš",
+                "",
+                Some("Alza"),
+                true,
+            ),
+            ("koukni se do Discordu", "Discordu", None, false),
+        ] {
+            let found = inside(text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(
+                found.place.first().map_or("", String::as_str),
+                first,
+                "{text}"
+            );
+            assert_eq!(found.page.as_deref(), page, "{text}");
+            assert_eq!(found.steps, steps, "{text}");
+        }
+        for text in [
+            "podívej se na tuhle stránku",
+            "podívej se na stránku, kterou mám otevřenou",
+            "podívej se na to",
+            "co je to prohlížeč",
+            "nedívej se do prohlížeče",
+        ] {
+            assert_eq!(inside(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn pictures_are_reduced_and_places_found() {

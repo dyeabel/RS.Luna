@@ -223,6 +223,35 @@ pub fn has(text: &str, starts: &[&str]) -> bool {
     })
 }
 
+/// Tvrdí odpověď, že Jarvis něco neumí? Místní model nezná všechny jeho nástroje, takže
+/// se mu to nevěří a větu dostane Claude, který je má.
+pub fn denies_ability(answer: &str) -> bool {
+    let said = format!(" {} ", normalize(answer).join(" "));
+    [
+        " neumim",
+        " nedokazu",
+        " nemohu",
+        " nemuzu",
+        " nejsem schop",
+        " nejsem navrz",
+        " nejsem vibav",
+        " nemam schopnost",
+        " nemam moznost",
+        " nemam pristup",
+        " nemam funkci",
+        " nemam nastroj",
+        " muzu pouze",
+        " mohu pouze",
+        " umim jen ",
+        " umim pouze",
+        " muzu jen ",
+        " jsem jen ",
+        " jsem pouze ",
+    ]
+    .iter()
+    .any(|p| said.contains(p))
+}
+
 /// „Ahoj, jak se máš“, „nudím se“
 pub fn is_small_talk(text: &str) -> bool {
     let words = normalize(text);
@@ -329,6 +358,25 @@ pub fn is_duration(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn denied_abilities_are_noticed() {
+        for answer in [
+            "Nemám schopnost přímo ovládat webový prohlížeč ani navigovat na konkrétní stránky.",
+            "Můžu pouze vykonávat omezené akce v aplikacích.",
+            "To bohužel neumím.",
+            "Nemohu se podívat na vaši obrazovku.",
+        ] {
+            assert!(denies_ability(answer), "{answer}");
+        }
+        for answer in [
+            "Rádo se stalo.",
+            "Led je lehčí než voda, proto plave.",
+            "Umím ovládat prohlížeč i okna.",
+        ] {
+            assert!(!denies_ability(answer), "{answer}");
+        }
+    }
 
     #[test]
     fn notes_and_uninstalling_must_be_asked_for() {

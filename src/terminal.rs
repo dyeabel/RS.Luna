@@ -384,7 +384,7 @@ pub fn consent(
 }
 
 #[cfg(windows)]
-pub use win::{place, read, run, stop};
+pub use win::{place, read, run, step_aside, stop};
 
 #[cfg(windows)]
 mod win {
@@ -398,7 +398,10 @@ mod win {
 
     use anyhow::{Context, Result, bail, ensure};
     use windows_sys::Win32::{
-        System::{Console::GetConsoleWindow, Threading::CREATE_NO_WINDOW},
+        System::{
+            Console::{GetConsoleTitleW, GetConsoleWindow},
+            Threading::CREATE_NO_WINDOW,
+        },
         UI::{
             Input::KeyboardAndMouse::{VK_BACK, VK_CONTROL, VK_RETURN},
             WindowsAndMessaging::{
@@ -431,6 +434,34 @@ mod win {
             owner as isize == terminal
                 || (unknown && ["windowsterminal", "openconsole"].contains(&app))
         }
+    }
+
+    /// Když je vepředu okno, ve kterém Jarvis běží, dá dopředu to pod ním. „Podívej se“
+    /// nikdy neznamená Jarvisův vlastní výpis.
+    pub fn step_aside() -> Result<()> {
+        let (front, app) = uia::front()?;
+        if !is_terminal(&app) || !is_ours(front, &app) {
+            return Ok(());
+        }
+        let shown = closing::on_taskbar();
+        let mut title = [0u16; 512];
+        // SAFETY: funkce zapíše nejvýš délku pole.
+        let length = unsafe { GetConsoleTitleW(title.as_mut_ptr(), title.len() as u32) };
+        let title = String::from_utf16_lossy(&title[..(length as usize).min(title.len())]);
+        // Windows Terminal může mít vepředu i cizí kartu. Ta se jmenuje jinak.
+        if shown
+            .iter()
+            .any(|w| w.window == front && w.title.trim() != title.trim())
+        {
+            return Ok(());
+        }
+        let next = shown
+            .iter()
+            .find(|w| w.window != front && !w.minimized)
+            .context("vepředu je jen moje vlastní okno")?;
+        window::bring(next.window as _)?;
+        sleep(Duration::from_millis(300));
+        Ok(())
     }
 
     pub fn place() -> Place {

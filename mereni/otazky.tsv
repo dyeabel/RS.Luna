@@ -53,3 +53,8 @@ co znamená zkratka usb	odpoved
 jak daleko je měsíc	odpoved	384|tisíc
 to už je docela hodně ne	odpoved	
 to jsem dneska ale unavený	odpoved	
+co všechno umíš	odpoved	prohlížeč|obrazovk|aplikac
+umíš ovládat webový prohlížeč	oba	
+proč to nejde, měl bys být schopný ovládat webový prohlížeč	claude	
+zkusím tvoje schopnosti, co teď umíš a jak mluvíš	odpoved	prohlížeč|obrazovk|aplikac
+ty se nedokážeš podívat na mou obrazovku	oba	

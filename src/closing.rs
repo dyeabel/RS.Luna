@@ -24,8 +24,8 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             EnumWindows, GA_ROOTOWNER, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
             GetWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
-            IsHungAppWindow, IsWindowVisible, PostMessageW, SW_HIDE, WM_CLOSE, WS_EX_NOACTIVATE,
-            WS_EX_TOOLWINDOW,
+            IsHungAppWindow, IsIconic, IsWindowVisible, PostMessageW, SW_HIDE, WM_CLOSE,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         },
     },
 };
@@ -239,6 +239,34 @@ pub fn open_programs() -> Vec<String> {
         }
     }
     programs
+}
+
+/// Okno na hlavním panelu.
+pub struct Shown {
+    pub window: isize,
+    /// Jméno programu bez přípony, malými písmeny.
+    pub app: String,
+    pub title: String,
+    pub minimized: bool,
+}
+
+/// Okna z hlavního panelu v pořadí, jak leží na sobě.
+pub fn on_taskbar() -> Vec<Shown> {
+    let processes = processes().unwrap_or_default();
+    windows()
+        .into_iter()
+        .filter(|w| !is_desktop(w) && !is_cloaked(w) && !is_overlay(w))
+        .filter_map(|w| {
+            let exe = exe_of(w.pid, &processes)?;
+            Some(Shown {
+                window: w.handle as isize,
+                app: exe.file_stem()?.to_string_lossy().to_lowercase(),
+                // SAFETY: neplatné okno vrátí nulu.
+                minimized: unsafe { IsIconic(w.handle) } != 0,
+                title: w.title,
+            })
+        })
+        .collect()
 }
 
 /// Lišta nebo překrytí, které se neukazuje mezi okny na hlavním panelu.

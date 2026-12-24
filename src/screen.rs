@@ -437,6 +437,17 @@ pub fn is_browser(app: &str) -> bool {
     .contains(&app)
 }
 
+/// Je to stránka, kterou uživatel jmenoval? Přepis řeči jména webů často rozdělí.
+pub fn names_page(said: &str, title: &str) -> bool {
+    let (said, title) = (normalize(said), normalize(title));
+    let (joined, whole) = (said.concat(), title.concat());
+    !said.is_empty()
+        && (said
+            .iter()
+            .all(|w| title.iter().any(|t| word_similarity(w, t) > 0.0))
+            || (joined.len() >= 5 && whole.contains(&joined)))
+}
+
 /// Potřebuje věta vidět, co je na obrazovce? Takovou místní model nevyřídí.
 pub fn is_about(text: &str) -> bool {
     let words = normalize(text);
@@ -508,6 +519,28 @@ pub fn sample() -> View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_is_known_by_its_name() {
+        for (said, title) in [
+            (
+                "Crunchyroll",
+                "Watch Popular Anime - Crunchyroll – Google Chrome",
+            ),
+            ("crunchy roll", "Crunchyroll"),
+            ("You Tube", "(3) YouTube"),
+            ("Seznam zprávy", "Seznam Zprávy: hlavní události"),
+        ] {
+            assert!(names_page(said, title), "{said}");
+        }
+        for (said, title) in [
+            ("", "YouTube"),
+            ("Crunchyroll", "Seznam"),
+            ("Seznam zprávy", "Seznam"),
+        ] {
+            assert!(!names_page(said, title), "{said}");
+        }
+    }
 
     #[test]
     fn elements_are_found_by_spoken_name() {

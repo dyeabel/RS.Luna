@@ -29,7 +29,7 @@ use crate::{
     screen::{self, Found, Kind, View},
     settings::Style,
     shell,
-    sight::{Frame, Picture, Shot, Source},
+    sight::{Frame, Inside, Picture, Shot, Source},
     tasks::Tasks,
     terminal,
     timers::Timers,
@@ -1158,6 +1158,7 @@ impl Tools {
     /// Čerstvý pohled pro povel uživatele. Když se nepovede, starý se zahodí, ať se podle
     /// něj neklikne.
     fn look(&self) -> Result<View> {
+        self.device.step_aside()?;
         let view = self.device.view(false);
         *self.view.lock().unwrap() = view.as_ref().ok().cloned();
         view
@@ -1196,8 +1197,27 @@ impl Tools {
         self.device.read_terminal(PAGE_FOR_SIGHT)
     }
 
+    /// Dá dopředu, kam se má Jarvis podívat. `None`, když to není prohlížeč ani otevřená
+    /// aplikace, `Some(false)`, když stránka otevřená není.
+    pub fn go_inside(&self, to: &Inside) -> Option<Result<bool>> {
+        if to.is_browser() || (to.place.is_empty() && to.page.is_some()) {
+            return Some(self.device.browser(to.page.as_deref()));
+        }
+        (1..=to.place.len().min(3)).rev().find_map(|n| {
+            let app = self.find_app(&to.place[..n].join(" ")).ok()?;
+            self.device.arrange(Some(&app.name), Place::Front).ok()?;
+            Some(match &to.page {
+                Some(page) => self.device.browser(Some(page)),
+                None => Ok(true),
+            })
+        })
+    }
+
     /// Obrázek, na který se uživatel ptá, a text okna, pokud ho jde přečíst.
     pub fn picture(&self, source: &Source) -> Result<(Option<Picture>, String)> {
+        if *source == Source::Window {
+            self.device.step_aside()?;
+        }
         // Snímek terminálu by ukázal i hesla a klíče, text se dá začernit.
         if *source == Source::Window && terminal::is_terminal(&self.device.front_app()?) {
             return Ok((None, self.terminal_text()?));
@@ -2051,6 +2071,14 @@ pub mod tests {
                 rain: None,
                 wind: 0.0,
             })
+        }
+        fn browser(&self, page: Option<&str>) -> Result<bool> {
+            self.log(format!("browser {page:?}"))?;
+            *self.2.lock().unwrap() = "chrome".into();
+            Ok(page != Some("Neotevřená"))
+        }
+        fn step_aside(&self) -> Result<()> {
+            Ok(())
         }
         fn front_app(&self) -> Result<String> {
             Ok(self.1.lock().unwrap().app.clone())

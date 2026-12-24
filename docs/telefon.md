@@ -51,7 +51,8 @@ Jarvis pošle telefonu plán předem a budík si pak nastaví sám telefon. Pře
 Otevřete ho ozubeným kolem vpravo nahoře. Změny platí hned a zůstávají jen v telefonu.
 
 - **Vzhled:** tmavý, světlý nebo podle telefonu, čtyři barvy a velikost písma v rozhovoru.
-- **Hlas:** čtení odpovědí nahlas a rychlost řeči. Vypnout ho jde i reproduktorem nahoře.
+- **Hlas:** čtení odpovědí nahlas a rychlost řeči. Víc odpovědí se přečte
+  po sobě. Umlčíte je tím, že začnete mluvit nebo něco pošlete, případně reproduktorem nahoře.
 - **Připomínky:** ohlašování se zavřenou aplikací, potřebná povolení a nejbližší připomínka.
 - **Telefon:** vibrace a displej, který nezhasne, dokud je Jarvis otevřený.
 - **Počítač:** smazání rozhovoru z telefonu a odpojení. Co si Jarvis pamatuje v počítači, tím

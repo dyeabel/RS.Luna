@@ -83,22 +83,50 @@ class Nahravka {
     }
 }
 
-/** Přehrává jednu odpověď, další ji nahradí. */
-class Prehravac {
-    private var hraje: MediaPlayer? = null
+/** Přehrává odpovědi jednu po druhé. Volá se jen z hlavního vlákna. */
+class Prehravac(private val rychlost: () -> Float) {
+    private class Rec(val wav: ByteArray, val plati: () -> Boolean)
 
-    fun prehraj(wav: ByteArray, rychlost: Float) {
-        ticho()
-        hraje = MediaPlayer().apply {
-            setDataSource(Pamet(wav))
-            setOnCompletionListener { ticho() }
-            prepare()
-            start()
-            if (rychlost != 1f) playbackParams = playbackParams.setSpeed(rychlost)
+    private var hraje: MediaPlayer? = null
+    private val fronta = ArrayDeque<Rec>()
+
+    /** Kolikrát už bylo umlčeno. Co se začalo stahovat předtím, se už nepřehraje. */
+    var umlceno = 0
+        private set
+
+    /** Zařadí odpověď. Když na ni přijde řada a už neplatí, přeskočí ji. */
+    fun prehraj(wav: ByteArray, plati: () -> Boolean) {
+        fronta += Rec(wav, plati)
+        if (hraje == null) dalsi()
+    }
+
+    private fun dalsi() {
+        hraje?.release()
+        hraje = null
+        while (hraje == null) {
+            val rec = fronta.removeFirstOrNull() ?: return
+            if (rec.plati()) hraje = spust(rec.wav)
         }
     }
 
+    /** `null`, když zvuk přehrát nejde. Další odpovědi kvůli tomu čekat nesmí. */
+    private fun spust(wav: ByteArray): MediaPlayer? {
+        val prehravac = MediaPlayer()
+        return runCatching {
+            prehravac.apply {
+                setDataSource(Pamet(wav))
+                setOnCompletionListener { if (it === hraje) dalsi() }
+                prepare()
+                start()
+                rychlost().let { if (it != 1f) playbackParams = playbackParams.setSpeed(it) }
+            }
+        }.onFailure { prehravac.release() }.getOrNull()
+    }
+
+    /** Umlčí, co hraje, a zahodí, co čeká. */
     fun ticho() {
+        umlceno++
+        fronta.clear()
         hraje?.release()
         hraje = null
     }

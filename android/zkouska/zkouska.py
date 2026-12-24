@@ -1,7 +1,7 @@
 """Projde aplikaci v emulátoru proti náhradnímu Jarvisovi: párování, povel, otázka, nastavení, připomínky, odebrání.
 
 Potřebuje běžící emulátor, `adb` a `openssl`. Snímky uloží do složky z prvního argumentu,
-druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, pripominky, restart, odebrani.
+druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, fronta, pripominky, restart, odebrani.
 """
 import hashlib
 import http.server
@@ -416,6 +416,52 @@ def pripominky():
     print("OK úklid oznámení")
 
 
+def prehravani():
+    """Začátky a konce přehrávání, jak je zapsal systém."""
+    uid = re.search(r"uid:(\d+)", adb("shell", "pm", "list", "packages", "-U", BALIK).decode())[1]
+    zapis = adb("shell", "dumpsys", "audio").decode("utf8", "replace")
+    # „10222/4325“ je u začátku, konec má jen číslo přehrávače.
+    return re.findall(rf"(new|releasing) player piid:(\d+),? uid(?:/pid)?:{uid}\b", zapis)
+
+
+def fronta():
+    """Víc odpovědí najednou: každá se dočte celá, teprve potom další."""
+    sparuj()
+    predtim = len(prehravani())
+    zacatek = time.time()
+    for text in ["První odpověď.", "Druhá odpověď.", "Třetí odpověď."]:
+        rekni("jarvis", text=text)
+    pockej(lambda: len(prehravani()) - predtim >= 6, 25, "tři přehrané odpovědi")
+    trvalo = time.time() - zacatek
+    udalosti = prehravani()[predtim:]
+    assert [co for co, _ in udalosti] == ["new", "releasing"] * 3, udalosti
+    assert all(a[1] == b[1] for a, b in zip(udalosti[::2], udalosti[1::2])), udalosti
+    assert trvalo > 11.5, trvalo
+    print("OK odpovědi na sebe čekají")
+
+    # Vyřízená otázka se už nečte, nová věta uživatele zahodí i to, co čeká.
+    predtim = len(prehravani())
+    rekni("jarvis", text="Čtvrtá odpověď.")
+    otazka = rekni("otazka", text="Mám to udělat?", detail=None, pevne=False)
+    rekni("jarvis", text="Pátá odpověď.")
+    rekni("vyrizeno", id=otazka)
+    pockej(lambda: len(prehravani()) - predtim >= 4, 20, "odpověď před otázkou a po ní")
+    time.sleep(1)
+    assert len(prehravani()) - predtim == 4, prehravani()[predtim:]
+    predtim = len(prehravani())
+    for i in range(6, 12):
+        rekni("jarvis", text=f"{i}. odpověď.")
+    tukni("Napište Jarvisovi")
+    adb("shell", "input", "text", "dost")
+    tukni("Poslat")
+    time.sleep(1)
+    udalosti = prehravani()[predtim:]
+    assert 2 <= len(udalosti) < 12 and udalosti[-1][0] == "releasing", udalosti
+    time.sleep(5)
+    assert prehravani()[predtim:] == udalosti, prehravani()[predtim:]
+    print("OK umlčení a vyřízená otázka")
+
+
 def restart():
     """Naplánovaná připomínka přežije restart telefonu, i když aplikaci nikdo neotevře."""
     sparuj()
@@ -444,7 +490,7 @@ def odebrani():
 
 
 adb("install", "-r", APK)
-CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "pripominky": pripominky, "restart": restart, "odebrani": odebrani}
+CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "pripominky": pripominky, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

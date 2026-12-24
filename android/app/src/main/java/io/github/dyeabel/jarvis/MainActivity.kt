@@ -49,7 +49,7 @@ class MainActivity : Obrazovka() {
     private val hlavni = Handler(Looper.getMainLooper())
     private val prace = Executors.newSingleThreadExecutor()
     private val mluvi = Executors.newSingleThreadExecutor()
-    private val prehravac = Prehravac()
+    private val prehravac = Prehravac { volby.rychlost }
 
     private var spojeni: Spojeni? = null
     private var sledovani: Sledovani? = null
@@ -184,7 +184,8 @@ class MainActivity : Obrazovka() {
                 val detail = zprava.takeUnless { it.isNull("detail") }?.optString("detail")
                 otazka = Otazka(id, text, detail, zprava.optBoolean("pevne")).also(::ukazOtazku)
                 zavibruj(karta)
-                if (nahlas) rekni(id)
+                // Než na otázku dojde řada, může ji uživatel vyřídit.
+                if (nahlas) rekni(id) { otazka?.id == id }
             }
             "vy", "jarvis", "oznameni" -> if (id > naposledy) {
                 naposledy = id
@@ -247,16 +248,16 @@ class MainActivity : Obrazovka() {
 
     // Hlas
 
-    private fun rekni(id: Long) {
+    /** Přečte zprávu, až dozní ty před ní. */
+    private fun rekni(id: Long, plati: () -> Boolean = { true }) {
         val pres = spojeni ?: return
         if (!volby.nahlas || nahravka != null) return
+        val umlceno = prehravac.umlceno
         mluvi.execute {
             // Hlas může být u počítače vypnutý. Text je na obrazovce tak jako tak.
             val wav = runCatching { pres.zvuk(id) }.getOrNull() ?: return@execute
             hlavni.post {
-                if (sledovani != null && nahravka == null && volby.nahlas) {
-                    runCatching { prehravac.prehraj(wav, volby.rychlost) }
-                }
+                if (umlceno == prehravac.umlceno && sledovani != null) prehravac.prehraj(wav, plati)
             }
         }
     }

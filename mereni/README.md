@@ -54,16 +54,24 @@ python mereni/cela-cesta.py target/release/jarvis.exe data mereni/povely-nove.ts
 Přibyly s novými akcemi. Zadání modelu se podle nich upravovalo, takže čísla
 popisují dnešní stav, ne odhad pro nové věty.
 
-| Sada | správně | špatná akce |
-|---|---|---|
-| `povely-okna.tsv` (21) | 20 | 0 |
-| `povely-obrazovka.tsv` (10) | 10 | 0 |
-| `povely-den.tsv` (11) | 10 | 0 |
-| `povely-pocitac.tsv` (12) | 12 | 0 |
-| `povely-pripominky.tsv` (22) | 22 | 0 |
-| `povely-nove.tsv` (55) | 54 | 0 |
-| `povely-kontrola.tsv` (39) | 37 | 1 |
-| `povely.tsv` (80) | 79 | 1 |
+Zadání je pro oba modely stejné. Každý se měří samostatně na klidné kartě.
 
-`otazky.tsv`: místně zodpovězeno 25 z 30, Claudovi správně předáno 20 z 22. Měří se,
-kdo odpověděl, ne jestli je odpověď pravdivá. V povídání má model slabou češtinu.
+| Sada | Gemma 4 12B | Gemma 4 E4B |
+|---|---|---|
+| `povely.tsv` (80) | 80 | 79 |
+| `povely-kontrola.tsv` (39) | 39 | 37 |
+| `povely-nove.tsv` (55) | 54 | 54 |
+| `povely-okna.tsv` (21) | 18 | 20 |
+| `povely-obrazovka.tsv` (10) | 9 | 10 |
+| `povely-den.tsv` (11) | 10 | 11 |
+| `povely-pocitac.tsv` (12) | 12 | 12 |
+| `povely-pripominky.tsv` (22) | 21 | 22 |
+| `povely-navazujici.tsv` (9) | 8 | 8 |
+| otázky zodpovězené místně (30) | 28 | 24 |
+| otázky správně předané Claudovi (22) | 21 | 20 |
+| jeden povel | asi 0,55 s | asi 0,2 s |
+| psaní odpovědi | 53 tokenů/s | 120 tokenů/s |
+| paměť karty | 7,5 GB | 3 GB |
+
+U otázek se měří, kdo odpověděl, ne jestli je odpověď pravdivá. Větší model píše
+lepší češtinou, menší je rychlejší.

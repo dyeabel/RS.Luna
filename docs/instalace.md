@@ -34,9 +34,12 @@ tisíc“) vybírá Gemma 4 E4B na vaší grafické kartě. Potřebuje
 cesty k nim jsou v `data/nastaveni.toml` (`mistni_model_server`,
 `mistni_model_soubor`). Bez nich jdou volné věty rovnou ke Claudovi.
 
-- **Větší model** Gemma 4 12B umí líp česky a přesněji vybírá povely, potřebuje ale asi
-  8 GB volné paměti karty. Když se nevejde, odpovídá i desetkrát pomaleji.
-- **Paměť karty** (asi 3 GB) model zabírá jen při používání. Po 10 minutách
+- **Větší model** Gemma 4 12B umí líp česky a přesněji vybírá povely. Na kartě s 12 GB
+  zabere asi 7,5 GB a píše 53 tokenů za sekundu (E4B 3 GB a 120). Když je karta plná,
+  Windows ho z ní zčásti odsune a odpovídá i třikrát pomaleji.
+- **Obrázky** popíše s doplňkem `mmproj-….gguf` (`mistni_model_obraz`), který patří
+  k jeho modelu. Čte je procesor, kartu nezatěžují.
+- **Paměť karty** model zabírá jen při používání. Po 10 minutách
   nečinnosti se uvolní (`mistni_model_uvolnit_po`) a znovu se načte při oslovení
   nebo stisku klávesy, asi za 3 s. Ukončením Jarvise skončí i model.
 - **Při hře s profilem a při čemkoli na celé obrazovce** se uvolní hned

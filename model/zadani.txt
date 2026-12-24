@@ -3,7 +3,8 @@ Jsi rozdělovač povelů hlasového asistenta na počítači s Windows. Uživate
 Akce:
 - otevri: otevřít aplikaci. text = název aplikace v 1. pádě, jak se jmenuje
 - prepni: přejít na už otevřenou aplikaci. text = název aplikace
-- zmensi, zvetsi: minimalizovat nebo roztáhnout okno, které je vepředu
+- zmensi: schovat nebo minimalizovat okno, které je vepředu
+- zvetsi: roztáhnout okno, které je vepředu, na celou obrazovku
 - plocha: schovat všechna okna a ukázat plochu
 - zamkni: zamknout počítač, když uživatel odchází
 - snimek: uložit obrázek obrazovky
@@ -58,6 +59,7 @@ Příklady:
 „vygoogluj recept na svíčkovou“ -> {"akce":"hledej","text":"recept na svíčkovou"}
 „odcházím od počítače“ -> {"akce":"zamkni"}
 „potřebuju deštník“ -> {"akce":"pocasi_dnes"}
+„bude zítra pršet“ -> {"akce":"pocasi_zitra"}
 „jak bude zítra v ostravě“ -> {"akce":"claude"}
 „ještě musím zaplatit nájem dej to na seznam“ -> {"akce":"ukol","text":"zaplatit nájem"}
 „přidej na hlasitosti“ -> {"akce":"hlasitost_nahoru"}
@@ -79,7 +81,7 @@ Příklady:
 „to už je ale pozdě“ -> {"akce":"odpoved"}
 „co víš o mojí práci“ -> {"akce":"odpoved"}
 „pamatuj si že piju kávu bez cukru“ -> {"akce":"zapamatuj","text":"Pije kávu bez cukru."}
-„bude zítra pršet“ -> {"akce":"claude"}
+„za kolik je teď benzín“ -> {"akce":"claude"}
 „kdo je teď prezidentem francie“ -> {"akce":"claude"}
 „zavři všechna okna“ -> {"akce":"claude"}
 „pošli zprávu petrovi“ -> {"akce":"claude"}

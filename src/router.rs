@@ -12,7 +12,7 @@ use std::{
     process::{Child, Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -41,10 +41,13 @@ const SIGHT_PROMPT: &str = include_str!("../model/pohled.txt");
 const TEXT_PROMPT: &str = include_str!("../model/text.txt");
 const FACTS_PROMPT: &str = include_str!("../model/fakta.txt");
 const GRAMMAR: &str = include_str!("../model/gramatika.gbnf");
+/// Model občas uprostřed české věty napíše čínské znaky a hlas je neumí přečíst.
+/// Písma od hebrejštiny po barmštinu, čínština, japonština a korejština se proto nenabízejí.
+const SPEAKABLE: &str = r"root ::= [^\u0590-\u109f\u2e80-\ud7ff\uf900-\ufaff]+";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(90);
 /// Déle se na načítání nečeká a větu dostane Claude.
 const WAIT_FOR_LOAD: Duration = Duration::from_secs(20);
-const CHOICE_TIMEOUT: Duration = Duration::from_secs(5);
+const CHOICE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 /// Překlad celé stránky trvá.
 const TEXT_TIMEOUT: Duration = Duration::from_secs(60);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(12);
@@ -105,6 +108,8 @@ struct Inner {
     server: Mutex<Option<Server>>,
     last_used: Mutex<Instant>,
     failed_at: Mutex<Option<Instant>>,
+    /// Předchozí dotaz nestihl odpovědět. Jeden model nevypne, dva po sobě ano.
+    was_slow: AtomicBool,
     /// Kolik vět od spuštění vyřídil počítač a kolik Claude.
     handled: [AtomicU32; 2],
     /// Běží hra, která potřebuje paměť karty víc?
@@ -127,6 +132,7 @@ impl Router {
             server: Mutex::new(None),
             last_used: Mutex::new(Instant::now()),
             failed_at: Mutex::new(None),
+            was_slow: AtomicBool::new(false),
             handled: Default::default(),
             game: Box::new(game),
         }))
@@ -297,9 +303,13 @@ impl Router {
         };
         let verdict = self.ask_model(port, text, talk, risky).await;
         *self.0.last_used.lock().unwrap() = Instant::now();
+        let slow = verdict.as_ref().is_err_and(is_timeout);
+        let again = self.0.was_slow.swap(slow, Ordering::Relaxed);
         verdict.unwrap_or_else(|e| {
             eprintln!("! místní model: {e:#}");
-            self.fail();
+            if !slow || again {
+                self.fail();
+            }
             Verdict::Claude("místní model selhal")
         })
     }
@@ -349,6 +359,7 @@ impl Router {
             "temperature": 0,
             "max_tokens": 200,
             "id_slot": 1,
+            "grammar": SPEAKABLE,
         });
         Ok(Some(self.complete(port, &body, ANSWER_TIMEOUT).await?.0))
     }
@@ -417,6 +428,7 @@ impl Router {
             "temperature": 0,
             "max_tokens": 300,
             "id_slot": 1,
+            "grammar": SPEAKABLE,
         });
         let done = self.complete(port, &body, TEXT_TIMEOUT).await;
         *self.0.last_used.lock().unwrap() = Instant::now();
@@ -472,6 +484,7 @@ impl Router {
             "cache_prompt": true,
             // Vlastní místo v paměti, ať se nepřepisuje zadání pro výběr akcí.
             "id_slot": 1,
+            "grammar": SPEAKABLE,
         });
         let (said, whole) = self.complete(port, &body, ANSWER_TIMEOUT).await?;
         let said = said.replace(['*', '#', '`'], "").trim().to_string();
@@ -532,6 +545,12 @@ impl Router {
     }
 }
 
+fn is_timeout(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .is_some_and(reqwest::Error::is_timeout)
+}
+
 fn start(settings: &Settings) -> Result<Server> {
     for path in [&settings.mistni_model_server, &settings.mistni_model_soubor] {
         ensure!(Path::new(path).is_file(), "soubor {path} neexistuje");
@@ -549,12 +568,25 @@ fn start(settings: &Settings) -> Result<Server> {
             &port.to_string(),
         ])
         .args(["-ngl", "all", "-c", "8192", "-np", "2", "--offline"])
-        .args(["--reasoning", "off", "--reasoning-budget", "0"]);
+        .args(["--reasoning", "off", "--reasoning-budget", "0"])
+        // Úspornější mezipaměť a menší dávky ušetří stovky MB. Plná karta zpomalí
+        // psaní na polovinu, protože Windows část modelu odsune do RAM.
+        .args(["-ctk", "q8_0", "-ctv", "q8_0", "-ub", "128"])
+        // Jinak Vulkan bere paměť karty přes malé okno viditelné procesorem, větší model
+        // přeteče do RAM a odpovídá třikrát pomaleji.
+        .env("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1");
     if !settings.mistni_model_obraz.is_empty() {
         let eye = &settings.mistni_model_obraz;
         ensure!(Path::new(eye).is_file(), "soubor {eye} neexistuje");
-        // Na drobný text v okně je potřeba víc dílků, než model bere sám.
-        command.args(["--mmproj", eye, "--image-max-tokens", "1120"]);
+        // Na drobný text v okně je potřeba víc dílků, než model bere sám. Obrázky čte procesor,
+        // na kartě by vzaly paměť modelu.
+        command.args([
+            "--mmproj",
+            eye,
+            "--image-max-tokens",
+            "1120",
+            "--no-mmproj-offload",
+        ]);
     }
     command
         .stdin(Stdio::null())
@@ -601,12 +633,13 @@ impl Choice {
     fn into_local(self, heard: &str, before: Option<&str>) -> Option<Local> {
         let window = |app, place| Action::Window { app, place };
         let action = match self.akce.as_str() {
+            "zamkni" | "plocha" | "zmensi" if guard::has(heard, &["umlc", "ztlum", "ztis"]) => {
+                Action::Volume(Volume::Mute)
+            }
             "prepni" => window(Some(self.text), Place::Front),
             "zmensi" => window(None, Place::Minimized),
             "zvetsi" => window(None, Place::Maximized),
-            "zamkni" | "plocha" if guard::has(heard, &["umlc", "ztlum", "ztis"]) => {
-                Action::Volume(Volume::Mute)
-            }
+
             "plocha" => Action::Screen(Screen::Desktop),
             "zamkni" => Action::Screen(Screen::Lock),
             "snimek" => Action::Screen(Screen::Screenshot),
@@ -802,7 +835,7 @@ pub mod tests {
                         break;
                     }
                 }
-                let body = if String::from_utf8_lossy(&data).contains("\"grammar\"") {
+                let body = if String::from_utf8_lossy(&data).contains("\"max_tokens\":120") {
                     &choice
                 } else {
                     &answer
@@ -815,6 +848,19 @@ pub mod tests {
             }
         });
         port
+    }
+
+    #[tokio::test]
+    async fn one_slow_answer_keeps_the_model() {
+        // Spojení se naváže, ale nikdo neodpoví.
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = silent.local_addr().unwrap().port();
+        let router = Router::connected(Store::in_memory(), port);
+        for phase in [Phase::Ready, Phase::Failed] {
+            let verdict = router.decide("hoď tam ten blok", &Talk::default()).await;
+            assert!(matches!(verdict, Verdict::Claude("místní model selhal")));
+            assert_eq!(router.phase(), phase);
+        }
     }
 
     async fn choose(answer: &str, text: &str) -> Option<Local> {

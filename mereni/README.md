@@ -67,6 +67,7 @@ Zadání je pro oba modely stejné. Každý se měří samostatně na klidné ka
 | `povely-pocitac.tsv` (12) | 12 | 12 |
 | `povely-pripominky.tsv` (22) | 21 | 22 |
 | `povely-navazujici.tsv` (9) | 8 | 8 |
+| `povely-prosinec.tsv` (28, přes `speech_is_understood`) | 28 | neměřeno |
 | otázky zodpovězené místně (30) | 28 | 24 |
 | otázky správně předané Claudovi (22) | 21 | 20 |
 | jeden povel | asi 0,55 s | asi 0,2 s |

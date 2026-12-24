@@ -557,6 +557,10 @@ fn check_url(url: &str) -> Result<()> {
     Ok(())
 }
 
+/// Odpověď na „zapamatuj si“ v anonymním režimu.
+pub const NOT_SAVED: &str =
+    "V anonymním režimu si nic neukládám. Nejdřív řekněte konec anonymního režimu.";
+
 pub struct Tools {
     device: Box<dyn Device>,
     pub memory: Memory,
@@ -626,6 +630,10 @@ impl Tools {
         last.as_ref()
             .filter(|(_, at)| at.elapsed() < TOPIC)
             .map(|(name, _)| name.clone())
+    }
+
+    pub fn forget_last_app(&self) {
+        *self.last_app.lock().unwrap() = None;
     }
 
     fn set_last_app(&self, name: &str) {
@@ -709,7 +717,12 @@ impl Tools {
 
     /// Provede akci a zapíše ji. `who` říká, kdo o ni požádal.
     pub fn run_for(&self, who: &str, action: &Action) -> Result<String> {
+        // Dlouhý příkaz může doběhnout až po konci anonymního režimu.
+        let anonymous = self.db.is_anonymous();
         let result = self.perform(action);
+        if anonymous {
+            return result;
+        }
         match (action, &result) {
             // Čtení nic nemění a záznam by opisoval sám sebe.
             (
@@ -732,6 +745,11 @@ impl Tools {
 
     fn perform(&self, action: &Action) -> Result<String> {
         Ok(match action {
+            Action::Remember(..) | Action::Note(_) | Action::Remind { .. }
+                if self.db.is_anonymous() =>
+            {
+                NOT_SAVED.into()
+            }
             Action::OpenApp(name) => {
                 let app = self.find_app(name)?;
                 self.device.open_app(app)?;

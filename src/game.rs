@@ -114,6 +114,7 @@ pub fn listen(args: Listen) -> Result<()> {
     hex::listen(
         &hex,
         || PushToTalk::new(key).ok(),
+        || false,
         |voice| {
             let (state, shown) = match voice {
                 Voice::KeyDown | Voice::Called => (State::Listening, String::new()),

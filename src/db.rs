@@ -108,13 +108,24 @@ impl Db {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub fn store(&self) -> Store {
+        self.store.clone()
+    }
+
+    /// V anonymním režimu se nezapisuje nic z toho, co uživatel říká.
+    pub fn is_anonymous(&self) -> bool {
+        self.store.is_anonymous()
+    }
+
     /// Zapíše událost. Chyba zápisu nesmí zastavit práci.
     pub fn record(&self, kind: &str, text: &str) {
         self.record_at(Now::local().stamp(), kind, text);
     }
 
     fn record_at(&self, at: i64, kind: &str, text: &str) {
-        if !self.store.get().zaznam || text.trim().is_empty() {
+        let settings = self.store.get();
+        if !settings.zaznam || settings.anonymni || text.trim().is_empty() {
             return;
         }
         let text: String = text.trim().chars().take(MAX_LENGTH).collect();

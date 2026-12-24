@@ -16,6 +16,9 @@ struct Timer {
     ends: i64,
     seconds: u32,
     label: String,
+    /// Z anonymního režimu, takže jen v paměti.
+    #[serde(skip)]
+    anonymous: bool,
 }
 
 const TABLE: &str = "casovace";
@@ -35,7 +38,8 @@ impl Timers {
 
     /// Nezapsaný časovač pořád běží, jen by nepřežil restart.
     fn store(&self, timers: &[Timer]) {
-        if let Err(e) = self.db.save(TABLE, timers) {
+        let kept: Vec<&Timer> = timers.iter().filter(|t| !t.anonymous).collect();
+        if let Err(e) = self.db.save(TABLE, &kept) {
             eprintln!("! časovače nejdou uložit: {e:#}");
         }
     }
@@ -51,6 +55,7 @@ impl Timers {
             ends: Now::local().stamp() + i64::from(seconds),
             seconds,
             label: label.trim().to_string(),
+            anonymous: self.db.is_anonymous(),
         });
         self.store(&timers);
         Ok(format!("Časovač na {} běží.", spoken(seconds)))

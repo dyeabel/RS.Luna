@@ -32,7 +32,7 @@ use crate::{
     settings::Store,
     speech::Speaker,
     spending::Spending,
-    tools::{Action, Tools},
+    tools::{Action, NOT_SAVED, Tools},
     wake::{self, Ear},
     when,
 };
@@ -41,6 +41,7 @@ pub enum Input {
     Voice(Voice),
     Line(String),
     NewConversation,
+    Anonymous(bool),
     /// Uživatel změnil hlas a chce ho slyšet.
     TryVoice,
     /// Konec vstupu: nejdřív se dokončí rozdělaná odpověď.
@@ -176,13 +177,17 @@ impl Assistant {
                     }
                     Some(Input::Voice(Voice::Transcribing)) => self.hud.set(State::Working, ""),
                     Some(Input::Voice(Voice::Text(text))) => {
-                        println!("Vy: {text}");
+                        // Okno příkazové řádky si může uživatel ukládat.
+                        if !self.store.is_anonymous() {
+                            println!("Vy: {text}");
+                        }
                         self.hear(&text).await;
                     }
                     Some(Input::Voice(Voice::Silence)) => self.settle(),
                     Some(Input::Voice(Voice::Failed(e))) => self.fail(&e),
                     Some(Input::Line(text)) => self.hear(&text).await,
                     Some(Input::NewConversation) => self.new_conversation().await,
+                    Some(Input::Anonymous(on)) => self.anonymous(on).await,
                     // Rozdělanou odpověď ukázka nepřeruší.
                     Some(Input::TryVoice) => self.speak("Dobrý den. Takhle teď budu znít."),
                     Some(Input::Quit) => return Ok(()),
@@ -365,6 +370,7 @@ impl Assistant {
             || self.looking_back.is_some()
             || self.ear.is_open()
             || self.games.playing().is_some()
+            || settings.anonymni
             || !(settings.uceni && settings.zaznam && settings.mistni_model)
         {
             return;
@@ -649,6 +655,7 @@ impl Assistant {
             Local::Silence => self.hud.set(State::Idle, ""),
             Local::AskClaude => {}
             Local::NewConversation => self.new_conversation().await,
+            Local::Anonymous(on) => self.anonymous(on).await,
             Local::Spending => {
                 let spent = self.spending.sentence(self.store.get().limit_mesicne);
                 self.finish(&spent);
@@ -661,6 +668,7 @@ impl Assistant {
                 self.said = question.into();
                 self.finish(question);
             }
+            Local::Teach { .. } if self.store.is_anonymous() => self.finish(NOT_SAVED),
             Local::Teach { phrase, actions } => {
                 let named = format!("„{phrase}“");
                 let done = self.tools.learned.teach(&phrase, actions);
@@ -708,6 +716,9 @@ impl Assistant {
 
     /// Místní odpověď uživatele nepřesvědčila, příště ji dá rovnou Claude.
     fn doubt(&self, question: &str) {
+        if self.store.is_anonymous() {
+            return;
+        }
         let forgotten = self.tools.knowledge.forget(question);
         if self.store.get().uceni
             && let Err(e) = forgotten.and_then(|_| self.tools.learned.doubt(question))
@@ -794,11 +805,40 @@ impl Assistant {
 
     async fn new_conversation(&mut self) {
         self.cancel_turn().await;
+        self.forget_conversation().await;
+        self.finish("Začínáme znovu.");
+    }
+
+    async fn forget_conversation(&mut self) {
         if let Some(brain) = &self.brain {
             brain.lock().await.reset();
         }
         self.history.clear();
-        self.finish("Začínáme znovu.");
+        self.claude_asked = None;
+        self.unfinished = None;
+        self.correcting = None;
+    }
+
+    /// V anonymním režimu se nic nezapisuje ani neučí. S jeho koncem zmizí i rozhovor
+    /// z paměti, aby se obsah nedostal do záznamu oklikou přes další otázky.
+    async fn anonymous(&mut self, on: bool) {
+        if on == self.store.is_anonymous() {
+            let state = if on { "zapnutý" } else { "vypnutý" };
+            return self.finish(&format!("Anonymní režim už je {state}."));
+        }
+        self.cancel_turn().await;
+        if on {
+            self.store.set_anonymous(true);
+            self.finish(
+                "Anonymní režim je zapnutý. Co řeknete, si neuložím. \
+                 Těžší otázky dál posílám Claudovi.",
+            );
+        } else {
+            self.forget_conversation().await;
+            self.tools.forget_last_app();
+            self.store.set_anonymous(false);
+            self.finish("Anonymní režim je vypnutý. Co v něm zaznělo, jsem zapomněl.");
+        }
     }
 
     fn speak(&self, text: &str) {
@@ -1017,16 +1057,22 @@ pub fn read_voice(hex: Hex, store: Store, ear: Ear, tx: mpsc::UnboundedSender<In
             tx_too.send(Input::Voice(v)).is_ok()
         });
     });
-    let key = move || PushToTalk::new(parse_key(&store.get().klavesa).ok()?).ok();
+    let store_key = store.clone();
+    let key = move || PushToTalk::new(parse_key(&store_key.get().klavesa).ok()?).ok();
     thread::spawn(move || {
-        listen(&hex, key, |v| {
-            match v {
-                Voice::KeyDown => ear.key(true),
-                Voice::Transcribing | Voice::Called => {}
-                _ => ear.key(false),
-            }
-            tx.send(Input::Voice(v)).is_ok()
-        });
+        listen(
+            &hex,
+            key,
+            || store.is_anonymous(),
+            |v| {
+                match v {
+                    Voice::KeyDown => ear.key(true),
+                    Voice::Transcribing | Voice::Called => {}
+                    _ => ear.key(false),
+                }
+                tx.send(Input::Voice(v)).is_ok()
+            },
+        );
     });
 }
 
@@ -1066,7 +1112,7 @@ mod tests {
         let api = MockHttpClient::new();
         let (tools, fake) = fake_tools(name);
         let tools = Arc::new(tools);
-        let (store, spending) = (Store::in_memory(), Spending::in_memory());
+        let (store, spending) = (tools.db.store(), Spending::in_memory());
         let router = match model {
             Some(answer) => Router::connected(store.clone(), fake_model(answer)),
             None => Router::new(store.clone(), || false),
@@ -1410,6 +1456,53 @@ mod tests {
         s.wait_for_text("je pryč").await;
         assert!(s.tools.learned.own("pracovní režim").is_none());
         assert!(s.api.requests().is_empty());
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn nothing_is_kept_from_anonymous_mode() {
+        let s = start("anonym");
+        s.say("Zapni anonymní režim.");
+        s.wait_for_text("zapnutý").await;
+        s.api
+            .push_message_stream(BetaMessage::mock("Napsal ho Karel Čapek."));
+        s.say("kdo napsal drama RUR");
+        s.wait_for_text("Čapek").await;
+        let remember = Action::Remember("Nesnáší tajemství".into(), Vec::new());
+        assert_eq!(s.tools.run(&remember).unwrap(), NOT_SAVED);
+        s.say("když řeknu tajemství, otevři Spotify");
+        s.wait_for_text("nic neukládám").await;
+        s.say("Vypni anonymní režim.");
+        s.wait_for_text("zapomněl").await;
+
+        let kept: Vec<String> = s
+            .tools
+            .db
+            .search("", None, 99)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.text)
+            .collect();
+        assert!(
+            !kept
+                .iter()
+                .any(|t| t.contains("RUR") || t.contains("Čapek") || t.contains("tajemství")),
+            "{kept:?}"
+        );
+        assert!(s.tools.memory.facts().unwrap().is_empty());
+        assert_eq!(s.tools.knowledge.count().unwrap(), 0);
+        assert!(s.tools.learned.own("tajemství").is_none());
+
+        // Ani Claude už o tom neví a dál se zase zapisuje.
+        s.api
+            .push_message_stream(BetaMessage::mock("Napsala ji Božena Němcová."));
+        s.say("kdo napsal knihu Babička");
+        s.wait_for_text("Němcová").await;
+        let requests = s.api.requests();
+        assert_eq!(requests.len(), 2);
+        assert!(!format!("{:?}", requests[1]).contains("RUR"));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!s.tools.db.search("Babička", None, 9).unwrap().is_empty());
         s.end().await;
     }
 

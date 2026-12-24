@@ -110,7 +110,7 @@ impl Learned {
     }
 
     fn save(&self, text: &str, actions: Vec<Action>, own: bool) -> Result<bool> {
-        if !actions.iter().all(Action::is_repeatable) {
+        if self.db.is_anonymous() || !actions.iter().all(Action::is_repeatable) {
             return Ok(false);
         }
         let veta = key(text);
@@ -195,6 +195,9 @@ impl Learned {
 
     /// „Kompik je Discord“
     pub fn nickname(&self, nickname: &str, app: &str) -> Result<()> {
+        if self.db.is_anonymous() {
+            return Ok(());
+        }
         let nickname = normalize(nickname).join(" ");
         let mut list = self.nicknames.lock().unwrap();
         let mut changed = list.clone();

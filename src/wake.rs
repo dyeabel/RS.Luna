@@ -433,6 +433,49 @@ fn transcribe(hex: &Hex, speech: &[f32], rate: u32) -> anyhow::Result<Option<Str
     hex.transcribe(&file.0)
 }
 
+/// Vlastní nahrávka z mikrofonu, která po přepisu nikde nezůstane.
+pub struct Recording {
+    #[cfg(windows)]
+    stream: cpal::Stream,
+    #[cfg(windows)]
+    rate: u32,
+    #[cfg(windows)]
+    sound: mpsc::Receiver<Vec<f32>>,
+}
+
+#[cfg(windows)]
+impl Recording {
+    pub fn start() -> anyhow::Result<Self> {
+        let (stream, rate, sound) = microphone()?;
+        Ok(Self {
+            stream,
+            rate,
+            sound,
+        })
+    }
+
+    pub fn transcribe(self, hex: &Hex) -> anyhow::Result<Option<String>> {
+        let speech: Vec<f32> = self.sound.try_iter().flatten().collect();
+        drop(self.stream);
+        // Jen ťuknutí na klávesu.
+        if speech.len() < self.rate as usize / 4 {
+            return Ok(None);
+        }
+        transcribe(hex, &speech, self.rate)
+    }
+}
+
+#[cfg(not(windows))]
+impl Recording {
+    pub fn start() -> anyhow::Result<Self> {
+        anyhow::bail!("nahrávání tu nefunguje")
+    }
+
+    pub fn transcribe(self, _: &Hex) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+}
+
 /// Rozhoduje, které promluvy patří Jarvisovi.
 struct Listener<F> {
     hex: Hex,

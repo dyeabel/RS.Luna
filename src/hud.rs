@@ -218,7 +218,12 @@ fn render(
         return map;
     }
     let transform = Transform::from_scale(scale, scale);
-    let (r, g, b) = state.color();
+    // Anonymní režim je vidět pořád, i v klidu.
+    let (r, g, b) = if s.anonymni {
+        (200, 140, 255)
+    } else {
+        state.color()
+    };
     let paint = |alpha: u8| {
         let mut p = Paint {
             anti_alias: true,
@@ -237,7 +242,11 @@ fn render(
         let ring = PathBuilder::from_circle(cx, cy, 5.0).unwrap();
         map.stroke_path(
             &ring,
-            &paint(if state == State::Open { 230 } else { 110 }),
+            &paint(if state == State::Open || s.anonymni {
+                230
+            } else {
+                110
+            }),
             &Stroke {
                 width: 2.0,
                 ..Stroke::default()
@@ -253,6 +262,11 @@ fn render(
             format!("{} · {source}", state.label())
         }
         _ => state.label().to_string(),
+    };
+    let label = if s.anonymni {
+        format!("{label} · anonymně")
+    } else {
+        label
     };
     let lines: Vec<(String, f32, u8)> = match font {
         Some(font) if s.hud_text => {

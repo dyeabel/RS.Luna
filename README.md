@@ -148,6 +148,7 @@ Po vyčerpání limitu fungují jen místní povely.
 | složky a soubory | „otevři stažené soubory“, „otevři ten excel s rozpočtem“ |
 | web a obrazovka | „najdi na webu…“, „udělej snímek obrazovky“, „zamkni počítač“ |
 | hlasitost jedné aplikace | „ztlum Spotify“, „zesil Chrome“ |
+| soukromí | „zapni anonymní režim“, „teď si nic neukládej“, „konec anonymního režimu“ |
 | počítač | „stav systému“, „kolik mám místa na disku“, „co mám otevřené“, „co mám za počítač“ |
 | časovač | „kolik zbývá“, „zruš časovač“ |
 | připomínky | „zítra v osm mi připomeň zubaře“, „jaké mám připomínky“, „zruš připomínku na zubaře“ |
@@ -216,6 +217,18 @@ Obojí je v místní databázi SQLite `data/jarvis.db` s fulltextovým hledání
   („proč jsme…“) si v něm hledá Claude.
 - Záznam starší než rok se při spuštění smaže (`zaznam_dni`). Vypnete ho
   v nabídce ikony, celý ho smaže „smaž záznam“.
+
+### Anonymní režim
+
+„Zapni anonymní režim“ (nebo stejná volba v nabídce u hodin) platí, dokud neřeknete
+„konec anonymního režimu“ nebo Jarvise neukončíte. Ukazatel je po tu dobu fialový.
+
+- Nezapisuje se, co říkáte, co Jarvis odpověděl ani co udělal. Neučí se z toho a na konci
+  zapomene i samotný rozhovor.
+- „Zapamatuj si“, poznámky a nové připomínky odmítne. Časovač běží, ale restart nepřežije.
+- Hlas s podrženou klávesou nahrává Jarvis sám, protože Hex by si větu nechal v historii.
+- Co už bylo uložené dřív, zůstává a Jarvis to dál používá.
+- Těžší otázky dál odcházejí Claudovi. Počítá se jen jejich cena.
 
 ### Bezpečnostní pravidla
 

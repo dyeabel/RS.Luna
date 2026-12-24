@@ -111,7 +111,7 @@ impl Knowledge {
 
     /// Uloží odpověď, pokud bude platit i příště.
     pub fn learn(&self, question: &str, answer: &str) -> Result<bool> {
-        if !is_lasting(question, answer) {
+        if self.0.is_anonymous() || !is_lasting(question, answer) {
             return Ok(false);
         }
         let db = self.0.lock();

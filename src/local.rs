@@ -20,6 +20,8 @@ pub enum Local {
     },
     Silence,
     NewConversation,
+    /// Zapnout nebo vypnout anonymní režim.
+    Anonymous(bool),
     Spending,
     /// Položit Claudovi znovu předchozí otázku.
     AskClaude,
@@ -37,6 +39,9 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
 
     if any(&["ticho", "přestaň", "buď zticha", "mlč"]) || crate::wake::is_goodbye(text) {
         return Some(Local::Silence);
+    }
+    if let Some(local) = anonymous(text, tools.db.is_anonymous()) {
+        return Some(local);
     }
     if any(&["to není pravda zeptej se clauda"])
         || crate::guard::for_claude(text).is_some_and(|q| q.is_empty())
@@ -430,6 +435,80 @@ pub fn both_apps(text: &str, tools: &Tools) -> Option<[String; 2]> {
     (find(&first, tools).is_some() && find(&second, tools).is_some()).then_some([first, second])
 }
 
+/// „Zapni anonymní režim“, „nic si neukládej“, „konec anonymního režimu“
+///
+/// Bere jen věty, ve kterých není nic jiného. „Anonymní režim v Chromu“ je o prohlížeči.
+fn anonymous(text: &str, is_on: bool) -> Option<Local> {
+    let words = normalize(text);
+    let starts = |w: &str, parts: &[&str]| parts.iter().any(|p| w.starts_with(p));
+    let has = |parts: &[&str]| words.iter().any(|w| starts(w, parts));
+    const MODE: &[&str] = &["anonim", "inkognit", "soukrom", "privatni"];
+    const STORE: &[&str] = &["uklad", "zapisov", "zapisuj", "zaznamenav"];
+    const ON: &[&str] = &[
+        "zapn", "zapin", "prejd", "prepn", "spust", "aktivuj", "chci", "bud", "dej", "nastav",
+    ];
+    const OFF: &[&str] = &[
+        "vipn", "vipin", "konec", "konci", "ukonc", "zrus", "skonc", "opust", "deaktiv", "odejd",
+    ];
+    const ASK: &[&str] = &[
+        "jsi", "jsme", "jsem", "je", "mas", "bezi", "co", "jak", "funguje",
+    ];
+    const REST: &[&str] = &[
+        "rezim", "mod", "se", "do", "na", "v", "ve", "ted", "si", "mi", "to", "nam", "prosim", "z",
+        "ze", "s", "a", "uz", "zase", "zpatk", "nic", "me", "co", "rikam", "reknu", "o", "tento",
+        "ten", "tenhle", "chvil", "informac", "dal", "muzes", "te", "tebe", "zpet", "pri", "zadne",
+        "nase", "rozhovor", "tohle", "ode", "od",
+    ];
+    let negated = |w: &str| {
+        w.strip_prefix("ne")
+            .is_some_and(|w| starts(w, STORE) || starts(w, &["zapis", "uloz", "zaznamen"]))
+    };
+    let known = |w: &str| {
+        negated(w)
+            || starts(w, MODE)
+            || starts(w, STORE)
+            || starts(w, ON)
+            || starts(w, OFF)
+            || ASK.contains(&w)
+            || REST.iter().any(|r| {
+                if r.len() > 3 {
+                    w.starts_with(r)
+                } else {
+                    w == *r
+                }
+            })
+            || starts(w, &["prestan"])
+    };
+    if words.len() > 10 || !words.iter().all(|w| known(w)) {
+        return None;
+    }
+    if has(MODE) {
+        // Samotné „soukromí“ nebo „soukromý rozhovor“ povelem není.
+        let named = has(&["anonim", "inkognit"]) || has(&["rezim", "mod"]);
+        if !named || (is_negated(text) && !has(ON)) {
+            return None;
+        }
+        if has(OFF) {
+            return Some(Local::Anonymous(false));
+        }
+        if !has(ON) && words.iter().any(|w| ASK.contains(&w.as_str())) {
+            return Some(Local::Say(format!(
+                "Anonymní režim je {}. Když je zapnutý, neukládám, co říkáte, a neučím se z toho. \
+                 Těžší otázky ale dál posílám Claudovi.",
+                if is_on { "zapnutý" } else { "vypnutý" }
+            )));
+        }
+        return (!is_negated(text)).then_some(Local::Anonymous(true));
+    }
+    // „Neukládej to“ může patřit k rozdělané práci, proto „nic“, „teď“ nebo „o mně“.
+    let stop = words.iter().any(|w| negated(w)) && has(&["nic", "zadne", "informac", "ted"]);
+    if stop || (has(&["prestan"]) && has(STORE)) {
+        return Some(Local::Anonymous(true));
+    }
+    (is_on && has(&["zase", "uz", "muzes"]) && has(STORE) && !is_negated(text))
+        .then_some(Local::Anonymous(false))
+}
+
 /// „Přepni na Word“, „minimalizuj okno“, „dej Discord doleva“
 fn arrange(text: &str, tools: &Tools) -> Option<Local> {
     if is_negated(text) {
@@ -558,6 +637,49 @@ fn close_app(text: &str, tools: &Tools) -> Option<Local> {
 mod tests {
     use super::*;
     use crate::tools::tests::fake_tools;
+
+    #[test]
+    fn anonymous_mode_is_recognized() {
+        let on = Some(Local::Anonymous(true));
+        for text in [
+            "Zapni anonymní režim.",
+            "Anonymní režim",
+            "Přejdi do anonymního režimu, prosím.",
+            "Přepni se na inkognito režim",
+            "Teď si nic neukládej.",
+            "Přestaň si to zapisovat",
+        ] {
+            assert_eq!(anonymous(text, false), on, "{text}");
+        }
+        for text in [
+            "Vypni anonymní režim.",
+            "Konec anonymního režimu",
+            "Ukonči anonymní režim",
+            "Už si to zase můžeš ukládat",
+        ] {
+            assert_eq!(
+                anonymous(text, true),
+                Some(Local::Anonymous(false)),
+                "{text}"
+            );
+        }
+        for text in ["Jsi v anonymním režimu?", "Co je anonymní režim?"] {
+            assert!(
+                matches!(anonymous(text, true), Some(Local::Say(_))),
+                "{text}"
+            );
+        }
+        for text in [
+            "Otevři anonymní režim v Chromu",
+            "Nezapínej anonymní režim",
+            "Neukládej to",
+            "Zapni hudbu",
+            "Co je teď",
+            "Máš se dobře?",
+        ] {
+            assert_eq!(anonymous(text, false), None, "{text}");
+        }
+    }
 
     #[test]
     fn windows_folders_and_search_stay_local() {

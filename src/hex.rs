@@ -25,7 +25,15 @@ pub enum Voice {
 }
 
 /// Nahrává, dokud je klávesa dole. Skončí, až `on` vrátí `false`.
-pub fn listen(hex: &Hex, key: impl Fn() -> Option<PushToTalk>, mut on: impl FnMut(Voice) -> bool) {
+///
+/// `anonymous`: diktování přes Hex by větu nechalo v jeho historii, proto se nahraje tady
+/// a Hex ji jen přepíše.
+pub fn listen(
+    hex: &Hex,
+    key: impl Fn() -> Option<PushToTalk>,
+    anonymous: impl Fn() -> bool,
+    mut on: impl FnMut(Voice) -> bool,
+) {
     let pause = || sleep(Duration::from_millis(10));
     loop {
         // Klávesa se může v nastavení změnit, proto se zjišťuje pokaždé znovu.
@@ -38,15 +46,24 @@ pub fn listen(hex: &Hex, key: impl Fn() -> Option<PushToTalk>, mut on: impl FnMu
         if !on(Voice::KeyDown) {
             return;
         }
-        let started = hex.start();
+        let own = anonymous();
+        let started = if own {
+            crate::wake::Recording::start().map(Some)
+        } else {
+            hex.start().map(|()| None)
+        };
         while key.is_down() {
             pause();
         }
         let heard = match started {
             Err(e) => Voice::Failed(format!("{e:#}")),
-            Ok(()) => {
+            Ok(recording) => {
                 on(Voice::Transcribing);
-                match hex.stop() {
+                let text = match recording {
+                    Some(recording) => recording.transcribe(hex),
+                    None => hex.stop(),
+                };
+                match text {
                     Ok(Some(text)) => Voice::Text(text),
                     Ok(None) => Voice::Silence,
                     Err(e) => Voice::Failed(format!("{e:#}")),

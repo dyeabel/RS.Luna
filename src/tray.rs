@@ -43,6 +43,7 @@ static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 #[derive(Debug, Clone, PartialEq)]
 enum Command {
     NewConversation,
+    ToggleAnonymous,
     ToggleWake,
     Conversation(u16),
     ToggleLog,
@@ -204,6 +205,11 @@ fn menu(s: &Settings, spent: f64, phase: &str, games: &str, startup: bool) -> Ve
             .into(),
         ),
         Item::Line,
+        entry(
+            "Anonymní režim, nic neukládat",
+            s.anonymni,
+            Command::ToggleAnonymous,
+        ),
         entry("Zapisovat, co se dělo", s.zaznam, Command::ToggleLog),
         entry("Učit se z rozhovorů", s.uceni, Command::ToggleLearning),
         entry(
@@ -245,7 +251,11 @@ fn apply(command: &Command, s: &mut Settings) {
         Command::ToggleModel => s.mistni_model = !s.mistni_model,
         Command::ToggleAnswers => s.mistni_model_odpovida = !s.mistni_model_odpovida,
         Command::ToggleGames => s.herni_povely = !s.herni_povely,
-        Command::NewConversation | Command::ToggleStartup | Command::OpenFile | Command::Quit => {}
+        Command::NewConversation
+        | Command::ToggleAnonymous
+        | Command::ToggleStartup
+        | Command::OpenFile
+        | Command::Quit => {}
     }
 }
 
@@ -396,6 +406,9 @@ fn run(
                     }
                     Some(Command::NewConversation) => {
                         let _ = inputs.send(Input::NewConversation);
+                    }
+                    Some(Command::ToggleAnonymous) => {
+                        let _ = inputs.send(Input::Anonymous(!store.is_anonymous()));
                     }
                     Some(Command::ToggleStartup) => {
                         let on = !autostart::is_on();
@@ -576,6 +589,7 @@ mod tests {
                     assert_ne!(checked, after)
                 }
                 Command::NewConversation
+                | Command::ToggleAnonymous
                 | Command::ToggleStartup
                 | Command::OpenFile
                 | Command::Quit => assert!(!after),

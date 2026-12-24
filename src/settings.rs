@@ -53,6 +53,9 @@ pub const WINDOWS_VOICE: &str = "Jakub";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
+    /// Anonymní režim: nic se neukládá. Do souboru nepatří, po spuštění je vždy vypnutý.
+    #[serde(skip)]
+    pub anonymni: bool,
     pub klavesa: String,
     pub poslouchat_osloveni: bool,
     pub rozhovor_sekund: u16,
@@ -83,6 +86,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            anonymni: false,
             klavesa: "RCtrl".into(),
             poslouchat_osloveni: true,
             rozhovor_sekund: 30,
@@ -272,6 +276,7 @@ herni_povely = {}
 }
 
 struct Inner {
+    anonymous: bool,
     path: Option<PathBuf>,
     settings: Settings,
     seen: Option<SystemTime>,
@@ -289,6 +294,7 @@ impl Store {
             path: None,
             settings: Settings::default(),
             seen: None,
+            anonymous: false,
         })))
     }
 
@@ -305,7 +311,19 @@ impl Store {
     }
 
     pub fn get(&self) -> Settings {
-        self.0.lock().unwrap().settings.clone()
+        let inner = self.0.lock().unwrap();
+        Settings {
+            anonymni: inner.anonymous,
+            ..inner.settings.clone()
+        }
+    }
+
+    pub fn is_anonymous(&self) -> bool {
+        self.0.lock().unwrap().anonymous
+    }
+
+    pub fn set_anonymous(&self, on: bool) {
+        self.0.lock().unwrap().anonymous = on;
     }
 
     pub fn path(&self) -> Option<PathBuf> {

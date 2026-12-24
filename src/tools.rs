@@ -1136,6 +1136,14 @@ impl Tools {
         }
     }
 
+    #[cfg(test)]
+    pub fn with_apps(self, apps: Vec<App>) -> Self {
+        Self {
+            apps: apps.into(),
+            ..self
+        }
+    }
+
     pub fn set_apps(&self, apps: Vec<App>) {
         let _ = self.apps.set(apps);
     }

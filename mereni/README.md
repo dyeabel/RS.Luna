@@ -42,8 +42,8 @@ jen první měření sady `povely-kontrola.tsv`. Její dvě špatné akce („ub
 hlasitosti“ zesílilo, „v osm večer mě vzbuď“ nastavilo 24 h) jsou opravené,
 takže ani ta už pro další odhad neplatí.
 
-Zbylá „špatná akce“ je „otewři krom“. Aplikaci Krom Jarvis nenajde a větu předá
-Claudovi.
+Zbylá „špatná akce“ je „otewři krom“. Tahle sada hledání aplikací neměří, asistent
+podle zvuku Chrome najde.
 
 ```powershell
 python mereni/cela-cesta.py target/release/jarvis.exe data mereni/povely-nove.tsv
@@ -84,3 +84,29 @@ do 3 s. Slabé je počítání pořadí na nepřehledném seznamu („klikni na 
 
 U otázek se měří, kdo odpověděl, ne jestli je odpověď pravdivá. Větší model píše
 lepší češtinou, menší je rychlejší.
+
+## Hovorová čeština a angličtina (24. 12. 2026)
+
+`cestina-ladeni.tsv` a `cestina-kontrola.tsv` měří celou cestu věty: pevné povely, převod
+anglických sloves, hledání aplikací i model. Každá věta se zkouší napsaná a pak tak, jak ji
+Hex přepsal ze dvou umělých hlasů. Hlasy čtou anglická slova česky, skutečná řeč mikrofonem
+může dopadnout jinak.
+
+| Sada | Před úpravou, 12B | Po úpravě, 12B | Po úpravě, E4B |
+|---|---|---|---|
+| ladicí, napsané (60) | 52 | 60 | 60 |
+| ladicí, přepisy řeči (53) | 40 | 49 | 49 |
+| kontrolní, napsané (45) | 33 | 42, po druhé úpravě 45 | 45 |
+| kontrolní, přepisy řeči (40) | 26 | 31, po druhé úpravě 34 | 33 |
+
+Nezkreslený odhad pro nové věty je první měření kontrolní sady, tedy 73 z 85. Druhá úprava
+už vycházela z jejích chyb. U ladicí sady před úpravou dvě věty selhaly jen proto, že se
+model teprve načítal.
+Zbylé chyby jsou skoro všechny přepisy, ve kterých se slovo úplně ztratilo („Otevři Skott“
+místo „Otevři VS Code“).
+
+```powershell
+python mereni/namluv.py target/release/jarvis.exe data <pracovni-slozka> mereni/cestina-kontrola.tsv
+$env:JARVIS_DATA = "data"; $env:JARVIS_VETY = "<pracovni-slozka>/cestina-kontrola-prepisy.tsv"
+cargo test --lib speech_is_understood -- --ignored --nocapture
+```

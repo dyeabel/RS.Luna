@@ -75,7 +75,8 @@ fn is_negative(token: &str) -> bool {
 
 fn is_time_unit(token: &str) -> bool {
     [
-        "vterin", "sekund", "minut", "hodin", "chvil", "ctvrt", "pul", "pulhodin", "okamzik",
+        "vterin", "sekund", "second", "minut", "hodin", "hour", "chvil", "ctvrt", "pul",
+        "pulhodin", "okamzik",
     ]
     .iter()
     .any(|u| token.starts_with(u))
@@ -184,9 +185,9 @@ pub fn louder(text: &str) -> Option<bool> {
     let complaint = words
         .iter()
         .any(|w| matches!(w.as_str(), "je" | "moc" | "hraje"));
-    let up = has(&["zesil", "prid"]) || (complaint && has(&["potichu", "tich"]));
-    let down = has(&["uber", "zesl", "ztis", "stis"])
-        || (complaint && has(&["nahlas", "hlasite"]) && !has(&["prid"]));
+    let up = has(&["zesil", "prid", "hlasiteji"]) || (complaint && has(&["potichu", "tich"]));
+    let down = has(&["uber", "zesl", "ztis", "stis", "tiseji", "potiseji"])
+        || (complaint && has(&["nahlas", "hlasite"]) && !has(&["prid", "hlasiteji"]));
     (up != down).then_some(up)
 }
 

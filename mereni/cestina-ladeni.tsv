@@ -1,0 +1,61 @@
+# vysloveno (prázdné = jen psaná věta)	napsáno	co má vyjít (| = kterékoli)
+otevři spotifaj	otevři Spotify	OpenApp("Spotify")
+pusť dyskord	pusť Discord	OpenApp("Discord")
+otevři ví es kód	otevři VS Code	OpenApp("Visual Studio Code")
+nahoď vižuál studio kód	nahoď Visual Studio Code	OpenApp("Visual Studio Code")
+zavři týmsy	zavři Teamsy	CloseApp("Microsoft Teams")
+přepni se do týmsů	přepni se do Teamsů	Window { app: Some("Microsoft Teams
+spusť pauer point	spusť PowerPoint	OpenApp("PowerPoint")
+otevři autluk	otevři Outlook	OpenApp("Outlook")
+nahoď ou bí es	nahoď OBS	OpenApp("OBS Studio")
+otevři tásk menedžr	otevři task manager	OpenApp("Task Manager")
+otevři setynks	otevři settings	OpenApp("Settings")
+oupn dyskord	open Discord	OpenApp("Discord")
+klouz spotifaj	close Spotify	CloseApp("Spotify")
+skipni tenhle song	skipni tenhle song	Media(Next)
+dej nekst trek	dej next track	Media(Next)
+mjútni to	mutni to	Volume(Mute)
+pauzni mjúzik	pauzni music	Media(PlayPause)
+	play	Media(PlayPause)
+stopni tu muziku	stopni tu muziku	Media(PlayPause)
+dej to na ful skrín	dej to na fullscreen	Maximized
+minimajzni to okno	minimalizni to okno	Minimized
+udělej skrínšot	udělej screenshot	Screen(Screenshot)
+skrínšotni mi to	screenshotni mi to	Screen(Screenshot)
+lokni mi komp	lockni mi komp	Screen(Lock)
+refrešni stránku	refreshni stránku	PressKey(Reload)
+skrolni dolů	scrollni dolů	PressKey(Down)
+otevři novej tab	otevři novej tab	Tab(New)
+zavři ten tab	zavři ten tab	Tab(Close(None))
+přepni na další tab	přepni na další tab	Tab(Go(Next))
+nastav voljum na třicet	nastav volume na třicet	Volume(Set(30))
+zvyš voljum	zvyš volume	Volume(Up)
+ztlum to trochu	ztlum to trochu	Volume(Down)
+hoď to trochu víc nahlas	hoď to trochu víc nahlas	Volume(Up)
+nastav tajmr na deset minut	nastav timer na deset minut	Timer { seconds: 600
+dej mi vědět za čtvrt hoďky	dej mi vědět za čtvrt hoďky	Timer { seconds: 900
+za půl hoďky mi připomeň pračku	za půl hoďky mi připomeň pračku	Remind {|Timer { seconds: 1800
+dej mi rimajndr na zítra v devět míting	dej mi reminder na zítra v devět meeting	Remind {
+udělej si nout že mám koupit mlíko	udělej si note, že mám koupit mlíko	Note(
+přidej mi do tú dú listu zavolat Petrovi	přidej mi do to-do listu zavolat Petrovi	AddTask(
+vygůgli mi recept na lasaně	vygoogli mi recept na lasagne	WebSearch(
+sečni na gůglu levný letenky	searchni na Googlu levný letenky	WebSearch(
+otevři daunlouds	otevři downloads	OpenFolder(
+	shut down the computer	Power(Shutdown)
+restartni komp	restartni komp	Power(Restart)
+vypni ten komp	vypni ten komp	Power(Shutdown)
+jakej je dneska den	jakej je dneska den	Dnes je
+kolik je vlastně hodin	kolik je vlastně hodin	Say("Je 
+	what time is it	Say("Je 
+	what's the weather tomorrow	Weather { city: None, tomorrow: true
+co je to pul rikvest	co je to pull request	odpoved
+jaký je rozdíl mezi fronendem a bekendem	jaký je rozdíl mezi frontendem a backendem	odpoved
+kolik mám ramky	kolik mám ramky	Hardware|SystemStatus
+votevři mi prohlížeč	votevři mi prohlížeč	OpenApp(
+co si mám dneska vzít na sebe	co si mám dneska vzít na sebe	Weather { city: None, tomorrow: false
+co je novýho ve světě	co je novýho ve světě	claude
+pošli mejl Petrovi	pošli mail Petrovi	claude
+zapni dárk mód	zapni dark mode	claude
+mrkni do dyskordu co mi píšou	mrkni do Discordu, co mi píšou	pohled
+nezavírej ten dyskord	nezavírej ten Discord	nic
+zavři spotifaj a otevři stým	zavři Spotify a otevři Steam	All([CloseApp("Spotify"), OpenApp("Steam")

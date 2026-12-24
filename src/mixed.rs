@@ -1,0 +1,390 @@
+//! Čeština promíchaná s angličtinou: „skipni to“, „refreshni stránku“, „close Spotify“.
+//!
+//! Přepis řeči anglická slova píše správně, ale pevné povely i pojistky znají jen česká
+//! slovesa. Tady se rozkazovací slovo převede na české dřív, než je na řadě někdo další.
+//! Mění se jen povel, nikdy obsah: v „napiš Petrovi, ať closne ticket“ se nesahá na nic.
+
+use crate::{guard, matcher::normalize};
+
+/// Anglický povel, jak ho říkají Češi.
+struct Verb {
+    /// Bez diakritiky, y → i, w → v, a i tak, jak je zkomolí přepis řeči.
+    stems: &'static [&'static str],
+    /// Prázdné znamená, že povel platí jen s některým předmětem.
+    czech: &'static str,
+    /// Celý povel, když za slovesem stojí jen něco z `objects`: „skipni tenhle song“.
+    whole: Option<(&'static str, &'static [&'static str])>,
+}
+
+const SOUND: &[&str] = &["zvuk", "sound", "audio", "volume", "pocitac"];
+const SONG: &[&str] = &[
+    "song", "songu", "track", "trek", "skladbu", "pisnicku", "pisnicka", "video", "music",
+    "muziku", "hudbu", "one",
+];
+const COMPUTER: &[&str] = &[
+    "pocitac",
+    "komp",
+    "comp",
+    "computer",
+    "pc",
+    "pisicko",
+    "masinu",
+    "obrazovku",
+    "screen",
+];
+/// Slova bez vlastního významu, která smí stát vedle předmětu.
+const LOOSE: &[&str] = &[
+    "to", "tu", "ten", "tenhle", "tuhle", "tohle", "tento", "tuto", "toto", "tomu", "it", "this",
+    "the", "mi", "mne", "please", "prosim", "te", "hned", "ted", "uz", "now", "jarvisi", "jarvis",
+];
+
+const VERBS: &[Verb] = &[
+    verb(&["open", "oupn"], "otevři"),
+    verb(&["close", "clos", "klouz"], "zavři"),
+    verb(&["quit", "kvit", "kill", "kil"], "ukonči"),
+    verb(&["launch", "lonc", "start"], "spusť"),
+    verb(&["svitch", "svic"], "přepni"),
+    verb(&["scroll", "scrol", "skroll", "skrol"], "posuň"),
+    verb(&["click", "klik"], "klikni na"),
+    verb(&["search", "serc", "sercn"], "vyhledej"),
+    verb(&["cancel", "kencl", "kencel"], "zruš"),
+    verb(&["minimiz", "minimajz", "minimaliz"], "minimalizuj"),
+    verb(&["maximiz", "maximajz", "maximaliz"], "maximalizuj"),
+    Verb {
+        stems: &["mute", "mut", "zmut", "mjut", "miut", "zmjut"],
+        czech: "ztlum",
+        whole: Some(("ztlum zvuk", SOUND)),
+    },
+    Verb {
+        stems: &["unmute", "unmut", "odmut", "anmjut"],
+        czech: "zapni zvuk",
+        whole: Some(("zapni zvuk", SOUND)),
+    },
+    Verb {
+        stems: &["skip"],
+        czech: "přeskoč",
+        whole: Some(("další skladba", SONG)),
+    },
+    Verb {
+        stems: &["pause", "pauz", "stop"],
+        czech: "",
+        whole: Some(("pozastav hudbu", SONG)),
+    },
+    Verb {
+        stems: &["plai"],
+        czech: "pusť",
+        whole: Some(("pusť hudbu", SONG)),
+    },
+    Verb {
+        stems: &["screenshot", "skrinsot"],
+        czech: "udělej screenshot",
+        whole: Some(("udělej screenshot", COMPUTER)),
+    },
+    Verb {
+        stems: &["lock", "lok"],
+        czech: "zamkni",
+        whole: Some(("zamkni počítač", COMPUTER)),
+    },
+    Verb {
+        stems: &["refresh", "refres", "reload", "reloud"],
+        czech: "obnov",
+        whole: Some(("obnov stránku", &["stranku", "page", "veb"])),
+    },
+    Verb {
+        stems: &["restart", "reboot", "rebut", "ribut"],
+        czech: "restartuj",
+        whole: Some(("restartuj počítač", COMPUTER)),
+    },
+    Verb {
+        stems: &["shutdovn"],
+        czech: "vypni",
+        whole: Some(("vypni počítač", COMPUTER)),
+    },
+    // Text připomínky zůstává, jak byl řečen.
+    verb(&["remind", "rimajnd"], "připomeň"),
+    // Přepis občas místo češtiny píše polsky.
+    verb(&["stlum"], "ztlum"),
+    verb(&["vipnie"], "vypni"),
+    verb(&["vlacz"], "zapni"),
+    verb(&["udzielaj"], "udělej"),
+    verb(&["otvorz"], "otevři"),
+    verb(&["votevr", "votvir"], "otevři"),
+];
+
+const fn verb(stems: &'static [&'static str], czech: &'static str) -> Verb {
+    Verb {
+        stems,
+        czech,
+        whole: None,
+    }
+}
+
+/// Víceslovné povely, které se z jednotlivých slov složit nedají.
+const PHRASES: &[(&str, &str)] = &[
+    ("shut dovn", "vypni"),
+    ("turn off", "vypni"),
+    ("turn on", "zapni"),
+    ("turn it off", "vypni to"),
+    ("turn it up", "zesil zvuk"),
+    ("turn it dovn", "zeslab zvuk"),
+    ("volume up", "zesil zvuk"),
+    ("volume dovn", "zeslab zvuk"),
+    ("next song", "další skladba"),
+    ("next track", "další skladba"),
+    ("previous song", "předchozí skladba"),
+    ("previous track", "předchozí skladba"),
+    ("full screen", "celou obrazovku"),
+];
+
+/// Předměty povelů. Překládají se jen za slovesem, které něco dělá s počítačem.
+const NOUNS: &[(&[&str], &str)] = &[
+    (&["the"], ""),
+    (&["computer", "komp", "comp", "pisicko"], "počítač"),
+    (&["volume", "volium", "voljum"], "hlasitost"),
+    (&["timer", "timeru", "tajmr"], "časovač"),
+    (&["timers", "timeri", "tajmri"], "časovače"),
+    (&["alarm"], "budík"),
+    (&["task", "tasku"], "úkol"),
+    (&["taski"], "úkoly"),
+    (&["reminder", "rimajndr"], "připomínku"),
+    (&["reminders", "reminderi"], "připomínky"),
+    (&["songu", "song", "track", "trek"], "skladbu"),
+    (&["music", "mjuzik", "muziku", "mjuzu"], "hudbu"),
+    (&["vindov", "vokno"], "okno"),
+    (&["page"], "stránku"),
+    (&["fullscreen", "fulskrin"], "celou obrazovku"),
+    (&["dovnloads", "daunloudi"], "stažené"),
+    (&["settings", "setinki"], "nastavení"),
+];
+
+/// Za těmihle slovesy stojí obsah, který uživatel nadiktoval.
+const DICTATES: &[&str] = &[
+    "napis", "zapis", "poznam", "pripom", "pripravn", "posli", "vihled", "vigoog", "vigug", "hled",
+    "najd", "zapamat", "pamat", "preloz", "rekn", "rikej", "zavol", "odpov", "pridej", "zadej",
+];
+
+/// Slova před povelem: „Hele, můžeš mi prosím…“, „could you please…“
+const LEAD: &[&str] = &[
+    "jarvisi", "jarvis", "hei", "hele", "tak", "no", "jo", "ok", "okei", "okai", "dobre", "ted",
+    "hned", "prosim", "te", "mi", "muzes", "muzete", "mohl", "mohla", "bis", "please", "can",
+    "could", "iou", "a", "pak", "potom", "and", "then", "jeste",
+];
+const JOINTS: &[&str] = &["a", "pak", "potom", "and", "then"];
+
+/// „refreshni“, „refreshnout“, „refresh“ i přepisové „refresně“
+fn is_form(word: &str, stem: &str) -> bool {
+    word.strip_prefix(stem).is_some_and(|end| {
+        [
+            "", "i", "e", "n", "ni", "ne", "nu", "nout", "nul", "nete", "nite", "nito", "nio",
+            "uj", "ujte", "ovat", "noul",
+        ]
+        .contains(&end)
+    })
+}
+
+/// Věta s českým povelem. `None`, když v ní není co převádět.
+pub fn to_czech(text: &str) -> Option<String> {
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    let plain: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
+    // Příkaz do terminálu se bere doslova, delší řeč není povel.
+    if raw.len() > 20
+        || plain
+            .iter()
+            .any(|w| w.starts_with("terminal") || w.starts_with("prikaz"))
+    {
+        return None;
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut changed = false;
+    let mut from = 0;
+    while from < raw.len() {
+        // Povel sahá po spojku, za kterou začíná další.
+        let until = (from + 1..raw.len())
+            .find(|&i| {
+                JOINTS.contains(&plain[i].as_str())
+                    && plain.get(i + 1).is_some_and(|w| {
+                        LEAD.contains(&w.as_str())
+                            || guard::is_command(w)
+                            || VERBS.iter().any(|v| v.stems.iter().any(|s| is_form(w, s)))
+                    })
+            })
+            .unwrap_or(raw.len());
+        let dictates = clause(
+            &raw[from..until],
+            &plain[from..until],
+            &mut out,
+            &mut changed,
+        );
+        if dictates {
+            out.extend(raw[until..].iter().map(|w| w.to_string()));
+            break;
+        }
+        from = until;
+    }
+    changed.then(|| out.join(" "))
+}
+
+/// Převede jeden povel. Vrací, jestli je v něm nadiktovaný obsah.
+fn clause(raw: &[&str], plain: &[String], out: &mut Vec<String>, changed: &mut bool) -> bool {
+    let lead = plain
+        .iter()
+        .take_while(|w| LEAD.contains(&w.as_str()))
+        .count();
+    out.extend(raw[..lead].iter().map(|w| w.to_string()));
+    let (raw, plain) = (&raw[lead..], &plain[lead..]);
+    let Some(first) = plain.first() else {
+        return false;
+    };
+    if DICTATES.iter().any(|d| first.starts_with(d)) {
+        out.extend(raw.iter().map(|w| w.to_string()));
+        return true;
+    }
+    let ending = |word: &str| -> String {
+        let at = word.trim_end_matches([',', '.', '?', '!', ';']).len();
+        word[at..].into()
+    };
+    let mut rest = 0;
+    let phrase = PHRASES.iter().find(|(english, _)| {
+        let words: Vec<&str> = english.split(' ').collect();
+        plain.len() >= words.len() && words.iter().zip(plain).all(|(a, b)| a == b)
+    });
+    let found = VERBS
+        .iter()
+        .find(|v| v.stems.iter().any(|s| is_form(first, s)))
+        // „Klikni na první výsledek“ už české je.
+        .filter(|v| v.whole.is_some() || normalize(v.czech).first() != Some(first));
+    if let Some((english, czech)) = phrase {
+        rest = english.split(' ').count();
+        out.push(format!("{czech}{}", ending(raw[rest - 1])));
+        *changed = true;
+    } else if let Some(verb) = found {
+        // Samotné „stop“ má svůj význam a „open source projekty“ povel nejsou.
+        let next = plain.get(1).map(String::as_str);
+        if matches!(
+            (first.as_str(), next),
+            ("stop" | "start", None)
+                | (
+                    "open" | "start",
+                    Some("source" | "ai" | "air" | "office" | "up" | "menu")
+                )
+        ) {
+            out.extend(raw.iter().map(|w| w.to_string()));
+            return false;
+        }
+        if let Some((whole, objects)) = verb.whole
+            && plain[1..]
+                .iter()
+                .all(|w| LOOSE.contains(&w.as_str()) || objects.contains(&w.as_str()))
+        {
+            out.push(format!("{whole}{}", ending(raw[raw.len() - 1])));
+            *changed = true;
+            return false;
+        }
+        if verb.czech.is_empty() {
+            out.extend(raw.iter().map(|w| w.to_string()));
+            return false;
+        }
+        rest = 1;
+        out.push(format!("{}{}", verb.czech, ending(raw[0])));
+        *changed |= normalize(raw[0]) != normalize(verb.czech);
+        if DICTATES
+            .iter()
+            .any(|d| normalize(verb.czech)[0].starts_with(d))
+        {
+            out.extend(raw[rest..].iter().map(|w| w.to_string()));
+            return true;
+        }
+    } else if !guard::is_command(first)
+        // „Jaký mám tasky?“
+        && !(["jake", "jaki"].contains(&first.as_str()) && plain.get(1).is_some_and(|w| w == "mam"))
+    {
+        out.extend(raw.iter().map(|w| w.to_string()));
+        return false;
+    }
+    for (word, said) in plain[rest..].iter().zip(&raw[rest..]) {
+        let scrolls = out.last().is_some_and(|w| w == "posuň");
+        let czech = match word.as_str() {
+            // Velké písmeno uvnitř věty je jméno: „pusť YouTube Music“
+            _ if said.starts_with(char::is_uppercase) => None,
+            "dovn" if scrolls => Some("dolů"),
+            "up" if scrolls => Some("nahoru"),
+            // „Dej next track“, „pusť previous“
+            "next" => Some("další"),
+            "previous" => Some("předchozí"),
+            word => NOUNS
+                .iter()
+                .find(|(english, _)| english.contains(&word))
+                .map(|(_, czech)| *czech),
+        };
+        match czech {
+            Some("") => *changed = true,
+            Some(czech) => {
+                out.push(format!("{czech}{}", ending(said)));
+                *changed = true;
+            }
+            None => out.push(said.to_string()),
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_are_translated() {
+        for (said, czech) in [
+            ("close Spotify", "zavři Spotify"),
+            ("Skipni tenhle song.", "další skladba."),
+            ("mutni to", "ztlum zvuk"),
+            ("Miutnio.", "ztlum zvuk."),
+            ("Refreshní stránku.", "obnov stránku."),
+            ("Skrolně dolů.", "posuň dolů."),
+            ("shut down the computer", "vypni počítač"),
+            ("Prosím tě, lockni mi komp", "Prosím tě, zamkni počítač"),
+            ("nastav volume na třicet", "nastav hlasitost na třicet"),
+            ("nastav alarm na sedm ráno", "nastav budík na sedm ráno"),
+            ("jaký mám tasky", "jaký mám úkoly"),
+            ("dej next track", "dej další skladbu"),
+            (
+                "Hele, zavři Teamsy a mutni to",
+                "Hele, zavři Teamsy a ztlum zvuk",
+            ),
+            (
+                "could you please open Discord",
+                "could you please otevři Discord",
+            ),
+            (
+                "remindni mi zítra close ticketu",
+                "připomeň mi zítra close ticketu",
+            ),
+        ] {
+            assert_eq!(to_czech(said).as_deref(), Some(czech), "{said}");
+        }
+    }
+
+    #[test]
+    fn dictated_words_and_names_stay() {
+        for text in [
+            "zapiš si, že mám closnout ticket a refreshnout token",
+            "napiš Petrovi, ať skipne meeting",
+            "vyhledej na webu open source timer",
+            "co je to pull request",
+            "jak funguje refresh token",
+            "spusť v terminálu close all windows",
+            "stop",
+            "open source projekty v Rustu, jaké znáš",
+            "stopni mi čtyři minuty na čaj",
+            "klikni na první výsledek",
+            "udělej print screen",
+            "dej pauzu",
+            "včera jsem close to nestihl",
+            "otevři Spotify a zesil",
+            "zavolej na start",
+            "spusť YouTube Music",
+        ] {
+            assert_eq!(to_czech(text), None, "{text}");
+        }
+    }
+}

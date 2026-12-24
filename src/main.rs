@@ -203,7 +203,10 @@ fn main() -> Result<()> {
                         examples: learned.similar(&line),
                         known: knowledge.related(&line)?,
                     };
-                    println!("{line}\t{:?}", router.decide(&line, &talk).await);
+                    // Stejně jako v asistentovi dostane model povel česky.
+                    let czech = jarvis::mixed::to_czech(&line);
+                    let said = czech.as_deref().unwrap_or(&line);
+                    println!("{line}\t{:?}", router.decide(said, &talk).await);
                 }
                 anyhow::Ok(())
             })?;

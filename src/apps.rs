@@ -112,12 +112,109 @@ pub fn english(name: &str) -> Option<&'static str> {
 }
 
 pub fn find<'a>(apps: &'a [App], query: &str) -> Result<&'a App> {
+    // „Notepad plus plus“: znaky se při porovnávání slov ztrácejí.
+    let signs = query.trim().to_lowercase().replace(" plus plus", "++");
+    if signs.contains('+')
+        && let Some(app) = apps.iter().find(|a| a.name.to_lowercase() == signs)
+    {
+        return Ok(app);
+    }
     match find_named(apps, query) {
         Ok(app) => Ok(app),
         Err(e) => english(query)
             .and_then(|name| find_named(apps, name).ok())
+            .or_else(|| find_by_initials(apps, query))
+            .or_else(|| find_by_sound(apps, query))
             .ok_or(e),
     }
+}
+
+/// „VS Code“ i přepisové „VSK“ jsou Visual Studio Code.
+fn find_by_initials<'a>(apps: &'a [App], query: &str) -> Option<&'a App> {
+    let said = normalize(query);
+    if said.is_empty() {
+        return None;
+    }
+    let mut hits = apps.iter().filter(|app| {
+        let name = normalize(&app.name);
+        // První slovo jsou počáteční písmena, za ním můžou být zbylá slova názvu celá.
+        let first = said[0].replace('k', "c");
+        let short = first.len();
+        let initials: String = name
+            .iter()
+            .take(short)
+            .filter_map(|w| w.chars().next())
+            .collect();
+        let all = short + said.len() - 1;
+        short >= 2
+            && all >= 3
+            && name.len() == all
+            && initials.replace('k', "c") == first
+            && name[short..]
+                .iter()
+                .zip(&said[1..])
+                .all(|(a, b)| word_similarity(a, b) > 0.0)
+    });
+    hits.next().filter(|_| hits.next().is_none())
+}
+
+/// Název, jak zní česky: „Teams“ → „tims“, „Discord“ → „diskord“
+fn sound(word: &str) -> String {
+    let mut s = word.to_string();
+    for (from, to) in [
+        ("ph", "f"),
+        ("vh", "v"),
+        ("ch", "k"),
+        ("ck", "k"),
+        ("xc", "ks"),
+        ("x", "ks"),
+        ("ea", "i"),
+        ("ee", "i"),
+        ("oo", "u"),
+        ("c", "k"),
+        ("q", "k"),
+        ("ej", "e"),
+        ("aj", "i"),
+    ] {
+        s = s.replace(from, to);
+    }
+    s
+}
+
+/// Souhlásky, na kterých jméno stojí. Samohláska na začátku se počítá, ale je jedno která.
+fn skeleton(sound: &str) -> String {
+    let vowel = |c: char| "aeiou".contains(c);
+    let mut out = String::new();
+    for (i, c) in sound.chars().enumerate() {
+        match c {
+            c if vowel(c) && i == 0 => out.push('a'),
+            c if vowel(c) || out.ends_with(c) => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Jméno, které přepis řeči napsal česky: „slek“, „týmsy“. Musí být jediné.
+fn find_by_sound<'a>(apps: &'a [App], query: &str) -> Option<&'a App> {
+    let said = normalize(query);
+    let same = |a: &str, b: &str| {
+        let (a, b) = (sound(a), sound(b));
+        let bones = skeleton(&a);
+        bones.chars().count() >= 3
+            && bones == skeleton(&b)
+            && strsim::normalized_levenshtein(&a, &b) >= 0.55
+    };
+    let mut hits = apps.iter().filter(|app| {
+        let name = normalize(&app.name);
+        !said.is_empty()
+            // „Skříň“ není klávesnice na obrazovce (On-Screen Keyboard).
+            && said.len() * 2 >= name.len()
+            && said
+                .iter()
+                .all(|w| name.iter().any(|n| w == n || same(w, n)))
+    });
+    hits.next().filter(|_| hits.next().is_none())
 }
 
 fn find_named<'a>(apps: &'a [App], query: &str) -> Result<&'a App> {
@@ -193,6 +290,52 @@ mod tests {
                 .map(|a| a.name.clone())
                 .unwrap_or_default();
             assert_eq!(found, name, "„{query}“");
+        }
+    }
+
+    #[test]
+    fn names_are_found_by_initials_and_sound() {
+        let apps = [
+            "Visual Studio Code",
+            "Visual Studio 2022",
+            "Microsoft Teams",
+            "Discord",
+            "Slack",
+            "Steam",
+            "Google Chrome",
+            "Microsoft To Do",
+            "Docker Desktop",
+            "Notepad",
+            "Notepad++",
+            "Outlook",
+            "Excel",
+        ]
+        .map(|n| App {
+            name: n.into(),
+            id: n.into(),
+        });
+        for (query, name) in [
+            ("VS Code", "Visual Studio Code"),
+            ("VSK.", "Visual Studio Code"),
+            ("týmsy", "Microsoft Teams"),
+            ("dyskord", "Discord"),
+            ("slek", "Slack"),
+            ("stým", "Steam"),
+            ("krom", "Google Chrome"),
+            ("dokr", "Docker Desktop"),
+            ("autluk", "Outlook"),
+            ("eksel", "Excel"),
+            ("notepad plus plus", "Notepad++"),
+            ("Notepad", "Notepad"),
+            ("VS", ""),
+            ("okno", ""),
+            ("hudbu", ""),
+            ("stránku", ""),
+            ("tam", ""),
+            ("dveře", ""),
+        ] {
+            let found = find(&apps, query).map(|a| a.name.as_str());
+            assert_eq!(found.unwrap_or_default(), name, "{query}");
         }
     }
 

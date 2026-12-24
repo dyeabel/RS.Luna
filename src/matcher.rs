@@ -93,6 +93,16 @@ pub fn normalize(text: &str) -> Vec<String> {
                 "sedm" | "sedmicka" | "sedmicku" => "7",
                 "osm" | "osmicka" | "osmicku" => "8",
                 "devet" | "devitka" | "devitku" => "9",
+                // Hovorové tvary, na kterých záleží čas a záměr.
+                "hodka" => "hodina",
+                "hodku" => "hodinu",
+                "hodki" => "hodini",
+                "pulhodku" => "pulhodinu",
+                "zejtra" => "zitra",
+                "jakej" => "jaki",
+                "kerej" | "kterej" => "kteri",
+                // „Hlasitějc“, „rychlejc“
+                w if w.len() > 6 && w.ends_with("ejc") => return format!("{}i", &w[..w.len() - 1]),
                 "iks" => "x",
                 "ipsilon" => "y",
                 other => other,

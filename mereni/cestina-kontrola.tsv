@@ -1,0 +1,46 @@
+# Podle téhle sady se nic neladí, první měření je nezkreslený odhad.
+otevři slek	otevři Slack	OpenApp("Slack")
+kvitni spotifaj	quitni Spotify	CloseApp("Spotify")
+kilni ten krom	killni ten Chrome	CloseApp("Google Chrome")
+lončni stým	launchni Steam	OpenApp("Steam")
+startni dokr	startni Docker	OpenApp("Docker Desktop")
+otevři votsap	otevři WhatsApp	OpenApp("WhatsApp")
+hoď mi na obrazovku figmu	hoď mi na obrazovku Figmu	OpenApp("Figma")|Window { app: Some("Figma
+zavři epik gejms	zavři Epic Games	CloseApp("Epic Games Launcher")
+přepni zpátky do vordu	přepni zpátky do Wordu	Window { app: Some("Word
+dej mi sem exel	dej mi sem Excel	OpenApp("Excel")|Window { app: Some("Excel
+	open notepad plus plus	OpenApp("Notepad++")
+	turn it up	Volume(Up)
+	volume down	Volume(Down)
+	unmute	Volume(Unmute)
+pusť předchozí song	pusť předchozí song	Media(Previous)
+dej tomu nekst	dej tomu next	Media(Next)
+zastav tu mjúzu	zastav tu muziku	Media(PlayPause)
+maximajzni tohle okno	maximalizni tohle okno	Maximized
+hoď to okno doleva	hoď to okno doleva	place: Left
+	lock my computer	Screen(Lock)
+reloudni tu stránku	reloadni tu stránku	PressKey(Reload)
+skroluj trochu níž	scrolluj trochu níž	PressKey(Down)
+opni nový tab	openni nový tab	Tab(New)
+klouzni tenhle tab	closni tenhle tab	Tab(Close(None))
+přepni na předchozí tab	přepni na předchozí tab	Tab(Go(Previous))
+	set a timer for five minutes	Timer { seconds: 300
+nastav alarm na sedm ráno	nastav alarm na sedm ráno	Remind {
+rimajndni mi zítra zavolat do banky	remindni mi zítra zavolat do banky	Remind {|AskWhen
+hoď mi na tú dú list koupit dárek	hoď mi na to-do list koupit dárek	AddTask(
+zapiš si že díploj je v pátek	zapiš si, že deploy je v pátek	Note(
+jaký mám tásky	jaký mám tasky	SpeakTasks
+sečni mi na vebu dokumentaci k rustu	searchni mi na webu dokumentaci k Rustu	WebSearch(
+ribůtni písíčko	rebootni písíčko	Power(Restart)
+jaká je dneska venku teplota	jaká je dneska venku teplota	Weather { city: None, tomorrow: false
+	what's the date today	Dnes je
+co znamená slovo dedlajn	co znamená slovo deadline	odpoved
+jak funguje dokr kontejner	jak funguje Docker kontejner	odpoved
+bukni mi míting s Petrem na zítra	bookni mi meeting s Petrem na zítra	claude|Remind {
+kolik zbejvá na tajmru	kolik zbejvá na timeru	TimerStatus
+kencelni ten tajmr	cancelni ten timer	CancelTimers
+jakej mám procák a grafiku	jakej mám procák a grafiku	Hardware
+dej to hlasitějc	dej to hlasitějc	Volume(Up)
+skoč na plochu	skoč na plochu	Screen(Desktop)
+nepouštěj tu muziku	nepouštěj tu muziku	nic
+zmjůtni to a zavři týmsy	zmutni to a zavři Teamsy	All([Volume(Mute), CloseApp("Microsoft Teams")

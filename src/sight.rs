@@ -739,7 +739,9 @@ mod tests {
             }
             for line in std::fs::read_to_string(path).unwrap().lines() {
                 let sentence = line.split('\t').next().unwrap();
-                if wanted(sentence.rsplit(" => ").next().unwrap()).is_some() {
+                let said = sentence.rsplit(" => ").next().unwrap();
+                let czech = crate::mixed::to_czech(said);
+                if wanted(czech.as_deref().unwrap_or(said)).is_some() {
                     taken.push(sentence.to_string());
                 }
             }

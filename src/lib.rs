@@ -31,6 +31,7 @@ pub mod learned;
 pub mod local;
 pub mod matcher;
 pub mod memory;
+pub mod mixed;
 pub mod notes;
 #[cfg(windows)]
 pub mod pc;

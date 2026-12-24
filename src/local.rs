@@ -45,6 +45,11 @@ pub enum Local {
 }
 
 pub fn find(text: &str, tools: &Tools) -> Option<Local> {
+    // Co platí tak, jak to zaznělo, se nepřekládá. Aplikace se může jmenovat anglicky.
+    find_czech(text, tools).or_else(|| find_czech(&crate::mixed::to_czech(text)?, tools))
+}
+
+fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     let any = |phrases: &[&str]| phrases.iter().any(|p| says(text, p));
     let volume = |v| Some(Local::Do(Action::Volume(v)));
     let media = |k| Some(Local::Do(Action::Media(k)));
@@ -148,6 +153,8 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
             Topic::Hardware,
             &[
                 "co mám za počítač",
+                "kolik mám ramky",
+                "kolik mám paměti",
                 "jaký mám počítač",
                 "co mám za grafiku",
                 "jaký mám procesor",
@@ -437,12 +444,21 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Say(format!("Dnes je {}.", Now::local().date())));
     }
-    if any(&["zesil", "zesil zvuk", "přidej hlasitost", "zvyš hlasitost"]) {
+    if any(&[
+        "zesil",
+        "zesil zvuk",
+        "dej to hlasitěji",
+        "hlasitěji",
+        "přidej hlasitost",
+        "zvyš hlasitost",
+    ]) {
         return volume(Volume::Up);
     }
     if any(&[
         "zeslab",
         "zeslab zvuk",
+        "dej to tišeji",
+        "tišeji",
         "uber hlasitost",
         "sniž hlasitost",
         "ztiš zvuk",
@@ -569,7 +585,8 @@ fn named_app(name: &str, tools: &Tools) -> Option<String> {
         return tools.last_app();
     }
     let words = name.split_whitespace().count();
-    if !(1..=4).contains(&words) {
+    // „Pusť to“ není aplikace Microsoft To Do.
+    if !(1..=4).contains(&words) || ["to", "tohle", "neco"].contains(&name) {
         return None;
     }
     Some(tools.find_app(name).ok()?.name.clone())

@@ -42,6 +42,18 @@ Slovo „hra“, „místně“ nebo „Claude“ za stavem říká, kdo větu v
 
 Přes hru v režimu výhradní celé obrazovky vidět není, v okně bez okrajů by být měl.
 
+## Čeština s angličtinou
+
+Mluvte, jak jste zvyklí. Jarvis bere hovorovou češtinu, anglické povely i jejich směs:
+„skipni tenhle song“, „mutni to“, „refreshni stránku“, „nastav timer na deset minut“,
+„close Spotify“, „dej mi vědět za půl hoďky“.
+
+- Anglická slovesa převádí na česká program, model k tomu nepotřebuje. Mění se jen povel.
+  Co diktujete do poznámky, zprávy nebo hledání, zůstane doslova.
+- Aplikaci pozná i podle zvuku nebo zkratky: „týmsy“, „slek“, „krom“, „VS Code“.
+- Když přepis řeči slovo zkomolí úplně, větu většinou dostane Claude. Co Jarvis slyšel,
+  ukazuje v rohu.
+
 ## Povely
 
 | Pevné povely | Příklad |

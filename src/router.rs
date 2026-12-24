@@ -50,7 +50,7 @@ const SPEAKABLE: &str = r"root ::= [^\u0590-\u109f\u2e80-\ud7ff\uf900-\ufaff]+";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(90);
 /// Déle se na načítání nečeká a větu dostane Claude.
 const WAIT_FOR_LOAD: Duration = Duration::from_secs(20);
-const CHOICE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
+const CHOICE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Překlad celé stránky trvá.
 const TEXT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Čtení dlouhé stránky trvá několik vteřin.
@@ -340,7 +340,14 @@ impl Router {
             .map(|(said, answer)| format!("Naučené: „{said}“ -> {answer}\n"))
             .collect();
         let sentence = format!("{examples}{sentence}");
-        let choice = self.request(port, &sentence, CHOICE_TIMEOUT).await?;
+        // Zkoušky s falešným modelem nečekají, měření s opravdovým má čas jako asistent.
+        let quick = cfg!(test) && std::env::var_os("JARVIS_DATA").is_none();
+        let limit = if quick {
+            Duration::from_secs(1)
+        } else {
+            CHOICE_TIMEOUT
+        };
+        let choice = self.request(port, &sentence, limit).await?;
         match choice.akce.as_str() {
             "odpoved" if self.0.store.get().mistni_model_odpovida => {
                 self.answer(port, text, talk).await

@@ -21,6 +21,9 @@ Do prohlížeče není potřeba žádný doplněk.
 
 - **„Co vidíš?“**, „co je to za chybu?“, „kolik to stojí na téhle stránce?“ vyfotí okno
   vepředu, „co je na celé obrazovce“ celý monitor. Snímek se nikam neukládá.
+- **„Podívej se do prohlížeče na stránku Seznam“** přepne na prohlížeč, najde otevřenou kartu a
+  popíše ji. Když otevřená není, otevře ji Claude. Stejně funguje „podívej se do Discordu“.
+- Když je vepředu okno, ve kterém Jarvis běží, dívá se na to pod ním.
 - **„Co je na tom obrázku?“** vezme obrázek ze schránky (Win+Shift+S), „co je na fotce
   dovolená“ ho najde na disku podle názvu.
 - **Popisuje místní model.** Z okna mu stačí text. Na obrázky potřebuje v nastavení

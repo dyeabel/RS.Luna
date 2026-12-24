@@ -69,6 +69,14 @@ pub async fn check(client: &Client, model: &str) -> Result<()> {
         .map_err(explain)
 }
 
+/// Výsledek akcí, které uživatel zadal místně.
+pub struct Outcome {
+    pub said: String,
+    pub problem: Option<String>,
+    /// Četlo se okno uživatele, do rozhovoru smí jen poznámka.
+    pub private: bool,
+}
+
 pub enum Event {
     /// Celá věta, kterou lze hned přečíst.
     Sentence(String),
@@ -79,14 +87,17 @@ pub enum Event {
     AnsweringLocally,
     /// Místní model vybral akci.
     Local(Local),
-    /// Uživatel po upozornění odsouhlasil rizikovou akci.
-    Approved(Vec<Action>),
+    /// Místní akce doběhly.
+    Finished(Outcome),
     /// Větu nemá kdo vyřídit.
     Refused {
         shown: &'static str,
         spoken: &'static str,
     },
     Confirm {
+        /// Text na ukazateli a do záznamu. Popisky z okna do záznamu nesmí.
+        shown: String,
+        note: String,
         question: String,
         /// Nestačí „ano“, musí zaznít „potvrzuji“.
         firm: bool,
@@ -108,8 +119,6 @@ pub struct Brain {
     told: Vec<String>,
     last_used: Instant,
     interrupted: bool,
-    /// Program, jehož okno smí Claude v tomto rozhovoru číst.
-    may_see: std::sync::Mutex<Option<String>>,
     /// Hra v popředí, aby Claude věděl, na co se uživatel ptá.
     pub game: Option<String>,
     /// Otázky a odpovědi, které od minula vyřídil místní model.
@@ -132,7 +141,6 @@ impl Brain {
             told: Vec::new(),
             last_used: Instant::now(),
             interrupted: false,
-            may_see: std::sync::Mutex::default(),
             game: None,
             missed: Vec::new(),
             female: false,
@@ -158,7 +166,7 @@ impl Brain {
         self.messages.clear();
         self.untrusted = false;
         self.interrupted = false;
-        *self.may_see.lock().unwrap() = None;
+        self.tools.show_to_claude(None);
     }
 
     /// Zpracuje jednu větu uživatele. Zahození této future rozhovor nepoškodí,
@@ -391,16 +399,12 @@ impl Brain {
 
     /// Obsah okna odchází z počítače, uživatel to musí jednou za rozhovor povolit.
     fn ask_to_see(&self, action: &Action) -> Result<Option<String>> {
-        let screen = matches!(
-            action,
-            Action::ReadScreen | Action::Click(_) | Action::Write { .. } | Action::PressKey(_)
-        );
-        if !screen {
+        if !action.is_on_screen() {
             return Ok(None);
         }
         let app = self.tools.front_app()?;
         crate::screen::check_app(&app, true)?;
-        if self.may_see.lock().unwrap().as_ref() == Some(&app) {
+        if self.tools.shown_to_claude().as_ref() == Some(&app) {
             return Ok(None);
         }
         if *action != Action::ReadScreen {
@@ -426,26 +430,36 @@ impl Brain {
         let (untrusted, judged) = (self.untrusted, action.clone());
         let rule = tokio::task::spawn_blocking(move || tools.rule(&judged, untrusted)).await;
         let app = self.tools.front_app().ok();
+        // Bez svolení k oknu se neptá ani na klávesu nebo kliknutí v něm.
+        let see = match self.ask_to_see(&action) {
+            Ok(see) => see,
+            Err(e) => return (call.error_result(format!("{e:#}")), None),
+        };
         let question = match rule {
-            Ok(Rule::Allow) => match self.ask_to_see(&action) {
-                Ok(question) => question.map(|q| (q, false)),
-                Err(e) => return (call.error_result(format!("{e:#}")), None),
-            },
+            Ok(Rule::Allow) => see.map(|q| (q, false)),
             // Hledá se to, co uživatel sám řekl. Slova podstrčená stránkou by jimi nebyla.
             Ok(Rule::Ask(_)) if self.tools.is_plain_search(&action, asked) => None,
             Ok(Rule::Ask(question)) => Some((question, false)),
             Ok(Rule::Firm(question)) => Some((question, true)),
             Err(_) => return (call.error_result("nástroj selhal"), None),
         };
+        let mut shown = None;
         if let Action::Command { command, .. } = &action {
-            // Otázka zní lidsky, přesné znění je v oznámení Windows a v záznamu.
+            // Otázka zní lidsky, přesné znění je v oznámení Windows a v záznamu. Oznámení
+            // si Windows pamatují, v anonymním režimu je proto jen na ukazateli.
             self.tools.db.record("návrh Clauda", command);
-            #[cfg(all(windows, not(test)))]
-            crate::tray::notify(&format!("Příkaz ke schválení: {command}"));
+            if self.tools.db.is_anonymous() {
+                shown = Some(format!("Spustit? {command}"));
+            } else {
+                #[cfg(all(windows, not(test)))]
+                crate::tray::notify(&format!("Příkaz ke schválení: {command}"));
+            }
         }
         if let Some((question, firm)) = question {
             let (answer, reply) = oneshot::channel();
             let _ = events.send(Event::Confirm {
+                shown: shown.unwrap_or_else(|| question.clone()),
+                note: action.consent_note(&question),
                 question,
                 firm,
                 answer,
@@ -457,7 +471,7 @@ impl Brain {
                         if self.tools.front_app().ok() != app {
                             return (call.error_result("Okno vepředu se mezitím změnilo."), None);
                         }
-                        self.may_see.lock().unwrap().clone_from(&app);
+                        self.tools.show_to_claude(app);
                     }
                 }
                 _ => return (call.error_result("Uživatel akci nepovolil."), None),
@@ -466,13 +480,7 @@ impl Brain {
         let _ = events.send(Event::Working("Pracuji"));
         let tools = Arc::clone(&self.tools);
         let is_spoken = action.is_spoken();
-        let done = tokio::task::spawn_blocking(move || {
-            let result = tools.run_for("akce Clauda", &action)?;
-            match (&action, app) {
-                (Action::PressKey(_), Some(app)) => tools.after_action(None, &app),
-                _ => Ok(result),
-            }
-        });
+        let done = tokio::task::spawn_blocking(move || tools.run_for("akce Clauda", &action));
         match done.await {
             Ok(Ok(result)) => (call.result(result.clone()), is_spoken.then_some(result)),
             Ok(Err(e)) => (call.error_result(format!("{e:#}")), None),

@@ -20,20 +20,23 @@ use windows::{
     },
     core::BSTR,
 };
-use windows_sys::Win32::{
-    Foundation::POINT as Point,
-    UI::{
-        HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
-        Input::KeyboardAndMouse::{
-            INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-            KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_WHEEL,
-            MOUSEINPUT, SendInput, VK_CONTROL,
-        },
-        WindowsAndMessaging::{
-            GA_ROOTOWNER, GetAncestor, GetForegroundWindow, GetWindowRect,
-            GetWindowThreadProcessId, SetCursorPos, WindowFromPoint,
+use windows_sys::{
+    Win32::{
+        Foundation::{HWND as Handle, LPARAM, POINT as Point},
+        UI::{
+            HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+            Input::KeyboardAndMouse::{
+                INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
+                KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_WHEEL,
+                MOUSEINPUT, SendInput, VK_CONTROL,
+            },
+            WindowsAndMessaging::{
+                EnumChildWindows, GA_ROOTOWNER, GetAncestor, GetForegroundWindow, GetWindowRect,
+                GetWindowThreadProcessId, SetCursorPos, WindowFromPoint,
+            },
         },
     },
+    core::BOOL,
 };
 
 use crate::screen::{Element, Kind, View, is_browser};
@@ -80,8 +83,31 @@ fn app_of(window: isize) -> Result<String> {
     unsafe { GetWindowThreadProcessId(window as _, &mut pid) };
     ensure!(pid != 0, "okno už neexistuje");
     let path = crate::closing::exe_path(pid).context("nevidím, čí je okno vepředu")?;
-    let name = Path::new(&path).file_stem().unwrap_or_default();
-    Ok(name.to_string_lossy().to_lowercase())
+    let stem = |path: &Path| {
+        let name = path.file_stem().unwrap_or_default();
+        name.to_string_lossy().to_lowercase()
+    };
+    let name = stem(&path);
+    if name != "applicationframehost" {
+        return Ok(name);
+    }
+    // Rám drží Windows, aplikace z Microsoft Store (i Nastavení) je v něm jako vnitřní okno.
+    let mut inner = (pid, 0u32);
+    unsafe extern "system" fn look(child: Handle, inner: LPARAM) -> BOOL {
+        // SAFETY: `inner` ukazuje na dvojici, která přečká celé procházení.
+        let inner = unsafe { &mut *(inner as *mut (u32, u32)) };
+        let mut pid = 0;
+        // SAFETY: neplatné okno vrátí nulu.
+        unsafe { GetWindowThreadProcessId(child, &mut pid) };
+        if pid != 0 && pid != inner.0 {
+            inner.1 = pid;
+            return 0;
+        }
+        1
+    }
+    // SAFETY: funkce se volá jen během procházení.
+    unsafe { EnumChildWindows(window as _, Some(look), &raw mut inner as LPARAM) };
+    Ok(crate::closing::exe_path(inner.1).map_or(name, |p| stem(&p)))
 }
 
 pub fn front() -> Result<(isize, String)> {
@@ -283,7 +309,7 @@ pub fn click(view: &View, index: usize) -> Result<()> {
         bail!("stránka se mezitím změnila, podívám se znovu");
     }
     let (found, element) = alike.swap_remove(order);
-    ensure!(found.enabled, "„{}“ teď nejde použít", found.name);
+    ensure!(found.enabled, "ten prvek teď nejde použít");
     // SAFETY: běžná COM volání nad živým prvkem.
     let at = unsafe {
         if !found.visible
@@ -305,16 +331,41 @@ pub fn click(view: &View, index: usize) -> Result<()> {
             }
         }
     };
-    ensure!(
-        belongs(view.window, at),
-        "„{}“ zakrývá jiné okno",
-        found.name
-    );
+    ensure!(belongs(view.window, at), "ten prvek zakrývá jiné okno");
     // SAFETY: jen posune kurzor.
     unsafe { SetCursorPos(at.0, at.1) };
     // Stránky reagují i na najetí myší, třeba rozbalením nabídky.
     sleep(Duration::from_millis(80));
     send(&[mouse(MOUSEEVENTF_LEFTDOWN, 0), mouse(MOUSEEVENTF_LEFTUP, 0)])
+}
+
+/// Prvek, který dostane stisk klávesy.
+pub fn focused() -> Result<Element> {
+    let uia = automation()?;
+    // SAFETY: běžná COM volání.
+    unsafe {
+        let e = uia.GetFocusedElement()?;
+        let secret = e.CurrentIsPassword()?.as_bool();
+        let value = match secret {
+            true => String::new(),
+            false => e
+                .GetCurrentPropertyValue(UIA_ValueValuePropertyId)
+                .ok()
+                .and_then(|v| BSTR::try_from(&v).ok())
+                .map(text_of)
+                .unwrap_or_default(),
+        };
+        Ok(Element {
+            kind: kind(e.CurrentControlType()?).unwrap_or(Kind::Text),
+            name: e.CurrentName().map(text_of).unwrap_or_default(),
+            value,
+            secret,
+            visible: true,
+            enabled: true,
+            checked: false,
+            at: (0, 0),
+        })
+    }
 }
 
 /// Napíše text tam, kde je kurzor, nebo do pole z pohledu.
@@ -326,14 +377,12 @@ pub fn write(field: Option<(&View, usize)>, text: &str) -> Result<()> {
             crate::window::press(&[VK_CONTROL, u16::from(b'A')]);
         }
     }
-    let uia = automation()?;
-    // SAFETY: běžná COM volání.
-    let secret = unsafe {
-        uia.GetFocusedElement()
-            .and_then(|e| e.CurrentIsPassword())
-            .is_ok_and(|p| p.as_bool())
-    };
-    ensure!(!secret, "hesla nevyplňuji");
+    // Název pole rozhoduje i tady, kurzor může být v čísle karty.
+    let focused = focused().context("nevidím, kam bych psal")?;
+    ensure!(
+        !crate::screen::is_private_field(&focused),
+        "hesla a platební údaje nevyplňuji"
+    );
     let key = |unit: u16, flags: u32| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -382,6 +431,15 @@ mod tests {
     use super::*;
     use crate::screen::Found;
 
+    #[test]
+    #[ignore = "potřebuje otevřené Nastavení Windows"]
+    fn store_app_is_recognised() {
+        let window = crate::closing::find_window("Nastavení")
+            .or_else(|| crate::closing::find_window("Settings"))
+            .expect("Nastavení není otevřené");
+        assert_eq!(app_of(window as isize).unwrap(), "systemsettings");
+    }
+
     /// Potřebuje otevřenou zkušební stránku a hýbe myší, proto jen na vyžádání:
     /// `JARVIS_STRANKA=1 cargo test page_is_read_and_used -- --ignored`
     #[test]
@@ -413,6 +471,13 @@ mod tests {
             view.listing()
         );
         assert!(write(Some((&view, find(&view, "heslo"))), "x").is_err());
+        // Číslo karty se neukáže a nepřepíše ani pod nevinným názvem.
+        assert!(!view.listing().contains("4111"));
+        assert!(write(Some((&view, find(&view, "platba"))), "x").is_err());
+        assert!(write(Some((&view, find(&view, "security code"))), "x").is_err());
+        assert!(crate::screen::is_private_field(&focused().unwrap()));
+        click(&view, find(&view, "hledat")).unwrap();
+        assert!(crate::screen::is_search(&focused().unwrap()));
         let far = find(&view, "úplně dole");
         assert!(!view.elements[far].visible);
         click(&view, far).unwrap();

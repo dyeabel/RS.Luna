@@ -6,7 +6,7 @@ use crate::{
     apps::App,
     closing::Closed,
     day::Weather,
-    screen::View,
+    screen::{Element, View},
     tools::{MediaKey, PageKey, Place, Power, Screen, Volume},
 };
 
@@ -41,6 +41,8 @@ pub trait Device: Send + Sync {
     fn click(&self, view: &View, index: usize) -> Result<()>;
     fn write(&self, field: Option<(&View, usize)>, text: &str) -> Result<()>;
     fn press_key(&self, key: PageKey) -> Result<()>;
+    /// Prvek, který stisk klávesy dostane.
+    fn focused(&self) -> Result<Element>;
     /// Cesta k dokumentu podle slov v názvu.
     fn find_file(&self, name: &str) -> Result<String>;
     /// Složka nebo dokument, nikdy program.
@@ -260,6 +262,10 @@ mod win {
 
         fn write(&self, field: Option<(&View, usize)>, text: &str) -> Result<()> {
             crate::uia::write(field, text)
+        }
+
+        fn focused(&self) -> Result<Element> {
+            crate::uia::focused()
         }
 
         fn press_key(&self, key: PageKey) -> Result<()> {

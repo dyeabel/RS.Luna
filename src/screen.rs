@@ -130,6 +130,8 @@ impl View {
             };
             if e.secret {
                 line += " (heslo, vyplňuje jen uživatel)";
+            } else if is_private_field(e) {
+                line += " (soukromé, vyplňuje jen uživatel)";
             } else if !e.value.is_empty() && e.value != e.name && e.kind != Kind::Link {
                 line += &format!(" = „{}“", short(&e.value, 120));
             }
@@ -192,6 +194,45 @@ pub enum Risk {
     Severe,
 }
 
+/// Stojí to peníze?
+pub fn costs(name: &str) -> bool {
+    normalize(name).iter().any(|w| {
+        [
+            "zaplat", "platb", "platit", "uhrad", "koupit", "kupit", "nakoupit", "objedn",
+            "dokonc", "pokladn", "prevod", "prevest", "podepsat", "podepis", "predplat", "vsadit",
+            "prodat", "dobit", "prispet", "daruj", "darovat", "purchas", "subscri", "donat",
+        ]
+        .iter()
+        .any(|s| w.starts_with(s))
+            || [
+                "kup", "kupte", "kupuji", "buy", "bui", "pay", "pai", "order", "checkout",
+                "transfer", "sell",
+            ]
+            .contains(&w.as_str())
+    })
+}
+
+/// Číslo platební karty nebo účtu, ať je v poli s jakýmkoli názvem.
+pub fn is_card_or_account(text: &str) -> bool {
+    let plain: String = text.chars().filter(|c| !matches!(c, ' ' | '-')).collect();
+    let digits: Vec<u32> = plain.chars().filter_map(|c| c.to_digit(10)).collect();
+    if digits.len() == plain.len() && (13..=19).contains(&digits.len()) {
+        // Luhnova kontrolní číslice, kterou mají všechny karty.
+        let sum: u32 = digits
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, d)| match i % 2 {
+                0 => *d,
+                _ => d * 2 / 10 + d * 2 % 10,
+            })
+            .sum();
+        return sum.is_multiple_of(10);
+    }
+    let letters = plain.chars().take_while(char::is_ascii_uppercase).count();
+    letters == 2 && plain.len() >= 15 && plain.is_ascii() && digits.len() + 6 >= plain.len()
+}
+
 pub fn risk(name: &str) -> Risk {
     // Anglická slova celá, „post“ by jinak bylo i v „postel“.
     let words = normalize(name);
@@ -200,16 +241,15 @@ pub fn risk(name: &str) -> Risk {
             .iter()
             .any(|w| starts.iter().any(|s| w.starts_with(s)) || whole.contains(&w.as_str()))
     };
-    if has(
-        &[
-            "zaplat", "platb", "platit", "koupit", "kupit", "nakoupit", "objedn", "dokonc",
-            "prevod", "prevest", "podepsat", "podepis", "predplat", "vsadit", "prodat", "smaz",
-            "vimaz", "odstran", "zlikvid", "formatov", "deaktiv", "purchas", "delet", "subscri",
-        ],
-        &[
-            "buy", "bui", "pay", "pai", "order", "checkout", "transfer", "remove", "sell", "erase",
-        ],
-    ) {
+    if costs(name)
+        || has(
+            &[
+                "smaz", "vimaz", "odstran", "zlikvid", "formatov", "deaktiv", "delet", "viprazdn",
+                "zahod", "discard",
+            ],
+            &["remove", "erase", "empti", "trash"],
+        )
+    {
         return Risk::Severe;
     }
     let vague = [
@@ -217,7 +257,7 @@ pub fn risk(name: &str) -> Risk {
         "ano",
         "ies",
         "yes",
-        "dal",
+        "dalsi",
         "next",
         "continue",
         "pokracovat",
@@ -227,8 +267,8 @@ pub fn risk(name: &str) -> Risk {
             &[
                 "odesl", "poslat", "posli", "publik", "zverej", "sdil", "potvr", "souhlas",
                 "prijm", "povol", "registr", "vitvorit", "zaloz", "prihlas", "odhlas", "odebr",
-                "zrus", "uloz", "nahr", "odpoved", "stahn", "instal", "submit", "publish",
-                "confirm", "accept", "agree", "allow", "register",
+                "zrus", "uloz", "rezerv", "reset", "vipnout", "vipni", "nahr", "odpoved", "stahn",
+                "instal", "submit", "publish", "confirm", "accept", "agree", "allow", "register",
             ],
             &[
                 "send", "post", "share", "sign", "log", "login", "save", "upload", "reply",
@@ -247,8 +287,20 @@ pub fn is_private_field(e: &Element) -> bool {
     let words = normalize(&e.name);
     let has = |parts: &[&str]| words.iter().any(|w| parts.iter().any(|p| w.starts_with(p)));
     e.secret
+        || is_card_or_account(&e.value)
+        // „SMS kód“ a „security code“ ano, slevový kód a PSČ ne.
+        || (has(&["kod", "code"])
+            && !has(&[
+                "slev", "kupon", "coupon", "promo", "disc", "darkov", "gift", "psc", "post", "zip",
+                "zem", "countr", "predvol", "area", "zdroj", "source",
+            ]))
         || has(&[
             "hesl",
+            "securit",
+            "platnost",
+            "expir",
+            "csc",
+            "ccv",
             "passw",
             "passcode",
             "cvc",
@@ -294,6 +346,26 @@ pub fn is_from_user(text: &str, sentence: &str) -> bool {
 
 /// Příkazová řádka by obešla pravidla pro příkazy, správce hesel má hesla v textu.
 const CLOSED: &[&str] = &[
+    // Aplikace z Microsoft Store, u které se nepodařilo zjistit, čí je.
+    "applicationframehost",
+    "sechealthui",
+    "securityhealthsystray",
+    "useraccountcontrolsettings",
+    "msconfig",
+    "control",
+    "powershell_ise",
+    "kitty",
+    "warp",
+    "tabby",
+    "hyper",
+    "mobaxterm",
+    "ttermpro",
+    "securecrt",
+    "conemu",
+    "conemu64",
+    "procexp",
+    "procexp64",
+    "systeminformer",
     "windowsterminal",
     "openconsole",
     "conhost",
@@ -327,11 +399,24 @@ const CLOSED: &[&str] = &[
 const CLOSED_TO_CLAUDE: &[&str] = &[
     "claude",
     "explorer",
+    "chatgpt",
+    "codex",
     "code",
+    "code - insiders",
+    "vscodium",
     "cursor",
-    "idea64",
+    "windsurf",
+    "zed",
     "devenv",
+    "idea64",
     "rustrover64",
+    "pycharm64",
+    "webstorm64",
+    "phpstorm64",
+    "clion64",
+    "goland64",
+    "rider64",
+    "studio64",
 ];
 
 pub fn check_app(app: &str, claude: bool) -> Result<()> {
@@ -466,6 +551,59 @@ mod tests {
         }
         assert!(check_app("code", false).is_ok() && check_app("code", true).is_err());
         assert!(check_app("chrome", true).is_ok());
+    }
+
+    #[test]
+    fn cards_and_codes_are_private_under_any_name() {
+        let field = |name: &str, value: &str| Element {
+            kind: Kind::Field,
+            name: name.into(),
+            value: value.into(),
+            secret: false,
+            visible: true,
+            enabled: true,
+            checked: false,
+            at: (0, 0),
+        };
+        for (name, value) in [
+            ("Číslo karty", ""),
+            ("Security code", ""),
+            ("Platnost do", ""),
+            ("Expiry date", ""),
+            ("SMS kód", ""),
+            ("Pole", "4111 1111 1111 1111"),
+            ("Pole", "CZ65 0800 0000 1920 0014 5399"),
+        ] {
+            assert!(is_private_field(&field(name, value)), "{name} {value}");
+            let view = View {
+                elements: vec![field(name, value)],
+                ..View::default()
+            };
+            assert!(value.is_empty() || !view.listing().contains(value));
+        }
+        for (name, value) in [
+            ("Slevový kód", "LETO"),
+            ("PSČ, poštovní kód", "60200"),
+            ("Hledat", "Pračka Samsung WW90"),
+            ("Telefon", "+420 777 123 456"),
+        ] {
+            assert!(!is_private_field(&field(name, value)), "{name}");
+        }
+        for name in [
+            "Uhradit",
+            "Kup teď",
+            "Přejít k pokladně",
+            "Vyprázdnit koš",
+            "Zahodit",
+            "Empty trash",
+        ] {
+            assert_eq!(risk(name), Risk::Severe, "{name}");
+        }
+        assert_eq!(risk("Další"), Risk::Commits);
+        assert_eq!(
+            (risk("Zadat kupón"), risk("Další fotky stolu")),
+            (Risk::None, Risk::None)
+        );
     }
 
     #[test]

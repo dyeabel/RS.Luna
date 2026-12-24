@@ -151,6 +151,8 @@ pub enum Action {
         submit: bool,
     },
     PressKey(PageKey),
+    /// Klávesa od Clauda. Smí jen do okna, které mu uživatel ukázal, a vrátí mu nový výpis.
+    KeyForClaude(PageKey),
     OpenFolder(String),
     /// Dokument podle slov v názvu.
     OpenFile(String),
@@ -225,6 +227,29 @@ pub enum Action {
 
 impl Action {
     /// Je výsledek hotová věta pro uživatele? Ostatní výsledky potřebuje zpracovat Claude.
+    /// Čte nebo ovládá okno vepředu?
+    pub fn is_on_screen(&self) -> bool {
+        matches!(
+            self,
+            Self::ReadScreen
+                | Self::ReadAloud
+                | Self::Click(_)
+                | Self::Write { .. }
+                | Self::PressKey(_)
+                | Self::KeyForClaude(_)
+        )
+    }
+
+    /// Jak se otázka na svolení zapíše. Popisky a text z okna do záznamu nepatří.
+    pub fn consent_note(&self, question: &str) -> String {
+        if self.is_on_screen() {
+            "práce v okně".into()
+        } else {
+            question.into()
+        }
+    }
+
+    /// Je výsledek věta pro uživatele? Výpisy jsou jen pro Clauda.
     pub fn is_spoken(&self) -> bool {
         !matches!(
             self,
@@ -234,6 +259,13 @@ impl Action {
                 | Self::ReadNotes
                 | Self::ReadClipboard
                 | Self::ComputerInfo
+                | Self::ReadScreen
+                | Self::KeyForClaude(_)
+                | Self::Click(Target::Number(_))
+                | Self::Write {
+                    field: Some(Target::Number(_)),
+                    ..
+                }
         )
     }
 
@@ -573,7 +605,7 @@ impl Action {
                     submit,
                 }
             }
-            "page_key" => Self::PressKey(parse::<PageKeyInput>(input)?.key),
+            "page_key" => Self::KeyForClaude(parse::<PageKeyInput>(input)?.key),
             "open_folder" => Self::OpenFolder(parse::<FolderInput>(input)?.name),
             "open_file" => Self::OpenFile(parse::<FileInput>(input)?.name),
             "close_app" => {
@@ -723,8 +755,12 @@ pub struct Tools {
     /// Potvrzené vypnutí, které ještě jde zrušit.
     power: Mutex<Option<(Instant, Power)>>,
     last_app: Mutex<Option<(String, Instant)>>,
-    /// Poslední pohled na okno. Podle něj se posuzuje i kliká, čísla patří k němu.
+    /// Pohled na okno, podle kterého se posoudil a provede povel uživatele.
     view: Mutex<Option<View>>,
+    /// Poslední výpis, který dostal Claude. Jeho čísla platí jen pro něj.
+    shown: Mutex<Option<View>>,
+    /// Program, jehož okno smí Claude v tomto rozhovoru vidět.
+    allowed: Mutex<Option<String>>,
 }
 
 impl Tools {
@@ -744,13 +780,19 @@ impl Tools {
             power: Mutex::default(),
             last_app: Mutex::default(),
             view: Mutex::default(),
+            shown: Mutex::default(),
+            allowed: Mutex::default(),
         })
     }
 
     /// Oznámení časovačů a připomínek, na které přišel čas. Upozorní i pípnutím.
-    pub fn due(&self) -> Vec<String> {
+    ///
+    /// Druhá hodnota: vzniklo to v anonymním režimu, takže se to nesmí nikam zapsat.
+    pub fn due(&self) -> Vec<(String, bool)> {
         let mut due = self.timers.due();
-        due.extend(self.reminders.due(Now::local()));
+        let hidden = self.db.is_anonymous();
+        let reminders = self.reminders.due(Now::local());
+        due.extend(reminders.into_iter().map(|text| (text, hidden)));
         if !due.is_empty() {
             self.device.beep();
         }
@@ -841,7 +883,7 @@ impl Tools {
     ///
     /// `untrusted`: v rozhovoru už je text z webu, který mohl akci podstrčit.
     pub fn rule(&self, action: &Action, untrusted: bool) -> Rule {
-        if matches!(action, Action::Click(_) | Action::Write { .. }) {
+        if action.is_on_screen() {
             return self.screen_rule(action);
         }
         let app = match action {
@@ -877,17 +919,46 @@ impl Tools {
         self.device.front_app()
     }
 
-    /// Podívá se na okno vepředu a pohled si nechá pro následující kliknutí.
-    fn look(&self, settle: bool) -> Result<View> {
-        let view = self.device.view(settle)?;
-        *self.view.lock().unwrap() = Some(view.clone());
+    /// Program, který smí Claude vidět, nebo `None` na začátku rozhovoru.
+    pub fn show_to_claude(&self, app: Option<String>) {
+        *self.shown.lock().unwrap() = None;
+        *self.allowed.lock().unwrap() = app;
+    }
+
+    pub fn shown_to_claude(&self) -> Option<String> {
+        self.allowed.lock().unwrap().clone()
+    }
+
+    /// Čerstvý pohled pro povel uživatele. Když se nepovede, starý se zahodí, ať se podle
+    /// něj neklikne.
+    fn look(&self) -> Result<View> {
+        let view = self.device.view(false);
+        *self.view.lock().unwrap() = view.as_ref().ok().cloned();
+        view
+    }
+
+    /// Čerstvý pohled pro Clauda. Mezi souhlasem a čtením se mohlo okno změnit.
+    fn look_for_claude(&self) -> Result<View> {
+        let view = self.device.view(true);
+        *self.shown.lock().unwrap() = None;
+        let view = view?;
+        ensure!(
+            self.shown_to_claude().as_ref() == Some(&view.app),
+            "vepředu je mezitím jiné okno, to mi uživatel ukázat nedovolil"
+        );
+        *self.shown.lock().unwrap() = Some(view.clone());
         Ok(view)
     }
 
     /// Prvek v posledním pohledu. Chyba je věta pro uživatele.
     fn element(&self, target: &Target, field: bool) -> std::result::Result<(View, usize), String> {
-        let view = self.view.lock().unwrap().clone();
-        let view = view.ok_or("Nejdřív se musím podívat na obrazovku.")?;
+        let seen = match target {
+            Target::Named(_) => &self.view,
+            Target::Number(_) => &self.shown,
+        };
+        let Some(view) = seen.lock().unwrap().clone() else {
+            return Err("Nejdřív se musím podívat na obrazovku.".into());
+        };
         let wanted =
             |k: Kind| k != Kind::Text && (!field || matches!(k, Kind::Field | Kind::Choice));
         let index = match target {
@@ -917,18 +988,39 @@ impl Tools {
                 field: Some(target),
                 ..
             } => (target, true),
+            Action::KeyForClaude(PageKey::Enter) => {
+                // Od posledního výpisu se stránka mohla změnit. Čísla z něj platí dál.
+                let page = self.device.view(false).ok();
+                return policy::judge_enter(
+                    self.device.focused().ok().as_ref(),
+                    page.as_ref(),
+                    true,
+                );
+            }
+            Action::PressKey(PageKey::Enter)
+            | Action::Write {
+                field: None,
+                submit: true,
+                ..
+            } => {
+                let page = self.look().ok();
+                return policy::judge_enter(
+                    self.device.focused().ok().as_ref(),
+                    page.as_ref(),
+                    false,
+                );
+            }
             _ => return Rule::Allow,
         };
         // Jméno řekl uživatel teď, takže se hledá v čerstvém pohledu.
-        if matches!(target, Target::Named(_)) && self.look(false).is_err() {
+        if matches!(target, Target::Named(_)) && self.look().is_err() {
             return Rule::Allow;
         }
         // Co se nenašlo, ohlásí až provedení.
         let Ok((view, index)) = self.element(target, field) else {
             return Rule::Allow;
         };
-        let e = &view.elements[index];
-        policy::judge_screen(action, e)
+        policy::judge_screen(action, &view.elements[index], &view)
     }
 
     /// Píše se do vyhledávání něco, co řekl sám uživatel?
@@ -947,20 +1039,32 @@ impl Tools {
     }
 
     /// Výsledek pro Clauda je nový výpis, uživateli stačí slovo.
-    pub fn after_action(&self, target: Option<&Target>, before: &str) -> Result<String> {
-        if matches!(target, Some(Target::Named(_))) {
+    fn after_action(&self, claude: bool) -> Result<String> {
+        if !claude {
             return Ok("Hotovo.".into());
         }
-        let view = self.look(true)?;
-        if view.app != before {
-            // Jiný program uživatel Claudovi číst nedovolil.
-            *self.view.lock().unwrap() = None;
-            return Ok(format!(
-                "Hotovo. Vepředu je teď {}, přečti ho znovu.",
-                view.app
-            ));
-        }
-        Ok(format!("Hotovo.\n{}", view.listing()))
+        Ok(match self.look_for_claude() {
+            Ok(view) => format!("Hotovo.\n{}", view.listing()),
+            Err(_) => "Hotovo. Vepředu je teď jiné okno, přečti ho znovu.".into(),
+        })
+    }
+
+    /// Pohled musí patřit programu, který je vepředu teď, ne před otázkou na svolení.
+    fn check_view(&self, view: &View, claude: bool) -> Result<()> {
+        let app = self.device.front_app()?;
+        self.check_window(&app, claude)?;
+        ensure!(app == view.app, "vepředu je mezitím jiné okno");
+        Ok(())
+    }
+
+    /// Smí se v okně, do kterého akce míří, vůbec něco dělat?
+    fn check_window(&self, app: &str, claude: bool) -> Result<()> {
+        screen::check_app(app, claude)?;
+        ensure!(
+            !claude || self.shown_to_claude().as_deref() == Some(app),
+            "vepředu je jiné okno, nejdřív ho přečti přes read_screen"
+        );
+        Ok(())
     }
 
     pub fn run(&self, action: &Action) -> Result<String> {
@@ -975,6 +1079,16 @@ impl Tools {
         if anonymous {
             return result;
         }
+        // Obsah obrazovky, schránky ani psaný text do záznamu nepatří, ani v popisu chyby.
+        if action.is_on_screen() || matches!(action, Action::ReadClipboard | Action::Copy(_)) {
+            let failed = if result.is_err() {
+                " Nepovedlo se."
+            } else {
+                ""
+            };
+            self.db.record(who, &(self.screen_note(action) + failed));
+            return result;
+        }
         match (action, &result) {
             // Čtení nic nemění a záznam by opisoval sám sebe.
             (
@@ -984,17 +1098,6 @@ impl Tools {
                 | Action::SpeakNotes,
                 Ok(_),
             ) => {}
-            // Obsah obrazovky a psaný text do záznamu nepatří.
-            (
-                Action::ReadScreen
-                | Action::ReadClipboard
-                | Action::Copy(_)
-                | Action::ReadAloud
-                | Action::Click(_)
-                | Action::Write { .. }
-                | Action::PressKey(_),
-                Ok(_),
-            ) => self.db.record(who, &self.screen_note(action)),
             (Action::Command { command, .. }, Ok(output)) => {
                 self.db.record(who, &format!("Příkaz {command}\n{output}"));
             }
@@ -1043,7 +1146,9 @@ impl Tools {
             Action::Click(Target::Named(name)) => format!("Kliknuto na „{name}“."),
             Action::Click(_) => "Kliknuto na obrazovce.".into(),
             Action::Write { .. } => "Napsán text do okna.".into(),
-            Action::PressKey(key) => format!("Klávesa v okně: {key:?}."),
+            Action::PressKey(key) | Action::KeyForClaude(key) => {
+                format!("Klávesa v okně: {key:?}.")
+            }
             Action::ReadClipboard => "Claude dostal text ze schránky.".into(),
             Action::Copy(_) => "Text dán do schránky.".into(),
             _ => "Přečtena obrazovka.".into(),
@@ -1056,6 +1161,7 @@ impl Tools {
             | Action::Note(_)
             | Action::Remind { .. }
             | Action::AddTask(_)
+            | Action::SetAddress(_)
             | Action::SetCity(_)
                 if self.db.is_anonymous() =>
             {
@@ -1128,21 +1234,26 @@ impl Tools {
                 "Máte to ve schránce.".into()
             }
             Action::ReadScreen => {
-                screen::check_app(&self.device.front_app()?, true)?;
-                self.look(true)?.listing()
+                self.check_window(&self.device.front_app()?, true)?;
+                self.look_for_claude()?.listing()
             }
-            Action::ReadAloud => match self.look(false)?.aloud() {
+            Action::ReadAloud => match self.look()?.aloud() {
                 text if text.is_empty() => "Žádný souvislý text tu nevidím.".into(),
                 text => text,
             },
             Action::Click(target) => {
+                let claude = matches!(target, Target::Number(_));
                 let (view, index) = match self.element(target, false) {
                     Ok(found) => found,
-                    Err(problem) => return Ok(problem),
+                    Err(problem) => {
+                        // Důvodem může být zakázané okno, to je potřeba říct.
+                        screen::check_app(&self.device.front_app()?, claude)?;
+                        return Ok(problem);
+                    }
                 };
-                screen::check_app(&view.app, matches!(target, Target::Number(_)))?;
+                self.check_view(&view, claude)?;
                 self.device.click(&view, index)?;
-                self.after_action(Some(target), &view.app)?
+                self.after_action(claude)?
             }
             Action::Write {
                 field,
@@ -1152,16 +1263,19 @@ impl Tools {
                 let claude = matches!(field, Some(Target::Number(_)));
                 let found = match field.as_ref().map(|t| self.element(t, true)).transpose() {
                     Ok(found) => found,
-                    Err(problem) => return Ok(problem),
+                    Err(problem) => {
+                        screen::check_app(&self.device.front_app()?, claude)?;
+                        return Ok(problem);
+                    }
                 };
-                let app = match &found {
-                    Some((view, _)) => view.app.clone(),
-                    None => self.device.front_app()?,
-                };
-                screen::check_app(&app, claude)?;
-                if let Some((view, index)) = &found
-                    && screen::is_private_field(&view.elements[*index])
-                {
+                match &found {
+                    Some((view, _)) => self.check_view(view, claude)?,
+                    None => self.check_window(&self.device.front_app()?, claude)?,
+                }
+                let private = found
+                    .as_ref()
+                    .is_some_and(|(view, i)| screen::is_private_field(&view.elements[*i]));
+                if private || screen::is_card_or_account(text) {
                     return Ok("Hesla a platební údaje vyplňte prosím sám.".into());
                 }
                 self.device
@@ -1170,14 +1284,19 @@ impl Tools {
                     self.device.press_key(PageKey::Enter)?;
                 }
                 match field {
-                    Some(target) => self.after_action(Some(target), &app)?,
+                    Some(_) => self.after_action(claude)?,
                     None => "Napsáno.".into(),
                 }
             }
             Action::PressKey(key) => {
-                screen::check_app(&self.device.front_app()?, false)?;
+                self.check_window(&self.device.front_app()?, false)?;
                 self.device.press_key(*key)?;
                 "Hotovo.".into()
+            }
+            Action::KeyForClaude(key) => {
+                self.check_window(&self.device.front_app()?, true)?;
+                self.device.press_key(*key)?;
+                self.after_action(true)?
             }
             Action::OpenFolder(name) => {
                 let (title, target) =
@@ -1416,13 +1535,15 @@ pub mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::day::Weather;
+    use crate::{day::Weather, screen::Element};
 
     #[derive(Clone, Default)]
     pub struct Fake(
         pub Arc<Mutex<Vec<String>>>,
         pub Arc<Mutex<View>>,
         pub Arc<Mutex<String>>,
+        /// Kde je kurzor.
+        pub Arc<Mutex<Option<Element>>>,
     );
 
     impl Fake {
@@ -1510,6 +1631,9 @@ pub mod tests {
             let field = field.map_or("", |(v, i)| v.elements[i].name.as_str());
             self.log(format!("write {field}: {text}"))
         }
+        fn focused(&self) -> Result<Element> {
+            self.3.lock().unwrap().clone().context("nic")
+        }
         fn press_key(&self, key: PageKey) -> Result<()> {
             self.log(format!("key {key:?}"))
         }
@@ -1548,6 +1672,107 @@ pub mod tests {
                 .to_vec(),
         );
         (tools, fake)
+    }
+
+    #[test]
+    fn old_view_is_never_clicked() {
+        let (tools, fake) = fake_tools("stary-pohled");
+        let pay = Action::Click(Target::Named("zaplatit objednávku".into()));
+        *fake.1.lock().unwrap() = screen::sample();
+        assert!(matches!(tools.rule(&pay, false), Rule::Firm(_)));
+        // Vepředu je teď správce hesel, pohled na obchod už neplatí.
+        fake.1.lock().unwrap().app = "keepass".into();
+        let _ = tools.rule(&pay, false);
+        *fake.1.lock().unwrap() = View {
+            app: "keepass".into(),
+            ..View::default()
+        };
+        assert!(tools.run(&pay).is_err());
+        assert!(fake.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn claude_stays_in_the_window_it_was_shown() {
+        let (tools, fake) = fake_tools("cizi-okno");
+        *fake.1.lock().unwrap() = screen::sample();
+        let mail = || View {
+            app: "outlook".into(),
+            ..screen::sample()
+        };
+        let click = Action::Click(Target::Number(4));
+        assert!(tools.run(&Action::ReadScreen).is_err());
+        tools.show_to_claude(Some("chrome".into()));
+        assert!(tools.run(&Action::ReadScreen).unwrap().contains("[4]"));
+        // Uživatel si mezitím nechá přečíst poštu, Claudova čísla tím neplatí pro ni.
+        *fake.1.lock().unwrap() = mail();
+        tools.run(&Action::ReadAloud).unwrap();
+        assert!(tools.run(&Action::ReadScreen).is_err());
+        assert!(tools.run(&Action::KeyForClaude(PageKey::Enter)).is_err());
+        assert!(tools.run(&click).is_err());
+        assert!(fake.0.lock().unwrap().is_empty());
+        assert!(!fake.0.lock().unwrap().iter().any(|a| a.starts_with("key")));
+        // Po kliknutí se objeví jiný program, jeho obsah Claude nedostane.
+        *fake.1.lock().unwrap() = screen::sample();
+        tools.run(&Action::ReadScreen).unwrap();
+        *fake.1.lock().unwrap() = mail();
+        assert!(!tools.after_action(true).unwrap().contains("[4]"));
+        // Do záznamu nejde nic z obsahu.
+        let log = tools.db.search("", None, 50).unwrap();
+        assert!(
+            !log.iter()
+                .any(|e| e.text.contains("košík") || e.text.contains("spotřebiče"))
+        );
+    }
+
+    #[test]
+    fn enter_cannot_pay_unasked() {
+        let (tools, fake) = fake_tools("enter");
+        let page = screen::sample();
+        let at = |name: &str| {
+            page.elements
+                .iter()
+                .find(|e| e.name.contains(name))
+                .cloned()
+        };
+        *fake.1.lock().unwrap() = page.clone();
+        let enter = Action::PressKey(PageKey::Enter);
+        *fake.3.lock().unwrap() = at("Zaplatit");
+        assert!(matches!(tools.rule(&enter, false), Rule::Firm(_)));
+        assert!(matches!(
+            tools.rule(&Action::KeyForClaude(PageKey::Enter), false),
+            Rule::Firm(_)
+        ));
+        *fake.3.lock().unwrap() = at("Hledat");
+        assert_eq!(tools.rule(&enter, false), Rule::Allow);
+        assert!(matches!(
+            tools.rule(&Action::KeyForClaude(PageKey::Enter), false),
+            Rule::Ask(_)
+        ));
+        // Neznámé místo na stránce s placením.
+        *fake.3.lock().unwrap() = None;
+        assert!(matches!(tools.rule(&enter, false), Rule::Firm(_)));
+        let card = Action::Write {
+            field: None,
+            text: "4111 1111 1111 1111".into(),
+            submit: false,
+        };
+        assert!(tools.run(&card).unwrap().contains("sám"));
+        assert!(fake.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn anonymous_timer_stays_anonymous() {
+        let (tools, _) = fake_tools("anonymni-casovac");
+        tools.db.store().set_anonymous(true);
+        tools.timers.set(1, "tajné").unwrap();
+        assert_eq!(
+            tools.run(&Action::SetAddress("Honzo".into())).unwrap(),
+            NOT_SAVED
+        );
+        tools.db.store().set_anonymous(false);
+        std::thread::sleep(Duration::from_millis(2100));
+        let due = tools.due();
+        assert!(due.len() == 1 && due[0].1, "{due:?}");
     }
 
     #[test]

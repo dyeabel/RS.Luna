@@ -37,10 +37,38 @@ pub fn job(text: &str, fresh: bool) -> Option<Job> {
     if words.len() > 25 || is_negated(text) {
         return None;
     }
-    let starts = |list: &[&str]| words.iter().any(|w| list.iter().any(|s| w.starts_with(s)));
+    // „Opravdu“ není „oprav“.
+    let starts = |list: &[&str]| {
+        words
+            .iter()
+            .any(|w| !w.starts_with("opravd") && list.iter().any(|s| w.starts_with(s)))
+    };
     let selection = starts(&["oznacen", "vibran"]);
     let named = selection || starts(&["schrank", "schranc", "zkopirov"]);
-    let bare = fresh && words.len() <= 6 && words.iter().any(|w| w == "to" || w == "tohle");
+    // Bez zmínky o schránce jen jasný rozkaz, „kdy mi to opraví“ schránku přepsat nesmí.
+    let order = words
+        .iter()
+        .find(|w| !w.starts_with("jarvis") && !["prosim", "muzes", "mi"].contains(&w.as_str()));
+    let bare = fresh
+        && words.len() <= 6
+        && words.iter().any(|w| w == "to" || w == "tohle")
+        && order.is_some_and(|w| {
+            [
+                "shrn",
+                "preloz",
+                "prelozit",
+                "oprav",
+                "opravit",
+                "uprav",
+                "prepis",
+                "zkrat",
+                "vilepsi",
+                "visvetli",
+                "visvetlit",
+                "shrnout",
+            ]
+            .contains(&w.as_str())
+        });
     if !named && !bare {
         return None;
     }
@@ -249,6 +277,13 @@ mod tests {
         assert_eq!(find("Přelož to do angličtiny", true), replace);
         assert_eq!(find("Přelož to do angličtiny", false), None);
         assert_eq!(find("Shrň to", true), say);
-        assert_eq!(find("Zesil to", true), None);
+        for text in [
+            "Zesil to",
+            "Je to opravdu pravda?",
+            "Kdy mi to opraví?",
+            "Opravdu mám text ve schránce?",
+        ] {
+            assert_eq!(find(text, true), None, "{text}");
+        }
     }
 }

@@ -62,7 +62,7 @@ impl Timers {
     }
 
     /// Vyjme časovače, které právě doběhly, a vrátí, co se má oznámit.
-    pub fn due(&self) -> Vec<String> {
+    pub fn due(&self) -> Vec<(String, bool)> {
         let mut done = Vec::new();
         let now = Now::local().stamp();
         let mut timers = self.list.lock().unwrap();
@@ -78,10 +78,8 @@ impl Timers {
                     )
                 };
                 let late = if now - t.ends > 60 { " už dávno" } else { "" };
-                done.push(format!(
-                    "Časovač na {}{late} skončil.{what}",
-                    spoken(t.seconds)
-                ));
+                let text = format!("Časovač na {}{late} skončil.{what}", spoken(t.seconds));
+                done.push((text, t.anonymous || self.db.is_anonymous()));
             }
             !ended
         });
@@ -166,7 +164,10 @@ mod tests {
         timers.list.lock().unwrap()[0].ends = Now::local().stamp();
         assert_eq!(
             timers.due(),
-            ["Časovač na 1 minutu skončil. Zadání bylo: vypnout troubu."]
+            [(
+                "Časovač na 1 minutu skončil. Zadání bylo: vypnout troubu.".to_string(),
+                false
+            )]
         );
         assert!(timers.due().is_empty());
         assert_eq!(timers.cancel(), "Časovač je zrušený.");

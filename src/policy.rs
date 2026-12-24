@@ -11,9 +11,9 @@
 use crate::{
     apps::App,
     matcher::normalize,
-    screen::{self, Element, Risk},
+    screen::{self, Element, Kind, Risk, View},
     shell,
-    tools::{Action, PageKey, Power, Target, Volume},
+    tools::{Action, Power, Target, Volume},
 };
 
 /// Hlasitější zvuk může ve sluchátkách poškodit sluch.
@@ -113,7 +113,7 @@ const RISKY_APPS: &[(&[&str], &str)] = &[
 ];
 
 /// Klikání a psaní na obrazovce podle toho, co je na prvku napsané.
-pub fn judge_screen(action: &Action, e: &Element) -> Rule {
+pub fn judge_screen(action: &Action, e: &Element, page: &View) -> Rule {
     let label = if e.name.trim().is_empty() {
         format!("{} bez názvu", e.kind.name())
     } else {
@@ -131,6 +131,11 @@ pub fn judge_screen(action: &Action, e: &Element) -> Rule {
                 _ => Rule::Allow,
             }
         }
+        Action::Write { submit: true, .. }
+            if matches!(judge_enter(Some(e), Some(page), false), Rule::Firm(_)) =>
+        {
+            judge_enter(Some(e), Some(page), false)
+        }
         Action::Write {
             field: Some(Target::Number(_)),
             text,
@@ -142,6 +147,31 @@ pub fn judge_screen(action: &Action, e: &Element) -> Rule {
         )),
         _ => Rule::Allow,
     }
+}
+
+/// Enter stiskne tlačítko, na kterém je kurzor, nebo odešle formulář kolem pole.
+pub fn judge_enter(focused: Option<&Element>, page: Option<&View>, claude: bool) -> Rule {
+    let field = focused.is_none_or(|e| !matches!(e.kind, Kind::Button | Kind::Link));
+    let search = focused.is_some_and(screen::is_search);
+    let risk = focused.map_or(Risk::None, |e| screen::risk(&e.name));
+    let shop = page.is_some_and(|p| {
+        p.elements
+            .iter()
+            .any(|e| e.kind == Kind::Button && e.enabled && screen::costs(&e.name))
+    });
+    let label = focused
+        .filter(|e| !field && !e.name.trim().is_empty())
+        .map(|e| format!(" na „{}“", screen::short(&e.name, 60)))
+        .unwrap_or_default();
+    if (!field && risk == Risk::Severe) || (field && !search && shop) {
+        return Rule::Firm(format!(
+            "Pozor, Enter{label} může něco zaplatit nebo smazat. Řekněte „potvrzuji“."
+        ));
+    }
+    if claude || (!field && risk == Risk::Commits) {
+        return Rule::Ask(format!("Mám stisknout Enter{label}?"));
+    }
+    Rule::Allow
 }
 
 pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
@@ -207,9 +237,8 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         Action::CancelReminders => Rule::Ask("Pozor, smažu všechny připomínky. Opravdu?".into()),
         // Text z webu mohl akci podstrčit.
         Action::Remind { text, .. } => ask_if(untrusted, format!("Mám připomenout: {text}?")),
+        Action::CancelTimers => ask_if(untrusted, "Mám zrušit časovače?".into()),
         Action::CancelReminder(text) => ask_if(untrusted, format!("Mám zrušit připomínku {text}?")),
-        // Enter může odeslat formulář, který vyplnil Claude.
-        Action::PressKey(PageKey::Enter) => ask_if(untrusted, "Mám stisknout Enter?".into()),
         Action::OpenUrl(url) => ask_if(untrusted, format!("Mám otevřít stránku {url}?")),
         // Adresa hledání by mohla vynést text z rozhovoru.
         Action::WebSearch(query) => ask_if(untrusted, format!("Mám na webu hledat: {query}?")),
@@ -237,10 +266,10 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::Click(_)
         | Action::Write { .. }
         | Action::PressKey(_)
+        | Action::KeyForClaude(_)
         | Action::Media(_)
         | Action::SystemStatus
         | Action::Timer { .. }
-        | Action::CancelTimers
         | Action::TimerStatus
         | Action::SpeakReminders
         | Action::SpeakTasks

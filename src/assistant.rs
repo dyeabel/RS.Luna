@@ -15,7 +15,7 @@ use tokio::{
 
 use crate::{
     alerts::{self, Alerts},
-    brain::{Brain, CONFIRM_TIMEOUT, Event, sentences},
+    brain::{self, Brain, CONFIRM_TIMEOUT, Event, sentences},
     clipboard::{self, Job, Outcome},
     clock::Now,
     db,
@@ -219,9 +219,9 @@ impl Assistant {
                         self.turn = None;
                         self.perform(local).await;
                     }
-                    Event::Approved(actions) => {
+                    Event::Finished(outcome) => {
                         self.turn = None;
-                        self.execute(actions).await;
+                        self.report(outcome);
                     }
                     Event::Refused { shown, spoken } => {
                         self.turn = None;
@@ -229,12 +229,12 @@ impl Assistant {
                         self.speak(spoken);
                     }
                     Event::Working(what) => self.hud.set(State::Working, what),
-                    Event::Confirm { question, firm, answer } => {
+                    Event::Confirm { shown, note, question, firm, answer } => {
                         self.waiting = Some(answer);
                         self.firm = firm;
                         self.say(&question);
-                        self.hud.set(State::Confirm, &question);
-                        self.question = question;
+                        self.hud.set(State::Confirm, &shown);
+                        self.question = note;
                     }
                 },
                 _ = tick.tick() => {
@@ -334,13 +334,17 @@ impl Assistant {
         let shown = self.hud.state();
         // Do nahrávání časovač nemluví, počká na jeho konec.
         if shown != State::Listening {
-            for notice in self.tools.due() {
-                self.tools.db.record("Jarvis", &notice);
+            for (notice, hidden) in self.tools.due() {
+                if !hidden {
+                    self.tools.db.record("Jarvis", &notice);
+                }
                 self.say(&notice);
                 self.hud.set(State::Done, &notice);
                 // Zůstane v centru oznámení, i když u počítače nikdo není.
                 #[cfg(all(windows, not(test)))]
-                crate::tray::notify(&notice);
+                if !hidden {
+                    crate::tray::notify(&notice);
+                }
             }
             if let Err(e) = self.tools.power_off_if_due() {
                 self.fail(&format!("{e:#}"));
@@ -716,8 +720,8 @@ impl Assistant {
                 };
                 self.finish(&said);
             }
-            Local::Do(action) => self.act(vec![action]).await,
-            Local::All(actions) => self.act(actions).await,
+            Local::Do(action) => self.act(vec![action]),
+            Local::All(actions) => self.act(actions),
         }
     }
 
@@ -764,84 +768,88 @@ impl Assistant {
         }
     }
 
-    /// Provede akce, na rizikové se nejdřív jednou zeptá.
-    async fn act(&mut self, actions: Vec<Action>) {
+    /// Provede akce, na rizikové se nejdřív jednou zeptá. Běží vedle hlavní smyčky, takže
+    /// ani pomalý internet nebo zamrzlé okno nezdrží klávesu, časovač a „ticho“.
+    fn act(&mut self, actions: Vec<Action>) {
         if let Some(asked) = self.correcting.take()
             && !learned::refers_back(&asked)
             && let Ok(true) = self.tools.learned.teach(&asked, actions.clone())
         {
             println!("Naučil jsem se: {asked}");
         }
-        let (tools, judged) = (Arc::clone(&self.tools), actions.clone());
-        let rules = tokio::task::spawn_blocking(move || {
-            judged
-                .iter()
-                .map(|a| tools.rule(a, false))
-                .collect::<Vec<_>>()
-        });
-        let Ok(rules) = rules.await else {
-            return self.fail("vnitřní chyba");
-        };
-        let firm = rules.iter().any(|r| matches!(r, Rule::Firm(_)));
-        let questions: Vec<String> = rules
-            .into_iter()
-            .filter_map(|r| match r {
-                Rule::Allow => None,
-                Rule::Ask(question) | Rule::Firm(question) => Some(question),
-            })
-            .collect();
-        if questions.is_empty() {
-            self.execute(actions).await;
-        } else {
-            self.ask_first(questions.join(" "), firm, actions);
-        }
-    }
-
-    /// Rizikovou akci provede, jen když uživatel po upozornění řekne „ano“.
-    fn ask_first(&mut self, question: String, firm: bool, actions: Vec<Action>) {
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
         self.said.clear();
+        let tools = Arc::clone(&self.tools);
         self.turn = Some(tokio::spawn(async move {
-            let (answer, reply) = oneshot::channel();
-            let _ = events.send(Event::Confirm {
-                question,
-                firm,
-                answer,
-            });
-            if let Ok(Ok(true)) = tokio::time::timeout(CONFIRM_TIMEOUT, reply).await {
-                let _ = events.send(Event::Approved(actions));
+            let (judge, judged) = (Arc::clone(&tools), actions.clone());
+            let rules = tokio::task::spawn_blocking(move || {
+                judged
+                    .iter()
+                    .map(|a| judge.rule(a, false))
+                    .collect::<Vec<_>>()
+            })
+            .await?;
+            let firm = rules.iter().any(|r| matches!(r, Rule::Firm(_)));
+            let (mut questions, mut notes) = (Vec::new(), Vec::new());
+            for (action, rule) in actions.iter().zip(rules) {
+                if let Rule::Ask(question) | Rule::Firm(question) = rule {
+                    notes.push(action.consent_note(&question));
+                    questions.push(question);
+                }
             }
+            if !questions.is_empty() {
+                let question = questions.join(" ");
+                let (answer, reply) = oneshot::channel();
+                let _ = events.send(Event::Confirm {
+                    shown: question.clone(),
+                    note: notes.join(" "),
+                    question,
+                    firm,
+                    answer,
+                });
+                // Rizikovou akci provede, jen když uživatel po upozornění souhlasí.
+                if !matches!(
+                    tokio::time::timeout(CONFIRM_TIMEOUT, reply).await,
+                    Ok(Ok(true))
+                ) {
+                    return Ok(());
+                }
+            }
+            let private = actions.iter().any(Action::is_on_screen);
+            let done = tokio::task::spawn_blocking(move || {
+                let mut said = Vec::new();
+                for action in &actions {
+                    match tools.run(action) {
+                        Ok(answer) => said.push(answer),
+                        // Další akce by mohly na nepovedené stavět.
+                        Err(e) => return (said, Some(format!("{e:#}"))),
+                    }
+                }
+                (said, None)
+            });
+            let (said, problem) = done.await?;
+            let _ = events.send(Event::Finished(brain::Outcome {
+                said: said.join(" "),
+                problem,
+                private,
+            }));
             Ok(())
         }));
     }
 
-    async fn execute(&mut self, actions: Vec<Action>) {
-        let tools = Arc::clone(&self.tools);
-        // Obsah okna uživatel Claudovi ukázat nedovolil.
-        let private = actions.contains(&Action::ReadAloud);
-        let done = tokio::task::spawn_blocking(move || {
-            let mut said = Vec::new();
-            for action in &actions {
-                match tools.run(action) {
-                    Ok(answer) => said.push(answer),
-                    // Další akce by mohly na nepovedené stavět.
-                    Err(e) => return (said, Some(format!("{e:#}"))),
-                }
+    /// Oznámí výsledek akcí. Zápis udělaly už nástroje.
+    fn report(&mut self, done: brain::Outcome) {
+        match done.problem {
+            // Obsah okna uživatel Claudovi ukázat nedovolil.
+            None if done.private => {
+                self.announce_as(&done.said, "(pracoval jsem v okně uživatele)".into());
             }
-            (said, None)
-        });
-        // Zápis udělaly už nástroje.
-        match done.await {
-            Ok((said, None)) if private => {
-                self.announce_as(&said.join(" "), "(přečetl jsem nahlas obsah okna)".into());
-            }
-            Ok((said, None)) => self.announce(&said.join(" ")),
-            Ok((said, Some(problem))) => {
+            None => self.announce(&done.said),
+            Some(problem) => {
                 self.fail(&problem);
-                self.speak(&format!("{} To se bohužel nepovedlo.", said.join(" ")));
+                self.speak(&format!("{} To se bohužel nepovedlo.", done.said));
             }
-            Err(_) => self.fail("vnitřní chyba"),
         }
     }
 

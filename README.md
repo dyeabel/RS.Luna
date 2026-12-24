@@ -264,7 +264,8 @@ Obojí je v místní databázi SQLite `data/jarvis.db` s fulltextovým hledání
 
 - Nezapisuje se, co říkáte, co Jarvis odpověděl ani co udělal. Neučí se z toho a na konci
   zapomene i samotný rozhovor.
-- „Zapamatuj si“, poznámky a nové připomínky odmítne. Časovač běží, ale restart nepřežije.
+- „Zapamatuj si“, poznámky a nové připomínky odmítne. Časovač běží, ale restart
+  nepřežije, a ani jeho zazvonění se nikam nezapíše. Oznámení Windows se neposílají.
 - Hlas s podrženou klávesou nahrává Jarvis sám, protože Hex by si větu nechal v historii.
 - Co už bylo uložené dřív, zůstává a Jarvis to dál používá.
 - Těžší otázky dál odcházejí Claudovi. Počítá se jen jejich cena.
@@ -284,9 +285,11 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | text ze schránky pro Clauda | zeptá se pokaždé |
 | obsah okna pro Clauda | zeptá se jednou za rozhovor a program; z prohlížeče jde jen stránka, ne adresa ani ostatní karty |
 | kliknutí na nákup, platbu, smazání | upozorní a čeká na slovo **„potvrzuji“** |
+| Enter na placení, nebo v poli na stránce, kde je tlačítko k placení | upozorní a čeká na slovo **„potvrzuji“**, ve vyhledávání ne |
 | kliknutí na odeslání, souhlas, přihlášení | Claude se zeptá; když tlačítko celým jménem řeknete vy, klikne hned |
 | psaní do stránky | Claude se zeptá, kromě hledání slov, která jste sám řekl |
-| hesla, karty, čísla účtů | nečte a nevyplňuje |
+| hesla, karty, čísla účtů, kódy z SMS | nečte a nevyplňuje, pozná je podle názvu pole i podle obsahu |
+| Claude mimo okno, které jste mu ukázal | neklikne, nenapíše ani nepřečte nic |
 | příkazová řádka, správci hesel, nastavení Windows | neovládá vůbec |
 | zavření aplikace | zeptá se a čeká na „ano“ |
 | příkaz PowerShellu, který jen čte | řekne, k čemu je, a čeká na „ano“ |

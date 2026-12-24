@@ -456,11 +456,20 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
 
 /// Slova povelu bez zdvořilostí a vaty: „dobře, tak mi ho prosím otevři znovu“.
 pub fn command_words(text: &str) -> Vec<String> {
-    let mut words = normalize(text);
-    words.retain(|w| !["jarvisi", "jarvis", "prosim", "te", "mi"].contains(&w.as_str()));
+    kept_words(text).into_iter().map(|(w, _)| w).collect()
+}
+
+/// Totéž i s pořadím slova v původní větě.
+fn kept_words(text: &str) -> Vec<(String, usize)> {
+    let mut words: Vec<(String, usize)> = text
+        .split_whitespace()
+        .enumerate()
+        .flat_map(|(i, raw)| normalize(raw).into_iter().map(move |w| (w, i)))
+        .collect();
+    words.retain(|(w, _)| !["jarvisi", "jarvis", "prosim", "te", "mi"].contains(&w.as_str()));
     let lead = words
         .iter()
-        .take_while(|w| {
+        .take_while(|(w, _)| {
             [
                 "dobre", "dobra", "tak", "hele", "no", "jo", "ano", "ok", "a", "jeste", "ted",
                 "hned", "muzes", "muzete", "mohl", "mohla", "bis",
@@ -469,7 +478,7 @@ pub fn command_words(text: &str) -> Vec<String> {
         })
         .count();
     words.drain(..lead);
-    while words.last().is_some_and(|w| {
+    while words.last().is_some_and(|(w, _)| {
         [
             "znovu", "opet", "zase", "hned", "ted", "jeste", "jednou", "uz",
         ]
@@ -751,10 +760,12 @@ fn errands(text: &str) -> Option<Local> {
         .iter()
         .find_map(|w| rest.strip_prefix(w))
     {
-        return Some(Local::Do(Action::AddTask(original(
-            text,
-            count(what.into()),
-        ))));
+        let task = original(text, count(what.into()), true);
+        let polite = [" prosím", " Jarvisi"]
+            .iter()
+            .find_map(|p| task.strip_suffix(p));
+        let task = tidy(&[polite.unwrap_or(&task)]);
+        return Some(Local::Do(Action::AddTask(task)));
     }
     if let Some(rest) = after_verb(
         text,
@@ -762,30 +773,58 @@ fn errands(text: &str) -> Option<Local> {
         &["ukol", "jsem", "uz", "si"],
     ) && !rest.is_empty()
     {
-        return Some(Local::Do(Action::TaskDone(original(text, count(rest)))));
+        return Some(Local::Do(Action::TaskDone(original(
+            text,
+            count(rest),
+            false,
+        ))));
     }
     let words = normalize(text);
-    for start in [&["oslovuj", "me"][..], &["rikej", "mi"]] {
-        if let Some(name) =
-            words.strip_prefix(&start.iter().map(|w| w.to_string()).collect::<Vec<_>>()[..])
-            && (1..=3).contains(&name.len())
-        {
-            return Some(Local::Do(Action::SetAddress(original(text, name.len()))));
-        }
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    // Čísla a pomlčky by posunuly pořadí slov.
+    if words.len() != raw.len() {
+        return None;
     }
-    let city = words.strip_prefix(&["moje", "mesto", "je"].map(String::from)[..])?;
-    (1..=4)
-        .contains(&city.len())
-        .then(|| Local::Do(Action::SetCity(original(text, city.len()))))
+    let after = |start: &[&str]| {
+        (words.len() > start.len() && start.iter().zip(&words).all(|(s, w)| s == w))
+            .then(|| &raw[start.len()..])
+    };
+    if let Some(name) = after(&["oslovuj", "me"]).filter(|n| n.len() <= 3) {
+        return Some(Local::Do(Action::SetAddress(tidy(name))));
+    }
+    // „Říkej mi vtipy“ není oslovení, jméno pozná velké písmeno.
+    if let Some(name) = after(&["rikej", "mi"]).filter(|n| n.len() <= 2)
+        && (name[0].starts_with(char::is_uppercase)
+            || [
+                "pane", "sefe", "mistre", "kapitane", "doktore", "pani", "slecno",
+            ]
+            .contains(&words[2].as_str()))
+    {
+        return Some(Local::Do(Action::SetAddress(tidy(name))));
+    }
+    let city = after(&["moje", "mesto", "je"]).filter(|c| c.len() <= 4)?;
+    Some(Local::Do(Action::SetCity(tidy(city))))
 }
 
-/// Konec věty od slova `from` v původním znění, s háčky a velkými písmeny.
-fn original(text: &str, last: usize) -> String {
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let words = &words[words.len().saturating_sub(last)..];
+/// Posledních `last` slov povelu v původním znění, s háčky, velkými písmeny i slovy, která
+/// [`command_words`] vynechává: „přidej úkol koupit mi mléko“. `whole` = až do konce věty.
+fn original(text: &str, last: usize, whole: bool) -> String {
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    let kept = kept_words(text);
+    let Some(&(_, from)) = kept.get(kept.len().saturating_sub(last)) else {
+        return String::new();
+    };
+    let to = match kept.last() {
+        Some((_, end)) if !whole => end + 1,
+        _ => raw.len(),
+    };
+    tidy(&raw[from..to])
+}
+
+fn tidy(words: &[&str]) -> String {
     words
         .join(" ")
-        .trim_end_matches(['.', '!', '?'])
+        .trim_end_matches(['.', '!', '?', ',', ' '])
         .to_string()
 }
 
@@ -825,7 +864,34 @@ fn on_screen(text: &str, tools: &Tools) -> Option<Local> {
             ],
         ),
     ] {
-        if words.len() <= 6 && phrases.iter().any(|p| joined.ends_with(p)) {
+        // „Kurz spadl úplně dolů“ není povel k posunutí.
+        let goes = words.first().is_some_and(|w| {
+            [
+                "jdi",
+                "jed",
+                "sjed",
+                "vijed",
+                "najed",
+                "posun",
+                "presun",
+                "vrat",
+                "prejdi",
+                "skoc",
+                "dej",
+                "skroluj",
+                "scrolluj",
+                "roluj",
+                "obnov",
+                "nacti",
+                "aktualizuj",
+            ]
+            .contains(&w.as_str())
+        });
+        if words.len() <= 6
+            && phrases
+                .iter()
+                .any(|p| joined == *p || (goes && joined.ends_with(p)))
+        {
             return key(key_name);
         }
     }
@@ -899,7 +965,7 @@ fn on_screen(text: &str, tools: &Tools) -> Option<Local> {
             return None;
         }
         return Some(Local::Do(Action::Click(Target::Named(original(
-            text, count,
+            text, count, false,
         )))));
     }
     if [
@@ -948,12 +1014,12 @@ fn on_screen(text: &str, tools: &Tools) -> Option<Local> {
     if rest.len() <= tail {
         return None;
     }
-    let mut said = original(text, rest.len());
+    let mut said = original(text, rest.len(), true);
     if submit {
-        let kept: Vec<&str> = said.split_whitespace().collect();
-        said = kept[..kept.len() - tail].join(" ");
+        // Bez závěrečného „a odešli“.
+        let end = original(text, tail, true);
+        said = tidy(&[said.strip_suffix(&end).unwrap_or(&said)]);
     }
-    let said = said.trim_end_matches([',', ' ']).to_string();
     Some(Local::Do(Action::Write {
         field,
         text: said,
@@ -1165,6 +1231,39 @@ mod tests {
         );
         run("Neoslovuj mě.");
         assert_eq!(tools.db.store().get().osloveni, "");
+        // Slova „mi“, „hned“ a „prosím“ se z obsahu neztratí.
+        assert!(run("Přidej úkol koupit mi mléko hned, prosím.").contains("koupit mi mléko hned."));
+        let write = |text: &str, submit| {
+            Some(Local::Do(Action::Write {
+                field: None,
+                text: text.into(),
+                submit,
+            }))
+        };
+        assert_eq!(
+            find("Napiš sem pošli mi tu fakturu ještě jednou.", &tools),
+            write("pošli mi tu fakturu ještě jednou", false)
+        );
+        assert_eq!(
+            find("Prosím napiš sem přijdu hned a odešli.", &tools),
+            write("přijdu hned", true)
+        );
+        assert_eq!(
+            find("Klikni na Odeslat, prosím.", &tools),
+            Some(Local::Do(Action::Click(Target::Named("Odeslat".into()))))
+        );
+        assert_eq!(
+            find("Říkej mi Honzo", &tools),
+            Some(Local::Do(Action::SetAddress("Honzo".into())))
+        );
+        for text in [
+            "Říkej mi vtipy",
+            "Říkej mi, co děláš",
+            "Kurz spadl úplně dolů",
+            "Jaká byla předchozí stránka",
+        ] {
+            assert_eq!(find(text, &tools), None, "{text}");
+        }
         tools.memory.remember("Pes je Rex", &[]).unwrap();
         assert_eq!(
             find("To si nepamatuj.", &tools),

@@ -39,7 +39,7 @@ const LOOSE: &[&str] = &[
 ];
 
 const VERBS: &[Verb] = &[
-    verb(&["open", "oupn"], "otevři"),
+    verb(&["open", "oupn", "opn"], "otevři"),
     verb(&["close", "clos", "klouz"], "zavři"),
     verb(&["quit", "kvit", "kill", "kil"], "ukonči"),
     verb(&["launch", "lonc", "start"], "spusť"),
@@ -47,7 +47,7 @@ const VERBS: &[Verb] = &[
     verb(&["scroll", "scrol", "skroll", "skrol"], "posuň"),
     verb(&["click", "klik"], "klikni na"),
     verb(&["search", "serc", "sercn"], "vyhledej"),
-    verb(&["cancel", "kencl", "kencel"], "zruš"),
+    verb(&["cancel", "kencl", "kencel", "kancel"], "zruš"),
     verb(&["minimiz", "minimajz", "minimaliz"], "minimalizuj"),
     verb(&["maximiz", "maximajz", "maximaliz"], "maximalizuj"),
     Verb {
@@ -139,7 +139,7 @@ const PHRASES: &[(&str, &str)] = &[
 /// Předměty povelů. Překládají se jen za slovesem, které něco dělá s počítačem.
 const NOUNS: &[(&[&str], &str)] = &[
     (&["the"], ""),
-    (&["computer", "komp", "comp", "pisicko"], "počítač"),
+    (&["computer", "komp", "komb", "comp", "pisicko"], "počítač"),
     (&["volume", "volium", "voljum"], "hlasitost"),
     (&["timer", "timeru", "tajmr"], "časovač"),
     (&["timers", "timeri", "tajmri"], "časovače"),
@@ -176,7 +176,9 @@ fn is_form(word: &str, stem: &str) -> bool {
     word.strip_prefix(stem).is_some_and(|end| {
         [
             "", "i", "e", "n", "ni", "ne", "nu", "nout", "nul", "nete", "nite", "nito", "nio",
-            "uj", "ujte", "ovat", "noul",
+            "uj", "ujte", "ovat",
+            "noul", // Polské koncovky z přepisu řeči: „kancelnie“, „lokniemy“
+            "nie", "nij", "niemi", "ij",
         ]
         .contains(&end)
     })
@@ -341,6 +343,10 @@ mod tests {
             ("Miutnio.", "ztlum zvuk."),
             ("Refreshní stránku.", "obnov stránku."),
             ("Skrolně dolů.", "posuň dolů."),
+            ("Kancelnie ten timer.", "zruš ten časovač."),
+            ("Lokniemy komb.", "zamkni počítač."),
+            ("Квітни Spotify", "ukonči Spotify"),
+            ("Opni nový tab.", "otevři nový tab."),
             ("shut down the computer", "vypni počítač"),
             ("Prosím tě, lockni mi komp", "Prosím tě, zamkni počítač"),
             ("nastav volume na třicet", "nastav hlasitost na třicet"),

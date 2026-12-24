@@ -95,15 +95,14 @@ může dopadnout jinak.
 | Sada | Před úpravou, 12B | Po úpravě, 12B | Po úpravě, E4B |
 |---|---|---|---|
 | ladicí, napsané (60) | 52 | 60 | 60 |
-| ladicí, přepisy řeči (53) | 40 | 49 | 49 |
-| kontrolní, napsané (45) | 33 | 42, po druhé úpravě 45 | 45 |
-| kontrolní, přepisy řeči (40) | 26 | 31, po druhé úpravě 34 | 33 |
+| ladicí, přepisy řeči (88) | 66 | 80 | 78 |
+| kontrolní, napsané (45) | 33 | 45 | 45 |
+| kontrolní, přepisy řeči (65) | 38 | 51 | 49 |
 
-Nezkreslený odhad pro nové věty je první měření kontrolní sady, tedy 73 z 85. Druhá úprava
-už vycházela z jejích chyb. U ladicí sady před úpravou dvě věty selhaly jen proto, že se
-model teprve načítal.
-Zbylé chyby jsou skoro všechny přepisy, ve kterých se slovo úplně ztratilo („Otevři Skott“
-místo „Otevři VS Code“).
+Poslední úpravy už vycházely i z chyb kontrolní sady. Nezkreslený odhad pro nové věty dávají
+jen měření, která jim předcházela: 71 → 87 ze 110, z toho napsané 33 → 42 ze 45.
+Zbylé chyby jsou skoro všechny přepisy, ve kterých se slovo úplně ztratilo („Přepni zpátky
+do vodu“ místo „do Wordu“).
 
 ```powershell
 python mereni/namluv.py target/release/jarvis.exe data <pracovni-slozka> mereni/cestina-kontrola.tsv

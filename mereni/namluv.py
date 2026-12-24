@@ -2,11 +2,13 @@
 
 python mereni/namluv.py <jarvis.exe> <slozka-data> <pracovni-slozka> <cestina-*.tsv> [další sady]
 """
-import concurrent.futures, os, pathlib, re, subprocess, sys
+import concurrent.futures, os, pathlib, re, subprocess, sys, threading
 
 VOICES = ("M5", "F4")
 jarvis, data, work, *files = sys.argv[1:]
 jarvis, work = str(pathlib.Path(jarvis).resolve()), pathlib.Path(work)
+# Hex přepisuje jen jednu nahrávku najednou, další odmítne.
+one_at_a_time = threading.Lock()
 hexapp = os.environ["APPDATA"] + "/hex/bin/hex.com"
 settings = (pathlib.Path(data) / "nastaveni.toml").read_text("utf8")
 for voice in VOICES:
@@ -19,8 +21,14 @@ def heard(job):
     text, voice, name = job
     wav = work / f"{name}-{voice}.wav"
     subprocess.run([jarvis, "hlas", text, str(wav), "--data", str(work / f"hlas-{voice}")], check=True, capture_output=True)
-    out = subprocess.run([hexapp, "transcribe", "--language", "cs", str(wav)], check=True, capture_output=True)
+    with one_at_a_time:
+        out = subprocess.run([hexapp, "transcribe", "--language", "cs", str(wav)], capture_output=True)
     wav.unlink()
+    problem = out.stderr.decode("utf8", "replace").strip()
+    if out.returncode and "no speech" not in problem:
+        raise RuntimeError(f"{text}: {problem}")
+    if out.returncode:
+        print(f"! „{text}“ ({voice}): Hex žádnou řeč neslyšel")
     return out.stdout.decode("utf8", "replace").strip()
 
 

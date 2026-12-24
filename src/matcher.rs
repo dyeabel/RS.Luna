@@ -69,9 +69,11 @@ pub fn normalize(text: &str) -> Vec<String> {
             'ť' => 't',
             'ú' | 'ů' | 'ü' => 'u',
             'ž' | 'ź' | 'ż' => 'z',
+            'а'..='я' | 'є' | 'і' | 'ї' | 'ґ' => from_cyrillic(c),
             c if c.is_alphanumeric() => c,
             _ => ' ',
         })
+        .filter(|c| *c != '-')
         .collect();
     cleaned
         .split_whitespace()
@@ -110,6 +112,18 @@ pub fn normalize(text: &str) -> Vec<String> {
             .to_string()
         })
         .collect()
+}
+
+/// Přepis řeči občas české nebo anglické slovo napíše azbukou: „квітни“ je „quitni“.
+fn from_cyrillic(c: char) -> char {
+    // Pomlčka stojí za znaky, které se nečtou.
+    const LATIN: &str = "abvhdezzijklmnoprstufcccss-i-eua";
+    match c {
+        'є' => 'e',
+        'і' | 'ї' => 'i',
+        'ґ' => 'g',
+        c => LATIN.chars().nth(c as usize - 'а' as usize).unwrap_or(c),
+    }
 }
 
 pub(crate) fn is_label(token: &str) -> bool {

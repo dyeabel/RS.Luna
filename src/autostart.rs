@@ -50,6 +50,38 @@ fn is_set(key: &str, name: &str) -> bool {
     }
 }
 
+/// Prohlížeč, ve kterém Windows otevírají odkazy, názvem z nabídky Start.
+pub fn default_browser() -> Option<&'static str> {
+    let key = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice";
+    let mut text = [0u16; 128];
+    let mut bytes = size_of_val(&text) as u32;
+    // SAFETY: názvy jsou ukončené nulou a zapíše se nejvýš velikost pole.
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide("ProgId").as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            text.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    let length = (bytes as usize / 2).saturating_sub(1);
+    let id = String::from_utf16_lossy(text.get(..length).filter(|_| code == 0)?);
+    [
+        ("Brave", "Brave"),
+        ("Chrome", "Google Chrome"),
+        ("MSEdge", "Microsoft Edge"),
+        ("Firefox", "Firefox"),
+        ("Opera", "Opera"),
+        ("Vivaldi", "Vivaldi"),
+    ]
+    .into_iter()
+    .find(|(start, _)| id.starts_with(start))
+    .map(|(_, name)| name)
+}
+
 pub fn set(command: Option<&str>) -> Result<()> {
     write(KEY, NAME, command)
 }
@@ -96,6 +128,12 @@ pub fn is_first() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "vypíše výchozí prohlížeč tohoto počítače"]
+    fn browser_is_known() {
+        println!("prohlížeč: {:?}", default_browser().unwrap());
+    }
 
     #[test]
     fn registry_round_trip() {

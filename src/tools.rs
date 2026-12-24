@@ -1063,7 +1063,13 @@ impl Tools {
         self.load_apps();
         let real = self.learned.real_name(name);
         let name = real.as_deref().unwrap_or(name);
-        apps::find(self.apps.get().map(Vec::as_slice).unwrap_or_default(), name)
+        let apps = self.apps.get().map(Vec::as_slice).unwrap_or_default();
+        apps::find(apps, name).or_else(|e| {
+            let browser = apps::is_browser_word(name)
+                .then(|| self.device.default_browser())
+                .flatten();
+            browser.and_then(|b| apps::find(apps, b).ok()).ok_or(e)
+        })
     }
 
     /// Co na akci říkají pravidla v [`policy`]. Posuzuje se aplikace, která se opravdu otevře.
@@ -2076,6 +2082,9 @@ pub mod tests {
             self.log(format!("browser {page:?}"))?;
             *self.2.lock().unwrap() = "chrome".into();
             Ok(page != Some("Neotevřená"))
+        }
+        fn default_browser(&self) -> Option<&'static str> {
+            Some("Google Chrome")
         }
         fn step_aside(&self) -> Result<()> {
             Ok(())

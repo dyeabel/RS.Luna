@@ -1233,6 +1233,19 @@ mod tests {
     use crate::{dialog::Reply, tools::tests::fake_tools};
 
     #[test]
+    fn browser_is_the_default_one() {
+        let (tools, _) = fake_tools("prohlizec");
+        let chrome = || "Google Chrome".to_string();
+        for (text, action) in [
+            ("otevři prohlížeč", Action::OpenApp(chrome())),
+            ("otevři webový prohlížeč", Action::OpenApp(chrome())),
+            ("zavři prohlížeč", Action::CloseApp(chrome())),
+        ] {
+            assert_eq!(find(text, &tools), Some(Local::Do(action)), "{text}");
+        }
+    }
+
+    #[test]
     fn phone_is_paired_only_by_a_clear_command() {
         let (tools, _) = fake_tools("parovani");
         for text in ["Spáruj telefon.", "připoj můj mobil", "přidej nový telefon"] {

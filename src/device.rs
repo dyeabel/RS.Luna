@@ -43,6 +43,8 @@ pub trait Device: Send + Sync {
     fn view(&self, settle: bool) -> Result<View>;
     /// Dá dopředu prohlížeč, případně i kartu s danou stránkou. `false`, když otevřená není.
     fn browser(&self, page: Option<&str>) -> Result<bool>;
+    /// Výchozí prohlížeč názvem z nabídky Start.
+    fn default_browser(&self) -> Option<&'static str>;
     /// Když je vepředu okno, ve kterém Jarvis běží, dá dopředu to pod ním.
     fn step_aside(&self) -> Result<()>;
     fn click(&self, view: &View, index: usize) -> Result<()>;
@@ -273,6 +275,10 @@ mod win {
 
         fn browser(&self, page: Option<&str>) -> Result<bool> {
             crate::uia::browser(page)
+        }
+
+        fn default_browser(&self) -> Option<&'static str> {
+            crate::autostart::default_browser()
         }
 
         fn step_aside(&self) -> Result<()> {

@@ -86,6 +86,16 @@ const CZECH: &[(&str, &str)] = &[
     ("klávesnice na obrazovce", "On-Screen Keyboard"),
 ];
 
+/// „Prohlížeč“, „webový prohlížeč“. Který to je, vědí Windows.
+pub fn is_browser_word(name: &str) -> bool {
+    let words = normalize(name);
+    matches!(
+        words.iter().map(String::as_str).collect::<Vec<_>>()[..],
+        [w] | ["vebovi" | "vebovou" | "vebovem" | "internetovi" | "internetovem" | "muj", w]
+            if w.starts_with("prohlizec") || w == "brovser"
+    )
+}
+
 /// Anglický název programu z Windows: „správce úloh“ → „Task Manager“.
 pub fn english(name: &str) -> Option<&'static str> {
     let said = normalize(name);

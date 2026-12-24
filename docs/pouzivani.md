@@ -7,11 +7,11 @@ Jak s Jarvisem mluvit a co všechno mu můžete říct.
 ## Oslovení „Jarvisi“
 
 Jarvis poslouchá výchozí mikrofon Windows. Co řeknete, přepíše Hex na tomto
-počítači. Věta mimo rozhovor se hned zahodí, nikam se neposílá ani neukládá.
+počítači. Místo „Jarvisi“ stačí i „Jarve“ nebo „Jarvíku“, na začátku i na konci věty. Věta mimo rozhovor se hned zahodí, nikam se neposílá ani neukládá.
 
 - **Rozhovor** začne oslovením a dál už jméno říkat nemusíte. Skončí po 30 s
-  ticha, slovy „dost“, „stačí“ nebo „to je vše“, nejpozději 10 minut po
-  posledním oslovení. Že trvá, ukazuje jasný zelený kroužek v rohu.
+  ticha, slovy „dost“, „stačí“, „pšt“, „už nic“, „to je vše“, „nech toho“, „ticho“ nebo
+  „přestaň“, nejpozději 10 minut po posledním oslovení. Že trvá, ukazuje jasný zelený kroužek v rohu.
 - **V rozhovoru bere cokoli, co mikrofon zachytí**, i řeč jiných lidí nebo
   televizi. Dobu ticha změníte nebo rozhovor vypnete v nastavení
   (`rozhovor_sekund`). Ve hře s profilem je oslovení potřeba vždy.

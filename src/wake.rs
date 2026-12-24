@@ -163,46 +163,133 @@ impl Talk {
     }
 }
 
-/// „Dost“, „stačí“, „to je vše, děkuji“: konec rozhovoru.
+/// „Dost“, „stačí“, „pšt“, „už nic“, „to je vše, děkuji“: konec rozhovoru.
 pub fn is_goodbye(text: &str) -> bool {
+    const POLITE: &[&str] = &[
+        "jarvisi", "jarvis", "jarvise", "dekuji", "dekuju", "diki", "dik", "prosim", "uz", "tak",
+        "ok", "okej", "dobre", "dobra", "no", "a", "ti", "te", "vam", "pro", "dnesek", "dnes",
+        "zatim", "prozatim", "ted", "moc", "jo", "jasne", "super", "fajn", "hele", "uplne",
+        "bohate", "ne",
+    ];
     let words = normalize(text);
     let core: Vec<&str> = words
         .iter()
         .map(String::as_str)
-        .filter(|w| {
-            ![
-                "jarvisi", "jarvis", "jarvise", "dekuji", "dekuju", "diki", "dik", "prosim", "uz",
-                "tak", "ok", "dobre", "dobra", "no", "a", "ti", "te", "pro", "dnesek", "zatim",
-                "moc",
-            ]
-            .contains(w)
-        })
+        .filter(|w| !POLITE.contains(w))
         .collect();
+    let core = core.join(" ");
+    // Samotné „nic“ může být odpověď na otázku, „už nic“ a „ne, nic“ rozhovor končí.
+    if ["nic", "nic vic"].contains(&core.as_str()) {
+        return words.len() > 1;
+    }
     [
         "dost",
+        "to je dost",
         "staci",
         "to staci",
+        "to mi staci",
+        "staci mi to",
+        "tohle staci",
         "to bi stacilo",
         "stacilo",
         "to je vse",
         "to je vsechno",
         "to bude vse",
+        "to bude vsechno",
+        "to bi bilo vse",
+        "to bi bilo vsechno",
         "to je ode me vse",
+        "to je ode me vsechno",
         "vse",
+        "nic dalsiho",
+        "nic nepotrebuji",
+        "nic nepotrebuju",
+        "nepotrebuji nic",
+        "nepotrebuju nic",
+        "nic nechci",
+        "nechci nic",
         "konec",
+        "koncime",
         "konec rozhovoru",
         "ukonci rozhovor",
+        "konec poslouchani",
+        "konec nahravani",
+        "ukonci poslouchani",
+        "ukonci nahravani",
+        "prestan",
         "prestan poslouchat",
-        "neposlouchej",
+        "prestan nahravat",
         "muzes prestat poslouchat",
-        "nic nepotrebuji",
-        "nic dalsiho",
+        "neposlouchej",
+        "neposlouchej me",
+        "nenahravej",
+        "nech toho",
+        "nechme toho",
+        "nech to bit",
+        "ticho",
+        "klid",
+        "mlc",
+        "zmlkni",
+        "bud zticha",
+        "bud ticho",
         "na shledanou",
         "nashledanou",
         "sbohem",
         "dobrou noc",
     ]
-    .contains(&core.join(" ").as_str())
+    .contains(&core.as_str())
+        || is_garbled_goodbye(text)
+}
+
+/// Krátké slovo bez souvislostí Hex komolí: „stačí“ píše i „Сточи“, „už nic“ jako „Ушниц“
+/// nebo „Ušnec“ a „pšt“ jako „Psh“.
+fn is_garbled_goodbye(text: &str) -> bool {
+    if text.split_whitespace().count() > 2 {
+        return false;
+    }
+    let sound = fold(&normalize(text).concat());
+    if [
+        "ps", "pst", "psh", "psht", "psit", "sh", "sht", "bisht", "bischt", "usnic", "uznit",
+    ]
+    .contains(&sound.as_str())
+    {
+        return true;
+    }
+    // Azbukou mluví jen přepis, smí se tedy lišit víc než slovo napsané česky.
+    text.chars().any(|c| matches!(c, 'а'..='я' | 'А'..='Я'))
+        && ["staci", "stoci", "dost", "usnic", "konic", "ticho"]
+            .iter()
+            .any(|w| strsim::osa_distance(&sound, w) <= 1)
+}
+
+/// Celá promluva jen syčí jako „pšt“ nebo „ššš“. Přepis z ní většinou neudělá nic.
+fn is_hiss(speech: &[f32], rate: u32) -> bool {
+    const SOUND: std::ops::RangeInclusive<f32> = 2000.0..=9000.0;
+    let frames: Vec<(f32, f32)> = speech
+        .chunks_exact((rate as f32 * FRAME) as usize)
+        .map(|f| {
+            let crossings = f
+                .windows(2)
+                .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
+                .count();
+            (loudness(f), crossings as f32 / 2.0 / FRAME)
+        })
+        .collect();
+    let peak = frames.iter().map(|f| f.0).fold(0.0, f32::max);
+    let is_loud = |f: &(f32, f32)| f.0 > peak * 0.25;
+    let (Some(first), Some(last)) = (
+        frames.iter().position(is_loud),
+        frames.iter().rposition(is_loud),
+    ) else {
+        return false;
+    };
+    let loud = frames.iter().filter(|f| is_loud(f)).count();
+    let hissing = frames
+        .iter()
+        .filter(|f| is_loud(f) && SOUND.contains(&f.1))
+        .count();
+    // Psaní na klávesnici syčí taky, ale s mezerami.
+    (5..=50).contains(&loud) && last - first < loud + 3 && hissing * 5 >= loud * 4
 }
 
 /// Samotné citoslovce během rozhovoru není požadavek.
@@ -533,7 +620,8 @@ impl Segmenter {
     pub fn cut(&mut self) -> Option<Vec<f32>> {
         self.active = false;
         let speech = std::mem::take(&mut self.speech);
-        (self.loud >= SHORTEST).then_some(speech)
+        // „Pšt“ je kratší než jiná slova.
+        (self.loud >= SHORTEST || is_hiss(&speech, self.rate as u32)).then_some(speech)
     }
 
     pub fn is_active(&self) -> bool {
@@ -608,16 +696,22 @@ fn letters(word: &str) -> String {
     } else {
         latin
     };
-    let mut out = String::new();
-    for c in plain.chars() {
-        let c = if matches!(c, 'e' | 'y') { 'i' } else { c };
-        if !out.ends_with(c) {
-            out.push(c);
-        }
-    }
+    let out = fold(&plain);
     for (from, to) in [("ia", "ja"), ("dza", "ja"), ("dja", "ja"), ("za", "ja")] {
         if let Some(rest) = out.strip_prefix(from) {
             return format!("{to}{rest}");
+        }
+    }
+    out
+}
+
+/// Hlásky, které přepis plete, a zdvojená písmena splynou.
+fn fold(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        let c = if matches!(c, 'e' | 'y') { 'i' } else { c };
+        if !out.ends_with(c) {
+            out.push(c);
         }
     }
     out
@@ -633,6 +727,10 @@ fn distance(letters: &str) -> Option<usize> {
         .unwrap_or(letters);
     if !name.starts_with(['j', 'a', 'g', 'c']) {
         return None;
+    }
+    // „Jarve“, „Yarbe“: takhle krátké jméno musí sedět přesně, jinak by jím bylo i „jarní“.
+    if ["jarvi", "jarbi"].contains(&name) {
+        return Some(0);
     }
     // „Jarvise“ a „Jarvisy“ zní po úpravě jako „jarvisi“.
     [
@@ -696,9 +794,12 @@ fn after_name(sentence: &str) -> Option<String> {
                 return None;
             }
             let distance = distance(&letters(&joined))?;
-            // „Zarvi to sem“: se Z na začátku musí zbytek jména sedět přesně.
-            (distance == 0 || !joined.to_lowercase().starts_with(['z', 'ž']))
-                .then_some((distance, n))
+            // „Zarvi to sem“: se Z na začátku musí zbytek jména sedět přesně a být celý.
+            let joined = joined.to_lowercase();
+            let short = fold(&normalize(&joined).concat()) == "zarvi"
+                && !joined.starts_with("žárv")
+                && !joined.starts_with("žarve");
+            (distance == 0 && !short || !joined.starts_with(['z', 'ž'])).then_some((distance, n))
         })
         .min_by_key(|(d, n)| (*d, 3 - n));
     let Some((_, length)) = found else {
@@ -943,6 +1044,12 @@ where
             // Rozdělanou větu uživatel dopoví s klávesou.
             self.thought = None;
             return None;
+        }
+        // Na otázku o svolení se odpovídá slovy.
+        let listening = self.ear.is_open() || self.called.is_some() || self.thought.is_some();
+        let asking = self.ear.0.asking.load(Ordering::Relaxed);
+        if is_hiss(speech, self.segments.rate as u32) {
+            return (listening && !echo && !asking).then(|| ("Pšt.".into(), false));
         }
         let text = (self.write)(speech)?;
         if let Some(rest) = addressed(&text) {
@@ -1194,6 +1301,14 @@ mod tests {
             ("Hei, Jarvisist lum Zwuk", "stlum Zwuk"),
             ("Bylo to fajn. Jarvisi, ztlum zvuk.", "ztlum zvuk"),
             ("Kolik je hodin, Jarvisi?", "Kolik je hodin"),
+            ("Jarve.", ""),
+            ("Jarve, zesil.", "zesil"),
+            ("Hej Jarvé, zesil.", "zesil"),
+            ("Žárve, zesil.", "zesil"),
+            ("Yarbe.", ""),
+            ("Jarvíku, zesil.", "zesil"),
+            ("Kolik je hodin Jarve?", "Kolik je hodin"),
+            ("To je všechno, Jarvé.", "To je všechno"),
         ] {
             assert_eq!(addressed(text).as_deref(), Some(rest), "{text}");
         }
@@ -1219,6 +1334,11 @@ mod tests {
             "Prosím tě, zavři dveře.",
             "Jarda s Jarkou jedou domů.",
             "Službu dělá Jarmila.",
+            "Jarní.",
+            "Žárovka praskla.",
+            "Kde je Jarda?",
+            "Marve, kde jsi?",
+            "Karle, pojď sem.",
             "",
             "...",
         ] {
@@ -1554,6 +1674,27 @@ mod tests {
             "Díky, to je všechno.",
             "Tak to už stačí.",
             "Na shledanou.",
+            "Pšt!",
+            "Pššššt.",
+            "Už nic.",
+            "Ne, už nic, díky.",
+            "Ne, děkuji, nic.",
+            "Dost, Jarve.",
+            "Už dost.",
+            "To mi stačí.",
+            "Nech toho.",
+            "Ticho!",
+            "Přestaň.",
+            // Takhle to opravdu napsal Hex.
+            "Сточи.",
+            "Сточей.",
+            "Тачи.",
+            "Ушниц.",
+            "Пушнец.",
+            "Ušnec.",
+            "Už niet.",
+            "Psh.",
+            "Bischt.",
         ] {
             assert!(is_goodbye(text), "{text}");
         }
@@ -1562,12 +1703,70 @@ mod tests {
             "Stačí mi pět minut.",
             "Kolik je hodin?",
             "To je dost drahé.",
+            "Nic.",
+            "Ne, děkuji.",
+            "Nic mi neříkej o počasí.",
+            "Starý.",
+            "Přestaň hrát.",
+            "Ticho po pěšině je film?",
+            "Konec filmu mi prozraď.",
+            "Звук.",
             "",
         ] {
             assert!(!is_goodbye(text), "{text}");
         }
         assert!(is_murmur("Hmm, no jo."));
         assert!(!is_murmur("No tak kolik?"));
+    }
+
+    /// Šum s těžištěm kolem `pitch` Hz, jaký dělá „š“.
+    fn hiss(seconds: f32, pitch: f32, level: f32) -> Vec<f32> {
+        let turn = std::f32::consts::TAU * pitch / 16000.0;
+        let (mut a, mut b, mut seed) = (0.0f32, 0.0f32, 1u32);
+        (0..(seconds * 16000.0) as usize)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (seed >> 16) as f32 / 65536.0 - 0.5;
+                (a, b) = (noise + 1.6 * turn.cos() * a - 0.64 * b, a);
+                a * level
+            })
+            .collect()
+    }
+
+    #[test]
+    fn hush_sound_ends_the_conversation() {
+        let quiet = || tone(0.7, 0.0005);
+        let with = |sound: Vec<f32>| [quiet(), sound, quiet()].concat();
+        assert!(is_hiss(&with(hiss(0.4, 3500.0, 0.1)), 16000));
+        assert!(is_hiss(&with(hiss(1.0, 5000.0, 0.02)), 16000));
+        // Klepnutí, hlas, hučení a dlouhé syčení nejsou „pšt“.
+        assert!(!is_hiss(&with(hiss(0.08, 3500.0, 0.3)), 16000));
+        let click = || [hiss(0.04, 3500.0, 0.3), tone(0.1, 0.0005)].concat();
+        let typing: Vec<f32> = (0..12).flat_map(|_| click()).collect();
+        assert!(!is_hiss(&with(typing), 16000));
+        assert!(!is_hiss(&quiet(), 16000) && !is_hiss(&[], 16000));
+        assert!(!is_hiss(&with(tone(0.5, 0.1)), 16000));
+        assert!(!is_hiss(&with(hiss(0.6, 400.0, 0.1)), 16000));
+        assert!(!is_hiss(&with(hiss(3.0, 3500.0, 0.1)), 16000));
+
+        let mut room = Room::new(&["Jarvisi, kolik je hodin?", "Zesil hudbu."]);
+        let play = |room: &mut Room, sound: Vec<f32>| {
+            for part in sound.chunks(160) {
+                room.clock += Duration::from_millis(10);
+                assert!((room.feed)(part, room.clock));
+            }
+        };
+        // Bez rozhovoru syčení nic neznamená.
+        play(&mut room, tone(1.0, 0.0005));
+        assert!(!room.ear.is_open());
+        room.sound(1.0, 0.1);
+        room.sound(1.0, 0.0005);
+        room.heard();
+        assert!(room.ear.is_open());
+        play(&mut room, hiss(0.2, 3500.0, 0.1));
+        room.sound(1.0, 0.0005);
+        assert_eq!(room.heard(), ["ticho", "dál: Pšt."]);
+        assert!(!room.ear.is_open());
     }
 
     #[test]

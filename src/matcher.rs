@@ -102,6 +102,8 @@ pub fn normalize(text: &str) -> Vec<String> {
                 "pulhodku" => "pulhodinu",
                 "zejtra" => "zitra",
                 "jakej" => "jaki",
+                // Zdrobněliny jména platí všude stejně jako „Jarvisi“.
+                "jarve" | "jarvi" | "jarviku" | "jarvicku" | "jarvisku" | "jarvinku" => "jarvisi",
                 "kerej" | "kterej" => "kteri",
                 // „Hlasitějc“, „rychlejc“
                 w if w.len() > 6 && w.ends_with("ejc") => return format!("{}i", &w[..w.len() - 1]),

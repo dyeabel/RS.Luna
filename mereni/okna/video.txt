@@ -1,0 +1,29 @@
+Okno: brave
+Adresa: [4] youtube.com/watch?v=abc123
+Záložky:
+[8] záložka „Jak opravit kolo – YouTube“ (otevřená)
+[9] záložka „Počasí Brno – ČHMÚ“
+[10] záložka „Jira – Nástěnka týmu“
+[11] záložka „Rohlík.cz – online supermarket“
+Lišta prohlížeče: [1] Back, [2] Forward, [3] Reload, [12] New Tab
+Stránka je posunutá na 0 %.
+Na obrazovce:
+[20] tlačítko „Guide“
+[21] pole „Search“
+[22] tlačítko „Search“
+[23] tlačítko „Pause (k)“
+[24] tlačítko „Mute (m)“
+[25] posuvník „Seek slider“ = „2 minutes 10 seconds of 14 minutes“
+[26] tlačítko „Subtitles/closed captions (c)“
+[27] tlačítko „Settings“
+[28] tlačítko „Full screen (f)“
+# Jak opravit kolo za deset minut
+[30] odkaz „Cyklodílna Pepa“
+48 tis. odběratelů
+[32] tlačítko „Subscribe to Cyklodílna Pepa.“
+[33] tlačítko „like this video along with 1,204 other people“
+[34] tlačítko „Share“
+Výš nebo jinde, teď mimo obrazovku:
+[40] odkaz „Jak vyměnit brzdové destičky 8:15“
+[41] odkaz „Seřízení přehazovačky 12:40“
+[42] odkaz „Nejlepší kola roku 21:03“

@@ -1,0 +1,37 @@
+Okno: brave
+Další otevřená okna: discord, spotify
+Adresa: [4] nabytek-novak.cz/zidle?razeni=cena
+Záložky:
+[8] záložka „Seznam – najdu tam, co neznám“
+[9] záložka „Kancelářské židle | Nábytek Novák“ (otevřená)
+[10] záložka „Crunchyroll: Watch Popular Anime“
+[11] záložka „Doručená pošta (3) – Gmail“
+[12] záložka „(2) YouTube“
+Lišta prohlížeče: [1] Zpět, [2] Vpřed, [3] Obnovit, [5] Přidat tuto stránku do záložek, [6] Rozšíření, [7] Nabídka, [13] Nová karta
+Stránka je posunutá na 12 %.
+Na obrazovce:
+[20] odkaz „Nábytek Novák“
+[21] pole „Hledat v obchodě“
+[22] tlačítko „Hledat“
+[23] odkaz „Košík (1)“
+[24] odkaz „Přihlásit se“
+# Kancelářské židle
+[26] výběr „Řazení“ = „Od nejlevnějšího“ (sbaleno)
+[27] zaškrtávátko „Jen skladem“
+[28] odkaz „Židle Tara, černá“
+1490 Kč Skladem 5 kusů Doprava zdarma
+[30] tlačítko „Přidat do košíku“
+[31] odkaz „Židle Boras s područkami“
+2190 Kč Skladem u dodavatele, dodání do týdne
+[33] tlačítko „Přidat do košíku“
+[34] odkaz „Židle Linea Pro, síťovaná“
+3890 Kč Vyprodáno
+[36] tlačítko „Hlídat dostupnost“
+Níž, teď mimo obrazovku:
+[37] odkaz „Židle Orto Max“
+6450 Kč Skladem 2 kusy
+[39] tlačítko „Přidat do košíku“
+[40] tlačítko „Načíst další“
+[41] odkaz „Kontakt“
+[42] odkaz „Obchodní podmínky“
+[43] odkaz „Reklamace a vrácení zboží“

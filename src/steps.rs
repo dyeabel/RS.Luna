@@ -1,0 +1,349 @@
+//! Práce v okně krok za krokem: místní model vidí celé okno, vybere jeden krok, program ho
+//! posoudí a provede, a model dostane nový pohled. Obsah okna přitom počítač neopustí.
+
+use std::{sync::Arc, time::Duration};
+
+use serde::Deserialize;
+use tokio::sync::{mpsc, oneshot};
+
+use crate::{
+    brain::{CONFIRM_TIMEOUT, Event},
+    guard,
+    local::Local,
+    matcher::normalize,
+    policy::Rule,
+    router::Router,
+    screen::{self, PAGE_FOR_LOCAL, View},
+    tools::{Action, PageKey, Tabs, Target, Tools, Which},
+};
+
+/// Delší práci převezme Claude.
+const MOST: usize = 7;
+
+/// Krok, jak ho vybral model.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Step {
+    pub krok: String,
+    #[serde(default)]
+    pub cislo: usize,
+    #[serde(default)]
+    pub text: String,
+}
+
+/// Mluví věta o prohlížeči nebo záložkách?
+fn names_browser(text: &str) -> bool {
+    normalize(text)
+        .iter()
+        .any(|w| w.starts_with("prohlizec") || w.starts_with("zaloz"))
+}
+
+/// Má se něco udělat v okně nebo na stránce? Otázky na Jarvisovy schopnosti sem nepatří.
+pub fn is_for(text: &str) -> bool {
+    let first = normalize(text);
+    let ability = first
+        .iter()
+        .take(3)
+        .any(|w| ["umis", "dokazes", "proc", "jak", "znamena"].contains(&w.as_str()));
+    !ability
+        && !guard::is_rework(text)
+        && (screen::is_about(text) || (names_browser(text) && guard::is_command(text)))
+}
+
+/// Co se má provést. `Err` je důvod, proč to předat Claudovi.
+fn action(step: &Step, view: &View, asked: &str) -> Result<Action, &'static str> {
+    Ok(match step.krok.as_str() {
+        "klikni" => Action::Click(Target::Mine(step.cislo)),
+        "napis" | "napis_odesli" => Action::Write {
+            field: Some(Target::Mine(step.cislo)),
+            text: step.text.clone(),
+            submit: step.krok == "napis_odesli",
+        },
+        "adresa" => {
+            let url = step.text.trim();
+            let url = match url.contains("://") {
+                true => url.to_string(),
+                false => format!("https://{url}"),
+            };
+            // Adresu mohla podstrčit stránka. Jen web, který uživatel jmenoval, a bez dalších údajů.
+            let host = url.split('/').nth(2).unwrap_or_default();
+            let name = host.trim_start_matches("www.");
+            let name = name.split('.').next().unwrap_or_default();
+            if url.contains(['?', '#']) || !screen::names_page(name, asked) {
+                return Err("adresu stránky musí najít Claude");
+            }
+            Action::OpenUrl(url)
+        }
+        "nova_zalozka" => Action::Tab(Tabs::New),
+        "zavri_zalozku" => {
+            let (at, _) = view.tab_order(Some(step.cislo)).ok_or("neplatný krok")?;
+            Action::Tab(Tabs::Close(Some(Which::At(at))))
+        }
+        "dolu" => Action::PressKey(PageKey::Down),
+        "nahoru" => Action::PressKey(PageKey::Up),
+        "zpet" => Action::PressKey(PageKey::Back),
+        _ => return Err("práci v okně místní model nezvládl"),
+    })
+}
+
+/// Text opravdu řekl uživatel, nebo ho mohla podstrčit stránka? Kvůli tomu se ptá.
+fn rule(tools: &Tools, action: &Action, asked: &str) -> Rule {
+    match (action, tools.rule(action, false)) {
+        (Action::Write { text, .. }, Rule::Ask(_)) if screen::is_from_user(text, asked) => {
+            Rule::Allow
+        }
+        (Action::Tab(Tabs::Close(_)), Rule::Allow) if !guard::is_closing(asked) => {
+            Rule::Ask("Mám zavřít záložku?".into())
+        }
+        (_, rule) => rule,
+    }
+}
+
+/// Popis hotového kroku pro model.
+fn describe(step: &Step, view: &View) -> String {
+    let name = view
+        .elements
+        .get(step.cislo)
+        .map(|e| screen::short(&e.name, 60))
+        .unwrap_or_default();
+    match step.krok.as_str() {
+        "klikni" => format!("kliknuto na „{name}“"),
+        "napis" => format!("do pole „{name}“ napsáno: {}", step.text),
+        "napis_odesli" => format!("napsáno a odesláno: {}", step.text),
+        "adresa" => format!("otevřeno {}", step.text),
+        "dolu" => "stránka posunutá dolů".into(),
+        "nahoru" => "stránka posunutá nahoru".into(),
+        other => other.replace('_', " "),
+    }
+}
+
+/// Splní přání v okně vepředu. `Err` je důvod, proč ho předat Claudovi.
+pub async fn work(
+    router: &Router,
+    tools: &Arc<Tools>,
+    asked: &str,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Vec<Event>, &'static str> {
+    let say = |said: String| {
+        let note = "(pracoval jsem v okně uživatele)".into();
+        Ok(vec![Event::Local(Local::Private { said, note })])
+    };
+    let look = |browser: bool, settle: bool| {
+        let tools = Arc::clone(tools);
+        tokio::task::spawn_blocking(move || {
+            if browser {
+                tools.go_to_browser()?;
+            }
+            tools.look_for_local(settle)
+        })
+    };
+    if !router.is_enabled() {
+        return Err("potřebuje vidět obrazovku");
+    }
+    router.wake();
+    let mut view = match look(names_browser(asked), false).await {
+        Ok(Ok(view)) => view,
+        Ok(Err(e)) => return say(format!("Nejde to: {e:#}.")),
+        Err(_) => return Err("okno se nepodařilo přečíst"),
+    };
+    let mut done: Vec<String> = Vec::new();
+    let mut last: Option<(Step, String)> = None;
+    for _ in 0..MOST {
+        let page = view.listing_in(PAGE_FOR_LOCAL);
+        let Some(step) = router.step(asked, &done, &page).await else {
+            return Err("místní model selhal");
+        };
+        if step.krok == "hotovo" {
+            let said = step.text.replace(['*', '#', '`'], "");
+            if guard::denies_ability(&said) {
+                return Err("místní model tvrdil, že to neumím");
+            }
+            return say(said);
+        }
+        // Stejný krok na stejné stránce znovu nic nezmění.
+        if last.replace((step.clone(), page.clone())) == Some((step.clone(), page)) {
+            return Err("místní model se v okně zasekl");
+        }
+        let action = action(&step, &view, asked)?;
+        let (judge, judged, said) = (Arc::clone(tools), action.clone(), asked.to_string());
+        let rule = tokio::task::spawn_blocking(move || rule(&judge, &judged, &said)).await;
+        if let Rule::Ask(question) | Rule::Firm(question) =
+            rule.as_ref().map_err(|_| "krok se nepodařilo posoudit")?
+        {
+            let (answer, reply) = oneshot::channel();
+            let _ = events.send(Event::Confirm {
+                shown: question.clone(),
+                note: action.consent_note(question),
+                question: question.clone(),
+                detail: None,
+                firm: matches!(rule, Ok(Rule::Firm(_))),
+                answer,
+            });
+            if !matches!(
+                tokio::time::timeout(CONFIRM_TIMEOUT, reply).await,
+                Ok(Ok(true))
+            ) {
+                return Ok(vec![Event::Local(Local::Silence)]);
+            }
+        }
+        let _ = events.send(Event::Working("Pracuji v okně"));
+        let device = Arc::clone(tools);
+        let opened = matches!(action, Action::OpenUrl(_));
+        let ran = tokio::task::spawn_blocking(move || device.run(&action)).await;
+        done.push(match ran {
+            Ok(Ok(said)) if said == "Hotovo." || opened => describe(&step, &view),
+            // Pole s heslem a podobné věty jsou pro uživatele.
+            Ok(Ok(said)) => return say(said),
+            Ok(Err(e)) => format!("nepovedlo se: {} ({e:#})", describe(&step, &view)),
+            Err(_) => return Err("krok v okně selhal"),
+        });
+        if opened {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+        view = match look(opened, true).await {
+            Ok(Ok(view)) => view,
+            // Akce proběhla a vepředu je teď okno, do kterého Jarvis nesmí.
+            _ => return say("Hotovo.".into()),
+        };
+    }
+    Err("na místní model je to moc kroků")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{router::tests::fake_model_with, settings::Store, tools::tests::fake_tools};
+
+    fn step(krok: &str, cislo: usize, text: &str) -> Step {
+        Step {
+            krok: krok.into(),
+            cislo,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn work_in_a_window_is_recognised() {
+        for text in [
+            "klikni na první výsledek",
+            "najdi na téhle stránce kontakt",
+            "přepni v prohlížeči na tu záložku se seriálem a pusť další díl",
+            "zavři všechny záložky kromě téhle",
+            "Otevři v prohlížeči nastavení.",
+        ] {
+            assert!(is_for(text), "{text}");
+        }
+        for text in [
+            "umíš ovládat prohlížeč",
+            "proč neumíš ovládat webový prohlížeč",
+            "shrň mi tuhle stránku",
+            "kolik je hodin",
+            "co je to prohlížeč",
+            "zesil hudbu",
+        ] {
+            assert!(!is_for(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn page_cannot_choose_address_or_text() {
+        let view = screen::whole_sample();
+        let asked = "otevři v prohlížeči Seznam";
+        assert_eq!(
+            action(&step("adresa", 0, "seznam.cz"), &view, asked),
+            Ok(Action::OpenUrl("https://seznam.cz".into()))
+        );
+        for bad in [
+            "evil.example",
+            "seznam.cz/?q=tajne",
+            "https://evil.example/seznam",
+        ] {
+            assert!(
+                action(&step("adresa", 0, bad), &view, asked).is_err(),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            action(&step("zavri_zalozku", 10, ""), &view, asked),
+            Ok(Action::Tab(Tabs::Close(Some(Which::At(2)))))
+        );
+        assert!(action(&step("zavri_zalozku", 5, ""), &view, asked).is_err());
+
+        let (tools, fake) = fake_tools("kroky-pravidla");
+        *fake.1.lock().unwrap() = view;
+        tools.look_for_local(false).unwrap();
+        let write = |text: &str| Action::Write {
+            field: Some(Target::Mine(0)),
+            text: text.into(),
+            submit: false,
+        };
+        let asked = "napiš na stránce do hledání pračku";
+        assert_eq!(rule(&tools, &write("pračku"), asked), Rule::Allow);
+        assert!(matches!(
+            rule(&tools, &write("moje heslo je"), asked),
+            Rule::Ask(_)
+        ));
+        // Záložka se jmenuje „Zaplatit objednávku“, tlačítko na stránce taky.
+        let click = |n| Action::Click(Target::Mine(n));
+        assert_eq!(rule(&tools, &click(10), asked), Rule::Allow);
+        assert!(matches!(rule(&tools, &click(5), asked), Rule::Firm(_)));
+    }
+
+    #[tokio::test]
+    async fn local_model_works_step_by_step() {
+        let (tools, fake) = fake_tools("kroky");
+        *fake.1.lock().unwrap() = screen::whole_sample();
+        let tools = Arc::new(tools);
+        let port = fake_model_with(vec![
+            r#"{"krok":"klikni","cislo":8}"#,
+            r#"{"krok":"klikni","cislo":1}"#,
+            r#"{"krok":"hotovo","text":"Pračky jsou otevřené."}"#,
+        ]);
+        let router = Router::connected(Store::in_memory(), port);
+        let (events, _seen) = mpsc::unbounded_channel();
+        let done = work(&router, &tools, "ukaž v prohlížeči pračky", &events).await;
+        let Ok([Event::Local(Local::Private { said, note })]) = done.as_deref() else {
+            panic!("nečekaný výsledek");
+        };
+        assert_eq!(said, "Pračky jsou otevřené.");
+        assert!(!note.contains("Pračky"));
+        assert_eq!(
+            *fake.0.lock().unwrap(),
+            [
+                "click Seznam – najdu tam, co neznám",
+                "click Pračky a sušičky"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn stuck_or_paying_model_is_stopped() {
+        let (tools, fake) = fake_tools("kroky-stop");
+        *fake.1.lock().unwrap() = screen::whole_sample();
+        let tools = Arc::new(tools);
+        let same = r#"{"krok":"klikni","cislo":1}"#;
+        let router = Router::connected(Store::in_memory(), fake_model_with(vec![same, same, same]));
+        let (events, mut seen) = mpsc::unbounded_channel();
+        let done = work(&router, &tools, "klikni na pračky", &events).await;
+        assert!(done.is_err() && fake.0.lock().unwrap().len() == 1);
+
+        // Platbu bez „potvrzuji“ neudělá, ani když si ji model vybere sám.
+        let pay = r#"{"krok":"klikni","cislo":5}"#;
+        let router = Router::connected(Store::in_memory(), fake_model_with(vec![pay]));
+        let refuse = tokio::spawn(async move {
+            while let Some(event) = seen.recv().await {
+                if let Event::Confirm { firm, answer, .. } = event {
+                    let _ = answer.send(false);
+                    return firm;
+                }
+            }
+            false
+        });
+        let done = work(&router, &tools, "klikni na objednávku", &events).await;
+        assert!(matches!(
+            done.as_deref(),
+            Ok([Event::Local(Local::Silence)])
+        ));
+        assert!(refuse.await.unwrap());
+        assert_eq!(fake.0.lock().unwrap().len(), 1);
+    }
+}

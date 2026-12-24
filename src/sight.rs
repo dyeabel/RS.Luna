@@ -398,7 +398,6 @@ mod win {
     };
 
     use super::{Frame, LONGEST, Picture, Shot, encode};
-    use crate::screen::is_browser;
 
     const CF_BITMAP: u32 = 2;
 
@@ -410,14 +409,7 @@ mod win {
         }
         let claude = frame == Frame::ForClaude;
         crate::screen::check_app(&app, claude)?;
-        let mut area = area_of(window)?;
-        if claude && is_browser(&app) {
-            let [left, top, right, bottom] = crate::uia::page_area(window)?;
-            area.left = area.left.max(left);
-            area.top = area.top.max(top);
-            area.right = area.right.min(right);
-            area.bottom = area.bottom.min(bottom);
-        }
+        let area = area_of(window)?;
         let shot = shoot(area, window, app)?;
         if claude {
             // Přes okno může ležet oznámení nebo jiné okno, které uživatel ukázat nechtěl.
@@ -776,8 +768,8 @@ mod tests {
         let (whole, start) = (shot(Frame::Window).unwrap(), std::time::Instant::now());
         let page = shot(Frame::ForClaude).unwrap();
         println!("{:?} {whole:?}\n{page:?}", start.elapsed());
-        // Claude dostane jen stránku bez lišty okna.
-        assert!(page.origin.1 > whole.origin.1 && page.picture.height < whole.picture.height);
+        // Claude vidí celé okno i se záložkami a adresou.
+        assert_eq!(page.origin, whole.origin);
         assert_eq!(decode(&page.picture.png).unwrap(), page.picture);
         if let Ok(file) = std::env::var("JARVIS_OBRAZEK") {
             std::fs::write(file, &page.picture.png).unwrap();

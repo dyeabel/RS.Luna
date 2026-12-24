@@ -5,21 +5,26 @@ use std::{thread::sleep, time::Duration};
 use anyhow::{Context, Result, bail, ensure};
 use windows::{
     Win32::{
-        Foundation::{HWND, POINT},
+        Foundation::{HWND, POINT, RECT},
         System::Com::{
             CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
         },
         System::Variant::VARIANT,
         UI::Accessibility::{
-            CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
+            CUIAutomation8, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationCondition,
+            IUIAutomationElement, IUIAutomationElementArray, IUIAutomationInvokePattern,
             IUIAutomationScrollItemPattern, IUIAutomationSelectionItemPattern,
-            IUIAutomationTextPattern, IUIAutomationValuePattern, TreeScope_Subtree,
-            UIA_BoundingRectanglePropertyId, UIA_CONTROLTYPE_ID, UIA_ControlTypePropertyId,
-            UIA_DocumentControlTypeId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
-            UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
-            UIA_IsTextPatternAvailablePropertyId, UIA_NamePropertyId, UIA_ScrollItemPatternId,
-            UIA_SelectionItemPatternId, UIA_TabItemControlTypeId, UIA_TextPatternId,
-            UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId, UIA_ValueValuePropertyId,
+            IUIAutomationTextPattern, IUIAutomationValuePattern, TreeScope_Children,
+            TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_CONTROLTYPE_ID,
+            UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
+            UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_HasKeyboardFocusPropertyId,
+            UIA_HeadingLevelPropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
+            UIA_IsInvokePatternAvailablePropertyId, UIA_IsOffscreenPropertyId,
+            UIA_IsPasswordPropertyId, UIA_IsTextPatternAvailablePropertyId, UIA_NamePropertyId,
+            UIA_PROPERTY_ID, UIA_ScrollItemPatternId, UIA_ScrollVerticalScrollPercentPropertyId,
+            UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId,
+            UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ToggleToggleStatePropertyId,
+            UIA_ValuePatternId, UIA_ValueValuePropertyId,
         },
     },
     core::BSTR,
@@ -32,22 +37,26 @@ use windows_sys::{
             Input::KeyboardAndMouse::{
                 INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
                 KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_WHEEL,
-                MOUSEINPUT, SendInput, VK_CONTROL,
+                MOUSEINPUT, SendInput, VK_CONTROL, VK_SHIFT,
             },
             WindowsAndMessaging::{
                 EnumChildWindows, GA_ROOTOWNER, GetAncestor, GetClassNameW, GetForegroundWindow,
-                GetWindowRect, GetWindowThreadProcessId, PostMessageW, SetCursorPos, WM_CHAR,
-                WindowFromPoint,
+                GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, PostMessageW,
+                SetCursorPos, WM_CHAR, WindowFromPoint,
             },
         },
     },
     core::BOOL,
 };
 
-use crate::screen::{Element, Kind, View, is_browser, names_page};
+use crate::{
+    closing::Shown,
+    screen::{Element, Kind, Part, View, is_browser, is_vault, names_page},
+    tools::{Tabs, Which},
+};
 
-/// Obří stránky se dál nečtou.
-const MOST: i32 = 3000;
+/// Víc prvků mimo obrazovku se z obří stránky nečte. Co je vidět, se čte vždycky.
+const MOST: usize = 3000;
 
 fn kind(id: UIA_CONTROLTYPE_ID) -> Option<Kind> {
     Some(match id.0 {
@@ -58,6 +67,8 @@ fn kind(id: UIA_CONTROLTYPE_ID) -> Option<Kind> {
         50003 => Kind::Choice,
         50007 | 50011 | 50024 | 50029 => Kind::Item,
         50019 => Kind::Tab,
+        50015 | 50016 => Kind::Slider,
+        50006 => Kind::Image,
         50020 => Kind::Text,
         _ => return None,
     })
@@ -128,10 +139,11 @@ pub fn front() -> Result<(isize, String)> {
     Ok((window, app_of(window)?))
 }
 
-/// Prvky okna i s ukazateli, aby na ně šlo hned kliknout.
-fn elements(window: isize, page: bool) -> Result<Vec<(Element, IUIAutomationElement)>> {
-    let uia = automation()?;
-    // SAFETY: běžná COM volání, neplatné okno vrátí chybu.
+type Raw = (Element, IUIAutomationElement);
+
+/// Co se o každém prvku načte najednou.
+fn request(uia: &IUIAutomation) -> Result<IUIAutomationCacheRequest> {
+    // SAFETY: běžná COM volání.
     unsafe {
         let request = uia.CreateCacheRequest()?;
         for property in [
@@ -143,155 +155,372 @@ fn elements(window: isize, page: bool) -> Result<Vec<(Element, IUIAutomationElem
             UIA_IsPasswordPropertyId,
             UIA_ValueValuePropertyId,
             UIA_ToggleToggleStatePropertyId,
+            UIA_SelectionItemIsSelectedPropertyId,
+            UIA_ExpandCollapseExpandCollapseStatePropertyId,
+            UIA_HasKeyboardFocusPropertyId,
+            UIA_HeadingLevelPropertyId,
+            UIA_IsInvokePatternAvailablePropertyId,
+            UIA_ScrollVerticalScrollPercentPropertyId,
         ] {
             request.AddProperty(property)?;
         }
-        let mut root = uia.ElementFromHandle(HWND(window as _))?;
-        // Z prohlížeče jen stránka. Názvy ostatních karet a adresa jsou soukromé.
-        if page {
-            let page = uia.CreatePropertyCondition(
-                UIA_ControlTypePropertyId,
-                &VARIANT::from(UIA_DocumentControlTypeId.0),
-            )?;
-            let pages = root.FindAllBuildCache(TreeScope_Subtree, &page, &request)?;
-            let shown = (0..pages.Length()?)
-                .filter_map(|i| pages.GetElement(i).ok())
-                .find(|p| !p.CachedIsOffscreen().is_ok_and(|o| o.as_bool()));
-            let Some(page) = shown else {
-                return Ok(Vec::new());
-            };
-            root = page;
-        }
-        let all =
-            root.FindAllBuildCache(TreeScope_Subtree, &uia.ControlViewCondition()?, &request)?;
-        let mut found: Vec<(Element, IUIAutomationElement)> = Vec::new();
-        for i in 0..all.Length()?.min(MOST) {
-            let e = all.GetElement(i)?;
-            let Ok(id) = e.CachedControlType() else {
-                continue;
-            };
-            let Some(kind) = kind(id) else {
-                continue;
-            };
-            let name = e.CachedName().map(text_of).unwrap_or_default();
-            let secret = e.CachedIsPassword().is_ok_and(|p| p.as_bool());
-            let value = if secret {
-                String::new()
-            } else {
-                e.GetCachedPropertyValue(UIA_ValueValuePropertyId)
-                    .ok()
-                    .and_then(|v| BSTR::try_from(&v).ok())
-                    .map(text_of)
-                    .unwrap_or_default()
-            };
-            let checked = e
-                .GetCachedPropertyValue(UIA_ToggleToggleStatePropertyId)
-                .ok()
-                .and_then(|v| i32::try_from(&v).ok())
-                == Some(1);
-            let area = e.CachedBoundingRectangle().unwrap_or_default();
-            let empty = area.right <= area.left || area.bottom <= area.top;
-            if (name.trim().is_empty() && kind == Kind::Text) || empty {
-                continue;
-            }
-            // Text uvnitř odkazu nebo nadpisu už zazněl jako jeho název.
-            if kind == Kind::Text
-                && found
-                    .last()
-                    .is_some_and(|(last, _)| last.name.contains(name.trim()))
-            {
-                continue;
-            }
-            found.push((
-                Element {
-                    kind,
-                    name: name.trim().to_string(),
-                    value,
-                    secret,
-                    visible: !e.CachedIsOffscreen().is_ok_and(|o| o.as_bool()),
-                    enabled: e.CachedIsEnabled().is_ok_and(|o| o.as_bool()),
-                    checked,
-                    at: (
-                        i32::midpoint(area.left, area.right),
-                        i32::midpoint(area.top, area.bottom),
-                    ),
-                },
-                e,
-            ));
-        }
-        Ok(found)
+        Ok(request)
     }
 }
 
-/// Kde je v prohlížeči stránka, bez adresy a ostatních karet: vlevo, nahoře, vpravo, dole.
-pub fn page_area(window: isize) -> Result<[i32; 4]> {
-    let uia = automation()?;
+fn cached<T: for<'a> TryFrom<&'a VARIANT>>(
+    e: &IUIAutomationElement,
+    property: UIA_PROPERTY_ID,
+) -> Option<T> {
+    // SAFETY: vlastnost, která načtená není, vrátí chybu.
+    let value = unsafe { e.GetCachedPropertyValue(property) }.ok()?;
+    T::try_from(&value).ok()
+}
+
+/// Popis prvku a jeho plocha. `None`, když na něm nic není.
+fn describe(e: &IUIAutomationElement, part: Part) -> Option<(Element, RECT)> {
+    // SAFETY: čtou se jen načtené vlastnosti.
+    unsafe {
+        let clickable = || cached::<bool>(e, UIA_IsInvokePatternAvailablePropertyId) == Some(true);
+        let known = kind(e.CachedControlType().ok()?);
+        // Weby dělají tlačítka i z obyčejných oblastí, poznají se jen podle toho, že reagují.
+        let kind = known.or_else(|| clickable().then_some(Kind::Button))?;
+        let name = e.CachedName().map(text_of).unwrap_or_default();
+        let secret = e.CachedIsPassword().is_ok_and(|p| p.as_bool());
+        let value = match secret {
+            true => None,
+            false => cached::<BSTR>(e, UIA_ValueValuePropertyId),
+        };
+        let area = e.CachedBoundingRectangle().unwrap_or_default();
+        let empty = area.right <= area.left || area.bottom <= area.top;
+        if empty || (name.trim().is_empty() && matches!(kind, Kind::Text | Kind::Image)) {
+            return None;
+        }
+        let element = Element {
+            kind,
+            name: match kind {
+                Kind::Tab => tab_name(name.trim()).into(),
+                _ => name.trim().into(),
+            },
+            value: value.map(text_of).unwrap_or_default(),
+            secret,
+            visible: !e.CachedIsOffscreen().is_ok_and(|o| o.as_bool()),
+            enabled: e.CachedIsEnabled().is_ok_and(|o| o.as_bool()),
+            checked: cached::<i32>(e, UIA_ToggleToggleStatePropertyId) == Some(1),
+            chosen: cached::<bool>(e, UIA_SelectionItemIsSelectedPropertyId) == Some(true),
+            open: match cached::<i32>(e, UIA_ExpandCollapseExpandCollapseStatePropertyId) {
+                Some(0) => Some(false),
+                Some(1) => Some(true),
+                _ => None,
+            },
+            focused: cached::<bool>(e, UIA_HasKeyboardFocusPropertyId) == Some(true),
+            // Úrovně nadpisů začínají za hodnotou „není nadpis“.
+            heading: cached::<i32>(e, UIA_HeadingLevelPropertyId).is_some_and(|l| l > 80050),
+            part,
+            at: (
+                i32::midpoint(area.left, area.right),
+                i32::midpoint(area.top, area.bottom),
+            ),
+        };
+        Some((element, area))
+    }
+}
+
+/// „Seznam – Využití paměti – 120 MB“ → „Seznam“
+fn tab_name(name: &str) -> &str {
+    let memory = [
+        " - Memory usage",
+        " – Memory usage",
+        " - Využití paměti",
+        " – Využití paměti",
+        " - Paměť",
+        " – Paměť",
+    ];
+    let end = memory.iter().filter_map(|m| name.find(m)).min();
+    name[..end.unwrap_or(name.len())].trim()
+}
+
+fn collect(all: &IUIAutomationElementArray, part: Part) -> Result<Vec<Raw>> {
+    let mut found: Vec<Raw> = Vec::new();
+    // Reagující oblast bez názvu dostane jméno podle prvního textu, který je v ní.
+    let mut unnamed: Option<(usize, RECT)> = None;
+    // SAFETY: běžná COM volání.
+    unsafe {
+        for i in 0..all.Length()? {
+            let e = all.GetElement(i)?;
+            let Some((mut element, area)) = describe(&e, part) else {
+                continue;
+            };
+            if !element.visible && found.len() > MOST {
+                continue;
+            }
+            if matches!(element.kind, Kind::Text | Kind::Image) {
+                if let Some((at, around)) = unnamed.take()
+                    && area.left >= around.left
+                    && area.right <= around.right
+                    && area.top >= around.top
+                    && area.bottom <= around.bottom
+                {
+                    found[at].0.name = std::mem::take(&mut element.name);
+                    continue;
+                }
+                // Text uvnitř odkazu nebo nadpisu už zazněl jako jeho název.
+                if found
+                    .last()
+                    .is_some_and(|(last, _)| last.name.contains(&element.name))
+                {
+                    continue;
+                }
+            } else {
+                // Položka seznamu jen obaluje odkaz se stejným názvem.
+                if found.last().is_some_and(|(last, _)| {
+                    last.kind == Kind::Item && !last.name.is_empty() && last.name == element.name
+                }) {
+                    found.pop();
+                }
+                let small = area.bottom - area.top < 400;
+                unnamed = (element.name.is_empty() && small && element.kind != Kind::Field)
+                    .then_some((found.len(), area));
+            }
+            found.push((element, e));
+        }
+    }
+    // Oblast, která se jmenovat nedá, by byla jen „tlačítko bez názvu“.
+    // SAFETY: čtou se jen načtené vlastnosti.
+    found.retain(|(e, raw)| {
+        !e.name.is_empty() || unsafe { raw.CachedControlType() }.is_ok_and(|t| kind(t).is_some())
+    });
+    Ok(found)
+}
+
+fn is_window_button(name: &str) -> bool {
+    [
+        "Minimize",
+        "Maximize",
+        "Restore",
+        "Close",
+        "Minimalizovat",
+        "Maximalizovat",
+        "Obnovit z maximalizace",
+        "Zavřít",
+    ]
+    .contains(&name)
+}
+
+/// Lišta prohlížeče: všechno kromě stránky.
+fn frame(uia: &IUIAutomation, window: isize) -> Result<Vec<Raw>> {
+    fn walk(
+        at: &IUIAutomationElement,
+        depth: u8,
+        all: &IUIAutomationCondition,
+        request: &IUIAutomationCacheRequest,
+        found: &mut Vec<Raw>,
+    ) -> Result<()> {
+        // SAFETY: běžná COM volání nad živým prvkem.
+        unsafe {
+            let children = at.FindAllBuildCache(TreeScope_Children, all, request)?;
+            for i in 0..children.Length()? {
+                let child = children.GetElement(i)?;
+                let kind = child.CachedControlType().unwrap_or_default();
+                if kind == UIA_DocumentControlTypeId || found.len() > 400 {
+                    continue;
+                }
+                // Křížkem okna by se zavřel celý prohlížeč.
+                if kind.0 == 50037 {
+                    continue;
+                }
+                if let Some((element, _)) =
+                    describe(&child, Part::Frame).filter(|(e, _)| !is_window_button(&e.name))
+                {
+                    found.push((element, child.clone()));
+                }
+                // V záložce je jen její zavírací křížek.
+                if depth > 0 && kind != UIA_TabItemControlTypeId {
+                    let _ = walk(&child, depth - 1, all, request, found);
+                }
+            }
+        }
+        Ok(())
+    }
+    let mut found = Vec::new();
     // SAFETY: běžná COM volání, neplatné okno vrátí chybu.
     unsafe {
-        let page = uia.CreatePropertyCondition(
+        let root = uia.ElementFromHandle(HWND(window as _))?;
+        let all = uia.ControlViewCondition()?;
+        walk(&root, 16, &all, &request(uia)?, &mut found)?;
+    }
+    Ok(found)
+}
+
+/// Stránka v prohlížeči. Vedle ní může být otevřený postranní panel, stránka je ta největší.
+fn page(uia: &IUIAutomation, window: isize) -> Result<Option<IUIAutomationElement>> {
+    // SAFETY: běžná COM volání, neplatné okno vrátí chybu.
+    unsafe {
+        let document = uia.CreatePropertyCondition(
             UIA_ControlTypePropertyId,
             &VARIANT::from(UIA_DocumentControlTypeId.0),
         )?;
-        let window = uia.ElementFromHandle(HWND(window as _))?;
-        // Prohlížeč začne stránku popisovat, až když se někdo zeptá.
-        for _ in 0..12 {
-            let pages = window.FindAll(TreeScope_Subtree, &page)?;
-            let shown = (0..pages.Length()?)
-                .filter_map(|i| pages.GetElement(i).ok())
-                .find(|p| !p.CurrentIsOffscreen().is_ok_and(|o| o.as_bool()));
-            if let Some(shown) = shown {
-                let area = shown.CurrentBoundingRectangle()?;
-                return Ok([area.left, area.top, area.right, area.bottom]);
-            }
-            sleep(Duration::from_millis(250));
-        }
-        bail!("stránku v prohlížeči nevidím")
+        let root = uia.ElementFromHandle(HWND(window as _))?;
+        let pages = root.FindAllBuildCache(TreeScope_Subtree, &document, &request(uia)?)?;
+        let size = |p: &IUIAutomationElement| {
+            let area = p.CachedBoundingRectangle().unwrap_or_default();
+            i64::from(area.right - area.left) * i64::from(area.bottom - area.top)
+        };
+        // Při stejné velikosti platí první, vnořené rámy jsou až za ní.
+        Ok((0..pages.Length()?)
+            .rev()
+            .filter_map(|i| pages.GetElement(i).ok())
+            .filter(|p| !p.CachedIsOffscreen().is_ok_and(|o| o.as_bool()))
+            .max_by_key(size))
     }
 }
 
-/// Karty prohlížeče, na které se dá přepnout. Karty uvnitř stránky mezi ně nepatří.
-fn tabs(window: isize) -> Result<Vec<(String, IUIAutomationSelectionItemPattern)>> {
+/// Prvky okna i s ukazateli, aby na ně šlo hned kliknout, a posunutí stránky.
+fn read(window: isize, browser: bool) -> Result<(Vec<Raw>, Option<u8>)> {
     let uia = automation()?;
     // SAFETY: běžná COM volání, neplatné okno vrátí chybu.
     unsafe {
-        let request = uia.CreateCacheRequest()?;
-        request.AddProperty(UIA_NamePropertyId)?;
-        request.AddPattern(UIA_SelectionItemPatternId)?;
-        let tab = uia.CreatePropertyCondition(
-            UIA_ControlTypePropertyId,
-            &VARIANT::from(UIA_TabItemControlTypeId.0),
-        )?;
-        let window = uia.ElementFromHandle(HWND(window as _))?;
-        let found = window.FindAllBuildCache(TreeScope_Subtree, &tab, &request)?;
-        let walker = uia.ControlViewWalker()?;
-        let in_page = |tab: &IUIAutomationElement| {
-            let mut at = walker.GetParentElement(tab).ok();
-            while let Some(parent) = at {
-                if parent.CurrentControlType() == Ok(UIA_DocumentControlTypeId) {
-                    return true;
-                }
-                at = walker.GetParentElement(&parent).ok();
-            }
-            false
+        let (request, all) = (request(&uia)?, uia.ControlViewCondition()?);
+        if !browser {
+            let root = uia.ElementFromHandle(HWND(window as _))?;
+            let all = root.FindAllBuildCache(TreeScope_Subtree, &all, &request)?;
+            return Ok((collect(&all, Part::Page)?, None));
+        }
+        let mut found = frame(&uia, window)?;
+        let Some(page) = page(&uia, window)? else {
+            return Ok((found, None));
         };
-        Ok((0..found.Length()?.min(200))
-            .filter_map(|i| found.GetElement(i).ok())
-            .filter(|tab| !in_page(tab))
-            .filter_map(|tab| {
-                let name = tab.CachedName().map(text_of).ok()?;
-                let pick = tab.GetCurrentPatternAs(UIA_SelectionItemPatternId).ok()?;
-                Some((name, pick))
-            })
-            .collect())
+        let scrolled = cached::<f64>(&page, UIA_ScrollVerticalScrollPercentPropertyId)
+            .filter(|p| (0.0..=100.0).contains(p))
+            .map(|p| p.round() as u8);
+        let all = page.FindAllBuildCache(TreeScope_Subtree, &all, &request)?;
+        found.extend(collect(&all, Part::Page)?);
+        Ok((found, scrolled))
     }
+}
+
+/// Záložky prohlížeče, na které se dá přepnout.
+fn tabs(window: isize) -> Result<Vec<Raw>> {
+    let mut found = frame(&automation()?, window)?;
+    found.retain(|(e, _)| e.kind == Kind::Tab);
+    Ok(found)
+}
+
+/// Přepne záložku bez myši.
+fn pick(tab: &IUIAutomationElement) -> Result<()> {
+    // SAFETY: běžná COM volání nad živým prvkem.
+    unsafe {
+        tab.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)?
+            .Select()?;
+    }
+    Ok(())
+}
+
+/// Okna prohlížečů, nejdřív to, které měl uživatel vepředu naposledy.
+fn browsers() -> Vec<Shown> {
+    let mut open = crate::closing::on_taskbar();
+    open.retain(|w| is_browser(&w.app));
+    open
+}
+
+/// Přepne, otevře nebo zavře záložku. Vrátí větu pro uživatele.
+pub fn tab(step: &Tabs) -> Result<String> {
+    let open = browsers();
+    let window = open
+        .first()
+        .context("žádný prohlížeč není otevřený")?
+        .window;
+    let tabs = tabs(window)?;
+    ensure!(!tabs.is_empty(), "záložky v prohlížeči nevidím");
+    let now = tabs.iter().position(|(t, _)| t.chosen).unwrap_or(0);
+    let find = |which: &Which| -> Result<(isize, IUIAutomationElement)> {
+        let count = tabs.len();
+        let at = match which {
+            Which::Next => (now + 1) % count,
+            Which::Previous => (now + count - 1) % count,
+            Which::Last => count - 1,
+            Which::At(at) => {
+                ensure!(
+                    *at < count,
+                    "tolik záložek otevřených není, je jich {count}"
+                );
+                *at
+            }
+            Which::Named(name) => {
+                let named = |tabs: &[Raw]| tabs.iter().position(|(t, _)| names_page(name, &t.name));
+                match named(&tabs) {
+                    Some(at) => at,
+                    // Může být v jiném okně prohlížeče.
+                    None => {
+                        return open
+                            .iter()
+                            .skip(1)
+                            .take(5)
+                            .find_map(|w| {
+                                let mut tabs = self::tabs(w.window).ok()?;
+                                let at = named(&tabs)?;
+                                Some((w.window, tabs.swap_remove(at).1))
+                            })
+                            .with_context(|| format!("záložku „{name}“ otevřenou nevidím"));
+                    }
+                }
+            }
+        };
+        Ok((window, tabs[at].1.clone()))
+    };
+    let keys = |window: isize, keys: &[u16]| -> Result<()> {
+        crate::window::bring(window as _)?;
+        sleep(Duration::from_millis(250));
+        ensure!(front()?.0 == window, "prohlížeč se nedostal dopředu");
+        crate::window::press(keys);
+        sleep(Duration::from_millis(400));
+        Ok(())
+    };
+    match step {
+        Tabs::List => {
+            let names: Vec<_> = tabs
+                .iter()
+                .map(|(t, _)| crate::screen::short(&t.name, 50))
+                .collect();
+            let shown = names[..names.len().min(8)].join("; ");
+            let more = match names.len().saturating_sub(8) {
+                0 => String::new(),
+                n => format!(" a další, celkem je jich {}", n + 8),
+            };
+            return Ok(format!("Máte otevřené: {shown}{more}."));
+        }
+        Tabs::Go(which) => {
+            let (window, tab) = find(which)?;
+            pick(&tab)?;
+            crate::window::bring(window as _)?;
+            sleep(Duration::from_millis(400));
+        }
+        Tabs::New => keys(window, &[VK_CONTROL, u16::from(b'T')])?,
+        Tabs::Reopen => keys(window, &[VK_CONTROL, VK_SHIFT, u16::from(b'T')])?,
+        Tabs::Close(which) => {
+            let window = match which {
+                Some(which) => {
+                    let (window, tab) = find(which)?;
+                    pick(&tab)?;
+                    sleep(Duration::from_millis(200));
+                    window
+                }
+                None => window,
+            };
+            // S poslední záložkou by zmizel celý prohlížeč.
+            ensure!(
+                self::tabs(window)?.len() > 1,
+                "je to poslední záložka, zavřel by se celý prohlížeč"
+            );
+            keys(window, &[VK_CONTROL, u16::from(b'W')])?;
+        }
+    }
+    Ok("Hotovo.".into())
 }
 
 /// Dá dopředu prohlížeč, případně i kartu s danou stránkou. `false`, když otevřená není.
 pub fn browser(page: Option<&str>) -> Result<bool> {
-    let open: Vec<_> = crate::closing::on_taskbar()
-        .into_iter()
-        .filter(|w| is_browser(&w.app))
-        .collect();
+    let open = browsers();
     let first = open.first().context("žádný prohlížeč není otevřený")?;
     let shown = match page {
         None => Some(first),
@@ -303,20 +532,27 @@ pub fn browser(page: Option<&str>) -> Result<bool> {
             let page = page.unwrap_or_default();
             let tab = open.iter().take(5).find_map(|w| {
                 let tabs = tabs(w.window).ok()?;
-                let (_, pick) = tabs.into_iter().find(|(name, _)| names_page(page, name))?;
-                Some((w.window, pick))
+                let (_, tab) = tabs.into_iter().find(|(t, _)| names_page(page, &t.name))?;
+                Some((w.window, tab))
             });
-            let Some((window, pick)) = tab else {
+            let Some((window, tab)) = tab else {
                 return Ok(false);
             };
-            // SAFETY: běžné COM volání nad živým prvkem.
-            unsafe { pick.Select()? };
+            pick(&tab)?;
             window
         }
     };
     crate::window::bring(window as _)?;
     sleep(Duration::from_millis(400));
     Ok(true)
+}
+
+/// Je otevřená záložka s takovým názvem?
+pub fn has_tab(name: &str) -> bool {
+    browsers().iter().take(5).any(|w| {
+        names_page(name, &w.title)
+            || tabs(w.window).is_ok_and(|tabs| tabs.iter().any(|(t, _)| names_page(name, &t.name)))
+    })
 }
 
 /// Přečte okno vepředu.
@@ -327,19 +563,37 @@ pub fn view() -> Result<View> {
 }
 
 fn view_of(window: isize, app: String) -> Result<View> {
-    let mut found = elements(window, is_browser(&app))?;
+    let browser = is_browser(&app);
+    if browser {
+        // Okénko správce hesel patří prohlížeči, jeho obsah ale nikomu.
+        let mut title = [0u16; 256];
+        // SAFETY: funkce zapíše nejvýš délku pole.
+        let length = unsafe { GetWindowTextW(window as _, title.as_mut_ptr(), 256) };
+        let title = String::from_utf16_lossy(&title[..length.max(0) as usize]);
+        ensure!(!is_vault(&title), "ve správci hesel nic neovládám");
+    }
+    let (mut found, mut scrolled) = read(window, browser)?;
     // Prohlížeč začne stránku popisovat, až když se někdo zeptá.
     for _ in 0..12 {
-        if !is_browser(&app) || found.len() > 3 {
+        let page = found.iter().filter(|(e, _)| e.part == Part::Page).count();
+        if !browser || page > 3 {
             break;
         }
         sleep(Duration::from_millis(250));
-        found = elements(window, is_browser(&app))?;
+        (found, scrolled) = read(window, browser)?;
+    }
+    let mut others: Vec<String> = Vec::new();
+    for w in crate::closing::on_taskbar() {
+        if w.window != window && !others.contains(&w.app) && others.len() < 15 {
+            others.push(w.app);
+        }
     }
     Ok(View {
         window,
         app,
         elements: found.into_iter().map(|(e, _)| e).collect(),
+        scrolled,
+        others,
     })
 }
 
@@ -406,17 +660,25 @@ pub fn click(view: &View, index: usize) -> Result<()> {
     if crate::window::bring(view.window as _)? {
         sleep(Duration::from_millis(250));
     }
-    let same = |e: &Element| e.kind == wanted.kind && e.name == wanted.name;
+    let same =
+        |e: &Element| e.kind == wanted.kind && e.name == wanted.name && e.part == wanted.part;
     // Kolikátý stejně pojmenovaný to byl, třeba druhé „Přidat do košíku“.
     let order = view.elements[..index].iter().filter(|e| same(e)).count();
     let total = view.elements.iter().filter(|e| same(e)).count();
-    let now = elements(view.window, is_browser(&view.app))?;
+    let (now, _) = read(view.window, is_browser(&view.app))?;
     let mut alike: Vec<_> = now.into_iter().filter(|(e, _)| same(e)).collect();
-    if alike.len() != total {
-        bail!("stránka se mezitím změnila, podívám se znovu");
-    }
+    let order = if alike.len() == total {
+        order
+    } else {
+        // Stránka něco přidala nebo ubrala. Prvek na stejném místě je pořád ten stejný.
+        let still = alike.iter().position(|(e, _)| e.at == wanted.at);
+        still.context("stránka se mezitím změnila, podívám se znovu")?
+    };
     let (found, element) = alike.swap_remove(order);
     ensure!(found.enabled, "ten prvek teď nejde použít");
+    if found.part == Part::Frame && found.kind == Kind::Tab {
+        return pick(&element);
+    }
     // SAFETY: běžná COM volání nad živým prvkem.
     let at = unsafe {
         if !found.visible
@@ -480,12 +742,11 @@ pub fn element_at(window: isize, (x, y): (i32, i32)) -> Result<Element> {
                 return Ok(Element {
                     kind,
                     name: name.trim().into(),
-                    value: String::new(),
                     secret: e.CurrentIsPassword().is_ok_and(|p| p.as_bool()),
                     visible: true,
                     enabled: e.CurrentIsEnabled().is_ok_and(|p| p.as_bool()),
-                    checked: false,
                     at: (x, y),
+                    ..Element::default()
                 });
             }
             e = walker.GetParentElement(&e)?;
@@ -513,7 +774,7 @@ fn dialog_parts(window: isize) -> Result<Vec<(Element, IUIAutomationElement)>> {
         };
         ensure!(page.is_err(), "tohle okno je stránka, ne dialog");
     }
-    let all = elements(window, false)?;
+    let (all, _) = read(window, false)?;
     Ok(all.into_iter().filter(|(e, _)| e.visible).collect())
 }
 
@@ -572,8 +833,7 @@ pub fn focused() -> Result<Element> {
             secret,
             visible: true,
             enabled: true,
-            checked: false,
-            at: (0, 0),
+            ..Element::default()
         })
     }
 }
@@ -707,7 +967,7 @@ mod tests {
         {
             let start = std::time::Instant::now();
             let tabs = tabs(w.window).unwrap();
-            let named = tabs.iter().filter(|(n, _)| !n.trim().is_empty()).count();
+            let named = tabs.iter().filter(|(t, _)| !t.name.is_empty()).count();
             println!(
                 "{}: {} karet, {named} se jménem, {:?}",
                 w.app,
@@ -724,6 +984,58 @@ mod tests {
             .or_else(|| crate::closing::find_window("Settings"))
             .expect("Nastavení není otevřené");
         assert_eq!(app_of(window as isize).unwrap(), "systemsettings");
+    }
+
+    /// Uloží výpis okna, jehož název obsahuje JARVIS_OKNO, do souboru JARVIS_VYPIS.
+    #[test]
+    #[ignore = "čte zvolené okno"]
+    fn window_is_listed() {
+        let name = std::env::var("JARVIS_OKNO").unwrap();
+        let open = crate::closing::on_taskbar();
+        let window = open.iter().find(|w| w.title.contains(&name)).unwrap();
+        let start = std::time::Instant::now();
+        let view = view_of(window.window, window.app.clone()).unwrap();
+        println!("{} prvků za {:?}", view.elements.len(), start.elapsed());
+        let most = crate::screen::PAGE_FOR_LOCAL;
+        std::fs::write(
+            std::env::var("JARVIS_VYPIS").unwrap(),
+            view.listing_in(most),
+        )
+        .unwrap();
+    }
+
+    /// Potřebuje vlastní okno Edge se třemi záložkami. Nehýbe myší ani ho nedává dopředu.
+    #[test]
+    #[ignore = "potřebuje otevřenou zkušební stránku"]
+    fn whole_browser_is_read_and_tabs_switch() {
+        let window = || {
+            let open = crate::closing::on_taskbar();
+            let mine = open.iter().find(|w| w.title.contains("Jarvis zkouska"));
+            mine.expect("stránka není otevřená").window
+        };
+        let window = window();
+        let start = std::time::Instant::now();
+        let view = view_of(window, app_of(window).unwrap()).unwrap();
+        println!("{:?}\n{}", start.elapsed(), view.listing());
+        assert!(view.tabs().count() == 3 && view.tabs().any(|(_, t)| t.chosen));
+        for name in ["Jarvis zkouska B", "Jarvis zkouska C", "Jarvis zkouska A"] {
+            let view = view_of(window, "msedge".into()).unwrap();
+            let (at, _) = view
+                .tabs()
+                .find(|(_, t)| names_page(name, &t.name))
+                .unwrap();
+            let now = tabs(window).unwrap();
+            let order = view.tab_order(Some(at)).unwrap().0;
+            pick(&now[order].1).unwrap();
+            sleep(Duration::from_millis(500));
+            let view = view_of(window, "msedge".into()).unwrap();
+            assert!(names_page(name, &view.tab_order(None).unwrap().1), "{name}");
+            assert!(
+                view.listing().contains(&format!("Obsah {name}")),
+                "{}",
+                view.listing()
+            );
+        }
     }
 
     /// Potřebuje otevřenou zkušební stránku a hýbe myší, proto jen na vyžádání:
@@ -745,7 +1057,6 @@ mod tests {
         let view = look();
         println!("{}", view.listing());
         assert!(!view.listing().contains("tajneheslo"));
-        assert!(!view.listing().to_lowercase().contains("adresní řádek"));
         click(&view, find(&view, "přidat do košíku")).unwrap();
         let view = look();
         assert!(view.listing().contains("V košíku: 1"), "{}", view.listing());

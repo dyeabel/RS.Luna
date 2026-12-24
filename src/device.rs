@@ -10,7 +10,7 @@ use crate::{
     screen::{Element, View},
     sight::{Frame, Picture, Shot},
     terminal,
-    tools::{MediaKey, PageKey, Place, Power, Screen, Volume},
+    tools::{MediaKey, PageKey, Place, Power, Screen, Tabs, Volume},
 };
 
 pub trait Device: Send + Sync {
@@ -43,6 +43,10 @@ pub trait Device: Send + Sync {
     fn view(&self, settle: bool) -> Result<View>;
     /// Dá dopředu prohlížeč, případně i kartu s danou stránkou. `false`, když otevřená není.
     fn browser(&self, page: Option<&str>) -> Result<bool>;
+    /// Přepne, otevře nebo zavře záložku prohlížeče.
+    fn tab(&self, step: &Tabs) -> Result<String>;
+    /// Je otevřená záložka s takovým názvem?
+    fn has_tab(&self, name: &str) -> bool;
     /// Výchozí prohlížeč názvem z nabídky Start.
     fn default_browser(&self) -> Option<&'static str>;
     /// Když je vepředu okno, ve kterém Jarvis běží, dá dopředu to pod ním.
@@ -275,6 +279,14 @@ mod win {
 
         fn browser(&self, page: Option<&str>) -> Result<bool> {
             crate::uia::browser(page)
+        }
+
+        fn tab(&self, step: &Tabs) -> Result<String> {
+            crate::uia::tab(step)
+        }
+
+        fn has_tab(&self, name: &str) -> bool {
+            crate::uia::has_tab(name)
         }
 
         fn default_browser(&self) -> Option<&'static str> {

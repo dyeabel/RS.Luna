@@ -1,0 +1,26 @@
+Okno: msedge
+Adresa: [6] google.com/search?q=recept+na+bábovku
+Záložky:
+[14] záložka „recept na bábovku – Hledat Googlem“ (otevřená)
+[15] záložka „GitHub - rust-lang/rust: Empowering everyone“
+Lišta prohlížeče: [3] Back, [4] Refresh, [10] Settings and more (Alt+F), [19] New Tab
+Stránka je posunutá na 0 %.
+Na obrazovce:
+[21] odkaz „Přejít na hlavní obsah“
+[22] odkaz „Google“
+[23] pole „Hledat“ = „recept na bábovku“
+[24] tlačítko „Vymazat“
+[25] odkaz „Vše“
+[26] odkaz „Obrázky“
+[27] odkaz „Videa“
+[28] odkaz „Mapy“
+# Výsledky vyhledávání
+[30] odkaz „Babiččina bábovka – Vaření.cz“
+Vláčná bábovka z polohrubé mouky, příprava 20 minut, pečení 50 minut.
+[32] odkaz „Mramorová bábovka krok za krokem | Prima Fresh“
+Klasický recept s kakaem. Hodnocení 4,8, celkem 312 hlasů.
+[34] odkaz „Tvarohová bábovka – Toprecepty.cz“
+Hodnocení 4,6. Bez droždí a hotová za hodinu.
+Níž, teď mimo obrazovku:
+[36] odkaz „Bábovka bez vajec – Recepty.cz“
+[37] odkaz „Další“

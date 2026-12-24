@@ -9,7 +9,7 @@ use crate::{
     matcher::{normalize, word_similarity},
 };
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Element {
     pub kind: Kind,
     pub name: String,
@@ -20,11 +20,28 @@ pub struct Element {
     pub visible: bool,
     pub enabled: bool,
     pub checked: bool,
+    /// Vybraná položka nebo otevřená záložka.
+    pub chosen: bool,
+    /// Rozbalená, nebo sbalená nabídka.
+    pub open: Option<bool>,
+    /// Je v něm kurzor.
+    pub focused: bool,
+    pub heading: bool,
+    pub part: Part,
     /// Střed na obrazovce v bodech.
     pub at: (i32, i32),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Kam prvek patří. V jiných programech než v prohlížeči je všechno `Page`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Part {
+    #[default]
+    Page,
+    /// Záložky, adresa a tlačítka prohlížeče.
+    Frame,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum Kind {
     Button,
     Link,
@@ -33,6 +50,9 @@ pub enum Kind {
     Choice,
     Item,
     Tab,
+    Slider,
+    Image,
+    #[default]
     Text,
 }
 
@@ -45,7 +65,9 @@ impl Kind {
             Self::Check => "zaškrtávátko",
             Self::Choice => "výběr",
             Self::Item => "položka",
-            Self::Tab => "karta",
+            Self::Tab => "záložka",
+            Self::Slider => "posuvník",
+            Self::Image => "obrázek",
             Self::Text => "text",
         }
     }
@@ -58,6 +80,10 @@ pub struct View {
     /// Jméno programu bez přípony, malými písmeny.
     pub app: String,
     pub elements: Vec<Element>,
+    /// Kolik procent stránky je nad horním okrajem.
+    pub scrolled: Option<u8>,
+    /// Programy, které mají otevřené jiné okno.
+    pub others: Vec<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -68,7 +94,9 @@ pub enum Found {
 }
 
 /// Kolik znaků stránky dostane Claude najednou.
-const PAGE: usize = 9000;
+const PAGE: usize = 14_000;
+/// Kolik jich dostane místní model, aby odpověděl do pár vteřin.
+pub const PAGE_FOR_LOCAL: usize = 6000;
 const ALOUD: usize = 700;
 
 impl View {
@@ -98,6 +126,10 @@ impl View {
                 Some((exact + share + shown, i, name))
             })
             .collect();
+        // Co je na stránce, má přednost před stejně pojmenovanou záložkou nebo tlačítkem lišty.
+        if hits.iter().any(|h| self.elements[h.1].part == Part::Page) {
+            hits.retain(|h| self.elements[h.1].part == Part::Page);
+        }
         hits.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         let Some((best, first, name)) = hits.first() else {
             return Found::None;
@@ -119,39 +151,125 @@ impl View {
         )
     }
 
+    /// Záložky prohlížeče v pořadí, jak jsou vedle sebe: číslo ve výpisu a prvek.
+    pub fn tabs(&self) -> impl Iterator<Item = (usize, &Element)> {
+        let all = self.elements.iter().enumerate();
+        all.filter(|(_, e)| e.part == Part::Frame && e.kind == Kind::Tab)
+    }
+
+    /// Kolikátá je záložka s číslem z výpisu, bez čísla ta otevřená, a jak se jmenuje.
+    pub fn tab_order(&self, number: Option<usize>) -> Option<(usize, String)> {
+        let mut tabs = self.tabs().enumerate();
+        let (at, (_, tab)) = tabs.find(|(_, (i, tab))| match number {
+            Some(number) => *i == number,
+            None => tab.chosen,
+        })?;
+        Some((at, tab.name.clone()))
+    }
+
     /// Očíslovaný výpis pro Clauda. Čísla platí jen pro tento pohled.
     pub fn listing(&self) -> String {
+        self.listing_in(PAGE)
+    }
+
+    /// Výpis okna do `most` znaků. Nejdřív to, co je vidět, teprve pak zbytek stránky.
+    pub fn listing_in(&self, most: usize) -> String {
         let mut out = format!("Okno: {}\n", self.app);
-        for (i, e) in self.elements.iter().enumerate() {
-            let mut line = if e.kind == Kind::Text {
-                short(&e.name, 400)
-            } else {
-                format!("[{i}] {} „{}“", e.kind.name(), short(&e.name, 120))
-            };
-            if e.secret {
-                line += " (heslo, vyplňuje jen uživatel)";
-            } else if is_private_field(e) {
-                line += " (soukromé, vyplňuje jen uživatel)";
-            } else if !e.value.is_empty() && e.value != e.name && e.kind != Kind::Link {
-                line += &format!(" = „{}“", short(&e.value, 120));
+        if !self.others.is_empty() {
+            out += &format!("Další otevřená okna: {}\n", self.others.join(", "));
+        }
+        self.list_frame(&mut out);
+        let on_page = |e: &Element| e.part == Part::Page;
+        let shown = |e: &Element| on_page(e) && e.visible;
+        let first = self.elements.iter().position(shown);
+        let last = self.elements.iter().rposition(shown);
+        let hidden = |e: &Element| on_page(e) && !e.visible;
+        let end = self.elements.len();
+        for (title, range, wanted) in [
+            ("Na obrazovce:", 0..end, &shown as &dyn Fn(&Element) -> bool),
+            ("Níž, teď mimo obrazovku:", last.unwrap_or(0)..end, &hidden),
+            (
+                "Výš nebo jinde, teď mimo obrazovku:",
+                0..last.unwrap_or(0),
+                &hidden,
+            ),
+        ] {
+            let lines = self.lines(range, wanted);
+            if lines.is_empty() || (first.is_some() && out.chars().count() + 80 > most) {
+                continue;
             }
-            if e.checked {
-                line += " (zaškrtnuto)";
-            }
-            if !e.enabled {
-                line += " (neaktivní)";
-            }
-            if !e.visible && e.kind != Kind::Text {
-                line += " (mimo obrazovku)";
-            }
-            if out.chars().count() + line.chars().count() > PAGE {
-                out += "… zbytek se nevešel, posuň stránku.";
-                break;
-            }
-            out += &line;
+            out += title;
             out.push('\n');
+            for line in lines {
+                if out.chars().count() + line.chars().count() > most {
+                    out += "… zbytek se nevešel, posuň stránku.\n";
+                    break;
+                }
+                out += &line;
+                out.push('\n');
+            }
         }
         out
+    }
+
+    /// Adresa, záložky a tlačítka prohlížeče.
+    fn list_frame(&self, out: &mut String) {
+        let frame = || {
+            let all = self.elements.iter().enumerate();
+            all.filter(|(_, e)| e.part == Part::Frame)
+        };
+        if let Some((i, e)) = frame().find(|(_, e)| e.kind == Kind::Field) {
+            *out += &format!("Adresa: [{i}] {}\n", address(&e.value));
+        }
+        if self.tabs().next().is_some() {
+            *out += "Záložky:\n";
+        }
+        for (i, tab) in self.tabs().take(60) {
+            let name = short(&tab.name, 80);
+            let open = if tab.chosen { " (otevřená)" } else { "" };
+            *out += &format!("[{i}] záložka „{name}“{open}\n");
+        }
+        let bar: Vec<String> = frame()
+            .filter(|(_, e)| e.visible && matches!(e.kind, Kind::Button | Kind::Item | Kind::Link))
+            .filter(|(_, e)| !e.name.is_empty() && e.enabled && !is_vault(&e.name))
+            .take(40)
+            .map(|(i, e)| format!("[{i}] {}", short(&e.name, 40)))
+            .collect();
+        if !bar.is_empty() {
+            *out += &format!("Lišta prohlížeče: {}\n", bar.join(", "));
+        }
+        if let Some(percent) = self.scrolled {
+            *out += &format!("Stránka je posunutá na {percent} %.\n");
+        }
+    }
+
+    fn lines(
+        &self,
+        range: std::ops::Range<usize>,
+        wanted: &dyn Fn(&Element) -> bool,
+    ) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        let mut in_text = false;
+        for i in range {
+            let e = &self.elements[i];
+            if !wanted(e) {
+                continue;
+            }
+            let plain = e.kind == Kind::Text && !e.heading;
+            // Věta rozdělená na kousky zůstane na jednom řádku.
+            if plain
+                && in_text
+                && let Some(last) = lines.last_mut()
+                && last.chars().count() + e.name.chars().count() < 500
+            {
+                last.push(' ');
+                *last += &join_prices(&short(&e.name, 500));
+                continue;
+            }
+            in_text = plain;
+            lines.push(line(i, e));
+        }
+        lines
     }
 
     /// Souvislý text z obrazovky k přečtení nahlas.
@@ -159,7 +277,11 @@ impl View {
         let mut out = String::new();
         for e in &self.elements {
             // Krátké útržky jsou popisky a nabídky, ne obsah.
-            if e.kind != Kind::Text || !e.visible || e.name.split_whitespace().count() < 4 {
+            if e.kind != Kind::Text
+                || e.part != Part::Page
+                || !e.visible
+                || e.name.split_whitespace().count() < 4
+            {
                 continue;
             }
             out += e.name.trim();
@@ -174,6 +296,136 @@ impl View {
         }
         out.trim().to_string()
     }
+}
+
+/// „3 890 Kč“ → „3890 Kč“. Místní model jinak čte jen poslední trojici číslic.
+fn join_prices(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let digits = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit());
+    let is_group = |w: &str| {
+        let whole = w.split([',', '.']).next().unwrap_or_default();
+        whole.len() == 3 && digits(whole)
+    };
+    let mut out = String::with_capacity(text.len());
+    for (i, word) in words.iter().enumerate() {
+        let before = i.checked_sub(1).map(|p| words[p]);
+        let end = (i..words.len()).find(|&n| !is_group(words[n]));
+        let price = end.is_some_and(|n| {
+            ["Kč", "CZK", "€", "EUR", "$", "USD", "korun", "zł", "£"]
+                .iter()
+                .any(|c| words[n].starts_with(c))
+        });
+        let joins = is_group(word)
+            && price
+            && before.is_some_and(|b| digits(b) && b.len() <= 3 && !b.starts_with('0'));
+        if i > 0 && !joins {
+            out.push(' ');
+        }
+        out += word;
+    }
+    out
+}
+
+fn line(i: usize, e: &Element) -> String {
+    let mut line = match e.kind {
+        Kind::Text if e.heading => format!("# {}", short(&e.name, 300)),
+        Kind::Text => join_prices(&short(&e.name, 500)),
+        // Odkaz, který je jen ikona, prozradí aspoň jeho cíl.
+        Kind::Link if e.name.is_empty() => {
+            format!("[{i}] odkaz bez názvu na {}", address(&e.value))
+        }
+        _ => {
+            let name = join_prices(&short(&e.name, 160));
+            format!("[{i}] {} „{name}“", e.kind.name())
+        }
+    };
+    if e.secret {
+        line += " (heslo, vyplňuje jen uživatel)";
+    } else if matches!(e.kind, Kind::Field | Kind::Choice) && is_private_field(e) {
+        line += " (soukromé, vyplňuje jen uživatel)";
+    } else if !e.value.is_empty()
+        && e.value != e.name
+        && !matches!(e.kind, Kind::Link | Kind::Text | Kind::Image)
+    {
+        line += &format!(" = „{}“", short(&e.value, 120));
+    }
+    for (is, note) in [
+        (e.checked, " (zaškrtnuto)"),
+        (e.chosen, " (vybráno)"),
+        (e.open == Some(true), " (rozbaleno)"),
+        (e.open == Some(false), " (sbaleno)"),
+        (e.focused && e.kind != Kind::Text, " (tady je kurzor)"),
+        (!e.enabled && e.kind != Kind::Text, " (neaktivní)"),
+    ] {
+        if is {
+            line += note;
+        }
+    }
+    line
+}
+
+/// Adresa bez přihlašovacích klíčů, které v ní weby občas nosí.
+pub fn address(url: &str) -> String {
+    let (url, fragment) = url.split_once('#').unwrap_or((url, ""));
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
+    let secret = |name: &str, value: &str| {
+        let name = name.to_lowercase();
+        value.chars().count() > 40
+            || [
+                "token", "key", "code", "sess", "auth", "sig", "pass", "secret", "sid", "ticket",
+            ]
+            .iter()
+            .any(|n| name.contains(n))
+    };
+    let (scheme, rest) = path.split_once("://").unwrap_or(("", path));
+    let mut parts = rest.split('/');
+    // Před zavináčem bývá jméno a heslo.
+    let host = parts.next().unwrap_or_default();
+    let host = host.rsplit('@').next().unwrap_or_default();
+    let mut out = match scheme {
+        "" => host.to_string(),
+        scheme => format!("{scheme}://{host}"),
+    };
+    for part in parts {
+        let long = part.chars().count() > 40 && !part.contains(['-', '_', '.', '%']);
+        out.push('/');
+        out += if long { "…" } else { part };
+    }
+    for (i, pair) in query.split('&').filter(|p| !p.is_empty()).enumerate() {
+        out.push(if i == 0 { '?' } else { '&' });
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        out += &short(name, 40);
+        if !value.is_empty() {
+            out.push('=');
+            out += if secret(name, value) { "…" } else { value };
+        }
+    }
+    if !fragment.is_empty() && fragment.len() <= 40 && !fragment.contains('=') {
+        out += &format!("#{fragment}");
+    }
+    short(&out, 300)
+}
+
+/// Správce hesel nebo peněženka v liště prohlížeče.
+pub fn is_vault(name: &str) -> bool {
+    let name = normalize(name).concat();
+    [
+        "1passvord",
+        "bitvarden",
+        "keepass",
+        "lastpass",
+        "dashlane",
+        "enpass",
+        "protonpass",
+        "nordpass",
+        "keeper",
+        "penezenk",
+        "vallet",
+        "metamask",
+        "spravcehesel",
+    ]
+    .iter()
+    .any(|v| name.contains(v))
 }
 
 pub fn short(text: &str, most: usize) -> String {
@@ -319,6 +571,11 @@ pub fn is_private_field(e: &Element) -> bool {
             "account",
             "token",
         ])
+}
+
+/// Je v poli vyplněný údaj, který z počítače nesmí? Odkaz „Code“ nebo „Účet“ jím není.
+pub fn holds_private(e: &Element) -> bool {
+    matches!(e.kind, Kind::Field | Kind::Choice) && !e.value.is_empty() && is_private_field(e)
 }
 
 pub fn is_search(e: &Element) -> bool {
@@ -489,12 +746,9 @@ pub fn sample() -> View {
     let element = |kind, name: &str| Element {
         kind,
         name: name.into(),
-        value: String::new(),
-        secret: false,
         visible: true,
         enabled: true,
-        checked: false,
-        at: (0, 0),
+        ..Element::default()
     };
     View {
         window: 1,
@@ -513,7 +767,44 @@ pub fn sample() -> View {
             },
             element(Kind::Button, "Odeslat"),
         ],
+        ..View::default()
     }
+}
+
+/// Stejná stránka i s lištou prohlížeče, třemi záložkami a kusem mimo obrazovku.
+#[cfg(test)]
+pub fn whole_sample() -> View {
+    let mut view = sample();
+    let frame = |kind, name: &str| Element {
+        kind,
+        name: name.into(),
+        visible: true,
+        enabled: true,
+        part: Part::Frame,
+        ..Element::default()
+    };
+    view.elements.extend([
+        frame(Kind::Tab, "Seznam – najdu tam, co neznám"),
+        Element {
+            chosen: true,
+            ..frame(Kind::Tab, "Obchod se spotřebiči")
+        },
+        frame(Kind::Tab, "Zaplatit objednávku"),
+        Element {
+            value: "obchod.cz/pracky?razeni=cena&token=abc".into(),
+            ..frame(Kind::Field, "Adresní řádek a vyhledávač")
+        },
+        frame(Kind::Button, "Zpět"),
+        frame(Kind::Button, "1Password"),
+        Element {
+            kind: Kind::Link,
+            name: "Obchodní podmínky".into(),
+            enabled: true,
+            ..Element::default()
+        },
+    ]);
+    view.scrolled = Some(20);
+    view
 }
 
 #[cfg(test)]
@@ -540,6 +831,83 @@ mod tests {
         ] {
             assert!(!names_page(said, title), "{said}");
         }
+    }
+
+    #[test]
+    fn whole_browser_is_listed() {
+        let view = whole_sample();
+        let listing = view.listing();
+        for part in [
+            "Adresa: [11] obchod.cz/pracky?razeni=cena&token=…",
+            "[9] záložka „Obchod se spotřebiči“ (otevřená)",
+            "Lišta prohlížeče: [12] Zpět\n",
+            "posunutá na 20 %",
+            "[1] odkaz „Pračky a sušičky“",
+            "Níž, teď mimo obrazovku:\n[14] odkaz „Obchodní podmínky“",
+        ] {
+            assert!(listing.contains(part), "{part}\n{listing}");
+        }
+        assert!(!listing.contains("1Password"));
+        // Tlačítko na stránce má přednost před stejně pojmenovanou záložkou.
+        let click = |said| view.find(said, |k| k != Kind::Text);
+        assert_eq!(click("zaplatit objednávku"), Found::One(5));
+        assert_eq!(click("zpět"), Found::One(12));
+    }
+
+    #[test]
+    fn what_is_visible_comes_first() {
+        let mut view = sample();
+        let far = Element {
+            name: "Dávno odrolovaný odstavec, který nikoho nezajímá.".into(),
+            ..Element::default()
+        };
+        // Dlouhá stránka posunutá ke konci.
+        let long = vec![far; 2000];
+        view.elements = long.into_iter().chain(view.elements).collect();
+        let listing = view.listing_in(PAGE_FOR_LOCAL);
+        assert!(listing.contains("[2004] tlačítko „Přidat do košíku“"));
+        assert!(listing.find("košíku") < listing.find("odrolovaný"));
+        assert!(listing.chars().count() < PAGE_FOR_LOCAL + 100);
+    }
+
+    #[test]
+    fn prices_stay_whole() {
+        for (text, joined) in [
+            ("Cena 3 890 Kč", "Cena 3890 Kč"),
+            ("1\u{a0}290\u{a0}000,50 Kč bez DPH", "1290000,50 Kč bez DPH"),
+            ("volejte 602 123 456", "volejte 602 123 456"),
+            ("5 kusů za 890 Kč", "5 kusů za 890 Kč"),
+        ] {
+            assert_eq!(join_prices(text), joined);
+        }
+    }
+
+    #[test]
+    fn address_hides_keys() {
+        for (url, shown) in [
+            ("seznam.cz", "seznam.cz"),
+            ("https://jan:heslo@web.cz/a", "https://web.cz/a"),
+            (
+                "youtube.com/watch?v=dQw4w9WgXcQ&t=10",
+                "youtube.com/watch?v=dQw4w9WgXcQ&t=10",
+            ),
+            (
+                "web.cz/cb?access_token=x1&q=a#id_token=abc",
+                "web.cz/cb?access_token=…&q=a",
+            ),
+        ] {
+            assert_eq!(address(url), shown);
+        }
+        let code = |kind, value: &str| Element {
+            kind,
+            name: "Security code".into(),
+            value: value.into(),
+            ..Element::default()
+        };
+        assert!(!holds_private(&code(Kind::Link, "https://github.com/a/b")));
+        assert!(!holds_private(&code(Kind::Field, "")));
+        assert!(holds_private(&code(Kind::Field, "123")));
+        assert!(is_vault("1Password – Správce hesel") && !is_vault("Obnovit"));
     }
 
     #[test]
@@ -592,11 +960,9 @@ mod tests {
             kind: Kind::Field,
             name: name.into(),
             value: value.into(),
-            secret: false,
             visible: true,
             enabled: true,
-            checked: false,
-            at: (0, 0),
+            ..Element::default()
         };
         for (name, value) in [
             ("Číslo karty", ""),

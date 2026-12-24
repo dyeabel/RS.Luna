@@ -31,6 +31,7 @@ use crate::{
     policy,
     settings::{Settings, Store},
     sight::{self, Picture},
+    steps::Step,
     tools::{Action, MediaKey, Place, Power, Screen, Topic, Volume},
     when,
 };
@@ -40,6 +41,8 @@ const ANSWER_PROMPT: &str = include_str!("../model/odpoved.txt");
 const SIGHT_PROMPT: &str = include_str!("../model/pohled.txt");
 const TEXT_PROMPT: &str = include_str!("../model/text.txt");
 const FACTS_PROMPT: &str = include_str!("../model/fakta.txt");
+const STEPS_PROMPT: &str = include_str!("../model/kroky.txt");
+const STEPS_GRAMMAR: &str = include_str!("../model/kroky.gbnf");
 const GRAMMAR: &str = include_str!("../model/gramatika.gbnf");
 /// Model občas uprostřed české věty napíše čínské znaky a hlas je neumí přečíst.
 /// Písma od hebrejštiny po barmštinu, čínština, japonština a korejština se proto nenabízejí.
@@ -50,6 +53,8 @@ const WAIT_FOR_LOAD: Duration = Duration::from_secs(20);
 const CHOICE_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
 /// Překlad celé stránky trvá.
 const TEXT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Čtení dlouhé stránky trvá několik vteřin.
+const STEP_TIMEOUT: Duration = Duration::from_secs(25);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(12);
 const RETRY_AFTER: Duration = Duration::from_secs(60);
 
@@ -159,6 +164,11 @@ impl Router {
         settings.mistni_model
             && !settings.mistni_model_server.is_empty()
             && !settings.mistni_model_soubor.is_empty()
+    }
+
+    /// Je s místním modelem vůbec možné počítat?
+    pub fn is_enabled(&self) -> bool {
+        self.phase() == Phase::Ready || Self::enabled(&self.0.store.get())
     }
 
     /// Začne načítat model na pozadí, pokud v paměti není.
@@ -362,6 +372,36 @@ impl Router {
             "grammar": SPEAKABLE,
         });
         Ok(Some(self.complete(port, &body, ANSWER_TIMEOUT).await?.0))
+    }
+
+    /// Další krok k přání v okně, které popisuje `page`. `None`, když model neodpověděl.
+    pub async fn step(&self, asked: &str, done: &[String], page: &str) -> Option<Step> {
+        let port = self.ready_port().await?;
+        let done = match done {
+            [] => "zatím nic".into(),
+            done => done.join("; "),
+        };
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": STEPS_PROMPT },
+                // Výpis napřed: další krok na stejné stránce ho už nečte znovu.
+                { "role": "user", "content": format!(
+                    "Výpis okna:\n<text>\n{page}</text>\n\nHotové kroky: {done}\nPřání: „{asked}“"
+                ) },
+            ],
+            "temperature": 0,
+            "max_tokens": 200,
+            "cache_prompt": true,
+            "id_slot": 1,
+            "grammar": STEPS_GRAMMAR,
+        });
+        let answer = self.complete(port, &body, STEP_TIMEOUT).await;
+        *self.0.last_used.lock().unwrap() = Instant::now();
+        let step = answer.and_then(|(text, _)| {
+            serde_json::from_str(&text).with_context(|| format!("nečekaný krok „{text}“"))
+        });
+        step.inspect_err(|e| eprintln!("! místní model: {e:#}"))
+            .ok()
     }
 
     /// Zpracuje text podle pokynu. `None`, když na to místní model nestačí.
@@ -570,6 +610,8 @@ fn start(settings: &Settings) -> Result<Server> {
             &port.to_string(),
         ])
         .args(["-ngl", "all", "-c", "8192", "-np", "2", "--offline"])
+        // Obě místa se o paměť dělí, takže se vejde i dlouhá stránka.
+        .args(["-kvu"])
         .args(["--reasoning", "off", "--reasoning-budget", "0"])
         // Úspornější mezipaměť a menší dávky ušetří stovky MB. Plná karta zpomalí
         // psaní na polovinu, protože Windows část modelu odsune do RAM.
@@ -808,6 +850,31 @@ pub mod tests {
 
     use super::*;
 
+    fn read_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
+        let (mut data, mut part) = (Vec::new(), [0; 4096]);
+        loop {
+            let n = stream.read(&mut part).unwrap_or(0);
+            data.extend_from_slice(&part[..n]);
+            let text = String::from_utf8_lossy(&data).to_lowercase();
+            let length = text
+                .split("content-length: ")
+                .nth(1)
+                .and_then(|t| t.split("\r\n").next()?.parse::<usize>().ok());
+            let head = data.windows(4).position(|w| w == b"\r\n\r\n");
+            if n == 0 || matches!((head, length), (Some(h), Some(l)) if data.len() >= h + 4 + l) {
+                return data;
+            }
+        }
+    }
+
+    fn respond(stream: &mut std::net::TcpStream, body: &str) {
+        let _ = write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+    }
+
     /// Falešný llama-server, který na každý dotaz vrátí totéž.
     pub fn fake_model(answer: &str) -> u16 {
         fake_talker(answer, "Odpovídám místně.")
@@ -821,32 +888,29 @@ pub mod tests {
             [choice, answer].map(|a| json!({"choices": [{"message": {"content": a}}]}).to_string());
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
-                let (mut data, mut part) = (Vec::new(), [0; 4096]);
-                loop {
-                    let n = stream.read(&mut part).unwrap_or(0);
-                    data.extend_from_slice(&part[..n]);
-                    let text = String::from_utf8_lossy(&data).to_lowercase();
-                    let length = text
-                        .split("content-length: ")
-                        .nth(1)
-                        .and_then(|t| t.split("\r\n").next()?.parse::<usize>().ok());
-                    let head = data.windows(4).position(|w| w == b"\r\n\r\n");
-                    if n == 0
-                        || matches!((head, length), (Some(h), Some(l)) if data.len() >= h + 4 + l)
-                    {
-                        break;
-                    }
-                }
-                let body = if String::from_utf8_lossy(&data).contains("\"max_tokens\":120") {
+                let data = read_request(&mut stream);
+                let data = String::from_utf8_lossy(&data);
+                let body = if data.contains("\"max_tokens\":120") || data.contains("Hotové kroky")
+                {
                     &choice
                 } else {
                     &answer
                 };
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
+                respond(&mut stream, body);
+            }
+        });
+        port
+    }
+
+    /// Falešný model, který vrací odpovědi popořadě.
+    pub fn fake_model_with(answers: Vec<&'static str>) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for (mut stream, answer) in listener.incoming().flatten().zip(answers) {
+                read_request(&mut stream);
+                let body = json!({"choices": [{"message": {"content": answer}}]}).to_string();
+                respond(&mut stream, &body);
             }
         });
         port

@@ -6,14 +6,22 @@ Jarvis umí číst okno, které máte vepředu, klikat v něm, popsat obrázek a
 
 ## Myš, klikání a web
 
-Jarvis čte okno vepředu přes rozhraní Windows pro čtečky obrazovky. Vidí text,
-odkazy, tlačítka a pole, na obrázky má [pohled](#pohled-na-obrazovku-a-obrázky).
+Jarvis čte celé okno vepředu přes rozhraní Windows pro čtečky obrazovky: text, odkazy,
+tlačítka a pole, u prohlížeče i adresu, všechny záložky a tlačítka lišty. Nejdřív bere to,
+co je právě vidět, pak zbytek stránky. Na obrázky má [pohled](#pohled-na-obrazovku-a-obrázky).
 Do prohlížeče není potřeba žádný doplněk.
 
-- **Sám a zdarma:** kliknout na něco, co pojmenujete, posunout, vrátit se o stránku,
-  napsat text do pole nebo „napiš sem…“ tam, kde je kurzor, a přečíst stránku.
-- **S Claudem:** „shrň mi tuhle stránku“, „najdi tady nejlevnější pračku a dej ji do
-  košíku“. Claude postupuje krok po kroku, nejvýš 25 kroků. Zastaví ho jakákoli věta.
+- **Záložky:** „jaké mám otevřené záložky“, „přepni na další záložku“, „přepni na třetí
+  záložku“, „přepni na YouTube“, „zavři záložku Seznam“, „otevři novou záložku“, „vrať
+  zavřenou záložku“. Přepíná bez myši. Poslední záložku nezavře, zmizel by celý prohlížeč.
+- **Jeden pojmenovaný krok:** kliknout na něco, posunout, vrátit se o stránku, napsat text
+  do pole nebo „napiš sem…“ tam, kde je kurzor, a přečíst stránku.
+- **Práce v okně vlastními slovy:** „přepni na záložku s poštou“, „najdi v tomhle obchodě
+  psací stůl“, „klikni na druhý výsledek“, „kolik stojí ta židle na stránce“. Kroky vybírá
+  místní model, nejvýš sedm po sobě, a obsah okna počítač neopustí.
+- **S Claudem:** „shrň mi tuhle stránku“ a všechno, s čím si místní model neporadí. Claude
+  postupuje nejvýš 25 kroky. Zastaví ho jakákoli věta.
+- **Svolení** je potřeba na nákup, odeslání, mazání a na text, který jste neřekli vy.
 - **Hry, mapy a plátna** (Figma) čtečka nepopisuje, tam Claude kliká podle snímku.
 - **Neumí:** okna spuštěná jako správce.
 
@@ -21,7 +29,7 @@ Do prohlížeče není potřeba žádný doplněk.
 
 - **„Co vidíš?“**, „co je to za chybu?“, „kolik to stojí na téhle stránce?“ vyfotí okno
   vepředu, „co je na celé obrazovce“ celý monitor. Snímek se nikam neukládá.
-- **„Podívej se do prohlížeče na stránku Seznam“** přepne na prohlížeč, najde otevřenou kartu a
+- **„Podívej se do prohlížeče na stránku Seznam“** přepne na prohlížeč, najde otevřenou záložku a
   popíše ji. Když otevřená není, otevře ji Claude. Stejně funguje „podívej se do Discordu“.
 - Když je vepředu okno, ve kterém Jarvis běží, dívá se na to pod ním.
 - **„Co je na tom obrázku?“** vezme obrázek ze schránky (Win+Shift+S), „co je na fotce
@@ -31,8 +39,10 @@ Do prohlížeče není potřeba žádný doplněk.
   Jarvis se zeptá, jestli může obrázek ukázat Claudovi. Soubory z disku Claudovi nedává.
 - **Kliknutí podle snímku** umí Claude. Program si na tom místě sám ověří, co tam je,
   a když to okno neprozradí, poprvé se zeptá.
-- Claude dostane z prohlížeče jen stránku bez adresy a karet. Nedostane nic, když přes
-  okno leží jiné, nebo je v něm vyplněná karta či jiný soukromý údaj, který jde přečíst.
+- Claude po vašem svolení vidí celé okno. U prohlížeče i adresu a názvy všech záložek, na to
+  vás otázka upozorní. Z adresy se vynechají přihlašovací klíče. Snímek nedostane, když přes
+  okno leží jiné, nebo je v něm vyplněná platební karta či jiný soukromý údaj.
+- Správce hesel a peněženku v liště prohlížeče Jarvis neotevře.
 
 ## Terminál
 

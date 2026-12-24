@@ -12,7 +12,7 @@ use crate::{
     apps::App,
     dialog::Reply,
     matcher::normalize,
-    screen::{self, Element, Kind, Risk, View},
+    screen::{self, Element, Kind, Part, Risk, View},
     shell,
     tools::{Action, Power, Target, Volume},
 };
@@ -121,6 +121,8 @@ pub fn judge_screen(action: &Action, e: &Element, page: &View) -> Rule {
         format!("„{}“", screen::short(&e.name, 60))
     };
     match action {
+        // Přepnout záložku nic nestojí, ať se jmenuje jakkoli.
+        Action::Click(_) if e.part == Part::Frame && e.kind == Kind::Tab => Rule::Allow,
         Action::Click(target) => {
             // Co uživatel sám celé pojmenoval, na to se znovu neptá, jde-li to vrátit.
             let named = matches!(target, Target::Named(n) if normalize(n) == normalize(&e.name));
@@ -138,7 +140,7 @@ pub fn judge_screen(action: &Action, e: &Element, page: &View) -> Rule {
             judge_enter(Some(e), Some(page), false)
         }
         Action::Write {
-            field: Some(Target::Number(_)),
+            field: Some(Target::Number(_) | Target::Mine(_)),
             text,
             submit,
         } => Rule::Ask(format!(
@@ -178,6 +180,7 @@ pub fn judge_enter(focused: Option<&Element>, page: Option<&View>, claude: bool)
     let shop = page.is_some_and(|p| {
         p.elements
             .iter()
+            .filter(|e| e.part == Part::Page)
             .any(|e| e.kind == Kind::Button && e.enabled && screen::costs(&e.name))
     });
     let label = focused
@@ -312,6 +315,8 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::Write { .. }
         | Action::PressKey(_)
         | Action::KeyForClaude(_)
+        | Action::Tab(_)
+        | Action::TabForClaude(_)
         | Action::Media(_)
         | Action::SystemStatus
         | Action::Timer { .. }

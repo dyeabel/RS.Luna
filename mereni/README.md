@@ -73,5 +73,14 @@ Zadání je pro oba modely stejné. Každý se měří samostatně na klidné ka
 | psaní odpovědi | 53 tokenů/s | 120 tokenů/s |
 | paměť karty | 7,5 GB | 3 GB |
 
+Kroky v okně měří `kroky.py` na smyšlených výpisech ze složky `okna`:
+
+```powershell
+python mereni/kroky.py target/release/jarvis.exe data
+```
+
+Gemma 4 12B vybrala správný krok ve 29 z 30 případů, průměrně za 0,6 s a na dlouhé stránce
+do 3 s. Slabé je počítání pořadí na nepřehledném seznamu („klikni na třetí článek“).
+
 U otázek se měří, kdo odpověděl, ne jestli je odpověď pravdivá. Větší model píše
 lepší češtinou, menší je rychlejší.

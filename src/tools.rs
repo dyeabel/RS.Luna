@@ -69,7 +69,7 @@ const ANSWER_IN: Duration = Duration::from_secs(60);
 /// Nejvíc dokumentů, u kterých jedno „ulož to“ odpoví samo.
 const MOST_DOCUMENTS: usize = 20;
 /// Kolik textu okna dostane místní model ke snímku.
-const PAGE_FOR_SIGHT: usize = 3000;
+const PAGE_FOR_SIGHT: usize = 4500;
 const TERMINAL_FOR_CLAUDE: usize = 6000;
 /// Čas na rozmyšlenou před vypnutím.
 const POWER_DELAY: Duration = Duration::from_secs(15);
@@ -100,7 +100,10 @@ pub enum Screen {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Target {
     Named(String),
+    /// Z posledního výpisu, který dostal Claude.
     Number(usize),
+    /// Z posledního výpisu, který dostal místní model.
+    Mine(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -118,6 +121,28 @@ pub enum PageKey {
     /// Předchozí stránka
     Back,
     Reload,
+}
+
+/// Co se záložkami prohlížeče.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Tabs {
+    Go(Which),
+    /// Bez určení tu otevřenou.
+    Close(Option<Which>),
+    New,
+    /// Vrátit naposledy zavřenou.
+    Reopen,
+    List,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Which {
+    Next,
+    Previous,
+    Last,
+    /// Pořadí zleva od nuly.
+    At(usize),
+    Named(String),
 }
 
 /// Na co se uživatel ptá ohledně počítače.
@@ -187,6 +212,10 @@ pub enum Action {
     PressKey(PageKey),
     /// Klávesa od Clauda. Smí jen do okna, které mu uživatel ukázal, a vrátí mu nový výpis.
     KeyForClaude(PageKey),
+    /// Záložky prohlížeče.
+    Tab(Tabs),
+    /// Totéž od Clauda, jen v prohlížeči, který mu uživatel ukázal.
+    TabForClaude(Tabs),
     OpenFolder(String),
     /// Dokument podle slov v názvu.
     OpenFile(String),
@@ -283,6 +312,8 @@ impl Action {
                 | Self::Look
                 | Self::ClickAt { .. }
                 | Self::WriteHere { .. }
+                | Self::Tab(_)
+                | Self::TabForClaude(_)
         )
     }
 
@@ -325,6 +356,7 @@ impl Action {
                 | Self::ComputerInfo
                 | Self::ReadScreen
                 | Self::KeyForClaude(_)
+                | Self::TabForClaude(_)
                 | Self::Look
                 | Self::LookAtClipboard
                 | Self::ClickAt { .. }
@@ -485,6 +517,23 @@ struct PageKeyInput {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum TabStep {
+    New,
+    /// Zavřít záložku s číslem `number`, bez něj tu otevřenou
+    Close,
+    /// Vrátit naposledy zavřenou
+    Reopen,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct TabInput {
+    what: TabStep,
+    /// Číslo záložky z posledního výpisu
+    number: Option<usize>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct WeatherInput {
     /// Město v 1. pádě, vynech pro město uživatele
     city: Option<String>,
@@ -614,9 +663,15 @@ pub fn definitions() -> Vec<BetaTool> {
             "Uloží hotový text do schránky, aby ho uživatel mohl vložit. Pro překlad, opravu a napsaný text; nahlas pak řekni jen, že je ve schránce.",
         ),
         BetaTool::for_type::<EmptyInput>("read_screen").description(
-            "Přečte okno, které má uživatel vepředu, třeba webovou stránku: text, odkazy, tlačítka \
-             a pole s čísly. Použij, když se přání týká toho, co má na obrazovce. Stránku, která \
-             ještě není otevřená, nejdřív otevři přes open_url.",
+            "Přečte celé okno, které má uživatel vepředu: text, odkazy, tlačítka a pole s čísly. \
+             U prohlížeče i adresu, všechny záložky a tlačítka lišty. Nejdřív je to, co je právě \
+             vidět, pak zbytek stránky. Použij, když se přání týká toho, co má na obrazovce. Když \
+             je vepředu jiný program, přepni napřed přes window. Stránku, která není v žádné \
+             záložce, otevři přes open_url.",
+        ),
+        BetaTool::for_type::<TabInput>("browser_tab").description(
+            "Otevře novou záložku, zavře ji nebo vrátí zavřenou. Vrátí nový výpis. Přepíná se \
+             přes click na číslo záložky.",
         ),
         BetaTool::for_type::<ClickInput>("click")
             .description("Klikne na prvek z výpisu a vrátí nový výpis. Nákup, odeslání a mazání si program nechá od uživatele potvrdit sám."),
@@ -624,7 +679,7 @@ pub fn definitions() -> Vec<BetaTool> {
             "Napíše text do pole z výpisu a vrátí nový výpis. Hesla a platební údaje nevyplňuje.",
         ),
         BetaTool::for_type::<EmptyInput>("look_at_screen").description(
-            "Vrátí skutečný snímek okna, které má uživatel vepředu. Použij, když read_screen nestačí: \
+            "Vrátí skutečný snímek celého okna, které má uživatel vepředu. Použij, když read_screen nestačí: \
              obrázky, grafy, mapy, hry, plátna, vzhled, nebo když výpis hledaný prvek neobsahuje.",
         ),
         BetaTool::for_type::<EmptyInput>("look_at_clipboard").description(
@@ -762,6 +817,15 @@ impl Action {
                 ensure!(!what.trim().is_empty(), "chybí, na co se kliká");
                 Self::ClickAt { x, y, what, double }
             }
+            "browser_tab" => {
+                let TabInput { what, number } = parse(input)?;
+                // Pořadí záložky doplní `Tools::tab_order` podle výpisu.
+                Self::TabForClaude(match what {
+                    TabStep::New => Tabs::New,
+                    TabStep::Reopen => Tabs::Reopen,
+                    TabStep::Close => Tabs::Close(number.map(Which::At)),
+                })
+            }
             "page_key" => Self::KeyForClaude(parse::<PageKeyInput>(input)?.key),
             "open_folder" => Self::OpenFolder(parse::<FolderInput>(input)?.name),
             "open_file" => Self::OpenFile(parse::<FileInput>(input)?.name),
@@ -893,6 +957,23 @@ fn check_url(url: &str) -> Result<()> {
                 .chars()
                 .any(|c| c.is_whitespace() || c.is_control() || c == '"'),
         "neplatná adresa"
+    );
+    Ok(())
+}
+
+/// V adresním řádku by takový text spustil skript nebo otevřel soubor.
+fn check_typed(text: &str) -> Result<()> {
+    let start: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .take(12)
+        .collect::<String>()
+        .to_lowercase();
+    ensure!(
+        !["javascript:", "data:", "vbscript:", "file:"]
+            .iter()
+            .any(|s| start.starts_with(s)),
+        "takový text do okna nepíšu"
     );
     Ok(())
 }
@@ -1231,7 +1312,7 @@ impl Tools {
         let (picture, page) = match source {
             Source::Window | Source::Screen => {
                 let page = match self.device.view(false) {
-                    Ok(view) if *source == Source::Window => view.listing(),
+                    Ok(view) if *source == Source::Window => view.listing_in(PAGE_FOR_SIGHT),
                     _ => String::new(),
                 };
                 let frame = match source {
@@ -1239,7 +1320,7 @@ impl Tools {
                     _ => Frame::Window,
                 };
                 let shot = self.device.shot(frame)?;
-                (shot.picture, page.chars().take(PAGE_FOR_SIGHT).collect())
+                (shot.picture, page)
             }
             Source::Clipboard => (self.device.picture(None)?, String::new()),
             Source::File(name) => {
@@ -1257,10 +1338,7 @@ impl Tools {
         // Jinak než ze snímku se dá poznat jen to, co má popisky.
         if let Ok(view) = self.device.view(true) {
             ensure!(
-                !view
-                    .elements
-                    .iter()
-                    .any(|e| !e.value.is_empty() && screen::is_private_field(e)),
+                !view.elements.iter().any(screen::holds_private),
                 "v okně jsou platební nebo jiné soukromé údaje, snímek ti nedám"
             );
         }
@@ -1294,7 +1372,7 @@ impl Tools {
     /// Prvek v posledním pohledu. Chyba je věta pro uživatele.
     fn element(&self, target: &Target, field: bool) -> std::result::Result<(View, usize), String> {
         let seen = match target {
-            Target::Named(_) => &self.view,
+            Target::Named(_) | Target::Mine(_) => &self.view,
             Target::Number(_) => &self.shown,
         };
         let Some(view) = seen.lock().unwrap().clone() else {
@@ -1303,7 +1381,7 @@ impl Tools {
         let wanted =
             |k: Kind| k != Kind::Text && (!field || matches!(k, Kind::Field | Kind::Choice));
         let index = match target {
-            Target::Number(n) => *n,
+            Target::Number(n) | Target::Mine(n) => *n,
             Target::Named(name) => match view.find(name, wanted) {
                 Found::One(index) => index,
                 Found::Several(names) => {
@@ -1339,6 +1417,15 @@ impl Tools {
                     screen::short(text, 200),
                     if *submit { " a odeslat" } else { "" }
                 ));
+            }
+            Action::TabForClaude(Tabs::Close(which)) => {
+                return match self.tab_order(which.as_ref()) {
+                    Ok((_, name)) => Rule::Ask(format!(
+                        "Mám zavřít záložku „{}“?",
+                        screen::short(&name, 60)
+                    )),
+                    Err(_) => Rule::Allow,
+                };
             }
             Action::Click(target) => (target, false),
             Action::Write {
@@ -1378,6 +1465,51 @@ impl Tools {
             return Rule::Allow;
         };
         policy::judge_screen(action, &view.elements[index], &view)
+    }
+
+    /// Kolikátá je záložka s číslem z Claudova výpisu a jak se jmenuje.
+    fn tab_order(&self, which: Option<&Which>) -> Result<(usize, String)> {
+        let shown = self.shown.lock().unwrap();
+        let view = shown
+            .as_ref()
+            .context("nejdřív si okno přečti přes read_screen")?;
+        view.tab_order(match which {
+            Some(Which::At(number)) => Some(*number),
+            _ => None,
+        })
+        .context("záložka s tímto číslem ve výpisu není")
+    }
+
+    /// Je na obrazovce právě jeden prvek, který uživatel mohl myslet? Když se okno přečíst
+    /// nedá, je to `true` a důvod ohlásí až kliknutí.
+    pub fn can_click(&self, name: &str) -> bool {
+        self.look().is_err() || self.element(&Target::Named(name.into()), false).is_ok()
+    }
+
+    /// Pohled pro místní model. `settle` počká, až se okno po akci ustálí.
+    pub fn look_for_local(&self, settle: bool) -> Result<View> {
+        self.device.step_aside()?;
+        let view = self.device.view(settle);
+        *self.view.lock().unwrap() = view.as_ref().ok().cloned();
+        view
+    }
+
+    /// Dá dopředu prohlížeč, pokud už tam není.
+    pub fn go_to_browser(&self) -> Result<()> {
+        self.device.step_aside()?;
+        if !screen::is_browser(&self.device.front_app()?) {
+            self.device.browser(None)?;
+        }
+        Ok(())
+    }
+
+    pub fn has_tab(&self, name: &str) -> bool {
+        self.device.has_tab(name)
+    }
+
+    /// Než se Claude podívá do okna, uhne Jarvisův vlastní terminál.
+    pub fn step_aside(&self) -> Result<()> {
+        self.device.step_aside()
     }
 
     /// Píše se do vyhledávání něco, co řekl sám uživatel?
@@ -1527,6 +1659,8 @@ impl Tools {
             Action::PressKey(key) | Action::KeyForClaude(key) => {
                 format!("Klávesa v okně: {key:?}.")
             }
+            Action::Tab(Tabs::List) => "Přečten seznam záložek.".into(),
+            Action::Tab(_) | Action::TabForClaude(_) => "Přepnuta nebo změněna záložka.".into(),
             Action::ReadClipboard => "Claude dostal text ze schránky.".into(),
             Action::Copy(_) => "Text dán do schránky.".into(),
             _ => "Přečtena obrazovka.".into(),
@@ -1650,6 +1784,10 @@ impl Tools {
                     }
                 };
                 self.check_view(&view, claude)?;
+                ensure!(
+                    !screen::is_vault(&view.elements[index].name),
+                    "správce hesel a peněženku otevírá jen uživatel"
+                );
                 self.device.click(&view, index)?;
                 self.after_action(claude)?
             }
@@ -1676,6 +1814,7 @@ impl Tools {
                 if private || screen::is_card_or_account(text) {
                     return Ok("Hesla a platební údaje vyplňte prosím sám.".into());
                 }
+                check_typed(text)?;
                 self.device
                     .write(found.as_ref().map(|(v, i)| (v, *i)), text)?;
                 if *submit {
@@ -1710,6 +1849,7 @@ impl Tools {
                 if screen::is_card_or_account(text) {
                     return Ok("Hesla a platební údaje vyplňte prosím sám.".into());
                 }
+                check_typed(text)?;
                 self.device.write(None, text)?;
                 if *submit {
                     self.device.press_key(PageKey::Enter)?;
@@ -1724,6 +1864,18 @@ impl Tools {
             Action::KeyForClaude(key) => {
                 self.check_window(&self.device.front_app()?, true)?;
                 self.device.press_key(*key)?;
+                self.after_action(true)?
+            }
+            Action::Tab(step) => self.device.tab(step)?,
+            Action::TabForClaude(step) => {
+                self.check_window(&self.device.front_app()?, true)?;
+                let step = match step {
+                    Tabs::Close(which) => {
+                        Tabs::Close(Some(Which::At(self.tab_order(which.as_ref())?.0)))
+                    }
+                    step => step.clone(),
+                };
+                self.device.tab(&step)?;
                 self.after_action(true)?
             }
             Action::OpenFolder(name) => {
@@ -2082,6 +2234,15 @@ pub mod tests {
             self.log(format!("browser {page:?}"))?;
             *self.2.lock().unwrap() = "chrome".into();
             Ok(page != Some("Neotevřená"))
+        }
+        fn tab(&self, step: &Tabs) -> Result<String> {
+            self.log(format!("tab {step:?}"))?;
+            Ok("Hotovo.".into())
+        }
+        fn has_tab(&self, name: &str) -> bool {
+            crate::matcher::normalize(name)
+                .concat()
+                .starts_with("ioutub")
         }
         fn default_browser(&self) -> Option<&'static str> {
             Some("Google Chrome")

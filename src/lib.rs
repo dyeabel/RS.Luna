@@ -49,6 +49,7 @@ pub mod sight;
 pub mod speech;
 pub mod spending;
 pub mod spoken;
+pub mod steps;
 pub mod supertonic;
 pub mod tasks;
 pub mod terminal;

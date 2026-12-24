@@ -7,7 +7,9 @@ use crate::{
     matcher::{is_negated, normalize, says},
     reminders::{self, Request},
     settings::Style,
-    tools::{Action, MediaKey, PageKey, Place, Power, Screen, Target, Tools, Topic, Volume},
+    tools::{
+        Action, MediaKey, PageKey, Place, Power, Screen, Tabs, Target, Tools, Topic, Volume, Which,
+    },
 };
 
 #[derive(Debug, PartialEq)]
@@ -474,6 +476,7 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         return Some(Local::Do(Action::SystemStatus));
     }
     cancel_reminder(text)
+        .or_else(|| tab(text))
         .or_else(|| uninstall(text))
         .or_else(|| on_screen(text, tools))
         .or_else(|| places(text, tools))
@@ -856,6 +859,140 @@ fn tidy(words: &[&str]) -> String {
         .to_string()
 }
 
+/// „Přepni na další záložku“, „zavři tuhle kartu“, „jaké mám otevřené záložky“
+fn tab(text: &str) -> Option<Local> {
+    if is_negated(text) {
+        return None;
+    }
+    let words = command_words(text);
+    let is_tab = |w: &str| {
+        w.starts_with("zalozk")
+            || w == "zalozek"
+            || [
+                "karta", "kartu", "karti", "karte", "karet", "tab", "tabu", "tabi",
+            ]
+            .contains(&w)
+    };
+    let at = words.iter().position(|w| is_tab(w))?;
+    let go = |step| Some(Local::Do(Action::Tab(step)));
+    let has = |starts: &[&str]| {
+        words
+            .iter()
+            .any(|w| starts.iter().any(|s| w.starts_with(s)))
+    };
+    // „Přidej do záložek“, „grafická karta“ a „platební karta“ jsou něco jiného.
+    if words.len() > 12
+        || has(&[
+            "pridej", "uloz", "grafick", "platebn", "kreditn", "sim", "pamet", "zvukov",
+        ])
+        || words.iter().any(|w| ["pak", "potom"].contains(&w.as_str()))
+    {
+        return None;
+    }
+    let first = words[0].as_str();
+    let open = has(&["otevren", "mam"]);
+    if open
+        && ([
+            "jake", "ktere", "co", "kolik", "vipis", "vijmenuj", "rekni", "precti", "ukaz",
+        ]
+        .contains(&first))
+        && (words[at].starts_with("zalozek")
+            || words[at].starts_with("zalozki")
+            || ["karti", "karet", "tabi"].contains(&words[at].as_str()))
+        && words[at + 1..]
+            .iter()
+            .all(|w| ["mam", "otevrene", "jsou", "v", "prohlizeci", "ted"].contains(&w.as_str()))
+    {
+        return go(Tabs::List);
+    }
+    if (has(&["vrat", "obnov"]) || has(&["znovu"])) && has(&["zavren", "posledn"]) {
+        return go(Tabs::Reopen);
+    }
+    let opens = [
+        "otevri", "otevrit", "vitvor", "pridat", "nova", "novou", "dej",
+    ];
+    if opens.contains(&first) && has(&["nov"]) && at + 1 == words.len() {
+        return go(Tabs::New);
+    }
+    // Pořadí stojí před slovem záložka i za ním: „třetí záložku“, „záložku číslo tři“
+    let ordinal = |w: &str| {
+        const ORDER: [&str; 10] = [
+            "prvni", "druh", "treti", "ctvrt", "pat", "sest", "sedm", "osm", "devat", "desat",
+        ];
+        if let Ok(number @ 1..=99) = w.parse::<usize>() {
+            return Some(Which::At(number - 1));
+        }
+        let named = ORDER
+            .iter()
+            .position(|o| w.starts_with(o) && w.len() <= o.len() + 2);
+        match w {
+            _ if named.is_some() => named.map(Which::At),
+            _ if ["dalsi", "nasledujici", "vedlejsi"].contains(&w) => Some(Which::Next),
+            _ if w.starts_with("predchozi") || w.starts_with("minul") => Some(Which::Previous),
+            _ if w.starts_with("posledni") => Some(Which::Last),
+            _ => None,
+        }
+    };
+    let filler = [
+        "s",
+        "se",
+        "kde",
+        "je",
+        "cislo",
+        "prohlizece",
+        "v",
+        "prohlizeci",
+        "na",
+        "nazvem",
+        "tu",
+        "jmenem",
+        "strankou",
+        "od",
+    ];
+    let after: Vec<&str> = words[at + 1..].iter().map(String::as_str).collect();
+    let skipped = after.iter().take_while(|w| filler.contains(w)).count();
+    let named = after.len() - skipped;
+    let which = words[..at]
+        .iter()
+        .find_map(|w| ordinal(w))
+        .or_else(|| (named == 1).then(|| ordinal(after[skipped])).flatten())
+        .or_else(|| {
+            (1..=5)
+                .contains(&named)
+                .then(|| Which::Named(original(text, named, true)))
+        });
+    // „Zavři všechny záložky kromě téhle“ je na víc kroků.
+    if has(&["vsechn", "ostatn", "krome", "obe"]) || after.contains(&"a") {
+        return None;
+    }
+    if ["zavri", "zavrit", "zrus", "vipni"].contains(&first) {
+        return go(Tabs::Close(which));
+    }
+    let goes = [
+        "prepni",
+        "prepnout",
+        "jdi",
+        "prejdi",
+        "skoc",
+        "ukaz",
+        "otevri",
+        "bez",
+        "dej",
+        "prehod",
+        "vrat",
+        "dalsi",
+        "predchozi",
+        "najdi",
+    ];
+    if !goes.contains(&first) {
+        return None;
+    }
+    if at == 0 || which.is_none() {
+        return None;
+    }
+    go(Tabs::Go(which?))
+}
+
 /// „Klikni na Přihlásit“, „posuň dolů“, „napiš do vyhledávání levný stůl“, „přečti mi to“
 fn on_screen(text: &str, tools: &Tools) -> Option<Local> {
     if is_negated(text) {
@@ -1066,7 +1203,15 @@ fn arrange(text: &str, tools: &Tools) -> Option<Local> {
     let window = |name: &str, place| {
         let app = match name.trim() {
             "" | "okno" | "to" => None,
-            name => Some(named_app(name, tools)?),
+            name => match named_app(name, tools) {
+                Some(app) => Some(app),
+                // „Přepni na YouTube“: aplikace to není, ale záložka ano.
+                None if place == Place::Front && tools.has_tab(name) => {
+                    let which = Which::Named(original(text, name.split(' ').count(), false));
+                    return Some(Local::Do(Action::Tab(Tabs::Go(which))));
+                }
+                None => return None,
+            },
         };
         Some(Local::Do(Action::Window { app, place }))
     };
@@ -1231,6 +1376,58 @@ fn close_app(text: &str, tools: &Tools) -> Option<Local> {
 mod tests {
     use super::*;
     use crate::{dialog::Reply, tools::tests::fake_tools};
+
+    #[test]
+    fn tabs_are_switched_by_voice() {
+        let (tools, _) = fake_tools("zalozky");
+        let named = |n: &str| Which::Named(n.into());
+        for (text, step) in [
+            ("přepni na další záložku", Tabs::Go(Which::Next)),
+            ("Jarvisi, další záložka.", Tabs::Go(Which::Next)),
+            ("přepni na předchozí kartu", Tabs::Go(Which::Previous)),
+            ("přepni na třetí záložku", Tabs::Go(Which::At(2))),
+            ("jdi na záložku číslo dva", Tabs::Go(Which::At(1))),
+            ("ukaž poslední záložku", Tabs::Go(Which::Last)),
+            (
+                "přepni na záložku Crunchyroll",
+                Tabs::Go(named("Crunchyroll")),
+            ),
+            ("přepni se na kartu s YouTubem", Tabs::Go(named("YouTubem"))),
+            (
+                "Přepni na záložku, kde je Seznam Zprávy.",
+                Tabs::Go(named("Seznam Zprávy")),
+            ),
+            ("přepni na YouTube", Tabs::Go(named("YouTube"))),
+            ("zavři záložku", Tabs::Close(None)),
+            ("zavři tuhle kartu", Tabs::Close(None)),
+            ("zavři záložku Seznam", Tabs::Close(Some(named("Seznam")))),
+            ("otevři novou záložku", Tabs::New),
+            ("nová karta", Tabs::New),
+            ("vrať zavřenou záložku", Tabs::Reopen),
+            ("otevři znovu poslední zavřenou kartu", Tabs::Reopen),
+            ("jaké mám otevřené záložky", Tabs::List),
+            ("kolik mám otevřených karet", Tabs::List),
+            ("co mám otevřené za záložky v prohlížeči", Tabs::List),
+        ] {
+            let expected = Some(Local::Do(Action::Tab(step)));
+            assert_eq!(find(text, &tools), expected, "{text}");
+        }
+        for text in [
+            "jakou mám grafickou kartu",
+            "přidej tuhle stránku do záložek",
+            "zavři všechny záložky kromě téhle",
+            "co je to záložka",
+            "nepřepínej na další záložku",
+            "zablokuj platební kartu",
+            "přepni na záložku se seriálem a pusť další díl",
+        ] {
+            let found = find(text, &tools);
+            assert!(
+                !matches!(found, Some(Local::Do(Action::Tab(_)))),
+                "{text}: {found:?}"
+            );
+        }
+    }
 
     #[test]
     fn browser_is_the_default_one() {

@@ -36,8 +36,9 @@ use crate::{
     sight,
     speech::Speaker,
     spending::Spending,
+    steps,
     terminal::{self, Said},
-    tools::{Action, NOT_SAVED, Tools},
+    tools::{Action, NOT_SAVED, Target, Tools},
     wake::{self, Ear},
     when,
 };
@@ -632,6 +633,16 @@ impl Assistant {
             None if lesson => None,
             None => local::find(text, &self.tools),
         };
+        // Co se na obrazovce doslova tak nejmenuje, najde podle smyslu místní model.
+        let local = match local {
+            Some(Local::Do(Action::Click(Target::Named(name)))) if self.router.is_enabled() => {
+                let (tools, said) = (Arc::clone(&self.tools), name.clone());
+                let seen = tokio::task::spawn_blocking(move || tools.can_click(&said)).await;
+                seen.unwrap_or(true)
+                    .then_some(Local::Do(Action::Click(Target::Named(name))))
+            }
+            local => local,
+        };
         self.tools.notice_app(text);
         let (games, heard, known) = (self.games.clone(), text.to_string(), local.is_some());
         let game = tokio::task::spawn_blocking(move || games.command(&heard, known)).await;
@@ -733,7 +744,7 @@ impl Assistant {
                     // Místní model by si minulost vymyslel.
                     Err("potřebuje projít záznam")
                 } else {
-                    decide(&router, &tools, &text, &talk).await
+                    decide(&router, &tools, &text, &talk, &events).await
                 };
                 match outcome {
                     // Na Claudovu otázku smí místně jen jasný povel, ne odpověď.
@@ -1137,6 +1148,7 @@ async fn decide(
     tools: &Arc<Tools>,
     text: &str,
     talk: &Talk,
+    events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
     if guard::is_refusal(text) {
         let nothing = Local::Say("Dobře, nechám to být.".into());
@@ -1152,7 +1164,7 @@ async fn decide(
         let (page, steps) = (to.page.is_some(), to.steps);
         let went = tokio::task::spawn_blocking(move || device.go_inside(&to)).await;
         match went.unwrap_or(None) {
-            Some(Ok(true)) if steps => return Err("na stránce je potřeba víc kroků"),
+            Some(Ok(true)) if steps => return steps::work(router, tools, text, events).await,
             Some(Ok(true)) => {
                 return on_picture(router, tools, text, Some(sight::Source::Window)).await;
             }
@@ -1168,6 +1180,9 @@ async fn decide(
     }
     if let Some(job) = clipboard::job(text, talk.history.is_empty()) {
         return on_text(router, tools, text, job).await;
+    }
+    if steps::is_for(text) {
+        return steps::work(router, tools, text, events).await;
     }
     if let Some((phrase, rest)) = learned::lesson(text) {
         return teach(router, tools, talk, phrase, &rest).await;
@@ -1421,7 +1436,8 @@ mod clipboard_tests {
             Store::in_memory(),
             fake_talker("", "Dobrý den, posílám fakturu."),
         );
-        let run = async |text: &str| decide(&router, &tools, text, &Talk::default()).await;
+        let events = mpsc::unbounded_channel().0;
+        let run = async |text: &str| decide(&router, &tools, text, &Talk::default(), &events).await;
         let done = run("oprav text ve schránce").await.unwrap();
         assert!(
             matches!(&done[..], [Event::Local(Local::Private { said, note })]
@@ -1726,6 +1742,24 @@ mod tests {
         s.say("kolik jsem utratil");
         s.wait_for(State::Done).await;
         assert!(s.hud.text().contains("100,00"));
+        s.end().await;
+    }
+
+    #[tokio::test]
+    async fn loosely_named_button_is_found_by_the_model() {
+        let s = start_with("klik-smysl", Some(r#"{"krok":"klikni","cislo":4}"#));
+        *s.fake.1.lock().unwrap() = crate::screen::sample();
+        s.say("klikni na košík");
+        s.wait_for(State::Done).await;
+        s.say("klikni na nákupní vozík");
+        for _ in 0..200 {
+            if s.fake.0.lock().unwrap().len() == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let clicks = s.fake.0.lock().unwrap().clone();
+        assert_eq!(clicks, ["click Přidat do košíku", "click Přidat do košíku"]);
         s.end().await;
     }
 

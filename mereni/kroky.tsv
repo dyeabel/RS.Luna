@@ -1,0 +1,31 @@
+# výpis	přání	hotové kroky	krok	číslo nebo slova v textu (| = kterékoli)
+obchod	přepni na záložku s animem		klikni	10
+obchod	přepni v prohlížeči na poštu		klikni	11
+obchod	jdi zpátky na Seznam		klikni	8
+obchod	klikni na košík		klikni	23
+obchod	otevři na stránce tu židli s područkami		klikni	31
+obchod	přidej do košíku na téhle stránce tu nejlevnější židli		klikni	30
+obchod	přidej do košíku na téhle stránce tu nejlevnější židli	kliknuto na „Přidat do košíku“	hotovo	
+obchod	co na stránce stojí židle Linea		hotovo	3890|osmset devadesát
+obchod	najdi v tomhle obchodě psací stůl		napis_odesli	psací stůl
+obchod	na téhle stránce zaškrtni, ať vidím jen to, co je skladem		klikni	27
+obchod	najdi na stránce kontakt		klikni	41
+obchod	klikni na načíst další		klikni	40
+obchod	zavři v prohlížeči záložku s youtube		zavri_zalozku	12
+obchod	kolik mám v prohlížeči nepřečtených mailů		hotovo	3|tři
+hledani	klikni na první výsledek		klikni	30
+hledani	klikni na druhý výsledek		klikni	32
+hledani	klikni na ten recept s tvarohem		klikni	34
+hledani	přepni na stránce na obrázky		klikni	26
+hledani	který recept na stránce má nejlepší hodnocení		hotovo	mramor
+hledani	přepni na záložku s rustem		klikni	15
+hledani	napiš na stránce do hledání recept na štrúdl		napis_odesli|napis	štrúdl
+hledani	klikni na další stránku výsledků		klikni	37
+video	zastav na stránce to video		klikni	23
+video	dej video v prohlížeči na celou obrazovku		klikni	28
+video	zapni na stránce titulky		klikni	26
+video	přepni v prohlížeči na nákupy jídla		klikni	11
+video	klikni na video o přehazovačce		klikni	41
+video	najdi na téhle stránce video o duši		napis_odesli	duš
+video	přepni v prohlížeči na počasí a řekni mi, jak bude		klikni	9
+video	otevři v prohlížeči novou záložku		nova_zalozka	

@@ -428,12 +428,9 @@ mod tests {
             move |name: &&str| Element {
                 kind,
                 name: (*name).into(),
-                value: String::new(),
-                secret: false,
                 visible: true,
                 enabled: true,
-                checked: false,
-                at: (0, 0),
+                ..Element::default()
             }
         };
         let texts = texts.iter().map(make(Kind::Text));

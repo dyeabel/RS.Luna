@@ -175,6 +175,15 @@ fn main() -> Result<()> {
                         println!("{line}\t{:?}", router.see(None, &text, asked).await);
                         continue;
                     }
+                    // „krok: C:\\vypis.txt | přání | hotové kroky“ vybere krok v okně.
+                    if let Some(rest) = line.strip_prefix("krok: ") {
+                        let parts: Vec<&str> = rest.split(" | ").collect();
+                        let page = std::fs::read_to_string(parts[0])?;
+                        let done: Vec<String> = parts[2..].iter().map(|d| d.to_string()).collect();
+                        router.wake();
+                        println!("{line}\t{:?}", router.step(parts[1], &done, &page).await);
+                        continue;
+                    }
                     if db::is_recall(&line) {
                         println!("{line}\t{:?}", db.recall(&line, Now::local())?);
                         continue;

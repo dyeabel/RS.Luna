@@ -11,7 +11,7 @@ import android.os.SystemClock
 import android.view.View
 
 /**
- * Svítící kruh Luny. Hýbe se, jen když Luna pracuje nebo poslouchá, jinak nic nekreslí.
+ * Svítící srpek Luny v prstenci. Hýbe se, jen když Luna pracuje nebo poslouchá, jinak nic nekreslí.
  *
  * S [obrazek] uprostřed slouží jako tlačítko.
  */
@@ -30,6 +30,7 @@ class Reaktor(kde: Context, private val barvy: Barvy, obrazek: Int? = null) : Vi
 
     private val stetec = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ikona = obrazek?.let { kde.getDrawable(it)?.mutate()?.apply { setTint(barvy.naZare) } }
+    private val srpek = if (obrazek == null) kde.getDrawable(R.drawable.upozorneni)?.mutate() else null
     private var zar: Shader? = null
     private var zarBarva = 0
     private var hladina = 0f
@@ -67,10 +68,12 @@ class Reaktor(kde: Context, private val barvy: Barvy, obrazek: Int? = null) : Vi
         }
 
         if (ikona == null) {
-            kruh(platno, x, y, polomer * 0.4f, polomer * 0.05f, pruhledna(barva, 0.5f))
-            stetec.style = Paint.Style.FILL
-            stetec.color = if (stav == Stav.MIMO) barva else smichej(barva, barvy.text, 0.35f)
-            platno.drawCircle(x, y, polomer * 0.2f, stetec)
+            srpek?.apply {
+                val pul = (polomer * 0.42f).toInt()
+                setTint(if (stav == Stav.MIMO) barva else smichej(barva, barvy.text, 0.35f))
+                setBounds(x.toInt() - pul, y.toInt() - pul, x.toInt() + pul, y.toInt() + pul)
+                draw(platno)
+            }
         } else {
             stetec.style = Paint.Style.FILL
             stetec.color = barva
@@ -81,7 +84,7 @@ class Reaktor(kde: Context, private val barvy: Barvy, obrazek: Int? = null) : Vi
         }
 
         val prstenec = polomer * (0.68f + 0.26f * hladina)
-        val tloustka = polomer * if (ikona == null) 0.1f else 0.05f
+        val tloustka = polomer * if (ikona == null) 0.07f else 0.05f
         if (stav == Stav.PRACUJE) {
             kruh(platno, x, y, prstenec, tloustka, pruhledna(barva, 0.25f))
             stetec.color = barva

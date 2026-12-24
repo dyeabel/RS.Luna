@@ -547,7 +547,7 @@ fn assistant(args: Assist) -> Result<()> {
                 match brain::check(&client, &model).await {
                     Ok(()) => {
                         luna::note!("Claude je připojený ({model}).");
-                        hud.set(State::Done, "Luna je připravený");
+                        hud.set(State::Done, "Luna je připravená");
                     }
                     Err(e) => {
                         luna::problem!("{e}. Místní povely fungují i bez Clauda.");

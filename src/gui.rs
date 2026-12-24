@@ -10,7 +10,7 @@ use std::{
 use eframe::egui::{
     self, Align, Button, Color32, ComboBox, CornerRadius, FontData, FontDefinitions, FontFamily,
     FontId, Frame, Key, Label, Layout, Margin, Panel, ProgressBar, RichText, Role, ScrollArea,
-    Sense, Slider, Stroke, TextEdit, Theme, Ui, Vec2, ViewportCommand, WidgetInfo, vec2,
+    Sense, Slider, Stroke, TextEdit, Theme, Ui, ViewportCommand, WidgetInfo, vec2,
 };
 use winit::platform::windows::EventLoopBuilderExtWindows;
 
@@ -21,6 +21,7 @@ use crate::{
     feed::{Entry, Feed, Kind, Question},
     games::Games,
     hud::{Hud, State},
+    icons::{self, Icon},
     keys::key_name,
     pace::seconds,
     phone::Server,
@@ -309,24 +310,26 @@ impl App {
     fn side(&mut self, ui: &mut Ui) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            let (area, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+            let area = ui.add(icons::logo(ui, 34.0)).rect;
+            // Co Luna právě dělá, ukazuje barevná tečka v rohu ikony.
             let (r, g, b) = self.parts.hud.state().color();
-            let color = Color32::from_rgb(r, g, b);
-            let paint = ui.painter();
-            paint.circle_stroke(area.center(), 11.0, Stroke::new(3.0, color));
-            paint.circle_filled(area.center(), 4.0, color);
+            let dot = area.right_bottom() - vec2(4.0, 4.0);
+            ui.painter().circle_filled(dot, 6.5, SIDE);
+            ui.painter()
+                .circle_filled(dot, 4.5, Color32::from_rgb(r, g, b));
             ui.label(RichText::new("Luna").size(20.0).strong());
         });
         ui.add_space(12.0);
-        for (tab, name) in [
-            (Tab::Talk, "Rozhovor"),
-            (Tab::Settings, "Nastavení"),
-            (Tab::Memory, "Paměť"),
-            (Tab::Overview, "Přehled"),
+        for (tab, icon, name) in [
+            (Tab::Talk, icons::TALK, "Rozhovor"),
+            (Tab::Settings, icons::SETTINGS, "Nastavení"),
+            (Tab::Memory, icons::MEMORY, "Paměť"),
+            (Tab::Overview, icons::OVERVIEW, "Přehled"),
         ] {
             let on = self.tab == tab;
             let text = RichText::new(name).color(if on { TEXT } else { DIM });
-            let button = Button::new(text)
+            let icon = icons::show(ui, icon, 18.0, if on { ACCENT } else { DIM });
+            let button = Button::image_and_text(icon, text)
                 .fill(if on { FIELD } else { Color32::TRANSPARENT })
                 .stroke(Stroke::NONE)
                 .selected(on)
@@ -338,7 +341,8 @@ impl App {
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.add_space(6.0);
-            let quit = Button::new(RichText::new("Ukončit Lunu").color(DIM))
+            let icon = icons::show(ui, icons::QUIT, 16.0, DIM);
+            let quit = Button::image_and_text(icon, RichText::new("Ukončit Lunu").color(DIM))
                 .fill(Color32::TRANSPARENT)
                 .min_size(vec2(ui.available_width(), 32.0));
             if ui.add(quit).clicked() {
@@ -365,7 +369,7 @@ impl App {
                 ui.horizontal(|ui| {
                     let (r, g, b) = state.color();
                     let name = match state {
-                        State::Idle => "Připravený",
+                        State::Idle => "Připravená",
                         state => state.label(),
                     };
                     ui.label(
@@ -374,12 +378,17 @@ impl App {
                             .color(Color32::from_rgb(r, g, b)),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.button("Nová konverzace").clicked() {
+                        let new = icons::show(ui, icons::NEW, 15.0, TEXT);
+                        if ui
+                            .add(Button::image_and_text(new, "Nová konverzace"))
+                            .clicked()
+                        {
                             self.parts.feed.clear();
                             self.parts.send(Input::NewConversation);
                         }
                         let busy = matches!(state, State::Working | State::Speaking);
-                        if busy && ui.button("Zastavit").clicked() {
+                        let stop = icons::show(ui, icons::STOP, 15.0, TEXT);
+                        if busy && ui.add(Button::image_and_text(stop, "Zastavit")).clicked() {
                             self.parts.send(Input::Stop);
                         }
                         // Větu, kterou říká, ukazuje už rozhovor.
@@ -425,7 +434,9 @@ impl App {
 
     fn welcome(&mut self, ui: &mut Ui) {
         ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() * 0.3);
+            ui.add_space(ui.available_height() * 0.18);
+            ui.add(icons::logo(ui, 88.0));
+            ui.add_space(8.0);
             ui.label(RichText::new("Co pro vás mohu udělat?").size(24.0));
             let s = self.parts.store.get();
             let how = if s.poslouchat_osloveni {
@@ -492,7 +503,8 @@ impl App {
                 }
             }
             let enter = field.lost_focus() && pressed(Key::Enter);
-            let send = Button::new(RichText::new("Odeslat").color(BACK))
+            let icon = icons::show(ui, icons::SEND, 16.0, BACK);
+            let send = Button::image_and_text(icon, RichText::new("Odeslat").color(BACK))
                 .fill(ACCENT)
                 .min_size(vec2(88.0, 36.0));
             if ui.add(send).clicked() || enter {
@@ -523,7 +535,7 @@ impl App {
 
     fn choices(&mut self, ui: &mut Ui) {
         let s = &mut self.draft;
-        card(ui, "Poslouchání", |ui| {
+        card(ui, icons::MIC, "Poslouchání", |ui| {
             toggle(
                 ui,
                 &mut s.poslouchat_osloveni,
@@ -586,7 +598,7 @@ impl App {
         tuning(ui, &self.parts, s);
         recognition(ui, &self.parts, s);
         let mut try_voice = false;
-        card(ui, "Hlas", |ui| {
+        card(ui, icons::SPEAKER, "Hlas", |ui| {
             toggle(ui, &mut s.hlas, "Odpovídat nahlas", "");
             row(
                 ui,
@@ -638,7 +650,7 @@ impl App {
             }
             try_voice = ui.button("Vyzkoušet hlas").clicked();
         });
-        card(ui, "O vás", |ui| {
+        card(ui, icons::PERSON, "O vás", |ui| {
             row(
                 ui,
                 "Oslovení",
@@ -665,7 +677,7 @@ impl App {
                 },
             );
         });
-        card(ui, "Claude", |ui| {
+        card(ui, icons::CLAUDE, "Claude", |ui| {
             row(ui, "Model", "Platí od nové konverzace.", |ui| {
                 let models = [
                     ("Sonnet 5.6 (doporučený)", "claude-sonnet-5-6"),
@@ -698,7 +710,7 @@ impl App {
                 },
             );
         });
-        card(ui, "Místní model", |ui| {
+        card(ui, icons::CHIP, "Místní model", |ui| {
             toggle(
                 ui,
                 &mut s.mistni_model,
@@ -726,7 +738,7 @@ impl App {
                 },
             );
         });
-        card(ui, "Co smí", |ui| {
+        card(ui, icons::SHIELD, "Co smí", |ui| {
             toggle(
                 ui,
                 &mut s.terminal,
@@ -760,7 +772,7 @@ impl App {
                 "Řekne ho sama, když ráno poprvé usednete k počítači.",
             );
         });
-        card(ui, "Soukromí a učení", |ui| {
+        card(ui, icons::LOCK, "Soukromí a učení", |ui| {
             toggle(
                 ui,
                 &mut s.uceni,
@@ -800,7 +812,7 @@ impl App {
                     .desired_width(f32::INFINITY),
             );
         });
-        card(ui, "Ukazatel v rohu obrazovky", |ui| {
+        card(ui, icons::SCREEN, "Ukazatel v rohu obrazovky", |ui| {
             toggle(ui, &mut s.hud, "Ukazovat stav", "");
             toggle(ui, &mut s.hud_text, "I s textem", "");
             row(ui, "Umístění", "", |ui| {
@@ -818,7 +830,7 @@ impl App {
             });
         });
         let mut startup = self.slow.startup;
-        card(ui, "Spouštění a soubory", |ui| {
+        card(ui, icons::FOLDER, "Spouštění a soubory", |ui| {
             if toggle(
                 ui,
                 &mut startup,
@@ -902,7 +914,7 @@ impl App {
             .id_salt("pamet")
             .auto_shrink(false)
             .show(ui, |ui| {
-                card(ui, "O vás", |ui| {
+                card(ui, icons::PERSON, "O vás", |ui| {
                     if self.slow.facts.is_empty() {
                         ui.label(
                             RichText::new("Zatím nic. Řekněte třeba „pamatuj si, že…“.").color(DIM),
@@ -931,7 +943,7 @@ impl App {
                         });
                     }
                 });
-                card(ui, "Naučené povely", |ui| {
+                card(ui, icons::BOLT, "Naučené povely", |ui| {
                     if self.slow.learned.is_empty() {
                         ui.label(
                             RichText::new("Zatím nic. Řekněte třeba „když řeknu…, otevři…“.")
@@ -942,7 +954,9 @@ impl App {
                         ui.label(line);
                     }
                 });
-                card(ui, "Poučení z rozhovorů", |ui| self.lessons(ui));
+                card(ui, icons::BULB, "Poučení z rozhovorů", |ui| {
+                    self.lessons(ui)
+                });
             });
     }
 
@@ -1009,7 +1023,7 @@ impl App {
         if !failed.is_empty() {
             ui.add_space(6.0);
             ui.label(
-                RichText::new("Tohle se nepovedlo. Naučíte ho to větou „když řeknu…, otevři…“.")
+                RichText::new("Tohle se nepovedlo. Naučíte mě to větou „když řeknu…, otevři…“.")
                     .color(DIM),
             );
             for said in failed {
@@ -1061,7 +1075,7 @@ impl App {
             .auto_shrink(false)
             .show(ui, |ui| {
                 let s = self.parts.store.get();
-                card(ui, "Claude tento měsíc", |ui| {
+                card(ui, icons::CLAUDE, "Claude tento měsíc", |ui| {
                     let spent = self.parts.spending.this_month();
                     if s.limit_mesicne > 0.0 {
                         let part = (spent / s.limit_mesicne) as f32;
@@ -1087,13 +1101,13 @@ impl App {
                         .color(DIM),
                     );
                 });
-                card(ui, "Jak rychle odpovídám", |ui| self.pace(ui));
-                card(ui, "Poslední týden", |ui| {
+                card(ui, icons::SPEED, "Jak rychle odpovídám", |ui| self.pace(ui));
+                card(ui, icons::WEEK, "Poslední týden", |ui| {
                     if ui.button("Říct týdenní souhrn").clicked() {
                         self.say("Týdenní souhrn".into());
                     }
                 });
-                card(ui, "Místní model", |ui| {
+                card(ui, icons::CHIP, "Místní model", |ui| {
                     let (text, color) = match self.parts.router.phase() {
                         _ if !s.mistni_model => ("Vypnutý", DIM),
                         Phase::Off => ("Odpočívá, načte se při první otázce", DIM),
@@ -1106,23 +1120,23 @@ impl App {
                     };
                     ui.label(RichText::new(text).color(color));
                 });
-                card(ui, "Záloha paměti", |ui| self.backup(ui));
-                card(ui, "Připomínky, časovače a hlídání", |ui| {
+                card(ui, icons::BACKUP, "Záloha paměti", |ui| self.backup(ui));
+                card(ui, icons::BELL, "Připomínky, časovače a hlídání", |ui| {
                     ui.label(self.parts.tools.reminders.spoken(Now::local()));
                     ui.label(self.parts.tools.timers.remaining());
                     ui.label(self.parts.tools.watches.spoken());
                 });
-                card(ui, "Rutiny", |ui| {
+                card(ui, icons::REPEAT, "Rutiny", |ui| {
                     ui.label(self.parts.tools.routines.spoken(Now::local()));
                     ui.label(
                         RichText::new("Přidáte ji třeba větou „každý všední den v osm mi řekni počasí a úkoly“.")
                             .color(DIM),
                     );
                 });
-                card(ui, "Hry", |ui| {
+                card(ui, icons::GAME, "Hry", |ui| {
                     ui.label(self.parts.games.status().trim());
                 });
-                card(ui, "Telefon", |ui| {
+                card(ui, icons::PHONE, "Telefon", |ui| {
                     let mut on = s.telefon;
                     if toggle(ui, &mut on, "Spojení v domácí síti", "") {
                         self.report(self.parts.store.change(|s| s.telefon = on));
@@ -1224,7 +1238,7 @@ fn corner_name(corner: Corner) -> &'static str {
     }
 }
 
-fn card(ui: &mut Ui, title: &str, inside: impl FnOnce(&mut Ui)) {
+fn card(ui: &mut Ui, icon: Icon, title: &str, inside: impl FnOnce(&mut Ui)) {
     ui.add_space(6.0);
     Frame::new()
         .fill(CARD)
@@ -1233,7 +1247,10 @@ fn card(ui: &mut Ui, title: &str, inside: impl FnOnce(&mut Ui)) {
         .inner_margin(Margin::symmetric(16, 12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).size(16.0).color(ACCENT));
+            ui.horizontal(|ui| {
+                ui.add(icons::show(ui, icon, 18.0, ACCENT));
+                ui.label(RichText::new(title).size(16.0).color(ACCENT));
+            });
             ui.add_space(2.0);
             inside(ui);
         });
@@ -1242,7 +1259,7 @@ fn card(ui: &mut Ui, title: &str, inside: impl FnOnce(&mut Ui)) {
 /// Doladění poslechu na hlas uživatele.
 fn tuning(ui: &mut Ui, parts: &Parts, s: &Settings) {
     let ear = &parts.ear;
-    card(ui, "Doladit na můj hlas", |ui| {
+    card(ui, icons::TUNE, "Doladit na můj hlas", |ui| {
         let Some(now) = ear.tuning() else {
             let mine = Mine::of(s);
             let blocked = if !s.poslouchat_osloveni {
@@ -1348,7 +1365,7 @@ fn tuning(ui: &mut Ui, parts: &Parts, s: &Settings) {
 /// Poznávání hlasu uživatele.
 fn recognition(ui: &mut Ui, parts: &Parts, s: &mut Settings) {
     let ear = &parts.ear;
-    card(ui, "Poznat můj hlas", |ui| {
+    card(ui, icons::VOICE, "Poznat můj hlas", |ui| {
         if let Some(now) = ear.reading() {
             let Some(wanted) = now.wanted() else {
                 ui.label("Ukládám otisk hlasu.");

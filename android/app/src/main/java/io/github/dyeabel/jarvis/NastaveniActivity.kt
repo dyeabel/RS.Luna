@@ -100,7 +100,7 @@ class NastaveniActivity : Obrazovka() {
         novy.post { novy.scrollTo(0, kde) }
     }
 
-    private fun vzhled(kam: LinearLayout) = sekce(kam, "Vzhled") {
+    private fun vzhled(kam: LinearLayout) = sekce(kam, R.drawable.motiv, "Vzhled") {
         vyber("Motiv", Motiv.entries.map { it.jmeno to it }, volby.motiv) {
             volby.motiv = it
             ukaz()
@@ -130,7 +130,7 @@ class NastaveniActivity : Obrazovka() {
         )
     }
 
-    private fun zvuk(kam: LinearLayout) = sekce(kam, "Hlas") {
+    private fun zvuk(kam: LinearLayout) = sekce(kam, R.drawable.hlas, "Hlas") {
         prepinac("Číst odpovědi nahlas", "Stejným hlasem, jaký má Luna u počítače.", volby.nahlas) { volby.nahlas = it }
         vyber("Rychlost řeči", listOf("0,8×" to 0.8f, "1×" to 1f, "1,2×" to 1.2f, "1,4×" to 1.4f), volby.rychlost) {
             volby.rychlost = it
@@ -138,7 +138,7 @@ class NastaveniActivity : Obrazovka() {
         }
     }
 
-    private fun pripominky(kam: LinearLayout) = sekce(kam, "Připomínky") {
+    private fun pripominky(kam: LinearLayout) = sekce(kam, R.drawable.zvonek, "Připomínky") {
         prepinac(
             "I se zavřenou aplikací",
             "Připomínky a časovače ohlásí sám telefon, i mimo domov.",
@@ -174,7 +174,7 @@ class NastaveniActivity : Obrazovka() {
         return "Nejbližší $den v ${kdy.format(DateTimeFormatter.ofPattern("H:mm"))}: $text"
     }
 
-    private fun rychle(kam: LinearLayout) = sekce(kam, "Mluvit jedním ťuknutím") {
+    private fun rychle(kam: LinearLayout) = sekce(kam, R.drawable.hovor, "Mluvit jedním ťuknutím") {
         addView(
             popisek("Otevře Lunu a rovnou poslouchá. Konec věty pozná sama.", 14f, barvy.tlumeny),
             sirka(8),
@@ -203,7 +203,7 @@ class NastaveniActivity : Obrazovka() {
         }
     }
 
-    private fun displej(kam: LinearLayout) = sekce(kam, "Telefon") {
+    private fun displej(kam: LinearLayout) = sekce(kam, R.drawable.telefon, "Telefon") {
         prepinac("Vibrace", "Při otázce, připomínce a začátku nahrávání.", volby.vibrace) { volby.vibrace = it }
         prepinac(
             "Otevírat odkazy a hudbu tady",
@@ -213,7 +213,7 @@ class NastaveniActivity : Obrazovka() {
         prepinac("Nezhasínat displej", "Dokud je Luna otevřená. Víc vybíjí baterii.", volby.nezhasinat) { volby.nezhasinat = it }
     }
 
-    private fun pocitac(kam: LinearLayout) = sekce(kam, "Počítač") {
+    private fun pocitac(kam: LinearLayout) = sekce(kam, R.drawable.pocitac, "Počítač") {
         val pocitac = Pocitac.nacti(volby.pamet)
         addView(popisek(pocitac?.jmeno?.uppercase().orEmpty().ifEmpty { "Počítač s Lunou" }, 16f, barvy.text), sirka(12))
         pocitac?.let { addView(popisek("Adresa ${it.adresa}", 13f, barvy.tlumeny)) }
@@ -249,11 +249,18 @@ class NastaveniActivity : Obrazovka() {
 
     // Stavební kameny
 
-    private fun sekce(kam: LinearLayout, jmeno: String, obsah: LinearLayout.() -> Unit) {
+    private fun sekce(kam: LinearLayout, obrazek: Int, jmeno: String, obsah: LinearLayout.() -> Unit) {
         kam.addView(
             nadpis(jmeno, 14f).apply {
                 setTextColor(barvy.zare)
                 setPadding(dp(16), 0, 0, 0)
+                gravity = Gravity.CENTER_VERTICAL
+                compoundDrawablePadding = dp(8)
+                val ikona = context.getDrawable(obrazek)?.mutate()?.apply {
+                    setTint(barvy.zare)
+                    setBounds(0, 0, dp(20), dp(20))
+                }
+                setCompoundDrawablesRelative(ikona, null, null, null)
             },
             sirka(18),
         )

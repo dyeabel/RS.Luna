@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ze stejné sady jako src/icons.rs. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M12,3Q15,3 15,6L15,11Q15,14 12,14Q9,14 9,11L9,6Q9,3 12,3ZM5.5,11Q5.5,17.5 12,17.5Q18.5,17.5 18.5,11M12,17.5L12,21"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.9" />
+</vector>

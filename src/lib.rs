@@ -33,6 +33,7 @@ pub mod guard;
 pub mod gui;
 pub mod hex;
 pub mod hud;
+pub mod icons;
 pub mod input;
 pub mod keys;
 pub mod knowledge;

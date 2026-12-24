@@ -12,7 +12,7 @@ Věta mimo rozhovor se hned zahodí, nikam se neposílá ani neukládá.
 
 - **Rozhovor** začne oslovením a dál už jméno říkat nemusíte. Skončí po 30 s
   ticha, slovy „dost“, „stačí“, „pšt“, „už nic“, „to je vše“, „nech toho“, „ticho“ nebo
-  „přestaň“, nejpozději 10 minut po posledním oslovení. Že trvá, ukazuje jasný zelený kroužek v rohu.
+  „přestaň“, nejpozději 10 minut po posledním oslovení. Že trvá, ukazuje zelený srpek s hvězdou v rohu.
 - **Tiché cinknutí** nahoru znamená, že Luna začala poslouchat, dolů, že přestala. Vypnete ho
   v nastavení (`zvuky = false`).
 - **Hudba se ztiší**, když mluvíte nebo Luna odpovídá, a za vteřinu a půl po posledním slově
@@ -89,12 +89,12 @@ V rohu obrazovky je malý ukazatel. Propouští kliknutí a nebere fokus.
 
 | Ukazatel | Vzhled | Stav |
 |---|---|---|
-| <img src="../assets/stav-ceka.png" height="12" alt=""> | slabý kroužek | připravená, čeká na oslovení |
-| <img src="../assets/stav-rozhovor.png" height="12" alt=""> | jasný zelený kroužek s tečkou | rozhovor trvá, mluvte bez oslovení |
-| <img src="../assets/stav-posloucha.png" height="36" alt=""> | zelená tečka, „Poslouchám“ | slyšela své jméno nebo držíte klávesu |
-| <img src="../assets/stav-premysli.png" height="36" alt=""> | točící se kruh, „Přemýšlím“ | přepis nebo čekání na odpověď, ukazuje, co slyšela |
+| <img src="../assets/stav-ceka.png" height="18" alt=""> | tlumený srpek měsíce | připravená, čeká na oslovení |
+| <img src="../assets/stav-rozhovor.png" height="18" alt=""> | zelený srpek s hvězdou | rozhovor trvá, mluvte bez oslovení |
+| <img src="../assets/stav-posloucha.png" height="36" alt=""> | zelený srpek v prstenci, „Poslouchám“ | slyšela své jméno nebo držíte klávesu |
+| <img src="../assets/stav-premysli.png" height="36" alt=""> | srpek a točící se kruh, „Přemýšlím“ | přepis nebo čekání na odpověď, ukazuje, co slyšela |
 | <img src="../assets/stav-mluvi.png" height="36" alt=""> | modré sloupky, „Luna“ | mluví |
-| <img src="../assets/stav-potvrdit.png" height="36" alt=""> | oranžová tečka, „Potvrďte“ | čeká na „ano“ nebo „ne“, nejdéle 30 s |
+| <img src="../assets/stav-potvrdit.png" height="36" alt=""> | oranžový srpek, „Potvrďte“ | čeká na „ano“ nebo „ne“, nejdéle 30 s |
 | <img src="../assets/stav-hotovo.png" height="36" alt=""> | zelená fajfka | hotovo |
 | <img src="../assets/stav-chyba.png" height="36" alt=""> | červený vykřičník | chyba s důvodem |
 

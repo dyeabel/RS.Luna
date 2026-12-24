@@ -14,7 +14,10 @@ use tiny_skia::{
     PathBuilder, Pixmap, PixmapPaint, Point, Rect, SpreadMode, Stroke, Transform,
 };
 
-use crate::settings::{Settings, Store};
+use crate::{
+    icons::crescent,
+    settings::{Settings, Store},
+};
 
 const WIDTH: f32 = 460.0;
 const HEIGHT: f32 = 60.0;
@@ -280,25 +283,15 @@ fn render(
     let (cx, cy) = (if left_side { 32.0 } else { WIDTH - 32.0 }, HEIGHT / 2.0);
 
     if matches!(state, State::Idle | State::Open) {
-        if state == State::Open {
-            let core = PathBuilder::from_circle(cx, cy, 3.0).unwrap();
-            map.fill_path(&core, &paint(230), FillRule::Winding, transform, None);
+        let is_open = state == State::Open;
+        let moon = crescent(cx, cy, if is_open { 8.0 } else { 7.0 });
+        let shine = paint(if is_open || s.anonymni { 230 } else { 130 });
+        map.fill_path(&moon, &shine, FillRule::Winding, transform, None);
+        // Dokud Luna poslouchá i bez oslovení, svítí u měsíce hvězda.
+        if is_open {
+            let star = PathBuilder::from_circle(cx + 4.0, cy - 2.5, 2.2).unwrap();
+            map.fill_path(&star, &paint(255), FillRule::Winding, transform, None);
         }
-        let ring = PathBuilder::from_circle(cx, cy, 5.0).unwrap();
-        map.stroke_path(
-            &ring,
-            &paint(if state == State::Open || s.anonymni {
-                230
-            } else {
-                110
-            }),
-            &Stroke {
-                width: 2.0,
-                ..Stroke::default()
-            },
-            transform,
-            None,
-        );
         return map;
     }
 
@@ -366,7 +359,7 @@ fn render(
     match state {
         State::Listening | State::Confirm => {
             let pulse = 0.5 + 0.5 * (t * 5.0).sin();
-            let halo = PathBuilder::from_circle(cx, cy, 11.0 + 4.0 * pulse).unwrap();
+            let halo = PathBuilder::from_circle(cx, cy, 13.0 + 3.0 * pulse).unwrap();
             map.stroke_path(
                 &halo,
                 &paint((140.0 - 90.0 * pulse) as u8),
@@ -374,10 +367,12 @@ fn render(
                 transform,
                 None,
             );
-            let core = PathBuilder::from_circle(cx, cy, 6.0).unwrap();
+            let core = crescent(cx, cy, 8.0);
             map.fill_path(&core, &paint(255), FillRule::Winding, transform, None);
         }
         State::Working => {
+            let moon = crescent(cx, cy, 6.0);
+            map.fill_path(&moon, &paint(200), FillRule::Winding, transform, None);
             let ring = PathBuilder::from_circle(cx, cy, 12.0).unwrap();
             map.stroke_path(&ring, &paint(60), &round(2.5), transform, None);
             for start in [t * 4.0, t * 4.0 + std::f32::consts::PI] {

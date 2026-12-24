@@ -25,6 +25,13 @@ impl Assistant {
         let Some(open) = on_phone::wanted(text, here) else {
             return false;
         };
+        // „Pusť kalkulačku“ je program v počítači, i když hudba patří do telefonu.
+        if let on_phone::Open::Play { what, app: None } = &open
+            && !on_phone::is_named(text)
+            && self.tools.find_app(what).is_ok()
+        {
+            return false;
+        }
         self.asked = text.to_string();
         self.hud.source("místně");
         let Some(phone) = self.phone.clone() else {

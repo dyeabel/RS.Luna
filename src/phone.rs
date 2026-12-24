@@ -136,6 +136,11 @@ impl Line {
         }))
     }
 
+    #[cfg(test)]
+    pub fn set_opens_here(&self) {
+        self.0.opens_here.store(true, Ordering::Relaxed);
+    }
+
     pub fn opens_here(&self) -> bool {
         self.0.opens_here.load(Ordering::Relaxed)
     }

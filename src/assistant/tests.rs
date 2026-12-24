@@ -507,6 +507,13 @@ async fn phone_opens_what_was_asked_there() {
     s.say("otevři v telefonu Spotify");
     s.wait_for_text("přímo z něj").await;
     assert!(s.fake.0.lock().unwrap().is_empty());
+    // S volbou v telefonu jde hudba do něj i bez toho, programy zůstávají na počítači.
+    line.set_opens_here();
+    s.phone(&line, Order::Text("pusť Kabát".into()));
+    assert_eq!(told(&mut events, "otevri").await["text"], "Kabát");
+    s.phone(&line, Order::Text("pusť Google Chrome".into()));
+    told(&mut events, "jarvis").await;
+    assert_eq!(s.fake.0.lock().unwrap().len(), 1);
     s.end().await;
 }
 

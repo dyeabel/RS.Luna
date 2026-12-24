@@ -205,8 +205,23 @@ fn find(text: &str, here: bool) -> Option<Open> {
             ],
         );
         let what = raw[at.min(end)..end].join(" ");
-        // „Pusť to“ mluví o něčem, co telefon neví.
-        if ["to", "ho", "ji", "je"].contains(&normalize(&what).concat().as_str()) {
+        // „Pusť to“ a „pusť znovu tu předchozí“ mluví o něčem, co telefon neví.
+        let vague = [
+            "to",
+            "ho",
+            "ji",
+            "je",
+            "znovu",
+            "tu",
+            "ten",
+            "tohle",
+            "dal",
+            "predchozi",
+        ];
+        if words[at.min(end)..end]
+            .first()
+            .is_some_and(|w| vague.contains(&w.as_str()))
+        {
             return None;
         }
         // Bez hudby v povelu a bez místa může jít o film nebo aplikaci v počítači.
@@ -327,6 +342,28 @@ mod tests {
     }
 
     #[test]
+    fn usual_orders_are_left_alone() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/mereni");
+        let mut count = 0;
+        for file in std::fs::read_dir(folder).unwrap().flatten() {
+            let name = file.file_name().to_string_lossy().to_string();
+            if !name.starts_with("povely") {
+                continue;
+            }
+            for line in std::fs::read_to_string(file.path()).unwrap().lines() {
+                let text = line.split('\t').next().unwrap();
+                assert_eq!(wanted(text, false), None, "{name}: {text}");
+                // I s hudbou v telefonu zůstávají programy a nastavení na počítači.
+                if let Some(open) = wanted(text, true) {
+                    println!("{text} → {open:?}");
+                }
+                count += 1;
+            }
+        }
+        assert!(count > 200, "{count}");
+    }
+
+    #[test]
     fn phone_can_be_the_usual_place() {
         for (text, open) in [
             ("pusť Queen", play("Queen", None)),
@@ -344,6 +381,8 @@ mod tests {
             ("pokračuj", None),
             ("zastav", None),
             ("kolik je hodin", None),
+            ("pusť to dál", None),
+            ("pusť znovu tu předchozí skladbu", None),
             ("najdi soubor smlouva", None),
         ] {
             assert_eq!(wanted(text, true), open, "{text}");

@@ -19,7 +19,7 @@ počítač**, Claude pomáhá jen s tím, na co místní model nestačí.
 | **Rutiny** | „každý všední den v osm mi řekni počasí a úkoly“ |
 | **Paměť** | „zapamatuj si, že…“ · „co jsme včera řešili?“ · „zapni anonymní režim“ |
 | **Hry** | „zapni senzor X“ stiskne ve hře správnou klávesu |
-| **Telefon** | „spáruj telefon“ a mluvte s ním odkudkoli z domácí Wi‑Fi |
+| **Telefon** | „spáruj telefon“ a mluvte s ním odkudkoli z domácí Wi‑Fi, posílejte mu fotky, soubory a odkazy |
 
 Všechny povely najdete v [návodu](docs/pouzivani.md).
 

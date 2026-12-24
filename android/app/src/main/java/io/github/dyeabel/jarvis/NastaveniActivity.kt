@@ -205,6 +205,11 @@ class NastaveniActivity : Obrazovka() {
 
     private fun displej(kam: LinearLayout) = sekce(kam, "Telefon") {
         prepinac("Vibrace", "Při otázce, připomínce a začátku nahrávání.", volby.vibrace) { volby.vibrace = it }
+        prepinac(
+            "Otevírat odkazy a hudbu tady",
+            "I bez slov „v telefonu“. Na počítači je pak otevře „na počítači“.",
+            volby.otviratTady,
+        ) { volby.otviratTady = it }
         prepinac("Nezhasínat displej", "Dokud je Jarvis otevřený. Víc vybíjí baterii.", volby.nezhasinat) { volby.nezhasinat = it }
     }
 

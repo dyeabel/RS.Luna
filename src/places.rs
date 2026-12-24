@@ -59,9 +59,78 @@ pub fn is_safe_file(path: &str) -> bool {
         .is_some_and(|e| SAFE.contains(&e.to_string_lossy().to_lowercase().as_str()))
 }
 
-/// Soubory ve složce stažených, i když si ji uživatel přesunul.
+/// Jméno, které v žádné složce nic nepřepíše ani neodkáže jinam.
+pub fn file_name(name: &str) -> String {
+    let last = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let clean: String = last
+        .chars()
+        // Obrácený směr písma umí z „exe“ udělat na pohled „txt“.
+        .filter(|c| !c.is_control() && !matches!(c, '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .map(|c| if r#"<>:"|?*"#.contains(c) { '_' } else { c })
+        .collect();
+    let clean = clean.trim().trim_end_matches(['.', ' ']);
+    let (stem, end) = match clean.rsplit_once('.') {
+        Some((stem, end)) if !stem.is_empty() && end.chars().count() <= 10 => {
+            (stem, format!(".{end}"))
+        }
+        _ => (clean, String::new()),
+    };
+    let stem: String = stem.chars().take(100).collect();
+    // „con.txt“ by Windows vzaly jako zařízení.
+    let first = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let device = ["con", "prn", "aux", "nul"].contains(&first.as_str())
+        || ["com", "lpt"].iter().any(|d| {
+            first
+                .strip_prefix(d)
+                .is_some_and(|n| n.chars().count() == 1)
+        });
+    match stem.as_str() {
+        "" => format!("soubor{end}"),
+        stem if device => format!("_{stem}{end}"),
+        stem => format!("{stem}{end}"),
+    }
+}
+
+/// Uloží soubor do složky a nikdy přitom nepřepíše jiný. Vrátí celou cestu.
+pub fn save(folder: &std::path::Path, name: &str, data: &[u8]) -> Result<std::path::PathBuf> {
+    use std::io::Write;
+    let name = file_name(name);
+    let (stem, end) = match name.rsplit_once('.') {
+        Some((stem, end)) => (stem, format!(".{end}")),
+        None => (name.as_str(), String::new()),
+    };
+    for number in 1..1000 {
+        let path = folder.join(match number {
+            1 => name.clone(),
+            _ => format!("{stem} ({number}){end}"),
+        });
+        match std::fs::File::create_new(&path) {
+            Ok(mut file) => {
+                file.write_all(data)?;
+                // Stejná značka jako u souborů z internetu, Windows a Office jsou pak opatrnější.
+                #[cfg(windows)]
+                {
+                    let mut mark = path.clone().into_os_string();
+                    mark.push(":Zone.Identifier");
+                    let _ = std::fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n");
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e).context("soubor nejde uložit"),
+        }
+    }
+    bail!("souborů s tím jménem je tam už moc")
+}
+
+/// Složka stažených souborů, i když si ji uživatel přesunul.
 #[cfg(windows)]
-pub fn downloads() -> Result<Vec<crate::watch::Download>> {
+pub fn downloads_folder() -> Result<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
 
     use windows_sys::Win32::{
@@ -70,7 +139,7 @@ pub fn downloads() -> Result<Vec<crate::watch::Download>> {
     };
     let mut path = std::ptr::null_mut();
     // SAFETY: funkce vrátí řetězec ukončený nulou, který se potom uvolní.
-    let folder = unsafe {
+    unsafe {
         let code = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut path);
         if code < 0 {
             CoTaskMemFree(path.cast());
@@ -79,9 +148,14 @@ pub fn downloads() -> Result<Vec<crate::watch::Download>> {
         let length = (0..).take_while(|i| *path.add(*i) != 0).count();
         let folder = std::ffi::OsString::from_wide(std::slice::from_raw_parts(path, length));
         CoTaskMemFree(path.cast());
-        folder
-    };
-    let files = std::fs::read_dir(folder).context("složku stažených souborů nejde přečíst")?;
+        Ok(folder.into())
+    }
+}
+
+#[cfg(windows)]
+pub fn downloads() -> Result<Vec<crate::watch::Download>> {
+    let files =
+        std::fs::read_dir(downloads_folder()?).context("složku stažených souborů nejde přečíst")?;
     Ok(files
         .flatten()
         .filter_map(|f| {
@@ -141,6 +215,32 @@ if (-not $r.EOF) {{ $r.Fields.Item(0).Value }}"#,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_file_stays_in_its_folder() {
+        for (name, clean) in [
+            ("Faktura č. 5.pdf", "Faktura č. 5.pdf"),
+            ("../../Startup/a.lnk", "a.lnk"),
+            (r"C:\Windows\a.txt", "a.txt"),
+            ("a.txt:skryte", "a.txt_skryte"),
+            ("con.txt", "_con.txt"),
+            ("COM1", "_COM1"),
+            ("smlouva\u{202e}fdp.exe", "smlouvafdp.exe"),
+            ("..", "soubor"),
+            ("", "soubor"),
+            (" a. ", "a"),
+        ] {
+            assert_eq!(file_name(name), clean, "{name}");
+        }
+        assert!(file_name(&format!("{}.pdf", "ř".repeat(500))).ends_with("ř.pdf"));
+        let folder = std::env::temp_dir().join(format!("jarvis-ulozeni-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = save(&folder, "a.txt", b"1").unwrap();
+        let second = save(&folder, "a.txt", b"2").unwrap();
+        assert_eq!(std::fs::read(&first).unwrap(), b"1");
+        assert_eq!(second, folder.join("a (2).txt"));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn folders_are_known_by_any_form() {

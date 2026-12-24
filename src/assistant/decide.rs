@@ -168,7 +168,8 @@ pub(super) async fn on_picture(
         Err(_) => return Err("obrázek se nepodařilo získat"),
     };
     let question = sight::question(asked);
-    match router.see(picture.as_ref(), &page, &question).await {
+    let pictures: Vec<_> = picture.iter().map(sight::Picture::url).collect();
+    match router.see(&pictures, &page, &question).await {
         Some(said) => answer(said, "řekl jsem, co je vidět na obrázku"),
         // Soubory z disku Claude nedostává, schránku po svolení ano.
         None if is_file => answer(

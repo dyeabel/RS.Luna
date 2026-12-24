@@ -1,27 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<ImageView xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget"
-    android:gravity="center"
-    android:orientation="horizontal"
-    android:padding="8dp">
-
-    <ImageView
-        android:layout_width="28dp"
-        android:layout_height="28dp"
-        android:contentDescription="@null"
-        android:src="@drawable/mikrofon"
-        android:tint="@color/zare" />
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:text="@string/mluvit"
-        android:textColor="#E8F1FA"
-        android:textSize="16sp" />
-</LinearLayout>
+    android:contentDescription="@string/mluvit_popis"
+    android:padding="4dp"
+    android:scaleType="fitCenter"
+    android:src="@drawable/widget" />

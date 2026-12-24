@@ -83,6 +83,8 @@ pub trait Device: Send + Sync {
     fn find_file(&self, name: &str) -> Result<String>;
     /// Složka nebo dokument, nikdy program.
     fn open_place(&self, target: &str) -> Result<()>;
+    /// Uloží soubor do stažených a vrátí jeho cestu.
+    fn save(&self, name: &str, data: &[u8]) -> Result<String>;
     /// Zavře okna aplikace a ukončí ji, může se přitom zeptat na uložení.
     fn close_app(&self, name: &str) -> Result<Closed>;
     /// Odpoví na dialog, na který zavírání narazilo.
@@ -403,6 +405,12 @@ mod win {
 
         fn find_file(&self, name: &str) -> Result<String> {
             crate::places::find_file(name)
+        }
+
+        fn save(&self, name: &str, data: &[u8]) -> Result<String> {
+            let folder = crate::places::downloads_folder()?;
+            let path = crate::places::save(&folder, name, data)?;
+            Ok(path.to_string_lossy().into())
         }
 
         fn open_place(&self, target: &str) -> Result<()> {

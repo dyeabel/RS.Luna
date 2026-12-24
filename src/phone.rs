@@ -12,7 +12,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, LazyLock, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     task::{Context, Poll},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -50,9 +50,11 @@ use tokio_rustls::{
 
 use crate::{
     assistant::Input,
+    attached::{self, Attached},
     clock::Now,
     hex::Hex,
     hud::{Hud, State},
+    on_phone::Open,
     settings::Store,
     speech::Narrator,
 };
@@ -65,11 +67,17 @@ const KEPT: usize = 50;
 /// Dvě minuty zvuku, 16 kHz a 16 bitů.
 const LONGEST_RECORDING: usize = 4 * 1024 * 1024;
 const LONGEST_TEXT: usize = 2000;
+/// Soubory mají v telefonu nejvýš 20 MB, zapsané jako text o třetinu víc.
+const LARGEST_ATTACHMENT: usize = 32 * 1024 * 1024;
+/// Telefon chce odkazy a hudbu otevírat sám, i když to uživatel neřekne.
+const OPENS_HERE: &str = "x-otevirat";
 
 /// Co telefon poslal.
 #[derive(Debug, PartialEq)]
 pub enum Order {
     Text(String),
+    /// Věta s fotkami, textem nebo odkazem.
+    With(String, Attached),
     /// Odpověď tlačítkem na otázku s tímto číslem.
     Answer {
         question: u64,
@@ -102,6 +110,7 @@ struct Wire {
     state: Mutex<Value>,
     question: Mutex<Option<Asked>>,
     plan: Mutex<Option<Value>>,
+    opens_here: AtomicBool,
 }
 
 /// Spojení s jedním telefonem. Zprávy počkají, i když zrovna není v dosahu.
@@ -123,7 +132,18 @@ impl Line {
             state: Mutex::new(state_message(State::Idle, "")),
             question: Mutex::default(),
             plan: Mutex::default(),
+            opens_here: AtomicBool::new(false),
         }))
+    }
+
+    pub fn opens_here(&self) -> bool {
+        self.0.opens_here.load(Ordering::Relaxed)
+    }
+
+    /// Řekne telefonu, ať něco otevře. Nečeká se, až se připojí, za chvíli už by to nikdo
+    /// nečekal. `false`, když zrovna připojený není.
+    pub fn open(&self, what: &Open) -> bool {
+        self.0.events.send(Some(what.message())).is_ok()
     }
 
     /// Připomínky a časovače, které má telefon ohlásit, i když zrovna nebude ve spojení.
@@ -136,8 +156,12 @@ impl Line {
     }
 
     fn keep(&self, kind: &str, text: &str) {
+        self.keep_message(json!({ "typ": kind, "text": text }));
+    }
+
+    fn keep_message(&self, mut message: Value) {
         let id = next_id();
-        let message = json!({ "typ": kind, "id": id, "text": text });
+        message["id"] = id.into();
         let mut kept = self.0.kept.lock().unwrap();
         kept.push_back((id, message.clone()));
         if kept.len() > KEPT {
@@ -151,8 +175,22 @@ impl Line {
         self.keep("vy", text);
     }
 
+    /// Věta s přílohou. Fotky má telefon sám, z textu stačí začátek.
+    pub fn heard_with(&self, text: &str, attached: &Attached) {
+        let begin: String = attached.text.trim().chars().take(300).collect();
+        self.keep_message(json!({
+            "typ": "vy", "text": text, "fotek": attached.photos.len(), "vlozeno": begin,
+            "soubory": attached.files.iter().map(|f| &f.name).collect::<Vec<_>>(),
+        }));
+    }
+
     pub fn say(&self, text: &str) {
         self.keep("jarvis", text);
+    }
+
+    /// Odpověď i s tím, který model ji zpracoval.
+    pub fn say_as(&self, text: &str, who: &str) {
+        self.keep_message(json!({ "typ": "jarvis", "text": text, "kdo": who }));
     }
 
     /// Připomínka nebo časovač.
@@ -190,8 +228,12 @@ impl Line {
         }
     }
 
-    pub fn state(&self, state: State, text: &str) {
-        let message = state_message(state, text);
+    /// `who` je model, který na větě pracuje, nebo nic.
+    pub fn state(&self, state: State, text: &str, who: &str) {
+        let mut message = state_message(state, text);
+        if state == State::Working && !who.is_empty() {
+            message["kdo"] = who.into();
+        }
         let mut last = self.0.state.lock().unwrap();
         if *last != message {
             *last = message.clone();
@@ -553,6 +595,13 @@ impl Server {
     }
 
     async fn listen(&self, place: Place) -> Result<Tasks> {
+        let listener = TcpListener::bind(place)
+            .await
+            .with_context(|| format!("na {}:{} nejde čekat", place.0, place.1))?;
+        self.serve(listener)
+    }
+
+    fn serve(&self, listener: TcpListener) -> Result<Tasks> {
         let dir = self
             .phones
             .0
@@ -569,9 +618,6 @@ impl Server {
             )
             .context("certifikát ve složce data/telefon je poškozený")?;
         tls.alpn_protocols = vec![b"http/1.1".to_vec()];
-        let listener = TcpListener::bind(place)
-            .await
-            .with_context(|| format!("na {}:{} nejde čekat", place.0, place.1))?;
         let address = listener.local_addr()?;
         let (ready, accepted) = mpsc::channel(8);
         let doorman = tokio::spawn(accept(listener, TlsAcceptor::from(Arc::new(tls)), ready));
@@ -584,6 +630,8 @@ impl Server {
 
     fn routes(self) -> Router {
         let recording = post(recording).layer(DefaultBodyLimit::max(LONGEST_RECORDING));
+        let transcript = post(transcript).layer(DefaultBodyLimit::max(LONGEST_RECORDING));
+        let attachment = post(attachment).layer(DefaultBodyLimit::max(LARGEST_ATTACHMENT));
         Router::new()
             .route("/sparovat", post(pair))
             .route("/zpravy", get(messages))
@@ -595,6 +643,8 @@ impl Server {
             .route("/zvuk/{id}/{part}", get(sentence))
             .layer(DefaultBodyLimit::max(16 * 1024))
             .route("/nahravka", recording)
+            .route("/prepis", transcript)
+            .route("/prilohy", attachment)
             .with_state(self)
     }
 
@@ -716,13 +766,18 @@ impl FromRequestParts<Server> for Paired {
                 "spojení je vypnuté",
             ));
         }
-        parts
+        let line = parts
             .headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok()?.strip_prefix("Bearer "))
             .and_then(|key| server.phones.by_key(key))
-            .map(Self)
-            .ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "telefon není spárovaný"))
+            .ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "telefon není spárovaný"))?;
+        let here = parts
+            .headers
+            .get(OPENS_HERE)
+            .is_some_and(|v| v == "telefon");
+        line.0.opens_here.store(here, Ordering::Relaxed);
+        Ok(Self(line))
     }
 }
 
@@ -831,28 +886,107 @@ async fn quiet(Paired(line): Paired, Shared(server): Shared<Server>) -> StatusCo
     server.send(line, Order::Stop)
 }
 
+#[derive(Deserialize)]
+struct With {
+    text: String,
+    #[serde(default)]
+    fotky: Vec<String>,
+    #[serde(default)]
+    vlozeno: String,
+    #[serde(default)]
+    soubory: Vec<SentFile>,
+}
+
+#[derive(Deserialize)]
+struct SentFile {
+    jmeno: String,
+    data: String,
+}
+
+/// Fotky, soubory, text nebo odkaz. Bez věty se udělá to, co je z přílohy nejspíš jasné.
+async fn attachment(
+    Paired(line): Paired,
+    Shared(server): Shared<Server>,
+    Json(sent): Json<With>,
+) -> Response {
+    let photos = match attached::photos(&sent.fotky) {
+        Ok(photos) => photos,
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
+    };
+    if sent.soubory.len() > attached::MOST_FILES {
+        return refuse(StatusCode::BAD_REQUEST, "souborů je moc najednou");
+    }
+    let files = sent.soubory.iter();
+    let files = match files.map(|f| attached::file(&f.jmeno, &f.data)).collect() {
+        Ok(files) => files,
+        Err(e) => return refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
+    };
+    let attached = Attached {
+        files,
+        photos,
+        text: sent.vlozeno.trim().into(),
+        ..Attached::default()
+    };
+    let text = sent.text.trim();
+    let long = |text: &str, most| text.chars().count() > most;
+    if long(text, LONGEST_TEXT) || long(&attached.text, attached::LONGEST_TEXT) {
+        return refuse(StatusCode::BAD_REQUEST, "text je moc dlouhý");
+    }
+    if attached == Attached::default() {
+        return refuse(StatusCode::BAD_REQUEST, "příloha je prázdná");
+    }
+    let text = if text.is_empty() {
+        attached.question()
+    } else {
+        text
+    };
+    server
+        .send(line, Order::With(text.into(), attached))
+        .into_response()
+}
+
 /// Přepíše nahrávku a rovnou ji vyřídí jako větu.
 async fn recording(Paired(line): Paired, Shared(server): Shared<Server>, wav: Bytes) -> Response {
-    if wav.get(..4) != Some(b"RIFF") || wav.get(8..12) != Some(b"WAVE") {
-        return refuse(StatusCode::BAD_REQUEST, "nahrávka není WAV");
+    match transcribe(&line, &server, wav).await {
+        Ok(text) => {
+            if let Some(text) = &text {
+                server.send(line, Order::Text(text.clone()));
+            }
+            Json(json!({ "text": text })).into_response()
+        }
+        Err(refusal) => refusal,
     }
-    line.state(State::Working, "Přepisuji");
+}
+
+/// Jen přepíše nahrávku. Větu pak pošle telefon sám i s fotkami.
+async fn transcript(Paired(line): Paired, Shared(server): Shared<Server>, wav: Bytes) -> Response {
+    match transcribe(&line, &server, wav).await {
+        Ok(text) => {
+            line.state(State::Idle, "", "");
+            Json(json!({ "text": text })).into_response()
+        }
+        Err(refusal) => refusal,
+    }
+}
+
+async fn transcribe(line: &Line, server: &Server, wav: Bytes) -> Result<Option<String>, Response> {
+    if wav.get(..4) != Some(b"RIFF") || wav.get(8..12) != Some(b"WAVE") {
+        return Err(refuse(StatusCode::BAD_REQUEST, "nahrávka není WAV"));
+    }
+    line.state(State::Working, "Přepisuji", "");
     let hex = Arc::clone(&server.hex);
     let heard = tokio::task::spawn_blocking(move || crate::wake::transcribe_wav(&hex, &wav)).await;
     match heard {
-        Ok(Ok(Some(text))) => {
-            server.send(line, Order::Text(text.clone()));
-            Json(json!({ "text": text })).into_response()
-        }
+        Ok(Ok(Some(text))) => Ok(Some(text)),
         Ok(Ok(None)) => {
-            line.state(State::Idle, "");
-            Json(json!({ "text": null })).into_response()
+            line.state(State::Idle, "", "");
+            Ok(None)
         }
         Ok(Err(e)) => {
-            line.state(State::Error, "Přepis řeči nefunguje");
-            refuse(StatusCode::SERVICE_UNAVAILABLE, &format!("{e:#}"))
+            line.state(State::Error, "Přepis řeči nefunguje", "");
+            Err(refuse(StatusCode::SERVICE_UNAVAILABLE, &format!("{e:#}")))
         }
-        Err(_) => refuse(StatusCode::INTERNAL_SERVER_ERROR, "vnitřní chyba"),
+        Err(_) => Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, "vnitřní chyba")),
     }
 }
 
@@ -1002,6 +1136,12 @@ pub mod tests {
 
     /// Jeden požadavek přes skutečné šifrované spojení. Vrátí stav a tělo.
     async fn call(port: u16, cert: &[u8], key: &str, what: &str, body: &str) -> (u16, String) {
+        let answer = request(port, cert, key, what, body);
+        let answer = tokio::time::timeout(Duration::from_secs(10), answer).await;
+        answer.unwrap_or_else(|_| panic!("server neodpověděl na {what}"))
+    }
+
+    async fn request(port: u16, cert: &[u8], key: &str, what: &str, body: &str) -> (u16, String) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio_rustls::{TlsConnector, rustls};
         let mut roots = rustls::RootCertStore::empty();
@@ -1047,14 +1187,21 @@ pub mod tests {
             hex: Arc::new(Hex::new(Some("neni".into()))),
             voice: None,
         };
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|l| l.local_addr())
-            .unwrap()
-            .port();
-        let tasks = server.listen((Ipv4Addr::LOCALHOST, port)).await.unwrap();
+        // Uvolněný a znovu otevřený port by mezitím mohl dostat jiný test.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let tasks = server.serve(listener).unwrap();
         let (cert, _) = identity(&dir.join("telefon")).unwrap();
         let hello = r#"{"text":"kolik je hodin"}"#;
-        for path in ["/rekni", "/odpovez", "/ticho", "/nahravka", "/sparovat"] {
+        for path in [
+            "/rekni",
+            "/odpovez",
+            "/ticho",
+            "/nahravka",
+            "/prepis",
+            "/prilohy",
+            "/sparovat",
+        ] {
             let (status, _) = call(port, &cert, "x", &format!("POST {path}"), hello).await;
             assert!([401, 422].contains(&status), "{path}: {status}");
         }
@@ -1082,6 +1229,14 @@ pub mod tests {
         for (path, body, expected) in [
             ("POST /rekni", r#"{"text":" "}"#, 400),
             ("POST /nahravka", "tohle není zvuk", 400),
+            ("POST /prepis", "tohle není zvuk", 400),
+            ("POST /prilohy", r#"{"text":"co to je"}"#, 400),
+            ("POST /prilohy", r#"{"text":"","fotky":["aaaa"]}"#, 400),
+            (
+                "POST /prilohy",
+                r#"{"text":"","soubory":[{"jmeno":"a.txt","data":"?"}]}"#,
+                400,
+            ),
             ("GET /zvuk/1", "", 404),
             ("GET /zvuk/1/0", "", 404),
         ] {
@@ -1091,6 +1246,17 @@ pub mod tests {
                 "{path}"
             );
         }
+        // Fotka smí být větší než obyčejná věta a otázku k ní uživatel psát nemusí.
+        let photo = format!("/9j/{}", "A".repeat(400_000));
+        let body = json!({ "text": "", "fotky": [photo] }).to_string();
+        assert_eq!(call(port, &cert, key, "POST /prilohy", &body).await.0, 202);
+        let Some(Input::Phone(_, Order::With(text, attached))) = received.recv().await else {
+            panic!("fotka nedorazila");
+        };
+        assert_eq!(
+            (text.as_str(), attached.photos.len()),
+            ("Co je na fotce?", 1)
+        );
         assert_eq!(call(port, &cert, key, "GET /plan", "").await.0, 503);
         phones.plan(&[(0, "Připomínka: zubař.".into())]);
         let (status, body) = call(port, &cert, key, "GET /plan", "").await;

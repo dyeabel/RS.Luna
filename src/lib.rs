@@ -7,6 +7,7 @@
 pub mod alerts;
 pub mod apps;
 pub mod assistant;
+pub mod attached;
 #[cfg(windows)]
 pub mod autostart;
 pub mod backup;
@@ -21,6 +22,7 @@ pub mod day;
 pub mod db;
 pub mod device;
 pub mod dialog;
+pub mod document;
 pub mod engine;
 pub mod feed;
 pub mod games;
@@ -39,6 +41,7 @@ pub mod memory;
 pub mod mixed;
 pub mod morning;
 pub mod notes;
+pub mod on_phone;
 #[cfg(windows)]
 pub mod pc;
 pub mod phone;

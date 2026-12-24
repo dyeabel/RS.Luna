@@ -1,5 +1,6 @@
 //! Spojuje vstup, místní povely, Claude, hlas a HUD.
 
+mod attached;
 #[cfg(test)]
 mod clipboard_tests;
 mod decide;
@@ -27,6 +28,7 @@ use tokio::{
 
 use crate::{
     alerts::{self, Alerts},
+    attached::Attached,
     brain::{self, Brain, CONFIRM_TIMEOUT, Event, sentences},
     clipboard::{self, Job, Outcome, Selected, Source},
     clock::Now,
@@ -157,6 +159,8 @@ pub struct Assistant {
     pub phones: Phones,
     /// Ukáže na obrazovce QR kód pro spárování.
     pub show_code: Option<Box<dyn Fn() -> Result<()> + Send>>,
+    /// Poslední fotky z telefonu, aby se na ně šlo ptát dál.
+    seen: Option<(Attached, Instant)>,
     /// Telefon, ze kterého přišel poslední povel. Odpověď a otázky patří jen jemu.
     phone: Option<Line>,
 }
@@ -242,6 +246,7 @@ impl Assistant {
             game_question: None,
             phones: Phones::default(),
             show_code: None,
+            seen: None,
             phone: None,
         }
     }
@@ -391,7 +396,7 @@ impl Assistant {
         self.claude_asked = None;
         if let Some(left) = std::mem::replace(&mut self.phone, phone) {
             left.settled();
-            left.state(State::Idle, "");
+            left.state(State::Idle, "", "");
         }
     }
 
@@ -418,6 +423,11 @@ impl Assistant {
 
     async fn on_phone(&mut self, line: Line, order: Order) {
         match order {
+            Order::With(text, attached) => {
+                self.switch_to(Some(line.clone())).await;
+                line.heard_with(&text, &attached);
+                self.hear_with(text, attached).await;
+            }
             Order::Text(text) => {
                 self.switch_to(Some(line.clone())).await;
                 self.router.wake();
@@ -426,7 +436,10 @@ impl Assistant {
                     println!("Telefon: {text}");
                 }
                 self.feed.push(Kind::Phone, &text);
-                self.hear(&text).await;
+                match self.more_about(&text) {
+                    Some(attached) => self.hear_with(text, attached).await,
+                    None => self.hear(&text).await,
+                }
             }
             // Tlačítko platí jen pro otázku, pod kterou na telefonu bylo.
             Order::Answer { question, yes } => {
@@ -460,7 +473,8 @@ impl Assistant {
         if self.waiting.is_none() && self.game_question.is_none() {
             phone.settled();
         }
-        phone.state(self.hud.state(), &self.hud.text());
+        let who = self.model().unwrap_or_default();
+        phone.state(self.hud.state(), &self.hud.text(), &who);
     }
 
     /// Sám se ozve, jen když se nic neděje.
@@ -620,6 +634,7 @@ impl Assistant {
             brain.lock().await.reset();
         }
         self.history.clear();
+        self.seen = None;
         self.claude_asked = None;
         self.unfinished = None;
         self.correcting = None;
@@ -652,9 +667,19 @@ impl Assistant {
     /// Odpoví tam, odkud přišel povel.
     fn speak(&self, text: &str) {
         match &self.phone {
-            Some(phone) => phone.say(text),
+            Some(phone) => {
+                phone.say_as(text, &self.model().unwrap_or_else(|| "bez modelu".into()));
+            }
             None => self.speak_here(text),
         }
+    }
+
+    /// Model, který zpracovává nebo zpracoval poslední větu. Pevné povely žádný nepotřebují.
+    fn model(&self) -> Option<String> {
+        if self.by_claude {
+            return Some(crate::router::model_name(&self.store.get().model));
+        }
+        self.router.used()
     }
 
     fn speak_here(&self, text: &str) {

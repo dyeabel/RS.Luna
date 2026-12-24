@@ -216,9 +216,18 @@ abstract class Obrazovka : Activity() {
         setOnClickListener { akce() }
     }
 
+    private val druhOkna
+        get() = if (barvy.tmave) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert
+
+    protected fun nabidka(moznosti: List<Pair<String, () -> Unit>>) {
+        AlertDialog.Builder(this, druhOkna)
+            .setItems(moznosti.map { it.first }.toTypedArray()) { _, ktera -> moznosti[ktera].second() }
+            .show()
+            .window?.setBackgroundDrawable(InsetDrawable(pozadi(barvy.karta, 24), dp(20)))
+    }
+
     protected fun dotaz(titul: String, text: String, ano: String, ne: String, akce: () -> Unit) {
-        val druh = if (barvy.tmave) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert
-        val okno = AlertDialog.Builder(this, druh)
+        val okno = AlertDialog.Builder(this, druhOkna)
             .setTitle(titul)
             .setMessage(text)
             .setPositiveButton(ano) { _, _ -> akce() }

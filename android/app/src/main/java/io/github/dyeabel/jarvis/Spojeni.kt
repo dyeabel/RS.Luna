@@ -50,7 +50,7 @@ data class Pocitac(
 }
 
 /** Šifrované volání Jarvise. Všechno tu blokuje, volá se mimo hlavní vlákno. */
-class Spojeni(private val pocitac: Pocitac) {
+class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boolean = { false }) {
     /** Adresa z QR kódu, a když ji router změnil, jméno počítače v síti. */
     private val adresy = buildList {
         add(pocitac.adresa)
@@ -91,6 +91,7 @@ class Spojeni(private val pocitac: Pocitac) {
                 if (pocitac.klic.isNotEmpty()) {
                     spojeni.setRequestProperty("Authorization", "Bearer ${pocitac.klic}")
                 }
+                if (otviratTady()) spojeni.setRequestProperty("X-Otevirat", "telefon")
                 if (telo != null) {
                     spojeni.requestMethod = "POST"
                     spojeni.doOutput = true
@@ -128,6 +129,19 @@ class Spojeni(private val pocitac: Pocitac) {
         val odpoved = data(zavolej(cesta, telo, typ)).decodeToString()
         return if (odpoved.isBlank()) JSONObject() else JSONObject(odpoved)
     }
+
+    /** Pošle něco, co starší Jarvis ještě neumí. */
+    fun posliNove(cesta: String, telo: ByteArray, typ: String = "application/json"): JSONObject = try {
+        posli(cesta, telo, typ)
+    } catch (e: Odmitnuto) {
+        throw if (e.stav == 404) stary() else e
+    } catch (e: IOException) {
+        // Velké tělo starší Jarvis nedočte a spojení zavře dřív, než jde přečíst odpověď.
+        val stav = runCatching { zavolej(cesta).disconnect() }.exceptionOrNull() as? Odmitnuto
+        throw if (stav?.stav == 404) stary() else e
+    }
+
+    private fun stary() = Odmitnuto(404, "Na tohle potřebuje počítač novější verzi Jarvise")
 
     /** Namluvená [veta] zprávy. Starší Jarvis umí jen celou zprávu najednou. */
     fun zvuk(id: Long, veta: Int): Zvuk = try {

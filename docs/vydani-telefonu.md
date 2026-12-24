@@ -61,8 +61,9 @@ každé uložené změně samo naroste.
 Google chce u aplikací odkaz na zásady soukromí. Pokud ho Play Console bude vyžadovat i pro
 interní test, vystavte někde veřejně tento text (repozitář je soukromý, odkaz do něj nestačí):
 
-> Aplikace Jarvis je ovladač k programu Jarvis ve vašem počítači. Text a zvuk, který nahrajete
-> podržením tlačítka, posílá šifrovaně jen do počítače, se kterým jste ji spárovali. Autorovi
+> Aplikace Jarvis je ovladač k programu Jarvis ve vašem počítači. Text, zvuk, který nahrajete
+> podržením tlačítka, a fotky nebo soubory, které k němu sami přidáte, posílá šifrovaně jen do
+> počítače, se kterým jste ji spárovali. Autorovi
 > ani nikomu dalšímu nic neposílá, neobsahuje reklamy ani měření. V telefonu je uložená
 > adresa počítače, přístupový klíč, nastavení a naplánované připomínky. Spojení a připomínky
 > smažete volbou Odpojit, všechno odinstalací. Co počítač

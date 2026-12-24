@@ -227,7 +227,36 @@ fn main() -> Result<()> {
                         .and_then(|l| l.split_once(" | "))
                     {
                         let picture = jarvis::sight::decode(&std::fs::read(file)?)?;
-                        println!("{line}\t{:?}", router.see(Some(&picture), "", asked).await);
+                        println!(
+                            "{line}\t{:?}",
+                            router.see(&[picture.url()], "", asked).await
+                        );
+                        continue;
+                    }
+                    // „priloha: C:\\fotka.jpg | otázka“, stejně i odkaz nebo jiný soubor.
+                    if let Some((what, asked)) = line
+                        .strip_prefix("priloha: ")
+                        .and_then(|l| l.split_once(" | "))
+                    {
+                        let mut attached = jarvis::attached::Attached::default();
+                        match what {
+                            link if link.starts_with("http") => attached.text = link.into(),
+                            photo if photo.ends_with(".jpg") => {
+                                attached.photos.push(std::fs::read(photo)?);
+                            }
+                            file => attached.files.push(jarvis::attached::File {
+                                name: jarvis::places::file_name(file),
+                                data: std::fs::read(file)?,
+                            }),
+                        }
+                        let start = std::time::Instant::now();
+                        attached.prepare().await?;
+                        let said = attached.answer(&router, asked).await;
+                        println!(
+                            "{line}\t{:.1?}\t{said:?} {}",
+                            start.elapsed(),
+                            attached.partial
+                        );
                         continue;
                     }
                     // „okno: C:\\cesta.txt | otázka“ odpoví podle textu okna.
@@ -236,7 +265,7 @@ fn main() -> Result<()> {
                         .and_then(|l| l.split_once(" | "))
                     {
                         let text = std::fs::read_to_string(file)?;
-                        println!("{line}\t{:?}", router.see(None, &text, asked).await);
+                        println!("{line}\t{:?}", router.see(&[], &text, asked).await);
                         continue;
                     }
                     // „krok: C:\\vypis.txt | přání | hotové kroky“ vybere krok v okně.

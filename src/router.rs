@@ -31,7 +31,6 @@ use crate::{
     matcher::normalize,
     policy,
     settings::{Settings, Store},
-    sight::{self, Picture},
     steps::Step,
     tools::{Action, MediaKey, Place, Power, Screen, Topic, Volume},
     when,
@@ -133,6 +132,8 @@ struct Inner {
     space: Mutex<Space>,
     /// Kolik vět od spuštění vyřídil počítač a kolik Claude.
     handled: [AtomicU32; 2],
+    /// Pomáhal model s větou, která se právě vyřizuje?
+    used: AtomicBool,
     /// Běží hra, která potřebuje paměť karty víc?
     game: Box<dyn Fn() -> bool + Send + Sync>,
 }
@@ -215,6 +216,7 @@ impl Router {
             was_slow: AtomicBool::new(false),
             space: Mutex::default(),
             handled: Default::default(),
+            used: AtomicBool::new(false),
             game: Box::new(game),
         }))
     }
@@ -415,6 +417,25 @@ impl Router {
     /// Odpovídá zrovna menší model, protože je karta plná?
     pub fn is_small(&self) -> bool {
         self.0.space.lock().unwrap().small
+    }
+
+    /// Začíná nová věta.
+    pub fn forget_use(&self) {
+        self.0.used.store(false, Ordering::Relaxed);
+    }
+
+    /// Jméno modelu, pokud se na větě podílel.
+    pub fn used(&self) -> Option<String> {
+        if !self.0.used.load(Ordering::Relaxed) {
+            return None;
+        }
+        let settings = self.0.store.get();
+        let file = if self.is_small() {
+            settings.mistni_model_maly
+        } else {
+            settings.mistni_model_soubor
+        };
+        Some(model_name(&file))
     }
 
     pub fn count(&self, claude: bool) {
@@ -631,20 +652,20 @@ impl Router {
         }
     }
 
+    /// Umí model, který je teď na řadě, i obrázky?
+    pub fn can_see(&self) -> bool {
+        !self.0.store.get().mistni_model_obraz.is_empty() && !self.is_small()
+    }
+
     /// Odpoví na otázku k obrázku. `None`, když na to místní model nestačí.
     ///
-    /// `page` je text okna, pokud ho jde přečíst. Písmena z něj jsou přesnější než ze snímku.
-    pub async fn see(
-        &self,
-        picture: Option<&Picture>,
-        page: &str,
-        question: &str,
-    ) -> Option<String> {
+    /// Obrázky jsou jako [`crate::sight::data_url`]. `page` je text okna, pokud ho jde přečíst,
+    /// písmena z něj jsou přesnější než ze snímku.
+    pub async fn see(&self, pictures: &[String], page: &str, question: &str) -> Option<String> {
         // Bez doplňku na obrázky zbývá text okna, pokud nějaký je.
         self.wake();
-        let picture = picture
-            .filter(|_| !self.0.store.get().mistni_model_obraz.is_empty() && !self.is_small());
-        if picture.is_none() && page.trim().is_empty() {
+        let pictures = if self.can_see() { pictures } else { &[] };
+        if pictures.is_empty() && page.trim().is_empty() {
             return None;
         }
         let port = self.ready_port().await?;
@@ -658,8 +679,7 @@ impl Router {
         }
         order += question;
         let mut content = Vec::new();
-        if let Some(picture) = picture {
-            let url = format!("data:image/png;base64,{}", sight::base64(&picture.png));
+        for url in pictures {
             content.push(json!({ "type": "image_url", "image_url": { "url": url } }));
         }
         content.push(json!({ "type": "text", "text": order }));
@@ -744,6 +764,14 @@ impl Router {
         })
     }
 
+    /// Počká, až se model načte. U dokumentu je lepší chvíli počkat než ho nabízet Claudovi.
+    pub async fn loaded(&self) {
+        self.wake();
+        let mut phase = self.0.phase.subscribe();
+        let settled = phase.wait_for(|p| *p != Phase::Loading);
+        let _ = tokio::time::timeout(LOAD_TIMEOUT, settled).await;
+    }
+
     async fn ready_port(&self) -> Option<u16> {
         let mut phase = self.0.phase.subscribe();
         let settled = phase.wait_for(|p| *p != Phase::Loading);
@@ -790,9 +818,45 @@ impl Router {
         {
             self.0.space.lock().unwrap().measure(speed);
         }
+        self.0.used.store(true, Ordering::Relaxed);
         let choice = &answer["choices"][0];
         let text = choice["message"]["content"].as_str().unwrap_or_default();
         Ok((text.into(), choice["finish_reason"] != "length"))
+    }
+}
+
+/// „gemma-4-12b-it-qat-q4_0.gguf“ i „claude-sonnet-5-6“ tak, jak se jim říká.
+pub fn model_name(id: &str) -> String {
+    let id = id.rsplit(['/', '\\']).next().unwrap_or_default();
+    let id = id.strip_suffix(".gguf").unwrap_or(id);
+    let mut name = String::new();
+    let mut after_number = false;
+    for part in id.split(['-', '_']) {
+        let low = part.to_lowercase();
+        let is_quant = low.starts_with('q') && low[1..].starts_with(|c: char| c.is_ascii_digit());
+        // Dál už je jen způsob uložení nebo datum vydání.
+        if is_quant
+            || ["it", "qat", "instruct", "gguf"].contains(&low.as_str())
+            || part.len() >= 8 && low.parse::<u64>().is_ok()
+        {
+            break;
+        }
+        let is_number = part.chars().all(|c| c.is_ascii_digit());
+        if !name.is_empty() {
+            name.push(if after_number && is_number { '.' } else { ' ' });
+        }
+        let is_size = part.contains(|c: char| c.is_ascii_digit());
+        let mut letters = part.chars();
+        match letters.next() {
+            Some(first) if !is_size => name.extend(first.to_uppercase().chain(letters)),
+            _ => name += &part.to_uppercase(),
+        }
+        after_number = is_number;
+    }
+    if name.is_empty() {
+        "místní model".into()
+    } else {
+        name
     }
 }
 
@@ -1167,6 +1231,23 @@ pub mod tests {
             );
         }
         router.stop();
+    }
+
+    #[test]
+    fn models_have_their_usual_names() {
+        for (id, name) in [
+            (
+                "E:/Jarvis/modely/gemma-4-12b-it-qat-q4_0.gguf",
+                "Gemma 4 12B",
+            ),
+            (r"E:\modely\gemma-4-E4B_q4_0-it.gguf", "Gemma 4 E4B"),
+            ("Qwen3-8B-Q4_K_M.gguf", "QWEN3 8B"),
+            ("claude-sonnet-5-6", "Claude Sonnet 5.6"),
+            ("claude-haiku-4-5-20251001", "Claude Haiku 4.5"),
+            ("", "místní model"),
+        ] {
+            assert_eq!(model_name(id), name, "{id}");
+        }
     }
 
     #[test]

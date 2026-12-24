@@ -9,11 +9,16 @@ ab_glyph = "0.2.33"
 anthropic = { version = "0.5.0", features = ["schemars"] }
 anyhow = "1"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query"] }
+base64 = "0.23.1"
+calamine = { version = "0.40.0", default-features = false }
 clap = { version = "4", features = ["derive"] }
+encoding_rs = "0.8.44"
 futures-core = "0.3.34"
 getrandom = "0.4.4"
 ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "api-24"] }
+pdf-extract = { version = "0.12.1", default-features = false }
 qrcode = { version = "0.15.0", default-features = false }
+quick-xml = "0.42"
 rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
 rusqlite = { version = "0.44.0", features = ["bundled-sqlcipher"] }
@@ -28,11 +33,13 @@ tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "rt-multi-
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 toml = "0.9"
 unicode-normalization = "0.1.26"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 cpal = "0.18.2"
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "accesskit", "clipboard"] }
 windows = { version = "0.101", features = [
+    "Data_Pdf",
     "Foundation",
     "Foundation_Collections",
     "Graphics_Imaging",

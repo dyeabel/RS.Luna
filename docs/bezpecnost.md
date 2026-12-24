@@ -17,6 +17,8 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | vypnutí, restart, odinstalace programu | upozorní a čeká na slovo **„potvrzuji“** nebo „udělej to“, „ano“ nestačí |
 | dokumenty a složky | otevře jen známé typy dokumentů, obrázků a médií, program ani skript ne; mazat a přejmenovávat neumí |
 | text a obrázek ze schránky pro Clauda | zeptá se pokaždé |
+| fotka, soubor nebo text z telefonu pro Clauda | zeptá se pokaždé, pokud jste neřekli „zeptej se Clauda“ |
+| soubor z telefonu | na přání ho uloží do stažených se značkou „z internetu“ a otevře jen známé typy dokumentů |
 | obsah okna pro Clauda | zeptá se jednou za rozhovor a program; z prohlížeče jde i adresa a názvy všech záložek, otázka to řekne |
 | kliknutí na nákup, platbu, smazání | upozorní a čeká na slovo **„potvrzuji“** |
 | Enter na placení, nebo v poli na stránce, kde je tlačítko k placení | upozorní a čeká na slovo **„potvrzuji“**, ve vyhledávání ne |
@@ -67,7 +69,7 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
   počítače a názvy otevřených programů (titulky oken ne).
 - **Svolení dáváte jen vy**, hlasem, psaním nebo tlačítkem v okně. Jarvis do svého okna
   klikat ani psát neumí, takže si nic neodsouhlasí sám.
-- **Jen s vaším svolením** dostane obsah okna, terminálu nebo schránky a výstup příkazu.
+- **Jen s vaším svolením** dostane obsah okna, terminálu nebo schránky, přílohu z telefonu a výstup příkazu.
 - **Spárovaný telefon** dostane odpovědi a připomínky, šifrovaně a jen v domácí síti.
   Bez [zapnutí](telefon.md) Jarvis žádná spojení nepřijímá.
 - **Hlídané okno nebo terminál** čte jen tento počítač a nic z něj neukládá. Diktát ani

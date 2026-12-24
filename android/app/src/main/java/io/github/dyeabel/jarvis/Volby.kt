@@ -24,6 +24,11 @@ class Volby(kde: Context) {
         get() = pamet.getBoolean("nezhasinat", false)
         set(v) = pamet.edit().putBoolean("nezhasinat", v).apply()
 
+    /** Otevírat odkazy a hudbu v telefonu, i když uživatel místo neřekne. */
+    var otviratTady: Boolean
+        get() = pamet.getBoolean("otviratTady", false)
+        set(v) = pamet.edit().putBoolean("otviratTady", v).apply()
+
     var motiv: Motiv
         get() = vyber(pamet.getString("motiv", null), Motiv.TMAVY)
         set(v) = pamet.edit().putString("motiv", v.name).apply()

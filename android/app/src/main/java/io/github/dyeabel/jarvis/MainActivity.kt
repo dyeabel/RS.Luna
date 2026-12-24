@@ -2,15 +2,23 @@ package io.github.dyeabel.jarvis
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.MediaStore
+import android.text.util.Linkify
 import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -22,14 +30,19 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.FileProvider
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import org.json.JSONObject
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.util.concurrent.Executors
@@ -41,7 +54,24 @@ private const val STISK_MS = 400L
 /** Co říká stav nahoře: text dostane barvu a kruh vedle něj pohyb. */
 private enum class Ton { KLID, MIMO, PRACUJE, CEKA, CHYBA }
 
-private class Zprava(val id: Long, val typ: String, val text: String)
+/**
+ * [vlozeno] je začátek textu nebo odkaz, který uživatel k větě přidal, [fotek] počet fotek
+ * a [kdo] model, který odpověď zpracoval.
+ */
+private class Zprava(
+    val id: Long,
+    val typ: String,
+    val text: String,
+    val vlozeno: String = "",
+    val fotek: Int = 0,
+    val soubory: List<String> = emptyList(),
+    val nahledy: List<Bitmap> = emptyList(),
+    val kdo: String = "",
+)
+
+private const val VYFOTIT = 11
+private const val VYBRAT = 12
+private const val VYBRAT_SOUBOR = 13
 
 private class Otazka(val id: Long, val text: String, val detail: String?, val pevna: Boolean)
 
@@ -50,6 +80,7 @@ class MainActivity : Obrazovka() {
     private val prace = Executors.newSingleThreadExecutor()
     private val mluvi = Executors.newSingleThreadExecutor()
     private val prehravac = Prehravac { volby.rychlost }
+    private val otevirani = Otevirani(this)
 
     private var spojeni: Spojeni? = null
     private var sledovani: Sledovani? = null
@@ -60,6 +91,10 @@ class MainActivity : Obrazovka() {
 
     // Podle tohohle jde obrazovka kdykoli nakreslit znovu, třeba v jiných barvách.
     private val zaznam = mutableListOf<Zprava>()
+    private val prilohy = mutableListOf<Priloha>()
+
+    /** Náhledy odeslaných fotek čekají, až Jarvis potvrdí, že větu dostal. */
+    private val odeslane = ArrayDeque<List<Bitmap>>()
     private var hlaseni = ""
     private var ton = Ton.KLID
 
@@ -72,15 +107,22 @@ class MainActivity : Obrazovka() {
     private lateinit var mikrofonKruh: Reaktor
     private lateinit var mikrofonPopis: TextView
     private var vstup: EditText? = null
+    private lateinit var prilozeno: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        spojeni = Pocitac.nacti(volby.pamet)?.let(::Spojeni)
+        spojeni = Pocitac.nacti(volby.pamet)?.let(::spojeniS)
         naposledy = volby.smazanoDo
         if (spojeni != null) hledam()
         ukaz()
+        if (savedInstanceState == null) prevezmi(intent)
         // Zkouška v emulátoru nemá kameru. Ve vydané verzi tahle cesta není.
         if (BuildConfig.DEBUG) intent.getStringExtra("kod")?.let(::sparuj)
+    }
+
+    override fun onNewIntent(novy: Intent) {
+        super.onNewIntent(novy)
+        prevezmi(novy)
     }
 
     override fun onStart() {
@@ -120,6 +162,8 @@ class MainActivity : Obrazovka() {
     }
 
     // Spojení
+
+    private fun spojeniS(pocitac: Pocitac) = Spojeni(pocitac) { volby.otviratTady }
 
     private fun sleduj() {
         if (sledovani == null) sledovani = spojeni?.let { Sledovani(it) }
@@ -177,7 +221,10 @@ class MainActivity : Obrazovka() {
             "stav" -> {
                 vepredu = true
                 when (zprava.optString("stav")) {
-                    "pracuji" -> ukazStav(text.ifEmpty { "Pracuji" }, Ton.PRACUJE)
+                    "pracuji" -> {
+                        val kdo = zprava.optString("kdo")
+                        ukazStav(text.ifEmpty { "Pracuji" } + if (kdo.isEmpty()) "" else " · $kdo", Ton.PRACUJE)
+                    }
                     "ceka" -> ukazStav("Čeká na vaši odpověď", Ton.CEKA)
                     "chyba" -> ukazStav(text, Ton.CHYBA)
                     else -> ukazStav("Připojeno", Ton.KLID)
@@ -187,6 +234,8 @@ class MainActivity : Obrazovka() {
                 upozorneni.prijmi(zprava, naZive = true)
                 nabidniUpozorneni()
             }
+            // Staré přání by po návratu do aplikace jen překvapilo.
+            "otevri" -> if (nahlas) otevirani.proved(zprava)?.let { ukazStav(it, Ton.CHYBA) }
             "vyrizeno" -> if (id == otazka?.id) odlozOtazku()
             "otazka" -> {
                 val detail = zprava.takeUnless { it.isNull("detail") }?.optString("detail")
@@ -198,7 +247,10 @@ class MainActivity : Obrazovka() {
             "vy", "jarvis", "oznameni" -> if (id > naposledy) {
                 naposledy = id
                 val typ = zprava.optString("typ")
-                pridej(Zprava(id, typ, text), nahlas)
+                val fotek = zprava.optInt("fotek")
+                val nahledy = if (fotek > 0) odeslane.removeFirstOrNull().orEmpty() else emptyList()
+                val soubory = zprava.optJSONArray("soubory")?.let { s -> List(s.length()) { s.optString(it) } }.orEmpty()
+                pridej(Zprava(id, typ, text, zprava.optString("vlozeno"), fotek, soubory, nahledy, zprava.optString("kdo")), nahlas)
                 if (typ == "jarvis" && nahlas) rekni(id)
                 if (typ == "oznameni") {
                     zavibruj(rozhovor)
@@ -329,6 +381,11 @@ class MainActivity : Obrazovka() {
         prekresliPriZmene()
         if (!odeslat || wav == null) return
         ukazStav("Přepisuji", Ton.PRACUJE)
+        if (prilohy.isNotEmpty()) {
+            return naPozadi({ it.posliNove("/prepis", wav, "audio/wav") }) { odpoved ->
+                if (odpoved.isNull("text")) ukazStav("Nic jsem nezaslechl", Ton.KLID) else odesli(odpoved.getString("text"))
+            }
+        }
         naPozadi({ it.posli("/nahravka", wav, "audio/wav") }) { odpoved ->
             if (odpoved.isNull("text")) ukazStav("Nic jsem nezaslechl", Ton.KLID)
         }
@@ -361,7 +418,7 @@ class MainActivity : Obrazovka() {
                 vysledek.onSuccess {
                     it.uloz(volby.pamet)
                     volby.smazanoDo = 0
-                    prejdiNa(Spojeni(it))
+                    prejdiNa(spojeniS(it))
                 }.onFailure {
                     val proc = if (it is Odmitnuto) it.message.orEmpty() else {
                         "Počítač neodpovídá. Je telefon na stejné Wi‑Fi a povolil Jarvise firewall?"
@@ -385,6 +442,7 @@ class MainActivity : Obrazovka() {
         otazka = null
         naposledy = 0
         zaznam.clear()
+        odeslane.clear()
         if (nove == null) ukazStav("", Ton.KLID) else hledam()
         ukaz()
         sleduj()
@@ -476,6 +534,9 @@ class MainActivity : Obrazovka() {
         obsah.addView(karta, sirka(8))
 
         mikrofon = mikrofon()
+        prilozeno = sloupec()
+        obsah.addView(prilozeno, sirka(0))
+        ukazPrilohy()
         val radek = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(psani(rozepsane), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
@@ -487,7 +548,7 @@ class MainActivity : Obrazovka() {
             obsah.addView(mikrofon, sirka(4))
         }
 
-        if (zaznam.isEmpty()) napoveda() else zaznam.forEach { bublina(it) }
+        if (zaznam.isEmpty()) napoveda() else zaznam.forEachIndexed { i, zprava -> bublina(zprava, zaznam.getOrNull(i - 1)) }
         otazka?.let(::ukazOtazku)
         odsad(obsah) { okraje ->
             // S klávesnicí by na rozhovor nezbylo místo.
@@ -543,10 +604,23 @@ class MainActivity : Obrazovka() {
             imeOptions = EditorInfo.IME_ACTION_SEND
             inputType = EditorInfo.TYPE_CLASS_TEXT or EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES
             background = null
-            setPadding(dp(18), dp(12), dp(4), dp(12))
+            setPadding(dp(4), dp(12), dp(4), dp(12))
+            // Obrázky z klávesnice a vložené podržením pole.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setOnReceiveContentListener(arrayOf("image/*")) { _, co ->
+                    val obrazky = adresy(co.clip)
+                    if (obrazky.isNotEmpty()) pridejFotky(obrazky)
+                    // Co se nevrátí, to už do pole nikdo nevloží.
+                    co.takeIf { obrazky.isEmpty() }
+                }
+            }
             setOnEditorActionListener { _, akce, _ -> (akce == EditorInfo.IME_ACTION_SEND).also { if (it) odesliText() } }
         }
         vstup = pole
+        addView(
+            ikona(R.drawable.plus, "Přidat fotku, soubor, text nebo odkaz", barvy.tlumeny) { pridat() },
+            LayoutParams(dp(48), dp(48)).apply { setMargins(dp(3), 0, 0, dp(2)) },
+        )
         addView(pole, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         addView(
             ikona(R.drawable.poslat, "Poslat", barvy.zare) { odesliText() },
@@ -608,15 +682,265 @@ class MainActivity : Obrazovka() {
 
     private fun odesliText() {
         val text = vstup?.text.toString().trim()
-        if (text.isNotEmpty()) odesli(text)
+        // Dlouhý vložený text je materiál, ne povel.
+        if (text.length > 1500) {
+            if (prilozText(text)) vstup?.text?.clear()
+            return
+        }
+        if (text.isNotEmpty() || prilohy.isNotEmpty()) odesli(text)
     }
 
     private fun odesli(text: String) {
         ticho()
+        if (prilohy.isNotEmpty()) return odesliPrilohy(text)
         naPozadi({ it.posli("/rekni", JSONObject().put("text", text)) }) {
             // Nepovedené odeslání text ve vstupu nechá.
             vstup?.run { if (this.text.toString().trim() == text) this.text.clear() }
         }
+    }
+
+    private fun odesliPrilohy(text: String) {
+        val poslane = prilohy.toList()
+        ukazStav("Odesílám", Ton.PRACUJE)
+        naPozadi({
+            it.posliNove("/prilohy", zprava(text, poslane))
+        }) {
+            vstup?.run { if (this.text.toString().trim() == text) this.text.clear() }
+            prilohy.removeAll(poslane)
+            ukazPrilohy()
+        }
+        // Potvrzení může přijít dřív než odpověď na odeslání.
+        val nahledy = poslane.filterIsInstance<Priloha.Fotka>().map { it.nahled }
+        if (nahledy.isNotEmpty()) {
+            odeslane.clear()
+            odeslane += nahledy
+        }
+    }
+
+    // Přílohy
+
+    private fun pridat() = nabidka(
+        listOf(
+            "Vyfotit" to ::vyfot,
+            "Vybrat fotky" to ::vyberFotky,
+            "Vybrat soubor" to ::vyberSoubor,
+            "Vložit zkopírované" to ::vlozZeSchranky,
+        ),
+    )
+
+    private fun souborFotky() = File(File(cacheDir, "fotka").apply { mkdirs() }, "fotka.jpg")
+
+    private fun vyfot() {
+        val kam = FileProvider.getUriForFile(this, "$packageName.fotka", souborFotky())
+        val fotak = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, kam).apply {
+            clipData = ClipData.newRawUri("", kam)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        spustPro(fotak, VYFOTIT, "Fotoaparát se otevřít nedá")
+    }
+
+    /** Výběr fotek patří telefonu, aplikace vidí jen ty vybrané a povolení nepotřebuje. */
+    private fun vyberFotky() {
+        val vyber = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*").putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, NEJVIC_FOTEK)
+        } else {
+            Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+        spustPro(vyber, VYBRAT, "Fotky se vybrat nedají")
+    }
+
+    private fun vyberSoubor() = spustPro(
+        Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true),
+        VYBRAT_SOUBOR,
+        "Soubor se vybrat nedá",
+    )
+
+    private fun spustPro(co: Intent, kod: Int, jinak: String) = try {
+        startActivityForResult(co, kod)
+    } catch (_: ActivityNotFoundException) {
+        ukazStav(jinak, Ton.CHYBA)
+    } catch (_: SecurityException) {
+        ukazStav(jinak, Ton.CHYBA)
+    }
+
+    override fun onActivityResult(kod: Int, vysledek: Int, data: Intent?) {
+        super.onActivityResult(kod, vysledek, data)
+        if (vysledek != RESULT_OK) return
+        when (kod) {
+            VYFOTIT -> pridejFotky(listOf(FileProvider.getUriForFile(this, "$packageName.fotka", souborFotky()))) {
+                souborFotky().delete()
+            }
+            VYBRAT, VYBRAT_SOUBOR -> pridejSoubory(data?.clipData?.let(::adresy) ?: listOfNotNull(data?.data))
+        }
+    }
+
+    private fun adresy(co: ClipData) = (0 until co.itemCount).mapNotNull { co.getItemAt(it).uri }
+
+    private fun vlozZeSchranky() {
+        val schranka = getSystemService(ClipboardManager::class.java).primaryClip
+        val obrazky = schranka?.let(::adresy).orEmpty().filter { contentResolver.getType(it)?.startsWith("image/") == true }
+        val text = schranka?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+        when {
+            obrazky.isNotEmpty() -> pridejFotky(obrazky)
+            text.isNotBlank() -> prilozText(text)
+            else -> ukazStav("Zkopírovaného nic nemáte", Ton.CHYBA)
+        }
+    }
+
+    /** Text, fotky nebo soubory z tlačítka „Sdílet“ v jiné aplikaci. Čekají, co s nimi uživatel bude chtít. */
+    private fun prevezmi(co: Intent) {
+        if (co.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val soubory = when (co.action) {
+            Intent.ACTION_SEND -> listOfNotNull(adresaSouboru(co))
+            Intent.ACTION_SEND_MULTIPLE -> adresySouboru(co)
+            else -> return
+        }
+        val text = co.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+        co.action = null
+        if (spojeni == null) return ukazStav("Nejdřív telefon spárujte s počítačem", Ton.CHYBA)
+        if (soubory.isNotEmpty()) pridejSoubory(soubory)
+        if (text.isNotBlank()) prilozText(text)
+    }
+
+    @Suppress("DEPRECATION") // Nová podoba je až od Androidu 13.
+    private fun adresaSouboru(co: Intent) = co.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+
+    @Suppress("DEPRECATION")
+    private fun adresySouboru(co: Intent) = co.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+
+    private fun prilozText(text: String): Boolean {
+        if (text.length > NEJDELSI_TEXT) {
+            ukazStav("Text je moc dlouhý", Ton.CHYBA)
+            return false
+        }
+        prilohy.removeAll { it is Priloha.Text }
+        prilohy += Priloha.Text(text.trim())
+        ukazPrilohy()
+        return true
+    }
+
+    private fun pridejFotky(kde: List<Uri>, potom: () -> Unit = {}) {
+        thread(name = "fotky") {
+            val nove = kde.take(NEJVIC_FOTEK).map { runCatching { nactiFotku(contentResolver, it) } }
+            potom()
+            hlavni.post {
+                if (isDestroyed) return@post
+                val misto = NEJVIC_FOTEK - prilohy.count { it is Priloha.Fotka }
+                val dobre = nove.mapNotNull { it.getOrNull() }
+                prilohy += dobre.take(misto)
+                ukazPrilohy()
+                if (nove.any { it.isFailure }) ukazStav("Fotku se nepodařilo otevřít", Ton.CHYBA)
+                if (dobre.size > misto || kde.size > NEJVIC_FOTEK) ukazStav("Najednou pošlu nejvýš $NEJVIC_FOTEK fotky", Ton.CHYBA)
+            }
+        }
+    }
+
+    /** Obrázky mezi soubory se přidají jako fotky, zmenšené a s náhledem. */
+    private fun pridejSoubory(kde: List<Uri>) {
+        val (fotky, ostatni) = kde.partition { contentResolver.getType(it)?.startsWith("image/") == true }
+        if (fotky.isNotEmpty()) pridejFotky(fotky)
+        if (ostatni.isEmpty()) return
+        val uzJe = prilohy.filterIsInstance<Priloha.Soubor>()
+        val misto = NEJVIC_SOUBORU - uzJe.size
+        thread(name = "soubory") {
+            var zbyva = NEJVETSI_SOUBORY - uzJe.sumOf { it.data.size }
+            val nove = ostatni.take(misto).map { adresa ->
+                runCatching { nactiSoubor(contentResolver, adresa, zbyva).also { zbyva -= it.data.size } }
+            }
+            hlavni.post {
+                if (isDestroyed) return@post
+                prilohy += nove.mapNotNull { it.getOrNull() }
+                ukazPrilohy()
+                val chyby = nove.mapNotNull { it.exceptionOrNull() }
+                chyby.forEach { Log.w("Jarvis", "soubor", it) }
+                when {
+                    chyby.any { it is PrilisVelky } -> ukazStav("Soubory smí mít dohromady nejvýš 20 MB", Ton.CHYBA)
+                    chyby.isNotEmpty() -> ukazStav("Soubor se nepodařilo otevřít", Ton.CHYBA)
+                    ostatni.size > misto -> ukazStav("Najednou pošlu nejvýš $NEJVIC_SOUBORU soubory", Ton.CHYBA)
+                }
+            }
+        }
+    }
+
+    /** Co se pošle s další větou, a návrhy, co s tím. */
+    private fun ukazPrilohy() {
+        if (spojeni == null) return
+        prilozeno.removeAllViews()
+        prilozeno.visibility = viditelne(prilohy.isNotEmpty())
+        vstup?.hint = if (prilohy.isEmpty()) "Napište Jarvisovi" else "Co s tím?"
+        if (prilohy.isEmpty()) return
+        prilozeno.addView(
+            posuvny { prilohy.toList().forEach { addView(nahledPrilohy(it), LayoutParams(LayoutParams.WRAP_CONTENT, dp(72)).apply { rightMargin = dp(8) }) } },
+            sirka(8),
+        )
+        prilozeno.addView(
+            posuvny {
+                napady(prilohy).forEach { napad ->
+                    addView(
+                        popisek(napad, 14f, barvy.text).apply {
+                            gravity = Gravity.CENTER
+                            minHeight = dp(48)
+                            background = tukaci(barvy.karta, 24, barvy.linka)
+                            setPadding(dp(16), dp(6), dp(16), dp(6))
+                            setOnClickListener { odesli(napad) }
+                        },
+                        LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(8) },
+                    )
+                }
+            },
+            sirka(8),
+        )
+        dolu()
+    }
+
+    private fun posuvny(obsah: LinearLayout.() -> Unit) = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(LinearLayout(context).apply(obsah))
+    }
+
+    private fun nahledPrilohy(co: Priloha): View {
+        val (vzhled, popis) = when (co) {
+            is Priloha.Fotka -> obrazek(co.nahled) to "Odebrat fotku"
+            is Priloha.Soubor -> stitek("${zkrat(co.jmeno)}\n${velikost(co.data.size)}") to "Odebrat soubor"
+            is Priloha.Text -> if (co.odkaz) {
+                stitek(co.popis) to "Odebrat odkaz"
+            } else {
+                stitek("${co.popis}\n${co.text.length} znaků") to "Odebrat text"
+            }
+        }
+        return FrameLayout(this).apply {
+            val sirka = if (co is Priloha.Fotka) dp(72) else FrameLayout.LayoutParams.WRAP_CONTENT
+            addView(vzhled, FrameLayout.LayoutParams(sirka, dp(72)))
+            addView(
+                ikona(R.drawable.zavrit, popis, barvy.text) {
+                    prilohy.remove(co)
+                    ukazPrilohy()
+                }.apply {
+                    background = tukaci(pruhledna(barvy.pozadi, 0.75f), 24)
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                },
+                FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(4), dp(4), 0) },
+            )
+        }
+    }
+
+    private fun stitek(text: String) = popisek(text, 14f, barvy.text).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        maxLines = 2
+        background = pozadi(barvy.karta, 16, barvy.linka)
+        setPadding(dp(14), dp(8), dp(44), dp(8))
+    }
+
+    /** Přípona je na jménu to důležité, zkracuje se prostředek. */
+    private fun zkrat(jmeno: String) = if (jmeno.length <= 32) jmeno else "${jmeno.take(18)}…${jmeno.takeLast(12)}"
+
+    private fun obrazek(co: Bitmap) = ImageView(this).apply {
+        setImageBitmap(co)
+        scaleType = ImageView.ScaleType.CENTER_CROP
+        background = pozadi(barvy.karta, 16)
+        clipToOutline = true
     }
 
     /** Než v rozhovoru něco je, poradí, čím začít. */
@@ -643,7 +967,7 @@ class MainActivity : Obrazovka() {
     private fun pridej(zprava: Zprava, zive: Boolean) {
         if (zaznam.isEmpty()) rozhovor.removeAllViews()
         zaznam += zprava
-        val nova = bublina(zprava)
+        val nova = bublina(zprava, zaznam.getOrNull(zaznam.size - 2))
         if (zive) {
             nova.alpha = 0f
             nova.translationY = dp(12).toFloat()
@@ -655,11 +979,20 @@ class MainActivity : Obrazovka() {
         }
     }
 
-    private fun bublina(zprava: Zprava): View {
+    /** Kdo odpovídá, stačí napsat jednou, i když odpověď přišla po větách. */
+    private fun bublina(zprava: Zprava, predchozi: Zprava?): View {
         val moje = zprava.typ == "vy"
         val oznameni = zprava.typ == "oznameni"
-        val text = if (oznameni) "⏰ ${zprava.text}" else zprava.text
-        val bublina = popisek(text, 16f * volby.pismo, barvy.text).apply {
+        val vlozeno = when {
+            zprava.vlozeno.isEmpty() -> ""
+            jeOdkaz(zprava.vlozeno) -> "\n${zprava.vlozeno}"
+            else -> "\n„${zprava.vlozeno.take(120)}${if (zprava.vlozeno.length > 120) "…" else ""}“"
+        }
+        val soubory = zprava.soubory.joinToString("") { "\n📄 $it" }
+        // Po novém spuštění už telefon náhledy nemá.
+        val fotky = if (zprava.fotek > zprava.nahledy.size) "\n📷 ${zprava.fotek}×" else ""
+        val text = (if (oznameni) "⏰ ${zprava.text}" else zprava.text) + vlozeno + soubory + fotky
+        val bublina = popisek("", 16f * volby.pismo, barvy.text).apply {
             background = pozadi(if (moje) barvy.moje else barvy.karta, 20, if (oznameni) barvy.pozor else null).apply {
                 // Roh u toho, kdo mluví, je ostřejší.
                 val velky = dp(20).toFloat()
@@ -670,10 +1003,29 @@ class MainActivity : Obrazovka() {
             }
             setPadding(dp(16), dp(10), dp(16), dp(10))
             setTextIsSelectable(true)
+            setLinkTextColor(barvy.zare)
+            autoLinkMask = Linkify.WEB_URLS
+            this.text = text
+        }
+        val kdo = zprava.kdo.takeIf { it.isNotEmpty() && (predchozi?.typ != zprava.typ || predchozi.kdo != it) }
+        val cela = if (kdo != null) sloupec().apply {
+            addView(popisek(kdo, 12f * volby.pismo, barvy.tlumeny).apply { setPadding(dp(6), dp(4), 0, dp(4)) })
+            addView(bublina, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        } else if (zprava.nahledy.isEmpty()) bublina else sloupec().apply {
+            gravity = Gravity.END
+            addView(
+                LinearLayout(context).apply {
+                    zprava.nahledy.forEach {
+                        addView(obrazek(it), LayoutParams(dp(if (zprava.nahledy.size == 1) 160 else 72), dp(if (zprava.nahledy.size == 1) 160 else 72)).apply { leftMargin = dp(6) })
+                    }
+                },
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) },
+            )
+            addView(bublina, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         }
         rozhovor.gravity = Gravity.BOTTOM
         rozhovor.addView(
-            bublina,
+            cela,
             LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
                 topMargin = dp(8)
                 gravity = if (moje) Gravity.END else Gravity.START
@@ -681,7 +1033,7 @@ class MainActivity : Obrazovka() {
             },
         )
         dolu()
-        return bublina
+        return cela
     }
 
     private fun dolu() = posuvnik.post { posuvnik.fullScroll(View.FOCUS_DOWN) }

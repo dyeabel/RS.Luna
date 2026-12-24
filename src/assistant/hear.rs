@@ -67,6 +67,8 @@ impl Assistant {
         self.cancel_turn().await;
         self.said.clear();
         self.asked.clear();
+        self.by_claude = false;
+        self.router.forget_use();
         if let Some(speaker) = &self.speaker {
             speaker.stop();
         }
@@ -76,6 +78,9 @@ impl Assistant {
             return self.perform(Local::Do(Action::AnswerDialog(reply))).await;
         }
         let text = guard::after_no(text).unwrap_or(text);
+        if self.open_on_phone(text) {
+            return;
+        }
         let lesson = learned::lesson(text).is_some();
         let local = match self.tools.learned.own(text) {
             Some(actions) => Some(Local::All(actions)),
@@ -137,7 +142,6 @@ impl Assistant {
         self.answers = answers;
         self.said.clear();
         self.asked = text.clone();
-        self.by_claude = false;
         self.acted = false;
         let recall = !forced && !reply_to_claude && db::is_recall(&text);
         let talk = Talk {

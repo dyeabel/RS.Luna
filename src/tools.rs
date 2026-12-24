@@ -727,6 +727,15 @@ impl Tools {
         self.device.copy(text)
     }
 
+    /// Uloží soubor do stažených a vrátí jeho cestu.
+    pub fn save(&self, name: &str, data: &[u8]) -> Result<String> {
+        self.device.save(name, data)
+    }
+
+    pub fn open_place(&self, target: &str) -> Result<()> {
+        self.device.open_place(target)
+    }
+
     pub fn front_app(&self) -> Result<String> {
         self.device.front_app()
     }

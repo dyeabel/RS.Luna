@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Jediné místo, kam smí fotoaparát uložit snímek pro Jarvise. -->
+<paths>
+    <cache-path
+        name="fotka"
+        path="fotka/" />
+</paths>

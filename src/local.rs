@@ -1407,7 +1407,7 @@ fn arrange(text: &str, tools: &Tools) -> Option<Local> {
 }
 
 /// „Otevři stránku seznam.cz“, „otevři youtube tečka com“. Adresu musí uživatel říct celou.
-fn web_page(text: &str) -> Option<String> {
+pub(crate) fn web_page(text: &str) -> Option<String> {
     let verbs = [
         "otevri", "otevrit", "ukaz", "jdi", "prejdi", "nacti", "spust",
     ];

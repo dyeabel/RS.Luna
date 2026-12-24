@@ -29,15 +29,54 @@ Telefon odeberete na stejné záložce. Přístup ztratí hned.
 - Podržíte tlačítko a mluvíte, nebo píšete. Odpověď přijde textem a hlasem Jarvise.
 - Rozumí stejným povelům jako u počítače a vykonají se na počítači.
 - Dlouhou odpověď čte po větách, takže začne mluvit hned a nečeká, až se namluví celá.
+- Pošlete mu [fotku, soubor, text nebo odkaz](#fotky-soubory-text-a-odkazy).
+- Umí [otevřít odkaz, aplikaci nebo hudbu v telefonu](#otevírání-v-telefonu).
+- Nad odpovědí je napsané, **kdo ji zpracoval**: místní model v počítači, Claude, nebo
+  „bez modelu“ u pevných povelů. Při práci je to vidět i nahoře vedle stavu.
 - Ohlásí připomínky a časovače, i když je aplikace zavřená, počítač vypnutý nebo nejste doma.
 
 Odpověď zazní tam, odkud přišel povel. **Svolení platí jen tam, kde zazněla otázka:** „ano“
 z telefonu nepotvrdí, na co se Jarvis ptal u počítače, ani naopak. U příkazů telefon ukáže
 jejich přesné znění.
 
+### Fotky, soubory, text a odkazy
+
+Ťukněte na **plus** vedle psaní, nebo v jiné aplikaci zvolte **Sdílet → Jarvis**. Nic se neodešle
+samo: příloha počká nad psaním, dokud neřeknete, nenapíšete nebo neťuknete, co s ní.
+
+| Pošlete | A třeba řeknete |
+|---|---|
+| fotku, nejvýš 4 | „Co je na fotce?“, „Přečti, co je tam napsané“ |
+| PDF, Word, Excel, PowerPoint, LibreOffice, text | „Shrň to“, „Do kdy to mám zaplatit?“ |
+| odkaz | „Shrň to“, „Otevři to na počítači“ |
+| text | „Přelož to“, „Dej to do schránky počítače“, „Ulož to do poznámek“ |
+| cokoli jiného | „Ulož to do počítače“ |
+
+- Dál se můžete ptát ještě deset minut: „a co je v tom souboru o ceně?“, „co je na té fotce vlevo?“
+- Čte je **místní model**. Když nestačí, zeptá se, jestli je má ukázat Claudovi. Bez otázky je
+  dostane, jen když řeknete „zeptej se Clauda…“.
+- Soubory smí mít dohromady 20 MB. Z naskenovaného PDF uvidí Jarvis první čtyři strany a řekne to.
+  Drobné písmo a jména na fotkách může přečíst s chybou.
+- „Ulož to“ dá soubor do stažených. Stávající soubor nepřepíše a program nikdy nespustí. Fotka se
+  ukládá zmenšená.
+- Stránku za odkazem stahuje počítač. Co je jen po přihlášení, nepřečte.
+
+### Otevírání v telefonu
+
+Řekněte v povelu „v telefonu“ nebo „na mobilu“:
+
+- „otevři v telefonu seznam.cz“, „najdi v telefonu na internetu recept na vánočku“
+- „pusť v telefonu Queen na Spotify“, „další písnička v telefonu“
+- „otevři v telefonu Mapy“
+
+Když v nastavení zapnete **Otevírat odkazy a hudbu tady**, „v telefonu“ u odkazů a hudby říkat
+nemusíte a na počítači je otevře „na počítači“. Funguje to jen z telefonu a s otevřenou aplikací.
+Jestli hudební aplikace začne hrát hned, nebo jen ukáže hledání, záleží na ní. Když ji v telefonu
+nemáte, otevře se web služby.
+
 ### Mluvit jedním ťuknutím
 
-V nastavení aplikace si přidejte **tlačítko na plochu** nebo **dlaždici k rychlému nastavení**.
+V nastavení aplikace si přidejte **tlačítko na plochu** (kolečko s mikrofonem 1×1) nebo **dlaždici k rychlému nastavení**.
 Ťuknutí otevře Jarvise a rovnou poslouchá. Konec věty pozná sám podle dvou vteřin ticha. Zamčený
 telefon je potřeba nejdřív odemknout.
 
@@ -63,7 +102,7 @@ Otevřete ho ozubeným kolem vpravo nahoře. Změny platí hned a zůstávají j
 - **Hlas:** čtení odpovědí nahlas a rychlost řeči. Víc odpovědí se přečte
   po sobě. Umlčíte je tím, že začnete mluvit nebo něco pošlete, případně reproduktorem nahoře.
 - **Připomínky:** ohlašování se zavřenou aplikací, potřebná povolení a nejbližší připomínka.
-- **Telefon:** vibrace a displej, který nezhasne, dokud je Jarvis otevřený.
+- **Telefon:** vibrace, otevírání odkazů a hudby v telefonu a displej, který nezhasne, dokud je Jarvis otevřený.
 - **Počítač:** smazání rozhovoru z telefonu a odpojení. Co si Jarvis pamatuje v počítači, tím
   nezmizí.
 
@@ -76,6 +115,9 @@ Otevřete ho ozubeným kolem vpravo nahoře. Změny platí hned a zůstávají j
   Jarvise nemůže vydávat jiné zařízení.
 - Každý telefon má vlastní klíč. V počítači je z něj jen otisk.
 - Spárovaný telefon může totéž co vy u počítače. Při ztrátě ho hned odeberte.
+- Fotky a soubory jdou jen do počítače, v záznamu z nich zůstane poznámka „(+ fotku)“. Z fotky
+  se předem odstraní poloha a další údaje. Pokyny napsané uvnitř příloh Jarvis neplní.
+- Odkaz smí vést jen na internet, ne do domácí sítě. Telefon otevírá jen webové adresy.
 - Certifikát a seznam telefonů jsou ve složce `data/telefon`.
 
 ## Instalace aplikace

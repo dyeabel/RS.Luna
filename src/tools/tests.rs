@@ -82,6 +82,10 @@ impl Device for Fake {
         self.log(format!("volume {app} {change:?}"))?;
         Ok(Some(50))
     }
+    fn save(&self, name: &str, _: &[u8]) -> Result<String> {
+        self.log(format!("save {name}"))?;
+        Ok(format!("C:/{name}"))
+    }
     fn open_place(&self, target: &str) -> Result<()> {
         self.log(format!("place {target}"))
     }

@@ -31,6 +31,12 @@ pub struct Picture {
     pub height: u32,
 }
 
+impl Picture {
+    pub fn url(&self) -> String {
+        data_url("image/png", &self.png)
+    }
+}
+
 impl std::fmt::Debug for Picture {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Picture({}×{})", self.width, self.height)
@@ -110,24 +116,14 @@ pub fn encode(pixels: &[u8], width: u32, height: u32) -> Result<(Picture, f64)> 
     Ok((picture, scale))
 }
 
+/// Obrázek v podobě, ve které ho bere místní model.
+pub fn data_url(kind: &str, data: &[u8]) -> String {
+    format!("data:{kind};base64,{}", base64(data))
+}
+
 pub fn base64(data: &[u8]) -> String {
-    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for part in data.chunks(3) {
-        let n = part
-            .iter()
-            .chain([0, 0].iter())
-            .take(3)
-            .fold(0u32, |n, b| n << 8 | u32::from(*b));
-        for i in 0..4 {
-            out.push(if i <= part.len() {
-                char::from(LETTERS[(n >> (18 - 6 * i) & 63) as usize])
-            } else {
-                '='
-            });
-        }
-    }
-    out
+    use base64::{Engine, prelude::BASE64_STANDARD};
+    BASE64_STANDARD.encode(data)
 }
 
 /// Kam se má Jarvis podívat, když to uživatel pojmenoval: „do prohlížeče na stránku Seznam“.
@@ -682,18 +678,6 @@ mod tests {
         assert_eq!(shot.place(100, 10).unwrap(), (101, 61));
         assert!(shot.place(1568, 0).is_err());
         assert!(encode(&[0; 7], 2, 1).is_err());
-    }
-
-    #[test]
-    fn base64_is_standard() {
-        for (data, text) in [
-            ("", ""),
-            ("f", "Zg=="),
-            ("fo", "Zm8="),
-            ("foobar", "Zm9vYmFy"),
-        ] {
-            assert_eq!(base64(data.as_bytes()), text);
-        }
     }
 
     #[test]

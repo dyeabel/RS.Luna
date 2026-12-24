@@ -336,6 +336,180 @@ async fn consent_counts_only_where_the_question_was_asked() {
     s.end().await;
 }
 
+fn photo() -> Attached {
+    Attached {
+        photos: vec![vec![0xFF, 0xD8, 0xFF, 7]],
+        ..Attached::default()
+    }
+}
+
+#[tokio::test]
+async fn photo_from_the_phone_is_answered_locally() {
+    let s = start_with("fotka", Some("{}"));
+    let change = |s: &mut crate::settings::Settings| s.mistni_model_obraz = "m.gguf".into();
+    s.tools.db.store().change(change).unwrap();
+    let (line, mut events) = fake_phone("a");
+    s.phone(&line, Order::With("co je to za kytku".into(), photo()));
+    let heard = told(&mut events, "vy").await;
+    assert_eq!(
+        (&heard["text"], &heard["fotek"]),
+        (&"co je to za kytku".into(), &1.into())
+    );
+    let said = told(&mut events, "jarvis").await;
+    assert_eq!(said["text"], "Odpovídám místně.");
+    assert!(
+        !["", "bez modelu"].contains(&said["kdo"].as_str().unwrap()),
+        "{said}"
+    );
+    // Další otázka na fotku se ptá na tutéž, i když ji telefon neposlal znovu.
+    s.phone(&line, Order::Text("co je na té fotce vlevo".into()));
+    assert_eq!(
+        told(&mut events, "jarvis").await["text"],
+        "Odpovídám místně."
+    );
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    let (_, log) = s.tools.db.since(0, 50).unwrap().unwrap();
+    assert!(
+        log.iter().all(|e| !e.text.contains("Odpovídám místně")),
+        "{log:?}"
+    );
+    s.end().await;
+}
+
+#[tokio::test]
+async fn photo_reaches_claude_only_with_consent() {
+    let s = start("fotka-claude");
+    let (line, mut events) = fake_phone("a");
+    s.phone(&line, Order::With("co je to za kytku".into(), photo()));
+    let question = told(&mut events, "otazka").await;
+    assert!(
+        question["text"]
+            .as_str()
+            .unwrap()
+            .contains("fotku ukázat Claudovi")
+    );
+    s.phone(&line, Order::Text("ne".into()));
+    told(&mut events, "vyrizeno").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(s.api.requests().len(), 0);
+
+    s.api.push_message_stream(BetaMessage::mock("Je to růže."));
+    s.phone(&line, Order::With("co je to za kytku".into(), photo()));
+    told(&mut events, "otazka").await;
+    s.phone(&line, Order::Text("ano".into()));
+    let said = told(&mut events, "jarvis").await;
+    assert_eq!(said["text"], "Je to růže.");
+    assert!(
+        said["kdo"].as_str().unwrap().starts_with("Claude "),
+        "{said}"
+    );
+    // Pevný povel hned po Claudovi už jeho jméno nenese.
+    s.phone(&line, Order::Text("kolik je hodin".into()));
+    assert_eq!(told(&mut events, "jarvis").await["kdo"], "bez modelu");
+    let sent = s.api.requests()[0].json().to_string();
+    assert!(
+        sent.contains("image/jpeg") && sent.contains("/9j/Bw=="),
+        "{sent}"
+    );
+
+    // Kdo si o Clauda řekne sám, toho se už neptá.
+    s.api.push_message_stream(BetaMessage::mock("Pořád růže."));
+    s.phone(
+        &line,
+        Order::With("zeptej se Clauda co to je".into(), photo()),
+    );
+    assert_eq!(told(&mut events, "jarvis").await["text"], "Pořád růže.");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn text_and_links_from_the_phone_reach_the_computer() {
+    let s = start("vlozeny-text");
+    let (line, mut events) = fake_phone("a");
+    let with = |text: &str| Attached {
+        text: text.into(),
+        ..Attached::default()
+    };
+    s.phone(
+        &line,
+        Order::With("dej to do schránky".into(), with("tajný text")),
+    );
+    assert!(
+        told(&mut events, "jarvis").await["text"]
+            .as_str()
+            .unwrap()
+            .contains("schránce")
+    );
+    assert_eq!(*s.fake.2.lock().unwrap(), "tajný text");
+    s.phone(
+        &line,
+        Order::With("otevři to".into(), with("https://a.cz/x")),
+    );
+    told(&mut events, "jarvis").await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["copy", "url https://a.cz/x"]);
+    let (_, log) = s.tools.db.since(0, 50).unwrap().unwrap();
+    assert!(log.iter().all(|e| !e.text.contains("tajný")), "{log:?}");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn files_from_the_phone_are_read_and_saved() {
+    let s = start_with("soubory", Some("{}"));
+    let (line, mut events) = fake_phone("a");
+    let file = |name: &str| Attached {
+        files: vec![crate::attached::file(name, "QWhvag==").unwrap()],
+        ..Attached::default()
+    };
+    s.phone(&line, Order::With("shrň to".into(), file("a.txt")));
+    assert_eq!(told(&mut events, "vy").await["soubory"][0], "a.txt");
+    assert_eq!(
+        told(&mut events, "jarvis").await["text"],
+        "Odpovídám místně."
+    );
+    s.phone(&line, Order::Text("a co je v tom souboru dál".into()));
+    assert_eq!(
+        told(&mut events, "jarvis").await["text"],
+        "Odpovídám místně."
+    );
+    s.phone(&line, Order::With("otevři to".into(), file("a.txt")));
+    told(&mut events, "jarvis").await;
+    // Program se uloží, ale nespustí.
+    s.phone(&line, Order::With("otevři to".into(), file("a.exe")));
+    assert!(
+        told(&mut events, "jarvis").await["text"]
+            .as_str()
+            .unwrap()
+            .contains("neotevírám")
+    );
+    let done = ["save a.txt", "place C:/a.txt", "save a.exe"];
+    assert_eq!(*s.fake.0.lock().unwrap(), done);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn phone_opens_what_was_asked_there() {
+    let s = start("v-telefonu");
+    let (line, mut events) = fake_phone("a");
+    s.phone(
+        &line,
+        Order::Text("pusť v telefonu Queen na Spotify".into()),
+    );
+    assert_eq!(
+        told(&mut events, "jarvis").await["text"],
+        "Pouštím v telefonu Queen."
+    );
+    let open = told(&mut events, "otevri").await;
+    assert_eq!(
+        (&open["co"], &open["aplikace"]),
+        (&"hudba".into(), &"Spotify".into())
+    );
+    // U počítače není komu to poslat a na počítači se nic otevřít nesmí.
+    s.say("otevři v telefonu Spotify");
+    s.wait_for_text("přímo z něj").await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.end().await;
+}
+
 #[tokio::test]
 async fn another_request_replaces_an_unanswered_question() {
     let s = start("jiny-dotaz");

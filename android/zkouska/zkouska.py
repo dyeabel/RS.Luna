@@ -2,8 +2,9 @@
 
 Potřebuje běžící emulátor, `adb` a `openssl`. Snímky uloží do složky z prvního argumentu,
 druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, fronta, vety,
-mluvit, pripominky, restart, odebrani.
+mluvit, pripominky, restart, odebrani, prilohy, otevirani.
 """
+import base64
 import hashlib
 import http.server
 import json
@@ -31,7 +32,7 @@ cislo = 1000
 # Kolik vět má zpráva a které zprávy umí Jarvis namluvit jen celé.
 vet, stary_jarvis = {}, set()
 plan = {"typ": "plan", "polozky": []}
-plati = True
+plati, neumi_prilohy = True, False
 
 
 def rekni(typ, **dalsi):
@@ -73,6 +74,14 @@ class Jarvis(http.server.BaseHTTPRequestHandler):
             return self.odpovez(200, json.dumps({"klic": KLIC}).encode())
         if self.smi():
             prislo.put((self.path, telo))
+            if self.path == "/prilohy":
+                if neumi_prilohy:
+                    return self.odpovez(404)
+                zadost = json.loads(telo)
+                rekni("vy", text=zadost["text"], fotek=len(zadost["fotky"]), vlozeno=zadost["vlozeno"][:300],
+                      soubory=[s["jmeno"] for s in zadost["soubory"]])
+            if self.path == "/prepis":
+                return self.odpovez(200, '{"text":"co tam píšou"}'.encode())
             self.odpovez(200 if self.path == "/nahravka" else 202, b'{"text":null}' if self.path == "/nahravka" else b"")
 
     def do_GET(self):
@@ -431,12 +440,19 @@ def pripominky():
     print("OK úklid oznámení")
 
 
+prehrane = []
+
+
 def prehravani():
     """Začátky a konce přehrávání, jak je zapsal systém."""
     uid = re.search(r"uid:(\d+)", adb("shell", "pm", "list", "packages", "-U", BALIK).decode())[1]
     zapis = adb("shell", "dumpsys", "audio").decode("utf8", "replace")
     # „10222/4325“ je u začátku, konec má jen číslo přehrávače.
-    return re.findall(rf"(new|releasing) player piid:(\d+),? uid(?:/pid)?:{uid}\b", zapis)
+    # Záznam má omezenou délku a staré řádky z něj mizí, proto si je zkouška sbírá sama.
+    for udalost in re.findall(rf"(new|releasing) player piid:(\d+),? uid(?:/pid)?:{uid}\b", zapis):
+        if udalost not in prehrane:
+            prehrane.append(udalost)
+    return list(prehrane)
 
 
 def fronta():
@@ -503,7 +519,7 @@ def mluvit():
     """Dlaždice i widget otevřou aplikaci a rovnou poslouchají."""
     sparuj()
     adb("shell", "pm", "grant", BALIK, "android.permission.RECORD_AUDIO")
-    nahravani = lambda: len(set(re.findall(rf"rec start riid:(\d+).*pack:{BALIK}", adb("shell", "dumpsys", "audio").decode("utf8", "replace"))))
+    nahravani = lambda: len(set(re.findall(rf"rec (?:start|update) riid:(\d+).*pack:{BALIK}", adb("shell", "dumpsys", "audio").decode("utf8", "replace"))))
     dlazdice = f"{BALIK}/.Dlazdice"
     adb("shell", "cmd", "statusbar", "add-tile", dlazdice)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
@@ -531,7 +547,18 @@ def mluvit():
     tukni("Přidat tlačítko na plochu")
     time.sleep(3)
     snimek("11-widget-dotaz")
-    print("texty:", [u.get("text") for u in okno() if u.get("text")])
+    tukni("Add to home screen")
+    time.sleep(2)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(2)
+    snimek("11-widget-plocha")
+    widget = [u for u in okno() if u.get("content-desc") == "Otevře Jarvise a rovnou poslouchá"]
+    assert widget, "widget na ploše není"
+    a, b, c, d = map(int, re.findall(r"\d+", widget[0].get("bounds")))
+    predtim = nahravani()
+    adb("shell", "input", "tap", str((a + c) // 2), str((b + d) // 2))
+    pockej(lambda: nahravani() > predtim, 10, "nahrávání z widgetu")
+    print("OK widget", c - a, "×", d - b)
 
 
 def restart():
@@ -550,6 +577,141 @@ def restart():
     print("OK připomínka po restartu telefonu")
 
 
+def sdilej(typ, *navic):
+    adb("shell", "am", "start", "-W", "-a", "android.intent.action.SEND", "-t", typ, "-n", f"{BALIK}/.MainActivity", *navic)
+
+
+def nahraj(cesta, kam):
+    """Soubor do telefonu. Vrátí adresu, pod kterou ho nabízí ostatním aplikacím."""
+    jmeno = pathlib.Path(cesta).name
+    adb("push", str(cesta), f"/sdcard/{kam}/{jmeno}")
+    adb("shell", "content", "call", "--uri", "content://media", "--method", "scan_file", "--arg", f"/sdcard/{kam}/{jmeno}")
+    radek = adb("shell", "content", "query", "--uri", "content://media/external/file", "--projection", "_id",
+                "--where", f"\"_display_name='{jmeno}'\"").decode()
+    return "content://media/external/file/" + re.search(r"_id=(\d+)", radek)[1]
+
+
+def adresa(cesta, kam):
+    # Právo ke čtení platí v příkazu am jen pro -d, skutečné „Sdílet“ ho dá samo.
+    uri = nahraj(cesta, kam)
+    return "-d", uri, "--eu", "android.intent.extra.STREAM", uri
+
+
+def prilohy():
+    """Text, odkaz, fotka a soubor ze „Sdílet“ i ze schránky, nic se neodešle bez ťuknutí."""
+    global neumi_prilohy
+    sparuj()
+    sdilej("text/plain", "--es", "android.intent.extra.TEXT", "https://www.idnes.cz/zpravy/clanek")
+    najdi("Otevři to na počítači")
+    time.sleep(1)
+    assert not [c for c, _ in list(prislo.queue) if c == "/prilohy"], "odeslalo se samo"
+    snimek("12-odkaz")
+    tukni("Shrň to")
+    poslal = json.loads(dostal("/prilohy"))
+    assert (poslal["text"], poslal["vlozeno"]) == ("Shrň to", "https://www.idnes.cz/zpravy/clanek"), poslal
+    rekni("stav", stav="pracuji", text="Čtu si to", kdo="Gemma 4 12B")
+    najdi("Čtu si to · Gemma 4 12B")
+    rekni("jarvis", text="Článek je o počasí.", kdo="Gemma 4 12B")
+    rekni("jarvis", text="Víc v něm není.", kdo="Gemma 4 12B")
+    najdi("Víc v něm není")
+    assert sum(u.get("text") == "Gemma 4 12B" for u in okno()) == 1
+    print("OK odkaz ze sdílení a jméno modelu")
+
+    faktura = pathlib.Path(sys.argv[2]).parent / "zkouska"
+    faktura.mkdir(exist_ok=True)
+    (faktura / "Faktura č. 5.pdf").write_bytes(b"%PDF-1.4\n" + bytes(range(256)) * 12000)
+    sdilej("application/pdf", "--grant-read-uri-permission", *adresa(faktura / "Faktura č. 5.pdf", "Download"))
+    najdi("Faktura č. 5.pdf")
+    najdi("2,9 MB")
+    (faktura / "fotka.png").write_bytes(adb("exec-out", "screencap", "-p"))
+    sdilej("image/png", "--grant-read-uri-permission", *adresa(faktura / "fotka.png", "Pictures"))
+    najdi("Odebrat fotku")
+    snimek("12-soubor-a-fotka")
+    tukni("Co s tím?")
+    adb("shell", "input", "text", "kolik")
+    time.sleep(1)
+    tukni("Poslat")
+    poslal = json.loads(dostal("/prilohy"))
+    data = base64.b64decode(poslal["soubory"][0]["data"])
+    foto = base64.b64decode(poslal["fotky"][0])
+    assert poslal["text"].lower() == "kolik" and data == (faktura / "Faktura č. 5.pdf").read_bytes(), poslal["text"]
+    assert foto[:3] == b"\xff\xd8\xff" and b"Exif" not in foto[:200], foto[:20]
+    najdi("📄 Faktura č. 5.pdf")
+    rekni("jarvis", text="Je to 12 340 Kč, víc na https://www.example.com/.", kdo="Claude Sonnet 5.6")
+    najdi("Claude Sonnet 5.6")
+    pockej(lambda: not any("Odebrat" in u.get("content-desc", "") for u in okno()), 5, "úklid příloh")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
+    snimek("12-odeslano")
+    print("OK soubor", len(data), "B a fotka", len(foto), "B")
+
+    # Zkopírovaný text přes nabídku u plus.
+    tukni("Napište Jarvisovi")
+    adb("shell", "input", "text", "tohle%sje%sporada")
+    adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
+    adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_X")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(1)
+    tukni("Přidat fotku")
+    najdi("Vybrat soubor")
+    time.sleep(1)
+    snimek("12-nabidka")
+    tukni("Vložit zkopírované")
+    najdi("15 znaků")
+    neumi_prilohy = True
+    tukni("Dej to do schránky počítače")
+    najdi("novější verzi Jarvise")
+    # Neodeslaná příloha zůstane, odebrat ji jde ručně.
+    neumi_prilohy = False
+    tukni("Odebrat text")
+    najdi("Napište Jarvisovi")
+    print("OK schránka a starší Jarvis")
+
+    # Otázka hlasem se nejdřív přepíše a odejde až s přílohou.
+    sdilej("text/plain", "--es", "android.intent.extra.TEXT", "https://a.cz")
+    najdi("Odebrat odkaz")
+    adb("shell", "pm", "grant", BALIK, "android.permission.RECORD_AUDIO")
+    a, b, c, d = map(int, re.findall(r"\d+", najdi("Podržte a mluvte").get("bounds")))
+    stred = [str((a + c) // 2), str((b + d) // 2)]
+    adb("shell", "input", "swipe", *stred, *stred, "2000")
+    dostal("/prepis")
+    assert json.loads(dostal("/prilohy"))["text"] == "co tam píšou"
+    print("OK otázka hlasem k příloze")
+
+    for cim in ("Vyfotit", "Vybrat fotky", "Vybrat soubor"):
+        tukni("Přidat fotku")
+        tukni(cim)
+        pockej(lambda: BALIK not in vepredu(), 10, cim)
+        print("OK", cim, "→", vepredu().split()[-2][:80])
+        spust()
+        najdi("Připojeno")
+
+
+def vepredu():
+    vypis = adb("shell", "dumpsys", "activity", "activities").decode("utf8", "replace")
+    return re.search(r"(?:topResumedActivity|mResumedActivity|ResumedActivity)[=:].*", vypis)[0]
+
+
+def otevirani():
+    """Odkaz, aplikace a hudba, o které si uživatel řekl, se otevřou v telefonu."""
+    sparuj()
+    rekni("otevri", co="odkaz", text="intent://x#Intent;action=android.settings.SETTINGS;end")
+    najdi("Tenhle odkaz neotevřu")
+    rekni("otevri", co="aplikace", text="Neexistující")
+    najdi("v telefonu nevidím")
+    assert BALIK in vepredu()
+    rekni("otevri", co="klavesa", text="play_pause")
+    for zprava in ({"co": "aplikace", "text": "settings"}, {"co": "odkaz", "text": "https://example.com/"},
+                   {"co": "hudba", "text": "Queen", "aplikace": "Spotify"}, {"co": "hudba", "text": "Queen", "aplikace": None}):
+        rekni("otevri", **zprava)
+        pockej(lambda: BALIK not in vepredu(), 10, f"otevření {zprava}")
+        print("OK", zprava, "→", vepredu().split()[-2][:80])
+        time.sleep(1)
+        snimek(f"13-{zprava['co']}")
+        spust()
+        najdi("Připojeno")
+
+
 def odebrani():
     global plati
     sparuj()
@@ -562,7 +724,7 @@ def odebrani():
 
 
 adb("install", "-r", APK)
-CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "pripominky": pripominky, "restart": restart, "odebrani": odebrani}
+CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

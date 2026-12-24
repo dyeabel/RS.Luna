@@ -30,7 +30,9 @@ nefunguje, stahuje ji Obchod Play, který tam není.
 
    Sestaví aplikaci u vás v počítači, vytvoří váš podpisový klíč ve složce
    `.jarvis-podpis` ve vašem profilu a uloží `jarvis.aab` do Stažených souborů. Heslo
-   vymyslíte vy. Klíč ani heslo do repozitáře nedávejte.
+   vymyslíte vy a zadáte ho jen jednou. Windows ho uloží zašifrované vedle klíče a přečte ho
+   jen váš účet na tomto počítači, takže si ho poznamenejte i jinam. Znovu se skript zeptá
+   s volbou `-NoveHeslo`. Klíč ani heslo do repozitáře nedávejte.
 
 2. **Založit aplikaci** v [Play Console](https://play.google.com/console): *Vytvořit aplikaci*,
    název třeba „Jarvis doma“, čeština, aplikace, zdarma.

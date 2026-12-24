@@ -1,6 +1,7 @@
 ﻿<#
 Sestaví aplikaci v tomto počítači a podepíše ji vaším klíčem pro Google Play.
-Při prvním spuštění klíč vytvoří. Heslo zadáváte jen vy, nikam se neukládá.
+Při prvním spuštění klíč vytvoří. Heslo zadáte jednou, Windows ho uloží zašifrované vedle
+klíče. Přečte ho jen váš účet na tomto počítači, do repozitáře se nedostane.
 #>
 param(
     [string]$Klic = (Join-Path $HOME '.jarvis-podpis\nahravaci-klic.jks'),
@@ -8,6 +9,8 @@ param(
     # Jinak ANDROID_HOME nebo řádek sdk.dir v souboru android\local.properties.
     [string]$Sdk = $env:ANDROID_HOME,
     [string]$Sestaveni = (Join-Path ([IO.Path]::GetTempPath()) 'jarvis-android'),
+    # Smaže uložené heslo a zeptá se na něj znovu.
+    [switch]$NoveHeslo,
     # Jen zkoušky, kontrola a sestavení bez podpisu.
     [switch]$BezPodpisu
 )
@@ -48,8 +51,30 @@ if (-not (Test-Path $Klic)) {
     & "$jdk\bin\keytool.exe" -genkeypair -keystore $Klic -alias jarvis -keyalg RSA -keysize 4096 -validity 10000 -dname 'CN=Jarvis'
     if ($LASTEXITCODE) { throw 'Klíč se nepodařilo vytvořit.' }
 }
-Write-Host 'Podepisuji, zadejte heslo ke klíči.'
-& "$jdk\bin\jarsigner.exe" -keystore $Klic -sigalg SHA256withRSA -digestalg SHA-256 $aab jarvis
-if ($LASTEXITCODE) { throw 'Podpis se nepovedl.' }
+$ulozene = "$Klic.heslo"
+if ($NoveHeslo -and (Test-Path $ulozene)) { Remove-Item $ulozene }
+$heslo = $null
+if (Test-Path $ulozene) {
+    # Heslo od jiného účtu nebo z jiného počítače přečíst nejde.
+    try { $heslo = Get-Content $ulozene | ConvertTo-SecureString } catch { Write-Host 'Uložené heslo nejde přečíst.' }
+}
+try {
+    while ($true) {
+        $nove = -not $heslo
+        if ($nove) { $heslo = Read-Host 'Heslo ke klíči (příště už se ptát nebudu)' -AsSecureString }
+        # Přes proměnnou prostředí, v příkazové řádce by heslo viděly ostatní programy.
+        $env:JARVIS_HESLO = [Net.NetworkCredential]::new('', $heslo).Password
+        & "$jdk\bin\keytool.exe" -list -keystore $Klic -alias jarvis -storepass:env JARVIS_HESLO *> $null
+        if (-not $LASTEXITCODE) { break }
+        Write-Host 'Heslo ke klíči nesedí.'
+        $heslo = $null
+    }
+    if ($nove) { $heslo | ConvertFrom-SecureString | Set-Content $ulozene }
+    Write-Host 'Podepisuji.'
+    & "$jdk\bin\jarsigner.exe" -keystore $Klic -storepass:env JARVIS_HESLO -sigalg SHA256withRSA -digestalg SHA-256 $aab jarvis
+    if ($LASTEXITCODE) { throw 'Podpis se nepovedl.' }
+} finally {
+    Remove-Item Env:JARVIS_HESLO -ErrorAction SilentlyContinue
+}
 Copy-Item $aab $Kam -Force
 Write-Host "Hotovo. Do Google Play nahrajte: $Kam"

@@ -226,6 +226,11 @@ impl Line {
     }
 
     fn text_of(&self, id: u64) -> Option<String> {
+        if let Some(asked) = self.0.question.lock().unwrap().as_ref()
+            && asked.id == id
+        {
+            return Some(asked.message["text"].as_str()?.into());
+        }
         let kept = self.0.kept.lock().unwrap();
         let (_, message) = kept.iter().find(|(i, _)| *i == id)?;
         Some(message["text"].as_str()?.into())
@@ -905,6 +910,8 @@ pub mod tests {
             assert_ne!(message["text"], "první");
         }
         assert_eq!(kinds, ["jarvis", "otazka", "stav"]);
+        assert_eq!(line.text_of(line.question().unwrap().0).unwrap(), "Mám?");
+        assert_eq!(line.text_of(first).unwrap(), "první");
         line.settled();
         assert_eq!(stream.recv().await.unwrap()["typ"], "vyrizeno");
         line.close();

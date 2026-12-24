@@ -1,0 +1,173 @@
+package io.github.dyeabel.jarvis
+
+import android.content.SharedPreferences
+import android.os.Build
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
+
+/** Jarvis požadavek odmítl. */
+class Odmitnuto(val stav: Int, duvod: String) : IOException(duvod)
+
+/** Spárovaný počítač. */
+data class Pocitac(
+    val adresa: String,
+    val jmeno: String,
+    val port: Int,
+    val otisk: String,
+    val klic: String,
+) {
+    fun uloz(kam: SharedPreferences) = kam.edit()
+        .putString("adresa", adresa)
+        .putString("jmeno", jmeno)
+        .putInt("port", port)
+        .putString("otisk", otisk)
+        .putString("klic", klic)
+        .apply()
+
+    companion object {
+        fun nacti(odkud: SharedPreferences): Pocitac? {
+            val klic = odkud.getString("klic", null) ?: return null
+            return Pocitac(
+                odkud.getString("adresa", null) ?: return null,
+                odkud.getString("jmeno", null).orEmpty(),
+                odkud.getInt("port", 0),
+                odkud.getString("otisk", null) ?: return null,
+                klic,
+            )
+        }
+    }
+}
+
+/** Šifrované volání Jarvise. Všechno tu blokuje, volá se mimo hlavní vlákno. */
+class Spojeni(private val pocitac: Pocitac) {
+    /** Adresa z QR kódu, a když ji router změnil, jméno počítače v síti. */
+    private val adresy = buildList {
+        add(pocitac.adresa)
+        if (pocitac.jmeno.isNotEmpty()) {
+            add("${pocitac.jmeno}.local")
+            add(pocitac.jmeno)
+        }
+    }
+
+    @Volatile
+    private var funguje = adresy.first()
+
+    private val tls = SSLContext.getInstance("TLS").apply {
+        init(null, arrayOf(JenJarvis(pocitac.otisk)), null)
+    }.socketFactory
+
+    /** Místo jména se ověřuje přímo certifikát. */
+    private val overeni = HostnameVerifier { _, spojeni ->
+        val certifikat = spojeni.peerCertificates.firstOrNull() as? X509Certificate
+        certifikat != null && otisk(certifikat) == pocitac.otisk
+    }
+
+    fun zavolej(
+        cesta: String,
+        telo: ByteArray? = null,
+        typ: String = "application/json",
+        cekat: Int = 60_000,
+    ): HttpURLConnection {
+        var chyba: IOException? = null
+        for (adresa in listOf(funguje) + (adresy - funguje)) {
+            val spojeni = URL("https", adresa, pocitac.port, cesta).openConnection() as HttpsURLConnection
+            try {
+                spojeni.sslSocketFactory = tls
+                spojeni.hostnameVerifier = overeni
+                spojeni.connectTimeout = 4_000
+                spojeni.readTimeout = cekat
+                spojeni.useCaches = false
+                if (pocitac.klic.isNotEmpty()) {
+                    spojeni.setRequestProperty("Authorization", "Bearer ${pocitac.klic}")
+                }
+                if (telo != null) {
+                    spojeni.requestMethod = "POST"
+                    spojeni.doOutput = true
+                    spojeni.setRequestProperty("Content-Type", typ)
+                    spojeni.setFixedLengthStreamingMode(telo.size)
+                }
+                // Dokud se nepošle tělo, smí se zkusit další adresa. Potom by se povel
+                // mohl provést dvakrát.
+                spojeni.connect()
+            } catch (e: IOException) {
+                spojeni.disconnect()
+                chyba = e
+                continue
+            }
+            funguje = adresa
+            telo?.let { data -> spojeni.outputStream.use { it.write(data) } }
+            val stav = spojeni.responseCode
+            if (stav !in 200..299) {
+                val duvod = spojeni.errorStream?.use { it.readBytes().decodeToString() }.orEmpty()
+                spojeni.disconnect()
+                throw Odmitnuto(stav, runCatching { JSONObject(duvod).getString("chyba") }.getOrDefault("chyba $stav"))
+            }
+            return spojeni
+        }
+        throw chyba ?: IOException("počítač není v síti")
+    }
+
+    fun posli(cesta: String, telo: JSONObject): JSONObject =
+        posli(cesta, telo.toString().toByteArray(), "application/json")
+
+    fun posli(cesta: String, telo: ByteArray, typ: String): JSONObject {
+        val odpoved = data(zavolej(cesta, telo, typ)).decodeToString()
+        return if (odpoved.isBlank()) JSONObject() else JSONObject(odpoved)
+    }
+
+    fun zvuk(id: Long): ByteArray = data(zavolej("/zvuk/$id"))
+
+    private fun data(spojeni: HttpURLConnection) = spojeni.inputStream.use { it.readBytes() }
+
+    /** Čte zprávy, dokud se spojení nepřeruší. Jarvis se ozve aspoň každých 15 sekund. */
+    fun zpravy(od: Long, pripojeno: (HttpURLConnection) -> Unit, zprava: (JSONObject) -> Unit) {
+        val spojeni = zavolej("/zpravy?od=$od", cekat = 40_000)
+        pripojeno(spojeni)
+        try {
+            spojeni.inputStream.bufferedReader().useLines { radky ->
+                radky.filter { it.startsWith("data:") }
+                    .forEach { zprava(JSONObject(it.removePrefix("data:"))) }
+            }
+        } finally {
+            spojeni.disconnect()
+        }
+    }
+
+    companion object {
+        fun sparuj(pozvanka: Pozvanka): Pocitac {
+            val nesparovany =
+                Pocitac(pozvanka.adresa, pozvanka.jmeno, pozvanka.port, pozvanka.otisk, "")
+            val zadost = JSONObject().put("kod", pozvanka.kod).put("jmeno", Build.MODEL)
+            val klic = Spojeni(nesparovany).posli("/sparovat", zadost).getString("klic")
+            return nesparovany.copy(klic = klic)
+        }
+    }
+}
+
+private fun otisk(certifikat: X509Certificate): String =
+    MessageDigest.getInstance("SHA-256").digest(certifikat.encoded)
+        .joinToString("") { "%02x".format(it) }
+
+/** Věří jedinému certifikátu, tomu z QR kódu. Žádné autority nepotřebuje. */
+@Suppress("CustomX509TrustManager")
+private class JenJarvis(private val otisk: String) : X509TrustManager {
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+        if (chain.isEmpty() || otisk(chain[0]) != otisk) {
+            throw CertificateException("tohle není spárovaný Jarvis")
+        }
+    }
+
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
+        throw CertificateException("telefon žádná spojení nepřijímá")
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+}

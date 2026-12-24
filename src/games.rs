@@ -55,7 +55,7 @@ struct Inner {
     dir: PathBuf,
     store: Store,
     games: Mutex<Vec<Game>>,
-    /// Naposledy rozpoznaná hra. Po kliknutí na nabídku už v popředí není.
+    /// Naposledy rozpoznaná hra. Po otevření okna Jarvise už v popředí není.
     last: Mutex<Option<String>>,
     front: Front,
     press: Press,
@@ -91,11 +91,11 @@ impl Games {
         std::thread::spawn(move || {
             loop {
                 for problem in games.reload() {
-                    println!("! {problem}");
+                    crate::problem!("{problem}");
                     hud.set(State::Error, &problem);
                 }
                 if let Some(name) = games.newly_seen() {
-                    println!("Hra v popředí: {name}");
+                    crate::note!("Hra v popředí: {name}");
                     // Rozdělanou odpověď ukazatel nepřekryje.
                     if hud.state() == State::Idle {
                         hud.source("hra");
@@ -203,7 +203,7 @@ impl Games {
         new.then_some(name)
     }
 
-    /// Řádek do nabídky u hodin.
+    /// Řádek do přehledu.
     pub fn status(&self) -> String {
         if let Some(name) = &*self.0.last.lock().unwrap() {
             return format!("  poslední hra: {name}");

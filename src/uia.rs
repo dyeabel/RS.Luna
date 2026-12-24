@@ -123,19 +123,42 @@ pub fn pid_of(window: isize) -> u32 {
     if inner.1 == 0 { pid } else { inner.1 }
 }
 
+/// Do vlastního okna Jarvis neklikne ani nenapíše. Odsouhlasil by si tak vlastní otázky.
+pub fn not_own() -> Result<()> {
+    // SAFETY: bez parametrů.
+    let front = unsafe { GetForegroundWindow() } as isize;
+    ensure!(
+        front == 0 || pid_of(front) != std::process::id(),
+        "vlastní okno neovládám"
+    );
+    Ok(())
+}
+
 /// Jméno programu, kterému okno patří.
 pub fn app_of(window: isize) -> Result<String> {
     let pid = pid_of(window);
     ensure!(pid != 0, "okno už neexistuje");
+    ensure!(pid != std::process::id(), "vlastní okno neovládám");
     let path = crate::closing::exe_path(pid).context("nevidím, čí je okno vepředu")?;
     let name = path.file_stem().unwrap_or_default();
     Ok(name.to_string_lossy().to_lowercase())
 }
 
+/// Okno, které má uživatel před sebou. Píše-li zrovna do okna Jarvise, myslí to pod ním,
+/// a to se dá dopředu.
 pub fn front() -> Result<(isize, String)> {
     // SAFETY: bez parametrů, vrátí okno nebo nulu.
-    let window = unsafe { GetForegroundWindow() } as isize;
+    let mut window = unsafe { GetForegroundWindow() } as isize;
     ensure!(window != 0, "vepředu není žádné okno");
+    if pid_of(window) == std::process::id() {
+        window = crate::closing::on_taskbar()
+            .into_iter()
+            .find(|w| !w.minimized)
+            .context("vepředu je jen moje vlastní okno")?
+            .window;
+        crate::window::bring(window as _)?;
+        sleep(Duration::from_millis(300));
+    }
     Ok((window, app_of(window)?))
 }
 
@@ -719,6 +742,7 @@ fn press_mouse(window: isize, at: (i32, i32), double: bool) -> Result<()> {
 /// Klikne na místo na obrazovce, které patří danému oknu.
 pub fn click_at(window: isize, at: (i32, i32), double: bool) -> Result<()> {
     automation()?;
+    app_of(window)?;
     if crate::window::bring(window as _)? {
         sleep(Duration::from_millis(250));
     }
@@ -847,6 +871,7 @@ pub fn write(field: Option<(&View, usize)>, text: &str) -> Result<()> {
             crate::window::press(&[VK_CONTROL, u16::from(b'A')]);
         }
     }
+    front()?;
     // Název pole rozhoduje i tady, kurzor může být v čísle karty.
     let focused = focused().context("nevidím, kam bych psal")?;
     ensure!(
@@ -855,7 +880,7 @@ pub fn write(field: Option<(&View, usize)>, text: &str) -> Result<()> {
     );
     // Konec řádku by mohl zprávu rovnou odeslat.
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    type_text(&text, || Ok(()))
+    type_text(&text, not_own)
 }
 
 /// Napíše znaky. Před každou částí se zeptá, jestli může pokračovat.

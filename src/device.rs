@@ -348,6 +348,8 @@ mod win {
                 PageKey::Back => &[VK_MENU, VK_LEFT],
                 PageKey::Reload => &[VK_F5],
             };
+            crate::uia::front()?;
+            crate::uia::not_own()?;
             crate::window::press(keys);
             Ok(())
         }

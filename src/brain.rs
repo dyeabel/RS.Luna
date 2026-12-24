@@ -217,7 +217,7 @@ impl Brain {
         }
         // Jen fakta k věci, a každé jednou za rozhovor.
         let facts = self.tools.memory.relevant(text).unwrap_or_else(|e| {
-            eprintln!("! paměť: {e:#}");
+            crate::problem!("paměť: {e:#}");
             Vec::new()
         });
         let facts: Vec<_> = facts
@@ -309,7 +309,7 @@ impl Brain {
                             })
                             .collect();
                         if let Err(e) = self.tools.knowledge.learn(text, &answer) {
-                            eprintln!("! {e:#}");
+                            crate::problem!("{e:#}");
                         }
                     }
                     if !reply.content.is_empty() {
@@ -336,7 +336,7 @@ impl Brain {
     ) -> Result<BetaMessage> {
         // Hlídá se před každým dotazem, i mezi kroky jedné odpovědi.
         if self.spending.is_over(self.store.get().limit_mesicne) {
-            bail!("měsíční limit útraty je vyčerpaný, změníte ho v nabídce u hodin");
+            bail!("měsíční limit útraty je vyčerpaný, změníte ho v nastavení Jarvise");
         }
         let messages: Vec<_> = self.messages.iter().chain(turn).cloned().collect();
         let mut params = MessageCreateParams::new(self.model.as_str(), messages, 16000)
@@ -400,9 +400,9 @@ impl Brain {
             .map(|c| Action::from_call(&c.name, &serde_json::json!(c.input)))
             .collect();
         match actions.and_then(|actions| self.tools.learned.learn(text, actions)) {
-            Ok(true) => println!("Naučil jsem se: {text}"),
+            Ok(true) => crate::note!("Naučil jsem se: {text}"),
             Ok(false) => {}
-            Err(e) => eprintln!("! {e:#}"),
+            Err(e) => crate::problem!("{e:#}"),
         }
     }
 

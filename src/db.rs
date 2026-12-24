@@ -133,7 +133,7 @@ impl Db {
             params![at, kind, text],
         );
         if let Err(e) = written {
-            eprintln!("! záznam: {e}");
+            crate::problem!("záznam: {e}");
         }
     }
 

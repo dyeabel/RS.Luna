@@ -1034,7 +1034,7 @@ fn writer(hex: Hex, rate: u32) -> impl FnMut(&[f32]) -> Option<String> {
             Err(e) => {
                 let error = format!("{e:#}");
                 if error != last_error {
-                    eprintln!("! poslech: {error}");
+                    crate::problem!("poslech: {error}");
                     last_error = error;
                 }
                 None
@@ -1095,7 +1095,7 @@ pub fn listen(hex: &Hex, store: &Store, ear: &Ear, mut on: impl FnMut(Voice) -> 
                 Err(e) => {
                     let error = format!("{e:#}");
                     if error != last_error {
-                        eprintln!("! mikrofon pro oslovení: {error}");
+                        crate::problem!("mikrofon pro oslovení: {error}");
                         last_error = error;
                     }
                     std::thread::sleep(Duration::from_secs(3));

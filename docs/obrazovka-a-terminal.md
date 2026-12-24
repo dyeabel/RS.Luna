@@ -31,7 +31,8 @@ Do prohlížeče není potřeba žádný doplněk.
   vepředu, „co je na celé obrazovce“ celý monitor. Snímek se nikam neukládá.
 - **„Podívej se do prohlížeče na stránku Seznam“** přepne na prohlížeč, najde otevřenou záložku a
   popíše ji. Když otevřená není, otevře ji Claude. Stejně funguje „podívej se do Discordu“.
-- Když je vepředu okno, ve kterém Jarvis běží, dívá se na to pod ním.
+- Když je vepředu okno Jarvise nebo konzole, ve které běží, dívá se na to pod ním. Do
+  vlastního okna nikdy neklikne ani nenapíše.
 - **„Co je na tom obrázku?“** vezme obrázek ze schránky (Win+Shift+S), „co je na fotce
   dovolená“ ho najde na disku podle názvu.
 - **Popisuje místní model.** Z okna mu stačí text. Na obrázky potřebuje v nastavení
@@ -57,6 +58,6 @@ Do prohlížeče není potřeba žádný doplněk.
 - Claude vidí jen výstup svého příkazu, zbytek okna až po dalším svolení. Klíče a hesla,
   které jde poznat, jsou začerněné.
 - Do okna, ve kterém běží sám Jarvis, se nepíše nikdy.
-- Vypíná se v nabídce u hodin nebo přes `terminal` v nastavení.
+- Vypíná se v okně Jarvise nebo přes `terminal` v nastavení.
 - **Neumí:** terminál spuštěný jako správce, programy na celé okno (vim) a výzvy, které
   nekončí znakem jako `>`, `$`, `#` nebo `❯`.

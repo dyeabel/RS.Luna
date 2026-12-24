@@ -65,6 +65,8 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
   hry v popředí, pokud má profil.
 - **Claude dostane, když si o to řekne,** poznámky, připomínky, části záznamu, vybavení
   počítače a názvy otevřených programů (titulky oken ne).
+- **Svolení dáváte jen vy**, hlasem, psaním nebo tlačítkem v okně. Jarvis do svého okna
+  klikat ani psát neumí, takže si nic neodsouhlasí sám.
 - **Jen s vaším svolením** dostane obsah okna, terminálu nebo schránky a výstup příkazu.
 - **Spárovaný telefon** dostane odpovědi a připomínky, šifrovaně a jen v domácí síti.
   Bez [zapnutí](telefon.md) Jarvis žádná spojení nepřijímá.

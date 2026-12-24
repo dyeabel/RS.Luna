@@ -200,7 +200,7 @@ impl Router {
                 if let Err(e) = router.load(&settings).await {
                     // Zastavení během načítání není chyba.
                     if router.phase() == Phase::Loading {
-                        eprintln!("! místní model: {e:#}");
+                        crate::problem!("místní model: {e:#}");
                         router.fail();
                     }
                 }
@@ -316,7 +316,7 @@ impl Router {
         let slow = verdict.as_ref().is_err_and(is_timeout);
         let again = self.0.was_slow.swap(slow, Ordering::Relaxed);
         verdict.unwrap_or_else(|e| {
-            eprintln!("! místní model: {e:#}");
+            crate::problem!("místní model: {e:#}");
             if !slow || again {
                 self.fail();
             }
@@ -407,7 +407,7 @@ impl Router {
         let step = answer.and_then(|(text, _)| {
             serde_json::from_str(&text).with_context(|| format!("nečekaný krok „{text}“"))
         });
-        step.inspect_err(|e| eprintln!("! místní model: {e:#}"))
+        step.inspect_err(|e| crate::problem!("místní model: {e:#}"))
             .ok()
     }
 
@@ -430,7 +430,7 @@ impl Router {
             Ok((done, true)) if !done.trim().is_empty() => Some(done.trim().into()),
             Ok(_) => None,
             Err(e) => {
-                eprintln!("! místní model: {e:#}");
+                crate::problem!("místní model: {e:#}");
                 None
             }
         }
@@ -483,7 +483,7 @@ impl Router {
             Ok((said, _)) if said.trim().is_empty() || said.contains("CLAUDE") => None,
             Ok((said, _)) => Some(said.replace(['*', '#', '`'], "").trim().into()),
             Err(e) => {
-                eprintln!("! místní model: {e:#}");
+                crate::problem!("místní model: {e:#}");
                 None
             }
         }
@@ -654,7 +654,7 @@ fn start(settings: &Settings) -> Result<Server> {
     let child = command.spawn().context("llama-server nejde spustit")?;
     #[cfg(windows)]
     let job = job::Job::with(&child)
-        .inspect_err(|e| eprintln!("! místní model po pádu Jarvise zůstane běžet: {e}"))
+        .inspect_err(|e| crate::problem!("místní model po pádu Jarvise zůstane běžet: {e}"))
         .ok();
     Ok(Server {
         child: Some(child),

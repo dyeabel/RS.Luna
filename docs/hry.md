@@ -14,7 +14,7 @@ v popředí, Jarvis to ukáže a začne poslouchat její povely:
 - Mimo hru se nic nestiskne a věta patří asistentovi.
 - Povedený stisk Jarvis jen ukáže. Nahlas se ozve, když se ptá nebo něco nejde.
 - Nový nebo upravený profil se načte sám. Chybu v něm ukáže ukazatel.
-- Povely vypnete v nabídce ikony položkou „Herní povely“.
+- Povely vypnete v nastavení Jarvise položkou „Herní povely“.
 
 Samostatný režim bez asistenta zůstává jako `poslouchej`, hodí se k vyzkoušení
 profilu nanečisto.

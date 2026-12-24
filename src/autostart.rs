@@ -1,4 +1,4 @@
-//! Spouštění po přihlášení do Windows. Zapíná se v nabídce ikony u hodin.
+//! Spouštění po přihlášení do Windows. Zapíná se v okně Jarvise.
 
 use std::{io, path::Path, ptr::null, ptr::null_mut};
 

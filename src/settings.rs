@@ -1,4 +1,4 @@
-//! Nastavení v čitelném souboru. Mění se z nabídky ikony u hodin i ručně v editoru.
+//! Nastavení v čitelném souboru. Mění se v okně Jarvise i ručně v editoru.
 
 use std::{
     fs,
@@ -233,6 +233,18 @@ impl Settings {
         Ok(s)
     }
 
+    /// Přenese jen to, co se od `before` změnilo v `after`. Ruční úpravy souboru zůstanou.
+    pub fn with_changes(&self, before: &Self, after: &Self) -> Result<Self> {
+        let table = toml::Table::try_from;
+        let (mut all, before) = (table(self)?, table(before)?);
+        for (key, value) in table(after)? {
+            if before.get(&key) != Some(&value) {
+                all.insert(key, value);
+            }
+        }
+        Ok(all.try_into()?)
+    }
+
     pub fn wait(&self) -> std::time::Duration {
         std::time::Duration::from_secs_f32(self.pauza_sekund.max(0.0))
     }
@@ -331,7 +343,7 @@ herni_povely = {}
 # Spouštět příkazy v okně terminálu, každý až po vašem potvrzení
 terminal = {}
 
-# Spojení se spárovaným telefonem v domácí síti. Telefon spárujete v nabídce u hodin
+# Spojení se spárovaným telefonem v domácí síti. Telefon spárujete v okně Jarvise, záložka Přehled
 telefon = {}
 telefon_port = {}
 # Adresa síťové karty, na které Jarvis telefon čeká. 0.0.0.0 jsou všechny
@@ -471,7 +483,7 @@ impl Inner {
             .settings
             .merge(&text)
             .with_context(|| format!("chyba v {}", path.display()));
-        // Stejnou chybu stačí ohlásit jednou, změna z nabídky by ale soubor přepsala.
+        // Stejnou chybu stačí ohlásit jednou, změna z okna by ale soubor přepsala.
         match settings {
             Ok(settings) => {
                 self.seen = now;

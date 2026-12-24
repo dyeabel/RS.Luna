@@ -39,16 +39,18 @@ cesty k nim jsou v `data/nastaveni.toml` (`mistni_model_server`,
   Windows ho z ní zčásti odsune a odpovídá i třikrát pomaleji.
 - **Obrázky** popíše s doplňkem `mmproj-….gguf` (`mistni_model_obraz`), který patří
   k jeho modelu. Čte je procesor, kartu nezatěžují.
+- **Běžná paměť (RAM).** Model leží na grafické kartě, v RAM si drží jen pracovní data
+  a čtení obrázků, asi 1,5 až 3 GB.
 - **Paměť karty** model zabírá jen při používání. Po 10 minutách
   nečinnosti se uvolní (`mistni_model_uvolnit_po`) a znovu se načte při oslovení
   nebo stisku klávesy, asi za 3 s. Ukončením Jarvise skončí i model.
 - **Při hře s profilem a při čemkoli na celé obrazovce** se uvolní hned
   a nenačítá se. Pevné a herní povely fungují dál, volné věty dostane Claude.
   Změní to `mistni_model_ve_hre`. Hru v běžném okně bez profilu Jarvis nepozná,
-  tam model vypněte v nabídce ikony.
+  tam model vypněte v nastavení.
 - **Odpovídá i na otázky** z obecných znalostí. Co potřebuje internet, nebo čím
   si není jistý, předá Claudovi. Přesto se může splést: řekněte „zeptej se
-  Clauda“ a předchozí otázku dostane Claude. Vypíná se to v nabídce ikony.
+  Clauda“ a předchozí otázku dostane Claude. Vypíná se to v nastavení.
 - **Pojistky** jsou v programu (`src/guard.rs`). Zákaz („nevypínej to“) nic
   neprovede, dva jednoduché povely se rozdělí, odloženou akci dostane Claude.
   Výpočty počítá program, ne model.
@@ -57,14 +59,14 @@ cesty k nim jsou v `data/nastaveni.toml` (`mistni_model_server`,
 ## Hlas
 
 Přirozeně zní hlasy [Supertonic 3](https://huggingface.co/Supertone/supertonic-3),
-počítají se na procesoru a grafickou kartu nezatěžují. Hlas přepnete v nabídce
-ikony: mužský M5, ženský F5 nebo Jakub z Windows. S ženským hlasem o sobě
+počítají se na procesoru a grafickou kartu nezatěžují. Hlas přepnete v nastavení:
+M1 až M5 jsou mužské, F1 až F5 ženské, Jakub je z Windows. S ženským hlasem o sobě
 Jarvis mluví v ženském rodě.
 
 Do jedné složky patří `onnx` a `voice_styles` ze stránky modelu (asi 400 MB)
 a `onnxruntime.dll` ([ONNX Runtime](https://github.com/microsoft/onnxruntime/releases)
 1.24 nebo novější). V `data/nastaveni.toml` pak nastavte `hlas_slozka`
-a `hlas_jmeno`. Použít jdou i ostatní hlasy M1 až M5 a F1 až F5. Když se hlas
+a `hlas_jmeno`. Když se hlas
 nenačte, mluví Jakub.
 
 - Čísla, časy, jednotky a zkratky se hlasu předávají slovy (`src/spoken.rs`),
@@ -77,15 +79,13 @@ nenačte, mluví Jakub.
 
 ## Nastavení
 
-Klikněte na **ikonu Jarvise u hodin** (může být schovaná pod šipkou). V nabídce
-je hlas, rychlost řeči, klávesa, viditelnost, umístění a velikost ukazatele,
-nová konverzace a ukončení. Změny platí hned a ukládají se do
-`data/nastaveni.toml`. Tam se dá navíc změnit výška hlasu Jakub, oslovení a model.
-Po uložení se soubor načte sám.
+Klikněte na **ikonu Jarvise u hodin** (může být schovaná pod šipkou) a v okně zvolte
+**Nastavení**. Změny platí hned a ukládají se samy do `data/nastaveni.toml`. Soubor jde
+upravit i ručně, po uložení se sám načte.
 
 ## Útrata a limit
 
-V nabídce ikony vidíte, kolik Claude tento měsíc stál, a nastavíte měsíční
+V okně Jarvise na záložce **Přehled** vidíte, kolik Claude tento měsíc stál. V nastavení je měsíční
 limit (výchozí je 20 $). Zeptat se můžete i hlasem: „kolik jsem utratil“.
 Po vyčerpání limitu fungují jen místní povely.
 

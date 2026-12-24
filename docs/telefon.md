@@ -5,13 +5,13 @@ je jen ovladač: rozumí, rozhoduje a provádí pořád Jarvis v počítači, ta
 
 ## Spárování
 
-1. Řekněte u počítače **„spáruj telefon“**, nebo v nabídce u hodin zvolte
+1. Řekněte u počítače **„spáruj telefon“**, nebo v okně Jarvise na záložce Přehled zvolte
    **Telefon → Spárovat telefon…** Na obrazovce se ukáže QR kód. Platí jednou a pět minut.
 2. Při prvním zapnutí se Windows zeptají, jestli má Jarvis přístup k síti. Povolte ho pro
    typ sítě, na kterém doma jste.
 3. V telefonu otevřete aplikaci a ťukněte na **Načíst kód**.
 
-Telefon odeberete ve stejné nabídce. Přístup ztratí hned.
+Telefon odeberete na stejné záložce. Přístup ztratí hned.
 
 ### Telefon se nepřipojí
 

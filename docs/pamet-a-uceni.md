@@ -15,7 +15,7 @@ Obojí je v místní databázi SQLite `data/jarvis.db` s fulltextovým hledání
   povolil nebo odmítl. Na jednoduché otázky odpovídá přímo program, na složitější
   („proč jsme…“) si v něm hledá Claude.
 - Záznam starší než rok se při spuštění smaže (`zaznam_dni`). Vypnete ho
-  v nabídce ikony, celý ho smaže „smaž záznam“.
+  v nastavení, celý ho smaže „smaž záznam“.
 
 ## Jak se učí
 
@@ -37,12 +37,12 @@ nemění a naučená akce se na svolení ptá stejně jako každá jiná.
   naposledy použitý a „zapomeň naučené povely“ všechny povely i vědomosti.
 - Hesla, čísla karet, zdraví, víru, politiku a výplatu si sám neukládá. Na
   výslovné „zapamatuj si“ ano.
-- Učení z rozhovorů vypnete v nabídce ikony (`uceni`). Povely, které ho
+- Učení z rozhovorů vypnete v nastavení (`uceni`). Povely, které ho
   výslovně učíte, fungují dál.
 
 ## Anonymní režim
 
-„Zapni anonymní režim“ (nebo stejná volba v nabídce u hodin) platí, dokud neřeknete
+„Zapni anonymní režim“ (nebo přepínač „Anonymně“ v okně) platí, dokud neřeknete
 „konec anonymního režimu“ nebo Jarvise neukončíte. Ukazatel je po tu dobu fialový.
 
 - Nezapisuje se, co říkáte, co Jarvis odpověděl ani co udělal. Neučí se z toho a na konci

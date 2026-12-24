@@ -119,7 +119,7 @@ impl Spending {
         let mut inner = self.0.lock().unwrap();
         *inner.months.entry(month()).or_default() += dollars;
         if let Err(e) = inner.save() {
-            eprintln!("! útratu nejde uložit: {e:#}");
+            crate::problem!("útratu nejde uložit: {e:#}");
         }
     }
 

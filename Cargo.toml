@@ -31,6 +31,7 @@ unicode-normalization = "0.1.26"
 
 [target.'cfg(windows)'.dependencies]
 cpal = "0.18.2"
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "accesskit", "clipboard"] }
 windows = { version = "0.101", features = [
     "Foundation",
     "Foundation_Collections",
@@ -71,6 +72,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+winit = { version = "0.30", default-features = false }
 
 [dev-dependencies]
 anthropic = { version = "0.5.0", features = ["test-util"] }

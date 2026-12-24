@@ -216,7 +216,7 @@ impl Voices {
     }
 
     fn report(&mut self, problem: String) {
-        eprintln!("! {problem}\n  Mluví náhradní hlas z Windows.");
+        crate::problem!("{problem}\n  Mluví náhradní hlas z Windows.");
         self.problem = Some(problem);
     }
 
@@ -264,7 +264,7 @@ impl Speaker {
                     Job::Record(text, done) => {
                         match voices.synthesize(&text, &settings.get()) {
                             Ok(wav) => drop(done.send(wav)),
-                            Err(e) => eprintln!("! hlas: {e:#}"),
+                            Err(e) => crate::problem!("hlas: {e:#}"),
                         }
                         continue;
                     }
@@ -272,7 +272,7 @@ impl Speaker {
                 let valid = || state.generation.load(Ordering::SeqCst) == generation;
                 let wav = valid()
                     .then(|| voices.synthesize(&text, &settings.get()))
-                    .and_then(|r| r.inspect_err(|e| eprintln!("! hlas: {e:#}")).ok())
+                    .and_then(|r| r.inspect_err(|e| crate::problem!("hlas: {e:#}")).ok())
                     .filter(|_| valid());
                 if let Some(problem) = voices.problem.take() {
                     *state.problem.lock().unwrap() = Some(problem);

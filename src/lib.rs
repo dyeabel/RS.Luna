@@ -20,8 +20,11 @@ pub mod db;
 pub mod device;
 pub mod dialog;
 pub mod engine;
+pub mod feed;
 pub mod games;
 pub mod guard;
+#[cfg(windows)]
+pub mod gui;
 pub mod hex;
 pub mod hud;
 pub mod input;

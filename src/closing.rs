@@ -489,7 +489,7 @@ fn close_within(name: &str, patience: Duration) -> Result<Closed> {
 /// Dá dialog dopředu, ať uživatel vidí, na co odpovídá.
 fn shown(dialog: Dialog) -> Closed {
     if let Err(e) = crate::window::bring(dialog.window as _) {
-        eprintln!("! {e:#}");
+        crate::problem!("{e:#}");
     }
     Closed::Asking(dialog)
 }

@@ -118,7 +118,7 @@ impl Reminders {
         next.sort_by_key(Reminder::at);
         *list = next;
         if let Err(e) = self.db.save(TABLE, &list) {
-            eprintln!("! připomínky nejdou uložit: {e:#}");
+            crate::problem!("připomínky nejdou uložit: {e:#}");
         }
         said
     }

@@ -12,6 +12,7 @@ use jarvis::{
     db::{self, Db},
     device,
     games::Games,
+    gui::{Parts, Tab, Window},
     hex::{Hex, Voice},
     hud::{Hud, State},
     input::is_fullscreen,
@@ -34,8 +35,9 @@ use jarvis::{
 /// Jarvis: hlasový asistent a povely pro hry
 #[derive(Parser)]
 struct Cli {
+    /// Bez příkazu se spustí asistent na pozadí a otevře svoje okno
     #[command(subcommand)]
-    command: Cmd,
+    command: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
@@ -101,9 +103,12 @@ struct Assist {
     /// Spustit bez okna; chyby jsou v data/jarvis.log
     #[arg(long)]
     na_pozadi: bool,
-    /// Po přihlášení nemusí Hex ještě běžet, chvíli na něj počkat
+    /// Běží na pozadí, okno se samo neotevírá
     #[arg(long, hide = true)]
     pockej: bool,
+    /// Otevřít okno i při spuštění na pozadí
+    #[arg(long, hide = true)]
+    okno: bool,
 }
 
 /// Spustí asistenta znovu bez okna konzole. Programy, které volá, pak okno také neukážou.
@@ -120,7 +125,11 @@ fn start_hidden(args: &Assist) -> Result<()> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(log);
-    for (flag, on) in [("--potichu", args.potichu), ("--bez-hudu", args.bez_hudu)] {
+    for (flag, on) in [
+        ("--potichu", args.potichu),
+        ("--bez-hudu", args.bez_hudu),
+        ("--okno", args.okno),
+    ] {
         if on {
             command.arg(flag);
         }
@@ -137,8 +146,33 @@ fn start_hidden(args: &Assist) -> Result<()> {
     Ok(())
 }
 
+/// Spuštění dvojklikem. Data nejsou vedle programu, ale v některé složce nad ním.
+fn start_from_icon() -> Result<()> {
+    let program = std::env::current_exe()?;
+    let here = std::env::current_dir()?;
+    let home = std::iter::once(here.as_path())
+        .chain(program.ancestors().skip(1))
+        .find(|dir| dir.join("data/nastaveni.toml").is_file() || dir.join("profily").is_dir())
+        .unwrap_or(&here);
+    assistant(Assist {
+        text: false,
+        potichu: false,
+        bez_hudu: false,
+        data: home.join("data"),
+        profily: home.join("profily"),
+        hex: None,
+        na_pozadi: true,
+        pockej: false,
+        okno: true,
+    })
+}
+
 fn main() -> Result<()> {
-    match Cli::parse().command {
+    let command = match Cli::parse().command {
+        Some(command) => command,
+        None => return start_from_icon(),
+    };
+    match command {
         Cmd::Asistent(args) => assistant(args)?,
         Cmd::Model { data } => {
             let store = Store::open(&data.join("nastaveni.toml"))?;
@@ -253,14 +287,18 @@ fn main() -> Result<()> {
 }
 
 fn assistant(args: Assist) -> Result<()> {
+    #[cfg(windows)]
+    if args.na_pozadi && args.okno && tray::open_running() {
+        return Ok(());
+    }
     if args.na_pozadi {
         return start_hidden(&args);
     }
     #[cfg(windows)]
-    anyhow::ensure!(
-        args.text || autostart::is_first(),
-        "Jarvis už běží, najdete ho v ikoně u hodin."
-    );
+    if !args.text && !autostart::is_first() {
+        tray::open_running();
+        anyhow::bail!("Jarvis už běží, najdete ho v ikoně u hodin.");
+    }
     #[cfg(windows)]
     let startup = autostart::command(&args.data, &args.profily)?;
     let store = Store::open(&args.data.join("nastaveni.toml"))?;
@@ -288,7 +326,7 @@ fn assistant(args: Assist) -> Result<()> {
             Arc::clone(&tools),
         )),
         Err(e) => {
-            println!("! přihlášení ke Claude je špatně nastavené: {e}");
+            jarvis::problem!("přihlášení ke Claudovi je špatně nastavené: {e}");
             None
         }
     };
@@ -296,7 +334,7 @@ fn assistant(args: Assist) -> Result<()> {
         None
     } else {
         Speaker::start(store.clone())
-            .inspect_err(|e| println!("! hlas nefunguje: {e:#}"))
+            .inspect_err(|e| jarvis::problem!("hlas nefunguje: {e:#}"))
             .ok()
     };
     // Vstup se ověří dřív, než se objeví HUD, který by tvrdil, že je Jarvis připravený.
@@ -309,14 +347,6 @@ fn assistant(args: Assist) -> Result<()> {
         println!("Pište, konec je Ctrl+Z a Enter.");
         read_lines(tx.clone());
     } else {
-        let hex = Hex::new(args.hex);
-        let started = std::time::Instant::now();
-        while let Err(e) = hex.check() {
-            if !args.pockej || started.elapsed().as_secs() > 180 {
-                return Err(e);
-            }
-            std::thread::sleep(std::time::Duration::from_secs(5));
-        }
         let s = store.get();
         if s.poslouchat_osloveni {
             println!("Řekněte „Jarvisi“ a povel. Mikrofon zpracovává jen tento počítač.");
@@ -325,9 +355,21 @@ fn assistant(args: Assist) -> Result<()> {
             "Držet a mluvit jde i s {}, stiskem Jarvise přerušíte. Konec je Ctrl+C.",
             s.klavesa
         );
-        read_voice(hex, store.clone(), ear.clone(), tx.clone());
+        let (hex, store, ear, tx) = (Hex::new(args.hex), store.clone(), ear.clone(), tx.clone());
+        // Po přihlášení Hex ještě běžet nemusí a psát jde i bez něj.
+        let mut patience: i32 = if args.pockej { 12 } else { 0 };
+        std::thread::spawn(move || {
+            while let Err(e) = hex.check() {
+                if patience == 0 {
+                    jarvis::problem!("{e:#} Zatím můžete psát, hlas se připojí sám.");
+                }
+                patience -= 1;
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            }
+            read_voice(hex, store, ear, tx);
+        });
     }
-    println!("Nastavení je v nabídce ikony Jarvise u hodin.");
+    println!("Okno s rozhovorem a nastavením otevřete ikonou Jarvise u hodin.");
     let phone_hex = Arc::new(Hex::new(hex_path));
     let hud = if args.bez_hudu {
         Hud::off()
@@ -343,15 +385,25 @@ fn assistant(args: Assist) -> Result<()> {
         hex: phone_hex,
         voice,
     };
-    tray::start(
-        store.clone(),
-        spending.clone(),
-        router.clone(),
-        games.clone(),
-        hud.clone(),
+    let feed = jarvis::feed::shared();
+    #[cfg(windows)]
+    let window = Window::new(Parts {
+        store: store.clone(),
+        spending: spending.clone(),
+        router: router.clone(),
+        games: games.clone(),
+        hud: hud.clone(),
+        phone: phone.clone(),
+        tools: Arc::clone(&tools),
+        feed: feed.clone(),
         startup,
-        phone.clone(),
-    );
+    });
+    #[cfg(windows)]
+    tray::start(window.clone());
+    #[cfg(windows)]
+    if args.okno || !(args.pockej || args.text) {
+        window.open(Tab::Talk);
+    }
     tokio::runtime::Runtime::new()?.block_on(async {
         // Hned po startu se pozná, jestli model funguje.
         router.wake();
@@ -362,11 +414,11 @@ fn assistant(args: Assist) -> Result<()> {
             tokio::spawn(async move {
                 match brain::check(&client, &model).await {
                     Ok(()) => {
-                        println!("Claude je připojený ({model}).");
+                        jarvis::note!("Claude je připojený ({model}).");
                         hud.set(State::Done, "Jarvis je připravený");
                     }
                     Err(e) => {
-                        println!("! {e}\n  Místní povely fungují i bez něj.");
+                        jarvis::problem!("{e} Místní povely fungují i bez Clauda.");
                         hud.set(State::Error, &e.to_string());
                     }
                 }
@@ -375,6 +427,7 @@ fn assistant(args: Assist) -> Result<()> {
         let mut assistant =
             Assistant::new(tools, brain, speaker, hud, store, spending, router, games);
         assistant.ear = ear;
+        assistant.feed = feed;
         assistant.phones = phones;
         assistant.show_code = Some(Box::new(move || pairing.show_code()));
         assistant.run(inputs).await

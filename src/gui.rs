@@ -1,0 +1,1358 @@
+//! Okno Jarvise: rozhovor s psaním, nastavení, paměť a přehled. Otevírá se z ikony u hodin.
+//!
+//! Vznikne až při prvním otevření. Křížek ho jen schová, Jarvis běží dál.
+
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use eframe::egui::{
+    self, Align, Button, Color32, ComboBox, CornerRadius, FontData, FontDefinitions, FontFamily,
+    FontId, Frame, Key, Label, Layout, Margin, Panel, ProgressBar, RichText, Role, ScrollArea,
+    Sense, Slider, Stroke, TextEdit, Theme, Ui, Vec2, ViewportCommand, WidgetInfo, vec2,
+};
+use winit::platform::windows::EventLoopBuilderExtWindows;
+
+use crate::{
+    assistant::Input,
+    autostart,
+    clock::Now,
+    feed::{Entry, Feed, Kind, Question},
+    games::Games,
+    hud::{Hud, State},
+    phone::Server,
+    problem,
+    router::{Phase, Router},
+    settings::{Corner, Settings, Store, Style, WINDOWS_VOICE},
+    spending::{Spending, decimal},
+    tools::Tools,
+};
+
+const BACK: Color32 = Color32::from_rgb(13, 17, 23);
+const SIDE: Color32 = Color32::from_rgb(17, 22, 30);
+const CARD: Color32 = Color32::from_rgb(23, 29, 39);
+const FIELD: Color32 = Color32::from_rgb(33, 41, 54);
+const HOVER: Color32 = Color32::from_rgb(43, 53, 69);
+const EDGE: Color32 = Color32::from_rgb(38, 47, 61);
+const TEXT: Color32 = Color32::from_rgb(226, 232, 240);
+const DIM: Color32 = Color32::from_rgb(144, 156, 174);
+const ACCENT: Color32 = Color32::from_rgb(90, 200, 250);
+const MINE: Color32 = Color32::from_rgb(24, 66, 92);
+const WARN: Color32 = Color32::from_rgb(255, 180, 60);
+const BAD: Color32 = Color32::from_rgb(255, 120, 120);
+
+/// Jak často se za otevřeného okna kontroluje, co je nového.
+const LOOK: Duration = Duration::from_millis(150);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Talk,
+    Settings,
+    Memory,
+    Overview,
+}
+
+/// Části programu, které okno ukazuje a ovládá.
+#[derive(Clone)]
+pub struct Parts {
+    pub store: Store,
+    pub spending: Spending,
+    pub router: Router,
+    pub games: Games,
+    pub hud: Hud,
+    pub phone: Server,
+    pub tools: Arc<Tools>,
+    pub feed: Feed,
+    /// Příkaz pro spouštění po přihlášení.
+    pub startup: String,
+}
+
+impl Parts {
+    fn send(&self, input: Input) {
+        let _ = self.phone.inputs.send(input);
+    }
+}
+
+#[derive(Default)]
+struct Shared {
+    /// Která záložka se má otevřít.
+    wanted: Mutex<Option<Tab>>,
+    ctx: Mutex<Option<egui::Context>>,
+    started: Mutex<bool>,
+    /// Při zkoušce okno nebere klávesnici.
+    #[cfg(test)]
+    quiet: bool,
+}
+
+#[derive(Clone)]
+pub struct Window {
+    pub parts: Parts,
+    shared: Arc<Shared>,
+}
+
+impl Window {
+    pub fn new(parts: Parts) -> Self {
+        Self {
+            parts,
+            shared: Arc::default(),
+        }
+    }
+
+    pub fn open(&self, tab: Tab) {
+        *self.shared.wanted.lock().unwrap() = Some(tab);
+        if !std::mem::replace(&mut *self.shared.started.lock().unwrap(), true) {
+            let (parts, shared) = (self.parts.clone(), Arc::clone(&self.shared));
+            std::thread::spawn(move || {
+                let hud = parts.hud.clone();
+                if let Err(e) = run(parts, shared, options()) {
+                    problem!("okno Jarvise: {e}");
+                    hud.set(State::Error, "Okno se nepodařilo otevřít");
+                }
+            });
+        } else if let Some(ctx) = &*self.shared.ctx.lock().unwrap() {
+            ctx.request_repaint();
+        }
+    }
+}
+
+fn options() -> eframe::NativeOptions {
+    let icon = egui::IconData {
+        rgba: crate::hud::icon(64),
+        width: 64,
+        height: 64,
+    };
+    eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Jarvis")
+            .with_icon(icon)
+            .with_inner_size([920.0, 680.0])
+            .with_min_inner_size([640.0, 440.0]),
+        renderer: eframe::Renderer::Glow,
+        event_loop_builder: Some(Box::new(|builder| {
+            builder.with_any_thread(true);
+        })),
+        centered: true,
+        ..Default::default()
+    }
+}
+
+fn run(parts: Parts, shared: Arc<Shared>, options: eframe::NativeOptions) -> eframe::Result {
+    eframe::run_native(
+        "Jarvis",
+        options,
+        Box::new(|cc| {
+            dress(&cc.egui_ctx);
+            *shared.ctx.lock().unwrap() = Some(cc.egui_ctx.clone());
+            Ok(Box::new(App::new(parts, shared)))
+        }),
+    )
+}
+
+/// Písmo z Windows a barvy podle ukazatele v rohu.
+fn dress(ctx: &egui::Context) {
+    let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+    let mut fonts = FontDefinitions::default();
+    let mut names = Vec::new();
+    for name in ["segoeui", "seguisym", "arial"] {
+        if let Ok(data) = std::fs::read(format!(r"{dir}\Fonts\{name}.ttf")) {
+            fonts
+                .font_data
+                .insert(name.into(), Arc::new(FontData::from_owned(data)));
+            names.push(name.to_string());
+        }
+    }
+    for family in [FontFamily::Proportional, FontFamily::Monospace] {
+        let list = fonts.families.entry(family).or_default();
+        list.splice(0..0, names.iter().cloned());
+    }
+    ctx.set_fonts(fonts);
+    ctx.set_theme(Theme::Dark);
+    ctx.all_styles_mut(|style| {
+        for (kind, size) in [
+            (egui::TextStyle::Body, 14.5),
+            (egui::TextStyle::Button, 14.5),
+            (egui::TextStyle::Small, 12.0),
+            (egui::TextStyle::Heading, 21.0),
+        ] {
+            style
+                .text_styles
+                .insert(kind, FontId::new(size, FontFamily::Proportional));
+        }
+        style.spacing.item_spacing = vec2(8.0, 8.0);
+        style.spacing.button_padding = vec2(12.0, 6.0);
+        style.spacing.interact_size.y = 30.0;
+        style.spacing.slider_width = 170.0;
+        style.spacing.combo_width = 200.0;
+        let v = &mut style.visuals;
+        v.panel_fill = BACK;
+        v.window_fill = CARD;
+        v.extreme_bg_color = FIELD;
+        v.faint_bg_color = CARD;
+        v.hyperlink_color = ACCENT;
+        v.selection.bg_fill = Color32::from_rgb(32, 92, 128);
+        v.selection.stroke = Stroke::new(1.0, TEXT);
+        v.override_text_color = Some(TEXT);
+        v.weak_text_color = Some(DIM);
+        for (w, fill, edge) in [
+            (&mut v.widgets.noninteractive, CARD, EDGE),
+            (&mut v.widgets.inactive, FIELD, EDGE),
+            (&mut v.widgets.hovered, HOVER, ACCENT),
+            (&mut v.widgets.active, HOVER, ACCENT),
+            (&mut v.widgets.open, HOVER, EDGE),
+        ] {
+            w.bg_fill = fill;
+            w.weak_bg_fill = fill;
+            w.bg_stroke = Stroke::new(1.0, edge);
+            w.corner_radius = CornerRadius::same(8);
+        }
+    });
+}
+
+/// Co se nečte při každém překreslení, protože to stojí disk nebo registr.
+#[derive(Default)]
+struct Slow {
+    at: Option<Instant>,
+    startup: bool,
+    facts: Vec<String>,
+    learned: Vec<String>,
+}
+
+struct App {
+    parts: Parts,
+    shared: Arc<Shared>,
+    tab: Tab,
+    text: String,
+    /// Napsané věty, šipkou nahoru se k nim jde vrátit.
+    typed: Vec<String>,
+    recalled: usize,
+    focus: bool,
+    /// Nastavení, jak ho okno naposledy načetlo a jak ho uživatel upravuje.
+    before: Settings,
+    draft: Settings,
+    refused: Option<(Settings, String)>,
+    slow: Slow,
+    /// Fakt, u kterého se čeká na druhé kliknutí.
+    forgetting: Option<String>,
+    told_hidden: bool,
+}
+
+impl App {
+    fn new(parts: Parts, shared: Arc<Shared>) -> Self {
+        let s = parts.store.get();
+        Self {
+            parts,
+            shared,
+            tab: Tab::Talk,
+            text: String::new(),
+            typed: Vec::new(),
+            recalled: 0,
+            focus: true,
+            before: s.clone(),
+            draft: s,
+            refused: None,
+            slow: Slow::default(),
+            forgetting: None,
+            told_hidden: false,
+        }
+    }
+
+    fn refresh(&mut self) {
+        if self
+            .slow
+            .at
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+        {
+            return;
+        }
+        self.slow = Slow {
+            at: Some(Instant::now()),
+            startup: autostart::is_on(),
+            facts: self.parts.tools.memory.facts().unwrap_or_default(),
+            learned: self.parts.tools.learned.overview(),
+        };
+    }
+
+    fn say(&mut self, text: String) {
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        if self.typed.last() != Some(&text) {
+            self.typed.push(text.clone());
+        }
+        self.recalled = self.typed.len();
+        self.parts.send(Input::Line(text));
+    }
+
+    fn side(&mut self, ui: &mut Ui) {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let (area, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+            let (r, g, b) = self.parts.hud.state().color();
+            let color = Color32::from_rgb(r, g, b);
+            let paint = ui.painter();
+            paint.circle_stroke(area.center(), 11.0, Stroke::new(3.0, color));
+            paint.circle_filled(area.center(), 4.0, color);
+            ui.label(RichText::new("Jarvis").size(20.0).strong());
+        });
+        ui.add_space(12.0);
+        for (tab, name) in [
+            (Tab::Talk, "Rozhovor"),
+            (Tab::Settings, "Nastavení"),
+            (Tab::Memory, "Paměť"),
+            (Tab::Overview, "Přehled"),
+        ] {
+            let on = self.tab == tab;
+            let text = RichText::new(name).color(if on { TEXT } else { DIM });
+            let button = Button::new(text)
+                .fill(if on { FIELD } else { Color32::TRANSPARENT })
+                .stroke(Stroke::NONE)
+                .selected(on)
+                .min_size(vec2(ui.available_width(), 36.0));
+            if ui.add(button).clicked() {
+                self.tab = tab;
+                self.focus = tab == Tab::Talk;
+            }
+        }
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            ui.add_space(6.0);
+            let quit = Button::new(RichText::new("Ukončit Jarvise").color(DIM))
+                .fill(Color32::TRANSPARENT)
+                .min_size(vec2(ui.available_width(), 32.0));
+            if ui.add(quit).clicked() {
+                self.parts.send(Input::Quit);
+            }
+            let private = self.parts.store.is_anonymous();
+            ui.horizontal(|ui| {
+                let mut on = private;
+                if switch(ui, &mut on, "Anonymní režim").changed() {
+                    self.parts.send(Input::Anonymous(on));
+                }
+                ui.label(RichText::new("Anonymně").color(if private { WARN } else { DIM }))
+                    .on_hover_text("Nic z rozhovoru se neuloží a po vypnutí se zapomene.");
+            });
+        });
+    }
+
+    fn talk(&mut self, ui: &mut Ui) {
+        let (state, shown) = (self.parts.hud.state(), self.parts.hud.text());
+        Panel::top("stav")
+            .frame(Frame::new().inner_margin(Margin::symmetric(0, 6)))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (r, g, b) = state.color();
+                    let name = match state {
+                        State::Idle => "Připravený",
+                        state => state.label(),
+                    };
+                    ui.label(
+                        RichText::new(name)
+                            .size(17.0)
+                            .color(Color32::from_rgb(r, g, b)),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button("Nová konverzace").clicked() {
+                            self.parts.feed.clear();
+                            self.parts.send(Input::NewConversation);
+                        }
+                        let busy = matches!(state, State::Working | State::Speaking);
+                        if busy && ui.button("Zastavit").clicked() {
+                            self.parts.send(Input::Stop);
+                        }
+                        // Větu, kterou říká, ukazuje už rozhovor.
+                        if matches!(state, State::Working | State::Confirm) {
+                            ui.add(Label::new(RichText::new(shown).color(DIM)).truncate());
+                        }
+                    });
+                });
+            });
+        Panel::bottom("psani")
+            .frame(Frame::new().inner_margin(Margin {
+                top: 10,
+                bottom: 4,
+                ..Margin::ZERO
+            }))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                if let Some(question) = self.parts.feed.question() {
+                    self.question(ui, &question);
+                }
+                self.typing(ui);
+            });
+        let mut entries = self.parts.feed.entries();
+        // Čekající otázku ukazuje rámeček s tlačítky.
+        if let Some(q) = self.parts.feed.question()
+            && entries.last().is_some_and(|e| e.text == q.text)
+        {
+            entries.pop();
+        }
+        if entries.is_empty() {
+            return self.welcome(ui);
+        }
+        ScrollArea::vertical()
+            .id_salt("rozhovor")
+            .auto_shrink(false)
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                for entry in &entries {
+                    bubble(ui, entry);
+                }
+            });
+    }
+
+    fn welcome(&mut self, ui: &mut Ui) {
+        ui.vertical_centered(|ui| {
+            ui.add_space(ui.available_height() * 0.3);
+            ui.label(RichText::new("Co pro vás mohu udělat?").size(24.0));
+            let s = self.parts.store.get();
+            let how = if s.poslouchat_osloveni {
+                "Řekněte „Jarvisi“, nebo to napište dole.".to_string()
+            } else {
+                format!("Podržte {} a mluvte, nebo to napište dole.", s.klavesa)
+            };
+            ui.label(RichText::new(how).color(DIM));
+            ui.add_space(10.0);
+            for example in ["Co umíš?", "Co mám dnes v plánu?", "Jak je na tom počítač?"] {
+                if ui.button(example).clicked() {
+                    self.say(example.into());
+                }
+            }
+        });
+    }
+
+    fn question(&self, ui: &mut Ui, question: &Question) {
+        Frame::new()
+            .fill(Color32::from_rgb(58, 45, 24))
+            .stroke(Stroke::new(1.0, WARN))
+            .corner_radius(10)
+            .inner_margin(12)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(&question.text);
+                if let Some(detail) = &question.detail {
+                    ui.label(RichText::new(detail).monospace().color(WARN));
+                }
+                ui.horizontal(|ui| {
+                    let yes = if question.firm { "Potvrzuji" } else { "Ano" };
+                    for (name, yes) in [(yes, true), ("Ne", false)] {
+                        if ui.button(name).clicked() {
+                            self.parts.send(Input::Answer {
+                                question: question.id,
+                                yes,
+                            });
+                        }
+                    }
+                    ui.label(RichText::new("nebo odpovězte hlasem").small().color(DIM));
+                });
+            });
+        ui.add_space(6.0);
+    }
+
+    fn typing(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let field = TextEdit::singleline(&mut self.text)
+                .hint_text("Napište Jarvisovi…")
+                .margin(Margin::symmetric(12, 9))
+                .desired_width(ui.available_width() - 100.0);
+            let field = ui.add(field);
+            if std::mem::take(&mut self.focus) {
+                field.request_focus();
+            }
+            let pressed = |key| ui.input(|i| i.key_pressed(key));
+            if field.has_focus() && !self.typed.is_empty() {
+                if pressed(Key::ArrowUp) {
+                    self.recalled = self.recalled.saturating_sub(1);
+                    self.text = self.typed[self.recalled].clone();
+                } else if pressed(Key::ArrowDown) {
+                    self.recalled = (self.recalled + 1).min(self.typed.len());
+                    self.text = self.typed.get(self.recalled).cloned().unwrap_or_default();
+                }
+            }
+            let enter = field.lost_focus() && pressed(Key::Enter);
+            let send = Button::new(RichText::new("Odeslat").color(BACK))
+                .fill(ACCENT)
+                .min_size(vec2(88.0, 36.0));
+            if ui.add(send).clicked() || enter {
+                let text = std::mem::take(&mut self.text);
+                self.say(text);
+                self.focus = true;
+            }
+        });
+    }
+
+    fn settings(&mut self, ui: &mut Ui) {
+        ui.heading("Nastavení");
+        let note = match &self.refused {
+            Some((_, why)) => RichText::new(format!("Neuloženo: {why}")).color(BAD),
+            None => RichText::new("Změny platí hned a ukládají se samy.").color(DIM),
+        };
+        ui.label(note);
+        ui.add_space(4.0);
+        ScrollArea::vertical()
+            .id_salt("nastaveni")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                self.choices(ui);
+                ui.add_space(12.0);
+            });
+        self.store(ui.ctx());
+    }
+
+    fn choices(&mut self, ui: &mut Ui) {
+        let s = &mut self.draft;
+        card(ui, "Poslouchání", |ui| {
+            toggle(
+                ui,
+                &mut s.poslouchat_osloveni,
+                "Poslouchat na „Jarvisi“",
+                "Mikrofon zpracovává jen tento počítač.",
+            );
+            row(
+                ui,
+                "Poslouchat dál bez oslovení",
+                "Kolik sekund ticha rozhovor vydrží. Nula znamená oslovit vždy.",
+                |ui| {
+                    ui.add(
+                        Slider::new(&mut s.rozhovor_sekund, 0..=120)
+                            .step_by(5.0)
+                            .suffix(" s"),
+                    );
+                },
+            );
+            row(
+                ui,
+                "Čekat na dokončení myšlenky",
+                "Kolik sekund počkat po delší větě. Jasný povel nečeká.",
+                |ui| {
+                    ui.add(
+                        Slider::new(&mut s.pauza_sekund, 0.0..=5.0)
+                            .step_by(0.5)
+                            .suffix(" s"),
+                    );
+                },
+            );
+            row(
+                ui,
+                "Klávesa pro mluvení",
+                "Držte ji a mluvte. Zároveň Jarvise přeruší.",
+                |ui| {
+                    let names = ["RCtrl", "RShift", "F9", "F13", "ScrollLock"];
+                    let name = key_name(&s.klavesa).to_string();
+                    pick(
+                        ui,
+                        "klavesa",
+                        name,
+                        names.map(|k| (key_name(k), k.to_string())),
+                        &mut s.klavesa,
+                    );
+                },
+            );
+        });
+        let mut try_voice = false;
+        card(ui, "Hlas", |ui| {
+            toggle(ui, &mut s.hlas, "Odpovídat nahlas", "");
+            row(
+                ui,
+                "Hlas",
+                "Kromě Jakuba potřebují stažené hlasy Supertonic.",
+                |ui| {
+                    let voices = [
+                        WINDOWS_VOICE,
+                        "M1",
+                        "M2",
+                        "M3",
+                        "M4",
+                        "M5",
+                        "F1",
+                        "F2",
+                        "F3",
+                        "F4",
+                        "F5",
+                    ];
+                    pick(
+                        ui,
+                        "hlas",
+                        voice_name(&s.hlas_jmeno),
+                        voices.map(|v| (voice_name(v), v.to_string())),
+                        &mut s.hlas_jmeno,
+                    );
+                },
+            );
+            row(ui, "Rychlost řeči", "", |ui| {
+                ui.add(
+                    Slider::new(&mut s.rychlost_reci, 0.5..=2.0)
+                        .step_by(0.05)
+                        .fixed_decimals(2),
+                );
+            });
+            if s.hlas_jmeno == WINDOWS_VOICE {
+                row(
+                    ui,
+                    "Výška hlasu",
+                    "Nižší číslo znamená hlubší hlas.",
+                    |ui| {
+                        ui.add(
+                            Slider::new(&mut s.vyska_hlasu, 0.0..=2.0)
+                                .step_by(0.05)
+                                .fixed_decimals(2),
+                        );
+                    },
+                );
+            }
+            try_voice = ui.button("Vyzkoušet hlas").clicked();
+        });
+        card(ui, "O vás", |ui| {
+            row(
+                ui,
+                "Oslovení",
+                "Jak vás má oslovovat, prázdné znamená nijak. Platí od nové konverzace.",
+                |ui| {
+                    ui.add(TextEdit::singleline(&mut s.osloveni).desired_width(200.0));
+                },
+            );
+            row(ui, "Povaha", "Platí od nové konverzace.", |ui| {
+                let styles = [
+                    ("Stručný", Style::Strucny),
+                    ("Majordom", Style::Majordom),
+                    ("Kamarád", Style::Kamarad),
+                ];
+                let now = styles.iter().find(|x| x.1 == s.styl).unwrap().0;
+                pick(ui, "styl", now, styles, &mut s.styl);
+            });
+            row(
+                ui,
+                "Město pro počasí",
+                "Posílá se službě Open-Meteo, prázdné znamená počasí nehlásit.",
+                |ui| {
+                    ui.add(TextEdit::singleline(&mut s.mesto).desired_width(200.0));
+                },
+            );
+        });
+        card(ui, "Claude", |ui| {
+            row(ui, "Model", "Platí od nové konverzace.", |ui| {
+                let models = [
+                    ("Sonnet 5.6 (doporučený)", "claude-sonnet-5-6"),
+                    ("Opus 5.6 (chytřejší, 2× dražší)", "claude-opus-5-6"),
+                    ("Haiku 5.5 (nejlevnější)", "claude-haiku-5-5"),
+                ];
+                let now = models
+                    .iter()
+                    .find(|m| m.1 == s.model)
+                    .map_or(s.model.clone(), |m| m.0.into());
+                pick(
+                    ui,
+                    "model",
+                    now,
+                    models.map(|(n, m)| (n, m.to_string())),
+                    &mut s.model,
+                );
+            });
+            row(
+                ui,
+                "Měsíční limit",
+                "V dolarech, nula znamená bez limitu.",
+                |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut s.limit_mesicne)
+                            .range(0.0..=10_000.0)
+                            .speed(0.5)
+                            .suffix(" $"),
+                    );
+                },
+            );
+        });
+        card(ui, "Místní model", |ui| {
+            toggle(
+                ui,
+                &mut s.mistni_model,
+                "Používat místní model",
+                "Povely a otázky vyřizuje váš počítač zdarma.",
+            );
+            toggle(
+                ui,
+                &mut s.mistni_model_odpovida,
+                "Odpovídat na otázky",
+                "Claude pak dostane jen to, na co místní model nestačí.",
+            );
+            toggle(
+                ui,
+                &mut s.mistni_model_ve_hre,
+                "Používat i při hře",
+                "Zabírá paměť grafické karty.",
+            );
+            row(
+                ui,
+                "Uvolnit paměť karty",
+                "Po kolika minutách nečinnosti, nula znamená nikdy.",
+                |ui| {
+                    ui.add(Slider::new(&mut s.mistni_model_uvolnit_po, 0..=120).suffix(" min"));
+                },
+            );
+        });
+        card(ui, "Co smí", |ui| {
+            toggle(
+                ui,
+                &mut s.terminal,
+                "Příkazy v terminálu",
+                "Každý až po vašem potvrzení.",
+            );
+            toggle(
+                ui,
+                &mut s.herni_povely,
+                "Herní povely",
+                "Když je vepředu hra, která má profil.",
+            );
+            toggle(
+                ui,
+                &mut s.upozorneni,
+                "Sám upozornit",
+                "Na plný disk, slabou baterii a dlouhé sezení.",
+            );
+        });
+        card(ui, "Soukromí a učení", |ui| {
+            toggle(
+                ui,
+                &mut s.uceni,
+                "Učit se z rozhovorů",
+                "Povely, vědomosti a co o sobě řeknete.",
+            );
+            toggle(
+                ui,
+                &mut s.zaznam,
+                "Zapisovat, co se dělo",
+                "Zůstává v tomto počítači.",
+            );
+            row(
+                ui,
+                "Mazat starší záznam",
+                "Po kolika dnech, nula znamená nikdy.",
+                |ui| {
+                    ui.add(
+                        egui::DragValue::new(&mut s.zaznam_dni)
+                            .range(0..=3650)
+                            .suffix(" dní"),
+                    );
+                },
+            );
+        });
+        card(ui, "Ukazatel v rohu obrazovky", |ui| {
+            toggle(ui, &mut s.hud, "Ukazovat stav", "");
+            toggle(ui, &mut s.hud_text, "I s textem", "");
+            row(ui, "Umístění", "", |ui| {
+                let corners = Corner::ALL.map(|c| (corner_name(c), c));
+                pick(
+                    ui,
+                    "roh",
+                    corner_name(s.hud_umisteni),
+                    corners,
+                    &mut s.hud_umisteni,
+                );
+            });
+            row(ui, "Velikost", "", |ui| {
+                ui.add(Slider::new(&mut s.hud_velikost, 0.5..=3.0).step_by(0.1));
+            });
+        });
+        let mut startup = self.slow.startup;
+        card(ui, "Spouštění a soubory", |ui| {
+            if toggle(
+                ui,
+                &mut startup,
+                "Spouštět po přihlášení do Windows",
+                "Poběží na pozadí, najdete ho u hodin.",
+            ) {
+                let command = startup.then_some(self.parts.startup.as_str());
+                if let Err(e) = autostart::set(command) {
+                    problem!("{e:#}");
+                }
+                self.slow.at = None;
+            }
+            ui.collapsing("Cesty k modelům a hlasům", |ui| {
+                for (name, path) in [
+                    ("llama-server.exe", &mut s.mistni_model_server),
+                    ("Model (.gguf)", &mut s.mistni_model_soubor),
+                    ("Doplněk na obrázky (.gguf)", &mut s.mistni_model_obraz),
+                    ("Složka hlasů Supertonic", &mut s.hlas_slozka),
+                ] {
+                    ui.label(RichText::new(name).color(DIM));
+                    ui.add(TextEdit::singleline(path).desired_width(f32::INFINITY));
+                }
+            });
+            if ui.button("Otevřít soubor s nastavením").clicked() {
+                open_file(&self.parts.store);
+            }
+        });
+        if try_voice {
+            self.parts.send(Input::TryVoice);
+        }
+    }
+
+    /// Uloží změny, jakmile uživatel pustí myš a dopíše. Jinak převezme, co se změnilo jinde.
+    fn store(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.pointer.any_down()) || ctx.memory(|m| m.focused().is_some()) {
+            return;
+        }
+        if self.draft == self.before {
+            self.refused = None;
+            self.before = self.parts.store.get();
+            self.draft = self.before.clone();
+            return;
+        }
+        if self.refused.as_ref().is_some_and(|(s, _)| *s == self.draft) {
+            return;
+        }
+        let (before, draft) = (&self.before, &self.draft);
+        let mut merged = Ok(());
+        let stored = self
+            .parts
+            .store
+            .change(|s| match s.with_changes(before, draft) {
+                Ok(next) => *s = next,
+                Err(e) => merged = Err(e),
+            });
+        match stored.and(merged) {
+            Ok(()) => {
+                let voice = |s: &Settings| (s.hlas_jmeno.clone(), s.rychlost_reci, s.vyska_hlasu);
+                if voice(before) != voice(draft) {
+                    self.parts.send(Input::TryVoice);
+                }
+                self.before = self.parts.store.get();
+                self.draft = self.before.clone();
+                self.refused = None;
+            }
+            Err(e) => self.refused = Some((self.draft.clone(), format!("{e:#}"))),
+        }
+    }
+
+    fn memory(&mut self, ui: &mut Ui) {
+        ui.heading("Paměť");
+        ui.label(
+            RichText::new("Co o vás Jarvis ví a co se naučil. Je to jen v tomto počítači.")
+                .color(DIM),
+        );
+        ScrollArea::vertical()
+            .id_salt("pamet")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                card(ui, "O vás", |ui| {
+                    if self.slow.facts.is_empty() {
+                        ui.label(
+                            RichText::new("Zatím nic. Řekněte třeba „pamatuj si, že…“.").color(DIM),
+                        );
+                    }
+                    for fact in self.slow.facts.clone().iter().rev() {
+                        row(ui, fact, "", |ui| {
+                            let sure = self.forgetting.as_ref() == Some(fact);
+                            let name = if sure {
+                                "Opravdu zapomenout?"
+                            } else {
+                                "Zapomenout"
+                            };
+                            if !ui.button(name).clicked() {
+                                return;
+                            }
+                            if !sure {
+                                self.forgetting = Some(fact.clone());
+                                return;
+                            }
+                            if let Err(e) = self.parts.tools.memory.forget(fact) {
+                                problem!("paměť: {e:#}");
+                            }
+                            self.forgetting = None;
+                            self.slow.at = None;
+                        });
+                    }
+                });
+                card(ui, "Naučené povely", |ui| {
+                    if self.slow.learned.is_empty() {
+                        ui.label(
+                            RichText::new("Zatím nic. Řekněte třeba „když řeknu…, otevři…“.")
+                                .color(DIM),
+                        );
+                    }
+                    for line in &self.slow.learned {
+                        ui.label(line);
+                    }
+                });
+            });
+    }
+
+    fn overview(&mut self, ui: &mut Ui) {
+        ui.heading("Přehled");
+        ScrollArea::vertical()
+            .id_salt("prehled")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let s = self.parts.store.get();
+                card(ui, "Claude tento měsíc", |ui| {
+                    let spent = self.parts.spending.this_month();
+                    if s.limit_mesicne > 0.0 {
+                        let part = (spent / s.limit_mesicne) as f32;
+                        ui.label(format!(
+                            "{} $ z {} $",
+                            decimal(spent),
+                            decimal(s.limit_mesicne)
+                        ));
+                        let color = if part > 0.8 { WARN } else { ACCENT };
+                        ui.add(
+                            ProgressBar::new(part.min(1.0))
+                                .fill(color)
+                                .desired_height(8.0),
+                        );
+                    } else {
+                        ui.label(format!("{} $, bez limitu", decimal(spent)));
+                    }
+                    let (local, claude) = self.parts.router.handled();
+                    ui.label(
+                        RichText::new(format!(
+                            "Od spuštění vyřízeno {local}× místně a {claude}× přes Clauda."
+                        ))
+                        .color(DIM),
+                    );
+                });
+                card(ui, "Místní model", |ui| {
+                    let (text, color) = match self.parts.router.phase() {
+                        _ if !s.mistni_model => ("Vypnutý", DIM),
+                        Phase::Off => ("Odpočívá, načte se při první otázce", DIM),
+                        Phase::Loading => ("Načítá se do paměti karty", WARN),
+                        Phase::Ready => ("Připravený v paměti karty", ACCENT),
+                        Phase::Failed => ("Nejde spustit, zkontrolujte cesty v nastavení", BAD),
+                    };
+                    ui.label(RichText::new(text).color(color));
+                });
+                card(ui, "Připomínky a časovače", |ui| {
+                    ui.label(self.parts.tools.reminders.spoken(Now::local()));
+                    ui.label(self.parts.tools.timers.remaining());
+                });
+                card(ui, "Hry", |ui| {
+                    ui.label(self.parts.games.status().trim());
+                });
+                card(ui, "Telefon", |ui| {
+                    let mut on = s.telefon;
+                    if toggle(ui, &mut on, "Spojení v domácí síti", "") {
+                        self.report(self.parts.store.change(|s| s.telefon = on));
+                    }
+                    for (id, name) in self.parts.phone.phones.list() {
+                        row(ui, &name, "", |ui| {
+                            if ui.button("Odebrat").clicked() {
+                                self.report(self.parts.phone.phones.remove(&id));
+                            }
+                        });
+                    }
+                    if ui.button("Spárovat telefon…").clicked() {
+                        self.report(self.parts.phone.show_code());
+                    }
+                });
+            });
+    }
+
+    fn report(&self, done: anyhow::Result<()>) {
+        if let Err(e) = done {
+            problem!("{e:#}");
+            self.parts.hud.set(State::Error, &format!("{e:#}"));
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            if !std::mem::replace(&mut self.told_hidden, true) {
+                self.parts
+                    .hud
+                    .set(State::Done, "Běžím dál, najdete mě u hodin");
+            }
+        }
+        if let Some(tab) = self.shared.wanted.lock().unwrap().take() {
+            self.tab = tab;
+            self.focus = tab == Tab::Talk;
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            #[cfg(test)]
+            if self.shared.quiet {
+                return;
+            }
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        ui.ctx().request_repaint_after(LOOK);
+        self.refresh();
+        Panel::left("zalozky")
+            .exact_size(176.0)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(SIDE).inner_margin(12))
+            .show(ui, |ui| self.side(ui));
+        egui::CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(BACK)
+                    .inner_margin(Margin::symmetric(20, 14)),
+            )
+            .show(ui, |ui| match self.tab {
+                Tab::Talk => self.talk(ui),
+                Tab::Settings => self.settings(ui),
+                Tab::Memory => self.memory(ui),
+                Tab::Overview => self.overview(ui),
+            });
+    }
+}
+
+pub fn open_file(store: &Store) {
+    let Some(path) = store.path().and_then(|p| std::path::absolute(p).ok()) else {
+        return;
+    };
+    // Poznámkový blok je vždy po ruce, .toml často nemá přiřazený program.
+    if let Err(e) = std::process::Command::new("notepad.exe").arg(path).spawn() {
+        problem!("Poznámkový blok: {e}");
+    }
+}
+
+fn key_name(key: &str) -> &str {
+    match key {
+        "RCtrl" => "Pravý Ctrl",
+        "RShift" => "Pravý Shift",
+        "ScrollLock" => "Scroll Lock",
+        other => other,
+    }
+}
+
+fn voice_name(voice: &str) -> String {
+    match voice.as_bytes() {
+        [b'M', _] => format!("Mužský {voice}"),
+        [b'F', _] => format!("Ženský {voice}"),
+        _ => "Jakub z Windows".into(),
+    }
+}
+
+fn corner_name(corner: Corner) -> &'static str {
+    match corner {
+        Corner::VpravoDole => "Vpravo dole",
+        Corner::VlevoDole => "Vlevo dole",
+        Corner::VpravoNahore => "Vpravo nahoře",
+        Corner::VlevoNahore => "Vlevo nahoře",
+    }
+}
+
+fn card(ui: &mut Ui, title: &str, inside: impl FnOnce(&mut Ui)) {
+    ui.add_space(6.0);
+    Frame::new()
+        .fill(CARD)
+        .stroke(Stroke::new(1.0, EDGE))
+        .corner_radius(12)
+        .inner_margin(Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title).size(16.0).color(ACCENT));
+            ui.add_space(2.0);
+            inside(ui);
+        });
+}
+
+/// Popis vlevo, ovládání vpravo.
+fn row(ui: &mut Ui, name: &str, hint: &str, control: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.set_min_height(38.0);
+        let width = (ui.available_width() - 270.0).max(150.0);
+        ui.vertical(|ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 1.0;
+            ui.label(name);
+            if !hint.is_empty() {
+                ui.label(RichText::new(hint).small().color(DIM));
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Center), control);
+    });
+}
+
+/// Řádek s vypínačem. Vrátí, jestli ho uživatel právě přepnul.
+fn toggle(ui: &mut Ui, on: &mut bool, name: &str, hint: &str) -> bool {
+    let mut changed = false;
+    row(ui, name, hint, |ui| {
+        changed = switch(ui, on, name).changed()
+    });
+    changed
+}
+
+fn switch(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
+    let (area, mut response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response.widget_info(|| WidgetInfo::selected(Role::Switch, true, *on, name));
+    let part = ui.ctx().animate_bool(response.id, *on);
+    let fill = HOVER.lerp_to_gamma(ACCENT, part);
+    let edge = if response.hovered() || response.has_focus() {
+        Stroke::new(1.0, TEXT)
+    } else {
+        Stroke::NONE
+    };
+    ui.painter()
+        .rect(area, 11, fill, edge, egui::StrokeKind::Outside);
+    let x = egui::lerp(area.left() + 11.0..=area.right() - 11.0, part);
+    ui.painter()
+        .circle_filled(egui::pos2(x, area.center().y), 8.0, Color32::WHITE);
+    response
+}
+
+fn pick<T: PartialEq + Clone, N: Into<String>>(
+    ui: &mut Ui,
+    id: &str,
+    now: impl Into<String>,
+    choices: impl IntoIterator<Item = (N, T)>,
+    value: &mut T,
+) {
+    ComboBox::from_id_salt(id)
+        .selected_text(now.into())
+        .width(230.0)
+        .show_ui(ui, |ui| {
+            for (name, choice) in choices {
+                ui.selectable_value(value, choice, name.into());
+            }
+        });
+}
+
+/// Jedna promluva. Uživatel vpravo, Jarvis vlevo, poznámky drobně.
+fn bubble(ui: &mut Ui, entry: &Entry) {
+    let mine = matches!(entry.kind, Kind::User | Kind::Phone);
+    if matches!(entry.kind, Kind::Note | Kind::Problem) {
+        let color = if entry.kind == Kind::Note { DIM } else { BAD };
+        ui.add(
+            Label::new(
+                RichText::new(format!("{}  {}", entry.time, entry.text))
+                    .small()
+                    .color(color),
+            )
+            .selectable(true),
+        );
+        return;
+    }
+    let widest = (ui.available_width() * 0.78).max(200.0);
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui
+        .painter()
+        .layout(entry.text.clone(), font, TEXT, widest - 24.0);
+    let width = galley.size().x.ceil() + 1.0;
+    let layout = if mine {
+        Layout::right_to_left(Align::TOP)
+    } else {
+        Layout::left_to_right(Align::TOP)
+    };
+    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+        let space = vec2(ui.available_width(), 0.0);
+        ui.allocate_ui_with_layout(space, layout, |ui| {
+            Frame::new()
+                .fill(if mine { MINE } else { CARD })
+                .corner_radius(12)
+                .inner_margin(Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.set_width(width);
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                        ui.add(Label::new(&entry.text).wrap().selectable(true));
+                    });
+                });
+        });
+        let from = match entry.kind {
+            Kind::Phone => " z telefonu",
+            Kind::Jarvis if entry.by_claude => " Claude",
+            _ => "",
+        };
+        let small = RichText::new(format!("{}{from}", entry.time))
+            .small()
+            .color(DIM);
+        ui.allocate_ui_with_layout(space, layout, |ui| ui.label(small));
+    });
+    ui.add_space(4.0);
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::{games::tests::fake_games, phone::Phones, tools::tests::fake_tools};
+    use tokio::sync::mpsc;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsWindowVisible};
+
+    pub fn fake_parts(name: &str) -> (Parts, mpsc::UnboundedReceiver<Input>) {
+        let (tools, _) = fake_tools(name);
+        let store = tools.db.store();
+        let (games, ..) = fake_games(name, store.clone());
+        let (inputs, received) = mpsc::unbounded_channel();
+        let hud = Hud::off();
+        let parts = Parts {
+            store: store.clone(),
+            spending: Spending::in_memory(),
+            router: Router::new(store.clone(), || false),
+            games,
+            hud: hud.clone(),
+            phone: Server {
+                phones: Phones::default(),
+                store,
+                inputs,
+                hud,
+                hex: Arc::new(crate::hex::Hex::new(None)),
+                voice: None,
+            },
+            tools: Arc::new(tools),
+            feed: Feed::default(),
+            startup: String::new(),
+        };
+        (parts, received)
+    }
+
+    /// Změny se uloží, chybné ne a cizí úprava se nepřepíše.
+    #[test]
+    fn settings_are_stored_when_editing_ends() {
+        let (parts, mut inputs) = fake_parts("okno-nastaveni");
+        let store = parts.store.clone();
+        let mut app = App::new(parts, Arc::default());
+        let ctx = egui::Context::default();
+        app.draft.pauza_sekund = 2.5;
+        app.draft.hlas_jmeno = "F5".into();
+        store.change(|s| s.mesto = "Brno".into()).unwrap();
+        app.store(&ctx);
+        let s = store.get();
+        assert_eq!((s.pauza_sekund, s.mesto.as_str()), (2.5, "Brno"));
+        assert!(matches!(inputs.try_recv(), Ok(Input::TryVoice)));
+        app.draft.klavesa = "Blbost".into();
+        app.store(&ctx);
+        assert!(app.refused.is_some());
+        assert_eq!(store.get().klavesa, "RCtrl");
+        app.draft.klavesa = "F9".into();
+        app.store(&ctx);
+        assert!(app.refused.is_none());
+        assert_eq!(store.get().klavesa, "F9");
+        // Změna odjinud se v okně ukáže.
+        store.change(|s| s.hlas = false).unwrap();
+        app.store(&ctx);
+        assert!(!app.draft.hlas);
+    }
+
+    /// Celé okno se vykreslí mimo obrazovku do složky `JARVIS_OKNO`, bez převzetí klávesnice.
+    #[test]
+    #[ignore = "otevře okno mimo obrazovku"]
+    fn window_is_painted() {
+        let dir = std::path::PathBuf::from(std::env::var("JARVIS_OKNO").unwrap());
+        let (parts, _inputs) = fake_parts("okno-obrazky");
+        let feed = parts.feed.clone();
+        feed.push(Kind::Note, "Claude je připojený (claude-sonnet-5-6).");
+        feed.push(Kind::User, "Kolik je hodin?");
+        feed.answer("Je 14:32.", false, false);
+        feed.push(Kind::Phone, "Připomeň mi večer popelnice");
+        feed.answer("Připomenu dnes v 19:00: popelnice.", false, false);
+        feed.push(Kind::User, "Naplánuj mi třídenní cestu do Itálie autem, nechci řídit víc než pět hodin denně a rád bych viděl moře.");
+        feed.push(Kind::Note, "Předávám Claudovi: delší plánování");
+        feed.answer("První den dojeďte do Villachu, je to asi pět hodin. Druhý den pokračujte do Benátek a odpoledne na pláž v Lidu. Třetí den zbývá Rimini, kde se dá koupat hned u hotelu.", true, false);
+        feed.push(
+            Kind::Problem,
+            "Hex neběží. Zatím můžete psát, hlas se připojí sám.",
+        );
+        feed.push(Kind::User, "Smaž dočasné soubory");
+        feed.answer("Mám spustit příkaz?", true, false);
+        feed.ask(
+            "Mám spustit příkaz?",
+            Some("Remove-Item $env:TEMP\\* -Recurse"),
+            true,
+        );
+        parts.hud.set(State::Confirm, "smazat dočasné soubory");
+        parts
+            .tools
+            .memory
+            .remember("Uživatel má rád kávu bez cukru.", &[])
+            .unwrap();
+        parts.spending.add(4.2);
+        let shared = Arc::new(Shared {
+            quiet: true,
+            ..Shared::default()
+        });
+        let (remote, feed) = (Arc::clone(&shared), feed.clone());
+        let _painter = std::thread::spawn(move || {
+            let ctx = loop {
+                std::thread::sleep(Duration::from_millis(100));
+                if let Some(ctx) = remote.ctx.lock().unwrap().clone() {
+                    break ctx;
+                }
+            };
+            let shot = |name: &str| {
+                let file = dir.join(format!("{name}.png"));
+                std::thread::sleep(Duration::from_millis(700));
+                let (done, wait) = std::sync::mpsc::channel();
+                let picture = move |image: Arc<egui::ColorImage>| {
+                    let _ = done.send(image);
+                };
+                ctx.request_screenshot(picture);
+                ctx.request_repaint();
+                let image = wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                let bytes = image.pixels().iter().flat_map(|p| p.to_array()).collect();
+                let size = tiny_skia::IntSize::from_wh(image.width() as u32, image.height() as u32);
+                let map = tiny_skia::Pixmap::from_vec(bytes, size.unwrap()).unwrap();
+                map.save_png(file).unwrap();
+            };
+            for (tab, name) in [
+                (Tab::Talk, "rozhovor"),
+                (Tab::Settings, "nastaveni"),
+                (Tab::Memory, "pamet"),
+                (Tab::Overview, "prehled"),
+            ] {
+                *remote.wanted.lock().unwrap() = Some(tab);
+                ctx.request_repaint();
+                shot(name);
+            }
+            feed.settled();
+            feed.clear();
+            *remote.wanted.lock().unwrap() = Some(Tab::Talk);
+            shot("prazdne");
+            // Křížek okno jen schová a jde znovu otevřít.
+            let visible = || {
+                std::thread::sleep(Duration::from_millis(400));
+                let title: Vec<u16> = "Jarvis zkouška\0".encode_utf16().collect();
+                // SAFETY: název je ukončený nulou.
+                unsafe {
+                    let window = FindWindowW(std::ptr::null(), title.as_ptr());
+                    !window.is_null() && IsWindowVisible(window) != 0
+                }
+            };
+            let memory = || {
+                let pid = sysinfo::get_current_pid().unwrap();
+                let mut system = sysinfo::System::new().unwrap();
+                system.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+                let me = system.process(pid).unwrap();
+                (me.memory() >> 20, me.accumulated_cpu_time())
+            };
+            assert!(visible());
+            for _ in 0..3 {
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+                ctx.request_repaint();
+                assert!(!visible());
+                *remote.wanted.lock().unwrap() = Some(Tab::Talk);
+                ctx.request_repaint();
+                assert!(visible());
+            }
+            let open = memory();
+            std::thread::sleep(Duration::from_secs(5));
+            println!("otevřené: {open:?} MB a ms, po 5 s {:?}", memory());
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            ctx.request_repaint();
+            assert!(!visible());
+            let hidden = memory();
+            std::thread::sleep(Duration::from_secs(5));
+            println!("schované: {hidden:?}, po 5 s {:?}", memory());
+            std::process::exit(0);
+        });
+        let mut options = options();
+        options.centered = false;
+        options.viewport = options
+            .viewport
+            .with_title("Jarvis zkouška")
+            .with_position([-5000.0, 100.0])
+            .with_active(false)
+            .with_taskbar(false);
+        run(parts, shared, options).unwrap();
+    }
+}

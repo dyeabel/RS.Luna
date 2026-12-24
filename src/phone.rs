@@ -506,7 +506,7 @@ impl Server {
                         Ok(tasks) => running = Some((place, tasks)),
                         Err(e) => {
                             failed = wanted;
-                            eprintln!("! spojení s telefonem: {e:#}");
+                            crate::problem!("spojení s telefonem: {e:#}");
                             self.hud
                                 .set(State::Error, "Spojení s telefonem nejde zapnout");
                         }
@@ -709,13 +709,13 @@ async fn pair(Shared(server): Shared<Server>, Json(asked): Json<Pair>) -> Respon
                 .set(State::Done, &format!("Spárován telefon {name}"));
             #[cfg(all(windows, not(test)))]
             crate::tray::notify(&format!(
-                "Spárován telefon {name}. Odebrat ho můžete v nabídce Jarvise."
+                "Spárován telefon {name}. Odebrat ho můžete v okně Jarvise."
             ));
             Json(json!({ "klic": key })).into_response()
         }
         Ok(None) => refuse(StatusCode::FORBIDDEN, "kód neplatí, ukažte si nový"),
         Err(e) => {
-            eprintln!("! párování telefonu: {e:#}");
+            crate::problem!("párování telefonu: {e:#}");
             refuse(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "telefon se nepodařilo uložit",

@@ -1,0 +1,217 @@
+//! Co se děje, pro okno Jarvise: rozhovor, poznámky, chyby a čekající otázka.
+//! Je jen v paměti, trvalý záznam vede [`crate::db`].
+
+use std::{
+    collections::VecDeque,
+    sync::{Arc, LazyLock, Mutex, MutexGuard},
+};
+
+use crate::clock::Now;
+
+const MOST: usize = 500;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    User,
+    /// Uživatel z telefonu.
+    Phone,
+    Jarvis,
+    Note,
+    Problem,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub kind: Kind,
+    pub text: String,
+    pub time: String,
+    /// Odpovídal Claude?
+    pub by_claude: bool,
+}
+
+/// Otázka na svolení, kterou jde potvrdit i tlačítkem.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Question {
+    pub id: u64,
+    pub text: String,
+    /// Přesné znění příkazu.
+    pub detail: Option<String>,
+    /// Hlasem na ni nestačí „ano“.
+    pub firm: bool,
+}
+
+#[derive(Default)]
+struct Inner {
+    entries: VecDeque<Entry>,
+    /// Kolik záznamů celkem přibylo, i těch už zahozených.
+    count: usize,
+    /// Od kterého záznamu trvá anonymní režim.
+    private: Option<usize>,
+    question: Option<Question>,
+    questions: u64,
+}
+
+#[derive(Clone, Default)]
+pub struct Feed(Arc<Mutex<Inner>>);
+
+static SHARED: LazyLock<Feed> = LazyLock::new(Feed::default);
+
+/// Záznam, do kterého píší všechny části programu.
+pub fn shared() -> Feed {
+    SHARED.clone()
+}
+
+impl Feed {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.0.lock().unwrap()
+    }
+
+    pub fn push(&self, kind: Kind, text: &str) {
+        self.add(kind, text, false);
+    }
+
+    fn add(&self, kind: Kind, text: &str, by_claude: bool) {
+        let mut inner = self.lock();
+        let text = text.trim();
+        // Stejná chyba se umí opakovat každou vteřinu.
+        let again = kind == Kind::Problem
+            && inner
+                .entries
+                .back()
+                .is_some_and(|e| e.kind == kind && e.text == text);
+        if text.is_empty() || again {
+            return;
+        }
+        inner.entries.push_back(Entry {
+            kind,
+            text: text.into(),
+            time: Now::local().time(),
+            by_claude,
+        });
+        inner.count += 1;
+        if inner.entries.len() > MOST {
+            inner.entries.pop_front();
+        }
+    }
+
+    /// Věta Jarvise. `follows` znamená, že pokračuje v rozdělané odpovědi.
+    pub fn answer(&self, text: &str, by_claude: bool, follows: bool) {
+        if follows
+            && let Some(last) = self.lock().entries.back_mut()
+            && last.kind == Kind::Jarvis
+        {
+            last.text = format!("{} {}", last.text, text.trim());
+            return;
+        }
+        self.add(Kind::Jarvis, text, by_claude);
+    }
+
+    pub fn entries(&self) -> Vec<Entry> {
+        self.lock().entries.iter().cloned().collect()
+    }
+
+    pub fn clear(&self) {
+        self.lock().entries.clear();
+    }
+
+    /// Začal anonymní režim.
+    pub fn hide_from_now(&self) {
+        let mut inner = self.lock();
+        inner.private = Some(inner.count);
+    }
+
+    /// Anonymní režim skončil, co v něm zaznělo, zmizí.
+    pub fn forget_hidden(&self) {
+        let mut inner = self.lock();
+        if let Some(from) = inner.private.take() {
+            let hidden = inner.count - from;
+            let keep = inner.entries.len().saturating_sub(hidden);
+            inner.entries.truncate(keep);
+        }
+    }
+
+    pub fn ask(&self, text: &str, detail: Option<&str>, firm: bool) {
+        let mut inner = self.lock();
+        inner.questions += 1;
+        inner.question = Some(Question {
+            id: inner.questions,
+            text: text.into(),
+            detail: detail.map(Into::into),
+            firm,
+        });
+    }
+
+    pub fn question(&self) -> Option<Question> {
+        self.lock().question.clone()
+    }
+
+    /// Otázka už neplatí, ať k ní okno nenabízí tlačítka.
+    pub fn settled(&self) {
+        self.lock().question = None;
+    }
+}
+
+/// Chyba do konzole i do okna.
+#[macro_export]
+macro_rules! problem {
+    ($($part:tt)*) => {{
+        let text = format!($($part)*);
+        eprintln!("! {text}");
+        $crate::feed::shared().push($crate::feed::Kind::Problem, &text);
+    }};
+}
+
+/// Poznámka do konzole i do okna.
+#[macro_export]
+macro_rules! note {
+    ($($part:tt)*) => {{
+        let text = format!($($part)*);
+        println!("{text}");
+        $crate::feed::shared().push($crate::feed::Kind::Note, &text);
+    }};
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(feed: &Feed) -> Vec<String> {
+        feed.entries().into_iter().map(|e| e.text).collect()
+    }
+
+    #[test]
+    fn sentences_join_and_private_talk_disappears() {
+        let feed = Feed::default();
+        feed.push(Kind::User, "Ahoj");
+        feed.answer("Dobrý den.", false, false);
+        feed.answer("Co potřebujete?", false, true);
+        feed.push(Kind::Problem, "nejde to");
+        feed.push(Kind::Problem, "nejde to");
+        let before = ["Ahoj", "Dobrý den. Co potřebujete?", "nejde to"];
+        assert_eq!(texts(&feed), before);
+        feed.hide_from_now();
+        feed.push(Kind::User, "tajné");
+        feed.answer("Nikomu to neřeknu.", true, false);
+        feed.forget_hidden();
+        assert_eq!(texts(&feed), before);
+        // Bez anonymního režimu není co zapomínat.
+        feed.forget_hidden();
+        assert_eq!(texts(&feed), before);
+    }
+
+    #[test]
+    fn old_entries_are_dropped_even_in_private() {
+        let feed = Feed::default();
+        for i in 0..MOST - 1 {
+            feed.push(Kind::Note, &i.to_string());
+        }
+        feed.hide_from_now();
+        for _ in 0..10 {
+            feed.push(Kind::User, "tajné");
+        }
+        assert_eq!(feed.entries().len(), MOST);
+        feed.forget_hidden();
+        assert!(!texts(&feed).contains(&"tajné".to_string()));
+        assert_eq!(feed.entries().len(), MOST - 10);
+    }
+}

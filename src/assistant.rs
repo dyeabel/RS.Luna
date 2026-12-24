@@ -19,6 +19,7 @@ use crate::{
     clipboard::{self, Job, Outcome},
     clock::Now,
     db,
+    feed::{Feed, Kind},
     games::{Games, Reply},
     guard,
     hex::{Hex, Voice, listen},
@@ -50,6 +51,13 @@ pub enum Input {
     Phone(Line, Order),
     NewConversation,
     Anonymous(bool),
+    /// Tlačítko v okně pod otázkou s tímto číslem.
+    Answer {
+        question: u64,
+        yes: bool,
+    },
+    /// Přestat mluvit i pracovat.
+    Stop,
     /// Uživatel změnil hlas a chce ho slyšet.
     TryVoice,
     /// Konec vstupu: nejdřív se dokončí rozdělaná odpověď.
@@ -91,6 +99,8 @@ pub struct Assistant {
     /// Na co se uživatel ptal v této odpovědi a jestli ji dává Claude.
     asked: String,
     by_claude: bool,
+    /// Co ukazuje okno Jarvise.
+    pub feed: Feed,
     /// Udělal už Claude v této odpovědi něco?
     acted: bool,
     cut_short: Option<CutShort>,
@@ -181,6 +191,7 @@ impl Assistant {
             said: String::new(),
             asked: String::new(),
             by_claude: false,
+            feed: Feed::default(),
             acted: false,
             cut_short: None,
             silenced: false,
@@ -235,6 +246,7 @@ impl Assistant {
                         if !self.store.is_anonymous() {
                             println!("Vy: {text}");
                         }
+                        self.feed.push(Kind::User, &text);
                         self.switch_to(None).await;
                         if let Some(text) = self.continued(text, follows) {
                             self.hear(&text).await;
@@ -243,6 +255,7 @@ impl Assistant {
                     Some(Input::Voice(Voice::Silence)) => self.settle(),
                     Some(Input::Voice(Voice::Failed(e))) => self.fail(&e),
                     Some(Input::Line(text)) => {
+                        self.feed.push(Kind::User, &text);
                         self.switch_to(None).await;
                         self.hear(&text).await;
                     }
@@ -254,6 +267,11 @@ impl Assistant {
                         self.switch_to(None).await;
                         self.anonymous(on).await;
                     }
+                    Some(Input::Answer { question, yes }) => self.on_answer(question, yes).await,
+                    Some(Input::Stop) => {
+                        self.switch_to(None).await;
+                        self.stop().await;
+                    }
                     // Rozdělanou odpověď ukázka nepřeruší.
                     Some(Input::TryVoice) => self.speak_here("Dobrý den. Takhle teď budu znít."),
                     Some(Input::Quit) => return Ok(()),
@@ -262,8 +280,11 @@ impl Assistant {
                 // Dokud uživatel mluví, nic se neřekne ani neudělá. Třeba větu ještě dokončí.
                 Some(event) = self.answers.recv(), if !self.ear.is_user_talking() => match event {
                     Event::Sentence(text) => {
+                        println!("Jarvis: {text}");
+                        let follows = !self.said.is_empty();
+                        self.feed.answer(&text, self.by_claude, follows);
                         self.said += &format!("{text} ");
-                        self.say(&text);
+                        self.speak(&text);
                     }
                     Event::AskingClaude => {
                         self.by_claude = true;
@@ -336,6 +357,26 @@ impl Assistant {
         }
     }
 
+    /// Tlačítko platí jen pro otázku, pod kterou v okně bylo.
+    async fn on_answer(&mut self, question: u64, yes: bool) {
+        let open = self.waiting.is_some() || self.game_question.is_some();
+        let same = self.feed.question().is_some_and(|q| q.id == question);
+        if open && same && self.phone.is_none() {
+            self.feed.settled();
+            self.feed.push(Kind::User, if yes { "Ano" } else { "Ne" });
+            self.hear(if yes { "potvrzuji" } else { "ne" }).await;
+        }
+    }
+
+    async fn stop(&mut self) {
+        if let Some(speaker) = &self.speaker {
+            speaker.stop();
+        }
+        self.cancel_turn().await;
+        self.tools.cancel_power();
+        self.hud.set(State::Idle, "");
+    }
+
     async fn on_phone(&mut self, line: Line, order: Order) {
         match order {
             Order::Text(text) => {
@@ -345,6 +386,7 @@ impl Assistant {
                 if !self.store.is_anonymous() {
                     println!("Telefon: {text}");
                 }
+                self.feed.push(Kind::Phone, &text);
                 self.hear(&text).await;
             }
             // Tlačítko platí jen pro otázku, pod kterou na telefonu bylo.
@@ -372,6 +414,9 @@ impl Assistant {
 
     /// Telefon vidí totéž co ukazatel, ale jen u vlastních povelů.
     fn tell_phone(&self) {
+        if self.phone.is_some() || self.waiting.is_none() && self.game_question.is_none() {
+            self.feed.settled();
+        }
         let Some(phone) = &self.phone else { return };
         if self.waiting.is_none() && self.game_question.is_none() {
             phone.settled();
@@ -395,6 +440,7 @@ impl Assistant {
         if let Some(text) = self.alerts.check(Instant::now(), &alerts::status(), quiet) {
             self.tools.db.record("Jarvis", &text);
             println!("Jarvis: {text}");
+            self.feed.answer(&text, false, false);
             self.speak_here(&text);
             self.hud.set(State::Done, &text);
         }
@@ -478,6 +524,7 @@ impl Assistant {
                     self.tools.db.record("Jarvis", &notice);
                 }
                 println!("Jarvis: {notice}");
+                self.feed.answer(&notice, false, false);
                 self.speak_here(&notice);
                 if !hidden {
                     self.phones.notice(&notice);
@@ -528,13 +575,13 @@ impl Assistant {
             match done.await {
                 Ok(Ok(Some(facts))) => {
                     for fact in facts {
-                        println!("Zapamatoval jsem si: {fact}");
+                        crate::note!("Zapamatoval jsem si: {fact}");
                         self.tools.db.record("učení", &fact);
                     }
                 }
                 Ok(Ok(None)) => self.look_back_at = Some(Instant::now() + RETRY),
-                Ok(Err(e)) => eprintln!("! ohlédnutí: {e:#}"),
-                Err(e) => eprintln!("! ohlédnutí: {e}"),
+                Ok(Err(e)) => crate::problem!("ohlédnutí: {e:#}"),
+                Err(e) => crate::problem!("ohlédnutí: {e}"),
             }
         }
         let due = self.look_back_at.is_some_and(|at| at < Instant::now());
@@ -788,7 +835,7 @@ impl Assistant {
                 .map(|e| (e.question.clone(), e.answer.clone()))
                 .collect(),
             facts: self.tools.memory.relevant(&text).unwrap_or_else(|e| {
-                eprintln!("! paměť: {e:#}");
+                crate::problem!("paměť: {e:#}");
                 Vec::new()
             }),
             examples: self.tools.learned.similar(&text),
@@ -830,8 +877,8 @@ impl Assistant {
                             return Ok(());
                         }
                         Ok(Ok(None)) => {}
-                        Ok(Err(e)) => eprintln!("! {e:#}"),
-                        Err(e) => eprintln!("! {e}"),
+                        Ok(Err(e)) => crate::problem!("{e:#}"),
+                        Err(e) => crate::problem!("{e}"),
                     }
                     // Místní model by si minulost vymyslel.
                     Err("potřebuje projít záznam")
@@ -852,7 +899,7 @@ impl Assistant {
                     Err(why) => why,
                 }
             };
-            println!("→ Claude: {why}");
+            crate::note!("Předávám Claudovi: {why}");
             tools.db.record(db::HANDOFF, &format!("{why}: {text}"));
             let refusal = match brain {
                 Some(_) if over_limit => Event::Refused {
@@ -881,7 +928,7 @@ impl Assistant {
         self.hud.source("hra");
         match reply {
             Reply::Pressed(name) => {
-                println!("Hra: {name}");
+                crate::note!("Hra: {name}");
                 self.tools.db.record("hra", &name);
                 self.hud.set(State::Done, &name);
             }
@@ -966,7 +1013,7 @@ impl Assistant {
                 && let Ok(app) = self.tools.find_app(&meant)
                 && let Err(e) = self.tools.learned.nickname(&said, &app.name)
             {
-                eprintln!("! {e:#}");
+                crate::problem!("{e:#}");
             }
             format!("{verb} {meant}")
         };
@@ -983,7 +1030,7 @@ impl Assistant {
         if self.store.get().uceni
             && let Err(e) = forgotten.and_then(|_| self.tools.learned.doubt(question))
         {
-            eprintln!("! {e:#}");
+            crate::problem!("{e:#}");
         }
     }
 
@@ -994,7 +1041,7 @@ impl Assistant {
             && !learned::refers_back(&asked)
             && let Ok(true) = self.tools.learned.teach(&asked, actions.clone())
         {
-            println!("Naučil jsem se: {asked}");
+            crate::note!("Naučil jsem se: {asked}");
         }
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
@@ -1117,6 +1164,7 @@ impl Assistant {
         self.cancel_turn().await;
         if on {
             self.store.set_anonymous(true);
+            self.feed.hide_from_now();
             self.finish(
                 "Anonymní režim je zapnutý. Co řeknete, si neuložím. \
                  Těžší otázky dál posílám Claudovi.",
@@ -1125,6 +1173,7 @@ impl Assistant {
             self.forget_conversation().await;
             self.tools.forget_last_app();
             self.store.set_anonymous(false);
+            self.feed.forget_hidden();
             self.finish("Anonymní režim je vypnutý. Co v něm zaznělo, jsem zapomněl.");
         }
     }
@@ -1145,14 +1194,19 @@ impl Assistant {
 
     fn ask(&self, question: &str, detail: Option<&str>, firm: bool) {
         println!("Jarvis: {question}");
+        self.feed.answer(question, self.by_claude, false);
         match &self.phone {
             Some(phone) => phone.ask(question, detail, firm),
-            None => self.speak_here(question),
+            None => {
+                self.feed.ask(question, detail, firm);
+                self.speak_here(question);
+            }
         }
     }
 
     fn say(&self, text: &str) {
         println!("Jarvis: {text}");
+        self.feed.answer(text, self.by_claude, false);
         self.speak(text);
     }
 
@@ -1187,6 +1241,7 @@ impl Assistant {
 
     fn fail(&self, text: &str) {
         println!("! {text}");
+        self.feed.push(Kind::Problem, text);
         self.tools.db.record("chyba", text);
         self.hud.set(State::Error, text);
     }
@@ -1679,6 +1734,7 @@ mod tests {
         pressed: Log,
         input: mpsc::UnboundedSender<Input>,
         ear: Ear,
+        feed: Feed,
         running: JoinHandle<Result<()>>,
     }
 
@@ -1726,6 +1782,7 @@ mod tests {
             pressed,
             input,
             ear: assistant.ear.clone(),
+            feed: assistant.feed.clone(),
             running: tokio::spawn(assistant.run(inputs)),
         }
     }
@@ -2431,6 +2488,31 @@ mod tests {
             let done = s.fake.0.lock().unwrap().clone();
             assert_eq!(done == ["close Spotify"], closes, "{reply}: {done:?}");
             assert!(s.api.requests().is_empty());
+            s.end().await;
+        }
+    }
+
+    /// Tlačítko v okně platí jen pro otázku, pod kterou bylo.
+    #[tokio::test]
+    async fn button_answers_only_its_own_question() {
+        for (name, late, yes, closes) in [
+            ("tlacitko-ano", false, true, true),
+            ("tlacitko-ne", false, false, false),
+            ("tlacitko-pozde", true, true, false),
+        ] {
+            let s = start(name);
+            s.say("dobře, tak zavři Spotify");
+            s.wait_for(State::Confirm).await;
+            let asked = s.feed.question().unwrap();
+            assert_eq!(asked.text, "Mám ukončit Spotify?");
+            let question = if late { asked.id - 1 } else { asked.id };
+            let _ = s.input.send(Input::Answer { question, yes });
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let done = s.fake.0.lock().unwrap().clone();
+            assert_eq!(done == ["close Spotify"], closes, "{name}: {done:?}");
+            assert_eq!(s.feed.question().is_some(), late, "{name}");
+            // Otevřená otázka by konec zdržela.
+            let _ = s.input.send(Input::Stop);
             s.end().await;
         }
     }

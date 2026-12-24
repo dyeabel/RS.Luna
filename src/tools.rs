@@ -1192,7 +1192,7 @@ impl Tools {
             Action::Uninstall(name) => {
                 match self.device.programs() {
                     Ok(programs) => *self.programs.lock().unwrap() = programs,
-                    Err(e) => eprintln!("! {e:#}"),
+                    Err(e) => crate::problem!("{e:#}"),
                 }
                 self.find_program(name).ok()
             }

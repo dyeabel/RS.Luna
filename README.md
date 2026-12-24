@@ -39,6 +39,13 @@ Potřebujete Windows 11, [Rust](https://rustup.rs) a mikrofon.
    cargo run --release -- asistent
    ```
 
+   Otevře se okno, kde můžete i psát a všechno nastavit. Příště stačí dvojklik na
+   `target\release\jarvis.exe`, poběží bez konzole.
+
+<p align="center">
+  <img src="assets/okno.png" alt="Okno Jarvise: rozhovor, otázka na svolení s tlačítky a pole pro psaní." width="80%">
+</p>
+
 Volně řečeným povelům a otázkám rozumí až s [místním modelem](docs/instalace.md#místní-model),
 přirozeně mluví s [hlasem Supertonic](docs/instalace.md#hlas). Obojí je zdarma.
 
@@ -59,7 +66,7 @@ flowchart LR
 - **O tom, co se smí, rozhoduje program, ne model.** Rizikové věci čekají na vaše „ano“,
   vypnutí počítače, platba nebo mazání až na slovo „potvrzuji“.
 - **Zvuk počítač neopouští.** Claude dostane text a obsah okna uvidí, jen když mu to dovolíte.
-- **Útrata má strop.** Měsíční limit pro Clauda nastavíte v ikoně u hodin, výchozí je 20 $.
+- **Útrata má strop.** Měsíční limit pro Clauda nastavíte v okně Jarvise, výchozí je 20 $.
 
 ## Dokumentace
 

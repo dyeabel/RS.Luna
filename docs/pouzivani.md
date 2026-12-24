@@ -13,22 +13,36 @@ počítači. Věta mimo rozhovor se hned zahodí, nikam se neposílá ani neukl�
   ticha, slovy „dost“, „stačí“ nebo „to je vše“, nejpozději 10 minut po
   posledním oslovení. Že trvá, ukazuje jasný zelený kroužek v rohu.
 - **V rozhovoru bere cokoli, co mikrofon zachytí**, i řeč jiných lidí nebo
-  televizi. Dobu ticha změníte nebo rozhovor vypnete v nabídce ikony
+  televizi. Dobu ticha změníte nebo rozhovor vypnete v nastavení
   (`rozhovor_sekund`). Ve hře s profilem je oslovení potřeba vždy.
 - **Mluvit můžete i s pauzami.** Po delší větě Jarvis sekundu počká, po nedokončené („najdi mi
-  recept na…“) ještě déle. Jasný povel a otázka nečekají. Dobu změníte v nabídce ikony
+  recept na…“) ještě déle. Jasný povel a otázka nečekají. Dobu změníte v nastavení
   (`pauza_sekund`). Když budete pokračovat, až když přemýšlí, spojí to s předchozí větou.
 - **Do řeči mu skočit můžete.** Jakmile v rozhovoru promluvíte, zmlkne a poslouchá.
   „Počkej“ nebo „stop“ ho jen umlčí. Když nic nechcete a třeba zakašlete, větu dořekne.
   Se sluchátky to jde vždy. Hlasité reproduktory vás ale přehluší, pak ho přerušíte
   klávesou. Do otázky, jestli smí něco udělat, mu bez oslovení skočit nejde.
 - Na otázku Jarvise stačí odpovědět bez oslovení (u potvrzení do 30 s).
-- Poslech vypnete v nabídce ikony nebo přes
+- Poslech vypnete v nastavení nebo přes
   `poslouchat_osloveni = false`. Mikrofon se tím uvolní a zůstane klávesa.
 - Jméno zní nejlépe na začátku věty. „Hej Jarvisi“ a jméno na konci fungují
   o něco hůř.
 - Co by slyšel v nahrávce, ukáže `cargo run --release -- usi soubor.wav`
   (WAV, 16 bitů, mono).
+
+## Okno Jarvise
+
+Otevře se po spuštění a kliknutím na ikonu u hodin. Křížek ho jen schová, Jarvis běží dál.
+Úplně ho ukončíte tlačítkem **Ukončit Jarvise**.
+
+- **Rozhovor** ukazuje, co jste řekl a co Jarvis odpověděl, kdy to předal Claudovi a co se
+  nepovedlo. Dole můžete psát, šipka nahoru vrátí předchozí větu. Otázku na svolení potvrdíte
+  i tlačítkem. Texty jdou označit a zkopírovat. Po ukončení Jarvise se výpis smaže.
+- **Nastavení** má všechny volby, změny platí hned.
+- **Paměť** ukazuje, co o vás Jarvis ví. Co nemá vědět, tam zapomene.
+- **Přehled** má útratu za Clauda, stav místního modelu, připomínky a telefon.
+
+Psaní funguje, i když Hex neběží. Povely pro obrazovku platí pro okno pod Jarvisem.
 
 ## Jak poznáte, že funguje
 
@@ -122,7 +136,7 @@ pracovní den v sedm“. Když čas chybí, zeptá se. Čas počítá program, n
 - Připomínky i časovače přežijí restart. Co mezitím prošlo, ohlásí Jarvis po
   spuštění. **Vypnutý nebo uspaný počítač neprobudí.**
 - Ohlášená připomínka zůstane i v oznámeních Windows.
-- Aby Jarvis po restartu běžel, zapněte v nabídce ikony **„Spouštět po
+- Aby Jarvis po restartu běžel, zapněte v nastavení **„Spouštět po
   přihlášení do Windows“**. Poběží bez okna, chyby zapisuje do `data/jarvis.log`.
 
 ## Povaha, návaznost a vlastní upozornění

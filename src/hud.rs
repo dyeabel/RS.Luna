@@ -30,7 +30,7 @@ pub enum State {
 }
 
 impl State {
-    fn color(self) -> (u8, u8, u8) {
+    pub fn color(self) -> (u8, u8, u8) {
         match self {
             Self::Idle | Self::Speaking => (90, 200, 250),
             Self::Listening | Self::Open => (80, 230, 150),
@@ -42,7 +42,7 @@ impl State {
     }
 
     /// Stav je poznat i bez barev, podle slova.
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Idle => "",
             Self::Open => "Poslouchám dál",
@@ -106,7 +106,7 @@ impl Hud {
             let shown = Arc::clone(&hud.0);
             std::thread::spawn(move || {
                 if let Err(e) = window::run(&shown, &store) {
-                    eprintln!("! HUD: {e:#}");
+                    crate::problem!("HUD: {e:#}");
                 }
             });
         }
@@ -504,7 +504,7 @@ pub fn show_code(modules: Vec<bool>, size: usize, open: impl Fn() -> bool + Send
     #[cfg(windows)]
     std::thread::spawn(move || {
         if let Err(e) = window::show(&image, open) {
-            eprintln!("! QR kód: {e:#}");
+            crate::problem!("QR kód: {e:#}");
         }
     });
     #[cfg(not(windows))]

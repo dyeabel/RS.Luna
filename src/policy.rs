@@ -283,6 +283,12 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         Action::LookAtClipboard => {
             Rule::Ask("Kvůli tomu pošlu Claudovi obrázek ze schránky. Můžu?".into())
         }
+        // Místo a znění otázky zná jen [`crate::terminal::consent`].
+        Action::Terminal { .. } => Rule::Firm("Pozor, spustím příkaz v terminálu.".into()),
+        Action::StopTerminal => Rule::Ask("Mám zastavit, co běží v terminálu?".into()),
+        Action::ReadTerminal => {
+            Rule::Ask("Kvůli tomu ukážu Claudovi, co je v terminálu. Můžu?".into())
+        }
         // Vložený text by se v příkazové řádce mohl spustit.
         Action::Copy(_) => ask_if(untrusted, "Mám výsledek dát do schránky?".into()),
         Action::AddTask(text) => ask_if(untrusted, format!("Mám přidat úkol: {text}?")),

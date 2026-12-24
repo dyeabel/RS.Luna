@@ -9,6 +9,7 @@ use crate::{
     dialog::{Dialog, Reply},
     screen::{Element, View},
     sight::{Frame, Picture, Shot},
+    terminal,
     tools::{MediaKey, PageKey, Place, Power, Screen, Volume},
 };
 
@@ -62,6 +63,12 @@ pub trait Device: Send + Sync {
     /// Ukončí aplikaci natvrdo, neuložená práce se ztratí.
     fn kill_app(&self, name: &str) -> Result<Closed>;
     fn shell(&self, command: &str) -> Result<String>;
+    /// Kam by teď šel příkaz pro terminál.
+    fn terminal(&self) -> terminal::Place;
+    fn run_in_terminal(&self, place: terminal::Place, command: &str) -> Result<terminal::Done>;
+    /// Konec textu v terminálu, bez hesel a klíčů.
+    fn read_terminal(&self, most: usize) -> Result<String>;
+    fn stop_terminal(&self, place: terminal::Place) -> Result<()>;
 }
 
 #[cfg(windows)]
@@ -345,6 +352,22 @@ mod win {
 
         fn shell(&self, command: &str) -> Result<String> {
             crate::shell::run(command)
+        }
+
+        fn terminal(&self) -> terminal::Place {
+            terminal::place()
+        }
+
+        fn run_in_terminal(&self, place: terminal::Place, command: &str) -> Result<terminal::Done> {
+            terminal::run(place, command)
+        }
+
+        fn read_terminal(&self, most: usize) -> Result<String> {
+            terminal::read(most)
+        }
+
+        fn stop_terminal(&self, place: terminal::Place) -> Result<()> {
+            terminal::stop(place)
         }
 
         fn beep(&self) {

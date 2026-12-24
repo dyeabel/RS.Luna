@@ -381,8 +381,15 @@ impl Router {
     /// Odpoví na otázku k obrázku. `None`, když na to místní model nestačí.
     ///
     /// `page` je text okna, pokud ho jde přečíst. Písmena z něj jsou přesnější než ze snímku.
-    pub async fn see(&self, picture: &Picture, page: &str, question: &str) -> Option<String> {
-        if self.0.store.get().mistni_model_obraz.is_empty() {
+    pub async fn see(
+        &self,
+        picture: Option<&Picture>,
+        page: &str,
+        question: &str,
+    ) -> Option<String> {
+        // Bez doplňku na obrázky zbývá text okna, pokud nějaký je.
+        let picture = picture.filter(|_| !self.0.store.get().mistni_model_obraz.is_empty());
+        if picture.is_none() && page.trim().is_empty() {
             return None;
         }
         self.wake();
@@ -396,14 +403,16 @@ impl Router {
             order += &format!("Text okna:\n<text>\n{page}\n</text>\n\n");
         }
         order += question;
-        let url = format!("data:image/png;base64,{}", sight::base64(&picture.png));
+        let mut content = Vec::new();
+        if let Some(picture) = picture {
+            let url = format!("data:image/png;base64,{}", sight::base64(&picture.png));
+            content.push(json!({ "type": "image_url", "image_url": { "url": url } }));
+        }
+        content.push(json!({ "type": "text", "text": order }));
         let body = json!({
             "messages": [
                 { "role": "system", "content": system },
-                { "role": "user", "content": [
-                    { "type": "image_url", "image_url": { "url": url } },
-                    { "type": "text", "text": order },
-                ] },
+                { "role": "user", "content": content },
             ],
             "temperature": 0,
             "max_tokens": 300,

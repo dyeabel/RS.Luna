@@ -243,7 +243,7 @@ impl Brain {
             self.untrusted |= reply.content.iter().any(|b| {
                 b.kind() == "server_tool_use"
                     || matches!(b, BetaContentBlock::ToolUse(t)
-                        if ["search_history", "read_screen", "read_clipboard", "look_at_screen", "look_at_clipboard"].contains(&t.name.as_str()))
+                        if ["search_history", "read_screen", "read_clipboard", "look_at_screen", "look_at_clipboard", "read_terminal", "run_in_terminal"].contains(&t.name.as_str()))
             });
             if reply
                 .tool_uses()
@@ -449,7 +449,7 @@ impl Brain {
             Err(_) => return (call.error_result("nástroj selhal"), None),
         };
         let mut shown = None;
-        if let Action::Command { command, .. } = &action {
+        if let Action::Command { command, .. } | Action::Terminal { command, .. } = &action {
             // Otázka zní lidsky, přesné znění je v oznámení Windows a v záznamu. Oznámení
             // si Windows pamatují, v anonymním režimu je proto jen na ukazateli.
             self.tools.db.record("návrh Clauda", command);

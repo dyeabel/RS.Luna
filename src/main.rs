@@ -162,7 +162,16 @@ fn main() -> Result<()> {
                         .and_then(|l| l.split_once(" | "))
                     {
                         let picture = jarvis::sight::decode(&std::fs::read(file)?)?;
-                        println!("{line}\t{:?}", router.see(&picture, "", asked).await);
+                        println!("{line}\t{:?}", router.see(Some(&picture), "", asked).await);
+                        continue;
+                    }
+                    // „okno: C:\\cesta.txt | otázka“ odpoví podle textu okna.
+                    if let Some((file, asked)) = line
+                        .strip_prefix("okno: ")
+                        .and_then(|l| l.split_once(" | "))
+                    {
+                        let text = std::fs::read_to_string(file)?;
+                        println!("{line}\t{:?}", router.see(None, &text, asked).await);
                         continue;
                     }
                     if db::is_recall(&line) {

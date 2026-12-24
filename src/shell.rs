@@ -92,8 +92,21 @@ pub fn is_destructive(command: &str) -> bool {
                     | "msiexec"
                     | "out-file"
                     | "cmd"
+                    | "sudo"
+                    | "dd"
+                    | "chmod"
+                    | "chown"
+                    | "remove"
+                    | "uninstall"
+                    | "delete"
+                    | "drop"
+                    | "prune"
+                    | "clean"
+                    | "push"
+                    | "reset"
             )
     }) || text.contains('>')
+        || text.contains("mkfs")
 }
 
 /// Spustí příkaz bez okna a bez práv správce a vrátí, co vypsal.

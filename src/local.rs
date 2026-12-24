@@ -1,5 +1,6 @@
 //! Jednoduché povely, které se vyřídí hned na tomto počítači bez modelu.
 
+use crate::terminal::Said;
 use crate::{
     clock::Now,
     dialog,
@@ -55,6 +56,18 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         || crate::guard::for_claude(text).is_some_and(|q| q.is_empty())
     {
         return Some(Local::AskClaude);
+    }
+    match crate::terminal::said(text) {
+        Some(Said::Run(command)) if crate::terminal::check(&command).is_ok() => {
+            return Some(Local::Do(Action::Terminal {
+                command,
+                purpose: None,
+            }));
+        }
+        Some(Said::Stop) => return Some(Local::Do(Action::StopTerminal)),
+        // Příkaz připraví Claude, obsah okna místní model. Vyřídí to až `decide`.
+        Some(_) => return None,
+        None => {}
     }
     if any(&["nová konverzace", "nový rozhovor", "začni znovu"]) {
         return Some(Local::NewConversation);

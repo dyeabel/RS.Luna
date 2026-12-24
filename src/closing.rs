@@ -101,6 +101,12 @@ fn all_windows() -> Vec<Window> {
     list
 }
 
+/// Okno přesně s tímhle názvem.
+pub fn window_titled(title: &str) -> Option<isize> {
+    let window = windows().into_iter().find(|w| w.title == title)?;
+    Some(window.handle as isize)
+}
+
 fn processes() -> Result<Vec<Process>> {
     let mut system = System::new()?;
     system.refresh_processes_specifics(

@@ -12,11 +12,12 @@ use windows::{
         System::Variant::VARIANT,
         UI::Accessibility::{
             CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
-            IUIAutomationScrollItemPattern, IUIAutomationValuePattern, TreeScope_Subtree,
-            UIA_BoundingRectanglePropertyId, UIA_CONTROLTYPE_ID, UIA_ControlTypePropertyId,
-            UIA_DocumentControlTypeId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
-            UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_NamePropertyId,
-            UIA_ScrollItemPatternId, UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId,
+            IUIAutomationScrollItemPattern, IUIAutomationTextPattern, IUIAutomationValuePattern,
+            TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_CONTROLTYPE_ID,
+            UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_InvokePatternId,
+            UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
+            UIA_IsTextPatternAvailablePropertyId, UIA_NamePropertyId, UIA_ScrollItemPatternId,
+            UIA_TextPatternId, UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId,
             UIA_ValueValuePropertyId,
         },
     },
@@ -33,8 +34,9 @@ use windows_sys::{
                 MOUSEINPUT, SendInput, VK_CONTROL,
             },
             WindowsAndMessaging::{
-                EnumChildWindows, GA_ROOTOWNER, GetAncestor, GetForegroundWindow, GetWindowRect,
-                GetWindowThreadProcessId, SetCursorPos, WindowFromPoint,
+                EnumChildWindows, GA_ROOTOWNER, GetAncestor, GetClassNameW, GetForegroundWindow,
+                GetWindowRect, GetWindowThreadProcessId, PostMessageW, SetCursorPos, WM_CHAR,
+                WindowFromPoint,
             },
         },
     },
@@ -520,6 +522,13 @@ pub fn write(field: Option<(&View, usize)>, text: &str) -> Result<()> {
         !crate::screen::is_private_field(&focused),
         "hesla a platební údaje nevyplňuji"
     );
+    // Konec řádku by mohl zprávu rovnou odeslat.
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    type_text(&text, || Ok(()))
+}
+
+/// Napíše znaky. Před každou částí se zeptá, jestli může pokračovat.
+fn type_text(text: &str, may: impl Fn() -> Result<()>) -> Result<()> {
     let key = |unit: u16, flags: u32| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -532,9 +541,8 @@ pub fn write(field: Option<(&View, usize)>, text: &str) -> Result<()> {
             },
         },
     };
-    // Konec řádku by mohl zprávu rovnou odeslat.
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     for part in text.encode_utf16().collect::<Vec<_>>().chunks(20) {
+        may()?;
         let keys: Vec<INPUT> = part
             .iter()
             .flat_map(|u| [key(*u, 0), key(*u, KEYEVENTF_KEYUP)])
@@ -543,6 +551,57 @@ pub fn write(field: Option<(&View, usize)>, text: &str) -> Result<()> {
         sleep(Duration::from_millis(15));
     }
     Ok(())
+}
+
+/// Napíše příkaz do terminálu, jen dokud je vepředu.
+pub fn type_into(window: isize, text: &str) -> Result<()> {
+    let is_front = || {
+        // SAFETY: bez parametrů.
+        let front = unsafe { GetForegroundWindow() } as isize;
+        ensure!(front == window, "vepředu je mezitím jiné okno");
+        Ok(())
+    };
+    let mut class = [0u16; 64];
+    // SAFETY: pole má délku, kterou funkce dostane.
+    let length = unsafe { GetClassNameW(window as _, class.as_mut_ptr(), class.len() as i32) };
+    if String::from_utf16_lossy(&class[..length.max(0) as usize]) != "ConsoleWindowClass" {
+        return type_text(text, is_front);
+    }
+    // Klasická konzole znaky bez klávesy nebere, zprávu se znakem ano.
+    is_front()?;
+    for unit in text.encode_utf16() {
+        // Bez puštění by konzole stejná písmena za sebou sloučila a jedno přidala.
+        for state in [1, 0xC000_0001] {
+            // SAFETY: zpráva nenese žádný ukazatel, neplatné okno ji odmítne.
+            let sent = unsafe { PostMessageW(window as _, WM_CHAR, usize::from(unit), state) };
+            ensure!(sent != 0, "do terminálu teď psát nejde");
+        }
+    }
+    Ok(())
+}
+
+/// Všechno, co je v okně terminálu, i odrolované.
+pub fn terminal_text(window: isize) -> Result<String> {
+    let uia = automation()?;
+    // SAFETY: běžná COM volání, neplatné okno vrátí chybu.
+    unsafe {
+        let has_text = uia
+            .CreatePropertyCondition(UIA_IsTextPatternAvailablePropertyId, &VARIANT::from(true))?;
+        let root = uia.ElementFromHandle(HWND(window as _))?;
+        let all = root.FindAll(TreeScope_Subtree, &has_text)?;
+        let parts: Vec<IUIAutomationElement> = (0..all.Length()?)
+            .filter_map(|i| all.GetElement(i).ok())
+            .filter(|e| !e.CurrentIsOffscreen().is_ok_and(|o| o.as_bool()))
+            .collect();
+        // V rozděleném okně se píše do té části, kde je kurzor.
+        let part = parts
+            .iter()
+            .find(|e| e.CurrentHasKeyboardFocus().is_ok_and(|f| f.as_bool()))
+            .or(parts.first())
+            .context("text v terminálu nevidím")?;
+        let pattern: IUIAutomationTextPattern = part.GetCurrentPatternAs(UIA_TextPatternId)?;
+        Ok(text_of(pattern.DocumentRange()?.GetText(-1)?))
+    }
 }
 
 /// Posune obsah okna kolečkem, záporně dolů.

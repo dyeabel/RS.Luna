@@ -129,6 +129,7 @@ pub struct Settings {
     pub mistni_model_uvolnit_po: u16,
     pub mistni_model_ve_hre: bool,
     pub herni_povely: bool,
+    pub terminal: bool,
 }
 
 impl Default for Settings {
@@ -164,6 +165,7 @@ impl Default for Settings {
             mistni_model_uvolnit_po: 10,
             mistni_model_ve_hre: false,
             herni_povely: true,
+            terminal: true,
         }
     }
 }
@@ -306,6 +308,9 @@ mistni_model_ve_hre = {}
 
 # Povely ze složky profily, když je v popředí hra, která tam má profil
 herni_povely = {}
+
+# Spouštět příkazy v okně terminálu, každý až po vašem potvrzení
+terminal = {}
 ",
             text(&self.klavesa),
             self.poslouchat_osloveni,
@@ -336,6 +341,7 @@ herni_povely = {}
             self.mistni_model_uvolnit_po,
             self.mistni_model_ve_hre,
             self.herni_povely,
+            self.terminal,
         )
     }
 }

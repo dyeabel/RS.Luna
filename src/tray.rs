@@ -60,6 +60,7 @@ enum Command {
     ToggleModel,
     ToggleAnswers,
     ToggleGames,
+    ToggleTerminal,
     ToggleStartup,
     OpenFile,
     Quit,
@@ -181,6 +182,11 @@ fn menu(s: &Settings, spent: f64, phase: &str, games: &str, startup: bool) -> Ve
         ),
         Item::Label(phase.into()),
         entry("Herní povely", s.herni_povely, Command::ToggleGames),
+        entry(
+            "Příkazy v terminálu (na potvrzení)",
+            s.terminal,
+            Command::ToggleTerminal,
+        ),
         Item::Label(games.into()),
         Item::Line,
         Item::Label(if s.limit_mesicne > 0.0 {
@@ -251,6 +257,7 @@ fn apply(command: &Command, s: &mut Settings) {
         Command::ToggleModel => s.mistni_model = !s.mistni_model,
         Command::ToggleAnswers => s.mistni_model_odpovida = !s.mistni_model_odpovida,
         Command::ToggleGames => s.herni_povely = !s.herni_povely,
+        Command::ToggleTerminal => s.terminal = !s.terminal,
         Command::NewConversation
         | Command::ToggleAnonymous
         | Command::ToggleStartup
@@ -585,7 +592,8 @@ mod tests {
                 | Command::ToggleText
                 | Command::ToggleModel
                 | Command::ToggleAnswers
-                | Command::ToggleGames => {
+                | Command::ToggleGames
+                | Command::ToggleTerminal => {
                     assert_ne!(checked, after)
                 }
                 Command::NewConversation

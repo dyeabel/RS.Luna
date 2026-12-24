@@ -155,6 +155,7 @@ Po vyčerpání limitu fungují jen místní povely.
 | počítač | „stav systému“, „kolik mám místa na disku“, „co mám otevřené“, „co mám za počítač“ |
 | schránka | „shrň mi text ve schránce“, „přelož označený text do angličtiny“, „oprav to“ |
 | pohled | „co vidíš?“, „co je to za chybu?“, „co je na tom obrázku?“ |
+| terminál | „spusť v terminálu git status“, „co je to za chybu v terminálu?“, „zastav to v terminálu“ |
 | den | „co mě dnes čeká“, „jaké bude počasí“, „kdo má zítra svátek“ |
 | úkoly | „přidej úkol zavolat účetní“, „jaké mám úkoly“, „odškrtni účetní“ |
 | povaha | „buď vtipnější“, „mluv stručně“, „mluv normálně“, „oslovuj mě šéfe“ |
@@ -190,13 +191,30 @@ odkazy, tlačítka a pole. Na obrázky má pohled popsaný níž. Do prohlíže�
   vepředu, „co je na celé obrazovce“ celý monitor. Snímek se nikam neukládá.
 - **„Co je na tom obrázku?“** vezme obrázek ze schránky (Win+Shift+S), „co je na fotce
   dovolená“ ho najde na disku podle názvu.
-- **Popisuje místní model**, když má v `mistni_model_obraz` soubor `mmproj-….gguf`, který
-  patří k jeho modelu. Bez něj, nebo když si neporadí, se Jarvis zeptá, jestli může
+- **Popisuje místní model.** Z okna mu stačí text, na obrázky potřebuje v `mistni_model_obraz` soubor `mmproj-….gguf`, který
+  patří k jeho modelu. Když si neporadí, se Jarvis zeptá, jestli může
   obrázek ukázat Claudovi. Soubory z disku Claudovi nedává.
 - **Kliknutí podle snímku** umí Claude. Program si na tom místě sám ověří, co tam je,
   a když to okno neprozradí, poprvé se zeptá.
 - Claude dostane z prohlížeče jen stránku bez adresy a karet. Nedostane nic, když přes
   okno leží jiné, nebo je v něm vyplněná karta či jiný soukromý údaj, který jde přečíst.
+
+### Terminál
+
+- **„Spusť v terminálu git status“** napíše příkaz do terminálu, který máte vepředu.
+  Když žádný není, otevře vlastní okno PowerShellu ve vaší domovské složce.
+- **„Spusť v terminálu testy projektu“** není doslovný příkaz, připraví ho Claude.
+- **„Co je v terminálu?“**, „co je to za chybu v terminálu?“ vysvětlí místní model.
+- **Každý příkaz čeká na svolení.** Uslyšíte, co se stane a kde. Příkaz od Clauda je
+  celý v oznámení Windows. Co může něco změnit, čeká na slovo „potvrzuji“.
+- Svolení platí pro jeden příkaz a jedno okno. Enter přijde, až když na prázdném řádku
+  stojí přesně schválený příkaz, takže se nedostane do dotazu na heslo ani za rozepsaný text.
+- Claude vidí jen výstup svého příkazu, zbytek okna až po dalším svolení. Klíče a hesla,
+  které jde poznat, jsou začerněné.
+- Do okna, ve kterém běží sám Jarvis, se nepíše nikdy.
+- Vypíná se v nabídce u hodin nebo přes `terminal` v nastavení.
+- **Neumí:** terminál spuštěný jako správce, programy na celé okno (vim) a výzvy, které
+  nekončí znakem jako `>`, `$`, `#` nebo `❯`.
 
 ### Práce s textem a přehled dne
 
@@ -309,7 +327,9 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | psaní do stránky | Claude se zeptá, kromě hledání slov, která jste sám řekl |
 | hesla, karty, čísla účtů, kódy z SMS | nečte a nevyplňuje, pozná je podle názvu pole i podle obsahu |
 | Claude mimo okno, které jste mu ukázal | neklikne, nenapíše ani nepřečte nic |
-| příkazová řádka, správci hesel, nastavení Windows | neovládá vůbec |
+| klikání a volné psaní v příkazové řádce, správci hesel, nastavení Windows | neovládá vůbec |
+| příkaz v okně terminálu | řekne který a kde, čeká na „ano“, u měnícího na slovo **„potvrzuji“** |
+| obsah terminálu pro Clauda | zeptá se pokaždé |
 | zavření aplikace, i programu z Windows | zeptá se a čeká na „ano“ |
 | neuložené změny při zavírání | zeptá se, jestli je uložit, zahodit, nebo nechat okno otevřené |
 | ukončení natvrdo | upozorní, že se neuložené změny ztratí, a čeká na „ano“ |

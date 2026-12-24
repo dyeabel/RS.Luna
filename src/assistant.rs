@@ -35,6 +35,7 @@ use crate::{
     sight,
     speech::Speaker,
     spending::Spending,
+    terminal::{self, Said},
     tools::{Action, NOT_SAVED, Tools},
     wake::{self, Ear},
     when,
@@ -1004,8 +1005,13 @@ async fn decide(
         let nothing = Local::Say("Dobře, nechám to být.".into());
         return Ok(vec![Event::Local(nothing)]);
     }
+    match terminal::said(text) {
+        Some(Said::Look) => return on_picture(router, tools, text, None).await,
+        Some(Said::Prepare) => return Err("příkaz pro terminál připraví Claude"),
+        _ => {}
+    }
     if let Some(source) = sight::wanted(text) {
-        return on_picture(router, tools, text, source).await;
+        return on_picture(router, tools, text, Some(source)).await;
     }
     if let Some(job) = clipboard::job(text, talk.history.is_empty()) {
         return on_text(router, tools, text, job).await;
@@ -1059,26 +1065,32 @@ async fn decide(
     }
 }
 
-/// „Co vidíš?“, „co je na tom obrázku?“ Obrázek počítač neopustí, dokud stačí místní model.
+/// „Co vidíš?“, „co je na tom obrázku?“, bez `source` „co je v terminálu?“ Obsah počítač
+/// neopustí, dokud stačí místní model.
 async fn on_picture(
     router: &Router,
     tools: &Arc<Tools>,
     asked: &str,
-    source: sight::Source,
+    source: Option<sight::Source>,
 ) -> Result<Vec<Event>, &'static str> {
     let answer = |said: String, note: &str| {
         let note = format!("({note})");
         Ok(vec![Event::Local(Local::Private { said, note })])
     };
     let device = Arc::clone(tools);
-    let is_file = matches!(source, sight::Source::File(_));
-    let (picture, page) = match tokio::task::spawn_blocking(move || device.picture(&source)).await {
+    let is_file = matches!(source, Some(sight::Source::File(_)));
+    let (picture, page) = match tokio::task::spawn_blocking(move || match source {
+        Some(source) => device.picture(&source),
+        None => Ok((None, device.terminal_text()?)),
+    })
+    .await
+    {
         Ok(Ok(found)) => found,
         Ok(Err(e)) => return answer(format!("Nejde to: {e:#}."), "obrázek se nepodařilo získat"),
         Err(_) => return Err("obrázek se nepodařilo získat"),
     };
     let question = sight::question(asked);
-    match router.see(&picture, &page, &question).await {
+    match router.see(picture.as_ref(), &page, &question).await {
         Some(said) => answer(said, "řekl jsem, co je vidět na obrázku"),
         // Soubory z disku Claude nedostává, schránku po svolení ano.
         None if is_file => answer(

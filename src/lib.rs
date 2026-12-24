@@ -50,6 +50,7 @@ pub mod spending;
 pub mod spoken;
 pub mod supertonic;
 pub mod tasks;
+pub mod terminal;
 pub mod timers;
 pub mod tools;
 #[cfg(windows)]

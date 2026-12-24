@@ -48,3 +48,22 @@ Claudovi.
 ```powershell
 python mereni/cela-cesta.py target/release/jarvis.exe data mereni/povely-nove.tsv
 ```
+
+## Další sady (24. 12. 2026)
+
+Přibyly s novými akcemi. Zadání modelu se podle nich upravovalo, takže čísla
+popisují dnešní stav, ne odhad pro nové věty.
+
+| Sada | správně | špatná akce |
+|---|---|---|
+| `povely-okna.tsv` (21) | 20 | 0 |
+| `povely-obrazovka.tsv` (10) | 10 | 0 |
+| `povely-den.tsv` (11) | 10 | 0 |
+| `povely-pocitac.tsv` (12) | 12 | 0 |
+| `povely-pripominky.tsv` (22) | 22 | 0 |
+| `povely-nove.tsv` (55) | 54 | 0 |
+| `povely-kontrola.tsv` (39) | 37 | 1 |
+| `povely.tsv` (80) | 79 | 1 |
+
+`otazky.tsv`: místně zodpovězeno 25 z 30, Claudovi správně předáno 20 z 22. Měří se,
+kdo odpověděl, ne jestli je odpověď pravdivá. V povídání má model slabou češtinu.

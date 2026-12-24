@@ -62,6 +62,8 @@ tisíc“) vybírá Gemma 4 E4B na vaší grafické kartě. Potřebuje
 cesty k nim jsou v `data/nastaveni.toml` (`mistni_model_server`,
 `mistni_model_soubor`). Bez nich jdou volné věty rovnou ke Claudovi.
 
+- **Větší model** Gemma 4 12B umí líp česky a přesněji vybírá povely, potřebuje ale asi
+  8 GB volné paměti karty. Když se nevejde, odpovídá i desetkrát pomaleji.
 - **Paměť karty** (asi 3 GB) model zabírá jen při používání. Po 10 minutách
   nečinnosti se uvolní (`mistni_model_uvolnit_po`) a znovu se načte při oslovení
   nebo stisku klávesy, asi za 3 s. Ukončením Jarvise skončí i model.
@@ -152,6 +154,7 @@ Po vyčerpání limitu fungují jen místní povely.
 | soukromí | „zapni anonymní režim“, „teď si nic neukládej“, „konec anonymního režimu“ |
 | počítač | „stav systému“, „kolik mám místa na disku“, „co mám otevřené“, „co mám za počítač“ |
 | schránka | „shrň mi text ve schránce“, „přelož označený text do angličtiny“, „oprav to“ |
+| pohled | „co vidíš?“, „co je to za chybu?“, „co je na tom obrázku?“ |
 | den | „co mě dnes čeká“, „jaké bude počasí“, „kdo má zítra svátek“ |
 | úkoly | „přidej úkol zavolat účetní“, „jaké mám úkoly“, „odškrtni účetní“ |
 | povaha | „buď vtipnější“, „mluv stručně“, „mluv normálně“, „oslovuj mě šéfe“ |
@@ -172,13 +175,28 @@ PowerShellu.
 ### Myš, klikání a web
 
 Jarvis čte okno vepředu přes rozhraní Windows pro čtečky obrazovky. Vidí text,
-odkazy, tlačítka a pole, ne obrázky. Do prohlížeče není potřeba žádný doplněk.
+odkazy, tlačítka a pole. Na obrázky má pohled popsaný níž. Do prohlížeče není potřeba žádný doplněk.
 
 - **Sám a zdarma:** kliknout na něco, co pojmenujete, posunout, vrátit se o stránku,
   napsat text do pole nebo „napiš sem…“ tam, kde je kurzor, a přečíst stránku.
 - **S Claudem:** „shrň mi tuhle stránku“, „najdi tady nejlevnější pračku a dej ji do
   košíku“. Claude postupuje krok po kroku, nejvýš 25 kroků. Zastaví ho jakákoli věta.
-- **Neumí:** hry, mapy, obrázky, plátna (Figma) a okna spuštěná jako správce.
+- **Hry, mapy a plátna** (Figma) čtečka nepopisuje, tam Claude kliká podle snímku.
+- **Neumí:** okna spuštěná jako správce.
+
+### Pohled na obrazovku a obrázky
+
+- **„Co vidíš?“**, „co je to za chybu?“, „kolik to stojí na téhle stránce?“ vyfotí okno
+  vepředu, „co je na celé obrazovce“ celý monitor. Snímek se nikam neukládá.
+- **„Co je na tom obrázku?“** vezme obrázek ze schránky (Win+Shift+S), „co je na fotce
+  dovolená“ ho najde na disku podle názvu.
+- **Popisuje místní model**, když má v `mistni_model_obraz` soubor `mmproj-….gguf`, který
+  patří k jeho modelu. Bez něj, nebo když si neporadí, se Jarvis zeptá, jestli může
+  obrázek ukázat Claudovi. Soubory z disku Claudovi nedává.
+- **Kliknutí podle snímku** umí Claude. Program si na tom místě sám ověří, co tam je,
+  a když to okno neprozradí, poprvé se zeptá.
+- Claude dostane z prohlížeče jen stránku bez adresy a karet. Nedostane nic, když přes
+  okno leží jiné, nebo je v něm vyplněná karta či jiný soukromý údaj, který jde přečíst.
 
 ### Práce s textem a přehled dne
 
@@ -282,10 +300,11 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | hlasitost nad 80 %, mazání z paměti, všech připomínek a záznamu | upozorní a čeká na „ano“ |
 | vypnutí, restart, odinstalace programu | upozorní a čeká na slovo **„potvrzuji“** nebo „udělej to“, „ano“ nestačí |
 | dokumenty a složky | otevře jen známé typy dokumentů, obrázků a médií, program ani skript ne; mazat a přejmenovávat neumí |
-| text ze schránky pro Clauda | zeptá se pokaždé |
+| text a obrázek ze schránky pro Clauda | zeptá se pokaždé |
 | obsah okna pro Clauda | zeptá se jednou za rozhovor a program; z prohlížeče jde jen stránka, ne adresa ani ostatní karty |
 | kliknutí na nákup, platbu, smazání | upozorní a čeká na slovo **„potvrzuji“** |
 | Enter na placení, nebo v poli na stránce, kde je tlačítko k placení | upozorní a čeká na slovo **„potvrzuji“**, ve vyhledávání ne |
+| Claude klikne podle snímku na místo, které okno nepopisuje | zeptá se jednou za rozhovor a program |
 | kliknutí na odeslání, souhlas, přihlášení | Claude se zeptá; když tlačítko celým jménem řeknete vy, klikne hned |
 | psaní do stránky | Claude se zeptá, kromě hledání slov, která jste sám řekl |
 | hesla, karty, čísla účtů, kódy z SMS | nečte a nevyplňuje, pozná je podle názvu pole i podle obsahu |

@@ -1,0 +1,663 @@
+//! Skutečný pohled: snímek okna nebo obrazovky a obrázky ze schránky a ze souborů.
+//!
+//! Čtení přes [`crate::uia`] je přesnější a levnější, ale nevidí obrázky, hry, mapy a plátna.
+//! Snímek popisuje místní model a zůstává v paměti počítače, na disk se neukládá. Claude ho
+//! dostane jen se svolením uživatele.
+
+use anyhow::{Result, ensure};
+use tiny_skia::{ColorU8, Pixmap};
+
+use crate::{guard, matcher::normalize};
+
+/// Delší strana obrázku pro model. Větší by si zmenšil sám.
+pub const LONGEST: u32 = 1568;
+
+/// Odkud obrázek vzít.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Source {
+    /// Okno vepředu.
+    Window,
+    /// Celá obrazovka, na které je okno vepředu.
+    Screen,
+    Clipboard,
+    /// Obrázek na disku podle slov v názvu.
+    File(String),
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Picture {
+    pub png: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Picture({}×{})", self.width, self.height)
+    }
+}
+
+/// Snímek okna i s tím, kde na obrazovce leží, aby se podle něj dalo kliknout.
+#[derive(Debug, Clone)]
+pub struct Shot {
+    pub picture: Picture,
+    pub window: isize,
+    pub app: String,
+    pub origin: (i32, i32),
+    /// Kolik bodů obrazovky je jeden bod obrázku.
+    pub scale: f64,
+}
+
+impl Shot {
+    /// Místo na obrazovce podle bodu v obrázku.
+    pub fn place(&self, x: u32, y: u32) -> Result<(i32, i32)> {
+        ensure!(
+            x < self.picture.width && y < self.picture.height,
+            "bod {x}, {y} je mimo snímek {} × {}",
+            self.picture.width,
+            self.picture.height
+        );
+        let at = |v: u32, origin: i32| origin + ((f64::from(v) + 0.5) * self.scale) as i32;
+        Ok((at(x, self.origin.0), at(y, self.origin.1)))
+    }
+}
+
+/// Co přesně se má vyfotit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Frame {
+    Screen,
+    Window,
+    /// Jen to, co smí vidět Claude: z prohlížeče stránka a nikdy jiné okno přes ni.
+    ForClaude,
+}
+
+/// Zmenší obrázek průměrem okolních bodů a uloží ho jako PNG. Vstup je RGBA.
+pub fn encode(pixels: &[u8], width: u32, height: u32) -> Result<(Picture, f64)> {
+    ensure!(
+        width > 0 && height > 0 && pixels.len() == (width as usize) * (height as usize) * 4,
+        "obrázek je prázdný nebo poškozený"
+    );
+    let scale = (f64::from(width.max(height)) / f64::from(LONGEST)).max(1.0);
+    let small = |v: u32| ((f64::from(v) / scale).round() as u32).max(1);
+    let (w, h) = (small(width), small(height));
+    let mut map = Pixmap::new(w, h).ok_or_else(|| anyhow::anyhow!("obrázek je moc velký"))?;
+    let range = |i: u32, size: u32, all: u32| {
+        let from = (u64::from(i) * u64::from(all) / u64::from(size)) as usize;
+        let to = (u64::from(i + 1) * u64::from(all) / u64::from(size)) as usize;
+        from..to.max(from + 1)
+    };
+    for y in 0..h {
+        for x in 0..w {
+            let (mut sum, mut count) = ([0u32; 3], 0);
+            for sy in range(y, h, height) {
+                for sx in range(x, w, width) {
+                    let at = (sy * width as usize + sx) * 4;
+                    for (s, p) in sum.iter_mut().zip(&pixels[at..at + 3]) {
+                        *s += u32::from(*p);
+                    }
+                    count += 1;
+                }
+            }
+            let [r, g, b] = sum.map(|s| (s / count) as u8);
+            map.pixels_mut()[(y * w + x) as usize] = ColorU8::from_rgba(r, g, b, 255).premultiply();
+        }
+    }
+    let picture = Picture {
+        png: map.encode_png()?,
+        width: w,
+        height: h,
+    };
+    Ok((picture, scale))
+}
+
+pub fn base64(data: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for part in data.chunks(3) {
+        let n = part
+            .iter()
+            .chain([0, 0].iter())
+            .take(3)
+            .fold(0u32, |n, b| n << 8 | u32::from(*b));
+        for i in 0..4 {
+            out.push(if i <= part.len() {
+                char::from(LETTERS[(n >> (18 - 6 * i) & 63) as usize])
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// Chce uživatel vědět, co je vidět? Klikání a vyplňování sem nepatří.
+pub fn wanted(text: &str) -> Option<Source> {
+    let words = normalize(text);
+    let joined = format!(" {} ", words.join(" "));
+    let has = |parts: &[&str]| parts.iter().any(|p| joined.contains(&format!(" {p}")));
+    // „Vyfoť obrazovku“ snímek ukládá, „zamkni obrazovku“ je povel, „obrázek nakresli“ taky.
+    let acts = [
+        "klikn", "klepn", "rozklikn", "odklikn", "zaskrtn", "vipln", "napis", "vifot", "zamkn",
+        "udelej", "stahn", "smaz", "otevr", "nakresl", "namaluj", "posli", "uloz", "sjed", "posun",
+        "zapn", "vipn", "nastav", "pripom", "kup", "prihlas", "zavr", "prepn",
+    ];
+    if words.len() > 25 || guard::has(text, &acts) {
+        return None;
+    }
+    // „Co je na obrázku“, „popiš tu fotku ze schránky“, „co je na fotce dovolená“
+    const PICTURE: &[&str] = &[
+        "obraz",
+        "fotk",
+        "fotce",
+        "fotc",
+        "fotografi",
+        "screenshot",
+        "snim",
+    ];
+    let is_picture = |w: &String| {
+        PICTURE.iter().any(|p| w.starts_with(p)) && !w.starts_with("obrazovk") && w != "obrazovce"
+    };
+    let asks = has(&[
+        "co ",
+        "kdo ",
+        "kde ",
+        "kolik ",
+        "popis",
+        "precti",
+        "podivej",
+        "mrkni",
+        "rekni",
+        "jak",
+        "poznas",
+        "vidis",
+        "prohledni",
+        "kter",
+        "je ",
+    ]);
+    // „Co je to screenshot“ je otázka na význam slova.
+    let meaning = joined.starts_with(" co je to ") && words.len() == 4;
+    if asks
+        && !meaning
+        && let Some(at) = words.iter().position(is_picture)
+    {
+        let rest: Vec<&str> = words[at + 1..].iter().map(String::as_str).collect();
+        let here = [
+            "ve", "v", "ze", "z", "co", "kde", "kdo", "je", "a", "na", "vidis", "jsou", "mam",
+            "prosim", "schrance", "schranki", "ted", "kolik", "za", "to",
+        ];
+        return match rest.first() {
+            Some(first) if !here.contains(first) && rest.len() <= 5 && words[at] != "obrazu" => {
+                Some(Source::File(rest.join(" ")))
+            }
+            _ => Some(Source::Clipboard),
+        };
+    }
+    let looking = has(&["podivej", "mrkni", "koukni", "prohledni", "popis", "co "]);
+    if has(&["na cele obrazovce", "na monitoru", "na cele plose"])
+        || (looking && has(&["celou obrazovku", "cely monitor"]))
+    {
+        return Some(Source::Screen);
+    }
+    let whole = [
+        "co vidis",
+        "co ted vidis",
+        "vidis to",
+        "vidis obrazovku",
+        "na co se divam",
+        "na co koukam",
+        "co se tu deje",
+        "co to je za chibu",
+        "co je to za chibu",
+        "co je tohle za chibu",
+        "co znamena ta chiba",
+        "co znamena tahle chiba",
+    ];
+    let looks = has(&[
+        "podivej se",
+        "podivejte se",
+        "mrkni",
+        "koukni",
+        "prohledni si",
+    ]) && has(&[
+        "obrazovk", "okn", "na tohle", "na to ", "sem ", "stranku", "monitor",
+    ]);
+    let here = has(&[
+        "na obrazovce",
+        "na strance",
+        "na teto strance",
+        "na tehle strance",
+        "na tomhle webu",
+        "na tomto webu",
+        "v tomhle okne",
+        "v tomto okne",
+        "v tom okne",
+        "tuhle stranku",
+        "tuto stranku",
+        "tu stranku",
+        "tuhle obrazovku",
+        "popis obrazovku",
+    ]);
+    // „Najdi na stránce nejlevnější“ potřebuje víc kroků, „shrň“ a „přečti“ celou stránku.
+    let steps = [
+        "najd", "viber", "projd", "porovn", "pridej", "objedn", "shrn", "precti", "preloz", "oprav",
+    ];
+    let steps = guard::has(text, &steps);
+    (!steps && (looks || here || has(&whole))).then_some(Source::Window)
+}
+
+/// Co se má z obrázku zjistit, když věta sama žádná otázka není.
+pub fn question(text: &str) -> String {
+    let words = normalize(text);
+    let bare = ["podivej", "podivejte", "mrkni", "koukni"]
+        .iter()
+        .any(|v| words.iter().take(3).any(|w| w == v))
+        && words.len() <= 5;
+    if bare {
+        "Co je tu vidět a co se tu děje?".into()
+    } else {
+        text.into()
+    }
+}
+
+#[cfg(windows)]
+pub use win::{clipboard, decode, shot};
+
+#[cfg(windows)]
+mod win {
+    use std::ptr::null_mut;
+
+    use anyhow::{Context, Result, bail, ensure};
+    use windows::{
+        Graphics::Imaging::{
+            BitmapAlphaMode, BitmapDecoder, BitmapInterpolationMode, BitmapPixelFormat,
+            BitmapTransform, ColorManagementMode, ExifOrientationMode,
+        },
+        Storage::Streams::{DataWriter, InMemoryRandomAccessStream},
+        Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
+    };
+    use windows_sys::Win32::{
+        Foundation::RECT,
+        Graphics::{
+            Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+            Gdi::{
+                BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap,
+                CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits,
+                GetMonitorInfoW, GetObjectW, HBITMAP, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+                MonitorFromWindow, ReleaseDC, SRCCOPY, SelectObject,
+            },
+        },
+        System::DataExchange::GetClipboardData,
+        UI::{
+            HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+            WindowsAndMessaging::{
+                GetSystemMetrics, GetWindowRect, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+                SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+            },
+        },
+    };
+
+    use super::{Frame, LONGEST, Picture, Shot, encode};
+    use crate::screen::is_browser;
+
+    const CF_BITMAP: u32 = 2;
+
+    pub fn shot(frame: Frame) -> Result<Shot> {
+        aware();
+        let (window, app) = crate::uia::front()?;
+        if frame == Frame::Screen {
+            return shoot(monitor_of(window)?, window, app);
+        }
+        let claude = frame == Frame::ForClaude;
+        crate::screen::check_app(&app, claude)?;
+        let mut area = area_of(window)?;
+        if claude && is_browser(&app) {
+            let [left, top, right, bottom] = crate::uia::page_area(window)?;
+            area.left = area.left.max(left);
+            area.top = area.top.max(top);
+            area.right = area.right.min(right);
+            area.bottom = area.bottom.min(bottom);
+        }
+        let shot = shoot(area, window, app)?;
+        if claude {
+            // Přes okno může ležet oznámení nebo jiné okno, které uživatel ukázat nechtěl.
+            for y in (area.top + 12..area.bottom - 12).step_by(32) {
+                for x in (area.left + 12..area.right - 12).step_by(32) {
+                    ensure!(
+                        crate::uia::belongs(window, (x, y)),
+                        "přes okno je vidět jiné, snímek ti nedám"
+                    );
+                }
+            }
+        }
+        Ok(shot)
+    }
+
+    /// Obrazovka, na které okno je.
+    fn monitor_of(window: isize) -> Result<RECT> {
+        // SAFETY: struktura je obyčejná data s vyplněnou velikostí.
+        unsafe {
+            let mut info: MONITORINFO = std::mem::zeroed();
+            info.cbSize = size_of::<MONITORINFO>() as u32;
+            let monitor = MonitorFromWindow(window as _, MONITOR_DEFAULTTONEAREST);
+            ensure!(
+                GetMonitorInfoW(monitor, &mut info) != 0,
+                "obrazovku nevidím"
+            );
+            Ok(info.rcMonitor)
+        }
+    }
+
+    /// Bez toho by se na displeji se zvětšením fotila jen část okna.
+    fn aware() {
+        // SAFETY: mění jen nastavení tohoto vlákna.
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    }
+
+    /// Viditelná část okna bez neviditelných okrajů.
+    fn area_of(window: isize) -> Result<RECT> {
+        // SAFETY: výstupy mají správnou velikost, neplatné okno funkce odmítnou.
+        unsafe {
+            let mut area: RECT = std::mem::zeroed();
+            let known = DwmGetWindowAttribute(
+                window as _,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                (&raw mut area).cast(),
+                size_of::<RECT>() as u32,
+            ) == 0;
+            ensure!(
+                known || GetWindowRect(window as _, &mut area) != 0,
+                "okno zmizelo"
+            );
+            let (left, top) = (
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+            );
+            area.left = area.left.max(left);
+            area.top = area.top.max(top);
+            area.right = area.right.min(left + GetSystemMetrics(SM_CXVIRTUALSCREEN));
+            area.bottom = area.bottom.min(top + GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            Ok(area)
+        }
+    }
+
+    fn shoot(area: RECT, window: isize, app: String) -> Result<Shot> {
+        let (width, height) = (area.right - area.left, area.bottom - area.top);
+        ensure!(width > 0 && height > 0, "okno není na obrazovce vidět");
+        // SAFETY: všechno, co se vytvoří, se zase uvolní, a chyby se kontrolují až potom.
+        let pixels = unsafe {
+            let screen = GetDC(null_mut());
+            let memory = CreateCompatibleDC(screen);
+            let bitmap = CreateCompatibleBitmap(screen, width, height);
+            let before = SelectObject(memory, bitmap);
+            let copied = BitBlt(
+                memory, 0, 0, width, height, screen, area.left, area.top, SRCCOPY,
+            );
+            SelectObject(memory, before);
+            let pixels = pixels_of(bitmap);
+            DeleteObject(bitmap);
+            DeleteDC(memory);
+            ReleaseDC(null_mut(), screen);
+            ensure!(copied != 0, "obrazovku teď vyfotit nejde");
+            pixels?.0
+        };
+        // Chráněné video a některé hry dají jen černou plochu.
+        let first = &pixels[..3];
+        ensure!(
+            pixels.chunks(4).any(|p| &p[..3] != first),
+            "okno se nenechá vyfotit, snímek je prázdný"
+        );
+        let (picture, scale) = encode(&pixels, width as u32, height as u32)?;
+        Ok(Shot {
+            picture,
+            window,
+            app,
+            origin: (area.left, area.top),
+            scale,
+        })
+    }
+
+    /// Body bitmapy jako RGBA.
+    fn pixels_of(bitmap: HBITMAP) -> Result<(Vec<u8>, u32, u32)> {
+        // SAFETY: pole má přesně velikost, o kterou si volání říká.
+        unsafe {
+            let mut about: BITMAP = std::mem::zeroed();
+            let size = size_of::<BITMAP>() as i32;
+            ensure!(
+                GetObjectW(bitmap, size, (&raw mut about).cast()) != 0,
+                "obrázek nejde přečíst"
+            );
+            let (width, height) = (about.bmWidth, about.bmHeight.abs());
+            ensure!(
+                width > 0 && height > 0 && i64::from(width) * i64::from(height) < 200_000_000,
+                "obrázek je prázdný nebo moc velký"
+            );
+            let mut info: BITMAPINFO = std::mem::zeroed();
+            info.bmiHeader = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                // Záporná výška znamená řádky odshora.
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..std::mem::zeroed()
+            };
+            let mut pixels = vec![0u8; width as usize * height as usize * 4];
+            let screen = GetDC(null_mut());
+            let lines = GetDIBits(
+                screen,
+                bitmap,
+                0,
+                height as u32,
+                pixels.as_mut_ptr().cast(),
+                &mut info,
+                DIB_RGB_COLORS,
+            );
+            ReleaseDC(null_mut(), screen);
+            ensure!(lines == height, "obrázek nejde přečíst");
+            for p in pixels.as_chunks_mut::<4>().0 {
+                p.swap(0, 2);
+                p[3] = 255;
+            }
+            Ok((pixels, width as u32, height as u32))
+        }
+    }
+
+    pub fn clipboard() -> Result<Picture> {
+        let _open = crate::clipboard::open()?;
+        // SAFETY: bitmapa patří schránce a je platná, dokud je otevřená.
+        let bitmap = unsafe { GetClipboardData(CF_BITMAP) };
+        if bitmap.is_null() {
+            bail!("ve schránce žádný obrázek není");
+        }
+        let (pixels, width, height) = pixels_of(bitmap)?;
+        Ok(encode(&pixels, width, height)?.0)
+    }
+
+    /// Otevře obrázek v kterémkoli formátu, který Windows umí.
+    pub fn decode(file: &[u8]) -> Result<Picture> {
+        // SAFETY: běžná příprava COM na tomto vlákně.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let stream = InMemoryRandomAccessStream::new()?;
+        let writer = DataWriter::CreateDataWriter(&stream)?;
+        writer.WriteBytes(file)?;
+        writer.StoreAsync()?.join()?;
+        writer.DetachStream()?;
+        stream.Seek(0)?;
+        let decoder = BitmapDecoder::CreateAsync(&stream)?
+            .join()
+            .context("tenhle obrázek otevřít neumím")?;
+        let (width, height) = (decoder.PixelWidth()?, decoder.PixelHeight()?);
+        let scale = (f64::from(width.max(height)) / f64::from(LONGEST)).max(1.0);
+        let small = |v: u32| ((f64::from(v) / scale) as u32).max(1);
+        let transform = BitmapTransform::new()?;
+        transform.SetScaledWidth(small(width))?;
+        transform.SetScaledHeight(small(height))?;
+        transform.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
+        let data = decoder
+            .GetPixelDataTransformedAsync(
+                BitmapPixelFormat::Rgba8,
+                BitmapAlphaMode::Ignore,
+                &transform,
+                ExifOrientationMode::RespectExifOrientation,
+                ColorManagementMode::DoNotColorManage,
+            )?
+            .join()?
+            .DetachPixelData()?;
+        let (mut w, mut h) = (small(width), small(height));
+        // Fotka z telefonu bývá otočená až podle značky v souboru.
+        if decoder.OrientedPixelWidth()? != width {
+            (w, h) = (h, w);
+        }
+        Ok(encode(&data, w, h)?.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_are_reduced_and_places_found() {
+        // Levá půlka červená, pravá modrá.
+        let (w, h) = (3136u32, 100u32);
+        let pixels: Vec<u8> = (0..w * h)
+            .flat_map(|i| {
+                if i % w < w / 2 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 0, 255, 255]
+                }
+            })
+            .collect();
+        let (picture, scale) = encode(&pixels, w, h).unwrap();
+        assert_eq!((picture.width, picture.height, scale), (1568, 50, 2.0));
+        let back = Pixmap::decode_png(&picture.png).unwrap();
+        assert_eq!(back.pixel(10, 10).unwrap().red(), 255);
+        assert_eq!(back.pixel(1500, 10).unwrap().blue(), 255);
+        let shot = Shot {
+            picture,
+            window: 0,
+            app: String::new(),
+            origin: (-100, 40),
+            scale,
+        };
+        assert_eq!(shot.place(100, 10).unwrap(), (101, 61));
+        assert!(shot.place(1568, 0).is_err());
+        assert!(encode(&[0; 7], 2, 1).is_err());
+    }
+
+    #[test]
+    fn base64_is_standard() {
+        for (data, text) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(data.as_bytes()), text);
+        }
+    }
+
+    #[test]
+    fn looking_is_recognised() {
+        use Source::{Clipboard, File, Screen, Window};
+        for (text, source) in [
+            ("Co vidíš?", Some(Window)),
+            ("Podívej se na obrazovku.", Some(Window)),
+            ("Co se děje na obrazovce?", Some(Window)),
+            ("Mrkni na tohle okno, co je to za chybu?", Some(Window)),
+            ("Kolik stojí ta židle na téhle stránce?", Some(Window)),
+            ("Co je na celé obrazovce?", Some(Screen)),
+            ("Podívej se na celou obrazovku.", Some(Screen)),
+            ("Co je na tom obrázku?", Some(Clipboard)),
+            ("Popiš obrázek ve schránce.", Some(Clipboard)),
+            ("Přečti text z té fotky.", Some(Clipboard)),
+            ("Co je na fotce dovolená?", Some(File("dovolena".into()))),
+            ("Klikni na obrazovce na Přihlásit.", None),
+            ("Najdi na téhle stránce nejlevnější stůl.", None),
+            ("Shrň mi tuhle stránku.", None),
+            ("Přečti mi tuhle stránku.", None),
+            ("Vyfoť obrazovku.", None),
+            ("Zamkni obrazovku.", None),
+            ("Otevři obrázky.", None),
+            ("Nakresli obrázek kočky.", None),
+            ("Kolik je hodin?", None),
+            ("Co je to fotosyntéza?", None),
+            ("Jaké mám úkoly?", None),
+        ] {
+            assert_eq!(wanted(text), source, "{text}");
+        }
+    }
+
+    /// Věty ze sad pro měření jsou povely a otázky, pohled si je nesmí vzít.
+    #[test]
+    fn looking_does_not_take_other_sentences() {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/mereni");
+        let mut taken = Vec::new();
+        for file in std::fs::read_dir(folder).unwrap() {
+            let path = file.unwrap().path();
+            if path.extension().is_none_or(|e| e != "tsv") {
+                continue;
+            }
+            for line in std::fs::read_to_string(path).unwrap().lines() {
+                let sentence = line.split('\t').next().unwrap();
+                if wanted(sentence.rsplit(" => ").next().unwrap()).is_some() {
+                    taken.push(sentence.to_string());
+                }
+            }
+        }
+        taken.sort();
+        // Ty dvě se obrazovky opravdu týkají.
+        assert_eq!(
+            taken,
+            ["co je na obrazovce", "kolik stojí ta věc na co se dívám"]
+        );
+    }
+
+    /// Potřebuje otevřenou zkušební stránku jako `uia::tests::page_is_read_and_used`.
+    #[test]
+    #[ignore = "fotí okno a hýbe myší"]
+    fn page_is_seen_and_clicked() {
+        use std::{thread::sleep, time::Duration};
+        let front = || {
+            crate::window::arrange(Some("Jarvis zkouska"), crate::tools::Place::Front).unwrap();
+            sleep(Duration::from_millis(700));
+            // Cizí okno se fotit nesmí, i kdyby se mezitím dostalo dopředu.
+            let page = crate::closing::find_window("Jarvis zkouska").unwrap() as isize;
+            assert_eq!(crate::uia::front().unwrap().0, page);
+        };
+        front();
+        let (whole, start) = (shot(Frame::Window).unwrap(), std::time::Instant::now());
+        let page = shot(Frame::ForClaude).unwrap();
+        println!("{:?} {whole:?}\n{page:?}", start.elapsed());
+        // Claude dostane jen stránku bez lišty okna.
+        assert!(page.origin.1 > whole.origin.1 && page.picture.height < whole.picture.height);
+        assert_eq!(decode(&page.picture.png).unwrap(), page.picture);
+        if let Ok(file) = std::env::var("JARVIS_OBRAZEK") {
+            std::fs::write(file, &page.picture.png).unwrap();
+        }
+        let view = crate::uia::view().unwrap();
+        let button = view
+            .elements
+            .iter()
+            .find(|e| e.name.to_lowercase().contains("do košíku"))
+            .unwrap();
+        let on = |at: i32, origin: i32| (f64::from(at - origin) / page.scale) as u32;
+        let (x, y) = (
+            on(button.at.0, page.origin.0),
+            on(button.at.1, page.origin.1),
+        );
+        let at = page.place(x, y).unwrap();
+        let there = crate::uia::element_at(page.window, at).unwrap();
+        assert_eq!(there.name, button.name);
+        crate::uia::click_at(page.window, at, false).unwrap();
+        sleep(Duration::from_millis(500));
+        assert!(
+            crate::uia::view()
+                .unwrap()
+                .listing()
+                .contains("V košíku: 1")
+        );
+    }
+}

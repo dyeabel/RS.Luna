@@ -150,6 +150,26 @@ pub fn judge_screen(action: &Action, e: &Element, page: &View) -> Rule {
     }
 }
 
+/// Kliknutí podle snímku. `what` je, co na tom místě vidí Claude, `there` co tam hlásí okno.
+/// `known`: uživatel už klikání naslepo v tomhle okně povolil.
+pub fn judge_place(what: &str, there: Option<&Element>, app: &str, known: bool) -> Rule {
+    let name = there.map_or("", |e| e.name.as_str());
+    let label = screen::short(if name.is_empty() { what } else { name }, 60);
+    // Prázdné jméno by samo bylo důvodem k otázce, tady znamená, že okno místo nepopisuje.
+    let hidden = there.map_or(Risk::None, |e| screen::risk(&e.name));
+    match (screen::risk(what), hidden) {
+        (Risk::Severe, _) | (_, Risk::Severe) => Rule::Firm(format!(
+            "Pozor, kliknu na „{label}“. Může to stát peníze nebo něco smazat. Řekněte „potvrzuji“."
+        )),
+        (Risk::Commits, _) | (_, Risk::Commits) => Rule::Ask(format!("Mám kliknout na „{label}“?")),
+        // Ve hře nebo na mapě program neví, co na tom místě je.
+        _ if there.is_none() && !known => Rule::Ask(format!(
+            "Mám v okně {app} klikat podle snímku? Teď na „{label}“."
+        )),
+        _ => Rule::Allow,
+    }
+}
+
 /// Enter stiskne tlačítko, na kterém je kurzor, nebo odešle formulář kolem pole.
 pub fn judge_enter(focused: Option<&Element>, page: Option<&View>, claude: bool) -> Rule {
     let field = focused.is_none_or(|e| !matches!(e.kind, Kind::Button | Kind::Link));
@@ -260,6 +280,9 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         Action::ReadClipboard => {
             Rule::Ask("Kvůli tomu pošlu Claudovi text ze schránky. Můžu?".into())
         }
+        Action::LookAtClipboard => {
+            Rule::Ask("Kvůli tomu pošlu Claudovi obrázek ze schránky. Můžu?".into())
+        }
         // Vložený text by se v příkazové řádce mohl spustit.
         Action::Copy(_) => ask_if(untrusted, "Mám výsledek dát do schránky?".into()),
         Action::AddTask(text) => ask_if(untrusted, format!("Mám přidat úkol: {text}?")),
@@ -275,6 +298,9 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::Screen(_)
         | Action::OpenFolder(_)
         | Action::ReadScreen
+        | Action::Look
+        | Action::ClickAt { .. }
+        | Action::WriteHere { .. }
         | Action::ReadAloud
         | Action::Click(_)
         | Action::Write { .. }

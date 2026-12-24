@@ -156,6 +156,15 @@ fn main() -> Result<()> {
                         println!("{line}\t{kept:?} z {answer:?}");
                         continue;
                     }
+                    // „obraz: C:\\cesta.png | otázka“ popíše obrázek.
+                    if let Some((file, asked)) = line
+                        .strip_prefix("obraz: ")
+                        .and_then(|l| l.split_once(" | "))
+                    {
+                        let picture = jarvis::sight::decode(&std::fs::read(file)?)?;
+                        println!("{line}\t{:?}", router.see(&picture, "", asked).await);
+                        continue;
+                    }
                     if db::is_recall(&line) {
                         println!("{line}\t{:?}", db.recall(&line, Now::local())?);
                         continue;

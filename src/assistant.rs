@@ -32,6 +32,7 @@ use crate::{
     reflection,
     router::{Router, Talk, Verdict},
     settings::Store,
+    sight,
     speech::Speaker,
     spending::Spending,
     tools::{Action, NOT_SAVED, Tools},
@@ -1003,6 +1004,9 @@ async fn decide(
         let nothing = Local::Say("Dobře, nechám to být.".into());
         return Ok(vec![Event::Local(nothing)]);
     }
+    if let Some(source) = sight::wanted(text) {
+        return on_picture(router, tools, text, source).await;
+    }
     if let Some(job) = clipboard::job(text, talk.history.is_empty()) {
         return on_text(router, tools, text, job).await;
     }
@@ -1052,6 +1056,38 @@ async fn decide(
             Ok(events)
         }
         Verdict::Claude(why) => Err(why),
+    }
+}
+
+/// „Co vidíš?“, „co je na tom obrázku?“ Obrázek počítač neopustí, dokud stačí místní model.
+async fn on_picture(
+    router: &Router,
+    tools: &Arc<Tools>,
+    asked: &str,
+    source: sight::Source,
+) -> Result<Vec<Event>, &'static str> {
+    let answer = |said: String, note: &str| {
+        let note = format!("({note})");
+        Ok(vec![Event::Local(Local::Private { said, note })])
+    };
+    let device = Arc::clone(tools);
+    let is_file = matches!(source, sight::Source::File(_));
+    let (picture, page) = match tokio::task::spawn_blocking(move || device.picture(&source)).await {
+        Ok(Ok(found)) => found,
+        Ok(Err(e)) => return answer(format!("Nejde to: {e:#}."), "obrázek se nepodařilo získat"),
+        Err(_) => return Err("obrázek se nepodařilo získat"),
+    };
+    let question = sight::question(asked);
+    match router.see(&picture, &page, &question).await {
+        Some(said) => answer(said, "řekl jsem, co je vidět na obrázku"),
+        // Soubory z disku Claude nedostává, schránku po svolení ano.
+        None if is_file => answer(
+            "Obrázek jsem našel, ale nepoznám, co na něm je. Když ho zkopírujete do schránky, \
+             můžu ho ukázat Claudovi."
+                .into(),
+            "obrázek jsem nepoznal",
+        ),
+        None => Err("místní model to z obrázku nepoznal"),
     }
 }
 

@@ -125,6 +125,7 @@ pub struct Settings {
     pub mistni_model_odpovida: bool,
     pub mistni_model_server: String,
     pub mistni_model_soubor: String,
+    pub mistni_model_obraz: String,
     pub mistni_model_uvolnit_po: u16,
     pub mistni_model_ve_hre: bool,
     pub herni_povely: bool,
@@ -159,6 +160,7 @@ impl Default for Settings {
             mistni_model_odpovida: true,
             mistni_model_server: String::new(),
             mistni_model_soubor: String::new(),
+            mistni_model_obraz: String::new(),
             mistni_model_uvolnit_po: 10,
             mistni_model_ve_hre: false,
             herni_povely: true,
@@ -295,6 +297,8 @@ mistni_model_odpovida = {}
 # Cesta k llama-server.exe a k souboru modelu .gguf
 mistni_model_server = {}
 mistni_model_soubor = {}
+# Doplněk modelu na obrázky a pohled na obrazovku (mmproj-….gguf), prázdné = bez něj
+mistni_model_obraz = {}
 # Po kolika minutách nečinnosti uvolnit paměť karty, 0 = nikdy
 mistni_model_uvolnit_po = {}
 # Používat model i při hře s profilem nebo čemkoli na celé obrazovce
@@ -328,6 +332,7 @@ herni_povely = {}
             self.mistni_model_odpovida,
             text(&self.mistni_model_server),
             text(&self.mistni_model_soubor),
+            text(&self.mistni_model_obraz),
             self.mistni_model_uvolnit_po,
             self.mistni_model_ve_hre,
             self.herni_povely,

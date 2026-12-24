@@ -17,5 +17,5 @@ $form.Add_FormClosing({
     if ($save.ShowDialog($form) -ne 'OK') { $e.Cancel = $true; return }
     Set-Content -LiteralPath $save.FileName -Value "zkouska"
 })
-if ($Mode -eq 'visi') { $form.Add_Shown({ $form.Refresh(); Start-Sleep 60 }) }
+if ($Mode -eq 'visi') { $form.Add_Shown({ $form.Refresh(); $end = (Get-Date).AddSeconds(40); while ((Get-Date) -lt $end) { } }) }
 [void]$form.ShowDialog()

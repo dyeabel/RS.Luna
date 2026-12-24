@@ -27,6 +27,7 @@ cpal = "0.18.2"
 windows = { version = "0.101", features = [
     "Foundation",
     "Foundation_Collections",
+    "Graphics_Imaging",
     "Media_Core",
     "Media_SpeechSynthesis",
     "Storage_Streams",

@@ -8,6 +8,7 @@ use crate::{
     day::Weather,
     dialog::{Dialog, Reply},
     screen::{Element, View},
+    sight::{Frame, Picture, Shot},
     tools::{MediaKey, PageKey, Place, Power, Screen, Volume},
 };
 
@@ -41,6 +42,12 @@ pub trait Device: Send + Sync {
     fn view(&self, settle: bool) -> Result<View>;
     fn click(&self, view: &View, index: usize) -> Result<()>;
     fn write(&self, field: Option<(&View, usize)>, text: &str) -> Result<()>;
+    fn shot(&self, frame: Frame) -> Result<Shot>;
+    /// Obrázek ze schránky nebo ze souboru.
+    fn picture(&self, file: Option<&str>) -> Result<Picture>;
+    /// Prvek okna na místě obrazovky, když tam nějaký pojmenovaný je.
+    fn element_at(&self, window: isize, at: (i32, i32)) -> Option<Element>;
+    fn click_at(&self, window: isize, at: (i32, i32), double: bool) -> Result<()>;
     fn press_key(&self, key: PageKey) -> Result<()>;
     /// Prvek, který stisk klávesy dostane.
     fn focused(&self) -> Result<Element>;
@@ -267,6 +274,25 @@ mod win {
 
         fn write(&self, field: Option<(&View, usize)>, text: &str) -> Result<()> {
             crate::uia::write(field, text)
+        }
+
+        fn shot(&self, frame: Frame) -> Result<Shot> {
+            crate::sight::shot(frame)
+        }
+
+        fn picture(&self, file: Option<&str>) -> Result<Picture> {
+            match file {
+                None => crate::sight::clipboard(),
+                Some(path) => crate::sight::decode(&std::fs::read(path)?),
+            }
+        }
+
+        fn element_at(&self, window: isize, at: (i32, i32)) -> Option<Element> {
+            crate::uia::element_at(window, at).ok()
+        }
+
+        fn click_at(&self, window: isize, at: (i32, i32), double: bool) -> Result<()> {
+            crate::uia::click_at(window, at, double)
         }
 
         fn focused(&self) -> Result<Element> {

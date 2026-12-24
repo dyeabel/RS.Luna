@@ -220,6 +220,32 @@ fn elements(window: isize, page: bool) -> Result<Vec<(Element, IUIAutomationElem
     }
 }
 
+/// Kde je v prohlížeči stránka, bez adresy a ostatních karet: vlevo, nahoře, vpravo, dole.
+pub fn page_area(window: isize) -> Result<[i32; 4]> {
+    let uia = automation()?;
+    // SAFETY: běžná COM volání, neplatné okno vrátí chybu.
+    unsafe {
+        let page = uia.CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            &VARIANT::from(UIA_DocumentControlTypeId.0),
+        )?;
+        let window = uia.ElementFromHandle(HWND(window as _))?;
+        // Prohlížeč začne stránku popisovat, až když se někdo zeptá.
+        for _ in 0..12 {
+            let pages = window.FindAll(TreeScope_Subtree, &page)?;
+            let shown = (0..pages.Length()?)
+                .filter_map(|i| pages.GetElement(i).ok())
+                .find(|p| !p.CurrentIsOffscreen().is_ok_and(|o| o.as_bool()));
+            if let Some(shown) = shown {
+                let area = shown.CurrentBoundingRectangle()?;
+                return Ok([area.left, area.top, area.right, area.bottom]);
+            }
+            sleep(Duration::from_millis(250));
+        }
+        bail!("stránku v prohlížeči nevidím")
+    }
+}
+
 /// Přečte okno vepředu.
 pub fn view() -> Result<View> {
     let (window, app) = front()?;
@@ -291,7 +317,7 @@ fn mouse(flags: u32, data: i32) -> INPUT {
 }
 
 /// Je na tom místě opravdu dané okno, a ne jiné přes něj?
-fn belongs(window: isize, (x, y): (i32, i32)) -> bool {
+pub fn belongs(window: isize, (x, y): (i32, i32)) -> bool {
     // SAFETY: funkce jen čtou, neplatné okno vrátí nulu.
     unsafe {
         let there = WindowFromPoint(Point { x, y });
@@ -339,12 +365,60 @@ pub fn click(view: &View, index: usize) -> Result<()> {
             }
         }
     };
-    ensure!(belongs(view.window, at), "ten prvek zakrývá jiné okno");
+    press_mouse(view.window, at, false)
+}
+
+fn press_mouse(window: isize, at: (i32, i32), double: bool) -> Result<()> {
+    ensure!(belongs(window, at), "to místo zakrývá jiné okno");
     // SAFETY: jen posune kurzor.
     unsafe { SetCursorPos(at.0, at.1) };
     // Stránky reagují i na najetí myší, třeba rozbalením nabídky.
     sleep(Duration::from_millis(80));
-    send(&[mouse(MOUSEEVENTF_LEFTDOWN, 0), mouse(MOUSEEVENTF_LEFTUP, 0)])
+    for _ in 0..=u8::from(double) {
+        send(&[mouse(MOUSEEVENTF_LEFTDOWN, 0), mouse(MOUSEEVENTF_LEFTUP, 0)])?;
+        sleep(Duration::from_millis(60));
+    }
+    Ok(())
+}
+
+/// Klikne na místo na obrazovce, které patří danému oknu.
+pub fn click_at(window: isize, at: (i32, i32), double: bool) -> Result<()> {
+    automation()?;
+    if crate::window::bring(window as _)? {
+        sleep(Duration::from_millis(250));
+    }
+    press_mouse(window, at, double)
+}
+
+/// Pojmenovaný prvek na místě obrazovky, i když klik zachytí až jeho popisek nebo ikona.
+pub fn element_at(window: isize, (x, y): (i32, i32)) -> Result<Element> {
+    ensure!(belongs(window, (x, y)), "to místo zakrývá jiné okno");
+    let uia = automation()?;
+    // SAFETY: běžná COM volání.
+    unsafe {
+        let walker = uia.ControlViewWalker()?;
+        let mut e = uia.ElementFromPoint(POINT { x, y })?;
+        for _ in 0..4 {
+            let kind = kind(e.CurrentControlType()?).filter(|k| *k != Kind::Text);
+            let name = e.CurrentName().map(text_of).unwrap_or_default();
+            if let Some(kind) = kind
+                && !name.trim().is_empty()
+            {
+                return Ok(Element {
+                    kind,
+                    name: name.trim().into(),
+                    value: String::new(),
+                    secret: e.CurrentIsPassword().is_ok_and(|p| p.as_bool()),
+                    visible: true,
+                    enabled: e.CurrentIsEnabled().is_ok_and(|p| p.as_bool()),
+                    checked: false,
+                    at: (x, y),
+                });
+            }
+            e = walker.GetParentElement(&e)?;
+        }
+    }
+    bail!("na tom místě není nic pojmenovaného")
 }
 
 /// Prvky dialogu. Stránka v prohlížeči by se za něj mohla vydávat, proto se vynechá.

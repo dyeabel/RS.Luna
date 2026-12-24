@@ -713,6 +713,8 @@ mod tests {
                 .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/dialog_probe.ps1"))
                 .arg(mode)
                 .arg(folder.join("x"))
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
                 .spawn()
                 .unwrap();
             let start = Instant::now();

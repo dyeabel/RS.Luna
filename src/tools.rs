@@ -29,6 +29,7 @@ use crate::{
     screen::{self, Found, Kind, View},
     settings::Style,
     shell,
+    sight::{Frame, Picture, Shot, Source},
     tasks::Tasks,
     timers::Timers,
     when::Repeat,
@@ -66,6 +67,8 @@ const TOPIC: Duration = Duration::from_secs(5 * 60);
 const ANSWER_IN: Duration = Duration::from_secs(60);
 /// Nejvíc dokumentů, u kterých jedno „ulož to“ odpoví samo.
 const MOST_DOCUMENTS: usize = 20;
+/// Kolik textu okna dostane místní model ke snímku.
+const PAGE_FOR_SIGHT: usize = 3000;
 /// Čas na rozmyšlenou před vypnutím.
 const POWER_DELAY: Duration = Duration::from_secs(15);
 
@@ -150,6 +153,23 @@ pub enum Action {
     Screen(Screen),
     /// Přečíst Claudovi okno vepředu.
     ReadScreen,
+    /// Snímek okna vepředu pro Clauda.
+    Look,
+    /// Obrázek ze schránky pro Clauda.
+    LookAtClipboard,
+    /// Kliknutí od Clauda podle posledního snímku, v bodech obrázku.
+    ClickAt {
+        x: u32,
+        y: u32,
+        /// Na co, slovy.
+        what: String,
+        double: bool,
+    },
+    /// Psaní od Clauda tam, kde je kurzor.
+    WriteHere {
+        text: String,
+        submit: bool,
+    },
     /// Text ze schránky pro Clauda.
     ReadClipboard,
     Copy(String),
@@ -249,7 +269,15 @@ impl Action {
                 | Self::Write { .. }
                 | Self::PressKey(_)
                 | Self::KeyForClaude(_)
+                | Self::Look
+                | Self::ClickAt { .. }
+                | Self::WriteHere { .. }
         )
+    }
+
+    /// Smí se tím Claude poprvé podívat do okna?
+    pub fn is_first_look(&self) -> bool {
+        matches!(self, Self::ReadScreen | Self::Look)
     }
 
     /// Jak se otázka na svolení zapíše. Popisky a text z okna do záznamu nepatří.
@@ -273,6 +301,10 @@ impl Action {
                 | Self::ComputerInfo
                 | Self::ReadScreen
                 | Self::KeyForClaude(_)
+                | Self::Look
+                | Self::LookAtClipboard
+                | Self::ClickAt { .. }
+                | Self::WriteHere { .. }
                 | Self::Click(Target::Number(_))
                 | Self::Write {
                     field: Some(Target::Number(_)),
@@ -403,9 +435,21 @@ struct ClickInput {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct ClickAtInput {
+    /// Body od levého okraje posledního snímku
+    x: u32,
+    /// Body od horního okraje posledního snímku
+    y: u32,
+    /// Na co klikáš, česky a stručně, např. „tlačítko Uložit“
+    what: String,
+    /// Dvojklik
+    double: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct WriteInput {
-    /// Číslo pole z posledního výpisu obrazovky
-    number: usize,
+    /// Číslo pole z posledního výpisu obrazovky. Bez něj se píše tam, kde je kurzor
+    number: Option<usize>,
     text: String,
     /// Odeslat pole klávesou Enter
     submit: bool,
@@ -547,6 +591,17 @@ pub fn definitions() -> Vec<BetaTool> {
         BetaTool::for_type::<WriteInput>("type_text").description(
             "Napíše text do pole z výpisu a vrátí nový výpis. Hesla a platební údaje nevyplňuje.",
         ),
+        BetaTool::for_type::<EmptyInput>("look_at_screen").description(
+            "Vrátí skutečný snímek okna, které má uživatel vepředu. Použij, když read_screen nestačí: \
+             obrázky, grafy, mapy, hry, plátna, vzhled, nebo když výpis hledaný prvek neobsahuje.",
+        ),
+        BetaTool::for_type::<EmptyInput>("look_at_clipboard").description(
+            "Vrátí obrázek ze schránky. Jen když uživatel mluví o obrázku nebo snímku, který zkopíroval.",
+        ),
+        BetaTool::for_type::<ClickAtInput>("click_at").description(
+            "Klikne na místo v posledním snímku z look_at_screen a vrátí nový snímek. Prvek, který \
+             je ve výpisu z read_screen, klikni raději přes click.",
+        ),
         BetaTool::for_type::<PageKeyInput>("page_key")
             .description("Posune okno, vrátí se o stránku nebo stiskne Enter, Escape či Tab. Vrátí nový výpis."),
         BetaTool::for_type::<FolderInput>("open_folder").description("Otevře známou složku."),
@@ -639,11 +694,21 @@ impl Action {
                     text,
                     submit,
                 } = parse(input)?;
-                Self::Write {
-                    field: Some(Target::Number(number)),
-                    text,
-                    submit,
+                match number {
+                    Some(number) => Self::Write {
+                        field: Some(Target::Number(number)),
+                        text,
+                        submit,
+                    },
+                    None => Self::WriteHere { text, submit },
                 }
+            }
+            "look_at_screen" => Self::Look,
+            "look_at_clipboard" => Self::LookAtClipboard,
+            "click_at" => {
+                let ClickAtInput { x, y, what, double } = parse(input)?;
+                ensure!(!what.trim().is_empty(), "chybí, na co se kliká");
+                Self::ClickAt { x, y, what, double }
             }
             "page_key" => Self::KeyForClaude(parse::<PageKeyInput>(input)?.key),
             "open_folder" => Self::OpenFolder(parse::<FolderInput>(input)?.name),
@@ -811,6 +876,12 @@ pub struct Tools {
     shown: Mutex<Option<View>>,
     /// Program, jehož okno smí Claude v tomto rozhovoru vidět.
     allowed: Mutex<Option<String>>,
+    /// Snímek, podle kterého Claude kliká.
+    shot: Mutex<Option<Shot>>,
+    /// Obrázek, který dostane Claude s výsledkem nástroje.
+    picture: Mutex<Option<Picture>>,
+    /// Smí Claude v povoleném okně klikat i na místa, u kterých program neví, co jsou?
+    blind: Mutex<bool>,
     /// Otázka zavírané aplikace, kdy zazněla a jestli od té doby nepřišla jiná věta.
     dialog: Mutex<Option<(Dialog, Instant, bool)>>,
 }
@@ -835,6 +906,9 @@ impl Tools {
             shown: Mutex::default(),
             allowed: Mutex::default(),
             dialog: Mutex::default(),
+            shot: Mutex::default(),
+            picture: Mutex::default(),
+            blind: Mutex::default(),
         })
     }
 
@@ -980,6 +1054,8 @@ impl Tools {
     /// Program, který smí Claude vidět, nebo `None` na začátku rozhovoru.
     pub fn show_to_claude(&self, app: Option<String>) {
         *self.shown.lock().unwrap() = None;
+        *self.shot.lock().unwrap() = None;
+        *self.blind.lock().unwrap() = false;
         *self.allowed.lock().unwrap() = app;
     }
 
@@ -1032,6 +1108,70 @@ impl Tools {
         Ok(view)
     }
 
+    /// Obrázek, na který se uživatel ptá, a text okna, pokud ho jde přečíst.
+    pub fn picture(&self, source: &Source) -> Result<(Picture, String)> {
+        Ok(match source {
+            Source::Window | Source::Screen => {
+                let page = match self.device.view(false) {
+                    Ok(view) if *source == Source::Window => view.listing(),
+                    _ => String::new(),
+                };
+                let frame = match source {
+                    Source::Screen => Frame::Screen,
+                    _ => Frame::Window,
+                };
+                let shot = self.device.shot(frame)?;
+                (shot.picture, page.chars().take(PAGE_FOR_SIGHT).collect())
+            }
+            Source::Clipboard => (self.device.picture(None)?, String::new()),
+            Source::File(name) => {
+                let path = self.device.find_file(name)?;
+                (self.device.picture(Some(&path))?, String::new())
+            }
+        })
+    }
+
+    /// Nový snímek pro Clauda. Okno s vyplněnou kartou nebo číslem účtu se nefotí.
+    fn shoot_for_claude(&self) -> Result<String> {
+        *self.shot.lock().unwrap() = None;
+        self.check_window(&self.device.front_app()?, true)?;
+        // Jinak než ze snímku se dá poznat jen to, co má popisky.
+        if let Ok(view) = self.device.view(true) {
+            ensure!(
+                !view
+                    .elements
+                    .iter()
+                    .any(|e| !e.value.is_empty() && screen::is_private_field(e)),
+                "v okně jsou platební nebo jiné soukromé údaje, snímek ti nedám"
+            );
+        }
+        let shot = self.device.shot(Frame::ForClaude)?;
+        self.check_window(&shot.app, true)?;
+        let said = format!(
+            "Snímek okna {}, {} × {} bodů.",
+            shot.app, shot.picture.width, shot.picture.height
+        );
+        *self.picture.lock().unwrap() = Some(shot.picture.clone());
+        *self.shot.lock().unwrap() = Some(shot);
+        Ok(said)
+    }
+
+    /// Obrázek k výsledku nástroje, pokud nějaký je.
+    pub fn take_picture(&self) -> Option<Picture> {
+        self.picture.lock().unwrap().take()
+    }
+
+    /// Pravidla pro kliknutí podle snímku. Co Claude tvrdí, ověřuje popisek toho místa.
+    fn click_rule(&self, x: u32, y: u32, what: &str) -> Rule {
+        let shot = self.shot.lock().unwrap().clone();
+        // Bez snímku a mimo něj odmítne až provedení.
+        let Some((shot, at)) = shot.and_then(|s| s.place(x, y).ok().map(|at| (s, at))) else {
+            return Rule::Allow;
+        };
+        let there = self.device.element_at(shot.window, at);
+        policy::judge_place(what, there.as_ref(), &shot.app, *self.blind.lock().unwrap())
+    }
+
     /// Prvek v posledním pohledu. Chyba je věta pro uživatele.
     fn element(&self, target: &Target, field: bool) -> std::result::Result<(View, usize), String> {
         let seen = match target {
@@ -1065,6 +1205,22 @@ impl Tools {
     /// Pravidla pro klikání a psaní. Rozhoduje, co je na obrazovce, ne co tvrdí model.
     fn screen_rule(&self, action: &Action) -> Rule {
         let (target, field) = match action {
+            Action::ClickAt { x, y, what, .. } => return self.click_rule(*x, *y, what),
+            Action::WriteHere { text, submit } => {
+                let page = self.device.view(false).ok();
+                let focused = self.device.focused().ok();
+                if *submit
+                    && let firm @ Rule::Firm(_) =
+                        policy::judge_enter(focused.as_ref(), page.as_ref(), true)
+                {
+                    return firm;
+                }
+                return Rule::Ask(format!(
+                    "Mám napsat: {}{}?",
+                    screen::short(text, 200),
+                    if *submit { " a odeslat" } else { "" }
+                ));
+            }
             Action::Click(target) => (target, false),
             Action::Write {
                 field: Some(target),
@@ -1131,6 +1287,14 @@ impl Tools {
         })
     }
 
+    /// Po kliknutí podle snímku Claude potřebuje vidět, co se změnilo.
+    fn after_look(&self) -> String {
+        match self.shoot_for_claude() {
+            Ok(said) => format!("Hotovo. {said}"),
+            Err(e) => format!("Hotovo, ale nový snímek nemám: {e:#}."),
+        }
+    }
+
     /// Pohled musí patřit programu, který je vepředu teď, ne před otázkou na svolení.
     fn check_view(&self, view: &View, claude: bool) -> Result<()> {
         let app = self.device.front_app()?;
@@ -1162,7 +1326,12 @@ impl Tools {
             return result;
         }
         // Obsah obrazovky, schránky ani psaný text do záznamu nepatří, ani v popisu chyby.
-        if action.is_on_screen() || matches!(action, Action::ReadClipboard | Action::Copy(_)) {
+        if action.is_on_screen()
+            || matches!(
+                action,
+                Action::ReadClipboard | Action::LookAtClipboard | Action::Copy(_)
+            )
+        {
             let failed = if result.is_err() {
                 " Nepovedlo se."
             } else {
@@ -1226,8 +1395,10 @@ impl Tools {
     fn screen_note(&self, action: &Action) -> String {
         match action {
             Action::Click(Target::Named(name)) => format!("Kliknuto na „{name}“."),
-            Action::Click(_) => "Kliknuto na obrazovce.".into(),
-            Action::Write { .. } => "Napsán text do okna.".into(),
+            Action::Click(_) | Action::ClickAt { .. } => "Kliknuto na obrazovce.".into(),
+            Action::Look => "Claude dostal snímek okna.".into(),
+            Action::LookAtClipboard => "Claude dostal obrázek ze schránky.".into(),
+            Action::Write { .. } | Action::WriteHere { .. } => "Napsán text do okna.".into(),
             Action::PressKey(key) | Action::KeyForClaude(key) => {
                 format!("Klávesa v okně: {key:?}.")
             }
@@ -1389,6 +1560,36 @@ impl Tools {
                     Some(_) => self.after_action(claude)?,
                     None => "Napsáno.".into(),
                 }
+            }
+            Action::Look => self.shoot_for_claude()?,
+            Action::LookAtClipboard => {
+                let picture = self.device.picture(None)?;
+                *self.picture.lock().unwrap() = Some(picture);
+                "Obrázek ze schránky.".into()
+            }
+            Action::ClickAt { x, y, double, .. } => {
+                let shot = self.shot.lock().unwrap().take();
+                let shot = shot.context("nejdřív si okno prohlédni přes look_at_screen")?;
+                let at = shot.place(*x, *y)?;
+                self.check_window(&shot.app, true)?;
+                self.check_window(&self.device.front_app()?, true)?;
+                if self.device.element_at(shot.window, at).is_none() {
+                    // Sem se dostane jen kliknutí, které uživatel povolil.
+                    *self.blind.lock().unwrap() = true;
+                }
+                self.device.click_at(shot.window, at, *double)?;
+                self.after_look()
+            }
+            Action::WriteHere { text, submit } => {
+                self.check_window(&self.device.front_app()?, true)?;
+                if screen::is_card_or_account(text) {
+                    return Ok("Hesla a platební údaje vyplňte prosím sám.".into());
+                }
+                self.device.write(None, text)?;
+                if *submit {
+                    self.device.press_key(PageKey::Enter)?;
+                }
+                self.after_look()
             }
             Action::PressKey(key) => {
                 self.check_window(&self.device.front_app()?, false)?;
@@ -1746,6 +1947,30 @@ pub mod tests {
             let field = field.map_or("", |(v, i)| v.elements[i].name.as_str());
             self.log(format!("write {field}: {text}"))
         }
+        fn shot(&self, frame: Frame) -> Result<Shot> {
+            self.log(format!("shot {frame:?}"))?;
+            Ok(Shot {
+                picture: self.picture(None)?,
+                window: 1,
+                app: self.front_app()?,
+                origin: (100, 50),
+                scale: 2.0,
+            })
+        }
+        fn picture(&self, _: Option<&str>) -> Result<Picture> {
+            Ok(Picture {
+                png: vec![1, 2, 3],
+                width: 800,
+                height: 600,
+            })
+        }
+        fn element_at(&self, _: isize, at: (i32, i32)) -> Option<Element> {
+            let view = self.1.lock().unwrap();
+            view.elements.iter().find(|e| e.at == at).cloned()
+        }
+        fn click_at(&self, _: isize, at: (i32, i32), double: bool) -> Result<()> {
+            self.log(format!("click at {at:?} {double}"))
+        }
         fn focused(&self) -> Result<Element> {
             self.3.lock().unwrap().clone().context("nic")
         }
@@ -1884,6 +2109,69 @@ pub mod tests {
             !log.iter()
                 .any(|e| e.text.contains("košík") || e.text.contains("spotřebiče"))
         );
+    }
+
+    #[test]
+    fn claude_clicks_by_picture_only_where_allowed() {
+        let (tools, fake) = fake_tools("snimek");
+        let done = || std::mem::take(&mut *fake.0.lock().unwrap());
+        let mut page = screen::sample();
+        page.elements.retain(|e| e.value.is_empty());
+        let mut pay = page.elements[0].clone();
+        (pay.name, pay.at) = ("Zaplatit".into(), (121, 71));
+        page.elements.push(pay);
+        *fake.1.lock().unwrap() = page.clone();
+        let click = |x, y, what: &str| Action::ClickAt {
+            x,
+            y,
+            what: what.into(),
+            double: false,
+        };
+        // Bez svolení a bez snímku nic.
+        assert!(tools.run(&Action::Look).is_err());
+        assert!(tools.run(&click(1, 1, "mapa")).is_err());
+        assert!(done().is_empty() && tools.take_picture().is_none());
+
+        tools.show_to_claude(Some("chrome".into()));
+        assert!(tools.run(&Action::Look).unwrap().contains("800 × 600"));
+        assert_eq!(done(), ["shot ForClaude"]);
+        assert!(tools.take_picture().is_some() && tools.take_picture().is_none());
+        // Claude tvrdí něco jiného, než co na tom místě opravdu je.
+        assert!(matches!(
+            tools.rule(&click(10, 10, "Další"), false),
+            Rule::Firm(_)
+        ));
+        assert!(matches!(
+            tools.rule(&click(5, 5, "Koupit"), false),
+            Rule::Firm(_)
+        ));
+        // Místo, které okno nepopisuje, se poprvé schvaluje.
+        let map = click(300, 200, "Brno na mapě");
+        assert!(matches!(tools.rule(&map, false), Rule::Ask(_)));
+        tools.run(&map).unwrap();
+        assert_eq!(done(), ["click at (701, 451) false", "shot ForClaude"]);
+        assert_eq!(tools.rule(&map, false), Rule::Allow);
+        assert!(tools.run(&click(900, 10, "mimo")).is_err());
+
+        // S vyplněným číslem karty Claude snímek nedostane.
+        tools.run(&Action::Look).unwrap();
+        tools.take_picture();
+        let mut card = page.elements[0].clone();
+        (card.name, card.value) = ("Číslo karty".into(), "4111 1111 1111 1111".into());
+        page.elements.push(card);
+        *fake.1.lock().unwrap() = page;
+        assert!(tools.run(&Action::Look).is_err());
+        assert!(tools.take_picture().is_none());
+        // Starý snímek tím přestal platit a nový rozhovor svolení ruší.
+        assert!(tools.run(&map).is_err());
+        tools.show_to_claude(None);
+        assert!(matches!(tools.rule(&map, false), Rule::Allow));
+        let here = |text: &str| Action::WriteHere {
+            text: text.into(),
+            submit: false,
+        };
+        assert!(tools.run(&here("ahoj")).is_err());
+        assert!(matches!(tools.rule(&here("ahoj"), false), Rule::Ask(_)));
     }
 
     #[test]

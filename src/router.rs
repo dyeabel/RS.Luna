@@ -30,12 +30,14 @@ use crate::{
     matcher::normalize,
     policy,
     settings::{Settings, Store},
+    sight::{self, Picture},
     tools::{Action, MediaKey, Place, Power, Screen, Topic, Volume},
     when,
 };
 
 const PROMPT: &str = include_str!("../model/zadani.txt");
 const ANSWER_PROMPT: &str = include_str!("../model/odpoved.txt");
+const SIGHT_PROMPT: &str = include_str!("../model/pohled.txt");
 const TEXT_PROMPT: &str = include_str!("../model/text.txt");
 const FACTS_PROMPT: &str = include_str!("../model/fakta.txt");
 const GRAMMAR: &str = include_str!("../model/gramatika.gbnf");
@@ -376,6 +378,49 @@ impl Router {
         }
     }
 
+    /// Odpoví na otázku k obrázku. `None`, když na to místní model nestačí.
+    ///
+    /// `page` je text okna, pokud ho jde přečíst. Písmena z něj jsou přesnější než ze snímku.
+    pub async fn see(&self, picture: &Picture, page: &str, question: &str) -> Option<String> {
+        if self.0.store.get().mistni_model_obraz.is_empty() {
+            return None;
+        }
+        self.wake();
+        let port = self.ready_port().await?;
+        let mut system = SIGHT_PROMPT.to_string();
+        if self.0.store.get().is_female() {
+            system += "\nMáš ženský hlas, mluv o sobě v ženském rodě.\n";
+        }
+        let mut order = String::new();
+        if !page.trim().is_empty() {
+            order += &format!("Text okna:\n<text>\n{page}\n</text>\n\n");
+        }
+        order += question;
+        let url = format!("data:image/png;base64,{}", sight::base64(&picture.png));
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": [
+                    { "type": "image_url", "image_url": { "url": url } },
+                    { "type": "text", "text": order },
+                ] },
+            ],
+            "temperature": 0,
+            "max_tokens": 300,
+            "id_slot": 1,
+        });
+        let done = self.complete(port, &body, TEXT_TIMEOUT).await;
+        *self.0.last_used.lock().unwrap() = Instant::now();
+        match done {
+            Ok((said, _)) if said.trim().is_empty() || said.contains("CLAUDE") => None,
+            Ok((said, _)) => Some(said.replace(['*', '#', '`'], "").trim().into()),
+            Err(e) => {
+                eprintln!("! místní model: {e:#}");
+                None
+            }
+        }
+    }
+
     async fn answer(&self, port: u16, text: &str, talk: &Talk) -> Result<Verdict> {
         let settings = self.0.store.get();
         let mut system = ANSWER_PROMPT.to_string();
@@ -495,7 +540,14 @@ fn start(settings: &Settings) -> Result<Server> {
             &port.to_string(),
         ])
         .args(["-ngl", "all", "-c", "8192", "-np", "2", "--offline"])
-        .args(["--reasoning", "off", "--reasoning-budget", "0"])
+        .args(["--reasoning", "off", "--reasoning-budget", "0"]);
+    if !settings.mistni_model_obraz.is_empty() {
+        let eye = &settings.mistni_model_obraz;
+        ensure!(Path::new(eye).is_file(), "soubor {eye} neexistuje");
+        // Na drobný text v okně je potřeba víc dílků, než model bere sám.
+        command.args(["--mmproj", eye, "--image-max-tokens", "1120"]);
+    }
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

@@ -111,10 +111,10 @@ mod win {
     /// Text ve formátu UTF-16.
     const TEXT: u32 = 13;
 
-    struct Open;
+    pub struct Open;
 
     impl Open {
-        fn new() -> Result<Self> {
+        pub fn new() -> Result<Self> {
             // Schránku může mít na okamžik otevřenou jiný program.
             for _ in 0..10 {
                 // SAFETY: bez okna patří otevření tomuto vláknu, zavře ho `drop`.
@@ -134,9 +134,9 @@ mod win {
         }
     }
 
-    /// Prázdný text, když ve schránce žádný není.
-    pub fn read() -> Result<String> {
-        let _open = Open::new()?;
+    /// Otevře schránku ke čtení, pokud v ní není nic tajného.
+    pub fn open() -> Result<Open> {
+        let open = Open::new()?;
         // Správci hesel tak značí, co nemají jiné programy číst.
         for name in [
             w!("ExcludeClipboardContentFromMonitorProcessing"),
@@ -149,6 +149,12 @@ mod win {
                 "ve schránce je heslo nebo jiný chráněný údaj, ten nečtu"
             );
         }
+        Ok(open)
+    }
+
+    /// Prázdný text, když ve schránce žádný není.
+    pub fn read() -> Result<String> {
+        let _open = open()?;
         // SAFETY: paměť patří schránce a je platná, dokud je otevřená. Čte se nejvýš
         // její skutečná velikost.
         unsafe {
@@ -240,7 +246,7 @@ mod win {
 }
 
 #[cfg(windows)]
-pub use win::{copy_selection, read, write};
+pub use win::{copy_selection, open, read, write};
 
 #[cfg(test)]
 mod tests {

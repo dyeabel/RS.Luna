@@ -44,6 +44,7 @@ pub mod screen;
 
 pub mod settings;
 pub mod shell;
+pub mod sight;
 pub mod speech;
 pub mod spending;
 pub mod spoken;

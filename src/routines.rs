@@ -1,0 +1,375 @@
+//! Rutiny: povel, který Jarvis sám provede v určený čas („každý všední den v osm mi řekni
+//! počasí a úkoly“).
+//!
+//! Ukládá se věta, ne akce. V určený čas se vyřídí, jako by ji uživatel zrovna řekl, takže na
+//! všechno, co chce svolení, se Jarvis zeptá i tehdy. Rutinu zakládá jen uživatel svým hlasem
+//! nebo psaním, Claude ani místní model na to nástroj nemají.
+
+use std::sync::Mutex;
+
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    clock::Now,
+    db::Db,
+    guard,
+    matcher::{is_negated, normalize, word_similarity},
+    when::{self, Found, Repeat, When},
+};
+
+const TABLE: &str = "rutiny";
+const MAX: usize = 30;
+const MAX_LENGTH: usize = 300;
+/// Když počítač v určený čas neběžel, provede se nejvýš o tolik později. Ztlumit zvuk
+/// o půl dne později už nikdo nechce.
+const LATE: i64 = 30 * 60;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Routine {
+    /// Kdy je na řadě, „2026-12-24 08:00:00“, místní čas
+    kdy: String,
+    veta: String,
+    opakovat: Repeat,
+}
+
+impl Routine {
+    fn at(&self) -> i64 {
+        Now::parse(&self.kdy).map_or(0, Now::stamp)
+    }
+}
+
+pub struct Routines {
+    db: Db,
+    list: Mutex<Vec<Routine>>,
+}
+
+impl Routines {
+    pub fn open(db: Db) -> Result<Self> {
+        let list: Vec<Routine> = db.load(TABLE)?;
+        for r in &list {
+            Now::parse(&r.kdy).with_context(|| format!("rutina „{}“", r.veta))?;
+        }
+        Ok(Self {
+            db,
+            list: Mutex::new(list),
+        })
+    }
+
+    fn save(&self, list: &mut Vec<Routine>, mut next: Vec<Routine>) -> Result<()> {
+        next.sort_by_key(Routine::at);
+        self.db.save(TABLE, &next)?;
+        *list = next;
+        Ok(())
+    }
+
+    pub fn add(&self, plan: Plan, now: Now) -> Result<String> {
+        ensure!(
+            plan.sentence.chars().count() <= MAX_LENGTH,
+            "příliš dlouhé, nejvýš {MAX_LENGTH} znaků"
+        );
+        let mut list = self.list.lock().unwrap();
+        ensure!(list.len() < MAX, "rutin je už příliš mnoho");
+        let mut next = list.clone();
+        next.push(Routine {
+            kdy: Now::from_stamp(plan.at).written(),
+            veta: plan.sentence.clone(),
+            opakovat: plan.repeat,
+        });
+        self.save(&mut list, next)?;
+        let when = when::describe(plan.at, plan.repeat, now);
+        Ok(format!(
+            "Dobře, {when} provedu: {}. Zrušíte to slovy zruš rutinu.",
+            plan.sentence
+        ))
+    }
+
+    /// Věta, která je teď na řadě. Volá se, jen když se dá hned vyřídit.
+    pub fn due(&self, now: Now) -> Option<String> {
+        let mut list = self.list.lock().unwrap();
+        let ready = list.iter().position(|r| r.at() <= now.stamp())?;
+        let mut next = list.clone();
+        let routine = &mut next[ready];
+        let planned = routine.at();
+        let mut at = planned;
+        while at <= now.stamp() {
+            at = when::next(at, routine.opakovat);
+        }
+        routine.kdy = Now::from_stamp(at).written();
+        let sentence = routine.veta.clone();
+        // Bez zápisu by se po restartu provedla znovu.
+        if let Err(e) = self.save(&mut list, next) {
+            crate::problem!("rutiny nejdou uložit: {e:#}");
+            return None;
+        }
+        (now.stamp() - planned <= LATE).then_some(sentence)
+    }
+
+    pub fn spoken(&self, now: Now) -> String {
+        let list = self.list.lock().unwrap();
+        if list.is_empty() {
+            return "Žádnou rutinu nemám.".into();
+        }
+        let lines: Vec<String> = list
+            .iter()
+            .map(|r| {
+                let when = when::describe(r.at(), r.opakovat, now);
+                format!("{}: {}.", capital(&when), r.veta)
+            })
+            .collect();
+        lines.join("\n")
+    }
+
+    /// Zruší rutinu podle slov z ní. Bez slov tu jedinou.
+    pub fn cancel(&self, query: &str, now: Now) -> Result<String> {
+        let wanted = normalize(query);
+        let mut list = self.list.lock().unwrap();
+        ensure!(!list.is_empty(), "žádnou rutinu nemám");
+        let hits: Vec<usize> = (0..list.len())
+            .filter(|&i| {
+                let r = &list[i];
+                let has = normalize(&format!(
+                    "{} {}",
+                    r.veta,
+                    when::describe(r.at(), r.opakovat, now)
+                ));
+                wanted
+                    .iter()
+                    .all(|w| has.iter().any(|h| word_similarity(w, h) >= 0.8))
+            })
+            .collect();
+        ensure!(!hits.is_empty(), "takovou rutinu nemám");
+        ensure!(
+            hits.len() == 1,
+            "takových rutin je víc, řekněte slovo, které je jen v jedné"
+        );
+        let mut next = list.clone();
+        let gone = next.remove(hits[0]);
+        self.save(&mut list, next)?;
+        Ok(format!("Zrušeno: {}.", gone.veta))
+    }
+
+    pub fn cancel_all(&self) -> Result<String> {
+        self.save(&mut self.list.lock().unwrap(), Vec::new())?;
+        Ok("Všechny rutiny jsou zrušené.".into())
+    }
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Plan {
+    pub at: i64,
+    pub repeat: Repeat,
+    pub sentence: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Request {
+    Add(Plan),
+    Speak,
+    /// Zrušit podle slov, prázdné = tu jedinou.
+    Cancel(String),
+    CancelAll,
+}
+
+/// Pozná rutinu i povely o rutinách.
+pub fn request(text: &str, now: Now) -> Option<Request> {
+    manage(text).or_else(|| plan(text, now))
+}
+
+/// „Jaké mám rutiny“, „zruš rutinu s počasím“, „zruš všechny rutiny“
+fn manage(text: &str) -> Option<Request> {
+    let words = normalize(text);
+    let about = words.iter().position(|w| w.starts_with("rutin"))?;
+    let has = |starts: &[&str]| {
+        words
+            .iter()
+            .any(|w| starts.iter().any(|s| w.starts_with(s)))
+    };
+    if has(&["nezrus", "nesmaz"]) || words.len() > 10 {
+        return None;
+    }
+    if has(&["zrus", "smaz", "vimaz", "odeber", "ukonci"]) {
+        if has(&["vsech"]) || words[about] == "rutini" && about + 1 == words.len() {
+            return Some(Request::CancelAll);
+        }
+        let which: Vec<&str> = words[about + 1..]
+            .iter()
+            .map(String::as_str)
+            .filter(|w| !matches!(*w, "s" | "se" | "na" | "o" | "v" | "prosim" | "tu"))
+            .collect();
+        return Some(Request::Cancel(which.join(" ")));
+    }
+    has(&["jak", "vipis", "ukaz", "rekni", "precti", "seznam", "mam"]).then_some(Request::Speak)
+}
+
+/// „Každý všední den v osm mi řekni počasí a úkoly“
+fn plan(text: &str, now: Now) -> Option<Request> {
+    let (found, rest) = when::find(text, now, false);
+    let Found::At(When { at, repeat }) = found else {
+        return None;
+    };
+    if repeat == Repeat::Jednou {
+        return None;
+    }
+    let all: Vec<&str> = text.split_whitespace().collect();
+    // Čas stojí před povelem nebo za ním. Uprostřed patří k obsahu věty.
+    let words = command(&rest)?;
+    let together = all.windows(words.len()).any(|w| w == words);
+    let sentence = words.join(" ");
+    let sentence = sentence.trim_matches([',', '.', '!', '?', ' ']).to_string();
+    if !together || !guard::is_command(&sentence) || is_negated(&sentence) {
+        return None;
+    }
+    // Rutina, která zakládá rutinu nebo připomínku, je nejspíš špatně pochopená věta.
+    if normalize(&sentence).iter().any(|w| {
+        ["pripom", "budik", "rutin"]
+            .iter()
+            .any(|s| w.starts_with(s))
+    }) {
+        return None;
+    }
+    Some(Request::Add(Plan {
+        at,
+        repeat,
+        sentence,
+    }))
+}
+
+/// Povel bez zdvořilostí na začátku: „mi, prosím, řekni počasí“ → „řekni počasí“
+fn command(rest: &[String]) -> Option<&[String]> {
+    let polite = [
+        "jarvisi",
+        "jarvis",
+        "prosim",
+        "mi",
+        "me",
+        "nam",
+        "chci",
+        "abi",
+        "abis",
+        "at",
+        "vzdi",
+        "a",
+        "tak",
+        "rano",
+        "vecer",
+        "dopoledne",
+        "odpoledne",
+        "kazdi",
+        "kazde",
+        "kazdou",
+        "denne",
+        "den",
+        "pravidelne",
+    ];
+    let start = rest
+        .iter()
+        .position(|w| !polite.contains(&normalize(w).concat().as_str()))?;
+    Some(&rest[start..])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::when::tests::now;
+
+    fn said(text: &str) -> String {
+        match request(text, now()) {
+            Some(Request::Add(p)) => {
+                format!("{} | {}", when::describe(p.at, p.repeat, now()), p.sentence)
+            }
+            Some(other) => format!("{other:?}"),
+            None => "nic".into(),
+        }
+    }
+
+    #[test]
+    fn routines_are_recognised() {
+        for (text, expected) in [
+            (
+                "Každý všední den v osm mi řekni počasí a úkoly.",
+                "každý pracovní den v 8:00 | řekni počasí a úkoly",
+            ),
+            (
+                "Jarvisi, každý den v sedm večer ztlum zvuk a otevři Spotify",
+                "každý den v 19:00 | ztlum zvuk a otevři Spotify",
+            ),
+            (
+                "Otevři Teams každé pondělí v devět",
+                "každé pondělí v 9:00 | Otevři Teams",
+            ),
+            (
+                "Každé ráno otevři Outlook",
+                "každý den v 8:00 | otevři Outlook",
+            ),
+            (
+                "Každý den otevři Outlook",
+                "každý den v 9:00 | otevři Outlook",
+            ),
+            (
+                "Každé ráno otevři Outlook v osm",
+                "každý den v 8:00 | otevři Outlook",
+            ),
+            ("jaké mám rutiny", "Speak"),
+            ("zruš rutinu s počasím", "Cancel(\"pocasim\")"),
+            ("zruš rutinu", "Cancel(\"\")"),
+            ("zruš všechny rutiny", "CancelAll"),
+        ] {
+            assert_eq!(said(text), expected, "{text}");
+        }
+        for text in [
+            "Každý den v osm chodím do práce, co si o tom myslíš?",
+            "každý všední den v osm mi připomeň léky",
+            "zítra v osm otevři Outlook",
+            "Otevři Outlook",
+            "Proč každý den prší?",
+            "neotvírej každý den v osm Outlook",
+            "co je to rutina",
+        ] {
+            assert_eq!(said(text), "nic", "{text}");
+        }
+    }
+
+    #[test]
+    fn routine_runs_once_and_moves_to_the_next_day() {
+        let routines = Routines::open(Db::in_memory(crate::settings::Store::in_memory())).unwrap();
+        let start = now();
+        let at = start.stamp() + 60;
+        let plan = |sentence: &str, repeat| Plan {
+            at,
+            repeat,
+            sentence: sentence.into(),
+        };
+        routines
+            .add(plan("řekni počasí", Repeat::Denne), start)
+            .unwrap();
+        assert_eq!(routines.due(start), None);
+        let later = |seconds| Now::from_stamp(at + seconds);
+        assert_eq!(routines.due(later(5)).as_deref(), Some("řekni počasí"));
+        assert_eq!(routines.due(later(6)), None);
+        // Počítač byl druhý den vypnutý až do poledne: vynechá se, třetí den zase platí.
+        let day = crate::clock::DAY;
+        assert_eq!(routines.due(later(day + LATE + 1)), None);
+        assert_eq!(
+            routines.due(later(2 * day)).as_deref(),
+            Some("řekni počasí")
+        );
+        routines
+            .add(plan("otevři Teams", Repeat::Tydne), start)
+            .unwrap();
+        assert!(routines.spoken(start).contains("otevři Teams"));
+        assert!(routines.cancel("", start).is_err(), "nejasné, která");
+        assert!(routines.cancel("pocasim", start).is_ok());
+        assert!(!routines.spoken(start).contains("počasí"));
+        routines.cancel_all().unwrap();
+        assert_eq!(routines.spoken(start), "Žádnou rutinu nemám.");
+    }
+}

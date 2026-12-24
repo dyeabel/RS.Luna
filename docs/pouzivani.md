@@ -128,6 +128,20 @@ PowerShellu.
 - **„Co mě dnes čeká“** nebo „dobré ráno“ řekne datum, svátek, počasí, připomínky a úkoly.
   Jména v kalendáři jsou z Wikipedie, nejde o úřední seznam.
 
+## Rutiny
+
+Povel, který Jarvis provede sám v pravidelný čas:
+
+- „Každý všední den v osm mi řekni počasí a úkoly.“
+- „Každý den v sedm večer ztlum zvuk a otevři Spotify.“
+- „Jaké mám rutiny?“, „zruš rutinu s počasím“, „zruš všechny rutiny“. Vypsané jsou i v okně na
+  záložce **Přehled**.
+
+Rutina se vyřídí, jako byste větu zrovna řekli. **Na co se Jarvis běžně ptá, na to se zeptá
+i tehdy**, a bez odpovědi to neudělá. Co neumí sám, stojí pokaždé dotaz na Clauda. Když počítač
+v tu dobu neběžel, provede se nejvýš o půl hodiny později, jinak až příště. Bez hodiny platí
+devět ráno.
+
 ## Připomínky
 
 Rozumí dnům, datům i opakování: „v pátek ve tři“, „24. prosince v osm“, „každý

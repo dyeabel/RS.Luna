@@ -15,6 +15,7 @@ počítač**, Claude pomáhá jen s tím, na co místní model nestačí.
 | **Terminál** | „spusť v terminálu git status“ · „co je to za chybu v terminálu?“ |
 | **Texty** | „přelož označený text do angličtiny“ · „napiš sem, že přijdu později“ |
 | **Den** | „co mě dnes čeká?“ · „zítra v osm mi připomeň zubaře“ · „přidej úkol zavolat účetní“ |
+| **Rutiny** | „každý všední den v osm mi řekni počasí a úkoly“ |
 | **Paměť** | „zapamatuj si, že…“ · „co jsme včera řešili?“ · „zapni anonymní režim“ |
 | **Hry** | „zapni senzor X“ stiskne ve hře správnou klávesu |
 | **Telefon** | „spáruj telefon“ a mluvte s ním odkudkoli z domácí Wi‑Fi |

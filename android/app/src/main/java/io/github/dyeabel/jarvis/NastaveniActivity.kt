@@ -1,8 +1,13 @@
 package io.github.dyeabel.jarvis
 
+import android.app.StatusBarManager
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.Bundle
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -63,6 +68,7 @@ class NastaveniActivity : Obrazovka() {
         vzhled(volbyVsechny)
         zvuk(volbyVsechny)
         pripominky(volbyVsechny)
+        rychle(volbyVsechny)
         displej(volbyVsechny)
         pocitac(volbyVsechny)
         volbyVsechny.addView(
@@ -166,6 +172,35 @@ class NastaveniActivity : Obrazovka() {
         }
         val text = dalsi.text.removePrefix(Upozorneni.PRIPOMINKA)
         return "Nejbližší $den v ${kdy.format(DateTimeFormatter.ofPattern("H:mm"))}: $text"
+    }
+
+    private fun rychle(kam: LinearLayout) = sekce(kam, "Mluvit jedním ťuknutím") {
+        addView(
+            popisek("Otevře Jarvise a rovnou poslouchá. Konec věty pozná sám.", 14f, barvy.tlumeny),
+            sirka(8),
+        )
+        val plocha = getSystemService(AppWidgetManager::class.java)
+        if (plocha.isRequestPinAppWidgetSupported) {
+            addView(
+                tlacitko("Přidat tlačítko na plochu", barvy.linka) {
+                    plocha.requestPinAppWidget(ComponentName(context, Widget::class.java), null, null)
+                },
+                sirka(12),
+            )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            addView(
+                tlacitko("Přidat dlaždici k rychlému nastavení", barvy.linka) {
+                    getSystemService(StatusBarManager::class.java).requestAddTileService(
+                        ComponentName(context, Dlazdice::class.java),
+                        getString(R.string.app),
+                        Icon.createWithResource(context, R.drawable.mikrofon),
+                        mainExecutor,
+                    ) {}
+                },
+                sirka(10),
+            )
+        }
     }
 
     private fun displej(kam: LinearLayout) = sekce(kam, "Telefon") {

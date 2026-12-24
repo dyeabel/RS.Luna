@@ -54,6 +54,7 @@ class MainActivity : Obrazovka() {
     private var spojeni: Spojeni? = null
     private var sledovani: Sledovani? = null
     private var nahravka: Nahravka? = null
+    private var poznaKonec = false
     private var otazka: Otazka? = null
     private var naposledy = 0L
 
@@ -95,6 +96,13 @@ class MainActivity : Obrazovka() {
             upozorneni.sleduj()
         }
         sleduj()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!mluvitHned) return
+        mluvitHned = false
+        if (spojeni != null && nahravka == null) nahravej(sama = true)
     }
 
     override fun onStop() {
@@ -254,17 +262,25 @@ class MainActivity : Obrazovka() {
         if (!volby.nahlas || nahravka != null) return
         val umlceno = prehravac.umlceno
         mluvi.execute {
-            // Hlas může být u počítače vypnutý. Text je na obrazovce tak jako tak.
-            val wav = runCatching { pres.zvuk(id) }.getOrNull() ?: return@execute
-            hlavni.post {
-                if (umlceno == prehravac.umlceno && sledovani != null) prehravac.prehraj(wav, plati)
+            // Další věty se stahují, zatímco první už hraje.
+            var veta = 0
+            var vet = 1
+            while (veta < vet && umlceno == prehravac.umlceno) {
+                // Hlas může být u počítače vypnutý. Text je na obrazovce tak jako tak.
+                val zvuk = runCatching { pres.zvuk(id, veta) }.getOrNull() ?: return@execute
+                vet = zvuk.vet
+                veta++
+                hlavni.post {
+                    if (umlceno == prehravac.umlceno && sledovani != null) prehravac.prehraj(zvuk.wav, plati)
+                }
             }
         }
     }
 
     private fun ticho() = prehravac.ticho()
 
-    private fun nahravej() {
+    /** [sama] pozná konec věty. Jinak nahrává, dokud uživatel tlačítko nepustí nebo na něj neťukne. */
+    private fun nahravej(sama: Boolean = false) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return vysvetliMikrofon()
         }
@@ -275,7 +291,23 @@ class MainActivity : Obrazovka() {
             return ukazStav("Mikrofon používá jiná aplikace", Ton.CHYBA)
         }
         zavibruj(mikrofon, HapticFeedbackConstants.VIRTUAL_KEY)
+        poznaKonec = sama
         popisMikrofon()
+        nahravka?.takeIf { sama }?.let(::hlidejKonec)
+    }
+
+    private fun hlidejKonec(ktera: Nahravka) {
+        hlavni.postDelayed({
+            if (nahravka !== ktera) return@postDelayed
+            when (ktera.odmlka.stav) {
+                Odmlka.Stav.POSLOUCHA -> hlidejKonec(ktera)
+                Odmlka.Stav.DOMLUVENO -> domluveno(true)
+                Odmlka.Stav.NIC -> {
+                    domluveno(false)
+                    ukazStav("Nic jsem nezaslechl", Ton.KLID)
+                }
+            }
+        }, 100)
     }
 
     /** Google Play chce vysvětlení dřív, než se systém zeptá na povolení. */
@@ -557,7 +589,11 @@ class MainActivity : Obrazovka() {
 
     private fun popisMikrofon(tlacitko: View = mikrofon) {
         val posloucha = nahravka != null
-        val popis = if (posloucha) "Poslouchám… pusťte nebo ťukněte" else "Podržte a mluvte"
+        val popis = when {
+            !posloucha -> "Podržte a mluvte"
+            poznaKonec -> "Poslouchám… konec věty poznám"
+            else -> "Poslouchám… pusťte nebo ťukněte"
+        }
         mikrofonPopis.text = popis
         mikrofonPopis.setTextColor(if (posloucha) barvy.pozor else barvy.tlumeny)
         tlacitko.contentDescription = popis
@@ -719,5 +755,8 @@ class MainActivity : Obrazovka() {
         @Volatile
         var vepredu = false
             private set
+
+        /** Aplikaci otevřela dlaždice nebo widget, má rovnou poslouchat. */
+        var mluvitHned = false
     }
 }

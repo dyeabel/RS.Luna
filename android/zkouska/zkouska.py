@@ -1,7 +1,8 @@
 """Projde aplikaci v emulátoru proti náhradnímu Jarvisovi: párování, povel, otázka, nastavení, připomínky, odebrání.
 
 Potřebuje běžící emulátor, `adb` a `openssl`. Snímky uloží do složky z prvního argumentu,
-druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, fronta, pripominky, restart, odebrani.
+druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, fronta, vety,
+mluvit, pripominky, restart, odebrani.
 """
 import hashlib
 import http.server
@@ -27,6 +28,8 @@ ZVUK = struct.pack("<4sI8sIHHIIHH4sI", b"RIFF", 128036, b"WAVEfmt ", 16, 1, 1, 1
 prislo, zpravy = queue.Queue(), []
 zmena = threading.Condition()
 cislo = 1000
+# Kolik vět má zpráva a které zprávy umí Jarvis namluvit jen celé.
+vet, stary_jarvis = {}, set()
 plan = {"typ": "plan", "polozky": []}
 plati = True
 
@@ -46,8 +49,10 @@ class Jarvis(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def odpovez(self, stav, telo=b"", typ="application/json"):
+    def odpovez(self, stav, telo=b"", typ="application/json", hlavicky={}):
         self.send_response(stav)
+        for jmeno, hodnota in hlavicky.items():
+            self.send_header(jmeno, hodnota)
         self.send_header("Content-Type", typ)
         self.send_header("Content-Length", str(len(telo)))
         self.end_headers()
@@ -75,7 +80,12 @@ class Jarvis(http.server.BaseHTTPRequestHandler):
             return
         if self.path.startswith("/zvuk/"):
             prislo.put((self.path, b""))
-            return self.odpovez(200, ZVUK, "audio/wav")
+            _, _, id, *veta = self.path.split("/")
+            if veta and int(id) in stary_jarvis:
+                return self.odpovez(404)
+            if veta and int(veta[0]) > 0:
+                time.sleep(2)  # Další věta se teprve namlouvá.
+            return self.odpovez(200, ZVUK, "audio/wav", {"X-Casti": str(vet.get(int(id), 1))} if veta else {})
         if self.path == "/plan":
             prislo.put((self.path, b""))
             return self.odpovez(200, json.dumps(plan).encode())
@@ -398,8 +408,13 @@ def pripominky():
     adb("shell", "cmd", "statusbar", "expand-notifications")
     time.sleep(1.5)
     snimek("9-oznameni")
+    tukni("Odložit o 10 minut")
+    pockej(lambda: "zavřená" not in oznameni(), 5, "zmizení odloženého oznámení")
     adb("shell", "cmd", "statusbar", "collapse")
     print("OK oznámení se zavřenou aplikací")
+    odlozene = json.loads(ulozeno()["plan"])
+    za = odlozene[-1]["kdy"] / 1000 - int(adb("shell", "date", "+%s"))
+    assert odlozene[-1]["odlozena"] and 570 < za < 602, (za, odlozene)
 
     # Změnu zadanou u počítače si zavřená aplikace zjistí sama. Zrušená připomínka mlčí.
     plan["polozky"] = []
@@ -462,6 +477,58 @@ def fronta():
     print("OK umlčení a vyřízená otázka")
 
 
+def vety():
+    """Dlouhá odpověď se čte po větách: první hned, další navazují."""
+    sparuj()
+    predtim = len(prehravani())
+    vet[cislo + 1] = 3
+    zacatek = time.time()
+    id = rekni("jarvis", text="První věta. Druhá věta. Třetí věta.")
+    pockej(lambda: len(prehravani()) > predtim, 5, "první věta")
+    assert time.time() - zacatek < 3, "na první větu se čekalo"
+    pockej(lambda: len(prehravani()) - predtim >= 6, 25, "všechny věty")
+    assert [co for co, _ in prehravani()[predtim:]] == ["new", "releasing"] * 3, prehravani()[predtim:]
+    chtel = [prislo.get()[0] for _ in range(prislo.qsize())]
+    assert [c for c in chtel if c.startswith(f"/zvuk/{id}")] == [f"/zvuk/{id}/{i}" for i in range(3)], chtel
+    print("OK čtení po větách")
+
+    predtim = len(prehravani())
+    stary_jarvis.add(cislo + 1)
+    rekni("jarvis", text="Starší Jarvis.")
+    pockej(lambda: len(prehravani()) - predtim >= 2, 10, "zpráva od staršího Jarvise")
+    print("OK starší Jarvis")
+
+
+def mluvit():
+    """Dlaždice i widget otevřou aplikaci a rovnou poslouchají."""
+    sparuj()
+    adb("shell", "pm", "grant", BALIK, "android.permission.RECORD_AUDIO")
+    nahravani = lambda: len(set(re.findall(rf"rec start riid:(\d+).*pack:{BALIK}", adb("shell", "dumpsys", "audio").decode("utf8", "replace"))))
+    dlazdice = f"{BALIK}/.Dlazdice"
+    adb("shell", "cmd", "statusbar", "add-tile", dlazdice)
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(3)
+    predtim = nahravani()
+    adb("shell", "cmd", "statusbar", "expand-settings")
+    time.sleep(2)
+    adb("shell", "cmd", "statusbar", "click-tile", dlazdice)
+    pockej(lambda: nahravani() > predtim, 10, "nahrávání z dlaždice")
+    snimek("11-dlazdice")
+    # V emulátoru je ticho, nahrávání má samo skončit.
+    najdi("Nic jsem nezaslechl", 15)
+    print("OK dlaždice")
+
+    tukni("Nastavení")
+    najdi("Vzhled")
+    posun(1300)
+    najdi("Přidat tlačítko na plochu")
+    snimek("11-nastaveni")
+    tukni("Přidat tlačítko na plochu")
+    time.sleep(3)
+    snimek("11-widget-dotaz")
+    print("texty:", [u.get("text") for u in okno() if u.get("text")])
+
+
 def restart():
     """Naplánovaná připomínka přežije restart telefonu, i když aplikaci nikdo neotevře."""
     sparuj()
@@ -490,7 +557,7 @@ def odebrani():
 
 
 adb("install", "-r", APK)
-CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "pripominky": pripominky, "restart": restart, "odebrani": odebrani}
+CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "pripominky": pripominky, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

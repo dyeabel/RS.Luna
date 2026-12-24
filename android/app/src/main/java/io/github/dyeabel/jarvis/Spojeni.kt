@@ -118,6 +118,9 @@ class Spojeni(private val pocitac: Pocitac) {
         throw chyba ?: IOException("počítač není v síti")
     }
 
+    /** Zvuk jedné věty a kolik vět má celá zpráva. */
+    class Zvuk(val wav: ByteArray, val vet: Int)
+
     fun posli(cesta: String, telo: JSONObject): JSONObject =
         posli(cesta, telo.toString().toByteArray(), "application/json")
 
@@ -126,7 +129,14 @@ class Spojeni(private val pocitac: Pocitac) {
         return if (odpoved.isBlank()) JSONObject() else JSONObject(odpoved)
     }
 
-    fun zvuk(id: Long): ByteArray = data(zavolej("/zvuk/$id"))
+    /** Namluvená [veta] zprávy. Starší Jarvis umí jen celou zprávu najednou. */
+    fun zvuk(id: Long, veta: Int): Zvuk = try {
+        val spojeni = zavolej("/zvuk/$id/$veta")
+        Zvuk(data(spojeni), spojeni.getHeaderFieldInt("X-Casti", 1))
+    } catch (e: Odmitnuto) {
+        if (e.stav != 404 || veta > 0) throw e
+        Zvuk(data(zavolej("/zvuk/$id")), 1)
+    }
 
     /** Připomínky a časovače, které má telefon ohlásit sám. */
     fun plan() = JSONObject(data(zavolej("/plan", cekat = 10_000)).decodeToString())

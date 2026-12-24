@@ -25,8 +25,15 @@ import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import kotlin.concurrent.thread
 
-/** Připomínka nebo časovač a kdy se má ohlásit (v milisekundách). */
-data class Polozka(val kdy: Long, val text: String)
+/** Na jak dlouho tlačítko v oznámení připomínku odloží. */
+private const val ODKLAD_MINUT = 10L
+
+/**
+ * Připomínka nebo časovač a kdy se má ohlásit (v milisekundách).
+ *
+ * O té [odlozena] v telefonu počítač neví, takže ji v plánu od něj čekat nejde.
+ */
+data class Polozka(val kdy: Long, val text: String, val odlozena: Boolean = false)
 
 private val ZAPIS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
@@ -44,7 +51,7 @@ fun kdyJe(zapis: String, zona: ZoneId): Long? = try {
  * už mělo zaznít a nezaznělo, zůstane, pokud to [naZive] neohlásí sám Jarvis.
  */
 fun novyPlan(nove: List<Polozka>, stare: List<Polozka>, hotovoDo: Long, ted: Long, naZive: Boolean): List<Polozka> {
-    val dluh = if (naZive) emptyList() else stare.filter { it.kdy <= ted }
+    val dluh = stare.filter { it.odlozena || (!naZive && it.kdy <= ted) }
     return (nove.filter { it.kdy > hotovoDo } + dluh).distinct().sortedBy { it.kdy }
 }
 
@@ -80,9 +87,17 @@ class Upozorneni(private val kde: Context) {
         if (ted.isNotEmpty()) {
             volby.hotovoDo = ted.last().kdy
             uloz(potom)
-            // V otevřené aplikaci je řekne Jarvis sám.
-            if (volby.upozornovat && !MainActivity.vepredu) ted.forEach(::ukaz)
+            // V otevřené aplikaci je řekne Jarvis sám, o odložených ale neví.
+            if (volby.upozornovat) ted.filter { it.odlozena || !MainActivity.vepredu }.forEach(::ukaz)
         }
+        naplanuj()
+    }
+
+    /** Oznámení [cislo] zmizí a za chvíli se ozve znovu, i bez spojení s počítačem. */
+    fun odloz(text: String, cislo: Int) = synchronized(ZAMEK) {
+        oznameni.cancel(cislo)
+        val znovu = Polozka(System.currentTimeMillis() + ODKLAD_MINUT * 60_000, text, odlozena = true)
+        uloz((plan() + znovu).sortedBy { it.kdy })
         naplanuj()
     }
 
@@ -137,6 +152,12 @@ class Upozorneni(private val kde: Context) {
             Intent(kde, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE,
         )
+        val odlozit = PendingIntent.getBroadcast(
+            kde,
+            co.hashCode(),
+            Intent(kde, Budik::class.java).setAction(ODLOZIT).putExtra("text", co.text).putExtra("cislo", co.hashCode()),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val hlaseni = Notification.Builder(kde, KANAL)
             .setSmallIcon(R.drawable.upozorneni)
             .setContentTitle(if (pripominka) "Připomínka" else "Jarvis")
@@ -147,21 +168,25 @@ class Upozorneni(private val kde: Context) {
             .setShowWhen(true)
             .setAutoCancel(true)
             .setContentIntent(otevrit)
+            .addAction(Notification.Action.Builder(null, "Odložit o $ODKLAD_MINUT minut", odlozit).build())
             .build()
         oznameni.notify(co.hashCode(), hlaseni)
     }
 
     private fun plan(): List<Polozka> {
         val ulozeny = JSONArray(volby.plan)
-        return (0 until ulozeny.length()).map(ulozeny::getJSONObject).map { Polozka(it.getLong("kdy"), it.getString("text")) }
+        return (0 until ulozeny.length()).map(ulozeny::getJSONObject)
+            .map { Polozka(it.getLong("kdy"), it.getString("text"), it.optBoolean("odlozena")) }
     }
 
     private fun uloz(plan: List<Polozka>) {
-        volby.plan = JSONArray(plan.map { JSONObject().put("kdy", it.kdy).put("text", it.text) }).toString()
+        val zapis = plan.map { JSONObject().put("kdy", it.kdy).put("text", it.text).put("odlozena", it.odlozena) }
+        volby.plan = JSONArray(zapis).toString()
     }
 
     companion object {
         const val PRIPOMINKA = "Připomínka: "
+        const val ODLOZIT = "odlozit"
         private const val KANAL = "pripominky"
         private const val PRACE = 1
         private val ZAMEK = Any()
@@ -172,6 +197,9 @@ class Upozorneni(private val kde: Context) {
 @SuppressLint("UnsafeProtectedBroadcastReceiver") // Zvenku ho zavolat nejde a dělá vždy totéž.
 class Budik : BroadcastReceiver() {
     override fun onReceive(kde: Context, zprava: Intent) = Upozorneni(kde).run {
+        if (zprava.action == Upozorneni.ODLOZIT) {
+            odloz(zprava.getStringExtra("text").orEmpty(), zprava.getIntExtra("cislo", 0))
+        }
         ohlas()
         sleduj()
     }

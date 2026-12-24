@@ -53,6 +53,30 @@ class PozvankaTest {
     }
 
     @Test
+    fun odlozenaPripominkaNovyPlanPrezije() {
+        val odlozena = Polozka(500, "léky", odlozena = true)
+        val novy = Polozka(300, "nový")
+        for (naZive in listOf(true, false)) {
+            assertEquals(listOf(novy, odlozena), novyPlan(listOf(novy), listOf(odlozena), 0, 200, naZive))
+        }
+    }
+
+    @Test
+    fun konecVetyPoznaPodleTicha() {
+        fun stav(vararg useky: Pair<Int, Float>) = Odmlka().also { odmlka ->
+            useky.forEach { (kolik, hlasitost) -> repeat(kolik) { odmlka.kus(hlasitost) } }
+        }.stav
+        assertEquals(Odmlka.Stav.DOMLUVENO, stav(5 to 0.1f, 15 to 0.5f, 20 to 0.1f))
+        // Nádech uprostřed věty není konec.
+        assertEquals(Odmlka.Stav.POSLOUCHA, stav(5 to 0.1f, 15 to 0.5f, 15 to 0.1f, 5 to 0.5f, 15 to 0.1f))
+        // Větrák ani ticho nejsou řeč.
+        assertEquals(Odmlka.Stav.NIC, stav(70 to 0.4f))
+        assertEquals(Odmlka.Stav.NIC, stav(70 to 0f))
+        // Nad větrákem řeč pozná taky, i když uživatel spustí hned.
+        assertEquals(Odmlka.Stav.DOMLUVENO, stav(10 to 0.65f, 2 to 0.35f, 10 to 0.65f, 20 to 0.35f))
+    }
+
+    @Test
     fun casJePodleHodinTelefonu() {
         val praha = ZoneId.of("Europe/Prague")
         assertEquals(1_798_095_600_000, kdyJe("2026-12-24 08:00:00", praha))

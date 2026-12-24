@@ -47,6 +47,7 @@ pub mod profile;
 pub mod reflection;
 pub mod reminders;
 pub mod router;
+pub mod routines;
 pub mod screen;
 
 pub mod settings;

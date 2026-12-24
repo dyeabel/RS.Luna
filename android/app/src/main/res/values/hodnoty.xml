@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app">Jarvis</string>
+    <string name="mluvit">Mluvit</string>
+    <string name="mluvit_popis">Otevře Jarvise a rovnou poslouchá</string>
     <!-- Jen pro ikonu a chvíli před prvním vykreslením, ostatní barvy jsou ve Vzhled.kt. -->
     <color name="pozadi">#101620</color>
+    <color name="zare">#38BDF8</color>
 
     <style name="Jarvis" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/pozadi</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+
+    <!-- Nic neukáže, jen předá řízení hlavní obrazovce. -->
+    <style name="Neviditelna" parent="@android:style/Theme.NoDisplay" />
 </resources>

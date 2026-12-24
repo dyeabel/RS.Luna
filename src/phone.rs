@@ -23,7 +23,7 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{DefaultBodyLimit, FromRequestParts, Path as Url, Query, State as Shared},
-    http::{StatusCode, header, request::Parts},
+    http::{HeaderName, StatusCode, header, request::Parts},
     response::{
         IntoResponse, Response,
         sse::{Event as Sent, KeepAlive, Sse},
@@ -592,6 +592,7 @@ impl Server {
             .route("/odpovez", post(answer))
             .route("/ticho", post(quiet))
             .route("/zvuk/{id}", get(sound))
+            .route("/zvuk/{id}/{part}", get(sentence))
             .layer(DefaultBodyLimit::max(16 * 1024))
             .route("/nahravka", recording)
             .with_state(self)
@@ -867,8 +868,33 @@ async fn sound(
     let Some(voice) = &server.voice else {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "hlas je vypnutý");
     };
-    match voice.record(&text).await {
-        Some(wav) => ([(header::CONTENT_TYPE, "audio/wav")], wav).into_response(),
+    record(voice, &text, 1).await
+}
+
+/// Namluví jednu větu zprávy. Telefon ji přehrává, zatímco se další teprve namlouvají.
+async fn sentence(
+    Paired(line): Paired,
+    Shared(server): Shared<Server>,
+    Url((id, part)): Url<(u64, usize)>,
+) -> Response {
+    let parts = line.text_of(id).map(|text| crate::brain::sentences(&text));
+    let Some((parts, text)) = parts.and_then(|p| Some((p.len(), p.into_iter().nth(part)?))) else {
+        return refuse(StatusCode::NOT_FOUND, "zprávu už nemám");
+    };
+    let Some(voice) = &server.voice else {
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, "hlas je vypnutý");
+    };
+    record(voice, &text, parts).await
+}
+
+/// Zvuk a z kolika takových se zpráva skládá.
+async fn record(voice: &Narrator, text: &str, parts: usize) -> Response {
+    let headers = [
+        (header::CONTENT_TYPE, "audio/wav".to_string()),
+        (HeaderName::from_static("x-casti"), parts.to_string()),
+    ];
+    match voice.record(text).await {
+        Some(wav) => (headers, wav).into_response(),
         None => refuse(StatusCode::SERVICE_UNAVAILABLE, "hlas nefunguje"),
     }
 }
@@ -1032,7 +1058,7 @@ pub mod tests {
             let (status, _) = call(port, &cert, "x", &format!("POST {path}"), hello).await;
             assert!([401, 422].contains(&status), "{path}: {status}");
         }
-        for path in ["/zpravy", "/zvuk/1", "/plan"] {
+        for path in ["/zpravy", "/zvuk/1", "/zvuk/1/0", "/plan"] {
             assert_eq!(
                 call(port, &cert, "", &format!("GET {path}"), "").await.0,
                 401
@@ -1057,6 +1083,7 @@ pub mod tests {
             ("POST /rekni", r#"{"text":" "}"#, 400),
             ("POST /nahravka", "tohle není zvuk", 400),
             ("GET /zvuk/1", "", 404),
+            ("GET /zvuk/1/0", "", 404),
         ] {
             assert_eq!(
                 call(port, &cert, key, path, body).await.0,

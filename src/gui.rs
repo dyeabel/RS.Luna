@@ -1035,6 +1035,13 @@ impl App {
                     ui.label(self.parts.tools.reminders.spoken(Now::local()));
                     ui.label(self.parts.tools.timers.remaining());
                 });
+                card(ui, "Rutiny", |ui| {
+                    ui.label(self.parts.tools.routines.spoken(Now::local()));
+                    ui.label(
+                        RichText::new("Přidáte ji třeba větou „každý všední den v osm mi řekni počasí a úkoly“.")
+                            .color(DIM),
+                    );
+                });
                 card(ui, "Hry", |ui| {
                     ui.label(self.parts.games.status().trim());
                 });

@@ -28,11 +28,18 @@ Telefon odeberete na stejné záložce. Přístup ztratí hned.
 
 - Podržíte tlačítko a mluvíte, nebo píšete. Odpověď přijde textem a hlasem Jarvise.
 - Rozumí stejným povelům jako u počítače a vykonají se na počítači.
+- Dlouhou odpověď čte po větách, takže začne mluvit hned a nečeká, až se namluví celá.
 - Ohlásí připomínky a časovače, i když je aplikace zavřená, počítač vypnutý nebo nejste doma.
 
 Odpověď zazní tam, odkud přišel povel. **Svolení platí jen tam, kde zazněla otázka:** „ano“
 z telefonu nepotvrdí, na co se Jarvis ptal u počítače, ani naopak. U příkazů telefon ukáže
 jejich přesné znění.
+
+### Mluvit jedním ťuknutím
+
+V nastavení aplikace si přidejte **tlačítko na plochu** nebo **dlaždici k rychlému nastavení**.
+Ťuknutí otevře Jarvise a rovnou poslouchá. Konec věty pozná sám podle dvou vteřin ticha. Zamčený
+telefon je potřeba nejdřív odemknout.
 
 ### Připomínky v telefonu
 
@@ -45,6 +52,8 @@ Jarvis pošle telefonu plán předem a budík si pak nastaví sám telefon. Pře
   aplikací nemusí stihnout.
 - Opakované připomínky zná týden dopředu.
 - V otevřené aplikaci je Jarvis přečte nahlas.
+- **Odložit o 10 minut** v oznámení ji ohlásí znovu, i bez spojení s počítačem. Odložená zazní
+  jen v telefonu.
 
 ## Nastavení v telefonu
 

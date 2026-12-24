@@ -71,6 +71,7 @@ impl Assistant {
                     }
                 });
             }
+            self.run_routine().await;
             self.alert();
             if let Some(upcoming) = self.tools.upcoming() {
                 self.phones.plan(&upcoming);
@@ -134,6 +135,24 @@ impl Assistant {
             self.hud.set(State::Open, "");
         } else if !self.ear.is_open() && shown == State::Open {
             self.hud.set(State::Idle, "");
+        }
+    }
+
+    /// Provede rutinu, na kterou přišel čas. Rozhovoru do řeči neskočí, chvíli počká.
+    async fn run_routine(&mut self) {
+        let busy = self.turn.is_some()
+            || self.waiting.is_some()
+            || self.game_question.is_some()
+            || self.hud.state() == State::Listening
+            || self.speaker.as_ref().is_some_and(Speaker::is_busy);
+        if busy {
+            return;
+        }
+        if let Some(sentence) = self.tools.routines.due(Now::local()) {
+            crate::note!("Rutina: {sentence}");
+            // Odpověď i případná otázka patří k počítači, ne telefonu z minulého povelu.
+            self.phone = None;
+            self.hear(&sentence).await;
         }
     }
 

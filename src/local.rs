@@ -6,6 +6,7 @@ use crate::{
     dialog,
     matcher::{is_negated, normalize, says},
     reminders::{self, Request},
+    routines,
     settings::Style,
     tools::{
         Action, MediaKey, PageKey, Place, Power, Screen, Tabs, Target, Tools, Topic, Volume, Which,
@@ -34,6 +35,8 @@ pub enum Local {
     LookBack,
     NewConversation,
     PairPhone,
+    /// Povel na pravidelný čas nebo něco o takových povelech.
+    Routine(routines::Request),
     /// Zapnout nebo vypnout anonymní režim.
     Anonymous(bool),
     Spending,
@@ -319,6 +322,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
             return Some(Local::AskWhen { question, sentence });
         }
         None => {}
+    }
+    if let Some(request) = routines::request(text, Now::local()) {
+        return Some(Local::Routine(request));
     }
     if any(&["kolik zbývá", "kolik zbývá času", "kolik zbývá na časovači"]) {
         return Some(Local::Do(Action::TimerStatus));

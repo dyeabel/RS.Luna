@@ -270,6 +270,22 @@ impl Assistant {
             Local::AskClaude => {}
             Local::NewConversation => self.new_conversation().await,
             Local::PairPhone => self.pair_phone(),
+            Local::Routine(request) => {
+                let (routines, now) = (&self.tools.routines, Now::local());
+                let done = match request {
+                    routines::Request::Add(_) if self.tools.db.is_anonymous() => {
+                        return self.finish(NOT_SAVED);
+                    }
+                    routines::Request::Add(plan) => routines.add(plan, now),
+                    routines::Request::Cancel(which) => routines.cancel(&which, now),
+                    routines::Request::CancelAll => routines.cancel_all(),
+                    routines::Request::Speak => Ok(routines.spoken(now)),
+                };
+                match done {
+                    Ok(said) => self.finish(&said),
+                    Err(e) => self.finish(&format!("Nejde to: {e:#}.")),
+                }
+            }
             Local::LookBack => self.look_back_now(),
             Local::Anonymous(on) => self.anonymous(on).await,
             Local::Spending => {

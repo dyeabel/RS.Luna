@@ -1070,3 +1070,16 @@ async fn quit_ends_immediately() {
     s.input.send(Input::Quit).unwrap();
     s.running.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn routine_is_done_as_if_it_was_said() {
+    let s = start("rutina");
+    let plan = routines::Plan {
+        at: Now::local().stamp() - 5,
+        repeat: crate::when::Repeat::Denne,
+        sentence: "ztlum zvuk".into(),
+    };
+    s.tools.routines.add(plan, Now::local()).unwrap();
+    s.wait_for(State::Done).await;
+    assert_eq!(s.tools.routines.due(Now::local()), None, "příště až zítra");
+}

@@ -35,6 +35,37 @@ fun hlasitost(zvuk: ByteArray, delka: Int): Float {
     return ((decibely + 60) / 50).toFloat().coerceIn(0f, 1f)
 }
 
+/**
+ * Pozná konec věty, když uživatel nedrží tlačítko. Dostává hlasitost po desetinách vteřiny.
+ * Řeč se od hluku místnosti pozná podle toho, o kolik ho převyšuje.
+ */
+class Odmlka {
+    enum class Stav { POSLOUCHA, DOMLUVENO, NIC }
+
+    private var hluk = 1f
+    private var celkem = 0
+    private var reci = 0
+    private var ticha = 0
+
+    @Volatile
+    var stav = Stav.POSLOUCHA
+        private set
+
+    fun kus(hlasitost: Float) {
+        hluk = minOf(hluk + 0.002f, hlasitost)
+        celkem++
+        if (hlasitost > maxOf(hluk + 0.16f, 0.25f)) {
+            reci++
+            ticha = 0
+        } else {
+            ticha++
+        }
+        // Dvě vteřiny, ať se dá uprostřed věty nadechnout.
+        if (reci >= 3 && ticha >= 20) stav = Stav.DOMLUVENO
+        if (reci < 3 && celkem >= 70) stav = Stav.NIC
+    }
+}
+
 /** Nahrává od vytvoření do [konec], nejdéle dvě minuty. */
 @SuppressLint("MissingPermission") // Povolení ověřuje MainActivity před vytvořením.
 class Nahravka {
@@ -49,6 +80,8 @@ class Nahravka {
     @Volatile
     var hlasitost = 0f
         private set
+
+    val odmlka = Odmlka()
 
     init {
         val format = AudioFormat.ENCODING_PCM_16BIT
@@ -69,6 +102,7 @@ class Nahravka {
                 if (precteno <= 0) break
                 zvuk.write(kus, 0, precteno)
                 hlasitost = hlasitost(kus, precteno)
+                odmlka.kus(hlasitost)
             }
         }
     }
@@ -91,6 +125,7 @@ class Prehravac(private val rychlost: () -> Float) {
     private val fronta = ArrayDeque<Rec>()
 
     /** Kolikrát už bylo umlčeno. Co se začalo stahovat předtím, se už nepřehraje. */
+    @Volatile
     var umlceno = 0
         private set
 

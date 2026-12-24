@@ -418,7 +418,7 @@ fn assistant(args: Assist) -> Result<()> {
                         hud.set(State::Done, "Jarvis je připravený");
                     }
                     Err(e) => {
-                        jarvis::problem!("{e} Místní povely fungují i bez Clauda.");
+                        jarvis::problem!("{e}. Místní povely fungují i bez Clauda.");
                         hud.set(State::Error, &e.to_string());
                     }
                 }

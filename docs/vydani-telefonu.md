@@ -1,0 +1,52 @@
+# Vydání aplikace do telefonu
+
+Aplikace se do telefonu dostane přes **interní testování** v Google Play. Je to neveřejné:
+nainstalují si ji jen lidé, jejichž e‑mail přidáte, nejvýš sto. Nemusí se kvůli tomu dokončit
+celé nastavení obchodu a pravidlo o dvanácti testerech pro něj neplatí.
+
+## Poprvé
+
+1. **Podepsat.** V kořeni repozitáře spusťte:
+
+   ```powershell
+   pwsh -File android/podepis.ps1
+   ```
+
+   Stáhne poslední sestavení z GitHubu, vytvoří váš podpisový klíč ve složce
+   `.jarvis-podpis` ve vašem profilu a uloží `jarvis.aab` do Stažených souborů. Heslo
+   vymyslíte vy. Klíč ani heslo do repozitáře nedávejte.
+
+2. **Založit aplikaci** v [Play Console](https://play.google.com/console): *Vytvořit aplikaci*,
+   název třeba „Jarvis doma“, čeština, aplikace, zdarma.
+3. **Interní testování:** *Testovat a vydávat → Testování → Interní testování → Vytvořit novou
+   verzi*. Podepisování nechte na Googlu a nahrajte `jarvis.aab`.
+4. **Testeři:** na stejné stránce v záložce *Testeři* založte seznam a přidejte e‑mail účtu
+   Google, který používáte v Obchodě Play **v telefonu**.
+5. **Odkaz pro testery** otevřete v telefonu, přijměte pozvání a nainstalujte. Poprvé to může
+   trvat i několik hodin.
+
+Před prvním nahráním si rozmyslete jméno balíčku `io.github.dyeabel.jarvis`
+([build.gradle.kts](../android/app/build.gradle.kts)). Později už změnit nejde.
+
+## Další verze
+
+Po každé změně ve složce `android` sestaví GitHub novou verzi s vyšším číslem. Spusťte znovu
+`podepis.ps1` a nahrajte nový soubor.
+
+## Na co se můžete zeptat správce
+
+- Když firma v telefonu povoluje jen vybrané aplikace, interní test se nemusí nainstalovat.
+  Dokumentace Googlu to výslovně neřeší. Správce musí aplikaci povolit, nebo ji
+  zpřístupnit organizaci (*Rozšířené nastavení → Spravovaný Google Play*).
+- Když je v telefonu pracovní a osobní profil, zkuste osobní.
+
+## Soukromí
+
+Google chce u aplikací odkaz na zásady soukromí. Pokud ho Play Console bude vyžadovat i pro
+interní test, vystavte někde veřejně tento text (repozitář je soukromý, odkaz do něj nestačí):
+
+> Aplikace Jarvis je ovladač k programu Jarvis ve vašem počítači. Text a zvuk, který nahrajete
+> podržením tlačítka, posílá šifrovaně jen do počítače, se kterým jste ji spárovali. Autorovi
+> ani nikomu dalšímu nic neposílá, neobsahuje reklamy ani měření. V telefonu je uložená jen
+> adresa počítače a přístupový klíč. Smažete je volbou Odpojit nebo odinstalací. Co počítač
+> předává dál, určuje nastavení Jarvise v něm.

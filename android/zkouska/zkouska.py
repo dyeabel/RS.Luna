@@ -202,6 +202,9 @@ time.sleep(1)
 snimek("3-rozhovor")
 print("OK otázka a připomínka")
 
+tukni("Podržte a mluvte")
+najdi("Nikomu dalšímu se neposílá")
+tukni("Teď ne")
 adb("shell", "pm", "grant", BALIK, "android.permission.RECORD_AUDIO")
 a, b, c, d = map(int, re.findall(r"\d+", najdi("Podržte a mluvte").get("bounds")))
 stred = [str((a + c) // 2), str((b + d) // 2)]

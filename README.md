@@ -69,6 +69,7 @@ flowchart LR
 | [Používání](docs/pouzivani.md) | oslovení, ukazatel, přehled povelů, připomínky |
 | [Obrazovka, web a terminál](docs/obrazovka-a-terminal.md) | klikání, obrázky, příkazy |
 | [Telefon](docs/telefon.md) | spárování, co umí, zabezpečení |
+| [Vydání aplikace](docs/vydani-telefonu.md) | podpis a interní testování v Google Play |
 | [Paměť a učení](docs/pamet-a-uceni.md) | co si pamatuje, jak se učí, anonymní režim |
 | [Bezpečnost a soukromí](docs/bezpecnost.md) | na co se ptá, co neudělá, co se kam posílá |
 | [Povely pro hry](docs/hry.md) | profily her a jejich zkoušení |

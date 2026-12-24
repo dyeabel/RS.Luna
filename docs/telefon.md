@@ -45,6 +45,11 @@ jejich přesné znění.
 - Spárovaný telefon může totéž co vy u počítače. Při ztrátě ho hned odeberte.
 - Certifikát a seznam telefonů jsou ve složce `data/telefon`.
 
+## Instalace aplikace
+
+Aplikaci si [vydáte sami](vydani-telefonu.md) přes interní testování v Google Play. Do
+veřejného obchodu se nedostane.
+
 ## Nastavení
 
 ```toml

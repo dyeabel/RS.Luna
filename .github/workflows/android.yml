@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - name: Zkoušky a sestavení
-        run: gradle --no-daemon --console=plain testDebugUnitTest lintDebug assembleDebug bundleRelease
+        run: gradle --no-daemon --console=plain testDebugUnitTest lintDebug bundleRelease
       - if: failure()
         run: cat app/build/reports/lint-results-debug.txt app/build/intermediates/lint_intermediate_text_report/*/*/*.txt 2>/dev/null || true
       - uses: actions/upload-artifact@v5
@@ -31,23 +31,14 @@ jobs:
           name: jarvis-aab
           path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
-      - uses: actions/upload-artifact@v5
-        with:
-          name: jarvis-apk-zkusebni
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 7
 
   vyzkouset:
-    needs: sestavit
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v6
-        with:
-          name: jarvis-apk-zkusebni
-          path: apk
+      - name: Sestavit zkušební verzi
+        run: cd android && gradle --no-daemon --console=plain assembleDebug
       - name: Emulátor
         run: |
           sudo chmod 666 /dev/kvm
@@ -62,7 +53,7 @@ jobs:
           adb shell settings put global animator_duration_scale 0
           sleep 10
       - name: Projít aplikaci
-        run: PATH="$ANDROID_HOME/platform-tools:$PATH" python3 android/zkouska/zkouska.py snimky apk/app-debug.apk
+        run: PATH="$ANDROID_HOME/platform-tools:$PATH" python3 android/zkouska/zkouska.py snimky android/app/build/outputs/apk/debug/app-debug.apk
       - if: always()
         uses: actions/upload-artifact@v5
         with:

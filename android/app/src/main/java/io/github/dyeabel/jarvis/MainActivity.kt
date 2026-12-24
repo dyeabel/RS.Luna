@@ -75,8 +75,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         sledovani?.konec()
         sledovani = null
-        nahravka?.konec()
-        nahravka = null
+        if (nahravka != null) domluveno(false)
         ticho()
         super.onStop()
     }
@@ -201,8 +200,7 @@ class MainActivity : Activity() {
 
     private fun nahravej() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-            return
+            return vysvetliMikrofon()
         }
         ticho()
         nahravka = try {
@@ -213,6 +211,22 @@ class MainActivity : Activity() {
         mikrofon.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
         mikrofon.text = "Poslouchám… pusťte nebo ťukněte"
         mikrofon.background = pozadi(R.color.pozor, 28f)
+    }
+
+    /** Google Play chce vysvětlení dřív, než se systém zeptá na povolení. */
+    private fun vysvetliMikrofon() {
+        AlertDialog.Builder(this)
+            .setTitle("Mikrofon pro mluvení s Jarvisem")
+            .setMessage(
+                "Aplikace nahrává, jen když držíte tlačítko nebo jste ho ťuknutím zapnuli. " +
+                    "Nahrávka jde šifrovaně rovnou do vašeho počítače, kde se přepíše na text a smaže. " +
+                    "Nikomu dalšímu se neposílá.",
+            )
+            .setPositiveButton("Pokračovat") { _, _ ->
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            }
+            .setNegativeButton("Teď ne", null)
+            .show()
     }
 
     private fun domluveno(odeslat: Boolean) {

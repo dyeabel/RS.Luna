@@ -12,6 +12,7 @@
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/zalohy"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ikona"
         android:label="@string/app"
         android:supportsRtl="false"

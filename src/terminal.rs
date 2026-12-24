@@ -384,7 +384,7 @@ pub fn consent(
 }
 
 #[cfg(windows)]
-pub use win::{place, read, run, step_aside, stop};
+pub use win::{all, place, read, run, step_aside, stop};
 
 #[cfg(windows)]
 mod win {
@@ -434,6 +434,15 @@ mod win {
             owner as isize == terminal
                 || (unknown && ["windowsterminal", "openconsole"].contains(&app))
         }
+    }
+
+    /// Otevřené terminály kromě toho s Jarvisem a co v nich je, vrchní první.
+    pub fn all() -> Vec<(isize, String)> {
+        closing::on_taskbar()
+            .into_iter()
+            .filter(|w| is_terminal(&w.app) && !is_ours(w.window, &w.app))
+            .filter_map(|w| Some((w.window, uia::terminal_text(w.window).ok()?)))
+            .collect()
     }
 
     /// Když je vepředu okno, ve kterém Jarvis běží, dá dopředu to pod ním. „Podívej se“

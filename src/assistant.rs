@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod clipboard_tests;
 mod decide;
+mod dictation;
 mod entry;
 mod hear;
 mod idle;
@@ -27,7 +28,7 @@ use tokio::{
 use crate::{
     alerts::{self, Alerts},
     brain::{self, Brain, CONFIRM_TIMEOUT, Event, sentences},
-    clipboard::{self, Job, Outcome},
+    clipboard::{self, Job, Outcome, Selected, Source},
     clock::Now,
     db,
     feed::{Feed, Kind},
@@ -53,7 +54,8 @@ use crate::{
     terminal::{self, Said},
     tools::{Action, NOT_SAVED, Target, Tools},
     wake::{self, Ear, Situation},
-    when,
+    watch::Object,
+    week, when,
 };
 
 use decide::*;
@@ -137,6 +139,10 @@ pub struct Assistant {
     last_upkeep: Instant,
     alerts: Alerts,
     last_alert: Instant,
+    /// Každá další věta se píše do okna.
+    dictation: Option<dictation::Dictation>,
+    /// Právě se dívá, jestli hlídané věci doběhly.
+    watching: Option<JoinHandle<()>>,
     /// Poslech na oslovení, který potřebuje vědět, kdy se Jarvis ptá a mluví.
     pub ear: Ear,
     /// Do kdy se po otázce čeká odpověď i bez oslovení.
@@ -227,6 +233,8 @@ impl Assistant {
             last_upkeep: Instant::now(),
             alerts: Alerts::default(),
             last_alert: Instant::now(),
+            dictation: None,
+            watching: None,
             ear: Ear::default(),
             expects_until: None,
             patience: 0,
@@ -265,6 +273,12 @@ impl Assistant {
                             Voice::Text(text) => (text, false),
                             _ => unreachable!(),
                         };
+                        // „Jarvisi, …“ zůstává povelem, odpověď na otázku odpovědí.
+                        let asked = self.waiting.is_some() || self.game_question.is_some();
+                        if follows && self.is_dictating() && !asked {
+                            self.dictate(&text).await;
+                            continue;
+                        }
                         // Okno příkazové řádky si může uživatel ukládat.
                         if !self.store.is_anonymous() {
                             println!("Vy: {text}");
@@ -363,6 +377,7 @@ impl Assistant {
         if self.phone == phone {
             return;
         }
+        self.dictation = None;
         if self.waiting.is_some() {
             let missed = format!("bez odpovědi: {}", self.question);
             self.tools.db.record("souhlas", &missed);
@@ -396,6 +411,7 @@ impl Assistant {
             speaker.stop();
         }
         self.cancel_turn().await;
+        self.dictation = None;
         self.tools.cancel_power();
         self.hud.set(State::Idle, "");
     }
@@ -453,19 +469,37 @@ impl Assistant {
             return;
         }
         self.last_alert = Instant::now();
-        let busy = self.turn.is_some()
-            || self.waiting.is_some()
-            || self.game_question.is_some()
-            || self.ear.is_open()
-            || self.hud.state() != State::Idle
-            || self.speaker.as_ref().is_some_and(Speaker::is_busy);
-        let quiet = busy || self.games.playing().is_some() || crate::input::is_fullscreen();
+        let quiet = self.is_quiet();
         if let Some(text) = self.alerts.check(Instant::now(), &alerts::status(), quiet) {
             self.tools.db.record("Jarvis", &text);
             println!("Jarvis: {text}");
             self.feed.answer(&text, false, false);
             self.speak_here(&text);
             self.hud.set(State::Done, &text);
+        }
+    }
+
+    /// Teď by Jarvis neměl mluvit sám od sebe: rozhovor, diktování, hra nebo film.
+    fn is_quiet(&self) -> bool {
+        self.turn.is_some()
+            || self.waiting.is_some()
+            || self.game_question.is_some()
+            || self.is_dictating()
+            || self.ear.is_open()
+            || self.hud.state() != State::Idle
+            || self.speaker.as_ref().is_some_and(Speaker::is_busy)
+            || self.games.playing().is_some()
+            || crate::input::is_fullscreen()
+    }
+
+    /// Ráno sám řekne, co uživatele čeká.
+    fn greet(&mut self) {
+        let due = self.tools.morning.is_due(Now::local(), alerts::idle());
+        if due && self.store.get().ranni_prehled && !self.is_quiet() {
+            self.phone = None;
+            self.correcting = None;
+            self.asked.clear();
+            self.act(vec![Action::Morning]);
         }
     }
 

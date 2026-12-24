@@ -59,6 +59,40 @@ pub fn is_safe_file(path: &str) -> bool {
         .is_some_and(|e| SAFE.contains(&e.to_string_lossy().to_lowercase().as_str()))
 }
 
+/// Soubory ve složce stažených, i když si ji uživatel přesunul.
+#[cfg(windows)]
+pub fn downloads() -> Result<Vec<crate::watch::Download>> {
+    use std::os::windows::ffi::OsStringExt;
+
+    use windows_sys::Win32::{
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath},
+    };
+    let mut path = std::ptr::null_mut();
+    // SAFETY: funkce vrátí řetězec ukončený nulou, který se potom uvolní.
+    let folder = unsafe {
+        let code = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut path);
+        if code < 0 {
+            CoTaskMemFree(path.cast());
+            bail!("složku stažených souborů nevidím");
+        }
+        let length = (0..).take_while(|i| *path.add(*i) != 0).count();
+        let folder = std::ffi::OsString::from_wide(std::slice::from_raw_parts(path, length));
+        CoTaskMemFree(path.cast());
+        folder
+    };
+    let files = std::fs::read_dir(folder).context("složku stažených souborů nejde přečíst")?;
+    Ok(files
+        .flatten()
+        .filter_map(|f| {
+            Some(crate::watch::Download {
+                path: f.path(),
+                modified: f.metadata().ok()?.modified().ok()?,
+            })
+        })
+        .collect())
+}
+
 /// Najde soubor v rejstříku Windows podle slov v názvu, naposledy změněný první.
 pub fn find_file(query: &str) -> Result<String> {
     // Jen písmena a číslice, takže se do dotazu nedá nic propašovat.

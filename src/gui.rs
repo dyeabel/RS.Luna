@@ -725,6 +725,12 @@ impl App {
                 "Sám upozornit",
                 "Na plný disk, slabou baterii a dlouhé sezení.",
             );
+            toggle(
+                ui,
+                &mut s.ranni_prehled,
+                "Ranní přehled",
+                "Řekne ho sám, když ráno poprvé usednete k počítači.",
+            );
         });
         card(ui, "Soukromí a učení", |ui| {
             toggle(
@@ -1017,6 +1023,11 @@ impl App {
                         .color(DIM),
                     );
                 });
+                card(ui, "Poslední týden", |ui| {
+                    if ui.button("Říct týdenní souhrn").clicked() {
+                        self.say("Týdenní souhrn".into());
+                    }
+                });
                 card(ui, "Místní model", |ui| {
                     let (text, color) = match self.parts.router.phase() {
                         _ if !s.mistni_model => ("Vypnutý", DIM),
@@ -1031,9 +1042,10 @@ impl App {
                     ui.label(RichText::new(text).color(color));
                 });
                 card(ui, "Záloha paměti", |ui| self.backup(ui));
-                card(ui, "Připomínky a časovače", |ui| {
+                card(ui, "Připomínky, časovače a hlídání", |ui| {
                     ui.label(self.parts.tools.reminders.spoken(Now::local()));
                     ui.label(self.parts.tools.timers.remaining());
+                    ui.label(self.parts.tools.watches.spoken());
                 });
                 card(ui, "Rutiny", |ui| {
                     ui.label(self.parts.tools.routines.spoken(Now::local()));

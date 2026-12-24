@@ -96,15 +96,16 @@ Mluvte, jak jste zvyklí. Jarvis bere hovorovou češtinu, anglické povely i je
 | hlasitost jedné aplikace | „ztlum Spotify“, „zesil Chrome“ |
 | soukromí | „zapni anonymní režim“, „teď si nic neukládej“, „konec anonymního režimu“ |
 | počítač | „stav systému“, „kolik mám místa na disku“, „co mám otevřené“, „co mám za počítač“ |
-| schránka | „shrň mi text ve schránce“, „přelož označený text do angličtiny“, „oprav to“ |
+| text | „shrň mi text ve schránce“, „přepiš to slušněji“, „oprav, co jsem napsal“, „budu diktovat“ |
 | pohled | „co vidíš?“, „co je to za chybu?“, „co je na tom obrázku?“ |
 | terminál | „spusť v terminálu git status“, „co je to za chybu v terminálu?“, „zastav to v terminálu“ |
 | den | „co mě dnes čeká“, „jaké bude počasí“, „kdo má zítra svátek“ |
 | úkoly | „přidej úkol zavolat účetní“, „jaké mám úkoly“, „odškrtni účetní“ |
 | povaha | „buď vtipnější“, „mluv stručně“, „mluv normálně“, „oslovuj mě šéfe“ |
 | časovač | „kolik zbývá“, „zruš časovač“ |
+| hlídání | „řekni mi, až doběhne sestavení“, „co hlídáš?“, „přestaň hlídat“ |
 | připomínky | „zítra v osm mi připomeň zubaře“, „jaké mám připomínky“, „zruš připomínku na zubaře“ |
-| co se dělo | „co jsme včera řešili“, „kdy jsem naposledy otevřel Spotify“ |
+| co se dělo | „co jsme včera řešili“, „kdy jsem naposledy otevřel Spotify“, „týdenní souhrn“ |
 | vypnutí a programy | „vypni počítač“, „restartuj počítač“, „odinstaluj Skype“ |
 | poznámky | „přečti poznámky“ |
 | rozhovor | „ticho“, „nová konverzace“, „kolik jsem utratil“, „co šlo přes Clauda“ |
@@ -118,15 +119,43 @@ PowerShellu.
 
 ## Práce s textem a přehled dne
 
-- **Text** ze schránky nebo označený v okně zpracuje místní model. Překlad, oprava
-  a přepis se vrátí do schránky, shrnutí zazní nahlas. „Oprav to“ a „shrň to“
-  znamenají schránku jen na začátku rozhovoru, jinak mluví o předchozí odpovědi.
-  Text delší než asi 3500 znaků (shrnutí 7000) může po souhlasu převzít Claude.
+- **Označte text v poli** a řekněte „přepiš to slušněji“, „zkrať to“ nebo „přelož to do
+  angličtiny“. Místní model ho přepíše rovnou v okně, zpátky ho vrátí Ctrl+Z. „Oprav, co jsem
+  napsal“ vezme celé pole.
+- Když do okna psát nejde nebo program označený text neprozradí (hlavně starší programy), je
+  výsledek **ve schránce**. Bez označení se pracuje s tím, co ve schránce je. Shrnutí zazní nahlas.
+- „Shrň to“ uprostřed rozhovoru mluví o předchozí odpovědi.
+- Výsledek si před odesláním přečtěte, místní model občas splete tvar slova.
+- Text delší než asi 3500 znaků (shrnutí 7000) může po souhlasu převzít Claude.
 - Co správce hesel označil jako chráněné, Jarvis ze schránky nečte.
 - **Počasí** potřebuje město: „moje město je Brno“. Název a poloha města odchází službě
   [Open-Meteo](https://open-meteo.com) (data CC BY 4.0, zdarma pro osobní použití).
 - **„Co mě dnes čeká“** nebo „dobré ráno“ řekne datum, svátek, počasí, připomínky a úkoly.
+  Mezi čtvrtou a polednem to Jarvis řekne sám, když poprvé usednete k počítači. Do hovoru,
+  hry ani filmu přes celou obrazovku nemluví a počká. Vypnete to větou „vypni ranní přehled“.
   Jména v kalendáři jsou z Wikipedie, nejde o úřední seznam.
+
+## Diktování
+
+„Budu diktovat“ a každou další větu Jarvis napíše tam, kde je kurzor. Oslovení nepotřebujete.
+
+- „Nový řádek“, „nový odstavec“ a „smaž to“ (poslední věta) jsou povely, když zazní samostatně.
+- „Jarvisi, …“ zůstává povelem i uprostřed diktátu.
+- Skončíte slovy „konec diktování“, jinak samo po třech minutách ticha.
+- Nic neodesílá, nový řádek je Shift+Enter. Obsah se neukládá. Do příkazové řádky, správce
+  hesel, hesel a platebních údajů nepíše.
+
+## Hlídání
+
+Jarvis se ozve, až něco skončí, i když mezitím děláte něco jiného:
+
+- „Řekni mi, až doběhne sestavení“ hlídá terminál. Pozná i chybu na konci výpisu.
+- „Ozvi se, až se to stáhne“ hlídá složku stažených souborů.
+- „Upozorni mě, až skončí HandBrake“ hlídá program.
+- „Upozorni mě, až se v okně objeví instalace dokončena“ hlídá text v okně, které je zrovna vepředu.
+
+Co se má stát potom („až se to stáhne, vypni počítač“), sám neudělá, jen dá vědět. Hlídání
+nepřežije ukončení Jarvise.
 
 ## Rutiny
 

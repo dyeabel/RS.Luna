@@ -4,6 +4,7 @@ use anyhow::Result;
 
 use crate::{
     apps::App,
+    clipboard::Selected,
     closing::Closed,
     day::Weather,
     dialog::{Dialog, Reply},
@@ -11,6 +12,7 @@ use crate::{
     sight::{Frame, Picture, Shot},
     terminal,
     tools::{MediaKey, PageKey, Place, Power, Screen, Tabs, Volume},
+    watch::Download,
 };
 
 pub trait Device: Send + Sync {
@@ -37,6 +39,21 @@ pub trait Device: Send + Sync {
     /// Text ze schránky, případně nejdřív zkopírovaný z označení v okně vepředu.
     fn copied(&self, selection: bool) -> Result<String>;
     fn copy(&self, text: &str) -> Result<()>;
+    /// Označený text v okně vepředu. `all`: nejdřív označit celé pole, ve kterém je kurzor.
+    fn selected(&self, all: bool) -> Result<Option<Selected>>;
+    /// Vloží text místo toho, co bylo označené. Výsledek zůstane i ve schránce.
+    fn replace(&self, was: &Selected, text: &str) -> Result<()>;
+    /// Smaže `erase` znaků před kurzorem a napíše text. Vrátí okno, do kterého psal.
+    /// Mazat jde jen v okně `last`.
+    fn dictate(&self, text: &str, erase: usize, last: Option<isize>) -> Result<isize>;
+    /// Okno vepředu a jméno jeho programu.
+    fn front_window(&self) -> Result<(isize, String)>;
+    /// Text okna, i když není vepředu. `None`, když už neexistuje.
+    fn text_in(&self, window: isize) -> Result<Option<String>>;
+    /// Otevřené terminály a jejich text, vrchní první. Ten s Jarvisem mezi nimi není.
+    fn terminals(&self) -> Vec<(isize, String)>;
+    /// Soubory ve složce stažených.
+    fn downloads(&self) -> Result<Vec<Download>>;
     /// Jméno programu v okně vepředu.
     fn front_app(&self) -> Result<String>;
     /// Obsah okna vepředu. `settle`: počkat, až se po předchozí akci ustálí.
@@ -266,6 +283,36 @@ mod win {
 
         fn copy(&self, text: &str) -> Result<()> {
             crate::clipboard::write(text)
+        }
+
+        fn selected(&self, all: bool) -> Result<Option<Selected>> {
+            crate::screen::check_app(&self.front_app()?, false)?;
+            crate::uia::selected(all)
+        }
+
+        fn replace(&self, was: &Selected, text: &str) -> Result<()> {
+            crate::screen::check_app(&self.front_app()?, false)?;
+            crate::uia::replace(was, text)
+        }
+
+        fn dictate(&self, text: &str, erase: usize, last: Option<isize>) -> Result<isize> {
+            crate::uia::dictate(text, erase, last)
+        }
+
+        fn front_window(&self) -> Result<(isize, String)> {
+            crate::uia::front()
+        }
+
+        fn text_in(&self, window: isize) -> Result<Option<String>> {
+            crate::uia::text_in(window)
+        }
+
+        fn terminals(&self) -> Vec<(isize, String)> {
+            terminal::all()
+        }
+
+        fn downloads(&self) -> Result<Vec<Download>> {
+            crate::places::downloads()
         }
 
         fn weather(&self, city: &str, tomorrow: bool) -> Result<Weather> {

@@ -70,8 +70,10 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
 - **Jen s vaším svolením** dostane obsah okna, terminálu nebo schránky a výstup příkazu.
 - **Spárovaný telefon** dostane odpovědi a připomínky, šifrovaně a jen v domácí síti.
   Bez [zapnutí](telefon.md) Jarvis žádná spojení nepřijímá.
-- Databáze není šifrovaná, přečte ji každý, kdo má přístup k vašemu účtu Windows.
-  Složka `data` se do gitu neukládá.
+- **Hlídané okno nebo terminál** čte jen tento počítač a nic z něj neukládá. Diktát ani
+  přepisovaný text se do záznamu nedostanou.
+- Databáze je [šifrovaná](pamet-a-uceni.md#šifrování), programy pod vaším účtem Windows ji ale
+  přečíst mohou. Složka `data` se do gitu neukládá.
 - Jakmile Jarvis v rozhovoru hledal
   na webu, ptá se i před otevřením stránky nebo souboru, hledáním a zápisem do paměti nebo poznámek. Hlídá to
   program, ne model.

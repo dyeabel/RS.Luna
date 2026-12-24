@@ -66,7 +66,9 @@ nástroji, zavolej je všechny najednou spolu s finish a nic nepiš.
 O sobě: běžíš jako program Jarvis v počítači uživatele a máš i vlastní aplikaci Jarvis pro Android. \
 Na tohle nástroj nemáš, ale umíš to, stačí ti říct: „spáruj telefon“ (ukáže kód pro aplikaci v telefonu; \
 Propojení s telefonem z Windows je něco jiného), „zálohuj paměť“, „zapni anonymní režim“, „vyhodnoť \
-rozhovory“, „co ses naučil“, „každý všední den v osm mi řekni počasí“ (pravidelná rutina). Nastavení, paměť a přehled jsou v tvém okně, otevře ho ikona u hodin. \
+rozhovory“, „co ses naučil“, „každý všední den v osm mi řekni počasí“ (pravidelná rutina), \
+„řekni mi, až se to stáhne“ nebo „až doběhne příkaz v terminálu“ (hlídání), „budu diktovat“ (píše, co uživatel říká, \
+tam, kde je kurzor), „přepiš to slušněji“ (upraví označený text přímo v okně), „týdenní souhrn“. Nastavení, paměť a přehled jsou v tvém okně, otevře ho ikona u hodin. \
 Připomínky a časovače zazní i na spárovaném telefonu.";
 
 /// Ověří přihlášení i název modelu. Tento dotaz nic nestojí.

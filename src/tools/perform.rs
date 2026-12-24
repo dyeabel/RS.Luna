@@ -435,7 +435,42 @@ impl Tools {
                 }
                 .into()
             }
-            Action::Today => self.today(Now::local()),
+            Action::Today => {
+                let now = Now::local();
+                self.morning.done(now);
+                self.today(now)
+            }
+            Action::Morning => {
+                let now = Now::local();
+                self.morning.done(now);
+                let mut said = self.today(now);
+                let last_week = Some((now.stamp() - 7 * DAY, i64::MAX));
+                if self.morning.is_new_week(now) && !self.db.search("", last_week, 1)?.is_empty() {
+                    said += " Mám i týdenní souhrn, stačí si o něj říct.";
+                }
+                said
+            }
+            Action::SetMorning(on) => {
+                self.db.store().change(|s| s.ranni_prehled = *on)?;
+                if *on {
+                    "Dobře, ráno vám sám řeknu, co vás čeká.".into()
+                } else {
+                    "Dobře, ranní přehled řeknu, jen když si o něj řeknete.".into()
+                }
+            }
+            Action::Watch(object) => {
+                // Uživatel aplikaci neříká vždy přesně jménem z nabídky Start.
+                let object = match object {
+                    Object::Program(name) => {
+                        Object::Program(self.closable(name).unwrap_or_else(|| name.clone()))
+                    }
+                    other => other.clone(),
+                };
+                let hidden = self.db.is_anonymous();
+                self.watches.start(&object, self.device.as_ref(), hidden)?
+            }
+            Action::SpeakWatches => self.watches.spoken(),
+            Action::CancelWatches => self.watches.cancel(),
             Action::SpeakReminders => self.reminders.spoken(Now::local()),
             // „Je jich víc“ není porucha, uživatel to má slyšet.
             Action::CancelReminder(text) => self

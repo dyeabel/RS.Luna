@@ -75,6 +75,14 @@ počítač. Neběží ve hře a v anonymním režimu. Když je karta plná, zkus
 - Učení z rozhovorů vypnete v nastavení (`uceni`). Povely, které ho
   výslovně učíte, fungují dál.
 
+## Týdenní souhrn
+
+Na „týdenní souhrn“ Jarvis řekne, kolik vět vyřídil a kolik z nich bez Clauda, kolik Claude
+stál, co se nejčastěji nepovedlo a co se naučil. Čísla počítá program ze záznamu, hlavní témata
+shrne místní model. Claude z toho nedostane nic. První ráno v novém týdnu ho Jarvis sám nabídne.
+
+Útrata se po dnech počítá až od verze z 24. 12. 2026, do té doby Jarvis dodá, od kdy ji zná.
+
 ## Anonymní režim
 
 „Zapni anonymní režim“ (nebo přepínač „Anonymně“ v okně) platí, dokud neřeknete

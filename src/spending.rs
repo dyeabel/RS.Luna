@@ -13,7 +13,7 @@ use std::{
 use anyhow::{Context, Result};
 use serde_json::Value;
 
-use crate::clock::Now;
+use crate::clock::{DAY, Now};
 
 const WEB_SEARCH: f64 = 0.01;
 
@@ -77,6 +77,7 @@ pub fn cost(model: &str, usage: &Value) -> f64 {
 
 struct Inner {
     path: Option<PathBuf>,
+    /// „2026-12“ jsou celé měsíce, „2026-12-24“ jednotlivé dny.
     months: BTreeMap<String, f64>,
 }
 
@@ -115,8 +116,32 @@ impl Spending {
             .unwrap_or(0.0)
     }
 
+    /// Útrata za posledních `days` dní. Po dnech se počítá teprve od verze, která to umí.
+    pub fn last_days(&self, days: i64, now: Now) -> Recent {
+        let inner = self.0.lock().unwrap();
+        let from = Now::from_stamp(now.stamp() - (days - 1) * DAY);
+        let first = inner.months.keys().find(|k| is_day(k));
+        Recent {
+            dollars: inner
+                .months
+                .iter()
+                .filter(|(k, _)| is_day(k) && **k >= day(from))
+                .map(|(_, dollars)| dollars)
+                .sum(),
+            is_known: first.is_some() || inner.months.values().all(|dollars| *dollars == 0.0),
+            since: first
+                .filter(|k| **k > day(from))
+                .and_then(|k| Now::parse(&format!("{k} 00:00")).ok())
+                .map(|d| format!("{}. {}.", d.day, d.month)),
+        }
+    }
+
     pub fn add(&self, dollars: f64) {
         let mut inner = self.0.lock().unwrap();
+        let now = Now::local();
+        *inner.months.entry(day(now)).or_default() += dollars;
+        let old = day(Now::from_stamp(now.stamp() - KEPT_DAYS * DAY));
+        inner.months.retain(|k, _| !is_day(k) || *k >= old);
         *inner.months.entry(month()).or_default() += dollars;
         if let Err(e) = inner.save() {
             crate::problem!("útratu nejde uložit: {e:#}");
@@ -155,6 +180,25 @@ impl Inner {
         fs::rename(&tmp, path)?;
         Ok(())
     }
+}
+
+/// Útrata za pár posledních dní.
+pub struct Recent {
+    pub dollars: f64,
+    /// Od kterého dne se počítá, když starší dny chybí.
+    pub since: Option<String>,
+    /// Dřívější verze psaly jen měsíce, jednotlivé dny z nich poznat nejde.
+    pub is_known: bool,
+}
+
+const KEPT_DAYS: i64 = 60;
+
+fn is_day(key: &str) -> bool {
+    key.len() == 10
+}
+
+fn day(now: Now) -> String {
+    format!("{}-{:02}-{:02}", now.year, now.month, now.day)
 }
 
 fn month() -> String {
@@ -253,6 +297,21 @@ mod tests {
             cost("claude-haiku-5-5", &json!({"input_tokens": 200_000})),
             0.1,
         );
+    }
+
+    #[test]
+    fn days_from_older_version_are_unknown() {
+        let spending = Spending::in_memory();
+        let now = Now::local();
+        assert!(spending.last_days(7, now).is_known);
+        // Dřívější verze psala jen měsíc.
+        spending.0.lock().unwrap().months.insert(month(), 3.0);
+        let before = spending.last_days(7, now);
+        assert!(!before.is_known && before.dollars == 0.0);
+        spending.add(0.5);
+        let after = spending.last_days(7, now);
+        assert!(after.is_known && after.since.is_some());
+        close(after.dollars, 0.5);
     }
 
     #[test]

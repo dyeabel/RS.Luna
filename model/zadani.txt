@@ -29,6 +29,7 @@ Akce:
 - ukol: přidat něco do seznamu úkolů, co musí uživatel udělat, bez času. text = úkol
 - ukoly_precti: jaké úkoly uživatel má, co má udělat
 - prehled_dne: co uživatele dnes čeká, souhrn dne
+- tydenni_souhrn: ohlédnutí za posledním týdnem, jak si asistent vedl
 - pocasi_dnes, pocasi_zitra: počasí, teplota venku, déšť a co na sebe, dnes nebo zítra a bez názvu místa. Jiné místo nebo jiný den je claude
 - poznamka: něco si zapsat. text = obsah poznámky
 - poznamky_precti: přečíst uložené poznámky
@@ -36,6 +37,7 @@ Akce:
 - casovac_zrus: zrušit běžící časovač
 - pripominka: připomenout něco v určitý den nebo hodinu (zítra, v pátek, v osm, každé ráno). text = co se má připomenout, bez času
 - pripominky_precti: jaké připomínky uživatel má, co má v plánu
+- hlidej: dát vědět, až něco na počítači skončí, stáhne se nebo doběhne. text = stahování, terminál nebo název programu
 - vypni_pocitac, restartuj_pocitac: vypnout nebo restartovat celý počítač
 - odinstaluj: odebrat program z počítače. text = název programu
 - casovac_stav: kolik zbývá na časovači
@@ -70,6 +72,7 @@ Příklady:
 „deset procent z padesáti“ -> {"akce":"vypocet","text":"50*10/100"}
 „napiš si že mám koupit rohlíky“ -> {"akce":"poznamka","text":"koupit rohlíky"}
 „v sobotu mám v deset kadeřníka, ať na to nezapomenu“ -> {"akce":"pripominka","text":"kadeřník"}
+„ozvi se až bude ten film stažený“ -> {"akce":"hlidej","text":"stahování"}
 „už půjdu spát, zhasni ten počítač“ -> {"akce":"vypni_pocitac"}
 „nevypínej zvuk“ -> {"akce":"claude"}
 „za pět minut zavři hudbu“ -> {"akce":"claude"}

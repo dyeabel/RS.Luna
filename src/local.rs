@@ -11,6 +11,7 @@ use crate::{
     tools::{
         Action, MediaKey, PageKey, Place, Power, Screen, Tabs, Target, Tools, Topic, Volume, Which,
     },
+    watch,
 };
 
 #[derive(Debug, PartialEq)]
@@ -40,6 +41,11 @@ pub enum Local {
     /// Zapnout nebo vypnout anonymní režim.
     Anonymous(bool),
     Spending,
+    /// Souhrn posledního týdne.
+    Week,
+    /// Začít psát každou další větu tam, kde je kurzor.
+    Dictate,
+    EndDictation,
     /// Položit Claudovi znovu předchozí otázku.
     AskClaude,
     /// Připomínka bez času. Odpověď se připojí za `sentence`.
@@ -47,6 +53,29 @@ pub enum Local {
         question: &'static str,
         sentence: String,
     },
+}
+
+/// „Budu diktovat“, „piš, co říkám“, „konec diktování“
+fn dictation(text: &str) -> Option<Local> {
+    let words = normalize(text);
+    let has = |starts: &[&str]| {
+        words
+            .iter()
+            .any(|w| starts.iter().any(|s| w.starts_with(s)))
+    };
+    if words.len() > 7 {
+        return None;
+    }
+    if has(&["dikt"]) && has(&["konec", "ukonci", "vipni", "prestan", "stop", "dost"]) {
+        return Some(Local::EndDictation);
+    }
+    if is_negated(text) || has(&["nadikt", "nedikt", "co", "jak", "proc"]) && !has(&["rikam"]) {
+        return None;
+    }
+    let begin = has(&["diktuj", "diktovat", "diktovan"])
+        && (words.len() <= 2 || has(&["budu", "zacn", "zapni", "chci", "ted", "sem"]));
+    let follow = has(&["pis", "zapisuj"]) && has(&["rikam", "reknu"]);
+    (begin || follow).then_some(Local::Dictate)
 }
 
 pub fn find(text: &str, tools: &Tools) -> Option<Local> {
@@ -80,6 +109,43 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         Some(Said::Stop) => return Some(Local::Do(Action::StopTerminal)),
         // Příkaz připraví Claude, obsah okna místní model. Vyřídí to až `decide`.
         Some(_) => return None,
+        None => {}
+    }
+    if let Some(local) = dictation(text) {
+        return Some(local);
+    }
+    if crate::week::is_wanted(text) {
+        return Some(Local::Week);
+    }
+    for (phrases, on) in [
+        (
+            &[
+                "vypni ranní přehled",
+                "neříkej mi ráno přehled",
+                "nechci ranní přehled",
+            ][..],
+            false,
+        ),
+        (&["zapni ranní přehled", "říkej mi ráno přehled"], true),
+    ] {
+        if any(phrases) {
+            return Some(Local::Do(Action::SetMorning(on)));
+        }
+    }
+    match watch::request(text, Now::local()) {
+        // „Až skončí platnost pasu“ žádný program není.
+        Some(watch::Request::Start(watch::Object::Program(name)))
+            if tools.closable(&name).is_none() => {}
+        Some(watch::Request::Start(object)) => return Some(Local::Do(Action::Watch(object))),
+        Some(watch::Request::Speak) => return Some(Local::Do(Action::SpeakWatches)),
+        Some(watch::Request::Cancel) => return Some(Local::Do(Action::CancelWatches)),
+        Some(watch::Request::Then) => {
+            return Some(Local::Say(
+                "Nic odloženého sám neprovedu, ale ozvat se umím. Řekněte třeba: \
+                 řekni mi, až se to stáhne."
+                    .into(),
+            ));
+        }
         None => {}
     }
     if any(&["nová konverzace", "nový rozhovor", "začni znovu"]) {

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 
 use super::*;
-use crate::{day::Weather, screen::Element};
+use crate::{day::Weather, screen::Element, watch::Download};
 
 #[derive(Clone, Default)]
 pub struct Fake(
@@ -14,6 +14,12 @@ pub struct Fake(
     pub Arc<Mutex<Option<Element>>>,
     /// Na co se zavíraná aplikace postupně zeptá.
     pub Arc<Mutex<Vec<Question>>>,
+    /// Složka stažených souborů.
+    pub Arc<Mutex<Vec<Download>>>,
+    /// Text v terminálu nebo hlídaném okně, `None` = zavřené.
+    pub Arc<Mutex<Option<String>>>,
+    /// Označený text.
+    pub Arc<Mutex<Option<Selected>>>,
 );
 
 impl Fake {
@@ -86,6 +92,34 @@ impl Device for Fake {
     fn copy(&self, text: &str) -> Result<()> {
         *self.2.lock().unwrap() = text.into();
         self.log("copy".into())
+    }
+    fn selected(&self, all: bool) -> Result<Option<Selected>> {
+        self.log(format!("selected {all}"))?;
+        Ok(self.7.lock().unwrap().clone())
+    }
+    fn replace(&self, was: &Selected, text: &str) -> Result<()> {
+        ensure!(
+            self.7.lock().unwrap().as_ref() == Some(was),
+            "označený text se mezitím změnil"
+        );
+        self.log(format!("replace {text}"))
+    }
+    fn dictate(&self, text: &str, erase: usize, _: Option<isize>) -> Result<isize> {
+        self.log(format!("dictate {erase} {text}"))?;
+        Ok(1)
+    }
+    fn front_window(&self) -> Result<(isize, String)> {
+        Ok((1, self.front_app()?))
+    }
+    fn text_in(&self, _: isize) -> Result<Option<String>> {
+        Ok(self.6.lock().unwrap().clone())
+    }
+    fn terminals(&self) -> Vec<(isize, String)> {
+        let text = self.6.lock().unwrap().clone();
+        text.map(|t| (1, t)).into_iter().collect()
+    }
+    fn downloads(&self) -> Result<Vec<Download>> {
+        Ok(self.5.lock().unwrap().clone())
     }
     fn weather(&self, city: &str, tomorrow: bool) -> Result<Weather> {
         self.log(format!("weather {city} {tomorrow}"))?;

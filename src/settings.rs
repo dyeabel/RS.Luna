@@ -121,6 +121,7 @@ pub struct Settings {
     pub limit_mesicne: f64,
     pub uceni: bool,
     pub upozorneni: bool,
+    pub ranni_prehled: bool,
     pub zaznam: bool,
     pub zaznam_dni: u16,
     pub zaloh: u8,
@@ -164,6 +165,7 @@ impl Default for Settings {
             limit_mesicne: 20.0,
             uceni: true,
             upozorneni: true,
+            ranni_prehled: true,
             zaznam: true,
             zaznam_dni: 365,
             zaloh: 7,
@@ -324,6 +326,8 @@ limit_mesicne = {:?}
 uceni = {}
 # Sám upozornit na plný disk, slabou baterii a dlouhé sezení. Ve hře a u filmu mlčí.
 upozorneni = {}
+# Říct ráno sám, co vás dnes čeká, když poprvé usednete k počítači
+ranni_prehled = {}
 # Zapisovat, co jste řekl a co Jarvis udělal, do data/jarvis.db v tomto počítači
 zaznam = {}
 # Po kolika dnech se starší záznam při spuštění smaže, 0 = nikdy
@@ -381,6 +385,7 @@ telefon_adresa = {}
             self.limit_mesicne,
             self.uceni,
             self.upozorneni,
+            self.ranni_prehled,
             self.zaznam,
             self.zaznam_dni,
             self.zaloh,

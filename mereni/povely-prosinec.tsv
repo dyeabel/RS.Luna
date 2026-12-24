@@ -1,0 +1,28 @@
+Řekni mi, až doběhne sestavení.	Watch(Terminal)	Řekni mi, až doběhne sestavení.
+Dej mi vědět, až se stáhne ten soubor.	Watch(Download)	Dej mi vědět, až se stáhne ten soubor.
+Ozvi se, až bude ta hra stažená.	Watch(Download)	Ozvi se, až bude ta hra stažená.
+Hoď na mě bobříka, až to v terminálu skončí.	Watch(Terminal)	Hoď na mě bobříka, až to v terminálu skončí.
+Upozorni mě, až Discord skončí.	Watch(Program("Discord	Upozorni mě, až Discord skončí.
+Pohlídej mi to stahování.	Watch(Download)	Pohlídej mi to stahování.
+Koukni občas na ten download a pípni, až bude hotový.	Watch(Download)	Koukni občas na ten download a pípni, až bude hotový.
+Až to doběhne, tak mi řekni.	Watch(Any)	Až to doběhne, tak mi řekni.
+Upozorni mě, až se v okně objeví instalace dokončena.	Watch(Text("instalace dokončena	Upozorni mě, až se v okně objeví instalace dokončena.
+Řekni mi, až skončí platnost mého pasu.	claude|odpoved	Řekni mi, až skončí platnost mého pasu.
+Až se to stáhne, vypni počítač.	Nic odloženého	Až se to stáhne, vypni počítač.
+Co hlídáš?	SpeakWatches	Co hlídáš?
+Přestaň hlídat.	CancelWatches	Přestaň hlídat.
+Týdenní souhrn.	Week	Týdenní souhrn.
+Jak sis vedl tenhle týden?	Week|claude|odpoved|Say	Jak sis vedl tenhle týden?
+Shrň mi, co se dělo za poslední týden.	Week	Shrň mi, co se dělo za poslední týden.
+Budu diktovat.	Dictate	Budu diktovat.
+Piš, co říkám.	Dictate	Piš, co říkám.
+Konec diktování.	EndDictation	Konec diktování.
+Přepiš to slušněji.	schranka	Přepiš to slušněji.
+Oprav, co jsem napsal.	schranka	Oprav, co jsem napsal.
+Zkrať ten označený text.	schranka	Zkrať ten označený text.
+Vypni ranní přehled.	SetMorning(false)	Vypni ranní přehled.
+Co mě dnes čeká?	Today	Co mě dnes čeká?
+Připomeň mi za hodinu, že se mám podívat na stahování.	Remind|Timer	Připomeň mi za hodinu, že se mám podívat na stahování.
+Kdy se dostavuje dálnice D3?	claude|odpoved	Kdy se dostavuje dálnice D3?
+Hlídej si záda.	claude|odpoved	Hlídej si záda.
+Nadiktuj mi recept na bábovku.	claude|odpoved	Nadiktuj mi recept na bábovku.

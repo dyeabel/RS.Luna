@@ -206,7 +206,7 @@ pub fn is_goodbye(text: &str) -> bool {
 }
 
 /// Samotné citoslovce během rozhovoru není požadavek.
-fn is_murmur(text: &str) -> bool {
+pub fn is_murmur(text: &str) -> bool {
     normalize(text).iter().all(|w| {
         [
             "hm", "hmm", "mhm", "ehm", "em", "eh", "aha", "ach", "jo", "no", "jasne", "ok", "okej",

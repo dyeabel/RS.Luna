@@ -82,26 +82,39 @@ impl Alerts {
     }
 }
 
+/// Jak dlouho se nikdo nedotkl klávesnice ani myši.
 #[cfg(windows)]
-pub fn status() -> Status {
+pub fn idle() -> Duration {
     use windows_sys::Win32::{
-        System::{
-            Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS},
-            SystemInformation::GetTickCount,
-        },
+        System::SystemInformation::GetTickCount,
         UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
     };
     let mut input = LASTINPUTINFO {
         cbSize: size_of::<LASTINPUTINFO>() as u32,
         dwTime: 0,
     };
-    // SAFETY: funkce jen vyplní předané struktury, nuly jsou v nich platné.
-    let (idle, power) = unsafe {
+    // SAFETY: funkce jen vyplní předanou strukturu.
+    let idle = unsafe {
+        match GetLastInputInfo(&mut input) {
+            0 => 0,
+            _ => GetTickCount().wrapping_sub(input.dwTime),
+        }
+    };
+    Duration::from_millis(idle.into())
+}
+
+#[cfg(not(windows))]
+pub fn idle() -> Duration {
+    Duration::ZERO
+}
+
+#[cfg(windows)]
+pub fn status() -> Status {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    // SAFETY: funkce jen vyplní předanou strukturu, nuly jsou v ní platné.
+    let power = unsafe {
         let mut power: SYSTEM_POWER_STATUS = std::mem::zeroed();
-        let known = GetLastInputInfo(&mut input) != 0;
-        let idle = GetTickCount().wrapping_sub(input.dwTime);
-        let powered = GetSystemPowerStatus(&mut power) != 0;
-        (if known { idle } else { 0 }, powered.then_some(power))
+        (GetSystemPowerStatus(&mut power) != 0).then_some(power)
     };
     Status {
         disks: crate::pc::disks()
@@ -112,7 +125,7 @@ pub fn status() -> Status {
         battery: power
             .filter(|p| p.ACLineStatus == 0 && p.BatteryLifePercent <= 100)
             .map(|p| p.BatteryLifePercent),
-        idle: Duration::from_millis(idle.into()),
+        idle: idle(),
     }
 }
 

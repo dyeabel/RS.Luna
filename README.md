@@ -13,7 +13,8 @@ počítač**, Claude pomáhá jen s tím, na co místní model nestačí.
 | **Aplikace a okna** | „otevři Spotify“ · „zavři Word a ulož to“ · „dej Word doleva a Excel doprava“ |
 | **Obrazovka a web** | „klikni na Přihlásit“ · „shrň mi tuhle stránku“ · „co je to za chybu?“ |
 | **Terminál** | „spusť v terminálu git status“ · „co je to za chybu v terminálu?“ |
-| **Texty** | „přelož označený text do angličtiny“ · „napiš sem, že přijdu později“ |
+| **Texty** | „přepiš to slušněji“ · „oprav, co jsem napsal“ · „budu diktovat“ |
+| **Hlídání** | „řekni mi, až doběhne sestavení“ · „ozvi se, až se to stáhne“ |
 | **Den** | „co mě dnes čeká?“ · „zítra v osm mi připomeň zubaře“ · „přidej úkol zavolat účetní“ |
 | **Rutiny** | „každý všední den v osm mi řekni počasí a úkoly“ |
 | **Paměť** | „zapamatuj si, že…“ · „co jsme včera řešili?“ · „zapni anonymní režim“ |

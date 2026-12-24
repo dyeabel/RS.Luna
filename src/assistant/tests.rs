@@ -1083,3 +1083,61 @@ async fn routine_is_done_as_if_it_was_said() {
     s.wait_for(State::Done).await;
     assert_eq!(s.tools.routines.due(Now::local()), None, "příště až zítra");
 }
+
+#[tokio::test]
+async fn dictated_sentences_are_typed_until_the_end() {
+    let s = start("diktovani");
+    s.say("Budu diktovat.");
+    s.wait_for_shown("Diktujte").await;
+    let dictate = |text: &str| {
+        let _ = s.input.send(Input::Voice(Voice::KeyDown));
+        let _ = s.input.send(Input::Voice(Voice::More(text.into())));
+    };
+    dictate("Dobrý den, posílám fakturu.");
+    s.wait_for_shown("Dobrý den, posílám fakturu.").await;
+    dictate("Vypni počítač.");
+    s.wait_for_shown("Vypni počítač.").await;
+    dictate("Smaž to.");
+    s.wait_for_shown("Smazáno").await;
+    // S oslovením je to povel i uprostřed diktátu.
+    s.say("Zesil.");
+    s.wait_for_state_text(State::Done, "40").await;
+    dictate("Konec diktování.");
+    s.wait_for_shown("Diktování končí").await;
+    let done = s.fake.0.lock().unwrap().clone();
+    assert_eq!(
+        done,
+        [
+            "dictate 0 Dobrý den, posílám fakturu.",
+            "dictate 0  Vypni počítač.",
+            "dictate 15 ",
+            "volume Up",
+        ]
+    );
+    // Obsah diktátu v záznamu není.
+    let log = s.tools.db.search("fakturu", None, 10).unwrap();
+    assert!(log.is_empty(), "{:?}", log.len());
+}
+
+#[tokio::test]
+async fn finished_work_is_announced() {
+    let s = start("hlidani");
+    *s.fake.6.lock().unwrap() = Some("PS C:\\> cargo build\nCompiling".into());
+    s.say("Řekni mi, až doběhne sestavení.");
+    s.wait_for_shown("Ozvu se").await;
+    *s.fake.6.lock().unwrap() = Some("PS C:\\> cargo build\nFinished\nPS C:\\>".into());
+    s.tools.check_watches();
+    s.tools.check_watches();
+    s.wait_for_shown("Příkaz v terminálu doběhl.").await;
+    assert!(s.fake.0.lock().unwrap().contains(&"beep".to_string()));
+}
+
+#[tokio::test]
+async fn weekly_summary_stays_out_of_the_conversation() {
+    let s = start("tyden");
+    s.tools.db.record("chyba", "tajná věc se nepovedla");
+    s.say("Týdenní souhrn.");
+    s.wait_for_shown("Za poslední týden").await;
+    let log = s.tools.db.search("tajná", None, 10).unwrap();
+    assert_eq!(log.len(), 1);
+}

@@ -20,6 +20,7 @@ use serde_json::Value;
 use crate::{
     apps::{self, App},
     backup::Backup,
+    clipboard::Selected,
     clock::{DAY, Now},
     closing::Closed,
     day,
@@ -29,6 +30,7 @@ use crate::{
     knowledge::Knowledge,
     learned::Learned,
     memory::Memory,
+    morning::Morning,
     notes::Notes,
     pc, places,
     policy::{self, Rule},
@@ -41,6 +43,7 @@ use crate::{
     tasks::Tasks,
     terminal,
     timers::Timers,
+    watch::{Object, Watches},
     when::Repeat,
 };
 
@@ -262,6 +265,14 @@ pub enum Action {
     SetCity(String),
     /// Ranní přehled.
     Today,
+    /// Přehled, který Jarvis řekne ráno sám.
+    Morning,
+    /// Zapnout nebo vypnout [`Action::Morning`].
+    SetMorning(bool),
+    /// Ozvat se, až něco doběhne.
+    Watch(Object),
+    SpeakWatches,
+    CancelWatches,
     SetStyle(Style),
     /// Prázdné = bez oslovení.
     SetAddress(String),
@@ -437,6 +448,8 @@ pub struct Tools {
     pub reminders: Reminders,
     pub routines: Routines,
     pub tasks: Tasks,
+    pub morning: Morning,
+    pub watches: Watches,
     pub learned: Learned,
     pub knowledge: Knowledge,
     pub backup: Backup,
@@ -475,6 +488,8 @@ impl Tools {
             reminders: Reminders::open(db.clone())?,
             routines: Routines::open(db.clone())?,
             tasks: Tasks::open(db.clone())?,
+            morning: Morning::open(db.clone())?,
+            watches: Watches::default(),
             learned: Learned::open(db.clone())?,
             knowledge: Knowledge::open(db.clone())?,
             backup: Backup::new(db.clone()),
@@ -502,6 +517,7 @@ impl Tools {
         let hidden = self.db.is_anonymous();
         let reminders = self.reminders.due(Now::local());
         due.extend(reminders.into_iter().map(|text| (text, hidden)));
+        due.extend(self.watches.take_done());
         if !due.is_empty() {
             self.device.beep();
         }
@@ -669,6 +685,38 @@ impl Tools {
             _ => None,
         };
         policy::judge(action, app.as_ref(), untrusted)
+    }
+
+    pub fn check_watches(&self) {
+        self.watches.check(self.device.as_ref());
+    }
+
+    pub fn selected(&self, all: bool) -> Result<Option<Selected>> {
+        self.device.selected(all)
+    }
+
+    /// Přepíše označený text v okně.
+    pub fn replace(&self, was: &Selected, text: &str) -> Result<()> {
+        ensure!(
+            !screen::is_card_or_account(text),
+            "platební údaje do okna nepíšu"
+        );
+        check_typed(text)?;
+        self.device.replace(was, text)
+    }
+
+    pub fn front_window(&self) -> Result<isize> {
+        Ok(self.device.front_window()?.0)
+    }
+
+    /// Napíše diktovaný text, nebo smaže poslední kus v okně `last`.
+    pub fn dictate(&self, text: &str, erase: usize, last: Option<isize>) -> Result<isize> {
+        ensure!(
+            !screen::is_card_or_account(text),
+            "hesla a platební údaje vyplňte prosím sám"
+        );
+        check_typed(text)?;
+        self.device.dictate(text, erase, last)
     }
 
     pub fn copied(&self, selection: bool) -> Result<String> {

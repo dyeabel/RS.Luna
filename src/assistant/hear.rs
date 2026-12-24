@@ -266,6 +266,7 @@ impl Assistant {
     pub(super) async fn perform(&mut self, local: Local) {
         self.hud.source("místně");
         match local {
+            Local::Silence if self.is_dictating() => self.end_dictation(),
             Local::Silence => self.hud.set(State::Idle, ""),
             Local::AskClaude => {}
             Local::NewConversation => self.new_conversation().await,
@@ -287,6 +288,9 @@ impl Assistant {
                 }
             }
             Local::LookBack => self.look_back_now(),
+            Local::Week => self.week(),
+            Local::Dictate => self.start_dictation(),
+            Local::EndDictation => self.end_dictation(),
             Local::Anonymous(on) => self.anonymous(on).await,
             Local::Spending => {
                 let spent = self.spending.sentence(self.store.get().limit_mesicne);
@@ -318,6 +322,32 @@ impl Assistant {
             Local::Do(action) => self.act(vec![action]),
             Local::All(actions) => self.act(actions),
         }
+    }
+
+    /// „Týdenní souhrn“: čísla spočítá program, témata shrne místní model.
+    fn week(&mut self) {
+        let (events, answers) = mpsc::unbounded_channel();
+        self.answers = answers;
+        self.said.clear();
+        self.hud.set(State::Working, "Týdenní souhrn");
+        let (tools, router) = (Arc::clone(&self.tools), self.router.clone());
+        let (spending, store) = (self.spending.clone(), self.store.clone());
+        self.turn = Some(tokio::spawn(async move {
+            let counted = tokio::task::spawn_blocking(move || {
+                week::summary(&tools.db, &spending, &store, Now::local())
+            });
+            let said = match counted.await?? {
+                None => "Za poslední týden v záznamu nic nemám.".into(),
+                Some(week) => match router.themes(&week.sentences).await {
+                    Some(themes) => format!("{} {themes}", week.said),
+                    None => week.said,
+                },
+            };
+            // O čem se mluvilo, se s další otázkou ke Claudovi dostat nemá.
+            let note = "(řekl jsem týdenní souhrn)".into();
+            let _ = events.send(Event::Local(Local::Private { said, note }));
+            Ok(())
+        }));
     }
 
     /// „Ne, myslel jsem Discord“ převede na celý povel a zapamatuje si, co se opravuje.

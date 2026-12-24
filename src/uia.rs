@@ -14,17 +14,18 @@ use windows::{
             CUIAutomation8, IUIAutomation, IUIAutomationCacheRequest, IUIAutomationCondition,
             IUIAutomationElement, IUIAutomationElementArray, IUIAutomationInvokePattern,
             IUIAutomationScrollItemPattern, IUIAutomationSelectionItemPattern,
-            IUIAutomationTextPattern, IUIAutomationValuePattern, TreeScope_Children,
-            TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_CONTROLTYPE_ID,
-            UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
+            IUIAutomationTextPattern, IUIAutomationTextRange, IUIAutomationValuePattern,
+            TreeScope_Children, TreeScope_Subtree, UIA_BoundingRectanglePropertyId,
+            UIA_CONTROLTYPE_ID, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId,
             UIA_ExpandCollapseExpandCollapseStatePropertyId, UIA_HasKeyboardFocusPropertyId,
             UIA_HeadingLevelPropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
             UIA_IsInvokePatternAvailablePropertyId, UIA_IsOffscreenPropertyId,
-            UIA_IsPasswordPropertyId, UIA_IsTextPatternAvailablePropertyId, UIA_NamePropertyId,
-            UIA_PROPERTY_ID, UIA_ScrollItemPatternId, UIA_ScrollVerticalScrollPercentPropertyId,
+            UIA_IsPasswordPropertyId, UIA_IsReadOnlyAttributeId,
+            UIA_IsTextPatternAvailablePropertyId, UIA_NamePropertyId, UIA_PROPERTY_ID,
+            UIA_ScrollItemPatternId, UIA_ScrollVerticalScrollPercentPropertyId,
             UIA_SelectionItemIsSelectedPropertyId, UIA_SelectionItemPatternId,
             UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ToggleToggleStatePropertyId,
-            UIA_ValuePatternId, UIA_ValueValuePropertyId,
+            UIA_ValueIsReadOnlyPropertyId, UIA_ValuePatternId, UIA_ValueValuePropertyId,
         },
     },
     core::BSTR,
@@ -37,11 +38,11 @@ use windows_sys::{
             Input::KeyboardAndMouse::{
                 INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
                 KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_WHEEL,
-                MOUSEINPUT, SendInput, VK_CONTROL, VK_SHIFT,
+                MOUSEINPUT, SendInput, VK_BACK, VK_CONTROL, VK_RETURN, VK_SHIFT,
             },
             WindowsAndMessaging::{
                 EnumChildWindows, GA_ROOTOWNER, GetAncestor, GetClassNameW, GetForegroundWindow,
-                GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, PostMessageW,
+                GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindow, PostMessageW,
                 SetCursorPos, WM_CHAR, WindowFromPoint,
             },
         },
@@ -50,6 +51,7 @@ use windows_sys::{
 };
 
 use crate::{
+    clipboard::Selected,
     closing::Shown,
     screen::{Element, Kind, Part, View, is_browser, is_vault, names_page},
     tools::{Tabs, Which},
@@ -883,6 +885,138 @@ pub fn write(field: Option<(&View, usize)>, text: &str) -> Result<()> {
     type_text(&text, not_own)
 }
 
+/// Jde text v téhle oblasti přepsat?
+fn is_editable(e: &IUIAutomationElement, range: &IUIAutomationTextRange) -> bool {
+    // SAFETY: běžná COM volání, vlastnost, která chybí, vrátí jiný typ.
+    unsafe {
+        if let Ok(value) = range.GetAttributeValue(UIA_IsReadOnlyAttributeId)
+            && let Ok(fixed) = bool::try_from(&value)
+        {
+            return !fixed;
+        }
+        let fixed = e.GetCurrentPropertyValueEx(UIA_ValueIsReadOnlyPropertyId, true);
+        fixed.is_ok_and(|v| bool::try_from(&v).is_ok_and(|fixed| !fixed))
+    }
+}
+
+/// Označený text v poli nebo na stránce, kde je kurzor. `None`, když označené nic není nebo
+/// to program neprozradí.
+pub fn selected(all: bool) -> Result<Option<Selected>> {
+    let (window, app) = front()?;
+    ensure!(!is_vault(&app), "do správce hesel se nedívám");
+    // V příkazové řádce by vložený text mohl něco spustit. Číst se z ní dá.
+    let writable = crate::screen::check_app(&app, false).is_ok();
+    ensure!(
+        !crate::screen::is_private_field(&focused()?),
+        "s hesly a platebními údaji nepracuji"
+    );
+    let uia = automation()?;
+    // SAFETY: běžná COM volání.
+    unsafe {
+        let e = uia.GetFocusedElement()?;
+        let Ok(pattern) = e.GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+        else {
+            return Ok(None);
+        };
+        if all {
+            // Ctrl+A by mimo textové pole označilo třeba soubory.
+            if !writable || !is_editable(&e, &pattern.DocumentRange()?) {
+                return Ok(None);
+            }
+            not_own()?;
+            crate::window::press(&[VK_CONTROL, u16::from(b'A')]);
+            sleep(Duration::from_millis(200));
+        }
+        let ranges = pattern.GetSelection()?;
+        if ranges.Length()? != 1 {
+            return Ok(None);
+        }
+        let range = ranges.GetElement(0)?;
+        let text = text_of(range.GetText(-1)?)
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
+        Ok((!text.trim().is_empty()).then(|| Selected {
+            window,
+            text,
+            editable: writable && is_editable(&e, &range),
+        }))
+    }
+}
+
+/// Vloží text místo označeného. Když se mezitím označení nebo okno změnilo, neudělá nic.
+pub fn replace(was: &Selected, text: &str) -> Result<()> {
+    ensure!(was.editable, "tenhle text přepsat nejde");
+    ensure!(
+        selected(false)?.as_ref() == Some(was),
+        "označený text se mezitím změnil"
+    );
+    crate::clipboard::write(text)?;
+    not_own()?;
+    crate::window::press(&[VK_CONTROL, u16::from(b'V')]);
+    for _ in 0..10 {
+        sleep(Duration::from_millis(100));
+        if selected(false)?.as_ref() != Some(was) {
+            return Ok(());
+        }
+    }
+    bail!("okno text nepřijalo")
+}
+
+/// Napíše nadiktovaný text tam, kde je kurzor. Konec řádku je Shift+Enter, samotný Enter by
+/// v chatu zprávu odeslal.
+pub fn dictate(text: &str, erase: usize, last: Option<isize>) -> Result<isize> {
+    let (window, app) = front()?;
+    crate::screen::check_app(&app, false)?;
+    ensure!(
+        !crate::screen::is_private_field(&focused().context("nevidím, kam bych psal")?),
+        "hesla a platební údaje nevyplňuji"
+    );
+    let is_front = || {
+        not_own()?;
+        // SAFETY: bez parametrů.
+        let front = unsafe { GetForegroundWindow() } as isize;
+        ensure!(front == window, "vepředu je mezitím jiné okno");
+        Ok(())
+    };
+    ensure!(
+        erase == 0 || last == Some(window),
+        "v tomhle okně jsem nic nenapsal"
+    );
+    for _ in 0..erase {
+        is_front()?;
+        crate::window::press(&[VK_BACK]);
+    }
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            is_front()?;
+            crate::window::press(&[VK_SHIFT, VK_RETURN]);
+        }
+        type_text(line, is_front)?;
+    }
+    Ok(window)
+}
+
+/// Text okna, i když není vepředu. `None`, když už neexistuje.
+pub fn text_in(window: isize) -> Result<Option<String>> {
+    // SAFETY: neplatné okno vrátí nulu.
+    if unsafe { IsWindow(window as _) } == 0 {
+        return Ok(None);
+    }
+    let app = app_of(window)?;
+    if crate::terminal::is_terminal(&app) {
+        return terminal_text(window).map(Some);
+    }
+    crate::screen::check_app(&app, false)?;
+    let view = view_of(window, app)?;
+    let lines: Vec<String> = view
+        .elements
+        .iter()
+        .filter(|e| !crate::screen::is_private_field(e))
+        .map(|e| format!("{} {}", e.name, e.value))
+        .collect();
+    Ok(Some(lines.join("\n")))
+}
+
 /// Napíše znaky. Před každou částí se zeptá, jestli může pokračovat.
 fn type_text(text: &str, may: impl Fn() -> Result<()>) -> Result<()> {
     let key = |unit: u16, flags: u32| INPUT {
@@ -1105,5 +1239,63 @@ mod tests {
         click(&view, far).unwrap();
         assert!(look().listing().contains("Dole kliknuto"));
         println!("{}", look().aloud());
+    }
+
+    /// Pole v okně „Jarvis zkouska“ vepředu se přepíše a nadiktuje se do něj.
+    #[test]
+    #[ignore = "píše do okna vepředu"]
+    fn field_is_edited_and_dictated() {
+        let ours = || {
+            let mut title = [0u16; 200];
+            // SAFETY: délka odpovídá poli.
+            let length = unsafe {
+                GetWindowTextW(
+                    GetForegroundWindow(),
+                    title.as_mut_ptr(),
+                    title.len() as i32,
+                )
+            };
+            String::from_utf16_lossy(&title[..length.max(0) as usize]).contains("Jarvis zkouska")
+        };
+        let waited = (0..50).any(|_| {
+            sleep(Duration::from_millis(200));
+            ours()
+        });
+        assert!(waited, "zkušební okno není vepředu");
+        sleep(Duration::from_secs(1));
+        let kept = crate::clipboard::read().unwrap_or_default();
+        let result = std::panic::catch_unwind(|| {
+            let all = || {
+                assert!(ours());
+                selected(true).unwrap().expect("text není vidět")
+            };
+            let was = all();
+            assert!(
+                was.editable && was.text.contains("tak uz to poslete"),
+                "{was:?}"
+            );
+            replace(&was, "Pošlete to, prosím.").unwrap();
+            assert!(replace(&was, "podruhé").is_err());
+            sleep(Duration::from_millis(300));
+            assert_eq!(all().text.trim_end(), "Pošlete to, prosím.");
+            let key = |key: u16| {
+                assert!(ours());
+                crate::window::press(&[VK_CONTROL, key]);
+                sleep(Duration::from_millis(300));
+            };
+            // Ctrl+End zruší označení.
+            key(0x23);
+            assert_eq!(selected(false).unwrap(), None);
+            let window = dictate("\nŽluťoučký kůň.", 0, None).unwrap();
+            dictate(" Navíc", 0, None).unwrap();
+            dictate("", 6, Some(window)).unwrap();
+            assert!(dictate("", 1, Some(window + 1)).is_err());
+            sleep(Duration::from_millis(500));
+            assert_eq!(all().text.trim_end(), "Pošlete to, prosím.\nŽluťoučký kůň.");
+            key(0x23);
+            assert!(text_in(window).unwrap().unwrap().contains("Žluťoučký"));
+        });
+        let _ = crate::clipboard::write(&kept);
+        assert!(result.is_ok());
     }
 }

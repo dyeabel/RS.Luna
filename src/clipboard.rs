@@ -12,10 +12,21 @@ pub enum Outcome {
     Replace,
 }
 
+/// Kde text je.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Source {
+    Clipboard,
+    /// Označený v okně vepředu.
+    Selection,
+    /// Celé pole, do kterého uživatel píše.
+    Field,
+    /// Uživatel místo neřekl: co je označené, jinak schránka.
+    Here,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Job {
-    /// Text se nejdřív zkopíruje z označení v okně vepředu.
-    pub selection: bool,
+    pub source: Source,
     pub outcome: Outcome,
 }
 
@@ -31,6 +42,15 @@ impl Job {
     }
 }
 
+/// Text označený v okně.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Selected {
+    pub window: isize,
+    pub text: String,
+    /// Jde ho tam přepsat?
+    pub editable: bool,
+}
+
 /// `fresh` = v rozhovoru zatím nic nezaznělo, takže „shrň to“ nemůže mluvit o odpovědi.
 pub fn job(text: &str, fresh: bool) -> Option<Job> {
     let words = normalize(text);
@@ -44,7 +64,19 @@ pub fn job(text: &str, fresh: bool) -> Option<Job> {
             .any(|w| !w.starts_with("opravd") && list.iter().any(|s| w.starts_with(s)))
     };
     let selection = starts(&["oznacen", "vibran"]);
-    let named = selection || starts(&["schrank", "schranc", "zkopirov"]);
+    let clipboard = starts(&["schrank", "schranc", "zkopirov"]);
+    // „Oprav, co jsem napsal“
+    let typed = !selection
+        && !clipboard
+        && (words.windows(2).any(|w| {
+            w[0] == "jsem"
+                && ["napsal", "nadiktoval", "psal"]
+                    .iter()
+                    .any(|s| w[1].starts_with(s))
+        }) || words.windows(2).any(|w| {
+            ["v", "tom"].contains(&w[0].as_str()) && ["poli", "policku"].contains(&w[1].as_str())
+        }));
+    let named = selection || clipboard || typed;
     // Bez zmínky o schránce jen jasný rozkaz, „kdy mi to opraví“ schránku přepsat nesmí.
     let order = words
         .iter()
@@ -66,6 +98,12 @@ pub fn job(text: &str, fresh: bool) -> Option<Job> {
                 "visvetli",
                 "visvetlit",
                 "shrnout",
+                "prepsat",
+                "upravit",
+                "zkratit",
+                "vilepsit",
+                "zjednodus",
+                "rozved",
             ]
             .contains(&w.as_str())
         });
@@ -73,7 +111,16 @@ pub fn job(text: &str, fresh: bool) -> Option<Job> {
         return None;
     }
     let outcome = if starts(&[
-        "preloz", "prelozi", "oprav", "uprav", "prepis", "zkrat", "vilepsi",
+        "preloz",
+        "prelozi",
+        "oprav",
+        "uprav",
+        "prepis",
+        "prepsa",
+        "zkrat",
+        "vilepsi",
+        "zjednodus",
+        "rozved",
     ]) || (named && starts(&["odpove", "odepis", "formaln", "zdvoril"]))
     {
         Outcome::Replace
@@ -84,7 +131,15 @@ pub fn job(text: &str, fresh: bool) -> Option<Job> {
     } else {
         return None;
     };
-    Some(Job { selection, outcome })
+    let source = match () {
+        () if selection => Source::Selection,
+        () if clipboard => Source::Clipboard,
+        // Mluvit o tom, co kdo napsal, jde i bez okna.
+        () if typed && outcome != Outcome::Replace => return None,
+        () if typed => Source::Field,
+        () => Source::Here,
+    };
+    Some(Job { source, outcome })
 }
 
 #[cfg(windows)]
@@ -254,10 +309,11 @@ mod tests {
 
     #[test]
     fn requests_about_the_clipboard_are_recognized() {
-        let find = |t: &str, fresh| job(t, fresh).map(|j| (j.selection, j.outcome));
-        let read = Some((false, Outcome::Read));
-        let say = Some((false, Outcome::Say));
-        let replace = Some((false, Outcome::Replace));
+        let find = |t: &str, fresh| job(t, fresh).map(|j| (j.source, j.outcome));
+        let read = Some((Source::Clipboard, Outcome::Read));
+        let say = Some((Source::Clipboard, Outcome::Say));
+        let replace = Some((Source::Clipboard, Outcome::Replace));
+        let here = |outcome| Some((Source::Here, outcome));
         for (text, want) in [
             ("Přečti mi schránku.", read),
             ("Co mám ve schránce?", read),
@@ -266,9 +322,17 @@ mod tests {
             ("Přelož text ve schránce do angličtiny", replace),
             (
                 "Oprav chyby v označeném textu",
-                Some((true, Outcome::Replace)),
+                Some((Source::Selection, Outcome::Replace)),
             ),
-            ("Vysvětli mi označený text", Some((true, Outcome::Say))),
+            (
+                "Oprav chyby v tom, co jsem napsal",
+                Some((Source::Field, Outcome::Replace)),
+            ),
+            ("Co jsem napsal včera do poznámek", None),
+            (
+                "Vysvětli mi označený text",
+                Some((Source::Selection, Outcome::Say)),
+            ),
             (
                 "Napiš zdvořilou odpověď na zprávu, co mám ve schránce",
                 replace,
@@ -280,9 +344,13 @@ mod tests {
             assert_eq!(find(text, false), want, "{text}");
         }
         // „To“ je schránka, jen když nemůže jít o předchozí odpověď.
-        assert_eq!(find("Přelož to do angličtiny", true), replace);
+        assert_eq!(
+            find("Přelož to do angličtiny", true),
+            here(Outcome::Replace)
+        );
+        assert_eq!(find("Přepiš to slušněji", true), here(Outcome::Replace));
         assert_eq!(find("Přelož to do angličtiny", false), None);
-        assert_eq!(find("Shrň to", true), say);
+        assert_eq!(find("Shrň to", true), here(Outcome::Say));
         for text in [
             "Zesil to",
             "Je to opravdu pravda?",

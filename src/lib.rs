@@ -37,6 +37,7 @@ pub mod local;
 pub mod matcher;
 pub mod memory;
 pub mod mixed;
+pub mod morning;
 pub mod notes;
 #[cfg(windows)]
 pub mod pc;
@@ -68,6 +69,8 @@ pub mod tray;
 pub mod uia;
 pub mod vault;
 pub mod wake;
+pub mod watch;
+pub mod week;
 pub mod when;
 #[cfg(windows)]
 pub mod window;

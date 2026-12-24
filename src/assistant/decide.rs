@@ -83,8 +83,8 @@ pub(super) async fn decide(
     if let Some(source) = sight::wanted(text) {
         return on_picture(router, tools, text, Some(source)).await;
     }
-    if let Some(job) = clipboard::job(text, talk.history.is_empty()) {
-        return on_text(router, tools, text, job).await;
+    if let Some((job, found)) = text_job(tools, text, talk.history.is_empty()).await {
+        return on_text(router, tools, text, job, found).await;
     }
     if steps::is_for(text) {
         return steps::work(router, tools, text, events).await;
@@ -181,34 +181,55 @@ pub(super) async fn on_picture(
     }
 }
 
-/// „Přelož text ve schránce do angličtiny“
+/// „Přelož text ve schránce do angličtiny“, „přepiš to slušněji“. Co je označené v poli, do
+/// kterého jde psát, se přepíše rovnou tam.
 pub(super) async fn on_text(
     router: &Router,
     tools: &Arc<Tools>,
     order: &str,
     job: Job,
+    found: Option<Selected>,
 ) -> Result<Vec<Event>, &'static str> {
     let answer = |said: String, note: &str| {
         let note = format!("({note})");
         Ok(vec![Event::Local(Local::Private { said, note })])
     };
     let device = Arc::clone(tools);
-    let copied = tokio::task::spawn_blocking(move || device.copied(job.selection));
-    let text = match copied.await {
-        Ok(Ok(text)) if text.trim().is_empty() => {
+    let read = tokio::task::spawn_blocking(move || -> Result<(String, Option<Selected>)> {
+        let found = match (found, job.source) {
+            (Some(found), _) => Some(found),
+            (None, Source::Clipboard) => None,
+            // Schránka zbývá, i když program nic o označení neprozradí.
+            (None, Source::Here) => device.selected(false).unwrap_or(None),
+            (None, Source::Selection) => device.selected(false)?,
+            (None, Source::Field) => Some(
+                device
+                    .selected(true)?
+                    .ok_or_else(|| anyhow::anyhow!("text v poli nevidím, zkuste ho označit"))?,
+            ),
+        };
+        Ok(match found {
+            Some(found) => (found.text.clone(), Some(found)),
+            None => (device.copied(job.source == Source::Selection)?, None),
+        })
+    });
+    let (text, place) = match read.await {
+        Ok(Ok((text, _))) if text.trim().is_empty() => {
             return answer(
-                "Ve schránce není žádný text.".into(),
-                "schránka byla prázdná",
+                "Nic označeného nevidím a ve schránce žádný text není.".into(),
+                "nebyl žádný text",
             );
         }
-        Ok(Ok(text)) => text,
-        Ok(Err(e)) => {
-            return answer(
-                format!("Nejde to: {e:#}."),
-                "schránku se nepodařilo přečíst",
-            );
+        Ok(Ok(read)) => read,
+        Ok(Err(e)) => return answer(format!("Nejde to: {e:#}."), "text se nepodařilo přečíst"),
+        Err(_) => return Err("text se nepodařilo přečíst"),
+    };
+    // Claude čte jen schránku, a to po svolení.
+    let hand_over = |why: &'static str| {
+        if let Some(place) = &place {
+            let _ = tools.copy(&place.text);
         }
-        Err(_) => return Err("schránku se nepodařilo přečíst"),
+        Err(why)
     };
     let length = text.chars().count();
     if job.outcome == Outcome::Read {
@@ -216,28 +237,68 @@ pub(super) async fn on_text(
         if length > job.limit() {
             said += "… Dál už je to dlouhé.";
         }
-        return answer(said, "přečetl jsem nahlas text ze schránky");
+        return answer(said, "přečetl jsem nahlas text");
     }
     if length > job.limit() {
-        return Err("text ve schránce je na místní model dlouhý");
+        return hand_over("text ve schránce je na místní model dlouhý");
     }
     let Some(done) = router.rework(order, &text).await else {
-        return Err("místní model text nezpracoval");
+        return hand_over("místní model text nezpracoval");
     };
     if job.outcome == Outcome::Say {
-        return answer(done, "řekl jsem, co je v textu ze schránky");
+        return answer(done, "řekl jsem, co je v textu");
+    }
+    let mut problem = None;
+    if let Some(place) = place.filter(|p| p.editable) {
+        // Mezery a konec řádku na krajích označení patří k okolnímu textu.
+        let kept = place.text.trim();
+        let start = place.text.find(kept).unwrap_or(0);
+        let (before, after) = (&place.text[..start], &place.text[start + kept.len()..]);
+        if done == kept {
+            return answer(
+                "Nic bych na tom neměnil.".into(),
+                "text jsem nechal, jak je",
+            );
+        }
+        let new = format!("{before}{done}{after}");
+        let device = Arc::clone(tools);
+        match tokio::task::spawn_blocking(move || device.replace(&place, &new)).await {
+            Ok(Ok(())) => {
+                return answer(
+                    "Přepsal jsem to. Zpátky to vrátíte klávesami Ctrl a Z.".into(),
+                    "přepsal jsem označený text",
+                );
+            }
+            Ok(Err(e)) => problem = Some(format!("{e:#}")),
+            Err(_) => return Err("text se nepodařilo přepsat"),
+        }
     }
     let (device, copy) = (Arc::clone(tools), done.clone());
     match tokio::task::spawn_blocking(move || device.copy(&copy)).await {
         Ok(Ok(())) => {}
         _ => return Err("výsledek se nepodařilo dát do schránky"),
     }
-    let said = if done.chars().count() <= 150 {
-        format!("{done} Máte to ve schránce.")
-    } else {
-        "Hotovo, výsledek máte ve schránce.".into()
+    let said = match problem {
+        Some(problem) => {
+            format!("Do okna jsem to nevložil, protože {problem}. Výsledek máte ve schránce.")
+        }
+        None if done.chars().count() <= 150 => format!("{done} Máte to ve schránce."),
+        None => "Hotovo, výsledek máte ve schránce.".into(),
     };
     answer(said, "upravil jsem text ve schránce")
+}
+
+/// Práce s textem, o kterou věta žádá. Uprostřed rozhovoru patří „přelož to“ k odpovědi,
+/// ledaže má uživatel zrovna něco označeného.
+async fn text_job(tools: &Arc<Tools>, text: &str, fresh: bool) -> Option<(Job, Option<Selected>)> {
+    if let Some(job) = clipboard::job(text, fresh) {
+        return Some((job, None));
+    }
+    let job = clipboard::job(text, true).filter(|j| j.outcome == Outcome::Replace)?;
+    let device = Arc::clone(tools);
+    let found = tokio::task::spawn_blocking(move || device.selected(false)).await;
+    let found = found.ok()?.ok()??;
+    found.editable.then_some((job, Some(found)))
 }
 
 /// „Když řeknu pracovní režim, otevři Outlook a ztlum zvuk“
@@ -284,6 +345,7 @@ pub(super) async fn is_doable(local: &Local, tools: Arc<Tools>) -> bool {
         Local::Do(Action::Window {
             app: Some(name), ..
         }) => (name.clone(), true),
+        Local::Do(Action::Watch(Object::Program(name))) => (name.clone(), true),
         _ => return true,
     };
     let known = move || match close {

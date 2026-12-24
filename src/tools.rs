@@ -26,6 +26,7 @@ use crate::{
     policy::{self, Rule},
     reminders::Reminders,
     screen::{self, Found, Kind, View},
+    settings::Style,
     shell,
     tasks::Tasks,
     timers::Timers,
@@ -185,6 +186,11 @@ pub enum Action {
     SetCity(String),
     /// Ranní přehled.
     Today,
+    SetStyle(Style),
+    /// Prázdné = bez oslovení.
+    SetAddress(String),
+    /// Vlastní upozornění zapnout nebo vypnout.
+    SetAlerts(bool),
     Remind {
         /// Místní čas, viz [`Now::stamp`].
         at: i64,
@@ -1258,6 +1264,32 @@ impl Tools {
                     found.place,
                     found.spoken(false)
                 )
+            }
+            Action::SetStyle(style) => {
+                self.db.store().change(|s| s.styl = *style)?;
+                match style {
+                    Style::Strucny => "Rozumím, stručně.",
+                    Style::Majordom => "Jak si přejete. Decentně, jako vždy.",
+                    Style::Kamarad => "Tak jo, škrobený límec letí do koše.",
+                }
+                .into()
+            }
+            Action::SetAddress(name) => {
+                self.db.store().change(|s| s.osloveni.clone_from(name))?;
+                match name.as_str() {
+                    "" => "Dobře, oslovení vynechám.".into(),
+                    name => format!("Dobře, {name}."),
+                }
+            }
+            Action::SetAlerts(on) => {
+                self.db.store().change(|s| s.upozorneni = *on)?;
+                match on {
+                    true => "Dobře, na důležité věci upozorním sám.",
+                    false => {
+                        "Dobře, sám od sebe se ozývat nebudu. Připomínky a časovače platí dál."
+                    }
+                }
+                .into()
             }
             Action::Today => self.today(Now::local()),
             Action::SpeakReminders => self.reminders.spoken(Now::local()),

@@ -279,6 +279,68 @@ impl Db {
         Ok(found)
     }
 
+    pub fn topics(&self) -> Result<Vec<String>> {
+        self.topics_at(Now::local())
+    }
+
+    /// Na co se v posledních dnech uživatel ptal Clauda, nejnovější první. Jiné otázky
+    /// tu být nesmí, seznam se ke Claudovi může dostat. Povely a běžící rozhovor se nepočítají.
+    fn topics_at(&self, now: Now) -> Result<Vec<String>> {
+        let range = Some((now.stamp() - 4 * DAY, now.stamp() - 60 * 60));
+        let mut found: Vec<String> = Vec::new();
+        for entry in self.search("", range, 400)? {
+            if entry.kind != HANDOFF {
+                continue;
+            }
+            let text = entry.text.split_once(": ").map_or("", |(_, t)| t);
+            let words = normalize(text);
+            if (4..=25).contains(&words.len())
+                && !crate::guard::is_command(text)
+                && !is_recall(text)
+                && !found.iter().any(|f| normalize(f) == words)
+            {
+                found.push(text.into());
+            }
+            if found.len() == 5 {
+                break;
+            }
+        }
+        Ok(found)
+    }
+
+    /// Kolik vět zvládl bez Clauda tento a minulý týden.
+    pub fn progress(&self, now: Now) -> Result<String> {
+        let share = |from: i64, to: i64| -> Result<Option<(usize, usize)>> {
+            let all = self.search(
+                "",
+                Some((now.stamp() - from * DAY, now.stamp() - to * DAY)),
+                100_000,
+            )?;
+            let count = |kind: &str| all.iter().filter(|e| e.kind == kind).count();
+            let said = count("uživatel");
+            let alone = said.saturating_sub(count(HANDOFF));
+            Ok((said > 0).then(|| (alone * 100 / said, said)))
+        };
+        // Právě vyslovená otázka má čas `now`, do intervalu se nepočítá.
+        Ok(match (share(7, 0)?, share(14, 7)?) {
+            (None, _) => "Za poslední týden nemám co hodnotit.".into(),
+            (Some((new, said)), None) => {
+                format!("Za poslední týden jsem bez Clauda zvládl {new} procent z {said} vět.")
+            }
+            (Some((new, said)), Some((old, _))) => {
+                let trend = match new.cmp(&old) {
+                    std::cmp::Ordering::Greater => "zlepšuji se",
+                    std::cmp::Ordering::Equal => "držím se",
+                    std::cmp::Ordering::Less => "o něco hůř",
+                };
+                format!(
+                    "Za poslední týden jsem bez Clauda zvládl {new} procent z {said} vět, \
+                     týden předtím {old} procent. Takže {trend}."
+                )
+            }
+        })
+    }
+
     /// Proč poslední týden pomáhal Claude, nejčastější důvody napřed.
     pub fn handoffs(&self, now: Now) -> Result<String> {
         let all = self.search("", Some((now.stamp() - 7 * DAY, i64::MAX)), 5000)?;
@@ -655,6 +717,30 @@ mod tests {
             1
         );
         assert!(long.ends_with("ještě 6."), "{long}");
+    }
+
+    #[test]
+    fn past_topics_and_progress_are_known() {
+        let db = Db::in_memory(Store::in_memory());
+        let now = Now::local();
+        let at = |days: i64| now.stamp() - days * DAY - 7200;
+        for (days, said, claude) in [
+            (0, "zesil to prosím trochu víc", false),
+            (1, "jak se nejlíp naučit rust", true),
+            (1, "co si myslíš o zimě", false),
+            (9, "kdo vyhrál včera tu ligu", true),
+        ] {
+            db.record_at(at(days), "uživatel", said);
+            if claude {
+                db.record_at(at(days), HANDOFF, &format!("důvod: {said}"));
+            }
+        }
+        assert_eq!(db.topics_at(now).unwrap(), ["jak se nejlíp naučit rust"]);
+        let progress = db.progress(now).unwrap();
+        assert!(
+            progress.contains("66 procent z 3 vět") && progress.contains("zlepšuji"),
+            "{progress}"
+        );
     }
 
     #[test]

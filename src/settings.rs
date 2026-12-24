@@ -47,6 +47,50 @@ impl Corner {
     }
 }
 
+/// Jak Jarvis mluví.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Style {
+    Strucny,
+    Majordom,
+    Kamarad,
+}
+
+impl Style {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Strucny => "strucny",
+            Self::Majordom => "majordom",
+            Self::Kamarad => "kamarad",
+        }
+    }
+
+    /// Malému modelu každý pokyn navíc kazí češtinu, výchozí poloha se proto obejde bez něj.
+    pub fn local_order(self) -> &'static str {
+        match self {
+            Self::Strucny | Self::Majordom => "",
+            Self::Kamarad => {
+                "\nUživateli vždy vykej (zkuste, máte, vás). Na povídání, náladu a pozdrav odpověz \
+                 uvolněně a s lehkým vtipem, na věcné otázky normálně.\n\
+                 nudím se -> To se u mě nestává, já mám procesor. Zkuste se projít, ten nápad čeká venku.\n\
+                 jsem unavený -> Tak to si zasloužíte kávu, nebo rovnou postel. Rozhodnutí nechám na vás.\n"
+            }
+        }
+    }
+
+    /// Pokyn pro Clauda.
+    pub fn order(self) -> &'static str {
+        match self {
+            Self::Strucny => "Mluv co nejstručněji a čistě věcně, bez humoru.",
+            Self::Majordom => "Máš suchý, nenápadný humor, který nikdy nezdržuje.",
+            Self::Kamarad => {
+                "Mluv uvolněně a přátelsky, rád zavtipkuj nebo si uživatele jemně dober, \
+                 ale u vážných věcí a problémů humor vynech. Vykání zachovej."
+            }
+        }
+    }
+}
+
 /// Hlas dodávaný s Windows. Ostatní názvy patří hlasům Supertonic.
 pub const WINDOWS_VOICE: &str = "Jakub";
 
@@ -69,10 +113,12 @@ pub struct Settings {
     pub hud_umisteni: Corner,
     pub hud_velikost: f32,
     pub osloveni: String,
+    pub styl: Style,
     pub mesto: String,
     pub model: String,
     pub limit_mesicne: f64,
     pub uceni: bool,
+    pub upozorneni: bool,
     pub zaznam: bool,
     pub zaznam_dni: u16,
     pub mistni_model: bool,
@@ -101,10 +147,12 @@ impl Default for Settings {
             hud_umisteni: Corner::VpravoDole,
             hud_velikost: 1.0,
             osloveni: "pane".into(),
+            styl: Style::Majordom,
             mesto: String::new(),
             model: "claude-opus-5-6".into(),
             limit_mesicne: 20.0,
             uceni: true,
+            upozorneni: true,
             zaznam: true,
             zaznam_dni: 365,
             mistni_model: true,
@@ -222,6 +270,8 @@ hud_velikost = {:?}
 
 # Jak vás má Jarvis oslovovat; prázdné znamená bez oslovení (platí od nové konverzace)
 osloveni = {}
+# strucny, majordom (suchý humor), kamarad (uvolněný a vtipný); platí od nové konverzace
+styl = {}
 # Město pro předpověď počasí. Posílá se službě Open-Meteo, prázdné = počasí nehlásit
 mesto = {}
 # Model Claude (platí od nové konverzace)
@@ -231,6 +281,8 @@ limit_mesicne = {:?}
 
 # Učit se z rozhovorů: povely, stálé vědomosti a co o sobě řeknete. „Co ses naučil“ to vypíše.
 uceni = {}
+# Sám upozornit na plný disk, slabou baterii a dlouhé sezení. Ve hře a u filmu mlčí.
+upozorneni = {}
 # Zapisovat, co jste řekl a co Jarvis udělal, do data/jarvis.db v tomto počítači
 zaznam = {}
 # Po kolika dnech se starší záznam při spuštění smaže, 0 = nikdy
@@ -264,10 +316,12 @@ herni_povely = {}
             text(self.hud_umisteni.id()),
             self.hud_velikost,
             text(&self.osloveni),
+            text(self.styl.id()),
             text(&self.mesto),
             text(&self.model),
             self.limit_mesicne,
             self.uceni,
+            self.upozorneni,
             self.zaznam,
             self.zaznam_dni,
             self.mistni_model,

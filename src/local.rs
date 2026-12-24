@@ -4,6 +4,7 @@ use crate::{
     clock::Now,
     matcher::{is_negated, normalize, says},
     reminders::{self, Request},
+    settings::Style,
     tools::{Action, MediaKey, PageKey, Place, Power, Screen, Target, Tools, Topic, Volume},
 };
 
@@ -266,6 +267,9 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     if any(&["kolik zbývá", "kolik zbývá času", "kolik zbývá na časovači"]) {
         return Some(Local::Do(Action::TimerStatus));
     }
+    if let Some(answer) = courtesy(text, tools) {
+        return Some(Local::Say(answer));
+    }
     if let Some(answer) = crate::day::name_day_answer(text, Now::local()) {
         return Some(Local::Say(answer));
     }
@@ -321,6 +325,59 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
                 tomorrow,
             }));
         }
+    }
+    for (phrases, action) in [
+        (
+            &[
+                "mluv stručně",
+                "buď stručný",
+                "buď vážný",
+                "nech si ty vtipy",
+                "mluv věcně",
+            ][..],
+            Action::SetStyle(Style::Strucny),
+        ),
+        (
+            &["mluv normálně", "mluv jako majordom", "buď zase normální"],
+            Action::SetStyle(Style::Majordom),
+        ),
+        (
+            &[
+                "mluv uvolněně",
+                "buď vtipný",
+                "buď vtipnější",
+                "buď víc v pohodě",
+                "mluv jako kamarád",
+                "víc humoru",
+            ],
+            Action::SetStyle(Style::Kamarad),
+        ),
+        (
+            &["vypni upozornění", "neupozorňuj mě", "neozývej se sám"],
+            Action::SetAlerts(false),
+        ),
+        (
+            &["zapni upozornění", "upozorňuj mě"],
+            Action::SetAlerts(true),
+        ),
+        (
+            &["neoslovuj mě", "přestaň mě oslovovat"],
+            Action::SetAddress(String::new()),
+        ),
+    ] {
+        if any(phrases) {
+            return Some(Local::Do(action));
+        }
+    }
+    if any(&[
+        "jak se zlepšuješ",
+        "zlepšuješ se",
+        "kolik toho zvládneš sám",
+    ]) {
+        return Some(Local::Say(match tools.db.progress(Now::local()) {
+            Ok(answer) => answer,
+            Err(e) => format!("Nejde to zjistit: {e:#}"),
+        }));
     }
     if let Some(local) = errands(text) {
         return Some(local);
@@ -575,6 +632,106 @@ fn anonymous(text: &str, is_on: bool) -> Option<Local> {
         .then_some(Local::Anonymous(false))
 }
 
+/// Pozdrav a poděkování. Malý model v nich dělal chyby a říkal pořád totéž.
+fn courtesy(text: &str, tools: &Tools) -> Option<String> {
+    let words = normalize(text);
+    let words: Vec<_> = words.iter().filter(|w| !w.starts_with("jarvis")).collect();
+    let joined = words
+        .iter()
+        .map(|w| w.as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let is = |list: &[&str]| list.contains(&joined.as_str());
+    let settings = tools.db.store().get();
+    let friend = settings.styl == Style::Kamarad;
+    let now = Now::local();
+    let pick = |list: &[&str]| list[now.stamp().unsigned_abs() as usize % list.len()].to_string();
+    if is(&[
+        "diki",
+        "dik",
+        "diki moc",
+        "dekuji",
+        "dekuji moc",
+        "dekuju",
+        "dekuju moc",
+        "moc diki",
+        "super diki",
+        "skvele diki",
+    ]) {
+        return Some(pick(if friend {
+            &[
+                "Není zač, účet pošlu později.",
+                "Rádo se stalo.",
+                "Od toho tu jsem. A od hlídání časovačů.",
+                "Maličkost.",
+            ]
+        } else {
+            &[
+                "Rádo se stalo.",
+                "Není zač.",
+                "K službám.",
+                "Bylo mi potěšením.",
+            ]
+        }));
+    }
+    if is(&[
+        "jak se mas",
+        "jak se dneska mas",
+        "jak se dnes mas",
+        "ahoj jak se mas",
+        "ahoj jak se dneska mas",
+        "jak se vede",
+        "jak to jde",
+    ]) {
+        return Some(pick(if friend {
+            &[
+                "Výborně, všechna jádra běží a nikdo mě zatím nerestartoval.",
+                "Skvěle. Teplota v normě, nálada taky.",
+                "Nemůžu si stěžovat, tuhle funkci mi nikdo nenaprogramoval.",
+            ]
+        } else {
+            &[
+                "Děkuji za optání, všechny systémy běží.",
+                "Výborně, děkuji. Co pro vás mohu udělat?",
+                "Bez závad, děkuji.",
+            ]
+        }));
+    }
+    if is(&[
+        "ahoj",
+        "nazdar",
+        "cau",
+        "zdravim",
+        "dobri den",
+        "dobri vecer",
+        "jsem zpatki",
+        "uz jsem tu",
+        "jsem tu",
+    ]) {
+        let hello = match now.hour {
+            18.. | 0..=3 => "Dobrý večer",
+            4..=9 => "Dobré ráno",
+            _ => "Dobrý den",
+        };
+        let name = settings.osloveni.trim();
+        let name = if name.is_empty() {
+            String::new()
+        } else {
+            format!(", {name}")
+        };
+        // Navázat na minule, když je na co.
+        let last = tools.db.topics().ok().and_then(|t| t.into_iter().next());
+        return Some(match last {
+            Some(last) => format!(
+                "{hello}{name}. Naposledy jsme řešili: {}.",
+                last.trim_end_matches(['.', '?', ' '])
+            ),
+            None => format!("{hello}{name}."),
+        });
+    }
+    None
+}
+
 /// „Přidej úkol zavolat účetní“, „odškrtni účetní“, „moje město je Brno“
 fn errands(text: &str) -> Option<Local> {
     if is_negated(text) {
@@ -603,6 +760,14 @@ fn errands(text: &str) -> Option<Local> {
         return Some(Local::Do(Action::TaskDone(original(text, count(rest)))));
     }
     let words = normalize(text);
+    for start in [&["oslovuj", "me"][..], &["rikej", "mi"]] {
+        if let Some(name) =
+            words.strip_prefix(&start.iter().map(|w| w.to_string()).collect::<Vec<_>>()[..])
+            && (1..=3).contains(&name.len())
+        {
+            return Some(Local::Do(Action::SetAddress(original(text, name.len()))));
+        }
+    }
     let city = words.strip_prefix(&["moje", "mesto", "je"].map(String::from)[..])?;
     (1..=4)
         .contains(&city.len())
@@ -985,6 +1150,20 @@ mod tests {
         );
         assert!(run("Odškrtni účetní").contains("prázdný"));
         assert!(run("Kdo má dnes svátek?").starts_with("Dnes"));
+        assert_eq!(run("Oslovuj mě šéfe."), "Dobře, šéfe.");
+        run("Buď vtipnější.");
+        run("Neupozorňuj mě.");
+        let set = tools.db.store().get();
+        assert_eq!(
+            (set.osloveni.as_str(), set.styl, set.upozorneni),
+            ("šéfe", Style::Kamarad, false)
+        );
+        run("Neoslovuj mě.");
+        assert_eq!(tools.db.store().get().osloveni, "");
+        assert!(run("Zlepšuješ se?").contains("týden"));
+        assert!(!run("Díky moc, Jarvisi.").is_empty() && !run("Jak se máš?").is_empty());
+        assert!(run("Ahoj!").starts_with("Dobr"));
+        assert_eq!(find("díky tomu to nefunguje", &tools), None);
     }
 
     #[test]

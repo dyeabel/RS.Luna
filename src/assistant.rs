@@ -14,6 +14,7 @@ use tokio::{
 };
 
 use crate::{
+    alerts::{self, Alerts},
     brain::{Brain, CONFIRM_TIMEOUT, Event, sentences},
     clipboard::{self, Job, Outcome},
     clock::Now,
@@ -94,6 +95,8 @@ pub struct Assistant {
     /// Kdy se Claude naposledy na něco zeptal. Odpověď patří jemu, ne místnímu modelu.
     claude_asked: Option<Instant>,
     last_upkeep: Instant,
+    alerts: Alerts,
+    last_alert: Instant,
     /// Poslech na oslovení, který potřebuje vědět, kdy se Jarvis ptá a mluví.
     pub ear: Ear,
     /// Do kdy se po otázce čeká odpověď i bez oslovení.
@@ -154,6 +157,8 @@ impl Assistant {
             last_exchange: Instant::now(),
             claude_asked: None,
             last_upkeep: Instant::now(),
+            alerts: Alerts::default(),
+            last_alert: Instant::now(),
             ear: Ear::default(),
             expects_until: None,
             patience: 0,
@@ -243,6 +248,26 @@ impl Assistant {
         }
     }
 
+    /// Sám se ozve, jen když se nic neděje.
+    fn alert(&mut self) {
+        if self.last_alert.elapsed() < Duration::from_secs(60) || !self.store.get().upozorneni {
+            return;
+        }
+        self.last_alert = Instant::now();
+        let busy = self.turn.is_some()
+            || self.waiting.is_some()
+            || self.game_question.is_some()
+            || self.ear.is_open()
+            || self.hud.state() != State::Idle
+            || self.speaker.as_ref().is_some_and(Speaker::is_busy);
+        let quiet = busy || self.games.playing().is_some() || crate::input::is_fullscreen();
+        if let Some(text) = self.alerts.check(Instant::now(), &alerts::status(), quiet) {
+            self.tools.db.record("Jarvis", &text);
+            self.say(&text);
+            self.hud.set(State::Done, &text);
+        }
+    }
+
     async fn tick(&mut self) {
         if self
             .waiting
@@ -296,6 +321,7 @@ impl Assistant {
             };
             self.router.tick();
             self.look_back().await;
+            self.alert();
             // Chyba počká, až bude na obrazovce místo.
             if self.waiting.is_none()
                 && self.game_question.is_none()
@@ -544,6 +570,12 @@ impl Assistant {
                 Vec::new()
             }),
             examples: self.tools.learned.similar(&text),
+            // Navázat na minulé dny se hodí jen na začátku povídání.
+            topics: if self.history.is_empty() && guard::is_small_talk(&text) {
+                self.tools.db.topics().unwrap_or_default()
+            } else {
+                Vec::new()
+            },
             known: self.tools.knowledge.related(&text).unwrap_or_default(),
         };
         let untold: Vec<_> = self
@@ -1317,7 +1349,7 @@ mod tests {
     async fn answer_is_shown_even_without_voice() {
         let s = start("hud-odpoved");
         s.api.push_message_stream(BetaMessage::mock("Dobrý večer."));
-        s.say("ahoj jak se máš");
+        s.say("jaké jsou dnes zprávy");
         s.wait_for(State::Done).await;
         assert_eq!(s.hud.text(), "Dobrý večer.");
         s.end().await;

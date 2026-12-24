@@ -223,6 +223,29 @@ pub fn has(text: &str, starts: &[&str]) -> bool {
     })
 }
 
+/// „Ahoj, jak se máš“, „nudím se“
+pub fn is_small_talk(text: &str) -> bool {
+    let words = normalize(text);
+    words.len() <= 8
+        && !is_command(text)
+        && words.iter().any(|w| {
+            [
+                "ahoj", "nazdar", "cau", "zdravim", "nudim", "povidej", "novinki",
+            ]
+            .contains(&w.as_str())
+        })
+        || [
+            "jak se mas",
+            "co je noveho",
+            "dobri den",
+            "dobri vecer",
+            "jsem zpatki",
+            "uz jsem tu",
+        ]
+        .iter()
+        .any(|p| words.join(" ").contains(p))
+}
+
 /// Počasí jinde než doma nebo jindy než dnes a zítra: „o víkendu na Šumavě“.
 pub fn elsewhere(text: &str) -> bool {
     const DAYS: [&str; 11] = [

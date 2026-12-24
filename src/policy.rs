@@ -246,6 +246,9 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::Weather { city: None, .. }
         | Action::SetCity(_)
         | Action::Today
+        | Action::SetStyle(_)
+        | Action::SetAddress(_)
+        | Action::SetAlerts(_)
         | Action::SearchLog { .. }
         | Action::SearchMemory(_)
         | Action::ForgetLearned

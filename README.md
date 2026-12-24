@@ -154,6 +154,7 @@ Po vyčerpání limitu fungují jen místní povely.
 | schránka | „shrň mi text ve schránce“, „přelož označený text do angličtiny“, „oprav to“ |
 | den | „co mě dnes čeká“, „jaké bude počasí“, „kdo má zítra svátek“ |
 | úkoly | „přidej úkol zavolat účetní“, „jaké mám úkoly“, „odškrtni účetní“ |
+| povaha | „buď vtipnější“, „mluv stručně“, „mluv normálně“, „oslovuj mě šéfe“ |
 | časovač | „kolik zbývá“, „zruš časovač“ |
 | připomínky | „zítra v osm mi připomeň zubaře“, „jaké mám připomínky“, „zruš připomínku na zubaře“ |
 | co se dělo | „co jsme včera řešili“, „kdy jsem naposledy otevřel Spotify“ |
@@ -190,6 +191,17 @@ odkazy, tlačítka a pole, ne obrázky. Do prohlížeče není potřeba žádný
   [Open-Meteo](https://open-meteo.com) (data CC BY 4.0, zdarma pro osobní použití).
 - **„Co mě dnes čeká“** nebo „dobré ráno“ řekne datum, svátek, počasí, připomínky a úkoly.
   Jména v kalendáři jsou z Wikipedie, nejde o úřední seznam.
+
+### Povaha, návaznost a vlastní upozornění
+
+- **Povaha** má tři polohy: stručný, majordom se suchým humorem a uvolněný kamarád.
+  Platí pro místní model i Clauda od nové konverzace.
+- **Návaznost:** na začátku rozhovoru Jarvis ví, na co jste se ptal v minulých čtyřech
+  dnech. Claude z toho dostane jen otázky, které už tehdy řešil sám.
+- **Sám se ozve**, když na disku zbývá pod 5 % a 10 GB, baterie klesne na 15 % nebo
+  sedíte dvě hodiny bez pětiminutové přestávky. Stejný disk hlásí nejvýš jednou denně.
+  Ve hře, u filmu na celé obrazovce a během rozhovoru mlčí. Vypne ho „neupozorňuj mě“.
+- **„Zlepšuješ se?“** porovná, kolik vět zvládl bez Clauda tento a minulý týden.
 
 ### Claude pomůže a předá zpět
 

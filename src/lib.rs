@@ -4,6 +4,7 @@
 //! Asistent: text -> [`local`] (pevné povely) -> [`router`] (místní model) ->
 //!           [`brain`] (Claude), akce provádí [`tools`]
 
+pub mod alerts;
 pub mod apps;
 pub mod assistant;
 #[cfg(windows)]

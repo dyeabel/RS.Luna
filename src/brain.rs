@@ -35,8 +35,7 @@ const FORGET_AFTER: Duration = Duration::from_secs(30 * 60);
 pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(30);
 
 const PERSONA: &str = "\
-Jsi Jarvis, osobní asistent po vzoru britského majordoma. Mluvíš česky a uživateli vykáš. Jsi věcný, pohotový a máš suchý, \
-nenápadný humor, který nikdy nezdržuje.
+Jsi Jarvis, osobní asistent po vzoru britského majordoma. Mluvíš česky a uživateli vykáš. Jsi věcný a pohotový.
 
 Tvoje odpovědi čte nahlas hlasový syntetizér:
 - Odpovídej jednou až třemi krátkými větami. Podrobnosti přidej, jen když o ně uživatel požádá.
@@ -145,7 +144,7 @@ impl Brain {
     pub fn reset(&mut self) {
         let settings = self.store.get();
         self.female = settings.is_female();
-        self.system = PERSONA.to_string();
+        self.system = format!("{PERSONA}\n\n{}", settings.styl.order());
         if self.female {
             self.system += "\n\nMáš ženský hlas, mluv o sobě v ženském rodě.";
         }
@@ -191,6 +190,16 @@ impl Brain {
         }
         for (question, answer) in &self.missed {
             note += &format!(" Mezitím místní model na „{question}“ odpověděl „{answer}“.");
+        }
+        // O čem už s Claudem byla řeč. Nic, co by předtím nedostal, se tu neposílá.
+        if self.messages.is_empty() {
+            let topics = self.tools.db.topics().unwrap_or_default();
+            if !topics.is_empty() {
+                note += &format!(
+                    " V minulých dnech se tě uživatel ptal: {}. Navaž, jen když to s větou souvisí.",
+                    topics.join(" | ")
+                );
+            }
         }
         // Jen fakta k věci, a každé jednou za rozhovor.
         let facts = self.tools.memory.relevant(text).unwrap_or_else(|e| {

@@ -169,6 +169,7 @@ fn main() -> Result<()> {
                         _ => (Vec::new(), line),
                     };
                     let talk = Talk {
+                        topics: Vec::new(),
                         history,
                         facts: memory.relevant(&line)?,
                         examples: learned.similar(&line),

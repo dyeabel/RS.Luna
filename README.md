@@ -143,7 +143,7 @@ Po vyčerpání limitu fungují jen místní povely.
 | čas a datum | „kolik je hodin“, „kolikátého je“ |
 | hlasitost | „zesil“, „zeslab“, „vypni zvuk“, „zapni zvuk“ |
 | hudba | „pauza“, „pusť hudbu“, „další skladba“ |
-| aplikace z nabídky Start | „otevři Spotify“, „zavři ho“, „otevři Word a Excel“ |
+| aplikace z nabídky Start | „otevři Spotify“, „zavři ho“, „zavři Word a ulož to“, „otevři Word a Excel“ |
 | okna | „přepni na Word“, „minimalizuj okno“, „dej Word doleva a Excel doprava“, „ukaž plochu“ |
 | složky a soubory | „otevři stažené soubory“, „otevři ten excel s rozpočtem“ |
 | web a obrazovka | „otevři seznam.cz“, „najdi na webu…“, „udělej snímek obrazovky“, „zamkni počítač“ |
@@ -291,7 +291,9 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | hesla, karty, čísla účtů, kódy z SMS | nečte a nevyplňuje, pozná je podle názvu pole i podle obsahu |
 | Claude mimo okno, které jste mu ukázal | neklikne, nenapíše ani nepřečte nic |
 | příkazová řádka, správci hesel, nastavení Windows | neovládá vůbec |
-| zavření aplikace | zeptá se a čeká na „ano“ |
+| zavření aplikace, i programu z Windows | zeptá se a čeká na „ano“ |
+| neuložené změny při zavírání | zeptá se, jestli je uložit, zahodit, nebo nechat okno otevřené |
+| ukončení natvrdo | upozorní, že se neuložené změny ztratí, a čeká na „ano“ |
 | příkaz PowerShellu, který jen čte | řekne, k čemu je, a čeká na „ano“ |
 | příkaz, který může něco změnit, nebo je v rozhovoru text z webu | upozorní a čeká na slovo **„potvrzuji“** |
 | zprávy | neumí |
@@ -299,9 +301,18 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 - **Vypnutí** začne 15 s po potvrzení a cokoli řeknete, ho zastaví. Programy
   s neuloženou prací ho mohou zdržet, Jarvis je násilím neukončí.
 - **Odinstalace** jen spustí odinstalátor programu, ten se dál ptá sám.
-- **Zavření** je jako křížkem, takže se aplikace může zeptat na uložení, a takovou
-  Jarvis nechá být. Natvrdo ukončí jen to, co po zavření oken běží dál bez okna
-  (Discord u hodin). Programy z Windows neukončuje.
+- **Zavření** je nejdřív jako křížkem. Když se aplikace zeptá na uložení, Jarvis otázku
+  řekne a tlačítko stiskne podle odpovědi: „ulož“, „neukládej“ nebo „smaž“, „nech to“.
+  Samotné „ne“ nic nezahodí, okno zůstane otevřené. U nového souboru se zeptá na jméno
+  a před přepsáním jiného souboru ještě jednou. Jiné dialogy nabídne podle tlačítek.
+- **Naráz** to jde říct „zavři Word a ulož to“ nebo „zavři Word bez uložení“, platí to pro
+  všechny jeho dokumenty.
+- **Natvrdo** ukončí po dalším „ano“ aplikaci, která nereaguje nebo se nezavřela, nebo
+  hned na povel „ukonči hru natvrdo“. Co po zavření běží dál bez okna (Discord u hodin),
+  ukončí bez další otázky.
+- **Programy z Windows** zavírá také, třeba správce úloh nebo poznámkový blok. Program
+  spuštěný jako správce až po povolení, které potvrdíte v okně Windows. Neukončí jen části,
+  bez kterých by zmizela plocha nebo spadl systém.
 - **Příkaz** smí navrhnout jen Claude, místní model ne. Běží bez práv správce,
   nejdéle dvě minuty. Přesné znění je v oznámení Windows a v záznamu. Příkazu,
   kterému nerozumíte, řekněte „ne“.

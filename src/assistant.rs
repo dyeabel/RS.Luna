@@ -473,7 +473,15 @@ impl Assistant {
             .map(|(sentence, _)| format!("{sentence} {text}"));
         let text = completed.as_deref().unwrap_or(text);
         self.correcting = None;
-        let corrected = self.corrected(text);
+        // „Neukládej“ po otázce zavírané aplikace patří jí, ne opravám a povelům.
+        let reply = match self.waiting {
+            Some(_) => None,
+            None => self.tools.dialog_reply(text),
+        };
+        let corrected = match reply {
+            Some(_) => None,
+            None => self.corrected(text),
+        };
         let text = corrected.as_deref().unwrap_or(text);
         if corrected.is_none()
             && let Some(answer) = self.waiting.take()
@@ -510,6 +518,10 @@ impl Assistant {
             speaker.stop();
         }
 
+        if let Some(reply) = reply {
+            self.asked = text.to_string();
+            return self.perform(Local::Do(Action::AnswerDialog(reply))).await;
+        }
         let lesson = learned::lesson(text).is_some();
         let local = match self.tools.learned.own(text) {
             Some(actions) => Some(Local::All(actions)),
@@ -1140,7 +1152,9 @@ async fn teach(
 async fn is_doable(local: &Local, tools: Arc<Tools>) -> bool {
     let (name, close) = match local {
         Local::Do(Action::OpenApp(name)) => (name.clone(), false),
-        Local::Do(Action::CloseApp(name)) => (name.clone(), true),
+        Local::Do(Action::CloseApp(name) | Action::CloseAnd { app: name, .. }) => {
+            (name.clone(), true)
+        }
         _ => return true,
     };
     let known = move || match close {

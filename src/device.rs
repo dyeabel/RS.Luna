@@ -6,6 +6,7 @@ use crate::{
     apps::App,
     closing::Closed,
     day::Weather,
+    dialog::{Dialog, Reply},
     screen::{Element, View},
     tools::{MediaKey, PageKey, Place, Power, Screen, Volume},
 };
@@ -49,6 +50,10 @@ pub trait Device: Send + Sync {
     fn open_place(&self, target: &str) -> Result<()>;
     /// Zavře okna aplikace a ukončí ji, může se přitom zeptat na uložení.
     fn close_app(&self, name: &str) -> Result<Closed>;
+    /// Odpoví na dialog, na který zavírání narazilo.
+    fn answer_dialog(&self, dialog: &Dialog, reply: &Reply) -> Result<Closed>;
+    /// Ukončí aplikaci natvrdo, neuložená práce se ztratí.
+    fn kill_app(&self, name: &str) -> Result<Closed>;
     fn shell(&self, command: &str) -> Result<String>;
 }
 
@@ -302,6 +307,14 @@ mod win {
 
         fn close_app(&self, name: &str) -> Result<Closed> {
             crate::closing::close(name)
+        }
+
+        fn answer_dialog(&self, dialog: &Dialog, reply: &Reply) -> Result<Closed> {
+            crate::closing::answer(dialog, reply)
+        }
+
+        fn kill_app(&self, name: &str) -> Result<Closed> {
+            crate::closing::kill(name)
         }
 
         fn shell(&self, command: &str) -> Result<String> {

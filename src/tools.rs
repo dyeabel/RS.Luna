@@ -18,6 +18,7 @@ use crate::{
     day,
     db::Db,
     device::Device,
+    dialog::{Dialog, Question, Reply},
     knowledge::Knowledge,
     learned::Learned,
     memory::Memory,
@@ -61,6 +62,10 @@ pub enum Power {
 pub const FINISH: &str = "finish";
 /// Jak dlouho „ho“ znamená aplikaci, o které byla řeč.
 const TOPIC: Duration = Duration::from_secs(5 * 60);
+/// Do kdy po otázce zavírané aplikace stačí holé „ano“ nebo jméno souboru.
+const ANSWER_IN: Duration = Duration::from_secs(60);
+/// Nejvíc dokumentů, u kterých jedno „ulož to“ odpoví samo.
+const MOST_DOCUMENTS: usize = 20;
 /// Čas na rozmyšlenou před vypnutím.
 const POWER_DELAY: Duration = Duration::from_secs(15);
 
@@ -124,6 +129,13 @@ pub enum Topic {
 pub enum Action {
     OpenApp(String),
     CloseApp(String),
+    /// Zavřít a rovnou i rozhodnout, co s neuloženou prací.
+    CloseAnd {
+        app: String,
+        reply: Reply,
+    },
+    /// Odpověď uživatele na otázku, na kterou zavírání narazilo.
+    AnswerDialog(Reply),
     OpenUrl(String),
     Volume(Volume),
     AppVolume {
@@ -269,12 +281,21 @@ impl Action {
         )
     }
 
+    /// Zavření aplikace, případně i s tím, co s neuloženou prací.
+    pub fn close(app: String, reply: Option<Reply>) -> Self {
+        match reply {
+            None => Self::CloseApp(app),
+            Some(reply) => Self::CloseAnd { app, reply },
+        }
+    }
+
     /// Znamená akce totéž, kdykoli se zopakuje?
     pub fn is_repeatable(&self) -> bool {
         matches!(
             self,
             Self::OpenApp(_)
                 | Self::CloseApp(_)
+                | Self::CloseAnd { .. }
                 | Self::OpenUrl(_)
                 | Self::Volume(_)
                 | Self::AppVolume { .. }
@@ -302,6 +323,23 @@ impl Action {
 struct OpenAppInput {
     /// Název aplikace, jak je v nabídce Start, např. „Spotify“
     name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Unsaved {
+    Save,
+    Discard,
+    /// Ukončit natvrdo, jen když si o to uživatel řekl nebo program nereaguje.
+    Force,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CloseAppInput {
+    /// Název aplikace, jak je v nabídce Start, např. „Spotify“
+    name: String,
+    /// Co s neuloženou prací. Vyplň, jen když to uživatel řekl.
+    unsaved: Option<Unsaved>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -484,8 +522,10 @@ pub fn definitions() -> Vec<BetaTool> {
             "Předá slovo zpět místnímu programu. Zavolej ho ve stejném kroku spolu s nástroji, \
              které celé přání vyřídí. Program výsledek oznámí sám a ty už nic neříkáš.",
         ),
-        BetaTool::for_type::<OpenAppInput>("close_app").description(
-            "Zavře běžící aplikaci. Uživatel to musí potvrdit, na potvrzení se neptej ty.",
+        BetaTool::for_type::<CloseAppInput>("close_app").description(
+            "Zavře běžící aplikaci, i program z Windows. Uživatel to musí potvrdit, na potvrzení \
+             se neptej ty. Když se aplikace ptá na uložení, výsledek je otázka pro uživatele: \
+             polož mu ji a jeho odpověď vyřídí místní program.",
         ),
         BetaTool::for_type::<WindowInput>("window")
             .description("Přepne na okno aplikace, zmenší ho, zvětší nebo dá na půlku obrazovky."),
@@ -609,9 +649,19 @@ impl Action {
             "open_folder" => Self::OpenFolder(parse::<FolderInput>(input)?.name),
             "open_file" => Self::OpenFile(parse::<FileInput>(input)?.name),
             "close_app" => {
-                let name = parse::<OpenAppInput>(input)?.name;
+                let CloseAppInput { name, unsaved } = parse(input)?;
                 ensure!(!name.trim().is_empty(), "chybí název aplikace");
-                Self::CloseApp(name)
+                match unsaved {
+                    None => Self::CloseApp(name),
+                    Some(unsaved) => Self::CloseAnd {
+                        app: name,
+                        reply: match unsaved {
+                            Unsaved::Save => Reply::Save,
+                            Unsaved::Discard => Reply::Discard,
+                            Unsaved::Force => Reply::Force,
+                        },
+                    },
+                }
             }
             "open_url" => {
                 let url = parse::<OpenUrlInput>(input)?.url;
@@ -761,6 +811,8 @@ pub struct Tools {
     shown: Mutex<Option<View>>,
     /// Program, jehož okno smí Claude v tomto rozhovoru vidět.
     allowed: Mutex<Option<String>>,
+    /// Otázka zavírané aplikace, kdy zazněla a jestli od té doby nepřišla jiná věta.
+    dialog: Mutex<Option<(Dialog, Instant, bool)>>,
 }
 
 impl Tools {
@@ -782,6 +834,7 @@ impl Tools {
             view: Mutex::default(),
             shown: Mutex::default(),
             allowed: Mutex::default(),
+            dialog: Mutex::default(),
         })
     }
 
@@ -849,7 +902,12 @@ impl Tools {
     pub fn closable(&self, name: &str) -> Option<String> {
         match self.find_app(name) {
             Ok(app) => Some(app.name.clone()),
-            Err(_) => self.device.is_running(name).then(|| name.to_string()),
+            // Program bez položky v nabídce Start, třeba jen spuštěný ze složky.
+            Err(_) => [Some(name), apps::english(name)]
+                .into_iter()
+                .flatten()
+                .find(|name| self.device.is_running(name))
+                .map(Into::into),
         }
     }
 
@@ -888,7 +946,7 @@ impl Tools {
         }
         let app = match action {
             Action::OpenApp(name) => self.find_app(name).ok().cloned(),
-            Action::CloseApp(name) => self
+            Action::CloseApp(name) | Action::CloseAnd { app: name, .. } => self
                 .closable(name)
                 .filter(|name| self.device.is_running(name))
                 .map(|name| App {
@@ -927,6 +985,30 @@ impl Tools {
 
     pub fn shown_to_claude(&self) -> Option<String> {
         self.allowed.lock().unwrap().clone()
+    }
+
+    /// Výsledek zavření jako věta. Otázku aplikace si zapamatuje, další věta na ni odpoví.
+    fn closed(&self, name: &str, closed: Closed) -> String {
+        match closed {
+            Closed::Done => format!("Hotovo, {name} už neběží."),
+            Closed::Kept => format!("Dobře, okno {name} nechávám otevřené."),
+            Closed::NotRunning => format!("{name} neběží."),
+            Closed::Asking(dialog) => {
+                let said = dialog.sentence();
+                *self.dialog.lock().unwrap() = Some((dialog, Instant::now(), true));
+                said
+            }
+        }
+    }
+
+    /// Je věta odpovědí na otázku zavírané aplikace? Po jiné větě už nestačí holé „ano“.
+    pub fn dialog_reply(&self, text: &str) -> Option<Reply> {
+        let mut pending = self.dialog.lock().unwrap();
+        pending.take_if(|(_, at, _)| at.elapsed() > TOPIC);
+        let (dialog, at, fresh) = pending.as_mut()?;
+        let reply = dialog.reply(text, *fresh && at.elapsed() < ANSWER_IN);
+        *fresh = false;
+        reply
     }
 
     /// Čerstvý pohled pro povel uživatele. Když se nepovede, starý se zahodí, ať se podle
@@ -1176,13 +1258,33 @@ impl Tools {
             Action::CloseApp(name) => {
                 let name = self.closable(name).unwrap_or_else(|| name.clone());
                 self.set_last_app(&name);
-                match self.device.close_app(&name)? {
-                    Closed::Done => format!("Hotovo, {name} už neběží."),
-                    Closed::Asking => {
-                        format!("{name} čeká na vaši odpověď, podívejte se na obrazovku.")
+                let closed = self.device.close_app(&name)?;
+                self.closed(&name, closed)
+            }
+            Action::CloseAnd { app, reply } => {
+                let name = self.closable(app).unwrap_or_else(|| app.clone());
+                self.set_last_app(&name);
+                let mut closed = match reply {
+                    Reply::Force => self.device.kill_app(&name)?,
+                    _ => self.device.close_app(&name)?,
+                };
+                // Každý dokument se ptá zvlášť.
+                for _ in 0..MOST_DOCUMENTS {
+                    match &closed {
+                        Closed::Asking(d) if d.question == Question::Save => {
+                            closed = self.device.answer_dialog(d, reply)?;
+                        }
+                        _ => break,
                     }
-                    Closed::NotRunning => format!("{name} neběží."),
                 }
+                self.closed(&name, closed)
+            }
+            Action::AnswerDialog(reply) => {
+                let Some((dialog, ..)) = self.dialog.lock().unwrap().take() else {
+                    bail!("na nic se teď neptám");
+                };
+                let closed = self.device.answer_dialog(&dialog, reply)?;
+                self.closed(&dialog.app, closed)
             }
             Action::OpenUrl(url) => {
                 self.device.open_url(url)?;
@@ -1544,12 +1646,25 @@ pub mod tests {
         pub Arc<Mutex<String>>,
         /// Kde je kurzor.
         pub Arc<Mutex<Option<Element>>>,
+        /// Na co se zavíraná aplikace postupně zeptá.
+        pub Arc<Mutex<Vec<Question>>>,
     );
 
     impl Fake {
         fn log(&self, what: String) -> Result<()> {
             self.0.lock().unwrap().push(what);
             Ok(())
+        }
+        fn next_question(&self, app: &str) -> Closed {
+            let mut questions = self.4.lock().unwrap();
+            if questions.is_empty() {
+                return Closed::Done;
+            }
+            Closed::Asking(Dialog {
+                app: app.into(),
+                question: questions.remove(0),
+                window: 0,
+            })
         }
     }
 
@@ -1642,6 +1757,17 @@ pub mod tests {
         }
         fn close_app(&self, name: &str) -> Result<Closed> {
             self.log(format!("close {name}"))?;
+            Ok(self.next_question(name))
+        }
+        fn answer_dialog(&self, dialog: &Dialog, reply: &Reply) -> Result<Closed> {
+            self.log(format!("answer {reply:?}"))?;
+            Ok(match reply {
+                Reply::Cancel => Closed::Kept,
+                _ => self.next_question(&dialog.app),
+            })
+        }
+        fn kill_app(&self, name: &str) -> Result<Closed> {
+            self.log(format!("kill {name}"))?;
             Ok(Closed::Done)
         }
         fn shell(&self, command: &str) -> Result<String> {
@@ -1672,6 +1798,42 @@ pub mod tests {
                 .to_vec(),
         );
         (tools, fake)
+    }
+
+    #[test]
+    fn closing_asks_about_unsaved_work() {
+        let (tools, fake) = fake_tools("neulozene");
+        let ask = |questions: &[Question]| *fake.4.lock().unwrap() = questions.to_vec();
+        let done = || std::mem::take(&mut *fake.0.lock().unwrap());
+        assert_eq!(tools.dialog_reply("Neukládej."), None);
+
+        ask(&[Question::Save, Question::Name]);
+        let close = Action::CloseApp("Spotify".into());
+        assert!(tools.run(&close).unwrap().contains("neuložené změny"));
+        let reply = tools.dialog_reply("Ulož to.").unwrap();
+        let said = tools.run(&Action::AnswerDialog(reply)).unwrap();
+        assert!(said.contains("jmenovat"), "{said}");
+        let reply = tools.dialog_reply("Nákupní seznam.").unwrap();
+        let said = tools.run(&Action::AnswerDialog(reply)).unwrap();
+        assert_eq!(said, "Hotovo, Spotify už neběží.");
+        let name = r#"answer Name("Nákupní seznam")"#;
+        assert_eq!(done(), ["close Spotify", "answer Save", name]);
+        assert!(tools.run(&Action::AnswerDialog(Reply::Discard)).is_err());
+
+        // Po jiné větě už „ano“ patří něčemu jinému, výslovná odpověď platí dál.
+        ask(&[Question::Save]);
+        tools.run(&close).unwrap();
+        assert_eq!(tools.dialog_reply("Kolik je hodin?"), None);
+        assert_eq!(tools.dialog_reply("Ano."), None);
+        assert_eq!(tools.dialog_reply("Neukládej."), Some(Reply::Discard));
+        done();
+
+        // Jedno „neukládej“ v povelu platí pro všechny dokumenty, na jiné otázky ne.
+        ask(&[Question::Save, Question::Save, Question::Stuck]);
+        let all = Action::close("Spotify".into(), Some(Reply::Discard));
+        assert!(tools.run(&all).unwrap().contains("natvrdo"));
+        let discard = "answer Discard";
+        assert_eq!(done(), ["close Spotify", discard, discard]);
     }
 
     #[test]

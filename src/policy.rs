@@ -10,6 +10,7 @@
 
 use crate::{
     apps::App,
+    dialog::Reply,
     matcher::normalize,
     screen::{self, Element, Kind, Risk, View},
     shell,
@@ -230,6 +231,18 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         Action::CloseApp(_) => app.map_or(Rule::Allow, |app| {
             Rule::Ask(format!("Mám ukončit {}?", app.name))
         }),
+        Action::CloseAnd { reply, .. } => app.map_or(Rule::Allow, |app| {
+            let name = &app.name;
+            Rule::Ask(match reply {
+                Reply::Save => format!("Mám ukončit {name} a změny uložit?"),
+                Reply::Force => {
+                    format!("Pozor, ukončím {name} natvrdo a neuložené změny se ztratí. Opravdu?")
+                }
+                _ => format!("Pozor, ukončím {name} a neuložené změny zahodím. Opravdu?"),
+            })
+        }),
+        // Uživatel tím právě odpověděl na otázku, víc se ptát není na co.
+        Action::AnswerDialog(_) => ask_if(untrusted, "Mám odpovědět na dialog?".into()),
         Action::ClearLog => Rule::Ask(
             "Pozor, smažu celý záznam, co jste říkal a co jsem dělal. Vrátit to nejde. Opravdu?"
                 .into(),

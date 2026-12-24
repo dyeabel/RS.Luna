@@ -1,6 +1,6 @@
 //! Čtení a ovládání oken přes UI Automation, viz [`crate::screen`].
 
-use std::{path::Path, thread::sleep, time::Duration};
+use std::{thread::sleep, time::Duration};
 
 use anyhow::{Context, Result, bail, ensure};
 use windows::{
@@ -11,11 +11,13 @@ use windows::{
         },
         System::Variant::VARIANT,
         UI::Accessibility::{
-            CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationScrollItemPattern,
-            TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_CONTROLTYPE_ID,
-            UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_IsEnabledPropertyId,
+            CUIAutomation8, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
+            IUIAutomationScrollItemPattern, IUIAutomationValuePattern, TreeScope_Subtree,
+            UIA_BoundingRectanglePropertyId, UIA_CONTROLTYPE_ID, UIA_ControlTypePropertyId,
+            UIA_DocumentControlTypeId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
             UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_NamePropertyId,
-            UIA_ScrollItemPatternId, UIA_ToggleToggleStatePropertyId, UIA_ValueValuePropertyId,
+            UIA_ScrollItemPatternId, UIA_ToggleToggleStatePropertyId, UIA_ValuePatternId,
+            UIA_ValueValuePropertyId,
         },
     },
     core::BSTR,
@@ -76,20 +78,17 @@ fn automation() -> Result<IUIAutomation> {
     }
 }
 
-/// Jméno programu, kterému okno patří.
-fn app_of(window: isize) -> Result<String> {
+/// Proces, kterému okno opravdu patří, nebo nula.
+pub fn pid_of(window: isize) -> u32 {
     let mut pid = 0;
     // SAFETY: neplatné okno vrátí nulu.
     unsafe { GetWindowThreadProcessId(window as _, &mut pid) };
-    ensure!(pid != 0, "okno už neexistuje");
-    let path = crate::closing::exe_path(pid).context("nevidím, čí je okno vepředu")?;
-    let stem = |path: &Path| {
-        let name = path.file_stem().unwrap_or_default();
-        name.to_string_lossy().to_lowercase()
-    };
-    let name = stem(&path);
-    if name != "applicationframehost" {
-        return Ok(name);
+    let hosted = crate::closing::exe_path(pid).is_some_and(|path| {
+        path.file_stem()
+            .is_some_and(|s| s.eq_ignore_ascii_case("applicationframehost"))
+    });
+    if !hosted {
+        return pid;
     }
     // Rám drží Windows, aplikace z Microsoft Store (i Nastavení) je v něm jako vnitřní okno.
     let mut inner = (pid, 0u32);
@@ -107,7 +106,16 @@ fn app_of(window: isize) -> Result<String> {
     }
     // SAFETY: funkce se volá jen během procházení.
     unsafe { EnumChildWindows(window as _, Some(look), &raw mut inner as LPARAM) };
-    Ok(crate::closing::exe_path(inner.1).map_or(name, |p| stem(&p)))
+    if inner.1 == 0 { pid } else { inner.1 }
+}
+
+/// Jméno programu, kterému okno patří.
+pub fn app_of(window: isize) -> Result<String> {
+    let pid = pid_of(window);
+    ensure!(pid != 0, "okno už neexistuje");
+    let path = crate::closing::exe_path(pid).context("nevidím, čí je okno vepředu")?;
+    let name = path.file_stem().unwrap_or_default();
+    Ok(name.to_string_lossy().to_lowercase())
 }
 
 pub fn front() -> Result<(isize, String)> {
@@ -118,7 +126,7 @@ pub fn front() -> Result<(isize, String)> {
 }
 
 /// Prvky okna i s ukazateli, aby na ně šlo hned kliknout.
-fn elements(window: isize, app: &str) -> Result<Vec<(Element, IUIAutomationElement)>> {
+fn elements(window: isize, page: bool) -> Result<Vec<(Element, IUIAutomationElement)>> {
     let uia = automation()?;
     // SAFETY: běžná COM volání, neplatné okno vrátí chybu.
     unsafe {
@@ -137,7 +145,7 @@ fn elements(window: isize, app: &str) -> Result<Vec<(Element, IUIAutomationEleme
         }
         let mut root = uia.ElementFromHandle(HWND(window as _))?;
         // Z prohlížeče jen stránka. Názvy ostatních karet a adresa jsou soukromé.
-        if is_browser(app) {
+        if page {
             let page = uia.CreatePropertyCondition(
                 UIA_ControlTypePropertyId,
                 &VARIANT::from(UIA_DocumentControlTypeId.0),
@@ -220,14 +228,14 @@ pub fn view() -> Result<View> {
 }
 
 fn view_of(window: isize, app: String) -> Result<View> {
-    let mut found = elements(window, &app)?;
+    let mut found = elements(window, is_browser(&app))?;
     // Prohlížeč začne stránku popisovat, až když se někdo zeptá.
     for _ in 0..12 {
         if !is_browser(&app) || found.len() > 3 {
             break;
         }
         sleep(Duration::from_millis(250));
-        found = elements(window, &app)?;
+        found = elements(window, is_browser(&app))?;
     }
     Ok(View {
         window,
@@ -303,7 +311,7 @@ pub fn click(view: &View, index: usize) -> Result<()> {
     // Kolikátý stejně pojmenovaný to byl, třeba druhé „Přidat do košíku“.
     let order = view.elements[..index].iter().filter(|e| same(e)).count();
     let total = view.elements.iter().filter(|e| same(e)).count();
-    let now = elements(view.window, &view.app)?;
+    let now = elements(view.window, is_browser(&view.app))?;
     let mut alike: Vec<_> = now.into_iter().filter(|(e, _)| same(e)).collect();
     if alike.len() != total {
         bail!("stránka se mezitím změnila, podívám se znovu");
@@ -337,6 +345,61 @@ pub fn click(view: &View, index: usize) -> Result<()> {
     // Stránky reagují i na najetí myší, třeba rozbalením nabídky.
     sleep(Duration::from_millis(80));
     send(&[mouse(MOUSEEVENTF_LEFTDOWN, 0), mouse(MOUSEEVENTF_LEFTUP, 0)])
+}
+
+/// Prvky dialogu. Stránka v prohlížeči by se za něj mohla vydávat, proto se vynechá.
+pub fn dialog(window: isize) -> Result<Vec<Element>> {
+    Ok(dialog_parts(window)?.into_iter().map(|(e, _)| e).collect())
+}
+
+fn dialog_parts(window: isize) -> Result<Vec<(Element, IUIAutomationElement)>> {
+    if is_browser(&app_of(window)?) {
+        let uia = automation()?;
+        // SAFETY: běžná COM volání, neplatné okno vrátí chybu.
+        let page = unsafe {
+            let kind = uia.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_DocumentControlTypeId.0),
+            )?;
+            uia.ElementFromHandle(HWND(window as _))?
+                .FindFirst(TreeScope_Subtree, &kind)
+        };
+        ensure!(page.is_err(), "tohle okno je stránka, ne dialog");
+    }
+    let all = elements(window, false)?;
+    Ok(all.into_iter().filter(|(e, _)| e.visible).collect())
+}
+
+/// Stiskne v dialogu tlačítko, které vybere `choose`, a předtím vyplní jméno souboru.
+/// Nehýbe myší, takže nevadí ani okno pod jiným.
+pub fn answer(
+    window: isize,
+    name: Option<&str>,
+    choose: impl Fn(&[Element]) -> Option<usize>,
+) -> Result<()> {
+    if let Some(name) = name {
+        let parts = dialog_parts(window)?;
+        let (elements, handles): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+        let field = crate::dialog::file_name(&elements).context("pole na jméno tu není")?;
+        // SAFETY: běžná COM volání nad živým prvkem.
+        unsafe {
+            handles[field]
+                .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)?
+                .SetValue(&BSTR::from(name))?;
+        }
+        sleep(Duration::from_millis(150));
+    }
+    let parts = dialog_parts(window)?;
+    let (elements, handles): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+    let index = choose(&elements).context("dialog se mezitím změnil")?;
+    // SAFETY: běžná COM volání nad živým prvkem.
+    unsafe {
+        handles[index]
+            .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+            .context("tlačítko nejde stisknout")?
+            .Invoke()?;
+    }
+    Ok(())
 }
 
 /// Prvek, který dostane stisk klávesy.

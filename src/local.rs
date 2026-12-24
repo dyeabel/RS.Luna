@@ -2,6 +2,7 @@
 
 use crate::{
     clock::Now,
+    dialog,
     matcher::{is_negated, normalize, says},
     reminders::{self, Request},
     settings::Style,
@@ -1175,6 +1176,7 @@ fn places(text: &str, tools: &Tools) -> Option<Local> {
 /// „Zavři Discord“
 fn close_app(text: &str, tools: &Tools) -> Option<Local> {
     let name = after_verb(text, &CLOSE, APP_WORDS)?;
+    let (name, reply) = dialog::split_reply(&name);
     // Tohle jsou jiné povely než zavření stejně pojmenované aplikace.
     let other = [
         "zvuk",
@@ -1184,7 +1186,9 @@ fn close_app(text: &str, tools: &Tools) -> Option<Local> {
         "obrazovku",
         "mikrofon",
     ];
-    if is_negated(text) || other.iter().any(|w| name.split(' ').any(|n| n == *w)) {
+    if (reply.is_none() && is_negated(text))
+        || other.iter().any(|w| name.split(' ').any(|n| n == *w))
+    {
         return None;
     }
     // „Zavři to“ hned po otevření aplikace.
@@ -1193,13 +1197,13 @@ fn close_app(text: &str, tools: &Tools) -> Option<Local> {
     } else {
         named_app(&name, tools)?
     };
-    Some(Local::Do(Action::CloseApp(name)))
+    Some(Local::Do(Action::close(name, reply)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::tests::fake_tools;
+    use crate::{dialog::Reply, tools::tests::fake_tools};
 
     #[test]
     fn screen_commands_keep_the_original_words() {
@@ -1447,6 +1451,20 @@ mod tests {
             close("Google Chrome")
         );
         assert_eq!(find("Zavři to."), close("Spotify"));
+        for (text, reply) in [
+            ("Zavři Spotify a ulož to.", Reply::Save),
+            ("Zavři Spotify bez uložení.", Reply::Discard),
+            ("Zavři Chrome a neukládej to.", Reply::Discard),
+            ("Ukonči Chrome natvrdo.", Reply::Force),
+        ] {
+            let app = if text.contains("Chrome") {
+                "Google Chrome"
+            } else {
+                "Spotify"
+            };
+            let wanted = Action::close(app.into(), Some(reply));
+            assert_eq!(find(text), Some(Local::Do(wanted)), "{text}");
+        }
         let both = both_apps("Jarvisi, otevři Spotify a Chrome.", &tools);
         assert_eq!(both.unwrap()[1], "otevři Chrome.");
         assert_eq!(both_apps("otevři Spotify a řekni vtip", &tools), None);

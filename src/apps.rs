@@ -60,7 +60,57 @@ fn is_extra(name: &str) -> bool {
     EXTRA.iter().any(|e| name.contains(e))
 }
 
+/// České názvy programů, které anglické Windows znají jen anglicky.
+const CZECH: &[(&str, &str)] = &[
+    ("poznámkový blok", "Notepad"),
+    ("malování", "Paint"),
+    ("kalkulačka", "Calculator"),
+    ("správce úloh", "Task Manager"),
+    ("nastavení", "Settings"),
+    ("průzkumník", "File Explorer"),
+    ("průzkumník souborů", "File Explorer"),
+    ("správce souborů", "File Explorer"),
+    ("výstřižky", "Snipping Tool"),
+    ("fotky", "Photos"),
+    ("fotoaparát", "Camera"),
+    ("kamera", "Camera"),
+    ("hodiny", "Clock"),
+    ("kalendář", "Calendar"),
+    ("záznam zvuku", "Sound Recorder"),
+    ("terminál", "Terminal"),
+    ("příkazový řádek", "Command Prompt"),
+    ("ovládací panely", "Control Panel"),
+    ("editor registru", "Registry Editor"),
+    ("přehrávač médií", "Media Player"),
+    ("lupa", "Magnifier"),
+    ("klávesnice na obrazovce", "On-Screen Keyboard"),
+];
+
+/// Anglický název programu z Windows: „správce úloh“ → „Task Manager“.
+pub fn english(name: &str) -> Option<&'static str> {
+    let said = normalize(name);
+    let same = |czech: &str| {
+        let czech = normalize(czech);
+        czech.len() == said.len()
+            && czech
+                .iter()
+                .zip(&said)
+                .all(|(a, b)| word_similarity(b, a) > 0.0)
+    };
+    let known = CZECH.iter().find(|(czech, _)| same(czech));
+    known.map(|(_, english)| *english)
+}
+
 pub fn find<'a>(apps: &'a [App], query: &str) -> Result<&'a App> {
+    match find_named(apps, query) {
+        Ok(app) => Ok(app),
+        Err(e) => english(query)
+            .and_then(|name| find_named(apps, name).ok())
+            .ok_or(e),
+    }
+}
+
+fn find_named<'a>(apps: &'a [App], query: &str) -> Result<&'a App> {
     let wanted = normalize(query);
     if wanted.is_empty() {
         bail!("chybí název aplikace");
@@ -134,6 +184,23 @@ mod tests {
                 .unwrap_or_default();
             assert_eq!(found, name, "„{query}“");
         }
+    }
+
+    #[test]
+    fn windows_programs_have_czech_names() {
+        let apps = ["Task Manager", "Notepad", "File Explorer", "Spotify"].map(|n| App {
+            name: n.into(),
+            id: n.into(),
+        });
+        for (query, name) in [
+            ("správce úloh", "Task Manager"),
+            ("poznámkový blok", "Notepad"),
+            ("průzkumníka", "File Explorer"),
+            ("spotify", "Spotify"),
+        ] {
+            assert_eq!(find(&apps, query).unwrap().name, name, "{query}");
+        }
+        assert!(find(&apps, "správce hesel").is_err());
     }
 
     #[test]

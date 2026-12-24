@@ -528,6 +528,13 @@ struct Choice {
     jednotka: String,
 }
 
+/// Co s neuloženou prací model nerozlišuje, pozná se to z věty.
+fn closing(app: &str, heard: &str) -> Action {
+    let (_, reply) = crate::dialog::split_reply(&normalize(heard).join(" "));
+    let (app, _) = crate::dialog::split_reply(app);
+    Action::close(app, reply)
+}
+
 impl Choice {
     /// `before` je předchozí věta, když na ni tahle navazuje.
     fn into_local(self, heard: &str, before: Option<&str>) -> Option<Local> {
@@ -559,7 +566,7 @@ impl Choice {
             }
             "hledej" => Action::WebSearch(self.text),
             "otevri" if guard::is_uninstall(heard) => return None,
-            "otevri" if guard::is_closing(heard) => Action::CloseApp(self.text),
+            "otevri" if guard::is_closing(heard) => closing(&self.text, heard),
             "otevri" => Action::OpenApp(self.text),
             "hlasitost_nahoru" | "hlasitost_dolu" => {
                 // „Ještě trochu“ po „ztiš to“ znamená zase ztišit.
@@ -630,7 +637,7 @@ impl Choice {
             "pripominky_precti" => Action::SpeakReminders,
             "vypni_pocitac" if guard::is_closing(heard) => Action::Power(Power::Shutdown),
             "restartuj_pocitac" => Action::Power(Power::Restart),
-            "zavri" if guard::is_closing(heard) => Action::CloseApp(self.text),
+            "zavri" if guard::is_closing(heard) => closing(&self.text, heard),
             // „Ukonči Steam“ není žádost o odinstalaci.
             "odinstaluj" if guard::is_uninstall(heard) => Action::Uninstall(self.text),
             "casovac_zrus" => Action::CancelTimers,

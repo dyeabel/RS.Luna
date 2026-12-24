@@ -18,6 +18,7 @@ pub mod closing;
 pub mod day;
 pub mod db;
 pub mod device;
+pub mod dialog;
 pub mod engine;
 pub mod games;
 pub mod guard;

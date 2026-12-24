@@ -1,0 +1,1072 @@
+use anthropic::{
+    transport::mock::MockHttpClient,
+    types::beta::messages::{BetaMessage, BetaToolUseBlockParam},
+};
+use serde_json::json;
+
+use super::*;
+use crate::phone::tests::fake_phone;
+use crate::{
+    games::tests::{Log, fake_games},
+    router::tests::fake_model,
+    tools::tests::{Fake, fake_tools},
+};
+
+struct Setup {
+    api: MockHttpClient,
+    fake: Fake,
+    tools: Arc<Tools>,
+    hud: Hud,
+    spending: Spending,
+    front: Log,
+    pressed: Log,
+    input: mpsc::UnboundedSender<Input>,
+    ear: Ear,
+    feed: Feed,
+    running: JoinHandle<Result<()>>,
+}
+
+fn start(name: &str) -> Setup {
+    start_with(name, None)
+}
+
+/// `model` je pevná odpověď místního modelu.
+fn start_with(name: &str, model: Option<&str>) -> Setup {
+    let api = MockHttpClient::new();
+    let (tools, fake) = fake_tools(name);
+    let tools = Arc::new(tools);
+    let (store, spending) = (tools.db.store(), Spending::in_memory());
+    let router = match model {
+        Some(answer) => Router::connected(store.clone(), fake_model(answer)),
+        None => Router::new(store.clone(), || false),
+    };
+    let brain = Brain::new(
+        api.client(),
+        store.clone(),
+        spending.clone(),
+        Arc::clone(&tools),
+    );
+    let hud = Hud::off();
+    let (games, front, pressed) = fake_games(name, store.clone());
+    front.lock().unwrap().push("explorer.exe".into());
+    let (input, inputs) = mpsc::unbounded_channel();
+    let assistant = Assistant::new(
+        Arc::clone(&tools),
+        Some(brain),
+        None,
+        hud.clone(),
+        store,
+        spending.clone(),
+        router,
+        games,
+    );
+    Setup {
+        api,
+        fake,
+        tools,
+        hud,
+        spending,
+        front,
+        pressed,
+        input,
+        ear: assistant.ear.clone(),
+        feed: assistant.feed.clone(),
+        running: tokio::spawn(assistant.run(inputs)),
+    }
+}
+
+impl Setup {
+    fn phone(&self, line: &Line, order: Order) {
+        let _ = self.input.send(Input::Phone(line.clone(), order));
+    }
+
+    fn say(&self, text: &str) {
+        let _ = self.input.send(Input::Voice(Voice::KeyDown));
+        let _ = self.input.send(Input::Voice(Voice::Text(text.into())));
+    }
+
+    async fn wait_for(&self, state: State) {
+        for _ in 0..200 {
+            if self.hud.state() == state {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("čekal jsem {state:?}, je {:?}", self.hud.state());
+    }
+
+    async fn wait_for_state_text(&self, state: State, part: &str) {
+        for _ in 0..200 {
+            if self.hud.state() == state && self.hud.text().contains(part) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("čekal jsem {state:?} „{part}“, je „{}“", self.hud.text());
+    }
+
+    /// Text na ukazateli v jakémkoli stavu, i u otázky a chyby.
+    async fn wait_for_shown(&self, text: &str) {
+        for _ in 0..150 {
+            if self.hud.text().contains(text) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("čekal jsem „{text}“, je „{}“", self.hud.text());
+    }
+
+    async fn wait_for_text(&self, part: &str) {
+        for _ in 0..200 {
+            if self.hud.state() == State::Done && self.hud.text().contains(part) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("čekal jsem „{part}“, je „{}“", self.hud.text());
+    }
+
+    async fn end(self) {
+        let _ = self.input.send(Input::End);
+        self.running.await.unwrap().unwrap();
+    }
+}
+
+/// Uživatel mluví dál, zatímco Jarvis přemýšlí nebo už odpovídá.
+#[tokio::test]
+async fn interrupted_question_is_completed() {
+    let (tools, _) = fake_tools("dokonceni");
+    let store = tools.db.store();
+    let (games, ..) = fake_games("dokonceni", store.clone());
+    let mut a = Assistant::new(
+        Arc::new(tools),
+        None,
+        None,
+        Hud::off(),
+        store.clone(),
+        Spending::in_memory(),
+        Router::new(store, || false),
+        games,
+    );
+    let whole = "Jak se vaří guláš pro deset lidí";
+    for (said, acted, text, follows, expected) in [
+        ("", false, "Pro deset lidí", true, whole),
+        (
+            "Osmahněte cibuli.",
+            false,
+            "Kolik je hodin?",
+            true,
+            "Kolik je hodin?",
+        ),
+        (
+            "Osmahněte cibuli.",
+            false,
+            "A bez masa",
+            true,
+            "Jak se vaří guláš a bez masa",
+        ),
+        // Co se už stalo, se nesmí zopakovat.
+        ("", true, "A bez masa", true, "A bez masa"),
+        // S oslovením, povelem nebo opravou začíná nová věta.
+        ("", false, "Pro deset lidí", false, "Pro deset lidí"),
+        ("", false, "Zesil hudbu", true, "Zesil hudbu"),
+        (
+            "",
+            false,
+            "Ne, jak se vaří svíčková?",
+            true,
+            "Ne, jak se vaří svíčková?",
+        ),
+    ] {
+        a.turn = Some(tokio::spawn(std::future::pending()));
+        (a.asked, a.said, a.acted) = ("Jak se vaří guláš".into(), said.into(), acted);
+        a.interrupt().await;
+        assert!(a.turn.is_none());
+        let heard = a.continued(text.into(), follows);
+        assert_eq!(heard.as_deref(), Some(expected), "{said} {acted} {text}");
+    }
+    let last = a.history.last().unwrap();
+    assert!(
+        last.answer
+            .contains("Osmahněte cibuli. (uživatel mě přerušil)")
+    );
+
+    // „Počkej“ jen umlčí a myšlenka může pokračovat.
+    a.turn = Some(tokio::spawn(std::future::pending()));
+    (a.asked, a.said, a.acted) = ("Jak se vaří guláš".into(), String::new(), false);
+    a.interrupt().await;
+    assert_eq!(a.continued("Počkej, moment.".into(), true), None);
+    a.interrupt().await;
+    assert_eq!(
+        a.continued("pro deset lidí".into(), true).as_deref(),
+        Some(whole)
+    );
+    assert_eq!(a.continued("stop".into(), true), Some("stop".into()));
+}
+
+fn forget() -> BetaMessage {
+    BetaMessage::mock([BetaToolUseBlockParam::builder()
+        .id("toolu_1")
+        .name("forget")
+        .input(json!({"fact": "Pes je Rex"}))
+        .build()])
+}
+
+#[tokio::test]
+async fn answer_is_shown_even_without_voice() {
+    let s = start("hud-odpoved");
+    s.api.push_message_stream(BetaMessage::mock("Dobrý večer."));
+    s.say("jaké jsou dnes zprávy");
+    s.wait_for(State::Done).await;
+    assert_eq!(s.hud.text(), "Dobrý večer.");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn local_command_does_not_need_the_model() {
+    let s = start("mistni");
+    s.say("otevři spotify");
+    s.wait_for(State::Done).await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["app Spotify"]);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn only_a_spoken_yes_is_consent() {
+    for (reply, remaining) in [("ne", 1), ("ano", 0)] {
+        let s = start("souhlas");
+        let _ = s.tools.memory.remember("Pes je Rex", &[]);
+        s.api.push_message_stream(forget());
+        s.api
+            .push_message_stream(BetaMessage::mock("Jak si přejete."));
+        s.say("zapomeň na psa");
+        s.wait_for(State::Confirm).await;
+        // Pouhý stisk klávesy ani ticho otázku nezruší ani nepotvrdí.
+        let _ = s.input.send(Input::Voice(Voice::KeyDown));
+        let _ = s.input.send(Input::Voice(Voice::Silence));
+        s.wait_for(State::Confirm).await;
+        assert_eq!(s.tools.memory.facts().unwrap().len(), 1);
+        s.say(reply);
+        s.wait_for(State::Done).await;
+        assert_eq!(s.tools.memory.facts().unwrap().len(), remaining, "{reply}");
+        s.end().await;
+    }
+}
+
+/// Počká na zprávu daného druhu.
+async fn told(
+    events: &mut tokio::sync::broadcast::Receiver<Option<serde_json::Value>>,
+    kind: &str,
+) -> serde_json::Value {
+    let wait = async {
+        loop {
+            if let Some(message) = events.recv().await.unwrap()
+                && message["typ"] == kind
+            {
+                return message;
+            }
+        }
+    };
+    let told = tokio::time::timeout(Duration::from_secs(3), wait).await;
+    told.unwrap_or_else(|_| panic!("telefon nedostal „{kind}“"))
+}
+
+#[tokio::test]
+async fn phone_asks_and_gets_the_answer() {
+    let s = start("telefon");
+    let (line, mut events) = fake_phone("a");
+    s.phone(&line, Order::Text("kolik je hodin".into()));
+    assert_eq!(told(&mut events, "vy").await["text"], "kolik je hodin");
+    let answer = told(&mut events, "jarvis").await;
+    assert!(answer["text"].as_str().unwrap().starts_with("Je "));
+    // Co se řekne u počítače, telefon nedostane.
+    s.say("kolikátého je dnes");
+    s.wait_for_text("Dnes je").await;
+    while let Ok(message) = events.try_recv() {
+        assert_ne!(message.unwrap()["typ"], "jarvis");
+    }
+    s.end().await;
+}
+
+#[tokio::test]
+async fn consent_counts_only_where_the_question_was_asked() {
+    let opened = |s: &Setup| !s.fake.0.lock().unwrap().is_empty();
+    let ask = "otevři registry editor";
+    let (line, mut events) = fake_phone("a");
+    let (other, mut others) = fake_phone("b");
+
+    // Otázku u počítače telefon nepotvrdí, ani když ji pak zopakuje mikrofon.
+    let s = start("svoleni-pocitac");
+    s.say(ask);
+    s.wait_for(State::Confirm).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(s.ear.is_expecting());
+    s.phone(&line, Order::Text("ano".into()));
+    told(&mut events, "vy").await;
+    s.say("ano");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!opened(&s));
+    s.end().await;
+
+    // Otázku na telefonu nepotvrdí počítač, jiný telefon ani tlačítko staré otázky.
+    let s = start("svoleni-telefon");
+    s.phone(&line, Order::Text(ask.into()));
+    let id = told(&mut events, "otazka").await["id"].as_u64().unwrap();
+    // Řeč v místnosti u počítače otázku na telefonu nezruší.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert!(!s.ear.is_expecting());
+    let press = |question, yes| Order::Answer { question, yes };
+    s.phone(&other, press(id, true));
+    told(&mut others, "jarvis").await;
+    s.phone(&line, press(id - 1, true));
+    told(&mut events, "jarvis").await;
+    assert!(!opened(&s));
+    s.say("ano");
+    assert_eq!(told(&mut events, "vyrizeno").await["id"], id);
+    s.phone(&line, press(id, true));
+    told(&mut events, "jarvis").await;
+    assert!(!opened(&s));
+
+    // Správné tlačítko ano.
+    s.phone(&line, Order::Text(ask.into()));
+    let id = told(&mut events, "otazka").await["id"].as_u64().unwrap();
+    s.phone(&line, press(id, true));
+    told(&mut events, "jarvis").await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["app Registry Editor"]);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn another_request_replaces_an_unanswered_question() {
+    let s = start("jiny-dotaz");
+    s.tools.memory.remember("Pes je Rex", &[]).unwrap();
+    s.api.push_message_stream(forget());
+    s.say("zapomeň na psa");
+    s.wait_for(State::Confirm).await;
+    s.api
+        .push_message_stream(BetaMessage::mock("Nic zvláštního."));
+    s.say("jaké jsou dnes zprávy");
+    s.wait_for(State::Done).await;
+    assert_eq!(s.hud.text(), "Nic zvláštního.");
+    assert_eq!(s.tools.memory.facts().unwrap().len(), 1);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn over_the_limit_only_local_commands_work() {
+    let s = start("limit");
+    s.spending.add(100.0);
+    s.say("vyprávěj mi vtip");
+    s.wait_for(State::Error).await;
+    assert!(s.hud.text().contains("limit"));
+    assert!(s.api.requests().is_empty());
+    s.say("kolik jsem utratil");
+    s.wait_for(State::Done).await;
+    assert!(s.hud.text().contains("100,00"));
+    s.end().await;
+}
+
+#[tokio::test]
+async fn loosely_named_button_is_found_by_the_model() {
+    let s = start_with("klik-smysl", Some(r#"{"krok":"klikni","cislo":4}"#));
+    *s.fake.1.lock().unwrap() = crate::screen::sample();
+    s.say("klikni na košík");
+    s.wait_for(State::Done).await;
+    s.say("klikni na nákupní vozík");
+    for _ in 0..200 {
+        if s.fake.0.lock().unwrap().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let clicks = s.fake.0.lock().unwrap().clone();
+    assert_eq!(clicks, ["click Přidat do košíku", "click Přidat do košíku"]);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn local_model_acts_without_claude() {
+    let s = start_with("model-akce", Some(r#"{"akce":"hlasitost_dolu"}"#));
+    s.say("bolí mě z toho uši");
+    s.wait_for(State::Done).await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["volume Down"]);
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn claude_gets_what_the_local_model_cannot_do() {
+    for (name, model, text) in [
+        (
+            "model-claude",
+            r#"{"akce":"claude"}"#,
+            "kdo byl Karel čtvrtý",
+        ),
+        (
+            "model-neznama",
+            r#"{"akce":"otevri","text":"blender"}"#,
+            "ukaž mi blender",
+        ),
+        (
+            "model-podminka",
+            r#"{"akce":"hlasitost_nahoru"}"#,
+            "jestli to hraje moc nahlas tak to zesil",
+        ),
+    ] {
+        let s = start_with(name, Some(model));
+        s.api.push_message_stream(BetaMessage::mock("Rozumím."));
+        s.say(text);
+        s.wait_for(State::Done).await;
+        assert_eq!(s.hud.text(), "Rozumím.", "{name}");
+        assert!(s.fake.0.lock().unwrap().is_empty(), "{name}");
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn answer_to_claudes_question_skips_the_local_model() {
+    let s = start_with("model-odpoved", Some(r#"{"akce":"hlasitost_nahoru"}"#));
+    s.api
+        .push_message_stream(BetaMessage::mock("Chcete to nahlas, nebo potichu?"));
+    // Podmínku pojistka pošle rovnou Claudovi.
+    s.say("jestli to hraje moc nahlas tak to zesil");
+    s.wait_for(State::Done).await;
+    s.api.push_message_stream(BetaMessage::mock("Dobře."));
+    s.say("radši trochu nahlas");
+    for _ in 0..200 {
+        if s.hud.text() == "Dobře." {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(s.api.requests().len(), 2);
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn risky_app_opens_only_after_yes() {
+    let model = r#"{"akce":"otevri","text":"registry editor"}"#;
+    for (name, reply, opened) in [
+        ("riziko-ne", "ne", false),
+        ("riziko-jine", "kolik je hodin", false),
+        ("riziko-ok", "jo jasně", false),
+        ("riziko-ano", "ano", true),
+    ] {
+        let s = start_with(name, Some(model));
+        s.say("pusť mi ten registr");
+        s.wait_for(State::Confirm).await;
+        assert!(
+            s.hud.text().contains("poškodit Windows"),
+            "{}",
+            s.hud.text()
+        );
+        assert!(s.fake.0.lock().unwrap().is_empty());
+        // Další věta modelu nesmí souhlas nahradit, i kdyby vybral totéž.
+        s.say(reply);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let done = s.fake.0.lock().unwrap().clone();
+        assert_eq!(done == ["app Registry Editor"], opened, "{name}: {done:?}");
+        s.say("ne");
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn fixed_command_follows_the_rules_too() {
+    let s = start("riziko-pevny");
+    s.say("otevři registry editor");
+    s.wait_for(State::Confirm).await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.say("ano");
+    s.wait_for_text("Registry").await;
+    s.end().await;
+}
+
+#[tokio::test]
+async fn shutdown_needs_the_firm_word_and_can_be_stopped() {
+    let s = start("vypnuti");
+    s.say("vypni počítač");
+    s.wait_for(State::Confirm).await;
+    // „Ano“ nestačí, ale otázka platí dál.
+    s.say("ano");
+    s.wait_for_state_text(State::Confirm, "potvrzuji").await;
+    assert!(!s.tools.cancel_power());
+    s.say("potvrzuji");
+    s.wait_for_text("za 15 sekund").await;
+    s.say("kolik je hodin");
+    s.wait_for_text("zrušené").await;
+    assert!(!s.tools.cancel_power());
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn claude_helps_once_and_the_program_takes_over() {
+    let s = start("predani");
+    let calls = |list: &[(&str, serde_json::Value)]| {
+        let blocks: Vec<_> = list
+            .iter()
+            .enumerate()
+            .map(|(i, (name, input))| {
+                BetaToolUseBlockParam::builder()
+                    .id(format!("toolu_{i}"))
+                    .name(*name)
+                    .input(input.clone())
+                    .build()
+            })
+            .collect();
+        BetaMessage::mock(blocks)
+    };
+    s.api.push_message_stream(calls(&[
+        ("open_app", serde_json::json!({"name": "Spotify"})),
+        (
+            "volume",
+            serde_json::json!({"change": "set", "percent": 30}),
+        ),
+        ("finish", serde_json::json!({})),
+    ]));
+    s.say("připrav mi poslechový koutek");
+    s.wait_for_text("Otevírám Spotify").await;
+    s.wait_for(State::Done).await;
+    // Výsledek oznámil program, druhý dotaz Claude nedostal.
+    assert_eq!(s.api.requests().len(), 1);
+    let first = s.fake.0.lock().unwrap().clone();
+    assert_eq!(first, ["app Spotify", "volume Set(30)"]);
+
+    // Navazující i stejná věta už jsou místní.
+    s.say("zavři ho");
+    s.wait_for(State::Confirm).await;
+    s.say("ano");
+    s.wait_for_text("už neběží").await;
+    s.say("Jarvisi, připrav mi prosím poslechový koutek.");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.fake.0.lock().unwrap()[3..], first[..]);
+    assert_eq!(s.api.requests().len(), 1);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn jarvis_learns_from_a_second_try() {
+    let s = start_with("pouceni", Some("ANO"));
+    for (kind, text) in [
+        ("uživatel", "Otevři můj prohlížeč."),
+        ("chyba", "na tohle potřebuji Claude"),
+        ("uživatel", "Otevři Chrome."),
+        ("akce", "Otevírám Google Chrome."),
+    ] {
+        s.tools.db.record(kind, text);
+    }
+    s.say("vyhodnoť rozhovory");
+    s.wait_for_text("znamená „Otevři Chrome“").await;
+    s.say("otevři můj prohlížeč");
+    s.wait_for_text("Otevírám Google Chrome").await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["app Google Chrome"]);
+    assert!(s.api.requests().is_empty());
+
+    // V anonymním režimu se z ničeho neučí.
+    s.say("zapni anonymní režim");
+    s.wait_for_text("nonymní").await;
+    s.say("vyhodnoť rozhovory");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let reports: Vec<Report> = s.tools.db.load(reflection::REPORTS).unwrap();
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn user_teaches_corrects_and_asks_what_was_learned() {
+    let s = start("uceni");
+    s.say("když řeknu pracovní režim, otevři Spotify a Chrome a ztlum zvuk");
+    s.wait_for_text("pamatuji").await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.say("Jarvisi, pracovní režim.");
+    s.wait_for_text("Zvuk je vypnutý").await;
+    let all = ["app Spotify", "app Google Chrome", "volume Mute"];
+    assert_eq!(*s.fake.0.lock().unwrap(), all);
+
+    // Zkomolené jméno se opraví jednou, i uprostřed otázky na svolení.
+    s.say("zavři Spotify");
+    s.wait_for(State::Confirm).await;
+    s.say("ne, myslel jsem Chrome");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(s.hud.text().contains("Chrome"), "{}", s.hud.text());
+    s.say("ne");
+    s.say("co ses naučil");
+    s.wait_for_text("pracovní režim").await;
+    s.say("zapomeň povel pracovní režim");
+    s.wait_for_text("je pryč").await;
+    assert!(s.tools.learned.own("pracovní režim").is_none());
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn claude_works_on_the_page_only_with_permission() {
+    let s = start("obrazovka");
+    *s.fake.1.lock().unwrap() = crate::screen::sample();
+    let call = |name: &str, input: serde_json::Value| {
+        s.api
+            .push_message_stream(BetaMessage::mock([BetaToolUseBlockParam::builder()
+                .id("toolu_1")
+                .name(name)
+                .input(input)
+                .build()]));
+    };
+    call("read_screen", json!({}));
+    // Text ke hledání řekl uživatel, tak se na něj neptá.
+    call(
+        "type_text",
+        json!({"number": 0, "text": "levnou pračku", "submit": true}),
+    );
+    call("click", json!({"number": 4}));
+    // Tohle uživatel neřekl, mohla to podstrčit stránka.
+    call(
+        "type_text",
+        json!({"number": 0, "text": "bydlí v Brně", "submit": false}),
+    );
+    call("click", json!({"number": 5}));
+    s.api
+        .push_message_stream(BetaMessage::mock("Pračka je v košíku."));
+
+    s.say("najdi na téhle stránce levnou pračku a dej ji do košíku");
+    s.wait_for(State::Confirm).await;
+    assert!(
+        s.hud.text().contains("obsah okna chrome"),
+        "{}",
+        s.hud.text()
+    );
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.say("ano");
+    s.wait_for_shown("bydlí v Brně").await;
+    assert_eq!(
+        *s.fake.0.lock().unwrap(),
+        [
+            "write Hledat v obchodě: levnou pračku",
+            "key Enter",
+            "click Přidat do košíku"
+        ]
+    );
+    s.say("ne");
+    s.wait_for_shown("Zaplatit objednávku").await;
+    // Na placení obyčejné „ano“ nestačí.
+    s.say("ano");
+    s.wait_for_shown("potvrzuji").await;
+    assert_eq!(s.fake.0.lock().unwrap().len(), 3);
+    s.say("ne");
+    s.wait_for_text("v košíku").await;
+    assert_eq!(s.fake.0.lock().unwrap().len(), 3);
+    let sent = s.api.requests()[5].json().to_string();
+    assert!(sent.contains("Pračky předem plněné") && !sent.contains("tajne"));
+    s.end().await;
+}
+
+#[tokio::test]
+async fn what_was_read_stays_here() {
+    let s = start("soukrome");
+    *s.fake.1.lock().unwrap() = crate::screen::sample();
+    s.say("přečti mi stránku");
+    s.wait_for_text("Vybrali").await;
+    *s.fake.2.lock().unwrap() = "tajná smlouva".into();
+    s.say("přečti mi schránku");
+    s.wait_for_text("tajná smlouva").await;
+    // Bez místního modelu by text zpracoval Claude, na to se musí zeptat.
+    s.api
+        .push_message_stream(BetaMessage::mock([BetaToolUseBlockParam::builder()
+            .id("toolu_1")
+            .name("read_clipboard")
+            .input(json!({}))
+            .build()]));
+    s.api.push_message_stream(BetaMessage::mock("Dobře."));
+    s.say("shrň mi text ve schránce");
+    s.wait_for_shown("pošlu Claudovi text ze schránky").await;
+    s.say("ne");
+    s.wait_for_text("Dobře").await;
+    for request in s.api.requests() {
+        let sent = request.json().to_string();
+        assert!(!sent.contains("tajná smlouva") && !sent.contains("nejlepší spotřebiče"));
+    }
+    s.end().await;
+}
+
+#[tokio::test]
+async fn user_clicks_by_voice() {
+    let s = start("klik");
+    *s.fake.1.lock().unwrap() = crate::screen::sample();
+    s.say("klikni na přidat do košíku");
+    s.wait_for_text("Hotovo").await;
+    s.say("klikni na pračky");
+    s.wait_for_text("Vidím jich víc").await;
+    s.say("klikni na odeslat");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        *s.fake.0.lock().unwrap(),
+        ["click Přidat do košíku", "click Odeslat"]
+    );
+    s.say("klikni na zaplatit objednávku");
+    s.wait_for(State::Confirm).await;
+    s.say("potvrzuji");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(s.fake.0.lock().unwrap().len(), 3);
+    s.say("napiš do heslo tajnost");
+    s.wait_for_text("vyplňte prosím sám").await;
+    // V příkazové řádce by psaní obešlo pravidla pro příkazy.
+    s.fake.1.lock().unwrap().app = "windowsterminal".into();
+    s.say("napiš sem format c");
+    s.wait_for_shown("neovládám").await;
+    assert_eq!(s.fake.0.lock().unwrap().len(), 3);
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn nothing_is_kept_from_anonymous_mode() {
+    let s = start("anonym");
+    s.say("Zapni anonymní režim.");
+    s.wait_for_text("zapnutý").await;
+    s.api
+        .push_message_stream(BetaMessage::mock("Napsal ho Karel Čapek."));
+    s.say("kdo napsal drama RUR");
+    s.wait_for_text("Čapek").await;
+    let remember = Action::Remember("Nesnáší tajemství".into(), Vec::new());
+    assert_eq!(s.tools.run(&remember).unwrap(), NOT_SAVED);
+    s.say("když řeknu tajemství, otevři Spotify");
+    s.wait_for_text("nic neukládám").await;
+    s.say("Vypni anonymní režim.");
+    s.wait_for_text("zapomněl").await;
+
+    let kept: Vec<String> = s
+        .tools
+        .db
+        .search("", None, 99)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.text)
+        .collect();
+    assert!(
+        !kept
+            .iter()
+            .any(|t| t.contains("RUR") || t.contains("Čapek") || t.contains("tajemství")),
+        "{kept:?}"
+    );
+    assert!(s.tools.memory.facts().unwrap().is_empty());
+    assert_eq!(s.tools.knowledge.count().unwrap(), 0);
+    assert!(s.tools.learned.own("tajemství").is_none());
+
+    // Ani Claude už o tom neví a dál se zase zapisuje.
+    s.api
+        .push_message_stream(BetaMessage::mock("Napsala ji Božena Němcová."));
+    s.say("kdo napsal knihu Babička");
+    s.wait_for_text("Němcová").await;
+    let requests = s.api.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].json().to_string().contains("RUR"));
+    assert!(!requests[1].json().to_string().contains("RUR"));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!s.tools.db.search("Babička", None, 9).unwrap().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn lasting_answer_is_asked_only_once() {
+    let s = start("vedomosti");
+    s.api
+        .push_message_stream(BetaMessage::mock("Napsal ho Karel Čapek."));
+    s.say("kdo napsal drama RUR");
+    s.wait_for_text("Čapek").await;
+    s.say("ztlum zvuk");
+    s.wait_for_text("vypnutý").await;
+    s.say("Jarvisi, kdo napsal drama RUR?");
+    s.wait_for_text("Čapek").await;
+    assert_eq!(s.api.requests().len(), 1);
+    // Nedůvěra odpověď smaže a zeptá se znovu.
+    s.api
+        .push_message_stream(BetaMessage::mock("Opravdu Karel Čapek."));
+    s.say("zeptej se Clauda");
+    s.wait_for_text("Opravdu").await;
+    assert_eq!(s.api.requests().len(), 2);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn app_is_closed_after_a_spoken_yes() {
+    for (name, reply, closes) in [
+        ("zavrit-ano", "ano, udělej to", true),
+        ("zavrit-znovu", "zavři ho", true),
+        ("zavrit-ne", "ne", false),
+    ] {
+        let s = start(name);
+        s.say("dobře, tak zavři Spotify");
+        s.wait_for(State::Confirm).await;
+        assert_eq!(s.hud.text(), "Mám ukončit Spotify?");
+        s.say(reply);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let done = s.fake.0.lock().unwrap().clone();
+        assert_eq!(done == ["close Spotify"], closes, "{reply}: {done:?}");
+        assert!(s.api.requests().is_empty());
+        s.end().await;
+    }
+}
+
+/// Tlačítko v okně platí jen pro otázku, pod kterou bylo.
+#[tokio::test]
+async fn button_answers_only_its_own_question() {
+    for (name, late, yes, closes) in [
+        ("tlacitko-ano", false, true, true),
+        ("tlacitko-ne", false, false, false),
+        ("tlacitko-pozde", true, true, false),
+    ] {
+        let s = start(name);
+        s.say("dobře, tak zavři Spotify");
+        s.wait_for(State::Confirm).await;
+        let asked = s.feed.question().unwrap();
+        assert_eq!(asked.text, "Mám ukončit Spotify?");
+        let question = if late { asked.id - 1 } else { asked.id };
+        let _ = s.input.send(Input::Answer { question, yes });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let done = s.fake.0.lock().unwrap().clone();
+        assert_eq!(done == ["close Spotify"], closes, "{name}: {done:?}");
+        assert_eq!(s.feed.question().is_some(), late, "{name}");
+        // Otevřená otázka by konec zdržela.
+        let _ = s.input.send(Input::Stop);
+        s.end().await;
+    }
+}
+
+#[test]
+fn consent_is_only_a_clear_yes() {
+    for text in [
+        "Ano.",
+        "Ano, udělej to.",
+        "Jo, proveď to.",
+        "Potvrzuji.",
+        "Zavři ho.",
+    ] {
+        assert!(is_consent(text), "{text}");
+    }
+    for text in [
+        "Jo.",
+        "Ano, ale až zítra.",
+        "Neprováděj to.",
+        "Neudělej to.",
+        "Zavři okno.",
+        "",
+    ] {
+        assert!(!is_consent(text), "{text}");
+    }
+    assert!(is_firm_consent("Udělej to.") && !is_firm_consent("Ano."));
+}
+
+#[tokio::test]
+async fn uninstall_needs_the_firm_word() {
+    for (name, reply, runs) in [
+        ("odinstalace-ne", "ne", false),
+        ("odinstalace-jine", "tak jo", false),
+        ("odinstalace-ano", "potvrzuji", true),
+    ] {
+        let s = start(name);
+        s.say("odinstaluj stará hra");
+        s.wait_for(State::Confirm).await;
+        assert!(s.hud.text().contains("Stará hra 2.1"), "{}", s.hud.text());
+        s.say(reply);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let done = s.fake.0.lock().unwrap().clone();
+        let expected = r"launch C:\Hry\Stará hra\unins000.exe [/x]";
+        assert_eq!(done == [expected], runs, "{name}: {done:?}");
+        s.say("ne");
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn reminder_without_time_is_completed_by_the_reply() {
+    let s = start("pripominka");
+    s.say("připomeň mi koupit mléko");
+    s.wait_for_text("Na kdy").await;
+    s.say("zítra v osm");
+    s.wait_for_text("zítra v 8:00: koupit mléko").await;
+    // Jiná věta otázku opustí.
+    s.say("připomeň mi zavolat");
+    s.wait_for_text("Na kdy").await;
+    s.say("vypni zvuk");
+    s.wait_for_text("Zvuk").await;
+    s.say("jaké mám připomínky");
+    s.wait_for_text("mléko").await;
+    assert!(!s.hud.text().contains("zavolat"));
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn everything_is_recorded_with_consent() {
+    let s = start("zaznam");
+    s.say("vypni zvuk");
+    s.wait_for_text("Zvuk").await;
+    s.say("odinstaluj stará hra");
+    s.wait_for(State::Confirm).await;
+    s.say("ne");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let found = s.tools.db.search("", None, 20).unwrap();
+    let lines: Vec<_> = found
+        .iter()
+        .rev()
+        .map(|e| format!("{}: {}", e.kind, e.text))
+        .collect();
+    assert_eq!(
+        lines[..2],
+        ["uživatel: vypni zvuk", "akce: Zvuk je vypnutý."]
+    );
+    assert_eq!(lines[2], "uživatel: odinstaluj stará hra");
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("souhlas: nepovoleno: ") && l.contains("Stará hra 2.1")),
+        "{lines:?}"
+    );
+    s.end().await;
+}
+
+#[tokio::test]
+async fn questions_about_the_past_are_answered_from_the_record() {
+    let s = start("minulost");
+    // Prázdný záznam nepotřebuje model ani Clauda.
+    s.say("co jsme řešili včera");
+    s.wait_for_text("nic nemám").await;
+    s.say("vypni zvuk");
+    s.wait_for_text("Zvuk").await;
+    s.say("co jsme dělali dneska");
+    s.wait_for_text("„vypni zvuk“").await;
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn plain_refusal_needs_nobody() {
+    let s = start("zakaz");
+    s.say("nevypínej to");
+    s.wait_for_text("nechám to být").await;
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn local_answer_can_be_checked_with_claude() {
+    let s = start_with("model-mluvi", Some(r#"{"akce":"odpoved"}"#));
+    s.say("proč je nebe modré");
+    s.wait_for_text("Odpovídám místně").await;
+    assert!(s.api.requests().is_empty());
+    s.api
+        .push_message_stream(BetaMessage::mock("Kvůli rozptylu."));
+    s.say("zeptej se Clauda");
+    s.wait_for_text("rozptylu").await;
+    let sent = format!("{:?}", s.api.requests());
+    assert!(sent.contains("nebe modr"), "{sent}");
+    assert!(sent.contains("Odpov"), "{sent}");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn call_by_name_listens_and_keeps_a_pending_question() {
+    let s = start("zavolani");
+    let _ = s.input.send(Input::Voice(Voice::Called));
+    s.wait_for(State::Listening).await;
+    let _ = s.input.send(Input::Voice(Voice::Silence));
+    s.wait_for(State::Idle).await;
+    s.say("otevři registry editor");
+    s.wait_for(State::Confirm).await;
+    // Zavolání není souhlas a otázku nezruší.
+    let _ = s.input.send(Input::Voice(Voice::Called));
+    let _ = s.input.send(Input::Voice(Voice::Silence));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(s.hud.state(), State::Confirm);
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.say("ne");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn two_commands_run_without_claude() {
+    let s = start("dva-povely");
+    s.say("vypni zvuk a pak otevři spotify");
+    s.wait_for_text("Spotify").await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["volume Mute", "app Spotify"]);
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn several_risky_actions_are_confirmed_at_once() {
+    let s = start("dve-otazky");
+    s.say("zavři Spotify a ztlum zvuk");
+    s.wait_for(State::Confirm).await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.say("ano");
+    s.wait_for_text("neběží").await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["close Spotify", "volume Mute"]);
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn timer_announces_itself() {
+    let s = start_with(
+        "model-casovac",
+        Some(r#"{"akce":"casovac","cislo":1,"jednotka":"s"}"#),
+    );
+    s.say("za sekundu mi dej vědět");
+    s.wait_for(State::Done).await;
+    assert!(s.hud.text().contains("běží"));
+    tokio::time::sleep(Duration::from_millis(1300)).await;
+    assert!(s.hud.text().contains("skončil"), "{}", s.hud.text());
+    assert_eq!(*s.fake.0.lock().unwrap(), ["beep"]);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn game_has_priority_only_while_in_front() {
+    let s = start("hra-prednost");
+    // „vypni zvuk“ zná asistent i profil hry.
+    s.say("vypni zvuk");
+    s.wait_for(State::Done).await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["volume Mute"]);
+    s.front.lock().unwrap().pop();
+    s.say("vypni zvuk");
+    s.wait_for_text("Motor").await;
+    assert_eq!(*s.pressed.lock().unwrap(), ["M"]);
+    // Co v profilu není, vyřídí asistent i ve hře.
+    s.say("otevři spotify");
+    s.wait_for_text("Spotify").await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["volume Mute", "app Spotify"]);
+    s.api.push_message_stream(BetaMessage::mock("Obejděte ho."));
+    s.say("jak porazím tohohle bosse");
+    s.wait_for_text("Obejděte ho.").await;
+    let sent = s.api.requests()[0].json().to_string();
+    assert!(sent.contains("právě hraje Letadlo"), "{sent}");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn dangerous_game_command_waits_for_yes() {
+    let s = start("hra-potvrzeni");
+    s.front.lock().unwrap().pop();
+    s.say("katapultuj se");
+    s.wait_for(State::Confirm).await;
+    // Otázka vydrží ticho i údržbu ukazatele.
+    let _ = s.input.send(Input::Voice(Voice::KeyDown));
+    let _ = s.input.send(Input::Voice(Voice::Silence));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(s.hud.state(), State::Confirm);
+    assert!(s.pressed.lock().unwrap().is_empty());
+    s.say("ano");
+    s.wait_for(State::Done).await;
+    assert_eq!(*s.pressed.lock().unwrap(), ["LShift+Delete"]);
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn quit_ends_immediately() {
+    let s = start("konec");
+    s.input.send(Input::Quit).unwrap();
+    s.running.await.unwrap().unwrap();
+}

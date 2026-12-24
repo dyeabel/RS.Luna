@@ -1,0 +1,535 @@
+use std::sync::{Arc, Mutex};
+
+use serde_json::json;
+
+use super::*;
+use crate::{day::Weather, screen::Element};
+
+#[derive(Clone, Default)]
+pub struct Fake(
+    pub Arc<Mutex<Vec<String>>>,
+    pub Arc<Mutex<View>>,
+    pub Arc<Mutex<String>>,
+    /// Kde je kurzor.
+    pub Arc<Mutex<Option<Element>>>,
+    /// Na co se zavíraná aplikace postupně zeptá.
+    pub Arc<Mutex<Vec<Question>>>,
+);
+
+impl Fake {
+    fn log(&self, what: String) -> Result<()> {
+        self.0.lock().unwrap().push(what);
+        Ok(())
+    }
+    fn next_question(&self, app: &str) -> Closed {
+        let mut questions = self.4.lock().unwrap();
+        if questions.is_empty() {
+            return Closed::Done;
+        }
+        Closed::Asking(Dialog {
+            app: app.into(),
+            question: questions.remove(0),
+            window: 0,
+        })
+    }
+}
+
+impl Device for Fake {
+    fn open_app(&self, app: &App) -> Result<()> {
+        self.log(format!("app {}", app.name))
+    }
+    fn open_url(&self, url: &str) -> Result<()> {
+        self.log(format!("url {url}"))
+    }
+    fn volume(&self, change: Volume) -> Result<u8> {
+        self.log(format!("volume {change:?}"))?;
+        Ok(40)
+    }
+    fn media(&self, key: MediaKey) -> Result<()> {
+        self.log(format!("media {key:?}"))
+    }
+    fn beep(&self) {
+        let _ = self.log("beep".into());
+    }
+    fn power(&self, power: Power) -> Result<()> {
+        self.log(format!("power {power:?}"))
+    }
+    fn programs(&self) -> Result<Vec<App>> {
+        Ok(vec![App {
+            name: "Stará hra 2.1".into(),
+            id: r"C:\Hry\Stará hra\unins000.exe /x".into(),
+        }])
+    }
+    fn launch(&self, file: &str, args: &str) -> Result<()> {
+        self.log(format!("launch {file} [{args}]"))
+    }
+    fn is_running(&self, name: &str) -> bool {
+        name == "Spotify"
+    }
+    fn arrange(&self, app: Option<&str>, place: Place) -> Result<()> {
+        self.log(format!("window {app:?} {place:?}"))
+    }
+    fn screen(&self, what: Screen) -> Result<()> {
+        self.log(format!("screen {what:?}"))
+    }
+    fn app_volume(&self, app: &str, change: Volume) -> Result<Option<u8>> {
+        self.log(format!("volume {app} {change:?}"))?;
+        Ok(Some(50))
+    }
+    fn open_place(&self, target: &str) -> Result<()> {
+        self.log(format!("place {target}"))
+    }
+    fn copied(&self, selection: bool) -> Result<String> {
+        self.log(format!("copied {selection}"))?;
+        Ok(self.2.lock().unwrap().clone())
+    }
+    fn copy(&self, text: &str) -> Result<()> {
+        *self.2.lock().unwrap() = text.into();
+        self.log("copy".into())
+    }
+    fn weather(&self, city: &str, tomorrow: bool) -> Result<Weather> {
+        self.log(format!("weather {city} {tomorrow}"))?;
+        Ok(Weather {
+            place: city.into(),
+            now: None,
+            low: 0.0,
+            high: 5.0,
+            code: 3,
+            rain: None,
+            wind: 0.0,
+        })
+    }
+    fn browser(&self, page: Option<&str>) -> Result<bool> {
+        self.log(format!("browser {page:?}"))?;
+        *self.2.lock().unwrap() = "chrome".into();
+        Ok(page != Some("Neotevřená"))
+    }
+    fn tab(&self, step: &Tabs) -> Result<String> {
+        self.log(format!("tab {step:?}"))?;
+        Ok("Hotovo.".into())
+    }
+    fn has_tab(&self, name: &str) -> bool {
+        crate::matcher::normalize(name)
+            .concat()
+            .starts_with("ioutub")
+    }
+    fn default_browser(&self) -> Option<&'static str> {
+        Some("Google Chrome")
+    }
+    fn step_aside(&self) -> Result<()> {
+        Ok(())
+    }
+    fn front_app(&self) -> Result<String> {
+        Ok(self.1.lock().unwrap().app.clone())
+    }
+    fn view(&self, _: bool) -> Result<View> {
+        Ok(self.1.lock().unwrap().clone())
+    }
+    fn click(&self, view: &View, index: usize) -> Result<()> {
+        self.log(format!("click {}", view.elements[index].name))
+    }
+    fn write(&self, field: Option<(&View, usize)>, text: &str) -> Result<()> {
+        let field = field.map_or("", |(v, i)| v.elements[i].name.as_str());
+        self.log(format!("write {field}: {text}"))
+    }
+    fn shot(&self, frame: Frame) -> Result<Shot> {
+        self.log(format!("shot {frame:?}"))?;
+        Ok(Shot {
+            picture: self.picture(None)?,
+            window: 1,
+            app: self.front_app()?,
+            origin: (100, 50),
+            scale: 2.0,
+        })
+    }
+    fn picture(&self, _: Option<&str>) -> Result<Picture> {
+        Ok(Picture {
+            png: vec![1, 2, 3],
+            width: 800,
+            height: 600,
+        })
+    }
+    fn element_at(&self, _: isize, at: (i32, i32)) -> Option<Element> {
+        let view = self.1.lock().unwrap();
+        view.elements.iter().find(|e| e.at == at).cloned()
+    }
+    fn click_at(&self, _: isize, at: (i32, i32), double: bool) -> Result<()> {
+        self.log(format!("click at {at:?} {double}"))
+    }
+    fn focused(&self) -> Result<Element> {
+        self.3.lock().unwrap().clone().context("nic")
+    }
+    fn press_key(&self, key: PageKey) -> Result<()> {
+        self.log(format!("key {key:?}"))
+    }
+    fn find_file(&self, name: &str) -> Result<String> {
+        Ok(format!(r"C:\doc\{name}.pdf"))
+    }
+    fn close_app(&self, name: &str) -> Result<Closed> {
+        self.log(format!("close {name}"))?;
+        Ok(self.next_question(name))
+    }
+    fn answer_dialog(&self, dialog: &Dialog, reply: &Reply) -> Result<Closed> {
+        self.log(format!("answer {reply:?}"))?;
+        Ok(match reply {
+            Reply::Cancel => Closed::Kept,
+            _ => self.next_question(&dialog.app),
+        })
+    }
+    fn kill_app(&self, name: &str) -> Result<Closed> {
+        self.log(format!("kill {name}"))?;
+        Ok(Closed::Done)
+    }
+    fn shell(&self, command: &str) -> Result<String> {
+        self.log(format!("shell {command}"))?;
+        Ok("Kód 0.".into())
+    }
+    fn terminal(&self) -> terminal::Place {
+        // Terminál má uživatel vepředu, jen když je tam jeho okno.
+        match self.front_app() {
+            Ok(app) if terminal::is_terminal(&app) => terminal::Place::Front(7),
+            _ => terminal::Place::New,
+        }
+    }
+    fn run_in_terminal(&self, at: terminal::Place, command: &str) -> Result<terminal::Done> {
+        ensure!(at == self.terminal(), "jiné okno");
+        self.log(format!("terminal {at:?} {command}"))?;
+        Ok(terminal::Done {
+            output: "vystup".into(),
+            finished: true,
+        })
+    }
+    fn read_terminal(&self, _: usize) -> Result<String> {
+        Ok("PS C:\\> chyba".into())
+    }
+    fn stop_terminal(&self, at: terminal::Place) -> Result<()> {
+        self.log(format!("stop {at:?}"))
+    }
+}
+
+pub fn fake_tools(name: &str) -> (Tools, Fake) {
+    let path = std::env::temp_dir()
+        .join(format!("jarvis-test-{}-{name}", std::process::id()))
+        .join("poznamky.txt");
+    let _ = std::fs::remove_file(&path);
+    let fake = Fake::default();
+    let notes = Notes::new(path);
+    let tools = Tools::new(
+        Box::new(fake.clone()),
+        notes,
+        Db::in_memory(crate::settings::Store::in_memory()),
+    )
+    .unwrap();
+    tools.set_apps(
+        ["Spotify", "Google Chrome", "Registry Editor"]
+            .map(|n| App {
+                name: n.into(),
+                id: n.into(),
+            })
+            .to_vec(),
+    );
+    (tools, fake)
+}
+
+#[test]
+fn closing_asks_about_unsaved_work() {
+    let (tools, fake) = fake_tools("neulozene");
+    let ask = |questions: &[Question]| *fake.4.lock().unwrap() = questions.to_vec();
+    let done = || std::mem::take(&mut *fake.0.lock().unwrap());
+    assert_eq!(tools.dialog_reply("Neukládej."), None);
+
+    ask(&[Question::Save, Question::Name]);
+    let close = Action::CloseApp("Spotify".into());
+    assert!(tools.run(&close).unwrap().contains("neuložené změny"));
+    let reply = tools.dialog_reply("Ulož to.").unwrap();
+    let said = tools.run(&Action::AnswerDialog(reply)).unwrap();
+    assert!(said.contains("jmenovat"), "{said}");
+    let reply = tools.dialog_reply("Nákupní seznam.").unwrap();
+    let said = tools.run(&Action::AnswerDialog(reply)).unwrap();
+    assert_eq!(said, "Hotovo, Spotify už neběží.");
+    let name = r#"answer Name("Nákupní seznam")"#;
+    assert_eq!(done(), ["close Spotify", "answer Save", name]);
+    assert!(tools.run(&Action::AnswerDialog(Reply::Discard)).is_err());
+
+    // Po jiné větě už „ano“ patří něčemu jinému, výslovná odpověď platí dál.
+    ask(&[Question::Save]);
+    tools.run(&close).unwrap();
+    assert_eq!(tools.dialog_reply("Kolik je hodin?"), None);
+    assert_eq!(tools.dialog_reply("Ano."), None);
+    assert_eq!(tools.dialog_reply("Neukládej."), Some(Reply::Discard));
+    done();
+
+    // Jedno „neukládej“ v povelu platí pro všechny dokumenty, na jiné otázky ne.
+    ask(&[Question::Save, Question::Save, Question::Stuck]);
+    let all = Action::close("Spotify".into(), Some(Reply::Discard));
+    assert!(tools.run(&all).unwrap().contains("natvrdo"));
+    let discard = "answer Discard";
+    assert_eq!(done(), ["close Spotify", discard, discard]);
+}
+
+#[test]
+fn old_view_is_never_clicked() {
+    let (tools, fake) = fake_tools("stary-pohled");
+    let pay = Action::Click(Target::Named("zaplatit objednávku".into()));
+    *fake.1.lock().unwrap() = screen::sample();
+    assert!(matches!(tools.rule(&pay, false), Rule::Firm(_)));
+    // Vepředu je teď správce hesel, pohled na obchod už neplatí.
+    fake.1.lock().unwrap().app = "keepass".into();
+    let _ = tools.rule(&pay, false);
+    *fake.1.lock().unwrap() = View {
+        app: "keepass".into(),
+        ..View::default()
+    };
+    assert!(tools.run(&pay).is_err());
+    assert!(fake.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn claude_stays_in_the_window_it_was_shown() {
+    let (tools, fake) = fake_tools("cizi-okno");
+    *fake.1.lock().unwrap() = screen::sample();
+    let mail = || View {
+        app: "outlook".into(),
+        ..screen::sample()
+    };
+    let click = Action::Click(Target::Number(4));
+    assert!(tools.run(&Action::ReadScreen).is_err());
+    tools.show_to_claude(Some("chrome".into()));
+    assert!(tools.run(&Action::ReadScreen).unwrap().contains("[4]"));
+    // Uživatel si mezitím nechá přečíst poštu, Claudova čísla tím neplatí pro ni.
+    *fake.1.lock().unwrap() = mail();
+    tools.run(&Action::ReadAloud).unwrap();
+    assert!(tools.run(&Action::ReadScreen).is_err());
+    assert!(tools.run(&Action::KeyForClaude(PageKey::Enter)).is_err());
+    assert!(tools.run(&click).is_err());
+    assert!(fake.0.lock().unwrap().is_empty());
+    assert!(!fake.0.lock().unwrap().iter().any(|a| a.starts_with("key")));
+    // Po kliknutí se objeví jiný program, jeho obsah Claude nedostane.
+    *fake.1.lock().unwrap() = screen::sample();
+    tools.run(&Action::ReadScreen).unwrap();
+    *fake.1.lock().unwrap() = mail();
+    assert!(!tools.after_action(true).unwrap().contains("[4]"));
+    // Do záznamu nejde nic z obsahu.
+    let log = tools.db.search("", None, 50).unwrap();
+    assert!(
+        !log.iter()
+            .any(|e| e.text.contains("košík") || e.text.contains("spotřebiče"))
+    );
+}
+
+#[test]
+fn claude_clicks_by_picture_only_where_allowed() {
+    let (tools, fake) = fake_tools("snimek");
+    let done = || std::mem::take(&mut *fake.0.lock().unwrap());
+    let mut page = screen::sample();
+    page.elements.retain(|e| e.value.is_empty());
+    let mut pay = page.elements[0].clone();
+    (pay.name, pay.at) = ("Zaplatit".into(), (121, 71));
+    page.elements.push(pay);
+    *fake.1.lock().unwrap() = page.clone();
+    let click = |x, y, what: &str| Action::ClickAt {
+        x,
+        y,
+        what: what.into(),
+        double: false,
+    };
+    // Bez svolení a bez snímku nic.
+    assert!(tools.run(&Action::Look).is_err());
+    assert!(tools.run(&click(1, 1, "mapa")).is_err());
+    assert!(done().is_empty() && tools.take_picture().is_none());
+
+    tools.show_to_claude(Some("chrome".into()));
+    assert!(tools.run(&Action::Look).unwrap().contains("800 × 600"));
+    assert_eq!(done(), ["shot ForClaude"]);
+    assert!(tools.take_picture().is_some() && tools.take_picture().is_none());
+    // Claude tvrdí něco jiného, než co na tom místě opravdu je.
+    assert!(matches!(
+        tools.rule(&click(10, 10, "Další"), false),
+        Rule::Firm(_)
+    ));
+    assert!(matches!(
+        tools.rule(&click(5, 5, "Koupit"), false),
+        Rule::Firm(_)
+    ));
+    // Místo, které okno nepopisuje, se poprvé schvaluje.
+    let map = click(300, 200, "Brno na mapě");
+    assert!(matches!(tools.rule(&map, false), Rule::Ask(_)));
+    tools.run(&map).unwrap();
+    assert_eq!(done(), ["click at (701, 451) false", "shot ForClaude"]);
+    assert_eq!(tools.rule(&map, false), Rule::Allow);
+    assert!(tools.run(&click(900, 10, "mimo")).is_err());
+
+    // S vyplněným číslem karty Claude snímek nedostane.
+    tools.run(&Action::Look).unwrap();
+    tools.take_picture();
+    let mut card = page.elements[0].clone();
+    (card.name, card.value) = ("Číslo karty".into(), "4111 1111 1111 1111".into());
+    page.elements.push(card);
+    *fake.1.lock().unwrap() = page;
+    assert!(tools.run(&Action::Look).is_err());
+    assert!(tools.take_picture().is_none());
+    // Starý snímek tím přestal platit a nový rozhovor svolení ruší.
+    assert!(tools.run(&map).is_err());
+    tools.show_to_claude(None);
+    assert!(matches!(tools.rule(&map, false), Rule::Allow));
+    let here = |text: &str| Action::WriteHere {
+        text: text.into(),
+        submit: false,
+    };
+    assert!(tools.run(&here("ahoj")).is_err());
+    assert!(matches!(tools.rule(&here("ahoj"), false), Rule::Ask(_)));
+}
+
+#[test]
+fn terminal_takes_only_what_was_allowed() {
+    let (tools, fake) = fake_tools("terminal");
+    let done = || std::mem::take(&mut *fake.0.lock().unwrap());
+    let run = |purpose: Option<&str>| Action::Terminal {
+        command: "git status".into(),
+        purpose: purpose.map(Into::into),
+    };
+    // Bez otázky nic a jedno svolení platí jen jednou.
+    assert!(tools.run(&run(None)).is_err());
+    assert!(matches!(tools.rule(&run(None), false), Rule::Ask(_)));
+    assert!(tools.run(&run(None)).unwrap().contains("Hotovo"));
+    assert_eq!(done(), ["terminal New git status"]);
+    assert!(tools.run(&run(None)).is_err());
+
+    // Mezi otázkou a odpovědí se dostal dopředu jiný terminál.
+    tools.rule(&run(Some("Ukážu změny.")), false);
+    *fake.1.lock().unwrap() = View {
+        app: "windowsterminal".into(),
+        ..View::default()
+    };
+    assert!(tools.run(&run(Some("Ukážu změny."))).is_err());
+    tools.rule(&run(Some("Ukážu změny.")), false);
+    let said = tools.run(&run(Some("Ukážu změny."))).unwrap();
+    assert!(said.contains("vystup"));
+    assert_eq!(done(), ["terminal Front(7) git status"]);
+
+    // Klikat, psát ani fotit v něm Claude nesmí dál.
+    tools.show_to_claude(Some("windowsterminal".into()));
+    assert!(tools.run(&Action::ReadScreen).is_err() && tools.run(&Action::Look).is_err());
+    assert!(tools.run(&Action::KeyForClaude(PageKey::Enter)).is_err());
+    assert!(matches!(
+        tools.rule(&Action::ReadTerminal, false),
+        Rule::Ask(_)
+    ));
+    assert!(matches!(
+        tools.rule(&Action::StopTerminal, false),
+        Rule::Ask(_)
+    ));
+    let (picture, text) = tools.picture(&Source::Window).unwrap();
+    assert!(picture.is_none() && text.contains("chyba"));
+
+    // Vypínač v nastavení.
+    tools.db.store().change(|s| s.terminal = false).unwrap();
+    tools.rule(&run(None), false);
+    assert!(tools.run(&run(None)).is_err() && tools.run(&Action::ReadTerminal).is_err());
+    assert!(done().is_empty());
+    let log = tools.db.search("", None, 50).unwrap();
+    assert!(!log.iter().any(|e| e.text.contains("vystup")));
+}
+
+#[test]
+fn enter_cannot_pay_unasked() {
+    let (tools, fake) = fake_tools("enter");
+    let page = screen::sample();
+    let at = |name: &str| {
+        page.elements
+            .iter()
+            .find(|e| e.name.contains(name))
+            .cloned()
+    };
+    *fake.1.lock().unwrap() = page.clone();
+    let enter = Action::PressKey(PageKey::Enter);
+    *fake.3.lock().unwrap() = at("Zaplatit");
+    assert!(matches!(tools.rule(&enter, false), Rule::Firm(_)));
+    assert!(matches!(
+        tools.rule(&Action::KeyForClaude(PageKey::Enter), false),
+        Rule::Firm(_)
+    ));
+    *fake.3.lock().unwrap() = at("Hledat");
+    assert_eq!(tools.rule(&enter, false), Rule::Allow);
+    assert!(matches!(
+        tools.rule(&Action::KeyForClaude(PageKey::Enter), false),
+        Rule::Ask(_)
+    ));
+    // Neznámé místo na stránce s placením.
+    *fake.3.lock().unwrap() = None;
+    assert!(matches!(tools.rule(&enter, false), Rule::Firm(_)));
+    let card = Action::Write {
+        field: None,
+        text: "4111 1111 1111 1111".into(),
+        submit: false,
+    };
+    assert!(tools.run(&card).unwrap().contains("sám"));
+    assert!(fake.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn anonymous_timer_stays_anonymous() {
+    let (tools, _) = fake_tools("anonymni-casovac");
+    tools.db.store().set_anonymous(true);
+    tools.timers.set(1, "tajné").unwrap();
+    assert_eq!(
+        tools.run(&Action::SetAddress("Honzo".into())).unwrap(),
+        NOT_SAVED
+    );
+    tools.db.store().set_anonymous(false);
+    std::thread::sleep(Duration::from_millis(2100));
+    let due = tools.due();
+    assert!(due.len() == 1 && due[0].1, "{due:?}");
+}
+
+#[test]
+fn calls_are_validated() {
+    let ok = |n, v| Action::from_call(n, &v).unwrap();
+    assert_eq!(
+        ok("volume", json!({"change": "set", "percent": 30})),
+        Action::Volume(Volume::Set(30))
+    );
+    assert_eq!(
+        ok("open_url", json!({"url": "https://seznam.cz/a?b=1"})),
+        Action::OpenUrl("https://seznam.cz/a?b=1".into())
+    );
+    for (name, input) in [
+        ("volume", json!({"change": "set"})),
+        ("volume", json!({"change": "set", "percent": 101})),
+        ("volume", json!({})),
+        (
+            "open_url",
+            json!({"url": "file:///C:/Windows/System32/calc.exe"}),
+        ),
+        ("open_url", json!({"url": "shell:startup"})),
+        (
+            "open_url",
+            json!({"url": "https://seznam.cz@evil.example/"}),
+        ),
+        ("open_url", json!({"url": "https://a.cz/ \"--flag"})),
+        ("open_url", json!({"url": "https://"})),
+        ("format_disk", json!({})),
+    ] {
+        assert!(Action::from_call(name, &input).is_err(), "{name} {input}");
+    }
+}
+
+#[test]
+fn web_content_requires_consent() {
+    let url = Action::OpenUrl("https://a.cz".into());
+    let rule = |a: &Action, untrusted| policy::judge(a, None, untrusted);
+    assert!(rule(&url, false) == Rule::Allow);
+    assert!(matches!(rule(&url, true), Rule::Ask(_)));
+}
+
+#[test]
+fn every_tool_is_handled() {
+    for tool in definitions().iter().filter(|t| t.name != FINISH) {
+        let error = Action::from_call(&tool.name, &json!({}));
+        assert!(
+            !format!("{error:?}").contains("neznámý nástroj"),
+            "{}",
+            tool.name
+        );
+    }
+}

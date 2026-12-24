@@ -1,0 +1,198 @@
+//! Co Jarvis dělá sám od sebe: hlídá čas, ohlašuje a poučí se z rozhovorů.
+
+use super::*;
+
+impl Assistant {
+    pub(super) async fn tick(&mut self) {
+        if self
+            .waiting
+            .as_ref()
+            .is_some_and(oneshot::Sender::is_closed)
+        {
+            self.waiting = None;
+            let missed = format!("bez odpovědi: {}", self.question);
+            self.tools.db.record("souhlas", &missed);
+        }
+        // Nevyzvednuté věty čekají, až uživatel domluví.
+        if self.turn.as_ref().is_some_and(JoinHandle::is_finished) && self.answers.is_empty() {
+            if self.by_claude && self.said.trim_end().ends_with('?') {
+                self.claude_asked = Some(Instant::now());
+            }
+            let result = self.turn.take().unwrap().await;
+            if matches!(result, Ok(Ok(()))) && !self.said.is_empty() {
+                let who = if self.by_claude { "Claude" } else { "Jarvis" };
+                self.tools.db.record(who, &self.said);
+                self.remember(self.said.trim().into(), self.by_claude);
+            }
+            match result {
+                Ok(Err(e)) => {
+                    self.fail(&format!("{e:#}"));
+                    self.speak("Omlouvám se, to se nepovedlo.");
+                }
+                Err(e) if e.is_panic() => self.fail("vnitřní chyba"),
+                _ if self.said.is_empty() => self.hud.set(State::Idle, ""),
+                _ if self.speaker.as_ref().is_some_and(Speaker::is_busy) => {}
+                _ => self.hud.set(State::Done, self.said.trim()),
+            }
+        }
+        let speaking = self.speaker.as_ref().is_some_and(Speaker::is_busy);
+        if self.turn.is_none() && speaking && self.said.trim_end().ends_with('?') {
+            self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
+        }
+        // Na otázku z telefonu mikrofon u počítače nečeká, řeč v místnosti by ji zrušila.
+        let expecting = self.waiting.is_some()
+            || self.game_question.is_some()
+            || self.expects_until.is_some_and(|t| t > Instant::now());
+        let asking = self.waiting.is_some() || self.game_question.is_some();
+        self.ear.update(Situation {
+            expecting: expecting && self.phone.is_none(),
+            asking: asking && self.phone.is_none(),
+            speaking: self.speaker.as_ref().is_some_and(|s| s.current().is_some()),
+            busy: self.turn.is_some() || speaking,
+            patience: self.patience,
+            wait: self.wait,
+        });
+        if self.last_upkeep.elapsed() > Duration::from_secs(1) {
+            self.last_upkeep = Instant::now();
+            // Ve hře se mluví na spoluhráče, tam je oslovení potřeba vždy.
+            self.patience = if self.games.playing().is_some() {
+                0
+            } else {
+                self.store.get().rozhovor_sekund
+            };
+            self.wait = self.store.get().wait();
+            self.router.tick();
+            self.look_back().await;
+            self.alert();
+            if let Some(upcoming) = self.tools.upcoming() {
+                self.phones.plan(&upcoming);
+            }
+            // Chyba počká, až bude na obrazovce místo.
+            if self.waiting.is_none()
+                && self.game_question.is_none()
+                && matches!(self.hud.state(), State::Idle | State::Open)
+                && let Some(problem) = self.speaker.as_ref().and_then(Speaker::problem)
+            {
+                self.fail(&problem);
+            }
+        }
+        let shown = self.hud.state();
+        // Do nahrávání časovač nemluví, počká na jeho konec.
+        if shown != State::Listening {
+            for (notice, hidden) in self.tools.due() {
+                if !hidden {
+                    self.tools.db.record("Jarvis", &notice);
+                }
+                println!("Jarvis: {notice}");
+                self.feed.answer(&notice, false, false);
+                self.speak_here(&notice);
+                if !hidden {
+                    self.phones.notice(&notice);
+                }
+                self.hud.set(State::Done, &notice);
+                // Zůstane v centru oznámení, i když u počítače nikdo není.
+                #[cfg(all(windows, not(test)))]
+                if !hidden {
+                    crate::tray::notify(&notice);
+                }
+            }
+            if let Err(e) = self.tools.power_off_if_due() {
+                self.fail(&format!("{e:#}"));
+            }
+        }
+        if self
+            .game_question
+            .as_ref()
+            .is_some_and(|(_, until)| *until < Instant::now())
+            && shown != State::Listening
+        {
+            self.game_question = None;
+            if shown == State::Confirm {
+                self.hud.set(State::Idle, "");
+            }
+        }
+        // Otázka i nahrávání zůstávají vidět, i když Jarvis zrovna mluví.
+        if self.waiting.is_some() || self.game_question.is_some() || shown == State::Listening {
+            return;
+        }
+        if let Some(sentence) = self.speaker.as_ref().and_then(Speaker::current) {
+            self.hud.set(State::Speaking, &sentence);
+        } else if self.turn.is_none()
+            && !self.speaker.as_ref().is_some_and(Speaker::is_busy)
+            && matches!(shown, State::Speaking | State::Confirm)
+        {
+            self.hud.set(State::Idle, "");
+        } else if self.ear.is_open() && shown == State::Idle {
+            self.hud.set(State::Open, "");
+        } else if !self.ear.is_open() && shown == State::Open {
+            self.hud.set(State::Idle, "");
+        }
+    }
+
+    /// „Vyhodnoť rozhovory“
+    pub(super) fn look_back_now(&mut self) {
+        let settings = self.store.get();
+        if settings.anonymni {
+            return self.finish(NOT_SAVED);
+        }
+        if !(settings.uceni && settings.zaznam && settings.mistni_model) {
+            return self.finish("Učení, záznam nebo místní model máte v nastavení vypnuté.");
+        }
+        self.look_back_asked = true;
+        self.look_back_at = Some(Instant::now());
+        self.look_back_by = self.look_back_at;
+        self.finish("Projdu si, o čem jsme mluvili.");
+    }
+
+    /// Pravidelně si projde rozhovory a poučí se z nich, viz [`reflection`].
+    pub(super) async fn look_back(&mut self) {
+        if let Some(done) = self.looking_back.take_if(|t| t.is_finished()) {
+            let asked = std::mem::take(&mut self.look_back_asked);
+            let said = match done.await {
+                Ok(Ok(Some(report))) => {
+                    for new in &report.nove {
+                        crate::note!("Poučil jsem se: {new}");
+                        self.tools.db.record("učení", new);
+                    }
+                    report.sentence()
+                }
+                Ok(Ok(None)) => {
+                    let again = Instant::now() + RETRY;
+                    self.look_back_at.get_or_insert(again);
+                    self.look_back_by.get_or_insert(again);
+                    "Místní model teď nemám v paměti karty, projdu si to později.".into()
+                }
+                Ok(Err(e)) => {
+                    crate::problem!("poučení: {e:#}");
+                    "Rozhovory se mi projít nepovedlo.".into()
+                }
+                Err(e) => {
+                    crate::problem!("poučení: {e}");
+                    "Rozhovory se mi projít nepovedlo.".into()
+                }
+            };
+            if asked && self.turn.is_none() {
+                self.finish(&said);
+            }
+        }
+        let past = |at: Option<Instant>| at.is_some_and(|at| at <= Instant::now());
+        let overdue = past(self.look_back_by);
+        let settings = self.store.get();
+        if !(overdue || past(self.look_back_at) && !self.ear.is_open())
+            || self.turn.is_some()
+            || self.looking_back.is_some()
+            || self.speaker.as_ref().is_some_and(Speaker::is_busy)
+            || self.games.playing().is_some()
+            || settings.anonymni
+            || !(settings.uceni && settings.zaznam && settings.mistni_model)
+        {
+            return;
+        }
+        self.look_back_at = None;
+        self.look_back_by = None;
+        let (tools, router) = (Arc::clone(&self.tools), self.router.clone());
+        self.looking_back = Some(tokio::spawn(async move {
+            reflection::look_back(&tools, &router).await
+        }));
+    }
+}

@@ -1,0 +1,436 @@
+//! Co se stane s větou, kterou Jarvis slyšel.
+
+use super::*;
+
+impl Assistant {
+    pub(super) async fn hear(&mut self, text: &str) {
+        if text.trim().is_empty() {
+            return self.settle();
+        }
+        self.tools.db.record("uživatel", text);
+        self.look_back_at = Some(Instant::now() + QUIET);
+        self.look_back_by.get_or_insert(Instant::now() + REGULARLY);
+        self.game_question = None;
+        self.expects_until = None;
+        // Cokoli řečeného během odpočtu vypnutí zastaví.
+        if self.tools.cancel_power() {
+            return self.finish("Vypínání je zrušené.");
+        }
+        let completed = self
+            .unfinished
+            .take()
+            .filter(|(_, at)| {
+                let known = when::find(text, Now::local(), false).0;
+                at.elapsed() < REPLY_WINDOW && known != when::Found::Nothing
+            })
+            .map(|(sentence, _)| format!("{sentence} {text}"));
+        let text = completed.as_deref().unwrap_or(text);
+        self.correcting = None;
+        // „Neukládej“ po otázce zavírané aplikace patří jí, ne opravám a povelům.
+        let reply = match self.waiting {
+            Some(_) => None,
+            None => self.tools.dialog_reply(text),
+        };
+        let corrected = match reply {
+            Some(_) => None,
+            None => self.corrected(text),
+        };
+        let text = corrected.as_deref().unwrap_or(text);
+        if corrected.is_none()
+            && let Some(answer) = self.waiting.take()
+        {
+            let yes = is_consent(text);
+            if yes && self.firm && !is_firm_consent(text) {
+                self.waiting = Some(answer);
+                self.speak("Na tohle potřebuji slovo potvrzuji.");
+                self.hud.set(State::Confirm, "řekněte „potvrzuji“");
+                return;
+            }
+            if yes || is_negated(text) {
+                self.games.forget_question();
+                self.hud.set(
+                    State::Working,
+                    if yes {
+                        "Provádím"
+                    } else {
+                        "Dobře, nechám to být"
+                    },
+                );
+                let what = if yes { "povoleno" } else { "nepovoleno" };
+                let record = format!("{what}: {}", self.question);
+                self.tools.db.record("souhlas", &record);
+                let _ = answer.send(yes);
+                return;
+            }
+            // Jiná věta není souhlas, bere se jako nový požadavek.
+        }
+        self.cancel_turn().await;
+        self.said.clear();
+        self.asked.clear();
+        if let Some(speaker) = &self.speaker {
+            speaker.stop();
+        }
+
+        if let Some(reply) = reply {
+            self.asked = text.to_string();
+            return self.perform(Local::Do(Action::AnswerDialog(reply))).await;
+        }
+        let lesson = learned::lesson(text).is_some();
+        let local = match self.tools.learned.own(text) {
+            Some(actions) => Some(Local::All(actions)),
+            // V „když řeknu…, otevři…“ se nic otevírat nemá.
+            None if lesson => None,
+            None => local::find(text, &self.tools),
+        };
+        // Co se na obrazovce doslova tak nejmenuje, najde podle smyslu místní model.
+        let local = match local {
+            Some(Local::Do(Action::Click(Target::Named(name)))) if self.router.is_enabled() => {
+                let (tools, said) = (Arc::clone(&self.tools), name.clone());
+                let seen = tokio::task::spawn_blocking(move || tools.can_click(&said)).await;
+                seen.unwrap_or(true)
+                    .then_some(Local::Do(Action::Click(Target::Named(name))))
+            }
+            local => local,
+        };
+        self.tools.notice_app(text);
+        let (games, heard, known) = (self.games.clone(), text.to_string(), local.is_some());
+        let game = tokio::task::spawn_blocking(move || games.command(&heard, known)).await;
+        match game {
+            Ok(Some(reply)) => return self.play(reply),
+            Ok(None) => {}
+            Err(_) => return self.fail("vnitřní chyba"),
+        }
+
+        let reply_to_claude = self
+            .claude_asked
+            .take()
+            .is_some_and(|at| at.elapsed() < REPLY_WINDOW);
+        // „Zeptej se Clauda“ platí pro předchozí otázku, „zeptej se Clauda na…“ pro tuhle.
+        let (text, forced) = match (&local, guard::for_claude(text)) {
+            (Some(Local::AskClaude), _) => match self.history.last() {
+                Some(last) => {
+                    let question = last.question.clone();
+                    self.doubt(&question);
+                    (question, true)
+                }
+                None => return self.finish("Na co se ho mám zeptat?"),
+            },
+            (Some(_), _) => (text.to_string(), false),
+            (None, Some(question)) => (question, true),
+            (None, None) => (text.to_string(), false),
+        };
+        if let Some(local) = local
+            && !forced
+        {
+            self.router.count(false);
+            self.asked = text;
+            return self.perform(local).await;
+        }
+        if self.last_exchange.elapsed() > FORGET_HISTORY {
+            self.history.clear();
+        }
+
+        self.hud.source("");
+        self.hud.set(State::Working, &format!("„{text}“"));
+        let (events, answers) = mpsc::unbounded_channel();
+        self.answers = answers;
+        self.said.clear();
+        self.asked = text.clone();
+        self.by_claude = false;
+        self.acted = false;
+        let recall = !forced && !reply_to_claude && db::is_recall(&text);
+        let talk = Talk {
+            history: self
+                .history
+                .iter()
+                .map(|e| (e.question.clone(), e.answer.clone()))
+                .collect(),
+            facts: self.tools.memory.relevant(&text).unwrap_or_else(|e| {
+                crate::problem!("paměť: {e:#}");
+                Vec::new()
+            }),
+            examples: self.tools.learned.similar(&text),
+            // Navázat na minulé dny se hodí jen na začátku povídání.
+            topics: if self.history.is_empty() && guard::is_small_talk(&text) {
+                self.tools.db.topics().unwrap_or_default()
+            } else {
+                Vec::new()
+            },
+            known: self.tools.knowledge.related(&text).unwrap_or_default(),
+        };
+        let untold: Vec<_> = self
+            .history
+            .iter()
+            .filter(|e| !e.told_claude)
+            .map(|e| (e.question.clone(), e.answer.clone()))
+            .collect();
+        let (router, tools, brain) = (
+            self.router.clone(),
+            Arc::clone(&self.tools),
+            self.brain.clone(),
+        );
+        let game = self.games.playing();
+        let over_limit = self.spending.is_over(self.store.get().limit_mesicne);
+        self.turn = Some(tokio::spawn(async move {
+            let why = if forced {
+                "přál jste si to"
+            } else if reply_to_claude && !lesson && !guard::is_command(&text) {
+                "odpověď na jeho otázku"
+            } else {
+                let outcome = if recall {
+                    let (tools, question) = (Arc::clone(&tools), text.clone());
+                    let found = tokio::task::spawn_blocking(move || {
+                        tools.db.recall(&question, Now::local())
+                    });
+                    match found.await {
+                        Ok(Ok(Some(answer))) => {
+                            let _ = events.send(Event::Local(Local::Say(answer)));
+                            return Ok(());
+                        }
+                        Ok(Ok(None)) => {}
+                        Ok(Err(e)) => crate::problem!("{e:#}"),
+                        Err(e) => crate::problem!("{e}"),
+                    }
+                    // Místní model by si minulost vymyslel.
+                    Err("potřebuje projít záznam")
+                } else {
+                    decide(&router, &tools, &text, &talk, &events).await
+                };
+                match outcome {
+                    // Na Claudovu otázku smí místně jen jasný povel, ne odpověď.
+                    Ok(done) if reply_to_claude && !matches!(done[..], [Event::Local(_), ..]) => {
+                        "odpověď na jeho otázku"
+                    }
+                    Ok(done) => {
+                        for event in done {
+                            let _ = events.send(event);
+                        }
+                        return Ok(());
+                    }
+                    Err(why) => why,
+                }
+            };
+            crate::note!("Předávám Claudovi: {why}");
+            tools.db.record(db::HANDOFF, &format!("{why}: {text}"));
+            let refusal = match brain {
+                Some(_) if over_limit => Event::Refused {
+                    shown: "měsíční limit útraty je vyčerpaný",
+                    spoken: "Měsíční limit na Claude je vyčerpaný. Místní povely fungují dál.",
+                },
+                Some(brain) => {
+                    let _ = events.send(Event::AskingClaude);
+                    let mut brain = brain.lock().await;
+                    brain.game = game;
+                    brain.missed = untold;
+                    return brain.ask(&text, &events).await;
+                }
+                None => Event::Refused {
+                    shown: "na tohle potřebuji Claude",
+                    spoken: "Na to potřebuji připojení ke Claudovi.",
+                },
+            };
+            let _ = events.send(refusal);
+            Ok(())
+        }));
+    }
+
+    /// Ukáže výsledek herního povelu. Povedený stisk je vidět ve hře, tak o něm nemluví.
+    pub(super) fn play(&mut self, reply: Reply) {
+        self.hud.source("hra");
+        match reply {
+            Reply::Pressed(name) => {
+                crate::note!("Hra: {name}");
+                self.tools.db.record("hra", &name);
+                self.hud.set(State::Done, &name);
+            }
+            Reply::AlreadySet(text) => self.finish(&text),
+            Reply::Confirm(name) => {
+                self.ask(&format!("{name}, opravdu?"), None, false);
+                self.hud.set(State::Confirm, &name);
+                self.game_question = Some((name, Instant::now() + Reply::CONFIRM_WINDOW));
+            }
+            Reply::Cancelled => self.finish("Dobře, nechám to být."),
+            Reply::Unsure(options) => {
+                self.fail(&format!("Nevím jistě: {options}?"));
+                self.speak(&format!("Nevím jistě. {options}?"));
+            }
+            Reply::Failed(problem) => {
+                self.fail(&problem);
+                self.speak(&problem);
+            }
+        }
+    }
+
+    /// Vyřídí větu na tomto počítači.
+    pub(super) async fn perform(&mut self, local: Local) {
+        self.hud.source("místně");
+        match local {
+            Local::Silence => self.hud.set(State::Idle, ""),
+            Local::AskClaude => {}
+            Local::NewConversation => self.new_conversation().await,
+            Local::PairPhone => self.pair_phone(),
+            Local::LookBack => self.look_back_now(),
+            Local::Anonymous(on) => self.anonymous(on).await,
+            Local::Spending => {
+                let spent = self.spending.sentence(self.store.get().limit_mesicne);
+                self.finish(&spent);
+            }
+            Local::Say(answer) => self.finish(&answer),
+            Local::Private { said, note } => {
+                self.tools.db.record("Jarvis", &note);
+                self.announce_as(&said, note);
+            }
+            Local::AskWhen { question, sentence } => {
+                self.unfinished = Some((sentence, Instant::now()));
+                self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
+                // Podle otazníku se poslouchá i po domluvení.
+                self.said = question.into();
+                self.finish(question);
+            }
+            Local::Teach { .. } if self.store.is_anonymous() => self.finish(NOT_SAVED),
+            Local::Teach { phrase, actions } => {
+                let named = format!("„{phrase}“");
+                let done = self.tools.learned.teach(&phrase, actions);
+                let said = match done {
+                    Ok(true) => format!("Dobře, povel {named} si pamatuji."),
+                    Ok(false) => format!("{named} jako povel použít nejde."),
+                    Err(e) => return self.fail(&format!("{e:#}")),
+                };
+                self.finish(&said);
+            }
+            Local::Do(action) => self.act(vec![action]),
+            Local::All(actions) => self.act(actions),
+        }
+    }
+
+    /// „Ne, myslel jsem Discord“ převede na celý povel a zapamatuje si, co se opravuje.
+    pub(super) fn corrected(&mut self, text: &str) -> Option<String> {
+        let meant = learned::correction(text)?;
+        let asked = if self.asked.is_empty() {
+            let last = self.history.last()?;
+            if self.last_exchange.elapsed() > REPLY_WINDOW {
+                return None;
+            }
+            last.question.clone()
+        } else {
+            self.asked.clone()
+        };
+        let command = if guard::is_command(&meant) {
+            meant
+        } else {
+            // Stejné sloveso, jen jiná aplikace. Špatně slyšené jméno se stane přezdívkou.
+            let verb = asked.split_whitespace().find(|w| guard::is_command(w))?;
+            if let Some(said) = local::said_app(&asked)
+                && self.tools.find_app(&said).is_err()
+                && let Ok(app) = self.tools.find_app(&meant)
+                && let Err(e) = self.tools.learned.nickname(&said, &app.name)
+            {
+                crate::problem!("{e:#}");
+            }
+            format!("{verb} {meant}")
+        };
+        self.correcting = Some(asked);
+        Some(command)
+    }
+
+    /// Místní odpověď uživatele nepřesvědčila, příště ji dá rovnou Claude.
+    pub(super) fn doubt(&self, question: &str) {
+        if self.store.is_anonymous() {
+            return;
+        }
+        let forgotten = self.tools.knowledge.forget(question);
+        if self.store.get().uceni
+            && let Err(e) = forgotten.and_then(|_| self.tools.learned.doubt(question))
+        {
+            crate::problem!("{e:#}");
+        }
+    }
+
+    /// Provede akce, na rizikové se nejdřív jednou zeptá. Běží vedle hlavní smyčky, takže
+    /// ani pomalý internet nebo zamrzlé okno nezdrží klávesu, časovač a „ticho“.
+    pub(super) fn act(&mut self, actions: Vec<Action>) {
+        if let Some(asked) = self.correcting.take()
+            && !learned::refers_back(&asked)
+            && let Ok(true) = self.tools.learned.teach(&asked, actions.clone())
+        {
+            crate::note!("Naučil jsem se: {asked}");
+        }
+        let (events, answers) = mpsc::unbounded_channel();
+        self.answers = answers;
+        self.said.clear();
+        let tools = Arc::clone(&self.tools);
+        self.turn = Some(tokio::spawn(async move {
+            let (judge, judged) = (Arc::clone(&tools), actions.clone());
+            let rules = tokio::task::spawn_blocking(move || {
+                judged
+                    .iter()
+                    .map(|a| judge.rule(a, false))
+                    .collect::<Vec<_>>()
+            })
+            .await?;
+            let firm = rules.iter().any(|r| matches!(r, Rule::Firm(_)));
+            let (mut questions, mut notes) = (Vec::new(), Vec::new());
+            for (action, rule) in actions.iter().zip(rules) {
+                if let Rule::Ask(question) | Rule::Firm(question) = rule {
+                    notes.push(action.consent_note(&question));
+                    questions.push(question);
+                }
+            }
+            if !questions.is_empty() {
+                let question = questions.join(" ");
+                let commands: Vec<_> = actions.iter().filter_map(Action::command).collect();
+                let detail = (!commands.is_empty()).then(|| commands.join("\n"));
+                let (answer, reply) = oneshot::channel();
+                let _ = events.send(Event::Confirm {
+                    shown: question.clone(),
+                    note: notes.join(" "),
+                    question,
+                    detail,
+                    firm,
+                    answer,
+                });
+                // Rizikovou akci provede, jen když uživatel po upozornění souhlasí.
+                if !matches!(
+                    tokio::time::timeout(CONFIRM_TIMEOUT, reply).await,
+                    Ok(Ok(true))
+                ) {
+                    return Ok(());
+                }
+            }
+            let private = actions.iter().any(Action::is_on_screen);
+            let done = tokio::task::spawn_blocking(move || {
+                let mut said = Vec::new();
+                for action in &actions {
+                    match tools.run(action) {
+                        Ok(answer) => said.push(answer),
+                        // Další akce by mohly na nepovedené stavět.
+                        Err(e) => return (said, Some(format!("{e:#}"))),
+                    }
+                }
+                (said, None)
+            });
+            let (said, problem) = done.await?;
+            let _ = events.send(Event::Finished(brain::Outcome {
+                said: said.join(" "),
+                problem,
+                private,
+            }));
+            Ok(())
+        }));
+    }
+
+    /// Oznámí výsledek akcí. Zápis udělaly už nástroje.
+    pub(super) fn report(&mut self, done: brain::Outcome) {
+        match done.problem {
+            // Obsah okna uživatel Claudovi ukázat nedovolil.
+            None if done.private => {
+                self.announce_as(&done.said, "(pracoval jsem v okně uživatele)".into());
+            }
+            None => self.announce(&done.said),
+            Some(problem) => {
+                self.fail(&problem);
+                self.speak(&format!("{} To se bohužel nepovedlo.", done.said));
+            }
+        }
+    }
+}

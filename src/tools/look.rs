@@ -1,0 +1,331 @@
+//! Pohled na obrazovku: co je vidět, co smí vidět Claude a na co se smí kliknout.
+
+use super::*;
+
+impl Tools {
+    /// Čerstvý pohled pro povel uživatele. Když se nepovede, starý se zahodí, ať se podle
+    /// něj neklikne.
+    pub(super) fn look(&self) -> Result<View> {
+        self.device.step_aside()?;
+        let view = self.device.view(false);
+        *self.view.lock().unwrap() = view.as_ref().ok().cloned();
+        view
+    }
+
+    /// Čerstvý pohled pro Clauda. Mezi souhlasem a čtením se mohlo okno změnit.
+    pub(super) fn look_for_claude(&self) -> Result<View> {
+        let view = self.device.view(true);
+        *self.shown.lock().unwrap() = None;
+        let view = view?;
+        ensure!(
+            self.shown_to_claude().as_ref() == Some(&view.app),
+            "vepředu je mezitím jiné okno, to mi uživatel ukázat nedovolil"
+        );
+        *self.shown.lock().unwrap() = Some(view.clone());
+        Ok(view)
+    }
+
+    pub(super) fn allow_terminal(&self) -> Result<()> {
+        ensure!(
+            self.db.store().get().terminal,
+            "příkazy v terminálu máte vypnuté v nastavení"
+        );
+        Ok(())
+    }
+
+    /// Terminál, ke kterému uživatel právě svolil. Svolení platí jednou.
+    pub(super) fn asked_terminal(&self) -> Result<terminal::Place> {
+        self.allow_terminal()?;
+        let place = self.terminal.lock().unwrap().take();
+        place.context("příkaz do terminálu nikdo nepovolil")
+    }
+
+    /// Text terminálu pro místní model.
+    pub fn terminal_text(&self) -> Result<String> {
+        self.device.read_terminal(PAGE_FOR_SIGHT)
+    }
+
+    /// Dá dopředu, kam se má Jarvis podívat. `None`, když to není prohlížeč ani otevřená
+    /// aplikace, `Some(false)`, když stránka otevřená není.
+    pub fn go_inside(&self, to: &Inside) -> Option<Result<bool>> {
+        if to.is_browser() || (to.place.is_empty() && to.page.is_some()) {
+            return Some(self.device.browser(to.page.as_deref()));
+        }
+        (1..=to.place.len().min(3)).rev().find_map(|n| {
+            let app = self.find_app(&to.place[..n].join(" ")).ok()?;
+            self.device.arrange(Some(&app.name), Place::Front).ok()?;
+            Some(match &to.page {
+                Some(page) => self.device.browser(Some(page)),
+                None => Ok(true),
+            })
+        })
+    }
+
+    /// Obrázek, na který se uživatel ptá, a text okna, pokud ho jde přečíst.
+    pub fn picture(&self, source: &Source) -> Result<(Option<Picture>, String)> {
+        if *source == Source::Window {
+            self.device.step_aside()?;
+        }
+        // Snímek terminálu by ukázal i hesla a klíče, text se dá začernit.
+        if *source == Source::Window && terminal::is_terminal(&self.device.front_app()?) {
+            return Ok((None, self.terminal_text()?));
+        }
+        let (picture, page) = match source {
+            Source::Window | Source::Screen => {
+                let page = match self.device.view(false) {
+                    Ok(view) if *source == Source::Window => view.listing_in(PAGE_FOR_SIGHT),
+                    _ => String::new(),
+                };
+                let frame = match source {
+                    Source::Screen => Frame::Screen,
+                    _ => Frame::Window,
+                };
+                let shot = self.device.shot(frame)?;
+                (shot.picture, page)
+            }
+            Source::Clipboard => (self.device.picture(None)?, String::new()),
+            Source::File(name) => {
+                let path = self.device.find_file(name)?;
+                (self.device.picture(Some(&path))?, String::new())
+            }
+        };
+        Ok((Some(picture), page))
+    }
+
+    /// Nový snímek pro Clauda. Okno s vyplněnou kartou nebo číslem účtu se nefotí.
+    pub(super) fn shoot_for_claude(&self) -> Result<String> {
+        *self.shot.lock().unwrap() = None;
+        self.check_window(&self.device.front_app()?, true)?;
+        // Jinak než ze snímku se dá poznat jen to, co má popisky.
+        if let Ok(view) = self.device.view(true) {
+            ensure!(
+                !view.elements.iter().any(screen::holds_private),
+                "v okně jsou platební nebo jiné soukromé údaje, snímek ti nedám"
+            );
+        }
+        let shot = self.device.shot(Frame::ForClaude)?;
+        self.check_window(&shot.app, true)?;
+        let said = format!(
+            "Snímek okna {}, {} × {} bodů.",
+            shot.app, shot.picture.width, shot.picture.height
+        );
+        *self.picture.lock().unwrap() = Some(shot.picture.clone());
+        *self.shot.lock().unwrap() = Some(shot);
+        Ok(said)
+    }
+
+    /// Obrázek k výsledku nástroje, pokud nějaký je.
+    pub fn take_picture(&self) -> Option<Picture> {
+        self.picture.lock().unwrap().take()
+    }
+
+    /// Pravidla pro kliknutí podle snímku. Co Claude tvrdí, ověřuje popisek toho místa.
+    pub(super) fn click_rule(&self, x: u32, y: u32, what: &str) -> Rule {
+        let shot = self.shot.lock().unwrap().clone();
+        // Bez snímku a mimo něj odmítne až provedení.
+        let Some((shot, at)) = shot.and_then(|s| s.place(x, y).ok().map(|at| (s, at))) else {
+            return Rule::Allow;
+        };
+        let there = self.device.element_at(shot.window, at);
+        policy::judge_place(what, there.as_ref(), &shot.app, *self.blind.lock().unwrap())
+    }
+
+    /// Prvek v posledním pohledu. Chyba je věta pro uživatele.
+    pub(super) fn element(
+        &self,
+        target: &Target,
+        field: bool,
+    ) -> std::result::Result<(View, usize), String> {
+        let seen = match target {
+            Target::Named(_) | Target::Mine(_) => &self.view,
+            Target::Number(_) => &self.shown,
+        };
+        let Some(view) = seen.lock().unwrap().clone() else {
+            return Err("Nejdřív se musím podívat na obrazovku.".into());
+        };
+        let wanted =
+            |k: Kind| k != Kind::Text && (!field || matches!(k, Kind::Field | Kind::Choice));
+        let index = match target {
+            Target::Number(n) | Target::Mine(n) => *n,
+            Target::Named(name) => match view.find(name, wanted) {
+                Found::One(index) => index,
+                Found::Several(names) => {
+                    return Err(format!(
+                        "Vidím jich víc: {}. Kterou myslíte?",
+                        names.join("; ")
+                    ));
+                }
+                Found::None => return Err(format!("„{name}“ na obrazovce nevidím.")),
+            },
+        };
+        match view.elements.get(index) {
+            Some(e) if wanted(e.kind) => Ok((view, index)),
+            _ => Err("Prvek s tímto číslem ve výpisu není.".into()),
+        }
+    }
+
+    /// Pravidla pro klikání a psaní. Rozhoduje, co je na obrazovce, ne co tvrdí model.
+    pub(super) fn screen_rule(&self, action: &Action) -> Rule {
+        let (target, field) = match action {
+            Action::ClickAt { x, y, what, .. } => return self.click_rule(*x, *y, what),
+            Action::WriteHere { text, submit } => {
+                let page = self.device.view(false).ok();
+                let focused = self.device.focused().ok();
+                if *submit
+                    && let firm @ Rule::Firm(_) =
+                        policy::judge_enter(focused.as_ref(), page.as_ref(), true)
+                {
+                    return firm;
+                }
+                return Rule::Ask(format!(
+                    "Mám napsat: {}{}?",
+                    screen::short(text, 200),
+                    if *submit { " a odeslat" } else { "" }
+                ));
+            }
+            Action::TabForClaude(Tabs::Close(which)) => {
+                return match self.tab_order(which.as_ref()) {
+                    Ok((_, name)) => Rule::Ask(format!(
+                        "Mám zavřít záložku „{}“?",
+                        screen::short(&name, 60)
+                    )),
+                    Err(_) => Rule::Allow,
+                };
+            }
+            Action::Click(target) => (target, false),
+            Action::Write {
+                field: Some(target),
+                ..
+            } => (target, true),
+            Action::KeyForClaude(PageKey::Enter) => {
+                // Od posledního výpisu se stránka mohla změnit. Čísla z něj platí dál.
+                let page = self.device.view(false).ok();
+                return policy::judge_enter(
+                    self.device.focused().ok().as_ref(),
+                    page.as_ref(),
+                    true,
+                );
+            }
+            Action::PressKey(PageKey::Enter)
+            | Action::Write {
+                field: None,
+                submit: true,
+                ..
+            } => {
+                let page = self.look().ok();
+                return policy::judge_enter(
+                    self.device.focused().ok().as_ref(),
+                    page.as_ref(),
+                    false,
+                );
+            }
+            _ => return Rule::Allow,
+        };
+        // Jméno řekl uživatel teď, takže se hledá v čerstvém pohledu.
+        if matches!(target, Target::Named(_)) && self.look().is_err() {
+            return Rule::Allow;
+        }
+        // Co se nenašlo, ohlásí až provedení.
+        let Ok((view, index)) = self.element(target, field) else {
+            return Rule::Allow;
+        };
+        policy::judge_screen(action, &view.elements[index], &view)
+    }
+
+    /// Kolikátá je záložka s číslem z Claudova výpisu a jak se jmenuje.
+    pub(super) fn tab_order(&self, which: Option<&Which>) -> Result<(usize, String)> {
+        let shown = self.shown.lock().unwrap();
+        let view = shown
+            .as_ref()
+            .context("nejdřív si okno přečti přes read_screen")?;
+        view.tab_order(match which {
+            Some(Which::At(number)) => Some(*number),
+            _ => None,
+        })
+        .context("záložka s tímto číslem ve výpisu není")
+    }
+
+    /// Je na obrazovce právě jeden prvek, který uživatel mohl myslet? Když se okno přečíst
+    /// nedá, je to `true` a důvod ohlásí až kliknutí.
+    pub fn can_click(&self, name: &str) -> bool {
+        self.look().is_err() || self.element(&Target::Named(name.into()), false).is_ok()
+    }
+
+    /// Pohled pro místní model. `settle` počká, až se okno po akci ustálí.
+    pub fn look_for_local(&self, settle: bool) -> Result<View> {
+        self.device.step_aside()?;
+        let view = self.device.view(settle);
+        *self.view.lock().unwrap() = view.as_ref().ok().cloned();
+        view
+    }
+
+    /// Dá dopředu prohlížeč, pokud už tam není.
+    pub fn go_to_browser(&self) -> Result<()> {
+        self.device.step_aside()?;
+        if !screen::is_browser(&self.device.front_app()?) {
+            self.device.browser(None)?;
+        }
+        Ok(())
+    }
+
+    pub fn has_tab(&self, name: &str) -> bool {
+        self.device.has_tab(name)
+    }
+
+    /// Než se Claude podívá do okna, uhne Jarvisův vlastní terminál.
+    pub fn step_aside(&self) -> Result<()> {
+        self.device.step_aside()
+    }
+
+    /// Píše se do vyhledávání něco, co řekl sám uživatel?
+    pub fn is_plain_search(&self, action: &Action, asked: &str) -> bool {
+        let Action::Write {
+            field: Some(target),
+            text,
+            ..
+        } = action
+        else {
+            return false;
+        };
+        self.element(target, true).is_ok_and(|(view, i)| {
+            screen::is_search(&view.elements[i]) && screen::is_from_user(text, asked)
+        })
+    }
+
+    /// Výsledek pro Clauda je nový výpis, uživateli stačí slovo.
+    pub(super) fn after_action(&self, claude: bool) -> Result<String> {
+        if !claude {
+            return Ok("Hotovo.".into());
+        }
+        Ok(match self.look_for_claude() {
+            Ok(view) => format!("Hotovo.\n{}", view.listing()),
+            Err(_) => "Hotovo. Vepředu je teď jiné okno, přečti ho znovu.".into(),
+        })
+    }
+
+    /// Po kliknutí podle snímku Claude potřebuje vidět, co se změnilo.
+    pub(super) fn after_look(&self) -> String {
+        match self.shoot_for_claude() {
+            Ok(said) => format!("Hotovo. {said}"),
+            Err(e) => format!("Hotovo, ale nový snímek nemám: {e:#}."),
+        }
+    }
+
+    /// Pohled musí patřit programu, který je vepředu teď, ne před otázkou na svolení.
+    pub(super) fn check_view(&self, view: &View, claude: bool) -> Result<()> {
+        let app = self.device.front_app()?;
+        self.check_window(&app, claude)?;
+        ensure!(app == view.app, "vepředu je mezitím jiné okno");
+        Ok(())
+    }
+
+    /// Smí se v okně, do kterého akce míří, vůbec něco dělat?
+    pub(super) fn check_window(&self, app: &str, claude: bool) -> Result<()> {
+        screen::check_app(app, claude)?;
+        ensure!(
+            !claude || self.shown_to_claude().as_deref() == Some(app),
+            "vepředu je jiné okno, nejdřív ho přečti přes read_screen"
+        );
+        Ok(())
+    }
+}

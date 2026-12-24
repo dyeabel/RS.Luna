@@ -1,0 +1,286 @@
+//! Rozhodnutí o větě: souhlas, místní vyřízení, nebo Claude.
+
+use super::*;
+
+/// Souhlas s tím, na co se Jarvis zeptal. Každé slovo věty musí patřit k souhlasu,
+/// „ano, ale nejdřív…“ jím není.
+pub(super) fn is_consent(text: &str) -> bool {
+    let words = normalize(text);
+    let agrees = |w: &str| {
+        w == "ano"
+            || ["potvrz", "potvrd", "udelej", "proved"]
+                .iter()
+                .any(|p| w.starts_with(p))
+    };
+    // „Zavři ho“ na otázku „Mám ukončit Discord?“
+    let repeats = matches!(
+        words.iter().map(String::as_str).collect::<Vec<_>>()[..],
+        ["zavri" | "ukonci" | "spust", "ho" | "ji" | "jej" | "to"]
+    );
+    let polite = [
+        "jarvisi",
+        "jarvis",
+        "jo",
+        "jasne",
+        "prosim",
+        "to",
+        "tak",
+        "muzes",
+        "samozrejme",
+    ];
+    repeats
+        || (words.iter().any(|w| agrees(w))
+            && words
+                .iter()
+                .all(|w| agrees(w) || polite.contains(&w.as_str())))
+}
+
+/// Souhlas, který v řeči nepadne omylem.
+pub(super) fn is_firm_consent(text: &str) -> bool {
+    normalize(text).iter().any(|w| {
+        ["potvr", "udelej", "proved"]
+            .iter()
+            .any(|p| w.starts_with(p))
+    })
+}
+
+/// Zkusí větu vyřídit na tomto počítači. Chyba je důvod, proč ji má dostat Claude.
+pub(super) async fn decide(
+    router: &Router,
+    tools: &Arc<Tools>,
+    text: &str,
+    talk: &Talk,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Vec<Event>, &'static str> {
+    let said = text;
+    let czech = crate::mixed::to_czech(said);
+    let text = czech.as_deref().unwrap_or(said);
+    if guard::is_refusal(text) {
+        let nothing = Local::Say("Dobře, nechám to být.".into());
+        return Ok(vec![Event::Local(nothing)]);
+    }
+    match terminal::said(text) {
+        Some(Said::Look) => return on_picture(router, tools, text, None).await,
+        Some(Said::Prepare) => return Err("příkaz pro terminál připraví Claude"),
+        _ => {}
+    }
+    if let Some(to) = sight::inside(text) {
+        let device = Arc::clone(tools);
+        let (page, steps) = (to.page.is_some(), to.steps);
+        let went = tokio::task::spawn_blocking(move || device.go_inside(&to)).await;
+        match went.unwrap_or(None) {
+            Some(Ok(true)) if steps => return steps::work(router, tools, text, events).await,
+            Some(Ok(true)) => {
+                return on_picture(router, tools, text, Some(sight::Source::Window)).await;
+            }
+            Some(_) if page => return Err("stránka není otevřená, najde ji Claude"),
+            Some(Err(e)) => {
+                return Ok(vec![Event::Local(Local::Say(format!("Nejde to: {e:#}.")))]);
+            }
+            _ => {}
+        }
+    }
+    if let Some(source) = sight::wanted(text) {
+        return on_picture(router, tools, text, Some(source)).await;
+    }
+    if let Some(job) = clipboard::job(text, talk.history.is_empty()) {
+        return on_text(router, tools, text, job).await;
+    }
+    if steps::is_for(text) {
+        return steps::work(router, tools, text, events).await;
+    }
+    if let Some((phrase, rest)) = learned::lesson(text) {
+        return teach(router, tools, talk, phrase, &rest).await;
+    }
+    let parts = guard::split(text).or_else(|| local::both_apps(text, tools));
+    if let Some(parts) = parts {
+        // Provede se obojí, nebo nic.
+        let mut actions = Vec::new();
+        for part in &parts {
+            let local = match local::find(part, tools) {
+                Some(local) => local,
+                None => match router.decide(part, talk).await {
+                    Verdict::Act(local) => local,
+                    _ => return Err("víc úkolů najednou"),
+                },
+            };
+            if !is_doable(&local, Arc::clone(tools)).await {
+                return Err("aplikaci v nabídce Start nevidím");
+            }
+            match local {
+                Local::Do(action) => actions.push(action),
+                _ => return Err("víc úkolů najednou"),
+            }
+        }
+        return Ok(vec![Event::Local(Local::All(actions))]);
+    }
+    if let Some(answer) = tools.knowledge.answer(text).unwrap_or(None) {
+        let mut events = vec![Event::AnsweringLocally];
+        events.extend(sentences(&answer).into_iter().map(Event::Sentence));
+        return Ok(events);
+    }
+    match tools.learned.find(said) {
+        Some(Known::Do(actions)) => return Ok(vec![Event::Local(Local::All(actions))]),
+        Some(Known::AskClaude) => return Err("minule jsem se v tom spletl"),
+        None => {}
+    }
+    match router.decide(text, talk).await {
+        Verdict::Act(local) if is_doable(&local, Arc::clone(tools)).await => {
+            Ok(vec![Event::Local(local)])
+        }
+        Verdict::Act(_) => Err("aplikaci v nabídce Start nevidím"),
+        Verdict::Answer(answer) => {
+            let mut events = vec![Event::AnsweringLocally];
+            events.extend(sentences(&answer).into_iter().map(Event::Sentence));
+            Ok(events)
+        }
+        Verdict::Claude(why) => Err(why),
+    }
+}
+
+/// „Co vidíš?“, „co je na tom obrázku?“, bez `source` „co je v terminálu?“ Obsah počítač
+/// neopustí, dokud stačí místní model.
+pub(super) async fn on_picture(
+    router: &Router,
+    tools: &Arc<Tools>,
+    asked: &str,
+    source: Option<sight::Source>,
+) -> Result<Vec<Event>, &'static str> {
+    let answer = |said: String, note: &str| {
+        let note = format!("({note})");
+        Ok(vec![Event::Local(Local::Private { said, note })])
+    };
+    let device = Arc::clone(tools);
+    let is_file = matches!(source, Some(sight::Source::File(_)));
+    let (picture, page) = match tokio::task::spawn_blocking(move || match source {
+        Some(source) => device.picture(&source),
+        None => Ok((None, device.terminal_text()?)),
+    })
+    .await
+    {
+        Ok(Ok(found)) => found,
+        Ok(Err(e)) => return answer(format!("Nejde to: {e:#}."), "obrázek se nepodařilo získat"),
+        Err(_) => return Err("obrázek se nepodařilo získat"),
+    };
+    let question = sight::question(asked);
+    match router.see(picture.as_ref(), &page, &question).await {
+        Some(said) => answer(said, "řekl jsem, co je vidět na obrázku"),
+        // Soubory z disku Claude nedostává, schránku po svolení ano.
+        None if is_file => answer(
+            "Obrázek jsem našel, ale nepoznám, co na něm je. Když ho zkopírujete do schránky, \
+             můžu ho ukázat Claudovi."
+                .into(),
+            "obrázek jsem nepoznal",
+        ),
+        None => Err("místní model to z obrázku nepoznal"),
+    }
+}
+
+/// „Přelož text ve schránce do angličtiny“
+pub(super) async fn on_text(
+    router: &Router,
+    tools: &Arc<Tools>,
+    order: &str,
+    job: Job,
+) -> Result<Vec<Event>, &'static str> {
+    let answer = |said: String, note: &str| {
+        let note = format!("({note})");
+        Ok(vec![Event::Local(Local::Private { said, note })])
+    };
+    let device = Arc::clone(tools);
+    let copied = tokio::task::spawn_blocking(move || device.copied(job.selection));
+    let text = match copied.await {
+        Ok(Ok(text)) if text.trim().is_empty() => {
+            return answer(
+                "Ve schránce není žádný text.".into(),
+                "schránka byla prázdná",
+            );
+        }
+        Ok(Ok(text)) => text,
+        Ok(Err(e)) => {
+            return answer(
+                format!("Nejde to: {e:#}."),
+                "schránku se nepodařilo přečíst",
+            );
+        }
+        Err(_) => return Err("schránku se nepodařilo přečíst"),
+    };
+    let length = text.chars().count();
+    if job.outcome == Outcome::Read {
+        let mut said: String = text.chars().take(job.limit()).collect();
+        if length > job.limit() {
+            said += "… Dál už je to dlouhé.";
+        }
+        return answer(said, "přečetl jsem nahlas text ze schránky");
+    }
+    if length > job.limit() {
+        return Err("text ve schránce je na místní model dlouhý");
+    }
+    let Some(done) = router.rework(order, &text).await else {
+        return Err("místní model text nezpracoval");
+    };
+    if job.outcome == Outcome::Say {
+        return answer(done, "řekl jsem, co je v textu ze schránky");
+    }
+    let (device, copy) = (Arc::clone(tools), done.clone());
+    match tokio::task::spawn_blocking(move || device.copy(&copy)).await {
+        Ok(Ok(())) => {}
+        _ => return Err("výsledek se nepodařilo dát do schránky"),
+    }
+    let said = if done.chars().count() <= 150 {
+        format!("{done} Máte to ve schránce.")
+    } else {
+        "Hotovo, výsledek máte ve schránce.".into()
+    };
+    answer(said, "upravil jsem text ve schránce")
+}
+
+/// „Když řeknu pracovní režim, otevři Outlook a ztlum zvuk“
+pub(super) async fn teach(
+    router: &Router,
+    tools: &Arc<Tools>,
+    talk: &Talk,
+    phrase: String,
+    rest: &str,
+) -> Result<Vec<Event>, &'static str> {
+    let say = |text: String| Ok(vec![Event::Local(Local::Say(text))]);
+    if let Some(name) = learned::meaning(rest) {
+        return match tools.find_app(&name) {
+            Ok(app) if tools.learned.nickname(&phrase, &app.name).is_ok() => {
+                say(format!("Dobře, „{phrase}“ je {}.", app.name))
+            }
+            _ => say(format!("Aplikaci „{name}“ v nabídce Start nevidím.")),
+        };
+    }
+    let mut actions = Vec::new();
+    for order in learned::orders(rest) {
+        let local = match local::find(&order, tools) {
+            Some(local) => Some(local),
+            None => match router.decide(&order, talk).await {
+                Verdict::Act(local) if is_doable(&local, Arc::clone(tools)).await => Some(local),
+                _ => None,
+            },
+        };
+        match local {
+            Some(Local::Do(action)) if action.is_repeatable() => actions.push(action),
+            _ => return say(format!("Krok „{order}“ do povelu dát neumím.")),
+        }
+    }
+    Ok(vec![Event::Local(Local::Teach { phrase, actions })])
+}
+
+/// Aplikaci, kterou nabídka Start nezná, zkusí pochopit Claude („fotošop“ je Photoshop).
+pub(super) async fn is_doable(local: &Local, tools: Arc<Tools>) -> bool {
+    let (name, close) = match local {
+        Local::Do(Action::OpenApp(name)) => (name.clone(), false),
+        Local::Do(Action::CloseApp(name) | Action::CloseAnd { app: name, .. }) => {
+            (name.clone(), true)
+        }
+        _ => return true,
+    };
+    let known = move || match close {
+        true => tools.closable(&name).is_some(),
+        false => tools.find_app(&name).is_ok(),
+    };
+    tokio::task::spawn_blocking(known).await.unwrap_or(false)
+}

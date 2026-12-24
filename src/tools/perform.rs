@@ -1,0 +1,567 @@
+//! Provedení akcí.
+
+use super::*;
+
+impl Tools {
+    pub fn run(&self, action: &Action) -> Result<String> {
+        self.run_for("akce", action)
+    }
+
+    /// Provede akci a zapíše ji. `who` říká, kdo o ni požádal.
+    pub fn run_for(&self, who: &str, action: &Action) -> Result<String> {
+        // Dlouhý příkaz může doběhnout až po konci anonymního režimu.
+        let anonymous = self.db.is_anonymous();
+        let result = self.perform(action);
+        if anonymous {
+            return result;
+        }
+        // Obsah obrazovky, schránky ani psaný text do záznamu nepatří, ani v popisu chyby.
+        if action.is_on_screen()
+            || matches!(
+                action,
+                Action::ReadClipboard | Action::LookAtClipboard | Action::Copy(_)
+            )
+        {
+            let failed = if result.is_err() {
+                " Nepovedlo se."
+            } else {
+                ""
+            };
+            self.db.record(who, &(self.screen_note(action) + failed));
+            return result;
+        }
+        match (action, &result) {
+            // Čtení nic nemění a záznam by opisoval sám sebe.
+            (
+                Action::SearchLog { .. }
+                | Action::SearchMemory(_)
+                | Action::ReadNotes
+                | Action::SpeakNotes,
+                Ok(_),
+            ) => {}
+            // Výstup může být dlouhý a soukromý, do záznamu stačí příkaz.
+            (Action::Terminal { command, .. }, Ok(_)) => {
+                self.db
+                    .record(who, &format!("V terminálu {}", terminal::mask(command)));
+            }
+            (Action::ReadTerminal, Ok(_)) => self.db.record(who, "Claude četl terminál."),
+            (Action::Command { command, .. }, Ok(output)) => {
+                self.db.record(who, &format!("Příkaz {command}\n{output}"));
+            }
+            (_, Ok(text)) => self.db.record(who, text),
+            (_, Err(e)) => self
+                .db
+                .record(who, &format!("Nepovedlo se {action:?}: {e:#}")),
+        }
+        result
+    }
+
+    pub(super) fn today(&self, now: Now) -> String {
+        let hello = match now.hour {
+            4..=9 => "Dobré ráno.",
+            18.. => "Dobrý večer.",
+            _ => "Dobrý den.",
+        };
+        let mut out = format!("{hello} Je {}", now.date());
+        if let Some(name) = day::name_day(now) {
+            out += &format!(", {name}");
+        }
+        if let Some(day) = day::holiday(now) {
+            out += &format!(", a je {day}");
+        }
+        out += ".";
+        let city = self.db.store().get().mesto;
+        // Bez internetu se přehled obejde bez počasí.
+        if !city.trim().is_empty()
+            && let Ok(weather) = self.device.weather(&city, false)
+        {
+            out += &format!(" {}", weather.spoken(false));
+        }
+        let today = self.reminders.today(now);
+        out += &match today.len() {
+            0 => " Dnes nemáte žádnou připomínku.".to_string(),
+            _ => format!(" Dnes: {}.", today.join("; ")),
+        };
+        if self.tasks.count() > 0 {
+            out += &format!(" {}", self.tasks.spoken());
+        }
+        out
+    }
+
+    pub(super) fn screen_note(&self, action: &Action) -> String {
+        match action {
+            Action::Click(Target::Named(name)) => format!("Kliknuto na „{name}“."),
+            Action::Click(_) | Action::ClickAt { .. } => "Kliknuto na obrazovce.".into(),
+            Action::Look => "Claude dostal snímek okna.".into(),
+            Action::LookAtClipboard => "Claude dostal obrázek ze schránky.".into(),
+            Action::Write { .. } | Action::WriteHere { .. } => "Napsán text do okna.".into(),
+            Action::PressKey(key) | Action::KeyForClaude(key) => {
+                format!("Klávesa v okně: {key:?}.")
+            }
+            Action::Tab(Tabs::List) => "Přečten seznam záložek.".into(),
+            Action::Tab(_) | Action::TabForClaude(_) => "Přepnuta nebo změněna záložka.".into(),
+            Action::ReadClipboard => "Claude dostal text ze schránky.".into(),
+            Action::Copy(_) => "Text dán do schránky.".into(),
+            _ => "Přečtena obrazovka.".into(),
+        }
+    }
+
+    pub(super) fn perform(&self, action: &Action) -> Result<String> {
+        Ok(match action {
+            Action::Remember(..)
+            | Action::Note(_)
+            | Action::Remind { .. }
+            | Action::AddTask(_)
+            | Action::SetAddress(_)
+            | Action::SetCity(_)
+                if self.db.is_anonymous() =>
+            {
+                NOT_SAVED.into()
+            }
+            Action::OpenApp(name) => {
+                let app = self.find_app(name)?;
+                self.device.open_app(app)?;
+                self.set_last_app(&app.name);
+                format!("Otevírám {}.", app.name)
+            }
+            Action::CloseApp(name) => {
+                let name = self.closable(name).unwrap_or_else(|| name.clone());
+                self.set_last_app(&name);
+                let closed = self.device.close_app(&name)?;
+                self.closed(&name, closed)
+            }
+            Action::CloseAnd { app, reply } => {
+                let name = self.closable(app).unwrap_or_else(|| app.clone());
+                self.set_last_app(&name);
+                let mut closed = match reply {
+                    Reply::Force => self.device.kill_app(&name)?,
+                    _ => self.device.close_app(&name)?,
+                };
+                // Každý dokument se ptá zvlášť.
+                for _ in 0..MOST_DOCUMENTS {
+                    match &closed {
+                        Closed::Asking(d) if d.question == Question::Save => {
+                            closed = self.device.answer_dialog(d, reply)?;
+                        }
+                        _ => break,
+                    }
+                }
+                self.closed(&name, closed)
+            }
+            Action::AnswerDialog(reply) => {
+                let Some((dialog, ..)) = self.dialog.lock().unwrap().take() else {
+                    bail!("na nic se teď neptám");
+                };
+                let closed = self.device.answer_dialog(&dialog, reply)?;
+                self.closed(&dialog.app, closed)
+            }
+            Action::OpenUrl(url) => {
+                self.device.open_url(url)?;
+                "Stránka se otevírá.".into()
+            }
+            Action::Volume(change) => {
+                let percent = self.device.volume(*change)?;
+                match change {
+                    Volume::Mute => "Zvuk je vypnutý.".into(),
+                    Volume::Unmute => format!("Zvuk je zapnutý, hlasitost {percent} procent."),
+                    _ => format!("Hlasitost {percent} procent."),
+                }
+            }
+            Action::AppVolume { app, change } => {
+                let name = self.closable(app).unwrap_or_else(|| app.clone());
+                match (self.device.app_volume(&name, *change)?, change) {
+                    (None, _) => format!("{name} teď nic nehraje."),
+                    (_, Volume::Mute) => format!("{name} je ztlumený."),
+                    (_, Volume::Unmute) => format!("{name} zase hraje."),
+                    (Some(percent), _) => format!("{name} má hlasitost {percent} procent."),
+                }
+            }
+            Action::Window { app, place } => {
+                let name = app
+                    .as_ref()
+                    .map(|a| self.closable(a).unwrap_or_else(|| a.clone()));
+                if let Some(name) = &name {
+                    self.set_last_app(name);
+                }
+                self.device.arrange(name.as_deref(), *place)?;
+                "Hotovo.".into()
+            }
+            Action::Screen(what) => {
+                self.device.screen(*what)?;
+                match what {
+                    Screen::Desktop => "Hotovo.",
+                    Screen::Lock => "Zamykám.",
+                    Screen::Screenshot => "Snímek je v obrázcích, ve složce snímků obrazovky.",
+                }
+                .into()
+            }
+            Action::ReadClipboard => {
+                let text = self.device.copied(false)?;
+                ensure!(!text.trim().is_empty(), "ve schránce není text");
+                text.chars().take(CLIPBOARD_MAX).collect()
+            }
+            Action::Copy(text) => {
+                self.device.copy(text)?;
+                "Máte to ve schránce.".into()
+            }
+            Action::ReadScreen => {
+                self.check_window(&self.device.front_app()?, true)?;
+                self.look_for_claude()?.listing()
+            }
+            Action::ReadAloud => match self.look()?.aloud() {
+                text if text.is_empty() => "Žádný souvislý text tu nevidím.".into(),
+                text => text,
+            },
+            Action::Click(target) => {
+                let claude = matches!(target, Target::Number(_));
+                let (view, index) = match self.element(target, false) {
+                    Ok(found) => found,
+                    Err(problem) => {
+                        // Důvodem může být zakázané okno, to je potřeba říct.
+                        screen::check_app(&self.device.front_app()?, claude)?;
+                        return Ok(problem);
+                    }
+                };
+                self.check_view(&view, claude)?;
+                ensure!(
+                    !screen::is_vault(&view.elements[index].name),
+                    "správce hesel a peněženku otevírá jen uživatel"
+                );
+                self.device.click(&view, index)?;
+                self.after_action(claude)?
+            }
+            Action::Write {
+                field,
+                text,
+                submit,
+            } => {
+                let claude = matches!(field, Some(Target::Number(_)));
+                let found = match field.as_ref().map(|t| self.element(t, true)).transpose() {
+                    Ok(found) => found,
+                    Err(problem) => {
+                        screen::check_app(&self.device.front_app()?, claude)?;
+                        return Ok(problem);
+                    }
+                };
+                match &found {
+                    Some((view, _)) => self.check_view(view, claude)?,
+                    None => self.check_window(&self.device.front_app()?, claude)?,
+                }
+                let private = found
+                    .as_ref()
+                    .is_some_and(|(view, i)| screen::is_private_field(&view.elements[*i]));
+                if private || screen::is_card_or_account(text) {
+                    return Ok("Hesla a platební údaje vyplňte prosím sám.".into());
+                }
+                check_typed(text)?;
+                self.device
+                    .write(found.as_ref().map(|(v, i)| (v, *i)), text)?;
+                if *submit {
+                    self.device.press_key(PageKey::Enter)?;
+                }
+                match field {
+                    Some(_) => self.after_action(claude)?,
+                    None => "Napsáno.".into(),
+                }
+            }
+            Action::Look => self.shoot_for_claude()?,
+            Action::LookAtClipboard => {
+                let picture = self.device.picture(None)?;
+                *self.picture.lock().unwrap() = Some(picture);
+                "Obrázek ze schránky.".into()
+            }
+            Action::ClickAt { x, y, double, .. } => {
+                let shot = self.shot.lock().unwrap().take();
+                let shot = shot.context("nejdřív si okno prohlédni přes look_at_screen")?;
+                let at = shot.place(*x, *y)?;
+                self.check_window(&shot.app, true)?;
+                self.check_window(&self.device.front_app()?, true)?;
+                if self.device.element_at(shot.window, at).is_none() {
+                    // Sem se dostane jen kliknutí, které uživatel povolil.
+                    *self.blind.lock().unwrap() = true;
+                }
+                self.device.click_at(shot.window, at, *double)?;
+                self.after_look()
+            }
+            Action::WriteHere { text, submit } => {
+                self.check_window(&self.device.front_app()?, true)?;
+                if screen::is_card_or_account(text) {
+                    return Ok("Hesla a platební údaje vyplňte prosím sám.".into());
+                }
+                check_typed(text)?;
+                self.device.write(None, text)?;
+                if *submit {
+                    self.device.press_key(PageKey::Enter)?;
+                }
+                self.after_look()
+            }
+            Action::PressKey(key) => {
+                self.check_window(&self.device.front_app()?, false)?;
+                self.device.press_key(*key)?;
+                "Hotovo.".into()
+            }
+            Action::KeyForClaude(key) => {
+                self.check_window(&self.device.front_app()?, true)?;
+                self.device.press_key(*key)?;
+                self.after_action(true)?
+            }
+            Action::Tab(step) => self.device.tab(step)?,
+            Action::TabForClaude(step) => {
+                self.check_window(&self.device.front_app()?, true)?;
+                let step = match step {
+                    Tabs::Close(which) => {
+                        Tabs::Close(Some(Which::At(self.tab_order(which.as_ref())?.0)))
+                    }
+                    step => step.clone(),
+                };
+                self.device.tab(&step)?;
+                self.after_action(true)?
+            }
+            Action::OpenFolder(name) => {
+                let (title, target) =
+                    places::folder(name).with_context(|| format!("složku „{name}“ neznám"))?;
+                self.device.open_place(target)?;
+                format!("Otevírám složku {title}.")
+            }
+            Action::OpenFile(name) => {
+                let path = self.device.find_file(name)?;
+                self.device.open_place(&path)?;
+                let file = path.rsplit('\\').next().unwrap_or(&path);
+                format!("Otevírám {file}.")
+            }
+            Action::WebSearch(query) => {
+                self.device.open_url(&places::search_url(query))?;
+                format!("Hledám {}.", query.trim().trim_end_matches('.'))
+            }
+            Action::Media(key) => {
+                self.device.media(*key)?;
+                "Hotovo.".into()
+            }
+            Action::SystemStatus => system_status()?,
+            Action::Computer(Topic::Hardware) => pc::hardware()?,
+            Action::Computer(Topic::Disks) => pc::disks_spoken(),
+            Action::Computer(Topic::Windows) => pc::windows_spoken(),
+            Action::Computer(Topic::Habits) => {
+                let apps: Vec<_> = self
+                    .db
+                    .favourite_apps()?
+                    .into_iter()
+                    .map(|(name, n)| format!("{name} {n}krát"))
+                    .collect();
+                if apps.is_empty() {
+                    "Zatím jste přese mě žádnou aplikaci neotevřel.".into()
+                } else {
+                    format!("Nejčastěji otevírám {}.", apps.join(", "))
+                }
+            }
+            Action::ComputerInfo => format!(
+                "{}\n{}\n{}\n{}",
+                pc::hardware()?,
+                system_status()?,
+                pc::disks_spoken(),
+                pc::windows_spoken()
+            ),
+            Action::Remember(fact, related) => {
+                self.memory.remember(fact, related)?;
+                format!("Zapamatováno: {}.", fact.trim_end_matches('.'))
+            }
+            Action::Forget(fact) => {
+                self.memory.forget(fact)?;
+                "Zapomenuto.".into()
+            }
+            Action::Timer { seconds, label } => self.timers.set(*seconds, label)?,
+            Action::CancelTimers => self.timers.cancel(),
+            Action::TimerStatus => self.timers.remaining(),
+            Action::Note(text) => {
+                self.notes.add(text)?;
+                format!("Poznamenáno: {}.", text.trim_end_matches('.'))
+            }
+            Action::SpeakNotes => self.notes.spoken()?,
+            Action::Remind { at, text, repeat } => {
+                self.reminders.add(*at, text, *repeat, Now::local())?
+            }
+            Action::AddTask(text) => self.tasks.add(text)?,
+            Action::TaskDone(text) => self.tasks.done(text)?,
+            Action::SpeakTasks => self.tasks.spoken(),
+            Action::Weather { city, tomorrow } => {
+                let home = self.db.store().get().mesto;
+                let city = city.clone().unwrap_or(home);
+                if city.trim().is_empty() {
+                    return Ok(NO_CITY.into());
+                }
+                self.device.weather(&city, *tomorrow)?.spoken(*tomorrow)
+            }
+            Action::SetCity(city) => {
+                // Uloží se název, který služba opravdu zná.
+                let found = self.device.weather(city, false)?;
+                self.db
+                    .store()
+                    .change(|s| s.mesto.clone_from(&found.place))?;
+                format!(
+                    "Počasí budu hlásit pro {}. {}",
+                    found.place,
+                    found.spoken(false)
+                )
+            }
+            Action::SetStyle(style) => {
+                self.db.store().change(|s| s.styl = *style)?;
+                match style {
+                    Style::Strucny => "Rozumím, stručně.",
+                    Style::Majordom => "Jak si přejete. Decentně, jako vždy.",
+                    Style::Kamarad => "Tak jo, škrobený límec letí do koše.",
+                }
+                .into()
+            }
+            Action::SetAddress(name) => {
+                self.db.store().change(|s| s.osloveni.clone_from(name))?;
+                match name.as_str() {
+                    "" => "Dobře, oslovení vynechám.".into(),
+                    name => format!("Dobře, {name}."),
+                }
+            }
+            Action::SetAlerts(on) => {
+                self.db.store().change(|s| s.upozorneni = *on)?;
+                match on {
+                    true => "Dobře, na důležité věci upozorním sám.",
+                    false => {
+                        "Dobře, sám od sebe se ozývat nebudu. Připomínky a časovače platí dál."
+                    }
+                }
+                .into()
+            }
+            Action::Today => self.today(Now::local()),
+            Action::SpeakReminders => self.reminders.spoken(Now::local()),
+            // „Je jich víc“ není porucha, uživatel to má slyšet.
+            Action::CancelReminder(text) => self
+                .reminders
+                .cancel(text, Now::local())
+                .unwrap_or_else(|e| e.to_string()),
+            Action::CancelReminders => self.reminders.cancel_all()?,
+            Action::Power(power) => {
+                *self.power.lock().unwrap() = Some((Instant::now(), *power));
+                let what = match power {
+                    Power::Shutdown => "Vypínám",
+                    Power::Restart => "Restartuji",
+                };
+                format!("{what} za 15 sekund. Zastavíte to slovy „zruš vypnutí“.")
+            }
+            Action::Uninstall(name) => {
+                let program = self.find_program(name)?;
+                let (file, args) =
+                    shell::split(&program.id).context("odinstalační příkaz nejde přečíst")?;
+                self.device.launch(&file, &args)?;
+                format!("Odinstalátor programu {} se otevírá.", program.name)
+            }
+            Action::Command { command, .. } => terminal::mask(&self.device.shell(command)?),
+            Action::Terminal { command, purpose } => {
+                let place = self.asked_terminal()?;
+                let done = self.device.run_in_terminal(place, command)?;
+                match (purpose, done.finished) {
+                    (None, true) => "Hotovo, výsledek je v terminálu.".into(),
+                    (None, false) => "Příkaz v terminálu ještě běží.".into(),
+                    (Some(_), true) if done.output.is_empty() => "Hotovo, nic nevypsal.".into(),
+                    (Some(_), true) => format!("Hotovo. Výstup:\n{}", done.output),
+                    (Some(_), false) => format!("Příkaz ještě běží. Zatím:\n{}", done.output),
+                }
+            }
+            Action::StopTerminal => {
+                self.device.stop_terminal(self.asked_terminal()?)?;
+                "Zastavil jsem to.".into()
+            }
+            Action::ReadTerminal => {
+                self.allow_terminal()?;
+                self.device.read_terminal(TERMINAL_FOR_CLAUDE)?
+            }
+            Action::SearchLog { query, range } => {
+                let found = self.db.search(query, *range, 40)?;
+                let lines: Vec<_> = found.iter().map(|e| e.line()).collect();
+                if lines.is_empty() {
+                    "V záznamu nic takového není.".into()
+                } else {
+                    lines.join("\n").chars().take(6000).collect()
+                }
+            }
+            Action::SearchMemory(query) => {
+                let found = if query.trim().is_empty() {
+                    self.memory.facts()?
+                } else {
+                    self.memory.search(query)?
+                };
+                if found.is_empty() {
+                    "V paměti nic takového není.".into()
+                } else {
+                    found.join("\n").chars().take(6000).collect()
+                }
+            }
+            Action::SpeakHandoffs => self.db.handoffs(Now::local())?,
+            Action::ForgetLearned => {
+                self.learned.clear()?;
+                self.knowledge.clear()?;
+                "Naučené povely a vědomosti jsou pryč. Fakta o vás v paměti zůstala.".into()
+            }
+            Action::SpeakLearned => {
+                let mut said = self.learned.overview();
+                match self.knowledge.count()? {
+                    0 => {}
+                    n => said.push(format!("Ověřené odpovědi na otázky: {n}.")),
+                }
+                match self.memory.from_talks()?.as_slice() {
+                    [] => {}
+                    [.., last] => said.push(format!(
+                        "O vás z rozhovorů, naposledy: {}.",
+                        last.trim_end_matches('.')
+                    )),
+                }
+                if said.is_empty() {
+                    "Zatím nic. Naučit mě můžete třeba větou „když řeknu pracovní režim, otevři Outlook“."
+                        .into()
+                } else {
+                    said.join(" ")
+                }
+            }
+            Action::SpeakFacts => {
+                let facts = self.memory.facts()?;
+                let shown: Vec<_> = facts
+                    .iter()
+                    .rev()
+                    .take(8)
+                    .map(|f| f.trim_end_matches('.').to_string())
+                    .collect();
+                match facts.len().saturating_sub(shown.len()) {
+                    _ if shown.is_empty() => "Zatím o vás nic uloženého nemám.".into(),
+                    0 => format!("{}.", shown.join(". ")),
+                    n => format!("{}. A ještě {n} dalších věcí.", shown.join(". ")),
+                }
+            }
+            Action::ClearLog => {
+                self.db.clear()?;
+                "Záznam je smazaný.".into()
+            }
+            Action::ReadNotes => match self.notes.last(30)? {
+                notes if notes.is_empty() => "Žádné poznámky.".into(),
+                notes => notes.join("\n"),
+            },
+        })
+    }
+}
+
+fn system_status() -> Result<String> {
+    use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
+    let what = RefreshKind::nothing()
+        .with_cpu(CpuRefreshKind::nothing().with_usage())
+        .with_memory(MemoryRefreshKind::nothing().with_ram());
+    let mut system = System::new_with_specifics(what)?;
+    // Vytížení je rozdíl dvou měření.
+    std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+    system.refresh_specifics(what);
+    let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
+    let uptime = System::uptime()? / 60;
+    Ok(format!(
+        "Procesor {:.0} procent, paměť {:.0} z {:.0} gigabajtů, počítač běží {} hodin a {} minut.",
+        system.global_cpu_usage(),
+        gb(system.used_memory()),
+        gb(system.total_memory()),
+        uptime / 60,
+        uptime % 60
+    ))
+}

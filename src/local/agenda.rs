@@ -452,7 +452,7 @@ mod tests {
         let today = now().stamp().div_euclid(DAY);
         let add = |day: i64, what: &str, repeat| {
             let at = (today + day) * DAY + 9 * 3600;
-            tools.reminders.add(at, what, repeat, now()).unwrap();
+            tools.reminders.add(at, what, repeat, false, now()).unwrap();
         };
         add(1, "zubař", Repeat::Jednou);
         add(2, "léky", Repeat::Denne);

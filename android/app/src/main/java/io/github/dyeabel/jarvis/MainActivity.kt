@@ -19,6 +19,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.text.method.LinkMovementMethod
+import android.text.TextUtils
+import android.text.format.DateUtils
 import android.text.util.Linkify
 import android.util.Log
 import android.view.Gravity
@@ -46,6 +48,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.text.DateFormat
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
@@ -86,6 +89,7 @@ class MainActivity : Obrazovka() {
     private val mluvi = Executors.newSingleThreadExecutor()
     private val prehravac = Prehravac { volby.rychlost }
     private val otevirani = Otevirani(this)
+    private val fronta by lazy { Fronta(this) }
 
     private var spojeni: Spojeni? = null
     private var sledovani: Sledovani? = null
@@ -121,6 +125,7 @@ class MainActivity : Obrazovka() {
     private lateinit var konecHovoru: View
     private var vstup: EditText? = null
     private lateinit var prilozeno: LinearLayout
+    private lateinit var cekajici: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -149,6 +154,7 @@ class MainActivity : Obrazovka() {
             upozorneni.uklid()
             upozorneni.ohlas()
             upozorneni.sleduj()
+            ukazFrontu()
         }
         sleduj()
     }
@@ -198,7 +204,7 @@ class MainActivity : Obrazovka() {
                     // Do prvního stavu chodí, co telefon zmeškal. To už se nahlas neříká.
                     var zive = false
                     try {
-                        pres.zpravy(naposledy, { otevrene = it; naHlavnim { zapisVenku(pres.venku, pres.tunel); odlozOtazku() } }) { zprava ->
+                        pres.zpravy(naposledy, { otevrene = it; naHlavnim { zapisVenku(pres.venku, pres.tunel); odlozOtazku(); posliFrontu() } }) { zprava ->
                             val nahlas = zive
                             if (zprava.optString("typ") == "stav") zive = true
                             naHlavnim { prijmi(zprava, nahlas) }
@@ -249,6 +255,7 @@ class MainActivity : Obrazovka() {
             }
             "plan" -> {
                 upozorneni.prijmi(zprava, naZive = true)
+                if (volby.cekaDoma) thread(name = "domov") { Domov(applicationContext).over() }
                 nabidniUpozorneni()
             }
             // Staré přání by po návratu do aplikace jen překvapilo.
@@ -266,6 +273,7 @@ class MainActivity : Obrazovka() {
                 naposledy = id
                 val typ = zprava.optString("typ")
                 if (typ == "jarvis") hovor?.odezva()
+                if (typ == "vy") ukazFrontu()
                 val fotek = zprava.optInt("fotek")
                 val nahledy = if (fotek > 0) odeslane.removeFirstOrNull().orEmpty() else emptyList()
                 val soubory = zprava.optJSONArray("soubory")?.let { s -> List(s.length()) { s.optString(it) } }.orEmpty()
@@ -328,10 +336,48 @@ class MainActivity : Obrazovka() {
                     when {
                         chyba is Odmitnuto && chyba.stav == 401 -> odebran()
                         chyba is Odmitnuto -> ukazStav(chyba.message.orEmpty(), Ton.CHYBA)
-                        else -> ukazStav("Neodesláno, Luna není v síti", Ton.CHYBA)
+                        chyba is Nedostupna -> ukazStav("Neodesláno, Luna není v síti", Ton.CHYBA)
+                        else -> ukazStav("Spojení se přerušilo, nevím, jestli to Luna dostala", Ton.CHYBA)
                     }
                     if (hovor != null && vysledek.isFailure) ukonciHovor()
                 }
+            }
+        }
+    }
+
+    /** Pošle zprávu, a když se spojit nejde, nechá ji počkat. S odpovědí volá [potom] jen odeslaná. */
+    private fun posliNeboPockej(
+        cesta: String,
+        telo: ByteArray,
+        typ: String,
+        popis: String,
+        prevzato: () -> Unit = {},
+        potom: (JSONObject) -> Unit = {},
+    ) = naPozadi({
+        try {
+            it.posliNove(cesta, telo, typ)
+        } catch (e: Nedostupna) {
+            if (!fronta.pridej(cesta, telo, typ, popis)) throw e
+            null
+        }
+    }) { odpoved ->
+        prevzato()
+        if (odpoved != null) return@naPozadi potom(odpoved)
+        if (hovor != null) ukonciHovor()
+        ukazStav("Luna není v síti, zpráva počká", Ton.MIMO)
+        ukazFrontu()
+        upozorneni.odesliPozdeji()
+    }
+
+    /** Spojení je zpátky, odejde, co na něj čekalo. Starší zprávu jen tu, kterou uživatel [schvalil]. */
+    private fun posliFrontu(schvalil: Long? = null) {
+        if (fronta.vse().isEmpty()) return
+        naPozadi({ pres -> runCatching { fronta.odesli(pres, schvalil) }.exceptionOrNull() }) { chyba ->
+            ukazFrontu()
+            when (chyba) {
+                null -> Unit
+                is Odmitnuto -> ukazStav(chyba.message.orEmpty(), Ton.CHYBA)
+                else -> ukazStav("Neodesláno, Luna není v síti", Ton.CHYBA)
             }
         }
     }
@@ -460,7 +506,8 @@ class MainActivity : Obrazovka() {
                 prepsano(odpoved)
             }
         }
-        naPozadi({ it.posli("/nahravka", wav, "audio/wav") }, ::prepsano)
+        // 16 kHz po dvou bajtech.
+        posliNeboPockej("/nahravka", wav, "audio/wav", "Nahrávka, ${wav.size / 32_000} s", potom = ::prepsano)
     }
 
     // Párování
@@ -606,6 +653,9 @@ class MainActivity : Obrazovka() {
         obsah.addView(karta, sirka(8))
 
         mikrofon = mikrofon()
+        cekajici = sloupec()
+        obsah.addView(cekajici, sirka(0))
+        ukazFrontu()
         prilozeno = sloupec()
         obsah.addView(prilozeno, sirka(0))
         ukazPrilohy()
@@ -783,28 +833,69 @@ class MainActivity : Obrazovka() {
     private fun odesli(text: String) {
         ticho()
         if (prilohy.isNotEmpty()) return odesliPrilohy(text)
-        naPozadi({ it.posli("/rekni", JSONObject().put("text", text)) }) {
-            // Nepovedené odeslání text ve vstupu nechá.
-            vstup?.run { if (this.text.toString().trim() == text) this.text.clear() }
-        }
+        val telo = JSONObject().put("text", text).toString().toByteArray()
+        // Nepovedené odeslání text ve vstupu nechá.
+        posliNeboPockej("/rekni", telo, "application/json", text, prevzato = { smazVstup(text) })
     }
 
     private fun odesliPrilohy(text: String) {
         val poslane = prilohy.toList()
         ukazStav("Odesílám", Ton.PRACUJE)
-        naPozadi({
-            it.posliNove("/prilohy", zprava(text, poslane))
-        }) {
-            vstup?.run { if (this.text.toString().trim() == text) this.text.clear() }
+        val popis = listOf(text, "příloh: ${poslane.size}").filter { it.isNotEmpty() }.joinToString(", ")
+        posliNeboPockej("/prilohy", zprava(text, poslane), "application/json", popis, prevzato = {
+            smazVstup(text)
             prilohy.removeAll(poslane)
             ukazPrilohy()
-        }
+        })
         // Potvrzení může přijít dřív než odpověď na odeslání.
         val nahledy = poslane.filterIsInstance<Priloha.Fotka>().map { it.nahled }
         if (nahledy.isNotEmpty()) {
             odeslane.clear()
             odeslane += nahledy
         }
+    }
+
+    private fun smazVstup(text: String) {
+        vstup?.run { if (this.text.toString().trim() == text) this.text.clear() }
+    }
+
+    /** Co čeká na spojení. O starší zprávě rozhodne uživatel, zahodit jde každá. */
+    private fun ukazFrontu() {
+        if (spojeni == null) return
+        cekajici.removeAllViews()
+        val ted = System.currentTimeMillis()
+        fronta.vse().forEach { zprava ->
+            val cas = if (DateUtils.isToday(zprava.id)) {
+                DateFormat.getTimeInstance(DateFormat.SHORT).format(zprava.id)
+            } else {
+                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(zprava.id)
+            }
+            val sama = zprava.sama(ted)
+            val stav = when {
+                sama -> "Odejde, až se Luna ozve"
+                zprava.jista -> "Z $cas, ještě to platí?"
+                else -> "Z $cas, možná už dorazila. Poslat znovu?"
+            }
+            val radek = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = pozadi(barvy.karta, 16, if (sama) barvy.linka else barvy.pozor)
+                setPadding(dp(14), dp(4), dp(4), dp(4))
+                addView(
+                    sloupec().apply {
+                        addView(popisek(zprava.popis, 15f, barvy.text).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                        addView(popisek(stav, 12f, if (sama) barvy.tlumeny else barvy.pozor))
+                    },
+                    LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f),
+                )
+                if (!sama) addView(ikona(R.drawable.poslat, "Poslat čekající zprávu", barvy.zare) { posliFrontu(zprava.id) })
+                addView(ikona(R.drawable.zavrit, "Zahodit čekající zprávu", barvy.tlumeny) {
+                    fronta.zahod(zprava.id)
+                    ukazFrontu()
+                })
+            }
+            cekajici.addView(radek, sirka(8))
+        }
+        cekajici.visibility = viditelne(cekajici.childCount > 0)
     }
 
     // Přílohy

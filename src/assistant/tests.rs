@@ -1442,7 +1442,8 @@ async fn waiting_is_measured() {
     tokio::time::sleep(Duration::from_millis(150)).await;
     let report = s.tools.pace.report(Now::local()).unwrap();
     assert_eq!((report.count, report.by_claude), (5, 1));
-    assert!(!report.reasons[0].0.is_empty());
+    let week = crate::handoffs::overview(&s.tools.db, Now::local(), 1).unwrap();
+    assert!(week.total == 1 && week.reasons[0].examples[0].0 == "jaké jsou dnes zprávy");
     s.end().await;
 }
 

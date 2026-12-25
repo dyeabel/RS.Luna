@@ -175,6 +175,9 @@ struct ReminderInput {
     /// Co připomenout, krátce a bez času
     text: String,
     repeat: RepeatInput,
+    /// `true` = až uživatel přijde domů. Hodina pak neplatí a datum je první den, kdy se to
+    /// může stát.
+    on_arrival_home: Option<bool>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -379,7 +382,8 @@ pub fn definitions() -> Vec<BetaTool> {
         BetaTool::for_type::<EmptyInput>("read_notes")
             .description("Vrátí posledních 30 poznámek uživatele s datem."),
         BetaTool::for_type::<ReminderInput>("set_reminder").description(
-            "Připomene něco v daný den a hodinu, i opakovaně. Přežije restart počítače.",
+            "Připomene něco v daný den a hodinu nebo po příchodu domů, i opakovaně. Přežije \
+             restart počítače.",
         ),
         BetaTool::for_type::<EmptyInput>("list_reminders")
             .description("Vrátí nejbližší připomínky uživatele."),
@@ -548,6 +552,7 @@ impl Action {
                         RepeatInput::Workdays => Repeat::Pracovni,
                         RepeatInput::Weekly => Repeat::Tydne,
                     },
+                    home: r.on_arrival_home.unwrap_or_default(),
                 }
             }
             "weather" => {

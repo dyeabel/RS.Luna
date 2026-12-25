@@ -71,6 +71,16 @@ class Volby(kde: Context) {
         get() = pamet.getLong("hotovoDo", 0)
         set(v) = pamet.edit().putLong("hotovoDo", v).apply()
 
+    /** Čeká nějaká připomínka na příchod domů? */
+    var cekaDoma: Boolean
+        get() = pamet.getBoolean("cekaDoma", false)
+        set(v) = pamet.edit().putBoolean("cekaDoma", v).apply()
+
+    /** Odkdy je telefon mimo domov. Nula, když je doma nebo to neví. */
+    var prycOd: Long
+        get() = pamet.getLong("prycOd", 0)
+        set(v) = pamet.edit().putLong("prycOd", v).apply()
+
     /** Všechno, co mění vzhled. Když se liší, je potřeba obrazovku překreslit. */
     val podoba get() = listOf(motiv, odstin, pismo)
 }

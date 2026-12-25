@@ -579,10 +579,14 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     }
     match reminders::request(text, tools.reminders.last(), Now::local()) {
         // „Dej mi vědět za deset minut“ je časovač, jde u něj zjistit, kolik zbývá.
-        Some(Request::Set { at, text: what, .. })
-            if what.is_empty()
-                && crate::guard::is_duration(text)
-                && at - Now::local().stamp() <= 86_400 =>
+        Some(Request::Set {
+            at,
+            text: what,
+            home: false,
+            ..
+        }) if what.is_empty()
+            && crate::guard::is_duration(text)
+            && at - Now::local().stamp() <= 86_400 =>
         {
             let seconds = (at - Now::local().stamp()).max(1);
             return Some(Local::Do(Action::Timer {
@@ -590,8 +594,18 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
                 label: what,
             }));
         }
-        Some(Request::Set { at, text, repeat }) => {
-            return Some(Local::Do(Action::Remind { at, text, repeat }));
+        Some(Request::Set {
+            at,
+            text,
+            repeat,
+            home,
+        }) => {
+            return Some(Local::Do(Action::Remind {
+                at,
+                text,
+                repeat,
+                home,
+            }));
         }
         Some(Request::AskWhen { question, sentence }) => {
             return Some(Local::AskWhen { question, sentence });
@@ -2214,6 +2228,16 @@ mod tests {
             find("připomeň mi zítra v osm zavolat mámě"),
             Some(Local::Do(Action::Remind { text, .. })) if text == "zavolat mámě"
         ));
+        for said in [
+            "připomeň mi, až přijdu domů, vynést koš",
+            "až budu doma, připomeň mi vynést koš",
+            "dej mi vědět, až přijdu domů, vynést koš",
+        ] {
+            assert!(matches!(
+                find(said),
+                Some(Local::Do(Action::Remind { text, home: true, .. })) if text == "vynést koš"
+            ));
+        }
         assert!(matches!(
             find("připomeň mi koupit mléko"),
             Some(Local::AskWhen { .. })

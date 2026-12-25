@@ -374,10 +374,11 @@ struct Inner {
 }
 
 /// Čas je místní. Telefon ho bere podle svých hodin, takže sedí i po změně letního času.
-fn plan_message(upcoming: &[(i64, String)]) -> Value {
+fn plan_message(upcoming: &[(i64, String)], home: bool) -> Value {
     let item =
         |(at, text): &(i64, String)| json!({ "kdy": Now::from_stamp(*at).written(), "text": text });
-    json!({ "typ": "plan", "polozky": upcoming.iter().map(item).collect::<Vec<_>>() })
+    let items = upcoming.iter().map(item).collect::<Vec<_>>();
+    json!({ "typ": "plan", "polozky": items, "doma": home })
 }
 
 /// Spárované telefony.
@@ -462,13 +463,13 @@ impl Phones {
         self.save(&known)
     }
 
-    /// Pošle telefonům nový plán, když se od minula změnil.
-    pub fn plan(&self, upcoming: &[(i64, String)]) {
+    /// Pošle telefonům nový plán, když se od minula změnil. S `home` čeká něco na příchod domů.
+    pub fn plan(&self, upcoming: &[(i64, String)], home: bool) {
         let phones = self.list();
         if phones.is_empty() {
             return;
         }
-        let plan = plan_message(upcoming);
+        let plan = plan_message(upcoming, home);
         for (id, _) in phones {
             self.line(&id).plan(&plan);
         }
@@ -801,6 +802,7 @@ impl Server {
             .route("/sparovat", post(pair))
             .route("/zpravy", get(messages))
             .route("/plan", get(plan))
+            .route("/doma", post(came_home))
             .route("/ukoly", get(planning::show).post(planning::edit))
             .route("/rekni", post(say))
             .route("/odpovez", post(answer))
@@ -1126,6 +1128,21 @@ async fn plan(Paired(line): Paired) -> Response {
     match line.0.plan.lock().unwrap().clone() {
         Some(plan) => Json(plan).into_response(),
         None => refuse(StatusCode::SERVICE_UNAVAILABLE, "plán ještě není"),
+    }
+}
+
+/// Telefon se vrátil domů. Vrátí, co má připomenout, a u počítače to Luna řekne sama.
+async fn came_home(
+    ConnectInfo(visitor): ConnectInfo<Visitor>,
+    _: Paired,
+    Shared(server): Shared<Server>,
+) -> Response {
+    if visitor.is_away() {
+        return refuse(StatusCode::FORBIDDEN, "z internetu nikdo domů nepřišel");
+    }
+    match server.tools.reminders.came_home(Now::local()) {
+        Ok(said) => Json(json!({ "pripominky": said })).into_response(),
+        Err(e) => refuse(StatusCode::INTERNAL_SERVER_ERROR, &format!("{e:#}")),
     }
 }
 
@@ -1461,7 +1478,7 @@ pub mod tests {
         line.settled();
         assert_eq!(stream.recv().await.unwrap()["typ"], "vyrizeno");
         // Plán přijde, jen když se změní. Kdo se připojí později, dostane ho taky.
-        let plan = |at| plan_message(&[(at, "Připomínka: zubař.".into())]);
+        let plan = |at| plan_message(&[(at, "Připomínka: zubař.".into())], false);
         line.plan(&plan(1));
         line.plan(&plan(1));
         line.plan(&plan(2));
@@ -1531,6 +1548,7 @@ pub mod tests {
         let phones = Phones::open(&dir).unwrap();
         let (server, mut received) = bare_server(phones.clone(), "telefon-server");
         let store = server.store.clone();
+        let tools = Arc::clone(&server.tools);
         // Uvolněný a znovu otevřený port by mezitím mohl dostat jiný test.
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1617,12 +1635,27 @@ pub mod tests {
         .await;
         assert!(status == 409 && body.contains("chyba"), "{body}");
         assert_eq!(call(port, &cert, key, "GET /plan", "").await.0, 503);
-        phones.plan(&[(0, "Připomínka: zubař.".into())]);
+        phones.plan(&[(0, "Připomínka: zubař.".into())], false);
         let (status, body) = call(port, &cert, key, "GET /plan", "").await;
         assert_eq!(status, 200);
         let plan = serde_json::from_str::<Value>(&body).unwrap();
         let item = json!({ "kdy": "1970-01-01 00:00:00", "text": "Připomínka: zubař." });
         assert_eq!(plan["polozky"], json!([item]));
+        // Příchod domů: poprvé se připomene, podruhé už není co.
+        let now = Now::local();
+        let add = |text| {
+            tools
+                .reminders
+                .add(now.stamp(), text, crate::when::Repeat::Jednou, true, now)
+        };
+        add("koš").unwrap();
+        for expected in [
+            r#"{"pripominky":["Připomínka: koš."]}"#,
+            r#"{"pripominky":[]}"#,
+        ] {
+            let (status, body) = call(port, &cert, key, "POST /doma", "{}").await;
+            assert_eq!((status, body.as_str()), (200, expected));
+        }
         // Odebraný telefon i vypnuté spojení: konec hned.
         store.change(|s| s.telefon = false).unwrap();
         assert_eq!(call(port, &cert, key, "POST /rekni", hello).await.0, 503);
@@ -1773,6 +1806,7 @@ pub mod tests {
         for (path, body) in [
             ("GET /zvuk/18446744073709551615/18446744073709551615", ""),
             ("GET /zpravy?od=x", ""),
+            ("POST /doma", "{}"),
             ("GET /..%2f..%2fdata/jarvis.db", ""),
             ("POST /rekni", r#"{"text":5}"#),
             ("POST /ukoly", r#"{"hotovo":{"id":-1,"den":99999999999}}"#),

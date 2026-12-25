@@ -125,8 +125,6 @@ pub struct Report {
     pub waits: Vec<(Who, f32)>,
     /// Průměrné části čekání u mluvených vět v sekundách, v pořadí, jak jdou za sebou.
     pub parts: Vec<(&'static str, f32)>,
-    /// Nejčastější důvody předání Claudovi.
-    pub reasons: Vec<(String, usize)>,
 }
 
 impl Pace {
@@ -190,21 +188,11 @@ impl Pace {
                 ("příprava hlasu", mean(|_, v| v.reci)),
             ]
         };
-        let mut reasons: Vec<(String, usize)> = Vec::new();
-        for turn in turns.iter().filter(|t| t.kdo == Who::Claude) {
-            match reasons.iter_mut().find(|(why, _)| *why == turn.proc) {
-                Some((_, n)) => *n += 1,
-                None => reasons.push((turn.proc.clone(), 1)),
-            }
-        }
-        reasons.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
-        reasons.truncate(3);
         Some(Report {
             count: turns.len(),
             by_claude: turns.iter().filter(|t| t.kdo == Who::Claude).count(),
             waits: waits.collect(),
             parts,
-            reasons,
         })
     }
 
@@ -347,7 +335,6 @@ mod tests {
             [(Who::Pevne, 0.8), (Who::Mistni, 1.2), (Who::Claude, 4.0)]
         );
         assert_eq!(report.slowest(), Some(("přemýšlení", 0.72)));
-        assert_eq!(report.reasons, [("plánování".to_string(), 1)]);
         assert!(pace.spoken(now).contains("20 procent"));
         pace.clear().unwrap();
         assert!(pace.report(now).is_none());

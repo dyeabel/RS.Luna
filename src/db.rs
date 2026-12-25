@@ -167,7 +167,7 @@ impl Db {
         self.record_at(Now::local().stamp(), kind, text);
     }
 
-    fn record_at(&self, at: i64, kind: &str, text: &str) {
+    pub(crate) fn record_at(&self, at: i64, kind: &str, text: &str) {
         let settings = self.store.get();
         if !settings.zaznam || settings.anonymni || text.trim().is_empty() {
             return;
@@ -492,39 +492,21 @@ impl Db {
         })
     }
 
-    /// Proč poslední týden pomáhal Claude, nejčastější důvody napřed.
-    pub fn handoffs(&self, now: Now) -> Result<String> {
-        let all = self.search("", Some((now.stamp() - 7 * DAY, i64::MAX)), 5000)?;
-        let sentences = all.iter().filter(|e| e.kind == "uživatel").count();
-        let mut reasons: Vec<(&str, usize, &str)> = Vec::new();
-        for entry in all.iter().filter(|e| e.kind == HANDOFF) {
-            let (why, text) = entry.text.split_once(": ").unwrap_or((&entry.text, ""));
-            match reasons.iter_mut().find(|(w, ..)| *w == why) {
-                Some((_, n, _)) => *n += 1,
-                // Příklad je ten nejnovější.
-                None => reasons.push((why, 1, text)),
-            }
-        }
-        let total: usize = reasons.iter().map(|(_, n, _)| n).sum();
-        if total == 0 {
-            return Ok("Poslední týden jsem si se vším poradila bez Clauda.".into());
-        }
-        reasons.sort_by_key(|(_, n, _)| std::cmp::Reverse(*n));
-        let list: Vec<_> = reasons
-            .iter()
-            .take(3)
-            .map(|(why, n, text)| {
-                let text: String = text.chars().take(SPOKEN).collect();
-                format!(
-                    "{n}krát {why}, třeba „{}“",
-                    text.trim_end_matches(['.', ' '])
-                )
+    /// Co uživatel řekl a co z toho dostal Claude, nejnovější první.
+    pub fn asked_since(&self, from: i64) -> Result<Vec<Entry>> {
+        let db = self.db.lock().unwrap();
+        let mut select = db.prepare_cached(
+            "SELECT at, kind, text FROM events WHERE at >= ?1 AND kind IN ('uživatel', ?2)
+             ORDER BY id DESC",
+        )?;
+        let rows = select.query_map((from, HANDOFF), |row| {
+            Ok(Entry {
+                at: row.get(0)?,
+                kind: row.get(1)?,
+                text: row.get(2)?,
             })
-            .collect();
-        Ok(format!(
-            "Za poslední týden jste řekl {sentences} vět a Claude pomáhal {total}krát. {}.",
-            list.join("; ")
-        ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Načte uložený seznam. Co ještě neexistuje, je prázdné.
@@ -1029,31 +1011,6 @@ mod tests {
             progress.contains("66 procent z 3 vět") && progress.contains("zlepšuji"),
             "{progress}"
         );
-    }
-
-    #[test]
-    fn handoffs_are_counted_by_reason() {
-        let db = Db::in_memory(Store::in_memory());
-        let now = Now::local();
-        assert!(db.handoffs(now).unwrap().contains("bez Clauda"));
-        for text in ["jak je venku", "co je nového"] {
-            db.record("uživatel", text);
-            db.record(HANDOFF, &format!("potřebuje internet: {text}"));
-        }
-        db.record("uživatel", "zesil");
-        db.record_at(now.stamp() - 9 * DAY, HANDOFF, "dávno: něco");
-        let said = db.handoffs(now).unwrap();
-        assert!(
-            said.contains("3 vět") && said.contains("2krát potřebuje internet"),
-            "{said}"
-        );
-        assert!(
-            said.contains("co je nového") && !said.contains("dávno"),
-            "{said}"
-        );
-        // Otázka na minulost je neukazuje dvakrát.
-        let recalled = db.recall("co jsme dneska řešili", now).unwrap().unwrap();
-        assert!(!recalled.contains("internet"), "{recalled}");
     }
 
     #[test]

@@ -79,6 +79,17 @@ class Upozorneni(private val kde: Context) {
         }
         uloz(novyPlan(nove, plan(), volby.hotovoDo, System.currentTimeMillis(), naZive))
         naplanuj()
+        val doma = zprava.optBoolean("doma")
+        if (doma != volby.cekaDoma) {
+            volby.cekaDoma = doma
+            sleduj(znovu = true)
+        }
+    }
+
+    /** Uživatel přišel domů. V otevřené aplikaci to řekne Luna sama. */
+    fun prisel(pripominky: List<String>) {
+        if (!volby.upozornovat || MainActivity.vepredu) return
+        pripominky.forEach { ukaz(Polozka(System.currentTimeMillis(), it)) }
     }
 
     /** Ohlásí, na co přišel čas, a nastaví budík na další. */
@@ -120,19 +131,44 @@ class Upozorneni(private val kde: Context) {
         val prace = kde.getSystemService(JobScheduler::class.java)
         val pocitac = Pocitac.nacti(volby.pamet) ?: return prace.cancel(PRACE)
         if (!znovu && prace.getPendingJob(PRACE) != null) return
-        val sit = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        if (pocitac.cestyVenku.isEmpty()) {
-            sit.addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-        } else {
-            sit.removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-        }
         prace.schedule(
             JobInfo.Builder(PRACE, ComponentName(kde, Dohled::class.java))
                 .setPeriodic(15 * 60_000L)
-                .setRequiredNetwork(sit.build())
+                // Příchod domů se pozná jen podle toho, že předtím byl telefon jinde.
+                .setRequiredNetwork(sit(vsude = pocitac.cestyVenku.isNotEmpty() || volby.cekaDoma))
                 .setPersisted(true)
                 .build(),
         )
+    }
+
+    private fun sit(vsude: Boolean): NetworkRequest {
+        val sit = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        if (vsude) {
+            sit.removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        } else {
+            sit.addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+        }
+        return sit.build()
+    }
+
+    /** Zprávy z [Fronta] odejdou, jakmile bude spojení, i když uživatel aplikaci zavře. */
+    fun odesliPozdeji() {
+        val pocitac = Pocitac.nacti(volby.pamet) ?: return
+        kde.getSystemService(JobScheduler::class.java).schedule(
+            JobInfo.Builder(FRONTA, ComponentName(kde, Dohled::class.java))
+                .setRequiredNetwork(sit(vsude = pocitac.cestyVenku.isNotEmpty()))
+                .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_LINEAR)
+                .setPersisted(true)
+                .build(),
+        )
+    }
+
+    /** Zpráva už je moc stará na to, aby odešla sama. */
+    @SuppressLint("MissingPermission") // Bez povolení systém oznámení jen zahodí.
+    fun neodeslano(popis: String) {
+        if (MainActivity.vepredu) return
+        val text = "„$popis“ čeká už dlouho. Otevřete Lunu a rozhodněte, jestli to ještě platí."
+        oznameni.notify(FRONTA, zaklad("Zpráva zatím neodešla", text).build())
     }
 
     /** Aplikace je otevřená, oznámení už nejsou potřeba. */
@@ -141,6 +177,8 @@ class Upozorneni(private val kde: Context) {
     /** Telefon už k Luně nepatří. */
     fun odpoj() = synchronized(ZAMEK) {
         Pocitac.zapomen(volby.pamet)
+        Fronta(kde).smaz()
+        volby.cekaDoma = false
         uloz(emptyList())
         naplanuj()
         sleduj()
@@ -149,36 +187,35 @@ class Upozorneni(private val kde: Context) {
 
     @SuppressLint("MissingPermission") // Bez povolení systém oznámení jen zahodí.
     private fun ukaz(co: Polozka) {
-        oznameni.createNotificationChannel(
-            NotificationChannel(KANAL, "Připomínky a časovače", NotificationManager.IMPORTANCE_HIGH),
-        )
         val pripominka = co.text.startsWith(PRIPOMINKA)
         val text = co.text.removePrefix(PRIPOMINKA)
-        val otevrit = PendingIntent.getActivity(
-            kde,
-            0,
-            Intent(kde, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
         val odlozit = PendingIntent.getBroadcast(
             kde,
             co.hashCode(),
             Intent(kde, Budik::class.java).setAction(ODLOZIT).putExtra("text", co.text).putExtra("cislo", co.hashCode()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val hlaseni = Notification.Builder(kde, KANAL)
-            .setSmallIcon(R.drawable.upozorneni)
-            .setContentTitle(if (pripominka) "Připomínka" else "Luna")
-            .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
+        val hlaseni = zaklad(if (pripominka) "Připomínka" else "Luna", text)
             .setCategory(Notification.CATEGORY_REMINDER)
             .setWhen(co.kdy)
-            .setShowWhen(true)
-            .setAutoCancel(true)
-            .setContentIntent(otevrit)
             .addAction(Notification.Action.Builder(null, "Odložit o $ODKLAD_MINUT minut", odlozit).build())
             .build()
         oznameni.notify(co.hashCode(), hlaseni)
+    }
+
+    private fun zaklad(titul: String, text: String): Notification.Builder {
+        oznameni.createNotificationChannel(
+            NotificationChannel(KANAL, "Připomínky a časovače", NotificationManager.IMPORTANCE_HIGH),
+        )
+        val otevrit = Intent(kde, MainActivity::class.java)
+        return Notification.Builder(kde, KANAL)
+            .setSmallIcon(R.drawable.upozorneni)
+            .setContentTitle(titul)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setShowWhen(true)
+            .setAutoCancel(true)
+            .setContentIntent(PendingIntent.getActivity(kde, 0, otevrit, PendingIntent.FLAG_IMMUTABLE))
     }
 
     private fun plan(): List<Polozka> {
@@ -197,6 +234,9 @@ class Upozorneni(private val kde: Context) {
         const val ODLOZIT = "odlozit"
         private const val KANAL = "pripominky"
         private const val PRACE = 1
+        const val FRONTA = 2
+        const val NA_WIFI = 3
+        const val MIMO_WIFI = 4
         private val ZAMEK = Any()
     }
 }
@@ -213,16 +253,33 @@ class Budik : BroadcastReceiver() {
     }
 }
 
-/** Zeptá se Luny na plán, když aplikace neběží. */
+/** Zeptá se Luny na plán, když aplikace neběží, nebo doručí, co čekalo na spojení. */
 class Dohled : JobService() {
     override fun onStartJob(prace: JobParameters): Boolean {
         val pocitac = Pocitac.nacti(Volby(this).pamet) ?: return false
         thread(name = "dohled") {
+            when (prace.jobId) {
+                Upozorneni.FRONTA -> return@thread jobFinished(prace, dorucuj(pocitac))
+                Upozorneni.NA_WIFI, Upozorneni.MIMO_WIFI -> {
+                    Domov(this).over(prace.jobId)
+                    return@thread jobFinished(prace, false)
+                }
+            }
             // Doma nemusí být nikdo nebo počítač spí. Platí pak poslední známý plán.
             runCatching { Upozorneni(this).prijmi(Spojeni(pocitac).plan(), naZive = false) }
+            Domov(this).over()
             jobFinished(prace, false)
         }
         return true
+    }
+
+    /** Vrátí, jestli se to má zkusit znovu. */
+    private fun dorucuj(pocitac: Pocitac): Boolean {
+        val fronta = Fronta(this)
+        runCatching { fronta.odesli(Spojeni(pocitac)) }
+        val (dal, dlouho) = fronta.vse().partition { it.sama(System.currentTimeMillis()) }
+        dlouho.lastOrNull()?.let { Upozorneni(this).neodeslano(it.popis) }
+        return dal.isNotEmpty()
     }
 
     override fun onStopJob(prace: JobParameters) = false

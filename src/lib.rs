@@ -38,6 +38,7 @@ pub mod guard;
 #[cfg(windows)]
 pub mod gui;
 pub mod habits;
+pub mod handoffs;
 pub mod hands;
 pub mod hex;
 pub mod hud;

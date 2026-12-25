@@ -479,9 +479,14 @@ impl Tools {
                 format!("Poznamenáno: {}.", text.trim_end_matches('.'))
             }
             Action::SpeakNotes => self.notes.spoken()?,
-            Action::Remind { at, text, repeat } => {
-                self.reminders.add(*at, text, *repeat, Now::local())?
-            }
+            Action::Remind {
+                at,
+                text,
+                repeat,
+                home,
+            } => self
+                .reminders
+                .add(*at, text, *repeat, *home, Now::local())?,
             Action::AddTask(text) => {
                 let answer = self.tasks.add(text)?;
                 self.know_project(text)?;
@@ -691,7 +696,7 @@ impl Tools {
                 None => "Soustředění teď zapnuté není.".into(),
             },
             Action::SpeakFocus => self.focus.spoken(Now::local()),
-            Action::SpeakHandoffs => self.db.handoffs(Now::local())?,
+            Action::SpeakHandoffs => crate::handoffs::spoken(&self.db, Now::local())?,
             Action::ForgetLearned => {
                 self.learned.clear()?;
                 self.knowledge.clear()?;

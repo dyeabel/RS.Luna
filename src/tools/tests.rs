@@ -694,6 +694,7 @@ fn last_change_goes_back() {
         at,
         text: "zubař".into(),
         repeat: Repeat::default(),
+        home: false,
     };
     run(remind);
     run(Action::CancelReminders);

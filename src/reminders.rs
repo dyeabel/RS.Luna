@@ -1,6 +1,9 @@
 //! Připomínky na datum a hodinu. Jsou v databázi, takže přežijí restart počítače.
 
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -26,12 +29,39 @@ pub struct Reminder {
     text: String,
     #[serde(default)]
     opakovat: Repeat,
+    /// Ohlásí se, až uživatel přijde domů, nejdřív ale v den `kdy`.
+    #[serde(default)]
+    doma: bool,
 }
 
 impl Reminder {
     fn at(&self) -> i64 {
         Now::parse(&self.kdy).map_or(0, Now::stamp)
     }
+
+    /// Přišel na ni čas podle hodin?
+    fn is_due(&self, now: Now) -> bool {
+        !self.doma && self.at() <= now.stamp()
+    }
+
+    fn when(&self, now: Now) -> String {
+        if self.doma {
+            homecoming(self.at(), self.opakovat, now)
+        } else {
+            when::describe(self.at(), self.opakovat, now)
+        }
+    }
+}
+
+/// „až přijdete domů“, „zítra, až přijdete domů“
+fn homecoming(from: i64, repeat: Repeat, now: Now) -> String {
+    let day = |at: i64| at.div_euclid(crate::clock::DAY);
+    if repeat == Repeat::Jednou && day(from) <= day(now.stamp()) {
+        return "až přijdete domů".into();
+    }
+    let day = when::describe(from, repeat, now);
+    let day = day.rsplit_once(" v").map_or(day.as_str(), |(day, _)| day);
+    format!("{day}, až přijdete domů")
 }
 
 impl Reminder {
@@ -48,6 +78,8 @@ pub struct Reminders {
     list: Mutex<Vec<Reminder>>,
     /// Naposledy ohlášená, kvůli „odlož to o deset minut“.
     last: Mutex<Option<String>>,
+    /// Příchod domů pozná jen spárovaný telefon.
+    pub has_phone: AtomicBool,
 }
 
 impl Reminders {
@@ -60,12 +92,19 @@ impl Reminders {
             db,
             list: Mutex::new(list),
             last: Mutex::new(None),
+            has_phone: AtomicBool::new(false),
         })
     }
 
-    pub fn add(&self, at: i64, text: &str, repeat: Repeat, now: Now) -> Result<String> {
+    /// S `home` se ohlásí až po příchodu domů, nejdřív ale v den `at`.
+    pub fn add(&self, at: i64, text: &str, repeat: Repeat, home: bool, now: Now) -> Result<String> {
+        let at = if home {
+            at.div_euclid(crate::clock::DAY) * crate::clock::DAY
+        } else {
+            at
+        };
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        ensure!(at > now.stamp(), "ten čas už minul");
+        ensure!(home || at > now.stamp(), "ten čas už minul");
         ensure!(
             text.chars().count() <= MAX_LENGTH,
             "příliš dlouhé, nejvýš {MAX_LENGTH} znaků"
@@ -77,28 +116,76 @@ impl Reminders {
             kdy: Now::from_stamp(at).written(),
             text: text.clone(),
             opakovat: repeat,
+            doma: home,
         });
         next.sort_by_key(Reminder::at);
         self.db.save(TABLE, &next)?;
         *list = next;
-        let when = when::describe(at, repeat, now);
-        Ok(if text.is_empty() {
+        let when = if home {
+            homecoming(at, repeat, now)
+        } else {
+            when::describe(at, repeat, now)
+        };
+        let mut said = if text.is_empty() {
             format!("Připomenu se {when}.")
         } else {
             format!("Připomenu {when}: {text}.")
-        })
+        };
+        if home && !self.has_phone.load(Ordering::Relaxed) {
+            said += " Poznám to ale jen podle telefonu a žádný spárovaný není.";
+        }
+        Ok(said)
+    }
+
+    pub fn waits_for_home(&self) -> bool {
+        self.list.lock().unwrap().iter().any(|r| r.doma)
+    }
+
+    /// Uživatel přišel domů. Vrátí, co se mu má připomenout, a ohlásí to i [`Self::due`].
+    pub fn came_home(&self, now: Now) -> Result<Vec<String>> {
+        let mut list = self.list.lock().unwrap();
+        let (mut said, mut next) = (Vec::new(), Vec::new());
+        for r in list.iter().cloned() {
+            if !r.doma || r.at() > now.stamp() {
+                next.push(r);
+                continue;
+            }
+            said.push(format!("Připomínka: {}.", r.what()));
+            if r.opakovat != Repeat::Jednou {
+                let mut at = r.at();
+                while at <= now.stamp() {
+                    at = when::next(at, r.opakovat);
+                }
+                next.push(Reminder {
+                    kdy: Now::from_stamp(at).written(),
+                    ..r.clone()
+                });
+            }
+            next.push(Reminder {
+                kdy: now.written(),
+                opakovat: Repeat::Jednou,
+                doma: false,
+                ..r
+            });
+        }
+        if !said.is_empty() {
+            next.sort_by_key(Reminder::at);
+            self.db.save(TABLE, &next)?;
+            *list = next;
+        }
+        Ok(said)
     }
 
     /// Co se má právě teď ohlásit, včetně toho, co propadlo při vypnutém počítači.
     pub fn due(&self, now: Now) -> Vec<String> {
         let mut list = self.list.lock().unwrap();
-        if list.iter().all(|r| r.at() > now.stamp()) {
+        if !list.iter().any(|r| r.is_due(now)) {
             return Vec::new();
         }
         let (mut said, mut next) = (Vec::new(), Vec::new());
         for r in list.drain(..) {
             let at = r.at();
-            if at > now.stamp() {
+            if !r.is_due(now) {
                 next.push(r);
                 continue;
             }
@@ -132,10 +219,13 @@ impl Reminders {
     pub fn upcoming(&self, now: Now, days: i64) -> Vec<(i64, String)> {
         let end = now.stamp() + days * crate::clock::DAY;
         let mut all = Vec::new();
-        for r in self.list.lock().unwrap().iter() {
+        for r in self.list.lock().unwrap().iter().filter(|r| !r.doma) {
             let mut at = r.at();
             loop {
-                all.push((at, format!("Připomínka: {}.", r.what())));
+                // Co se má říct právě teď, to už telefon ví nebo se to řekne samo.
+                if at > now.stamp() {
+                    all.push((at, format!("Připomínka: {}.", r.what())));
+                }
                 at = when::next(at, r.opakovat);
                 if r.opakovat == Repeat::Jednou || at > end {
                     break;
@@ -149,7 +239,7 @@ impl Reminders {
     pub fn on(&self, from: i64, to: i64) -> Vec<(i64, String)> {
         let day = crate::clock::DAY;
         let mut all = Vec::new();
-        for r in self.list.lock().unwrap().iter() {
+        for r in self.list.lock().unwrap().iter().filter(|r| !r.doma) {
             let mut at = r.at();
             while at < (to + 1) * day {
                 if at >= from * day {
@@ -174,7 +264,7 @@ impl Reminders {
         let day = now.stamp().div_euclid(crate::clock::DAY);
         let list = self.list.lock().unwrap();
         list.iter()
-            .filter(|r| r.at().div_euclid(crate::clock::DAY) == day)
+            .filter(|r| !r.doma && r.at().div_euclid(crate::clock::DAY) == day)
             .map(|r| format!("v {} {}", Now::from_stamp(r.at()).time(), r.text))
             .collect()
     }
@@ -188,7 +278,7 @@ impl Reminders {
             .iter()
             .take(5)
             .map(|r| {
-                let when = when::describe(r.at(), r.opakovat, now);
+                let when = r.when(now);
                 if r.text.is_empty() {
                     when
                 } else {
@@ -230,7 +320,7 @@ impl Reminders {
                 let gone = next.remove(*one);
                 self.db.save(TABLE, &next)?;
                 *list = next;
-                let when = when::describe(gone.at(), gone.opakovat, now);
+                let when = gone.when(now);
                 Ok(format!("Zrušeno: {when} {}.", gone.text).replace(" .", "."))
             }
             many => {
@@ -250,7 +340,7 @@ impl Reminders {
 
     /// Vrátí dřívější změnu. `false`, když na všechny zrušené mezitím přišel čas.
     pub fn put_back(&self, change: &Change<Reminder>, now: Now) -> Result<bool> {
-        let past = |r: &Reminder| change.is_removed(r) && r.at() <= now.stamp();
+        let past = |r: &Reminder| change.is_removed(r) && r.is_due(now);
         let mut list = self.list.lock().unwrap();
         let mut next = change.undone(&list);
         next.retain(|r| !past(r));
@@ -275,12 +365,82 @@ pub enum Request {
         at: i64,
         text: String,
         repeat: Repeat,
+        /// Až po příchodu domů, nejdřív ale v den `at`.
+        home: bool,
     },
     /// Chybí čas nebo už minul. Odpověď se připojí za `sentence`.
     AskWhen {
         question: &'static str,
         sentence: String,
     },
+}
+
+/// Najde „až přijdu domů“ a vrátí větu bez toho. Den, který je uvnitř, v ní zůstane.
+///
+/// Platí jen příchod uživatele, „až přijde Petr domů“ telefon nepozná.
+pub fn without_homecoming(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let plain: Vec<String> = words.iter().map(|w| normalize(w).concat()).collect();
+    let is = |i: usize, all: &[&str]| plain.get(i).is_some_and(|w| all.contains(&w.as_str()));
+    let verbs = [
+        "prijdu",
+        "prijdem",
+        "prijdeme",
+        "prijedu",
+        "prijedem",
+        "prijedeme",
+        "dorazim",
+        "dorazime",
+        "vratim",
+        "vratime",
+        "budu",
+        "budem",
+        "budeme",
+        "dojdu",
+        "dojdem",
+        "dojdeme",
+        "dojedu",
+        "dojedeme",
+        "dostanu",
+        "dostaneme",
+    ];
+    for start in 0..words.len() {
+        let arrival = is(start, &["po"]) && is(start + 1, &["prichodu", "prijezdu", "navratu"]);
+        if !arrival && !is(start, &["az", "jakmile", "kdiz"]) {
+            continue;
+        }
+        let Some(home) =
+            (start + 1..words.len().min(start + 8)).find(|i| is(*i, &["domu", "doma"]))
+        else {
+            continue;
+        };
+        if !arrival && !(start + 1..home).any(|i| is(i, &verbs)) {
+            continue;
+        }
+        let day = (start + 1..home).filter(|i| {
+            [
+                "dnes", "zitr", "pozitr", "pondel", "uter", "stred", "ctvrt", "patek", "sobot",
+                "nedel",
+            ]
+            .iter()
+            .any(|d| plain[*i].starts_with(d))
+        });
+        // „domů z práce“
+        let end = home + if is(home + 1, &["z", "ze"]) { 3 } else { 1 };
+        let kept = (0..start)
+            .chain(day)
+            .chain(end.min(words.len())..words.len());
+        return Some(kept.map(|i| words[i]).collect::<Vec<_>>().join(" "));
+    }
+    None
+}
+
+/// Odkdy platí připomínka po příchodu domů. Hodina ve větě nic neznamená.
+pub fn home_from(rest: &str, now: Now) -> (i64, Repeat) {
+    match when::find(rest, now, false).0 {
+        Found::At(When { at, repeat }) => (at, repeat),
+        Found::Nothing | Found::Past => (now.stamp(), Repeat::Jednou),
+    }
 }
 
 /// Pozná žádost o připomenutí („připomeň mi zítra v osm zavolat mámě“).
@@ -313,6 +473,8 @@ pub fn request(text: &str, last: Option<String>, now: Now) -> Option<Request> {
     } else {
         text
     };
+    let at_home = without_homecoming(text);
+    let text = at_home.as_deref().unwrap_or(text);
     let (found, rest) = when::find(text, now, alarm);
     // Před žádostí smí být jen čas a zdvořilost, jinak je to jiná věta.
     let plain: Vec<String> = rest.iter().map(|w| normalize(w).concat()).collect();
@@ -421,16 +583,27 @@ pub fn request(text: &str, last: Option<String>, now: Now) -> Option<Request> {
         };
         Some(Request::AskWhen { question, sentence })
     };
+    if at_home.is_some() {
+        let (at, repeat) = home_from(text, now);
+        return Some(Request::Set {
+            at,
+            text: what,
+            repeat,
+            home: true,
+        });
+    }
     match found {
         Found::At(When { at, repeat }) => Some(Request::Set {
             at,
             text: what,
             repeat,
+            home: false,
         }),
         Found::Nothing if postpone => Some(Request::Set {
             at: now.stamp() + 600,
             text: what,
             repeat: Repeat::Jednou,
+            home: false,
         }),
         Found::Past => ask("Ten čas už minul. Na kdy to má být?"),
         // „Připomeň mi, kdo napsal Babičku“ je otázka na znalosti.
@@ -447,8 +620,17 @@ mod tests {
 
     fn ask(text: &str) -> String {
         match request(text, Some("vypnout troubu".into()), now()) {
-            Some(Request::Set { at, text, repeat }) => {
-                format!("{} | {text}", when::describe(at, repeat, now()))
+            Some(Request::Set {
+                at,
+                text,
+                repeat,
+                home,
+            }) => {
+                let when = match home {
+                    true => homecoming(at, repeat, now()),
+                    false => when::describe(at, repeat, now()),
+                };
+                format!("{when} | {text}")
             }
             Some(Request::AskWhen { .. }) => "kdy?".into(),
             None => "-".into(),
@@ -456,11 +638,99 @@ mod tests {
     }
 
     #[test]
+    fn arrival_home_is_understood() {
+        for (said, expected) in [
+            (
+                "Připomeň mi, až přijdu domů, vyndat prádlo.",
+                "až přijdete domů | vyndat prádlo",
+            ),
+            (
+                "Až dorazím domů, připomeň mi zavolat mámě.",
+                "až přijdete domů | zavolat mámě",
+            ),
+            (
+                "připomeň mi zalít kytky, až se vrátím z práce domů",
+                "až přijdete domů | zalít kytky",
+            ),
+            (
+                "připomeň mi zalít kytky až přijedu domů z práce",
+                "až přijdete domů | zalít kytky",
+            ),
+            (
+                "Připomeň mi po příchodu domů, že mám nakrmit kočku",
+                "až přijdete domů | nakrmit kočku",
+            ),
+            (
+                "připomeň mi až budu doma nabít kolo",
+                "až přijdete domů | nabít kolo",
+            ),
+            (
+                "připomeň mi až zítra přijdu domů vynést koš",
+                "zítra, až přijdete domů | vynést koš",
+            ),
+            (
+                "připomeň mi každý den až přijdu domů vitamíny",
+                "každý den, až přijdete domů | vitamíny",
+            ),
+            (
+                "odlož to až přijdu domů",
+                "až přijdete domů | vypnout troubu",
+            ),
+            ("připomeň mi, až budu doma", "až přijdete domů | "),
+            // Příchod někoho jiného telefon nepozná.
+            ("Připomeň mi, až přijde Petr domů, klíče", "kdy?"),
+            ("Až přijdu domů, zapni hudbu", "-"),
+            (
+                "Připomeň mi zítra v osm, že budu doma sám",
+                "zítra v 8:00 | budu doma sám",
+            ),
+        ] {
+            assert_eq!(ask(said), expected, "{said}");
+        }
+    }
+
+    #[test]
+    fn home_reminder_waits_for_arrival() {
+        let reminders = Reminders::open(Db::in_memory(Store::in_memory())).unwrap();
+        let now = now();
+        let add = |days: i64, text: &str, repeat| {
+            let at = now.stamp() + days * crate::clock::DAY;
+            reminders.add(at, text, repeat, true, now).unwrap()
+        };
+        assert!(add(0, "koš", Repeat::Jednou).contains("žádný spárovaný není"));
+        reminders.has_phone.store(true, Ordering::Relaxed);
+        assert_eq!(
+            add(1, "kolo", Repeat::Jednou),
+            "Připomenu zítra, až přijdete domů: kolo."
+        );
+        add(0, "vitamíny", Repeat::Denne);
+        // Podle hodin se neohlásí nikdy a do plánu telefonu nepatří.
+        assert!(reminders.due(now).is_empty() && reminders.upcoming(now, 7).is_empty());
+        assert!(reminders.today(now).is_empty() && reminders.waits_for_home());
+        let said = reminders.came_home(now).unwrap();
+        assert_eq!(said, ["Připomínka: koš.", "Připomínka: vitamíny."]);
+        assert_eq!(reminders.due(now), said);
+        assert!(reminders.due(now).is_empty() && reminders.came_home(now).unwrap().is_empty());
+        let tomorrow = Now::from_stamp(now.stamp() + crate::clock::DAY);
+        assert_eq!(reminders.came_home(tomorrow).unwrap().len(), 2);
+        assert_eq!(reminders.due(tomorrow).len(), 2);
+        assert!(
+            reminders
+                .cancel("vitamíny", tomorrow)
+                .unwrap()
+                .contains("každý den, až přijdete")
+        );
+        assert!(!reminders.waits_for_home());
+    }
+
+    #[test]
     fn phone_gets_a_week_of_repeated_reminders() {
         let reminders = Reminders::open(Db::in_memory(Store::in_memory())).unwrap();
         let start = now().stamp();
         let add = |after: i64, text: &str, repeat| {
-            reminders.add(start + after, text, repeat, now()).unwrap();
+            reminders
+                .add(start + after, text, repeat, false, now())
+                .unwrap();
         };
         add(3600, "léky.", Repeat::Denne);
         add(30 * crate::clock::DAY, "", Repeat::Jednou);
@@ -533,12 +803,22 @@ mod tests {
             at("2026-12-23 11:00").stamp(),
             "zubař",
             Repeat::Jednou,
+            false,
             now(),
         )
         .unwrap();
-        r.add(at("2026-12-23 12:00").stamp(), "léky", Repeat::Denne, now())
-            .unwrap();
-        assert!(r.add(now().stamp(), "x", Repeat::Jednou, now()).is_err());
+        r.add(
+            at("2026-12-23 12:00").stamp(),
+            "léky",
+            Repeat::Denne,
+            false,
+            now(),
+        )
+        .unwrap();
+        assert!(
+            r.add(now().stamp(), "x", Repeat::Jednou, false, now())
+                .is_err()
+        );
         assert!(r.due(now()).is_empty());
 
         let r = Reminders::open(db.clone()).unwrap();
@@ -560,7 +840,7 @@ mod tests {
         assert!(r.cancel("", now()).is_err());
         let tomorrow = now().stamp() + 86_400;
         for text in ["objednat zubaře", "zavolat mámě"] {
-            r.add(tomorrow, text, Repeat::Jednou, now()).unwrap();
+            r.add(tomorrow, text, Repeat::Jednou, false, now()).unwrap();
         }
         assert!(r.cancel("", now()).unwrap_err().to_string().contains("víc"));
         assert!(r.cancel("auto", now()).is_err());

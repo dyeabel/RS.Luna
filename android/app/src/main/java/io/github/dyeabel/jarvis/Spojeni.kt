@@ -9,13 +9,23 @@ import java.net.URL
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
+import kotlin.concurrent.thread
 
 /** Luna požadavek odmítla. */
 class Odmitnuto(val stav: Int, duvod: String) : IOException(duvod)
+
+/** Žádnou cestou se spojit nedalo, takže počítač určitě nic nedostal. */
+class Nedostupna(proc: Throwable?) : IOException(proc?.message ?: "počítač není v síti", proc)
+
+/** O kolik dřív smí začít lepší cesta, než se k ní přidá další. */
+private const val NASKOK_MS = 250L
 
 /** Spárovaný počítač. */
 data class Pocitac(
@@ -87,6 +97,10 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
         }
     }
 
+    /** Kudy se jde k počítači jen z domácí sítě. Holé jméno by mohlo vést i přes VPN. */
+    private val domaci = listOf(doma) +
+        listOfNotNull(pocitac.jmeno.takeIf { it.isNotEmpty() }?.let { Misto("$it.local", pocitac.port) })
+
     @Volatile
     private var funguje = doma
 
@@ -105,47 +119,68 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
         telo: ByteArray? = null,
         typ: String = "application/json",
         cekat: Int = 60_000,
+        jenDoma: Boolean = false,
     ): HttpURLConnection {
-        var chyba: IOException? = null
-        // Doma se počítač ozve hned. Když ne, nemá smysl zdržovat cestu, která vede odjinud.
-        val dalsiCesta = venku.isNotEmpty() || tunel.isNotEmpty()
-        for (misto in listOf(funguje) + (mista - funguje)) {
-            val spojeni = URL("https", misto.adresa, misto.port, cesta).openConnection() as HttpsURLConnection
-            try {
-                spojeni.sslSocketFactory = tls
-                spojeni.hostnameVerifier = overeni
-                spojeni.connectTimeout = if (misto == doma && dalsiCesta) 1_500 else 4_000
-                spojeni.readTimeout = cekat
-                spojeni.useCaches = false
-                if (pocitac.klic.isNotEmpty()) {
-                    spojeni.setRequestProperty("Authorization", "Bearer ${pocitac.klic}")
-                }
-                if (otviratTady()) spojeni.setRequestProperty("X-Otevirat", "telefon")
+        val kudy = if (jenDoma) domaci else listOf(funguje) + (mista - funguje)
+        val (misto, spojeni) = pripoj(kudy) {
+            val spojeni = URL("https", it.adresa, it.port, cesta).openConnection() as HttpsURLConnection
+            spojeni.apply {
+                sslSocketFactory = tls
+                hostnameVerifier = overeni
+                connectTimeout = 4_000
+                readTimeout = cekat
+                useCaches = false
+                if (pocitac.klic.isNotEmpty()) setRequestProperty("Authorization", "Bearer ${pocitac.klic}")
+                if (otviratTady()) setRequestProperty("X-Otevirat", "telefon")
                 if (telo != null) {
-                    spojeni.requestMethod = "POST"
-                    spojeni.doOutput = true
-                    spojeni.setRequestProperty("Content-Type", typ)
-                    spojeni.setFixedLengthStreamingMode(telo.size)
+                    requestMethod = "POST"
+                    doOutput = true
+                    setRequestProperty("Content-Type", typ)
+                    setFixedLengthStreamingMode(telo.size)
                 }
-                // Dokud se nepošle tělo, smí se zkusit další adresa. Potom by se povel
-                // mohl provést dvakrát.
-                spojeni.connect()
-            } catch (e: IOException) {
-                spojeni.disconnect()
-                chyba = e
-                continue
             }
-            funguje = misto
-            telo?.let { data -> spojeni.outputStream.use { it.write(data) } }
-            val stav = spojeni.responseCode
-            if (stav !in 200..299) {
-                val duvod = spojeni.errorStream?.use { it.readBytes().decodeToString() }.orEmpty()
-                spojeni.disconnect()
-                throw Odmitnuto(stav, runCatching { JSONObject(duvod).getString("chyba") }.getOrDefault("chyba $stav"))
-            }
-            return spojeni
         }
-        throw chyba ?: IOException("počítač není v síti")
+        if (!jenDoma) funguje = misto
+        telo?.let { data -> spojeni.outputStream.use { it.write(data) } }
+        val stav = spojeni.responseCode
+        if (stav !in 200..299) {
+            val duvod = spojeni.errorStream?.use { it.readBytes().decodeToString() }.orEmpty()
+            spojeni.disconnect()
+            throw Odmitnuto(stav, runCatching { JSONObject(duvod).getString("chyba") }.getOrDefault("chyba $stav"))
+        }
+        return spojeni
+    }
+
+    /**
+     * Začne nejlepší cestou, a když se hned neozve, přidá k ní další. Kdo se spojí první, vyhrál.
+     *
+     * Tělo se tu ještě neposílá, jinak by se povel mohl provést dvakrát.
+     */
+    private fun pripoj(kudy: List<Misto>, otevri: (Misto) -> HttpsURLConnection): Pair<Misto, HttpsURLConnection> {
+        val cekaji = ArrayDeque(kudy)
+        val vysledky = LinkedBlockingQueue<Result<Pair<Misto, HttpsURLConnection>>>()
+        val rozhodnuto = AtomicBoolean()
+        var bezi = 0
+        var chyba: Throwable? = null
+        while (true) {
+            val misto = cekaji.removeFirstOrNull()
+            if (misto != null) {
+                bezi++
+                thread(name = "spojeni") {
+                    val spojeni = otevri(misto)
+                    val vysledek = runCatching { spojeni.connect() }.map { misto to spojeni }
+                    val pozde = vysledek.isSuccess && !rozhodnuto.compareAndSet(false, true)
+                    if (pozde || vysledek.isFailure) spojeni.disconnect()
+                    if (!pozde) vysledky.add(vysledek)
+                }
+            } else if (bezi == 0) {
+                throw Nedostupna(chyba)
+            }
+            val vysledek = if (cekaji.isEmpty()) vysledky.take() else vysledky.poll(NASKOK_MS, TimeUnit.MILLISECONDS)
+            if (vysledek == null) continue
+            bezi--
+            vysledek.onSuccess { return it }.onFailure { chyba = it }
+        }
     }
 
     /** Zvuk jedné věty a kolik vět má celá zpráva. */
@@ -164,6 +199,8 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
         posli(cesta, telo, typ)
     } catch (e: Odmitnuto) {
         throw if (e.stav == 404) stary() else e
+    } catch (e: Nedostupna) {
+        throw e
     } catch (e: IOException) {
         // Velké tělo starší Luna nedočte a spojení zavře dřív, než jde přečíst odpověď.
         val stav = runCatching { zavolej(cesta).disconnect() }.exceptionOrNull() as? Odmitnuto
@@ -183,6 +220,23 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
 
     /** Připomínky a časovače, které má telefon ohlásit sám. */
     fun plan() = JSONObject(data(zavolej("/plan", cekat = 10_000)).decodeToString())
+
+    /** Je telefon v domácí síti s počítačem? */
+    fun jeDoma() = try {
+        zavolej("/plan", cekat = 10_000, jenDoma = true).disconnect()
+        true
+    } catch (_: Odmitnuto) {
+        true
+    } catch (_: IOException) {
+        false
+    }
+
+    /** Ohlásí příchod domů a vrátí, co se má připomenout. */
+    fun prichod(): List<String> {
+        val odpoved = data(zavolej("/doma", "{}".toByteArray(), jenDoma = true)).decodeToString()
+        val pripominky = JSONObject(odpoved).getJSONArray("pripominky")
+        return List(pripominky.length()) { pripominky.getString(it) }
+    }
 
     /** Úkoly, návyky, projekty a čas. */
     fun ukoly(): JSONObject = try {

@@ -5,6 +5,7 @@ druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, fronta, vety,
 mluvit, hovor, pripominky, restart, odebrani, prilohy, otevirani, format.
 """
 import atexit
+import contextlib
 import base64
 import hashlib
 import http.server
@@ -13,6 +14,7 @@ import pathlib
 import queue
 import re
 import shutil
+import socket
 import ssl
 import struct
 import subprocess
@@ -36,7 +38,10 @@ zmena = threading.Condition()
 cislo = 1000
 # Kolik vět má zpráva a které zprávy umí Luna namluvit jen celé.
 vet, stary_luna = {}, set()
-plan = {"typ": "plan", "polozky": []}
+plan = {"typ": "plan", "polozky": [], "doma": False}
+# Co se má připomenout po příchodu domů.
+doma = []
+otevrene = set()
 plati, neumi_prilohy, neumi_ukoly = True, False, False
 # Co Luna slyšela v další nahrávce. Prázdné = nic.
 slysela = []
@@ -76,6 +81,10 @@ def rekni(typ, **dalsi):
 class Luna(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def setup(self):
+        super().setup()
+        otevrene.add(self.connection)
+
     def log_message(self, *_):
         pass
 
@@ -111,6 +120,8 @@ class Luna(http.server.BaseHTTPRequestHandler):
                       soubory=[s["jmeno"] for s in zadost["soubory"]])
             if self.path == "/ukoly":
                 return self.zmen_ukoly(json.loads(telo))
+            if self.path == "/doma":
+                return self.odpovez(200, json.dumps({"pripominky": doma}).encode())
             if self.path == "/prepis":
                 return self.odpovez(200, '{"text":"co tam píšou"}'.encode())
             if self.path == "/nahravka":
@@ -134,6 +145,7 @@ class Luna(http.server.BaseHTTPRequestHandler):
             return self.odpovez(200, json.dumps(plan).encode())
         if self.path == "/ukoly":
             return self.odpovez(404) if neumi_ukoly else self.odpovez(200, json.dumps(ukoly).encode())
+        prislo.put((self.path, b""))
         od = int(self.path.split("od=")[1])
         self.send_response(200)
         if venku is not None:
@@ -284,7 +296,7 @@ def posun(kam):
 def sparuj():
     adb("shell", "pm", "clear", BALIK)
     zpravy.clear()
-    plan["polozky"] = []
+    plan["polozky"], plan["doma"] = [], False
     spust("--es", "kod", pozvanka(otisk))
     najdi("Připojeno")
 
@@ -1012,7 +1024,12 @@ def mimo_domov():
     server.shutdown()
     server.server_close()
     druhy = otevri(PORT + 1)
+    while not prislo.empty():
+        prislo.get()
     spust()
+    od = time.time()
+    dostal("/zpravy")
+    print(f"připojení bez domácí adresy {time.time() - od:.1f} s po startu")
     najdi("Připojeno")
     tukni("Nastavení")
     najdi("Vzhled")
@@ -1025,7 +1042,113 @@ def mimo_domov():
     print("OK z internetu")
 
 
-CASTI = {"venku": mimo_domov, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "format": format, "plan": planovani, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
+def zavri():
+    """Počítač zmizí ze sítě i s otevřenými spojeními."""
+    server.shutdown()
+    server.server_close()
+    for spojeni in otevrene:
+        with contextlib.suppress(OSError):
+            spojeni.shutdown(socket.SHUT_RDWR)
+    otevrene.clear()
+
+
+def napis(text):
+    tukni("Napište Luně")
+    adb("shell", "input", "text", text)
+    tukni("Poslat")
+
+
+def cekani():
+    """Bez spojení zpráva počká. Čerstvá odejde sama, o staré rozhodne uživatel."""
+    global server
+    sparuj()
+    adb("shell", "pm", "grant", BALIK, "android.permission.POST_NOTIFICATIONS")
+    zavri()
+    najdi("Hledám Lunu")
+    napis("prvni")
+    najdi("Odejde, až se Luna ozve")
+    assert najdi("Napište Luně").get("text") == "Napište Luně"
+    adb("shell", "input", "keyevent", "BACK")
+    snimek("22-ceka")
+    napis("druha")
+    pockej(lambda: sum("Odejde" in u.get("text", "") for u in okno()) == 2, 10, "druhá čekající zpráva")
+    tukni("Zahodit čekající zprávu")
+    pockej(lambda: sum("Odejde" in u.get("text", "") for u in okno()) == 1, 10, "zahozená zpráva")
+    server = otevri(PORT)
+    assert json.loads(dostal("/rekni"))["text"] == "druha"
+    pockej(lambda: not any("Odejde" in u.get("text", "") for u in okno()), 10, "prázdná fronta")
+    print("OK čerstvá zpráva odešla sama")
+
+    # Zavřená aplikace: doručí ji systém.
+    zavri()
+    najdi("Hledám Lunu")
+    napis("treti")
+    najdi("Odejde, až se Luna ozve")
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(1)
+    adb("shell", "am", "kill", BALIK)
+    server = otevri(PORT)
+    while not prislo.empty():
+        prislo.get()
+    adb("shell", "cmd", "jobscheduler", "run", "-f", BALIK, "2")
+    assert json.loads(dostal("/rekni"))["text"] == "treti"
+    print("OK doručení se zavřenou aplikací")
+
+    # Hodinu stará zpráva sama neodejde.
+    spust()
+    najdi("Připojeno")
+    zavri()
+    najdi("Hledám Lunu")
+    napis("ctvrta")
+    najdi("Odejde, až se Luna ozve")
+    # Vynucené zastavení by zrušilo i naplánované doručení.
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(1)
+    adb("shell", "am", "kill", BALIK)
+    adb("shell", f"run-as {BALIK} sh -c 'cd files/fronta; for f in *; do mv $f 1700000000000.${{f##*.}}; done'")
+    server = otevri(PORT)
+    adb("shell", "cmd", "jobscheduler", "run", "-f", BALIK, "2")
+    pockej(lambda: "čeká už dlouho" in oznameni(), 15, "oznámení o staré zprávě")
+    spust()
+    najdi("ještě to platí?")
+    snimek("23-stara")
+    while not prislo.empty():
+        assert prislo.get()[0] != "/rekni"
+    tukni("Poslat čekající zprávu")
+    assert json.loads(dostal("/rekni"))["text"] == "ctvrta"
+    pockej(lambda: not any("platí?" in u.get("text", "") for u in okno()), 10, "prázdná fronta")
+    print("OK o staré zprávě rozhodne uživatel")
+
+
+def domu():
+    """Na příchod domů telefon upozorní, až když byl předtím na jiné síti."""
+    sparuj()
+    adb("shell", "pm", "grant", BALIK, "android.permission.POST_NOTIFICATIONS")
+    doma[:] = ["Připomínka: vynést koš."]
+    plan["doma"] = True
+    with zmena:
+        zpravy.append({"id": 0, **plan})
+        zmena.notify_all()
+    pockej(lambda: ulozeno().get("cekaDoma") == "true", 10, "hlídání příchodu")
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    time.sleep(5)
+    assert "vynést koš" not in oznameni()
+    try:
+        adb("shell", "svc", "wifi", "disable")
+        pockej(lambda: int(ulozeno().get("prycOd", 0)) > 0, 40, "odchod z domova")
+        print("OK odchod poznala změna sítě")
+        time.sleep(6)
+        assert "vynést koš" not in oznameni()
+    finally:
+        adb("shell", "svc", "wifi", "enable")
+    pockej(lambda: "vynést koš" in oznameni(), 60, "připomínka po příchodu")
+    assert int(ulozeno().get("prycOd", 0)) == 0
+    dostal("/doma")
+    doma.clear()
+    print("OK příchod domů")
+
+
+CASTI = {"venku": mimo_domov, "cekani": cekani, "domu": domu, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "format": format, "plan": planovani, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

@@ -110,7 +110,12 @@ impl Assistant {
                 tokio::task::spawn_blocking(move || tools.check_focus());
             }
             if let Some(upcoming) = self.tools.upcoming() {
-                self.phones.plan(&upcoming);
+                let reminders = &self.tools.reminders;
+                self.phones.plan(&upcoming, reminders.waits_for_home());
+                let has_phone = !self.phones.list().is_empty();
+                reminders
+                    .has_phone
+                    .store(has_phone, std::sync::atomic::Ordering::Relaxed);
             }
             // Chyba počká, až bude na obrazovce místo.
             if self.waiting.is_none()

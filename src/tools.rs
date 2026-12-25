@@ -309,6 +309,8 @@ pub enum Action {
         at: i64,
         text: String,
         repeat: Repeat,
+        /// Až uživatel přijde domů, nejdřív ale v den `at`.
+        home: bool,
     },
     SpeakReminders,
     CancelReminder(String),

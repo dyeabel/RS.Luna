@@ -24,6 +24,7 @@ use crate::{
     clock::Now,
     feed::{Entry, Feed, Kind, Question},
     games::Games,
+    handoffs::{self, Advice},
     hud::{Hud, State},
     icons::{self, Icon},
     keys::key_name,
@@ -282,6 +283,8 @@ struct App {
     told_hidden: bool,
     proton: ProtonDraft,
     plan: planning::Plan,
+    /// Co dostal Claude a kdy se to počítalo.
+    handed: Option<(Instant, Option<handoffs::Overview>)>,
 }
 
 impl App {
@@ -304,6 +307,7 @@ impl App {
             key_shown: false,
             told_hidden: false,
             proton: ProtonDraft::default(),
+            handed: None,
         }
     }
 
@@ -1143,13 +1147,84 @@ impl App {
                 });
             }
         }
-        let share = report.by_claude * 100 / report.count;
-        ui.label(dim(format!(
-            "Za poslední týden dostal Claude {share} % z posledních {} vět.",
-            report.count
-        )));
-        for (why, n) in &report.reasons {
-            ui.label(dim(format!("{n}× {why}")));
+    }
+
+    /// Co dostává Claude a co z toho by šlo vyřídit na počítači.
+    fn handoffs(&mut self, ui: &mut Ui) {
+        let dim = |text: String| RichText::new(text).color(DIM);
+        if self
+            .handed
+            .as_ref()
+            .is_none_or(|(at, _)| at.elapsed() > Duration::from_secs(30))
+        {
+            let db = &self.parts.tools.db;
+            let all = handoffs::overview(db, Now::local(), handoffs::WEEKS);
+            self.handed = Some((Instant::now(), all.ok()));
+        }
+        let Some((_, Some(all))) = &self.handed else {
+            ui.label(dim("Záznam nejde přečíst.".into()));
+            return;
+        };
+        if all.sentences == 0 {
+            ui.label(dim("Za poslední měsíc tu nic není.".into()));
+            return;
+        }
+        if all.total == 0 {
+            ui.label("Za poslední měsíc jsem si se vším poradila sama.");
+            return;
+        }
+        ui.label(format!(
+            "Za poslední měsíc dostal Claude {} z {} vět.",
+            all.total, all.sentences
+        ));
+        let names = [
+            "před 3 týdny",
+            "před 2 týdny",
+            "minulý týden",
+            "tento týden",
+        ];
+        for (name, share) in names.iter().zip(&all.weeks) {
+            let Some(share) = share else { continue };
+            row(ui, name, "", |ui| {
+                ui.label(format!("{share} %"));
+                ui.add(
+                    ProgressBar::new(*share as f32 / 100.0)
+                        .fill(ACCENT)
+                        .desired_width(130.0)
+                        .desired_height(8.0),
+                );
+            });
+        }
+        let mut teach = None;
+        for reason in all.reasons.iter().take(6) {
+            ui.add_space(6.0);
+            ui.label(RichText::new(format!("{}× {}", reason.count, reason.why)).strong());
+            let advice = handoffs::advice(&reason.why);
+            for (text, n) in &reason.examples {
+                ui.horizontal_wrapped(|ui| {
+                    let times = if *n > 1 {
+                        format!(" ({n}×)")
+                    } else {
+                        String::new()
+                    };
+                    ui.label(dim(format!("„{}“{times}", handoffs::short(text))));
+                    if advice == Some(Advice::Teach) && ui.small_button("Naučit").clicked() {
+                        teach = Some(handoffs::lesson(text));
+                    }
+                });
+            }
+            match advice {
+                Some(Advice::Note(note)) => _ = ui.label(dim(note.into())),
+                Some(Advice::Teach) => {
+                    ui.label(dim("Naučený povel příště vyřídím sama a hned.".into()));
+                }
+                None => {}
+            }
+        }
+        if let Some(start) = teach {
+            self.text = start;
+            self.tab = Tab::Talk;
+            self.focus = true;
         }
     }
 
@@ -1198,6 +1273,7 @@ impl App {
                         .color(DIM),
                     );
                 });
+                card(ui, icons::CLAUDE, "Co jde ke Claudovi a proč", |ui| self.handoffs(ui));
                 card(ui, icons::SPEED, "Jak rychle odpovídám", |ui| self.pace(ui));
                 card(ui, icons::WEEK, "Poslední týden", |ui| {
                     if ui.button("Říct týdenní souhrn").clicked() {
@@ -2135,6 +2211,35 @@ pub mod tests {
         };
         parts.tools.db.save(reflection::REPORTS, &[lesson]).unwrap();
         parts.spending.add(4.2);
+        for (days, why, said) in [
+            (
+                0,
+                "potřebuje internet nebo víc kroků",
+                "Jaké jsou dnes zprávy?",
+            ),
+            (
+                1,
+                "potřebuje internet nebo víc kroků",
+                "Kdo vyhrál včerejší zápas?",
+            ),
+            (2, "nejasný povel", "Hoď mi to vedle"),
+            (3, "nejasný povel", "Hoď mi to vedle."),
+            (9, "nejasný povel", "Udělej to jako minule"),
+            (10, "přál jste si to", "Naplánuj mi cestu do Itálie"),
+            (
+                17,
+                "dlouhá odpověď",
+                "Vysvětli mi podrobně, jak funguje tepelné čerpadlo",
+            ),
+        ] {
+            let at = Now::local().stamp() - days * crate::clock::DAY;
+            parts.tools.db.record_at(at, "uživatel", said);
+            parts.tools.db.record_at(at, "uživatel", "zesil");
+            parts
+                .tools
+                .db
+                .record_at(at, crate::db::HANDOFF, &format!("{why}: {said}"));
+        }
         planning::sample(&parts.tools);
         for (kdo, mysleni) in [
             (Who::Pevne, 5),
@@ -2212,7 +2317,7 @@ pub mod tests {
             }
             // Celý přehled i s kartami pod okrajem.
             let size = |height| ViewportCommand::InnerSize(egui::vec2(920.0, height));
-            ctx.send_viewport_cmd(size(2700.0));
+            ctx.send_viewport_cmd(size(3200.0));
             *remote.wanted.lock().unwrap() = Some(Tab::Overview);
             shot("prehled-cely");
             ctx.send_viewport_cmd(size(680.0));

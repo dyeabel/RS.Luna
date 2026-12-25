@@ -137,6 +137,8 @@ pub struct Settings {
     pub mistni_model_soubor: String,
     pub mistni_model_obraz: String,
     pub mistni_model_maly: String,
+    pub mistni_model_vyvoj: String,
+    pub vyvoj_slozka: String,
     pub mistni_model_uvolnit_po: u16,
     pub mistni_model_ve_hre: bool,
     pub herni_povely: bool,
@@ -192,6 +194,8 @@ impl Default for Settings {
             mistni_model_soubor: String::new(),
             mistni_model_obraz: String::new(),
             mistni_model_maly: String::new(),
+            mistni_model_vyvoj: String::new(),
+            vyvoj_slozka: String::new(),
             mistni_model_uvolnit_po: 10,
             mistni_model_ve_hre: false,
             herni_povely: true,
@@ -372,6 +376,10 @@ mistni_model_soubor = {}
 mistni_model_obraz = {}
 # Menší model (.gguf) na dobu, kdy se větší do paměti karty nevejde, prázdné = bez něj
 mistni_model_maly = {}
+# Model na programování. Načte se místo běžného, jen když se ptáte na vývoj, prázdné = běžný
+mistni_model_vyvoj = {}
+# Složka s vašimi projekty, ze které Luna smí číst kód. Nic v ní nemění
+vyvoj_slozka = {}
 # Po kolika minutách nečinnosti uvolnit paměť karty, 0 = nikdy
 mistni_model_uvolnit_po = {}
 # Používat model i při hře s profilem nebo čemkoli na celé obrazovce
@@ -435,6 +443,8 @@ pst_sirsi = {}
             text(&self.mistni_model_soubor),
             text(&self.mistni_model_obraz),
             text(&self.mistni_model_maly),
+            text(&self.mistni_model_vyvoj),
+            text(&self.vyvoj_slozka),
             self.mistni_model_uvolnit_po,
             self.mistni_model_ve_hre,
             self.herni_povely,

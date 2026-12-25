@@ -469,14 +469,14 @@ fn date_of(words: &str, now: Now) -> Option<i64> {
         .enumerate()
         .map(|(i, w)| {
             let weekday = match normalize(w).first().map(String::as_str) {
-                Some("pondeli") => "pondělí",
-                Some("uteri" | "uterka" | "uterku") => "úterý",
+                Some("pondeli" | "pondelka" | "pondelku" | "pondelek") => "pondělí",
+                Some("uteri" | "uterka" | "uterku" | "uterek") => "úterý",
                 Some("stredi" | "stredu") => "středu",
                 Some("ctvrtka" | "ctvrtku" | "ctvrtek") => "čtvrtek",
                 Some("patku" | "patek") => "pátek",
                 Some("soboti" | "sobotu") => "sobotu",
                 Some("nedele" | "nedeli") => "neděli",
-                Some("dneska" | "dneška") if until => return "dnes".into(),
+                Some("dneska") if until => return "dnes".into(),
                 Some("zitrka" | "zitrejska") => return "zítra".into(),
                 _ => return w.to_string(),
             };
@@ -769,6 +769,25 @@ mod tests {
 
     fn day(text: &str) -> i64 {
         today(Now::parse(&format!("{text} 00:00")).unwrap())
+    }
+
+    #[test]
+    fn every_day_of_the_week_can_be_a_deadline() {
+        let now = Now::parse("2026-12-20 12:00").unwrap();
+        for (said, due) in [
+            ("do pondělka", "2026-12-21"),
+            ("do pondělí", "2026-12-21"),
+            ("do úterka", "2026-12-22"),
+            ("do úterý", "2026-12-22"),
+            ("do středy", "2026-12-23"),
+            ("do čtvrtka", "2026-12-24"),
+            ("do pátku", "2026-12-25"),
+            ("do soboty", "2026-12-26"),
+        ] {
+            let read = read(&format!("zaplatit nájem {said}"), now);
+            assert_eq!(read.text, "zaplatit nájem", "{said}");
+            assert_eq!(read.due, Some(day(due)), "{said}");
+        }
     }
 
     #[test]

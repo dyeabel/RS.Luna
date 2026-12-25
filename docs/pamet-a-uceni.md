@@ -78,7 +78,8 @@ počítač. Neběží ve hře a v anonymním režimu. Když je karta plná, zkus
 ## Týdenní souhrn
 
 Na „týdenní souhrn“ Luna řekne, kolik vět vyřídila a kolik z nich bez Clauda, kolik Claude
-stál, co se nejčastěji nepovedlo a co se naučila. Čísla počítá program ze záznamu, hlavní témata
+stál, co se nejčastěji nepovedlo a co se naučila. Když používáte Plán, přidá hotové úkoly,
+zpoždění, naměřený čas a návyky. Čísla počítá program ze záznamu, hlavní témata
 shrne místní model. Claude z toho nedostane nic. První ráno v novém týdnu ho Luna sama nabídne.
 
 Útrata se po dnech počítá až od verze z 24. 12. 2026, do té doby Luna dodá, od kdy ji zná.

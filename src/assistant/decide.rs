@@ -83,6 +83,9 @@ pub(super) async fn decide(
     if let Some(source) = sight::wanted(text) {
         return on_picture(router, tools, text, Some(source)).await;
     }
+    if crate::dev::is_about(said, &talk.history) {
+        return develop(router, tools, said, talk).await;
+    }
     if let Some((job, found)) = text_job(tools, text, talk.history.is_empty()).await {
         return on_text(router, tools, text, job, found).await;
     }
@@ -141,6 +144,34 @@ pub(super) async fn decide(
         }
         Verdict::Claude(why) => Err(why),
     }
+}
+
+/// Otázka z programování, případně i s kódem z projektu nebo ze schránky.
+async fn develop(
+    router: &Router,
+    tools: &Arc<Tools>,
+    asked: &str,
+    talk: &Talk,
+) -> Result<Vec<Event>, &'static str> {
+    if !router.is_enabled() {
+        return Err("místní model je vypnutý");
+    }
+    let (device, question) = (Arc::clone(tools), asked.to_string());
+    let found = tokio::task::spawn_blocking(move || crate::dev::material(&device, &question));
+    let code = match found.await {
+        Ok(Ok(code)) => code,
+        Ok(Err(e)) => return Ok(vec![Event::Local(Local::Say(format!("Nejde to: {e:#}.")))]),
+        Err(_) => return Err("kód se nepodařilo přečíst"),
+    };
+    let text = code.as_ref().map(|c| format!("{}\n{}", c.from, c.text));
+    let Some(answer) = router.develop(asked, text.as_deref(), talk).await else {
+        return Err("místní model na vývoj neodpověděl");
+    };
+    Ok(vec![Event::Developed {
+        said: crate::dev::aloud(&answer),
+        text: answer,
+        from: code.map(|c| c.from),
+    }])
 }
 
 /// „Co vidíš?“, „co je na tom obrázku?“, bez `source` „co je v terminálu?“ Obsah počítač

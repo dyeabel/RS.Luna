@@ -1483,3 +1483,27 @@ async fn answer_is_carried_to_the_claude_app() {
         "{done}"
     );
 }
+
+#[tokio::test]
+async fn code_is_answered_locally_and_stays_private() {
+    let answer = "Stačí sečíst obě čísla.\n\n```python\ndef secti(a, b):\n    return a + b\n```";
+    let s = start_with("vyvoj", Some(answer));
+    s.say("Napiš v Pythonu funkci, která sečte dvě čísla");
+    s.wait_for_shown("Zbytek máte v okně.").await;
+    let shown = s
+        .feed
+        .entries()
+        .iter()
+        .map(|e| e.text.clone())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(shown.contains("def secti"), "{shown}");
+    assert_eq!(s.api.requests().len(), 0);
+
+    // Kód ze schránky se ke Claudovi nedostane ani s další otázkou.
+    s.tools.copy("fn tajna_funkce() {}").unwrap();
+    s.say("Vysvětli mi tenhle kód ve schránce");
+    s.wait_for_shown("Zbytek máte v okně.").await;
+    let kept = format!("{:?}", s.tools.db.search("", None, 100).unwrap());
+    assert!(!kept.contains("tajna_funkce"), "{kept}");
+}

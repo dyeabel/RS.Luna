@@ -156,6 +156,7 @@ Mluvte, jak jste zvyklí. Luna bere hovorovou češtinu, anglické povely i jeji
 | co se dělo | „co jsme včera řešili“, „kdy jsem naposledy otevřel Spotify“, „týdenní souhrn“ |
 | vypnutí a programy | „vypni počítač“, „restartuj počítač“, „odinstaluj Skype“ |
 | poznámky | „přečti poznámky“ |
+| programování | „napiš v Pythonu funkci, která…“, „co dělá main.rs v projektu Luna“, „navrhni aplikaci na výdaje“ |
 | rozhovor | „ticho“, „nová konverzace“, „kolik jsem utratil“, „co šlo přes Clauda“ |
 
 Místní model rozumí týmž akcím i jinými slovy a přidává časovač („dej mi vědět
@@ -231,6 +232,22 @@ z poslední hodiny, jen do vypnutí nebo nové konverzace.
   Mezi čtvrtou a polednem to Luna řekne sama, když poprvé usednete k počítači. Do hovoru,
   hry ani filmu přes celou obrazovku nemluví a počká. Vypnete to větou „vypni ranní přehled“.
   Jména v kalendáři jsou z Wikipedie, nejde o úřední seznam.
+
+## Pomoc s vývojem a návrhy
+
+Na otázky z programování odpovídá místní model a kód počítač neopustí. Celá odpověď je v okně
+a v telefonu i s kódem, nahlas Luna přečte jen začátek.
+
+- **Obecně:** „napiš v Rustu funkci, která…“, „proč se tenhle kód nepřeloží?“, „navrhni mi
+  aplikaci na sledování výdajů“. Navázat jde krátce: „a v Pythonu?“, „přidej k tomu testy“.
+- **Kód, který máte před sebou:** označte ho nebo zkopírujte a řekněte „vysvětli mi tenhle kód“.
+- **Kód z projektu:** v nastavení vyplňte složku s projekty (`vyvoj_slozka`). Pak funguje „co dělá
+  main.rs v projektu Luna“ nebo „podívej se na projekt Luna a navrhni, co zlepšit“.
+- **Luna kód jen čte.** Soubory nemění a ty s hesly a klíči (`.env`, `.pem` a podobné) vynechá.
+- Odpověď ověřte. Malý model píše krátké funkce dobře, ve větším zadání chybuje. Na těžší věci
+  řekněte „zeptej se Clauda“, nebo „pošli to do Clauda“.
+
+Na programování může mít Luna [jiný model](instalace.md#model-na-programování) než na běžné věci.
 
 ## Diktování
 

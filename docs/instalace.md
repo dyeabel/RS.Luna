@@ -57,6 +57,15 @@ cesty k nim jsou v `data/nastaveni.toml` (`mistni_model_server`,
 - **Pojistky** jsou v programu (`src/guard.rs`). Zákaz („nevypínej to“) nic
   neprovede, dva jednoduché povely se rozdělí, odloženou akci dostane Claude.
   Výpočty počítá program, ne model.
+### Model na programování
+
+Do `mistni_model_vyvoj` můžete dát model, který umí líp programovat. Když se zeptáte na kód, Luna
+ho načte místo běžného a čtyři minuty po poslední takové otázce vrátí běžný. Najednou se na kartu
+nevejdou. Dokud je načtený, vybírá i povely, ale nepopisuje obrázky. Prázdné pole znamená, že
+i na kód odpovídá běžný model.
+
+### Zkouška nanečisto
+
 - Co by model s větou udělal, ukáže bez provedení `cargo run --release -- model`.
 
 ## Hlas

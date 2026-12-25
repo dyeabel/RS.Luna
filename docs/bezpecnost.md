@@ -52,6 +52,8 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 - **Programy z Windows** zavírá také, třeba správce úloh nebo poznámkový blok. Program
   spuštěný jako správce až po povolení, které potvrdíte v okně Windows. Neukončí jen části,
   bez kterých by zmizela plocha nebo spadl systém.
+- **Kód vašich projektů** čte jen místní model, z disku jen ze složky v nastavení a jen když se
+  na něj zeptáte. Soubory s hesly a klíči vynechá. Do záznamu se odpověď nezapíše a Claude ji nedostane.
 - **Příkaz** smí navrhnout jen Claude, místní model ne. Běží bez práv správce,
   nejdéle dvě minuty. Přesné znění je v oznámení Windows a v záznamu. Příkazu,
   kterému nerozumíte, řekněte „ne“.

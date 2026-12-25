@@ -222,7 +222,7 @@ fn main() -> Result<()> {
         Cmd::Model { data } => {
             let store = Store::open(&data.join("nastaveni.toml"))?;
             let router = Router::new(store.clone(), || false);
-            let db = Db::open(&data.join("jarvis.db"), store)?;
+            let db = Db::open(&data.join("jarvis.db"), store.clone())?;
             let memory = Memory::new(db.clone())?;
             let (learned, knowledge) = (Learned::open(db.clone())?, Knowledge::open(db.clone())?);
             tokio::runtime::Runtime::new()?.block_on(async {
@@ -278,6 +278,22 @@ fn main() -> Result<()> {
                             "{line}\t{:.1?}\t{said:?} {}",
                             start.elapsed(),
                             attached.partial
+                        );
+                        continue;
+                    }
+                    // „vyvoj: otázka“ odpoví jako na otázku z programování, i s kódem z projektu.
+                    if let Some(asked) = line.strip_prefix("vyvoj: ") {
+                        let start = std::time::Instant::now();
+                        let code = luna::dev::from_projects(&store.get().vyvoj_slozka, asked)?
+                            .map(|c| c.text);
+                        let said = router
+                            .develop(asked, code.as_deref(), &Talk::default())
+                            .await;
+                        println!(
+                            "{line}\t{:.1?}\t{:?}\n{}",
+                            start.elapsed(),
+                            router.used(),
+                            said.unwrap_or_default()
                         );
                         continue;
                     }

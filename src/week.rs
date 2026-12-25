@@ -11,6 +11,9 @@ use crate::{
     matcher::normalize,
     settings::Store,
     spending::{Spending, decimal},
+    tasks::today,
+    tools::Tools,
+    tracking::spoken_length,
 };
 
 /// Kolik znaků vět dostane místní model.
@@ -98,6 +101,65 @@ pub fn summary(db: &Db, spending: &Spending, store: &Store, now: Now) -> Result<
     Ok(Some(Week { said, sentences }))
 }
 
+/// Co se za týden stihlo z plánu: úkoly, čas a návyky. Prázdné, když uživatel nic neplánuje.
+pub fn planned(tools: &Tools, now: Now) -> String {
+    let from = now.stamp() - 7 * DAY;
+    let mut out = String::new();
+    let done = tools.tasks.done_list();
+    let done: Vec<_> = done.iter().filter(|d| d.kdy >= from).collect();
+    if !done.is_empty() {
+        out += &format!(
+            " Hotové máte {}",
+            count(done.len(), "úkol", "úkoly", "úkolů")
+        );
+        let mut projects: Vec<(&str, usize)> = Vec::new();
+        for name in done.iter().filter_map(|d| d.projekt.as_deref()) {
+            match projects.iter_mut().find(|(p, _)| *p == name) {
+                Some((_, n)) => *n += 1,
+                None => projects.push((name, 1)),
+            }
+        }
+        if let Some((name, _)) = projects.iter().max_by_key(|(_, n)| *n) {
+            out += &format!(", nejvíc k projektu {name}");
+        }
+        out += ".";
+    }
+    let late = tools.tasks.all();
+    let late = late.iter().filter(|t| t.is_late(today(now))).count();
+    if late > 0 {
+        out += &format!(
+            " Po termínu {}.",
+            match late {
+                1 => "zbývá jeden úkol".to_string(),
+                2..=4 => format!("zbývají {late} úkoly"),
+                _ => format!("zbývá {late} úkolů"),
+            }
+        );
+    }
+    let totals = tools.tracking.totals(from, now);
+    let sum: i64 = totals.iter().map(|(_, s)| s).sum();
+    if sum >= 60 {
+        out += &format!(" Naměřeno {}", spoken_length(sum));
+        if totals.len() > 1 {
+            out += &format!(", nejvíc {} ({})", totals[0].0, spoken_length(totals[0].1));
+        }
+        out += ".";
+    }
+    let habits: Vec<String> = tools
+        .habits
+        .all()
+        .iter()
+        .map(|h| {
+            let days = (0..7).filter(|ago| h.is_done(today(now) - ago)).count();
+            format!("{} {days}×", h.nazev)
+        })
+        .collect();
+    if !habits.is_empty() {
+        out += &format!(" Návyky: {}.", habits.join(", "));
+    }
+    out
+}
+
 fn count(n: usize, one: &str, few: &str, many: &str) -> String {
     let word = match n {
         1 => one,
@@ -125,6 +187,36 @@ pub fn is_wanted(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{habits::Ask as Habit, tracking::Ask as Track};
+
+    #[test]
+    fn plan_is_part_of_the_week() {
+        let (tools, _) = crate::tools::tests::fake_tools("tyden-plan");
+        let now = Now::parse("2026-12-23 12:00").unwrap();
+        assert_eq!(planned(&tools, now), "");
+        let tasks = &tools.tasks;
+        tasks.add_at("napsat texty, projekt Web", now).unwrap();
+        tasks.finish(tasks.all()[0].od, now).unwrap();
+        let sunday = Now::parse("2026-12-20 12:00").unwrap();
+        tasks.add_at("zaplatit do pondělka", sunday).unwrap();
+        for (what, from, hours) in [("Web", 0, 3), ("porady", 4, 1)] {
+            let start = now.stamp() - DAY + from * 3600;
+            let track = |ask, at| tools.tracking.ask(&ask, Now::from_stamp(at)).unwrap();
+            track(Track::Start(what.into()), start);
+            track(Track::Stop, start + hours * 3600);
+        }
+        let habit = |ask| tools.habits.ask(&ask, now).unwrap();
+        habit(Habit::New("běhat".into()));
+        habit(Habit::Mark("běhat".into()));
+        let said = planned(&tools, now);
+        assert!(
+            said.contains("Hotové máte 1 úkol, nejvíc k projektu Web."),
+            "{said}"
+        );
+        assert!(said.contains("Po termínu zbývá jeden úkol."), "{said}");
+        assert!(said.contains("nejvíc Web (3 hodiny)"), "{said}");
+        assert!(said.contains("běhat 1×"), "{said}");
+    }
 
     #[test]
     fn it_is_recognised() {

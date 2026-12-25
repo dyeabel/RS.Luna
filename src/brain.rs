@@ -105,6 +105,13 @@ pub enum Event {
     AskingClaude(&'static str),
     /// Odpovídá místní model.
     AnsweringLocally,
+    /// Odpověď z vývoje: celá do okna, nahlas jen začátek.
+    Developed {
+        text: String,
+        said: String,
+        /// Byl u otázky kód uživatele? Pak se odpověď nezapisuje a Claude ji nedostane.
+        from: Option<String>,
+    },
     /// Místní model vybral akci.
     Local(Local),
     /// Místní akce doběhly.

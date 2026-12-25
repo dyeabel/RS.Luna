@@ -882,6 +882,8 @@ impl App {
                         "Menší model pro plnou kartu (.gguf)",
                         &mut s.mistni_model_maly,
                     ),
+                    ("Model na vývoj (.gguf)", &mut s.mistni_model_vyvoj),
+                    ("Složka s vašimi projekty", &mut s.vyvoj_slozka),
                     ("Složka hlasů Supertonic", &mut s.hlas_slozka),
                 ] {
                     ui.label(RichText::new(name).color(DIM));

@@ -202,7 +202,7 @@ impl Tasks {
         self.add_at(text, Now::local())
     }
 
-    fn add_at(&self, text: &str, now: Now) -> Result<String> {
+    pub(crate) fn add_at(&self, text: &str, now: Now) -> Result<String> {
         let said = read(text, now);
         ensure!(!said.text.is_empty(), "úkol je prázdný");
         ensure!(said.text.chars().count() <= 300, "úkol je příliš dlouhý");

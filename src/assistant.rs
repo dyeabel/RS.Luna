@@ -397,6 +397,12 @@ impl Assistant {
                         self.router.count(false);
                         self.hud.source("místně");
                     }
+                    Event::Developed { text, said, from } => {
+                        self.router.count(false);
+                        self.hud.source("místně");
+                        self.turn = None;
+                        self.developed(&text, &said, from);
+                    }
                     Event::Local(local) => {
                         self.router.count(false);
                         // Úloha tím končí, výsledek ukáže provedení akce.

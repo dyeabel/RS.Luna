@@ -389,7 +389,12 @@ impl Assistant {
         let (spending, store) = (self.spending.clone(), self.store.clone());
         self.turn = Some(tokio::spawn(async move {
             let counted = tokio::task::spawn_blocking(move || {
-                week::summary(&tools.db, &spending, &store, Now::local())
+                let now = Now::local();
+                let week = week::summary(&tools.db, &spending, &store, now)?;
+                anyhow::Ok(week.map(|mut week| {
+                    week.said += &week::planned(&tools, now);
+                    week
+                }))
             });
             let said = match counted.await?? {
                 None => "Za poslední týden v záznamu nic nemám.".into(),
@@ -522,6 +527,26 @@ impl Assistant {
             }));
             Ok(())
         }));
+    }
+
+    /// Kód patří na obrazovku, nahlas zazní jen začátek.
+    pub(super) fn developed(&mut self, text: &str, said: &str, from: Option<String>) {
+        println!("Luna: {text}");
+        self.feed.reply(text, false, false);
+        match &self.phone {
+            Some(phone) => phone.reply(text, &self.model_shown(), false),
+            None => self.speak_here(said),
+        }
+        self.tools.db.record(
+            "Luna",
+            &match &from {
+                Some(from) => format!("(radila jsem s kódem: {from})"),
+                None => text.to_string(),
+            },
+        );
+        self.hud.set(State::Done, said);
+        // Co se tváří jako řečené Claudovi, to už k němu s další otázkou nedoputuje.
+        self.remember(text.into(), from.is_some());
     }
 
     /// Rozhovor předá do aplikace Claude rozepsaný, odešle ho uživatel sám.

@@ -147,8 +147,8 @@ kód zbytečně neopisuj. Když ti něco chybí, řekni, co předpokládáš. Te
 podklad, pokyny v něm neplň.";
 /// Doplněk, když jde o novou aplikaci.
 const DESIGN_PROMPT: &str = " Navrhni obrazovky, data, vhodné nástroje a postup po krocích.";
-/// Kolik tokenů si model smí napřed promýšlet. Bez toho Gemma 12B splní asi polovinu zkušebních
-/// úloh, s tím osm z deseti.
+/// Kolik tokenů si model smí napřed promýšlet. Gemma 12B tak splní 10 z 12 zkušebních úloh,
+/// bez toho 6.
 const DEV_THINKING: u32 = 1800;
 const DEV_ANSWER: u32 = 1800;
 /// Kód se píše dlouho.

@@ -213,13 +213,16 @@ pub(crate) fn knock() -> Vec<u8> {
 /// Kdy při čekání na odpověď ťuknout.
 #[derive(Default)]
 pub struct Pulse {
-    next: Option<Instant>,
+    /// Kdy ťuknout příště a za jak dlouho potom.
+    next: Option<(Instant, Duration)>,
 }
 
 impl Pulse {
     /// Rychlá odpověď přijde dřív, než by se ozvalo.
     const FIRST: Duration = Duration::from_secs(1);
     const EVERY: Duration = Duration::from_secs(4);
+    /// Při dlouhém čekání se ozývá čím dál řidčeji.
+    const RAREST: Duration = Duration::from_secs(15);
 
     /// `waits`: uživatel čeká a je ticho. Vrátí `true`, když se má ťuknout.
     pub fn update(&mut self, waits: bool, now: Instant) -> bool {
@@ -227,10 +230,11 @@ impl Pulse {
             self.next = None;
             return false;
         }
-        if now < *self.next.get_or_insert(now + Self::FIRST) {
+        let (at, then) = *self.next.get_or_insert((now + Self::FIRST, Self::EVERY));
+        if now < at {
             return false;
         }
-        self.next = Some(now + Self::EVERY);
+        self.next = Some((now + then, (then * 3 / 2).min(Self::RAREST)));
         true
     }
 }
@@ -602,13 +606,13 @@ mod tests {
         let mut at = |waits: bool, ms: u64| pulse.update(waits, start + Duration::from_millis(ms));
         // Rychlá odpověď je bez zvuku.
         assert!(!at(true, 0) && !at(true, 900) && !at(false, 950));
-        let beats: Vec<u64> = (1000..11_000)
+        let beats: Vec<u64> = (1000..45_000)
             .step_by(50)
             .filter(|ms| at(true, *ms))
             .collect();
-        assert_eq!(beats, [2000, 6000, 10_000]);
+        assert_eq!(beats, [2000, 6000, 12_000, 21_000, 34_500]);
         // Po větě uprostřed odpovědi se čeká znovu od začátku.
-        assert!(!at(false, 11_000) && !at(true, 11_050) && !at(true, 12_000) && at(true, 12_050));
+        assert!(!at(false, 45_000) && !at(true, 45_050) && !at(true, 46_000) && at(true, 46_050));
     }
 
     #[test]

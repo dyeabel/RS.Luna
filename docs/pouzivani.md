@@ -16,7 +16,7 @@ Věta mimo rozhovor se hned zahodí, nikam se neposílá ani neukládá.
 - **Tiché cinknutí** nahoru znamená, že Luna začala poslouchat, dolů, že přestala. Vypnete ho
   v nastavení (`zvuky = false`).
 - **Tlumené ťuknutí** znamená, že Luna na odpovědi ještě pracuje. Ozve se po sekundě čekání a pak
-  každé čtyři sekundy, dokud nezačne mluvit. Vypnete ho v nastavení (`zvuk_premysleni = false`).
+  čím dál řidčeji, dokud nezačne mluvit. Vypnete ho v nastavení (`zvuk_premysleni = false`).
 - **Odpovědi v okně a v telefonu jsou formátované**: seznamy, tabulky, kód s tlačítkem pro zkopírování
   a odkazy. Nahlas se čtou jen slova, kód a tabulky zůstanou na obrazovce.
 - **Hudba se ztiší**, když mluvíte nebo Luna odpovídá, a za vteřinu a půl po posledním slově

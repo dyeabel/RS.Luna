@@ -238,6 +238,11 @@ fn begins_dictation(text: &str) -> Option<Option<String>> {
 }
 
 pub fn find(text: &str, tools: &Tools) -> Option<Local> {
+    // Co je v mailu, se musí nejdřív přečíst.
+    let recent = tools.proton.recent().is_some();
+    if crate::mail::planning::wanted(text, recent).is_some() {
+        return None;
+    }
     // Co platí tak, jak to zaznělo, se nepřekládá. Aplikace se může jmenovat anglicky.
     find_czech(text, tools).or_else(|| find_czech(&crate::mixed::to_czech(text)?, tools))
 }

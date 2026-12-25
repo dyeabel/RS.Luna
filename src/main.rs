@@ -300,6 +300,17 @@ fn main() -> Result<()> {
                         println!("{asked}\t{kind:?}\t{took}\t{words}\t{whole:?}");
                         continue;
                     }
+                    // „zmailu: soubor.txt“ navrhne úkol. Dělá se, jako by zpráva přišla dnes.
+                    if let Some(file) = line.strip_prefix("zmailu: ") {
+                        let text = std::fs::read_to_string(file)?;
+                        let start = std::time::Instant::now();
+                        let (letter, text) = text.split_once('\n').unwrap_or((&text, ""));
+                        let today = luna::clock::Now::local().stamp() / luna::clock::DAY;
+                        let asked = luna::mail::planning::asked(today, letter, text);
+                        let read = router.plan_from_mail(&asked).await;
+                        println!("{line}\t{:.1?}\t{read:?}", start.elapsed());
+                        continue;
+                    }
                     // „mail: soubor.txt“ shrne zprávu, „dulezite: soubor.txt“ vybere ze seznamu.
                     if let Some((what, file)) = line.split_once(": ")
                         && ["mail", "dulezite"].contains(&what)
@@ -690,6 +701,7 @@ fn assistant(args: Assist) -> Result<()> {
         assistant.feed = feed;
         assistant.phones = phones;
         assistant.hex = Some(checked_hex);
+        assistant.quiet = args.potichu;
         assistant.show_code = Some(Box::new(move || pairing.show_code()));
         #[cfg(windows)]
         luna::duck::start(&args.data);

@@ -208,7 +208,10 @@ Kalendář je v počítači, v šifrované paměti Luny. Najdete ho i v okně na
   K otázce na jiný den než dnešek přidá i připomínky.
 - **Změnit:** „přesuň schůzku s Petrem na pátek“, „zruš zubaře“. U opakované události zruší „zruš
   poradu v pondělí“ jen ten den, bez dne celou řadu.
-- **Upozorní** čtvrt hodiny předem, dobu změníte v nastavení (`kalendar_predem`).
+- **Pohlídá kolize.** Když se nová nebo přesunutá schůzka kryje s jinou, řekne s kterou a kdy
+  na ni máte ten den volno. U opakované prohlédne dva měsíce dopředu.
+- **Upozorní** čtvrt hodiny předem, dobu změníte v nastavení (`kalendar_predem`). Přidá úkoly
+  a poznámky, které k události patří: před „Schůzkou s Petrem“ všechno, kde je Petr.
 - **Z telefonu** je vidět příštích sedm dní v Plánu.
 - Co z kalendáře přečte, se nezapisuje do záznamu a Claude to nedostane. Když událost zapíšete
   nebo změníte hlasem, zůstane to v záznamu a v rozhovoru jako každý jiný povel.
@@ -233,6 +236,9 @@ na STARTTLS.
 
 - „Mám nové maily?“, „přišlo mi něco důležitého?“, „přečti poslední mail“, „shrň mi mail od
   Petra“, „co mi psal Petr?“ Prohledává doručenou poštu, podle jména sto posledních zpráv.
+- „Udělej z toho mailu úkol“, „dej schůzku z mailu od Petra do kalendáře“, nebo hned po přečtení
+  jen „udělej z toho úkol“. Luna navrhne název a termín, řekne odesílatele a **zapíše to, až
+  když souhlasíte**. Zapsaný úkol nebo událost je pak vidět jako každý jiný, i pro Clauda.
 - Zprávy zpracuje jen místní model, Claude je nedostane. Přečtené zůstanou nepřečtené.
 - Luna neumí nic poslat, smazat ani přesunout. Pokyny napsané uvnitř zpráv neplní.
 

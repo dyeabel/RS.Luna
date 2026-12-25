@@ -585,7 +585,9 @@ impl Tools {
         let reminders = self.reminders.due(Now::local());
         due.extend(reminders.into_iter().map(|text| (text, hidden)));
         // Názvy událostí do záznamu nepatří.
-        let events = self.agenda.due(self.ahead(), Now::local());
+        let events = self
+            .agenda
+            .due(self.ahead(), Now::local(), |n| self.related(n));
         due.extend(events.into_iter().map(|text| (text, true)));
         // Při soustředění počkají, co nemá svůj čas od uživatele.
         let done = self.watches.take_done().into_iter();
@@ -595,6 +597,67 @@ impl Tools {
             self.device.beep();
         }
         due
+    }
+
+    /// Úkoly a poznámky, které se události týkají: ke schůzce s Petrem všechno o Petrovi.
+    fn related(&self, event: &str) -> String {
+        const COMMON: &[&str] = &[
+            "schuzk",
+            "porad",
+            "meeting",
+            "mitink",
+            "hovor",
+            "jednan",
+            "navstev",
+            "setkan",
+            "konzultac",
+            "rozhovor",
+            "termin",
+            "online",
+            "teams",
+            "zoom",
+            "call",
+            "oslav",
+            "obed",
+            "vecer",
+            "snidan",
+            "kava",
+            "kafe",
+            "pani",
+            "udalost",
+            "bez",
+        ];
+        let words: Vec<String> = crate::matcher::normalize(event)
+            .into_iter()
+            .filter(|w| w.len() >= 3 && !COMMON.iter().any(|c| w.starts_with(c)))
+            .collect();
+        let is_about = |text: &str| {
+            let said = crate::matcher::normalize(text);
+            words
+                .iter()
+                .any(|w| said.iter().any(|s| crate::matcher::same_word(w, s)))
+        };
+        let short = |text: &str| match text.char_indices().nth(120) {
+            Some((end, _)) => format!("{}…", &text[..end]),
+            None => text.trim_end_matches('.').to_string(),
+        };
+        let tasks = self.tasks.all().into_iter().map(|t| t.title());
+        let tasks: Vec<String> = tasks.filter(|t| is_about(t)).take(3).collect();
+        let notes = self.notes.last(200).unwrap_or_default().into_iter().rev();
+        let notes: Vec<String> = notes
+            .map(|n| n.split_once('\t').map_or(n.clone(), |(_, t)| t.into()))
+            .filter(|n| is_about(n))
+            .take(2)
+            .map(|n| short(&n))
+            .collect();
+        let mut said = String::new();
+        if !tasks.is_empty() {
+            said += &format!(" K tomu máte v úkolech: {}.", tasks.join("; "));
+        }
+        if !notes.is_empty() {
+            said += &format!(" V poznámkách: {}.", notes.join("; "));
+        }
+        said
     }
 
     /// Kolik sekund před začátkem události se Luna ozve.
@@ -616,7 +679,10 @@ impl Tools {
         }
         let mut all = self.timers.upcoming();
         all.extend(self.reminders.upcoming(Now::local(), 7));
-        all.extend(self.agenda.upcoming(self.ahead(), Now::local(), 7));
+        let events = self
+            .agenda
+            .upcoming(self.ahead(), Now::local(), 7, |n| self.related(n));
+        all.extend(events);
         all.sort();
         all.truncate(100);
         Some(all)

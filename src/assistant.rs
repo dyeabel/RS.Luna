@@ -183,6 +183,8 @@ pub struct Assistant {
     pub phones: Phones,
     /// Kterým Hexem se přepisuje řeč. Jen pro kontrolu, jestli běží.
     pub hex: Option<Hex>,
+    /// Spuštěná s `--potichu`.
+    pub quiet: bool,
     /// Ukáže na obrazovce QR kód pro spárování.
     pub show_code: Option<Box<dyn Fn() -> Result<()> + Send>>,
     /// Poslední fotky z telefonu, aby se na ně šlo ptát dál.
@@ -285,6 +287,7 @@ impl Assistant {
             game_question: None,
             phones: Phones::default(),
             hex: None,
+            quiet: false,
             show_code: None,
             seen: None,
             phone: None,

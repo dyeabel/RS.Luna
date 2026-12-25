@@ -14,13 +14,21 @@ use anyhow::{Context, Result, bail, ensure};
 use reqwest::{Url, redirect};
 use serde::{Deserialize, Serialize};
 
-use crate::{clock::Now, db::Db, ics::Event, mail, tools::Tools};
+use crate::{
+    clock::Now,
+    db::Db,
+    ics::Event,
+    mail::{self, Letter},
+    tools::Tools,
+};
 
 const TABLE: &str = "proton";
 /// Proton sdílený kalendář stejně obnovuje jen po hodinách.
 const REFRESH: Duration = Duration::from_secs(60 * 60);
 const RETRY: Duration = Duration::from_secs(10 * 60);
 const LARGEST: usize = 8 << 20;
+/// Jak dlouho po přečtení zprávy znamená „to“ právě ji.
+const RECENT: Duration = Duration::from_secs(5 * 60);
 pub const PORT: u16 = 1143;
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -46,6 +54,8 @@ pub struct Proton {
     /// Přihlášení k poště se má vyzkoušet.
     untried: AtomicBool,
     busy: AtomicBool,
+    /// Zpráva, kterou Luna naposledy četla. Jen v paměti programu.
+    recent: Mutex<Option<(Instant, Letter, String)>>,
 }
 
 impl Proton {
@@ -57,12 +67,25 @@ impl Proton {
             next: Mutex::new(Instant::now() + Duration::from_secs(20)),
             untried: AtomicBool::new(false),
             busy: AtomicBool::new(false),
+            recent: Mutex::default(),
             db,
         })
     }
 
     pub fn has_calendar(&self) -> bool {
         !self.account.lock().unwrap().kalendar.is_empty()
+    }
+
+    pub fn remember(&self, letter: &Letter, text: &str) {
+        let recent = (Instant::now(), letter.clone(), text.to_string());
+        *self.recent.lock().unwrap() = Some(recent);
+    }
+
+    /// Naposledy čtená zpráva, dokud se o ní dá mluvit jako o „tom“.
+    pub fn recent(&self) -> Option<(Letter, String)> {
+        let recent = self.recent.lock().unwrap();
+        let fresh = recent.as_ref().filter(|(at, ..)| at.elapsed() < RECENT)?;
+        Some((fresh.1.clone(), fresh.2.clone()))
     }
 
     pub fn login(&self) -> Option<mail::Login> {

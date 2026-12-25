@@ -129,7 +129,7 @@ fn describe(step: &Step, view: &View) -> String {
 }
 
 /// Zeptá se uživatele a počká na odpověď.
-async fn agreed(
+pub(crate) async fn agreed(
     events: &mpsc::UnboundedSender<Event>,
     question: &str,
     note: String,

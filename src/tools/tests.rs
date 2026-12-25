@@ -762,3 +762,23 @@ fn focus_keeps_news_for_the_end() {
     assert_eq!(due.len(), 1);
     assert!(due[0].0.ends_with("Nic vám neuteklo."));
 }
+
+#[test]
+fn event_brings_its_tasks_and_notes() {
+    let (tools, _) = fake_tools("souvisejici");
+    for task in [
+        "poslat Petrovi nabídku",
+        "koupit mléko",
+        "opravit schůzkový kalendář",
+    ] {
+        tools.tasks.add(task).unwrap();
+    }
+    tools.notes.add("Petr chce slevu deset procent.").unwrap();
+    tools.notes.add("heslo k wifi je na lednici").unwrap();
+    assert_eq!(
+        tools.related("Schůzka s Petrem"),
+        " K tomu máte v úkolech: poslat Petrovi nabídku. V poznámkách: Petr chce slevu deset procent."
+    );
+    assert_eq!(tools.related("Porada"), "");
+    assert_eq!(tools.related("Oběd s Janou"), "");
+}

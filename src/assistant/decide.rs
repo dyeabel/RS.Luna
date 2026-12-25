@@ -86,6 +86,7 @@ pub(super) fn is_for_model(tools: &Tools, said: &str) -> bool {
         || crate::drawing::wanted(text).is_some()
         || sight::inside(text).is_some()
         || crate::mail::wanted(text).is_some()
+        || crate::mail::planning::wanted(text, tools.proton.recent().is_some()).is_some()
         || sight::wanted(text).is_some()
         || crate::library::wanted(text).is_some()
         || steps::is_for(text)
@@ -132,6 +133,10 @@ pub(super) async fn decide(
             }
             _ => {}
         }
+    }
+    let recent = tools.proton.recent().is_some();
+    if let Some(plan) = crate::mail::planning::wanted(text, recent) {
+        return Ok(crate::mail::planning::work(tools, router, &plan, events).await);
     }
     if let Some(wish) = crate::mail::wanted(text) {
         if tools.proton.login().is_some() {

@@ -24,12 +24,17 @@ use tokio_rustls::{
 };
 
 use crate::{
+    clock::Now,
     matcher::{normalize, word_similarity},
     proton::PORT,
     router::Router,
     tools::Tools,
 };
 
+pub mod planning;
+
+const NOT_CONNECTED: &str = "Poštu zatím nemám připojenou. Připojíte ji v mém okně, na záložce \
+    Přehled v kartě Proton.";
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// Kolik posledních zpráv se prohledá podle odesílatele.
 const RECENT: u32 = 100;
@@ -292,6 +297,8 @@ pub struct Letter {
     pub from: String,
     pub address: String,
     pub subject: String,
+    /// Den odeslání od roku 1970.
+    pub sent: Option<i64>,
 }
 
 impl Letter {
@@ -306,6 +313,9 @@ impl Letter {
             from: clean(name),
             address: address.into(),
             subject: clean(message.subject().unwrap_or("bez předmětu")),
+            sent: message
+                .date()
+                .map(|d| Now::days(d.year.into(), d.month.into(), d.day.into())),
         })
     }
 
@@ -461,6 +471,13 @@ impl Wish {
     }
 }
 
+fn is_mail(word: &str) -> bool {
+    ["mail", "mejl", "email", "emejl"]
+        .iter()
+        .any(|m| word.starts_with(m))
+        || ["posta", "postu", "poste", "posti"].contains(&word)
+}
+
 pub fn wanted(text: &str) -> Option<Wish> {
     let raw: Vec<&str> = text.split_whitespace().collect();
     let words: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
@@ -474,13 +491,7 @@ pub fn wanted(text: &str) -> Option<Wish> {
         return None;
     }
     let has = |any: &[&str]| words.iter().any(|w| any.iter().any(|a| w.starts_with(a)));
-    let is_mail = |w: &String| {
-        ["mail", "mejl", "email", "emejl"]
-            .iter()
-            .any(|m| w.starts_with(m))
-            || ["posta", "postu", "poste", "posti"].contains(&w.as_str())
-    };
-    let mail = words.iter().any(is_mail);
+    let mail = words.iter().any(|w| is_mail(w));
     let first = words[0].as_str();
     // Co je na obrazovce, čte někdo jiný. Psát poštu Luna neumí.
     let here = [
@@ -598,11 +609,7 @@ fn shortened(text: &str, most: usize) -> String {
 /// Odpověď na otázku k poště. `None`, když o poštu nešlo.
 pub async fn answer(tools: &Tools, router: &Router, wish: &Wish) -> Option<String> {
     let Some(login) = tools.proton.login() else {
-        return wish.is_sure().then(|| {
-            "Poštu zatím nemám připojenou. Připojíte ji v mém okně, na záložce Přehled v kartě \
-             Proton."
-                .into()
-        });
+        return wish.is_sure().then(|| NOT_CONNECTED.into());
     };
     let done = match wish {
         Wish::New | Wish::Important => unread(&login, 15)
@@ -636,6 +643,7 @@ pub async fn answer(tools: &Tools, router: &Router, wish: &Wish) -> Option<Strin
             _ => Some("Schránka je prázdná.".into()),
         };
     };
+    tools.proton.remember(&letter, &text);
     let lead = format!("{}, předmět {}.", letter.from, letter.subject);
     if text.is_empty() {
         return Some(format!("{lead} Text v něm nevidím."));
@@ -760,6 +768,7 @@ mod tests {
             from: from.into(),
             address: address.into(),
             subject: String::new(),
+            sent: None,
         };
         let petr = letter("Petr Novák", "petr@firma.cz");
         for name in ["Petr", "Petra", "pana Nováka", "Petra Nováka"] {

@@ -46,6 +46,7 @@ pub const FACTS_PROMPT: &str = include_str!("../model/fakta.txt");
 pub const WISHES_PROMPT: &str = include_str!("../model/prani.txt");
 const APP_PROMPT: &str = include_str!("../model/jmeno.txt");
 const MAIL_PROMPT: &str = include_str!("../model/posta.txt");
+const FROM_MAIL_PROMPT: &str = include_str!("../model/z-posty.txt");
 const IMPORTANT_PROMPT: &str = include_str!("../model/dulezite.txt");
 const ABOUT_PROMPT: &str = include_str!("../model/souvisi.txt");
 const SAME_PROMPT: &str = include_str!("../model/totez.txt");
@@ -1410,6 +1411,13 @@ impl Router {
             return None;
         }
         self.write(WEEK_PROMPT, &sentences.join("\n"), 120).await
+    }
+
+    /// Co a kdy ze zprávy vyplývá.
+    pub async fn plan_from_mail(&self, asked: &str) -> Option<crate::mail::planning::Read> {
+        let grammar = crate::mail::planning::GRAMMAR;
+        let read = self.pick_with(FROM_MAIL_PROMPT, asked, grammar).await;
+        serde_json::from_str(&read.ok()??).ok()
     }
 
     pub async fn sum_up_mail(&self, text: &str) -> Option<String> {

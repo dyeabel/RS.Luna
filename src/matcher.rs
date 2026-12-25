@@ -130,6 +130,21 @@ pub(crate) fn is_label(token: &str) -> bool {
     token.chars().any(|c| c.is_ascii_digit()) || token.chars().count() == 1
 }
 
+/// Totéž slovo v jiném pádě: „Petrem“ a „Petrovi“, „Jana“ a „Janou“. Slova bez diakritiky.
+pub(crate) fn same_word(a: &str, b: &str) -> bool {
+    const ENDINGS: &[&str] = &[
+        "", "a", "e", "i", "o", "u", "em", "om", "um", "im", "am", "ou", "ovi", "ove", "eho",
+        "emu", "iho", "imu", "imi", "ami", "ech", "ich", "ach",
+    ];
+    let same = a.bytes().zip(b.bytes()).take_while(|(a, b)| a == b).count();
+    // „Hana“ a „hanami“ se smějí lišit jen koncovkou, delší společný začátek ji může obsahovat.
+    (3..=same).rev().any(|n| {
+        a.get(n..)
+            .zip(b.get(n..))
+            .is_some_and(|(a, b)| ENDINGS.contains(&a) && ENDINGS.contains(&b))
+    })
+}
+
 pub(crate) fn word_similarity(a: &str, b: &str) -> f64 {
     if a == b {
         return 1.0;
@@ -355,6 +370,23 @@ mod tests {
     #[track_caller]
     fn expect(text: &str, id: &str, intent: Intent) {
         assert_eq!(hit(text), Some((id.to_string(), intent)), "„{text}“");
+    }
+
+    #[test]
+    fn cases_of_a_word_are_the_same_word() {
+        for (a, b, same) in [
+            ("petrem", "petrovi", true),
+            ("jana", "janou", true),
+            ("servis", "servisu", true),
+            ("novakovou", "novakova", true),
+            ("brno", "brna", true),
+            ("petr", "petarda", false),
+            ("jan", "janosik", false),
+            ("auto", "autor", false),
+            ("byt", "bytost", false),
+        ] {
+            assert_eq!(same_word(a, b), same, "{a} {b}");
+        }
     }
 
     #[test]

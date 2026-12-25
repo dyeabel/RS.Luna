@@ -25,6 +25,9 @@ const HOUR: i64 = 3600;
 /// Kdy se hledá volno.
 const WORK: (i64, i64) = (8 * HOUR, 18 * HOUR);
 
+/// Po kolika se volno nabízí.
+const HALF: i64 = 1800;
+
 /// Co se má udělat s vlastním kalendářem.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Ask {
@@ -542,18 +545,54 @@ impl Agenda {
         *own = next;
         drop(own);
         let mut said = format!("V kalendáři {}: {}.", time_words(&event, now), event.nazev);
-        let same = |i: &Item| {
-            i.uid != event.uid && !i.all_day && i.start < event.konec && i.end > event.zacatek
-        };
-        if !event.cely_den
-            && let Some(other) = self
-                .between(event.zacatek, event.konec)
-                .iter()
-                .find(|i| same(i))
-        {
-            said += &format!(" Ve stejnou dobu ale máte {}.", other.title());
-        }
+        said += &self.clash(&event, now);
         Ok(said)
+    }
+
+    /// S čím se událost kryje, a kdy by se ten den vešla. U opakované se hledí dva měsíce dopředu.
+    fn clash(&self, event: &Event, now: Now) -> String {
+        const AHEAD: i64 = 60 * DAY;
+        if event.cely_den {
+            return String::new();
+        }
+        let length = event.konec - event.zacatek;
+        let others = |from: i64, to: i64| -> Vec<Item> {
+            let mut all = self.between(from, to);
+            all.retain(|i| i.uid != event.uid && !i.all_day && i.start < to && i.end > from);
+            all
+        };
+        let times = match event.opakovat {
+            Some(_) => event.between(event.zacatek, event.zacatek + AHEAD),
+            None => vec![(event.zacatek, event.konec)],
+        };
+        let hits = times.into_iter().map(|(from, to)| (from, others(from, to)));
+        let mut hits = hits.filter(|(_, others)| !others.is_empty());
+        let Some((at, found)) = hits.next() else {
+            return String::new();
+        };
+        let mut names: Vec<&str> = found.iter().map(Item::title).collect();
+        names.dedup();
+        names.truncate(3);
+        let names = names.join(" a ");
+        let day = at.div_euclid(DAY);
+        if event.opakovat.is_some() {
+            let more = match hits.count() {
+                0 => String::new(),
+                n => format!(" Do dvou měsíců se to stane ještě {n}krát."),
+            };
+            return format!(
+                " {} ale v tu dobu máte {names}.{more}",
+                capital(&day_words(day, now))
+            );
+        }
+        // Volno nejblíž chtěné hodině, ne dřív než teď.
+        let open = (day * DAY + WORK.0).max(now.stamp())..=(day * DAY + WORK.1 - length);
+        let starts = (0..DAY / HALF).map(|n| day * DAY + n * HALF);
+        let free = starts
+            .filter(|s| open.contains(s) && others(*s, *s + length).is_empty())
+            .min_by_key(|s| (s - at).abs());
+        let free = free.map_or(String::new(), |s| format!(" Volno na to máte {}.", hour(s)));
+        format!(" Ve stejnou dobu ale máte {names}.{free}")
     }
 
     /// Vlastní událost podle slov z názvu.
@@ -650,9 +689,11 @@ impl Agenda {
         };
         event.konec = event.zacatek + slot.length.unwrap_or(default);
         let said = format!("Přesunuto, {}: {}.", time_words(event, now), event.nazev);
+        let event = event.clone();
         self.db.save(TABLE, &next)?;
         *own = next;
-        Ok(said)
+        drop(own);
+        Ok(said + &self.clash(&event, now))
     }
 
     /// Vlastní události jako soubor pro jiný kalendář.
@@ -661,8 +702,9 @@ impl Agenda {
         (!own.is_empty()).then(|| crate::ics::write(&own, utc))
     }
 
-    /// Události, které začnou do `ahead` sekund a ještě o nich Luna neřekla.
-    pub fn due(&self, ahead: i64, now: Now) -> Vec<String> {
+    /// Události, které začnou do `ahead` sekund a ještě o nich Luna neřekla. `more` k názvu
+    /// doplní, co se k události hodí vědět.
+    pub fn due(&self, ahead: i64, now: Now, more: impl Fn(&str) -> String) -> Vec<String> {
         let mut warned = self.warned.lock().unwrap();
         // Po spuštění stačí to, co teprve začne.
         let from = warned.map_or(0, |at| at + 1).max(now.stamp());
@@ -673,12 +715,18 @@ impl Agenda {
         *warned = Some(to);
         let soon = self.between(from, to + 1).into_iter();
         soon.filter(|i| !i.all_day && i.start >= from)
-            .map(|i| warning(&i, (i.start - now.stamp() + 59) / 60))
+            .map(|i| warning(&i, (i.start - now.stamp() + 59) / 60) + &more(i.title()))
             .collect()
     }
 
     /// Upozornění na `days` dní dopředu pro telefon.
-    pub fn upcoming(&self, ahead: i64, now: Now, days: i64) -> Vec<(i64, String)> {
+    pub fn upcoming(
+        &self,
+        ahead: i64,
+        now: Now,
+        days: i64,
+        more: impl Fn(&str) -> String,
+    ) -> Vec<(i64, String)> {
         if ahead <= 0 {
             return Vec::new();
         }
@@ -686,7 +734,7 @@ impl Agenda {
             .between(now.stamp(), now.stamp() + days * DAY)
             .into_iter();
         all.filter(|i| !i.all_day && i.start - ahead > now.stamp())
-            .map(|i| (i.start - ahead, warning(&i, ahead / 60)))
+            .map(|i| (i.start - ahead, warning(&i, ahead / 60) + &more(i.title())))
             .collect()
     }
 }
@@ -900,7 +948,22 @@ mod tests {
         assert_eq!(said, "Přesunuto, pozítří v 9:00: Porada.");
         let clash = timing("pozítří v 9:30", now()).0;
         let Timing::At(clash) = clash else { panic!() };
-        assert!(ask(Ask::Add(clash.event("Hovor"))).contains("Ve stejnou dobu ale máte Porada"));
+        let said = ask(Ask::Add(clash.event("Hovor")));
+        assert!(said.contains("Ve stejnou dobu ale máte Porada."), "{said}");
+        assert!(said.contains("Volno na to máte v "), "{said}");
+        // Přesun na obsazenou dobu upozorní taky, sama sobě událost nevadí.
+        let Timing::At(later) = timing("pozítří v 9:45", now()).0 else {
+            panic!()
+        };
+        let said = ask(Ask::Move("hovor".into(), later));
+        assert!(said.contains("ale máte Porada."), "{said}");
+        assert!(!said.contains("Hovor a"), "{said}");
+        // Opakovaná řekne, který den to nevyjde.
+        let Timing::At(daily) = timing("každý den v 9:15", now()).0 else {
+            panic!()
+        };
+        let said = ask(Ask::Add(daily.event("Rozcvička")));
+        assert!(said.contains("Pozítří ale v tu dobu máte"), "{said}");
     }
 
     #[test]
@@ -932,16 +995,23 @@ mod tests {
 
     #[test]
     fn beginning_is_announced_once() {
+        let alone = |_: &str| String::new();
         let agenda = agenda(&[("dnes v 10:20", "Hovor"), ("dnes v 12:00", "Oběd")]);
         let at = |minutes: i64| Now::from_stamp(now().stamp() + minutes * 60);
-        assert!(agenda.due(15 * 60, at(0)).is_empty());
-        assert_eq!(agenda.due(15 * 60, at(5)), ["Za 15 minut začíná Hovor."]);
-        assert!(agenda.due(15 * 60, at(6)).is_empty());
-        assert!(agenda.due(0, at(105)).is_empty());
-        assert_eq!(agenda.upcoming(15 * 60, at(6), 7).len(), 1);
+        assert!(agenda.due(15 * 60, at(0), alone).is_empty());
+        assert_eq!(
+            agenda.due(15 * 60, at(5), alone),
+            ["Za 15 minut začíná Hovor."]
+        );
+        assert!(agenda.due(15 * 60, at(6), alone).is_empty());
+        assert!(agenda.due(0, at(105), alone).is_empty());
+        assert_eq!(agenda.upcoming(15 * 60, at(6), 7, alone).len(), 1);
         // Spuštění těsně před začátkem upozorní taky.
         let again = Agenda::open(agenda.db.clone()).unwrap();
-        assert_eq!(again.due(15 * 60, at(18)), ["Za 2 minuty začíná Hovor."]);
+        assert_eq!(
+            again.due(15 * 60, at(18), alone),
+            ["Za 2 minuty začíná Hovor."]
+        );
     }
 
     #[test]

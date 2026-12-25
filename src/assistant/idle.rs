@@ -266,7 +266,17 @@ impl Assistant {
             ear: self.ear.clone(),
             phones: self.phones.clone(),
             hex: self.hex.clone(),
-            voice: speaker.map_or(Some(crate::checkup::QUIET.into()), Speaker::problem),
+            voice: speaker.map_or_else(
+                || {
+                    let why = if self.quiet {
+                        crate::checkup::QUIET
+                    } else {
+                        "nejde spustit"
+                    };
+                    Some(why.into())
+                },
+                Speaker::problem,
+            ),
             claude: None,
         };
         let brain = self.brain.clone();

@@ -3,12 +3,28 @@
 //! Píše jen to, co zaznělo bez oslovení. „Luno, …“ zůstává povelem i uprostřed diktátu.
 //! Obsah se nikam nezapisuje.
 
+use anyhow::Context;
+
 use super::*;
 
 /// Po takovém tichu diktování skončí samo.
 const LIMIT: Duration = Duration::from_secs(3 * 60);
 
+/// Než se okno po přepnutí dostane dopředu.
+#[cfg(not(test))]
+const SETTLE: Duration = Duration::from_millis(300);
+#[cfg(test)]
+const SETTLE: Duration = Duration::ZERO;
+
+/// Okno, které uživatel jmenoval. Píše se do něj, i když mezitím klikne jinam.
+struct Target {
+    name: String,
+    /// Program okna. Aplikace jich může mít víc, třeba nový dokument.
+    program: String,
+}
+
 pub(super) struct Dictation {
+    target: Option<Target>,
     /// Kam šla poslední věta.
     window: Option<isize>,
     /// Délky napsaných kusů, aby šly po jednom smazat.
@@ -89,7 +105,8 @@ pub(super) fn is_end(text: &str) -> bool {
 }
 
 impl Assistant {
-    pub(super) fn start_dictation(&mut self) {
+    /// Bez jména se píše tam, kde je kurzor.
+    pub(super) async fn start_dictation(&mut self, app: Option<String>) {
         if self.phone.is_some() {
             return self.finish("Diktovat do oken jde jen u počítače.");
         }
@@ -97,14 +114,41 @@ impl Assistant {
             return self
                 .finish("K diktování musím poslouchat i bez klávesy. Zapnete to v nastavení.");
         }
+        let mut target = None;
+        let mut said = "Diktujte. Skončíte slovy konec diktování.".to_string();
+        if let Some(app) = app {
+            let (tools, name) = (Arc::clone(&self.tools), app.clone());
+            let shown = tokio::task::spawn_blocking(move || {
+                let (name, opened) = tools.show_for_dictation(&name)?;
+                // Okno se dopředu dostane až za okamžik.
+                std::thread::sleep(SETTLE);
+                anyhow::Ok((name, opened, tools.front()?.1))
+            });
+            match shown.await {
+                Ok(Ok((name, opened, program))) => {
+                    said = if opened {
+                        format!("Otevřela jsem {name}. Klikněte, kam mám psát, a diktujte.")
+                    } else {
+                        format!("Píšu do {name}, diktujte. Skončíte slovy konec diktování.")
+                    };
+                    target = Some(Target { name, program });
+                }
+                Ok(Err(e)) => {
+                    crate::problem!("diktování: {e:#}");
+                    said = format!("Okno {app} jsem nenašla. Klikněte, kam mám psát, a diktujte.");
+                }
+                Err(_) => return self.fail("vnitřní chyba"),
+            }
+        }
         self.dictation = Some(Dictation {
+            target,
             window: None,
             pieces: Vec::new(),
             fresh_line: true,
             count: 0,
             until: Instant::now() + LIMIT,
         });
-        self.finish("Diktujte. Skončíte slovy konec diktování.");
+        self.finish(&said);
     }
 
     pub(super) fn is_dictating(&self) -> bool {
@@ -147,51 +191,61 @@ impl Assistant {
         }
         let tools = Arc::clone(&self.tools);
         let done = tokio::task::spawn_blocking(move || {
-            let window = tools.front_window()?;
-            let same = d.window == Some(window);
-            if !same {
-                d.pieces.clear();
-                d.fresh_line = true;
-            }
-            let result = match said {
-                Said::Write(text) => {
-                    let begins = d.fresh_line || text.starts_with('\n');
-                    let text = if begins { text } else { format!(" {text}") };
-                    let written = tools.dictate(&text, 0, None);
-                    if let Ok(window) = written {
-                        d.window = Some(window);
-                        d.pieces.push(text.chars().count());
-                        d.fresh_line = text.ends_with('\n');
-                        d.count += 1;
-                    }
-                    written.map(|_| text.trim().replace('\n', " "))
-                }
-                _ => match d.pieces.pop() {
-                    Some(length) => {
-                        d.fresh_line = d.pieces.is_empty();
-                        let gone = tools.dictate("", length, d.window);
-                        gone.map(|_| "Smazáno".to_string())
-                    }
-                    None => Err(anyhow::anyhow!("v tomhle okně jsem nic nenapsala")),
-                },
-            };
-            anyhow::Ok((d, result))
+            let result = d.write(&tools, said);
+            (d, result)
         })
         .await;
-        match done {
-            Ok(Ok((d, result))) => {
-                self.dictation = Some(d);
-                match result {
-                    Ok(shown) => self.hud.set(State::Done, &shown),
-                    Err(e) => self.fail(&format!("{e:#}")),
-                }
-            }
-            Ok(Err(e)) => {
+        let Ok((d, result)) = done else {
+            self.fail("vnitřní chyba");
+            return self.speak("Omlouvám se, diktování skončilo chybou.");
+        };
+        // Chyba diktování nekončí, další věty by se jinak braly jako povely.
+        self.dictation = Some(d);
+        match result {
+            Ok(shown) => self.hud.set(State::Done, &shown),
+            Err(e) => {
                 self.fail(&format!("{e:#}"));
-                self.speak("Nevidím okno, do kterého bych psala. Diktování končí.");
+                self.speak(&format!("Tohle jsem nenapsala: {e}."));
             }
-            Err(_) => self.fail("vnitřní chyba"),
         }
+    }
+}
+
+impl Dictation {
+    /// Napíše nebo smaže text a vrátí, co ukázat na obrazovce.
+    fn write(&mut self, tools: &Tools, said: Said) -> Result<String> {
+        let (mut window, program) = tools.front()?;
+        if let Some(target) = self.target.as_ref().filter(|t| t.program != program) {
+            tools.show_for_dictation(&target.name)?;
+            std::thread::sleep(SETTLE);
+            let front = tools.front()?;
+            anyhow::ensure!(
+                front.1 == target.program,
+                "okno {} se nepodařilo dát dopředu",
+                target.name
+            );
+            window = front.0;
+        }
+        if self.window != Some(window) {
+            self.pieces.clear();
+            self.fresh_line = true;
+        }
+        let Said::Write(text) = said else {
+            let length = self
+                .pieces
+                .pop()
+                .context("v tomhle okně jsem nic nenapsala")?;
+            self.fresh_line = self.pieces.is_empty();
+            tools.dictate("", length, self.window)?;
+            return Ok("Smazáno".into());
+        };
+        let begins = self.fresh_line || text.starts_with('\n');
+        let text = if begins { text } else { format!(" {text}") };
+        self.window = Some(tools.dictate(&text, 0, None)?);
+        self.pieces.push(text.chars().count());
+        self.fresh_line = text.ends_with('\n');
+        self.count += 1;
+        Ok(text.trim().replace('\n', " "))
     }
 }
 

@@ -44,7 +44,11 @@ pub enum Local {
     /// Souhrn posledního týdne.
     Week,
     /// Začít psát každou další větu tam, kde je kurzor.
-    Dictate,
+    /// Okno, které uživatel jmenoval, a text, kterým v téže větě rovnou začal.
+    Dictate {
+        app: Option<String>,
+        text: Option<String>,
+    },
     EndDictation,
     /// Položit Claudovi znovu předchozí otázku.
     AskClaude,
@@ -55,27 +59,173 @@ pub enum Local {
     },
 }
 
-/// „Budu diktovat“, „piš, co říkám“, „konec diktování“
+/// Slova, která smějí být ve větě „budu ti teď diktovat text“. S jiným slovem to povel není.
+const AROUND_DICTATION: &[&str] = &[
+    "budu",
+    "ti",
+    "vam",
+    "chci",
+    "chtel",
+    "chtela",
+    "bich",
+    "zacni",
+    "zacnu",
+    "zacneme",
+    "zacit",
+    "zapni",
+    "zapnout",
+    "spust",
+    "pojd",
+    "pojdme",
+    "ted",
+    "hned",
+    "sem",
+    "tady",
+    "tam",
+    "prosim",
+    "te",
+    "text",
+    "neco",
+    "muzu",
+    "muzes",
+    "rezim",
+    "mi",
+    "to",
+    "toho",
+    "vse",
+    "vsechno",
+    "co",
+    "kam",
+    "kde",
+    "mam",
+    "je",
+    "kurzor",
+    "kliknu",
+    "dalsi",
+    "nasledujici",
+    "vetu",
+    "veti",
+    "a",
+    "dopis",
+    "mail",
+    "email",
+    "zpravu",
+    "poznamku",
+    "jen",
+    "po",
+    "mne",
+    "me",
+    "podle",
+    "ja",
+    "si",
+];
+const WRITE: &[&str] = &[
+    "pis",
+    "zapisuj",
+    "prepisuj",
+    "piste",
+    "zapisujte",
+    "prepisujte",
+];
+const TELL: &[&str] = &["rikam", "reknu", "rikat", "diktuju", "diktuji", "nadiktuju"];
+
+/// „Budu diktovat“, „diktuj do Wordu“, „piš do Discordu, co říkám“, „konec diktování“
 fn dictation(text: &str) -> Option<Local> {
+    if let Some(app) = begins_dictation(text) {
+        return Some(Local::Dictate { app, text: None });
+    }
     let words = normalize(text);
     let has = |starts: &[&str]| {
         words
             .iter()
             .any(|w| starts.iter().any(|s| w.starts_with(s)))
     };
-    if words.len() > 7 {
-        return None;
-    }
-    if has(&["dikt"]) && has(&["konec", "ukonci", "vipni", "prestan", "stop", "dost"]) {
+    if words.len() <= 7
+        && has(&["dikt"])
+        && has(&["konec", "ukonci", "vipni", "prestan", "stop", "dost"])
+    {
         return Some(Local::EndDictation);
     }
-    if is_negated(text) || has(&["nadikt", "nedikt", "co", "jak", "proc"]) && !has(&["rikam"]) {
+    // „Budu diktovat: Dobrý den, …“ rovnou pokračuje textem.
+    text.match_indices([':', '.', ',', '!'])
+        .filter(|(at, _)| at + 1 < text.len())
+        .find_map(|(at, _)| {
+            let app = begins_dictation(&text[..at])?;
+            let rest = text[at + 1..].trim();
+            // „Diktuj do Wordu, co říkám“ je pořád jen povel.
+            let only_command = normalize(rest)
+                .iter()
+                .all(|w| AROUND_DICTATION.contains(&w.as_str()) || TELL.contains(&w.as_str()));
+            (!only_command).then(|| Local::Dictate {
+                app,
+                text: Some(rest.into()),
+            })
+        })
+}
+
+/// Zapíná věta diktování? Vrátí i okno, které uživatel jmenoval.
+fn begins_dictation(text: &str) -> Option<Option<String>> {
+    let words: Vec<(String, &str)> = text
+        .split_whitespace()
+        .map(|w| (normalize(w).concat(), w))
+        .filter(|(plain, _)| !plain.is_empty())
+        .collect();
+    let is_dictation = |w: &str| {
+        ["diktuj", "diktov", "nadiktuj", "nadiktov"]
+            .iter()
+            .any(|s| w.starts_with(s))
+    };
+    let known = |w: &str| {
+        is_dictation(w) || AROUND_DICTATION.contains(&w) || WRITE.contains(&w) || TELL.contains(&w)
+    };
+    if words.len() > 14 || is_negated(text) || text.trim_end().ends_with('?') {
         return None;
     }
-    let begin = has(&["diktuj", "diktovat", "diktovan"])
-        && (words.len() <= 2 || has(&["budu", "zacn", "zapni", "chci", "ted", "sem"]));
-    let follow = has(&["pis", "zapisuj"]) && has(&["rikam", "reknu"]);
-    (begin || follow).then_some(Local::Dictate)
+    let has = |list: &[&str]| words.iter().any(|(w, _)| list.contains(&w.as_str()));
+    let dictates = words.iter().any(|(w, _)| is_dictation(w));
+    if !dictates && !(has(WRITE) && has(TELL)) {
+        return None;
+    }
+    let mut app = None;
+    let mut at = 0;
+    while at < words.len() {
+        let (word, _) = &words[at];
+        if ["do", "v", "ve"].contains(&word.as_str()) && app.is_none() {
+            let mut name = Vec::new();
+            for (_, said) in words[at + 1..].iter().take_while(|(w, _)| !known(w)) {
+                name.push(said.trim_matches(|c: char| !c.is_alphanumeric()));
+                if said.ends_with([',', ':', '.', '!']) {
+                    break;
+                }
+            }
+            at += 1 + name.len();
+            if name.len() > 5 {
+                return None;
+            }
+            // „Do okna“ nebo „do otevřeného okna“ znamená tam, kde je kurzor.
+            let name: Vec<&str> = name
+                .into_iter()
+                .filter(|w| {
+                    let w = normalize(w).concat();
+                    ![
+                        "okna", "okne", "aplikace", "aplikaci", "programu", "pole", "poli",
+                    ]
+                    .contains(&w.as_str())
+                        && ![
+                            "otevren", "aktivn", "vibran", "zvolen", "tohoto", "tohohle", "oznacen",
+                        ]
+                        .iter()
+                        .any(|s| w.starts_with(s))
+                })
+                .collect();
+            app = Some(name.join(" ")).filter(|n| !n.is_empty());
+        } else if known(word) {
+            at += 1;
+        } else {
+            return None;
+        }
+    }
+    Some(app)
 }
 
 pub fn find(text: &str, tools: &Tools) -> Option<Local> {
@@ -1841,6 +1991,60 @@ mod tests {
             "Máš se dobře?",
         ] {
             assert_eq!(anonymous(text, false), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn dictation_starts_from_any_wording() {
+        let (tools, _) = fake_tools("diktat");
+        let start = |app: Option<&str>, text: Option<&str>| {
+            Some(Local::Dictate {
+                app: app.map(Into::into),
+                text: text.map(Into::into),
+            })
+        };
+        for (text, expected) in [
+            ("Budu diktovat.", start(None, None)),
+            ("Diktuj.", start(None, None)),
+            ("Teď ti budu diktovat text.", start(None, None)),
+            ("Chci diktovat do okna.", start(None, None)),
+            ("Piš, co říkám.", start(None, None)),
+            ("Přepisuj všechno, co budu říkat.", start(None, None)),
+            ("Piš sem, co ti diktuju", start(None, None)),
+            ("Budu diktovat do otevřeného okna", start(None, None)),
+            ("Diktuj do Wordu", start(Some("Wordu"), None)),
+            (
+                "Budu ti diktovat do poznámkového bloku.",
+                start(Some("poznámkového bloku"), None),
+            ),
+            (
+                "Zapisuj do okna Discord, co říkám",
+                start(Some("Discord"), None),
+            ),
+            ("Piš do Wordu, co říkám.", start(Some("Wordu"), None)),
+            (
+                "Diktuj do Wordu: Dobrý den, posílám fakturu.",
+                start(Some("Wordu"), Some("Dobrý den, posílám fakturu.")),
+            ),
+            (
+                "Budu diktovat. Vážený pane Nováku,",
+                start(None, Some("Vážený pane Nováku,")),
+            ),
+            ("Konec diktování.", Some(Local::EndDictation)),
+            ("Přestaň diktovat", Some(Local::EndDictation)),
+        ] {
+            assert_eq!(find(text, &tools), expected, "{text}");
+        }
+        for text in [
+            "Jak se diktuje do Wordu?",
+            "Nebudu diktovat",
+            "Co je to diktát",
+            "Kdo mi včera diktoval ten dopis",
+            "Diktoval mi to šéf do telefonu",
+            "Piš rychleji",
+        ] {
+            let found = find(text, &tools);
+            assert!(!matches!(found, Some(Local::Dictate { .. })), "{text}");
         }
     }
 

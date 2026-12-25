@@ -738,8 +738,32 @@ impl Tools {
         self.device.replace(was, text)
     }
 
-    pub fn front_window(&self) -> Result<isize> {
-        Ok(self.device.front_window()?.0)
+    /// Okno vepředu a jméno jeho programu.
+    pub fn front(&self) -> Result<(isize, String)> {
+        self.device.front_window()
+    }
+
+    /// Dá dopředu okno, do kterého se bude diktovat. Zavřenou aplikaci otevře a vrátí `true`.
+    pub fn show_for_dictation(&self, name: &str) -> Result<(String, bool)> {
+        const PATIENCE: Duration = Duration::from_secs(8);
+        let name = self.closable(name).unwrap_or_else(|| name.into());
+        let show = || self.device.arrange(Some(&name), Place::Front);
+        let Err(problem) = show() else {
+            return Ok((name, false));
+        };
+        let open = Action::OpenApp(name.clone());
+        if !self.is_installed(&name) || self.rule(&open, false) != Rule::Allow {
+            return Err(problem);
+        }
+        self.perform(&open)?;
+        let start = Instant::now();
+        while start.elapsed() < PATIENCE {
+            std::thread::sleep(Duration::from_millis(300));
+            if show().is_ok() {
+                return Ok((name, true));
+            }
+        }
+        bail!("{name} se zatím neotevřelo")
     }
 
     /// Napíše diktovaný text, nebo smaže poslední kus v okně `last`.

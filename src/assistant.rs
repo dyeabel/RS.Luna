@@ -313,6 +313,9 @@ impl Assistant {
                         self.spoken = by_key.or(by_ear);
                         // „Luno, …“ zůstává povelem, odpověď na otázku odpovědí.
                         let asked = self.waiting.is_some() || self.game_question.is_some();
+                        // S drženou klávesou se diktuje taky, jen bez „Luno“ na začátku.
+                        let follows = follows
+                            || by_key.is_some() && wake::addressed(&text).is_none();
                         if follows && self.is_dictating() && !asked {
                             self.dictate(&text).await;
                             continue;

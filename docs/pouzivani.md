@@ -205,8 +205,12 @@ z poslední hodiny, jen do vypnutí nebo nové konverzace.
 
 ## Diktování
 
-„Budu diktovat“ a každou další větu Luna napíše tam, kde je kurzor. Oslovení nepotřebujete.
+„Budu diktovat“ a každou další větu Luna napíše tam, kde je kurzor. Oslovení nepotřebujete,
+a když při mluvení držíte klávesu, píše se taky.
 
+- „Diktuj do Wordu“ přepne do jmenovaného okna, případně aplikaci otevře, a píše do něj, i když
+  mezitím kliknete jinam.
+- „Diktuj do Wordu: Dobrý den, …“ rovnou začne psát.
 - „Nový řádek“, „nový odstavec“ a „smaž to“ (poslední věta) jsou povely, když zazní samostatně.
 - „Luno, …“ zůstává povelem i uprostřed diktátu.
 - Skončíte slovy „konec diktování“, jinak samo po třech minutách ticha.

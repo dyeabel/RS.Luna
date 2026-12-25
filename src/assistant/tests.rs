@@ -1334,6 +1334,39 @@ async fn routine_is_done_as_if_it_was_said() {
 }
 
 #[tokio::test]
+async fn dictation_goes_to_the_named_window_and_survives_a_failure() {
+    let s = start("diktovani-okno");
+    s.say("Diktuj do Spotify: Dobrý den.");
+    s.wait_for_shown("Dobrý den.").await;
+    // S drženou klávesou je věta pořád diktát.
+    let key = |text: &str| {
+        let _ = s.input.send(Input::Voice(Voice::KeyDown));
+        let _ = s.input.send(Input::Voice(Voice::Transcribing));
+        let _ = s.input.send(Input::Voice(Voice::Text(text.into())));
+    };
+    key("Vypni počítač.");
+    s.wait_for_shown("Vypni počítač.").await;
+    // Co napsat nejde, se jen ohlásí a další věta se zase píše.
+    key("4111 1111 1111 1111");
+    s.wait_for(State::Error).await;
+    key("Děkuji.");
+    s.wait_for_shown("Děkuji.").await;
+    key("Luno, zesil.");
+    s.wait_for_state_text(State::Done, "40").await;
+    let done = s.fake.0.lock().unwrap().clone();
+    assert_eq!(
+        done,
+        [
+            "window Some(\"Spotify\") Front",
+            "dictate 0 Dobrý den.",
+            "dictate 0  Vypni počítač.",
+            "dictate 0  Děkuji.",
+            "volume Up",
+        ]
+    );
+}
+
+#[tokio::test]
 async fn dictated_sentences_are_typed_until_the_end() {
     let s = start("diktovani");
     s.say("Budu diktovat.");

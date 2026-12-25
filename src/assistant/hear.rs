@@ -334,7 +334,12 @@ impl Assistant {
             }
             Local::LookBack => self.look_back_now(),
             Local::Week => self.week(),
-            Local::Dictate => self.start_dictation(),
+            Local::Dictate { app, text } => {
+                self.start_dictation(app).await;
+                if let Some(text) = text.filter(|_| self.is_dictating()) {
+                    self.dictate(&text).await;
+                }
+            }
             Local::EndDictation => self.end_dictation(),
             Local::Anonymous(on) => self.anonymous(on).await,
             Local::Spending => {

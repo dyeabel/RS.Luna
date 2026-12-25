@@ -1,7 +1,7 @@
 # Telefon
 
-S Lunou můžete mluvit i z telefonu s Androidem, doma na Wi‑Fi, a s
-[vlastní VPN](#mimo-domov) odkudkoli. Aplikace je jen ovladač: rozumí, rozhoduje a provádí pořád Luna v počítači, takže musí být zapnutá.
+S Lunou můžete mluvit i z telefonu s Androidem, doma na Wi‑Fi, a když to
+[zapnete](#mimo-domov), odkudkoli. Aplikace je jen ovladač: rozumí, rozhoduje a provádí pořád Luna v počítači, takže musí být zapnutá.
 
 ## Spárování
 
@@ -26,8 +26,32 @@ Telefon odeberete na stejné záložce. Přístup ztratí hned.
 
 ## Mimo domov
 
-Luna sama na internetu nečeká. Odjinud se k ní telefon dostane jen přes vaši vlastní šifrovanou
-síť (VPN), do které patří váš počítač a váš telefon.
+Bez zapnutí se k Luně odjinud nedostane nikdo. Jsou dvě cesty a obě fungují i bez veřejné IP
+adresy a bez změn v routeru:
+
+| | Bez VPN | S VPN |
+|---|---|---|
+| **V telefonu** | nic navíc | aplikace VPN |
+| **Kdo na Lunu dosáhne** | celý internet, dál se dostane jen spárovaný telefon | jen vaše zařízení |
+| **Hodí se, když** | telefon VPN nedovolí | ji mít můžete, je bezpečnější |
+
+### Bez VPN: Tailscale Funnel
+
+1. Na počítač nainstalujte **Tailscale** a přihlaste se soukromým účtem. V telefonu není potřeba.
+2. V okně Luny na záložce Přehled zapněte **Telefon → Z internetu bez VPN**. Poprvé se objeví
+   tlačítko **Povolit Funnel…**, které otevře stránku vašeho účtu. Povolte ho tam.
+3. Otevřete aplikaci v telefonu jednou ještě doma. Adresu si zapamatuje, znovu se nepáruje.
+
+- **Tailscale obsah nepřečte.** Jen předává šifrované spojení, certifikát má Luna a telefon
+  žádnému jinému nevěří.
+- **Párovat jde dál jen doma.** Z internetu Luna kód nepřijme, ani kdyby byl správný.
+- **Kdo zkouší klíče, je po pěti pokusech na čtvrt hodiny zablokovaný.** Kdo klíč do 20 sekund
+  neukáže, toho Luna odpojí.
+- **Cesta existuje, jen dokud Luna běží** a přepínač je zapnutý. Zmizí i po jejím pádu.
+- Rychlost stačí na hlas i fotky, velké soubory se posílají pomaleji než doma. Funnel je u
+  Tailscale zatím v beta verzi.
+
+### S vlastní VPN
 
 1. Založte si ji a přihlaste do ní počítač i telefon. Nejmíň práce dá **Tailscale**: má aplikaci
    pro Windows i v Google Play a nic se nenastavuje v routeru. Luna pozná i WireGuard, ZeroTier
@@ -37,12 +61,14 @@ síť (VPN), do které patří váš počítač a váš telefon.
 3. Otevřete aplikaci v telefonu jednou ještě doma. Adresu si zapamatuje, znovu se nepáruje.
    V jejím nastavení dole pak stojí, jakou adresu má mimo domov.
 
-- **Počítač musí být zapnutý** a VPN musí běžet na obou stranách.
+- **VPN musí běžet na obou stranách.**
 - **Firemní VPN se nepoužije.** Jsou v ní i cizí zařízení.
 - **Telefon spravovaný firmou** může vlastní VPN zakazovat. To změní jen správce.
 - **Nepřipojí se, i když VPN běží?** Windows mohou její síť brát jako veřejnou a spojení blokovat.
   Pomůže povolit Lunu ve firewallu i pro ten typ sítě, který má VPN.
-- Připomínky si telefon mimo domov obnovuje také, asi po čtvrt hodině.
+
+Počítač musí být v obou případech zapnutý. Připomínky si telefon mimo domov obnovuje také, asi
+po čtvrt hodině.
 
 ## Co telefon umí
 

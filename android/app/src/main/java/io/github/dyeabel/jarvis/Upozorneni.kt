@@ -113,15 +113,15 @@ class Upozorneni(private val kde: Context) {
     }
 
     /**
-     * Každou čtvrthodinu si řekne o nový plán, i když aplikace neběží. Bez vlastní VPN jen
-     * na Wi‑Fi, jinde by se počítače nedovolal.
+     * Každou čtvrthodinu si řekne o nový plán, i když aplikace neběží. Bez cesty mimo
+     * domov jen na Wi‑Fi, jinde by se počítače nedovolal.
      */
     fun sleduj(znovu: Boolean = false) {
         val prace = kde.getSystemService(JobScheduler::class.java)
         val pocitac = Pocitac.nacti(volby.pamet) ?: return prace.cancel(PRACE)
         if (!znovu && prace.getPendingJob(PRACE) != null) return
         val sit = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        if (pocitac.venku.isEmpty()) {
+        if (pocitac.cestyVenku.isEmpty()) {
             sit.addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
         } else {
             sit.removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)

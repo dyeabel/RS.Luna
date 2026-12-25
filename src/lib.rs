@@ -44,6 +44,8 @@ pub mod hud;
 pub mod icons;
 pub mod ics;
 pub mod input;
+#[cfg(windows)]
+pub mod job;
 pub mod keys;
 pub mod knowledge;
 pub mod labels;
@@ -93,6 +95,7 @@ pub mod tracking;
 pub mod translating;
 pub mod tray;
 pub mod tuning;
+pub mod tunnel;
 #[cfg(windows)]
 pub mod uia;
 pub mod undo;

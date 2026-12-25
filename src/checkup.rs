@@ -285,6 +285,16 @@ fn phone(s: &Settings, phones: &Phones) -> Finding {
             "doma funguje, ale mimo domov se nepřipojí, VPN na počítači neběží",
             "Zapněte ji, nebo v Přehledu vypněte „I mimo domov“.",
         ),
+        _ if let crate::tunnel::State::Failed(e) = phones.tunnel() => bad(
+            about,
+            format!("doma funguje, ale z internetu ne: {e}"),
+            "Zkontrolujte na počítači Tailscale, nebo v Přehledu vypněte „Z internetu bez VPN“.",
+        ),
+        _ if let crate::tunnel::State::Allow(_) = phones.tunnel() => bad(
+            about,
+            "doma funguje, z internetu ještě ne, Funnel není povolený",
+            "V Přehledu u telefonu klikněte na „Povolit Funnel“.",
+        ),
         n => good(
             about,
             format!("spojení je zapnuté, spárovaných telefonů: {n}"),

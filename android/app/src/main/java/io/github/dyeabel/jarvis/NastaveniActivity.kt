@@ -220,7 +220,7 @@ class NastaveniActivity : Obrazovka() {
         val pocitac = Pocitac.nacti(volby.pamet)
         addView(popisek(pocitac?.jmeno?.uppercase().orEmpty().ifEmpty { "Počítač s Lunou" }, 16f, barvy.text), sirka(12))
         pocitac?.let {
-            val venku = it.venku.ifEmpty { "jen doma" }
+            val venku = it.cestyVenku.joinToString(" a ").ifEmpty { "jen doma" }
             addView(popisek("Adresa ${it.adresa}, mimo domov $venku", 13f, barvy.tlumeny))
         }
         addView(

@@ -83,7 +83,10 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
   klikat ani psát neumí, takže si nic neodsouhlasí sama.
 - **Jen s vaším svolením** dostane obsah okna, terminálu nebo schránky, přílohu z telefonu a výstup příkazu.
 - **Spárovaný telefon** dostane odpovědi a připomínky, šifrovaně a jen v domácí síti. Mimo ni
-  až po zapnutí, a jen přes [vaši vlastní VPN](telefon.md#mimo-domov).
+  až po zapnutí, přes [vaši vlastní VPN nebo Tailscale Funnel](telefon.md#mimo-domov).
+- **S Funnelem je Luna vidět z internetu.** Obsah chrání její vlastní certifikát, dovnitř pustí jen
+  klíč spárovaného telefonu, párovat jde jen doma a zkoušení klíčů blokuje. Kdyby ale měla Luna
+  v téhle části chybu, dosáhl by na ni kdokoli. Bezpečnější je VPN, nejbezpečnější nechat obojí vypnuté.
   Bez [zapnutí](telefon.md) Luna žádná spojení nepřijímá.
 - **Hlídané okno nebo terminál** čte jen tento počítač a nic z něj neukládá. Diktát ani
   přepisovaný text se do záznamu nedostanou.

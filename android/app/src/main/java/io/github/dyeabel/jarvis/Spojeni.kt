@@ -26,7 +26,12 @@ data class Pocitac(
     val klic: String,
     /** Adresa ve vlastní VPN. Prázdná, když se k počítači mimo domov nedá. */
     val venku: String = "",
+    /** Jméno a port, na kterých je počítač vidět z internetu. Prázdné, když není. */
+    val tunel: String = "",
 ) {
+    /** Kudy k počítači mimo domov, pro člověka. */
+    val cestyVenku get() = listOf(venku, tunel.substringBefore(':')).filter { it.isNotEmpty() }
+
     fun uloz(kam: SharedPreferences) = kam.edit()
         .putString("adresa", adresa)
         .putString("jmeno", jmeno)
@@ -34,6 +39,7 @@ data class Pocitac(
         .putString("otisk", otisk)
         .putString("klic", klic)
         .putString("venku", venku)
+        .putString("tunel", tunel)
         .apply()
 
     companion object {
@@ -48,6 +54,7 @@ data class Pocitac(
                 odkud.getString("otisk", null) ?: return null,
                 klic,
                 odkud.getString("venku", null).orEmpty(),
+                odkud.getString("tunel", null).orEmpty(),
             )
         }
     }
@@ -60,18 +67,28 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
     var venku = pocitac.venku
         private set
 
-    /** Adresa z QR kódu, adresa mimo domov, a když ji router změnil, jméno počítače v síti. */
-    private val adresy get() = buildList {
-        add(pocitac.adresa)
-        if (venku.isNotEmpty()) add(venku)
+    /** Jméno a port z internetu, jak je počítač řekl naposledy. */
+    @Volatile
+    var tunel = pocitac.tunel
+        private set
+
+    private data class Misto(val adresa: String, val port: Int)
+
+    private val doma = Misto(pocitac.adresa, pocitac.port)
+
+    /** Adresa z QR kódu, adresy mimo domov, a když ji router změnil, jméno počítače v síti. */
+    private val mista get() = buildList {
+        add(doma)
+        if (venku.isNotEmpty()) add(Misto(venku, pocitac.port))
+        if (tunel.isNotEmpty()) add(Misto(tunel.substringBefore(':'), tunel.substringAfter(':').toInt()))
         if (pocitac.jmeno.isNotEmpty()) {
-            add("${pocitac.jmeno}.local")
-            add(pocitac.jmeno)
+            add(Misto("${pocitac.jmeno}.local", pocitac.port))
+            add(Misto(pocitac.jmeno, pocitac.port))
         }
     }
 
     @Volatile
-    private var funguje = pocitac.adresa
+    private var funguje = doma
 
     private val tls = SSLContext.getInstance("TLS").apply {
         init(null, arrayOf(JenLuna(pocitac.otisk)), null)
@@ -90,12 +107,14 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
         cekat: Int = 60_000,
     ): HttpURLConnection {
         var chyba: IOException? = null
-        for (adresa in listOf(funguje) + (adresy - funguje)) {
-            val spojeni = URL("https", adresa, pocitac.port, cesta).openConnection() as HttpsURLConnection
+        // Doma se počítač ozve hned. Když ne, nemá smysl zdržovat cestu, která vede odjinud.
+        val dalsiCesta = venku.isNotEmpty() || tunel.isNotEmpty()
+        for (misto in listOf(funguje) + (mista - funguje)) {
+            val spojeni = URL("https", misto.adresa, misto.port, cesta).openConnection() as HttpsURLConnection
             try {
                 spojeni.sslSocketFactory = tls
                 spojeni.hostnameVerifier = overeni
-                spojeni.connectTimeout = 4_000
+                spojeni.connectTimeout = if (misto == doma && dalsiCesta) 1_500 else 4_000
                 spojeni.readTimeout = cekat
                 spojeni.useCaches = false
                 if (pocitac.klic.isNotEmpty()) {
@@ -116,7 +135,7 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
                 chyba = e
                 continue
             }
-            funguje = adresa
+            funguje = misto
             telo?.let { data -> spojeni.outputStream.use { it.write(data) } }
             val stav = spojeni.responseCode
             if (stav !in 200..299) {
@@ -176,9 +195,12 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
 
     /** Čte zprávy, dokud se spojení nepřeruší. Luna se ozve aspoň každých 15 sekund. */
     fun zpravy(od: Long, pripojeno: (HttpURLConnection) -> Unit, zprava: (JSONObject) -> Unit) {
+        // Po návratu domů se jde zase přímo, ne oklikou přes internet.
+        funguje = doma
         val spojeni = zavolej("/zpravy?od=$od", cekat = 40_000)
         // Starší Luna hlavičku neposílá, pak zůstane, co telefon ví.
         spojeni.getHeaderField("X-Venku")?.takeIf(Pozvanka::jeVenku)?.let { venku = it }
+        spojeni.getHeaderField("X-Tunel")?.takeIf(Pozvanka::jeTunel)?.let { tunel = it }
         pripojeno(spojeni)
         try {
             spojeni.inputStream.bufferedReader().useLines { radky ->
@@ -196,7 +218,8 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
                 Pocitac(pozvanka.adresa, pozvanka.jmeno, pozvanka.port, pozvanka.otisk, "", pozvanka.venku)
             val zadost = JSONObject().put("kod", pozvanka.kod).put("jmeno", Build.MODEL)
             val klic = Spojeni(nesparovany).posli("/sparovat", zadost).getString("klic")
-            return nesparovany.copy(klic = klic)
+            // Přes internet Luna nikoho nespáruje, tak se to tudy ani nezkouší.
+            return nesparovany.copy(klic = klic, tunel = pozvanka.tunel)
         }
     }
 }

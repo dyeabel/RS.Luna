@@ -7,6 +7,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
+    convert::Infallible,
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     path::{Path, PathBuf},
     pin::Pin,
@@ -22,8 +23,10 @@ use anyhow::{Context as _, Result, anyhow};
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, FromRequestParts, Path as Url, Query, State as Shared},
-    http::{HeaderName, StatusCode, header, request::Parts},
+    extract::{
+        ConnectInfo, DefaultBodyLimit, FromRequestParts, Path as Url, Query, State as Shared,
+    },
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header, request::Parts},
     response::{
         IntoResponse, Response,
         sse::{Event as Sent, KeepAlive, Sse},
@@ -48,6 +51,8 @@ use tokio_rustls::{
     server::TlsStream,
 };
 
+use visitor::{Brake, Door, Visitor};
+
 use crate::{
     assistant::Input,
     attached::{self, Attached},
@@ -59,10 +64,11 @@ use crate::{
     settings::Store,
     speech::Narrator,
     tools::Tools,
-    vpn,
+    tunnel, vpn,
 };
 
 mod planning;
+mod visitor;
 
 /// Jak často se zkouší spojení, které nešlo zapnout.
 const RETRY: Duration = Duration::from_secs(30);
@@ -78,6 +84,8 @@ const LONGEST_TEXT: usize = 2000;
 const LARGEST_ATTACHMENT: usize = 32 * 1024 * 1024;
 /// Hlavička s adresou počítače ve vlastní VPN uživatele.
 const AWAY: &str = "x-venku";
+/// Hlavička se jménem a portem, na kterých je počítač vidět z internetu.
+const TUNNEL: &str = "x-tunel";
 /// Telefon chce odkazy a hudbu otevírat sám, i když to uživatel neřekne.
 const OPENS_HERE: &str = "x-otevirat";
 
@@ -359,6 +367,8 @@ struct Inner {
     lines: Mutex<HashMap<String, Line>>,
     /// Proč spojení nejde zapnout.
     problem: Mutex<Option<String>>,
+    tunnel: Mutex<tunnel::State>,
+    brake: Brake,
 }
 
 /// Čas je místní. Telefon ho bere podle svých hodin, takže sedí i po změně letního času.
@@ -381,6 +391,8 @@ impl Default for Phones {
             pairing: Mutex::default(),
             lines: Mutex::default(),
             problem: Mutex::default(),
+            tunnel: Mutex::default(),
+            brake: Brake::default(),
         }))
     }
 }
@@ -401,6 +413,8 @@ impl Phones {
             pairing: Mutex::default(),
             lines: Mutex::default(),
             problem: Mutex::default(),
+            tunnel: Mutex::default(),
+            brake: Brake::default(),
         })))
     }
 
@@ -416,6 +430,15 @@ impl Phones {
 
     pub fn problem(&self) -> Option<String> {
         self.0.problem.lock().unwrap().clone()
+    }
+
+    /// Jak je na tom spojení z internetu.
+    pub fn tunnel(&self) -> tunnel::State {
+        self.0.tunnel.lock().unwrap().clone()
+    }
+
+    fn set_tunnel(&self, state: tunnel::State) {
+        *self.0.tunnel.lock().unwrap() = state;
     }
 
     /// Číslo a jméno každého telefonu.
@@ -601,6 +624,15 @@ fn away_address(store: &Store) -> Option<Ipv4Addr> {
 type Place = (Ipv4Addr, u16);
 type Tasks = [JoinHandle<()>; 2];
 
+/// Server, který skončí, když na něj nikdo nečeká.
+struct Serving(Tasks);
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.0.iter().for_each(JoinHandle::abort);
+    }
+}
+
 #[derive(Clone)]
 pub struct Server {
     pub phones: Phones,
@@ -616,6 +648,10 @@ pub struct Server {
 impl Server {
     /// Sleduje nastavení a podle něj server zapíná a vypíná.
     pub async fn run(self) {
+        tokio::join!(self.at_home(), self.keep_tunnel());
+    }
+
+    async fn at_home(&self) {
         let mut running: Option<(Place, Tasks)> = None;
         let mut failed: Option<(Place, Instant)> = None;
         loop {
@@ -662,10 +698,66 @@ impl Server {
         let listener = TcpListener::bind(place)
             .await
             .with_context(|| format!("na {}:{} nejde čekat", place.0, place.1))?;
-        self.serve(listener)
+        self.serve(listener, false)
     }
 
-    fn serve(&self, listener: TcpListener) -> Result<Tasks> {
+    /// Drží tunel otevřený, dokud ho uživatel chce.
+    async fn keep_tunnel(&self) {
+        let wanted = || {
+            let s = self.store.get();
+            s.telefon && s.telefon_tunel
+        };
+        let changed = async |to: bool| {
+            while wanted() != to {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        };
+        let mut known = String::new();
+        loop {
+            if !wanted() {
+                self.phones.set_tunnel(tunnel::State::Off);
+                known.clear();
+                changed(true).await;
+            }
+            if known.is_empty() {
+                self.phones.set_tunnel(tunnel::State::Opening);
+            }
+            let failed = tokio::select! {
+                Err(e) = self.through_tunnel() => format!("{e:#}"),
+                () = changed(false) => continue,
+            };
+            // Tailscale se po startu počítače přihlásí až za chvíli, proto se zkouší dál.
+            if failed != known {
+                crate::problem!("spojení z internetu: {failed}");
+            }
+            self.phones
+                .set_tunnel(tunnel::State::Failed(failed.clone()));
+            known = failed;
+            tokio::select! {
+                () = tokio::time::sleep(RETRY) => {}
+                () = changed(false) => {}
+            }
+        }
+    }
+
+    /// Tunel má vlastní dveře, na které se z domácí sítě nedostane nikdo.
+    async fn through_tunnel(&self) -> Result<Infallible> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let port = listener.local_addr()?.port();
+        let _serving = Serving(self.serve(listener, true)?);
+        tunnel::open(port, |state| {
+            let opened = matches!(state, tunnel::State::Open(_));
+            self.phones.set_tunnel(state);
+            // Připojený telefon se o adrese dozví, až když se připojí znovu.
+            if opened {
+                self.phones.close_all();
+            }
+        })
+        .await
+    }
+
+    /// `away` jsou dveře pro tunel, jinak se čeká na domácí síť.
+    fn serve(&self, listener: TcpListener, away: bool) -> Result<Tasks> {
         let dir = self
             .phones
             .0
@@ -682,17 +774,19 @@ impl Server {
             )
             .context("certifikát ve složce data/telefon je poškozený")?;
         tls.alpn_protocols = vec![b"http/1.1".to_vec()];
-        let address = listener.local_addr()?;
         let (ready, accepted) = mpsc::channel(8);
-        let doorman = tokio::spawn(accept(
-            listener,
-            TlsAcceptor::from(Arc::new(tls)),
-            ready,
-            self.store.clone(),
-        ));
-        let app = self.clone().routes();
+        let tls = TlsAcceptor::from(Arc::new(tls));
+        let doorman = if away {
+            tokio::spawn(accept_away(listener, tls, ready, self.phones.clone()))
+        } else {
+            tokio::spawn(accept(listener, tls, ready, self.store.clone()))
+        };
+        let app = self
+            .clone()
+            .routes()
+            .into_make_service_with_connect_info::<Visitor>();
         let server = tokio::spawn(async move {
-            let _ = axum::serve(Accepted { accepted, address }, app).await;
+            let _ = axum::serve(Accepted(accepted), app).await;
         });
         Ok([doorman, server])
     }
@@ -736,7 +830,8 @@ impl Server {
         let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "jarvis".into());
         let away = away_address(&self.store);
         let port = self.store.get().telefon_port;
-        let link = invitation(&name, ip, away, port, &cert, &code);
+        let tunnel = self.phones.tunnel().address();
+        let link = invitation(&name, ip, away, tunnel, port, &cert, &code);
         // Zkouška s virtuálním telefonem okno s kódem nepřečte. V ostrém sestavení tohle není.
         #[cfg(debug_assertions)]
         if let Some(file) = std::env::var_os("LUNA_KOD_DO_SOUBORU") {
@@ -766,6 +861,7 @@ fn invitation(
     name: &str,
     ip: Ipv4Addr,
     away: Option<Ipv4Addr>,
+    tunnel: Option<String>,
     port: u16,
     cert: &[u8],
     code: &str,
@@ -774,14 +870,17 @@ fn invitation(
     let name: String = name.chars().filter(safe).collect::<String>().to_lowercase();
     let print = digest(cert);
     let away = away.map(|ip| format!("&m={ip}")).unwrap_or_default();
-    format!("jarvis://sparovat?v=1&a={ip}&n={name}&p={port}{away}&o={print}&k={code}")
+    let tunnel = tunnel.map(|t| format!("&t={t}")).unwrap_or_default();
+    format!("jarvis://sparovat?v=1&a={ip}&n={name}&p={port}{away}{tunnel}&o={print}&k={code}")
 }
+
+type Connection = (Door<TlsStream<TcpStream>>, Visitor);
 
 /// Přijímá spojení jen z domácí sítě a z vlastní VPN uživatele. Každé se domlouvá zvlášť, takže pomalé nezdrží ostatní.
 async fn accept(
     listener: TcpListener,
     tls: TlsAcceptor,
-    ready: mpsc::Sender<(TlsStream<TcpStream>, SocketAddr)>,
+    ready: mpsc::Sender<Connection>,
     store: Store,
 ) {
     let waiting = Arc::new(tokio::sync::Semaphore::new(32));
@@ -806,31 +905,68 @@ async fn accept(
             let _ = stream.set_nodelay(true);
             let shake = tokio::time::timeout(Duration::from_secs(10), tls.accept(stream));
             if let Ok(Ok(stream)) = shake.await {
-                let _ = ready.send((stream, from)).await;
+                let _ = ready.send((Door::home(stream), Visitor::home())).await;
             }
             drop(place);
         });
     }
 }
 
-struct Accepted {
-    accepted: mpsc::Receiver<(TlsStream<TcpStream>, SocketAddr)>,
-    address: SocketAddr,
+/// Přijímá spojení z tunelu. Na internetu zkouší kliky kdekdo, proto má vlastní omezení a
+/// domácím telefonům místo nezabere.
+async fn accept_away(
+    listener: TcpListener,
+    tls: TlsAcceptor,
+    ready: mpsc::Sender<Connection>,
+    phones: Phones,
+) {
+    let room = Arc::new(tokio::sync::Semaphore::new(64));
+    loop {
+        let Ok((mut stream, from)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
+        let place = Arc::clone(&room).try_acquire_owned();
+        let (true, Ok(place)) = (from.ip().is_loopback(), place) else {
+            continue;
+        };
+        let (tls, ready, phones) = (tls.clone(), ready.clone(), phones.clone());
+        tokio::spawn(async move {
+            let _ = stream.set_nodelay(true);
+            let shake = async {
+                let ip = visitor::source(&mut stream).await?;
+                if phones.0.brake.is_blocked(ip) {
+                    return None;
+                }
+                Some((ip, tls.accept(stream).await.ok()?))
+            };
+            let shake = tokio::time::timeout(Duration::from_secs(10), shake);
+            if let Ok(Some((ip, stream))) = shake.await {
+                let visitor = Visitor::away(ip, phones);
+                let _ = ready
+                    .send((Door::away(stream, &visitor, place), visitor))
+                    .await;
+            }
+        });
+    }
 }
 
+struct Accepted(mpsc::Receiver<Connection>);
+
 impl axum::serve::Listener for Accepted {
-    type Io = TlsStream<TcpStream>;
-    type Addr = SocketAddr;
+    type Io = Door<TlsStream<TcpStream>>;
+    type Addr = Visitor;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        match self.accepted.recv().await {
+        match self.0.recv().await {
             Some(connection) => connection,
             None => std::future::pending().await,
         }
     }
 
     fn local_addr(&self) -> std::io::Result<Self::Addr> {
-        Ok(self.address)
+        // Adresa serveru se ptá jen na sebe, návštěva v ní žádná není.
+        Ok(Visitor::home())
     }
 }
 
@@ -856,8 +992,13 @@ impl FromRequestParts<Server> for Paired {
             .headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok()?.strip_prefix("Bearer "))
-            .and_then(|key| server.phones.by_key(key))
-            .ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "telefon není spárovaný"))?;
+            .and_then(|key| server.phones.by_key(key));
+        let visitor = parts.extensions.get::<ConnectInfo<Visitor>>();
+        if let Some(ConnectInfo(visitor)) = visitor {
+            visitor.showed_key(line.is_some());
+        }
+        let line =
+            line.ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "telefon není spárovaný"))?;
         let here = parts
             .headers
             .get(OPENS_HERE)
@@ -873,7 +1014,15 @@ struct Pair {
     jmeno: String,
 }
 
-async fn pair(Shared(server): Shared<Server>, Json(asked): Json<Pair>) -> Response {
+async fn pair(
+    ConnectInfo(visitor): ConnectInfo<Visitor>,
+    Shared(server): Shared<Server>,
+    Json(asked): Json<Pair>,
+) -> Response {
+    if visitor.is_away() {
+        visitor.showed_key(false);
+        return refuse(StatusCode::FORBIDDEN, "párovat jde jen doma");
+    }
     if !server.store.get().telefon {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "spojení je vypnuté");
     }
@@ -917,17 +1066,32 @@ impl futures_core::Stream for Messages {
     }
 }
 
-/// V hlavičce jde i adresa pro cesty mimo domov, ať se telefon nemusí párovat znovu. Prázdná
-/// znamená, že tudy se k Luně nedostane.
+/// V hlavičkách jdou i adresy pro cesty mimo domov, ať se telefon nemusí párovat znovu.
+/// Prázdná znamená, že to uživatel vypnul. Když cesta jen zrovna neběží, hlavička chybí a
+/// telefon si nechá, co ví.
 async fn messages(
     Paired(line): Paired,
     Shared(server): Shared<Server>,
     Query(after): Query<After>,
 ) -> Response {
-    let away = away_address(&server.store).map(|ip| ip.to_string());
+    let s = server.store.get();
+    let mut headers = HeaderMap::new();
+    for (name, on, address) in [
+        (
+            AWAY,
+            s.telefon_mimo_domov,
+            away_address(&server.store).map(|ip| ip.to_string()),
+        ),
+        (TUNNEL, s.telefon_tunel, server.phones.tunnel().address()),
+    ] {
+        let value = if on { address } else { Some(String::new()) };
+        if let Some(value) = value.and_then(|v| HeaderValue::try_from(v).ok()) {
+            headers.insert(name, value);
+        }
+    }
     let sent = Sse::new(Messages(line.follow(after.od)))
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)));
-    ([(AWAY, away.unwrap_or_default())], sent).into_response()
+    (headers, sent).into_response()
 }
 
 /// Plán připomínek pro telefon, který se probudil jen na chvíli a zprávy nečeká.
@@ -1291,6 +1455,18 @@ pub mod tests {
     }
 
     async fn request(port: u16, cert: &[u8], key: &str, what: &str, body: &str) -> (u16, String) {
+        let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        exchange(stream, cert, key, what, body).await.unwrap()
+    }
+
+    /// Nic, když druhá strana zavřela dřív, než odpověděla.
+    async fn exchange(
+        stream: TcpStream,
+        cert: &[u8],
+        key: &str,
+        what: &str,
+        body: &str,
+    ) -> Option<(u16, String)> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio_rustls::{TlsConnector, rustls};
         let mut roots = rustls::RootCertStore::empty();
@@ -1301,12 +1477,11 @@ pub mod tests {
                 .unwrap()
                 .with_root_certificates(roots)
                 .with_no_client_auth();
-        let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let name = "jarvis.local".try_into().unwrap();
         let mut stream = TlsConnector::from(Arc::new(config))
             .connect(name, stream)
             .await
-            .unwrap();
+            .ok()?;
         let request = format!(
             "{what} HTTP/1.1\r\nHost: jarvis.local\r\nAuthorization: Bearer {key}\r\n\
              Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -1318,8 +1493,8 @@ pub mod tests {
         let mut answer = Vec::new();
         let _ = stream.read_to_end(&mut answer).await;
         let answer = String::from_utf8_lossy(&answer).to_string();
-        let (head, body) = answer.split_once("\r\n\r\n").unwrap();
-        (head[9..12].parse().unwrap(), body.into())
+        let (head, body) = answer.split_once("\r\n\r\n")?;
+        Some((head[9..12].parse().unwrap(), body.into()))
     }
 
     #[tokio::test]
@@ -1342,7 +1517,7 @@ pub mod tests {
         // Uvolněný a znovu otevřený port by mezitím mohl dostat jiný test.
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let tasks = server.serve(listener).unwrap();
+        let tasks = server.serve(listener, false).unwrap();
         let (cert, _) = identity(&dir.join("telefon")).unwrap();
         let hello = r#"{"text":"kolik je hodin"}"#;
         for path in [
@@ -1441,11 +1616,135 @@ pub mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Dveře pro tunel: jeden požadavek na spojení, před ním řádek se skutečnou adresou.
+    async fn from_net(port: u16, cert: &[u8], ip: &str, key: &str, what: &str, body: &str) -> u16 {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let line = format!("PROXY TCP4 {ip} 100.97.41.120 5000 443\r\n");
+        tokio::io::AsyncWriteExt::write_all(&mut stream, line.as_bytes())
+            .await
+            .unwrap();
+        let answer = exchange(stream, cert, key, what, body);
+        let answer = tokio::time::timeout(Duration::from_secs(10), answer).await;
+        answer.unwrap().map_or(0, |(status, _)| status)
+    }
+
+    #[tokio::test]
+    async fn internet_gets_in_only_with_a_key() {
+        let dir = std::env::temp_dir().join(format!("luna-tunel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let phones = Phones::open(&dir).unwrap();
+        let store = Store::in_memory();
+        store.change(|s| s.telefon = true).unwrap();
+        let (inputs, mut received) = mpsc::unbounded_channel();
+        let server = Server {
+            phones: phones.clone(),
+            store,
+            inputs,
+            hud: Hud::off(),
+            hex: Arc::new(Hex::new(Some("neni".into()))),
+            tools: Arc::new(crate::tools::tests::fake_tools("telefon-tunel").0),
+            voice: None,
+        };
+        let home = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let net = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let [near, far] = [&home, &net].map(|l| l.local_addr().unwrap().port());
+        let _running = [
+            Serving(server.serve(home, false).unwrap()),
+            Serving(server.serve(net, true).unwrap()),
+        ];
+        let (cert, _) = identity(&dir.join("telefon")).unwrap();
+        let hello = r#"{"text":"kolik je hodin"}"#;
+        let [me, stranger] = ["203.0.113.5", "203.0.113.9"];
+
+        // Ani se správným kódem se z internetu nespáruje a kód zůstane platit doma.
+        let code = phones.start_pairing().unwrap();
+        let pair = json!({ "kod": code, "jmeno": "Pixel" }).to_string();
+        let refused = from_net(far, &cert, me, "", "POST /sparovat", &pair).await;
+        assert_eq!((refused, phones.list().len()), (403, 0));
+        let (_, body) = call(near, &cert, "", "POST /sparovat", &pair).await;
+        let key = serde_json::from_str::<Value>(&body).unwrap()["klic"].clone();
+        let key = key.as_str().unwrap();
+
+        // Po pěti špatných pokusech se s cizím ani nemluví, telefonu to nevadí.
+        for turn in 0..7 {
+            let status = from_net(far, &cert, stranger, "x", "POST /rekni", hello).await;
+            assert_eq!(status, if turn < 5 { 401 } else { 0 }, "{turn}");
+        }
+        assert_eq!(
+            from_net(far, &cert, me, key, "POST /rekni", hello).await,
+            202
+        );
+        assert!(received.recv().await.is_some() && received.try_recv().is_err());
+        // Doma se pokusy nepočítají.
+        for _ in 0..7 {
+            assert_eq!(call(near, &cert, "x", "POST /rekni", hello).await.0, 401);
+        }
+        // Bez řádku od Tailscale se dál nejde.
+        let plain = TcpStream::connect(("127.0.0.1", far)).await.unwrap();
+        let answer = exchange(plain, &cert, key, "POST /rekni", hello);
+        let answer = tokio::time::timeout(Duration::from_secs(10), answer).await;
+        assert!(answer.unwrap().is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Skutečná cesta z internetu, nástroje jsou falešné. `LUNA_TUNEL` je soubor, kam přijde
+    /// odkaz na spárování. Po prvním povelu se domácí port změní, takže telefonu zbude jen
+    /// tunel. Končí smazáním souboru nebo po deseti minutách.
+    #[tokio::test]
+    #[ignore = "potřebuje Tailscale a otevírá port do internetu"]
+    async fn real_tunnel_leads_to_luna() {
+        let file = PathBuf::from(std::env::var("LUNA_TUNEL").unwrap());
+        let dir = std::env::temp_dir().join(format!("luna-ostry-{}", std::process::id()));
+        let phones = Phones::open(&dir).unwrap();
+        let store = Store::in_memory();
+        store
+            .change(|s| {
+                (s.telefon, s.telefon_tunel) = (true, true);
+                (s.telefon_adresa, s.telefon_port) = (Ipv4Addr::LOCALHOST, 47911);
+            })
+            .unwrap();
+        let (inputs, mut received) = mpsc::unbounded_channel();
+        let server = Server {
+            phones: phones.clone(),
+            store: store.clone(),
+            inputs,
+            hud: Hud::off(),
+            hex: Arc::new(Hex::new(Some("neni".into()))),
+            tools: Arc::new(crate::tools::tests::fake_tools("telefon-ostry").0),
+            voice: None,
+        };
+        let running = tokio::spawn(server.run());
+        while phones.tunnel().address().is_none() {
+            println!("{:?}", phones.tunnel());
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        let (cert, _) = identity(&dir.join("telefon")).unwrap();
+        let code = phones.start_pairing().unwrap();
+        let home = Ipv4Addr::new(10, 0, 2, 2);
+        let link = invitation("", home, None, None, 47911, &cert, &code);
+        std::fs::write(&file, link).unwrap();
+        let end = Instant::now() + Duration::from_secs(600);
+        while file.exists() && Instant::now() < end {
+            let next = tokio::time::timeout(Duration::from_secs(1), received.recv()).await;
+            if let Ok(Some(Input::Phone(_, order))) = next {
+                println!("{order:?}, port {}", store.get().telefon_port);
+                store.change(|s| s.telefon_port = 47912).unwrap();
+            }
+        }
+        store.change(|s| s.telefon_tunel = false).unwrap();
+        while phones.tunnel() != tunnel::State::Off {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        running.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn invitation_has_everything_the_phone_needs() {
         let link = invitation(
             "PC-Doma_1",
             Ipv4Addr::new(192, 168, 1, 5),
+            None,
             None,
             47800,
             b"x",
@@ -1454,8 +1753,19 @@ pub mod tests {
         assert!(link.starts_with("jarvis://sparovat?v=1&a=192.168.1.5&n=pc-doma1&p=47800&o="));
         assert!(link.ends_with("&k=abc"));
         let away = Some(Ipv4Addr::new(100, 101, 7, 8));
-        let away = invitation("pc", Ipv4Addr::LOCALHOST, away, 1, b"x", "abc");
-        assert!(away.contains("&p=1&m=100.101.7.8&o="), "{away}");
+        let away = invitation(
+            "pc",
+            Ipv4Addr::LOCALHOST,
+            away,
+            Some("pc.a.ts.net:443".into()),
+            1,
+            b"x",
+            "abc",
+        );
+        assert!(
+            away.contains("&p=1&m=100.101.7.8&t=pc.a.ts.net:443&o="),
+            "{away}"
+        );
         assert!(qrcode::QrCode::new(link).is_ok());
     }
 }

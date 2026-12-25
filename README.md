@@ -23,7 +23,7 @@ počítač**, Claude pomáhá jen s tím, na co místní model nestačí.
 | **Vývoj** | „co dělá main.rs v projektu Luna?“ · „navrhni mi aplikaci na výdaje“ |
 | **Hry** | „zapni senzor X“ stiskne ve hře správnou klávesu |
 | **Claude Desktop** | „pošli to do Clauda“, a naopak Claude vidí na vaše [úkoly a poznámky](docs/pouzivani.md#propojení-s-claude-desktop) |
-| **Telefon** | „spáruj telefon“ a mluvte s Lunou z domácí Wi‑Fi, nebo odkudkoli přes vlastní VPN, posílejte jí fotky, soubory a odkazy |
+| **Telefon** | „spáruj telefon“ a mluvte s Lunou z domácí Wi‑Fi, nebo odkudkoli přes internet, posílejte jí fotky, soubory a odkazy |
 
 Všechny povely najdete v [návodu](docs/pouzivani.md).
 

@@ -37,6 +37,7 @@ use crate::{
     spending::{Spending, decimal},
     tools::Tools,
     tuning::{Heard, Mine, Tuning},
+    tunnel::State as Tunnel,
     voiceprint::{self, Reading, Whose},
     wake::Ear,
     when::{self, Repeat},
@@ -1270,6 +1271,7 @@ impl App {
                     if toggle(ui, &mut away, "I mimo domov", &hint) {
                         self.report(self.parts.store.change(|s| s.telefon_mimo_domov = away));
                     }
+                    self.tunnel(ui, &s);
                     for (id, name) in self.parts.phone.phones.list() {
                         row(ui, &name, "", |ui| {
                             if ui.button("Odebrat").clicked() {
@@ -1282,6 +1284,29 @@ impl App {
                     }
                 });
             });
+    }
+
+    fn tunnel(&mut self, ui: &mut Ui, s: &Settings) {
+        let state = self.parts.phone.phones.tunnel();
+        let hint = match &state {
+            _ if s.telefon_tunel && !s.telefon => "Nejdřív zapněte spojení v domácí síti.".into(),
+            Tunnel::Off => "Přes Tailscale Funnel. Luna pak na internetu odpovídá, pustí ale \
+                            jen spárovaný telefon."
+                .into(),
+            Tunnel::Opening => "Otevírám cestu…".into(),
+            Tunnel::Allow(_) => "Funnel je potřeba jednou povolit ve vašem účtu Tailscale.".into(),
+            Tunnel::Open(address) => format!("Telefon se připojí na {address}."),
+            Tunnel::Failed(why) => format!("Nejde to: {why}."),
+        };
+        let mut on = s.telefon_tunel;
+        if toggle(ui, &mut on, "Z internetu bez VPN", &hint) {
+            self.report(self.parts.store.change(|s| s.telefon_tunel = on));
+        }
+        if let Tunnel::Allow(page) = state
+            && ui.button("Povolit Funnel…").clicked()
+        {
+            self.report(self.parts.tools.open_link(&page));
+        }
     }
 
     fn proton(&mut self, ui: &mut Ui) {
@@ -2187,7 +2212,7 @@ pub mod tests {
             }
             // Celý přehled i s kartami pod okrajem.
             let size = |height| ViewportCommand::InnerSize(egui::vec2(920.0, height));
-            ctx.send_viewport_cmd(size(2300.0));
+            ctx.send_viewport_cmd(size(2700.0));
             *remote.wanted.lock().unwrap() = Some(Tab::Overview);
             shot("prehled-cely");
             ctx.send_viewport_cmd(size(680.0));

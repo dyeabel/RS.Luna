@@ -30,7 +30,7 @@ KOD, KLIC, PORT = "cd" * 16, "ef" * 32, 47801
 # Čtyři vteřiny ticha, ať se zkouší i přehrávání.
 ZVUK = struct.pack("<4sI8sIHHIIHH4sI", b"RIFF", 128036, b"WAVEfmt ", 16, 1, 1, 16000, 32000, 2, 16, b"data", 128000) + bytes(128000)
 # Co server řekne o adrese mimo domov. None jako starší Luna.
-venku = None
+venku = tunel = None
 prislo, zpravy = queue.Queue(), []
 zmena = threading.Condition()
 cislo = 1000
@@ -138,6 +138,8 @@ class Luna(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         if venku is not None:
             self.send_header("X-Venku", venku)
+        if tunel is not None:
+            self.send_header("X-Tunel", tunel)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")
         self.end_headers()
@@ -257,10 +259,17 @@ subprocess.run(
 otisk = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(CERT).read_text())).hexdigest()
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 tls.load_cert_chain(CERT, TLS_KLIC)
-server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Luna)
-server.daemon_threads = True
-server.socket = tls.wrap_socket(server.socket, server_side=True)
-threading.Thread(target=server.serve_forever, daemon=True).start()
+def otevri(port):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), Luna)
+    server.daemon_threads = True
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+server = otevri(PORT)
+
+
 
 def ulozeno():
     vypis = adb("shell", "run-as", BALIK, "cat", "shared_prefs/jarvis.xml").decode()
@@ -964,7 +973,7 @@ def odebrani():
 adb("install", "-r", APK)
 def mimo_domov():
     """Domácí adresa neodpovídá, k počítači vede jen ta z VPN."""
-    global venku
+    global venku, tunel, server
     adb("shell", "pm", "clear", BALIK)
     zpravy.clear()
     venku = "10.0.2.2"
@@ -989,8 +998,31 @@ def mimo_domov():
     najdi("Vzhled")
     posun(1400)
     najdi("mimo domov jen doma")
-    venku = None
     print("OK jen doma")
+    # Z internetu: jiné jméno i port než doma.
+    adb("shell", "pm", "clear", BALIK)
+    zpravy.clear()
+    sparuj()
+    tunel = f"10.0.2.2:{PORT + 1}"
+    adb("shell", "am", "force-stop", BALIK)
+    spust()
+    najdi("Připojeno")
+    # Domácí port zmizí, zbývá jen cesta, kterou telefon dostal v hlavičce.
+    adb("shell", "am", "force-stop", BALIK)
+    server.shutdown()
+    server.server_close()
+    druhy = otevri(PORT + 1)
+    spust()
+    najdi("Připojeno")
+    tukni("Nastavení")
+    najdi("Vzhled")
+    posun(1400)
+    najdi("mimo domov 10.0.2.2")
+    snimek("21-z-internetu")
+    druhy.shutdown()
+    druhy.server_close()
+    server, venku, tunel = otevri(PORT), None, None
+    print("OK z internetu")
 
 
 CASTI = {"venku": mimo_domov, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "format": format, "plan": planovani, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}

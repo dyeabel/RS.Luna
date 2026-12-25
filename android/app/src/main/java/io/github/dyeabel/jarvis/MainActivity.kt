@@ -198,7 +198,7 @@ class MainActivity : Obrazovka() {
                     // Do prvního stavu chodí, co telefon zmeškal. To už se nahlas neříká.
                     var zive = false
                     try {
-                        pres.zpravy(naposledy, { otevrene = it; naHlavnim { zapisVenku(pres.venku); odlozOtazku() } }) { zprava ->
+                        pres.zpravy(naposledy, { otevrene = it; naHlavnim { zapisVenku(pres.venku, pres.tunel); odlozOtazku() } }) { zprava ->
                             val nahlas = zive
                             if (zprava.optString("typ") == "stav") zive = true
                             naHlavnim { prijmi(zprava, nahlas) }
@@ -1174,11 +1174,11 @@ class MainActivity : Obrazovka() {
         posli("/odpovez", JSONObject().put("id", id).put("ano", ano))
     }
 
-    /** Počítač řekl, na jaké adrese je mimo domov. */
-    private fun zapisVenku(adresa: String) {
+    /** Počítač řekl, na jakých adresách je mimo domov. */
+    private fun zapisVenku(venku: String, tunel: String) {
         val pocitac = Pocitac.nacti(volby.pamet) ?: return
-        if (pocitac.venku == adresa) return
-        pocitac.copy(venku = adresa).uloz(volby.pamet)
+        if (pocitac.venku == venku && pocitac.tunel == tunel) return
+        pocitac.copy(venku = venku, tunel = tunel).uloz(volby.pamet)
         upozorneni.sleduj(znovu = true)
     }
 

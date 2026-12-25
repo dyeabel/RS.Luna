@@ -21,6 +21,11 @@ class PozvankaTest {
         val kod = Pozvanka.precti(dobra.replace("&o=", "&m=100.101.7.8&o="))
         assertEquals("100.101.7.8", kod?.venku)
         assertNull(Pozvanka.precti(dobra.replace("&o=", "&m=zly.example.com&o=")))
+        val tunel = "pc.tail1.ts.net:443"
+        assertEquals(tunel, Pozvanka.precti(dobra.replace("&o=", "&t=$tunel&o="))?.tunel)
+        for (zly in listOf("pc.ts.net", "pc.ts.net:0", "pc.ts.net:70000", "pc/a:443", "a@pc.net:443")) {
+            assertFalse(zly, Pozvanka.jeTunel(zly))
+        }
         assertTrue(Pozvanka.jeVenku("") && !Pozvanka.jeVenku("a/b"))
     }
 

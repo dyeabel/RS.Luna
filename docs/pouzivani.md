@@ -273,6 +273,28 @@ Claude (Pro, Max nebo firemním), ne na placeném API.
   chtěl jet přes API, zastaví ho.
 - Když není přihlášený nebo jste vyčerpal limit předplatného, odpoví místní model a napíše proč.
 
+## Dokumenty a skeny
+
+| Řeknete | Co se stane |
+|---|---|
+| „najdi v dokumentech, kolik platím za bydlení“ | Najde nájemní smlouvu, i když v ní to slovo není, a odpoví z ní. |
+| „v kterém souboru je záruka na pračku?“ | Řekne soubor i co v něm stojí. |
+| fotka účtenky nebo sken z telefonu a „kolik mám zaplatit?“ | Přečte ji přesně, i s čísly. |
+| „přepiš ten text“ u skenu | Vrátí celý přepis. |
+
+- V okně Luny vyplňte **složku s dokumenty** a [modely](instalace.md#modely-na-dokumenty-skeny-a-obrázky).
+  Bez nich se nic neprochází.
+- Dokumenty si Luna projde sama na pozadí, první kolo tři minuty po spuštění, potom každou půlhodinu.
+  Skeny čte, až když je grafická karta volná.
+- **Nic z toho počítač neopustí.** V zašifrované paměti jsou jen otisky významu a cesty k souborům,
+  text se při otázce čte znovu ze souboru.
+- Ze skenu čte nejvýš čtyři strany.
+
+## Obrázky
+
+„Nakresli draka nad Prahou“, „vygeneruj tapetu s horami na šířku“, „nakresli ještě jeden“. Obrázek se
+uloží do stažených souborů a otevře. Kreslí se v počítači, běžný model na tu dobu uvolní kartu.
+
 ## Diktování
 
 „Budu diktovat“ a každou další větu Luna napíše tam, kde je kurzor. Oslovení nepotřebujete,

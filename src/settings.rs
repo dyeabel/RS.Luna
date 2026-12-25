@@ -141,6 +141,12 @@ pub struct Settings {
     pub vyvoj_slozka: String,
     pub vyvoj_claude: bool,
     pub vyvoj_claude_model: String,
+    pub cteni_model: String,
+    pub cteni_obraz: String,
+    pub hledani_model: String,
+    pub dokumenty_slozka: String,
+    pub obrazky_program: String,
+    pub obrazky_slozka: String,
     pub mistni_model_uvolnit_po: u16,
     pub mistni_model_ve_hre: bool,
     pub herni_povely: bool,
@@ -200,6 +206,12 @@ impl Default for Settings {
             vyvoj_slozka: String::new(),
             vyvoj_claude: false,
             vyvoj_claude_model: "opus".into(),
+            cteni_model: String::new(),
+            cteni_obraz: String::new(),
+            hledani_model: String::new(),
+            dokumenty_slozka: String::new(),
+            obrazky_program: String::new(),
+            obrazky_slozka: String::new(),
             mistni_model_uvolnit_po: 10,
             mistni_model_ve_hre: false,
             herni_povely: true,
@@ -389,6 +401,15 @@ vyvoj_slozka = {}
 vyvoj_claude = {}
 # Model pro Claude Code: opus, sonnet nebo haiku, prázdné = jaký má nastavený sám
 vyvoj_claude_model = {}
+# Model na čtení skenů a fotek papírů (.gguf) a jeho doplněk (mmproj-….gguf), prázdné = čte běžný
+cteni_model = {}
+cteni_obraz = {}
+# Hledání v dokumentech podle smyslu: model na otisky textu (.gguf) a složka, prázdné = bez něj
+hledani_model = {}
+dokumenty_slozka = {}
+# Kreslení obrázků: cesta k sd-cli.exe a složka s modelem Z-Image, prázdné = bez něj
+obrazky_program = {}
+obrazky_slozka = {}
 # Po kolika minutách nečinnosti uvolnit paměť karty, 0 = nikdy
 mistni_model_uvolnit_po = {}
 # Používat model i při hře s profilem nebo čemkoli na celé obrazovce
@@ -456,6 +477,12 @@ pst_sirsi = {}
             text(&self.vyvoj_slozka),
             self.vyvoj_claude,
             text(&self.vyvoj_claude_model),
+            text(&self.cteni_model),
+            text(&self.cteni_obraz),
+            text(&self.hledani_model),
+            text(&self.dokumenty_slozka),
+            text(&self.obrazky_program),
+            text(&self.obrazky_slozka),
             self.mistni_model_uvolnit_po,
             self.mistni_model_ve_hre,
             self.herni_povely,

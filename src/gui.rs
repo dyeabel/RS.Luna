@@ -891,6 +891,15 @@ impl App {
                     ),
                     ("Model na vývoj (.gguf)", &mut s.mistni_model_vyvoj),
                     ("Složka s vašimi projekty", &mut s.vyvoj_slozka),
+                    ("Model na čtení skenů (.gguf)", &mut s.cteni_model),
+                    ("Doplněk ke čtení skenů (.gguf)", &mut s.cteni_obraz),
+                    ("Složka s dokumenty k hledání", &mut s.dokumenty_slozka),
+                    (
+                        "Model na hledání v dokumentech (.gguf)",
+                        &mut s.hledani_model,
+                    ),
+                    ("Program na obrázky (sd-cli.exe)", &mut s.obrazky_program),
+                    ("Složka s modelem na obrázky", &mut s.obrazky_slozka),
                     ("Složka hlasů Supertonic", &mut s.hlas_slozka),
                 ] {
                     ui.label(RichText::new(name).color(DIM));

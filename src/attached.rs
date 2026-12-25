@@ -12,7 +12,7 @@ use reqwest::{
     redirect,
 };
 
-use crate::{document, matcher::normalize, router::Router, sight};
+use crate::{document, matcher::normalize, router::Router, scan, sight};
 
 pub const MOST_PHOTOS: usize = 4;
 pub const MOST_FILES: usize = 4;
@@ -37,6 +37,8 @@ pub struct Attached {
     pub files: Vec<File>,
     /// Snímky JPEG, telefon je předem zmenší. Strany dokumentů jsou PNG.
     pub photos: Vec<Vec<u8>>,
+    /// Fotky jsou strany naskenovaného PDF.
+    pub scanned: bool,
     /// Vložený text, nebo jediný odkaz.
     pub text: String,
     /// Co se nepřečetlo celé. Uživatel to má vědět.
@@ -165,6 +167,7 @@ impl Attached {
                 let pages = read.pages.len();
                 self.partial = format!("Viděla jsem jen první {pages} strany z {all}.");
             }
+            self.scanned |= !read.pages.is_empty() && name.to_lowercase().ends_with(".pdf");
             self.photos.extend(read.pages);
             if !read.text.trim().is_empty() {
                 if several {
@@ -191,24 +194,43 @@ impl Attached {
 
     /// Odpoví místní model, po [`Self::prepare`]. `Err` je důvod, proč na to nestačil.
     pub async fn answer(&self, router: &Router, asked: &str) -> Result<String, &'static str> {
+        let photos: Vec<_> = self
+            .photos
+            .iter()
+            .map(|p| sight::data_url(kind(p), p))
+            .collect();
+        let paper = if self.scanned || !photos.is_empty() && scan::wants_text(asked) {
+            scan::read(router, &photos).await
+        } else {
+            None
+        };
+        if let Some(paper) = &paper
+            && scan::is_verbatim(asked)
+        {
+            return Ok(paper.clone());
+        }
         router.loaded().await;
         if self.photos.is_empty() {
             let read = read(router, asked, &self.text).await;
+            return read.ok_or("místní model text nezpracoval");
+        }
+        let text = match &paper {
+            Some(paper) => format!("{}\n{paper}", self.text).trim().to_string(),
+            None => self.text.clone(),
+        };
+        // Ze skenu stačí přepsaný text, je přesnější než pohled na stranu.
+        if self.scanned && paper.is_some() {
+            let read = read(router, asked, &text).await;
             return read.ok_or("místní model text nezpracoval");
         }
         // Bez obrázků by model odpověděl jen podle přiloženého textu.
         if !router.can_see() {
             return Err("místní model teď fotky nevidí");
         }
-        if self.text.chars().count() > PART {
+        if text.chars().count() > PART {
             return Err("textu k fotkám je na místní model moc");
         }
-        let photos: Vec<_> = self
-            .photos
-            .iter()
-            .map(|p| sight::data_url(kind(p), p))
-            .collect();
-        let seen = router.see(&photos, &self.text, asked).await;
+        let seen = router.see(&photos, &text, asked).await;
         seen.ok_or("místní model to z fotky nepoznal")
     }
 }

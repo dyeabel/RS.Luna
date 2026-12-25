@@ -78,6 +78,8 @@ impl Assistant {
             self.wait = self.store.get().wait();
             self.router.tick();
             self.look_back().await;
+            let quiet = self.turn.is_none() && !speaking && self.games.playing().is_none();
+            self.papers.tick(&self.tools.db, &self.router, quiet).await;
             if self.tools.backup.is_due(Now::local()) {
                 let tools = Arc::clone(&self.tools);
                 tokio::task::spawn_blocking(move || {

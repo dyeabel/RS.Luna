@@ -70,6 +70,9 @@ pub(super) async fn decide(
         Some(Said::Prepare) => return Err("příkaz pro terminál připraví Claude"),
         _ => {}
     }
+    if let Some(wish) = crate::drawing::wanted(text) {
+        return draw(router, tools, wish, events).await;
+    }
     if let Some(to) = sight::inside(text) {
         let device = Arc::clone(tools);
         let (page, steps) = (to.page.is_some(), to.steps);
@@ -88,6 +91,17 @@ pub(super) async fn decide(
     }
     if let Some(source) = sight::wanted(text) {
         return on_picture(router, tools, text, Some(source)).await;
+    }
+    if crate::library::is_on(&tools.db.store().get())
+        && let Some(query) = crate::library::wanted(text)
+    {
+        let _ = events.send(Event::Working("Hledám v dokumentech"));
+        let said = match crate::library::answer(&tools.db, router, &query).await {
+            Ok(said) => said,
+            Err(e) => format!("Hledat v dokumentech teď nejde: {e:#}."),
+        };
+        let note = "(odpověděla jsem z dokumentů v počítači)".into();
+        return Ok(vec![Event::Local(Local::Private { said, note })]);
     }
     if crate::dev::is_about(said, &talk.coding) {
         return develop(router, tools, said, talk, events).await;
@@ -149,6 +163,49 @@ pub(super) async fn decide(
             Ok(events)
         }
         Verdict::Claude(why) => Err(why),
+    }
+}
+
+/// Nakreslí obrázek, uloží ho do stažených souborů a otevře.
+async fn draw(
+    router: &Router,
+    tools: &Arc<Tools>,
+    wish: crate::drawing::Wish,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Vec<Event>, &'static str> {
+    let say = |text: String| Ok(vec![Event::Local(Local::Say(text))]);
+    let settings = tools.db.store().get();
+    if !crate::drawing::is_on(&settings) {
+        return say("Na kreslení nemám model, cestu k němu doplníte v nastavení.".into());
+    }
+    let last = tools.drawn.lock().unwrap().clone();
+    let (what, prompt, size) = match last {
+        Some(last) if wish.again => last,
+        _ if wish.what.is_empty() => return say("Co mám nakreslit?".into()),
+        _ => {
+            let _ = events.send(Event::Working("Kreslím, chvíli to potrvá"));
+            let prompt = router.picture_prompt(&wish.what).await;
+            (wish.what, prompt, wish.size)
+        }
+    };
+    let _ = events.send(Event::Working("Kreslím, chvíli to potrvá"));
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |t| t.subsec_nanos() / 7);
+    let picture = match crate::drawing::draw(router, &settings, &prompt, size, seed).await {
+        Ok(picture) => picture,
+        Err(e) => return say(format!("Nakreslit to nejde: {e:#}.")),
+    };
+    *tools.drawn.lock().unwrap() = Some((what.clone(), prompt, size));
+    let device = Arc::clone(tools);
+    let shown = tokio::task::spawn_blocking(move || {
+        let path = device.save(&crate::drawing::name(&what), &picture)?;
+        device.open_place(&path)
+    });
+    match shown.await {
+        Ok(Ok(())) => say("Hotovo, obrázek máte otevřený a uložený ve stažených souborech.".into()),
+        Ok(Err(e)) => say(format!("Obrázek je hotový, ale otevřít ho nejde: {e:#}.")),
+        Err(_) => say("Obrázek se nepodařilo uložit.".into()),
     }
 }
 
@@ -284,6 +341,18 @@ pub(super) async fn on_picture(
     };
     let question = sight::question(asked);
     let pictures: Vec<_> = picture.iter().map(sight::Picture::url).collect();
+    // Okno svůj text řekne samo, sken ve schránce nebo v souboru ne.
+    let page = if page.trim().is_empty() && !pictures.is_empty() && scan::wants_text(asked) {
+        let read = scan::read(router, &pictures).await;
+        if let Some(text) = &read
+            && scan::is_verbatim(asked)
+        {
+            return answer(text.clone(), "přečetla jsem text z obrázku");
+        }
+        read.unwrap_or_default().chars().take(9000).collect()
+    } else {
+        page
+    };
     match router.see(&pictures, &page, &question).await {
         Some(said) => answer(said, "řekla jsem, co je vidět na obrázku"),
         // Soubory z disku Claude nedostává, schránku po svolení ano.

@@ -51,7 +51,7 @@ use crate::{
     policy::Rule,
     reflection::{self, Report},
     router::{Router, Talk, Verdict},
-    routines,
+    routines, scan,
     settings::Store,
     sight,
     speech::{Pulse, Speaker},
@@ -146,6 +146,7 @@ pub struct Assistant {
     correcting: Option<String>,
     /// Běžící ohlédnutí za rozhovorem, viz [`reflection`], a kdy smí začít další.
     looking_back: Option<JoinHandle<Result<Option<Report>>>>,
+    papers: crate::library::Upkeep,
     look_back_at: Option<Instant>,
     /// Dokdy se ohlédne, i když rozhovor pořád běží.
     look_back_by: Option<Instant>,
@@ -257,6 +258,7 @@ impl Assistant {
             history: Vec::new(),
             correcting: None,
             looking_back: None,
+            papers: Default::default(),
             look_back_at: Some(Instant::now() + QUIET),
             look_back_by: None,
             look_back_asked: false,

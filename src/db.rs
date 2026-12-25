@@ -106,6 +106,11 @@ impl Db {
              CREATE TABLE IF NOT EXISTS events(
                  id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS lists(name TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS papers(path TEXT PRIMARY KEY, changed INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS passages(
+                 id INTEGER PRIMARY KEY, path TEXT NOT NULL, at INTEGER NOT NULL,
+                 vector BLOB NOT NULL);
+             CREATE INDEX IF NOT EXISTS passages_path ON passages(path);
              CREATE INDEX IF NOT EXISTS events_at ON events(at);
              CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(
                  text, content='events', content_rowid='id',

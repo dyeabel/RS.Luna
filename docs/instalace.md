@@ -81,6 +81,20 @@ Rozdíl jedné úlohy je v mezích náhody, proto na kód stačí běžný model
 
 - Co by model s větou udělal, ukáže bez provedení `cargo run --release -- model`.
 
+### Modely na dokumenty, skeny a obrázky
+
+Každý je zvlášť a bez něj Luna funguje dál. Běžný model jim na chvíli uvolní kartu.
+
+| K čemu | Nastavení | Vyzkoušený model | Velikost |
+|---|---|---|---|
+| Čtení skenů | `cteni_model`, `cteni_obraz` | GLM-OCR Q8 a jeho `mmproj` | 1,4 GB |
+| Hledání v dokumentech | `hledani_model`, `dokumenty_slozka` | EmbeddingGemma 2 Q8 | 0,3 GB |
+| Kreslení | `obrazky_program` (`sd-cli.exe` ze stable-diffusion.cpp), `obrazky_slozka` | Z-Image-Turbo Q8, Qwen3-4B a `ae.safetensors` v jedné složce | 9,4 GB |
+
+Na třech českých skenech měl GLM-OCR nejvýš 1 % chybných znaků a všechna čísla správně, Gemma 12B
+do 6 % a tři čísla špatně. Hledání dalo správný dokument na první místo u 21 otázek z 24 a mezi
+první tři vždy.
+
 ## Hlas
 
 Přirozeně zní hlasy [Supertonic 3](https://huggingface.co/Supertone/supertonic-3),

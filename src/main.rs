@@ -281,6 +281,34 @@ fn main() -> Result<()> {
                         );
                         continue;
                     }
+                    // „kresli: přání“ nakreslí obrázek vedle nastavení.
+                    if let Some(wish) = line.strip_prefix("kresli: ") {
+                        let wish = luna::drawing::wanted(wish).context("to není obrázek")?;
+                        let start = std::time::Instant::now();
+                        let settings = store.get();
+                        let prompt = router.picture_prompt(&wish.what).await;
+                        let asked = start.elapsed();
+                        let picture =
+                            luna::drawing::draw(&router, &settings, &prompt, wish.size, 7);
+                        let picture = picture.await?;
+                        let path = std::env::temp_dir().join(luna::drawing::name(&wish.what));
+                        std::fs::write(&path, picture)?;
+                        let (all, path) = (start.elapsed(), path.display());
+                        println!("{line}\t{asked:.1?}\t{all:.1?}\t{prompt}\t{path}");
+                        continue;
+                    }
+                    // „dokumenty: otázka“ doplní otisky do paměti a odpoví.
+                    if let Some(asked) = line.strip_prefix("dokumenty: ") {
+                        let start = std::time::Instant::now();
+                        let left = luna::library::refresh(&db, &router).await?;
+                        let ready = start.elapsed();
+                        let said = luna::library::answer(&db, &router, asked).await?;
+                        println!(
+                            "{line}\t{ready:.1?} (zbývá {left})\t{:.1?}\t{said}",
+                            start.elapsed()
+                        );
+                        continue;
+                    }
                     // „vyvoj: otázka“ odpoví jako na otázku z programování, i s kódem z projektu.
                     if let Some(asked) = line.strip_prefix("vyvoj: ") {
                         let start = std::time::Instant::now();

@@ -205,9 +205,14 @@ impl Line {
     /// Kus formátované odpovědi. `text` je pro starší aplikaci, `cist` pro hlas a `follows`
     /// znamená, že pokračuje předchozí zprávu.
     pub fn reply(&self, piece: &str, who: &str, follows: bool) {
+        self.reply_reading(piece, &markdown::spoken(piece), who, follows);
+    }
+
+    /// Jako [`Self::reply`], ale nahlas zazní jen `read`.
+    pub fn reply_reading(&self, piece: &str, read: &str, who: &str, follows: bool) {
         let breaks = piece.len() - piece.trim_start_matches('\n').len();
         self.keep_message(json!({
-            "typ": "jarvis", "text": markdown::plain(piece), "cist": markdown::spoken(piece),
+            "typ": "jarvis", "text": markdown::plain(piece), "cist": read,
             "kdo": who, "dal": follows, "novy": breaks, "bloky": markdown::parse(piece),
         }));
     }

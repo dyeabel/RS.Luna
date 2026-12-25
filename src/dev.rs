@@ -104,7 +104,10 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
         "overovac",
         "potvrzovac",
     ]);
-    if other_code {
+    // Co je nového, ví internet, ne místní model.
+    let news = starts(&["nejnovejs", "novink"])
+        || starts(&["verz"]) && is(&["jaka", "ktera", "kdi", "posledni", "aktualni"]);
+    if other_code || news {
         return false;
     }
     let strong = starts(&[
@@ -411,8 +414,8 @@ pub fn aloud(answer: &str) -> String {
     let whole = crate::markdown::spoken(answer);
     let rest = whole.chars().count() > said.chars().count() + 5 || answer.contains("```");
     match (said.is_empty(), rest) {
-        (true, _) => "Máte to napsané v okně.".into(),
-        (false, true) => said + " Zbytek máte v okně.",
+        (true, _) => "Máte to napsané.".into(),
+        (false, true) => said + " Zbytek máte napsaný.",
         (false, false) => said,
     }
 }
@@ -446,6 +449,8 @@ mod tests {
             "Přidej úkol napsat testy",
             "Spusť web Seznam",
             "Co je to za chybu?",
+            "Kdy vyjde nová verze Kotlinu?",
+            "Co je nového v Rustu? Přečti mi novinky",
             "Otevři aplikaci Spotify",
             "Jak se dělá svíčková?",
             "Napiš do vyhledávání levný stůl",
@@ -460,6 +465,21 @@ mod tests {
         assert!(is_about("Přidej k tomu testy", &code));
         assert!(!is_about("Ztlum hudbu", &code));
         assert!(!is_about("Děkuju", &code));
+    }
+
+    /// Povely a otázky z měření nesmí skončit u vývojářky.
+    #[test]
+    fn ordinary_sentences_stay_ordinary() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("mereni");
+        let mut wrong = Vec::new();
+        for file in std::fs::read_dir(dir).unwrap().flatten() {
+            if file.path().extension().is_some_and(|e| e == "tsv") {
+                let text = std::fs::read_to_string(file.path()).unwrap();
+                let said = text.lines().filter_map(|l| l.split('\t').next());
+                wrong.extend(said.filter(|s| is_about(s, &[])).map(String::from));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]
@@ -503,7 +523,7 @@ mod tests {
     fn only_the_beginning_is_read_aloud() {
         assert_eq!(aloud("Stačí `sort`."), "Stačí sort.");
         let long = "Použijte frontu.\n\n```rust\nlet x = 1;\n```\n\nPak ještě tohle.";
-        assert_eq!(aloud(long), "Použijte frontu. Zbytek máte v okně.");
-        assert_eq!(aloud("```py\nx\n```"), "Máte to napsané v okně.");
+        assert_eq!(aloud(long), "Použijte frontu. Zbytek máte napsaný.");
+        assert_eq!(aloud("```py\nx\n```"), "Máte to napsané.");
     }
 }

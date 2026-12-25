@@ -1489,7 +1489,7 @@ async fn code_is_answered_locally_and_stays_private() {
     let answer = "Stačí sečíst obě čísla.\n\n```python\ndef secti(a, b):\n    return a + b\n```";
     let s = start_with("vyvoj", Some(answer));
     s.say("Napiš v Pythonu funkci, která sečte dvě čísla");
-    s.wait_for_shown("Zbytek máte v okně.").await;
+    s.wait_for_shown("Zbytek máte napsaný.").await;
     let shown = s
         .feed
         .entries()
@@ -1500,10 +1500,20 @@ async fn code_is_answered_locally_and_stays_private() {
     assert!(shown.contains("def secti"), "{shown}");
     assert_eq!(s.api.requests().len(), 0);
 
+    // Telefon ukáže celou odpověď, přečte jen začátek.
+    let (line, mut events) = fake_phone("a");
+    s.phone(&line, Order::Text("A v Pythonu bez parametrů?".into()));
+    let answer = told(&mut events, "jarvis").await;
+    assert_eq!(
+        answer["cist"],
+        "Stačí sečíst obě čísla. Zbytek máte napsaný."
+    );
+    assert!(answer["bloky"].to_string().contains("def secti"));
+
     // Kód ze schránky se ke Claudovi nedostane ani s další otázkou.
     s.tools.copy("fn tajna_funkce() {}").unwrap();
     s.say("Vysvětli mi tenhle kód ve schránce");
-    s.wait_for_shown("Zbytek máte v okně.").await;
+    s.wait_for_shown("Zbytek máte napsaný.").await;
     let kept = format!("{:?}", s.tools.db.search("", None, 100).unwrap());
     assert!(!kept.contains("tajna_funkce"), "{kept}");
 }

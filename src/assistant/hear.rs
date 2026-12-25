@@ -534,7 +534,7 @@ impl Assistant {
         println!("Luna: {text}");
         self.feed.reply(text, false, false);
         match &self.phone {
-            Some(phone) => phone.reply(text, &self.model_shown(), false),
+            Some(phone) => phone.reply_reading(text, said, &self.model_shown(), false),
             None => self.speak_here(said),
         }
         self.tools.db.record(

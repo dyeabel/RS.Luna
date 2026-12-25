@@ -107,10 +107,14 @@ pub enum Event {
     AnsweringLocally,
     /// Místní model si odpověď napřed promýšlí, chvíli to potrvá.
     Thinking,
+    /// Odpověď hledá Claude Code na předplatném uživatele.
+    AskingClaudeCode,
     /// Kus odpovědi z vývoje, zatím jen do okna. První začíná novou odpověď.
     Written(String),
     /// Odpověď z vývoje: celá do okna, nahlas jen začátek.
     Developed {
+        /// Odpověděl Claude Code, ne místní model.
+        by_claude_code: bool,
         text: String,
         said: String,
         /// Byl u otázky kód uživatele? Pak se odpověď nezapisuje a Claude ji nedostane.

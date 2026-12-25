@@ -492,6 +492,7 @@ pub struct Tools {
     pub pace: Pace,
     pub undo: Undo,
     pub focus: Focus,
+    pub claude_code: crate::claude_code::ClaudeCode,
     pub db: Db,
     apps: OnceLock<Vec<App>>,
     /// Nainstalované programy, jak je viděla pravidla při otázce.
@@ -538,6 +539,7 @@ impl Tools {
             pace: Pace::open(db.clone())?,
             undo: Undo::default(),
             focus: Focus::open(db.clone())?,
+            claude_code: Default::default(),
             db,
             apps: OnceLock::new(),
             programs: Mutex::default(),

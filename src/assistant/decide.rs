@@ -152,6 +152,56 @@ pub(super) async fn decide(
     }
 }
 
+/// Kód, o kterém otázka mluví.
+async fn material(tools: &Arc<Tools>, asked: &str) -> anyhow::Result<Option<crate::dev::Material>> {
+    let (device, question) = (Arc::clone(tools), asked.to_string());
+    tokio::task::spawn_blocking(move || crate::dev::material(&device, &question)).await?
+}
+
+/// Odpověď od Claude Code na předplatném. Projekt si přečte sám, kód ze schránky dostane.
+async fn by_claude_code(
+    tools: &Arc<Tools>,
+    asked: &str,
+    code: Option<&crate::dev::Material>,
+    talk: &Talk,
+    events: &mpsc::UnboundedSender<Event>,
+) -> anyhow::Result<Event> {
+    let _ = events.send(Event::AskingClaudeCode);
+    let written = |piece: &str| {
+        let _ = events.send(Event::Written(piece.into()));
+    };
+    let shown = code.filter(|c| !c.in_project);
+    let text = shown.map(|c| c.text.as_str());
+    let settings = tools.db.store().get();
+    let code_of = &tools.claude_code;
+    let (answer, project) = code_of.ask(&settings, asked, text, talk, written).await?;
+    Ok(Event::Developed {
+        by_claude_code: true,
+        said: crate::dev::aloud(&answer),
+        text: answer,
+        from: shown
+            .map(|c| c.from.clone())
+            .or(project)
+            .or_else(|| talk.private.then(|| "předchozí odpověď".into())),
+    })
+}
+
+/// „Zeptej se Clauda, jak v Rustu…“ `None`: na programování to není, nebo se to nepovedlo.
+pub(super) async fn for_claude_code(
+    tools: &Arc<Tools>,
+    asked: &str,
+    talk: &Talk,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Option<Event> {
+    let on = crate::claude_code::ClaudeCode::is_on(&tools.db.store().get());
+    if !on || !crate::dev::is_about(asked, &talk.coding) {
+        return None;
+    }
+    let code = material(tools, asked).await.ok()?;
+    let done = by_claude_code(tools, asked, code.as_ref(), talk, events).await;
+    done.inspect_err(|e| crate::problem!("{e:#}")).ok()
+}
+
 /// Otázka z programování, případně i s kódem z projektu nebo ze schránky.
 async fn develop(
     router: &Router,
@@ -160,16 +210,29 @@ async fn develop(
     talk: &Talk,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
-    if !router.is_enabled() {
+    // „Zeptej se místního modelu“ nebo „zkus to místně“ platí i se zapnutým Claude Code.
+    let here = normalize(asked).iter().any(|w| w.starts_with("mistn"));
+    let claude = crate::claude_code::ClaudeCode::is_on(&tools.db.store().get()) && !here;
+    if !claude && !router.is_enabled() {
         return Err("místní model je vypnutý");
     }
-    let (device, question) = (Arc::clone(tools), asked.to_string());
-    let found = tokio::task::spawn_blocking(move || crate::dev::material(&device, &question));
-    let code = match found.await {
-        Ok(Ok(code)) => code,
-        Ok(Err(e)) => return Ok(vec![Event::Local(Local::Say(format!("Nejde to: {e:#}.")))]),
-        Err(_) => return Err("kód se nepodařilo přečíst"),
+    let code = match material(tools, asked).await {
+        Ok(code) => code,
+        Err(e) => return Ok(vec![Event::Local(Local::Say(format!("Nejde to: {e:#}.")))]),
     };
+    let mut missing = None;
+    if claude {
+        match by_claude_code(tools, asked, code.as_ref(), talk, events).await {
+            Ok(done) => return Ok(vec![done]),
+            Err(e) => {
+                crate::problem!("{e:#}");
+                missing = Some(format!("{e:#}"));
+            }
+        }
+        if !router.is_enabled() {
+            return Err("Claude Code neodpověděl");
+        }
+    }
     // Promyšlená odpověď trvá půl minuty i déle.
     let _ = events.send(Event::Thinking);
     let written = |piece: &str| {
@@ -179,9 +242,15 @@ async fn develop(
     let Some(answer) = router.develop(asked, text.as_deref(), talk, written).await else {
         return Err("místní model na vývoj neodpověděl");
     };
+    let said = crate::dev::aloud(&answer);
     Ok(vec![Event::Developed {
-        said: crate::dev::aloud(&answer),
-        text: answer,
+        by_claude_code: false,
+        said,
+        // Ať je jasné, proč neodpověděl lepší model.
+        text: match missing {
+            Some(why) => format!("{answer}\n\n*Odpověděl místní model. {why}.*"),
+            None => answer,
+        },
         // Odpověď navazující na kód uživatele z něj vychází taky.
         from: code
             .map(|c| c.from)

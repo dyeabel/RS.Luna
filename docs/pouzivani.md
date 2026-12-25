@@ -235,7 +235,8 @@ z poslední hodiny, jen do vypnutí nebo nové konverzace.
 
 ## Pomoc s vývojem a návrhy
 
-Na otázky z programování odpovídá místní model a kód počítač neopustí. Celá odpověď je v okně
+Na otázky z programování odpovídá místní model a kód počítač neopustí, dokud si sám nezapnete
+[Claude Code](#claude-code-na-vašem-předplatném). Celá odpověď je v okně
 a v telefonu i s kódem, nahlas Luna přečte jen začátek.
 
 - **Obecně:** „napiš v Rustu funkci, která…“, „proč se tenhle kód nepřeloží?“, „navrhni mi
@@ -251,6 +252,26 @@ a v telefonu i s kódem, nahlas Luna přečte jen začátek.
   řekněte „zeptej se Clauda“, nebo „pošli to do Clauda“.
 
 Na programování může mít Luna [jiný model](instalace.md#model-na-programování) než na běžné věci.
+
+### Claude Code na vašem předplatném
+
+Na programování se Luna může ptát Claude Code, který máte v počítači. Jede na vašem předplatném
+Claude (Pro, Max nebo firemním), ne na placeném API.
+
+1. V terminálu spusťte `claude auth login` a přihlaste se.
+2. V okně Luny zapněte **Na programování se ptát Claude Code** a vyplňte složku s projekty.
+
+| Řeknete | Co se stane |
+|---|---|
+| „proč padá main.rs v projektu Luna?“ | Claude Code si projekt přečte a odpověď uvidíte v okně Luny. Nic nemění. |
+| „oprav v Claude Code chybu v projektu Luna“ | Otevře se jeho okno se zadáním. Každou úpravu schvalujete tam. |
+| „pusť na to Claude Code“ | Totéž, zadáním je poslední odpověď Luny. |
+| „zkus to místně, napiš funkci…“ | Odpoví místní model. |
+
+- **Kód odchází do Anthropicu**, proto je to na začátku vypnuté. Soubory s hesly a klíči číst nesmí.
+- **Přes API se nic nenaúčtuje.** Luna před Claude Code schová klíče i účet Console, a když by přesto
+  chtěl jet přes API, zastaví ho.
+- Když není přihlášený nebo jste vyčerpal limit předplatného, odpoví místní model a napíše proč.
 
 ## Diktování
 

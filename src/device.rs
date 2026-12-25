@@ -19,6 +19,8 @@ use crate::{
 pub trait Device: Send + Sync {
     fn open_app(&self, app: &App) -> Result<()>;
     fn open_url(&self, url: &str) -> Result<()>;
+    /// Otevře Claude Code v okně nad složkou s kódem.
+    fn claude_code(&self, folder: &std::path::Path, task: &str) -> Result<()>;
     /// Vrátí výslednou hlasitost v procentech.
     fn volume(&self, change: Volume) -> Result<u8>;
     fn media(&self, key: MediaKey) -> Result<()>;
@@ -216,6 +218,10 @@ mod win {
                 bail!("Windows vypnutí odmítl ({status})");
             }
             Ok(())
+        }
+
+        fn claude_code(&self, folder: &std::path::Path, task: &str) -> Result<()> {
+            crate::claude_code::window(folder, task)
         }
 
         fn programs(&self) -> Result<Vec<App>> {

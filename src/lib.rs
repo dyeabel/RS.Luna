@@ -14,6 +14,7 @@ pub mod backup;
 pub mod brain;
 pub mod calc;
 pub mod card;
+pub mod claude_code;
 pub mod clipboard;
 pub mod clock;
 #[cfg(windows)]

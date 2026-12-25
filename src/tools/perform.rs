@@ -132,6 +132,10 @@ impl Tools {
         self.device.open_url(link)
     }
 
+    pub fn open_claude_code(&self, folder: &std::path::Path, task: &str) -> Result<()> {
+        self.device.claude_code(folder, task)
+    }
+
     /// Příloha úkolu. Program se takhle spustit nedá.
     pub fn open_attachment(&self, path: &str) -> Result<()> {
         ensure!(std::path::Path::new(path).is_file(), "soubor už tam není");

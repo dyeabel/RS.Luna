@@ -56,6 +56,8 @@ pub enum Local {
     AskClaude,
     /// Připravit text v aplikaci Claude, bez textu poslední odpověď.
     ToClaudeApp(Option<String>),
+    /// Dát práci na kódu Claude Code v jeho okně.
+    InClaudeCode(crate::claude_code::Work),
     /// Připomínka bez času. Odpověď se připojí za `sentence`.
     AskWhen {
         question: &'static str,
@@ -250,6 +252,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     }
     if let Some(local) = anonymous(text, tools.db.is_anonymous()) {
         return Some(local);
+    }
+    if let Some(work) = crate::claude_code::wanted(text) {
+        return Some(Local::InClaudeCode(work));
     }
     if let Some(text) = crate::desktop::wanted(text) {
         return Some(Local::ToClaudeApp(text));

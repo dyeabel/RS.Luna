@@ -1,7 +1,8 @@
 //! Pomoc s vývojem aplikací: programátorská otázka jde modelu na vývoj i s kódem, o kterém je.
 //!
 //! Kód čte jen ze složky s projekty z nastavení, ze schránky a z označeného textu. Nic v ní
-//! nemění, návrh ukáže v okně a uživatel si ho zkopíruje. Kód počítač neopustí.
+//! nemění, návrh ukáže v okně a uživatel si ho zkopíruje. Kód počítač neopustí, dokud si uživatel
+//! nezapne [`crate::claude_code`].
 
 use std::path::{Path, PathBuf};
 
@@ -236,6 +237,8 @@ fn code_file(word: &str) -> Option<&str> {
 pub struct Material {
     pub from: String,
     pub text: String,
+    /// Ze složky s projekty, ne ze schránky nebo z okna.
+    pub in_project: bool,
 }
 
 /// Smí se soubor ukázat modelu?
@@ -384,6 +387,7 @@ fn from_project(home: &Path, text: &str) -> Result<Option<Material>> {
         return Ok(Some(Material {
             from: name(file),
             text: cut(&code, MOST),
+            in_project: true,
         }));
     }
     // Přehled: co je v projektu za soubory, popis a závislosti.
@@ -405,7 +409,32 @@ fn from_project(home: &Path, text: &str) -> Result<Option<Material>> {
     Ok(Some(Material {
         from: format!("přehled projektu {}", name(&root)),
         text: cut(&out, MOST),
+        in_project: true,
     }))
+}
+
+/// Složka projektu, který uživatel jmenoval, nebo ve kterém je jmenovaný soubor.
+pub fn folder(home: &str, text: &str) -> Option<PathBuf> {
+    let home = Path::new(home.trim());
+    if home.as_os_str().is_empty() {
+        return None;
+    }
+    if let Some(project) = project(home, text) {
+        return Some(project);
+    }
+    let wanted = text.split_whitespace().find_map(code_file)?.to_lowercase();
+    let all = files(home);
+    let mut same = all.iter().filter(|p| {
+        p.file_name()
+            .is_some_and(|n| n.to_string_lossy().to_lowercase() == wanted)
+    });
+    let file = same.next()?;
+    if same.next().is_some() {
+        return None;
+    }
+    let inside = file.strip_prefix(home).ok()?;
+    let project = home.join(inside.components().next()?);
+    project.is_dir().then_some(project)
 }
 
 /// Kód ze složky s projekty, pokud ji uživatel nastavil.
@@ -452,6 +481,7 @@ pub fn material(tools: &Tools, text: &str) -> Result<Option<Material>> {
     Ok((!text.trim().is_empty()).then(|| Material {
         from: from.into(),
         text: cut(&text, MOST),
+        in_project: false,
     }))
 }
 

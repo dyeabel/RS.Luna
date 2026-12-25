@@ -1575,3 +1575,44 @@ async fn follow_up_on_private_code_stays_private() {
         "{sent}"
     );
 }
+
+#[tokio::test]
+async fn without_claude_code_the_local_model_answers_and_says_why() {
+    let s = start_with("claude-code", Some("Stačí `a + b`."));
+    s.tools
+        .db
+        .store()
+        .change(|x| x.vyvoj_claude = true)
+        .unwrap();
+    s.say("Napiš v Pythonu funkci, která sečte dvě čísla");
+    s.wait_for_shown("Stačí").await;
+    let shown = format!(
+        "{:?}",
+        s.feed
+            .entries()
+            .iter()
+            .map(|e| e.text.clone())
+            .collect::<Vec<_>>()
+    );
+    assert!(shown.contains("Odpověděl místní model"), "{shown}");
+    assert_eq!(s.api.requests().len(), 0);
+
+    // Úpravy patří do okna Claude Code, bez projektu nemají kam.
+    s.say("Oprav v Claude Code chybu v tom přihlášení");
+    s.wait_for_shown("projekty").await;
+    let home = std::env::temp_dir().join(format!("luna-projekty-{}", std::process::id()));
+    std::fs::create_dir_all(home.join("RS.Kalkulacka")).unwrap();
+    let path = home.to_string_lossy().into_owned();
+    s.tools
+        .db
+        .store()
+        .change(|x| x.vyvoj_slozka = path)
+        .unwrap();
+    s.say("Oprav v Claude Code chybu v projektu kalkulačka");
+    s.wait_for_text("Zadala jsem to").await;
+    let done = s.fake.0.lock().unwrap().clone();
+    std::fs::remove_dir_all(&home).unwrap();
+    let opened = "claude code RS.Kalkulacka: Oprav chybu v projektu kalkulačka";
+    assert!(done.iter().any(|d| d == opened), "{done:?}");
+    s.end().await;
+}

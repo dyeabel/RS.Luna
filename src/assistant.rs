@@ -133,6 +133,7 @@ pub struct Assistant {
     /// Na co se uživatel ptal v této odpovědi a jestli ji dává Claude.
     asked: String,
     by_claude: bool,
+    by_claude_code: bool,
     /// Co ukazuje okno Luny.
     pub feed: Feed,
     /// Udělal už Claude v této odpovědi něco?
@@ -248,6 +249,7 @@ impl Assistant {
             said: String::new(),
             asked: String::new(),
             by_claude: false,
+            by_claude_code: false,
             feed: Feed::default(),
             acted: false,
             cut_short: None,
@@ -403,16 +405,26 @@ impl Assistant {
                         self.router.count(false);
                         self.hud.source("místně");
                     }
+                    Event::AskingClaudeCode => {
+                        self.by_claude_code = true;
+                        self.hud.source("Claude Code");
+                        self.hud
+                            .set(State::Working, "Ptám se Claude Code, chvíli to potrvá");
+                    }
                     Event::Thinking => {
+                        // Claude Code mohl selhat uprostřed věty.
+                        self.feed.drop_draft();
+                        self.by_claude_code = false;
                         self.hud.source("místně");
                         self.hud
                             .set(State::Working, "Promýšlím to, chvíli to potrvá");
                     }
                     Event::Written(piece) => self.feed.draft(&piece),
-                    Event::Developed { text, said, from } => {
+                    Event::Developed { by_claude_code, text, said, from } => {
                         self.feed.drop_draft();
-                        self.router.count(false);
-                        self.hud.source("místně");
+                        self.by_claude_code = by_claude_code;
+                        self.router.count(by_claude_code);
+                        self.hud.source(if by_claude_code { "Claude Code" } else { "místně" });
                         self.turn = None;
                         self.developed(&text, &said, from);
                     }
@@ -496,6 +508,7 @@ impl Assistant {
         self.said.clear();
         self.asked.clear();
         self.by_claude = false;
+        self.by_claude_code = false;
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
         self.turn = Some(tokio::spawn(async move {
@@ -802,6 +815,9 @@ impl Assistant {
 
     /// Model, který zpracovává nebo zpracoval poslední větu. Pevné povely žádný nepotřebují.
     fn model(&self) -> Option<String> {
+        if self.by_claude_code {
+            return Some("Claude Code".into());
+        }
         if self.by_claude {
             return Some(crate::router::model_name(&self.store.get().model));
         }

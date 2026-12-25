@@ -106,6 +106,7 @@ impl Assistant {
         self.said.clear();
         self.asked = text.clone();
         self.by_claude = false;
+        self.by_claude_code = false;
         self.router.forget_use();
         self.acted = false;
         self.seen = Some((attached.clone(), Instant::now()));

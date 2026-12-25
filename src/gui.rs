@@ -873,6 +873,13 @@ impl App {
                 }
                 self.slow.at = None;
             }
+            toggle(
+                ui,
+                &mut s.vyvoj_claude,
+                "Na programování se ptát Claude Code",
+                "Jede na vašem předplatném, ne na placeném API. Kód, na který se ptáte, odchází do \
+                 Anthropicu. Musíte v něm být přihlášený.",
+            );
             ui.collapsing("Cesty k modelům a hlasům", |ui| {
                 for (name, path) in [
                     ("llama-server.exe", &mut s.mistni_model_server),

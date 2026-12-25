@@ -47,6 +47,10 @@ impl Device for Fake {
     fn open_url(&self, url: &str) -> Result<()> {
         self.log(format!("url {url}"))
     }
+    fn claude_code(&self, folder: &std::path::Path, task: &str) -> Result<()> {
+        let folder = folder.file_name().unwrap_or_default().to_string_lossy();
+        self.log(format!("claude code {folder}: {task}"))
+    }
     fn volume(&self, change: Volume) -> Result<u8> {
         self.log(format!("volume {change:?}"))?;
         Ok(40)

@@ -107,6 +107,7 @@ impl Assistant {
         self.said.clear();
         self.asked.clear();
         self.by_claude = false;
+        self.by_claude_code = false;
         self.router.forget_use();
         if let Some(speaker) = &self.speaker {
             speaker.stop();
@@ -227,6 +228,11 @@ impl Assistant {
         let over_limit = self.spending.is_over(self.store.get().limit_mesicne);
         self.turn = Some(tokio::spawn(async move {
             let why = if forced {
+                // Programování jde na předplatné, i když si uživatel o Clauda řekne.
+                if let Some(done) = decide::for_claude_code(&tools, &text, &talk, &events).await {
+                    let _ = events.send(done);
+                    return Ok(());
+                }
                 "přál jste si to"
             } else if reply_to_claude && !lesson && !guard::is_command(&text) {
                 "odpověď na jeho otázku"
@@ -327,6 +333,7 @@ impl Assistant {
             Local::Silence => self.hud.set(State::Idle, ""),
             Local::AskClaude => {}
             Local::ToClaudeApp(text) => self.hand_to_claude(text),
+            Local::InClaudeCode(work) => self.in_claude_code(&work),
             Local::NewConversation => self.new_conversation().await,
             Local::PairPhone => self.pair_phone(),
             Local::Routine(request) => {
@@ -588,6 +595,26 @@ impl Assistant {
             Err(e) => {
                 self.fail(&format!("{e:#}"));
                 self.speak("Claude Desktop se nepodařilo otevřít.");
+            }
+        }
+    }
+
+    /// Dá práci Claude Code do jeho okna. Otevření nic nemění, úpravy schvaluje uživatel tam.
+    fn in_claude_code(&mut self, work: &crate::claude_code::Work) {
+        let task = match self.history.last() {
+            Some(last) if work.on_last => format!(
+                "Navazuji na rozhovor s asistentkou Lunou.\n\nPtal jsem se: {}\n\nOdpověď: {}\n\n\
+                 Proveď to v tomto projektu.",
+                last.question, last.answer
+            ),
+            None if work.on_last => return self.finish("Zatím nemám co předat."),
+            _ => work.task.clone(),
+        };
+        match self.tools.claude_code.open(&self.tools, work, &task) {
+            Ok(said) => self.finish(&said),
+            Err(e) => {
+                self.fail(&format!("{e:#}"));
+                self.speak(&format!("Claude Code se nepodařilo otevřít: {e:#}."));
             }
         }
     }

@@ -139,6 +139,8 @@ pub struct Settings {
     pub mistni_model_maly: String,
     pub mistni_model_vyvoj: String,
     pub vyvoj_slozka: String,
+    pub vyvoj_claude: bool,
+    pub vyvoj_claude_model: String,
     pub mistni_model_uvolnit_po: u16,
     pub mistni_model_ve_hre: bool,
     pub herni_povely: bool,
@@ -196,6 +198,8 @@ impl Default for Settings {
             mistni_model_maly: String::new(),
             mistni_model_vyvoj: String::new(),
             vyvoj_slozka: String::new(),
+            vyvoj_claude: false,
+            vyvoj_claude_model: "opus".into(),
             mistni_model_uvolnit_po: 10,
             mistni_model_ve_hre: false,
             herni_povely: true,
@@ -380,6 +384,11 @@ mistni_model_maly = {}
 mistni_model_vyvoj = {}
 # Složka s vašimi projekty, ze které Luna smí číst kód. Nic v ní nemění
 vyvoj_slozka = {}
+# Na programování se ptát Claude Code, který máte v počítači přihlášený k předplatnému. Kód, na
+# který se ptáte, pak odchází do Anthropicu. Když neodpoví, zkusí to místní model
+vyvoj_claude = {}
+# Model pro Claude Code: opus, sonnet nebo haiku, prázdné = jaký má nastavený sám
+vyvoj_claude_model = {}
 # Po kolika minutách nečinnosti uvolnit paměť karty, 0 = nikdy
 mistni_model_uvolnit_po = {}
 # Používat model i při hře s profilem nebo čemkoli na celé obrazovce
@@ -445,6 +454,8 @@ pst_sirsi = {}
             text(&self.mistni_model_maly),
             text(&self.mistni_model_vyvoj),
             text(&self.vyvoj_slozka),
+            self.vyvoj_claude,
+            text(&self.vyvoj_claude_model),
             self.mistni_model_uvolnit_po,
             self.mistni_model_ve_hre,
             self.herni_povely,

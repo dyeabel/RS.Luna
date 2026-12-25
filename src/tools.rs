@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{
+    agenda::Agenda,
     apps::{self, App},
     backup::Backup,
     clipboard::Selected,
@@ -277,6 +278,8 @@ pub enum Action {
         file: String,
     },
     Habit(crate::habits::Ask),
+    /// Vlastní kalendář.
+    Calendar(crate::agenda::Ask),
     Project(crate::projects::Ask),
     Time(crate::tracking::Ask),
     /// Bez města platí to z nastavení.
@@ -489,6 +492,7 @@ pub struct Tools {
     pub routines: Routines,
     pub tasks: Tasks,
     pub habits: Habits,
+    pub agenda: Agenda,
     pub projects: Projects,
     pub tracking: Tracking,
     pub morning: Morning,
@@ -538,6 +542,7 @@ impl Tools {
             routines: Routines::open(db.clone())?,
             tasks: Tasks::open(db.clone())?,
             habits: Habits::open(db.clone())?,
+            agenda: Agenda::open(db.clone())?,
             projects: Projects::open(db.clone())?,
             tracking: Tracking::open(db.clone())?,
             morning: Morning::open(db.clone())?,
@@ -574,6 +579,9 @@ impl Tools {
         let hidden = self.db.is_anonymous();
         let reminders = self.reminders.due(Now::local());
         due.extend(reminders.into_iter().map(|text| (text, hidden)));
+        // Názvy událostí do záznamu nepatří.
+        let events = self.agenda.due(self.ahead(), Now::local());
+        due.extend(events.into_iter().map(|text| (text, true)));
         // Při soustředění počkají, co nemá svůj čas od uživatele.
         let done = self.watches.take_done().into_iter();
         due.extend(done.filter_map(|notice| self.focus.hold(notice)));
@@ -584,6 +592,17 @@ impl Tools {
         due
     }
 
+    /// Kolik sekund před začátkem události se Luna ozve.
+    fn ahead(&self) -> i64 {
+        i64::from(self.db.store().get().kalendar_predem) * 60
+    }
+
+    /// Přehled dne s událostmi z Protonu patří jen uživateli.
+    pub fn is_private(&self, action: &Action) -> bool {
+        action.is_on_screen()
+            || matches!(action, Action::Today | Action::Morning) && self.agenda.has_foreign()
+    }
+
     /// Co a kdy se bude ohlašovat, aby to telefon zvládl i bez spojení. V anonymním režimu
     /// zůstane, co už telefon ví.
     pub fn upcoming(&self) -> Option<Vec<(i64, String)>> {
@@ -592,6 +611,7 @@ impl Tools {
         }
         let mut all = self.timers.upcoming();
         all.extend(self.reminders.upcoming(Now::local(), 7));
+        all.extend(self.agenda.upcoming(self.ahead(), Now::local(), 7));
         all.sort();
         all.truncate(100);
         Some(all)

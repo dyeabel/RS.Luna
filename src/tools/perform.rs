@@ -25,7 +25,7 @@ impl Tools {
             return result;
         }
         // Obsah obrazovky, schránky ani psaný text do záznamu nepatří, ani v popisu chyby.
-        if action.is_on_screen()
+        if self.is_private(action)
             || matches!(
                 action,
                 Action::ReadClipboard | Action::LookAtClipboard | Action::Copy(_)
@@ -86,6 +86,14 @@ impl Tools {
         {
             out += &format!(" {}", weather.spoken(false));
         }
+        let day = now.stamp().div_euclid(DAY);
+        if !self.agenda.on(day, day).is_empty() {
+            let events = self.agenda.spoken(day, day, now);
+            out += &format!(" V kalendáři {}", events.replacen("Dnes: ", "máte ", 1)).replace(
+                "V kalendáři Dnes v kalendáři nic nemáte.",
+                "V kalendáři už dnes nic nemáte.",
+            );
+        }
         let today = self.reminders.today(now);
         out += &match today.len() {
             0 => " Dnes nemáte žádnou připomínku.".to_string(),
@@ -124,6 +132,7 @@ impl Tools {
             Action::Tab(_) | Action::TabForClaude(_) => "Přepnuta nebo změněna záložka.".into(),
             Action::ReadClipboard => "Claude dostal text ze schránky.".into(),
             Action::Copy(_) => "Text dán do schránky.".into(),
+            Action::Today | Action::Morning => "Přečten přehled dne.".into(),
             _ => "Přečtena obrazovka.".into(),
         }
     }
@@ -168,6 +177,11 @@ impl Tools {
             )
             | Action::Project(crate::projects::Ask::New(_) | crate::projects::Ask::Finish(_))
             | Action::Time(crate::tracking::Ask::Start(_) | crate::tracking::Ask::Stop)
+            | Action::Calendar(
+                crate::agenda::Ask::Add(_)
+                | crate::agenda::Ask::Remove(..)
+                | crate::agenda::Ask::Move(..),
+            )
             | Action::SetAddress(_)
             | Action::SetCity(_)
                 if self.db.is_anonymous() =>
@@ -466,6 +480,17 @@ impl Tools {
                 self.tasks.attach(task, &path)?
             }
             Action::Habit(ask) => self.habits.ask(ask, Now::local())?,
+            Action::Calendar(crate::agenda::Ask::Export) => {
+                let Some(file) = self.agenda.file(crate::clock::utc()) else {
+                    return Ok("Vlastní události v kalendáři žádné nemáte.".into());
+                };
+                self.device.save("Luna kalendář.ics", file.as_bytes())?;
+                self.device.open_place("shell:Downloads")?;
+                "Kalendář je ve stažených souborech. V Protonu ho nahrajete v nastavení, \
+                 Import a export, Importovat z ICS."
+                    .into()
+            }
+            Action::Calendar(ask) => self.agenda.ask(ask, Now::local())?,
             Action::Project(ask) => {
                 self.projects
                     .ask(ask, &self.tasks, &self.tracking, Now::local())?

@@ -9,6 +9,7 @@
 //! změnit, chce totéž slovo. Nová akce se bez zařazení do [`judge`] nepřeloží.
 
 use crate::{
+    agenda,
     apps::App,
     dialog::Reply,
     habits,
@@ -311,6 +312,18 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         // Zmizí i celá historie splněných dnů.
         Action::Habit(habits::Ask::Remove(name)) => {
             Rule::Ask(format!("Mám smazat návyk {name} i s jeho historií?"))
+        }
+        Action::Calendar(agenda::Ask::Add(event)) => {
+            ask_if(untrusted, format!("Mám dát do kalendáře: {}?", event.nazev))
+        }
+        Action::Calendar(agenda::Ask::Remove(name, _)) => {
+            ask_if(untrusted, format!("Mám z kalendáře smazat {name}?"))
+        }
+        Action::Calendar(agenda::Ask::Move(name, _)) => {
+            ask_if(untrusted, format!("Mám v kalendáři přesunout {name}?"))
+        }
+        Action::Calendar(agenda::Ask::Export) => {
+            ask_if(untrusted, "Mám uložit kalendář do souboru?".into())
         }
         Action::Project(projects::Ask::New(name)) => {
             ask_if(untrusted, format!("Mám založit projekt {name}?"))

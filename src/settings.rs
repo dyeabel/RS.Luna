@@ -155,6 +155,7 @@ pub struct Settings {
     pub herni_povely: bool,
     pub terminal: bool,
     pub prevzeti_ovladani: bool,
+    pub kalendar_predem: u16,
     pub claude_desktop: bool,
     pub telefon: bool,
     pub telefon_port: u16,
@@ -224,6 +225,7 @@ impl Default for Settings {
             herni_povely: true,
             terminal: true,
             prevzeti_ovladani: true,
+            kalendar_predem: 15,
             claude_desktop: false,
             telefon: false,
             telefon_port: 47800,
@@ -437,6 +439,9 @@ terminal = {}
 # Přestat ovládat okno, když uživatel sáhne na myš nebo klávesnici
 prevzeti_ovladani = {}
 
+# Kolik minut předem upozornit na událost v kalendáři, 0 = vůbec
+kalendar_predem = {}
+
 # Propojení s aplikací Claude Desktop: smí číst a zapisovat úkoly, poznámky a připomínky
 claude_desktop = {}
 # Spojení se spárovaným telefonem v domácí síti. Telefon spárujete v okně Luny, záložka Přehled
@@ -507,6 +512,7 @@ pst_sirsi = {}
             self.herni_povely,
             self.terminal,
             self.prevzeti_ovladani,
+            self.kalendar_predem,
             self.claude_desktop,
             self.telefon,
             self.telefon_port,

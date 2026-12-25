@@ -1,5 +1,6 @@
 //! Jednoduché povely, které se vyřídí hned na tomto počítači bez modelu.
 
+pub mod agenda;
 mod planning;
 
 use crate::terminal::Said;
@@ -547,6 +548,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     }
     if any(&["zruš vypnutí", "zruš vypínání", "zruš restart"]) {
         return Some(Local::Say("Žádné vypnutí neběží.".into()));
+    }
+    if let Some(local) = agenda::agenda(text, tools, Now::local()) {
+        return Some(local);
     }
     match reminders::request(text, tools.reminders.last(), Now::local()) {
         // „Dej mi vědět za deset minut“ je časovač, jde u něj zjistit, kolik zbývá.

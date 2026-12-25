@@ -85,6 +85,10 @@ struct Scan<'a> {
     word: Vec<usize>,
     words: Vec<&'a str>,
     used: Vec<bool>,
+    /// Den, o kterém věta mluví, i bez hodiny.
+    day: Option<i64>,
+    /// Zazněla hodina nebo část dne?
+    timed: bool,
 }
 
 impl Scan<'_> {
@@ -227,6 +231,22 @@ fn unit(token: &str) -> Option<Unit> {
 ///
 /// `alarm`: budík, takže „v šest“ je ráno a ne odpoledne.
 pub fn find(text: &str, now: Now, alarm: bool) -> (Found, Vec<String>) {
+    let all = details(text, now, alarm);
+    (all.found, all.rest)
+}
+
+/// Čas ve větě i s tím, co v něm doopravdy zaznělo.
+pub struct Details {
+    pub found: Found,
+    /// Den od 1. 1. 1970, když ho věta jmenuje.
+    pub day: Option<i64>,
+    /// Zazněla hodina nebo část dne?
+    pub timed: bool,
+    /// Slova, která k času nepatří.
+    pub rest: Vec<String>,
+}
+
+pub fn details(text: &str, now: Now, alarm: bool) -> Details {
     let words: Vec<&str> = text.split_whitespace().collect();
     let (mut tokens, mut word) = (Vec::new(), Vec::new());
     for (i, w) in words.iter().enumerate() {
@@ -241,13 +261,20 @@ pub fn find(text: &str, now: Now, alarm: bool) -> (Found, Vec<String>) {
         word,
         words,
         used,
+        day: None,
+        timed: false,
     };
     let found = search(&mut s, now, alarm);
     let rest = (0..s.words.len())
         .filter(|i| !(0..s.word.len()).any(|t| s.word[t] == *i && s.used[t]))
         .map(|i| s.words[i].to_string())
         .collect();
-    (found, rest)
+    Details {
+        found,
+        day: s.day,
+        timed: s.timed,
+        rest,
+    }
 }
 
 fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
@@ -303,6 +330,7 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
                     }
                 }
                 s.mark(i, j);
+                s.timed = true;
                 return Found::At(When {
                     at: now.stamp() + seconds.max(1),
                     repeat,
@@ -470,6 +498,7 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
     }
 
     let clock = clock(s, alarm);
+    (s.day, s.timed) = (day, clock.is_some() || part.is_some());
     let explicit = day.filter(|d| *d != today);
     let on = |day: i64, hour: u32, minute: u32| {
         day * DAY + i64::from(hour) * 3600 + i64::from(minute) * 60

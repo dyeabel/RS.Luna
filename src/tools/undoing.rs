@@ -16,6 +16,7 @@ pub(super) struct Before {
     steps: Vec<Step>,
     tasks: Vec<Task>,
     habits: Vec<Habit>,
+    agenda: Vec<crate::ics::Event>,
     projects: Vec<Project>,
     time: Vec<Span>,
     reminders: Vec<Reminder>,
@@ -28,6 +29,7 @@ impl Tools {
             steps: self.step_for(action).into_iter().collect(),
             tasks: self.tasks.all(),
             habits: self.habits.all(),
+            agenda: self.agenda.all(),
             projects: self.projects.all(),
             time: self.tracking.all(),
             reminders: self.reminders.all(),
@@ -44,6 +46,7 @@ impl Tools {
         let reminders = Change::between(&before.reminders, &self.reminders.all());
         let timers = Change::between(&before.timers, &self.timers.all());
         let habits = Change::between(&before.habits, &self.habits.all());
+        let agenda = Change::between(&before.agenda, &self.agenda.all());
         let projects = Change::between(&before.projects, &self.projects.all());
         let time = Change::between(&before.time, &self.tracking.all());
         let steps = tasks
@@ -52,6 +55,7 @@ impl Tools {
             .chain(reminders.map(Step::Reminders))
             .chain(timers.map(Step::Timers))
             .chain(habits.map(Step::Habits))
+            .chain(agenda.map(Step::Agenda))
             .chain(projects.map(Step::Projects))
             .chain(time.map(Step::Time));
         steps.for_each(|s| self.undo.push(s));
@@ -175,6 +179,10 @@ impl Tools {
             Step::Habits(change) => {
                 self.habits.put_back(&change)?;
                 "Návyky jsou zpátky, jak byly.".into()
+            }
+            Step::Agenda(change) => {
+                self.agenda.put_back(&change)?;
+                "Kalendář je zpátky, jak byl.".into()
             }
             Step::Projects(change) => {
                 self.projects.put_back(&change)?;

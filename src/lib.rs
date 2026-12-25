@@ -4,6 +4,7 @@
 //! Asistent: text -> [`local`] (pevné povely) -> [`router`] (místní model) ->
 //!           [`brain`] (Claude), akce provádí [`tools`]
 
+pub mod agenda;
 pub mod alerts;
 pub mod apps;
 pub mod assistant;
@@ -40,6 +41,7 @@ pub mod hands;
 pub mod hex;
 pub mod hud;
 pub mod icons;
+pub mod ics;
 pub mod input;
 pub mod keys;
 pub mod knowledge;

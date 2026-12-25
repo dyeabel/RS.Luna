@@ -41,6 +41,47 @@ pub struct Now {
     pub second: u16,
 }
 
+/// Světový čas ve stejných sekundách jako [`Now::stamp`].
+pub fn utc() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |t| t.as_secs() as i64)
+}
+
+/// Převede světový čas na místní, i s letním časem v tom dni.
+#[cfg(windows)]
+pub fn local_of(utc: i64) -> i64 {
+    use windows_sys::Win32::{
+        Foundation::SYSTEMTIME, System::Time::SystemTimeToTzSpecificLocalTime,
+    };
+    let t = Now::from_stamp(utc);
+    let from = SYSTEMTIME {
+        wYear: t.year,
+        wMonth: t.month,
+        wDayOfWeek: t.weekday,
+        wDay: t.day,
+        wHour: t.hour,
+        wMinute: t.minute,
+        wSecond: t.second,
+        wMilliseconds: 0,
+    };
+    let mut to = from;
+    // SAFETY: obě struktury platí po celé volání, prázdné pásmo znamená nastavení počítače.
+    let done = unsafe { SystemTimeToTzSpecificLocalTime(std::ptr::null(), &from, &mut to) };
+    if done == 0 {
+        return utc;
+    }
+    Now::days(to.wYear.into(), to.wMonth.into(), to.wDay.into()) * DAY
+        + i64::from(to.wHour) * 3600
+        + i64::from(to.wMinute) * 60
+        + i64::from(to.wSecond)
+}
+
+#[cfg(not(windows))]
+pub fn local_of(utc: i64) -> i64 {
+    utc
+}
+
 impl Now {
     #[cfg(windows)]
     pub fn local() -> Self {

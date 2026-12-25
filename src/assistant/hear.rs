@@ -528,7 +528,7 @@ impl Assistant {
                     return Ok(());
                 }
             }
-            let private = actions.iter().any(Action::is_on_screen);
+            let private = actions.iter().any(|a| tools.is_private(a));
             let done = tokio::task::spawn_blocking(move || {
                 let mut said = Vec::new();
                 if actions != [Action::Undo] {

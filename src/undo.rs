@@ -84,6 +84,7 @@ pub enum Step {
     Window(Spot),
     Tasks(Change<crate::tasks::Task>),
     Habits(Change<crate::habits::Habit>),
+    Agenda(Change<crate::ics::Event>),
     Projects(Change<crate::projects::Project>),
     Time(Change<crate::tracking::Span>),
     Reminders(Change<crate::reminders::Reminder>),
@@ -214,6 +215,7 @@ pub fn never(action: &Action) -> Option<&'static str> {
         | A::EditTask { .. }
         | A::Attach { .. }
         | A::Habit(_)
+        | A::Calendar(_)
         | A::Project(_)
         | A::Time(_)
         | A::SetCity(_)

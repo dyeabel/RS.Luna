@@ -144,7 +144,12 @@ impl Feed {
         drop(inner);
         if !piece.trim().is_empty() {
             self.reply(piece, false, false);
-            self.lock().draft = true;
+            let mut inner = self.lock();
+            inner.draft = true;
+            if let Some(last) = inner.entries.back_mut() {
+                // Mezera na konci patří před další kus.
+                last.text = piece.trim_start().into();
+            }
         }
     }
 
@@ -265,5 +270,30 @@ mod tests {
         feed.forget_hidden();
         assert!(!texts(&feed).contains(&"tajné".to_string()));
         assert_eq!(feed.entries().len(), MOST - 10);
+    }
+
+    #[test]
+    fn draft_grows_and_gives_way_to_the_whole_answer() {
+        let feed = Feed::default();
+        let texts = || -> Vec<String> { feed.entries().into_iter().map(|e| e.text).collect() };
+        feed.push(Kind::User, "Napiš funkci");
+        feed.hide_from_now();
+        for piece in ["\n", "Stačí ", "```rust\nfn", " f() {}"] {
+            feed.draft(piece);
+        }
+        assert_eq!(texts(), ["Napiš funkci", "Stačí ```rust\nfn f() {}"]);
+        assert!(feed.entries()[1].formatted);
+        feed.drop_draft();
+        feed.reply("Celá odpověď", false, false);
+        // Podruhé už není co zahodit.
+        feed.drop_draft();
+        assert_eq!(texts(), ["Napiš funkci", "Celá odpověď"]);
+        feed.draft("Nedopsaná");
+        feed.push(Kind::Problem, "chyba");
+        feed.drop_draft();
+        assert_eq!(texts().len(), 4);
+        // Rozepsané kusy počítání anonymního režimu nerozhodí.
+        feed.forget_hidden();
+        assert_eq!(texts(), ["Napiš funkci"]);
     }
 }

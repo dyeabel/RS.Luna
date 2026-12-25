@@ -155,6 +155,13 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
     /** Připomínky a časovače, které má telefon ohlásit sám. */
     fun plan() = JSONObject(data(zavolej("/plan", cekat = 10_000)).decodeToString())
 
+    /** Úkoly, návyky, projekty a čas. */
+    fun ukoly(): JSONObject = try {
+        JSONObject(data(zavolej("/ukoly")).decodeToString())
+    } catch (e: Odmitnuto) {
+        throw if (e.stav == 404) stary() else e
+    }
+
     private fun data(spojeni: HttpURLConnection) = spojeni.inputStream.use { it.readBytes() }
 
     /** Čte zprávy, dokud se spojení nepřeruší. Luna se ozve aspoň každých 15 sekund. */

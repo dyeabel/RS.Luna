@@ -58,7 +58,10 @@ use crate::{
     on_phone::Open,
     settings::Store,
     speech::Narrator,
+    tools::Tools,
 };
+
+mod planning;
 
 /// Jak dlouho platí QR kód a kolik špatných pokusů vydrží.
 const PAIRING: Duration = Duration::from_secs(5 * 60);
@@ -572,6 +575,7 @@ pub struct Server {
     pub inputs: mpsc::UnboundedSender<Input>,
     pub hud: Hud,
     pub hex: Arc<Hex>,
+    pub tools: Arc<Tools>,
     /// Hlas pro telefon. Bez něj odpovídá jen textem.
     pub voice: Option<Narrator>,
 }
@@ -653,6 +657,7 @@ impl Server {
             .route("/sparovat", post(pair))
             .route("/zpravy", get(messages))
             .route("/plan", get(plan))
+            .route("/ukoly", get(planning::show).post(planning::edit))
             .route("/rekni", post(say))
             .route("/odpovez", post(answer))
             .route("/ticho", post(quiet))
@@ -1248,6 +1253,7 @@ pub mod tests {
             inputs,
             hud: Hud::off(),
             hex: Arc::new(Hex::new(Some("neni".into()))),
+            tools: Arc::new(crate::tools::tests::fake_tools("telefon-server").0),
             voice: None,
         };
         // Uvolněný a znovu otevřený port by mezitím mohl dostat jiný test.
@@ -1264,11 +1270,12 @@ pub mod tests {
             "/prepis",
             "/prilohy",
             "/sparovat",
+            "/ukoly",
         ] {
             let (status, _) = call(port, &cert, "x", &format!("POST {path}"), hello).await;
             assert!([401, 422].contains(&status), "{path}: {status}");
         }
-        for path in ["/zpravy", "/zvuk/1", "/zvuk/1/0", "/plan"] {
+        for path in ["/zpravy", "/zvuk/1", "/zvuk/1/0", "/plan", "/ukoly"] {
             assert_eq!(
                 call(port, &cert, "", &format!("GET {path}"), "").await.0,
                 401
@@ -1320,6 +1327,13 @@ pub mod tests {
             (text.as_str(), attached.photos.len()),
             ("Co je na fotce?", 1)
         );
+        let add = r#"{"pridej":"zalít kytky"}"#;
+        let (status, body) = call(port, &cert, key, "POST /ukoly", add).await;
+        assert!(status == 200 && body.contains("zalít kytky"), "{body}");
+        let (status, body) = call(port, &cert, key, "GET /ukoly", "").await;
+        assert!(status == 200 && body.contains("zalít kytky"), "{body}");
+        let (status, body) = call(port, &cert, key, "POST /ukoly", r#"{"hotovo":1}"#).await;
+        assert!(status == 409 && body.contains("chyba"), "{body}");
         assert_eq!(call(port, &cert, key, "GET /plan", "").await.0, 503);
         phones.plan(&[(0, "Připomínka: zubař.".into())]);
         let (status, body) = call(port, &cert, key, "GET /plan", "").await;

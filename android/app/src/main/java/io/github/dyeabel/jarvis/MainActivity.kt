@@ -583,6 +583,7 @@ class MainActivity : Obrazovka() {
             LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(10) },
         )
         addView(hlasitost())
+        addView(ikona(R.drawable.plan, "Plán", barvy.tlumeny) { startActivity(Intent(context, PlanActivity::class.java)) })
         addView(ikona(R.drawable.nastaveni, "Nastavení", barvy.tlumeny) {
             startActivity(Intent(context, NastaveniActivity::class.java).putExtra(NASTAVENI_NAPOSLEDY, naposledy))
         })

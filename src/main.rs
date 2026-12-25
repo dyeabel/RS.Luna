@@ -536,6 +536,7 @@ fn assistant(args: Assist) -> Result<()> {
         inputs: tx.clone(),
         hud: hud.clone(),
         hex: phone_hex,
+        tools: Arc::clone(&tools),
         voice,
     };
     let feed = luna::feed::shared();

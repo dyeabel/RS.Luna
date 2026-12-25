@@ -1838,6 +1838,7 @@ pub mod tests {
 
     pub fn fake_parts(name: &str) -> (Parts, mpsc::UnboundedReceiver<Input>) {
         let (tools, _) = fake_tools(name);
+        let tools = Arc::new(tools);
         let store = tools.db.store();
         let (games, ..) = fake_games(name, store.clone());
         let (inputs, received) = mpsc::unbounded_channel();
@@ -1854,9 +1855,10 @@ pub mod tests {
                 inputs,
                 hud,
                 hex: Arc::new(crate::hex::Hex::new(None)),
+                tools: Arc::clone(&tools),
                 voice: None,
             },
-            tools: Arc::new(tools),
+            tools,
             feed: Feed::default(),
             ear: Ear::default(),
             startup: String::new(),

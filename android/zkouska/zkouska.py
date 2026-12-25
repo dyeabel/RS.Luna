@@ -35,7 +35,20 @@ cislo = 1000
 # Kolik vět má zpráva a které zprávy umí Luna namluvit jen celé.
 vet, stary_luna = {}, set()
 plan = {"typ": "plan", "polozky": []}
-plati, neumi_prilohy = True, False
+plati, neumi_prilohy, neumi_ukoly = True, False, False
+UKOL = {"termin": "", "pozde": False, "dnes": False, "priorita": "bezna", "kategorie": "osobní", "projekt": None, "priloh": 0}
+ukoly = {
+    "zprava": "",
+    "ukoly": [
+        UKOL | {"id": 1, "text": "Zavolat účetní", "termin": "po termínu od 22. prosince", "pozde": True, "dnes": True,
+                "priorita": "vysoka", "kategorie": "finance", "projekt": "Daně"},
+        UKOL | {"id": 2, "text": "Uklidit garáž", "termin": "v neděli", "kategorie": "domácnost"},
+    ],
+    "navyky": [{"id": 3, "nazev": "Běhat", "dnes": False, "jak": "3× týdně", "serie": "2 týdny v řadě"}],
+    "projekty": [{"nazev": "Nový web", "cast": 0.75, "termin": "zbývá 12 dní", "hotovo": 3, "zbyva": 1}],
+    "meri": "faktury",
+    "cas": [{"co": "faktury", "delka": "1:20"}, {"co": "porady", "delka": "0:45"}],
+}
 
 
 def rekni(typ, **dalsi):
@@ -83,6 +96,8 @@ class Luna(http.server.BaseHTTPRequestHandler):
                 zadost = json.loads(telo)
                 rekni("vy", text=zadost["text"], fotek=len(zadost["fotky"]), vlozeno=zadost["vlozeno"][:300],
                       soubory=[s["jmeno"] for s in zadost["soubory"]])
+            if self.path == "/ukoly":
+                return self.zmen_ukoly(json.loads(telo))
             if self.path == "/prepis":
                 return self.odpovez(200, '{"text":"co tam píšou"}'.encode())
             self.odpovez(200 if self.path == "/nahravka" else 202, b'{"text":null}' if self.path == "/nahravka" else b"")
@@ -101,6 +116,8 @@ class Luna(http.server.BaseHTTPRequestHandler):
         if self.path == "/plan":
             prislo.put((self.path, b""))
             return self.odpovez(200, json.dumps(plan).encode())
+        if self.path == "/ukoly":
+            return self.odpovez(404) if neumi_ukoly else self.odpovez(200, json.dumps(ukoly).encode())
         od = int(self.path.split("od=")[1])
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -118,6 +135,23 @@ class Luna(http.server.BaseHTTPRequestHandler):
             except OSError:
                 break  # Aplikace odešla na pozadí a spojení zavřela.
         self.close_connection = True
+
+    def zmen_ukoly(self, zmena):
+        """Chová se jako src/phone/planning.rs."""
+        if zmena.get("pridej") == "chyba":
+            return self.odpovez(409, '{"chyba":"úkolů je už příliš mnoho"}'.encode())
+        if "hotovo" in zmena:
+            ukoly["ukoly"] = [u for u in ukoly["ukoly"] if u["id"] != zmena["hotovo"]]
+            ukoly["zprava"] = "Splněno."
+        if "pridej" in zmena:
+            ukoly["ukoly"].append(UKOL | {"id": 9, "text": zmena["pridej"]})
+            ukoly["zprava"] = f"Přidávám úkol: {zmena['pridej']}."
+        if "navyk" in zmena:
+            ukoly["navyky"][0]["dnes"] ^= True
+            ukoly["zprava"] = ""
+        if "mer" in zmena:
+            ukoly["meri"] = zmena["mer"] or None
+        self.odpovez(200, json.dumps(ukoly).encode())
 
     def posli(self, nove):
         for z in nove:
@@ -741,6 +775,42 @@ def otevirani():
         najdi("Připojeno")
 
 
+def planovani():
+    """Obrazovka Plán: úkoly, návyky, projekty a čas."""
+    global neumi_ukoly
+    sparuj()
+    najdi("Připojeno")
+    tukni("Plán")
+    for text in ("Zavolat účetní", "důležité · po termínu", "Uklidit garáž", "Běhat", "Nový web", "hotovo 3 z 4"):
+        najdi(text)
+    snimek("20-plan")
+    tukni("Splnit: Zavolat účetní")
+    assert json.loads(dostal("/ukoly")) == {"hotovo": 1}
+    najdi("Splněno.")
+    tukni("Dnes splnit: Běhat")
+    assert json.loads(dostal("/ukoly")) == {"navyk": 3}
+    najdi("Dnes splněno: Běhat")
+    tukni("Přidat úkol, třeba")
+    adb("shell", "input", "text", "mleko")
+    tukni("Přidat úkol")
+    assert json.loads(dostal("/ukoly")) == {"pridej": "mleko"}
+    najdi("Přidávám úkol: mleko")
+    # Odmítnutý úkol z pole nezmizí.
+    tukni("Přidat úkol, třeba")
+    adb("shell", "input", "text", "chyba")
+    tukni("Přidat úkol")
+    dostal("/ukoly")
+    najdi("příliš mnoho")
+    najdi("chyba")
+    snimek("21-plan-chyba")
+    neumi_ukoly = True
+    tukni("Zpět")
+    tukni("Plán")
+    najdi("novější verzi Luny")
+    neumi_ukoly = False
+    print("OK plán")
+
+
 def odebrani():
     global plati
     sparuj()
@@ -753,7 +823,7 @@ def odebrani():
 
 
 adb("install", "-r", APK)
-CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "format": format, "restart": restart, "odebrani": odebrani}
+CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "format": format, "plan": planovani, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

@@ -31,6 +31,9 @@ Telefon odeberete na stejné záložce. Přístup ztratí hned.
 - Dlouhou odpověď čte po větách, takže začne mluvit hned a nečeká, až se namluví celá.
 - Pošlete jí [fotku, soubor, text nebo odkaz](#fotky-soubory-text-a-odkazy).
 - Umí [otevřít odkaz, aplikaci nebo hudbu v telefonu](#otevírání-v-telefonu).
+- Nahoře pod ikonou seznamu je **Plán**: úkoly jde odškrtnout nebo připsat i s termínem
+  („zavolat účetní do pátku“), u návyků označit dnešek a zastavit měření času. Projekty jsou jen
+  k nahlédnutí. Vidět je to jen ve spojení s počítačem.
 - Nad odpovědí je napsané, **kdo ji zpracoval**: místní model v počítači, Claude, nebo
   „bez modelu“ u pevných povelů. Při práci je to vidět i nahoře vedle stavu.
 - Ohlásí připomínky a časovače, i když je aplikace zavřená, počítač vypnutý nebo nejste doma.

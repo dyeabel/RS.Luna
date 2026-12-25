@@ -147,6 +147,7 @@ class Luna(http.server.BaseHTTPRequestHandler):
             ukoly["ukoly"].append(UKOL | {"id": 9, "text": zmena["pridej"]})
             ukoly["zprava"] = f"Přidávám úkol: {zmena['pridej']}."
         if "navyk" in zmena:
+            time.sleep(2)
             ukoly["navyky"][0]["dnes"] ^= True
             ukoly["zprava"] = ""
         if "mer" in zmena:
@@ -186,9 +187,9 @@ def najdi(text, sekund=25):
     raise SystemExit(f"na obrazovce není „{text}“, je tam: {[u.get('text') for u in uzly if u.get('text')]}")
 
 
-def tukni(text):
+def tukni(text, krat=1):
     a, b, c, d = map(int, re.findall(r"\d+", najdi(text).get("bounds")))
-    adb("shell", "input", "tap", str((a + c) // 2), str((b + d) // 2))
+    adb("shell", "; ".join([f"input tap {(a + c) // 2} {(b + d) // 2}"] * krat))
 
 
 def dostal(cesta):
@@ -787,9 +788,11 @@ def planovani():
     tukni("Splnit: Zavolat účetní")
     assert json.loads(dostal("/ukoly")) == {"hotovo": {"id": 1, "den": 20444}}
     najdi("Splněno.")
-    tukni("Dnes splnit: Běhat")
+    # Druhé ťuknutí, než počítač odpoví, nic nezmění.
+    tukni("Dnes splnit: Běhat", krat=2)
     assert json.loads(dostal("/ukoly")) == {"navyk": 3}
     najdi("Dnes splněno: Běhat")
+    assert prislo.empty(), prislo.get()
     tukni("Přidat úkol, třeba")
     adb("shell", "input", "text", "mleko")
     tukni("Přidat úkol")

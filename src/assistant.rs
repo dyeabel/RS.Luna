@@ -397,6 +397,11 @@ impl Assistant {
                         self.router.count(false);
                         self.hud.source("místně");
                     }
+                    Event::Thinking => {
+                        self.hud.source("místně");
+                        self.hud
+                            .set(State::Working, "Promýšlím to, chvíli to potrvá");
+                    }
                     Event::Developed { text, said, from } => {
                         self.router.count(false);
                         self.hud.source("místně");

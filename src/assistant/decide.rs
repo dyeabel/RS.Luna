@@ -84,7 +84,7 @@ pub(super) async fn decide(
         return on_picture(router, tools, text, Some(source)).await;
     }
     if crate::dev::is_about(said, &talk.history) {
-        return develop(router, tools, said, talk).await;
+        return develop(router, tools, said, talk, events).await;
     }
     if let Some((job, found)) = text_job(tools, text, talk.history.is_empty()).await {
         return on_text(router, tools, text, job, found).await;
@@ -152,6 +152,7 @@ async fn develop(
     tools: &Arc<Tools>,
     asked: &str,
     talk: &Talk,
+    events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
     if !router.is_enabled() {
         return Err("místní model je vypnutý");
@@ -163,6 +164,8 @@ async fn develop(
         Ok(Err(e)) => return Ok(vec![Event::Local(Local::Say(format!("Nejde to: {e:#}.")))]),
         Err(_) => return Err("kód se nepodařilo přečíst"),
     };
+    // Promyšlená odpověď trvá půl minuty i déle.
+    let _ = events.send(Event::Thinking);
     let text = code.as_ref().map(|c| format!("{}\n{}", c.from, c.text));
     let Some(answer) = router.develop(asked, text.as_deref(), talk).await else {
         return Err("místní model na vývoj neodpověděl");

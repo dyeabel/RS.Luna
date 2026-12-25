@@ -9,8 +9,9 @@ use anyhow::{Result, bail, ensure};
 
 use crate::{matcher::normalize, tools::Tools};
 
-/// Kolik znaků kódu dostane model. S odpovědí se musí vejít do jeho paměti.
-const MOST: usize = 14_000;
+/// Kolik znaků kódu a předchozího rozhovoru dostane model. S rozmyšlením a odpovědí se to musí
+/// vejít do jeho paměti, kód má asi tři znaky na token.
+pub const MOST: usize = 12_000;
 /// Větší soubor bývá vygenerovaný.
 const LARGEST: u64 = 300 * 1024;
 /// Kolik souborů projektu se nejvýš projde.

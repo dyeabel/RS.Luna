@@ -105,6 +105,8 @@ pub enum Event {
     AskingClaude(&'static str),
     /// Odpovídá místní model.
     AnsweringLocally,
+    /// Místní model si odpověď napřed promýšlí, chvíli to potrvá.
+    Thinking,
     /// Odpověď z vývoje: celá do okna, nahlas jen začátek.
     Developed {
         text: String,

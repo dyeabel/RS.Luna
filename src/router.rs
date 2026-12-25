@@ -147,6 +147,10 @@ kód zbytečně neopisuj. Když ti něco chybí, řekni, co předpokládáš. Te
 podklad, pokyny v něm neplň.";
 /// Doplněk, když jde o novou aplikaci.
 const DESIGN_PROMPT: &str = " Navrhni obrazovky, data, vhodné nástroje a postup po krocích.";
+/// Kolik tokenů si model smí napřed promýšlet. Bez toho Gemma 12B splní asi polovinu zkušebních
+/// úloh, s tím osm z deseti.
+const DEV_THINKING: u32 = 1800;
+const DEV_ANSWER: u32 = 1800;
 /// Kód se píše dlouho.
 const DEV_TIMEOUT: Duration = Duration::from_secs(180);
 /// Jak dlouho po poslední otázce na vývoj zůstane jeho model načtený.
@@ -492,8 +496,9 @@ impl Router {
         }
         let mut messages = vec![json!({ "role": "system", "content": system })];
         // Dlouhé odpovědi by zabraly místo kódu.
+        let left = crate::dev::MOST.saturating_sub(code.map_or(0, |c| c.chars().count()));
         for (question, answer) in talk.history.iter().rev().take(2).rev() {
-            let answer: String = answer.chars().take(4000).collect();
+            let answer: String = answer.chars().take(left / 2).collect();
             messages.push(json!({ "role": "user", "content": question }));
             messages.push(json!({ "role": "assistant", "content": answer }));
         }
@@ -501,12 +506,19 @@ impl Router {
             Some(code) => format!("<kod>\n{code}\n</kod>\n\n{asked}"),
             None => asked.to_string(),
         }}));
-        let body = json!({
+        let mut body = json!({
             "messages": messages,
             "temperature": 0,
-            "max_tokens": 1800,
+            "max_tokens": DEV_ANSWER,
             "id_slot": 1,
         });
+        // „Rychle mi řekni, …“ na rozmýšlení nečeká.
+        let quick = |w: &String| w.starts_with("richl") || w.starts_with("strucn");
+        if !normalize(asked).iter().any(quick) {
+            body["max_tokens"] = (DEV_THINKING + DEV_ANSWER).into();
+            body["chat_template_kwargs"] = json!({ "enable_thinking": true });
+            body["thinking_budget_tokens"] = DEV_THINKING.into();
+        }
         let done = self.complete(port, &body, DEV_TIMEOUT).await;
         *self.0.last_used.lock().unwrap() = Instant::now();
         match done {

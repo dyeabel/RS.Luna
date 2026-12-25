@@ -45,6 +45,9 @@ pub const REPEAT: Icon = "M4.5,11 Q4.5,6.5 9,6.5 L18.5,6.5 M15.5,3.5 L18.5,6.5 L
 pub const GAME: Icon = "M8,7 L16,7 Q20,7 21,13 Q22,18 19,18 Q17.5,18 15.5,15.5 L8.5,15.5 Q6.5,18 5,18 Q2,18 3,13 Q4,7 8,7 Z M8.5,9.5 L8.5,13 M6.8,11.3 L10.2,11.3 M15.5,11.3 L15.8,11.3";
 pub const PHONE: Icon = "M7,3 L17,3 L17,21 L7,21 Z M11,18 L13,18";
 
+pub const COPY: Icon =
+    "M8.5,8.5 L19.5,8.5 L19.5,20 L8.5,20 Z M15.5,8.5 L15.5,4 L4.5,4 L4.5,15.5 L8.5,15.5";
+
 fn path(icon: Icon) -> Path {
     let mut path = PathBuilder::new();
     let mut words = icon.split(' ').peekable();
@@ -178,7 +181,7 @@ mod tests {
     const ALL: &[Icon] = &[
         TALK, SETTINGS, MEMORY, OVERVIEW, QUIT, SEND, NEW, STOP, MIC, TUNE, VOICE, SPEAKER, PERSON,
         CLAUDE, CHIP, SHIELD, LOCK, SCREEN, FOLDER, BOLT, BULB, SPEED, WEEK, BACKUP, BELL, REPEAT,
-        GAME, PHONE,
+        GAME, PHONE, COPY,
     ];
 
     #[test]

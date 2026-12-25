@@ -2,7 +2,7 @@
 
 Potřebuje běžící emulátor, `adb` a `openssl`. Snímky uloží do složky z prvního argumentu,
 druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, fronta, vety,
-mluvit, pripominky, restart, odebrani, prilohy, otevirani.
+mluvit, pripominky, restart, odebrani, prilohy, otevirani, format.
 """
 import base64
 import hashlib
@@ -692,6 +692,28 @@ def vepredu():
     return re.search(r"(?:topResumedActivity|mResumedActivity|ResumedActivity)[=:].*", vypis)[0]
 
 
+def format():
+    """Odpověď po kusech se složí do jedné formátované bubliny."""
+    sparuj()
+    kusy = json.loads((pathlib.Path(__file__).parent / "odpoved.json").read_text("utf8"))
+    rekni("vy", text="Jak si vezmu změny z gitu?")
+    for kus in kusy:
+        rekni(**kus)
+    najdi("Rozdělanou práci nejdřív uložte.")
+    bubliny = [u.get("text") for u in okno() if "dva kroky" in u.get("text", "")]
+    assert len(bubliny) == 1, bubliny
+    text = bubliny[0]
+    assert "Rozdělanou práci" in text and "Co udělá: jen stáhne" in text and "*" not in text, text
+    assert "projektu. Musí být" in text and "\n1.\t" in text, text
+    time.sleep(1)
+    snimek("14-format")
+    # Další odpověď už začne novou bublinu.
+    rekni("jarvis", text="Rádo se stalo.")
+    najdi("Rádo se stalo.")
+    assert not any("Rádo" in u.get("text", "") and "dva kroky" in u.get("text", "") for u in okno())
+    print("OK formátovaná odpověď")
+
+
 def otevirani():
     """Odkaz, aplikace a hudba, o které si uživatel řekl, se otevřou v telefonu."""
     sparuj()
@@ -724,7 +746,7 @@ def odebrani():
 
 
 adb("install", "-r", APK)
-CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "restart": restart, "odebrani": odebrani}
+CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "format": format, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

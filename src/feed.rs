@@ -27,6 +27,8 @@ pub struct Entry {
     pub time: String,
     /// Odpovídal Claude?
     pub by_claude: bool,
+    /// Odpověď od modelu, značky v ní jsou formátování. Jinde patří k textu.
+    pub formatted: bool,
 }
 
 /// Otázka na svolení, kterou jde potvrdit i tlačítkem.
@@ -87,6 +89,7 @@ impl Feed {
             text: text.into(),
             time: Now::local().time(),
             by_claude,
+            formatted: false,
         });
         inner.count += 1;
         if inner.entries.len() > MOST {
@@ -104,6 +107,24 @@ impl Feed {
             return;
         }
         self.add(Kind::Luna, text, by_claude);
+    }
+
+    /// Kus odpovědi od modelu, viz [`crate::markdown::Pieces`].
+    pub fn reply(&self, piece: &str, by_claude: bool, follows: bool) {
+        if !follows
+            || self
+                .lock()
+                .entries
+                .back()
+                .is_none_or(|last| last.kind != Kind::Luna)
+        {
+            self.add(Kind::Luna, piece, by_claude);
+        } else if let Some(last) = self.lock().entries.back_mut() {
+            last.text = crate::markdown::add(&last.text, piece);
+        }
+        if let Some(last) = self.lock().entries.back_mut() {
+            last.formatted = last.kind == Kind::Luna;
+        }
     }
 
     pub fn entries(&self) -> Vec<Entry> {

@@ -30,7 +30,7 @@ use crate::{
     alerts::About,
     alerts::{self, Alerts},
     attached::Attached,
-    brain::{self, Brain, CONFIRM_TIMEOUT, Event, sentences},
+    brain::{self, Brain, CONFIRM_TIMEOUT, Event},
     clipboard::{self, Job, Outcome, Selected, Source},
     clock::Now,
     db,
@@ -44,6 +44,7 @@ use crate::{
     keys::parse_key,
     learned::{self, Known},
     local::{self, Local},
+    markdown,
     matcher::{is_negated, normalize},
     pace::{Running, Spoken, Who},
     phone::{Line, Order, Phones},
@@ -371,11 +372,15 @@ impl Assistant {
                 // Dokud uživatel mluví, nic se neřekne ani neudělá. Třeba větu ještě dokončí.
                 Some(event) = self.answers.recv(), if !self.ear.is_user_talking() => match event {
                     Event::Sentence(text) => {
-                        println!("Luna: {text}");
                         let follows = !self.said.is_empty();
-                        self.feed.answer(&text, self.by_claude, follows);
-                        self.said += &format!("{text} ");
-                        self.speak(&text);
+                        let plain = markdown::plain(&text);
+                        println!("Luna: {plain}");
+                        self.feed.reply(&text, self.by_claude, follows);
+                        self.said += &format!("{plain} ");
+                        match &self.phone {
+                            Some(phone) => phone.reply(&text, &self.model_shown(), follows),
+                            None => self.speak_here(&markdown::spoken(&text)),
+                        }
                     }
                     Event::AskingClaude(why) => {
                         if let Some(running) = &mut self.running {
@@ -730,7 +735,7 @@ impl Assistant {
     fn speak(&self, text: &str) {
         match &self.phone {
             Some(phone) => {
-                phone.say_as(text, &self.model().unwrap_or_else(|| "bez modelu".into()));
+                phone.say_as(text, &self.model_shown());
             }
             None => self.speak_here(text),
         }
@@ -742,6 +747,10 @@ impl Assistant {
             return Some(crate::router::model_name(&self.store.get().model));
         }
         self.router.used()
+    }
+
+    fn model_shown(&self) -> String {
+        self.model().unwrap_or_else(|| "bez modelu".into())
     }
 
     fn speak_here(&self, text: &str) {

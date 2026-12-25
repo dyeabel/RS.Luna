@@ -54,6 +54,7 @@ use crate::{
     clock::Now,
     hex::Hex,
     hud::{Hud, State},
+    markdown,
     on_phone::Open,
     settings::Store,
     speech::Narrator,
@@ -198,6 +199,16 @@ impl Line {
         self.keep_message(json!({ "typ": "jarvis", "text": text, "kdo": who }));
     }
 
+    /// Kus formátované odpovědi. `text` je pro starší aplikaci, `cist` pro hlas a `follows`
+    /// znamená, že pokračuje předchozí zprávu.
+    pub fn reply(&self, piece: &str, who: &str, follows: bool) {
+        let breaks = piece.len() - piece.trim_start_matches('\n').len();
+        self.keep_message(json!({
+            "typ": "jarvis", "text": markdown::plain(piece), "cist": markdown::spoken(piece),
+            "kdo": who, "dal": follows, "novy": breaks, "bloky": markdown::parse(piece),
+        }));
+    }
+
     /// Připomínka nebo časovač.
     pub fn notice(&self, text: &str) {
         self.keep("oznameni", text);
@@ -293,7 +304,8 @@ impl Line {
         }
         let kept = self.0.kept.lock().unwrap();
         let (_, message) = kept.iter().find(|(i, _)| *i == id)?;
-        Some(message["text"].as_str()?.into())
+        let read = message.get("cist").unwrap_or(&message["text"]);
+        Some(read.as_str()?.into())
     }
 
     fn close(&self) {
@@ -1016,7 +1028,7 @@ async fn sentence(
     Shared(server): Shared<Server>,
     Url((id, part)): Url<(u64, usize)>,
 ) -> Response {
-    let parts = line.text_of(id).map(|text| crate::brain::sentences(&text));
+    let parts = line.text_of(id).map(|text| markdown::pieces(&text));
     let Some((parts, text)) = parts.and_then(|p| Some((p.len(), p.into_iter().nth(part)?))) else {
         return refuse(StatusCode::NOT_FOUND, "zprávu už nemám");
     };
@@ -1047,6 +1059,50 @@ pub mod tests {
         let line = Line::new(name);
         let events = line.0.events.subscribe();
         (line, events)
+    }
+
+    /// Co aplikace dostane, zkouší v emulátoru `android/zkouska/zkouska.py` na stejném souboru.
+    #[tokio::test]
+    async fn formatted_answer_matches_what_the_app_is_tested_with() {
+        let answer = "Stačí **dva kroky**, víc je v [návodu](https://git-scm.com/docs). Trvá to *chvilku*.\n\n\
+            ## Postup\n1. Otevřete složku projektu. Musí být čistá.\n2. Spusťte `git pull`\n   - i s větvemi\n\n\
+            ```powershell\ncd Z:\\Projekt\ngit pull\n```\n\n\
+            | Příkaz | Co udělá |\n|---|---|\n| fetch | jen stáhne |\n| pull | stáhne a *sloučí* |\n\n\
+            > Rozdělanou práci nejdřív uložte.";
+        let line = Line::new("a");
+        for (i, piece) in markdown::pieces(answer).iter().enumerate() {
+            line.reply(piece, "Claude Sonnet 5.6", i > 0);
+        }
+        let kept: Vec<Value> = line
+            .0
+            .kept
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, m)| m.clone())
+            .collect();
+        let shown: Vec<Value> = kept
+            .iter()
+            .cloned()
+            .map(|mut m| {
+                m.as_object_mut().unwrap().remove("id");
+                m
+            })
+            .collect();
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/android/zkouska/odpoved.json");
+        if std::env::var_os("LUNA_ZAPSAT").is_some() {
+            std::fs::write(file, serde_json::to_string_pretty(&shown).unwrap() + "\n").unwrap();
+        }
+        let expected: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        assert_eq!(shown, expected, "po změně spusťte s LUNA_ZAPSAT=1");
+        // Hlas dostane slova, kód ne.
+        let last = kept
+            .iter()
+            .find(|m| m["bloky"][0]["druh"] == "kod")
+            .unwrap();
+        let id = last["id"].as_u64().unwrap();
+        assert_eq!(line.text_of(id).unwrap(), "Kód vidíte v rozhovoru.");
     }
 
     #[test]

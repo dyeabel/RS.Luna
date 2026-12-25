@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.text.method.LinkMovementMethod
 import android.text.util.Linkify
 import android.util.Log
 import android.view.Gravity
@@ -56,7 +57,7 @@ private enum class Ton { KLID, MIMO, PRACUJE, CEKA, CHYBA }
 
 /**
  * [vlozeno] je začátek textu nebo odkaz, který uživatel k větě přidal, [fotek] počet fotek
- * a [kdo] model, který odpověď zpracoval.
+ * a [kdo] model, který odpověď zpracoval. Formátovaná odpověď se skládá z [kusy].
  */
 private class Zprava(
     val id: Long,
@@ -67,7 +68,11 @@ private class Zprava(
     val soubory: List<String> = emptyList(),
     val nahledy: List<Bitmap> = emptyList(),
     val kdo: String = "",
+    val kusy: MutableList<Kus> = mutableListOf(),
 )
+
+/** Podle téhle značky se v bublině najde text, ke kterému přibude další věta. */
+private const val BUBLINA = "bublina"
 
 private const val VYFOTIT = 11
 private const val VYBRAT = 12
@@ -250,7 +255,17 @@ class MainActivity : Obrazovka() {
                 val fotek = zprava.optInt("fotek")
                 val nahledy = if (fotek > 0) odeslane.removeFirstOrNull().orEmpty() else emptyList()
                 val soubory = zprava.optJSONArray("soubory")?.let { s -> List(s.length()) { s.optString(it) } }.orEmpty()
-                pridej(Zprava(id, typ, text, zprava.optString("vlozeno"), fotek, soubory, nahledy, zprava.optString("kdo")), nahlas)
+                val kus = zprava.optJSONArray("bloky")?.let { Kus(zprava.optInt("novy"), it) }
+                val rozdelana = zaznam.lastOrNull()?.takeIf { it.kusy.isNotEmpty() && kus != null && zprava.optBoolean("dal") }
+                if (rozdelana != null) {
+                    rozdelana.kusy += kus!!
+                    rozhovor.getChildAt(rozhovor.childCount - 1)?.findViewWithTag<TextView>(BUBLINA)?.text = odpoved(rozdelana)
+                    dolu()
+                } else {
+                    val nova = Zprava(id, typ, text, zprava.optString("vlozeno"), fotek, soubory, nahledy, zprava.optString("kdo"))
+                    kus?.let { nova.kusy += it }
+                    pridej(nova, nahlas)
+                }
                 if (typ == "jarvis" && nahlas) rekni(id)
                 if (typ == "oznameni") {
                     zavibruj(rozhovor)
@@ -1004,8 +1019,15 @@ class MainActivity : Obrazovka() {
             setPadding(dp(16), dp(10), dp(16), dp(10))
             setTextIsSelectable(true)
             setLinkTextColor(barvy.zare)
-            autoLinkMask = Linkify.WEB_URLS
-            this.text = text
+            tag = BUBLINA
+            if (zprava.kusy.isEmpty()) {
+                autoLinkMask = Linkify.WEB_URLS
+                this.text = text
+            } else {
+                // Odkazy určil počítač, hledání v textu by je zahodilo.
+                movementMethod = LinkMovementMethod.getInstance()
+                this.text = odpoved(zprava)
+            }
         }
         val kdo = zprava.kdo.takeIf { it.isNotEmpty() && (predchozi?.typ != zprava.typ || predchozi.kdo != it) }
         val cela = if (kdo != null) sloupec().apply {
@@ -1035,6 +1057,8 @@ class MainActivity : Obrazovka() {
         dolu()
         return cela
     }
+
+    private fun odpoved(zprava: Zprava) = slozOdpoved(zprava.kusy, barvy, ::dp)
 
     private fun dolu() = posuvnik.post { posuvnik.fullScroll(View.FOCUS_DOWN) }
 

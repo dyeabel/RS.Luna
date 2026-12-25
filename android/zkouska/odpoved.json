@@ -1,0 +1,246 @@
+[
+  {
+    "typ": "jarvis",
+    "text": "Stačí dva kroky, víc je v návodu.",
+    "cist": "Stačí dva kroky, víc je v návodu.",
+    "kdo": "Claude Sonnet 5.6",
+    "dal": false,
+    "novy": 0,
+    "bloky": [
+      {
+        "druh": "odstavec",
+        "radek": [
+          {
+            "t": "Stačí "
+          },
+          {
+            "t": "dva kroky",
+            "b": true
+          },
+          {
+            "t": ", víc je v "
+          },
+          {
+            "t": "návodu",
+            "url": "https://git-scm.com/docs"
+          },
+          {
+            "t": "."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "typ": "jarvis",
+    "text": "Trvá to chvilku.",
+    "cist": "Trvá to chvilku.",
+    "kdo": "Claude Sonnet 5.6",
+    "dal": true,
+    "novy": 0,
+    "bloky": [
+      {
+        "druh": "odstavec",
+        "radek": [
+          {
+            "t": "Trvá to "
+          },
+          {
+            "t": "chvilku",
+            "i": true
+          },
+          {
+            "t": "."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "typ": "jarvis",
+    "text": "Postup.",
+    "cist": "Postup.",
+    "kdo": "Claude Sonnet 5.6",
+    "dal": true,
+    "novy": 2,
+    "bloky": [
+      {
+        "druh": "nadpis",
+        "radek": [
+          {
+            "t": "Postup"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "typ": "jarvis",
+    "text": "Otevřete složku projektu.",
+    "cist": "Otevřete složku projektu.",
+    "kdo": "Claude Sonnet 5.6",
+    "dal": true,
+    "novy": 1,
+    "bloky": [
+      {
+        "druh": "polozka",
+        "uroven": 0,
+        "znak": "1.",
+        "radek": [
+          {
+            "t": "Otevřete složku projektu."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "typ": "jarvis",
+    "text": "Musí být čistá.",
+    "cist": "Musí být čistá.",
+    "kdo": "Claude Sonnet 5.6",
+    "dal": true,
+    "novy": 0,
+    "bloky": [
+      {
+        "druh": "odstavec",
+        "radek": [
+          {
+            "t": "Musí být čistá."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "typ": "jarvis",
+    "text": "Spusťte git pull.",
+    "cist": "Spusťte git pull.",
+    "kdo": "Claude Sonnet 5.6",
+    "dal": true,
+    "novy": 1,
+    "bloky": [
+      {
+        "druh": "polozka",
+        "uroven": 0,
+        "znak": "2.",
+        "radek": [
+          {
+            "t": "Spusťte "
+          },
+          {
+            "t": "git pull",
+            "k": true
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "typ": "jarvis",
+    "text": "i s větvemi.",
+    "cist": "i s větvemi.",
+    "kdo": "Claude Sonnet 5.6",
+    "dal": true,
+    "novy": 1,
+    "bloky": [
+      {
+        "druh": "polozka",
+        "uroven": 1,
+        "znak": "•",
+        "radek": [
+          {
+            "t": "i s větvemi"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "typ": "jarvis",
+    "text": "cd Z:\\Projekt git pull",
+    "cist": "Kód vidíte v rozhovoru.",
+    "kdo": "Claude Sonnet 5.6",
+    "dal": true,
+    "novy": 2,
+    "bloky": [
+      {
+        "druh": "kod",
+        "text": "cd Z:\\Projekt\ngit pull"
+      }
+    ]
+  },
+  {
+    "typ": "jarvis",
+    "text": "Příkaz, Co udělá. fetch, jen stáhne. pull, stáhne a sloučí.",
+    "cist": "Tabulku vidíte v rozhovoru.",
+    "kdo": "Claude Sonnet 5.6",
+    "dal": true,
+    "novy": 2,
+    "bloky": [
+      {
+        "druh": "tabulka",
+        "radky": [
+          [
+            [
+              {
+                "t": "Příkaz"
+              }
+            ],
+            [
+              {
+                "t": "Co udělá"
+              }
+            ]
+          ],
+          [
+            [
+              {
+                "t": "fetch"
+              }
+            ],
+            [
+              {
+                "t": "jen stáhne"
+              }
+            ]
+          ],
+          [
+            [
+              {
+                "t": "pull"
+              }
+            ],
+            [
+              {
+                "t": "stáhne a "
+              },
+              {
+                "t": "sloučí",
+                "i": true
+              }
+            ]
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "typ": "jarvis",
+    "text": "Rozdělanou práci nejdřív uložte.",
+    "cist": "Rozdělanou práci nejdřív uložte.",
+    "kdo": "Claude Sonnet 5.6",
+    "dal": true,
+    "novy": 2,
+    "bloky": [
+      {
+        "druh": "citace",
+        "radek": [
+          {
+            "t": "Rozdělanou práci nejdřív uložte."
+          }
+        ]
+      }
+    ]
+  }
+]

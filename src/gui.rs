@@ -9,8 +9,10 @@ use std::{
 
 use eframe::egui::{
     self, Align, Button, Color32, ComboBox, CornerRadius, FontData, FontDefinitions, FontFamily,
-    FontId, Frame, Key, Label, Layout, Margin, Panel, ProgressBar, RichText, Role, ScrollArea,
-    Sense, Slider, Stroke, TextEdit, Theme, Ui, ViewportCommand, WidgetInfo, vec2,
+    FontId, Frame, Grid, Key, Label, Layout, Margin, Panel, ProgressBar, RichText, Role,
+    ScrollArea, Sense, Slider, Stroke, TextEdit, Theme, Ui, ViewportCommand, WidgetInfo,
+    text::{LayoutJob, TextFormat},
+    vec2,
 };
 use winit::platform::windows::EventLoopBuilderExtWindows;
 
@@ -23,6 +25,7 @@ use crate::{
     hud::{Hud, State},
     icons::{self, Icon},
     keys::key_name,
+    markdown::{self, Block, Span},
     pace::seconds,
     phone::Server,
     problem,
@@ -163,17 +166,30 @@ fn dress(ctx: &egui::Context) {
     let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
     let mut fonts = FontDefinitions::default();
     let mut names = Vec::new();
-    for name in ["segoeui", "seguisym", "arial"] {
+    let mut load = |name: &str, names: &mut Vec<String>| {
         if let Ok(data) = std::fs::read(format!(r"{dir}\Fonts\{name}.ttf")) {
             fonts
                 .font_data
                 .insert(name.into(), Arc::new(FontData::from_owned(data)));
             names.push(name.to_string());
         }
+    };
+    for name in ["segoeui", "seguisym", "arial"] {
+        load(name, &mut names);
     }
+    let (mut bold, mut code) = (Vec::new(), Vec::new());
+    load("segoeuib", &mut bold);
+    load("consola", &mut code);
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         let list = fonts.families.entry(family).or_default();
         list.splice(0..0, names.iter().cloned());
+    }
+    // Znak, který tučné nebo strojové písmo nemá, se vezme z běžného.
+    for (family, own) in [(bold_font(), bold), (code_font(), code)] {
+        let rest = fonts.families[&FontFamily::Proportional].clone();
+        fonts
+            .families
+            .insert(family, own.into_iter().chain(rest).collect());
     }
     ctx.set_fonts(fonts);
     ctx.set_theme(Theme::Dark);
@@ -426,8 +442,8 @@ impl App {
             .auto_shrink(false)
             .stick_to_bottom(true)
             .show(ui, |ui| {
-                for entry in &entries {
-                    bubble(ui, entry);
+                for (i, entry) in entries.iter().enumerate() {
+                    bubble(ui, entry, egui::Id::unique(("promluva", i)));
                 }
             });
     }
@@ -1525,8 +1541,189 @@ fn pick<T: PartialEq + Clone, N: Into<String>>(
         });
 }
 
+fn bold_font() -> FontFamily {
+    FontFamily::Name("tucne".into())
+}
+
+fn code_font() -> FontFamily {
+    FontFamily::Name("strojove".into())
+}
+
+/// Řádek s tučným textem, kurzívou, kódem a odkazy.
+fn styled(line: &[Span], size: f32, heading: bool, color: Color32, width: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = width;
+    for span in line {
+        let family = match span {
+            s if s.code => code_font(),
+            s if s.bold || heading => bold_font(),
+            _ => FontFamily::Proportional,
+        };
+        job.append(
+            &span.text,
+            0.0,
+            TextFormat {
+                font_id: FontId::new(size, family),
+                color: if span.link.is_some() { ACCENT } else { color },
+                italics: span.italic,
+                background: if span.code {
+                    FIELD
+                } else {
+                    Color32::TRANSPARENT
+                },
+                ..TextFormat::default()
+            },
+        );
+    }
+    job
+}
+
+/// Vypíše řádek. Odkazy v něm jdou otevřít.
+fn line(ui: &mut Ui, spans: &[Span], size: f32, heading: bool, color: Color32) {
+    if spans.iter().all(|s| s.link.is_none()) {
+        let job = styled(spans, size, heading, color, ui.available_width());
+        ui.add(Label::new(job).wrap().selectable(true));
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for span in spans {
+            let one = std::slice::from_ref(span);
+            let job = styled(one, size, heading, color, f32::INFINITY);
+            match &span.link {
+                Some(url) => {
+                    ui.hyperlink_to(job, url).on_hover_text(url);
+                }
+                None => {
+                    ui.add(Label::new(job).wrap().selectable(true));
+                }
+            }
+        }
+    });
+}
+
+const BODY: f32 = 14.5;
+const CODE: f32 = 13.0;
+/// Odsazení textu položky od odrážky a vnořené položky od okraje.
+const INDENT: f32 = 20.0;
+const CELL: f32 = 14.0;
+
+/// Jak široká by odpověď byla bez zalomení, nejvýš `most`.
+fn width_of(ui: &Ui, blocks: &[Block], most: f32) -> f32 {
+    let measure = |job: LayoutJob| ui.fonts_mut(|f| f.layout_job(job)).size().x;
+    let of =
+        |line: &[Span], size, heading| measure(styled(line, size, heading, TEXT, f32::INFINITY));
+    let widths = blocks.iter().map(|block| match block {
+        Block::Odstavec { radek } => of(radek, BODY, false),
+        Block::Nadpis { radek } => of(radek, BODY + 1.5, true),
+        Block::Citace { radek } => of(radek, BODY, false) + 14.0,
+        Block::Polozka { uroven, radek, .. } => {
+            of(radek, BODY, false) + INDENT * (f32::from(*uroven) + 1.0)
+        }
+        Block::Kod { text } => {
+            let code = Span {
+                text: text.clone(),
+                code: true,
+                ..Span::default()
+            };
+            // Vpravo je tlačítko pro zkopírování.
+            of(&[code], CODE, false) + 60.0
+        }
+        Block::Tabulka { radky } => {
+            let columns = radky.iter().map(Vec::len).max().unwrap_or(0);
+            let column = |i: usize| {
+                let cells = radky.iter().filter_map(|row| row.get(i));
+                cells.map(|c| of(c, BODY, true)).fold(0.0, f32::max) + CELL
+            };
+            (0..columns).map(column).sum()
+        }
+        Block::Mezera => 0.0,
+    });
+    widths.fold(0.0, f32::max).ceil().min(most - 1.0) + 1.0
+}
+
+/// Odpověď s formátováním.
+fn formatted(ui: &mut Ui, blocks: &[Block], id: egui::Id) {
+    ui.spacing_mut().item_spacing.y = 4.0;
+    for (i, block) in blocks.iter().enumerate() {
+        match block {
+            Block::Odstavec { radek } => line(ui, radek, BODY, false, TEXT),
+            Block::Nadpis { radek } => line(ui, radek, BODY + 1.5, true, TEXT),
+            Block::Citace { radek } => {
+                let done = ui.horizontal_top(|ui| {
+                    ui.add_space(6.0);
+                    ui.vertical(|ui| line(ui, radek, BODY, false, DIM));
+                });
+                let edge = done.response.rect;
+                let stroke = Stroke::new(2.0, ACCENT);
+                ui.painter()
+                    .vline(edge.left() + 1.0, edge.y_range(), stroke);
+            }
+            Block::Polozka {
+                uroven,
+                znak,
+                radek,
+            } => {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(INDENT * f32::from(*uroven));
+                    let start = ui.cursor().left();
+                    ui.label(RichText::new(znak).size(BODY).color(ACCENT));
+                    ui.add_space((start + INDENT - ui.cursor().left()).max(4.0));
+                    ui.vertical(|ui| line(ui, radek, BODY, false, TEXT));
+                });
+            }
+            Block::Kod { text } => {
+                Frame::new()
+                    .fill(BACK)
+                    .corner_radius(8)
+                    .inner_margin(Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
+                            let copy =
+                                Button::image(icons::show(ui, icons::COPY, 15.0, DIM)).frame(false);
+                            let copy = ui.add(copy).on_hover_text("Zkopírovat");
+                            copy.widget_info(|| {
+                                WidgetInfo::labeled(Role::Button, true, "Zkopírovat kód")
+                            });
+                            if copy.clicked() {
+                                ui.ctx().copy_text(text.clone());
+                            }
+                            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                                let code = RichText::new(text)
+                                    .font(FontId::new(CODE, code_font()))
+                                    .color(TEXT);
+                                ui.add(Label::new(code).wrap().selectable(true));
+                            });
+                        });
+                    });
+            }
+            Block::Tabulka { radky } => {
+                let columns = radky.iter().map(Vec::len).max().unwrap_or(1).max(1);
+                let widest = ui.available_width() / columns as f32 - CELL;
+                Grid::new(id.with(i))
+                    .striped(true)
+                    .spacing(vec2(CELL, 4.0))
+                    .min_row_height(20.0)
+                    .max_col_width(widest.max(60.0))
+                    .show(ui, |ui| {
+                        for (at, row) in radky.iter().enumerate() {
+                            for cell in row {
+                                let color = if at == 0 { ACCENT } else { TEXT };
+                                ui.vertical(|ui| line(ui, cell, BODY, at == 0, color));
+                            }
+                            ui.end_row();
+                        }
+                    });
+            }
+            Block::Mezera => ui.add_space(4.0),
+        }
+    }
+}
+
 /// Jedna promluva. Uživatel vpravo, Luna vlevo, poznámky drobně.
-fn bubble(ui: &mut Ui, entry: &Entry) {
+fn bubble(ui: &mut Ui, entry: &Entry, id: egui::Id) {
     let mine = matches!(entry.kind, Kind::User | Kind::Phone);
     if matches!(entry.kind, Kind::Note | Kind::Problem) {
         let color = if entry.kind == Kind::Note { DIM } else { BAD };
@@ -1541,11 +1738,19 @@ fn bubble(ui: &mut Ui, entry: &Entry) {
         return;
     }
     let widest = (ui.available_width() * 0.78).max(200.0);
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let galley = ui
-        .painter()
-        .layout(entry.text.clone(), font, TEXT, widest - 24.0);
-    let width = galley.size().x.ceil() + 1.0;
+    let blocks = entry
+        .formatted
+        .then(|| markdown::parse(&entry.text))
+        .filter(|blocks| markdown::is_formatted(blocks));
+    let width = match &blocks {
+        Some(blocks) => width_of(ui, blocks, widest - 24.0),
+        None => {
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let text = entry.text.clone();
+            let galley = ui.painter().layout(text, font, TEXT, widest - 24.0);
+            galley.size().x.ceil() + 1.0
+        }
+    };
     let layout = if mine {
         Layout::right_to_left(Align::TOP)
     } else {
@@ -1560,8 +1765,11 @@ fn bubble(ui: &mut Ui, entry: &Entry) {
                 .inner_margin(Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.set_width(width);
-                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                        ui.add(Label::new(&entry.text).wrap().selectable(true));
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| match &blocks {
+                        Some(blocks) => formatted(ui, blocks, id),
+                        None => {
+                            ui.add(Label::new(&entry.text).wrap().selectable(true));
+                        }
                     });
                 });
         });
@@ -1661,6 +1869,16 @@ pub mod tests {
             Kind::Problem,
             "Hex neběží. Zatím můžete psát, hlas se připojí sám.",
         );
+        feed.push(Kind::User, "Jak si vezmu změny z gitu?");
+        for piece in markdown::pieces(
+            "Stačí **dva kroky**, víc je v [návodu](https://git-scm.com/docs):\n\n1. Otevřete složku projektu.\n\
+             2. Spusťte `git pull`\n   - s čistou složkou\n\n```powershell\ncd Z:\\Projekt\ngit pull\n```\n\n\
+             | Příkaz | Co udělá |\n|---|---|\n| fetch | jen stáhne |\n| pull | stáhne a *sloučí* |\n\n\
+             > Rozdělanou práci nejdřív uložte.",
+        ) {
+            let follows = feed.entries().last().is_some_and(|e| e.kind == Kind::Luna);
+            feed.reply(&piece, true, follows);
+        }
         feed.push(Kind::User, "Smaž dočasné soubory");
         feed.answer("Mám spustit příkaz?", true, false);
         feed.ask(

@@ -39,6 +39,7 @@ pub mod keys;
 pub mod knowledge;
 pub mod learned;
 pub mod local;
+pub mod markdown;
 pub mod matcher;
 pub mod memory;
 pub mod mixed;

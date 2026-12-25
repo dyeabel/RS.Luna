@@ -118,7 +118,7 @@ pub(super) async fn decide(
     }
     if let Some(answer) = tools.knowledge.answer(text).unwrap_or(None) {
         let mut events = vec![Event::AnsweringLocally];
-        events.extend(sentences(&answer).into_iter().map(Event::Sentence));
+        events.extend(markdown::pieces(&answer).into_iter().map(Event::Sentence));
         return Ok(events);
     }
     match tools.learned.find(said) {
@@ -136,7 +136,7 @@ pub(super) async fn decide(
         },
         Verdict::Answer(answer) => {
             let mut events = vec![Event::AnsweringLocally];
-            events.extend(sentences(&answer).into_iter().map(Event::Sentence));
+            events.extend(markdown::pieces(&answer).into_iter().map(Event::Sentence));
             Ok(events)
         }
         Verdict::Claude(why) => Err(why),

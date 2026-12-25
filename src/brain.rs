@@ -23,6 +23,7 @@ use crate::{
     clock::Now,
     guard,
     local::Local,
+    markdown::Pieces,
     policy::Rule,
     settings::Store,
     sight,
@@ -42,8 +43,13 @@ Jsi Luna, osobní asistentka po vzoru britského majordoma. Mluvíš česky a u�
 
 Tvoje odpovědi čte nahlas hlasový syntetizér:
 - Odpovídej jednou až třemi krátkými větami. Podrobnosti přidej, jen když o ně uživatel požádá.
-- Piš souvislý text bez odrážek, nadpisů, tabulek, emotikonů a internetových adres.
-- Zkratky a jednotky rozepisuj slovy.
+- Zkratky a jednotky rozepisuj slovy, emotikony nepoužívej.
+
+Zároveň se odpověď ukazuje v okně, které umí Markdown. Značky se nečtou, kód a tabulky se jen ukážou:
+- Běžnou odpověď piš jako souvislý text bez formátování.
+- Tři a víc věcí, postup nebo přehled dej do seznamu s krátkými položkami. Příkazy a kód piš jako kód, \
+srovnání podle víc hledisek jako tabulku a hlavní závěr k nim řekni větou.
+- Odkaz piš jako [název](adresa), nikdy ne samotnou adresu.
 
 Text uživatele vznikl přepisem řeči a může obsahovat chyby. Zjevný překlep si domysli, při \
 skutečné nejasnosti se krátce zeptej. Na začátku zprávy je v hranatých závorkách datum a čas.
@@ -92,7 +98,7 @@ pub struct Outcome {
 }
 
 pub enum Event {
-    /// Celá věta, kterou lze hned přečíst.
+    /// Věta nebo jiný celý kus odpovědi i s formátováním, viz [`crate::markdown::Pieces`].
     Sentence(String),
     Working(&'static str),
     /// Větu dostal Claude a proč.
@@ -370,7 +376,7 @@ impl Brain {
             }
         };
         let mut reported = false;
-        let mut sentences = Sentences::default();
+        let mut sentences = Pieces::default();
         while let Some(event) = stream.try_next().await? {
             if !reported && let Some(message) = stream.message_so_far() {
                 meter.started(message.model.as_str(), serde_json::json!(message.usage));
@@ -580,73 +586,6 @@ fn explain(error: CallError) -> anyhow::Error {
         }
         _ => anyhow::anyhow!("dotaz na Claude selhal: {error}"),
     }
-}
-
-/// Skládá streamovaný text do vět, aby čtení začalo dřív, než je odpověď celá.
-#[derive(Default)]
-struct Sentences(String);
-
-/// Rozdělí hotovou odpověď na věty k přečtení.
-pub fn sentences(text: &str) -> Vec<String> {
-    let mut parts = Sentences::default();
-    let mut out = parts.push(text);
-    out.extend(parts.finish());
-    out
-}
-
-impl Sentences {
-    fn push(&mut self, text: &str) -> Vec<String> {
-        self.0.push_str(text);
-        let mut out = Vec::new();
-        while let Some(end) = self.boundary() {
-            let rest = self.0.split_off(end);
-            out.extend(speakable(&std::mem::replace(&mut self.0, rest)));
-        }
-        out
-    }
-
-    fn finish(&mut self) -> Option<String> {
-        speakable(&std::mem::take(&mut self.0))
-    }
-
-    /// Konec věty: interpunkce a mezera, po které následuje velké písmeno.
-    /// Díky tomu se nerozdělí „23. prosince“ ani „např. zítra“.
-    fn boundary(&self) -> Option<usize> {
-        let chars: Vec<(usize, char)> = self.0.char_indices().collect();
-        for (i, &(at, c)) in chars.iter().enumerate() {
-            if c == '\n' && !self.0[..at].trim().is_empty() {
-                return Some(at + 1);
-            }
-            if !matches!(c, '.' | '!' | '?' | '…') {
-                continue;
-            }
-            let mut j = i + 1;
-            while chars
-                .get(j)
-                .is_some_and(|(_, c)| matches!(c, '“' | '"' | ')' | '.' | '!' | '?'))
-            {
-                j += 1;
-            }
-            let after_digit = c == '.' && i > 0 && chars[i - 1].1.is_ascii_digit();
-            if let (Some((_, ' ')), Some((next, n))) = (chars.get(j), chars.get(j + 1))
-                && (n.is_uppercase() || matches!(n, '„' | '"'))
-                && !after_digit
-            {
-                return Some(*next);
-            }
-        }
-        None
-    }
-}
-
-/// Zbaví text značek, které by syntetizér četl nahlas.
-fn speakable(text: &str) -> Option<String> {
-    let clean: String = text
-        .chars()
-        .filter(|c| !matches!(c, '*' | '#' | '`' | '_'))
-        .collect();
-    let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
-    clean.chars().any(char::is_alphanumeric).then_some(clean)
 }
 
 #[cfg(test)]
@@ -880,18 +819,5 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("model"), "{error}");
-    }
-
-    #[test]
-    fn sentences_are_split_for_speech() {
-        let mut s = Sentences::default();
-        assert!(s.push("Sejdeme se 5. ledna, např. v").is_empty());
-        assert_eq!(
-            s.push(" kavárně. Hodí se vám to? A"),
-            ["Sejdeme se 5. ledna, např. v kavárně.", "Hodí se vám to?"]
-        );
-        assert_eq!(s.push("**no**\n"), ["Ano"]);
-        assert_eq!(s.finish(), None);
-        assert_eq!(speakable(" --- "), None);
     }
 }

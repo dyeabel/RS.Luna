@@ -47,6 +47,7 @@ pub const WISHES_PROMPT: &str = include_str!("../model/prani.txt");
 const APP_PROMPT: &str = include_str!("../model/jmeno.txt");
 const MAIL_PROMPT: &str = include_str!("../model/posta.txt");
 const IMPORTANT_PROMPT: &str = include_str!("../model/dulezite.txt");
+const ABOUT_PROMPT: &str = include_str!("../model/souvisi.txt");
 const SAME_PROMPT: &str = include_str!("../model/totez.txt");
 const STEPS_PROMPT: &str = include_str!("../model/kroky.txt");
 const STEPS_GRAMMAR: &str = include_str!("../model/kroky.gbnf");
@@ -55,6 +56,10 @@ const PLAN_GRAMMAR: &str = include_str!("../model/platno.gbnf");
 const KIND_PROMPT: &str = include_str!("../model/druh.txt");
 const KIND_GRAMMAR: &str = include_str!("../model/druh.gbnf");
 const GRAMMAR: &str = include_str!("../model/gramatika.gbnf");
+/// Začátek odpovědi, který je vždycky stejný. Model ho dostane hotový a píše až to, na čem
+/// záleží, výběr je tak o třetinu rychlejší.
+const CHOICE_START: &str = r#"{"akce":""#;
+const KIND_START: &str = r#"{"druh":""#;
 /// Model občas uprostřed české věty napíše čínské znaky a hlas je neumí přečíst.
 /// Písma od hebrejštiny po barmštinu, čínština, japonština a korejština se proto nenabízejí.
 const SPEAKABLE: &str = r"root ::= [^\u0590-\u109f\u2e80-\ud7ff\uf900-\ufaff]+";
@@ -66,6 +71,15 @@ const WAIT_FOR_LOAD: Duration = Duration::from_secs(20);
 const CHOICE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Přesně takhle znělo zadání při učení modelu na klikání, cíl se připíše na konec.
 const CLICK_PROMPT: &str = include_str!("../model/klik.txt");
+
+/// Odpověď i se začátkem, který model dostal hotový. Některé verze serveru ho vracejí samy.
+fn whole<'a>(start: &str, answer: &'a str) -> std::borrow::Cow<'a, str> {
+    if answer.starts_with('{') {
+        answer.into()
+    } else {
+        format!("{start}{answer}").into()
+    }
+}
 
 /// Místo z odpovědi modelu na klikání. Souřadnice má od 0 do 1000.
 fn point_of(answer: &str, picture: &crate::sight::Picture) -> Result<Option<(u32, u32)>> {
@@ -142,8 +156,21 @@ pub enum Verdict {
     Claude(&'static str),
 }
 
+/// Rozhodnutí o větě, která možná ještě není celá.
+struct Ahead {
+    text: String,
+    talk: Talk,
+    verdict: tokio::task::JoinHandle<Verdict>,
+}
+
+impl Drop for Ahead {
+    fn drop(&mut self) {
+        self.verdict.abort();
+    }
+}
+
 /// Co má místní model vědět, když sám odpovídá.
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Talk {
     /// Předchozí otázky a odpovědi, nejstarší první. Bez odpovědí z kódu uživatele.
     pub history: Vec<(String, String)>,
@@ -197,6 +224,7 @@ struct Inner {
     bad_code: Mutex<Option<(String, Instant)>>,
     /// Kolik dotazů model zrovna vyřizuje.
     running: AtomicU32,
+    ahead: Mutex<Option<Ahead>>,
     /// Kartu má půjčenou jiný program.
     lent: AtomicBool,
     /// Půjčit si ji smí vždy jen jeden.
@@ -444,6 +472,7 @@ impl Router {
             last_code: Mutex::new(Instant::now()),
             bad_code: Mutex::new(None),
             running: AtomicU32::new(0),
+            ahead: Mutex::default(),
             lent: AtomicBool::new(false),
             card: Arc::default(),
             failed_at: Mutex::new(None),
@@ -1072,7 +1101,41 @@ impl Router {
 
     /// Rozhodne o větě a na otázku rovnou odpoví.
     pub async fn decide(&self, text: &str, talk: &Talk) -> Verdict {
+        let ahead = self.0.ahead.lock().unwrap().take();
+        if let Some(mut ahead) = ahead.filter(|a| a.text == text && a.talk == *talk)
+            && let Ok(verdict) = (&mut ahead.verdict).await
+        {
+            // Model pracoval, i když ještě před koncem věty.
+            self.0.used.store(true, Ordering::Relaxed);
+            return verdict;
+        }
         self.judge(text, talk, true).await
+    }
+
+    /// Začne o větě rozhodovat, zatímco se ještě čeká, jestli uživatel domluvil. Nic neprovede,
+    /// výsledek si vezme [`Self::decide`], když věta skončí přesně takhle.
+    pub fn think_ahead(&self, text: &str, talk: Talk) {
+        // Načíst model stihne větu taky.
+        self.wake();
+        let mut ahead = self.0.ahead.lock().unwrap();
+        if self.phase() != Phase::Ready
+            || ahead
+                .as_ref()
+                .is_some_and(|a| a.text == text && a.talk == talk)
+        {
+            return;
+        }
+        let (router, said, about) = (self.clone(), text.to_string(), talk.clone());
+        *ahead = Some(Ahead {
+            text: text.into(),
+            talk,
+            verdict: tokio::spawn(async move { router.judge(&said, &about, true).await }),
+        });
+    }
+
+    /// Věta skončila jinak, rozdělané rozhodnutí by jen zdržovalo.
+    pub fn forget_ahead(&self) {
+        *self.0.ahead.lock().unwrap() = None;
     }
 
     /// Totéž, když zvláštní nástroj použít nejde.
@@ -1121,16 +1184,18 @@ impl Router {
             "messages": [
                 { "role": "system", "content": KIND_PROMPT },
                 { "role": "user", "content": format!("„{text}“") },
+                { "role": "assistant", "content": KIND_START },
             ],
             "temperature": 0,
             "max_tokens": 120,
             "cache_prompt": true,
-            "id_slot": 1,
+            "id_slot": 2,
             "grammar": KIND_GRAMMAR,
         });
         let answer = self.complete(port, &body, CHOICE_TIMEOUT).await;
         *self.0.last_used.lock().unwrap() = Instant::now();
         let kind = answer.and_then(|(text, _)| {
+            let text = whole(KIND_START, &text);
             serde_json::from_str(&text).with_context(|| format!("nečekaný druh „{text}“"))
         });
         kind.unwrap_or_else(|e| {
@@ -1227,6 +1292,32 @@ impl Router {
         let grammar = r#"root ::= "ANO" | "NE""#;
         let answer = self.pick_with(SAME_PROMPT, &said, grammar).await?;
         Ok(answer.map(|a| a.trim() == "ANO"))
+    }
+
+    /// Které z vět se opravdu týkají tématu. `None`, když model zrovna není v paměti.
+    pub async fn about(&self, topic: &str, lines: &[&str]) -> Option<Vec<usize>> {
+        if lines.is_empty() || self.phase() != Phase::Ready {
+            return None;
+        }
+        let mut said = format!("Téma: {topic}\n");
+        for (at, line) in lines.iter().enumerate() {
+            let line: String = line.chars().take(200).collect();
+            said += &format!("{}. {}\n", at + 1, line.replace('\n', " "));
+        }
+        said += "->";
+        // Ke každé větě zvlášť, při výčtu čísel model půlku vět přejde.
+        let rows: Vec<String> = (1..=lines.len())
+            .map(|n| format!(r#""{n} " ("ano" | "ne")"#))
+            .collect();
+        let grammar = format!("root ::= {}", rows.join(r#" "\n" "#));
+        let answer = self.pick_with(ABOUT_PROMPT, &said, &grammar).await.ok()??;
+        let marked = answer.lines().map(|l| l.ends_with(" ano"));
+        Some(
+            marked
+                .enumerate()
+                .filter_map(|(i, yes)| yes.then_some(i))
+                .collect(),
+        )
     }
 
     /// Kterou z aplikací `names` myslel uživatel zkomoleným `said`? Nic jiného než název ze
@@ -1509,6 +1600,7 @@ n ::= [1-9] [0-9]?"#;
             "messages": [
                 { "role": "system", "content": PROMPT },
                 { "role": "user", "content": text },
+                { "role": "assistant", "content": CHOICE_START },
             ],
             "temperature": 0,
             "max_tokens": 120,
@@ -1517,6 +1609,7 @@ n ::= [1-9] [0-9]?"#;
             "grammar": GRAMMAR,
         });
         let (content, _) = self.complete(port, &body, timeout).await?;
+        let content = whole(CHOICE_START, &content);
         serde_json::from_str(&content).with_context(|| format!("nečekaná odpověď „{content}“"))
     }
 
@@ -1683,8 +1776,9 @@ fn start(settings: &Settings, larger: bool) -> Result<Server> {
         .args(["-ngl", if larger { "auto" } else { "all" }])
         // Kolik MB karty nechat volných, když se model dělí.
         .args(["--fit-target", "512"])
-        .args(["-c", "8192", "-np", "2", "--offline"])
-        // Obě místa se o paměť dělí, takže se vejde i dlouhá stránka.
+        // Povel, odpověď a zvláštní nástroj mají svá místa, zadání se tak nečtou znovu.
+        .args(["-c", "8192", "-np", "3", "--offline"])
+        // O paměť se dělí, takže se vejde i dlouhá stránka.
         .args(["-kvu"])
         .args(["--reasoning", "off", "--reasoning-budget", "0"])
         // Úspornější mezipaměť a menší dávky ušetří stovky MB. Plná karta zpomalí
@@ -1987,6 +2081,33 @@ pub mod tests {
             }
         });
         port
+    }
+
+    #[tokio::test]
+    async fn decision_made_ahead_is_used_once() {
+        let answers = vec![
+            r#"cas"}"#,
+            r#"datum"}"#,
+            r#"{"akce":"hlasitost_dolu"}"#,
+            r#"zamkni"}"#,
+        ];
+        let router = Router::connected(Store::in_memory(), fake_model_with(answers));
+        let talk = Talk::default();
+        let act = |verdict| match verdict {
+            Verdict::Act(local) => format!("{local:?}"),
+            other => panic!("{other:?}"),
+        };
+        router.think_ahead("kolik máme", talk.clone());
+        router.think_ahead("kolik máme", talk.clone());
+        let first = act(router.decide("kolik máme", &talk).await);
+        assert!(router.used().is_some());
+        // Podruhé se model ptá znovu, odpověď už mohla zestárnout.
+        assert_ne!(first, act(router.decide("kolik máme", &talk).await));
+        // Uživatel větu dopověděl jinak, nebo se mezitím změnil rozhovor.
+        router.think_ahead("trochu to", talk.clone());
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let other = act(router.decide("odcházím", &talk).await);
+        assert!(other.contains("Lock"), "{other}");
     }
 
     /// Falešný model, který vrací odpovědi popořadě.

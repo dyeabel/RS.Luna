@@ -37,6 +37,8 @@ pub enum Local {
     Silence,
     /// Projít rozhovory hned a říct, co z nich vyšlo.
     LookBack,
+    /// Prověřit, jestli všechno funguje.
+    CheckUp,
     NewConversation,
     PairPhone,
     /// Povel na pravidelný čas nebo něco o takových povelech.
@@ -451,6 +453,24 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         "projdi si naše rozhovory",
     ]) {
         return Some(Local::LookBack);
+    }
+    if any(&[
+        "zkontroluj se",
+        "zkontroluj sama sebe",
+        "zkontroluj jestli všechno funguje",
+        "zkontroluj jestli ti všechno funguje",
+        "udělej kontrolu",
+        "udělej si kontrolu",
+        "udělej diagnostiku",
+        "spusť diagnostiku",
+        "co ti nefunguje",
+        "funguje ti všechno",
+        "funguje všechno",
+        "funguje všechno jak má",
+        "je s tebou všechno v pořádku",
+        "jsi v pořádku",
+    ]) {
+        return Some(Local::CheckUp);
     }
     if any(&[
         "co ses naučil",

@@ -169,6 +169,11 @@ pub struct Brain {
 }
 
 impl Brain {
+    /// Je Claude dostupný? Nic nestojí.
+    pub async fn check(&self) -> Result<()> {
+        check(&self.client, &self.store.get().model).await
+    }
+
     pub fn new(client: Client, store: Store, spending: Spending, tools: Arc<Tools>) -> Self {
         let mut brain = Self {
             client,

@@ -85,6 +85,10 @@ Otevře se po spuštění a kliknutím na ikonu u hodin. Křížek ho jen schov�
 - **Přehled** má útratu za Clauda, stav místního modelu, jak dlouho čekáte na odpověď a co ji
   zdržuje, připomínky a telefon.
 
+**Když něco nejde**, řekněte „Luno, zkontroluj se“ nebo klikněte v Přehledu na **Zkontrolovat**.
+Luna projde mikrofon, Hex, místní modely, Claude, telefon, Proton, zálohu i místo na disku. Řekne,
+co nefunguje a jak to spravit, celý seznam je v rozhovoru.
+
 Psaní funguje, i když Hex neběží. Povely pro obrazovku platí pro okno pod Lunou.
 
 ## Jak poznáte, že funguje

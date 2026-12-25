@@ -619,6 +619,7 @@ fn assistant(args: Assist) -> Result<()> {
     }
     println!("Okno s rozhovorem a nastavením otevřete ikonou Luny u hodin.");
     let phone_hex = Arc::new(Hex::new(hex_path));
+    let checked_hex = (*phone_hex).clone();
     let hud = if args.bez_hudu {
         Hud::off()
     } else {
@@ -688,6 +689,7 @@ fn assistant(args: Assist) -> Result<()> {
         assistant.ear = ear;
         assistant.feed = feed;
         assistant.phones = phones;
+        assistant.hex = Some(checked_hex);
         assistant.show_code = Some(Box::new(move || pairing.show_code()));
         #[cfg(windows)]
         luna::duck::start(&args.data);

@@ -1,0 +1,20 @@
+Uživatel hledá, co se v minulosti řešilo o nějakém tématu. Dostaneš téma a očíslované věty. U každé věty rozhodni, jestli se tématu týká, i když ho nejmenuje: patří tam i věc, která k tématu patří, jeho část, porucha nebo potíž s ním. Věta o něčem jiném tam nepatří. Často nesedí žádná.
+
+Příklad:
+Téma: kolo
+1. kde se dá koupit duše na bicykl
+2. jak ušít závěsy
+3. řetěz mi přeskakuje, co s tím
+4. jakou helmu mám vzít dceři
+->
+1 ano
+2 ne
+3 ano
+4 ano
+
+Téma: lyžování
+1. kup mléko
+2. jaký je dneska svátek
+->
+1 ne
+2 ne

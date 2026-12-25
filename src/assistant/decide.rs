@@ -50,6 +50,50 @@ pub(super) fn is_firm_consent(text: &str) -> bool {
     })
 }
 
+/// Co ze záznamu se týká otázky na minulost, když to nejmenuje stejnými slovy.
+pub(super) async fn recollected(
+    router: &Router,
+    tools: &Tools,
+    text: &str,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Vec<db::Entry> {
+    const LONGEST: Duration = Duration::from_secs(15);
+    if !recollect::is_on(&tools.db.store().get()) {
+        return Vec::new();
+    }
+    let Some((topic, range)) = tools.db.vague_topic(text, Now::local()) else {
+        return Vec::new();
+    };
+    let _ = events.send(Event::Working("Vzpomínám"));
+    router.wake();
+    let found = recollect::search(&tools.db, router, recollect::Of::Talk, &topic, range);
+    match tokio::time::timeout(LONGEST, found).await {
+        Ok(Ok(found)) => found,
+        Ok(Err(e)) => {
+            crate::problem!("hledání podle významu: {e:#}");
+            Vec::new()
+        }
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Skončí věta v [`decide`] dotazem na místní model? Ostatní se pozná už podle slov.
+pub(super) fn is_for_model(tools: &Tools, said: &str) -> bool {
+    let czech = crate::mixed::to_czech(said);
+    let text = czech.as_deref().unwrap_or(said);
+    let by_words = guard::is_refusal(text)
+        || terminal::said(text).is_some()
+        || crate::drawing::wanted(text).is_some()
+        || sight::inside(text).is_some()
+        || crate::mail::wanted(text).is_some()
+        || sight::wanted(text).is_some()
+        || crate::library::wanted(text).is_some()
+        || steps::is_for(text)
+        || learned::lesson(text).is_some()
+        || guard::split(text).is_some();
+    !by_words && !tools.learned.knows(said)
+}
+
 /// Zkusí větu vyřídit na tomto počítači. Chyba je důvod, proč ji má dostat Claude.
 pub(super) async fn decide(
     router: &Router,

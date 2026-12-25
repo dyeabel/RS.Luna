@@ -1,9 +1,35 @@
 //! Provedení akcí.
 
 use super::*;
-use crate::tasks::Filter;
+use crate::{db::Entry, recollect, tasks::Filter};
 
 impl Tools {
+    /// Co se hledaného týká podle smyslu. Bez modelu na hledání nic.
+    fn meant(&self, of: recollect::Of, topic: &str, range: Option<(i64, i64)>) -> Vec<Entry> {
+        const LONGEST: std::time::Duration = std::time::Duration::from_secs(15);
+        let on = recollect::is_on(&self.db.store().get()) && !topic.trim().is_empty();
+        let (Some(router), Ok(runtime)) = (
+            self.meaning.get().filter(|_| on),
+            tokio::runtime::Handle::try_current(),
+        ) else {
+            return Vec::new();
+        };
+        let search = async {
+            let found = recollect::search(&self.db, router, of, topic, range);
+            tokio::time::timeout(LONGEST, found).await
+        };
+        // Vlastní vlákno: na tomhle může běžet i jiná práce.
+        let found = std::thread::scope(|s| s.spawn(|| runtime.block_on(search)).join());
+        match found {
+            Ok(Ok(Ok(found))) => found,
+            Ok(Ok(Err(e))) => {
+                crate::problem!("hledání podle významu: {e:#}");
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     pub fn run(&self, action: &Action) -> Result<String> {
         self.run_for("akce", action)
     }
@@ -621,7 +647,15 @@ impl Tools {
                 self.device.read_terminal(TERMINAL_FOR_CLAUDE)?
             }
             Action::SearchLog { query, range } => {
-                let found = self.db.search(query, *range, 40)?;
+                let mut found = self.db.search(query, *range, 40)?;
+                // Podle slov se našlo málo, podle smyslu toho může být víc.
+                if found.len() < 5 {
+                    for one in self.meant(recollect::Of::Talk, query, *range) {
+                        if !found.contains(&one) {
+                            found.push(one);
+                        }
+                    }
+                }
                 let lines: Vec<_> = found.iter().map(|e| e.line()).collect();
                 if lines.is_empty() {
                     "V záznamu nic takového není.".into()
@@ -633,7 +667,13 @@ impl Tools {
                 let found = if query.trim().is_empty() {
                     self.memory.facts()?
                 } else {
-                    self.memory.search(query)?
+                    let mut found = self.memory.search(query)?;
+                    for one in self.meant(recollect::Of::Fact, query, None) {
+                        if !found.contains(&one.text) {
+                            found.push(one.text);
+                        }
+                    }
+                    found
                 };
                 if found.is_empty() {
                     "V paměti nic takového není.".into()

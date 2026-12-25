@@ -48,6 +48,9 @@ impl Memory {
              CREATE TRIGGER IF NOT EXISTS facts_added AFTER INSERT ON facts BEGIN
                  INSERT INTO fact_words(rowid, text) VALUES (new.id, new.text);
              END;
+             CREATE TRIGGER IF NOT EXISTS facts_meaning_removed AFTER DELETE ON facts BEGIN
+                 DELETE FROM meanings WHERE kind = 'fakt' AND id = old.id;
+             END;
              CREATE TRIGGER IF NOT EXISTS facts_removed AFTER DELETE ON facts BEGIN
                  INSERT INTO fact_words(fact_words, rowid, text)
                  VALUES ('delete', old.id, old.text);

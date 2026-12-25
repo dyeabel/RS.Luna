@@ -506,6 +506,8 @@ pub struct Tools {
     pub undo: Undo,
     pub focus: Focus,
     pub claude_code: crate::claude_code::ClaudeCode,
+    /// Místní modely na hledání v záznamu a paměti podle významu.
+    pub meaning: std::sync::OnceLock<crate::router::Router>,
     pub drawn: Mutex<Option<crate::drawing::Drawn>>,
     pub db: Db,
     apps: OnceLock<Vec<App>>,
@@ -556,6 +558,7 @@ impl Tools {
             undo: Undo::default(),
             focus: Focus::open(db.clone())?,
             claude_code: Default::default(),
+            meaning: Default::default(),
             drawn: Mutex::default(),
             db,
             apps: OnceLock::new(),

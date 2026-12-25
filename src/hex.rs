@@ -20,6 +20,8 @@ pub enum Voice {
     /// Zaznělo jen „Luno“, povel teprve přijde.
     Called,
     Transcribing,
+    /// Takhle věta zatím zní, uživatel ale možná ještě nedomluvil. Dá se podle ní jen chystat.
+    Likely(String),
     Text(String),
     /// Věta bez oslovení uprostřed rozhovoru. Může navazovat na předchozí.
     More(String),

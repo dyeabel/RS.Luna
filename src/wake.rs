@@ -62,8 +62,20 @@ const SAME_PERSON: Duration = Duration::from_secs(2 * 60);
 #[derive(Clone, Default)]
 pub struct Ear(Arc<Shared>);
 
+/// Jak na tom je mikrofon.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Microphone {
+    #[default]
+    Off,
+    Works,
+    Broken(String),
+}
+
 #[derive(Default)]
 struct Shared {
+    microphone: Mutex<Microphone>,
+    /// Kdy z mikrofonu naposledy šlo něco jiného než dokonalé ticho.
+    sound: Mutex<Option<Instant>>,
     /// Luna se na něco zeptala, odpověď nemusí začínat oslovením.
     expecting: AtomicBool,
     /// Luna čeká na svolení. Do té otázky jí bez oslovení skočit nejde.
@@ -127,6 +139,20 @@ impl Ear {
             .store(now.patience.into(), Ordering::Relaxed);
         let wait = now.wait.as_millis() as u64;
         self.0.wait.store(wait, Ordering::Relaxed);
+    }
+
+    pub fn microphone(&self) -> Microphone {
+        self.0.microphone.lock().unwrap().clone()
+    }
+
+    /// Jak dlouho z mikrofonu nejde vůbec nic, ani šum. Tak vypadá ztlumený.
+    pub fn silent_for(&self) -> Duration {
+        let sound = *self.0.sound.lock().unwrap();
+        sound.map_or(Duration::MAX, |at| at.elapsed())
+    }
+
+    fn set_microphone(&self, state: Microphone) {
+        *self.0.microphone.lock().unwrap() = state;
     }
 
     /// Mluví právě uživatel? Luna zatím nic neříká ani nedělá.
@@ -1361,6 +1387,9 @@ where
                 if listening {
                     self.ear.0.stage.hold(Duration::from_millis(500));
                 }
+                if let Some(text) = &text {
+                    self.hint(text, listening);
+                }
                 let asked = self.ear.0.expecting.load(Ordering::Relaxed);
                 let pause = text
                     .as_ref()
@@ -1375,6 +1404,20 @@ where
         }
         let pause = self.early.as_ref().map_or(PAUSE, |e| e.pause);
         pause < PAUSE && self.segments.silent >= pause
+    }
+
+    /// Prozradí, jak věta zatím zní, ať se Luna může chystat, než uplyne pauza.
+    fn hint(&mut self, text: &str, listening: bool) {
+        let named = addressed(text);
+        let text = match (&named, &self.thought) {
+            (Some(rest), _) => rest.clone(),
+            (None, Some(thought)) => join(&thought.text, text),
+            (None, None) if listening => text.to_string(),
+            _ => return,
+        };
+        if !text.is_empty() && !is_murmur(&text) {
+            (self.on)(Voice::Likely(text));
+        }
     }
 
     /// Patří Luně i věta bez oslovení?
@@ -1509,8 +1552,9 @@ where
             whose,
         };
         if due > at && !goodbye {
+            let likely = Voice::Likely(thought.text.clone());
             self.thought = Some(thought);
-            return true;
+            return (self.on)(likely);
         }
         self.say(thought)
     }
@@ -1619,6 +1663,8 @@ pub fn listen(hex: &Hex, store: &Store, ear: &Ear, mut on: impl FnMut(Voice) -> 
             match microphone() {
                 Ok((stream, rate, sound)) => {
                     last_error.clear();
+                    ear.set_microphone(Microphone::Works);
+                    *ear.0.sound.lock().unwrap() = Some(Instant::now());
                     ear.learn(Mine::of(&store.get()));
                     let write = writer(hex.clone(), rate);
                     let mut listener =
@@ -1626,7 +1672,13 @@ pub fn listen(hex: &Hex, store: &Store, ear: &Ear, mut on: impl FnMut(Voice) -> 
                     listener.print = Box::new(printer(store.clone(), rate));
                     // Kanál se zavře, když mikrofon zmizí.
                     while store.get().poslouchat_osloveni {
-                        match sound.recv_timeout(Duration::from_secs(3)) {
+                        let got = sound.recv_timeout(Duration::from_secs(3));
+                        if let Ok((at, samples)) = &got
+                            && samples.iter().any(|s| *s != 0.0)
+                        {
+                            *ear.0.sound.lock().unwrap() = Some(*at);
+                        }
+                        match got {
                             Ok((at, samples)) if listener.feed(&samples, at) => tuned(store, ear),
                             Ok(_) => return,
                             Err(_) => break,
@@ -1639,9 +1691,11 @@ pub fn listen(hex: &Hex, store: &Store, ear: &Ear, mut on: impl FnMut(Voice) -> 
                         return;
                     }
                     drop(stream);
+                    ear.set_microphone(Microphone::Off);
                 }
                 Err(e) => {
                     let error = format!("{e:#}");
+                    ear.set_microphone(Microphone::Broken(error.clone()));
                     if error != last_error {
                         crate::problem!("mikrofon pro oslovení: {error}");
                         last_error = error;
@@ -1885,6 +1939,8 @@ mod tests {
         sentences: Arc<Mutex<VecDeque<&'static str>>>,
         clock: Instant,
         heard: Arc<Mutex<Vec<String>>>,
+        /// Jak věta zněla, než bylo jisté, že skončila.
+        hints: Arc<Mutex<Vec<String>>>,
         /// Podobnost hlasu a délka řeči v další větě.
         voice: Arc<Mutex<(f32, f32)>>,
         feed: Feed,
@@ -1910,7 +1966,13 @@ mod tests {
                 last.0 = if is_whole { 0 } else { loud };
                 (!last.1.is_empty()).then(|| last.1.to_string())
             };
+            let hints = Arc::new(Mutex::new(Vec::new()));
+            let hinted = Arc::clone(&hints);
             let on = move |voice| {
+                if let Voice::Likely(text) = voice {
+                    hinted.lock().unwrap().push(text);
+                    return true;
+                }
                 log.lock().unwrap().push(match voice {
                     Voice::KeyDown => "ticho".into(),
                     Voice::Called => "volá".into(),
@@ -1941,6 +2003,7 @@ mod tests {
                 sentences,
                 clock,
                 heard,
+                hints,
                 voice,
                 feed: Box::new(move |samples, at| listener.feed(samples, at)),
             }
@@ -2096,6 +2159,32 @@ mod tests {
         room.sound(0.8, 0.0005);
         assert_eq!(room.heard(), ["ticho", "dál: Zesil hudbu."]);
         assert!(!room.ear.is_user_talking());
+    }
+
+    #[test]
+    fn sentence_is_hinted_before_it_ends() {
+        let mut room = Room::new(&[
+            "Mluví někdo jiný.",
+            "Luno, myslím, že bych zítra",
+            "Chtěl jít na výlet.",
+        ]);
+        room.sound(1.0, 0.0005);
+        room.sound(1.0, 0.1);
+        room.sound(1.0, 0.0005);
+        // Řeč, která Luně nepatří, se dál nepředává.
+        assert!(room.hints.lock().unwrap().is_empty());
+        room.sound(1.0, 0.1);
+        room.sound(0.9, 0.0005);
+        let hints = std::mem::take(&mut *room.hints.lock().unwrap());
+        assert_eq!(hints.last().unwrap(), "myslím, že bych zítra");
+        assert_eq!(room.heard(), ["ticho"]);
+        room.sound(1.0, 0.1);
+        room.sound(0.4, 0.0005);
+        let whole = "myslím, že bych zítra chtěl jít na výlet.";
+        assert_eq!(*room.hints.lock().unwrap(), [whole]);
+        assert!(room.heard().is_empty());
+        room.sound(2.0, 0.0005);
+        assert_eq!(room.heard(), [format!("povel: {whole}")]);
     }
 
     #[test]

@@ -269,6 +269,11 @@ impl ClaudeCode {
             .map(|(folder, _)| folder.clone())
     }
 
+    /// Je nainstalovaný a přihlášený k předplatnému?
+    pub async fn ready(&self) -> Result<()> {
+        self.check(&program()?).await
+    }
+
     async fn check(&self, program: &Path) -> Result<()> {
         let known = *self.signed_in.lock().unwrap();
         if known.is_some_and(|at| at.elapsed() < SIGNED_IN) {

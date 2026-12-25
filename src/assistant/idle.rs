@@ -253,6 +253,39 @@ impl Assistant {
         self.finish("Projdu si, o čem jsme mluvili.");
     }
 
+    /// Prověří, jestli všechno funguje. Trvá to i několik vteřin, výsledek přijde jako odpověď.
+    pub(super) fn check_up(&mut self) {
+        self.hud.set(State::Working, "Kontroluji se");
+        let (events, answers) = mpsc::unbounded_channel();
+        self.answers = answers;
+        let speaker = self.speaker.as_ref();
+        let mut parts = checkup::Parts {
+            settings: self.store.get(),
+            tools: Arc::clone(&self.tools),
+            router: self.router.clone(),
+            ear: self.ear.clone(),
+            phones: self.phones.clone(),
+            hex: self.hex.clone(),
+            voice: speaker.map_or(Some(crate::checkup::QUIET.into()), Speaker::problem),
+            claude: None,
+        };
+        let brain = self.brain.clone();
+        self.turn = Some(tokio::spawn(async move {
+            if let Some(brain) = brain {
+                let brain = brain.lock().await;
+                let done = tokio::time::timeout(Duration::from_secs(15), brain.check()).await;
+                parts.claude = Some(match done {
+                    Ok(done) => done.map_err(|e| format!("{e:#}")),
+                    Err(_) => Err("neodpovídá".into()),
+                });
+            }
+            let found = checkup::run(parts).await;
+            crate::note!("{}", checkup::written(&found));
+            let _ = events.send(Event::Local(Local::Say(checkup::spoken(&found))));
+            Ok(())
+        }));
+    }
+
     /// Pravidelně si projde rozhovory a poučí se z nich, viz [`reflection`].
     pub(super) async fn look_back(&mut self) {
         if let Some(done) = self.looking_back.take_if(|t| t.is_finished()) {

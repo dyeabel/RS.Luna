@@ -1159,6 +1159,18 @@ impl App {
             .auto_shrink(false)
             .show(ui, |ui| {
                 let s = self.parts.store.get();
+                card(ui, icons::SHIELD, "Funguje všechno?", |ui| {
+                    let mut now = false;
+                    let hint = "Projde mikrofon, modely, telefon, Proton i zálohu. \
+                                Výsledek najdete v rozhovoru.";
+                    row(ui, "Kontrola", hint, |ui| {
+                        now = ui.button("Zkontrolovat").clicked();
+                    });
+                    if now {
+                        self.say("Zkontroluj se".into());
+                        self.tab = Tab::Talk;
+                    }
+                });
                 card(ui, icons::CLAUDE, "Claude tento měsíc", |ui| {
                     let spent = self.parts.spending.this_month();
                     if s.limit_mesicne > 0.0 {

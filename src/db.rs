@@ -121,6 +121,12 @@ impl Db {
              CREATE TRIGGER IF NOT EXISTS events_removed AFTER DELETE ON events BEGIN
                  INSERT INTO words(words, rowid, text) VALUES ('delete', old.id, old.text);
              END;
+             CREATE TABLE IF NOT EXISTS meanings(
+                 kind TEXT NOT NULL, id INTEGER NOT NULL, vector BLOB NOT NULL,
+                 PRIMARY KEY(kind, id)) WITHOUT ROWID;
+             CREATE TRIGGER IF NOT EXISTS events_meaning_removed AFTER DELETE ON events BEGIN
+                 DELETE FROM meanings WHERE kind = 'zaznam' AND id = old.id;
+             END;
              INSERT INTO words(words, rank) VALUES ('secure-delete', 1);",
         )?;
         let db = Self {
@@ -220,18 +226,113 @@ impl Db {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Věty nebo fakta, které ještě nemají otisk významu, nejnovější první.
+    pub(crate) fn without_meaning(&self, kind: &str, most: usize) -> Result<Vec<(i64, String)>> {
+        let from = match kind {
+            "zaznam" => "events WHERE kind = 'uživatel' AND",
+            _ => "facts WHERE",
+        };
+        let db = self.db.lock().unwrap();
+        let mut select = db.prepare_cached(&format!(
+            "SELECT id, text FROM {from} id NOT IN (SELECT id FROM meanings WHERE kind = ?1)
+             ORDER BY id DESC LIMIT ?2"
+        ))?;
+        let most = i64::try_from(most).unwrap_or(i64::MAX);
+        let rows = select.query_map(params![kind, most], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub(crate) fn set_meanings(&self, kind: &str, all: &[(i64, Vec<u8>)]) -> Result<()> {
+        let source = if kind == "zaznam" { "events" } else { "facts" };
+        let mut db = self.db.lock().unwrap();
+        let change = db.transaction()?;
+        for (id, vector) in all {
+            // Větu mohl uživatel mezitím smazat.
+            change.execute(
+                &format!(
+                    "INSERT OR REPLACE INTO meanings(kind, id, vector)
+                     SELECT ?1, id, ?3 FROM {source} WHERE id = ?2"
+                ),
+                params![kind, id, vector],
+            )?;
+        }
+        change.commit()?;
+        Ok(())
+    }
+
+    /// Otisky vět z dané doby. Prázdné patří větám, které se hledat nemají.
+    pub(crate) fn meanings(
+        &self,
+        kind: &str,
+        range: Option<(i64, i64)>,
+    ) -> Result<Vec<(i64, Vec<u8>)>> {
+        let source = if kind == "zaznam" { "events" } else { "facts" };
+        let (from, to) = range.unwrap_or((0, i64::MAX));
+        let db = self.db.lock().unwrap();
+        let mut select = db.prepare_cached(&format!(
+            "SELECT m.id, m.vector FROM meanings m JOIN {source} s ON s.id = m.id
+             WHERE m.kind = ?1 AND length(m.vector) > 0 AND s.at >= ?2 AND s.at < ?3"
+        ))?;
+        let rows = select.query_map(params![kind, from, to], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub(crate) fn meant(&self, kind: &str, id: i64) -> Result<Option<Entry>> {
+        let select = match kind {
+            "zaznam" => "SELECT at, kind, text FROM events WHERE id = ?1",
+            _ => "SELECT at, 'fakt', text FROM facts WHERE id = ?1",
+        };
+        let row = |row: &rusqlite::Row| {
+            Ok(Entry {
+                at: row.get(0)?,
+                kind: row.get(1)?,
+                text: row.get(2)?,
+            })
+        };
+        let db = self.db.lock().unwrap();
+        Ok(db.query_row(select, [id], row).optional()?)
+    }
+
+    /// Téma otázky na minulost a doba, o které je. `None`, když ho záznam zná doslova nebo když
+    /// otázka žádné téma nemá.
+    pub fn vague_topic(&self, question: &str, now: Now) -> Option<(String, Option<(i64, i64)>)> {
+        let topic = topic(question);
+        let (stems, range) = (stems(question), range(question, now));
+        if topic.is_empty() || stems.is_empty() {
+            return None;
+        }
+        let (from, to) = range.unwrap_or((0, i64::MAX));
+        let found = self.select(&stems.join(" AND "), from, to, 50);
+        let known = |e: &Entry| e.kind != HANDOFF && !is_recall(&e.text);
+        (!found.ok()?.iter().any(known)).then_some((topic, range))
+    }
+
     /// Odpoví na „co jsme včera řešili“ nebo „kdy jsem naposledy otevřel Spotify“.
     ///
     /// Skládá to program, místní model si časy a události domýšlel. `None` znamená, že otázka
     /// chce víc než vyjmenovat události, a má ji dostat Claude.
     pub fn recall(&self, question: &str, now: Now) -> Result<Option<String>> {
+        self.recall_with(question, now, Vec::new())
+    }
+
+    /// Totéž, když už se ví, které záznamy se otázky týkají podle smyslu.
+    pub fn recall_with(
+        &self,
+        question: &str,
+        now: Now,
+        meant: Vec<Entry>,
+    ) -> Result<Option<String>> {
         let words = normalize(question);
         let any = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
         if any(&["proc", "kolik", "kolikrat", "jak", "shrn", "porovnej"]) {
             return Ok(None);
         }
         let range = range(question, now);
-        let mut found = self.search(question, range, 200)?;
+        let mut found = if meant.is_empty() {
+            self.search(question, range, 200)?
+        } else {
+            meant
+        };
         // „Co jsme řešili v pondělí“ žádnou věc nejmenuje, vyjmenuje se všechno.
         if found.is_empty() && stems(question).is_empty() {
             found = self.search("", range, 200)?;
@@ -596,6 +697,25 @@ pub fn is_recall(text: &str) -> bool {
         ])
 }
 
+/// O čem otázka na minulost je: „co jsme řešili s tím autem“ → „autem“.
+fn topic(question: &str) -> String {
+    const SMALL: &[&str] = &["s", "o", "v", "ve", "se", "z", "k", "na", "do", "za", "po"];
+    let mut topic: Vec<&str> = Vec::new();
+    // Předložka patří ke slovu za ní.
+    let mut before = None;
+    for word in question.split(|c: char| !c.is_alphanumeric()) {
+        if SMALL.contains(&word) {
+            before = Some(word);
+        } else if !stems(word).is_empty() {
+            topic.extend(before.take());
+            topic.push(word);
+        } else if !word.is_empty() {
+            before = before.filter(|_| crate::matcher::normalize(word) != ["cem"]);
+        }
+    }
+    topic.join(" ")
+}
+
 /// Slova otázky bez vaty, zkrácená o koncovku: „tiskárnou“ → "tiskárn"*.
 pub(crate) fn stems(query: &str) -> Vec<String> {
     const NOISE: &[&str] = &[
@@ -638,6 +758,12 @@ pub(crate) fn stems(query: &str) -> Vec<String> {
         "to",
         "ten",
         "tom",
+        "tim",
+        "cem",
+        "ohledne",
+        "ptal",
+        "ptala",
+        "ptali",
         "tu",
         "neco",
         "vsechno",
@@ -784,6 +910,29 @@ mod tests {
             db.record_at(at(time), kind, text);
         }
         db
+    }
+
+    #[test]
+    fn vague_question_has_a_topic() {
+        let db = sample();
+        let topic = |q: &str| db.vague_topic(q, now()).map(|t| t.0);
+        assert_eq!(
+            topic("co jsme řešili s tím autem").as_deref(),
+            Some("s autem")
+        );
+        assert_eq!(
+            topic("o čem jsme mluvili ohledně dovolené v Itálii").as_deref(),
+            Some("dovolené v Itálii")
+        );
+        assert_eq!(topic("co jsme řešili s tiskárnou"), None, "je tam doslova");
+        assert_eq!(topic("co jsme včera řešili"), None);
+        let meant = vec![Entry {
+            at: now().stamp() - DAY,
+            kind: "uživatel".into(),
+            text: "objednej mě do servisu".into(),
+        }];
+        let said = db.recall_with("co jsme řešili s tím autem", now(), meant);
+        assert!(said.unwrap().unwrap().contains("do servisu"));
     }
 
     #[test]

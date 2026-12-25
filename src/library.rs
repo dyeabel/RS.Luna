@@ -421,7 +421,7 @@ impl Upkeep {
                 Ok(Ok(0)) => 30 * 60,
                 Ok(Ok(_)) => 30,
                 Ok(Err(e)) => {
-                    crate::problem!("hledání v dokumentech: {e:#}");
+                    crate::problem!("hledání podle významu: {e:#}");
                     60 * 60
                 }
                 Err(_) => 60 * 60,
@@ -429,9 +429,19 @@ impl Upkeep {
             self.next = Instant::now() + Duration::from_secs(wait);
         }
         let settings = db.store().get();
-        if quiet && self.working.is_none() && self.next <= Instant::now() && is_on(&settings) {
+        let on = crate::recollect::is_on(&settings);
+        if quiet && self.working.is_none() && self.next <= Instant::now() && on {
             let (db, router) = (db.clone(), router.clone());
-            self.working = Some(tokio::spawn(async move { refresh(&db, &router).await }));
+            self.working = Some(tokio::spawn(async move {
+                // Nedostupná složka s dokumenty nesmí zastavit záznam rozhovorů.
+                let talks = crate::recollect::refresh(&db, &router).await;
+                let left = if is_on(&settings) {
+                    refresh(&db, &router).await?
+                } else {
+                    0
+                };
+                Ok(left.max(usize::from(!talks?)))
+            }));
         }
     }
 }

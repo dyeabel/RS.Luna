@@ -1,0 +1,44 @@
+objednej mě do servisu na výměnu oleje
+kolik stojí nové zimní pneumatiky na octavii
+připomeň mi zítra zavolat doktorovi
+kde se dá koupit levná letenka do Říma
+jaké hotely jsou blízko Kolosea
+jak se dělá svíčková
+napiš mi recept na bábovku bez vajec
+proč mi nejde tiskárna přes wifi
+router se pořád restartuje, co s tím
+dcera má v pátek besídku ve školce
+kolik mám ještě splátek hypotéky
+porovnej mi účty u Air Bank a Fio
+jak napsat výpověď z nájmu
+vysvětli mi, co je to lifetime v Rustu
+oprav mi chybu v tom borrow checkeru
+navrhni mi trénink na půlmaraton
+bolí mě koleno po běhání
+jaký film se dneska vyplatí vidět
+vtip o programátorech
+co mám koupit manželce k Vánocům
+kdy se stříhají jabloně
+jak zazimovat zahradní bazén
+pes nechce žrát granule
+kdy má kočka jít na očkování
+převeď mi sto eur na koruny
+jaké bude zítra počasí
+kdo vyhrál včera hokej
+jak dlouho se vaří vejce natvrdo
+co jsme řešili s tím autem	servisu|pneumatiky
+o čem jsme mluvili ohledně dovolené v Itálii	letenka|hotely
+co jsem se ptal na vaření	svíčková|bábovku|vejce
+co jsme řešili s internetem doma	wifi|router
+co jsme říkali o penězích	hypotéky|účty|eur
+co jsem řešil s programováním	lifetime|borrow|programátorech
+co jsme říkali o sportu	půlmaraton|hokej|koleno
+co jsem říkal o zahradě	jabloně|bazén
+co jsme řešili s domácími zvířaty	pes|kočka
+co jsme říkali o dárcích	manželce
+co jsme řešili s bydlením	hypotéky|nájmu
+co jsem řešil se zdravím	doktorovi|koleno
+co jsme řešili s kytarou	
+co jsme říkali o svatbě	
+co jsme říkali o vesmíru	
+co jsem řešil s daňovým přiznáním	

@@ -14,6 +14,11 @@ Obojí je v místní databázi SQLite `data/jarvis.db` s fulltextovým hledání
 - **Záznam** drží, co jste řekl, co Luna odpověděla, co provedla a co jste jí
   povolil nebo odmítl. Na jednoduché otázky odpovídá přímo program, na složitější
   („proč jsme…“) si v něm hledá Claude.
+- **Hledá i podle významu.** „Co jsme řešili s tím autem?“ najde i servis a pneumatiky.
+  Nejdřív se hledá podle slov, a až když nic nesedí, vybere [model na hledání](instalace.md#modely-na-dokumenty-skeny-a-obrázky)
+  nejbližší věty a místní model z nich vyřadí ty, které s tím nesouvisejí. Trvá to asi dvě
+  sekundy. Totéž používá Claude, když v záznamu nebo v paměti hledá a podle slov najde málo.
+  Otisky vět leží v téže zašifrované databázi a s větou se smažou.
 - Záznam starší než rok se při spuštění smaže (`zaznam_dni`). Vypnete ho
   v nastavení, celý ho smaže „smaž záznam“.
 

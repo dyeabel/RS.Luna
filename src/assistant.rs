@@ -31,6 +31,7 @@ use crate::{
     alerts::{self, Alerts},
     attached::Attached,
     brain::{self, Brain, CONFIRM_TIMEOUT, Event},
+    checkup,
     clipboard::{self, Job, Outcome, Selected, Source},
     clock::Now,
     db,
@@ -49,6 +50,7 @@ use crate::{
     pace::{Running, Spoken, Who},
     phone::{Line, Order, Phones},
     policy::Rule,
+    recollect,
     reflection::{self, Report},
     router::{Need, Router, Talk, Verdict},
     routines, scan,
@@ -179,6 +181,8 @@ pub struct Assistant {
     game_question: Option<(String, Instant)>,
     /// Spárované telefony, dostávají i připomínky.
     pub phones: Phones,
+    /// Kterým Hexem se přepisuje řeč. Jen pro kontrolu, jestli běží.
+    pub hex: Option<Hex>,
     /// Ukáže na obrazovce QR kód pro spárování.
     pub show_code: Option<Box<dyn Fn() -> Result<()> + Send>>,
     /// Poslední fotky z telefonu, aby se na ně šlo ptát dál.
@@ -231,6 +235,7 @@ impl Assistant {
         games: Games,
     ) -> Self {
         let brain = brain.map(|b| Arc::new(Mutex::new(b)));
+        let _ = tools.meaning.set(router.clone());
         Self {
             tools,
             brain,
@@ -279,6 +284,7 @@ impl Assistant {
             wait: Duration::ZERO,
             game_question: None,
             phones: Phones::default(),
+            hex: None,
             show_code: None,
             seen: None,
             phone: None,
@@ -345,6 +351,7 @@ impl Assistant {
                             self.hear(&text).await;
                         }
                     }
+                    Some(Input::Voice(Voice::Likely(text))) => self.think_ahead(&text),
                     Some(Input::Voice(Voice::Silence)) => self.settle(),
                     Some(Input::Voice(Voice::Failed(e))) => self.fail(&e),
                     Some(Input::Line(text)) => {

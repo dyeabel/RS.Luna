@@ -185,34 +185,7 @@ impl Assistant {
         self.asked = text.clone();
         self.acted = false;
         let recall = !forced && !reply_to_claude && db::is_recall(&text);
-        let coding = &self.history[self.history.len().saturating_sub(2)..];
-        let talk = Talk {
-            history: self
-                .history
-                .iter()
-                .map(|e| {
-                    let answer = if e.private { PRIVATE_ANSWER } else { &e.answer };
-                    (e.question.clone(), answer.into())
-                })
-                .collect(),
-            coding: coding
-                .iter()
-                .map(|e| (e.question.clone(), e.answer.clone()))
-                .collect(),
-            private: coding.iter().any(|e| e.private),
-            facts: self.tools.memory.relevant(&text).unwrap_or_else(|e| {
-                crate::problem!("paměť: {e:#}");
-                Vec::new()
-            }),
-            examples: self.tools.learned.similar(&text),
-            // Navázat na minulé dny se hodí jen na začátku povídání.
-            topics: if self.history.is_empty() && guard::is_small_talk(&text) {
-                self.tools.db.topics().unwrap_or_default()
-            } else {
-                Vec::new()
-            },
-            known: self.tools.knowledge.related(&text).unwrap_or_default(),
-        };
+        let talk = self.talk(&text);
         let untold: Vec<_> = self
             .history
             .iter()
@@ -238,9 +211,10 @@ impl Assistant {
                 "odpověď na jeho otázku"
             } else {
                 let outcome = if recall {
+                    let meant = decide::recollected(&router, &tools, &text, &events).await;
                     let (tools, question) = (Arc::clone(&tools), text.clone());
                     let found = tokio::task::spawn_blocking(move || {
-                        tools.db.recall(&question, Now::local())
+                        tools.db.recall_with(&question, Now::local(), meant)
                     });
                     match found.await {
                         Ok(Ok(Some(answer))) => {
@@ -292,6 +266,73 @@ impl Assistant {
             let _ = events.send(refusal);
             Ok(())
         }));
+    }
+
+    /// Co má místní model o větě a rozhovoru vědět.
+    fn talk(&self, text: &str) -> Talk {
+        let coding = &self.history[self.history.len().saturating_sub(2)..];
+        Talk {
+            history: self
+                .history
+                .iter()
+                .map(|e| {
+                    let answer = if e.private { PRIVATE_ANSWER } else { &e.answer };
+                    (e.question.clone(), answer.into())
+                })
+                .collect(),
+            coding: coding
+                .iter()
+                .map(|e| (e.question.clone(), e.answer.clone()))
+                .collect(),
+            private: coding.iter().any(|e| e.private),
+            facts: self.tools.memory.relevant(text).unwrap_or_else(|e| {
+                crate::problem!("paměť: {e:#}");
+                Vec::new()
+            }),
+            examples: self.tools.learned.similar(text),
+            // Navázat na minulé dny se hodí jen na začátku povídání.
+            topics: if self.history.is_empty() && guard::is_small_talk(text) {
+                self.tools.db.topics().unwrap_or_default()
+            } else {
+                Vec::new()
+            },
+            known: self.tools.knowledge.related(text).unwrap_or_default(),
+        }
+    }
+
+    /// Uživatel možná ještě nedomluvil. Místní model o větě zatím aspoň rozhodne, aby se pak
+    /// nečekalo. Nic se neprovádí ani nezapisuje.
+    pub(super) fn think_ahead(&mut self, text: &str) {
+        let answers = self.waiting.is_some()
+            || self.game_question.is_some()
+            || self
+                .claude_asked
+                .is_some_and(|at| at.elapsed() < REPLY_WINDOW)
+            || self
+                .unfinished
+                .as_ref()
+                .is_some_and(|(_, at)| at.elapsed() < REPLY_WINDOW)
+            || self.cut_short.is_some();
+        // Dokud Luna něco vyřizuje, patří model jí.
+        if answers || self.is_dictating() || self.turn.is_some() {
+            return;
+        }
+        let text = guard::after_no(text).unwrap_or(text);
+        if self.tools.learned.own(text).is_some()
+            || local::find(text, &self.tools).is_some()
+            || db::is_recall(text)
+            || !decide::is_for_model(&self.tools, text)
+        {
+            return self.router.forget_ahead();
+        }
+        if self.last_exchange.elapsed() > FORGET_HISTORY {
+            self.history.clear();
+        }
+        let talk = self.talk(text);
+        // `decide` se ptá na českou podobu věty.
+        let czech = crate::mixed::to_czech(text);
+        self.router
+            .think_ahead(czech.as_deref().unwrap_or(text), talk);
     }
 
     /// Ukáže výsledek herního povelu. Povedený stisk je vidět ve hře, tak o něm nemluví.
@@ -358,6 +399,7 @@ impl Assistant {
                 }
             }
             Local::LookBack => self.look_back_now(),
+            Local::CheckUp => self.check_up(),
             Local::Week => self.week(),
             Local::Dictate { app, text } => {
                 self.start_dictation(app).await;

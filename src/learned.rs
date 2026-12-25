@@ -142,6 +142,12 @@ impl Learned {
         Some(lesson.akce.clone())
     }
 
+    /// Zná Luna větu doslova? Na rozdíl od [`Self::find`] ji nebere jako použitou.
+    pub fn knows(&self, text: &str) -> bool {
+        let veta = key(text);
+        self.lessons.lock().unwrap().iter().any(|l| l.veta == veta)
+    }
+
     pub fn find(&self, text: &str) -> Option<Known> {
         let veta = key(text);
         let lessons = self.lessons.lock().unwrap();

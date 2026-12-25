@@ -39,14 +39,20 @@ def correct(action, want, got):
     return True
 
 
+# Začátek odpovědi dostane model hotový, stejně jako v Luně.
+START = '{"akce":"'
+
+
 def ask(system, text):
-    body = {"messages": [{"role": "system", "content": system}, {"role": "user", "content": f"„{text}“"}],
+    body = {"messages": [{"role": "system", "content": system}, {"role": "user", "content": f"„{text}“"},
+                         {"role": "assistant", "content": START}],
             "temperature": 0, "max_tokens": 120, "cache_prompt": True,
             "grammar": (HERE.parent / "model/gramatika.gbnf").read_text("utf8")}
     r = urllib.request.Request(f"http://127.0.0.1:{PORT}/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
     start = time.perf_counter()
     answer = json.load(urllib.request.urlopen(r, timeout=60))
-    return EMPTY | json.loads(answer["choices"][0]["message"]["content"]), time.perf_counter() - start
+    said = answer["choices"][0]["message"]["content"]
+    return EMPTY | json.loads(said if said.startswith("{") else START + said), time.perf_counter() - start
 
 
 def vram():

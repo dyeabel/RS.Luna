@@ -119,6 +119,7 @@ pub fn listen(args: Listen) -> Result<()> {
             let (state, shown) = match voice {
                 Voice::KeyDown | Voice::Called => (State::Listening, String::new()),
                 Voice::Transcribing => (State::Working, String::new()),
+                Voice::Likely(_) => return true,
                 Voice::Text(text) | Voice::More(text) => {
                     println!("„{text}“");
                     run_command(&mut engine, &text, mode)

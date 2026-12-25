@@ -354,6 +354,8 @@ struct Inner {
     known: Mutex<Vec<Device>>,
     pairing: Mutex<Option<Pairing>>,
     lines: Mutex<HashMap<String, Line>>,
+    /// Proč spojení nejde zapnout.
+    problem: Mutex<Option<String>>,
 }
 
 /// Čas je místní. Telefon ho bere podle svých hodin, takže sedí i po změně letního času.
@@ -375,6 +377,7 @@ impl Default for Phones {
             known: Mutex::default(),
             pairing: Mutex::default(),
             lines: Mutex::default(),
+            problem: Mutex::default(),
         }))
     }
 }
@@ -394,6 +397,7 @@ impl Phones {
             known: Mutex::new(known),
             pairing: Mutex::default(),
             lines: Mutex::default(),
+            problem: Mutex::default(),
         })))
     }
 
@@ -405,6 +409,10 @@ impl Phones {
         let (file, new) = (dir.join("telefony.json"), dir.join("telefony.tmp"));
         std::fs::write(&new, serde_json::to_vec_pretty(known)?)?;
         std::fs::rename(&new, &file).context("seznam telefonů nejde uložit")
+    }
+
+    pub fn problem(&self) -> Option<String> {
+        self.0.problem.lock().unwrap().clone()
     }
 
     /// Číslo a jméno každého telefonu.
@@ -611,9 +619,11 @@ impl Server {
                         Ok(tasks) => {
                             running = Some((place, tasks));
                             failed = None;
+                            *self.phones.0.problem.lock().unwrap() = None;
                         }
                         Err(e) => {
                             failed = Some((place, Instant::now()));
+                            *self.phones.0.problem.lock().unwrap() = Some(format!("{e:#}"));
                             if !known {
                                 crate::problem!("spojení s telefonem: {e:#}");
                                 self.hud

@@ -1,5 +1,6 @@
 //! Spojuje vstup, místní povely, Claude, hlas a HUD.
 
+mod aside;
 mod attached;
 #[cfg(test)]
 mod clipboard_tests;
@@ -68,6 +69,7 @@ use crate::{
     week, when,
 };
 
+pub use aside::Chore;
 pub(crate) use decide::is_consent;
 use decide::*;
 pub use entry::{read_lines, read_voice};
@@ -135,6 +137,8 @@ pub struct Assistant {
     /// Na co se uživatel ptal v této odpovědi a jestli ji dává Claude.
     asked: String,
     by_claude: bool,
+    /// Odkdy se čeká na Clauda.
+    claude_since: Option<Instant>,
     by_claude_code: bool,
     /// Co ukazuje okno Luny.
     pub feed: Feed,
@@ -149,6 +153,10 @@ pub struct Assistant {
     /// Běžící ohlédnutí za rozhovorem, viz [`reflection`], a kdy smí začít další.
     looking_back: Option<JoinHandle<Result<Option<Report>>>>,
     papers: crate::library::Upkeep,
+    /// Dlouhá práce, kterou právě vyřizuje `turn`, a jak ji ukázat.
+    chore: Option<(Chore, String)>,
+    /// Dlouhé práce, které uživatel přerušil jinou větou. Běží dál.
+    asides: Vec<aside::Aside>,
     look_back_at: Option<Instant>,
     /// Dokdy se ohlédne, i když rozhovor pořád běží.
     look_back_by: Option<Instant>,
@@ -257,6 +265,7 @@ impl Assistant {
             said: String::new(),
             asked: String::new(),
             by_claude: false,
+            claude_since: None,
             by_claude_code: false,
             feed: Feed::default(),
             acted: false,
@@ -266,6 +275,8 @@ impl Assistant {
             correcting: None,
             looking_back: None,
             papers: Default::default(),
+            chore: None,
+            asides: Vec::new(),
             look_back_at: Some(Instant::now() + QUIET),
             look_back_by: None,
             look_back_asked: false,
@@ -404,12 +415,23 @@ impl Assistant {
                             None => self.speak_here(&markdown::spoken(&text)),
                         }
                     }
+                    Event::Understood(full) => {
+                        self.hud.set(State::Working, &format!("„{full}“"));
+                        // Zřetelněji řečené přání na obrázek nahrazuje to předchozí.
+                        let picture = crate::drawing::wanted(&full).is_some();
+                        if picture && !crate::context::adds(&self.asked) {
+                            self.drop_last_drawing();
+                        }
+                        self.asked = full;
+                    }
                     Event::AskingClaude(why) => {
+                        self.chore = None;
                         self.feed.drop_draft();
                         if let Some(running) = &mut self.running {
                             running.why = why;
                         }
                         self.by_claude = true;
+                        self.claude_since = Some(Instant::now());
                         self.router.count(true);
                         self.hud.source("Claude");
                     }
@@ -419,6 +441,7 @@ impl Assistant {
                     }
                     Event::AskingClaudeCode => {
                         self.by_claude_code = true;
+                        self.chore = Some((Chore::Code, "Ptám se Claude Code".into()));
                         self.hud.source("Claude Code");
                         self.hud
                             .set(State::Working, "Ptám se Claude Code, chvíli to potrvá");
@@ -427,6 +450,7 @@ impl Assistant {
                         // Claude Code mohl selhat uprostřed věty.
                         self.feed.drop_draft();
                         self.by_claude_code = false;
+                        self.chore = Some((Chore::Code, "Promýšlím to".into()));
                         self.hud.source("místně");
                         self.hud
                             .set(State::Working, "Promýšlím to, chvíli to potrvá");
@@ -446,6 +470,11 @@ impl Assistant {
                         self.turn = None;
                         self.perform(local).await;
                     }
+                    Event::Long(chore, label) => {
+                        self.acted = true;
+                        self.hud.set(State::Working, &label);
+                        self.chore = Some((chore, label));
+                    }
                     Event::Finished(outcome) => {
                         self.turn = None;
                         self.report(outcome);
@@ -460,6 +489,8 @@ impl Assistant {
                         self.acted = true;
                         self.hud.set(State::Working, what);
                     }
+                    // Na otázku, která propadla, dokud práce běžela stranou, už nemá kdo čekat.
+                    Event::Confirm { answer, .. } if answer.is_closed() => {}
                     Event::Confirm { shown, note, question, detail, firm, answer } => {
                         self.waiting = Some(answer);
                         self.firm = firm;
@@ -472,7 +503,10 @@ impl Assistant {
                 _ = tick.tick() => {
                     self.tick().await;
                     self.tell_phone();
-                    let busy = self.turn.is_some() || self.speaker.as_ref().is_some_and(Speaker::is_busy);
+                    self.resume().await;
+                    let busy = self.turn.is_some()
+                        || !self.asides.is_empty()
+                        || self.speaker.as_ref().is_some_and(Speaker::is_busy);
                     if ending && !busy && self.answers.is_empty() {
                         return Ok(());
                     }
@@ -492,7 +526,7 @@ impl Assistant {
             let missed = format!("bez odpovědi: {}", self.question);
             self.tools.db.record("souhlas", &missed);
         }
-        self.cancel_turn().await;
+        self.make_way().await;
         self.game_question = None;
         self.games.forget_question();
         self.tools.forget_dialog();
@@ -551,8 +585,13 @@ impl Assistant {
     }
 
     async fn stop(&mut self) {
+        let talking = self.speaker.as_ref().is_some_and(Speaker::is_busy);
         if let Some(speaker) = &self.speaker {
             speaker.stop();
+        }
+        // Dlouhá práce se kvůli ztišení nezahodí, zastaví ji tlačítko, až když Luna nemluví.
+        if talking && self.chore.is_some() {
+            return;
         }
         self.cancel_turn().await;
         self.dictation = None;
@@ -674,8 +713,10 @@ impl Assistant {
             speaker.stop();
         }
         if self.waiting.is_none() {
-            self.cut_short();
-            self.cancel_turn().await;
+            if self.chore.is_none() && self.long_thought().is_none() {
+                self.cut_short();
+            }
+            self.make_way().await;
         }
         self.hud.set(State::Listening, "");
     }
@@ -732,6 +773,7 @@ impl Assistant {
 
     async fn cancel_turn(&mut self) {
         self.waiting = None;
+        self.chore = None;
         self.answers = nothing();
         self.feed.keep_draft();
         if let Some(turn) = self.turn.take() {
@@ -773,7 +815,7 @@ impl Assistant {
     }
 
     async fn new_conversation(&mut self) {
-        self.cancel_turn().await;
+        self.make_way().await;
         self.forget_conversation().await;
         self.finish("Začínáme znovu.");
     }
@@ -797,7 +839,7 @@ impl Assistant {
             let state = if on { "zapnutý" } else { "vypnutý" };
             return self.finish(&format!("Anonymní režim už je {state}."));
         }
-        self.cancel_turn().await;
+        self.make_way().await;
         if on {
             self.store.set_anonymous(true);
             self.feed.hide_from_now();
@@ -806,6 +848,8 @@ impl Assistant {
                  Těžší otázky dál posílám Claudovi.",
             );
         } else {
+            // Výsledek práce z anonymního režimu by se už zapsal.
+            self.asides.clear();
             self.forget_conversation().await;
             self.tools.forget_last_app();
             self.store.set_anonymous(false);

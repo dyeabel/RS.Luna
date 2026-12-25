@@ -77,6 +77,32 @@ pub(super) async fn recollected(
     }
 }
 
+/// Pevný povel ve větě, kterou doplnil model. Řízení samotné Luny si z rozhovoru domýšlet
+/// nesmí, to musí uživatel říct sám.
+pub(super) fn by_rules(full: &str, tools: &Tools) -> Option<Local> {
+    local::find(full, tools).filter(|l| {
+        matches!(
+            l,
+            Local::Do(_)
+                | Local::All(_)
+                | Local::Say(_)
+                | Local::AskWhen { .. }
+                | Local::Private { .. }
+        )
+    })
+}
+
+/// Stojí věta za doplnění podle rozhovoru? Pohled na obrazovku, kód a kroky v okně si
+/// souvislosti hledají samy.
+pub(super) fn may_follow(text: &str, talk: &Talk) -> bool {
+    crate::context::may_follow(text, &talk.history)
+        && !talk.private
+        && sight::wanted(text).is_none()
+        && sight::inside(text).is_none()
+        && !steps::is_for(text)
+        && !crate::dev::is_about(text, &talk.coding)
+}
+
 /// Skončí věta v [`decide`] dotazem na místní model? Ostatní se pozná už podle slov.
 pub(super) fn is_for_model(tools: &Tools, said: &str) -> bool {
     let czech = crate::mixed::to_czech(said);
@@ -111,12 +137,12 @@ pub(super) async fn decide(
         return Ok(vec![Event::Local(nothing)]);
     }
     match terminal::said(text) {
-        Some(Said::Look) => return on_picture(router, tools, text, None).await,
+        Some(Said::Look) => return on_picture(router, tools, text, None, events).await,
         Some(Said::Prepare) => return Err("příkaz pro terminál připraví Claude"),
         _ => {}
     }
     if let Some(wish) = crate::drawing::wanted(text) {
-        return draw(router, tools, wish, events).await;
+        return draw(router, tools, wish, talk, events).await;
     }
     if let Some(to) = sight::inside(text) {
         let device = Arc::clone(tools);
@@ -125,7 +151,7 @@ pub(super) async fn decide(
         match went.unwrap_or(None) {
             Some(Ok(true)) if steps => return steps::work(router, tools, text, events).await,
             Some(Ok(true)) => {
-                return on_picture(router, tools, text, Some(sight::Source::Window)).await;
+                return on_picture(router, tools, text, Some(sight::Source::Window), events).await;
             }
             Some(_) if page => return Err("stránka není otevřená, najde ji Claude"),
             Some(Err(e)) => {
@@ -140,14 +166,14 @@ pub(super) async fn decide(
     }
     if let Some(wish) = crate::mail::wanted(text) {
         if tools.proton.login().is_some() {
-            let _ = events.send(Event::Working("Dívám se do pošty"));
+            let _ = events.send(Event::Long(Chore::Mail, "Dívám se do pošty".into()));
         }
         if let Some(said) = crate::mail::answer(tools, router, &wish).await {
             return Ok(vec![about_mail(said)]);
         }
     }
     if let Some(source) = sight::wanted(text) {
-        return on_picture(router, tools, text, Some(source)).await;
+        return on_picture(router, tools, text, Some(source), events).await;
     }
     if crate::library::is_on(&tools.db.store().get())
         && let Some(query) = crate::library::wanted(text)
@@ -158,7 +184,7 @@ pub(super) async fn decide(
         return develop(router, tools, said, talk, events).await;
     }
     if let Some((job, found)) = text_job(tools, text, talk.history.is_empty()).await {
-        return on_text(router, tools, text, job, found).await;
+        return on_text(router, tools, text, job, found, events).await;
     }
     if steps::is_for(text) {
         return steps::work(router, tools, text, events).await;
@@ -262,7 +288,7 @@ async fn special(
                 size: crate::drawing::size(text),
                 again: false,
             };
-            Some(draw(router, tools, wish, events).await)
+            Some(draw(router, tools, wish, talk, events).await)
         }
         Need::Dokumenty(query) if crate::library::is_on(&settings) => {
             Some(in_documents(router, tools, &query, events).await)
@@ -279,9 +305,11 @@ async fn special(
             let found = tokio::task::spawn_blocking(move || device.selected(false)).await;
             let found = found.ok().and_then(Result::ok).flatten();
             (found.is_some() || talk.history.is_empty()).then_some(())?;
-            Some(on_text(router, tools, text, job, found).await)
+            Some(on_text(router, tools, text, job, found, events).await)
         }
-        Need::Pohled => Some(on_picture(router, tools, text, Some(sight::Source::Window)).await),
+        Need::Pohled => {
+            Some(on_picture(router, tools, text, Some(sight::Source::Window), events).await)
+        }
         Need::Okno => Some(steps::work(router, tools, text, events).await),
         // Bez dne to událost není, jen se o ní mluví.
         Need::Udalost => {
@@ -294,7 +322,7 @@ async fn special(
         }
         Need::Posta => {
             let wish = crate::mail::meant(text);
-            let _ = events.send(Event::Working("Dívám se do pošty"));
+            let _ = events.send(Event::Long(Chore::Mail, "Dívám se do pošty".into()));
             let said = crate::mail::answer(tools, router, &wish).await?;
             Some(Ok(vec![about_mail(said)]))
         }
@@ -314,7 +342,7 @@ async fn in_documents(
     query: &str,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
-    let _ = events.send(Event::Working("Hledám v dokumentech"));
+    let _ = events.send(Event::Long(Chore::Documents, "Hledám v dokumentech".into()));
     let said = match crate::library::answer(&tools.db, router, query).await {
         Ok(said) => said,
         Err(e) => format!("Hledat v dokumentech teď nejde: {e:#}."),
@@ -328,6 +356,7 @@ async fn draw(
     router: &Router,
     tools: &Arc<Tools>,
     wish: crate::drawing::Wish,
+    talk: &Talk,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
     let say = |text: String| Ok(vec![Event::Local(Local::Say(text))]);
@@ -335,32 +364,45 @@ async fn draw(
     if !crate::drawing::is_on(&settings) {
         return say("Na kreslení nemám model, cestu k němu doplníte v nastavení.".into());
     }
+    let begun = |what: &str| {
+        let label = format!("Kreslím obrázek: {what}");
+        let _ = events.send(Event::Long(Chore::Drawing, label));
+    };
     let last = tools.drawn.lock().unwrap().clone();
-    let (what, prompt, size) = match last {
-        Some(last) if wish.again => last,
+    let drawn = match last {
+        Some(last) if wish.again => {
+            begun(&last.0);
+            last
+        }
         _ if wish.what.is_empty() => return say("Co mám nakreslit?".into()),
         _ => {
-            let _ = events.send(Event::Working("Kreslím, chvíli to potrvá"));
-            let prompt = router.picture_prompt(&wish.what).await;
-            (wish.what, prompt, wish.size)
+            begun(&wish.what);
+            let prompt = router.picture_prompt(&wish.what, &talk.history).await;
+            begun(&prompt.czech);
+            // Uživatel hned uslyší, jestli mu Luna rozuměla.
+            let sentence = format!("Kreslím obrázek: {}.", prompt.czech);
+            let _ = events.send(Event::Sentence(sentence));
+            (prompt.czech, prompt.english, wish.size)
         }
     };
-    let _ = events.send(Event::Working("Kreslím, chvíli to potrvá"));
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(1, |t| t.subsec_nanos() / 7);
+    let (what, prompt, size) = drawn.clone();
     let picture = match crate::drawing::draw(router, &settings, &prompt, size, seed).await {
         Ok(picture) => picture,
         Err(e) => return say(format!("Nakreslit to nejde: {e:#}.")),
     };
-    *tools.drawn.lock().unwrap() = Some((what.clone(), prompt, size));
-    let device = Arc::clone(tools);
+    *tools.drawn.lock().unwrap() = Some(drawn);
+    let (device, name) = (Arc::clone(tools), crate::drawing::name(&what));
     let shown = tokio::task::spawn_blocking(move || {
-        let path = device.save(&crate::drawing::name(&what), &picture)?;
+        let path = device.save(&name, &picture)?;
         device.open_place(&path)
     });
     match shown.await {
-        Ok(Ok(())) => say("Hotovo, obrázek máte otevřený a uložený ve stažených souborech.".into()),
+        Ok(Ok(())) => say(format!(
+            "Hotovo, obrázek „{what}“ máte otevřený a uložený ve stažených souborech."
+        )),
         Ok(Err(e)) => say(format!("Obrázek je hotový, ale otevřít ho nejde: {e:#}.")),
         Err(_) => say("Obrázek se nepodařilo uložit.".into()),
     }
@@ -479,6 +521,7 @@ pub(super) async fn on_picture(
     tools: &Arc<Tools>,
     asked: &str,
     source: Option<sight::Source>,
+    events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
     let answer = |said: String, note: &str| {
         let note = format!("({note})");
@@ -496,6 +539,8 @@ pub(super) async fn on_picture(
         Ok(Err(e)) => return answer(format!("Nejde to: {e:#}."), "obrázek se nepodařilo získat"),
         Err(_) => return Err("obrázek se nepodařilo získat"),
     };
+    // Obrázek už je pořízený, okno se mezitím může změnit.
+    let _ = events.send(Event::Long(Chore::Text, "Prohlížím si to".into()));
     let question = sight::question(asked);
     let pictures: Vec<_> = picture.iter().map(sight::Picture::url).collect();
     // Okno svůj text řekne samo, sken ve schránce nebo v souboru ne.
@@ -531,6 +576,7 @@ pub(super) async fn on_text(
     order: &str,
     job: Job,
     found: Option<Selected>,
+    events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
     let answer = |said: String, note: &str| {
         let note = format!("({note})");
@@ -584,6 +630,7 @@ pub(super) async fn on_text(
     if length > job.limit() {
         return hand_over("text ve schránce je na místní model dlouhý");
     }
+    let _ = events.send(Event::Long(Chore::Text, "Pracuji s textem".into()));
     let translated = match crate::translating::target(order, &text) {
         Some(to) => router.translate(&text, to).await.unwrap_or_else(|e| {
             crate::problem!("překlad: {e:#}");

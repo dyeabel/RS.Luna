@@ -343,7 +343,7 @@ pub fn wanted(text: &str) -> Option<Source> {
         "udelej", "stahn", "smaz", "otevr", "nakresl", "namaluj", "posli", "uloz", "sjed", "posun",
         "zapn", "vipn", "nastav", "pripom", "kup", "prihlas", "zavr", "prepn",
     ];
-    if words.len() > 25 || guard::has(text, &acts) {
+    if words.len() > 25 || guard::has(text, &acts) || crate::drawing::wanted(text).is_some() {
         return None;
     }
     // „Co je na obrázku“, „popiš tu fotku ze schránky“, „co je na fotce dovolená“

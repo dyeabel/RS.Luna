@@ -21,6 +21,7 @@ pub mod clipboard;
 pub mod clock;
 #[cfg(windows)]
 pub mod closing;
+pub mod context;
 pub mod day;
 pub mod db;
 pub mod desktop;

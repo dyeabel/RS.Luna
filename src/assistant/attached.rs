@@ -102,7 +102,7 @@ impl Assistant {
             let missed = format!("bez odpovědi: {}", self.question);
             self.tools.db.record("souhlas", &missed);
         }
-        self.cancel_turn().await;
+        self.make_way().await;
         self.said.clear();
         self.asked = text.clone();
         self.by_claude = false;
@@ -144,6 +144,7 @@ impl Assistant {
         );
         let over_limit = self.spending.is_over(self.store.get().limit_mesicne);
         self.turn = Some(tokio::spawn(async move {
+            let _ = events.send(Event::Long(Chore::Text, "Čtu si to".into()));
             // „Zeptej se Clauda, co je to za kytku“ je samo svolením.
             let forced = guard::for_claude(&text);
             let asked = match &forced {

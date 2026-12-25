@@ -1,0 +1,42 @@
+# Na téhle sadě se nic neladí, jen měří. Zápis je stejný jako v rozhovory-ladeni.tsv.
+jak bude o víkendu v Ostravě => O víkendu bude v Ostravě polojasno, 5 stupňů. => a v Olomouci	vikend olomouc	ostrav
+jak bude dnes => Dnes bude 6 stupňů a mlha. => a večer?	vecer bud/poca	
+mám v úterý něco => V úterý máte v 10 oběd s Martinem. => s kým	obed/uter kym	
+mám v úterý něco => V úterý máte v 10 oběd s Martinem. => posuň ho o hodinu	obed posun hodin	
+mám v úterý něco => V úterý máte v 10 oběd s Martinem. => a ve středu?	stred mam/kalend	
+dej mi do úkolů umýt auto => Přidala jsem úkol umýt auto. => vlastně to zruš	aut zrus/smaz	
+dej mi do úkolů umýt auto => Přidala jsem úkol umýt auto. => termín zítra	aut zitr	
+upozorni mě za hodinu na praní => Připomenu v 15:10: praní. => ne, za dvě	pran dve	
+otevři steam => Otevírám Steam. => ztlum zvuk => Zvuk je vypnutý. => a teď ho ukonči	steam ukonci/zavri	
+spusť chrome => Otevírám Chrome. => ještě taky teams	teams otev/spust	
+kdo režíroval pelíšky => Pelíšky režíroval Jan Hřebejk. => jaké má další filmy	hrebej film	
+kdo režíroval pelíšky => Pelíšky režíroval Jan Hřebejk. => kdo tam hrál	pelis hral	
+kdo režíroval pelíšky => Pelíšky režíroval Jan Hřebejk. => jaké má další filmy => Třeba Musíme si pomáhat. => kdy byl natočený	pomahat natoc	
+jak vysoká je sněžka => Sněžka má 1603 metrů. => a praděd	prade vysok	snezk
+jak vysoká je sněžka => Sněžka má 1603 metrů. => a který kopec je druhý nejvyšší	druh nejvys	
+kolik je 20 procent z 1500 => 20 procent z 1500 je 300. => a z 2000	20 procent 2000	
+převeď 10 mil na kilometry => 10 mil je asi 16 kilometrů. => a 25	25 mil kilomet	
+přišlo mi něco => Máte dva nové maily, od šéfa a z e-shopu. => shrň mi ten od šéfa	sef mail/zprav shrn	
+přišlo mi něco => Máte dva nové maily, od šéfa a z e-shopu. => udělej z toho druhého úkol	shop ukol	
+časovač na vajíčka na šest minut => Časovač vajíčka na 6 minut běží. => kolik zbývá	casovac/vajic zbiv	
+jak se řekne španělsky děkuji => Gracias. => a italsky	italsk dekuj	spanel
+co je kvantový počítač => Je to počítač, který využívá qubity. => vysvětli to jednodušeji	kvantov jednodus	
+co je kvantový počítač => Je to počítač, který využívá qubity. => k čemu se používá	kvantov pouziv	
+jaké mám návyky => Sledujete cvičení a čtení. => to druhé mám dneska splněné	cten spln	
+jaké mám návyky => Sledujete cvičení a čtení. => přidej ještě meditaci	navyk meditac	
+kde je nejbližší lékárna => Nejbližší je lékárna Na Rohu, 300 metrů. => do kolika mají	lekarn kolik	
+kdy mi jede vlak => Vlak do Brna jede v 17:42. => připomeň mi ho půl hodiny předem	pripomen vlak	
+napiš mi vtip => Přijde kůň do baru. => ještě jeden	vtip	
+# samostatné věty
+jak vysoká je sněžka => Sněžka má 1603 metrů. => zavři discord	=	
+spusť chrome => Otevírám Chrome. => jaké mám připomínky	=	
+přišlo mi něco => Máte dva nové maily. => nastav časovač na pět minut	=	
+kdo režíroval pelíšky => Pelíšky režíroval Jan Hřebejk. => zeslab trochu	=	
+jak bude dnes => Dnes bude 6 stupňů a mlha. => přelož do angličtiny dobrou noc	=	
+mám v úterý něco => V úterý máte v 10 oběd s Martinem. => kolik mám místa na disku	=	
+co je kvantový počítač => Je to počítač, který využívá qubity. => vypni počítač	=	
+napiš mi vtip => Přijde kůň do baru. => kdo byl první na měsíci	=	
+otevři steam => Otevírám Steam. => pusť hudbu	=	
+dej mi do úkolů umýt auto => Přidala jsem úkol umýt auto. => co je nového ve světě	=	
+jaké mám návyky => Sledujete cvičení a čtení. => zamkni počítač	=	
+kde je nejbližší lékárna => Nejbližší je Na Rohu. => jaký je dnes den	=	

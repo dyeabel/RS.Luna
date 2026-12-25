@@ -1,0 +1,48 @@
+# otázka => odpověď => … => věta <tab> co musí doplněná věta obsahovat (/ = nebo, mezera = a zároveň) <tab> co obsahovat nesmí
+# = znamená, že je věta samostatná a má zůstat, jak je
+jaké bude zítra počasí v Praze => Zítra bude v Praze 8 stupňů a déšť. => a co Brno?	poca zitr brn	praz
+jaké bude zítra počasí => Zítra bude 8 stupňů a déšť. => a v pátek?	poca pat	
+co mám zítra v kalendáři => Zítra máte v 9 poradu a v 14 zubaře. => a pozítří?	kalend/mam pozitr	
+co mám zítra v kalendáři => Zítra máte v 9 poradu a v 14 zubaře. => tu poradu přesuň na deset	porad presun des	
+přidej úkol zavolat účetní => Přidala jsem úkol zavolat účetní. => dej tomu vysokou prioritu	ucetn priorit vysok	
+přidej úkol zavolat účetní => Přidala jsem úkol zavolat účetní. => udělej to do pátku	ucetn pat	
+přidej úkol zavolat účetní => Přidala jsem úkol zavolat účetní. => a ještě koupit mléko	ukol mlek	ucetn
+připomeň mi v osm léky => Připomenu dnes v 20:00: léky. => radši v devět	lek dev/21	
+připomeň mi v osm léky => Připomenu dnes v 20:00: léky. => a každý den	lek kazd	
+připomeň mi v osm léky => Připomenu dnes v 20:00: léky. => zruš to	zrus lek	
+otevři spotify => Otevírám Spotify. => kolik je hodin => Je 14:32. => zavři to	zavri/ukonci spotif	
+otevři spotify => Otevírám Spotify. => jaké bude počasí => Bude 12 stupňů. => už ho zavři	zavri/ukonci spotif	
+otevři word => Otevírám Word. => a taky excel	otev excel	
+kdo napsal babičku => Babičku napsala Božena Němcová. => kdy se narodila	nemcov naro	
+kdo napsal babičku => Babičku napsala Božena Němcová. => a co ještě napsala	nemcov naps	
+kdo napsal babičku => Babičku napsala Božena Němcová. => kdy se narodila => V roce 1820. => a kde	nemcov naro kde	
+jaké je hlavní město francie => Paříž. => kolik má obyvatel	pariz obyvatel	
+jaké je hlavní město francie => Paříž. => kolik má obyvatel => Asi dva miliony. => a Německo?	nemec	pariz
+jaké je hlavní město francie => Paříž. => a itálie	hlavni itali	franci
+kolik je 15 krát 12 => 15 krát 12 je 180. => a děleno třemi	180/12 del/tremi/3	
+kolik je 200 euro v korunách => Asi 4 900 korun. => a v dolarech	200 eur dolar	
+kolik je 200 euro v korunách => Asi 4 900 korun. => a 500?	500 eur korun	
+mám nové maily => Máte tři nové, od Petra, z banky a od Jany. => co píše Petr	petr mail/zprav/pis	
+mám nové maily => Máte tři nové, od Petra, z banky a od Jany. => přečti ten druhý	bank	
+nastav časovač na deset minut => Časovač na 10 minut běží. => přidej ještě pět	casovac pet/5/patnact/15	
+nastav časovač na deset minut => Časovač na 10 minut běží. => zruš ho	casovac zrus	
+zesil => Hlasitost je 40 procent. => ještě	zesil/hlas	
+přelož do angličtiny dobré ráno => Good morning. => a do němčiny	nemc dobr rano	anglic
+najdi mi restauraci poblízku => Poblízku je U Lípy a Pizzeria Roma. => jak dlouho má otevřeno ta druhá	roma otev	
+jaké mám úkoly => Máte dva: zavolat účetní a koupit dárek. => ten první je hotový	ucetn hotov	
+jaké mám úkoly => Máte dva: zavolat účetní a koupit dárek. => smaž ten druhý	darek smaz	
+kdy hraje sparta => Sparta hraje v sobotu v 18 hodin. => připomeň mi to	pripomen spart	
+kdy hraje sparta => Sparta hraje v sobotu v 18 hodin. => dej mi to do kalendáře	kalend spart sobot	
+# samostatné věty
+jaké bude zítra počasí v Praze => Zítra bude v Praze 8 stupňů a déšť. => otevři discord	=	
+přidej úkol zavolat účetní => Přidala jsem úkol zavolat účetní. => kolik je hodin	=	
+kdo napsal babičku => Babičku napsala Božena Němcová. => ztlum zvuk	=	
+otevři spotify => Otevírám Spotify. => připomeň mi zítra v osm zubaře	=	
+co mám zítra v kalendáři => Zítra máte v 9 poradu. => kdo vyhrál včera Spartu	=	
+jaké mám úkoly => Máte dva: zavolat účetní a koupit dárek. => jak se máš	=	
+zesil => Hlasitost je 40 procent. => další skladba	=	
+mám nové maily => Máte tři nové. => jaké je hlavní město Itálie	=	
+nastav časovač na deset minut => Časovač na 10 minut běží. => přidej úkol vyzvednout balík	=	
+kdy hraje sparta => Sparta hraje v sobotu v 18 hodin. => díky	=	
+kolik je 15 krát 12 => 15 krát 12 je 180. => otevři kalkulačku	=	
+jaké je hlavní město francie => Paříž. => co mám dnes v plánu	=	

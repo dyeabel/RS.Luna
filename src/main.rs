@@ -368,15 +368,15 @@ fn main() -> Result<()> {
                         let wish = luna::drawing::wanted(wish).context("to není obrázek")?;
                         let start = std::time::Instant::now();
                         let settings = store.get();
-                        let prompt = router.picture_prompt(&wish.what).await;
+                        let prompt = router.picture_prompt(&wish.what, &[]).await;
                         let asked = start.elapsed();
                         let picture =
-                            luna::drawing::draw(&router, &settings, &prompt, wish.size, 7);
+                            luna::drawing::draw(&router, &settings, &prompt.english, wish.size, 7);
                         let picture = picture.await?;
                         let path = std::env::temp_dir().join(luna::drawing::name(&wish.what));
                         std::fs::write(&path, picture)?;
                         let (all, path) = (start.elapsed(), path.display());
-                        println!("{line}\t{asked:.1?}\t{all:.1?}\t{prompt}\t{path}");
+                        println!("{line}\t{asked:.1?}\t{all:.1?}\t{prompt:?}\t{path}");
                         continue;
                     }
                     // „dokumenty: otázka“ doplní otisky do paměti a odpoví.

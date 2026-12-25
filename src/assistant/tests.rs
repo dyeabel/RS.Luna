@@ -8,7 +8,7 @@ use super::*;
 use crate::phone::tests::fake_phone;
 use crate::{
     games::tests::{Log, fake_games},
-    router::tests::fake_model,
+    router::tests::{fake_model, fake_model_with, slow_model},
     tools::tests::{Fake, fake_tools},
 };
 
@@ -32,12 +32,16 @@ fn start(name: &str) -> Setup {
 
 /// `model` je pevná odpověď místního modelu.
 fn start_with(name: &str, model: Option<&str>) -> Setup {
+    start_on(name, model.map(fake_model))
+}
+
+fn start_on(name: &str, model: Option<u16>) -> Setup {
     let api = MockHttpClient::new();
     let (tools, fake) = fake_tools(name);
     let tools = Arc::new(tools);
     let (store, spending) = (tools.db.store(), Spending::in_memory());
     let router = match model {
-        Some(answer) => Router::connected(store.clone(), fake_model(answer)),
+        Some(port) => Router::connected(store.clone(), port),
         None => Router::new(store.clone(), || false),
     };
     let brain = Brain::new(
@@ -1615,5 +1619,105 @@ async fn without_claude_code_the_local_model_answers_and_says_why() {
     std::fs::remove_dir_all(&home).unwrap();
     let opened = "claude code RS.Kalkulacka: Oprav chybu v projektu kalkulačka";
     assert!(done.iter().any(|d| d == opened), "{done:?}");
+    s.end().await;
+}
+
+/// Navazující věty ze sad na měření dostane k doplnění model. Pevný povel z nich smí být jen
+/// otázka na chybějící údaj.
+#[test]
+fn related_sentences_reach_the_conversation() {
+    let (tools, _) = fake_tools("navazujici");
+    let talk = vec![("otázka".to_string(), "odpověď".to_string())];
+    for file in ["rozhovory-ladeni", "rozhovory-kontrola"] {
+        let cases = std::fs::read_to_string(format!("mereni/{file}.tsv")).unwrap();
+        let cases = cases.lines().filter(|l| !l.starts_with('#'));
+        for (talked, want) in cases.filter_map(|l| l.split_once('\t')) {
+            let said = talked.rsplit(" => ").next().unwrap();
+            // Čas, který zbývá, ví jen časovač.
+            if want.trim() == "=" || said == "kolik zbývá" {
+                continue;
+            }
+            let local = local::find(said, &tools);
+            let left = matches!(local, None | Some(Local::AskWhen { .. }));
+            assert!(left, "{said}: {local:?}");
+            assert!(crate::context::may_follow(said, &talk), "{said}");
+        }
+    }
+}
+
+const SLOW: &str = "Dobry den, posilam";
+const FIXED: &str = "Dobrý den, posílám fakturu.";
+
+/// Rozdělaná oprava textu ve schránce, která chvíli trvá.
+async fn with_long_work(name: &str) -> Setup {
+    let s = start_on(
+        name,
+        Some(slow_model(SLOW, Duration::from_millis(700), FIXED)),
+    );
+    *s.fake.2.lock().unwrap() = format!("{SLOW} fakturu.");
+    s.say("oprav text ve schránce");
+    s.wait_for_state_text(State::Working, "Pracuji s textem")
+        .await;
+    s
+}
+
+async fn wait_for_clipboard(s: &Setup, text: &str) {
+    for _ in 0..300 {
+        if *s.fake.2.lock().unwrap() == text {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("schránka: {}", s.fake.2.lock().unwrap());
+}
+
+#[tokio::test]
+async fn long_work_survives_other_sentences() {
+    for (n, other) in ["Kolik je hodin?", "Pšt.", ""].into_iter().enumerate() {
+        let s = with_long_work(&format!("stranou-{n}")).await;
+        s.say(other);
+        if n == 0 {
+            s.wait_for_state_text(State::Done, "Je ").await;
+            assert_ne!(*s.fake.2.lock().unwrap(), FIXED, "čas zazní hned");
+        }
+        wait_for_clipboard(&s, FIXED).await;
+        s.wait_for_state_text(State::Done, "ve schránce").await;
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn long_work_ends_only_by_an_order() {
+    for (n, order) in ["Zruš to.", "Přestaň s tím překladem."]
+        .into_iter()
+        .enumerate()
+    {
+        let s = with_long_work(&format!("zrusit-{n}")).await;
+        s.say(order);
+        s.wait_for_state_text(State::Done, "zrušila").await;
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert_ne!(*s.fake.2.lock().unwrap(), FIXED);
+        s.end().await;
+    }
+}
+
+/// Tlačítko Zastavit je výslovné přání.
+#[tokio::test]
+async fn button_stops_long_work() {
+    let s = with_long_work("tlacitko").await;
+    let _ = s.input.send(Input::Stop);
+    s.wait_for(State::Idle).await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_ne!(*s.fake.2.lock().unwrap(), FIXED);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn sentence_is_completed_from_the_conversation() {
+    let s = start_on("doplneni", Some(fake_model_with(vec![" zavři Spotify"])));
+    s.say("Otevři Spotify.");
+    s.wait_for_state_text(State::Done, "Spotify").await;
+    s.say("Tak ji zase zavři.");
+    s.wait_for_shown("ukončit Spotify").await;
     s.end().await;
 }

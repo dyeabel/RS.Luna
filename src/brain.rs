@@ -105,6 +105,8 @@ pub enum Event {
     /// Věta nebo jiný celý kus odpovědi i s formátováním, viz [`crate::markdown::Pieces`].
     Sentence(String),
     Working(&'static str),
+    /// Věta navazovala na rozhovor a tohle je její celé znění.
+    Understood(String),
     /// Větu dostal Claude a proč.
     AskingClaude(&'static str),
     /// Odpovídá místní model.
@@ -126,6 +128,8 @@ pub enum Event {
     },
     /// Místní model vybral akci.
     Local(Local),
+    /// Začíná práce, kterou další věta nepřeruší. Nese text pro ukazatel.
+    Long(crate::assistant::Chore, String),
     /// Místní akce doběhly.
     Finished(Outcome),
     /// Větu nemá kdo vyřídit.
@@ -164,6 +168,8 @@ pub struct Brain {
     pub game: Option<String>,
     /// Otázky a odpovědi, které od minula vyřídil místní model.
     pub missed: Vec<(String, String)>,
+    /// Celé znění věty, která navazuje na předchozí, jak ji pochopil místní model.
+    pub meant: Option<String>,
     /// Fotky nebo text z telefonu, které uživatel dovolil s touhle větou ukázat.
     pub attached: Option<Attached>,
 }
@@ -189,6 +195,7 @@ impl Brain {
             interrupted: false,
             game: None,
             missed: Vec::new(),
+            meant: None,
             attached: None,
         };
         brain.reset();
@@ -233,6 +240,10 @@ impl Brain {
         }
         for (question, answer) in &self.missed {
             note += &format!(" Mezitím místní model na „{question}“ odpověděl „{answer}“.");
+        }
+        let meant = self.meant.take();
+        if let Some(meant) = &meant {
+            note += &format!(" Věta nejspíš znamená: „{meant}“.");
         }
         // O čem už s Claudem byla řeč. Nic, co by předtím nedostal, se tu neposílá.
         if self.messages.is_empty() {
@@ -317,7 +328,7 @@ impl Brain {
                         && !(spoken.is_empty() && silent)
                     {
                         if step == 0 && !self.untrusted {
-                            self.learn(text, &calls);
+                            self.learn(meant.as_deref().unwrap_or(text), &calls);
                         }
                         for sentence in spoken {
                             let _ = events.send(Event::Sentence(sentence));
@@ -341,7 +352,11 @@ impl Brain {
                                 _ => None,
                             })
                             .collect();
-                        if let Err(e) = self.tools.knowledge.learn(text, &answer) {
+                        if let Err(e) = self
+                            .tools
+                            .knowledge
+                            .learn(meant.as_deref().unwrap_or(text), &answer)
+                        {
                             crate::problem!("{e:#}");
                         }
                     }

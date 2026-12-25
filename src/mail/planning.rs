@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 use super::*;
 use crate::{
     agenda::{Ask as Change, Slot, day_words},
+    assistant::Chore,
     brain::Event,
     clock::{DAY, Now},
     local::Local,
@@ -209,7 +210,7 @@ pub async fn work(
         (Some(recent), _) => recent,
         (None, None) => return say(NOT_CONNECTED.into()),
         (None, Some(login)) => {
-            let _ = events.send(Event::Working("Dívám se do pošty"));
+            let _ = events.send(Event::Long(Chore::Mail, "Dívám se do pošty".into()));
             match newest(&login, plan.from.as_deref()).await {
                 Ok((letter, print)) => {
                     tools.proton.trust(&login, &print);

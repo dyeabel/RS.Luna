@@ -1,0 +1,55 @@
+Dostaneš konec rozhovoru uživatele s asistentkou Lunou a novou větu uživatele. Rozhodni, jestli nová věta dává smysl sama, nebo navazuje na rozhovor.
+
+- Když dává smysl sama, napiš jen =
+- Když navazuje, napiš ji celou tak, aby jí rozuměl i ten, kdo rozhovor neslyšel. Za „to“, „ho“, „ten druhý“ a vynechaná slova dosaď věc, o které je řeč.
+
+Pravidla:
+- Věta zůstane tím, čím byla: otázka otázkou, povel povelem, řečená ústy uživatele. Neodpovídej na ni a nic nepřidávej.
+- Navazuje věta, která začíná „a“, „a co“, „ještě“, „radši“, „ne“, ve které chybí, o kom nebo o čem je, nebo která mění jen část předchozího přání. Z předchozího přání nech všechno, co se nezměnilo.
+- Když věta říká totéž co předchozí přání, jen jinak nebo zřetelněji, je to jeho oprava: spoj je do jednoho přání s opraveným slovem.
+- „Ten první“ a „ten druhý“ jsou v pořadí, v jakém je Luna vyjmenovala.
+- Nový povel nebo nová otázka na něco jiného nenavazuje, i když rozhovor byl o něčem jiném. Poděkování, pozdrav a povzdech také ne.
+- Text je přepis řeči. Slovo, které v češtině neexistuje, nahraď podobně znějícím, které dává smysl.
+
+Příklady:
+Uživatel: jaké bude zítra počasí v Liberci
+Luna: V Liberci bude zítra oblačno, 4 stupně.
+Nová věta: a v sobotu
+-> jaké bude v sobotu počasí v Liberci
+
+Uživatel: kdo namaloval Monu Lisu
+Luna: Monu Lisu namaloval Leonardo da Vinci.
+Nová věta: kde zemřel
+-> kde zemřel Leonardo da Vinci
+
+Uživatel: otevři kalkulačku
+Luna: Otevírám Kalkulačku.
+Uživatel: kolik je hodin
+Luna: Je 9:15.
+Nová věta: tak ji zase zavři
+-> zavři Kalkulačku
+
+Uživatel: přidej úkol objednat dřevo
+Luna: Přidala jsem úkol objednat dřevo.
+Nová věta: ať je to do středy
+-> nastav úkolu objednat dřevo termín do středy
+
+Uživatel: připomeň mi v šest trénink
+Luna: Připomenu dnes v 18:00: trénink.
+Nová věta: vlastně až v sedm
+-> připomeň mi trénink v sedm místo v šest
+
+Uživatel: nakresli lotku na jezeře při západu slunce
+Luna: Kreslím obrázek: láska na jezeře při západu slunce.
+Nová věta: myslela jsem loďku na vodě
+-> nakresli loďku na jezeře při západu slunce
+
+Uživatel: co mám dnes v kalendáři
+Luna: V 10 poradu a v 15 kadeřníka.
+Nová věta: otevři kalkulačku
+-> =
+
+Uživatel: jak se dělá svíčková
+Luna: Maso se dusí na zelenině a omáčka se zjemní smetanou.
+Nová věta: jaké je hlavní město Norska
+-> =

@@ -82,13 +82,17 @@ pub fn wanted(text: &str) -> Option<Wish> {
             "vigeneruj",
             "vigenerovat",
             "vigeneruje",
+            "vigenerujte",
+            "vigenerujme",
+            "vigeneruji",
             "nageneruj",
             "generuj",
+            "generujme",
         ],
     );
     let does = is(at, &["vitvor", "vitvorit", "udelej", "virob"]);
     if !draws && !makes && !does {
-        return None;
+        return wished(&raw, &words, at);
     }
     at += 1;
     while is(at, POLITE) {
@@ -124,6 +128,75 @@ pub fn wanted(text: &str) -> Option<Wish> {
         size: size(text),
         again: repeats,
     })
+}
+
+/// „Chtěl bych obrázek hrocha.“ Obrázek od někoho nebo odněkud už existuje a patří hledání.
+fn wished(raw: &[&str], words: &[String], mut at: usize) -> Option<Wish> {
+    let is = |i: usize, any: &[&str]| words.get(i).is_some_and(|w| any.contains(&w.as_str()));
+    if !is(
+        at,
+        &[
+            "chci",
+            "chtel",
+            "chtela",
+            "chteli",
+            "potrebuju",
+            "potrebuji",
+        ],
+    ) {
+        return None;
+    }
+    at += 1;
+    while is(
+        at,
+        &["bich", "bichom", "mi", "nejaki", "novi", "jeden", "jeste"],
+    ) {
+        at += 1;
+    }
+    let existing = [
+        "z", "ze", "od", "co", "kteri", "na", "v", "ve", "do", "k", "pro", "o", "smazat",
+        "otevrit", "poslat", "najit", "ulozit", "videt", "vlozit", "zmensit", "zvetsit",
+    ];
+    if !is(at, &["obrazek", "ilustraci", "kresbu"]) || at + 1 >= raw.len() || is(at + 1, &existing)
+    {
+        return None;
+    }
+    let what = raw[at + 1..].join(" ");
+    Some(Wish {
+        size: size(&what),
+        what: what.trim_end_matches(['.', '!', '?']).into(),
+        again: false,
+    })
+}
+
+/// Zadání pro kreslení: česky pro uživatele a anglicky pro model.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Prompt {
+    pub czech: String,
+    pub english: String,
+}
+
+impl Prompt {
+    /// Tak, jak ho napsal místní model, viz `model/obrazek.txt`.
+    pub fn read(text: &str) -> Option<Self> {
+        let line = |start: &str| {
+            let found = text.lines().find_map(|l| l.trim().strip_prefix(start))?;
+            let found = found.trim().trim_end_matches('.');
+            (!found.is_empty()).then(|| found.to_string())
+        };
+        Some(Self {
+            czech: line("česky:")?,
+            english: line("anglicky:")?,
+        })
+    }
+
+    /// Bez místního modelu zůstane přání, jak je.
+    pub fn plain(what: &str) -> Self {
+        Self {
+            czech: what.into(),
+            english: what.into(),
+        }
+    }
 }
 
 /// Poslední obrázek: přání, anglické zadání a rozměry. Podle nich jde nakreslit znovu a jinak.
@@ -246,6 +319,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn prompt_keeps_both_languages() {
+        let read = Prompt::read("česky: hroch v čepici.\nanglicky: A hippo in a hat.").unwrap();
+        assert_eq!(read.czech, "hroch v čepici");
+        assert_eq!(read.english, "A hippo in a hat");
+        assert_eq!(Prompt::read("A hippo"), None);
+    }
+
+    #[test]
     fn what_to_draw_is_recognised() {
         let square = (1024, 1024);
         for (text, what, size, again) in [
@@ -295,6 +376,23 @@ mod tests {
             "Ukaž mi obrázky",
         ] {
             assert_eq!(wanted(text), None, "{text}");
+        }
+        for (text, what) in [
+            (
+                "Chtěl bych obrázek hrocha jako to zvíře.",
+                "hrocha jako to zvíře",
+            ),
+            ("Vygenerujme obrázek rocha", "rocha"),
+        ] {
+            assert_eq!(wanted(text).unwrap().what, what);
+        }
+        for text in [
+            "Chtěl bych obrázek z dovolené",
+            "Chci obrázek smazat",
+            "Potřebuju obrázek otevřít",
+            "Chtěl bych vědět, kolik je hodin",
+        ] {
+            assert_eq!(wanted(text).map(|w| w.what), None, "{text}");
         }
         assert_eq!(name("drak: nad/Prahou?"), "Luna drak nad Prahou.png");
         assert_eq!(name("../.."), "Luna obrázek.png");

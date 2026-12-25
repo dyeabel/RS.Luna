@@ -103,7 +103,7 @@ impl Assistant {
             }
             // Jiná věta není souhlas, bere se jako nový požadavek.
         }
-        self.cancel_turn().await;
+        self.make_way().await;
         self.said.clear();
         self.asked.clear();
         self.by_claude = false;
@@ -119,7 +119,7 @@ impl Assistant {
             return self.perform(Local::Do(Action::AnswerDialog(reply))).await;
         }
         let text = guard::after_no(text).unwrap_or(text);
-        if self.open_on_phone(text) {
+        if self.open_on_phone(text) || self.stops_aside(text) {
             return;
         }
         let lesson = learned::lesson(text).is_some();
@@ -138,6 +138,13 @@ impl Assistant {
                     .then_some(Local::Do(Action::Click(Target::Named(name))))
             }
             local => local,
+        };
+        // „Připomeň mi to“ má otázku navíc, jen když rozhovor neřekne, o co jde.
+        let follows = learned::refers_back(text) && self.router.is_enabled();
+        let fresh = !self.history.is_empty() && self.last_exchange.elapsed() < FORGET_HISTORY;
+        let (local, fallback) = match local {
+            Some(Local::AskWhen { .. }) if follows && fresh => (None, local),
+            local => (local, None),
         };
         self.tools.notice_app(text);
         let (games, heard, known) = (self.games.clone(), text.to_string(), local.is_some());
@@ -200,6 +207,7 @@ impl Assistant {
         let game = self.games.playing();
         let over_limit = self.spending.is_over(self.store.get().limit_mesicne);
         self.turn = Some(tokio::spawn(async move {
+            let mut meant = None;
             let why = if forced {
                 // Programování jde na předplatné, i když si uživatel o Clauda řekne.
                 if let Some(done) = decide::for_claude_code(&tools, &text, &talk, &events).await {
@@ -228,7 +236,24 @@ impl Assistant {
                     // Místní model by si minulost vymyslel.
                     Err("potřebuje projít záznam")
                 } else {
-                    decide(&router, &tools, &text, &talk, &events).await
+                    if decide::may_follow(&text, &talk) {
+                        meant = router.complete_sentence(&text, &talk).await;
+                    }
+                    if let Some(full) = &meant {
+                        crate::note!("Rozumím tomu jako: {full}");
+                        let _ = events.send(Event::Understood(full.clone()));
+                    }
+                    let ruled = match &meant {
+                        Some(full) => decide::by_rules(full, &tools),
+                        None => fallback,
+                    };
+                    match ruled {
+                        Some(local) => Ok(vec![Event::Local(local)]),
+                        None => {
+                            let whole = meant.as_deref().unwrap_or(&text);
+                            decide(&router, &tools, whole, &talk, &events).await
+                        }
+                    }
                 };
                 match outcome {
                     // Na Claudovu otázku smí místně jen jasný povel, ne odpověď.
@@ -256,6 +281,7 @@ impl Assistant {
                     let mut brain = brain.lock().await;
                     brain.game = game;
                     brain.missed = untold;
+                    brain.meant = meant;
                     return brain.ask(&text, &events).await;
                 }
                 None => Event::Refused {
@@ -321,7 +347,6 @@ impl Assistant {
         if self.tools.learned.own(text).is_some()
             || local::find(text, &self.tools).is_some()
             || db::is_recall(text)
-            || !decide::is_for_model(&self.tools, text)
         {
             return self.router.forget_ahead();
         }
@@ -329,6 +354,12 @@ impl Assistant {
             self.history.clear();
         }
         let talk = self.talk(text);
+        if decide::may_follow(text, &talk) {
+            return self.router.complete_ahead(text, talk);
+        }
+        if !decide::is_for_model(&self.tools, text) {
+            return self.router.forget_ahead();
+        }
         // `decide` se ptá na českou podobu věty.
         let czech = crate::mixed::to_czech(text);
         self.router
@@ -451,6 +482,7 @@ impl Assistant {
         self.answers = answers;
         self.said.clear();
         self.hud.set(State::Working, "Týdenní souhrn");
+        self.chore = Some((Chore::Week, "Týdenní souhrn".into()));
         let (tools, router) = (Arc::clone(&self.tools), self.router.clone());
         let (spending, store) = (self.spending.clone(), self.store.clone());
         self.turn = Some(tokio::spawn(async move {
@@ -490,6 +522,9 @@ impl Assistant {
         };
         let command = if guard::is_command(&meant) {
             meant
+        } else if local::said_app(&asked).is_none() && self.router.is_enabled() {
+            // Kam oprava patří, pozná model podle celého rozhovoru.
+            return None;
         } else {
             // Stejné sloveso, jen jiná aplikace. Špatně slyšené jméno se stane přezdívkou.
             let verb = asked.split_whitespace().find(|w| guard::is_command(w))?;

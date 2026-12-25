@@ -29,7 +29,10 @@ Do prohlížeče není potřeba žádný doplněk.
   snímku [malý místní model](instalace.md#modely-na-dokumenty-skeny-a-obrázky): Luna na místo
   najede myší, zeptá se „Mám kliknout sem?“ a klikne až po „ano“. Trvá to 6 až 9 s a snímek
   počítač neopustí. Když to nenajde, zeptá se, jestli smí okno ukázat Claudovi.
-- **Víc kroků na plátně a hry:** podle snímku kliká jen Claude.
+- **Víc kroků na plátně** („klikni na modrý čtverec a pak na zelený“) zvládne taky místní model.
+  Na každé kliknutí se zeptá zvlášť.
+- **Po kliknutí podle snímku** se Luna podívá, jestli se v okně něco změnilo, a když ne, řekne to.
+- **Ve hrách** podle snímku kliká jen Claude.
 - **Neumí:** okna spuštěná jako správce.
 
 ## Pohled na obrazovku a obrázky

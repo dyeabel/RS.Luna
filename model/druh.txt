@@ -7,6 +7,9 @@ Druhy:
 - pohled: podívat se na obrazovku. Uživatel se ptá na něco, co má právě před sebou: okno, hlášku, stránku, graf, tlačítko
 - okno: udělat něco v okně nebo na stránce, kterou má uživatel před sebou: zmáčknout, potvrdit, zaškrtnout, vyplnit, posunout, přidat do košíku
 - dokumenty: najít údaj v dokumentech uživatele: smlouvy, faktury, záruky, pojistky a jiné papíry. text = co se hledá
+- udalost: uživatel oznamuje schůzku, návštěvu, oslavu nebo jinou událost s konkrétním dnem, nebo ji chce zapsat do kalendáře
+- kalendar: uživatel se ptá na svůj vlastní program: co má který den, jestli má čas nebo volno
+- posta: uživatel se ptá na svou e-mailovou schránku: jestli mu někdo psal, co mu přišlo
 - nic: všechno ostatní: obecné otázky, povídání, internet, zprávy lidem, spouštění programů, psaní nového textu. Také když si nejsi jistý
 
 Příklady:
@@ -14,6 +17,11 @@ Příklady:
 „přelož větu kde je nádraží“ -> {"druh":"nic"}
 „oč v tom dopise jde“ -> {"druh":"vyklad"}
 „vymaluj mi loď v bouři“ -> {"druh":"obrazek","text":"loď v bouři"}
+„v sobotu večer jdeme k Novákům“ -> {"druh":"udalost"}
+„stíhám zítra odpoledne kadeřníka“ -> {"druh":"kalendar"}
+„ozvala se už ta účetní“ -> {"druh":"posta"}
+„kdy hraje sparta“ -> {"druh":"nic"}
+„včera jsem byl v kině“ -> {"druh":"nic"}
 „kdo maloval lekníny“ -> {"druh":"nic"}
 „co to tady po mně chce“ -> {"druh":"pohled"}
 „odsouhlas to tam“ -> {"druh":"okno"}

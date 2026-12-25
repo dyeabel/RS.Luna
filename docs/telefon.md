@@ -27,13 +27,14 @@ Telefon odeberete na stejné záložce. Přístup ztratí hned.
 ## Co telefon umí
 
 - Podržíte tlačítko a mluvíte, nebo píšete. Odpověď přijde textem a hlasem Luny.
+- Ťuknete a [povídáte si](#plynulý-rozhovor) bez dalšího ťukání.
 - Rozumí stejným povelům jako u počítače a vykonají se na počítači.
 - Dlouhou odpověď čte po větách, takže začne mluvit hned a nečeká, až se namluví celá.
 - Pošlete jí [fotku, soubor, text nebo odkaz](#fotky-soubory-text-a-odkazy).
 - Umí [otevřít odkaz, aplikaci nebo hudbu v telefonu](#otevírání-v-telefonu).
 - Nahoře pod ikonou seznamu je **Plán**: úkoly jde odškrtnout nebo připsat i s termínem
-  („zavolat účetní do pátku“), u návyků označit dnešek a zastavit měření času. Projekty jsou jen
-  k nahlédnutí. Vidět je to jen ve spojení s počítačem.
+  („zavolat účetní do pátku“), u návyků označit dnešek a zastavit měření času. Projekty a kalendář
+  na sedm dní jsou jen k nahlédnutí. Vidět je to jen ve spojení s počítačem.
 - Nad odpovědí je napsané, **kdo ji zpracoval**: místní model v počítači, Claude, nebo
   „bez modelu“ u pevných povelů. Při práci je to vidět i nahoře vedle stavu.
 - Ohlásí připomínky a časovače, i když je aplikace zavřená, počítač vypnutý nebo nejste doma.
@@ -41,6 +42,17 @@ Telefon odeberete na stejné záložce. Přístup ztratí hned.
 Odpověď zazní tam, odkud přišel povel. **Svolení platí jen tam, kde zazněla otázka:** „ano“
 z telefonu nepotvrdí, na co se Luna ptala u počítače, ani naopak. U příkazů telefon ukáže
 jejich přesné znění.
+
+### Plynulý rozhovor
+
+Na mikrofon jen **ťukněte** a mluvte. Konec věty Luna pozná podle dvou vteřin ticha, odpoví a hned
+zase poslouchá.
+
+- **Skončí**, když řeknete „to je vše“, „stačí“ nebo „dost“, deset vteřin mlčíte, ťuknete na
+  **Ukončit rozhovor** nebo z aplikace odejdete.
+- **Skočit do řeči** jí můžete ťuknutím na mikrofon. Hlasem ne, telefon by slyšel i ji.
+- Když už mluvíte, další ťuknutí větu hned odešle a na ticho nečeká.
+- Vypnete ho v nastavení aplikace. Ťuknutí pak nahrává jednu větu do dalšího ťuknutí.
 
 ### Fotky, soubory, text a odkazy
 
@@ -80,7 +92,7 @@ nemáte, otevře se web služby.
 ### Mluvit jedním ťuknutím
 
 V nastavení aplikace si přidejte **tlačítko na plochu** (kolečko s mikrofonem 1×1) nebo **dlaždici k rychlému nastavení**.
-Ťuknutí otevře Lunu a rovnou poslouchá. Konec věty pozná sama podle dvou vteřin ticha. Zamčený
+Ťuknutí otevře Lunu a rovnou začne [rozhovor](#plynulý-rozhovor). Zamčený
 telefon je potřeba nejdřív odemknout.
 
 ### Připomínky v telefonu
@@ -102,7 +114,7 @@ Luna pošle telefonu plán předem a budík si pak nastaví sám telefon. Přež
 Otevřete ho ozubeným kolem vpravo nahoře. Změny platí hned a zůstávají jen v telefonu.
 
 - **Vzhled:** tmavý, světlý nebo podle telefonu, čtyři barvy a velikost písma v rozhovoru.
-- **Hlas:** čtení odpovědí nahlas a rychlost řeči. Víc odpovědí se přečte
+- **Hlas:** plynulý rozhovor, čtení odpovědí nahlas a rychlost řeči. Víc odpovědí se přečte
   po sobě. Umlčíte je tím, že začnete mluvit nebo něco pošlete, případně reproduktorem nahoře.
 - **Připomínky:** ohlašování se zavřenou aplikací, potřebná povolení a nejbližší připomínka.
 - **Telefon:** vibrace, otevírání odkazů a hudby v telefonu a displej, který nezhasne, dokud je Luna otevřená.

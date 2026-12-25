@@ -493,6 +493,7 @@ pub struct Tools {
     pub tasks: Tasks,
     pub habits: Habits,
     pub agenda: Agenda,
+    pub proton: crate::proton::Proton,
     pub projects: Projects,
     pub tracking: Tracking,
     pub morning: Morning,
@@ -543,6 +544,7 @@ impl Tools {
             tasks: Tasks::open(db.clone())?,
             habits: Habits::open(db.clone())?,
             agenda: Agenda::open(db.clone())?,
+            proton: crate::proton::Proton::open(db.clone())?,
             projects: Projects::open(db.clone())?,
             tracking: Tracking::open(db.clone())?,
             morning: Morning::open(db.clone())?,
@@ -597,10 +599,10 @@ impl Tools {
         i64::from(self.db.store().get().kalendar_predem) * 60
     }
 
-    /// Přehled dne s událostmi z Protonu patří jen uživateli.
+    /// Přehled dne s událostmi z kalendáře patří jen uživateli.
     pub fn is_private(&self, action: &Action) -> bool {
         action.is_on_screen()
-            || matches!(action, Action::Today | Action::Morning) && self.agenda.has_foreign()
+            || matches!(action, Action::Today | Action::Morning) && !self.agenda.is_empty()
     }
 
     /// Co a kdy se bude ohlašovat, aby to telefon zvládl i bez spojení. V anonymním režimu

@@ -17,6 +17,7 @@ počítač**, Claude pomáhá jen s tím, na co místní model nestačí.
 | **Hlídání** | „řekni mi, až doběhne sestavení“ · „ozvi se, až se to stáhne“ |
 | **Den** | „co mě dnes čeká?“ · „zítra v osm mi připomeň zubaře“ · „přidej úkol zavolat účetní“ |
 | **Plán** | „přidej důležitý úkol poslat nabídku do pátku“ · „začni měřit čas na faktury“ · „jak jsem na tom s návyky?“ |
+| **Kalendář a pošta** | „co mám zítra v plánu?“ · „mám v pátek volno?“ · „přišlo mi něco důležitého?“ ([Proton](docs/pouzivani.md#proton-calendar-a-proton-mail)) |
 | **Rutiny** | „každý všední den v osm mi řekni počasí a úkoly“ |
 | **Paměť** | „zapamatuj si, že…“ · „co jsme včera řešili?“ · „zapni anonymní režim“ |
 | **Vývoj** | „co dělá main.rs v projektu Luna?“ · „navrhni mi aplikaci na výdaje“ |

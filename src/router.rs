@@ -45,6 +45,8 @@ const WEEK_PROMPT: &str = include_str!("../model/tyden.txt");
 pub const FACTS_PROMPT: &str = include_str!("../model/fakta.txt");
 pub const WISHES_PROMPT: &str = include_str!("../model/prani.txt");
 const APP_PROMPT: &str = include_str!("../model/jmeno.txt");
+const MAIL_PROMPT: &str = include_str!("../model/posta.txt");
+const IMPORTANT_PROMPT: &str = include_str!("../model/dulezite.txt");
 const SAME_PROMPT: &str = include_str!("../model/totez.txt");
 const STEPS_PROMPT: &str = include_str!("../model/kroky.txt");
 const STEPS_GRAMMAR: &str = include_str!("../model/kroky.gbnf");
@@ -111,7 +113,21 @@ pub enum Need {
     Pohled,
     Okno,
     Dokumenty(String),
+    /// Zapsat událost do kalendáře.
+    Udalost,
+    /// Říct, co v kalendáři je.
+    Kalendar,
+    Posta,
     Nic,
+}
+
+fn asks_to_remind(text: &str) -> bool {
+    let known = [
+        "pripom", "upozorn", "nezapom", "vzbud", "budik", "zavolej", "rekni", "ozvi",
+    ];
+    crate::matcher::normalize(text)
+        .iter()
+        .any(|w| known.iter().any(|k| w.starts_with(k)))
 }
 
 /// Kdo a jak větu vyřídí.
@@ -1154,6 +1170,14 @@ impl Router {
         };
         let choice = self.request(port, &sentence, limit).await?;
         let akce = choice.akce.clone();
+        // „V úterý ve dvě mám schůzku“ o připomenutí nežádá, patří do kalendáře.
+        if special
+            && akce == "pripominka"
+            && !asks_to_remind(text)
+            && self.kind(text).await == Need::Udalost
+        {
+            return Ok(Verdict::Special(Need::Udalost));
+        }
         let speaks = akce == "odpoved";
         let order = risky && !guard::is_question(text);
         let local = match akce.as_str() {
@@ -1286,6 +1310,33 @@ impl Router {
             return None;
         }
         self.write(WEEK_PROMPT, &sentences.join("\n"), 120).await
+    }
+
+    pub async fn sum_up_mail(&self, text: &str) -> Option<String> {
+        self.wake();
+        self.loaded().await;
+        let asked = format!("<zprava>\n{text}\n</zprava>");
+        self.write(MAIL_PROMPT, &asked, 250).await
+    }
+
+    /// Které položky seznamu jsou důležité. `None`, když model neodpověděl.
+    pub async fn important_mails(&self, list: &[String]) -> Option<Vec<usize>> {
+        let lines: Vec<String> = (1..).zip(list).map(|(n, l)| format!("{n}. {l}")).collect();
+        let grammar = r#"root ::= "NIC" | n ("," n)*
+n ::= [1-9] [0-9]?"#;
+        let picked = self
+            .pick_with(IMPORTANT_PROMPT, &lines.join("\n"), grammar)
+            .await;
+        let picked = picked.ok().flatten()?;
+        let numbers = picked
+            .split(',')
+            .filter_map(|n| n.trim().parse::<usize>().ok());
+        Some(
+            numbers
+                .filter(|n| *n <= list.len())
+                .map(|n| n - 1)
+                .collect(),
+        )
     }
 
     async fn write(&self, system: &str, asked: &str, most: u32) -> Option<String> {

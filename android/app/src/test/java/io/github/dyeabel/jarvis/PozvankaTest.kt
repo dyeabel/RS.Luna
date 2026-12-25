@@ -1,7 +1,9 @@
 package io.github.dyeabel.jarvis
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
 
@@ -74,6 +76,35 @@ class PozvankaTest {
         assertEquals(Odmlka.Stav.NIC, stav(70 to 0f))
         // Nad větrákem řeč pozná taky, i když uživatel spustí hned.
         assertEquals(Odmlka.Stav.DOMLUVENO, stav(10 to 0.65f, 2 to 0.35f, 10 to 0.65f, 20 to 0.35f))
+    }
+
+    @Test
+    fun rozhovorPokracujeAzPoOdpovedi() {
+        fun Hovor.cekej(kolik: Int, pracuje: Boolean = false, mluvi: Boolean = false) = (1..kolik).any { kus(pracuje, mluvi) }
+        val hovor = Hovor()
+        hovor.odeslano()
+        assertFalse(hovor.cekej(100))
+        assertTrue(hovor.prepsano(prazdne = false, rozlouceni = false))
+        assertFalse(hovor.cekej(200, pracuje = true))
+        hovor.odezva()
+        // Dokud Luna mluví, slyšel by mikrofon ji.
+        assertFalse(hovor.cekej(200, mluvi = true))
+        assertTrue(hovor.cekej(6))
+        // Odezva může předběhnout přepis.
+        hovor.odeslano()
+        hovor.odezva()
+        assertFalse(hovor.cekej(10))
+        hovor.prepsano(prazdne = false, rozlouceni = false)
+        assertTrue(hovor.cekej(6))
+        // Povel beze slov rozhovor nezastaví.
+        hovor.odeslano()
+        hovor.prepsano(prazdne = false, rozlouceni = false)
+        assertFalse(hovor.cekej(40))
+        assertTrue(hovor.cekej(10))
+        // Rozloučení a dvakrát za sebou jen hluk ho ukončí.
+        assertFalse(hovor.prepsano(prazdne = false, rozlouceni = true))
+        assertTrue(hovor.prepsano(prazdne = true, rozlouceni = false))
+        assertFalse(hovor.prepsano(prazdne = true, rozlouceni = false))
     }
 
     @Test

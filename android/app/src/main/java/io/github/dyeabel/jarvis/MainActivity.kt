@@ -91,6 +91,13 @@ class MainActivity : Obrazovka() {
     private var sledovani: Sledovani? = null
     private var nahravka: Nahravka? = null
     private var poznaKonec = false
+
+    /** Rozhovor, který po odpovědi sám pokračuje. */
+    private var hovor: Hovor? = null
+    private var pracuje = false
+
+    /** Kolik zpráv se ještě chystá nahlas. */
+    private var chystaSe = 0
     private var otazka: Otazka? = null
     private var naposledy = 0L
 
@@ -111,6 +118,7 @@ class MainActivity : Obrazovka() {
     private lateinit var mikrofon: LinearLayout
     private lateinit var mikrofonKruh: Reaktor
     private lateinit var mikrofonPopis: TextView
+    private lateinit var konecHovoru: View
     private var vstup: EditText? = null
     private lateinit var prilozeno: LinearLayout
 
@@ -149,13 +157,15 @@ class MainActivity : Obrazovka() {
         super.onResume()
         if (!mluvitHned) return
         mluvitHned = false
-        if (spojeni != null && nahravka == null) nahravej(sama = true)
+        if (spojeni == null || nahravka != null) return
+        nahravej(sama = true)
+        if (volby.hovor && nahravka != null) zacniHovor()
     }
 
     override fun onStop() {
         sledovani?.konec()
         sledovani = null
-        if (nahravka != null) domluveno(false)
+        ukonciHovor()
         ticho()
         super.onStop()
     }
@@ -225,6 +235,8 @@ class MainActivity : Obrazovka() {
         when (zprava.optString("typ")) {
             "stav" -> {
                 vepredu = true
+                pracuje = zprava.optString("stav") == "pracuji"
+                if (zprava.optString("stav") in listOf("hotovo", "chyba")) hovor?.odezva()
                 when (zprava.optString("stav")) {
                     "pracuji" -> {
                         val kdo = zprava.optString("kdo")
@@ -244,6 +256,7 @@ class MainActivity : Obrazovka() {
             "vyrizeno" -> if (id == otazka?.id) odlozOtazku()
             "otazka" -> {
                 val detail = zprava.takeUnless { it.isNull("detail") }?.optString("detail")
+                hovor?.odezva()
                 otazka = Otazka(id, text, detail, zprava.optBoolean("pevne")).also(::ukazOtazku)
                 zavibruj(karta)
                 // Než na otázku dojde řada, může ji uživatel vyřídit.
@@ -252,6 +265,7 @@ class MainActivity : Obrazovka() {
             "vy", "jarvis", "oznameni" -> if (id > naposledy) {
                 naposledy = id
                 val typ = zprava.optString("typ")
+                if (typ == "jarvis") hovor?.odezva()
                 val fotek = zprava.optInt("fotek")
                 val nahledy = if (fotek > 0) odeslane.removeFirstOrNull().orEmpty() else emptyList()
                 val soubory = zprava.optJSONArray("soubory")?.let { s -> List(s.length()) { s.optString(it) } }.orEmpty()
@@ -316,6 +330,7 @@ class MainActivity : Obrazovka() {
                         chyba is Odmitnuto -> ukazStav(chyba.message.orEmpty(), Ton.CHYBA)
                         else -> ukazStav("Neodesláno, Luna není v síti", Ton.CHYBA)
                     }
+                    if (hovor != null && vysledek.isFailure) ukonciHovor()
                 }
             }
         }
@@ -328,18 +343,24 @@ class MainActivity : Obrazovka() {
         val pres = spojeni ?: return
         if (!volby.nahlas || nahravka != null) return
         val umlceno = prehravac.umlceno
+        chystaSe++
         mluvi.execute {
-            // Další věty se stahují, zatímco první už hraje.
-            var veta = 0
-            var vet = 1
-            while (veta < vet && umlceno == prehravac.umlceno) {
-                // Hlas může být u počítače vypnutý. Text je na obrazovce tak jako tak.
-                val zvuk = runCatching { pres.zvuk(id, veta) }.getOrNull() ?: return@execute
-                vet = zvuk.vet
-                veta++
-                hlavni.post {
-                    if (umlceno == prehravac.umlceno && sledovani != null) prehravac.prehraj(zvuk.wav, plati)
-                }
+            stahni(pres, id, umlceno, plati)
+            hlavni.post { chystaSe-- }
+        }
+    }
+
+    private fun stahni(pres: Spojeni, id: Long, umlceno: Int, plati: () -> Boolean) {
+        // Další věty se stahují, zatímco první už hraje.
+        var veta = 0
+        var vet = 1
+        while (veta < vet && umlceno == prehravac.umlceno) {
+            // Hlas může být u počítače vypnutý. Text je na obrazovce tak jako tak.
+            val zvuk = runCatching { pres.zvuk(id, veta) }.getOrNull() ?: return
+            vet = zvuk.vet
+            veta++
+            hlavni.post {
+                if (umlceno == prehravac.umlceno && sledovani != null) prehravac.prehraj(zvuk.wav, plati)
             }
         }
     }
@@ -353,8 +374,10 @@ class MainActivity : Obrazovka() {
         }
         ticho()
         nahravka = try {
-            Nahravka()
+            Nahravka(if (hovor == null) 70 else 100)
         } catch (_: IllegalStateException) {
+            hovor = null
+            popisMikrofon()
             return ukazStav("Mikrofon používá jiná aplikace", Ton.CHYBA)
         }
         zavibruj(mikrofon, HapticFeedbackConstants.VIRTUAL_KEY)
@@ -370,7 +393,7 @@ class MainActivity : Obrazovka() {
                 Odmlka.Stav.POSLOUCHA -> hlidejKonec(ktera)
                 Odmlka.Stav.DOMLUVENO -> domluveno(true)
                 Odmlka.Stav.NIC -> {
-                    domluveno(false)
+                    ukonciHovor()
                     ukazStav("Nic jsem nezaslechla", Ton.KLID)
                 }
             }
@@ -381,12 +404,46 @@ class MainActivity : Obrazovka() {
     private fun vysvetliMikrofon() {
         dotaz(
             "Mikrofon pro mluvení s Lunou",
-            "Aplikace nahrává, jen když držíte tlačítko nebo jste ho ťuknutím zapnuli. " +
+            "Aplikace nahrává, jen když držíte tlačítko nebo jste ťuknutím začali rozhovor. " +
+                "Ten skončí sám, když chvíli nic neřeknete nebo aplikaci opustíte. " +
                 "Nahrávka jde šifrovaně rovnou do vašeho počítače, kde se přepíše na text a smaže. " +
                 "Nikomu dalšímu se neposílá.",
             "Pokračovat",
             "Teď ne",
         ) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }
+    }
+
+    /** Uživatel jen ťukl, místo aby tlačítko držel. Dál se poslouchá střídavě s odpověďmi. */
+    private fun zacniHovor() {
+        val novy = hovor == null
+        if (novy) hovor = Hovor()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (!poznaKonec) nahravka?.let(::hlidejKonec)
+        poznaKonec = true
+        popisMikrofon()
+        if (novy) hovor?.let(::pokracuj)
+    }
+
+    private fun pokracuj(ktery: Hovor) {
+        hlavni.postDelayed({
+            if (hovor !== ktery) return@postDelayed
+            val mluviLuna = prehravac.mluvi || chystaSe > 0
+            if (nahravka == null && ktery.kus(pracuje, mluviLuna)) nahravej(sama = true)
+            pokracuj(ktery)
+        }, 100)
+    }
+
+    /** Zahodí i to, co se právě nahrává. */
+    private fun ukonciHovor() {
+        hovor = null
+        if (!volby.nezhasinat) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (nahravka != null) domluveno(false) else popisMikrofon()
+    }
+
+    private fun prepsano(odpoved: JSONObject) {
+        val prazdne = odpoved.isNull("text")
+        if (prazdne) ukazStav("Nic jsem nezaslechla", Ton.KLID)
+        if (hovor?.prepsano(prazdne, odpoved.optBoolean("konec")) == false) ukonciHovor()
     }
 
     private fun domluveno(odeslat: Boolean) {
@@ -396,14 +453,14 @@ class MainActivity : Obrazovka() {
         prekresliPriZmene()
         if (!odeslat || wav == null) return
         ukazStav("Přepisuji", Ton.PRACUJE)
+        hovor?.odeslano()
         if (prilohy.isNotEmpty()) {
             return naPozadi({ it.posliNove("/prepis", wav, "audio/wav") }) { odpoved ->
-                if (odpoved.isNull("text")) ukazStav("Nic jsem nezaslechla", Ton.KLID) else odesli(odpoved.getString("text"))
+                if (!odpoved.isNull("text")) odesli(odpoved.getString("text"))
+                prepsano(odpoved)
             }
         }
-        naPozadi({ it.posli("/nahravka", wav, "audio/wav") }) { odpoved ->
-            if (odpoved.isNull("text")) ukazStav("Nic jsem nezaslechla", Ton.KLID)
-        }
+        naPozadi({ it.posli("/nahravka", wav, "audio/wav") }, ::prepsano)
     }
 
     // Párování
@@ -562,6 +619,14 @@ class MainActivity : Obrazovka() {
         } else {
             obsah.addView(mikrofon, sirka(4))
         }
+        konecHovoru = popisek("Ukončit rozhovor", 15f, barvy.zare).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(48)
+            isClickable = true
+            setOnClickListener { ukonciHovor() }
+        }
+        obsah.addView(konecHovoru, sirka(0))
+        popisMikrofon()
 
         if (zaznam.isEmpty()) napoveda() else zaznam.forEachIndexed { i, zprava -> bublina(zprava, zaznam.getOrNull(i - 1)) }
         otazka?.let(::ukazOtazku)
@@ -659,34 +724,43 @@ class MainActivity : Obrazovka() {
             }
         }
         setOnClickListener { if (nahravka == null) nahravej() else domluveno(true) }
-        var stisknuto = 0L
+        var nahravalo = false
         setOnTouchListener { _, dotek ->
             when (dotek.actionMasked) {
-                MotionEvent.ACTION_DOWN -> if (nahravka == null) {
-                    stisknuto = SystemClock.uptimeMillis()
-                    nahravej()
-                } else {
-                    stisknuto = 0
+                MotionEvent.ACTION_DOWN -> {
+                    nahravalo = nahravka != null
+                    if (!nahravalo) nahravej()
                 }
-                MotionEvent.ACTION_UP ->
-                    if (nahravka != null && SystemClock.uptimeMillis() - stisknuto > STISK_MS) domluveno(true)
+                MotionEvent.ACTION_UP -> {
+                    // Zapnutí mikrofonu chvíli trvá, rozhoduje čas dotyku a ne čas, kdy sem dojde.
+                    val drzel = dotek.eventTime - dotek.downTime > STISK_MS
+                    when {
+                        nahravka == null -> Unit
+                        nahravalo || drzel -> domluveno(true)
+                        volby.hovor -> zacniHovor()
+                    }
+                }
                 MotionEvent.ACTION_CANCEL -> if (nahravka != null) domluveno(false)
             }
             true
         }
-        popisMikrofon(this)
     }
 
-    private fun popisMikrofon(tlacitko: View = mikrofon) {
+    private fun popisMikrofon() {
+        // Před spárováním tlačítko není.
+        if (!::konecHovoru.isInitialized) return
         val posloucha = nahravka != null
         val popis = when {
+            !posloucha && hovor != null -> "Až odpovím, budu zase poslouchat"
+            !posloucha && volby.hovor -> "Podržte a mluvte, ťuknutím začnete rozhovor"
             !posloucha -> "Podržte a mluvte"
             poznaKonec -> "Poslouchám… konec věty poznám"
             else -> "Poslouchám… pusťte nebo ťukněte"
         }
         mikrofonPopis.text = popis
         mikrofonPopis.setTextColor(if (posloucha) barvy.pozor else barvy.tlumeny)
-        tlacitko.contentDescription = popis
+        mikrofon.contentDescription = popis
+        konecHovoru.visibility = viditelne(hovor != null)
         mikrofonKruh.stav = if (posloucha) Reaktor.Stav.POSLOUCHA else Reaktor.Stav.KLID
     }
 

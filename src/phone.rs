@@ -989,7 +989,8 @@ async fn recording(Paired(line): Paired, Shared(server): Shared<Server>, wav: By
             if let Some(text) = &text {
                 server.send(line, Order::Text(text.clone()));
             }
-            Json(json!({ "text": text })).into_response()
+            let end = text.as_deref().is_some_and(crate::wake::is_goodbye);
+            Json(json!({ "text": text, "konec": end })).into_response()
         }
         Err(refusal) => refusal,
     }

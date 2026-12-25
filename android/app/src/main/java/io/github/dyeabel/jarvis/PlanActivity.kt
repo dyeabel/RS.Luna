@@ -105,6 +105,7 @@ class PlanActivity : Obrazovka() {
         obsah.addView(pridani(vstup?.text ?: ""), sirka(10))
         val seznam = sloupec().apply { setPadding(0, 0, 0, dp(16)) }
         plan?.let {
+            kalendar(seznam, it.polozky("kalendar"))
             ukoly(seznam, it.polozky("ukoly"))
             navyky(seznam, it.polozky("navyky"))
             cas(seznam, it)
@@ -146,6 +147,26 @@ class PlanActivity : Obrazovka() {
         pole.setOnEditorActionListener { _, akce, _ -> (akce == EditorInfo.IME_ACTION_DONE).also { if (it) pridej() } }
         addView(pole, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         addView(ikona(R.drawable.plus, "Přidat úkol", barvy.zare) { pridej() })
+    }
+
+    private fun kalendar(kam: LinearLayout, vse: List<JSONObject>) {
+        if (vse.isEmpty()) return
+        skupina(kam, "Kalendář") {
+            vse.groupBy { it.optString("den") }.forEach { (den, udalosti) ->
+                addView(popisek(den, 13f, barvy.tlumeny), sirka(12))
+                udalosti.forEach {
+                    val misto = it.optString("misto").replace("\n", ", ")
+                    val nazev = it.optString("nazev") + if (misto.isEmpty()) "" else " ($misto)"
+                    addView(
+                        LinearLayout(context).apply {
+                            addView(popisek(nazev, 16f, barvy.text), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                            addView(popisek(it.optString("cas"), 14f, barvy.tlumeny).apply { setPadding(dp(12), 0, 0, 0) })
+                        },
+                        sirka(4),
+                    )
+                }
+            }
+        }
     }
 
     private fun ukoly(kam: LinearLayout, vse: List<JSONObject>) {

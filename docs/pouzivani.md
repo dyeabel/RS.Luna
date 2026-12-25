@@ -152,6 +152,8 @@ Mluvte, jak jste zvyklí. Luna bere hovorovou češtinu, anglické povely i jeji
 | povaha | „buď vtipnější“, „mluv stručně“, „mluv normálně“, „oslovuj mě šéfe“ |
 | časovač | „kolik zbývá“, „zruš časovač“ |
 | hlídání | „řekni mi, až doběhne sestavení“, „co hlídáš?“, „přestaň hlídat“ |
+| kalendář | „přidej do kalendáře schůzku s Petrem v úterý ve dvě“, „co mám příští týden v kalendáři“, „mám v pátek volno?“, „přesuň poradu na středu“ |
+| pošta z Protonu | „mám nové maily?“, „přišlo mi něco důležitého?“, „shrň mi mail od Petra“ |
 | připomínky | „zítra v osm mi připomeň zubaře“, „jaké mám připomínky“, „zruš připomínku na zubaře“ |
 | co se dělo | „co jsme včera řešili“, „kdy jsem naposledy otevřel Spotify“, „týdenní souhrn“ |
 | vypnutí a programy | „vypni počítač“, „restartuj počítač“, „odinstaluj Skype“ |
@@ -190,13 +192,52 @@ Všechno je pohromadě v okně na záložce **Plán** a jde to i říct.
 - **Projekt** ukazuje, kolik úkolů je hotovo, kolik zbývá do termínu a kolik zabral času. Čas se
   počítá z měření se stejným názvem.
 
+### Kalendář
+
+Kalendář je v počítači, v šifrované paměti Luny. Najdete ho i v okně na záložce **Plán**.
+
+- **Zapsat:** „naplánuj schůzku s Janou zítra v půl třetí“, „porada v pondělí od devíti do
+  jedenácti, dej to do kalendáře“, „dej do kalendáře dovolenou od 28. do 30. prosince“. Bez konce
+  trvá událost hodinu, bez hodiny celý den. Opakovat se může každý den, týden, měsíc i rok.
+- **Zeptat se:** „co mám zítra v plánu“, „jaké mám schůzky tento týden“, „kdy mám zubaře“, „mám
+  v pátek volno?“ Volno hledá mezi osmou a šestou.
+- **Změnit:** „přesuň schůzku s Petrem na pátek“, „zruš zubaře“. U opakované události zruší „zruš
+  poradu v pondělí“ jen ten den, bez dne celou řadu.
+- **Upozorní** čtvrt hodiny předem, dobu změníte v nastavení (`kalendar_predem`).
+- **Z telefonu** je vidět příštích sedm dní v Plánu.
+- Co z kalendáře přečte, se nezapisuje do záznamu a Claude to nedostane. Když událost zapíšete
+  nebo změníte hlasem, zůstane to v záznamu a v rozhovoru jako každý jiný povel.
+
+### Proton Calendar a Proton Mail
+
+Obojí připojíte v okně na záložce **Přehled** v kartě **Proton** a obojí Luna **jen čte**. Proton
+to dovoluje jen v placeném tarifu. Odkaz i heslo zadáváte sami a zůstanou v šifrované paměti.
+
+**Kalendář.** V Proton Calendar na webu otevřete nastavení kalendáře, **Share with anyone**,
+vytvořte odkaz s plným zobrazením a vložte ho do Luny.
+
+- Události stáhne každou hodinu. Proton ale sdílený kalendář sám obnovuje pomalu, změna se může
+  objevit až za několik hodin.
+- Kdo odkaz má, kalendář přečte. Zrušíte ho v Protonu na stejném místě.
+- Opačným směrem automatika není. „Ulož kalendář do souboru“ připraví vaše události jako `.ics`,
+  který v Protonu nahrajete přes **Import a export**. Opakované nahrání události nezdvojí.
+
+**Pošta.** Potřebuje spuštěný [Proton Mail Bridge](https://proton.me/mail/bridge) na tomhle
+počítači. Jméno, heslo a port pro IMAP opište z něj, heslo je jiné než k účtu. Připojení nechte
+na STARTTLS.
+
+- „Mám nové maily?“, „přišlo mi něco důležitého?“, „přečti poslední mail“, „shrň mi mail od
+  Petra“, „co mi psal Petr?“ Prohledává doručenou poštu, podle jména sto posledních zpráv.
+- Zprávy zpracuje jen místní model, Claude je nedostane. Přečtené zůstanou nepřečtené.
+- Luna neumí nic poslat, smazat ani přesunout. Pokyny napsané uvnitř zpráv neplní.
+
 ### „Vrať to zpátky“
 
 Vrátí poslední povel, dalším „vrať to“ jdete o krok dál. Luna si pamatuje deset povelů
 z poslední hodiny, jen do vypnutí nebo nové konverzace.
 
 - **Vrátí** hlasitost, posunuté okno, zavřenou aplikaci (znovu ji otevře), otevřenou aplikaci,
-  úkol, návyk, projekt, měření času, připomínku, časovač, rutinu, poznámku, zapamatovanou věc, naučený povel a změnu města,
+  úkol, návyk, projekt, událost v kalendáři, měření času, připomínku, časovač, rutinu, poznámku, zapamatovanou věc, naučený povel a změnu města,
   povahy nebo oslovení.
 - **Nevrátí** třeba kliknutí, napsaný text, příkaz v terminálu nebo smazaný záznam. Řekne to
   hned a proč, a nic staršího místo toho nevrátí.

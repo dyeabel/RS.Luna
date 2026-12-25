@@ -257,7 +257,7 @@ pub(super) fn agenda(text: &str, tools: &Tools, now: Now) -> Option<Local> {
             return None;
         };
         let known = known(&name) || (event && !name.is_empty());
-        return known.then(|| Local::Do(Action::Calendar(Ask::Move(name, slot))));
+        return known.then_some(Local::Do(Action::Calendar(Ask::Move(name, slot))));
     }
     // „Mám v pátek volno?“, „kdy mám zítra volno“
     if said(&["volno"]) && said(&["mam", "mame"]) && ["mam", "mame", "kdy", "kdi"].contains(&first)
@@ -307,7 +307,8 @@ pub(super) fn agenda(text: &str, tools: &Tools, now: Now) -> Option<Local> {
     let week = has(&["tid", "vikend"]);
     let today = Some(now.stamp().div_euclid(DAY));
     // Dnešek má vlastní přehled i s počasím a úkoly.
-    if asks && (calendar || event && (said(&["mam", "mame"]) || ["precti", "ukaz"].contains(&first)))
+    if asks
+        && (calendar || event && (said(&["mam", "mame"]) || ["precti", "ukaz"].contains(&first)))
         || first == "co" && plans && (week || day.is_some() && day != today)
         || first == "co"
             && said(&["me ceka", "nas ceka"])

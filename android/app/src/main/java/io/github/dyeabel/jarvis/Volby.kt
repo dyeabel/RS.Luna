@@ -11,6 +11,11 @@ class Volby(kde: Context) {
         get() = pamet.getBoolean("nahlas", true)
         set(v) = pamet.edit().putBoolean("nahlas", v).apply()
 
+    /** Ťuknutí na mikrofon začne rozhovor, který pokračuje sám. */
+    var hovor: Boolean
+        get() = pamet.getBoolean("hovor", true)
+        set(v) = pamet.edit().putBoolean("hovor", v).apply()
+
     /** Kolikrát rychleji než u počítače Luna v telefonu mluví. */
     var rychlost: Float
         get() = pamet.getFloat("rychlost", 1f)

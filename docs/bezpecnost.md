@@ -19,6 +19,7 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | text a obrázek ze schránky pro Clauda | zeptá se pokaždé |
 | fotka, soubor nebo text z telefonu pro Clauda | zeptá se pokaždé, pokud jste neřekli „zeptej se Clauda“ |
 | soubor z telefonu | na přání ho uloží do stažených se značkou „z internetu“ a otevře jen známé typy dokumentů |
+| pošta a kalendář z Protonu | jen čte, a jen místní model; Claude je nedostane, poslat ani smazat nejde nic |
 | obsah okna pro Clauda | zeptá se jednou za rozhovor a program; z prohlížeče jde i adresa a názvy všech záložek, otázka to řekne |
 | kliknutí na nákup, platbu, smazání | upozorní a čeká na slovo **„potvrzuji“** |
 | Enter na placení, nebo v poli na stránce, kde je tlačítko k placení | upozorní a čeká na slovo **„potvrzuji“**, ve vyhledávání ne |

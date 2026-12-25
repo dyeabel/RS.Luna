@@ -6,8 +6,10 @@ use eframe::egui::{TextureHandle, TextureOptions, pos2};
 
 use super::*;
 use crate::{
+    agenda::{Item, capital, day_words},
     clock::DAY,
     habits::{self, Habit},
+    local::Local,
     places,
     projects::{self, Board},
     tasks::{Category, Due, Filter, Priority, Task, today},
@@ -22,13 +24,14 @@ pub enum View {
     Habits,
     Projects,
     Time,
+    Agenda,
 }
 
 #[derive(Default)]
 pub struct Plan {
     pub view: View,
     /// Rozepsaný text, každá část má svůj.
-    text: [String; 4],
+    text: [String; 5],
     filter: Filter,
     /// Rozbalený úkol a rozepsaná změna.
     pub open: Option<i64>,
@@ -113,6 +116,7 @@ impl App {
         ui.horizontal(|ui| {
             for (view, name) in [
                 (View::Tasks, "Úkoly"),
+                (View::Agenda, "Kalendář"),
                 (View::Habits, "Návyky"),
                 (View::Projects, "Projekty"),
                 (View::Time, "Čas"),
@@ -140,13 +144,21 @@ impl App {
             View::Habits => ("Nový návyk, třeba „běhat třikrát týdně“", "Přidat"),
             View::Projects => ("Nový projekt, třeba „Web do konce března“", "Založit"),
             View::Time => ("Na čem budete pracovat?", "Měřit čas"),
+            View::Agenda => (
+                "Nová událost, třeba „schůzka s Petrem v úterý ve dvě“",
+                "Přidat",
+            ),
         };
         if let Some(text) = self.adding(ui, hint, button) {
+            if self.plan.view == View::Agenda {
+                self.new_event(&text);
+                return;
+            }
             self.act(match self.plan.view {
                 View::Tasks => Action::AddTask(text),
                 View::Habits => Action::Habit(habits::Ask::New(text)),
                 View::Projects => Action::Project(projects::Ask::New(text)),
-                View::Time => Action::Time(tracking::Ask::Start(text)),
+                View::Time | View::Agenda => Action::Time(tracking::Ask::Start(text)),
             });
         }
         if let Some((text, fine)) = &self.plan.told {
@@ -164,6 +176,7 @@ impl App {
                 View::Habits => self.habits(ui, now),
                 View::Projects => self.projects(ui, now),
                 View::Time => self.time(ui, now),
+                View::Agenda => self.agenda(ui, now),
             });
     }
 
@@ -485,6 +498,87 @@ impl App {
         }
         self.plan.sure = (!sure).then_some(id);
         sure
+    }
+
+    fn new_event(&mut self, text: &str) {
+        let said = format!("přidej do kalendáře {text}");
+        match crate::local::agenda::new_event(&said, Now::local()) {
+            Some(Local::Do(action)) => self.act(action),
+            Some(Local::AskWhen { question, .. }) => {
+                self.plan.told = Some((question.into(), false));
+                // Rozepsané nezmizí, stačí doplnit den.
+                self.plan.text[View::Agenda as usize] = text.into();
+            }
+            _ => {}
+        }
+    }
+
+    fn agenda(&mut self, ui: &mut Ui, now: Now) {
+        let day = today(now);
+        let list = self.parts.tools.agenda.on(day, day + 60);
+        if list.is_empty() {
+            ui.label(RichText::new("V příštích dvou měsících v kalendáři nic není.").color(DIM));
+        }
+        let mut days: Vec<(i64, Vec<&Item>)> = Vec::new();
+        for item in &list {
+            let at = item.day().max(day);
+            match days.last_mut() {
+                Some((d, items)) if *d == at => items.push(item),
+                _ => days.push((at, vec![item])),
+            }
+        }
+        for (at, items) in days {
+            card(ui, icons::WEEK, &capital(&day_words(at, now)), |ui| {
+                for item in items {
+                    self.event(ui, item);
+                }
+            });
+        }
+        if self.parts.tools.agenda.all().is_empty() {
+            return;
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.button("Uložit pro jiný kalendář (.ics)").clicked() {
+                self.act(Action::Calendar(crate::agenda::Ask::Export));
+            }
+            small(ui, "Události z Protonu v souboru nejsou.", DIM);
+        });
+    }
+
+    fn event(&mut self, ui: &mut Ui, item: &Item) {
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [96.0, 24.0],
+                egui::Label::new(RichText::new(item.hours()).color(DIM)),
+            );
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(item.title());
+                if !item.place.is_empty() {
+                    small(ui, item.place.replace('\n', ", "), DIM);
+                }
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if item.foreign {
+                    small(ui, "Proton", DIM);
+                    return;
+                }
+                let id = item.uid.split('@').next().and_then(|n| n.parse().ok());
+                let name = if item.repeats {
+                    "Smazat řadu"
+                } else {
+                    "Smazat"
+                };
+                if self.asked_twice(ui, id.unwrap_or(0), name) {
+                    let uid = item.uid.clone();
+                    self.by_hand(|t| {
+                        t.agenda.remove_id(&uid)?;
+                        Ok("Událost je smazaná. Zpátky ji vrátí „vrať to“.".into())
+                    });
+                }
+            });
+        });
     }
 
     fn habits(&mut self, ui: &mut Ui, now: Now) {

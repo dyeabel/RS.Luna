@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::{LONGEST_TEXT, Paired, Server, refuse};
 use crate::{
+    agenda::{capital, day_words},
     clock::Now,
     projects,
     tasks::{Filter, today},
@@ -62,7 +63,15 @@ pub fn overview(tools: &Tools, now: Now) -> Value {
     });
     let from = Range::Dnes.start(now);
     let times = tools.tracking.totals(from, now);
+    // Telefon nemusí vědět, odkud událost je, a měnit ji stejně neumí.
+    let events = tools.agenda.on(day, day + 6).into_iter().map(|e| {
+        json!({
+            "den": capital(&day_words(e.day().max(day), now)), "cas": e.hours(),
+            "nazev": e.title(), "misto": e.place,
+        })
+    });
     json!({
+        "kalendar": events.collect::<Vec<_>>(),
         "ukoly": tasks.collect::<Vec<_>>(),
         "navyky": habits.collect::<Vec<_>>(),
         "projekty": boards.collect::<Vec<_>>(),

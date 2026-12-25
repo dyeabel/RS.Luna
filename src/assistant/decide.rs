@@ -89,6 +89,14 @@ pub(super) async fn decide(
             _ => {}
         }
     }
+    if let Some(wish) = crate::mail::wanted(text) {
+        if tools.proton.login().is_some() {
+            let _ = events.send(Event::Working("Dívám se do pošty"));
+        }
+        if let Some(said) = crate::mail::answer(tools, router, &wish).await {
+            return Ok(vec![about_mail(said)]);
+        }
+    }
     if let Some(source) = sight::wanted(text) {
         return on_picture(router, tools, text, Some(source)).await;
     }
@@ -226,8 +234,29 @@ async fn special(
         }
         Need::Pohled => Some(on_picture(router, tools, text, Some(sight::Source::Window)).await),
         Need::Okno => Some(steps::work(router, tools, text, events).await),
+        // Bez dne to událost není, jen se o ní mluví.
+        Need::Udalost => {
+            let local = local::agenda::new_event(text, Now::local())?;
+            matches!(local, Local::Do(_)).then(|| Ok(vec![Event::Local(local)]))
+        }
+        Need::Kalendar => {
+            let local = local::agenda::read_days(text, tools, Now::local())?;
+            Some(Ok(vec![Event::Local(local)]))
+        }
+        Need::Posta => {
+            let wish = crate::mail::meant(text);
+            let _ = events.send(Event::Working("Dívám se do pošty"));
+            let said = crate::mail::answer(tools, router, &wish).await?;
+            Some(Ok(vec![about_mail(said)]))
+        }
         _ => None,
     }
+}
+
+/// Obsah pošty zůstává mezi Lunou a uživatelem.
+fn about_mail(said: String) -> Event {
+    let note = "(přečetla jsem uživateli poštu)".into();
+    Event::Local(Local::Private { said, note })
 }
 
 async fn in_documents(

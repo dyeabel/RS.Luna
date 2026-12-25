@@ -291,6 +291,7 @@ fn main() -> Result<()> {
                             || luna::sight::wanted(asked).is_some()
                             || luna::library::wanted(asked).is_some()
                             || luna::clipboard::job(asked, true).is_some()
+                            || luna::mail::wanted(asked).is_some()
                             || luna::steps::is_for(asked);
                         let whole = match kind {
                             luna::router::Need::Nic => None,

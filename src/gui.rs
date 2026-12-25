@@ -251,6 +251,15 @@ struct Slow {
     backup: Option<Result<String, String>>,
 }
 
+/// Rozepsané údaje k Protonu. Do nastavení nepatří, tam by zůstaly nešifrované.
+#[derive(Default)]
+struct ProtonDraft {
+    link: String,
+    user: String,
+    password: String,
+    port: String,
+}
+
 struct App {
     parts: Parts,
     shared: Arc<Shared>,
@@ -270,6 +279,7 @@ struct App {
     /// Je vidět záchranný klíč?
     key_shown: bool,
     told_hidden: bool,
+    proton: ProtonDraft,
     plan: planning::Plan,
 }
 
@@ -292,6 +302,7 @@ impl App {
             forgetting: None,
             key_shown: false,
             told_hidden: false,
+            proton: ProtonDraft::default(),
         }
     }
 
@@ -768,6 +779,16 @@ impl App {
                 },
             );
         });
+        card(ui, icons::WEEK, "Kalendář", |ui| {
+            row(
+                ui,
+                "Upozornit předem",
+                "Kolik minut před začátkem události. Nula upozornění vypne.",
+                |ui| {
+                    ui.add(Slider::new(&mut s.kalendar_predem, 0..=120).step_by(5.0));
+                },
+            );
+        });
         card(ui, icons::SHIELD, "Co smí", |ui| {
             toggle(
                 ui,
@@ -1222,6 +1243,7 @@ impl App {
                         }
                     }
                 });
+                self.proton(ui);
                 card(ui, icons::PHONE, "Telefon", |ui| {
                     let mut on = s.telefon;
                     if toggle(ui, &mut on, "Spojení v domácí síti", "") {
@@ -1239,6 +1261,95 @@ impl App {
                     }
                 });
             });
+    }
+
+    fn proton(&mut self, ui: &mut Ui) {
+        let tools = Arc::clone(&self.parts.tools);
+        let status = tools.proton.status();
+        card(ui, icons::LOCK, "Proton", |ui| {
+            let about = |ui: &mut Ui, text: &str| {
+                ui.label(RichText::new(text).color(DIM));
+            };
+            let field = |ui: &mut Ui, text: &mut String, hint: &str, secret: bool| {
+                ui.add(
+                    TextEdit::singleline(text)
+                        .hint_text(hint)
+                        .password(secret)
+                        .desired_width(f32::INFINITY),
+                );
+            };
+            ui.label("Kalendář");
+            if tools.proton.has_calendar() {
+                let said = match status.calendar.as_str() {
+                    "" => "Připojený",
+                    said => said,
+                };
+                row(ui, said, "Události z Protonu Luna jen čte.", |ui| {
+                    if ui.button("Odpojit").clicked() {
+                        let done = tools.proton.forget_calendar();
+                        self.report(done.and_then(|()| tools.agenda.set_foreign(Vec::new())));
+                    }
+                });
+            } else {
+                about(
+                    ui,
+                    "V Proton Calendar na webu otevřete nastavení kalendáře, Share with anyone, \
+                     vytvořte odkaz s plným zobrazením a vložte ho sem. Kdo odkaz má, kalendář \
+                     přečte, Luna ho drží jen v šifrované paměti.",
+                );
+                field(
+                    ui,
+                    &mut self.proton.link,
+                    "https://calendar.proton.me/…",
+                    true,
+                );
+                let ready = !self.proton.link.trim().is_empty();
+                if ui
+                    .add_enabled(ready, Button::new("Připojit kalendář"))
+                    .clicked()
+                {
+                    let link = std::mem::take(&mut self.proton.link);
+                    self.report(tools.proton.set_calendar(&link));
+                }
+            }
+            ui.add_space(8.0);
+            ui.label("Pošta");
+            if let Some(login) = tools.proton.login() {
+                let said = match status.mail.as_str() {
+                    "" => "Připojená",
+                    said => said,
+                };
+                row(ui, said, &login.jmeno, |ui| {
+                    if ui.button("Odpojit").clicked() {
+                        self.report(tools.proton.forget_mail());
+                    }
+                });
+                return;
+            }
+            about(
+                ui,
+                "Potřebuje spuštěný Proton Mail Bridge na tomhle počítači. Údaje pro IMAP opište \
+                 z něj, heslo je jiné než k vašemu účtu. Luna poštu jen čte a zpracuje ji místní \
+                 model, ke Claudovi nejde.",
+            );
+            field(
+                ui,
+                &mut self.proton.user,
+                "Uživatelské jméno z Bridge",
+                false,
+            );
+            field(ui, &mut self.proton.password, "Heslo z Bridge", true);
+            field(ui, &mut self.proton.port, "Port IMAP, obvykle 1143", false);
+            let ready = !self.proton.user.is_empty() && !self.proton.password.is_empty();
+            if ui
+                .add_enabled(ready, Button::new("Připojit poštu"))
+                .clicked()
+            {
+                let port = self.proton.port.trim().parse().unwrap_or(0);
+                let password = std::mem::take(&mut self.proton.password);
+                self.report(tools.proton.set_mail(&self.proton.user, &password, port));
+            }
+        });
     }
 
     fn report(&self, done: anyhow::Result<()>) {

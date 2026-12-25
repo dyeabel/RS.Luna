@@ -2,7 +2,7 @@
 
 Potřebuje běžící emulátor, `adb` a `openssl`. Snímky uloží do složky z prvního argumentu,
 druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, fronta, vety,
-mluvit, pripominky, restart, odebrani, prilohy, otevirani, format.
+mluvit, hovor, pripominky, restart, odebrani, prilohy, otevirani, format.
 """
 import atexit
 import base64
@@ -36,9 +36,16 @@ cislo = 1000
 vet, stary_luna = {}, set()
 plan = {"typ": "plan", "polozky": []}
 plati, neumi_prilohy, neumi_ukoly = True, False, False
+# Co Luna slyšela v další nahrávce. Prázdné = nic.
+slysela = []
 UKOL = {"den": None, "termin": "", "pozde": False, "dnes": False, "priorita": "bezna", "kategorie": "osobní", "projekt": None, "priloh": 0}
 ukoly = {
     "zprava": "",
+    "kalendar": [
+        {"den": "Dnes", "cas": "9:00–10:00", "nazev": "Porada", "misto": "Brno"},
+        {"den": "Dnes", "cas": "celý den", "nazev": "Štědrý den", "misto": ""},
+        {"den": "V pondělí 28. prosince", "cas": "14:00–15:00", "nazev": "Schůzka s Petrem", "misto": ""},
+    ],
     "ukoly": [
         UKOL | {"id": 1, "den": 20444, "text": "Zavolat účetní", "termin": "po termínu od 22. prosince", "pozde": True, "dnes": True,
                 "priorita": "vysoka", "kategorie": "finance", "projekt": "Daně"},
@@ -100,7 +107,10 @@ class Luna(http.server.BaseHTTPRequestHandler):
                 return self.zmen_ukoly(json.loads(telo))
             if self.path == "/prepis":
                 return self.odpovez(200, '{"text":"co tam píšou"}'.encode())
-            self.odpovez(200 if self.path == "/nahravka" else 202, b'{"text":null}' if self.path == "/nahravka" else b"")
+            if self.path == "/nahravka":
+                text = slysela.pop(0) if slysela else None
+                return self.odpovez(200, json.dumps({"text": text, "konec": text == "to je vše"}).encode())
+            self.odpovez(202)
 
     def do_GET(self):
         if not self.smi():
@@ -561,7 +571,6 @@ def mluvit():
     """Dlaždice i widget otevřou aplikaci a rovnou poslouchají."""
     sparuj()
     adb("shell", "pm", "grant", BALIK, "android.permission.RECORD_AUDIO")
-    nahravani = lambda: len(set(re.findall(rf"rec (?:start|update) riid:(\d+).*pack:{BALIK}", adb("shell", "dumpsys", "audio").decode("utf8", "replace"))))
     dlazdice = f"{BALIK}/.Dlazdice"
     adb("shell", "cmd", "statusbar", "add-tile", dlazdice)
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
@@ -601,6 +610,56 @@ def mluvit():
     adb("shell", "input", "tap", str((a + c) // 2), str((b + d) // 2))
     pockej(lambda: nahravani() > predtim, 10, "nahrávání z widgetu")
     print("OK widget", c - a, "×", d - b)
+
+
+def nahravani():
+    """Kolikrát už aplikace začala nahrávat. Obrazovka se při nahrávání hýbe a číst ji nejde."""
+    zvuk = adb("shell", "dumpsys", "audio").decode("utf8", "replace")
+    return len(set(re.findall(rf"rec (?:start|update) riid:(\d+).*pack:{BALIK}", zvuk)))
+
+
+def hovor():
+    """Po ťuknutí se poslouchá znovu i po každé odpovědi, dokud se uživatel nerozloučí."""
+    sparuj()
+    adb("shell", "pm", "grant", BALIK, "android.permission.RECORD_AUDIO")
+    slysela[:] = ["kolik je hodin", "to je vše"]
+    a, b, c, d = map(int, re.findall(r"\d+", najdi("Podržte a mluvte").get("bounds")))
+    mikrofon = ["shell", "input", "tap", str((a + c) // 2), str((b + d) // 2)]
+
+    def nahrava(co, popis):
+        predtim = nahravani()
+        co()
+        pockej(lambda: nahravani() > predtim, 10, popis)
+        time.sleep(1)
+
+    nahrava(lambda: adb(*mikrofon), "nahrávání po ťuknutí")
+    snimek("12-hovor")
+    # V emulátoru je ticho, konec věty nahradí druhé ťuknutí.
+    adb(*mikrofon)
+    dostal("/nahravka")
+    predtim = nahravani()
+    rekni("vy", text="Kolik je hodin?")
+    rekni("jarvis", text="Je 10:15.")
+    dostal("/zvuk/")
+    time.sleep(2)
+    snimek("12-hovor-odpoved")
+    assert nahravani() == predtim, "poslouchá, i když Luna mluví"
+    pockej(lambda: nahravani() > predtim, 10, "nahrávání po odpovědi")
+    print("OK po odpovědi poslouchá znovu")
+    time.sleep(1)
+    predtim = nahravani()
+    adb(*mikrofon)
+    dostal("/nahravka")
+    time.sleep(8)
+    assert nahravani() == predtim, "poslouchá i po rozloučení"
+    najdi("Podržte a mluvte", 5)
+    print("OK rozloučení rozhovor ukončí")
+    nahrava(lambda: adb(*mikrofon), "nový rozhovor")
+    predtim = nahravani()
+    najdi("Nic jsem nezaslechla", 25)
+    najdi("Podržte a mluvte", 5)
+    assert nahravani() == predtim and prislo.empty(), "ticho se neposílá"
+    print("OK ticho rozhovor ukončí")
 
 
 def restart():
@@ -782,8 +841,12 @@ def planovani():
     sparuj()
     najdi("Připojeno")
     tukni("Plán")
-    for text in ("Zavolat účetní", "důležité · po termínu", "Uklidit garáž", "Běhat", "Nový web", "hotovo 3 z 4"):
+    for text in ("Schůzka s Petrem", "Zavolat účetní", "důležité · po termínu", "Uklidit garáž", "Běhat"):
         najdi(text)
+    posun(900)
+    for text in ("Nový web", "hotovo 3 z 4"):
+        najdi(text)
+    posun(-900)
     snimek("20-plan")
     tukni("Splnit: Zavolat účetní")
     assert json.loads(dostal("/ukoly")) == {"hotovo": {"id": 1, "den": 20444}}
@@ -826,7 +889,7 @@ def odebrani():
 
 
 adb("install", "-r", APK)
-CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "format": format, "plan": planovani, "restart": restart, "odebrani": odebrani}
+CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "format": format, "plan": planovani, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

@@ -64,7 +64,7 @@ Google chce u aplikací odkaz na zásady soukromí. Pokud ho Play Console bude v
 interní test, vystavte někde veřejně tento text (repozitář je soukromý, odkaz do něj nestačí):
 
 > Aplikace Luna je ovladač k programu Luna ve vašem počítači. Text, zvuk, který nahrajete
-> podržením tlačítka, a fotky nebo soubory, které k němu sami přidáte, posílá šifrovaně jen do
+> podržením tlačítka nebo v rozhovoru, který ťuknutím začnete, a fotky nebo soubory, které k němu sami přidáte, posílá šifrovaně jen do
 > počítače, se kterým jste ji spárovali. Autorovi
 > ani nikomu dalšímu nic neposílá, neobsahuje reklamy ani měření. V telefonu je uložená
 > adresa počítače, přístupový klíč, nastavení a naplánované připomínky. Spojení a připomínky

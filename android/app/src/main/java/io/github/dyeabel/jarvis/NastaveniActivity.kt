@@ -131,6 +131,11 @@ class NastaveniActivity : Obrazovka() {
     }
 
     private fun zvuk(kam: LinearLayout) = sekce(kam, R.drawable.hlas, "Hlas") {
+        prepinac(
+            "Plynulý rozhovor",
+            "Po ťuknutí na mikrofon Luna poslouchá i po každé odpovědi. Skončí, když řeknete „to je vše“ nebo chvíli mlčíte.",
+            volby.hovor,
+        ) { volby.hovor = it }
         prepinac("Číst odpovědi nahlas", "Stejným hlasem, jaký má Luna u počítače.", volby.nahlas) { volby.nahlas = it }
         vyber("Rychlost řeči", listOf("0,8×" to 0.8f, "1×" to 1f, "1,2×" to 1.2f, "1,4×" to 1.4f), volby.rychlost) {
             volby.rychlost = it

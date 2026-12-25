@@ -1,6 +1,6 @@
 //! Místní kalendář. Vlastní události spravuje Luna, z Protonu je jen čte, viz [`crate::proton`].
 //!
-//! Obsah kalendáře zůstává v počítači: do záznamu a ke Claudovi jde jen poznámka, že se četl.
+//! Když uživatel kalendář čte, do záznamu a ke Claudovi jde jen poznámka, že se četl.
 
 use std::sync::Mutex;
 
@@ -252,10 +252,20 @@ pub struct Item {
     /// Z Protonu, takže ji Luna měnit nemůže.
     pub foreign: bool,
     pub uid: String,
+    pub repeats: bool,
 }
 
 impl Item {
-    fn day(&self) -> i64 {
+    /// „9:00–10:00“
+    pub fn hours(&self) -> String {
+        let time = |at| Now::from_stamp(at).time();
+        match self.all_day {
+            true => "celý den".into(),
+            false => format!("{}–{}", time(self.start), time(self.end)),
+        }
+    }
+
+    pub fn day(&self) -> i64 {
         self.start.div_euclid(DAY)
     }
 
@@ -317,6 +327,10 @@ impl Agenda {
         self.own.lock().unwrap().clone()
     }
 
+    pub fn is_empty(&self) -> bool {
+        !self.has_foreign() && self.own.lock().unwrap().is_empty()
+    }
+
     pub fn has_foreign(&self) -> bool {
         !self.foreign.lock().unwrap().is_empty()
     }
@@ -369,6 +383,7 @@ impl Agenda {
                     place: e.misto.clone(),
                     foreign,
                     uid: e.uid.clone(),
+                    repeats: e.opakovat.is_some(),
                 })
             })
             .collect();
@@ -719,7 +734,7 @@ fn time_words(event: &Event, now: Now) -> String {
     })
 }
 
-fn capital(text: &str) -> String {
+pub fn capital(text: &str) -> String {
     let mut chars = text.chars();
     chars
         .next()

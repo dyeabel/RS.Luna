@@ -523,8 +523,8 @@ mod tests {
     fn voices_differ() {
         let dir = PathBuf::from(std::env::var("LUNA_HLASY").unwrap());
         let mut model = Model::load(
-            Path::new("E:/Jarvis/hlas-uzivatele/wespeaker_en_voxceleb_resnet34_LM.onnx"),
-            Path::new("E:/Jarvis/hlasy/supertonic-3"),
+            Path::new("F:/Luna/hlas-uzivatele/wespeaker_en_voxceleb_resnet34_LM.onnx"),
+            Path::new("F:/Luna/hlasy/supertonic-3"),
         )
         .unwrap();
         let mut all = Vec::new();

@@ -2646,8 +2646,8 @@ mod tests {
         store
             .change(|s| {
                 s.poznat_hlas_model =
-                    "E:/Jarvis/hlas-uzivatele/wespeaker_en_voxceleb_resnet34_LM.onnx".into();
-                s.hlas_slozka = "E:/Jarvis/hlasy/supertonic-3".into();
+                    "F:/Luna/hlas-uzivatele/wespeaker_en_voxceleb_resnet34_LM.onnx".into();
+                s.hlas_slozka = "F:/Luna/hlasy/supertonic-3".into();
             })
             .unwrap();
         let ear = Ear::default();

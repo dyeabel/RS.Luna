@@ -59,6 +59,24 @@ const DEV_LOAD_TIMEOUT: Duration = Duration::from_secs(240);
 const WAIT_FOR_LOAD: Duration = Duration::from_secs(20);
 const CHOICE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Překlad celé stránky trvá.
+/// Přesně takhle znělo zadání při učení modelu na klikání, cíl se připíše na konec.
+const CLICK_PROMPT: &str = include_str!("../model/klik.txt");
+
+/// Místo z odpovědi modelu na klikání. Souřadnice má od 0 do 1000.
+fn point_of(answer: &str, picture: &crate::sight::Picture) -> Result<Option<(u32, u32)>> {
+    let answer: Value = serde_json::from_str(answer.trim())
+        .with_context(|| format!("nečekané místo „{answer}“"))?;
+    if answer["not_found"] == true {
+        return Ok(None);
+    }
+    let at = |name: &str, size: u32| {
+        let v = answer[name].as_u64().filter(|v| *v <= 1000);
+        let v = v.with_context(|| format!("nečekané místo „{answer}“"))? as u32;
+        anyhow::Ok((v * size / 1000).min(size - 1))
+    };
+    Ok(Some((at("x", picture.width)?, at("y", picture.height)?)))
+}
+
 const TEXT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Čtení dlouhé stránky trvá několik vteřin.
 const STEP_TIMEOUT: Duration = Duration::from_secs(25);
@@ -659,6 +677,66 @@ impl Router {
             all.push(text.unwrap_or_default().trim().to_string());
         }
         Ok(Some(all.join("\n\n")))
+    }
+
+    /// Je nastavený model na klikání podle snímku?
+    pub fn can_locate(&self) -> bool {
+        let settings = self.0.store.get();
+        !settings.klikani_model.is_empty() && !settings.klikani_obraz.is_empty()
+    }
+
+    /// Najde na snímku místo, na které se má kliknout. `None`, když tam není nebo model
+    /// na klikání není nastavený.
+    pub async fn locate(
+        &self,
+        picture: &crate::sight::Picture,
+        what: &str,
+    ) -> Result<Option<(u32, u32)>> {
+        if !self.can_locate() {
+            return Ok(None);
+        }
+        let settings = self.0.store.get();
+        let (model, eye) = (&settings.klikani_model, &settings.klikani_obraz);
+        for path in [&settings.mistni_model_server, model, eye] {
+            ensure!(Path::new(path).is_file(), "soubor {path} neexistuje");
+        }
+        let _card = self.lend_card().await?;
+        let (mut command, port) = llama(&settings.mistni_model_server, model)?;
+        command
+            .args(["--mmproj", eye, "-ngl", "all", "-c", "12288", "-np", "1"])
+            .args(["--offline", "--cache-ram", "0", "--jinja"])
+            .args(["--reasoning-budget", "0", "--image-max-tokens", "4096"])
+            .env("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1");
+        let _server = self.helper(command, port).await?;
+        let Some(at) = self.find_in(port, picture, what).await? else {
+            return Ok(None);
+        };
+        // Zblízka je drobná ikona vidět líp. Když ji tam model nenajde, platí první pohled.
+        let (near, from) = crate::sight::closer(picture, at)?;
+        let again = self.find_in(port, &near, what).await?;
+        Ok(Some(again.map_or(at, |(x, y)| (from.0 + x, from.1 + y))))
+    }
+
+    async fn find_in(
+        &self,
+        port: u16,
+        picture: &crate::sight::Picture,
+        what: &str,
+    ) -> Result<Option<(u32, u32)>> {
+        let body = json!({
+            "messages": [{ "role": "user", "content": [
+                { "type": "image_url", "image_url": { "url": picture.url() } },
+                { "type": "text", "text": format!("{CLICK_PROMPT}{what}") },
+            ]}],
+            "temperature": 0,
+            "max_tokens": 64,
+            "chat_template_kwargs": { "enable_thinking": false },
+        });
+        let url = format!("http://127.0.0.1:{port}/v1/chat/completions");
+        let answer = self.0.http.post(url).timeout(TEXT_TIMEOUT).json(&body);
+        let answer: Value = answer.send().await?.error_for_status()?.json().await?;
+        let text = answer["choices"][0]["message"]["content"].as_str();
+        point_of(text.unwrap_or_default(), picture)
     }
 
     /// Přání na obrázek anglicky, tak mu model na obrázky rozumí nejlíp. Bez místního modelu
@@ -1749,6 +1827,21 @@ pub mod tests {
             );
         }
         router.stop();
+    }
+
+    #[test]
+    fn place_is_read_from_the_answer() {
+        let picture = crate::sight::Picture {
+            png: Vec::new(),
+            width: 2000,
+            height: 500,
+        };
+        let at = |answer| point_of(answer, &picture).ok();
+        assert_eq!(at(r#"{"x": 500, "y": 100}"#), Some(Some((1000, 50))));
+        assert_eq!(at(r#"{"x": 1000, "y": 1000}"#), Some(Some((1999, 499))));
+        assert_eq!(at(r#"{"not_found": true}"#), Some(None));
+        assert_eq!(at(r#"{"x": 5000, "y": 1}"#), None);
+        assert_eq!(at("nevím"), None);
     }
 
     #[test]

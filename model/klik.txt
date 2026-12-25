@@ -1,0 +1,4 @@
+Localize an element on the GUI image according to the provided target and output a click position.
+ * You must output a valid JSON following the format: {'anyOf': [{'properties': {'x': {'type': 'integer'}, 'y': {'type': 'integer'}}, 'required': ['x', 'y'], 'type': 'object'}, {'properties': {'not_found': {'const': True, 'type': 'boolean'}}, 'required': ['not_found'], 'type': 'object'}]}
+ * If the target is not visible on the screen, output {"not_found": true} instead.
+ Your target is:

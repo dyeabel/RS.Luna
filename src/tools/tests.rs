@@ -228,6 +228,9 @@ impl Device for Fake {
     fn click_at(&self, _: isize, at: (i32, i32), double: bool) -> Result<()> {
         self.log(format!("click at {at:?} {double}"))
     }
+    fn point(&self, _: isize, at: (i32, i32)) -> Result<()> {
+        self.log(format!("point {at:?}"))
+    }
     fn focused(&self) -> Result<Element> {
         self.3.lock().unwrap().clone().context("nic")
     }

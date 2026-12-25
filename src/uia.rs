@@ -743,6 +743,18 @@ fn press_mouse(window: isize, at: (i32, i32), double: bool) -> Result<()> {
     Ok(())
 }
 
+/// Ukáže myší místo v okně vepředu.
+pub fn point(window: isize, at: (i32, i32)) -> Result<()> {
+    ensure!(front()?.0 == window, "vepředu je mezitím jiné okno");
+    ensure!(belongs(window, at), "to místo zakrývá jiné okno");
+    // SAFETY: jen posune kurzor.
+    ensure!(
+        unsafe { SetCursorPos(at.0, at.1) } != 0,
+        "myš nejde posunout"
+    );
+    Ok(())
+}
+
 /// Klikne na místo na obrazovce, které patří danému oknu.
 pub fn click_at(window: isize, at: (i32, i32), double: bool) -> Result<()> {
     automation()?;

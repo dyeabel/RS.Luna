@@ -89,6 +89,7 @@ Každý je zvlášť a bez něj Luna funguje dál. Běžný model jim na chvíli
 |---|---|---|---|
 | Čtení skenů | `cteni_model`, `cteni_obraz` | GLM-OCR Q8 a jeho `mmproj` | 1,4 GB |
 | Hledání v dokumentech | `hledani_model`, `dokumenty_slozka` | EmbeddingGemma 2 Q8 | 0,3 GB |
+| Klikání podle snímku | `klikani_model`, `klikani_obraz` | Deixis 4B Q8 a jeho `mmproj` | 5,2 GB |
 | Překlady | `preklad_model` | Hy-MT3 7B Q4 | 5,1 GB |
 | Kreslení | `obrazky_program` (`sd-cli.exe` ze stable-diffusion.cpp), `obrazky_slozka` | Z-Image-Turbo Q8, Qwen3-4B a `ae.safetensors` v jedné složce | 9,4 GB |
 
@@ -97,6 +98,17 @@ Každý je zvlášť a bez něj Luna funguje dál. Běžný model jim na chvíli
 Na třech českých skenech měl GLM-OCR nejvýš 1 % chybných znaků a všechna čísla správně, Gemma 12B
 do 6 % a tři čísla špatně. Hledání dalo správný dokument na první místo u 21 otázek z 24 a mezi
 první tři vždy.
+
+Klikání jsme měřili na českých pokynech ke dvěma nakresleným oknům (mapa a plátno), ke 40 snímkům
+složitých programů (Blender, Photoshop, AutoCAD…) a k 20 věcem, které na snímku nebyly:
+
+| Model | Mapa a plátno | Složité programy | Správně odmítl |
+|---|---|---|---|
+| Deixis 4B, druhý pohled zblízka | 19 z 23 | 22 z 40 | 12 z 20 |
+| Holo 3.1 4B, jeden pohled | 19 z 23 | 18 z 40 | 5 z 20 |
+| Gemma 4 12B, podrobný obrázek | 17 z 23 | 5 z 40 | 20 z 20, ale 11 s na otázku |
+
+Plete se tedy dost na to, aby se před kliknutím pokaždé zeptala.
 
 ## Hlas
 

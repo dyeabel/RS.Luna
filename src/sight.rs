@@ -11,6 +11,10 @@ use crate::{guard, matcher::normalize};
 
 /// Delší strana obrázku pro model. Větší by si zmenšil sám.
 pub const LONGEST: u32 = 1568;
+/// Totéž pro hledání místa na kliknutí. Drobné ikony by na menším snímku zanikly.
+pub const FINE: u32 = 2560;
+/// Jakou část strany okna ukáže pohled zblízka.
+const CLOSER: f64 = 2.5;
 
 /// Odkud obrázek vzít.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,17 +77,23 @@ impl Shot {
 pub enum Frame {
     Screen,
     Window,
+    /// Okno podrobně, na hledání místa ke kliknutí.
+    Fine,
     /// Jen to, co smí vidět Claude: z prohlížeče stránka a nikdy jiné okno přes ni.
     ForClaude,
 }
 
 /// Zmenší obrázek průměrem okolních bodů a uloží ho jako PNG. Vstup je RGBA.
 pub fn encode(pixels: &[u8], width: u32, height: u32) -> Result<(Picture, f64)> {
+    encode_to(pixels, width, height, LONGEST)
+}
+
+fn encode_to(pixels: &[u8], width: u32, height: u32, longest: u32) -> Result<(Picture, f64)> {
     ensure!(
         width > 0 && height > 0 && pixels.len() == (width as usize) * (height as usize) * 4,
         "obrázek je prázdný nebo poškozený"
     );
-    let scale = (f64::from(width.max(height)) / f64::from(LONGEST)).max(1.0);
+    let scale = (f64::from(width.max(height)) / f64::from(longest)).max(1.0);
     let small = |v: u32| ((f64::from(v) / scale).round() as u32).max(1);
     let (w, h) = (small(width), small(height));
     let mut map = Pixmap::new(w, h).ok_or_else(|| anyhow::anyhow!("obrázek je moc velký"))?;
@@ -114,6 +124,34 @@ pub fn encode(pixels: &[u8], width: u32, height: u32) -> Result<(Picture, f64)> 
         height: h,
     };
     Ok((picture, scale))
+}
+
+/// Snímek uložený v PNG, beze změny velikosti.
+pub fn open(png: &[u8]) -> Result<Picture> {
+    let map = Pixmap::decode_png(png)?;
+    Ok(Picture {
+        png: png.to_vec(),
+        width: map.width(),
+        height: map.height(),
+    })
+}
+
+/// Okolí místa zblízka a kde jeho levý horní roh v obrázku leží.
+pub fn closer(picture: &Picture, (x, y): (u32, u32)) -> Result<(Picture, (u32, u32))> {
+    let map = Pixmap::decode_png(&picture.png)?;
+    let size = |all: u32| ((f64::from(all) / CLOSER) as u32).max(1);
+    let (width, height) = (size(map.width()), size(map.height()));
+    let from = |v: u32, size: u32, all: u32| v.saturating_sub(size / 2).min(all - size);
+    let (left, top) = (from(x, width, map.width()), from(y, height, map.height()));
+    let area = tiny_skia::IntRect::from_xywh(left as i32, top as i32, width, height);
+    let part = area.and_then(|area| map.clone_rect(area));
+    let part = part.ok_or_else(|| anyhow::anyhow!("výřez je mimo obrázek"))?;
+    let picture = Picture {
+        png: part.encode_png()?,
+        width,
+        height,
+    };
+    Ok((picture, (left, top)))
 }
 
 /// Obrázek v podobě, ve které ho bere místní model.
@@ -393,7 +431,7 @@ mod win {
         },
     };
 
-    use super::{Frame, LONGEST, Picture, Shot, encode};
+    use super::{FINE, Frame, LONGEST, Picture, Shot, encode, encode_to};
 
     const CF_BITMAP: u32 = 2;
 
@@ -401,12 +439,13 @@ mod win {
         aware();
         let (window, app) = crate::uia::front()?;
         if frame == Frame::Screen {
-            return shoot(monitor_of(window)?, window, app);
+            return shoot(monitor_of(window)?, window, app, LONGEST);
         }
         let claude = frame == Frame::ForClaude;
         crate::screen::check_app(&app, claude)?;
         let area = area_of(window)?;
-        let shot = shoot(area, window, app)?;
+        let longest = if frame == Frame::Fine { FINE } else { LONGEST };
+        let shot = shoot(area, window, app, longest)?;
         if claude {
             // Přes okno může ležet oznámení nebo jiné okno, které uživatel ukázat nechtěl.
             for y in (area.top + 12..area.bottom - 12).step_by(32) {
@@ -469,7 +508,7 @@ mod win {
         }
     }
 
-    fn shoot(area: RECT, window: isize, app: String) -> Result<Shot> {
+    fn shoot(area: RECT, window: isize, app: String, longest: u32) -> Result<Shot> {
         let (width, height) = (area.right - area.left, area.bottom - area.top);
         ensure!(width > 0 && height > 0, "okno není na obrazovce vidět");
         // SAFETY: všechno, co se vytvoří, se zase uvolní, a chyby se kontrolují až potom.
@@ -495,7 +534,7 @@ mod win {
             pixels.chunks(4).any(|p| &p[..3] != first),
             "okno se nenechá vyfotit, snímek je prázdný"
         );
-        let (picture, scale) = encode(&pixels, width as u32, height as u32)?;
+        let (picture, scale) = encode_to(&pixels, width as u32, height as u32, longest)?;
         Ok(Shot {
             picture,
             window,
@@ -678,6 +717,11 @@ mod tests {
         assert_eq!(shot.place(100, 10).unwrap(), (101, 61));
         assert!(shot.place(1568, 0).is_err());
         assert!(encode(&[0; 7], 2, 1).is_err());
+        // Zblízka u pravého okraje zůstane výřez uvnitř a barva na svém místě.
+        let (part, from) = closer(&shot.picture, (1560, 0)).unwrap();
+        assert_eq!((part.width, part.height, from), (627, 20, (941, 0)));
+        let part = Pixmap::decode_png(&part.png).unwrap();
+        assert_eq!(part.pixel(0, 0).unwrap().blue(), 255);
     }
 
     #[test]

@@ -22,6 +22,7 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | obsah okna pro Clauda | zeptá se jednou za rozhovor a program; z prohlížeče jde i adresa a názvy všech záložek, otázka to řekne |
 | kliknutí na nákup, platbu, smazání | upozorní a čeká na slovo **„potvrzuji“** |
 | Enter na placení, nebo v poli na stránce, kde je tlačítko k placení | upozorní a čeká na slovo **„potvrzuji“**, ve vyhledávání ne |
+| místní model klikne podle snímku | ukáže místo myší a pokaždé se zeptá, u nákupu nebo mazání čeká na slovo **„potvrzuji“** |
 | Claude klikne podle snímku na místo, které okno nepopisuje | zeptá se jednou za rozhovor a program |
 | kliknutí na odeslání, souhlas, přihlášení | Claude se zeptá; když tlačítko celým jménem řeknete vy, klikne hned |
 | psaní do stránky | Claude se zeptá, kromě hledání slov, která jste sám řekl |

@@ -25,7 +25,11 @@ Do prohlížeče není potřeba žádný doplněk.
   vám to. Drcnutí do stolu nepočítá a při otázce na svolení si můžete dělat, co chcete.
   Vypnout to jde v okně Luny v části Co smí. Vyzkoušeno s myší, s touchpadem ne.
 - **Svolení** je potřeba na nákup, odeslání, mazání a na text, který jste neřekli vy.
-- **Hry, mapy a plátna** (Figma) čtečka nepopisuje, tam Claude kliká podle snímku.
+- **Mapy a plátna** (Figma) čtečka nepopisuje. „Klikni na žlutý trojúhelník“ tam najde na
+  snímku [malý místní model](instalace.md#modely-na-dokumenty-skeny-a-obrázky): Luna na místo
+  najede myší, zeptá se „Mám kliknout sem?“ a klikne až po „ano“. Trvá to 6 až 9 s a snímek
+  počítač neopustí. Když to nenajde, zeptá se, jestli smí okno ukázat Claudovi.
+- **Víc kroků na plátně a hry:** podle snímku kliká jen Claude.
 - **Neumí:** okna spuštěná jako správce.
 
 ## Pohled na obrazovku a obrázky

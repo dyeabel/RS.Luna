@@ -281,6 +281,17 @@ fn main() -> Result<()> {
                         );
                         continue;
                     }
+                    // „klik: C:\\okno.png | co“ ukáže, kam by se podle snímku kliklo.
+                    if let Some((file, what)) = line
+                        .strip_prefix("klik: ")
+                        .and_then(|l| l.split_once(" | "))
+                    {
+                        let start = std::time::Instant::now();
+                        let picture = luna::sight::open(&std::fs::read(file)?)?;
+                        let at = router.locate(&picture, what).await?;
+                        println!("{line}\t{:.1?}\t{at:?}", start.elapsed());
+                        continue;
+                    }
                     // „preloz: povel | text“ přeloží modelem na překlady.
                     if let Some((order, text)) = line
                         .strip_prefix("preloz: ")

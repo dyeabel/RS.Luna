@@ -143,6 +143,8 @@ pub struct Settings {
     pub vyvoj_claude_model: String,
     pub cteni_model: String,
     pub cteni_obraz: String,
+    pub klikani_model: String,
+    pub klikani_obraz: String,
     pub preklad_model: String,
     pub hledani_model: String,
     pub dokumenty_slozka: String,
@@ -210,6 +212,8 @@ impl Default for Settings {
             vyvoj_claude_model: "opus".into(),
             cteni_model: String::new(),
             cteni_obraz: String::new(),
+            klikani_model: String::new(),
+            klikani_obraz: String::new(),
             preklad_model: String::new(),
             hledani_model: String::new(),
             dokumenty_slozka: String::new(),
@@ -408,6 +412,10 @@ vyvoj_claude_model = {}
 # Model na čtení skenů a fotek papírů (.gguf) a jeho doplněk (mmproj-….gguf), prázdné = čte běžný
 cteni_model = {}
 cteni_obraz = {}
+# Model, který najde místo na snímku tam, kde Windows nic neprozradí (mapy, plátna), a jeho
+# doplněk (mmproj-….gguf), prázdné = podle snímku kliká jen Claude
+klikani_model = {}
+klikani_obraz = {}
 # Model na překlady (.gguf), prázdné = překládá běžný
 preklad_model = {}
 # Hledání v dokumentech podle smyslu: model na otisky textu (.gguf) a složka, prázdné = bez něj
@@ -487,6 +495,8 @@ pst_sirsi = {}
             text(&self.vyvoj_claude_model),
             text(&self.cteni_model),
             text(&self.cteni_obraz),
+            text(&self.klikani_model),
+            text(&self.klikani_obraz),
             text(&self.preklad_model),
             text(&self.hledani_model),
             text(&self.dokumenty_slozka),

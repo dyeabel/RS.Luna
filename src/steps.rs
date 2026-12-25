@@ -10,11 +10,12 @@ use crate::{
     brain::{CONFIRM_TIMEOUT, Event},
     guard,
     hands::{self, Hands},
-    local::Local,
+    local::{self, Local},
     matcher::normalize,
     policy::Rule,
     router::Router,
-    screen::{self, PAGE_FOR_LOCAL, View},
+    screen::{self, Kind, PAGE_FOR_LOCAL, Part, View},
+    sight::Shot,
     tools::{Action, PageKey, Tabs, Target, Tools, Which},
 };
 
@@ -128,6 +129,96 @@ fn describe(step: &Step, view: &View) -> String {
     }
 }
 
+/// Zeptá se uživatele a počká na odpověď.
+async fn agreed(
+    events: &mpsc::UnboundedSender<Event>,
+    question: &str,
+    note: String,
+    firm: bool,
+) -> bool {
+    let (answer, reply) = oneshot::channel();
+    let _ = events.send(Event::Confirm {
+        shown: question.into(),
+        question: question.into(),
+        note,
+        detail: None,
+        firm,
+        answer,
+    });
+    matches!(
+        tokio::time::timeout(CONFIRM_TIMEOUT, reply).await,
+        Ok(Ok(true))
+    )
+}
+
+/// Umí okno samo říct, co v něm je? Mapa nebo plátno popíše nanejvýš pár tlačítek kolem.
+fn is_blind(view: &View) -> bool {
+    let named = |e: &&screen::Element| {
+        e.part == Part::Page && e.visible && !matches!(e.kind, Kind::Text) && !e.name.is_empty()
+    };
+    view.elements.iter().filter(named).count() < 4
+}
+
+/// Najde místo na snímku okna, ukáže na něj myší a klikne, až když uživatel souhlasí.
+async fn by_sight(
+    router: &Router,
+    tools: &Arc<Tools>,
+    what: &str,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Vec<Event>, &'static str> {
+    const FAILED: &str = "místo na snímku se nepodařilo najít";
+    let _ = events.send(Event::Working("Hledám to na snímku"));
+    let device = Arc::clone(tools);
+    let shot = tokio::task::spawn_blocking(move || device.shoot_for_local()).await;
+    let shot = shot.map_err(|_| FAILED)?.map_err(|e| {
+        crate::problem!("snímek okna: {e:#}");
+        FAILED
+    })?;
+    let found = router.locate(&shot.picture, what).await.map_err(|e| {
+        crate::problem!("hledání na snímku: {e:#}");
+        FAILED
+    })?;
+    let Some((x, y)) = found else {
+        return Err("na snímku to místní model nevidí");
+    };
+    let at = shot.place(x, y).map_err(|_| FAILED)?;
+    point_and_click(tools, shot, at, what, events).await
+}
+
+async fn point_and_click(
+    tools: &Arc<Tools>,
+    shot: Shot,
+    at: (i32, i32),
+    what: &str,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Vec<Event>, &'static str> {
+    let say = |said: String| {
+        let note = "(klikala jsem v okně uživatele)".into();
+        Ok(vec![Event::Local(Local::Private { said, note })])
+    };
+    let (device, seen, named) = (Arc::clone(tools), shot.clone(), what.to_string());
+    let rule = tokio::task::spawn_blocking(move || device.point(&seen, at, &named)).await;
+    match rule.map_err(|_| "krok v okně selhal")? {
+        Err(e) => return say(format!("Nejde to: {e:#}.")),
+        Ok(Rule::Allow) => {}
+        Ok(rule @ (Rule::Ask(_) | Rule::Firm(_))) => {
+            let firm = matches!(rule, Rule::Firm(_));
+            let (Rule::Ask(question) | Rule::Firm(question)) = rule else {
+                unreachable!()
+            };
+            if !agreed(events, &question, "práce v okně".into(), firm).await {
+                return Ok(vec![Event::Local(Local::Silence)]);
+            }
+        }
+    }
+    let device = Arc::clone(tools);
+    let clicked = tokio::task::spawn_blocking(move || device.click_pointed(&shot, at)).await;
+    match clicked.map_err(|_| "krok v okně selhal")? {
+        Ok(()) => say("Hotovo.".into()),
+        Err(e) => say(format!("Nejde to: {e:#}.")),
+    }
+}
+
 /// Splní přání v okně vepředu. `Err` je důvod, proč ho předat Claudovi.
 pub async fn work(
     router: &Router,
@@ -157,6 +248,13 @@ pub async fn work(
         Ok(Err(e)) => return say(format!("Nejde to: {e:#}.")),
         Err(_) => return Err("okno se nepodařilo přečíst"),
     };
+    // Jedno kliknutí jde najít i na snímku, když okno samo nic neprozradí.
+    let target = local::click_target(asked).filter(|_| router.can_locate());
+    if let Some(what) = &target
+        && is_blind(&view)
+    {
+        return by_sight(router, tools, what, events).await;
+    }
     let hands = Hands::watch(tools.db.store().get().prevzeti_ovladani);
     let mut done: Vec<String> = Vec::new();
     let mut last: Option<(Step, String)> = None;
@@ -182,6 +280,12 @@ pub async fn work(
                 _ => Err("místní model se v okně zasekl"),
             };
         }
+        if step.krok == "claude"
+            && done.is_empty()
+            && let Some(what) = &target
+        {
+            return by_sight(router, tools, what, events).await;
+        }
         let action = action(&step, &view, asked)?;
         let (judge, judged, said) = (Arc::clone(tools), action.clone(), asked.to_string());
         let rule = tokio::task::spawn_blocking(move || rule(&judge, &judged, &said)).await;
@@ -189,19 +293,8 @@ pub async fn work(
             rule.as_ref().map_err(|_| "krok se nepodařilo posoudit")?
         {
             hands.rest();
-            let (answer, reply) = oneshot::channel();
-            let _ = events.send(Event::Confirm {
-                shown: question.clone(),
-                note: action.consent_note(question),
-                question: question.clone(),
-                detail: None,
-                firm: matches!(rule, Ok(Rule::Firm(_))),
-                answer,
-            });
-            if !matches!(
-                tokio::time::timeout(CONFIRM_TIMEOUT, reply).await,
-                Ok(Ok(true))
-            ) {
+            let note = action.consent_note(question);
+            if !agreed(events, question, note, matches!(rule, Ok(Rule::Firm(_)))).await {
                 return Ok(vec![Event::Local(Local::Silence)]);
             }
         }
@@ -358,6 +451,41 @@ mod tests {
                 "click Pračky a sušičky"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn pointed_place_is_clicked_only_after_consent() {
+        for (what, agrees, asks, clicks) in [
+            ("žlutý trojúhelník", true, "ukazuje myš", true),
+            ("žlutý trojúhelník", false, "ukazuje myš", false),
+            ("Zaplatit", false, "potvrzuji", false),
+        ] {
+            let (tools, fake) = fake_tools(&format!("ukazani-{what}-{agrees}"));
+            let tools = Arc::new(tools);
+            let (events, mut seen) = mpsc::unbounded_channel();
+            let asked = tokio::spawn(async move {
+                while let Some(event) = seen.recv().await {
+                    if let Event::Confirm {
+                        question, answer, ..
+                    } = event
+                    {
+                        let _ = answer.send(agrees);
+                        return question;
+                    }
+                }
+                String::new()
+            });
+            let shot = tools.shoot_for_local().unwrap();
+            let done = point_and_click(&tools, shot, (120, 90), what, &events).await;
+            assert!(done.is_ok());
+            assert!(asked.await.unwrap().contains(asks), "{what}");
+            let log = fake.0.lock().unwrap().clone();
+            assert!(log.contains(&"point (120, 90)".into()), "{log:?}");
+            let clicked = log.iter().any(|l| l.starts_with("click at"));
+            assert_eq!(clicked, clicks, "{log:?}");
+        }
+        assert!(!is_blind(&screen::whole_sample()));
+        assert!(is_blind(&View::default()));
     }
 
     #[tokio::test]

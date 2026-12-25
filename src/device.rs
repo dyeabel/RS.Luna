@@ -86,6 +86,8 @@ pub trait Device: Send + Sync {
     /// Prvek okna na místě obrazovky, když tam nějaký pojmenovaný je.
     fn element_at(&self, window: isize, at: (i32, i32)) -> Option<Element>;
     fn click_at(&self, window: isize, at: (i32, i32), double: bool) -> Result<()>;
+    /// Najede myší na místo v okně, ale neklikne.
+    fn point(&self, window: isize, at: (i32, i32)) -> Result<()>;
     fn press_key(&self, key: PageKey) -> Result<()>;
     /// Prvek, který stisk klávesy dostane.
     fn focused(&self) -> Result<Element>;
@@ -464,6 +466,10 @@ mod win {
 
         fn click_at(&self, window: isize, at: (i32, i32), double: bool) -> Result<()> {
             crate::uia::click_at(window, at, double)
+        }
+
+        fn point(&self, window: isize, at: (i32, i32)) -> Result<()> {
+            crate::uia::point(window, at)
         }
 
         fn focused(&self) -> Result<Element> {

@@ -899,6 +899,14 @@ impl App {
                     ("Složka s vašimi projekty", &mut s.vyvoj_slozka),
                     ("Model na čtení skenů (.gguf)", &mut s.cteni_model),
                     ("Doplněk ke čtení skenů (.gguf)", &mut s.cteni_obraz),
+                    (
+                        "Model na klikání podle snímku (.gguf)",
+                        &mut s.klikani_model,
+                    ),
+                    (
+                        "Doplněk ke klikání podle snímku (.gguf)",
+                        &mut s.klikani_obraz,
+                    ),
                     ("Model na překlady (.gguf)", &mut s.preklad_model),
                     ("Složka s dokumenty k hledání", &mut s.dokumenty_slozka),
                     (

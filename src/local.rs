@@ -1317,6 +1317,59 @@ fn tab(text: &str) -> Option<Local> {
     go(Tabs::Go(which?))
 }
 
+/// Slova, která u „klikni na tlačítko …“ ke jménu nepatří.
+const CLICK_SKIP: [&str; 16] = [
+    "na", "tu", "ten", "to", "tlacitko", "odkaz", "polozku", "klavesu", "s", "strankou", "stranku",
+    "okno", "o", "kousek", "trochu", "kus",
+];
+const PRESS: [&str; 9] = [
+    "klikni",
+    "kliknout",
+    "klepni",
+    "klepnout",
+    "rozklikni",
+    "odklikni",
+    "zmackni",
+    "stiskni",
+    "zaskrtni",
+];
+
+/// Na co se má kliknout, když to uživatel jménem řekl. „Stiskni ctrl s“ není tlačítko
+/// a „klikni na první výsledek“ potřebuje vidět souvislosti.
+pub fn click_target(text: &str) -> Option<String> {
+    let name = after_verb(text, &PRESS, &CLICK_SKIP)?;
+    let hard = [
+        "ctrl",
+        "alt",
+        "shift",
+        "prvni",
+        "druhi",
+        "treti",
+        "posledni",
+        "nejlevnejsi",
+        "nejlepsi",
+        "nekter",
+        "kazd",
+        "vsechn",
+        "a",
+        "pak",
+        "potom",
+        "kde",
+        "ktere",
+        "ktera",
+        "kteri",
+    ];
+    let count = name.split(' ').count();
+    let is_hard = |w: &str| {
+        hard.iter()
+            .any(|h| w == *h || (h.len() > 4 && w.starts_with(h)))
+    };
+    if is_negated(text) || name.is_empty() || count > 6 || name.split(' ').any(is_hard) {
+        return None;
+    }
+    Some(original(text, count, false))
+}
+
 /// „Klikni na Přihlásit“, „posuň dolů“, „napiš do vyhledávání levný stůl“, „přečti mi to“
 fn on_screen(text: &str, tools: &Tools) -> Option<Local> {
     if is_negated(text) {
@@ -1384,10 +1437,6 @@ fn on_screen(text: &str, tools: &Tools) -> Option<Local> {
             return key(key_name);
         }
     }
-    let skip = [
-        "na", "tu", "ten", "to", "tlacitko", "odkaz", "polozku", "klavesu", "s", "strankou",
-        "stranku", "okno", "o", "kousek", "trochu", "kus",
-    ];
     let scroll = [
         "posun",
         "sjed",
@@ -1398,64 +1447,19 @@ fn on_screen(text: &str, tools: &Tools) -> Option<Local> {
         "odskroluj",
         "sroluj",
     ];
-    match after_verb(text, &scroll, &skip).as_deref() {
+    match after_verb(text, &scroll, &CLICK_SKIP).as_deref() {
         Some("dolu" | "niz" | "nize" | "dal") => return key(PageKey::Down),
         Some("nahoru" | "vis" | "vise") => return key(PageKey::Up),
         _ => {}
     }
-    let press = [
-        "klikni",
-        "kliknout",
-        "klepni",
-        "klepnout",
-        "rozklikni",
-        "odklikni",
-        "zmackni",
-        "stiskni",
-        "zaskrtni",
-    ];
-    if let Some(name) = after_verb(text, &press, &skip) {
+    if let Some(name) = after_verb(text, &PRESS, &CLICK_SKIP) {
         match name.as_str() {
             "enter" => return key(PageKey::Enter),
             "escape" | "esc" => return key(PageKey::Escape),
             "tabulator" | "tab" => return key(PageKey::Tab),
-            "" => return None,
             _ => {}
         }
-        // „Stiskni ctrl s“ není tlačítko a „klikni na první výsledek“ potřebuje vidět souvislosti.
-        let hard = [
-            "ctrl",
-            "alt",
-            "shift",
-            "prvni",
-            "druhi",
-            "treti",
-            "posledni",
-            "nejlevnejsi",
-            "nejlepsi",
-            "nekter",
-            "kazd",
-            "vsechn",
-            "a",
-            "pak",
-            "potom",
-            "kde",
-            "ktere",
-            "ktera",
-            "kteri",
-        ];
-        let count = name.split(' ').count();
-        if count > 6
-            || name.split(' ').any(|w| {
-                hard.iter()
-                    .any(|h| w == *h || (h.len() > 4 && w.starts_with(h)))
-            })
-        {
-            return None;
-        }
-        return Some(Local::Do(Action::Click(Target::Named(original(
-            text, count, false,
-        )))));
+        return Some(Local::Do(Action::Click(Target::Named(click_target(text)?))));
     }
     if [
         "precti stranku",
@@ -1794,6 +1798,20 @@ mod tests {
             "nespáruj telefon",
         ] {
             assert_ne!(find(text, &tools), Some(Local::PairPhone), "{text}");
+        }
+    }
+
+    #[test]
+    fn click_target_is_what_the_user_named() {
+        for (text, target) in [
+            ("Klikni na žlutý trojúhelník.", Some("žlutý trojúhelník")),
+            ("klikni na tlačítko Přihlásit se", Some("Přihlásit se")),
+            ("klikni na první výsledek", None),
+            ("neklikej na nic", None),
+            ("klikni na", None),
+            ("stiskni ctrl s", None),
+        ] {
+            assert_eq!(click_target(text).as_deref(), target, "{text}");
         }
     }
 

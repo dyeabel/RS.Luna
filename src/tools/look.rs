@@ -1,6 +1,7 @@
 //! Pohled na obrazovku: co je vidět, co smí vidět Claude a na co se smí kliknout.
 
 use super::*;
+use crate::{matcher::normalize, screen::Element};
 
 impl Tools {
     /// Čerstvý pohled pro povel uživatele. Když se nepovede, starý se zahodí, ať se podle
@@ -112,6 +113,47 @@ impl Tools {
         *self.picture.lock().unwrap() = Some(shot.picture.clone());
         *self.shot.lock().unwrap() = Some(shot);
         Ok(said)
+    }
+
+    /// Podrobný snímek okna vepředu pro místní model, z počítače neodchází.
+    pub fn shoot_for_local(&self) -> Result<Shot> {
+        self.device.step_aside()?;
+        self.device.shot(Frame::Fine)
+    }
+
+    /// Ukáže myší místo, které našel místní model, a řekne, na co se má před kliknutím
+    /// zeptat. Model se občas splete, bez otázky se proto klikne jen tam, kde okno samo
+    /// potvrdí, že to je ono.
+    pub fn point(&self, shot: &Shot, at: (i32, i32), what: &str) -> Result<Rule> {
+        self.check_window(&shot.app, false)?;
+        let there = self.device.element_at(shot.window, at);
+        if let Some(e) = &there {
+            ensure!(
+                !e.secret && !screen::is_vault(&e.name),
+                "na hesla a správce hesel neklikám"
+            );
+        }
+        self.device.point(shot.window, at)?;
+        let rule = policy::judge_place(what, there.as_ref(), &shot.app, true);
+        let same = |e: &Element| normalize(&e.name) == normalize(what);
+        Ok(match rule {
+            Rule::Allow if !there.as_ref().is_some_and(same) => {
+                Rule::Ask("Mám kliknout sem, kam ukazuje myš?".into())
+            }
+            rule => rule,
+        })
+    }
+
+    /// Klikne na místo, které uživatel viděl a potvrdil.
+    pub fn click_pointed(&self, shot: &Shot, at: (i32, i32)) -> Result<()> {
+        self.check_window(&shot.app, false)?;
+        ensure!(
+            self.device.front_window()?.0 == shot.window,
+            "vepředu je mezitím jiné okno"
+        );
+        self.device.click_at(shot.window, at, false)?;
+        self.db.record("akce", "Kliknuto podle snímku.");
+        Ok(())
     }
 
     /// Obrázek k výsledku nástroje, pokud nějaký je.

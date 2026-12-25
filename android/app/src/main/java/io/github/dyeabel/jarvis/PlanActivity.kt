@@ -1,7 +1,12 @@
 package io.github.dyeabel.jarvis
 
+import android.app.AlertDialog
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.os.Bundle
+import android.text.InputFilter
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -15,6 +20,9 @@ import android.widget.LinearLayout.LayoutParams
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import java.io.IOException
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,7 +58,7 @@ class PlanActivity : Obrazovka() {
     }
 
     /** Pošle změnu, bez ní se jen podívá. Odpověď je pokaždé celý plán. */
-    private fun zeptejSe(zmena: JSONObject?, potom: () -> Unit = {}) {
+    private fun zeptejSe(zmena: JSONObject?, jinak: (String) -> Unit = {}, potom: () -> Unit = {}) {
         val pocitac = Pocitac.nacti(volby.pamet) ?: return finish()
         if (zmena != null && meni) return
         if (zmena != null) meni = true
@@ -63,20 +71,24 @@ class PlanActivity : Obrazovka() {
             runOnUiThread {
                 if (zmena != null) meni = false
                 if (isDestroyed) return@runOnUiThread
-                vysledek.onSuccess { potom() }
+                val duvod = vysledek.exceptionOrNull()?.let(::proc)
+                if (duvod == null) potom() else jinak(duvod)
                 if (cislo != dotaz) return@runOnUiThread
                 vysledek.onSuccess {
                     plan = it
                     hlaska = it.optString("zprava")
                 }
-                vysledek.onFailure {
-                    hlaska = if (it is Odmitnuto) it.message.orEmpty() else "Počítač není dostupný"
-                    if (it !is IOException) hlaska = "Plánu z počítače nerozumím"
-                }
+                duvod?.let { hlaska = it }
                 chyba = vysledek.isFailure
                 ukaz()
             }
         }
+    }
+
+    private fun proc(chyba: Throwable) = when (chyba) {
+        is Odmitnuto -> chyba.message.orEmpty().replaceFirstChar(Char::uppercase)
+        is IOException -> "Počítač není dostupný"
+        else -> "Plánu z počítače nerozumím"
     }
 
     override fun ukaz() {
@@ -105,7 +117,7 @@ class PlanActivity : Obrazovka() {
         obsah.addView(pridani(vstup?.text ?: ""), sirka(10))
         val seznam = sloupec().apply { setPadding(0, 0, 0, dp(16)) }
         plan?.let {
-            kalendar(seznam, it.polozky("kalendar"))
+            kalendar(seznam, it)
             ukoly(seznam, it.polozky("ukoly"))
             navyky(seznam, it.polozky("navyky"))
             cas(seznam, it)
@@ -149,24 +161,136 @@ class PlanActivity : Obrazovka() {
         addView(ikona(R.drawable.plus, "Přidat úkol", barvy.zare) { pridej() })
     }
 
-    private fun kalendar(kam: LinearLayout, vse: List<JSONObject>) {
-        if (vse.isEmpty()) return
+    private fun kalendar(kam: LinearLayout, plan: JSONObject) {
+        val vse = plan.polozky("kalendar")
+        // Starší Luna kalendář měnit neumí, den ještě neposílá.
+        val umi = plan.has("dnes")
+        if (vse.isEmpty() && !umi) return
         skupina(kam, "Kalendář") {
+            if (vse.isEmpty()) addView(popisek("Dva týdny máte volno.", 15f, barvy.tlumeny), sirka(12))
             vse.groupBy { it.optString("den") }.forEach { (den, udalosti) ->
                 addView(popisek(den, 13f, barvy.tlumeny), sirka(12))
-                udalosti.forEach {
-                    val misto = it.optString("misto").replace("\n", ", ")
-                    val nazev = it.optString("nazev") + if (misto.isEmpty()) "" else " ($misto)"
-                    addView(
-                        LinearLayout(context).apply {
-                            addView(popisek(nazev, 16f, barvy.text), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-                            addView(popisek(it.optString("cas"), 14f, barvy.tlumeny).apply { setPadding(dp(12), 0, 0, 0) })
-                        },
-                        sirka(4),
-                    )
+                udalosti.forEach { addView(udalost(it), sirka(2)) }
+            }
+            if (umi) {
+                addView(tlacitko("Přidat událost", barvy.pozadi) { uprav(Udalost.nova(LocalDateTime.now())) }, sirka(12))
+            }
+        }
+    }
+
+    private fun udalost(z: JSONObject) = LinearLayout(this).apply {
+        val misto = z.optString("misto").replace("\n", ", ")
+        val nazev = z.optString("nazev") + if (misto.isEmpty()) "" else " ($misto)"
+        gravity = Gravity.CENTER_VERTICAL
+        addView(popisek(nazev, 16f, barvy.text), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        addView(popisek(z.optString("cas"), 14f, barvy.tlumeny).apply { setPadding(dp(12), 0, 0, 0) })
+        Udalost.nacti(z)?.let { ktera ->
+            minimumHeight = dp(48)
+            background = tukaci(Color.TRANSPARENT, 12)
+            contentDescription = "Upravit: $nazev, ${z.optString("cas")}"
+            setOnClickListener { uprav(ktera) }
+        }
+    }
+
+    /** Okno s událostí. Zavře se, až když ji počítač přijme. */
+    private fun uprav(puvodni: Udalost) {
+        var ted = puvodni
+        val nazev = pole("Název", puvodni.nazev)
+        val misto = pole("Místo", puvodni.misto)
+        val problem = popisek("", 14f, barvy.chyba).apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val casy = sloupec()
+        fun prekresli() {
+            casy.removeAllViews()
+            fun volba(popis: String, hodnota: String, akce: () -> Unit) =
+                casy.addView(tlacitko("$popis: $hodnota", barvy.pozadi, akce), sirka(8))
+            fun den(popis: String, jaky: LocalDate, zmen: (LocalDate) -> Unit) = volba(popis, jaky.slovy()) {
+                DatePickerDialog(this, druhOkna, { _, r, m, d ->
+                    zmen(LocalDate.of(r, m + 1, d))
+                    prekresli()
+                }, jaky.year, jaky.monthValue - 1, jaky.dayOfMonth).show()
+            }
+            fun hodina(popis: String, jaka: LocalTime, zmen: (LocalTime) -> Unit) = volba(popis, jaka.slovy()) {
+                TimePickerDialog(this, druhOkna, { _, h, m ->
+                    zmen(LocalTime.of(h, m))
+                    prekresli()
+                }, jaka.hour, jaka.minute, true).show()
+            }
+            // Den a celodennost řady určuje její opakování.
+            if (ted.opakujeSe) {
+                casy.addView(popisek("Opakuje se, změna platí pro všechny dny.", 14f, barvy.tlumeny), sirka(12))
+            } else {
+                casy.addView(prepinac("Celý den", ted.celyDen) {
+                    ted = ted.sCelymDnem(it)
+                    prekresli()
+                }, sirka(8))
+                den(if (ted.celyDen) "Od" else "Den", ted.od.toLocalDate()) { ted = ted.sDnem(it) }
+                if (ted.celyDen) den("Do", ted.posledniDen) { ted = ted.sPoslednimDnem(it) }
+            }
+            if (!ted.celyDen) {
+                hodina("Začátek", ted.od.toLocalTime()) { ted = ted.sZacatkem(it) }
+                hodina("Konec", ted.konec.toLocalTime()) { ted = ted.sKoncem(it) }
+            }
+            if (ted.uid == null) {
+                volba("Opakování", ted.opakovani.jmeno) {
+                    nabidka(Opakovani.entries.map { jak ->
+                        jak.jmeno to {
+                            ted = ted.copy(opakovani = jak)
+                            prekresli()
+                        }
+                    })
                 }
             }
         }
+        prekresli()
+        val obsah = sloupec().apply {
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+            addView(nazev, sirka(0))
+            addView(misto, sirka(8))
+            addView(casy, sirka(0))
+            addView(problem, sirka(10))
+        }
+        val okno = okno(
+            if (ted.uid == null) "Nová událost" else "Upravit událost",
+            ScrollView(this).apply { addView(obsah) },
+            "Uložit",
+            if (ted.uid == null) null else "Smazat",
+        )
+        fun posli(zmena: JSONObject) = zeptejSe(zmena, { duvod ->
+            problem.text = duvod
+            problem.visibility = View.VISIBLE
+        }) { okno.dismiss() }
+        okno.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            ted = ted.copy(nazev = nazev.text.toString(), misto = misto.text.toString())
+            if (ted.nazev.isBlank()) nazev.error = "Napište název" else posli(ted.zmena())
+        }
+        okno.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+            if (puvodni.opakujeSe) {
+                nabidka(
+                    listOf(
+                        "Smazat jen tenhle den" to { posli(puvodni.zruseni(false)) },
+                        "Smazat všechny dny" to { posli(puvodni.zruseni(true)) },
+                    ),
+                )
+            } else {
+                dotaz("Smazat událost?", puvodni.nazev, "Smazat", "Nechat") { posli(puvodni.zruseni(true)) }
+            }
+        }
+    }
+
+    private fun pole(popis: String, obsah: String) = EditText(this).apply {
+        hint = popis
+        setText(obsah)
+        textSize = 16f
+        setTextColor(barvy.text)
+        setHintTextColor(barvy.tlumeny)
+        background = pozadi(barvy.pozadi, 16, barvy.linka)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        isSingleLine = true
+        filters = arrayOf(InputFilter.LengthFilter(200))
+        inputType = EditorInfo.TYPE_CLASS_TEXT or EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES
     }
 
     private fun ukoly(kam: LinearLayout, vse: List<JSONObject>) {

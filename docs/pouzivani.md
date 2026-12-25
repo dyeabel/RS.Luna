@@ -212,7 +212,8 @@ Kalendář je v počítači, v šifrované paměti Luny. Najdete ho i v okně na
   na ni máte ten den volno. U opakované prohlédne dva měsíce dopředu.
 - **Upozorní** čtvrt hodiny předem, dobu změníte v nastavení (`kalendar_predem`). Přidá úkoly
   a poznámky, které k události patří: před „Schůzkou s Petrem“ všechno, kde je Petr.
-- **Z telefonu** je vidět příštích sedm dní v Plánu.
+- **V telefonu** jsou v Plánu vidět příští dva týdny. Událost tam přidáte, a když na ni ťuknete,
+  upravíte nebo smažete. Události z Protonu měnit nejdou.
 - Co z kalendáře přečte, se nezapisuje do záznamu a Claude to nedostane. Když událost zapíšete
   nebo změníte hlasem, zůstane to v záznamu a v rozhovoru jako každý jiný povel.
 

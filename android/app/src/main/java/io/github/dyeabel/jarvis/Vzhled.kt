@@ -24,6 +24,7 @@ import android.widget.Button
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
@@ -216,7 +217,7 @@ abstract class Obrazovka : Activity() {
         setOnClickListener { akce() }
     }
 
-    private val druhOkna
+    protected val druhOkna
         get() = if (barvy.tmave) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert
 
     protected fun nabidka(moznosti: List<Pair<String, () -> Unit>>) {
@@ -238,5 +239,35 @@ abstract class Obrazovka : Activity() {
         )
         okno.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(barvy.zare)
         okno.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(barvy.tlumeny)
+    }
+
+    /** Okno s vlastním obsahem. Tlačítka ho sama nezavřou, akce jim dá ten, kdo ho otevřel. */
+    protected fun okno(titul: String, obsah: View, ano: String, navic: String?): AlertDialog {
+        val okno = AlertDialog.Builder(this, druhOkna)
+            .setTitle(titul)
+            .setView(obsah)
+            .setPositiveButton(ano, null)
+            .setNegativeButton("Zrušit", null)
+            .apply { navic?.let { setNeutralButton(it, null) } }
+            .show()
+        okno.window?.setBackgroundDrawable(InsetDrawable(pozadi(barvy.karta, 24), dp(12)))
+        okno.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(barvy.zare)
+        okno.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(barvy.tlumeny)
+        okno.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(barvy.chyba)
+        return okno
+    }
+
+    protected fun prepinac(text: CharSequence, zapnuto: Boolean, zmena: (Boolean) -> Unit) = Switch(this).apply {
+        val stavy = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        this.text = text
+        textSize = 16f
+        setTextColor(barvy.text)
+        setLineSpacing(0f, 1.1f)
+        minHeight = dp(56)
+        switchPadding = dp(16)
+        isChecked = zapnuto
+        thumbTintList = ColorStateList(stavy, intArrayOf(barvy.zare, barvy.tlumeny))
+        trackTintList = ColorStateList(stavy, intArrayOf(barvy.zare, barvy.tlumeny))
+        setOnCheckedChangeListener { _, ted -> zmena(ted) }
     }
 }

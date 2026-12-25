@@ -4,7 +4,7 @@
 
 use std::sync::Mutex;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -36,6 +36,27 @@ pub enum Ask {
     Remove(String, Option<i64>),
     Move(String, Slot),
     Export,
+}
+
+/// Událost, jak ji uživatel vyplnil v telefonu. Časy jsou v sekundách místního času.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Form {
+    /// Bez označení je to nová událost.
+    #[serde(default)]
+    pub uid: Option<String>,
+    /// Začátek výskytu, který měl uživatel před sebou.
+    #[serde(default)]
+    pub bylo: Option<i64>,
+    pub nazev: String,
+    #[serde(default)]
+    pub misto: String,
+    pub zacatek: i64,
+    pub konec: i64,
+    pub cely_den: bool,
+    /// Jen u nové, u existující se opakování nemění.
+    #[serde(default)]
+    pub opakovat: Option<Freq>,
 }
 
 /// Čas události, jak ho uživatel řekl.
@@ -655,6 +676,82 @@ impl Agenda {
         Ok(said)
     }
 
+    /// Přidá nebo přepíše událost podle formuláře.
+    pub fn fill(&self, form: &Form, now: Now) -> Result<String> {
+        const YEARS: i64 = 20 * 366 * DAY;
+        let name = form.nazev.split_whitespace().collect::<Vec<_>>().join(" ");
+        ensure!(!name.is_empty(), "chybí název události");
+        let long = |s: &str| s.chars().count() > LONGEST;
+        ensure!(
+            !long(&name) && !long(&form.misto),
+            "příliš dlouhé, nejvýš {LONGEST} znaků"
+        );
+        ensure!(form.konec > form.zacatek, "konec musí být po začátku");
+        ensure!(
+            (form.zacatek - now.stamp()).abs() < YEARS && form.konec - form.zacatek <= 366 * DAY,
+            "takové datum do kalendáře nejde"
+        );
+        ensure!(
+            !form.cely_den || form.zacatek % DAY == 0 && form.konec % DAY == 0,
+            "celodenní událost nemá mít hodiny"
+        );
+        let Some(uid) = &form.uid else {
+            let event = Event {
+                nazev: name,
+                misto: form.misto.trim().into(),
+                zacatek: form.zacatek,
+                konec: form.konec,
+                cely_den: form.cely_den,
+                opakovat: form.opakovat.map(Rule::simple),
+                ..Event::default()
+            };
+            return self.add(&event, now);
+        };
+        let mut own = self.own.lock().unwrap();
+        let mut next = own.clone();
+        let event = shown(&mut next, uid, form.bylo)?;
+        // U řady se posune každý den stejně, den v týdnu ale určuje opakování.
+        let moved = form.zacatek - form.bylo.unwrap_or(event.zacatek);
+        if event.opakovat.is_some() {
+            ensure!(
+                form.cely_den == event.cely_den
+                    && form.bylo.map(|b| b.div_euclid(DAY)) == Some(form.zacatek.div_euclid(DAY)),
+                "u opakované události jde změnit název, místo a hodiny"
+            );
+            event.krome.iter_mut().for_each(|start| *start += moved);
+        }
+        event.zacatek += moved;
+        event.konec = event.zacatek + (form.konec - form.zacatek);
+        event.cely_den = form.cely_den;
+        event.nazev = name;
+        event.misto = form.misto.trim().into();
+        let event = event.clone();
+        next.sort_by_key(|e| e.zacatek);
+        self.db.save(TABLE, &next)?;
+        *own = next;
+        drop(own);
+        let said = format!("Změněno, {}: {}.", time_words(&event, now), event.nazev);
+        Ok(said + &self.clash(&event, now))
+    }
+
+    /// Smaže událost, nebo z řady jen výskyt, který začíná `start`.
+    pub fn cancel(&self, uid: &str, start: i64, whole: bool) -> Result<String> {
+        let mut own = self.own.lock().unwrap();
+        let mut next = own.clone();
+        let event = shown(&mut next, uid, Some(start))?;
+        let name = event.nazev.clone();
+        let said = if event.opakovat.is_some() && !whole {
+            event.krome.push(start);
+            format!("Zrušeno jen v tenhle den: {name}.")
+        } else {
+            next.retain(|e| e.uid != uid);
+            format!("Z kalendáře jsem smazala: {name}.")
+        };
+        self.db.save(TABLE, &next)?;
+        *own = next;
+        Ok(said)
+    }
+
     pub fn remove_id(&self, uid: &str) -> Result<()> {
         let mut own = self.own.lock().unwrap();
         let next: Vec<Event> = own.iter().filter(|e| e.uid != uid).cloned().collect();
@@ -737,6 +834,15 @@ impl Agenda {
             .map(|i| (i.start - ahead, warning(&i, ahead / 60) + &more(i.title())))
             .collect()
     }
+}
+
+/// Vlastní událost, pokud pořád začíná tam, kde ji uživatel viděl.
+fn shown<'a>(all: &'a mut [Event], uid: &str, start: Option<i64>) -> Result<&'a mut Event> {
+    let event = all.iter_mut().find(|e| e.uid == uid);
+    let event = event.filter(|e| {
+        start.is_none_or(|at| e.between(at, at + 1).iter().any(|(from, _)| *from == at))
+    });
+    event.context("událost se mezitím změnila")
 }
 
 fn warning(item: &Item, minutes: i64) -> String {
@@ -964,6 +1070,66 @@ mod tests {
         };
         let said = ask(Ask::Add(daily.event("Rozcvička")));
         assert!(said.contains("Pozítří ale v tu dobu máte"), "{said}");
+    }
+
+    #[test]
+    fn form_writes_and_changes_events() {
+        let agenda = agenda(&[("každý den v 9:00", "Rozcvička")]);
+        let day = (today() + 1) * DAY;
+        let form = |from: i64, to: i64| Form {
+            uid: None,
+            bylo: None,
+            nazev: "  Oběd   s Janou ".into(),
+            misto: "Brno".into(),
+            zacatek: day + from * HOUR,
+            konec: day + to * HOUR,
+            cely_den: false,
+            opakovat: None,
+        };
+        let said = agenda.fill(&form(12, 13), now()).unwrap();
+        assert!(said.ends_with("Oběd s Janou."), "{said}");
+        assert!(agenda.fill(&form(13, 12), now()).is_err());
+
+        let lunch = agenda.find("oběd", now()).remove(0);
+        let change = Form {
+            uid: Some(lunch.uid.clone()),
+            bylo: Some(lunch.start),
+            ..form(9, 11)
+        };
+        let said = agenda.fill(&change, now()).unwrap();
+        assert!(
+            said.contains("Ve stejnou dobu ale máte Rozcvička"),
+            "{said}"
+        );
+        // Mezitím se posunula, takže podle starého začátku už nejde.
+        assert!(agenda.fill(&change, now()).is_err());
+
+        // U řady se mění hodina všem dnům a zrušený den zůstane zrušený.
+        let morning = agenda.find("rozcvička", now()).remove(0);
+        let next = morning.start + DAY;
+        agenda.cancel(&morning.uid, next, false).unwrap();
+        let later = Form {
+            uid: Some(morning.uid.clone()),
+            bylo: Some(morning.start),
+            nazev: "Rozcvička".into(),
+            zacatek: morning.start + HOUR,
+            konec: morning.start + 2 * HOUR,
+            ..form(0, 1)
+        };
+        agenda.fill(&later, now()).unwrap();
+        let on = |at: i64| agenda.on(at.div_euclid(DAY), at.div_euclid(DAY));
+        assert!(on(next).iter().all(|i| i.name != "Rozcvička"));
+        let after = on(next + DAY);
+        assert_eq!(after[0].start, next + DAY + HOUR);
+        let other_day = Form {
+            bylo: Some(after[0].start),
+            zacatek: after[0].start + DAY,
+            konec: after[0].start + DAY + HOUR,
+            ..later
+        };
+        assert!(agenda.fill(&other_day, now()).is_err());
+        agenda.cancel(&morning.uid, after[0].start, true).unwrap();
+        assert!(agenda.find("rozcvička", now()).is_empty());
     }
 
     #[test]

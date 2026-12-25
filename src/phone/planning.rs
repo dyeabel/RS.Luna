@@ -12,13 +12,16 @@ use serde_json::{Value, json};
 
 use super::{LONGEST_TEXT, Paired, Server, refuse};
 use crate::{
-    agenda::{capital, day_words},
+    agenda::{Form, capital, day_words},
     clock::Now,
     projects,
     tasks::{Filter, today},
     tools::Tools,
     tracking::{Ask, Range, short_length},
 };
+
+/// Na kolik dní dopředu telefon kalendář ukáže.
+const DAYS: i64 = 14;
 
 /// Co jde v telefonu změnit. Najednou jedna věc.
 #[derive(Deserialize)]
@@ -32,6 +35,14 @@ pub enum Change {
     Pridej(String),
     /// Dnešek u návyku, podruhé ho zase zruší.
     Navyk(i64),
+    /// Nová událost v kalendáři, nebo změna té s označením.
+    Udalost(Form),
+    /// Smaže událost, `vse` celou řadu, jinak z ní jen den se začátkem `bylo`.
+    Zrus {
+        uid: String,
+        bylo: i64,
+        vse: bool,
+    },
     /// Začne měřit čas, prázdné ho zastaví.
     Mer(String),
 }
@@ -63,14 +74,23 @@ pub fn overview(tools: &Tools, now: Now) -> Value {
     });
     let from = Range::Dnes.start(now);
     let times = tools.tracking.totals(from, now);
-    // Telefon nemusí vědět, odkud událost je, a měnit ji stejně neumí.
-    let events = tools.agenda.on(day, day + 6).into_iter().map(|e| {
-        json!({
+    let events = tools.agenda.on(day, day + DAYS - 1).into_iter().map(|e| {
+        let mut event = json!({
             "den": capital(&day_words(e.day().max(day), now)), "cas": e.hours(),
             "nazev": e.title(), "misto": e.place,
-        })
+        });
+        // Událost z Protonu Luna měnit neumí, telefon ji pozná podle chybějícího označení.
+        if !e.foreign {
+            event["uid"] = e.uid.into();
+            event["zacatek"] = e.start.into();
+            event["konec"] = e.end.into();
+            event["cely_den"] = e.all_day.into();
+            event["opakuje"] = e.repeats.into();
+        }
+        event
     });
     json!({
+        "dnes": day,
         "kalendar": events.collect::<Vec<_>>(),
         "ukoly": tasks.collect::<Vec<_>>(),
         "navyky": habits.collect::<Vec<_>>(),
@@ -93,6 +113,8 @@ pub fn change(tools: &Tools, change: Change, now: Now) -> Result<String> {
             tools.habits.toggle(id, today(now))?;
             Ok(String::new())
         }
+        Change::Udalost(form) => tools.agenda.fill(&form, now),
+        Change::Zrus { uid, bylo, vse } => tools.agenda.cancel(&uid, bylo, vse),
         Change::Pridej(text) => {
             ensure!(
                 text.chars().count() <= LONGEST_TEXT,
@@ -181,5 +203,40 @@ mod tests {
         assert!(act(r#"{"mer":""}"#).is_err());
         assert!(act(r#"{"hotovo":{"id":1,"den":null}}"#).is_err());
         assert!(serde_json::from_str::<Change>(r#"{"smaz":1}"#).is_err());
+
+        let at = (today(now) + 1) * 86400 + 10 * 3600;
+        let new = format!(
+            r#"{{"udalost":{{"nazev":"Zubař","misto":"","zacatek":{at},"konec":{},"cely_den":false,"opakovat":"tydne"}}}}"#,
+            at + 3600
+        );
+        assert!(act(&new).unwrap().contains("Zubař"));
+        let all = overview(&tools, now);
+        let event = &all["kalendar"][0];
+        assert_eq!(
+            (&event["zacatek"], &event["opakuje"]),
+            (&at.into(), &true.into())
+        );
+        assert_eq!(all["kalendar"].as_array().unwrap().len(), 2);
+        let cancel = |whole: bool| {
+            act(&format!(
+                r#"{{"zrus":{{"uid":{},"bylo":{at},"vse":{whole}}}}}"#,
+                event["uid"]
+            ))
+        };
+        cancel(false).unwrap();
+        assert_eq!(
+            overview(&tools, now)["kalendar"].as_array().unwrap().len(),
+            1
+        );
+        assert!(cancel(true).is_err(), "tenhle den už v kalendáři není");
+        // Změna z telefonu jde vrátit hlasem.
+        tools.run(&crate::tools::Action::Undo).unwrap();
+        cancel(true).unwrap();
+        assert!(
+            overview(&tools, now)["kalendar"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
     }
 }

@@ -3,7 +3,6 @@ package io.github.dyeabel.jarvis
 import android.app.StatusBarManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
@@ -18,7 +17,6 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import java.time.Instant
@@ -284,22 +282,7 @@ class NastaveniActivity : Obrazovka() {
             setSpan(RelativeSizeSpan(0.82f), jmeno.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             setSpan(ForegroundColorSpan(barvy.tlumeny), jmeno.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        val stavy = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-        addView(
-            Switch(context).apply {
-                this.text = text
-                textSize = 16f
-                setTextColor(barvy.text)
-                setLineSpacing(0f, 1.1f)
-                minHeight = dp(56)
-                switchPadding = dp(16)
-                isChecked = zapnuto
-                thumbTintList = ColorStateList(stavy, intArrayOf(barvy.zare, barvy.tlumeny))
-                trackTintList = ColorStateList(stavy, intArrayOf(barvy.zare, barvy.tlumeny))
-                setOnCheckedChangeListener { _, ted -> zmena(ted) }
-            },
-            sirka(8),
-        )
+        addView(prepinac(text, zapnuto, zmena), sirka(8))
     }
 
     /** Řádek voleb vedle sebe, vybraná svítí. */

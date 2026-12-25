@@ -41,10 +41,14 @@ slysela = []
 UKOL = {"den": None, "termin": "", "pozde": False, "dnes": False, "priorita": "bezna", "kategorie": "osobní", "projekt": None, "priloh": 0}
 ukoly = {
     "zprava": "",
+    "dnes": 20812,
     "kalendar": [
         {"den": "Dnes", "cas": "9:00–10:00", "nazev": "Porada", "misto": "Brno"},
         {"den": "Dnes", "cas": "celý den", "nazev": "Štědrý den", "misto": ""},
-        {"den": "V pondělí 28. prosince", "cas": "14:00–15:00", "nazev": "Schůzka s Petrem", "misto": ""},
+        {"den": "V pondělí 28. prosince", "cas": "14:00–15:00", "nazev": "Schůzka s Petrem", "misto": "",
+         "uid": "5@luna", "zacatek": 1798466400, "konec": 1798470000, "cely_den": False, "opakuje": False},
+        {"den": "V pondělí 28. prosince", "cas": "18:00–19:00", "nazev": "Jóga", "misto": "",
+         "uid": "6@luna", "zacatek": 1798480800, "konec": 1798484400, "cely_den": False, "opakuje": True},
     ],
     "ukoly": [
         UKOL | {"id": 1, "den": 20444, "text": "Zavolat účetní", "termin": "po termínu od 22. prosince", "pozde": True, "dnes": True,
@@ -156,6 +160,16 @@ class Luna(http.server.BaseHTTPRequestHandler):
         if "pridej" in zmena:
             ukoly["ukoly"].append(UKOL | {"id": 9, "text": zmena["pridej"]})
             ukoly["zprava"] = f"Přidávám úkol: {zmena['pridej']}."
+        if "udalost" in zmena:
+            nova = zmena["udalost"]
+            if nova["nazev"] == "kolize":
+                return self.odpovez(409, '{"chyba":"událost se mezitím změnila"}'.encode())
+            ukoly["kalendar"] = [u for u in ukoly["kalendar"] if u.get("uid") != nova["uid"] or not nova["uid"]]
+            ukoly["kalendar"].append({"den": "V pondělí 28. prosince", "cas": "nový čas", "opakuje": False, **nova, "uid": nova["uid"] or "7@luna"})
+            ukoly["zprava"] = f"Zapsáno: {nova['nazev']}."
+        if "zrus" in zmena:
+            ukoly["kalendar"] = [u for u in ukoly["kalendar"] if u.get("uid") != zmena["zrus"]["uid"]]
+            ukoly["zprava"] = "Smazáno."
         if "navyk" in zmena:
             time.sleep(2)
             ukoly["navyky"][0]["dnes"] ^= True
@@ -878,6 +892,60 @@ def planovani():
     print("OK plán")
 
 
+def kalendar():
+    """Událost jde v telefonu přidat, změnit i smazat. Cizí událost jen vidět."""
+    sparuj()
+    najdi("Připojeno")
+    tukni("Plán")
+    najdi("Porada (Brno)")
+    assert not any("Upravit: Porada" in u.get("content-desc", "") for u in okno()), "cizí událost jde měnit"
+    tukni("Upravit: Schůzka s Petrem")
+    najdi("Upravit událost")
+    najdi("Den: pondělí 28. 12. 2026")
+    najdi("Začátek: 14:00")
+    snimek("22-udalost")
+    tukni("Schůzka s Petrem")
+    adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+    adb("shell", "input", "text", "%sa%sJanou")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tukni("Uložit")
+    zmena = json.loads(dostal("/ukoly"))["udalost"]
+    assert zmena == {"uid": "5@luna", "bylo": 1798466400, "nazev": "Schůzka s Petrem a Janou", "misto": "", "zacatek": 1798466400,
+                     "konec": 1798470000, "cely_den": False, "opakovat": None}, zmena
+    najdi("Zapsáno: Schůzka s Petrem a Janou")
+
+    # U opakované jde smazat jen jeden den, den ani opakování se nemění.
+    tukni("Upravit: Jóga")
+    najdi("změna platí pro všechny dny")
+    assert not any(u.get("text", "").startswith("Den:") for u in okno())
+    tukni("Smazat")
+    snimek("23-udalost-smazat")
+    tukni("Smazat jen tenhle den")
+    assert json.loads(dostal("/ukoly")) == {"zrus": {"uid": "6@luna", "bylo": 1798480800, "vse": False}}
+    najdi("Smazáno.")
+
+    tukni("Přidat událost")
+    tukni("Název")
+    adb("shell", "input", "text", "kolize")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tukni("Celý den")
+    najdi("Do: ")
+    tukni("Opakování: Neopakuje se")
+    tukni("Každý rok")
+    najdi("Opakování: Každý rok")
+    snimek("24-udalost-nova")
+    tukni("Uložit")
+    nova = json.loads(dostal("/ukoly"))["udalost"]
+    assert nova["uid"] is None and nova["cely_den"] and nova["opakovat"] == "rocne", nova
+    assert nova["zacatek"] % 86400 == 0 and nova["konec"] - nova["zacatek"] == 86400, nova
+    # Odmítnutá událost v okně zůstane i s důvodem.
+    najdi("mezitím změnila")
+    najdi("kolize")
+    snimek("25-udalost-chyba")
+    tukni("Zrušit")
+    print("OK kalendář")
+
+
 def odebrani():
     global plati
     sparuj()
@@ -890,7 +958,7 @@ def odebrani():
 
 
 adb("install", "-r", APK)
-CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "format": format, "plan": planovani, "restart": restart, "odebrani": odebrani}
+CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "format": format, "plan": planovani, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

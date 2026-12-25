@@ -110,3 +110,54 @@ python mereni/namluv.py target/release/luna.exe data <pracovni-slozka> mereni/ce
 $env:LUNA_DATA = "data"; $env:LUNA_VETY = "<pracovni-slozka>/cestina-kontrola-prepisy.tsv"
 cargo test --lib speech_is_understood -- --ignored --nocapture
 ```
+
+## Přepis řeči (25. 12. 2026)
+
+54 vět z `prepis.tsv` namluvily tři umělé hlasy, k nahrávkám se přidala ozvěna pokoje a šum
+větráku. Skutečný hlas může dopadnout jinak, pořadí modelů ale napoví.
+
+| Model v Hexu | chybných slov | vět bez chyby (162) |
+|---|---|---|
+| Parakeet v3 (používá se) | 8,3 % | 109 |
+| Whisper large v3 turbo | 8,5 % | 106 |
+| Orukeet | 8,9 % | 109 |
+| Parakeet Ultra | 9,7 % | 106 |
+| český Whisper turbo, prázdný slovník | 11,3 % | 101 |
+| Qwen3-ASR 1.7B | 19,9 % | 68 |
+
+Velký český Whisper (jeden hlas, 54 vět, prázdný slovník) měl 5,9 % a 41 vět bez chyby,
+Parakeet na stejných nahrávkách 7,3 % a 36 vět. Potřebuje ale víc paměti karty, než vedle Gemmy zbývá, a prázdný slovník Hexu:
+se 131 výrazy vracejí české Whispery jen tečku a velký Whisper si vymýšlí.
+Canary a Nemotron 3.5 Hex nenačte. Hex tedy zůstal a přeslechy opravuje Luna.
+
+## Přeslechy
+
+Slova, která nejsou v českém slovníku Windows, dostane místní model i s tím, co podobně zní
+(`src/spelling.rs`). `obrazky.tsv` jsou přání na obrázek z téhož přepisu.
+
+| Poznaná přání na obrázek | bez nápovědy | s nápovědou |
+|---|---|---|
+| špatně slyšená (36) | 16 | 28 |
+| správně slyšená (39) | 35 | 37 |
+| z toho kontrolní sada (38) | 28 | 34 |
+
+U otázek (`otazky-preslechy.tsv`, 14) nápověda skóre nezměnila (8 a 8), běžným otázkám neuškodila:
+`otazky.tsv` dopadly s ní i bez ní stejně.
+
+## Navazující věty
+
+`rozhovory-*.tsv`: věta po předchozím rozhovoru a slova, která v doplněné větě musí a nesmí být.
+Na kontrolní sadě se zadání neladilo až na jednu poslední úpravu, po které stoupla z 27 na 28.
+
+| Sada | navazující doplněné správně | samostatné beze změny |
+|---|---|---|
+| ladicí | 33 z 33 | 11 z 12 |
+| kontrolní | 28 z 28 | 12 z 12 |
+
+Doplnění trvá asi půl vteřiny a běží už během čekání, jestli jste domluvili.
+
+```powershell
+python mereni/navaznost.py target/release/luna.exe <slozka-data>
+python mereni/obrazky.py target/release/luna.exe <slozka-data>
+python mereni/otazky.py target/release/luna.exe <slozka-data> mereni/otazky-preslechy.tsv
+```

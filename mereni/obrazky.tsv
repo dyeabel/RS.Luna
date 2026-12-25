@@ -1,0 +1,76 @@
+# sada (l ladění, k kontrola), co uživatel řekl, co slyšel přepis, začátky slov v opravě, slyšeno špatně
+k	Chtěl bych obrázek hrnce na ohni	Chtěl bych obrázek hrce na ohni.	hrn oh	ano
+k	Chtěl bych obrázek hrnce na ohni	Chtěl bych obrázek hrnce na ohni.	hrn oh	ne
+k	Chtěl bych obrázek hrocha s čepicí	Chtěl bych obrázek hrochá s čepicí.	hroch cepic	ano
+k	Chtěl bych obrázek hrocha s čepicí	Chtěl bych obrázek rochá s čepicí.	hroch cepic	ano
+k	Chtěl bych obrázek hrušky na stole	Chtěl bych obrázek hrušky na stole.	hrus stol/stul	ne
+k	Chtěl bych obrázek čmeláka na jeteli	Chtěl bych obrázek čmeláka na jeteli.	cmel jetel	ne
+k	Chtěl bych obrázek čmeláka na jeteli	Chtěl bych obrázek čmeláka najeteli.	cmel jetel	ano
+k	Nakresli bobra u hráze	Nakresli Bobra u hráze.	bobr hraz	ne
+k	Nakresli bobra u hráze	Nakresli bobra uhráze.	bobr hraz	ano
+k	Nakresli hada kolem větve	Nakresli hada kolem větve.	had vetv	ne
+k	Nakresli kohouta na plotě	Nakresli kohota na plotě.	kohout plot	ano
+k	Nakresli kohouta na plotě	Nakresli kohouta na plotě.	kohout plot	ne
+k	Nakresli krtka na zahradě	Nakresli krtká na zahradě.	krt zahrad	ano
+k	Nakresli mi kolibříka u květiny	Nakresli mi kolibříka u květiny.	kolibr kvet	ne
+k	Nakresli mi kolibříka u květiny	Nakreslil mi kolebříka u květiny.	kolibr kvet	ano
+k	Nakresli mi loď v bouři	Nakresli mi loď bouři.	lod bour	ano
+k	Nakresli mi loď v bouři	Nakresli mi loď v bouři.	lod bour	ne
+k	Nakresli mi rorýse nad věží	Nakresli mi Rory se nadvěží.	rorys vez	ano
+k	Nakresli mi rorýse nad věží	Nakresli milolí se nad věží.	rorys vez	ano
+k	Nakresli mi vrbu u rybníka	Nakresli mi vrbu u rybníka.	vrb rybn	ne
+k	Namaluj hranostaje na pařezu	Namaluj hrano staje na pařezu.	hranost parez	ano
+k	Namaluj hranostaje na pařezu	Namaluj hranostaje na pařezu.	hranost parez	ne
+k	Namaluj sovu v noci	Namaluj sovu v noci.	sov noc	ne
+k	Namaluj sovu v noci	Namalují sovu v noci.	sov noc	ano
+k	Namaluj srnu u potoka	Namaluj srnu u potoka.	srn potok	ne
+k	Namaluj trpaslíka s lucernou	Namaluj trpaslíka s Lucernou.	trpasl lucern	ne
+k	Namaluj trpaslíka s lucernou	Namaluj trpaslíka s lucernou.	trpasl lucern	ne
+k	Vygeneruj obrázek draka nad hradem	Vygeneruj obrázek draka nad hradem.	drak hrad	ne
+k	Vygeneruj obrázek nosorožce v dešti	Vygeneruj obrázek nosorošce v dešti.	nosoroz dest	ano
+k	Vygeneruj obrázek nosorožce v dešti	Vygeneruj obrázek nosorožce v dešti.	nosoroz dest	ne
+k	Vygeneruj obrázek slona v cirkuse	Vygeneruj obrázek slona v cirkuse.	slon cirk	ne
+k	Vygeneruj obrázek tučňáka na bruslích	Vygeneruj obrázek tučňáka na bruslích.	tucn brusl	ne
+k	Vygeneruj obrázek tučňáka na bruslích	Vygeneruj obrázek tučňáka na bruslých.	tucn brusl	ano
+k	Vygeneruj obrázek velblouda v oáze	Vygeneruj obrázek Velblouda v Oaze.	velbl oaz	ano
+k	Vygeneruj obrázek velblouda v oáze	Vygeneruj obrázek velbloudá v oaze.	velbl oaz	ano
+k	Vytvoř obrázek kapra ve vaně	Vytvoř obrázek kapra ve vaně.	kapr van	ne
+k	Vytvoř obrázek mývala u popelnice	Vytvoř obrázek mývala u popelnice.	myval popel	ne
+k	Vytvoř obrázek žáby na leknínu	Vytvoř obrázek žáby na leknínu.	zab lekn	ne
+l	Chtěl bych obrázek jeřába u řeky	Chtěl bych obrázek jeřába u řeky.	jerab rek	ne
+l	Chtěl bych obrázek jeřába u řeky	Chtěl bych obrázek jeřábá u řeky.	jerab rek	ano
+l	Chtěl bych obrázek rytíře na koni	Chtěl bych obrázek rytíře na koni.	rytir kon	ne
+l	Chtěl bych obrázek sněhuláka s mrkví	Chtěl bych obrázek sněholáka smrkví.	snehul mrkv	ano
+l	Chtěl bych obrázek sněhuláka s mrkví	Chtěl bych obrázek sněhu láka smrkví.	snehul mrkv	ano
+l	Chtěl bych obrázek vydry s rybou	Chtěl bych obrázek vidry s rybou.	vydr ryb	ano
+l	Nakresli chobotnici s kloboukem	Nakresli chobotnici s kloboukem.	chobot klobouk	ne
+l	Nakresli hřib pod smrkem	Nakresli hři pod smrkem.	hrib smrk	ano
+l	Nakresli hřib pod smrkem	Nakresli hřip pod smrkem.	hrib smrk	ano
+l	Nakresli lva s korunou	Nakresli lva s korunou.	lev/lva korun	ne
+l	Nakresli lva s korunou	Nakreslil vás korunou.	lev/lva korun	ano
+l	Nakresli mi hrad na skále	Nakresli mi hrad na skále.	hrad skal	ne
+l	Nakresli mi hrdličku na větvi	Nakresli mi hrdličku na větvi.	hrdlic vetv	ne
+l	Nakresli mi sýkorku v zimě	Nakresli mi Sikorku v zimě.	sykor zim	ano
+l	Nakresli mi sýkorku v zimě	Nakresli misí korku v zimě.	sykor zim	ano
+l	Nakresli mi vor na řece	Nakresli mi borna řece.	vor rec/rek	ano
+l	Nakresli mi vor na řece	Nakresli mi vor na řece.	vor rec/rek	ne
+l	Nakresli zubra v mlze	Nakresli zubráv mlze.	zubr mlh/mlz	ano
+l	Namaluj hříbě na louce	Namaluj hříb je na louce.	hrib louc	ano
+l	Namaluj hříbě na louce	Namaluj hříbě na louce.	hrib louc	ne
+l	Namaluj vlka při úplňku	Namaluj velka při úplňku.	vlk upln	ano
+l	Namaluj vlka při úplňku	Namaluj vlka při úplňku.	vlk upln	ne
+l	Namaluj čápa na komíně	Namaluj čápa na komíně.	cap komin	ne
+l	Namaluj žraloka v akváriu	Namaluj žraloka v akváriu.	zralo akvar	ne
+l	Namaluj žraloka v akváriu	Namaluj žraloká v akváriu.	zralo akvar	ano
+l	Vygeneruj obrázek hrocha v bazénu	Vygeneruj obrázek rocha v bazénu.	hroch bazen	ano
+l	Vygeneruj obrázek lišky s vánočním stromkem	Vygeneruj obrázek lišky s vánočním stromkem.	lisk stromk/stromec	ne
+l	Vygeneruj obrázek lišky s vánočním stromkem	Vygeneruj obrázek lyšky s vánočním stromkem.	lisk stromk/stromec	ano
+l	Vygeneruj obrázek mrože na ledové kře	Vygeneruj obrázek mrože na ledové kře.	mroz kr	ne
+l	Vygeneruj obrázek pštrosa na poušti	Vygeneruj obrázek Pštrosa na poušti.	pstros poust	ne
+l	Vygeneruj obrázek pštrosa na poušti	Vygeneruj obrázek Štrosa na poušti.	pstros poust	ano
+l	Vygeneruj obrázek rysa ve sněhu	Vygeneruj obrázek Rysa ve sněhu.	rys sneh/snih	ne
+l	Vygeneruj obrázek rysa ve sněhu	Vygeneruj obrázek krysa ve sněhu.	rys sneh/snih	ano
+l	Vytvoř obrázek jezevce v lese	Vytvoř obrázek jezevce v lese.	jezev les	ne
+l	Vytvoř obrázek ježka v listí	Vytvoř obrázek Ježka v listí.	jez list	ne
+l	Vytvoř obrázek ježka v listí	Vytvoř obrázek ješká vlistí.	jez list	ano
+l	Vytvoř obrázek křečka v kole	Vytvoř obrázek Křečka v kole.	krec kol	ne

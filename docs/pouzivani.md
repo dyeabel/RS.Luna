@@ -348,11 +348,25 @@ Claude (Pro, Max nebo firemním), ne na placeném API.
   text se při otázce čte znovu ze souboru.
 - Ze skenu čte nejvýš čtyři strany.
 
+## Dlouhá práce běží stranou
+
+Kreslení, překlad a úpravy textu, hledání v dokumentech, čtení skenů, pošta,
+programování, týdenní souhrn i dotaz, nad kterým Claude přemýšlí déle než osm vteřin,
+další věta nezastaví. „Pšt“, „Luno“ ani stisk klávesy také ne. Práce pokračuje
+stranou, Luna mezitím odpoví na nové přání a výsledek řekne, až bude klid.
+
+Zastaví ji jen výslovné přání: „zruš ten obrázek“, „přestaň kreslit“, „zruš ten
+překlad“, „přestaň hledat“, hned po zadání i „zruš to“. Nebo tlačítko Zastavit.
+
+Klikání a psaní v oknech stranou nepokračuje. To zastaví každé vaše slovo.
+
 ## Obrázky
 
 „Nakresli draka nad Prahou“, „vygeneruj tapetu s horami na šířku“, „nakresli ještě jeden“. Obrázek se
 uloží do stažených souborů a otevře. Kreslí se v počítači, na RTX 4070 asi půl minuty, a běžný model
-na tu dobu uvolní kartu. Rozdělaný obrázek zastaví „stačí“.
+na tu dobu uvolní kartu. Luna nejdřív řekne, co kreslí,
+takže přeslech poznáte hned. Stačí větu zopakovat zřetelněji a rozdělaný obrázek
+nahradí ten opravený.
 
 ## Překlady
 
@@ -415,7 +429,20 @@ pracovní den v sedm“. Když čas chybí, zeptá se. Čas počítá program, n
 - Když Luna spadne, malý hlídač ji do pár vteřin spustí znovu a Luna vám to řekne. Důvod je
   v `data/pady.log`. Po třech pádech za deset minut to vzdá. Když ji ukončíte sami, zůstane vypnutá.
 
+## Přeslechy
+
+Když přepis řeči napíše slovo, které v češtině není („obrázek rocha“), Luna k němu najde
+podobně znějící slova a vybere to, které se do věty hodí: „obrázek hrocha“. Používá k tomu
+českou kontrolu pravopisu ve Windows, nic se nikam neposílá. Funguje to u kreslení
+a zčásti u otázek, na které odpovídá sama. Slovo, které existuje, ale řekl jste jiné („krysa“
+místo „rysa“), takhle nepozná.
+
 ## Povaha, návaznost a vlastní upozornění
+
+Luna si drží posledních pět výměn, nejdéle deset minut. Větu, která sama smysl
+nedává, podle nich nejdřív doplní: po „jaké bude zítra počasí v Brně“ stačí „a v
+pátek“, po „otevři kalkulačku“ stačí „tak ji zase zavři“, po „kdy hraje Sparta“
+stačí „dej mi to do kalendáře“. Jak větu pochopila, ukáže na ukazateli.
 
 - **Povaha** má tři polohy: stručný, majordom se suchým humorem a uvolněný kamarád.
   Platí pro místní model i Clauda od nové konverzace.

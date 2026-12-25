@@ -74,8 +74,16 @@ pub fn wanted(text: &str) -> Option<Wish> {
     }
     let draws = is(
         at,
-        &["nakresli", "nakreslit", "namaluj", "namalovat", "vikresli"],
-    );
+        &[
+            "nakresli", "nakreslit", "nakreslis", "namaluj", "namalovat", "namalujes", "vikresli",
+        ],
+    )
+        // Přepis si poslední hlásku přidá: „Nakreslil mi kolibříka“, „Namalují sovu“.
+        || is(
+            at,
+            &["nakreslil", "nakreslim", "namaluje", "namaluji", "namaluju"],
+        ) && !text.trim_end().ends_with('?')
+            && !words.iter().any(|w| ["jsem", "jsi", "sem", "si"].contains(&w.as_str()));
     let makes = is(
         at,
         &[
@@ -90,7 +98,12 @@ pub fn wanted(text: &str) -> Option<Wish> {
             "generujme",
         ],
     );
-    let does = is(at, &["vitvor", "vitvorit", "udelej", "virob"]);
+    let does = is(
+        at,
+        &[
+            "vitvor", "vitvorit", "vitvori", "vitvorim", "udelej", "virob",
+        ],
+    );
     if !draws && !makes && !does {
         return wished(&raw, &words, at);
     }
@@ -374,6 +387,8 @@ mod tests {
             "Vytvoř plakát do projektu",
             "Vygeneruj heslo",
             "Ukaž mi obrázky",
+            "Nakreslil jsem dneska obrázek",
+            "Nakreslil to Picasso?",
         ] {
             assert_eq!(wanted(text), None, "{text}");
         }
@@ -383,6 +398,8 @@ mod tests {
                 "hrocha jako to zvíře",
             ),
             ("Vygenerujme obrázek rocha", "rocha"),
+            ("Nakreslil mi kolebříka u květiny.", "kolebříka u květiny"),
+            ("Namalují sovu v noci.", "sovu v noci"),
         ] {
             assert_eq!(wanted(text).unwrap().what, what);
         }

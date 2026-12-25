@@ -75,7 +75,7 @@ fn stems(text: &str) -> Vec<String> {
 }
 
 /// Doplněná věta z odpovědi modelu. `None`: věta dává smysl sama, nezměnila se, nebo si model
-/// vymýšlí. Víc než polovina slov musí zaznít ve větě nebo v rozhovoru.
+/// vymýšlí. Aspoň polovina slov musí zaznít ve větě nebo v rozhovoru.
 pub fn completed(text: &str, history: &[(String, String)], answer: &str) -> Option<String> {
     let full = answer.trim().trim_start_matches("->").trim();
     let new = normalize(full);
@@ -89,7 +89,7 @@ pub fn completed(text: &str, history: &[(String, String)], answer: &str) -> Opti
     }
     let content = stems(full);
     let heard = content.iter().filter(|w| known.contains(w)).count();
-    let backed = content.is_empty() || heard * 2 > content.len();
+    let backed = content.is_empty() || heard * 2 >= content.len();
     (useful && sane && backed).then(|| full.into())
 }
 

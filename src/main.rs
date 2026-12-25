@@ -363,6 +363,22 @@ fn main() -> Result<()> {
                         println!("{line}\t{to:?}\t{:.1?}\t{said:?}", start.elapsed());
                         continue;
                     }
+                    // „slova: věta“ vypíše nejasná slova, „namet: obrázek“ zadání bez kreslení.
+                    if let Some(text) = line.strip_prefix("slova: ") {
+                        let start = std::time::Instant::now();
+                        let hint = luna::spelling::hint(text).replace('\n', "; ");
+                        println!("{text}\t{:.2?}\t{hint}", start.elapsed());
+                        continue;
+                    }
+                    if let Some(text) = line.strip_prefix("namet: ") {
+                        let wish = luna::drawing::wanted(text).context("to není obrázek")?;
+                        let start = std::time::Instant::now();
+                        let prompt = router.picture_prompt(&wish.what, &[]).await;
+                        let (took, czech, english) =
+                            (start.elapsed(), prompt.czech, prompt.english);
+                        println!("{text}\t{:.2}\t{czech}\t{english}", took.as_secs_f32());
+                        continue;
+                    }
                     // „kresli: přání“ nakreslí obrázek vedle nastavení.
                     if let Some(wish) = line.strip_prefix("kresli: ") {
                         let wish = luna::drawing::wanted(wish).context("to není obrázek")?;
@@ -429,14 +445,19 @@ fn main() -> Result<()> {
                         println!("{line}\t{:?}", db.recall(&line, Now::local())?);
                         continue;
                     }
-                    // „předtím => odpověď => věta“ vyzkouší navazující větu.
-                    let parts: Vec<&str> = line.split(" => ").collect();
-                    let (history, line) = match parts[..] {
-                        [before, answer, now] => {
-                            (vec![(before.into(), answer.into())], now.to_string())
-                        }
-                        _ => (Vec::new(), line),
-                    };
+                    // „předtím => odpověď => věta“ vyzkouší navazující větu, s „navaz: “ jen
+                    // ukáže, jak ji model doplní.
+                    let only_completed = line.starts_with("navaz: ");
+                    let talked = line.trim_start_matches("navaz: ");
+                    let mut parts: Vec<&str> = talked.split(" => ").collect();
+                    let said = parts.pop().unwrap_or_default().to_string();
+                    let history = parts
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|[asked, said]| (asked.to_string(), said.to_string()))
+                        .collect();
+                    let line = said;
                     let talk = Talk {
                         topics: Vec::new(),
                         history,
@@ -445,9 +466,17 @@ fn main() -> Result<()> {
                         known: knowledge.related(&line)?,
                         ..Talk::default()
                     };
+                    let start = std::time::Instant::now();
+                    let full = router.complete_sentence(&line, &talk).await;
+                    if only_completed {
+                        let took = start.elapsed().as_secs_f32();
+                        println!("{line}\t{took:.2}\t{}", full.as_deref().unwrap_or("="));
+                        continue;
+                    }
                     // Stejně jako v asistentovi dostane model povel česky.
-                    let czech = luna::mixed::to_czech(&line);
-                    let said = czech.as_deref().unwrap_or(&line);
+                    let whole = full.as_deref().unwrap_or(&line);
+                    let czech = luna::mixed::to_czech(whole);
+                    let said = czech.as_deref().unwrap_or(whole);
                     println!("{line}\t{:?}", router.decide(said, &talk).await);
                 }
                 anyhow::Ok(())

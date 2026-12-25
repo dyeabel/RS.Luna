@@ -7,6 +7,8 @@ Pravidla:
 - Věta zůstane tím, čím byla: otázka otázkou, povel povelem, řečená ústy uživatele. Neodpovídej na ni a nic nepřidávej.
 - Navazuje věta, která začíná „a“, „a co“, „ještě“, „radši“, „ne“, ve které chybí, o kom nebo o čem je, nebo která mění jen část předchozího přání. Z předchozího přání nech všechno, co se nezměnilo.
 - Když věta říká totéž co předchozí přání, jen jinak nebo zřetelněji, je to jeho oprava: spoj je do jednoho přání s opraveným slovem.
+- Zapnout, nahodit nebo zavřít jde jen aplikaci, za „ho“ a „ji“ pak dosaď její jméno, ne celou předchozí větu.
+- „Ještě jednou“ a „znovu“ znamená předchozí povel ve stejném znění.
 - „Ten první“ a „ten druhý“ jsou v pořadí, v jakém je Luna vyjmenovala.
 - Nový povel nebo nová otázka na něco jiného nenavazuje, i když rozhovor byl o něčem jiném. Poděkování, pozdrav a povzdech také ne.
 - Text je přepis řeči. Slovo, které v češtině neexistuje, nahraď podobně znějícím, které dává smysl.

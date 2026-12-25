@@ -957,7 +957,7 @@ impl Router {
         let body = json!({
             "messages": [
                 { "role": "system", "content": PICTURE_PROMPT },
-                { "role": "user", "content": format!("{before}Přání: {what}") },
+                { "role": "user", "content": format!("{before}{}Přání: {what}", crate::spelling::hint(what)) },
             ],
             "temperature": 0,
             "max_tokens": 260,
@@ -1705,7 +1705,7 @@ n ::= [1-9] [0-9]?"#;
         let now = Now::local();
         messages.push(json!({
             "role": "user",
-            "content": format!("[{}, {}]\n{text}", now.date(), now.time()),
+            "content": format!("[{}, {}]\n{}{text}", now.date(), now.time(), crate::spelling::hint(text)),
         }));
         let body = json!({
             "messages": messages,

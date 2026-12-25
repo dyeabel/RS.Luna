@@ -53,7 +53,7 @@ use crate::{
     routines,
     settings::Store,
     sight,
-    speech::Speaker,
+    speech::{Pulse, Speaker},
     spending::Spending,
     steps,
     terminal::{self, Said},
@@ -158,6 +158,7 @@ pub struct Assistant {
     /// Poslouchala Luna bez oslovení už minule a kdy naposledy cinkla?
     was_open: bool,
     chimed_at: Option<Instant>,
+    pulse: Pulse,
     hush: Hush,
     /// Do kdy se po otázce čeká odpověď i bez oslovení.
     expects_until: Option<Instant>,
@@ -259,6 +260,7 @@ impl Assistant {
             ear: Ear::default(),
             was_open: false,
             chimed_at: None,
+            pulse: Pulse::default(),
             hush: Hush::default(),
             expects_until: None,
             patience: 0,

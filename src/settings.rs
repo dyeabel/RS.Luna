@@ -107,6 +107,7 @@ pub struct Settings {
     pub rozhovor_sekund: u16,
     pub pauza_sekund: f32,
     pub zvuky: bool,
+    pub zvuk_premysleni: bool,
     pub ztisit_hudbu: bool,
     pub hlas: bool,
     pub hlas_jmeno: String,
@@ -160,6 +161,7 @@ impl Default for Settings {
             rozhovor_sekund: 30,
             pauza_sekund: 1.0,
             zvuky: true,
+            zvuk_premysleni: true,
             ztisit_hudbu: true,
             hlas: true,
             hlas_jmeno: WINDOWS_VOICE.into(),
@@ -305,6 +307,8 @@ rozhovor_sekund = {}
 pauza_sekund = {:?}
 # Tiché cinknutí, když Luna začne a přestane poslouchat bez oslovení
 zvuky = {}
+# Občas tlumeně ťuknout, když odpověď trvá déle než sekundu
+zvuk_premysleni = {}
 # Ztišit hudbu a video, když mluvíte nebo Luna odpovídá. Hovor se neztišuje
 ztisit_hudbu = {}
 
@@ -397,6 +401,7 @@ pst_sirsi = {}
             self.rozhovor_sekund,
             self.pauza_sekund,
             self.zvuky,
+            self.zvuk_premysleni,
             self.ztisit_hudbu,
             self.hlas,
             text(&self.hlas_jmeno),

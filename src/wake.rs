@@ -1815,6 +1815,24 @@ mod tests {
             .collect()
     }
 
+    /// Ťuknutí při čekání mikrofon slyší z reproduktorů, za řeč ho ale brát nesmí.
+    #[test]
+    fn own_knock_is_not_speech() {
+        let sound = crate::speech::knock();
+        for gain in [0.3, 1.0, 5.0] {
+            let mut s = Segmenter::new(44_100);
+            let mut heard = vec![0.0005; 44_100];
+            let bytes = sound[44..].as_chunks::<2>().0;
+            let knock = bytes.iter().map(|b| f32::from(i16::from_le_bytes(*b)));
+            heard.extend(knock.map(|v| v / 32768.0 * gain));
+            heard.extend(vec![0.0005; 44_100 * 2]);
+            for part in heard.chunks(441) {
+                assert!(s.push(part).is_none(), "{gain}");
+                assert!(!s.is_speech(), "{gain}");
+            }
+        }
+    }
+
     #[test]
     fn speech_is_cut_at_pauses() {
         let mut s = Segmenter::new(16000);

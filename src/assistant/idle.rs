@@ -45,6 +45,12 @@ impl Assistant {
             .hush
             .update(quiet && heard, quiet && thinks, Instant::now());
         change.into_iter().for_each(duck::quiet);
+        if self.is_awaited(heard, Instant::now())
+            && self.speaker.is_some()
+            && self.store.get().zvuk_premysleni
+        {
+            crate::speech::pulse();
+        }
         if self.turn.is_none() && speaking && self.said.trim_end().ends_with('?') {
             self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
         }
@@ -185,6 +191,15 @@ impl Assistant {
             let said = said.unwrap_or_else(Instant::now);
             self.tools.pace.add(running.done(who, said, sounded));
         }
+    }
+
+    /// Čeká uživatel u počítače na odpověď v tichu tak dlouho, že se má ozvat ťuknutí?
+    /// `heard`: něco právě říká on nebo Luna.
+    pub(super) fn is_awaited(&mut self, heard: bool, now: Instant) -> bool {
+        // Na otázku o svolení čeká naopak Luna. Kdo se ptá z telefonu, u počítače nesedí.
+        let asks = self.waiting.is_some() || self.game_question.is_some();
+        let waits = self.turn.is_some() && self.phone.is_none() && !asks && !heard;
+        self.pulse.update(waits, now)
     }
 
     /// Dá uchem poznat, jestli Luna poslouchá i bez oslovení.

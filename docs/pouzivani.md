@@ -15,6 +15,8 @@ Věta mimo rozhovor se hned zahodí, nikam se neposílá ani neukládá.
   „přestaň“, nejpozději 10 minut po posledním oslovení. Že trvá, ukazuje zelený srpek s hvězdou v rohu.
 - **Tiché cinknutí** nahoru znamená, že Luna začala poslouchat, dolů, že přestala. Vypnete ho
   v nastavení (`zvuky = false`).
+- **Tlumené ťuknutí** znamená, že Luna na odpovědi ještě pracuje. Ozve se po sekundě čekání a pak
+  každé čtyři sekundy, dokud nezačne mluvit. Vypnete ho v nastavení (`zvuk_premysleni = false`).
 - **Hudba se ztiší**, když mluvíte nebo Luna odpovídá, a za vteřinu a půl po posledním slově
   se vrátí. Platí pro každou aplikaci, která zrovna hraje, kromě hovorů (Teams, Zoom, Discord…)
   a kromě hry s profilem. Schůzku v prohlížeči od hudby nepozná. Vypnete to v nastavení

@@ -574,6 +574,12 @@ impl App {
             );
             toggle(
                 ui,
+                &mut s.zvuk_premysleni,
+                "Ťuknout, když odpověď trvá",
+                "Po sekundě čekání a pak každé čtyři sekundy, ať víte, že na ní Luna pracuje.",
+            );
+            toggle(
+                ui,
                 &mut s.ztisit_hudbu,
                 "Ztišit hudbu při rozhovoru",
                 "Když mluvíte nebo Luna odpovídá. Hovor v Teams a podobně se neztišuje.",

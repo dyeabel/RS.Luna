@@ -134,6 +134,39 @@ impl Setup {
 
 /// Uživatel mluví dál, zatímco Luna přemýšlí nebo už odpovídá.
 #[tokio::test]
+async fn waiting_is_heard_only_in_silence_at_the_computer() {
+    let (tools, _) = fake_tools("cekani");
+    let store = tools.db.store();
+    let (games, ..) = fake_games("cekani", store.clone());
+    let mut a = Assistant::new(
+        Arc::new(tools),
+        None,
+        None,
+        Hud::off(),
+        store.clone(),
+        Spending::in_memory(),
+        Router::new(store, || false),
+        games,
+    );
+    let start = Instant::now();
+    let after = |ms: u64| start + Duration::from_millis(ms);
+    // Bez otázky se nečeká na nic.
+    assert!(!a.is_awaited(false, after(0)) && !a.is_awaited(false, after(5000)));
+    a.turn = Some(tokio::spawn(std::future::pending()));
+    assert!(!a.is_awaited(false, after(6000)) && a.is_awaited(false, after(7000)));
+    // Luna mluví nebo mluví uživatel.
+    assert!(!a.is_awaited(true, after(20_000)) && !a.is_awaited(false, after(20_100)));
+    // Na svolení čeká Luna, ne uživatel.
+    let (answer, _asked) = oneshot::channel();
+    a.waiting = Some(answer);
+    assert!(!a.is_awaited(false, after(30_000)));
+    a.waiting = None;
+    assert!(!a.is_awaited(false, after(40_000)) && a.is_awaited(false, after(41_000)));
+    a.interrupt().await;
+    assert!(!a.is_awaited(false, after(50_000)));
+}
+
+#[tokio::test]
 async fn interrupted_question_is_completed() {
     let (tools, _) = fake_tools("dokonceni");
     let store = tools.db.store();

@@ -158,11 +158,19 @@ static SOUND: Mutex<()> = Mutex::new(());
 /// Tiché cinknutí nahoru, když Luna začne poslouchat, a dolů, když přestane.
 /// Dokud mluví, neozve se.
 pub fn chime(starts: bool) {
-    let sound = tones(if starts {
+    ring(tones(if starts {
         [660.0, 880.0]
     } else {
         [740.0, 494.0]
-    });
+    }));
+}
+
+/// Tlumené ťuknutí, že Luna na odpovědi ještě pracuje.
+pub fn pulse() {
+    ring(knock());
+}
+
+fn ring(sound: Vec<u8>) {
     thread::spawn(move || {
         if let Ok(_turn) = SOUND.try_lock() {
             os::play(&sound, || true);
@@ -184,6 +192,47 @@ fn tones(pitches: [f32; 2]) -> Vec<u8> {
         })
         .collect();
     wav(&samples, RATE)
+}
+
+/// Hluboký tón, který měkce nastoupí i dozní. Musí být kratší než slovo, jinak by ho poslech
+/// z mikrofonu bral jako řeč.
+pub(crate) fn knock() -> Vec<u8> {
+    const RATE: u32 = 44100;
+    const LENGTH: f32 = 0.16;
+    let samples: Vec<f32> = (0..(RATE as f32 * LENGTH) as usize)
+        .map(|i| {
+            let t = i as f32 / RATE as f32;
+            let swell = (t / LENGTH * std::f32::consts::PI).sin().powi(2);
+            let tone = |pitch: f32| (t * pitch * std::f32::consts::TAU).sin();
+            (tone(392.0) + 0.3 * tone(784.0)) * swell * 0.06
+        })
+        .collect();
+    wav(&samples, RATE)
+}
+
+/// Kdy při čekání na odpověď ťuknout.
+#[derive(Default)]
+pub struct Pulse {
+    next: Option<Instant>,
+}
+
+impl Pulse {
+    /// Rychlá odpověď přijde dřív, než by se ozvalo.
+    const FIRST: Duration = Duration::from_secs(1);
+    const EVERY: Duration = Duration::from_secs(4);
+
+    /// `waits`: uživatel čeká a je ticho. Vrátí `true`, když se má ťuknout.
+    pub fn update(&mut self, waits: bool, now: Instant) -> bool {
+        if !waits {
+            self.next = None;
+            return false;
+        }
+        if now < *self.next.get_or_insert(now + Self::FIRST) {
+            return false;
+        }
+        self.next = Some(now + Self::EVERY);
+        true
+    }
 }
 
 const RETRY_AFTER: Duration = Duration::from_secs(30);
@@ -540,6 +589,26 @@ mod tests {
         let sound = tones([660.0, 880.0]);
         assert!(duration(&sound).unwrap() < Duration::from_millis(200));
         assert!(levels(&sound).iter().all(|l| *l < 0.1));
+    }
+
+    #[test]
+    fn pulse_is_quiet_and_comes_only_with_waiting() {
+        let sound = knock();
+        assert!(duration(&sound).unwrap() < Duration::from_millis(200));
+        assert!(levels(&sound).iter().all(|l| *l < 0.05));
+
+        let start = Instant::now();
+        let mut pulse = Pulse::default();
+        let mut at = |waits: bool, ms: u64| pulse.update(waits, start + Duration::from_millis(ms));
+        // Rychlá odpověď je bez zvuku.
+        assert!(!at(true, 0) && !at(true, 900) && !at(false, 950));
+        let beats: Vec<u64> = (1000..11_000)
+            .step_by(50)
+            .filter(|ms| at(true, *ms))
+            .collect();
+        assert_eq!(beats, [2000, 6000, 10_000]);
+        // Po větě uprostřed odpovědi se čeká znovu od začátku.
+        assert!(!at(false, 11_000) && !at(true, 11_050) && !at(true, 12_000) && at(true, 12_050));
     }
 
     #[test]

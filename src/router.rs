@@ -123,7 +123,8 @@ pub enum Need {
 
 fn asks_to_remind(text: &str) -> bool {
     let known = [
-        "pripom", "upozorn", "nezapom", "vzbud", "budik", "zavolej", "rekni", "ozvi",
+        "pripom", "upozorn", "nezapom", "vzpomen", "vzbud", "budik", "zavolej", "rekni", "ozvi",
+        "vedet", "hlidej", "pohlidej",
     ];
     crate::matcher::normalize(text)
         .iter()
@@ -1174,9 +1175,17 @@ impl Router {
         if special
             && akce == "pripominka"
             && !asks_to_remind(text)
+            && guard::note(text).is_none()
             && self.kind(text).await == Need::Udalost
         {
             return Ok(Verdict::Special(Need::Udalost));
+        }
+        // Přehled dne umí jen dnešek, na jiný den odpoví kalendář i s připomínkami.
+        if special
+            && ["prehled_dne", "pripominky_precti"].contains(&akce.as_str())
+            && crate::local::agenda::is_about_other_day(text, crate::clock::Now::local())
+        {
+            return Ok(Verdict::Special(Need::Kalendar));
         }
         let speaks = akce == "odpoved";
         let order = risky && !guard::is_question(text);

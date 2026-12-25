@@ -25,6 +25,7 @@ def plain(text):
 
 def unify(got):
     """Odpověď i předání Claudovi znamenají, že se žádná akce neprovede."""
+    if got == "Special(Kalendar)": return got
     return got.replace("Act(", "Some(", 1) if got.startswith("Act(") else "None"
 
 
@@ -38,6 +39,7 @@ def correct(action, want, got):
         if action == kind: return got.startswith(f"Some(Do({start}") and plain(want) in plain(got)
     if action == "ukol": return got.startswith("Some(Do(AddTask(") and plain(want) in plain(got)
     if action == "pocasi": return got == "Some(Do(Weather { city: None, tomorrow: %s }))" % want
+    if action == "kalendar": return got == "Special(Kalendar)"
     if action == "ukoly": return got == "Some(Do(SpeakTasks))"
     if action == "den": return got == "Some(Do(Today))"
     if action == "klik": return got.startswith("Some(Do(Click(Named(") and plain(want) in plain(got)

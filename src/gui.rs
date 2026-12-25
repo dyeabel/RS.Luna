@@ -2159,10 +2159,17 @@ pub mod tests {
                 (planning::View::Habits, "navyky"),
                 (planning::View::Projects, "projekty"),
                 (planning::View::Time, "cas"),
+                (planning::View::Agenda, "kalendar"),
             ] {
                 *remote.view.lock().unwrap() = Some(view);
                 shot(name);
             }
+            // Celý přehled i s kartami pod okrajem.
+            let size = |height| ViewportCommand::InnerSize(egui::vec2(920.0, height));
+            ctx.send_viewport_cmd(size(2300.0));
+            *remote.wanted.lock().unwrap() = Some(Tab::Overview);
+            shot("prehled-cely");
+            ctx.send_viewport_cmd(size(680.0));
             // Naučená slova po dokončeném doladění.
             ear.change_tuning(Tuning::stop);
             *remote.wanted.lock().unwrap() = Some(Tab::Settings);
@@ -2175,7 +2182,6 @@ pub mod tests {
             // Čtení vět a hotový otisk hlasu.
             let anything = std::env::current_exe().unwrap().display().to_string();
             learned.change(|s| s.poznat_hlas_model = anything).unwrap();
-            let size = |height| ViewportCommand::InnerSize(egui::vec2(920.0, height));
             ctx.send_viewport_cmd(size(1000.0));
             ear.read();
             shot("cteni");

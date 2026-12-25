@@ -145,6 +145,26 @@ impl Reminders {
         all
     }
 
+    /// Co zazní od dne `from` do dne `to`, seřazené podle času.
+    pub fn on(&self, from: i64, to: i64) -> Vec<(i64, String)> {
+        let day = crate::clock::DAY;
+        let mut all = Vec::new();
+        for r in self.list.lock().unwrap().iter() {
+            let mut at = r.at();
+            while at < (to + 1) * day {
+                if at >= from * day {
+                    all.push((at, r.what().to_string()));
+                }
+                if r.opakovat == Repeat::Jednou {
+                    break;
+                }
+                at = when::next(at, r.opakovat);
+            }
+        }
+        all.sort_by_key(|(at, _)| *at);
+        all
+    }
+
     pub fn last(&self) -> Option<String> {
         self.last.lock().unwrap().clone()
     }

@@ -179,7 +179,33 @@ fn days(text: &str, now: Now) -> (i64, i64) {
 /// Přečte kalendář pro dny z věty, i když ji poznal až model.
 pub fn read_days(text: &str, tools: &Tools, now: Now) -> Option<Local> {
     let (from, to) = days(text, now);
-    read(tools.agenda.spoken(from, to, now))
+    let mut said = tools.agenda.spoken(from, to, now);
+    let reminders = tools.reminders.on(from, to);
+    let reminders: Vec<String> = reminders
+        .into_iter()
+        .filter(|(at, _)| *at > now.stamp())
+        .take(8)
+        .map(|(at, what)| {
+            let day = match from == to {
+                true => String::new(),
+                false => format!("{} ", day_words(at.div_euclid(DAY), now)),
+            };
+            format!("{day}v {} {what}", Now::from_stamp(at).time())
+        })
+        .collect();
+    if !reminders.is_empty() {
+        said += &format!(" Připomínky: {}.", reminders.join("; "));
+    }
+    read(said)
+}
+
+/// Ptá se věta na jiný den než dnešek a ne přímo na připomínky?
+pub fn is_about_other_day(text: &str, now: Now) -> bool {
+    let words = plain(text);
+    let has = |lead: &str| words.iter().any(|w| w.starts_with(lead));
+    let day = crate::when::details(text, now, false).day;
+    !has("pripom")
+        && (has("tid") || has("vikend") || day.is_some_and(|d| d != now.stamp().div_euclid(DAY)))
 }
 
 pub(super) fn agenda(text: &str, tools: &Tools, now: Now) -> Option<Local> {
@@ -303,16 +329,11 @@ pub(super) fn agenda(text: &str, tools: &Tools, now: Now) -> Option<Local> {
     ]
     .contains(&first);
     let plans = said(&["v planu", "na programu", "za program"]);
-    let day = crate::when::details(text, now, false).day;
-    let week = has(&["tid", "vikend"]);
-    let today = Some(now.stamp().div_euclid(DAY));
+    let other = is_about_other_day(text, now);
     // Dnešek má vlastní přehled i s počasím a úkoly.
     if asks
         && (calendar || event && (said(&["mam", "mame"]) || ["precti", "ukaz"].contains(&first)))
-        || first == "co" && plans && (week || day.is_some() && day != today)
-        || first == "co"
-            && said(&["me ceka", "nas ceka"])
-            && (week || day.is_some() && day != today)
+        || first == "co" && other && (plans || said(&["me ceka", "nas ceka"]))
     {
         return read_days(text, tools, now);
     }
@@ -422,6 +443,33 @@ mod tests {
         ] {
             assert_eq!(said(text, &tools), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn another_day_tells_reminders_too() {
+        use crate::when::Repeat;
+        let (tools, _) = fake_tools("agenda-pripominky");
+        let today = now().stamp().div_euclid(DAY);
+        let add = |day: i64, what: &str, repeat| {
+            let at = (today + day) * DAY + 9 * 3600;
+            tools.reminders.add(at, what, repeat, now()).unwrap();
+        };
+        add(1, "zubař", Repeat::Jednou);
+        add(2, "léky", Repeat::Denne);
+        let said = |text: &str| match read_days(text, &tools, now()).unwrap() {
+            Local::Private { said, .. } => said,
+            other => panic!("{other:?}"),
+        };
+        let tomorrow = said("co mám zítra");
+        assert!(
+            tomorrow.ends_with("Připomínky: v 9:00 zubař."),
+            "{tomorrow}"
+        );
+        let later = said("co mám pozítří");
+        assert!(later.ends_with("Připomínky: v 9:00 léky."), "{later}");
+        assert!(is_about_other_day("co mám pozítří", now()));
+        assert!(!is_about_other_day("co mě dnes čeká", now()));
+        assert!(!is_about_other_day("jaké připomínky mám na zítra", now()));
     }
 
     #[test]

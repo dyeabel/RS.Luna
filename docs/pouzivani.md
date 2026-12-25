@@ -201,6 +201,7 @@ Kalendář je v počítači, v šifrované paměti Luny. Najdete ho i v okně na
   trvá událost hodinu, bez hodiny celý den. Opakovat se může každý den, týden, měsíc i rok.
 - **Zeptat se:** „co mám zítra v plánu“, „jaké mám schůzky tento týden“, „kdy mám zubaře“, „mám
   v pátek volno?“ Volno hledá mezi osmou a šestou.
+  K otázce na jiný den než dnešek přidá i připomínky.
 - **Změnit:** „přesuň schůzku s Petrem na pátek“, „zruš zubaře“. U opakované události zruší „zruš
   poradu v pondělí“ jen ten den, bez dne celou řadu.
 - **Upozorní** čtvrt hodiny předem, dobu změníte v nastavení (`kalendar_predem`).

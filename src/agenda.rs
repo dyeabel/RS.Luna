@@ -256,13 +256,20 @@ pub struct Item {
 }
 
 impl Item {
-    /// „9:00–10:00“
+    /// „9:00–10:00“, „celý den“, u delší události „do 30. prosince“
     pub fn hours(&self) -> String {
         let time = |at| Now::from_stamp(at).time();
-        match self.all_day {
-            true => "celý den".into(),
-            false => format!("{}–{}", time(self.start), time(self.end)),
+        match (self.all_day, self.until()) {
+            (true, until) => until.unwrap_or("celý den".into()),
+            (false, Some(until)) => format!("{}, {until}", time(self.start)),
+            (false, None) => format!("{}–{}", time(self.start), time(self.end)),
         }
+    }
+
+    /// Poslední den události, která trvá déle než den. Noční směna mezi ně nepatří.
+    fn until(&self) -> Option<String> {
+        let last = Now::from_stamp(self.end - 1);
+        (self.end - self.start > DAY).then(|| format!("do {}", last.day_and_month()))
     }
 
     pub fn day(&self) -> i64 {
@@ -275,9 +282,12 @@ impl Item {
             "" => String::new(),
             place => format!(" ({})", place.replace('\n', ", ")),
         };
+        let (title, until) = (self.title(), self.until());
+        let until = until.as_ref().map_or(String::new(), |u| format!(" {u}"));
         match self.all_day {
-            true => format!("celý den {}{place}", self.title()),
-            false => format!("{} {}{place}", hour(self.start), self.title()),
+            true if !until.is_empty() => format!("{title}{place}{until}"),
+            true => format!("celý den {title}{place}"),
+            false => format!("{} {title}{place}{until}", hour(self.start)),
         }
     }
 
@@ -767,6 +777,27 @@ mod tests {
     }
 
     /// Dnes je středa 23. prosince 2026, 10:00.
+    #[test]
+    fn longer_events_say_when_they_end() {
+        let item = |days: i64, all_day| Item {
+            start: today() * DAY + if all_day { 0 } else { 22 * HOUR },
+            end: (today() + days) * DAY + if all_day { 0 } else { 6 * HOUR },
+            all_day,
+            name: "Akce".into(),
+            place: String::new(),
+            foreign: false,
+            uid: String::new(),
+            repeats: false,
+        };
+        let last = Now::from_stamp((today() + 2) * DAY).day_and_month();
+        assert_eq!(item(1, true).hours(), "celý den");
+        assert_eq!(item(3, true).hours(), format!("do {last}"));
+        assert_eq!(item(3, true).spoken(), format!("Akce do {last}"));
+        assert_eq!(item(1, false).hours(), "22:00–6:00");
+        assert_eq!(item(2, false).hours(), format!("22:00, do {last}"));
+        assert_eq!(item(2, false).spoken(), format!("ve 22:00 Akce do {last}"));
+    }
+
     #[test]
     fn time_of_an_event_is_understood() {
         for (text, expected) in [

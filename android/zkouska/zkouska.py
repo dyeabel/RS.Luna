@@ -859,7 +859,8 @@ def planovani():
     tukni("Přidat úkol, třeba")
     adb("shell", "input", "text", "mleko")
     tukni("Přidat úkol")
-    assert json.loads(dostal("/ukoly")) == {"pridej": "mleko"}
+    pridano = json.loads(dostal("/ukoly"))
+    assert pridano == {"pridej": "mleko"}, pridano
     najdi("Přidávám úkol: mleko")
     # Odmítnutý úkol z pole nezmizí.
     tukni("Přidat úkol, třeba")

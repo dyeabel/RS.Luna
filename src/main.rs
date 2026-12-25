@@ -300,6 +300,22 @@ fn main() -> Result<()> {
                         println!("{asked}\t{kind:?}\t{took}\t{words}\t{whole:?}");
                         continue;
                     }
+                    // „mail: soubor.txt“ shrne zprávu, „dulezite: soubor.txt“ vybere ze seznamu.
+                    if let Some((what, file)) = line.split_once(": ")
+                        && ["mail", "dulezite"].contains(&what)
+                    {
+                        let text = std::fs::read_to_string(file)?;
+                        let start = std::time::Instant::now();
+                        let said = if what == "mail" {
+                            router.sum_up_mail(&text).await
+                        } else {
+                            let list: Vec<String> = text.lines().map(String::from).collect();
+                            let picked = router.important_mails(&list).await;
+                            picked.map(|p| format!("{p:?}"))
+                        };
+                        println!("{line}\t{:.1?}\t{said:?}", start.elapsed());
+                        continue;
+                    }
                     // „platno: přání“ ukáže postup podle snímku.
                     if let Some(asked) = line.strip_prefix("platno: ") {
                         let start = std::time::Instant::now();

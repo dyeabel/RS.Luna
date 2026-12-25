@@ -549,16 +549,18 @@ impl App {
     fn event(&mut self, ui: &mut Ui, item: &Item) {
         ui.horizontal(|ui| {
             ui.add_sized(
-                [96.0, 24.0],
+                [112.0, 24.0],
                 egui::Label::new(RichText::new(item.hours()).color(DIM)),
             );
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
+            if item.place.is_empty() {
                 ui.label(item.title());
-                if !item.place.is_empty() {
+            } else {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.label(item.title());
                     small(ui, item.place.replace('\n', ", "), DIM);
-                }
-            });
+                });
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if item.foreign {
                     small(ui, "Proton", DIM);
@@ -973,6 +975,17 @@ pub(super) fn sample(tools: &Tools) {
     for name in ["cvičit", "běhat třikrát týdně"] {
         let ask = habits::Ask::New(name.into());
         tools.habits.ask(&ask, now).unwrap();
+    }
+    for text in [
+        "schůzka s Petrem zítra ve dvě",
+        "porada každé pondělí od devíti do jedenácti",
+        "dovolená od 28. do 30. prosince",
+    ] {
+        let (crate::agenda::Timing::At(when), rest) = crate::agenda::timing(text, now) else {
+            panic!("{text}");
+        };
+        let ask = crate::agenda::Ask::Add(when.event(&rest.join(" ")));
+        tools.agenda.ask(&ask, now).unwrap();
     }
     let ids: Vec<i64> = tools.habits.all().iter().map(|h| h.od).collect();
     for ago in (1..12).chain(16..40) {

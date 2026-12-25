@@ -19,6 +19,10 @@ Do prohlížeče není potřeba žádný doplněk.
 - **Práce v okně vlastními slovy:** „přepni na záložku s poštou“, „najdi v tomhle obchodě
   psací stůl“, „klikni na druhý výsledek“, „kolik stojí ta židle na stránce“. Kroky vybírá
   místní model, nejvýš sedm po sobě, a obsah okna počítač neopustí.
+- **Název tlačítka znát nemusíte.** „Klikni na tužku“, „klikni na koš“ nebo „klikni na zmenšit
+  mapu“ stačí: programy své ikony pojmenovávají pro čtečky obrazovky a místní model vybere tu,
+  která dělá, co chcete. V sedmi webových programech tak našel 140 ze 148 míst. U programu, který
+  ikony nepojmenuje, hledá podle obrázku a trefí jich jen asi šest z deseti.
 - **S Claudem:** „shrň mi tuhle stránku“ a všechno, s čím si místní model neporadí. Claude
   postupuje nejvýš 25 kroky. Zastaví ho jakákoli věta.
 - **Když sáhnete na myš nebo klávesnici**, Luna v okně hned přestane klikat a psát a řekne

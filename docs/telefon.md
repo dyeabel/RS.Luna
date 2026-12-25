@@ -46,7 +46,8 @@ adresy a bez změn v routeru:
   žádnému jinému nevěří.
 - **Párovat jde dál jen doma.** Z internetu Luna kód nepřijme, ani kdyby byl správný.
 - **Kdo zkouší klíče, je po pěti pokusech na čtvrt hodiny zablokovaný.** Kdo klíč do 20 sekund
-  neukáže, toho Luna odpojí.
+  neukáže, toho Luna odpojí. Bez klíče neprozradí ani to, co umí, a z jedné sítě drží nejvýš
+  dvanáct spojení, takže vám cizí provoz místo nezabere.
 - **Cesta existuje, jen dokud Luna běží** a přepínač je zapnutý. Zmizí i po jejím pádu.
 - Rychlost stačí na hlas i fotky, velké soubory se posílají pomaleji než doma. Funnel je u
   Tailscale zatím v beta verzi.
@@ -68,7 +69,18 @@ adresy a bez změn v routeru:
   Pomůže povolit Lunu ve firewallu i pro ten typ sítě, který má VPN.
 
 Počítač musí být v obou případech zapnutý. Připomínky si telefon mimo domov obnovuje také, asi
-po čtvrt hodině.
+po čtvrt hodině. Domácí cestu i tu přes internet zkouší telefon skoro zároveň a vezme tu, která se
+ozve první, takže mimo domov nečeká, až ta domácí selže.
+
+## Když se telefon k počítači nedostane
+
+- **Zpráva se neztratí.** Zůstane nad polem na psaní a telefon ji odešle, až se k Luně dostane,
+  i když aplikaci mezitím zavřete. Odpověď najdete v rozhovoru, až ji otevřete.
+- **Na starší než deset minut se nejdřív zeptá.** „Ztlum hudbu“ z dopoledne už večer platit nemusí.
+  Šipkou ji pošlete, křížkem zahodíte.
+- **Zeptá se i tehdy, když se spojení přerušilo uprostřed** a není jisté, jestli Luna zprávu dostala.
+  Nic se tak neudělá dvakrát.
+- Čeká nejvýš dvacet zpráv.
 
 ## Co telefon umí
 
@@ -156,6 +168,15 @@ Luna pošle telefonu plán předem a budík si pak nastaví sám telefon. Přež
 - **Odložit o 10 minut** v oznámení ji ohlásí znovu, i bez spojení s počítačem. Odložená zazní
   jen v telefonu.
 
+**„Připomeň mi, až přijdu domů, že mám zalít kytky“** se ozve po návratu, hned jak se telefon
+připojí k domácí síti. „Až přijdu zítra domů“ počká na zítřek.
+
+- **Polohu Luna nečte a nikam neposílá.** Že jste doma, pozná telefon podle toho, že se dovolal
+  počítači v jeho síti. Počítač proto musí být zapnutý.
+- Pryč musíte být aspoň pět minut, výpadek Wi‑Fi se nepočítá. Kdo je zrovna doma, dočká se až po
+  příštím návratu.
+- Android může oznámení o několik minut zdržet.
+
 ## Nastavení v telefonu
 
 Otevřete ho ozubeným kolem vpravo nahoře. Změny platí hned a zůstávají jen v telefonu.
@@ -171,8 +192,8 @@ Otevřete ho ozubeným kolem vpravo nahoře. Změny platí hned a zůstávají j
 ## Bezpečnost
 
 - Spojení je **vypnuté**, dokud ho nezapnete nebo nespárujete telefon.
-- Přijímá jen adresy z domácí sítě a po zapnutí **I mimo domov** z vaší vlastní VPN. Přímo
-  z internetu se připojit nedá, k ničemu se neregistruje a nic neposílá dál.
+- Přijímá jen adresy z domácí sítě a po zapnutí **I mimo domov** z vaší vlastní VPN. Z internetu
+  se připojit dá, jen když zapnete **Z internetu bez VPN**.
 - I ve VPN platí totéž co doma: šifrování, otisk certifikátu a klíč telefonu.
 - Všechno je šifrované (TLS). Telefon si z QR kódu zapamatuje otisk certifikátu, takže se za
   Lunu nemůže vydávat jiné zařízení.

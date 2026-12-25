@@ -184,8 +184,9 @@ async fn by_sight(
     follow(router, None, tools, plan, asked, events).await
 }
 
-/// Místo na snímku. Co je v okně přesně takhle napsané, to se najde hned. Jinak model ukáže
-/// na nejbližší nápis a hledá se kolem něj, a teprve bez nápisu na celém snímku.
+/// Místo na snímku. Co je v okně přesně takhle napsané, to se najde hned. Jinak model vybere
+/// prvek nebo nápis podle smyslu. U prvku okno samo řeklo, kde je, u nápisu se hledá kolem něj
+/// a teprve bez nápisu na celém snímku.
 async fn place(
     router: &Router,
     locator: &mut Option<Locator>,
@@ -199,11 +200,14 @@ async fn place(
     let mut near = None;
     if locator.is_none() {
         // Potom už na kartě místo pro oba modely není.
-        near = router.label(what, labels).await.map(|i| labels[i].at);
+        near = router.label(what, labels).await.map(|i| &labels[i]);
+        if let Some(label) = near.filter(|l| l.is_control) {
+            return Ok(Some(label.at));
+        }
         *locator = Some(router.locator().await?);
     }
     let locator = locator.as_ref().context("model na klikání není načtený")?;
-    locator.find(&shot.picture, what, near).await
+    locator.find(&shot.picture, what, near.map(|l| l.at)).await
 }
 
 async fn follow(
@@ -323,6 +327,32 @@ async fn type_here(
     })
 }
 
+/// Krok pro samotné „klikni na …“: který prvek okna to podle smyslu je.
+async fn pressed(router: &Router, view: &View, what: &str) -> Option<Step> {
+    let can = |e: &screen::Element| {
+        e.visible && e.enabled && !e.secret && e.kind != Kind::Text && !screen::is_vault(&e.name)
+    };
+    let elements = view.elements.iter().enumerate();
+    let (numbers, labels): (Vec<usize>, Vec<Label>) = elements
+        .filter(|(_, e)| can(e) && !e.name.trim().is_empty())
+        .take(labels::MOST)
+        .map(|(i, e)| {
+            let label = Label {
+                text: screen::short(e.name.trim(), 60),
+                at: (0, 0),
+                is_control: true,
+            };
+            (i, label)
+        })
+        .unzip();
+    let picked = router.label(what, &labels).await?;
+    Some(Step {
+        krok: "klikni".into(),
+        cislo: numbers[picked],
+        text: String::new(),
+    })
+}
+
 /// Splní přání v okně vepředu. `Err` je důvod, proč ho předat Claudovi.
 pub async fn work(
     router: &Router,
@@ -361,12 +391,22 @@ pub async fn work(
         return by_sight(router, tools, &plan, asked, events).await;
     }
     let hands = Hands::watch(tools.db.store().get().prevzeti_ovladani);
+    // U samotného kliknutí je výběr z názvů přesnější a rychlejší než další krok z výpisu.
+    let mut only = match local::click_target(asked).filter(|_| !names_browser(asked)) {
+        Some(what) => pressed(router, &view, &what).await,
+        None => None,
+    };
     let mut done: Vec<String> = Vec::new();
     let mut last: Option<(Step, String)> = None;
     for _ in 0..MOST {
         let page = view.listing_in(PAGE_FOR_LOCAL);
-        let Some(step) = router.step(asked, &done, &page).await else {
-            return Err("místní model selhal");
+        let only = only.take();
+        let step = match &only {
+            Some(step) => step.clone(),
+            None => match router.step(asked, &done, &page).await {
+                Some(step) => step,
+                None => return Err("místní model selhal"),
+            },
         };
         if step.krok == "hotovo" {
             let said = step.text.replace(['*', '#', '`'], "");
@@ -415,6 +455,7 @@ pub async fn work(
             return say(hands::YOURS.into());
         }
         done.push(match ran {
+            Ok(Ok(said)) if said == "Hotovo." && only.is_some() => return say(said),
             Ok(Ok(said)) if said == "Hotovo." || opened => describe(&step, &view),
             // Pole s heslem a podobné věty jsou pro uživatele.
             Ok(Ok(said)) => return say(said),
@@ -634,6 +675,7 @@ mod tests {
         let label = |text: &str, at| Label {
             text: text.into(),
             at,
+            is_control: false,
         };
         let labels = [label("Hotel Praha", (10, 12)), label("Uložit", (30, 31))];
         let router = Router::connected(Store::in_memory(), fake_model_with(vec![]));
@@ -653,6 +695,14 @@ mod tests {
         assert_eq!(router.label("hotel", &labels).await, Some(0));
         assert_eq!(router.label("hotel", &labels).await, None);
         assert_eq!(router.label("hotel", &labels).await, None);
+
+        // Na prvek, o kterém řeklo okno, se klikne rovnou, model na klikání se ani nenačte.
+        let mut named = labels.clone();
+        named[1].is_control = true;
+        let router = Router::connected(Store::in_memory(), fake_model_with(vec!["1", "1"]));
+        let at = place(&router, &mut none, &shot, &named, "zapsat na disk").await;
+        assert_eq!(at.unwrap(), Some((30, 31)));
+        assert!(none.is_none());
     }
 
     #[tokio::test]
@@ -727,19 +777,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plain_click_needs_one_answer() {
+        let (tools, fake) = fake_tools("kroky-klik");
+        let view = screen::whole_sample();
+        let wanted = view.elements.iter().filter(|e| e.kind != Kind::Text);
+        let first = wanted
+            .clone()
+            .find(|e| e.visible && e.enabled && !e.name.is_empty());
+        let first = format!("{:?}", first.unwrap().name);
+        *fake.1.lock().unwrap() = view;
+        let router = Router::connected(Store::in_memory(), fake_model_with(vec!["1"]));
+        let (events, _seen) = mpsc::unbounded_channel();
+        let done = work(&router, &Arc::new(tools), "klikni na sušičky", &events).await;
+        let Ok([Event::Local(Local::Private { said, .. })]) = done.as_deref() else {
+            panic!("nečekaný výsledek");
+        };
+        assert_eq!(said, "Hotovo.");
+        let log = fake.0.lock().unwrap();
+        assert!(
+            log.len() == 1 && log[0].contains(first.trim_matches('"')),
+            "{log:?} {first}"
+        );
+    }
+
+    #[tokio::test]
     async fn stuck_or_paying_model_is_stopped() {
         let (tools, fake) = fake_tools("kroky-stop");
         *fake.1.lock().unwrap() = screen::whole_sample();
         let tools = Arc::new(tools);
         let same = r#"{"krok":"klikni","cislo":1}"#;
-        let router = Router::connected(Store::in_memory(), fake_model_with(vec![same, same, same]));
+        let answers = vec!["0", same, same, same];
+        let router = Router::connected(Store::in_memory(), fake_model_with(answers));
         let (events, mut seen) = mpsc::unbounded_channel();
         let done = work(&router, &tools, "klikni na pračky", &events).await;
         assert!(done.is_ok() && fake.0.lock().unwrap().len() == 1);
 
         // Platbu bez „potvrzuji“ neudělá, ani když si ji model vybere sám.
         let pay = r#"{"krok":"klikni","cislo":5}"#;
-        let router = Router::connected(Store::in_memory(), fake_model_with(vec![pay]));
+        let router = Router::connected(Store::in_memory(), fake_model_with(vec!["0", pay]));
         let refuse = tokio::spawn(async move {
             while let Some(event) = seen.recv().await {
                 if let Event::Confirm { firm, answer, .. } = event {

@@ -24,6 +24,7 @@ use luna::{
     profile::Profile,
     reflection,
     router::{Router, Talk},
+    screen::{Element, Kind},
     settings::Store,
     speech::{self, Speaker},
     spending::Spending,
@@ -342,6 +343,11 @@ fn main() -> Result<()> {
                             false => std::fs::read_to_string(task)?,
                         };
                         try_clicks(&router, &tasks).await?;
+                        continue;
+                    }
+                    // „krok: soubor“ udělá totéž podle výpisu okna.
+                    if let Some(file) = line.strip_prefix("krok: ") {
+                        try_steps(&router, &std::fs::read_to_string(file)?).await?;
                         continue;
                     }
                     // „preloz: povel | text“ přeloží modelem na překlady.
@@ -711,12 +717,75 @@ fn assistant(args: Assist) -> Result<()> {
 }
 
 /// Ukáže, kam by se na snímcích kliklo a podle kterého nápisu.
+/// Prvky, které by o sobě řeklo živé okno. Leží vedle obrázku v souboru .json.
+fn named_in(file: &str) -> Result<Vec<Element>> {
+    let path = std::path::Path::new(file).with_extension("json");
+    let Ok(json) = std::fs::read(path) else {
+        return Ok(Vec::new());
+    };
+    let known: Vec<serde_json::Value> = serde_json::from_slice(&json)?;
+    let known = known.iter().filter(|e| e["pristupne"] == true);
+    let elements = known.map(|e| {
+        let edge = |i: usize| e["okno"][i].as_i64().unwrap_or_default() as i32;
+        Element {
+            kind: match e["druh"].as_str().unwrap_or_default() {
+                "a" | "link" => Kind::Link,
+                "input" | "textarea" | "textbox" | "searchbox" => Kind::Field,
+                "img" => Kind::Image,
+                _ => Kind::Button,
+            },
+            name: e["jmeno"].as_str().unwrap_or_default().into(),
+            visible: true,
+            enabled: true,
+            at: ((edge(0) + edge(2)) / 2, (edge(1) + edge(3)) / 2),
+            ..Element::default()
+        }
+    });
+    Ok(elements.collect())
+}
+
+/// Jak by Luna klikla, kdyby se řídila jen výpisem okna.
+async fn try_steps(router: &Router, tasks: &str) -> Result<()> {
+    router.wake();
+    while router.phase() == luna::router::Phase::Loading {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    for (file, what) in tasks.lines().filter_map(|l| l.split_once(" | ")) {
+        let start = std::time::Instant::now();
+        let view = luna::screen::View {
+            app: "msedge".into(),
+            elements: named_in(file)?,
+            ..Default::default()
+        };
+        let page = view.listing_in(luna::screen::PAGE_FOR_LOCAL);
+        let asked = format!("klikni na: {what}");
+        let step = router.step(&asked, &[], &page).await;
+        let step = step.context("místní model neodpověděl")?;
+        let chosen = view
+            .elements
+            .get(step.cislo)
+            .filter(|_| step.krok == "klikni");
+        let at = chosen.map(|e| (e.at.0 as u32, e.at.1 as u32));
+        let name = chosen.map_or(step.krok, |e| e.name.clone());
+        println!("{file} | {what}\t{:.1?}\t{at:?}\t{name}", start.elapsed());
+    }
+    Ok(())
+}
+
 async fn try_clicks(router: &Router, tasks: &str) -> Result<()> {
     let mut ready = Vec::new();
     for (file, what) in tasks.lines().filter_map(|l| l.split_once(" | ")) {
         let start = std::time::Instant::now();
         let picture = luna::sight::open(&std::fs::read(file)?)?;
-        let labels = luna::labels::split(&luna::labels::read(&picture)?);
+        let read = luna::labels::split(&luna::labels::read(&picture)?);
+        let shot = luna::sight::Shot {
+            picture: picture.clone(),
+            window: 0,
+            app: String::new(),
+            origin: (0, 0),
+            scale: 1.0,
+        };
+        let labels = luna::labels::join(read, &named_in(file)?, &shot);
         let exact = luna::labels::exact(&labels, what).cloned();
         let near = match exact {
             Some(_) => None,
@@ -729,6 +798,7 @@ async fn try_clicks(router: &Router, tasks: &str) -> Result<()> {
         let start = std::time::Instant::now();
         let at = match &exact {
             Some(label) => Some(label.at),
+            None if near.as_ref().is_some_and(|l| l.is_control) => near.as_ref().map(|l| l.at),
             None => {
                 locator
                     .find(&picture, what, near.as_ref().map(|l| l.at))

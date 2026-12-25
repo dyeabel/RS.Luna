@@ -49,6 +49,7 @@ const MAIL_PROMPT: &str = include_str!("../model/posta.txt");
 const FROM_MAIL_PROMPT: &str = include_str!("../model/z-posty.txt");
 const IMPORTANT_PROMPT: &str = include_str!("../model/dulezite.txt");
 const LABEL_PROMPT: &str = include_str!("../model/napis.txt");
+const CONTROL_PROMPT: &str = include_str!("../model/prvek.txt");
 const ABOUT_PROMPT: &str = include_str!("../model/souvisi.txt");
 const SAME_PROMPT: &str = include_str!("../model/totez.txt");
 const STEPS_PROMPT: &str = include_str!("../model/kroky.txt");
@@ -856,21 +857,43 @@ impl Router {
         })
     }
 
-    /// Který z nápisů v okně patří k tomu, na co chce uživatel kliknout.
+    /// Který z nápisů v okně patří k tomu, na co chce uživatel kliknout. Přednost má prvek,
+    /// který pojmenoval sám program.
     pub async fn label(&self, what: &str, labels: &[crate::labels::Label]) -> Option<usize> {
-        if labels.is_empty() {
+        for (controls, title, prompt) in [
+            (true, "Prvky", CONTROL_PROMPT),
+            (false, "Nápisy", LABEL_PROMPT),
+        ] {
+            let part = (0..labels.len()).filter(|i| labels[*i].is_control == controls);
+            let part: Vec<usize> = part.collect();
+            let texts: Vec<&str> = part.iter().map(|i| labels[*i].text.as_str()).collect();
+            if let Some(n) = self.label_of(what, title, &texts, prompt).await {
+                return Some(part[n]);
+            }
+        }
+        None
+    }
+
+    async fn label_of(
+        &self,
+        what: &str,
+        title: &str,
+        texts: &[&str],
+        prompt: &str,
+    ) -> Option<usize> {
+        if texts.is_empty() {
             return None;
         }
-        let mut said = String::from("Nápisy:\n");
-        for (n, label) in (1..).zip(labels) {
-            said += &format!("{n}. {}\n", label.text.replace('\n', " "));
+        let mut said = format!("{title}:\n");
+        for (n, text) in (1..).zip(texts) {
+            said += &format!("{n}. {}\n", text.replace('\n', " "));
         }
         said += &format!("\nKliknout na: {what}");
         let grammar = r#"root ::= "0" | [1-9] [0-9]? [0-9]?"#;
-        let picked = self.pick_with(LABEL_PROMPT, &said, grammar).await;
+        let picked = self.pick_with(prompt, &said, grammar).await;
         let picked = picked.inspect_err(|e| crate::problem!("výběr nápisu: {e:#}"));
         let n: usize = picked.ok()??.trim().parse().ok()?;
-        n.checked_sub(1).filter(|n| *n < labels.len())
+        n.checked_sub(1).filter(|n| *n < texts.len())
     }
 
     /// Rozepíše přání na kliknutí a psaní, která jde udělat jen podle snímku. `None`, když to

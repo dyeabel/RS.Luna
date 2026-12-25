@@ -85,6 +85,10 @@ Otevře se po spuštění a kliknutím na ikonu u hodin. Křížek ho jen schov�
 - **Paměť** ukazuje, co o vás Luna ví. Co nemá vědět, tam zapomene.
 - **Přehled** má útratu za Clauda, stav místního modelu, jak dlouho čekáte na odpověď a co ji
   zdržuje, připomínky a telefon.
+- **Co jde ke Claudovi a proč** v Přehledu ukazuje poslední čtyři týdny: jaký díl vět dostal
+  Claude, z jakých důvodů a které to byly. U nejasného povelu je tlačítko **Naučit**, připraví větu
+  „Když řeknu …“ a vy dopíšete, co se má stát. Příště to Luna vyřídí sama. Totéž za poslední
+  týden řekne na „proč ses ptala Clauda?“. Počítá se ze záznamu v tomto počítači.
 
 **Když něco nejde**, řekněte „Luno, zkontroluj se“ nebo klikněte v Přehledu na **Zkontrolovat**.
 Luna projde mikrofon, Hex, místní modely, Claude, telefon, Proton, zálohu i místo na disku. Řekne,
@@ -404,6 +408,8 @@ pracovní den v sedm“. Když čas chybí, zeptá se. Čas počítá program, n
 - Připomínky i časovače přežijí restart. Co mezitím prošlo, ohlásí Luna po
   spuštění. **Vypnutý nebo uspaný počítač neprobudí.**
 - Ohlášená připomínka zůstane i v oznámeních Windows.
+- „Připomeň mi, až přijdu domů, …“ se ozve po návratu. Potřebuje
+  [spárovaný telefon](telefon.md#připomínky-v-telefonu).
 - Aby Luna po restartu běžela, zapněte v nastavení **„Spouštět po
   přihlášení do Windows“**. Poběží bez okna, chyby zapisuje do `data/luna.log`.
 - Když Luna spadne, malý hlídač ji do pár vteřin spustí znovu a Luna vám to řekne. Důvod je

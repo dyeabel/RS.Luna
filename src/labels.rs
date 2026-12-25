@@ -3,18 +3,20 @@
 
 use crate::{
     matcher::normalize,
-    screen::{Element, short},
+    screen::{Element, Kind, short},
     sight::Shot,
 };
 
 /// Víc nápisů by místnímu modelu zabralo celou paměť.
-const MOST: usize = 400;
+pub const MOST: usize = 400;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Label {
     pub text: String,
     /// Střed v bodech snímku.
     pub at: (u32, u32),
+    /// Tlačítko, ikona nebo jiný prvek, o kterém řeklo samo okno. Kliknout jde rovnou na něj.
+    pub is_control: bool,
 }
 
 /// Slovo přečtené ze snímku.
@@ -55,6 +57,7 @@ pub fn split(lines: &[Vec<Word>]) -> Vec<Label> {
         found.push(Label {
             text: short(&text, 60),
             at: (((left + right) / 2.0) as u32, ((top + bottom) / 2.0) as u32),
+            is_control: false,
         });
     }
     found
@@ -70,6 +73,7 @@ pub fn join(read: Vec<Label>, elements: &[Element], shot: &Shot) -> Vec<Label> {
             Some(Label {
                 text: short(e.name.trim(), 60),
                 at: shot.find(e.at)?,
+                is_control: e.kind != Kind::Text,
             })
         })
         .collect();
@@ -88,17 +92,35 @@ pub fn join(read: Vec<Label>, elements: &[Element], shot: &Shot) -> Vec<Label> {
     all
 }
 
-/// Nápis, který zní přesně tak, jak ho uživatel řekl, a je v okně jen jednou.
+/// Název bez klávesové zkratky: „Undo (Ctrl+Z)“, „Text — T“.
+fn plain(text: &str) -> &str {
+    let text = text.split(" (").next().unwrap_or(text);
+    match text.rsplit_once(" — ") {
+        Some((name, key)) if key.chars().count() == 1 || key.contains('+') => name,
+        _ => text,
+    }
+}
+
+/// Nápis, který zní přesně tak, jak ho uživatel řekl, a není pochyb, který to je.
 pub fn exact<'a>(labels: &'a [Label], what: &str) -> Option<&'a Label> {
     let mut wanted = normalize(what);
-    let kinds = ["tlacitko", "odkaz", "polozku", "zalozku", "nabidku"];
+    let kinds = [
+        "tlacitko", "odkaz", "polozku", "zalozku", "nabidku", "nastroj", "ikonu",
+    ];
     if wanted.len() > 1 && kinds.contains(&wanted[0].as_str()) {
         wanted.remove(0);
     }
-    let mut same = labels
+    let same: Vec<&Label> = labels
         .iter()
-        .filter(|l| !wanted.is_empty() && normalize(&l.text) == wanted);
-    same.next().filter(|_| same.next().is_none())
+        .filter(|l| !wanted.is_empty() && normalize(plain(&l.text)) == wanted)
+        .collect();
+    // Tlačítko mívá stejně pojmenovaný i text uvnitř a stejně se jmenuje třeba nadpis.
+    let mut controls = same.iter().filter(|l| l.is_control);
+    match (controls.next(), controls.next()) {
+        (Some(only), None) => Some(only),
+        (None, _) if same.len() == 1 => Some(same[0]),
+        _ => None,
+    }
 }
 
 #[cfg(windows)]
@@ -189,6 +211,7 @@ mod tests {
         Label {
             text: text.into(),
             at: (x, y),
+            is_control: false,
         }
     }
 
@@ -224,6 +247,7 @@ mod tests {
             name: name.into(),
             visible: true,
             enabled: true,
+            kind: Kind::Button,
             at,
             ..Element::default()
         };
@@ -236,18 +260,37 @@ mod tests {
             secret,
         ];
         let read = vec![label("Uložit", 210, 101), label("Uložit", 210, 300)];
+        let control = |text, x, y| Label {
+            is_control: true,
+            ..label(text, x, y)
+        };
         let all = join(read, &elements, &shot);
         assert_eq!(
             all,
             [
-                label("Přiblížit", 100, 100),
-                label("Uložit", 200, 100),
+                control("Přiblížit", 100, 100),
+                control("Uložit", 200, 100),
                 label("Uložit", 210, 300),
             ]
         );
         assert_eq!(exact(&all, "tlačítko přiblížit"), Some(&all[0]));
-        // Dvě stejná jména nerozhodnou a část jména nestačí.
-        assert_eq!(exact(&all, "Uložit"), None);
+        // Tlačítko má přednost před nadpisem, dvě stejná už nerozhodnou, část jména nestačí.
+        assert_eq!(exact(&all, "Uložit"), Some(&all[1]));
         assert_eq!(exact(&all, "přiblížit mapu"), None);
+        let twice = [control("Uložit", 1, 1), control("Uložit", 9, 9)];
+        assert_eq!(exact(&twice, "Uložit"), None);
+        assert_eq!(
+            exact(&[label("Uložit", 1, 1), label("Uložit", 9, 9)], "Uložit"),
+            None
+        );
+        // Klávesová zkratka v názvu nevadí.
+        let keys = [
+            control("Undo (Ctrl+Z)", 1, 1),
+            control("Text — T", 9, 9),
+            control("Barva — Žlutá", 5, 5),
+        ];
+        assert_eq!(exact(&keys, "undo"), Some(&keys[0]));
+        assert_eq!(exact(&keys, "nástroj text"), Some(&keys[1]));
+        assert_eq!(exact(&keys, "barva"), None);
     }
 }

@@ -31,9 +31,46 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// Kolik adres se pamatuje.
 const REMEMBERED: usize = 10_000;
 
-/// Brzda pro ty, kdo z internetu zkoušejí klíče.
+/// Kolik spojení smí mít jedna adresa najednou. Telefonu jich stačí pár.
+const AT_ONCE: usize = 12;
+/// Jak často nejvýš se o zablokování píše. Zkoušet to může tisíc počítačů.
+const REPORTED: Duration = Duration::from_secs(10 * 60);
+
+/// Brzda pro ty, kdo z internetu zkoušejí klíče nebo zabírají místo.
 #[derive(Default)]
-pub struct Brake(Mutex<HashMap<IpAddr, (u8, Instant)>>);
+pub struct Brake {
+    seen: Mutex<HashMap<IpAddr, (u8, Instant)>>,
+    open: Mutex<HashMap<IpAddr, usize>>,
+    reported: Mutex<Option<Instant>>,
+}
+
+/// Jedno z míst, která adresa má. Uvolní se samo.
+pub struct Seat(Phones, IpAddr);
+
+impl Seat {
+    pub fn take(phones: &Phones, ip: IpAddr) -> Option<Self> {
+        let ip = network(ip);
+        let mut open = phones.0.brake.open.lock().unwrap();
+        let taken = open.entry(ip).or_default();
+        if *taken >= AT_ONCE {
+            return None;
+        }
+        *taken += 1;
+        Some(Self(phones.clone(), ip))
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        let mut open = self.0.0.brake.open.lock().unwrap();
+        if let Some(taken) = open.get_mut(&self.1) {
+            *taken -= 1;
+            if *taken == 0 {
+                open.remove(&self.1);
+            }
+        }
+    }
+}
 
 /// Kdo má IPv6, má jich miliardy. Počítá se celá jeho síť.
 fn network(ip: IpAddr) -> IpAddr {
@@ -45,14 +82,28 @@ fn network(ip: IpAddr) -> IpAddr {
 
 impl Brake {
     pub fn is_blocked(&self, ip: IpAddr) -> bool {
-        let seen = self.0.lock().unwrap();
+        let seen = self.seen.lock().unwrap();
         seen.get(&network(ip))
             .is_some_and(|(wrong, at)| *wrong >= WRONG && at.elapsed() < BLOCKED)
     }
 
+    /// Špatný pokus. O zablokování se napíše do okna.
+    pub fn count(&self, ip: IpAddr) {
+        if !self.wrong(ip) {
+            return;
+        }
+        let mut reported = self.reported.lock().unwrap();
+        if reported.is_none_or(|at| at.elapsed() > REPORTED) {
+            *reported = Some(Instant::now());
+            crate::note!(
+                "z adresy {ip} se někdo z internetu dobýval k telefonu, na čtvrt hodiny je zablokovaná"
+            );
+        }
+    }
+
     /// Vrátí, jestli se tím adresa právě zablokovala.
     fn wrong(&self, ip: IpAddr) -> bool {
-        let mut seen = self.0.lock().unwrap();
+        let mut seen = self.seen.lock().unwrap();
         seen.retain(|_, (_, at)| at.elapsed() < BLOCKED);
         if seen.len() >= REMEMBERED {
             seen.clear();
@@ -64,7 +115,7 @@ impl Brake {
     }
 
     fn right(&self, ip: IpAddr) {
-        self.0.lock().unwrap().remove(&network(ip));
+        self.seen.lock().unwrap().remove(&network(ip));
     }
 }
 
@@ -111,16 +162,11 @@ impl Visitor {
             return;
         };
         let brake = &away.phones.0.brake;
-        if right {
-            // Dlouhé spojení posílá požadavků hodně, jednou stačí.
-            if !away.trusted.swap(true, Ordering::Relaxed) {
-                brake.right(away.ip);
-            }
-        } else if brake.wrong(away.ip) {
-            crate::note!(
-                "z adresy {} někdo zkoušel klíč telefonu, na čtvrt hodiny je zablokovaná",
-                away.ip
-            );
+        if !right {
+            brake.count(away.ip);
+        // Dlouhé spojení posílá požadavků hodně, jednou stačí.
+        } else if !away.trusted.swap(true, Ordering::Relaxed) {
+            brake.right(away.ip);
         }
     }
 }
@@ -135,7 +181,8 @@ impl Connected<IncomingStream<'_, Accepted>> for Visitor {
 pub struct Door<S> {
     stream: S,
     limit: Option<(Pin<Box<Sleep>>, Visitor)>,
-    _place: Option<OwnedSemaphorePermit>,
+    over: bool,
+    _place: Option<(OwnedSemaphorePermit, Seat)>,
 }
 
 impl<S> Door<S> {
@@ -143,20 +190,25 @@ impl<S> Door<S> {
         Self {
             stream,
             limit: None,
+            over: false,
             _place: None,
         }
     }
 
-    pub fn away(stream: S, visitor: &Visitor, place: OwnedSemaphorePermit) -> Self {
+    pub fn away(stream: S, visitor: &Visitor, place: (OwnedSemaphorePermit, Seat)) -> Self {
         Self {
             stream,
             limit: Some((Box::pin(tokio::time::sleep(PATIENCE)), visitor.clone())),
+            over: false,
             _place: Some(place),
         }
     }
 
     /// Došla trpělivost?
     fn is_over(&mut self, cx: &mut Context<'_>) -> bool {
+        if self.over {
+            return true;
+        }
         let Some((sleep, visitor)) = &mut self.limit else {
             return false;
         };
@@ -169,6 +221,8 @@ impl<S> Door<S> {
             return false;
         }
         visitor.showed_key(false);
+        // Podruhé už se to nepočítá a uspané hodiny se znovu ptát nesmí.
+        self.over = true;
         true
     }
 }
@@ -192,6 +246,9 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Door<S> {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
+        if self.is_over(cx) {
+            return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+        }
         Pin::new(&mut self.stream).poll_write(cx, buf)
     }
 
@@ -263,14 +320,30 @@ mod tests {
         assert!(!brake.is_blocked("2001:db8:1:3::1".parse().unwrap()));
     }
 
+    #[test]
+    fn one_address_does_not_take_all_seats() {
+        let phones = Phones::default();
+        let [greedy, other] = ["203.0.113.9", "203.0.113.10"].map(|ip| ip.parse().unwrap());
+        let mut seats: Vec<_> = (0..AT_ONCE)
+            .map(|_| Seat::take(&phones, greedy).unwrap())
+            .collect();
+        assert!(Seat::take(&phones, greedy).is_none() && Seat::take(&phones, other).is_some());
+        seats.pop();
+        assert!(Seat::take(&phones, greedy).is_some());
+        drop(seats);
+        assert!(phones.0.brake.open.lock().unwrap().is_empty());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn silent_visitor_is_shown_out() {
         let room = Arc::new(tokio::sync::Semaphore::new(1));
         let ip = "203.0.113.9".parse().unwrap();
         for key in [false, true] {
-            let visitor = Visitor::away(ip, Phones::default());
+            let phones = Phones::default();
+            let visitor = Visitor::away(ip, phones.clone());
             let (_other, stream) = tokio::io::duplex(8);
             let place = Arc::clone(&room).try_acquire_owned().unwrap();
+            let place = (place, Seat::take(&phones, ip).unwrap());
             let mut door = Door::away(stream, &visitor, place);
             if key {
                 visitor.showed_key(true);

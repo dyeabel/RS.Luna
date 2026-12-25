@@ -24,9 +24,11 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{
-        ConnectInfo, DefaultBodyLimit, FromRequestParts, Path as Url, Query, State as Shared,
+        ConnectInfo, DefaultBodyLimit, FromRequestParts, Path as Url, Query, Request,
+        State as Shared,
     },
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header, request::Parts},
+    middleware::{Next, from_fn_with_state},
     response::{
         IntoResponse, Response,
         sse::{Event as Sent, KeepAlive, Sse},
@@ -51,7 +53,7 @@ use tokio_rustls::{
     server::TlsStream,
 };
 
-use visitor::{Brake, Door, Visitor};
+use visitor::{Brake, Door, Seat, Visitor};
 
 use crate::{
     assistant::Input,
@@ -809,6 +811,7 @@ impl Server {
             .route("/nahravka", recording)
             .route("/prepis", transcript)
             .route("/prilohy", attachment)
+            .layer(from_fn_with_state(self.clone(), guard))
             .with_state(self)
     }
 
@@ -933,20 +936,25 @@ async fn accept_away(
         let (tls, ready, phones) = (tls.clone(), ready.clone(), phones.clone());
         tokio::spawn(async move {
             let _ = stream.set_nodelay(true);
-            let shake = async {
-                let ip = visitor::source(&mut stream).await?;
-                if phones.0.brake.is_blocked(ip) {
-                    return None;
-                }
-                Some((ip, tls.accept(stream).await.ok()?))
+            let patience = Duration::from_secs(10);
+            let source = tokio::time::timeout(patience, visitor::source(&mut stream));
+            let Ok(Some(ip)) = source.await else {
+                return;
             };
-            let shake = tokio::time::timeout(Duration::from_secs(10), shake);
-            if let Ok(Some((ip, stream))) = shake.await {
-                let visitor = Visitor::away(ip, phones);
-                let _ = ready
-                    .send((Door::away(stream, &visitor, place), visitor))
-                    .await;
+            if phones.0.brake.is_blocked(ip) {
+                return;
             }
+            let Some(seat) = Seat::take(&phones, ip) else {
+                return;
+            };
+            // Kdo šifrování nedomluví, jen zabírá místo.
+            let shake = tokio::time::timeout(patience, tls.accept(stream));
+            let Ok(Ok(stream)) = shake.await else {
+                return phones.0.brake.count(ip);
+            };
+            let visitor = Visitor::away(ip, phones);
+            let door = Door::away(stream, &visitor, (place, seat));
+            let _ = ready.send((door, visitor)).await;
         });
     }
 }
@@ -974,6 +982,31 @@ fn refuse(status: StatusCode, why: &str) -> Response {
     (status, Json(json!({ "chyba": why }))).into_response()
 }
 
+/// Z internetu se bez klíče nikdo nedozví ani to, které cesty Luna zná. Po prvním špatném
+/// pokusu se spojení zavře.
+async fn guard(
+    ConnectInfo(visitor): ConnectInfo<Visitor>,
+    Shared(server): Shared<Server>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if !visitor.is_away() {
+        return next.run(request).await;
+    }
+    let (mut parts, body) = request.into_parts();
+    let known = Paired::from_request_parts(&mut parts, &server).await;
+    match known {
+        Ok(_) => {
+            visitor.showed_key(true);
+            next.run(Request::from_parts(parts, body)).await
+        }
+        Err(refusal) => {
+            visitor.showed_key(false);
+            ([(header::CONNECTION, "close")], refusal).into_response()
+        }
+    }
+}
+
 /// Požadavek od spárovaného telefonu. Bez platného klíče se tělo ani nečte.
 struct Paired(Line);
 
@@ -992,13 +1025,8 @@ impl FromRequestParts<Server> for Paired {
             .headers
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok()?.strip_prefix("Bearer "))
-            .and_then(|key| server.phones.by_key(key));
-        let visitor = parts.extensions.get::<ConnectInfo<Visitor>>();
-        if let Some(ConnectInfo(visitor)) = visitor {
-            visitor.showed_key(line.is_some());
-        }
-        let line =
-            line.ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "telefon není spárovaný"))?;
+            .and_then(|key| server.phones.by_key(key))
+            .ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "telefon není spárovaný"))?;
         let here = parts
             .headers
             .get(OPENS_HERE)
@@ -1020,7 +1048,6 @@ async fn pair(
     Json(asked): Json<Pair>,
 ) -> Response {
     if visitor.is_away() {
-        visitor.showed_key(false);
         return refuse(StatusCode::FORBIDDEN, "párovat jde jen doma");
     }
     if !server.store.get().telefon {
@@ -1502,18 +1529,8 @@ pub mod tests {
         let dir = std::env::temp_dir().join(format!("luna-server-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let phones = Phones::open(&dir).unwrap();
-        let store = Store::in_memory();
-        store.change(|s| s.telefon = true).unwrap();
-        let (inputs, mut received) = mpsc::unbounded_channel();
-        let server = Server {
-            phones: phones.clone(),
-            store: store.clone(),
-            inputs,
-            hud: Hud::off(),
-            hex: Arc::new(Hex::new(Some("neni".into()))),
-            tools: Arc::new(crate::tools::tests::fake_tools("telefon-server").0),
-            voice: None,
-        };
+        let (server, mut received) = bare_server(phones.clone(), "telefon-server");
+        let store = server.store.clone();
         // Uvolněný a znovu otevřený port by mezitím mohl dostat jiný test.
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -1633,18 +1650,7 @@ pub mod tests {
         let dir = std::env::temp_dir().join(format!("luna-tunel-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let phones = Phones::open(&dir).unwrap();
-        let store = Store::in_memory();
-        store.change(|s| s.telefon = true).unwrap();
-        let (inputs, mut received) = mpsc::unbounded_channel();
-        let server = Server {
-            phones: phones.clone(),
-            store,
-            inputs,
-            hud: Hud::off(),
-            hex: Arc::new(Hex::new(Some("neni".into()))),
-            tools: Arc::new(crate::tools::tests::fake_tools("telefon-tunel").0),
-            voice: None,
-        };
+        let (server, mut received) = bare_server(phones.clone(), "telefon-tunel");
         let home = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let net = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let [near, far] = [&home, &net].map(|l| l.local_addr().unwrap().port());
@@ -1660,7 +1666,7 @@ pub mod tests {
         let code = phones.start_pairing().unwrap();
         let pair = json!({ "kod": code, "jmeno": "Pixel" }).to_string();
         let refused = from_net(far, &cert, me, "", "POST /sparovat", &pair).await;
-        assert_eq!((refused, phones.list().len()), (403, 0));
+        assert_eq!((refused, phones.list().len()), (401, 0));
         let (_, body) = call(near, &cert, "", "POST /sparovat", &pair).await;
         let key = serde_json::from_str::<Value>(&body).unwrap()["klic"].clone();
         let key = key.as_str().unwrap();
@@ -1685,6 +1691,131 @@ pub mod tests {
         let answer = tokio::time::timeout(Duration::from_secs(10), answer).await;
         assert!(answer.unwrap().is_none());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Co na veřejný port posílají cizí programy. Nic z toho nesmí projít ani Lunu shodit.
+    #[tokio::test]
+    async fn rubbish_from_internet_does_no_harm() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = std::env::temp_dir().join(format!("luna-smeti-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let phones = Phones::open(&dir).unwrap();
+        let (server, mut received) = bare_server(phones.clone(), "telefon-smeti");
+        let net = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let far = net.local_addr().unwrap().port();
+        let _running = Serving(server.serve(net, true).unwrap());
+        let (cert, _) = identity(&dir.join("telefon")).unwrap();
+        let code = phones.start_pairing().unwrap();
+        let (key, _) = phones.pair(&code, "Pixel").unwrap().unwrap();
+
+        // Před šifrováním: poškozený řádek, holé HTTP, cizí protokoly, dlouhý šum.
+        let noise: Vec<u8> = (0..200_000u32).map(|i| (i * 7919 % 251) as u8).collect();
+        for raw in [
+            &b"GET / HTTP/1.1\r\nHost: x\r\n\r\n"[..],
+            b"PROXY TCP4 203.0.113.1 1.1.1.1 1 2\r\nGET / HTTP/1.1\r\n\r\n",
+            b"PROXY TCP4 203.0.113.1 1.1.1.1 1 2\r\n\x16\x03\x01\xff\xff\x01",
+            b"PROXY TCP4 999.0.113.1 1.1.1.1 1 2\r\n",
+            b"\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03",
+            b"SSH-2.0-x\r\n",
+            b"\0\0\0\0",
+            &noise,
+        ] {
+            let mut stream = TcpStream::connect(("127.0.0.1", far)).await.unwrap();
+            let _ = stream.write_all(raw).await;
+            let _ = stream.shutdown().await;
+            let mut answer = Vec::new();
+            let read = stream.read_to_end(&mut answer);
+            let _ = tokio::time::timeout(Duration::from_secs(5), read).await;
+            assert!(!answer.starts_with(b"HTTP/1.1 2"), "{raw:?}");
+        }
+
+        // V šifrovaném spojení, každý pokus z jiné adresy. Klíče jsou skoro správné.
+        let short = &key[..63];
+        let longer = format!("{key}0");
+        let upper = key.to_uppercase();
+        let keys = ["", short, &longer, &upper, "\t", "null", "%00", "' OR 1=1"];
+        let paths = [
+            "GET /",
+            "GET /zpravy?od=-1",
+            "GET /..%2f..%2fdata/jarvis.db",
+            "GET /zvuk/18446744073709551616",
+            "POST /rekni",
+            "POST /sparovat",
+            "OPTIONS *",
+            "CONNECT 127.0.0.1:80",
+            "PUT /ukoly",
+        ];
+        let mut from = 0;
+        for key in keys {
+            for path in paths {
+                from += 1;
+                let ip = format!("203.0.113.{from}");
+                let status = from_net(far, &cert, &ip, key, path, "{").await;
+                assert!([0, 400, 401].contains(&status), "{path} „{key}“: {status}");
+            }
+        }
+        // Druhý požadavek v tomtéž spojení a dvě různé délky těla.
+        let two = "POST /ticho HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer x\r\nContent-Length: 0\r\n\r\n";
+        for (i, body) in [two.repeat(50), format!("0\r\n\r\n{two}")]
+            .iter()
+            .enumerate()
+        {
+            let ip = format!("198.51.100.{i}");
+            assert_eq!(
+                from_net(far, &cert, &ip, "x", "POST /ticho", body).await,
+                401
+            );
+        }
+        assert!(received.try_recv().is_err());
+
+        // Se správným klíčem se hodnoty mimo meze jen odmítnou.
+        let me = "203.0.113.250";
+        for (path, body) in [
+            ("GET /zvuk/18446744073709551615/18446744073709551615", ""),
+            ("GET /zpravy?od=x", ""),
+            ("GET /..%2f..%2fdata/jarvis.db", ""),
+            ("POST /rekni", r#"{"text":5}"#),
+            ("POST /ukoly", r#"{"hotovo":{"id":-1,"den":99999999999}}"#),
+            (
+                "POST /ukoly",
+                r#"{"udalost":{"nazev":"x","zacatek":9223372036854775807,"konec":-9223372036854775808}}"#,
+            ),
+            (
+                "POST /ukoly",
+                r#"{"zrus":{"uid":"' OR 1=1","den":9223372036854775807}}"#,
+            ),
+            (
+                "POST /prilohy",
+                r#"{"text":"","soubory":[{"jmeno":"..\\..\\a.exe","data":""}]}"#,
+            ),
+            ("POST /nahravka", "RIFF\u{1}\u{1}\u{1}\u{1}WAVEfmt "),
+        ] {
+            let status = from_net(far, &cert, me, &key, path, body).await;
+            assert!((400..=503).contains(&status), "{path} {body}: {status}");
+        }
+        let hello = r#"{"text":"kolik je hodin"}"#;
+        assert_eq!(
+            from_net(far, &cert, me, &key, "POST /rekni", hello).await,
+            202
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Server bez hlasu a s nástroji naprázdno.
+    fn bare_server(phones: Phones, name: &str) -> (Server, mpsc::UnboundedReceiver<Input>) {
+        let store = Store::in_memory();
+        store.change(|s| s.telefon = true).unwrap();
+        let (inputs, received) = mpsc::unbounded_channel();
+        let server = Server {
+            phones,
+            store,
+            inputs,
+            hud: Hud::off(),
+            hex: Arc::new(Hex::new(Some("neni".into()))),
+            tools: Arc::new(crate::tools::tests::fake_tools(name).0),
+            voice: None,
+        };
+        (server, received)
     }
 
     /// Skutečná cesta z internetu, nástroje jsou falešné. `LUNA_TUNEL` je soubor, kam přijde

@@ -272,6 +272,8 @@ pub struct Said {
     /// Den od roku 1970.
     pub due: Option<i64>,
     pub every: Option<Every>,
+    /// Zazněl konkrétní den, ne jen „každý měsíc“.
+    pub dated: bool,
     pub project: Option<String>,
 }
 
@@ -307,13 +309,30 @@ fn priority(segment: &str) -> Option<Priority> {
         "dulezit", "urgent", "nalehav", "visok", "nejvis", "spech", "cerven",
     ]) {
         Some(Priority::Vysoka)
-    } else if is(&["nizk", "nejniz", "nedulezit", "nespech", "sed"]) {
+    } else if is(&[
+        "nizk",
+        "nejniz",
+        "nedulezit",
+        "nespech",
+        "seda",
+        "sedi",
+        "sede",
+        "sedou",
+    ]) {
         Some(Priority::Nizka)
     } else if is(&["bezn", "normaln", "stredn", "obicejn"]) {
         Some(Priority::Bezna)
     } else {
         None
     }
+}
+
+/// Barva nebo „střední“, u které nezaznělo, že jde o prioritu.
+fn is_bare_color(segment: &str) -> bool {
+    let words = normalize(segment);
+    let colored = |w: &String| ["cerven", "sed", "stredn"].iter().any(|c| w.starts_with(c));
+    let said = |w: &String| w.starts_with("priorit") || w.starts_with("barv");
+    words.iter().any(colored) && !words.iter().any(said)
 }
 
 fn category(segment: &str) -> Option<Category> {
@@ -331,7 +350,7 @@ fn project(segment: &str) -> Option<String> {
     let at = raw.iter().position(|w| {
         normalize(w)
             .first()
-            .is_some_and(|w| w.starts_with("projekt"))
+            .is_some_and(|w| ["projekt", "projektu", "projektem"].contains(&w.as_str()))
     })?;
     let lead = raw[..at]
         .iter()
@@ -497,12 +516,16 @@ fn date_of(words: &str, now: Now) -> Option<i64> {
 
 enum Time {
     Day(i64),
-    Repeating(Every, i64),
+    /// Opakování, první den a jestli ten den zazněl.
+    Repeating(Every, i64, bool),
 }
 
 fn time(segment: &str, now: Now) -> Option<Time> {
-    if let Some((e, first)) = every(&normalize(segment), now) {
-        return Some(Time::Repeating(e, first));
+    let words = normalize(segment);
+    if let Some((e, first)) = every(&words, now) {
+        // „Každý pátek“ den říká, „každý druhý týden“ ne.
+        let named = words.len() > 1 && date_of(&words[1..].join(" "), now).is_some();
+        return Some(Time::Repeating(e, first, named));
     }
     date_of(segment, now).map(Time::Day)
 }
@@ -510,10 +533,14 @@ fn time(segment: &str, now: Now) -> Option<Time> {
 impl Said {
     fn set_time(&mut self, time: Time) {
         match time {
-            Time::Day(day) => self.due = Some(day),
-            Time::Repeating(e, first) => {
+            Time::Day(day) => {
+                self.due = Some(day);
+                self.dated = true;
+            }
+            Time::Repeating(e, first, named) => {
                 self.every = Some(e);
                 self.due.get_or_insert(first);
+                self.dated |= named;
             }
         }
     }
@@ -588,7 +615,9 @@ pub fn read(text: &str, now: Now) -> Said {
     let mut said = Said::default();
     let mut kept: Vec<&str> = Vec::new();
     for (i, segment) in text.split(", ").enumerate() {
-        if i == 0 || !said.property(segment, now) {
+        // „Koupit víno, červené“ o prioritě nemluví.
+        let detail = is_bare_color(segment);
+        if i == 0 || detail || !said.property(segment, now) {
             kept.push(segment.trim());
         }
     }

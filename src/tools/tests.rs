@@ -532,6 +532,22 @@ fn enter_cannot_pay_unasked() {
 }
 
 #[test]
+fn anonymous_mode_leaves_the_plan_alone() {
+    let (tools, _) = fake_tools("anonymni-plan");
+    tools.tasks.add("zavolat účetní").unwrap();
+    tools.db.store().set_anonymous(true);
+    for action in [
+        Action::TaskDone("účetní".into()),
+        Action::Habit(crate::habits::Ask::Remove("běhat".into())),
+        Action::Project(crate::projects::Ask::Finish("web".into())),
+        Action::Time(crate::tracking::Ask::Stop),
+    ] {
+        assert_eq!(tools.run(&action).unwrap(), NOT_SAVED, "{action:?}");
+    }
+    assert_eq!(tools.tasks.count(), 1);
+}
+
+#[test]
 fn anonymous_timer_stays_anonymous() {
     let (tools, _) = fake_tools("anonymni-casovac");
     tools.db.store().set_anonymous(true);

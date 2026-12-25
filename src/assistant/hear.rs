@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Co se z odpovědi s kódem uživatele dozví běžný model.
+const PRIVATE_ANSWER: &str = "(radila jsem s kódem)";
+
 impl Assistant {
     /// Povoluje větou něco někdo, v kom Luna uživatele nepoznala? Otázka pak platí dál.
     pub(super) fn is_doubtful(&mut self, text: &str) -> bool {
@@ -176,12 +179,21 @@ impl Assistant {
         self.asked = text.clone();
         self.acted = false;
         let recall = !forced && !reply_to_claude && db::is_recall(&text);
+        let coding = &self.history[self.history.len().saturating_sub(2)..];
         let talk = Talk {
             history: self
                 .history
                 .iter()
+                .map(|e| {
+                    let answer = if e.private { PRIVATE_ANSWER } else { &e.answer };
+                    (e.question.clone(), answer.into())
+                })
+                .collect(),
+            coding: coding
+                .iter()
                 .map(|e| (e.question.clone(), e.answer.clone()))
                 .collect(),
+            private: coding.iter().any(|e| e.private),
             facts: self.tools.memory.relevant(&text).unwrap_or_else(|e| {
                 crate::problem!("paměť: {e:#}");
                 Vec::new()
@@ -198,7 +210,7 @@ impl Assistant {
         let untold: Vec<_> = self
             .history
             .iter()
-            .filter(|e| !e.told_claude)
+            .filter(|e| !e.told_claude && !e.private)
             .map(|e| (e.question.clone(), e.answer.clone()))
             .collect();
         let (router, tools, brain) = (
@@ -545,8 +557,10 @@ impl Assistant {
             },
         );
         self.hud.set(State::Done, said);
-        // Co se tváří jako řečené Claudovi, to už k němu s další otázkou nedoputuje.
-        self.remember(text.into(), from.is_some());
+        self.remember(text.into(), false);
+        if let Some(last) = self.history.last_mut() {
+            last.private = from.is_some();
+        }
     }
 
     /// Rozhovor předá do aplikace Claude rozepsaný, odešle ho uživatel sám.

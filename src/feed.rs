@@ -49,6 +49,8 @@ struct Inner {
     count: usize,
     /// Od kterého záznamu trvá anonymní režim.
     private: Option<usize>,
+    /// Poslední odpověď model teprve píše.
+    draft: bool,
     question: Option<Question>,
     questions: u64,
 }
@@ -84,6 +86,7 @@ impl Feed {
         if text.is_empty() || again {
             return;
         }
+        inner.draft = false;
         inner.entries.push_back(Entry {
             kind,
             text: text.into(),
@@ -124,6 +127,34 @@ impl Feed {
         }
         if let Some(last) = self.lock().entries.back_mut() {
             last.formatted = last.kind == Kind::Luna;
+        }
+    }
+
+    /// Kus odpovědi, kterou model teprve píše. Celou ji nahradí [`Self::drop_draft`]
+    /// a [`Self::reply`].
+    pub fn draft(&self, piece: &str) {
+        let mut inner = self.lock();
+        if inner.draft
+            && let Some(last) = inner.entries.back_mut()
+            && last.kind == Kind::Luna
+        {
+            last.text += piece;
+            return;
+        }
+        drop(inner);
+        if !piece.trim().is_empty() {
+            self.reply(piece, false, false);
+            self.lock().draft = true;
+        }
+    }
+
+    /// Rozepsaná odpověď zmizí, přijde místo ní celá nebo jiná.
+    pub fn drop_draft(&self) {
+        let mut inner = self.lock();
+        let written = inner.entries.back().is_some_and(|e| e.kind == Kind::Luna);
+        if std::mem::take(&mut inner.draft) && written {
+            inner.entries.pop_back();
+            inner.count -= 1;
         }
     }
 

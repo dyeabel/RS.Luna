@@ -27,6 +27,9 @@ class PlanActivity : Obrazovka() {
 
     /** Odpovědi mohou přijít v jiném pořadí, než se ptalo. Platí ta poslední. */
     private var dotaz = 0
+
+    /** Změna je na cestě, druhé ťuknutí by ji zopakovalo. */
+    private var meni = false
     private var vstup: EditText? = null
     private var posuvnik: ScrollView? = null
 
@@ -49,6 +52,8 @@ class PlanActivity : Obrazovka() {
     /** Pošle změnu, bez ní se jen podívá. Odpověď je pokaždé celý plán. */
     private fun zeptejSe(zmena: JSONObject?, potom: () -> Unit = {}) {
         val pocitac = Pocitac.nacti(volby.pamet) ?: return finish()
+        if (zmena != null && meni) return
+        if (zmena != null) meni = true
         val cislo = ++dotaz
         thread {
             val vysledek = runCatching {
@@ -56,6 +61,7 @@ class PlanActivity : Obrazovka() {
                 if (zmena == null) spojeni.ukoly() else spojeni.posliNove("/ukoly", zmena.toString().toByteArray())
             }
             runOnUiThread {
+                if (zmena != null) meni = false
                 if (isDestroyed) return@runOnUiThread
                 vysledek.onSuccess { potom() }
                 if (cislo != dotaz) return@runOnUiThread
@@ -160,7 +166,8 @@ class PlanActivity : Obrazovka() {
                     ).filter { it.isNotEmpty() }.joinToString(" · ")
                     val barva = if (ukol.optBoolean("pozde")) barvy.chyba else barvy.tlumeny
                     radek(text, podrobnosti, barva, false, "Splnit: $text") {
-                        zeptejSe(JSONObject().put("hotovo", ukol.getLong("id")))
+                        val ktery = JSONObject().put("id", ukol.getLong("id")).put("den", ukol.opt("den"))
+                        zeptejSe(JSONObject().put("hotovo", ktery))
                     }
                 }
             }

@@ -17,6 +17,17 @@ use crate::{
 
 const MAX: usize = 500;
 const MAX_FILES: usize = 10;
+/// Změny, po kterých úkol zmizí.
+const REMOVES: &[&str] = &["smazat", "smaz", "zrusit", "zrus"];
+
+/// Přijde uživatel touhle změnou o úkol nebo o jeho znění?
+pub fn loses(change: &str) -> bool {
+    change.split(',').any(|part| {
+        let words = normalize(part).join(" ");
+        REMOVES.contains(&words.as_str()) || words.starts_with("prejmenuj")
+    })
+}
+
 /// Kolik splněných úkolů se pamatuje kvůli projektům a zařazování.
 const MAX_DONE: usize = 2000;
 
@@ -422,7 +433,7 @@ impl Tasks {
             for part in change.split(',').map(str::trim).filter(|p| !p.is_empty()) {
                 let words = normalize(part).join(" ");
                 match words.as_str() {
-                    "smazat" | "smaz" | "zrusit" | "zrus" => {
+                    word if REMOVES.contains(&word) => {
                         let title = list.remove(at).title();
                         return Ok(format!("Úkol „{title}“ je smazaný."));
                     }
@@ -449,10 +460,13 @@ impl Tasks {
             }
             if let Some(every) = said.every {
                 task.opakovani = Some(every);
-            }
-            if let Some(day) = said.due {
+                // „Každý měsíc“ den neříká, zůstane ten, který úkol má.
+                let day = task.termin.filter(|_| !said.dated).or(said.due);
+                task.termin = day;
+                task.poprve = day;
+            } else if let Some(day) = said.due {
+                // Odložení opakovaného úkolu platí jednou, další termíny zůstanou.
                 task.termin = Some(day);
-                task.poprve = Some(day);
             }
             if said.project.is_some() {
                 task.projekt = said.project;
@@ -618,5 +632,45 @@ mod tests {
         assert_eq!(tasks.all()[0].prilohy.len(), 1);
         assert!(edit("smazat").unwrap().contains("smazaný"));
         assert_eq!(tasks.count(), 1);
+    }
+
+    #[test]
+    fn repeating_task_keeps_its_day() {
+        let (tools, _) = crate::tools::tests::fake_tools("ukoly-opakovani");
+        let tasks = &tools.tasks;
+        let now = Now::local();
+        let day = today(now);
+        tasks.add("zaplatit nájem za 10 dní").unwrap();
+        let task = || tasks.filtered(&Filter::default(), now)[0].clone();
+        assert_eq!(task().termin, Some(day + 10));
+        // „Každý měsíc“ den nemění.
+        tasks.edit_id(task().od, "každý měsíc", now).unwrap();
+        assert_eq!(
+            (task().termin, task().poprve),
+            (Some(day + 10), Some(day + 10))
+        );
+        // Odložení platí jednou, další termín je zase z původní řady.
+        tasks.edit_id(task().od, "zítra", now).unwrap();
+        assert_eq!(
+            (task().termin, task().poprve),
+            (Some(day + 1), Some(day + 10))
+        );
+        tasks.finish(task().od, now).unwrap();
+        assert_eq!(task().termin, Some(day + 10));
+    }
+
+    #[test]
+    fn listed_things_stay_in_the_text() {
+        let now = Now::local();
+        for text in ["koupit víno, červené", "vzít notebook, projektor a kabely"] {
+            let said = reading::read(text, now);
+            assert_eq!(said.text, text);
+            assert_eq!((said.priority, said.project), (None, None), "{text}");
+        }
+        assert!(
+            reading::read("uklidit, barva červená", now)
+                .priority
+                .is_some()
+        );
     }
 }

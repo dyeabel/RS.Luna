@@ -103,12 +103,34 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
         "pin",
         "overovac",
         "potvrzovac",
+        "bank",
+        "smerovac",
+        "produkt",
     ]);
     // Co je nového, ví internet, ne místní model.
     let news = starts(&["nejnovejs", "novink"])
         || starts(&["verz"]) && is(&["jaka", "ktera", "kdi", "posledni", "aktualni"]);
     if other_code || news {
         return false;
+    }
+    // „Napiš Petrovi, že ten skript už běží“ je zpráva.
+    let that = words.iter().position(|w| w == "ze").unwrap_or(0);
+    let technical = |w: &String| {
+        LANGUAGES.contains(&w.as_str())
+            || ["funkc", "skript", "kod", "test", "trid", "program", "dotaz"]
+                .iter()
+                .any(|t| w.starts_with(t))
+    };
+    if words.first().is_some_and(|w| w == "napis")
+        && that > 1
+        && !words[..that].iter().any(technical)
+    {
+        return false;
+    }
+    let coding = history.last().is_some_and(|(_, a)| a.contains("```"));
+    // „Pokračuj“ po odpovědi, na kterou nezbylo místo.
+    if coding && words.len() <= 3 && starts(&["pokrac"]) {
+        return true;
     }
     let strong = starts(&[
         "naprogramuj",
@@ -145,14 +167,18 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
         "vitvor",
         "projdi",
         "podivej",
-        "najdi",
     ]) || is(&[
         "jak", "proc", "co", "kdi", "jaki", "jaky", "jaka", "jake", "ktera", "ktery", "ci",
     ]);
-    let subject = starts(&[
-        "funkc", "trid", "struktur", "metod", "skript", "kod", "promenn", "smyck", "knihovn",
-        "databaz", "dotaz", "test", "chib", "vijimk", "vlakn", "modul", "program",
-    ]);
+    let work = work || starts(&["najdi"]) && starts(&["chib"]);
+    let program = is(&["kod", "kodu", "kodem", "kodi", "kodech"]);
+    let function = is(&["funkce", "funkci", "funkcim", "funkcich", "funkcemi"]);
+    let subject = program
+        || function
+        || starts(&[
+            "trid", "struktur", "metod", "skript", "promenn", "smyck", "knihovn", "databaz",
+            "dotaz", "test", "chib", "vijimk", "vlakn", "modul", "program",
+        ]);
     let app = starts(&["aplikac", "web", "hru", "bot"])
         && starts(&[
             "navrhni",
@@ -164,17 +190,35 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
         ])
         && !is(&["otevri", "zavri", "spust"]);
     let language = is(LANGUAGES);
-    let file = text.split_whitespace().any(|w| code_file(w).is_some());
+    // „Co je v poznamky.txt“ o programu není.
+    let file = text
+        .split_whitespace()
+        .filter_map(code_file)
+        .any(|f| !f.ends_with(".txt") && !f.ends_with(".md"));
     if strong || work && (language || file) || app && work {
         return true;
     }
     // Slovo „chyba“ nebo „test“ samo mluví i o něčem jiném.
-    let code = starts(&["kod", "funkc", "skript", "zdrojak"]);
+    // Funkce má i telefon nebo prezident, tady ji někdo píše nebo na ni ukazuje.
+    let function = function
+        && (is(&["tahle", "tuhle", "tato", "tuto", "teto", "tehle"])
+            || starts(&[
+                "napis",
+                "oprav",
+                "uprav",
+                "prepis",
+                "dopln",
+                "vitvor",
+                "zjednodus",
+                "vilepsi",
+            ]));
+    let code = program && !is(&["jaki", "jaka", "jake", "ktera", "kteri"])
+        || function
+        || starts(&["skript", "zdrojak"]);
     if work && code && subject && words.len() <= 40 {
         return true;
     }
     // „A v Pythonu?“, „přidej k tomu testy“ hned po odpovědi s kódem.
-    let coding = history.last().is_some_and(|(_, a)| a.contains("```"));
     coding && words.len() <= 14 && (language || subject || work && is(&["to", "tomu", "toho"]))
 }
 
@@ -200,8 +244,24 @@ fn is_open(path: &Path) -> bool {
         .file_name()
         .map_or(String::new(), |n| n.to_string_lossy().to_lowercase());
     let end = name.rsplit('.').next().unwrap_or_default();
+    let stem = name.split('.').next().unwrap_or_default();
     let secret = SECRET.contains(&end)
         || name.starts_with(".env")
+        || [
+            "secret",
+            "secrets",
+            "password",
+            "passwords",
+            "credential",
+            "credentials",
+            "token",
+            "tokens",
+            "hesla",
+            "heslo",
+            "appsettings",
+            "google-services",
+        ]
+        .contains(&stem)
         || [
             "secret",
             "password",
@@ -437,6 +497,8 @@ mod tests {
             "Naprogramuj mi kalkulačku",
             "Oprav tu funkci ve schránce",
             "Proč se nepřeloží ten kód v Kotlinu?",
+            "Najdi chybu v tom kódu",
+            "Napiš funkci, která řekne, že je číslo sudé",
         ] {
             assert!(is_about(text, none), "{text}");
         }
@@ -454,6 +516,14 @@ mod tests {
             "Otevři aplikaci Spotify",
             "Jak se dělá svíčková?",
             "Napiš do vyhledávání levný stůl",
+            "Jaké bude počasí v Kodani?",
+            "Co vidět v Kodani?",
+            "Jaké máš funkce?",
+            "Kdy končí prezidentovi funkční období?",
+            "Jaký je kód banky Fio?",
+            "Najdi soubor faktura.txt",
+            "Napiš Petrovi do Teams, že ten skript už běží",
+            "Pokračuj",
         ] {
             assert!(!is_about(text, none), "{text}");
         }
@@ -463,6 +533,7 @@ mod tests {
         )];
         assert!(is_about("A v Rustu?", &code));
         assert!(is_about("Přidej k tomu testy", &code));
+        assert!(is_about("Pokračuj", &code));
         assert!(!is_about("Ztlum hudbu", &code));
         assert!(!is_about("Děkuju", &code));
     }
@@ -480,6 +551,22 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn files_with_secrets_stay_closed() {
+        for name in [
+            "secrets.py",
+            "credentials.ts",
+            "hesla.txt",
+            ".env.local",
+            "server.key",
+        ] {
+            assert!(!is_open(Path::new(name)), "{name}");
+        }
+        for name in ["main.rs", "token_count.rs", "password_field.kt"] {
+            assert!(is_open(Path::new(name)), "{name}");
+        }
     }
 
     #[test]

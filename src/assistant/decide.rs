@@ -83,7 +83,7 @@ pub(super) async fn decide(
     if let Some(source) = sight::wanted(text) {
         return on_picture(router, tools, text, Some(source)).await;
     }
-    if crate::dev::is_about(said, &talk.history) {
+    if crate::dev::is_about(said, &talk.coding) {
         return develop(router, tools, said, talk, events).await;
     }
     if let Some((job, found)) = text_job(tools, text, talk.history.is_empty()).await {
@@ -166,14 +166,20 @@ async fn develop(
     };
     // Promyšlená odpověď trvá půl minuty i déle.
     let _ = events.send(Event::Thinking);
+    let written = |piece: &str| {
+        let _ = events.send(Event::Written(piece.into()));
+    };
     let text = code.as_ref().map(|c| format!("{}\n{}", c.from, c.text));
-    let Some(answer) = router.develop(asked, text.as_deref(), talk).await else {
+    let Some(answer) = router.develop(asked, text.as_deref(), talk, written).await else {
         return Err("místní model na vývoj neodpověděl");
     };
     Ok(vec![Event::Developed {
         said: crate::dev::aloud(&answer),
         text: answer,
-        from: code.map(|c| c.from),
+        // Odpověď navazující na kód uživatele z něj vychází taky.
+        from: code
+            .map(|c| c.from)
+            .or_else(|| talk.private.then(|| "předchozí odpověď".into())),
     }])
 }
 

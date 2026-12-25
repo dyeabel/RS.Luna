@@ -155,10 +155,15 @@ impl Tools {
             | Action::Remind { .. }
             | Action::AddTask(_)
             | Action::EditTask { .. }
+            | Action::TaskDone(_)
             | Action::Attach { .. }
-            | Action::Habit(crate::habits::Ask::New(_) | crate::habits::Ask::Mark(_))
-            | Action::Project(crate::projects::Ask::New(_))
-            | Action::Time(crate::tracking::Ask::Start(_))
+            | Action::Habit(
+                crate::habits::Ask::New(_)
+                | crate::habits::Ask::Mark(_)
+                | crate::habits::Ask::Remove(_),
+            )
+            | Action::Project(crate::projects::Ask::New(_) | crate::projects::Ask::Finish(_))
+            | Action::Time(crate::tracking::Ask::Start(_) | crate::tracking::Ask::Stop)
             | Action::SetAddress(_)
             | Action::SetCity(_)
                 if self.db.is_anonymous() =>

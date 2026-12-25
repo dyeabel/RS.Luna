@@ -238,6 +238,12 @@ fn task(w: &Words) -> Option<Action> {
 fn habit(w: &Words) -> Option<Action> {
     let at = w.find(0, HABIT)?;
     let name = || w.rest(at + 1);
+    // „Mám zvyk chodit pozdě spát“ nic neodškrtává.
+    let done = ["splnen", "splnil", "hotov", "odskrtn"];
+    let says_done = (0..at).any(|i| done.iter().any(|d| w.at(i).starts_with(d)));
+    if w.is(0, &["mam"]) && !says_done {
+        return None;
+    }
     let ask = if w.is(0, ADD) && at <= 3 {
         habits::Ask::New(name()?)
     } else if w.is(0, &["smaz", "zrus", "vimaz"]) && at == 1 {
@@ -324,7 +330,15 @@ fn time(w: &Words) -> Option<Action> {
         "začal jsem pracovat na",
         "začala jsem pracovat na",
     ];
-    if let Some(at) = start.iter().find_map(|p| w.starts(p)) {
+    let started = start.iter().find_map(|p| {
+        w.starts(p)
+            .map(|at| (at, p.contains("čas") || p.contains("pracovat")))
+    });
+    if let Some((at, sure)) = started {
+        // „Spusť měření rychlosti internetu“ o čase není.
+        if !sure && at < w.plain.len() && !w.is(at, &["na", "projekt", "projektu"]) {
+            return None;
+        }
         let at = w.skip(at, &["na", "projekt", "projektu"]);
         return Some(Action::Time(Ask::Start(w.rest(at).unwrap_or_default())));
     }
@@ -395,16 +409,33 @@ fn time(w: &Words) -> Option<Action> {
         "tim", "v", "tomto",
     ];
     let about = verb.and_then(|v| w.find(v + 1, &["na", "nad", "projektu"]));
-    let co = about.and_then(|at| {
+    let named = about.map(|at| {
         let from = w.skip(at, &["na", "nad", "projektu", "projektem"]);
         let to = (from..w.plain.len())
             .find(|i| w.is(*i, &time))
             .unwrap_or(w.plain.len());
-        w.text(from, to)
+        from..to
     });
+    let co = named.clone().and_then(|n| w.text(n.start, n.end));
     // Něco, čemu nerozumím, posoudí model.
-    let known = |i: usize| w.is(i, &time) || w.is(i, &verbs) || w.is(i, &["na", "nad", "cem"]);
-    if co.is_none() && (2..w.plain.len()).any(|i| !known(i)) {
+    let known = |i: usize| {
+        w.is(i, &time)
+            || w.is(i, &verbs)
+            || w.is(i, &["na", "nad", "cem", "si", "projektu", "projektem"])
+    };
+    let inside = |i: &usize| named.as_ref().is_some_and(|n| n.contains(i));
+    let past = w.find(
+        2,
+        &[
+            "vcera",
+            "predevcirem",
+            "minuli",
+            "minulem",
+            "loni",
+            "lonskem",
+        ],
+    );
+    if past.is_some() || (2..w.plain.len()).any(|i| !inside(&i) && !known(i)) {
         return None;
     }
     Some(Action::Time(Ask::Report { co, kdy }))
@@ -488,6 +519,11 @@ mod tests {
             "co je to úkol",
             "nepřidávej úkol",
             "dej mi vodu",
+            "kolik času jsem včera strávil na Luně",
+            "kolik času jsem minulý týden strávil na Luně",
+            "kolik hodin strávil Armstrong na Měsíci",
+            "mám zvyk chodit pozdě spát",
+            "spusť měření rychlosti internetu",
         ] {
             assert_eq!(action(text), None, "{text}");
         }

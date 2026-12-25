@@ -1337,7 +1337,14 @@ pub mod tests {
         assert!(status == 200 && body.contains("zalít kytky"), "{body}");
         let (status, body) = call(port, &cert, key, "GET /ukoly", "").await;
         assert!(status == 200 && body.contains("zalít kytky"), "{body}");
-        let (status, body) = call(port, &cert, key, "POST /ukoly", r#"{"hotovo":1}"#).await;
+        let (status, body) = call(
+            port,
+            &cert,
+            key,
+            "POST /ukoly",
+            r#"{"hotovo":{"id":1,"den":null}}"#,
+        )
+        .await;
         assert!(status == 409 && body.contains("chyba"), "{body}");
         assert_eq!(call(port, &cert, key, "GET /plan", "").await.0, 503);
         phones.plan(&[(0, "Připomínka: zubař.".into())]);

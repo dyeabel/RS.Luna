@@ -287,7 +287,7 @@ fn main() -> Result<()> {
                         let code = luna::dev::from_projects(&store.get().vyvoj_slozka, asked)?
                             .map(|c| c.text);
                         let said = router
-                            .develop(asked, code.as_deref(), &Talk::default())
+                            .develop(asked, code.as_deref(), &Talk::default(), |_| {})
                             .await;
                         println!(
                             "{line}\t{:.1?}\t{:?}\n{}",
@@ -333,6 +333,7 @@ fn main() -> Result<()> {
                         facts: memory.relevant(&line)?,
                         examples: learned.similar(&line),
                         known: knowledge.related(&line)?,
+                        ..Talk::default()
                     };
                     // Stejně jako v asistentovi dostane model povel česky.
                     let czech = luna::mixed::to_czech(&line);

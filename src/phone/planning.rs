@@ -23,8 +23,11 @@ use crate::{
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
 pub enum Change {
-    /// Úkol je hotový.
-    Hotovo(i64),
+    /// Úkol s tímhle termínem je hotový. Opakovaný úkol by druhé ťuknutí posunulo znovu.
+    Hotovo {
+        id: i64,
+        den: Option<i64>,
+    },
     Pridej(String),
     /// Dnešek u návyku, podruhé ho zase zruší.
     Navyk(i64),
@@ -37,7 +40,7 @@ pub fn overview(tools: &Tools, now: Now) -> Value {
     let tasks = tools.tasks.filtered(&Filter::default(), now);
     let tasks = tasks.iter().map(|t| {
         json!({
-            "id": t.od, "text": t.title(), "termin": t.due_words(day), "pozde": t.is_late(day),
+            "id": t.od, "den": t.termin, "text": t.title(), "termin": t.due_words(day), "pozde": t.is_late(day),
             "dnes": t.termin.is_some_and(|d| d <= day), "priorita": t.priorita,
             "kategorie": t.kategorie.name(), "projekt": t.projekt, "priloh": t.prilohy.len(),
         })
@@ -71,7 +74,12 @@ pub fn overview(tools: &Tools, now: Now) -> Value {
 
 pub fn change(tools: &Tools, change: Change, now: Now) -> Result<String> {
     tools.by_hand(|tools| match change {
-        Change::Hotovo(id) => tools.tasks.finish(id, now),
+        Change::Hotovo { id, den } => {
+            let all = tools.tasks.filtered(&Filter::default(), now);
+            let same = all.iter().any(|t| t.od == id && t.termin == den);
+            ensure!(same, "úkol se mezitím změnil");
+            tools.tasks.finish(id, now)
+        }
         Change::Navyk(id) => {
             tools.habits.toggle(id, today(now))?;
             Ok(String::new())
@@ -151,16 +159,18 @@ mod tests {
         assert_eq!(all["meri"], "faktury");
         assert_eq!(all["navyky"][0]["dnes"], false);
 
-        for (what, id) in [("hotovo", "ukoly"), ("navyk", "navyky")] {
-            act(&format!(r#"{{"{what}":{}}}"#, all[id][0]["id"])).unwrap();
-        }
+        let (id, day) = (&all["ukoly"][0]["id"], &all["ukoly"][0]["den"]);
+        let tick = |day: &str| act(&format!(r#"{{"hotovo":{{"id":{id},"den":{day}}}}}"#));
+        assert!(tick("1").is_err());
+        tick(&day.to_string()).unwrap();
+        act(&format!(r#"{{"navyk":{}}}"#, all["navyky"][0]["id"])).unwrap();
         act(r#"{"mer":""}"#).unwrap();
         let all = overview(&tools, now);
         assert_eq!(all["ukoly"].as_array().unwrap().len(), 1);
         assert_eq!(all["navyky"][0]["dnes"], true);
         assert_eq!(all["meri"], Value::Null);
         assert!(act(r#"{"mer":""}"#).is_err());
-        assert!(act(r#"{"hotovo":1}"#).is_err());
+        assert!(act(r#"{"hotovo":{"id":1,"den":null}}"#).is_err());
         assert!(serde_json::from_str::<Change>(r#"{"smaz":1}"#).is_err());
     }
 }

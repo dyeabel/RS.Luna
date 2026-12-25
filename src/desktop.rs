@@ -65,10 +65,12 @@ const ABOUT: &str = "Luna je česká hlasová asistentka na tomto počítači. D
 /// Zapisuje jen do plánu uživatele a jde to vrátit, takže stačí svolení v Claude Desktop.
 /// Na zbytek se Luna ptá, jako by akci mohl podstrčit text z webu.
 fn is_planning(action: &Action) -> bool {
+    if let Action::EditTask { change, .. } = action {
+        return !crate::tasks::loses(change);
+    }
     matches!(
         action,
         Action::AddTask(_)
-            | Action::EditTask { .. }
             | Action::TaskDone(_)
             | Action::Habit(_)
             | Action::Project(_)
@@ -600,6 +602,20 @@ mod tests {
             let (done, ()) = tokio::join!(handle(page, &tools, &inputs), answers);
             assert_eq!(done.failed, !consent, "{}", done.text);
             assert_eq!(fake.0.lock().unwrap().is_empty(), !consent);
+        }
+        // Smazání a přejmenování úkolu si nechá potvrdit, důležitost ne.
+        let change = |to: &str| call("change_task", json!({"task": "účetní", "change": to}));
+        let done = handle(change("důležité"), &tools, &inputs).await;
+        assert!(!done.failed, "{}", done.text);
+        for to in ["smazat", "důležité, přejmenuj na nic"] {
+            let refuse = async {
+                let Some(Input::Desktop(asking)) = asked.recv().await else {
+                    panic!("nezeptala se");
+                };
+                let _ = asking.answer.send(false);
+            };
+            let (done, ()) = tokio::join!(handle(change(to), &tools, &inputs), refuse);
+            assert!(done.failed && tools.tasks.count() == 1, "{to}");
         }
         // Ani upravený klient se k ostatním nástrojům nedostane.
         let command = json!({"command": "dir", "purpose": "x"});

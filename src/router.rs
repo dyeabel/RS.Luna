@@ -85,8 +85,12 @@ pub enum Verdict {
 /// Co má místní model vědět, když sám odpovídá.
 #[derive(Default)]
 pub struct Talk {
-    /// Předchozí otázky a odpovědi, nejstarší první.
+    /// Předchozí otázky a odpovědi, nejstarší první. Bez odpovědí z kódu uživatele.
     pub history: Vec<(String, String)>,
+    /// Poslední výměny i s kódem uživatele, jen pro [`Router::develop`].
+    pub coding: Vec<(String, String)>,
+    /// Je v `coding` něco z kódu uživatele?
+    pub private: bool,
     pub facts: Vec<String>,
     /// Na co se uživatel ptal v minulých dnech.
     pub topics: Vec<String>,
@@ -127,6 +131,10 @@ struct Inner {
     phase: watch::Sender<Phase>,
     server: Mutex<Option<Server>>,
     last_used: Mutex<Instant>,
+    /// Poslední otázka na vývoj.
+    last_code: Mutex<Instant>,
+    /// Kolik dotazů model zrovna vyřizuje.
+    running: AtomicU32,
     failed_at: Mutex<Option<Instant>>,
     /// Předchozí dotaz nestihl odpovědět. Jeden model nevypne, dva po sobě ano.
     was_slow: AtomicBool,
@@ -137,6 +145,22 @@ struct Inner {
     used: AtomicBool,
     /// Běží hra, která potřebuje paměť karty víc?
     game: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+/// Dokud žije, model vyřizuje dotaz. Skončí i s přerušeným dotazem.
+struct Running<'a>(&'a Inner);
+
+impl<'a> Running<'a> {
+    fn new(inner: &'a Inner) -> Self {
+        inner.running.fetch_add(1, Ordering::Relaxed);
+        Self(inner)
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.running.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// Zadání pro vývojářské otázky.
@@ -239,6 +263,8 @@ impl Router {
             phase: watch::Sender::new(Phase::Off),
             server: Mutex::new(None),
             last_used: Mutex::new(Instant::now()),
+            last_code: Mutex::new(Instant::now()),
+            running: AtomicU32::new(0),
             failed_at: Mutex::new(None),
             was_slow: AtomicBool::new(false),
             space: Mutex::default(),
@@ -414,15 +440,17 @@ impl Router {
         }
         let settings = self.0.store.get();
         let idle = Duration::from_secs(60 * u64::from(settings.mistni_model_uvolnit_po));
-        let unused = !idle.is_zero() && self.0.last_used.lock().unwrap().elapsed() > idle;
+        // Rozdělané odpovědi se model nesebere.
+        let busy = self.0.running.load(Ordering::Relaxed) > 0;
+        let unused = !busy && !idle.is_zero() && self.0.last_used.lock().unwrap().elapsed() > idle;
         let game = !settings.mistni_model_ve_hre && (self.0.game)();
         if !settings.mistni_model || game || (unused && self.phase() == Phase::Ready) {
             self.stop();
         } else if self.phase() == Phase::Ready && self.is_for_code() {
-            if self.0.last_used.lock().unwrap().elapsed() > DEV_STAYS {
+            if !busy && self.0.last_code.lock().unwrap().elapsed() > DEV_STAYS {
                 self.switch(settings, false);
             }
-        } else if self.phase() == Phase::Ready && has_small(&settings) {
+        } else if !busy && self.phase() == Phase::Ready && has_small(&settings) {
             self.fit(settings);
         }
     }
@@ -479,7 +507,14 @@ impl Router {
     }
 
     /// Odpoví na otázku z programování. `None`, když není žádný místní model.
-    pub async fn develop(&self, asked: &str, code: Option<&str>, talk: &Talk) -> Option<String> {
+    /// `written` dostává odpověď po kouscích, jak ji model píše.
+    pub async fn develop(
+        &self,
+        asked: &str,
+        code: Option<&str>,
+        talk: &Talk,
+        written: impl FnMut(&str),
+    ) -> Option<String> {
         let settings = self.0.store.get();
         self.wake();
         let own = Path::new(&settings.mistni_model_vyvoj).is_file();
@@ -489,6 +524,7 @@ impl Router {
             self.switch(settings, true);
             self.loaded().await;
         }
+        *self.0.last_code.lock().unwrap() = Instant::now();
         let port = self.ready_port().await?;
         let mut system = DEV_PROMPT.to_string();
         if normalize(asked).iter().any(|w| w.starts_with("navrh")) {
@@ -497,7 +533,7 @@ impl Router {
         let mut messages = vec![json!({ "role": "system", "content": system })];
         // Dlouhé odpovědi by zabraly místo kódu.
         let left = crate::dev::MOST.saturating_sub(code.map_or(0, |c| c.chars().count()));
-        for (question, answer) in talk.history.iter().rev().take(2).rev() {
+        for (question, answer) in &talk.coding {
             let answer: String = answer.chars().take(left / 2).collect();
             messages.push(json!({ "role": "user", "content": question }));
             messages.push(json!({ "role": "assistant", "content": answer }));
@@ -519,8 +555,9 @@ impl Router {
             body["chat_template_kwargs"] = json!({ "enable_thinking": true });
             body["thinking_budget_tokens"] = DEV_THINKING.into();
         }
-        let done = self.complete(port, &body, DEV_TIMEOUT).await;
+        let done = self.stream(port, body, DEV_TIMEOUT, written).await;
         *self.0.last_used.lock().unwrap() = Instant::now();
+        *self.0.last_code.lock().unwrap() = Instant::now();
         match done {
             Ok((said, _)) if said.trim().is_empty() => None,
             Ok((said, true)) => Some(said.trim().into()),
@@ -916,8 +953,56 @@ impl Router {
         serde_json::from_str(&content).with_context(|| format!("nečekaná odpověď „{content}“"))
     }
 
+    /// Jako [`Self::complete`], ale text předává průběžně.
+    async fn stream(
+        &self,
+        port: u16,
+        mut body: Value,
+        timeout: Duration,
+        mut written: impl FnMut(&str),
+    ) -> Result<(String, bool)> {
+        let _running = Running::new(&self.0);
+        body["stream"] = true.into();
+        let mut answer = self
+            .0
+            .http
+            .post(format!("http://127.0.0.1:{port}/v1/chat/completions"))
+            .timeout(timeout)
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?;
+        let (mut text, mut whole) = (String::new(), None);
+        // Kus ze sítě může skončit uprostřed řádku i písmene.
+        let mut waiting: Vec<u8> = Vec::new();
+        while let Some(chunk) = answer.chunk().await? {
+            waiting.extend_from_slice(&chunk);
+            while let Some(end) = waiting.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = waiting.drain(..=end).collect();
+                let line = String::from_utf8_lossy(&line);
+                let Some(data) = line.trim().strip_prefix("data: ") else {
+                    continue;
+                };
+                let Ok(part) = serde_json::from_str::<Value>(data) else {
+                    continue; // [DONE]
+                };
+                let choice = &part["choices"][0];
+                if let Some(new) = choice["delta"]["content"].as_str() {
+                    text += new;
+                    written(new);
+                }
+                if let Some(why) = choice["finish_reason"].as_str() {
+                    whole = Some(why != "length");
+                }
+            }
+        }
+        self.0.used.store(true, Ordering::Relaxed);
+        Ok((text, whole.context("odpověď skončila uprostřed")?))
+    }
+
     /// Vrátí text a jestli je celý.
     async fn complete(&self, port: u16, body: &Value, timeout: Duration) -> Result<(String, bool)> {
+        let _running = Running::new(&self.0);
         let answer: Value = self
             .0
             .http
@@ -1282,10 +1367,23 @@ pub mod tests {
         fake_talker(answer, "Odpovídám místně.")
     }
 
+    /// Odpověď po kouscích, jak ji posílá llama-server.
+    fn streamed(answer: &str) -> String {
+        let half = answer.floor_char_boundary(answer.len() / 2);
+        let part = |text: &str, end: Value| {
+            let part = json!({"choices": [{"delta": {"content": text}, "finish_reason": end}]});
+            format!("data: {part}\n\n")
+        };
+        part(&answer[..half], Value::Null)
+            + &part(&answer[half..], "stop".into())
+            + "data: [DONE]\n\n"
+    }
+
     /// Na výběr akce vrátí `choice`, na žádost o odpověď `answer`.
     pub fn fake_talker(choice: &str, answer: &str) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        let written = streamed(choice);
         let [choice, answer] =
             [choice, answer].map(|a| json!({"choices": [{"message": {"content": a}}]}).to_string());
         std::thread::spawn(move || {
@@ -1298,7 +1396,9 @@ pub mod tests {
                     "druhá: ",
                     "zkušená vývojářka",
                 ];
-                let body = if choosing.iter().any(|c| data.contains(c)) {
+                let body = if data.contains("\"stream\":true") {
+                    &written
+                } else if choosing.iter().any(|c| data.contains(c)) {
                     &choice
                 } else {
                     &answer
@@ -1574,6 +1674,19 @@ pub mod tests {
         assert_eq!(router.phase(), Phase::Off);
         router.wake();
         assert_eq!(router.phase(), Phase::Off);
+
+        // Model na vývoj ustoupí, i když se s Lunou mluví dál, rozdělanou odpověď ale dokončí.
+        let router = Router::connected(store.clone(), 1);
+        router.0.space.lock().unwrap().code = true;
+        *router.0.last_used.lock().unwrap() = Instant::now() - Duration::from_secs(11 * 60);
+        *router.0.last_code.lock().unwrap() = Instant::now() - DEV_STAYS * 2;
+        let running = Running::new(&router.0);
+        router.tick();
+        assert!(router.is_for_code() && router.phase() == Phase::Ready);
+        drop(running);
+        *router.0.last_used.lock().unwrap() = Instant::now();
+        router.tick();
+        assert!(!router.is_for_code());
 
         let router = Router::connected(store.clone(), 1);
         store.change(|s| s.mistni_model = false).unwrap();

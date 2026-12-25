@@ -36,11 +36,11 @@ cislo = 1000
 vet, stary_luna = {}, set()
 plan = {"typ": "plan", "polozky": []}
 plati, neumi_prilohy, neumi_ukoly = True, False, False
-UKOL = {"termin": "", "pozde": False, "dnes": False, "priorita": "bezna", "kategorie": "osobní", "projekt": None, "priloh": 0}
+UKOL = {"den": None, "termin": "", "pozde": False, "dnes": False, "priorita": "bezna", "kategorie": "osobní", "projekt": None, "priloh": 0}
 ukoly = {
     "zprava": "",
     "ukoly": [
-        UKOL | {"id": 1, "text": "Zavolat účetní", "termin": "po termínu od 22. prosince", "pozde": True, "dnes": True,
+        UKOL | {"id": 1, "den": 20444, "text": "Zavolat účetní", "termin": "po termínu od 22. prosince", "pozde": True, "dnes": True,
                 "priorita": "vysoka", "kategorie": "finance", "projekt": "Daně"},
         UKOL | {"id": 2, "text": "Uklidit garáž", "termin": "v neděli", "kategorie": "domácnost"},
     ],
@@ -141,7 +141,7 @@ class Luna(http.server.BaseHTTPRequestHandler):
         if zmena.get("pridej") == "chyba":
             return self.odpovez(409, '{"chyba":"úkolů je už příliš mnoho"}'.encode())
         if "hotovo" in zmena:
-            ukoly["ukoly"] = [u for u in ukoly["ukoly"] if u["id"] != zmena["hotovo"]]
+            ukoly["ukoly"] = [u for u in ukoly["ukoly"] if u["id"] != zmena["hotovo"]["id"]]
             ukoly["zprava"] = "Splněno."
         if "pridej" in zmena:
             ukoly["ukoly"].append(UKOL | {"id": 9, "text": zmena["pridej"]})
@@ -785,7 +785,7 @@ def planovani():
         najdi(text)
     snimek("20-plan")
     tukni("Splnit: Zavolat účetní")
-    assert json.loads(dostal("/ukoly")) == {"hotovo": 1}
+    assert json.loads(dostal("/ukoly")) == {"hotovo": {"id": 1, "den": 20444}}
     najdi("Splněno.")
     tukni("Dnes splnit: Běhat")
     assert json.loads(dostal("/ukoly")) == {"navyk": 3}

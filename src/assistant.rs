@@ -102,6 +102,8 @@ struct Exchange {
     answer: String,
     /// Ví o ní i Claude?
     told_claude: bool,
+    /// Vychází z kódu uživatele. Smí ji vidět jen model na vývoj.
+    private: bool,
 }
 
 pub struct Assistant {
@@ -386,6 +388,7 @@ impl Assistant {
                         }
                     }
                     Event::AskingClaude(why) => {
+                        self.feed.drop_draft();
                         if let Some(running) = &mut self.running {
                             running.why = why;
                         }
@@ -402,7 +405,9 @@ impl Assistant {
                         self.hud
                             .set(State::Working, "Promýšlím to, chvíli to potrvá");
                     }
+                    Event::Written(piece) => self.feed.draft(&piece),
                     Event::Developed { text, said, from } => {
+                        self.feed.drop_draft();
                         self.router.count(false);
                         self.hud.source("místně");
                         self.turn = None;
@@ -845,6 +850,7 @@ impl Assistant {
             question: std::mem::take(&mut self.asked),
             answer,
             told_claude,
+            private: false,
         });
         self.history
             .drain(..self.history.len().saturating_sub(HISTORY));

@@ -244,8 +244,9 @@ a v telefonu i s kódem, nahlas Luna přečte jen začátek.
 - **Kód z projektu:** v nastavení vyplňte složku s projekty (`vyvoj_slozka`). Pak funguje „co dělá
   main.rs v projektu Luna“ nebo „podívej se na projekt Luna a navrhni, co zlepšit“.
 - **Luna kód jen čte.** Soubory nemění a ty s hesly a klíči (`.env`, `.pem` a podobné) vynechá.
-- **Rozmýšlí si to.** Odpověď trvá půl minuty až minutu, zato je v ní míň chyb. Když spěcháte,
-  začněte „rychle“: „rychle, jak v Pythonu seřadím seznam?“
+- **Rozmýšlí si to.** Odpověď trvá půl minuty až minutu, zato je v ní míň chyb, a v okně se píše
+  průběžně. Když spěcháte, začněte „rychle“: „rychle, jak v Pythonu seřadím seznam?“
+- Na odpověď jde navázat: „přidej k tomu testy“, „a v Kotlinu?“, „pokračuj“.
 - Odpověď ověřte. Malý model píše krátké funkce dobře, ve větším zadání chybuje. Na těžší věci
   řekněte „zeptej se Clauda“, nebo „pošli to do Clauda“.
 

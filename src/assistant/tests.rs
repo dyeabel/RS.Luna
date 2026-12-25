@@ -1517,3 +1517,32 @@ async fn code_is_answered_locally_and_stays_private() {
     let kept = format!("{:?}", s.tools.db.search("", None, 100).unwrap());
     assert!(!kept.contains("tajna_funkce"), "{kept}");
 }
+
+#[tokio::test]
+async fn follow_up_on_private_code_stays_private() {
+    let secret = "Tajne tak.\n\n```rust\nfn tajna_funkce() {}\n```";
+    let s = start_with("vyvoj-navazani", Some(secret));
+    s.tools.copy("fn tajna_funkce() {}").unwrap();
+    s.say("Vysvětli mi tenhle kód ve schránce");
+    s.wait_for_shown("Zbytek máte napsaný.").await;
+    s.say("Přidej k tomu testy");
+    // Navazující odpověď vychází ze stejného kódu.
+    let mut kept = String::new();
+    for _ in 0..100 {
+        kept = format!("{:?}", s.tools.db.search("", None, 100).unwrap());
+        if kept.contains("předchozí odpověď") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!kept.contains("tajna_funkce"), "{kept}");
+    assert!(kept.contains("předchozí odpověď"), "{kept}");
+    s.api.push_message_stream(BetaMessage::mock("Dobře."));
+    s.say("Zeptej se Clauda na počasí na Marsu");
+    s.wait_for_text("Dobře.").await;
+    let sent = format!("{:?}", s.api.requests());
+    assert!(
+        !sent.contains("tajna_funkce") && !sent.contains("Tajne tak"),
+        "{sent}"
+    );
+}

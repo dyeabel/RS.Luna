@@ -107,6 +107,8 @@ pub enum Event {
     AnsweringLocally,
     /// Místní model si odpověď napřed promýšlí, chvíli to potrvá.
     Thinking,
+    /// Kus odpovědi z vývoje, zatím jen do okna. První začíná novou odpověď.
+    Written(String),
     /// Odpověď z vývoje: celá do okna, nahlas jen začátek.
     Developed {
         text: String,

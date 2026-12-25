@@ -281,6 +281,19 @@ fn main() -> Result<()> {
                         );
                         continue;
                     }
+                    // „preloz: povel | text“ přeloží modelem na překlady.
+                    if let Some((order, text)) = line
+                        .strip_prefix("preloz: ")
+                        .and_then(|l| l.split_once(" | "))
+                    {
+                        let to = luna::translating::target(order, text);
+                        let start = std::time::Instant::now();
+                        let said = router
+                            .translate(text, to.context("to není překlad")?)
+                            .await?;
+                        println!("{line}\t{to:?}\t{:.1?}\t{said:?}", start.elapsed());
+                        continue;
+                    }
                     // „kresli: přání“ nakreslí obrázek vedle nastavení.
                     if let Some(wish) = line.strip_prefix("kresli: ") {
                         let wish = luna::drawing::wanted(wish).context("to není obrázek")?;

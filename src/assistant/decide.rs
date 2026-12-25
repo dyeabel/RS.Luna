@@ -427,7 +427,18 @@ pub(super) async fn on_text(
     if length > job.limit() {
         return hand_over("text ve schránce je na místní model dlouhý");
     }
-    let Some(done) = router.rework(order, &text).await else {
+    let translated = match crate::translating::target(order, &text) {
+        Some(to) => router.translate(&text, to).await.unwrap_or_else(|e| {
+            crate::problem!("překlad: {e:#}");
+            None
+        }),
+        None => None,
+    };
+    let done = match translated {
+        Some(done) => Some(done),
+        None => router.rework(order, &text).await,
+    };
+    let Some(done) = done else {
         return hand_over("místní model text nezpracoval");
     };
     if job.outcome == Outcome::Say {

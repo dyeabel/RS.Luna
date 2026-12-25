@@ -293,7 +293,14 @@ Claude (Pro, Max nebo firemním), ne na placeném API.
 ## Obrázky
 
 „Nakresli draka nad Prahou“, „vygeneruj tapetu s horami na šířku“, „nakresli ještě jeden“. Obrázek se
-uloží do stažených souborů a otevře. Kreslí se v počítači, běžný model na tu dobu uvolní kartu.
+uloží do stažených souborů a otevře. Kreslí se v počítači, na RTX 4070 asi půl minuty, a běžný model
+na tu dobu uvolní kartu. Rozdělaný obrázek zastaví „stačí“.
+
+## Překlady
+
+„Přelož to“ u označeného textu, schránky, textu nebo skenu z telefonu. Cizí text jde do češtiny, český
+do angličtiny, nebo řekněte jazyk: „přelož to do němčiny“. S [modelem na překlady](instalace.md#modely-na-dokumenty-skeny-a-obrázky)
+je čeština bez chyb, jen odborná slova občas přeloží doslova. „Přelož to a zkrať“ dělá běžný model.
 
 ## Diktování
 

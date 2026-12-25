@@ -12,7 +12,7 @@ use reqwest::{
     redirect,
 };
 
-use crate::{document, matcher::normalize, router::Router, scan, sight};
+use crate::{document, matcher::normalize, router::Router, scan, sight, translating};
 
 pub const MOST_PHOTOS: usize = 4;
 pub const MOST_FILES: usize = 4;
@@ -209,6 +209,17 @@ impl Attached {
         {
             return Ok(paper.clone());
         }
+        let written = paper.as_deref().unwrap_or(&self.text);
+        if (paper.is_some() || self.photos.is_empty())
+            && (1..=TRANSLATED).contains(&written.chars().count())
+            && let Some(to) = translating::target(asked, written)
+        {
+            match router.translate(written, to).await {
+                Ok(Some(done)) => return Ok(done),
+                Ok(None) => {}
+                Err(e) => crate::problem!("překlad: {e:#}"),
+            }
+        }
         router.loaded().await;
         if self.photos.is_empty() {
             let read = read(router, asked, &self.text).await;
@@ -234,6 +245,9 @@ impl Attached {
         seen.ok_or("místní model to z fotky nepoznal")
     }
 }
+
+/// Delší text by se modelu na překlady nevešel do paměti.
+const TRANSLATED: usize = 6000;
 
 /// Fotky z telefonu jsou JPEG, strany dokumentů PNG.
 pub fn kind(photo: &[u8]) -> &'static str {

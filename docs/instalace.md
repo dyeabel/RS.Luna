@@ -89,7 +89,10 @@ Každý je zvlášť a bez něj Luna funguje dál. Běžný model jim na chvíli
 |---|---|---|---|
 | Čtení skenů | `cteni_model`, `cteni_obraz` | GLM-OCR Q8 a jeho `mmproj` | 1,4 GB |
 | Hledání v dokumentech | `hledani_model`, `dokumenty_slozka` | EmbeddingGemma 2 Q8 | 0,3 GB |
+| Překlady | `preklad_model` | Hy-MT3 7B Q4 | 5,1 GB |
 | Kreslení | `obrazky_program` (`sd-cli.exe` ze stable-diffusion.cpp), `obrazky_slozka` | Z-Image-Turbo Q8, Qwen3-4B a `ae.safetensors` v jedné složce | 9,4 GB |
+
+**Dejte je na SSD.** Načítají se při každém použití, z SSD za pár vteřin, z pevného disku i přes minutu.
 
 Na třech českých skenech měl GLM-OCR nejvýš 1 % chybných znaků a všechna čísla správně, Gemma 12B
 do 6 % a tři čísla špatně. Hledání dalo správný dokument na první místo u 21 otázek z 24 a mezi

@@ -82,6 +82,7 @@ pub mod timers;
 pub mod tools;
 pub mod tracking;
 #[cfg(windows)]
+pub mod translating;
 pub mod tray;
 pub mod tuning;
 #[cfg(windows)]

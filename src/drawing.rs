@@ -186,6 +186,9 @@ pub async fn draw(
         .args(["-p", prompt])
         .args(["-W", &width.to_string(), "-H", &height.to_string()])
         .args(["--steps", "8", "--cfg-scale", "1", "-s", &seed.to_string()])
+        // Bez obojího se model na 12GB kartu nevejde celý a kreslí desetkrát pomaleji.
+        .args(["--attn-type", "off,diffusion=flash"])
+        .env("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1")
         .arg("-o")
         .arg(&out.0)
         .stdin(Stdio::null())
@@ -220,12 +223,15 @@ impl Drop for Picture {
 
 /// Jméno souboru z přání: „drak nad Prahou.png“.
 pub fn name(what: &str) -> String {
-    let short: String = what
+    let clean: String = what
         .chars()
         .map(|c| if c.is_alphanumeric() { c } else { ' ' })
-        .take(50)
         .collect();
-    let short = short.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut short = String::new();
+    for word in clean.split_whitespace().take(6) {
+        let word: String = word.chars().take(30).collect();
+        short = format!("{short} {word}").trim().into();
+    }
     let short = if short.is_empty() { "obrázek" } else { &short };
     debug_assert!(Path::new(short).components().count() == 1);
     format!("Luna {short}.png")
@@ -288,5 +294,9 @@ mod tests {
         }
         assert_eq!(name("drak: nad/Prahou?"), "Luna drak nad Prahou.png");
         assert_eq!(name("../.."), "Luna obrázek.png");
+        assert_eq!(
+            name("zrzavou kočku, jak spí na knihách u okna"),
+            "Luna zrzavou kočku jak spí na knihách.png"
+        );
     }
 }

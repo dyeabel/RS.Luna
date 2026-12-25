@@ -589,6 +589,41 @@ impl Router {
         })
     }
 
+    /// Přeloží text modelem na překlady. `None`, když není nastavený.
+    pub async fn translate(&self, text: &str, to: &str) -> Result<Option<String>> {
+        let settings = self.0.store.get();
+        let model = &settings.preklad_model;
+        if model.is_empty() {
+            return Ok(None);
+        }
+        for path in [&settings.mistni_model_server, model] {
+            ensure!(Path::new(path).is_file(), "soubor {path} neexistuje");
+        }
+        let _card = self.lend_card().await?;
+        let (mut command, port) = llama(&settings.mistni_model_server, model)?;
+        command
+            .args(["-ngl", "all", "-c", "8192", "-np", "1"])
+            .args(["--offline", "--cache-ram", "0"])
+            .env("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1");
+        let _server = self.helper(command, port).await?;
+        // Přesně takhle znělo zadání při učení modelu.
+        let order = format!(
+            "Translate the following segment into {to}, without additional explanation.\n\n{text}"
+        );
+        let body = json!({
+            "messages": [{ "role": "user", "content": order }],
+            "temperature": 0,
+            "max_tokens": 3000,
+        });
+        let url = format!("http://127.0.0.1:{port}/v1/chat/completions");
+        let answer = self.0.http.post(url).timeout(TEXT_TIMEOUT).json(&body);
+        let answer: Value = answer.send().await?.error_for_status()?.json().await?;
+        let choice = &answer["choices"][0];
+        ensure!(choice["finish_reason"] != "length", "překlad je moc dlouhý");
+        let text = choice["message"]["content"].as_str().unwrap_or_default();
+        Ok(Some(text.trim().to_string()).filter(|t| !t.is_empty()))
+    }
+
     /// Přepíše text ze stran malým modelem na čtení. `None`, když není nastavený.
     pub async fn read_pages(&self, pages: &[String]) -> Result<Option<String>> {
         let settings = self.0.store.get();

@@ -1,0 +1,597 @@
+//! Povely k úkolům, návykům, projektům a měření času.
+
+use super::*;
+use crate::{
+    habits, projects,
+    tasks::{self, Category, Filter},
+    tracking::{self, Range},
+};
+
+/// Věta po slovech: jak zazněla a jak se porovnává. Vycpávka na začátku je pryč.
+struct Words<'a> {
+    raw: Vec<&'a str>,
+    plain: Vec<String>,
+}
+
+impl<'a> Words<'a> {
+    fn new(text: &'a str) -> Self {
+        let mut raw: Vec<&str> = text.split_whitespace().collect();
+        let mut plain: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
+        let lead = plain
+            .iter()
+            .take_while(|w| {
+                [
+                    "luno", "luna", "hej", "prosim", "te", "tak", "hele", "no", "a", "ok", "dobre",
+                    "ted", "muzes", "mi",
+                ]
+                .contains(&w.as_str())
+            })
+            .count();
+        raw.drain(..lead);
+        plain.drain(..lead);
+        while plain
+            .last()
+            .is_some_and(|w| ["prosim", "luno", ""].contains(&w.as_str()))
+        {
+            raw.pop();
+            plain.pop();
+        }
+        Self { raw, plain }
+    }
+
+    fn at(&self, i: usize) -> &str {
+        self.plain.get(i).map_or("", String::as_str)
+    }
+
+    fn is(&self, i: usize, any: &[&str]) -> bool {
+        any.contains(&self.at(i))
+    }
+
+    /// Kolik slov od `i` patří do seznamu.
+    fn skip(&self, i: usize, any: &[&str]) -> usize {
+        i + self.plain[i.min(self.plain.len())..]
+            .iter()
+            .take_while(|w| any.contains(&w.as_str()))
+            .count()
+    }
+
+    fn find(&self, from: usize, any: &[&str]) -> Option<usize> {
+        (from..self.plain.len()).find(|i| self.is(*i, any))
+    }
+
+    /// Původní znění od slova `from` po slovo `to`.
+    fn text(&self, from: usize, to: usize) -> Option<String> {
+        let words = self.raw.get(from..to.min(self.raw.len()))?;
+        let text = tidy(words);
+        let text = text
+            .trim_matches(['„', '“', '"', ',', ':', ' '])
+            .to_string();
+        (!text.is_empty()).then_some(text)
+    }
+
+    fn rest(&self, from: usize) -> Option<String> {
+        self.text(from, self.raw.len())
+    }
+
+    /// Celá věta začíná těmito slovy; vrátí, kde pokračuje.
+    fn starts(&self, phrase: &str) -> Option<usize> {
+        let phrase = normalize(phrase);
+        let same = phrase.iter().enumerate().all(|(i, w)| self.at(i) == w);
+        same.then_some(phrase.len())
+    }
+}
+
+const ADD: &[&str] = &[
+    "pridej", "pridat", "zapis", "dej", "novi", "vitvor", "zaloz", "zacni",
+];
+const TASK: &[&str] = &["ukol", "ukolu", "ukoli", "ukolek"];
+const HABIT: &[&str] = &["navik", "naviku", "naviki", "zvik"];
+
+pub(super) fn planning(text: &str) -> Option<Local> {
+    let w = Words::new(text);
+    if w.plain.len() > 40 {
+        return None;
+    }
+    let action = habit(&w)
+        .or_else(|| project(&w))
+        .or_else(|| time(&w))
+        .or_else(|| task(&w))?;
+    // „Nepřidávej úkol“; název „nezapomenout na…“ ale vadit nesmí.
+    let refuses = w
+        .plain
+        .first()
+        .is_some_and(|w| w.starts_with("ne") && w != "nej");
+    (!refuses).then_some(Local::Do(action))
+}
+
+fn task(w: &Words) -> Option<Action> {
+    if w.is(0, ADD) {
+        let mut at = w.skip(1, &["si", "me", "novi", "mezi", "do", "mi", "jeste"]);
+        // „Přidej důležitý pracovní úkol …“
+        let mut extra = String::new();
+        while !w.is(at, TASK) {
+            let word = w.at(at);
+            if let Some(c) = Category::named(word) {
+                extra += &format!(", kategorie {}", c.name());
+            } else if ["dulezit", "urgentn", "nalehav"]
+                .iter()
+                .any(|s| word.starts_with(s))
+            {
+                extra += ", důležité";
+            } else {
+                return None;
+            }
+            at += 1;
+        }
+        let text = w.rest(at + 1)?;
+        return Some(Action::AddTask(text + &extra));
+    }
+    // „Připoj k úkolu účetní soubor faktura“, „přilož fakturu k úkolu účetní“
+    if w.is(0, &["pripoj", "priloz", "pripni"]) {
+        let at = w.find(1, &["ukolu"])?;
+        let kind = &["soubor", "dokument", "prilohu", "obrazek", "fotku"];
+        let (task, file) = match w.find(at + 1, kind) {
+            Some(file) => (w.text(at + 1, file)?, w.rest(file + 1)?),
+            None => (
+                w.rest(at + 1)?,
+                w.text(w.skip(1, kind), at - usize::from(at > 1))?,
+            ),
+        };
+        return Some(Action::Attach { task, file });
+    }
+    if w.is(0, &["smaz", "zrus", "vimaz"]) && w.is(1, &["ukol"]) {
+        return Some(Action::EditTask {
+            task: w.rest(2)?,
+            change: "smazat".into(),
+        });
+    }
+    // „Úkolu účetní dej vysokou prioritu“, „nastav úkolu účetní termín do pátku“
+    if w.is(0, &["nastav", "dej", "zmen"]) && w.is(1, &["ukolu", "u"]) {
+        let from = if w.is(1, &["u"]) { 3 } else { 2 };
+        let property = w.find(
+            from + 1,
+            &[
+                "prioritu",
+                "termin",
+                "kategorii",
+                "projekt",
+                "visokou",
+                "nizkou",
+                "beznou",
+                "opakovani",
+            ],
+        )?;
+        // „kategorii na práci“, „termín na pátek“
+        let kind = w.at(property).to_string();
+        let mut rest = w.rest(property)?;
+        if ["opakovani", "termin"].contains(&kind.as_str()) {
+            rest = w.rest(property + 1)?;
+        }
+        return Some(Action::EditTask {
+            task: w.text(from, property)?,
+            change: rest,
+        });
+    }
+    // „Odlož úkol účetní na pátek“
+    if w.is(0, &["odloz", "presun", "posun"]) && w.is(1, &["ukol"]) {
+        let said = tasks::read(&w.rest(2)?, Now::local());
+        let day = Now::from_stamp(said.due? * crate::clock::DAY);
+        return Some(Action::EditTask {
+            task: said.text,
+            change: format!("termín {}. {}. {}", day.day, day.month, day.year),
+        });
+    }
+    if w.is(0, &["prirad", "zarad", "pridej"]) && w.is(1, &["ukol"]) {
+        let at = w.find(3, &["projektu", "kategorie"])?;
+        return Some(Action::EditTask {
+            task: w.text(2, at - 1)?,
+            change: w.rest(at)?,
+        });
+    }
+    // „Úkol účetní je důležitý“, „úkol účetní nespěchá“
+    if w.is(0, &["ukol"]) && w.plain.len() >= 3 {
+        let last = w.at(w.plain.len() - 1);
+        let is = w.at(w.plain.len() - 2) == "je";
+        let change = match last {
+            "nespecha" => "nespěchá",
+            "dulezite" | "duleziti" | "urgentni" | "nalehavi" if is => "důležité",
+            _ => return None,
+        };
+        let to = w.plain.len() - 1 - usize::from(is);
+        return Some(Action::EditTask {
+            task: w.text(1, to)?,
+            change: change.into(),
+        });
+    }
+    let asks = w.is(
+        0,
+        &[
+            "jake",
+            "ktere",
+            "co",
+            "precti",
+            "ukaz",
+            "vipis",
+            "rekni",
+            "ukoli",
+            "seznam",
+            "mam",
+            "dulezite",
+            "pracovni",
+            "osobni",
+            "opakovane",
+            "moje",
+        ],
+    );
+    let about = w.plain.iter().any(|p| p.starts_with("ukol")) || w.find(0, &["terminu"]).is_some();
+    if asks && about {
+        let words = w.rest(0)?;
+        let filter = Filter::read(&words)?;
+        return Some(match filter.is_empty() {
+            true => Action::SpeakTasks,
+            false => Action::ListTasks(words),
+        });
+    }
+    None
+}
+
+fn habit(w: &Words) -> Option<Action> {
+    let at = w.find(0, HABIT)?;
+    let name = || w.rest(at + 1);
+    let ask = if w.is(0, ADD) && at <= 3 {
+        habits::Ask::New(name()?)
+    } else if w.is(0, &["smaz", "zrus", "vimaz"]) && at == 1 {
+        habits::Ask::Remove(name()?)
+    } else if w.is(
+        0,
+        &[
+            "splnil", "splnila", "splneno", "odskrtni", "splnen", "zapis", "mam",
+        ],
+    ) && at <= 4
+    {
+        habits::Ask::Mark(name()?)
+    } else if w.is(
+        0,
+        &[
+            "jak", "jake", "co", "ukaz", "precti", "moje", "naviki", "rekni",
+        ],
+    ) && at + 1 >= w.plain.len()
+    {
+        habits::Ask::List
+    } else {
+        return None;
+    };
+    Some(Action::Habit(ask))
+}
+
+fn project(w: &Words) -> Option<Action> {
+    let at = w.find(0, &["projekt", "projekti", "projektech", "projektu"])?;
+    let name = || w.rest(at + 1);
+    let ask =
+        if w.is(0, &["zaloz", "vitvor", "pridej", "novi"]) && at <= 2 && w.is(at, &["projekt"]) {
+            projects::Ask::New(name()?)
+        } else if w.is(0, &["dokonci", "uzavri", "ukonci"]) && at == 1 {
+            projects::Ask::Finish(name()?)
+        } else if w.is(0, &["projekt"]) && w.is(w.plain.len() - 1, &["hotovi", "dokonceni"]) {
+            let end = w.plain.len() - 1;
+            projects::Ask::Finish(w.text(1, w.find(1, &["je"]).unwrap_or(end))?)
+        } else if w.is(0, &["jak", "stav", "ukaz"]) && at + 1 < w.plain.len() {
+            // „Jak je na tom projekt Luna“, „jak pokračuje projekt Luna“
+            let known = [
+                "je",
+                "na",
+                "tom",
+                "to",
+                "s",
+                "pokracuje",
+                "vipada",
+                "mi",
+                "se",
+                "dari",
+            ];
+            if (1..at).any(|i| !w.is(i, &known)) {
+                return None;
+            }
+            projects::Ask::Status(name()?)
+        } else if w.is(
+            0,
+            &[
+                "jake", "ukaz", "precti", "moje", "projekti", "seznam", "prehled", "co",
+            ],
+        ) && at + 1 == w.plain.len()
+            && at <= 3
+        {
+            projects::Ask::List
+        } else {
+            return None;
+        };
+    Some(Action::Project(ask))
+}
+
+fn time(w: &Words) -> Option<Action> {
+    use tracking::Ask;
+    let start = [
+        "začni měřit čas na",
+        "začni měřit čas",
+        "začni měřit",
+        "spusť měření času na",
+        "spusť měření času",
+        "spusť měření",
+        "měř čas na",
+        "měř mi čas na",
+        "měř čas",
+        "začínám pracovat na",
+        "začal jsem pracovat na",
+        "začala jsem pracovat na",
+    ];
+    if let Some(at) = start.iter().find_map(|p| w.starts(p)) {
+        let at = w.skip(at, &["na", "projekt", "projektu"]);
+        return Some(Action::Time(Ask::Start(w.rest(at).unwrap_or_default())));
+    }
+    let whole = |phrases: &[&str]| {
+        phrases
+            .iter()
+            .any(|p| w.starts(p).is_some_and(|n| n == w.plain.len()))
+    };
+    if whole(&[
+        "přestaň měřit",
+        "přestaň měřit čas",
+        "zastav měření",
+        "zastav měření času",
+        "ukonči měření",
+        "ukonči měření času",
+        "konec měření",
+        "konec měření času",
+        "zastav čas",
+        "vypni měření času",
+    ]) {
+        return Some(Action::Time(Ask::Stop));
+    }
+    if whole(&[
+        "co teď měříš",
+        "co měříš",
+        "co se měří",
+        "měříš čas",
+        "jak dlouho už pracuju",
+        "jak dlouho už pracuji",
+        "jak dlouho pracuju",
+    ]) {
+        return Some(Action::Time(Ask::Now));
+    }
+    // „Kolik času jsem dnes strávil na Luně“, „kolik hodin jsem tento týden pracoval“
+    let asks = w.is(0, &["kolik"]) && w.is(1, &["casu", "hodin"])
+        || w.is(0, &["na"]) && w.is(1, &["cem"])
+        || w.is(0, &["prehled"]) && w.is(1, &["casu"]);
+    if !asks {
+        return None;
+    }
+    let verbs = [
+        "stravil",
+        "stravila",
+        "pracoval",
+        "pracovala",
+        "venoval",
+        "venovala",
+        "odpracoval",
+        "odpracovala",
+        "delal",
+        "delala",
+    ];
+    let verb = w.find(2, &verbs);
+    if verb.is_none() && !w.is(0, &["prehled"]) {
+        return None;
+    }
+    let range = [
+        (&["dnes", "dneska"][..], Range::Dnes),
+        (&["tiden"][..], Range::Tyden),
+        (&["mesic"][..], Range::Mesic),
+    ];
+    let kdy = range
+        .iter()
+        .find(|(words, _)| w.find(2, words).is_some())
+        .map_or(Range::Tyden, |(_, r)| *r);
+    let time = [
+        "dnes", "dneska", "tento", "tenhle", "tiden", "mesic", "za", "jsem", "uz", "casu", "praci",
+        "tim", "v", "tomto",
+    ];
+    let about = verb.and_then(|v| w.find(v + 1, &["na", "nad", "projektu"]));
+    let co = about.and_then(|at| {
+        let from = w.skip(at, &["na", "nad", "projektu", "projektem"]);
+        let to = (from..w.plain.len())
+            .find(|i| w.is(*i, &time))
+            .unwrap_or(w.plain.len());
+        w.text(from, to)
+    });
+    // Něco, čemu nerozumím, posoudí model.
+    let known = |i: usize| w.is(i, &time) || w.is(i, &verbs) || w.is(i, &["na", "nad", "cem"]);
+    if co.is_none() && (2..w.plain.len()).any(|i| !known(i)) {
+        return None;
+    }
+    Some(Action::Time(Ask::Report { co, kdy }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn action(text: &str) -> Option<Action> {
+        planning(text).map(|l| match l {
+            Local::Do(action) => action,
+            other => panic!("{other:?}"),
+        })
+    }
+
+    fn edit(task: &str, change: &str) -> Option<Action> {
+        Some(Action::EditTask {
+            task: task.into(),
+            change: change.into(),
+        })
+    }
+
+    #[test]
+    fn tasks_are_understood_with_their_properties() {
+        let add = |text: &str| Some(Action::AddTask(text.into()));
+        assert_eq!(
+            action("Luno, přidej úkol zavolat účetní."),
+            add("zavolat účetní")
+        );
+        assert_eq!(
+            action("Přidej důležitý pracovní úkol poslat nabídku do pátku"),
+            add("poslat nabídku do pátku, důležité, kategorie práce")
+        );
+        assert_eq!(action("přidej do úkolů koupit mléko"), add("koupit mléko"));
+        assert_eq!(action("jaké mám úkoly"), Some(Action::SpeakTasks));
+        for text in [
+            "jaké mám pracovní úkoly",
+            "co mám po termínu",
+            "úkoly na dnes",
+        ] {
+            assert_eq!(action(text), Some(Action::ListTasks(text.into())), "{text}");
+        }
+        assert_eq!(
+            action("nastav úkolu účetní vysokou prioritu"),
+            edit("účetní", "vysokou prioritu")
+        );
+        assert_eq!(
+            action("nastav úkolu zavolat účetní termín do pátku"),
+            edit("zavolat účetní", "do pátku")
+        );
+        assert_eq!(
+            action("zařaď úkol účetní do kategorie finance"),
+            edit("účetní", "kategorie finance")
+        );
+        assert_eq!(
+            action("přiřaď úkol účetní k projektu Nový web"),
+            edit("účetní", "projektu Nový web")
+        );
+        assert_eq!(
+            action("úkol účetní je důležitý"),
+            edit("účetní", "důležité")
+        );
+        assert_eq!(action("smaž úkol účetní"), edit("účetní", "smazat"));
+        let attach = |task: &str, file: &str| {
+            Some(Action::Attach {
+                task: task.into(),
+                file: file.into(),
+            })
+        };
+        assert_eq!(
+            action("připoj k úkolu účetní soubor faktura leden"),
+            attach("účetní", "faktura leden")
+        );
+        assert_eq!(
+            action("přilož fakturu k úkolu účetní"),
+            attach("účetní", "fakturu")
+        );
+        for text in [
+            "jaké úkoly mi dal Petr",
+            "co je to úkol",
+            "nepřidávej úkol",
+            "dej mi vodu",
+        ] {
+            assert_eq!(action(text), None, "{text}");
+        }
+    }
+
+    /// Změna, kterou věta popíše, se u úkolu opravdu pozná.
+    #[test]
+    fn spoken_changes_are_readable() {
+        for text in [
+            "nastav úkolu účetní vysokou prioritu",
+            "nastav úkolu účetní termín do pátku",
+            "nastav úkolu účetní kategorii práce",
+            "zařaď úkol účetní do kategorie finance",
+            "přiřaď úkol účetní k projektu Nový web",
+            "odlož úkol účetní na zítra",
+            "úkol účetní nespěchá",
+        ] {
+            let Some(Action::EditTask { task, change }) = action(text) else {
+                panic!("{text}");
+            };
+            assert_eq!(task, "účetní", "{text}");
+            assert!(
+                tasks::Said::default().property(&change, Now::local()),
+                "{text}: {change}"
+            );
+        }
+    }
+
+    #[test]
+    fn habits_projects_and_time_are_understood() {
+        use habits::Ask as H;
+        use projects::Ask as P;
+        use tracking::Ask as T;
+        for (text, wanted) in [
+            (
+                "přidej návyk běhat třikrát týdně",
+                Action::Habit(H::New("běhat třikrát týdně".into())),
+            ),
+            (
+                "splnil jsem návyk běhání",
+                Action::Habit(H::Mark("běhání".into())),
+            ),
+            (
+                "odškrtni návyk cvičit",
+                Action::Habit(H::Mark("cvičit".into())),
+            ),
+            ("jak jsem na tom s návyky", Action::Habit(H::List)),
+            ("smaž návyk běhat", Action::Habit(H::Remove("běhat".into()))),
+            (
+                "založ projekt Nový web do konce března",
+                Action::Project(P::New("Nový web do konce března".into())),
+            ),
+            (
+                "jak je na tom projekt Luna?",
+                Action::Project(P::Status("Luna".into())),
+            ),
+            ("jaké mám projekty", Action::Project(P::List)),
+            (
+                "projekt Luna je hotový",
+                Action::Project(P::Finish("Luna".into())),
+            ),
+            (
+                "začni měřit čas na projektu Luna",
+                Action::Time(T::Start("Luna".into())),
+            ),
+            (
+                "začínám pracovat na fakturách",
+                Action::Time(T::Start("fakturách".into())),
+            ),
+            ("přestaň měřit čas", Action::Time(T::Stop)),
+            (
+                "kolik času jsem dnes strávil na Luně",
+                Action::Time(T::Report {
+                    co: Some("Luně".into()),
+                    kdy: Range::Dnes,
+                }),
+            ),
+            (
+                "kolik hodin jsem tento měsíc pracoval",
+                Action::Time(T::Report {
+                    co: None,
+                    kdy: Range::Mesic,
+                }),
+            ),
+            (
+                "na čem jsem tento týden pracoval",
+                Action::Time(T::Report {
+                    co: None,
+                    kdy: Range::Tyden,
+                }),
+            ),
+        ] {
+            assert_eq!(action(text), Some(wanted), "{text}");
+        }
+        for text in [
+            "kolik času zbývá do Vánoc",
+            "kolik hodin má den",
+            "jak dlouho se vaří vejce",
+            "co je projekt Manhattan",
+            "otevři složku projekty",
+            "začni od začátku",
+            "jak se zbavit zlozvyku",
+        ] {
+            assert_eq!(action(text), None, "{text}");
+        }
+    }
+}

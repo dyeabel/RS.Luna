@@ -32,6 +32,7 @@ use crate::{
     policy,
     settings::{Settings, Store},
     steps::Step,
+    tasks::Filter,
     tools::{Action, MediaKey, Place, Power, Screen, Topic, Volume},
     when,
 };
@@ -1020,7 +1021,10 @@ impl Choice {
                 Action::Note(self.text)
             }
             "ukol" => Action::AddTask(self.text),
-            "ukoly_precti" => Action::SpeakTasks,
+            "ukoly_precti" => match Filter::read(heard) {
+                Some(filter) if !filter.is_empty() => Action::ListTasks(heard.into()),
+                _ => Action::SpeakTasks,
+            },
             // Přehled umí jen dnešek.
             "prehled_dne" if guard::has(heard, &["zitr", "vikend", "tiden", "tidn"]) => {
                 Action::SpeakReminders

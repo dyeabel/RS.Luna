@@ -1,0 +1,297 @@
+//! Dlouhodobé projekty: co k nim patří za úkoly, kolik je hotovo a kolik zabraly času.
+
+use anyhow::{Result, ensure};
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    clock::{DAY, Now},
+    db::Db,
+    matcher::normalize,
+    shelf::Shelf,
+    tasks::{Filter, Hit, Task, Tasks, pick, read, today},
+    tracking::{Range, Tracking, spoken_length},
+    undo::Change,
+};
+
+const MAX: usize = 60;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Ask {
+    /// Název, případně i s termínem.
+    New(String),
+    Status(String),
+    List,
+    /// Dokončený projekt zůstane v přehledu stranou.
+    Finish(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    pub nazev: String,
+    pub od: i64,
+    #[serde(default)]
+    pub termin: Option<i64>,
+    #[serde(default)]
+    pub hotovo: Option<i64>,
+}
+
+/// Jak na tom projekt je.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Board {
+    pub project: Project,
+    pub open: Vec<Task>,
+    pub done: usize,
+    /// Splněné úkoly za posledních osm týdnů, nejstarší první.
+    pub weeks: [usize; 8],
+    /// Vteřiny tento týden a celkem.
+    pub week: i64,
+    pub total: i64,
+}
+
+impl Board {
+    /// Splněná část, `None` bez úkolů.
+    pub fn part(&self) -> Option<f32> {
+        let all = self.open.len() + self.done;
+        (all > 0).then(|| self.done as f32 / all as f32)
+    }
+
+    pub fn deadline(&self, now: Now) -> Option<String> {
+        let left = self.project.termin? - today(now);
+        Some(match left {
+            ..0 => "po termínu".into(),
+            0 => "termín je dnes".into(),
+            1 => "zbývá 1 den".into(),
+            2..=4 => format!("zbývají {left} dny"),
+            _ => format!("zbývá {left} dní"),
+        })
+    }
+
+    fn spoken(&self, now: Now) -> String {
+        let mut out = format!("Projekt {}", self.project.nazev);
+        out += &match self.part() {
+            None => ": zatím bez úkolů".into(),
+            Some(part) => format!(
+                ": hotovo {} z {} úkolů, {} procent",
+                self.done,
+                self.done + self.open.len(),
+                (part * 100.0).round()
+            ),
+        };
+        if let Some(deadline) = self.deadline(now) {
+            out += &format!(", {deadline}");
+        }
+        if self.total > 0 {
+            out += &format!(", odpracováno {}", spoken_length(self.total));
+        }
+        if let Some(next) = self.open.first() {
+            out += &format!(". Další na řadě: {}", next.title());
+        }
+        out + "."
+    }
+}
+
+pub struct Projects(Shelf<Project>);
+
+impl Projects {
+    pub fn open(db: Db) -> Result<Self> {
+        Shelf::open(db, "projekty").map(Self)
+    }
+
+    pub fn all(&self) -> Vec<Project> {
+        self.0.all()
+    }
+
+    pub fn put_back(&self, change: &Change<Project>) -> Result<()> {
+        self.0.put_back(change)
+    }
+
+    /// Projekt, který úkol jmenuje, se založí sám.
+    pub fn ensure(&self, name: &str, now: Now) -> Result<()> {
+        self.0.change(|list| {
+            if list.len() < MAX && !list.iter().any(|p| normalize(&p.nazev) == normalize(name)) {
+                list.push(Project {
+                    nazev: name.to_string(),
+                    od: now.stamp(),
+                    termin: None,
+                    hotovo: None,
+                });
+            }
+            Ok(())
+        })
+    }
+
+    pub fn ask(&self, ask: &Ask, tasks: &Tasks, time: &Tracking, now: Now) -> Result<String> {
+        match ask {
+            Ask::New(text) => self.add(text, now),
+            Ask::Status(name) => Ok(match self.find(name) {
+                Ok(at) => self.boards(tasks, time, now)[at].spoken(now),
+                Err(answer) => answer,
+            }),
+            Ask::List => Ok(self.spoken(tasks, time, now)),
+            Ask::Finish(name) => match self.find(name) {
+                Ok(at) => self.finish(self.all()[at].od, now),
+                Err(answer) => Ok(answer),
+            },
+        }
+    }
+
+    pub fn finish(&self, id: i64, now: Now) -> Result<String> {
+        self.0.change(|list| {
+            let project = list.iter_mut().find(|p| p.od == id);
+            Ok(match project {
+                Some(p) => {
+                    p.hotovo = Some(now.stamp());
+                    format!("Projekt {} je dokončený. Dobrá práce.", p.nazev)
+                }
+                None => "Ten projekt už v seznamu není.".into(),
+            })
+        })
+    }
+
+    pub fn remove(&self, id: i64) -> Result<()> {
+        self.0.change(|list| {
+            list.retain(|p| p.od != id);
+            Ok(())
+        })
+    }
+
+    fn find(&self, name: &str) -> std::result::Result<usize, String> {
+        let names: Vec<String> = self.all().into_iter().map(|p| p.nazev).collect();
+        match pick(name, &names) {
+            Hit::One(at) => Ok(at),
+            Hit::None => Err(format!("Projekt „{name}“ nemám.")),
+            Hit::Many(which) => {
+                let names: Vec<_> = which.iter().map(|i| names[*i].as_str()).collect();
+                Err(format!("Je jich víc, řekněte který: {}.", names.join("; ")))
+            }
+        }
+    }
+
+    fn add(&self, text: &str, now: Now) -> Result<String> {
+        let said = read(text, now);
+        ensure!(!said.text.is_empty(), "projekt nemá název");
+        ensure!(said.text.chars().count() <= 80, "název je příliš dlouhý");
+        self.0.change(|list| {
+            ensure!(list.len() < MAX, "projektů je už příliš mnoho");
+            let same = list
+                .iter()
+                .any(|p| normalize(&p.nazev) == normalize(&said.text));
+            if same {
+                return Ok(format!("Projekt „{}“ už máte.", said.text));
+            }
+            let last = list.iter().map(|p| p.od).max().unwrap_or(i64::MIN);
+            list.push(Project {
+                nazev: said.text.clone(),
+                od: now.stamp().max(last.saturating_add(1)),
+                termin: said.due,
+                hotovo: None,
+            });
+            let until = said.due.map_or(String::new(), |d| {
+                format!(", termín {}", Now::from_stamp(d * DAY).day_and_month())
+            });
+            Ok(format!("Zakládám projekt {}{until}.", said.text))
+        })
+    }
+
+    /// Všechny projekty v pořadí, v jakém jsou uložené.
+    pub fn boards(&self, tasks: &Tasks, time: &Tracking, now: Now) -> Vec<Board> {
+        let done = tasks.done_list();
+        self.all()
+            .into_iter()
+            .map(|project| {
+                let filter = Filter {
+                    project: Some(project.nazev.clone()),
+                    ..Filter::default()
+                };
+                let mine: Vec<_> = done
+                    .iter()
+                    .filter(|d| {
+                        d.projekt
+                            .as_ref()
+                            .is_some_and(|p| normalize(p) == normalize(&project.nazev))
+                    })
+                    .collect();
+                let mut weeks = [0; 8];
+                for d in &mine {
+                    let ago = (now.stamp() - d.kdy).max(0) / (7 * DAY);
+                    if let Some(at) = 7usize.checked_sub(ago as usize) {
+                        weeks[at] += 1;
+                    }
+                }
+                Board {
+                    open: tasks.filtered(&filter, now),
+                    done: mine.len(),
+                    weeks,
+                    week: time.spent_on(&project.nazev, Range::Tyden.start(now), now),
+                    total: time.spent_on(&project.nazev, i64::MIN, now),
+                    project,
+                }
+            })
+            .collect()
+    }
+
+    fn spoken(&self, tasks: &Tasks, time: &Tracking, now: Now) -> String {
+        let mut boards = self.boards(tasks, time, now);
+        boards.retain(|b| b.project.hotovo.is_none());
+        if boards.is_empty() {
+            return "Žádný rozdělaný projekt nemáte. Řekněte třeba „založ projekt Zahrada“.".into();
+        }
+        let lines: Vec<String> = boards
+            .iter()
+            .take(6)
+            .map(|b| {
+                let mut line = b.project.nazev.clone();
+                if let Some(part) = b.part() {
+                    line += &format!(", hotovo {} procent", (part * 100.0).round());
+                }
+                if let Some(deadline) = b.deadline(now) {
+                    line += &format!(", {deadline}");
+                }
+                line
+            })
+            .collect();
+        format!("Projekty: {}.", lines.join("; "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{settings::Store, tracking};
+
+    #[test]
+    fn board_puts_tasks_and_time_together() {
+        let db = Db::in_memory(Store::in_memory());
+        let (tasks, time, projects) = (
+            Tasks::open(db.clone()).unwrap(),
+            Tracking::open(db.clone()).unwrap(),
+            Projects::open(db).unwrap(),
+        );
+        let now = Now::local();
+        let ask = |ask| projects.ask(&ask, &tasks, &time, now).unwrap();
+        assert!(ask(Ask::List).contains("nemáte"));
+        assert_eq!(
+            ask(Ask::New("Nový web".into())),
+            "Zakládám projekt Nový web."
+        );
+        assert!(ask(Ask::New("nový web".into())).contains("už máte"));
+        for text in ["navrhnout úvod", "napsat texty", "vybrat fotky"] {
+            tasks.add(&format!("{text}, projekt Nový web")).unwrap();
+        }
+        tasks.add("koupit mléko").unwrap();
+        tasks.done("fotky").unwrap();
+        let earlier = Now::from_stamp(now.stamp() - 3600);
+        time.ask(&tracking::Ask::Start("nový web".into()), earlier)
+            .unwrap();
+        time.ask(&tracking::Ask::Stop, now).unwrap();
+        assert_eq!(
+            ask(Ask::Status("web".into())),
+            "Projekt Nový web: hotovo 1 z 3 úkolů, 33 procent, odpracováno 1 hodina. \
+             Další na řadě: navrhnout úvod."
+        );
+        assert_eq!(projects.boards(&tasks, &time, now)[0].weeks[7], 1);
+        assert!(ask(Ask::Finish("nový web".into())).contains("dokončený"));
+        assert!(ask(Ask::List).contains("nemáte"));
+        assert!(ask(Ask::Status("zahrada".into())).contains("nemám"));
+    }
+}

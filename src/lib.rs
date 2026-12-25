@@ -31,6 +31,7 @@ pub mod games;
 pub mod guard;
 #[cfg(windows)]
 pub mod gui;
+pub mod habits;
 pub mod hex;
 pub mod hud;
 pub mod icons;
@@ -53,6 +54,7 @@ pub mod phone;
 pub mod places;
 pub mod policy;
 pub mod profile;
+pub mod projects;
 pub mod reflection;
 pub mod reminders;
 pub mod router;
@@ -60,6 +62,7 @@ pub mod routines;
 pub mod screen;
 
 pub mod settings;
+pub mod shelf;
 pub mod shell;
 pub mod sight;
 pub mod speech;
@@ -71,6 +74,7 @@ pub mod tasks;
 pub mod terminal;
 pub mod timers;
 pub mod tools;
+pub mod tracking;
 #[cfg(windows)]
 pub mod tray;
 pub mod tuning;

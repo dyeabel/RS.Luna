@@ -1,0 +1,951 @@
+//! Co uživatel o úkolu řekl: termín, opakování, důležitost, kategorie a projekt z obyčejné věty.
+//!
+//! „Poslat výkaz každý pátek, důležité, projekt Luna“. Vlastnost se pozná jen tam, kde nemůže být
+//! součástí úkolu: za čárkou, nebo termín na začátku a na konci.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    clock::{DAY, Now},
+    matcher::normalize,
+    when::{self, Found},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    Vysoka,
+    #[default]
+    Bezna,
+    Nizka,
+}
+
+impl Priority {
+    pub const ALL: [Self; 3] = [Self::Vysoka, Self::Bezna, Self::Nizka];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Vysoka => "důležité",
+            Self::Bezna => "běžné",
+            Self::Nizka => "nespěchá",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Category {
+    Prace,
+    #[default]
+    Osobni,
+    Domacnost,
+    Finance,
+    Zdravi,
+    Nakupy,
+}
+
+impl Category {
+    pub const ALL: [Self; 6] = [
+        Self::Prace,
+        Self::Osobni,
+        Self::Domacnost,
+        Self::Finance,
+        Self::Zdravi,
+        Self::Nakupy,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Prace => "práce",
+            Self::Osobni => "osobní",
+            Self::Domacnost => "domácnost",
+            Self::Finance => "finance",
+            Self::Zdravi => "zdraví",
+            Self::Nakupy => "nákupy",
+        }
+    }
+
+    /// Jak se jí říká, vždy celé slovo.
+    pub fn named(word: &str) -> Option<Self> {
+        Some(match word {
+            "prace" | "praci" | "pracovni" | "pracovnich" => Self::Prace,
+            "osobni" | "osobnich" | "soukrome" | "soukromi" | "soukromich" | "rodina"
+            | "rodinne" | "rodinni" => Self::Osobni,
+            "domacnost" | "domacnosti" | "domaci" | "domacich" | "doma" => Self::Domacnost,
+            "finance" | "financi" | "financni" | "financnich" | "penize" => Self::Finance,
+            "zdravi" | "zdravotni" | "zdravotnich" => Self::Zdravi,
+            "nakup" | "nakupi" | "nakupni" | "nakupu" | "nakupnich" => Self::Nakupy,
+            _ => return None,
+        })
+    }
+
+    /// Začátky slov, která kategorii prozradí.
+    fn stems(self) -> &'static [&'static str] {
+        match self {
+            Self::Prace => &[
+                "schuzk",
+                "klient",
+                "zakaznik",
+                "nabidk",
+                "vikaz",
+                "report",
+                "prezentac",
+                "porad",
+                "koleg",
+                "sef",
+                "smlouv",
+                "nasad",
+                "server",
+                "deploi",
+                "release",
+                "tiket",
+                "ticket",
+                "jira",
+                "meeting",
+                "dodavatel",
+                "skolen",
+                "zadan",
+                "analiz",
+                "dokumentac",
+                "databaz",
+                "aplikac",
+                "commit",
+                "github",
+                "sprint",
+                "teams",
+            ],
+            Self::Domacnost => &[
+                "uklid", "uklidit", "vipra", "pradl", "vinest", "kos", "odpadk", "zahrad",
+                "posekat", "umit", "umej", "nadob", "misk", "vismejc", "vitri", "oprav", "zarovk",
+                "kvetin", "zalit", "zalej", "vana", "kuchin", "koupeln", "garaz", "strech",
+            ],
+            Self::Finance => &[
+                "zaplat", "faktur", "najem", "ucetn", "dan", "danov", "bank", "splatk", "pojist",
+                "uver", "hipotek", "prevest", "vratk", "sporen", "ucet",
+            ],
+            Self::Zdravi => &[
+                "doktor",
+                "lekar",
+                "zubar",
+                "lek",
+                "leki",
+                "recept",
+                "ockov",
+                "cvic",
+                "posilov",
+                "rehabilit",
+                "prohlidk",
+                "vitamin",
+                "ocni",
+                "nemocnic",
+                "behat",
+            ],
+            Self::Nakupy => &["koup", "nakoup", "objedn", "dokoup", "sehn"],
+            Self::Osobni => &[
+                "narozenin",
+                "darek",
+                "mam",
+                "tat",
+                "babick",
+                "rodic",
+                "manzel",
+                "det",
+                "deti",
+                "skolk",
+                "kamarad",
+                "dovolen",
+                "vilet",
+                "oslav",
+            ],
+        }
+    }
+
+    /// Podle slov úkolu. `known` jsou dřívější úkoly s kategorií, kterou potvrdil uživatel.
+    pub fn guess(text: &str, known: &[(String, Self)]) -> Self {
+        let words = normalize(text);
+        // Krátký kmen musí sednout celý, „dan“ není „daniel“.
+        let fits = |w: &str, stem: &str| {
+            w == stem || (stem.len() >= 4 && w.starts_with(stem) && w.len() <= stem.len() + 5)
+        };
+        let score = |category: Self| {
+            let stems = category.stems();
+            let said = words
+                .iter()
+                .filter(|w| stems.iter().any(|s| fits(w, s)))
+                .count();
+            // Vlastní zařazení uživatele má větší váhu než seznam.
+            let learned = known
+                .iter()
+                .filter(|(_, c)| *c == category)
+                .flat_map(|(text, _)| normalize(text))
+                .filter(|k| k.len() >= 5 && words.iter().any(|w| w.get(..5) == k.get(..5)))
+                .count();
+            said + 2 * learned
+        };
+        // Při shodě rozhoduje pořadí: „koupit dárek mámě“ je nákup, „zaplatit klientovi“ finance.
+        let order = [
+            Self::Finance,
+            Self::Zdravi,
+            Self::Nakupy,
+            Self::Prace,
+            Self::Domacnost,
+            Self::Osobni,
+        ];
+        let best = order.into_iter().rev().max_by_key(|c| score(*c));
+        best.filter(|c| score(*c) > 0).unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Unit {
+    Den,
+    Pracovni,
+    Tyden,
+    Mesic,
+    Rok,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Every {
+    pub jednotka: Unit,
+    /// Po kolika: každé dva týdny = 2.
+    pub po: u32,
+}
+
+impl Every {
+    /// První výskyt po dni `after`, když první byl `first`. Dny se počítají od roku 1970.
+    pub fn next(self, first: i64, after: i64) -> i64 {
+        let step = i64::from(self.po.max(1));
+        let by_days = |step: i64| match after < first {
+            true => first,
+            false => first + ((after - first) / step + 1) * step,
+        };
+        match self.jednotka {
+            Unit::Den => by_days(step),
+            Unit::Tyden => by_days(7 * step),
+            Unit::Pracovni => {
+                let mut day = first.max(after + 1);
+                while when::is_weekend(day * DAY) {
+                    day += 1;
+                }
+                day
+            }
+            Unit::Mesic | Unit::Rok => {
+                let months = step * if self.jednotka == Unit::Rok { 12 } else { 1 };
+                let start = Now::from_stamp(first * DAY);
+                // Vždy od prvního data, ať 31. ledna přes únor nesklouzne na 28.
+                let nth = |n: i64| {
+                    let month = i64::from(start.month) - 1 + n * months;
+                    let year = i64::from(start.year) + month.div_euclid(12);
+                    let month = month.rem_euclid(12) as u32 + 1;
+                    let day = u32::from(start.day).min(Now::days_in(year, month));
+                    Now::days(year, month, day)
+                };
+                (0..).map(nth).find(|day| *day > after).unwrap_or(first)
+            }
+        }
+    }
+
+    pub fn name(self) -> String {
+        let (one, few, many) = match self.jednotka {
+            Unit::Den => ("každý den", "dny", "dní"),
+            Unit::Pracovni => return "každý pracovní den".into(),
+            Unit::Tyden => ("každý týden", "týdny", "týdnů"),
+            Unit::Mesic => ("každý měsíc", "měsíce", "měsíců"),
+            Unit::Rok => ("každý rok", "roky", "let"),
+        };
+        match self.po {
+            0 | 1 => one.into(),
+            n @ 2..=4 => format!("každé {n} {few}"),
+            n => format!("každých {n} {many}"),
+        }
+    }
+}
+
+/// Co se dá o úkolu říct.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Said {
+    pub text: String,
+    pub priority: Option<Priority>,
+    pub category: Option<Category>,
+    /// Den od roku 1970.
+    pub due: Option<i64>,
+    pub every: Option<Every>,
+    pub project: Option<String>,
+}
+
+pub fn today(now: Now) -> i64 {
+    now.stamp().div_euclid(DAY)
+}
+
+fn priority(segment: &str) -> Option<Priority> {
+    let words = normalize(segment);
+    let main: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| {
+            ![
+                "priorita",
+                "prioritu",
+                "prioritou",
+                "s",
+                "hodne",
+                "velmi",
+                "moc",
+                "je",
+                "to",
+                "na",
+                "jako",
+            ]
+            .contains(w)
+        })
+        .collect();
+    let [word] = main[..] else { return None };
+    let is = |stems: &[&str]| stems.iter().any(|s| word.starts_with(s));
+    if is(&[
+        "dulezit", "urgent", "nalehav", "visok", "nejvis", "spech", "cerven",
+    ]) {
+        Some(Priority::Vysoka)
+    } else if is(&["nizk", "nejniz", "nedulezit", "nespech", "sed"]) {
+        Some(Priority::Nizka)
+    } else if is(&["bezn", "normaln", "stredn", "obicejn"]) {
+        Some(Priority::Bezna)
+    } else {
+        None
+    }
+}
+
+fn category(segment: &str) -> Option<Category> {
+    let words = normalize(segment);
+    let mut main = words
+        .iter()
+        .filter(|w| !["kategorie", "kategorii", "do", "je", "to", "na"].contains(&w.as_str()));
+    let found = Category::named(main.next()?)?;
+    main.next().is_none().then_some(found)
+}
+
+/// „projekt Luna“, „k projektu Luna“
+fn project(segment: &str) -> Option<String> {
+    let raw: Vec<&str> = segment.split_whitespace().collect();
+    let at = raw.iter().position(|w| {
+        normalize(w)
+            .first()
+            .is_some_and(|w| w.starts_with("projekt"))
+    })?;
+    let lead = raw[..at]
+        .iter()
+        .all(|w| ["k", "do", "v", "pro", "u", "na", "z"].contains(&w.to_lowercase().as_str()));
+    let name = raw[at + 1..].join(" ");
+    let name = name.trim_matches(['„', '“', '"', '.', ' ']);
+    (lead && !name.is_empty() && raw.len() - at <= 6).then(|| name.to_string())
+}
+
+/// Opakování a den, na který připadne poprvé.
+fn every(words: &[String], now: Now) -> Option<(Every, i64)> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let day = today(now);
+    let one = |unit| {
+        let every = Every {
+            jednotka: unit,
+            po: 1,
+        };
+        // Pracovní den může být až pondělí.
+        Some((
+            every,
+            if unit == Unit::Pracovni {
+                every.next(day, day - 1)
+            } else {
+                day
+            },
+        ))
+    };
+    match words[..] {
+        ["denne"] => return one(Unit::Den),
+        ["tidne"] => return one(Unit::Tyden),
+        ["mesicne"] => return one(Unit::Mesic),
+        ["rocne"] => return one(Unit::Rok),
+        ["ob", "den"] => {
+            let every = Every {
+                jednotka: Unit::Den,
+                po: 2,
+            };
+            return Some((every, day));
+        }
+        _ => {}
+    }
+    let (first, rest) = words.split_first()?;
+    if !first.starts_with("kazd") {
+        return None;
+    }
+    let unit = |w: &str| {
+        Some(match w {
+            "den" | "dni" | "dnu" => Unit::Den,
+            "tiden" | "tidni" | "tidnu" => Unit::Tyden,
+            "mesic" | "mesice" | "mesicu" => Unit::Mesic,
+            "rok" | "roki" | "let" => Unit::Rok,
+            _ => return None,
+        })
+    };
+    match rest[..] {
+        ["pracovni" | "vsedni", "den"] => one(Unit::Pracovni),
+        [w] if unit(w).is_some() => one(unit(w)?),
+        [n, w] if unit(w).is_some() => {
+            let po = match n {
+                "druhi" => 2,
+                "treti" => 3,
+                "ctvrti" => 4,
+                _ => n.parse().ok().filter(|n| (1..=60).contains(n))?,
+            };
+            let jednotka = unit(w)?;
+            Some((Every { jednotka, po }, day))
+        }
+        // „Každý pátek“, „každého patnáctého“
+        _ => {
+            let named = rest.join(" ");
+            let first = date_of(&named, now)?;
+            let month = !is_weekday(rest[0]);
+            let jednotka = if month { Unit::Mesic } else { Unit::Tyden };
+            Some((Every { jednotka, po: 1 }, first))
+        }
+    }
+}
+
+fn is_weekday(word: &str) -> bool {
+    [
+        "pondeli", "uteri", "stredu", "ctvrtek", "patek", "sobotu", "nedeli",
+    ]
+    .contains(&word)
+}
+
+/// Den, jen když mu patří všechna slova.
+fn date_of(words: &str, now: Now) -> Option<i64> {
+    let tokens = normalize(words);
+    let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
+    let day = today(now);
+    let until = tokens.first() == Some(&"do");
+    let rest = &tokens[usize::from(until)..];
+    let year = i64::from(now.year);
+    match rest[..] {
+        [] => return None,
+        ["konce", "tidne"] => return Some(day + (7 - i64::from(now.weekday)) % 7),
+        ["konce", "mesice"] => {
+            let month = u32::from(now.month);
+            return Some(Now::days(year, month, Now::days_in(year, month)));
+        }
+        ["konce", "roku"] => return Some(Now::days(year, 12, 31)),
+        ["vanoc"] => {
+            let this = Now::days(year, 12, 24);
+            return Some(if this >= day {
+                this
+            } else {
+                Now::days(year + 1, 12, 24)
+            });
+        }
+        _ => {}
+    }
+    // Část dne ani „v osm“ do termínu nepatří, ta slova v úkolu zůstanou.
+    if tokens.iter().any(|t| {
+        [
+            "rano",
+            "zrana",
+            "dopoledne",
+            "poledne",
+            "odpoledne",
+            "vecer",
+            "navecer",
+            "noci",
+            "pulnoci",
+            "pulnoc",
+            "podvecer",
+        ]
+        .contains(t)
+    }) {
+        return None;
+    }
+    let raw: Vec<&str> = words.split_whitespace().skip(usize::from(until)).collect();
+    let phrase: Vec<String> = raw
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let weekday = match normalize(w).first().map(String::as_str) {
+                Some("pondeli") => "pondělí",
+                Some("uteri" | "uterka" | "uterku") => "úterý",
+                Some("stredi" | "stredu") => "středu",
+                Some("ctvrtka" | "ctvrtku" | "ctvrtek") => "čtvrtek",
+                Some("patku" | "patek") => "pátek",
+                Some("soboti" | "sobotu") => "sobotu",
+                Some("nedele" | "nedeli") => "neděli",
+                Some("dneska" | "dneška") if until => return "dnes".into(),
+                Some("zitrka" | "zitrejska") => return "zítra".into(),
+                _ => return w.to_string(),
+            };
+            match i {
+                0 => format!("v {weekday}"),
+                _ => weekday.into(),
+            }
+        })
+        .collect();
+    let (found, left) = when::find(&format!("{} ve 23:59", phrase.join(" ")), now, false);
+    match found {
+        Found::At(w) if left.is_empty() && w.repeat == when::Repeat::Jednou => {
+            Some(w.at.div_euclid(DAY))
+        }
+        _ => None,
+    }
+}
+
+enum Time {
+    Day(i64),
+    Repeating(Every, i64),
+}
+
+fn time(segment: &str, now: Now) -> Option<Time> {
+    if let Some((e, first)) = every(&normalize(segment), now) {
+        return Some(Time::Repeating(e, first));
+    }
+    date_of(segment, now).map(Time::Day)
+}
+
+impl Said {
+    fn set_time(&mut self, time: Time) {
+        match time {
+            Time::Day(day) => self.due = Some(day),
+            Time::Repeating(e, first) => {
+                self.every = Some(e);
+                self.due.get_or_insert(first);
+            }
+        }
+    }
+
+    /// Přečte jednu vlastnost. `false`, když to žádná není.
+    pub fn property(&mut self, segment: &str, now: Now) -> bool {
+        let trimmed = segment.trim().trim_end_matches(['.', '!', '?']);
+        let plain = ["termín", "termin", "barva"]
+            .iter()
+            .find_map(|p| trimmed.strip_prefix(p))
+            .unwrap_or(trimmed)
+            .trim();
+        if let Some(p) = priority(plain) {
+            self.priority = Some(p);
+        } else if let Some(c) = category(plain) {
+            self.category = Some(c);
+        } else if let Some(name) = project(plain) {
+            self.project = Some(name);
+        } else if let Some(t) = time(plain, now) {
+            self.set_time(t);
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Termín, opakování a projekt na začátku nebo na konci věty.
+    fn strip_ends(&mut self, now: Now) {
+        for _ in 0..4 {
+            let raw: Vec<String> = self.text.split_whitespace().map(String::from).collect();
+            let most = raw.len().saturating_sub(1).min(6);
+            let mut found = None;
+            for len in (1..=most).rev() {
+                let cut = raw.len() - len;
+                let tail = raw[cut..].join(" ");
+                // Den bez předložky bývá jméno: „přečíst knihu Pátek“.
+                let bare = len == 1 && is_weekday(&normalize(&tail).concat());
+                if !bare && let Some(t) = time(&tail, now) {
+                    self.set_time(t);
+                    found = Some(raw[..cut].join(" "));
+                    break;
+                }
+                // „…k projektu Luna“; bez předložky je to spíš předmět úkolu.
+                let named = normalize(&raw[cut]).len() == 1
+                    && ["k", "do", "v", "pro"].contains(&raw[cut].to_lowercase().as_str())
+                    && raw
+                        .get(cut + 1)
+                        .is_some_and(|w| w.to_lowercase().starts_with("projekt"));
+                if named && let Some(name) = project(&tail) {
+                    self.project = Some(name);
+                    found = Some(raw[..cut].join(" "));
+                    break;
+                }
+                let head = raw[..len].join(" ");
+                if let Some(t) = time(&head, now) {
+                    self.set_time(t);
+                    found = Some(raw[len..].join(" "));
+                    break;
+                }
+            }
+            match found {
+                Some(text) => self.text = text,
+                None => return,
+            }
+        }
+    }
+}
+
+pub fn read(text: &str, now: Now) -> Said {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = text.trim_end_matches(['.', '!', ' ']);
+    let mut said = Said::default();
+    let mut kept: Vec<&str> = Vec::new();
+    for (i, segment) in text.split(", ").enumerate() {
+        if i == 0 || !said.property(segment, now) {
+            kept.push(segment.trim());
+        }
+    }
+    said.text = kept.join(", ");
+    said.strip_ends(now);
+    said.text = said.text.trim_matches([',', ' ', ':']).to_string();
+    if said.every.is_some() {
+        said.text = variables(&said.text);
+    }
+    said
+}
+
+/// U opakovaného úkolu se „minulý měsíc“ pokaždé dopíše podle termínu, „střídavě A a B“ se střídá.
+fn variables(text: &str) -> String {
+    let mut text = text.to_string();
+    if let Some((what, who)) = text.split_once(" střídavě ") {
+        let who: Vec<&str> = who
+            .split(", ")
+            .flat_map(|w| w.split(" a "))
+            .map(str::trim)
+            .filter(|w| !w.is_empty())
+            .collect();
+        if who.len() >= 2 {
+            text = format!("{what} {{{}}}", who.join("|"));
+        }
+    }
+    for name in ["minulý měsíc", "tento měsíc", "minulý týden", "tento týden"] {
+        if !text.contains(&format!("{{{name}}}")) {
+            text = text.replace(name, &format!("{{{name}}}"));
+        }
+    }
+    text
+}
+
+const MONTHS: [&str; 12] = [
+    "leden",
+    "únor",
+    "březen",
+    "duben",
+    "květen",
+    "červen",
+    "červenec",
+    "srpen",
+    "září",
+    "říjen",
+    "listopad",
+    "prosinec",
+];
+
+/// Číslo týdne podle ISO: první je ten se 4. lednem.
+fn week(day: i64) -> i64 {
+    let monday = |day: i64| day - (day + 3).rem_euclid(7);
+    let thursday = Now::from_stamp((monday(day) + 3) * DAY);
+    (monday(day) - monday(Now::days(thursday.year.into(), 1, 4))) / 7 + 1
+}
+
+/// Doplní proměnné: {datum}, {den}, {týden}, {měsíc}, {minulý měsíc}, {rok}, {pořadí}, {A|B}.
+pub fn expand(text: &str, day: i64, turn: u32) -> String {
+    let at = Now::from_stamp(day * DAY);
+    let month = |back: usize| MONTHS[(usize::from(at.month) + 11 - back) % 12];
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('{') {
+        out += before;
+        let Some((name, after)) = after.split_once('}') else {
+            out.push('{');
+            rest = after;
+            continue;
+        };
+        out += &match name.to_lowercase().as_str() {
+            "datum" => at.day_and_month(),
+            "den" => at.date().split(' ').next().unwrap_or_default().into(),
+            "týden" | "tento týden" => format!("{}. týden", week(day)),
+            "minulý týden" => format!("{}. týden", week(day - 7)),
+            "měsíc" | "tento měsíc" => month(0).into(),
+            "minulý měsíc" => month(1).into(),
+            "rok" => at.year.to_string(),
+            "pořadí" => (turn + 1).to_string(),
+            _ if name.contains('|') => {
+                let all: Vec<&str> = name.split('|').collect();
+                all[turn as usize % all.len()].trim().to_string()
+            }
+            _ => format!("{{{name}}}"),
+        };
+        rest = after;
+    }
+    out + rest
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Due {
+    Today,
+    Week,
+    Late,
+    /// Bez termínu.
+    Never,
+}
+
+/// Které úkoly ukázat.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Filter {
+    pub category: Option<Category>,
+    pub priority: Option<Priority>,
+    pub due: Option<Due>,
+    pub project: Option<String>,
+    pub files: bool,
+    pub repeating: bool,
+    /// Slova z textu úkolu.
+    pub words: String,
+}
+
+impl Filter {
+    /// „Jaké mám důležité pracovní úkoly na dnes“. `None`, když ve větě zbylo něco neznámého.
+    pub fn read(text: &str) -> Option<Self> {
+        let raw: Vec<&str> = text.split_whitespace().collect();
+        let mut filter = Self::default();
+        let mut cut = raw.len();
+        if let Some(at) = raw.iter().position(|w| {
+            normalize(w)
+                .first()
+                .is_some_and(|w| w.starts_with("projekt"))
+        }) {
+            filter.project = Some(project(&raw[at..].join(" "))?);
+            cut = at;
+            while cut > 0 && ["k", "v", "u", "na", "z", "pro", "do"].contains(&raw[cut - 1]) {
+                cut -= 1;
+            }
+        }
+        let joined = normalize(&raw[..cut].join(" "));
+        let mut words = joined.iter().map(String::as_str).peekable();
+        while let Some(w) = words.next() {
+            let next = words.peek().copied().unwrap_or_default();
+            match w {
+                "po" if next.starts_with("termin") => {
+                    words.next();
+                    filter.due = Some(Due::Late);
+                }
+                "bez" if next.starts_with("termin") => {
+                    words.next();
+                    filter.due = Some(Due::Never);
+                }
+                "prosle" | "zpozdene" | "opozdene" => filter.due = Some(Due::Late),
+                "dnes" | "dneska" | "dnesni" | "dnesek" => filter.due = Some(Due::Today),
+                "tento" | "tenhle" | "tiden" | "tidnu" | "tohoto" => filter.due = Some(Due::Week),
+                "s" if next.starts_with("priloh") => {
+                    words.next();
+                    filter.files = true;
+                }
+                _ if w.starts_with("opakovan") || w.starts_with("opakujic") => {
+                    filter.repeating = true;
+                }
+                _ if w.starts_with("priorit") => {}
+                _ if priority(w).is_some() && w != "s" => filter.priority = priority(w),
+                _ if Category::named(w).is_some() => filter.category = Category::named(w),
+                _ if w.starts_with("ukol") => {}
+                "jake" | "ktere" | "co" | "mam" | "mi" | "precti" | "ukaz" | "vipis" | "rekni"
+                | "seznam" | "na" | "do" | "v" | "z" | "s" | "za" | "vsechni" | "moje" | "luno"
+                | "jen" | "jeste" | "me" | "jsou" | "kategorie" | "prosim" | "a" | "si" => {}
+                _ => return None,
+            }
+        }
+        Some(filter)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Středa 23. prosince 2026
+    fn now() -> Now {
+        Now::parse("2026-12-23 10:00").unwrap()
+    }
+
+    fn day(text: &str) -> i64 {
+        today(Now::parse(&format!("{text} 00:00")).unwrap())
+    }
+
+    #[test]
+    fn properties_are_read_from_plain_words() {
+        for (said, text, due) in [
+            ("zavolat účetní", "zavolat účetní", None),
+            (
+                "zavolat účetní do pátku",
+                "zavolat účetní",
+                Some("2026-12-25"),
+            ),
+            ("zítra koupit mléko", "koupit mléko", Some("2026-12-24")),
+            (
+                "odevzdat zprávu do středy",
+                "odevzdat zprávu",
+                Some("2026-12-23"),
+            ),
+            (
+                "poslat přání do 5. ledna",
+                "poslat přání",
+                Some("2027-01-05"),
+            ),
+            ("uklidit do konce týdne", "uklidit", Some("2026-12-27")),
+            ("uzávěrka do konce měsíce", "uzávěrka", Some("2026-12-31")),
+            (
+                "vrátit knihy za tři dny",
+                "vrátit knihy",
+                Some("2026-12-26"),
+            ),
+            // Tohle termín není.
+            ("koupit 8 rohlíků", "koupit 8 rohlíků", None),
+            ("uvařit večer polévku", "uvařit večer polévku", None),
+            ("zavolat v osm", "zavolat v osm", None),
+            ("přečíst knihu Pátek", "přečíst knihu Pátek", None),
+            (
+                "koupit mléko, chleba a máslo",
+                "koupit mléko, chleba a máslo",
+                None,
+            ),
+        ] {
+            let read = read(said, now());
+            assert_eq!(read.text, text, "{said}");
+            assert_eq!(read.due, due.map(day), "{said}");
+        }
+        let all = read(
+            "Poslat nabídku do pondělí k projektu Luna, důležité, kategorie práce.",
+            now(),
+        );
+        assert_eq!(all.text, "Poslat nabídku");
+        assert_eq!(all.due, Some(day("2026-12-28")));
+        assert_eq!(all.project.as_deref(), Some("Luna"));
+        assert_eq!(all.priority, Some(Priority::Vysoka));
+        assert_eq!(all.category, Some(Category::Prace));
+        let low = read("protřídit fotky, nespěchá, osobní", now());
+        assert_eq!(low.priority, Some(Priority::Nizka));
+        assert_eq!(low.category, Some(Category::Osobni));
+    }
+
+    #[test]
+    fn repeating_tasks_have_their_days() {
+        for (said, name, first, then) in [
+            (
+                "zalít kytky každý pátek",
+                "každý týden",
+                "2026-12-25",
+                "2027-01-01",
+            ),
+            ("každý den cvičit", "každý den", "2026-12-23", "2026-12-24"),
+            (
+                "nájem každého patnáctého",
+                "každý měsíc",
+                "2027-01-15",
+                "2027-02-15",
+            ),
+            (
+                "výkaz každý pracovní den",
+                "každý pracovní den",
+                "2026-12-23",
+                "2026-12-24",
+            ),
+            (
+                "vynést koš každé dva týdny",
+                "každé 2 týdny",
+                "2026-12-23",
+                "2027-01-06",
+            ),
+            (
+                "zaplatit daň ročně",
+                "každý rok",
+                "2026-12-23",
+                "2027-12-23",
+            ),
+        ] {
+            let read = read(said, now());
+            let every = read.every.unwrap_or_else(|| panic!("{said}"));
+            assert_eq!(every.name(), name, "{said}");
+            let due = read.due.unwrap();
+            assert_eq!(due, day(first), "{said}");
+            assert_eq!(every.next(due, due), day(then), "{said}");
+        }
+        // Konec měsíce nesklouzne na 28.
+        let monthly = Every {
+            jednotka: Unit::Mesic,
+            po: 1,
+        };
+        let first = day("2027-01-31");
+        assert_eq!(monthly.next(first, first), day("2027-02-28"));
+        assert_eq!(monthly.next(first, day("2027-02-28")), day("2027-03-31"));
+    }
+
+    #[test]
+    fn variables_change_every_time() {
+        let task = read("poslat fakturu za minulý měsíc každého prvního", now());
+        assert_eq!(task.text, "poslat fakturu za {minulý měsíc}");
+        assert_eq!(
+            expand(&task.text, task.due.unwrap(), 0),
+            "poslat fakturu za prosinec"
+        );
+        let chores = read("každý týden vynést koš střídavě Petr, Jana a Eva", now());
+        let who: Vec<String> = (0..4).map(|n| expand(&chores.text, 0, n)).collect();
+        assert_eq!(
+            who,
+            [
+                "vynést koš Petr",
+                "vynést koš Jana",
+                "vynést koš Eva",
+                "vynést koš Petr"
+            ]
+        );
+        assert_eq!(
+            expand("{týden}, {pořadí}. {neznámé", day("2027-01-01"), 4),
+            "53. týden, 5. {neznámé"
+        );
+        assert_eq!(
+            expand("{den} {datum} {rok}", day("2026-12-25"), 0),
+            "pátek 25. prosince 2026"
+        );
+        // Bez opakování zůstanou slova, jak zazněla.
+        assert_eq!(
+            read("projít minulý měsíc", now()).text,
+            "projít minulý měsíc"
+        );
+    }
+
+    #[test]
+    fn category_is_guessed_and_learned() {
+        for (text, category) in [
+            ("poslat klientovi nabídku", Category::Prace),
+            ("zaplatit nájem", Category::Finance),
+            ("koupit mléko", Category::Nakupy),
+            ("objednat se k zubaři", Category::Zdravi),
+            ("vynést odpadky", Category::Domacnost),
+            ("popřát mámě k narozeninám", Category::Osobni),
+            ("něco úplně jiného", Category::Osobni),
+        ] {
+            assert_eq!(Category::guess(text, &[]), category, "{text}");
+        }
+        let known = [("připravit scénář hry".to_string(), Category::Prace)];
+        assert_eq!(Category::guess("dopsat scénář", &known), Category::Prace);
+    }
+
+    #[test]
+    fn filters_are_read_or_left_to_the_model() {
+        let read = |text| Filter::read(text).unwrap();
+        let work = read("jaké mám důležité pracovní úkoly na dnes");
+        assert_eq!(work.category, Some(Category::Prace));
+        assert_eq!(work.priority, Some(Priority::Vysoka));
+        assert_eq!(work.due, Some(Due::Today));
+        assert_eq!(read("úkoly po termínu").due, Some(Due::Late));
+        assert_eq!(
+            read("jaké mám úkoly k projektu Nový web")
+                .project
+                .as_deref(),
+            Some("Nový web")
+        );
+        assert!(read("opakované úkoly s přílohou").files);
+        assert!(read("jaké mám úkoly").is_empty());
+        assert_eq!(Filter::read("jaké úkoly mi dal Petr"), None);
+    }
+}

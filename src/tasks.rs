@@ -1,84 +1,317 @@
-//! Úkoly: co je potřeba udělat, případně do kdy.
+//! Úkoly: co je potřeba udělat, do kdy, jak je to důležité a kam to patří.
 
-use std::sync::Mutex;
+mod reading;
 
-use anyhow::{Result, ensure};
+pub use reading::{Category, Due, Every, Filter, Priority, Said, Unit, read, today};
+
+use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    clock::Now,
+    clock::{DAY, Now},
     db::Db,
     matcher::{normalize, word_similarity},
+    shelf::Shelf,
     undo::Change,
 };
 
-const TABLE: &str = "ukoly";
-const MAX: usize = 200;
+const MAX: usize = 500;
+const MAX_FILES: usize = 10;
+/// Kolik splněných úkolů se pamatuje kvůli projektům a zařazování.
+const MAX_DONE: usize = 2000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
+    /// U opakovaného i s proměnnými, viz [`Task::title`].
     pub text: String,
-    /// Den, kdy se zapsal, v sekundách místního času.
+    /// Kdy se zapsal, v sekundách místního času. Zároveň číslo úkolu, takže je pokaždé jiné.
+    pub od: i64,
+    #[serde(default)]
+    pub priorita: Priority,
+    #[serde(default)]
+    pub kategorie: Category,
+    /// Kategorii určil uživatel, ne odhad.
+    #[serde(default)]
+    pub potvrzena: bool,
+    /// Den od roku 1970.
+    #[serde(default)]
+    pub termin: Option<i64>,
+    #[serde(default)]
+    pub opakovani: Option<Every>,
+    /// Termín, od kterého se opakování počítá.
+    #[serde(default)]
+    pub poprve: Option<i64>,
+    /// Kolikrát už se opakovaný úkol splnil.
+    #[serde(default)]
+    pub splneno: u32,
+    #[serde(default)]
+    pub projekt: Option<String>,
+    /// Cesty k souborům.
+    #[serde(default)]
+    pub prilohy: Vec<String>,
+}
+
+impl Task {
+    /// Znění s doplněnými proměnnými.
+    pub fn title(&self) -> String {
+        let day = self.termin.unwrap_or(self.od.div_euclid(DAY));
+        reading::expand(&self.text, day, self.splneno)
+    }
+
+    pub fn is_late(&self, today: i64) -> bool {
+        self.termin.is_some_and(|d| d < today)
+    }
+
+    /// Termín slovy, prázdné bez něj.
+    pub fn due_words(&self, today: i64) -> String {
+        let Some(day) = self.termin else {
+            return String::new();
+        };
+        let at = Now::from_stamp(day * DAY);
+        match day - today {
+            ..0 => format!("po termínu od {}", at.day_and_month()),
+            0 => "dnes".into(),
+            1 => "zítra".into(),
+            2..=6 => {
+                let name = at.weekday_4();
+                let v = if name == "středu" || name == "čtvrtek" {
+                    "ve"
+                } else {
+                    "v"
+                };
+                format!("{v} {name}")
+            }
+            _ => at.day_and_month(),
+        }
+    }
+
+    fn spoken(&self, today: i64) -> String {
+        let mut out = self.title();
+        if self.priorita == Priority::Vysoka {
+            out += ", důležité";
+        }
+        let due = self.due_words(today);
+        if !due.is_empty() {
+            out += &format!(", {due}");
+        }
+        out
+    }
+
+    /// Co hoří, je první.
+    fn order(&self, today: i64) -> (bool, Priority, i64, i64) {
+        let soon = self.termin.is_some_and(|d| d <= today);
+        (
+            !soon,
+            self.priorita,
+            self.termin.unwrap_or(i64::MAX),
+            self.od,
+        )
+    }
+
+    fn matches(&self, filter: &Filter, today: i64) -> bool {
+        let due = match filter.due {
+            None => true,
+            Some(Due::Today) => self.termin.is_some_and(|d| d <= today),
+            Some(Due::Week) => self.termin.is_some_and(|d| d <= today + 6),
+            Some(Due::Late) => self.is_late(today),
+            Some(Due::Never) => self.termin.is_none(),
+        };
+        let words = normalize(&filter.words);
+        due && filter.category.is_none_or(|c| c == self.kategorie)
+            && filter.priority.is_none_or(|p| p == self.priorita)
+            && filter.project.as_ref().is_none_or(|p| self.is_in(p))
+            && (!filter.files || !self.prilohy.is_empty())
+            && (!filter.repeating || self.opakovani.is_some())
+            && (words.is_empty() || covers(&words, &normalize(&self.title())))
+    }
+
+    pub fn is_in(&self, project: &str) -> bool {
+        self.projekt
+            .as_ref()
+            .is_some_and(|p| normalize(p) == normalize(project))
+    }
+}
+
+/// Splněný úkol.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Done {
+    pub text: String,
+    /// Číslo úkolu a pořadí splnění, podle nich se pozná při vracení.
     od: i64,
+    splneno: u32,
+    pub kdy: i64,
+    pub kategorie: Category,
+    #[serde(default)]
+    potvrzena: bool,
+    #[serde(default)]
+    pub projekt: Option<String>,
+}
+
+/// Jsou všechna hledaná slova v textu, třeba jinak skloňovaná?
+pub fn covers(wanted: &[String], text: &[String]) -> bool {
+    wanted.iter().all(|w| {
+        text.iter().any(|t| {
+            word_similarity(w, t) > 0.0
+                || (w.len() >= 4 && t.len() >= 4 && w.get(..4) == t.get(..4))
+        })
+    })
+}
+
+/// Co řeč našla v seznamu.
+pub enum Hit {
+    None,
+    One(usize),
+    Many(Vec<usize>),
+}
+
+/// Najde položku podle slov. Přesný název má přednost.
+pub fn pick(query: &str, names: &[String]) -> Hit {
+    let wanted = normalize(query);
+    if wanted.is_empty() {
+        return Hit::None;
+    }
+    let names: Vec<Vec<String>> = names.iter().map(|n| normalize(n)).collect();
+    if let Some(exact) = names.iter().position(|n| *n == wanted) {
+        return Hit::One(exact);
+    }
+    let hits: Vec<usize> = (0..names.len())
+        .filter(|i| covers(&wanted, &names[*i]))
+        .collect();
+    match hits.as_slice() {
+        [] => Hit::None,
+        [one] => Hit::One(*one),
+        many => Hit::Many(many.to_vec()),
+    }
 }
 
 pub struct Tasks {
-    db: Db,
-    list: Mutex<Vec<Task>>,
+    list: Shelf<Task>,
+    done: Shelf<Done>,
 }
 
 impl Tasks {
     pub fn open(db: Db) -> Result<Self> {
         Ok(Self {
-            list: Mutex::new(db.load(TABLE)?),
-            db,
+            list: Shelf::open(db.clone(), "ukoly")?,
+            done: Shelf::open(db, "ukoly_hotove")?,
         })
     }
 
+    /// Přidá úkol i s vlastnostmi, které ve větě zazněly, viz [`read`].
     pub fn add(&self, text: &str) -> Result<String> {
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let text = text.trim_end_matches(['.', '!']).to_string();
-        ensure!(!text.is_empty(), "úkol je prázdný");
-        ensure!(text.chars().count() <= 300, "úkol je příliš dlouhý");
-        let mut list = self.list.lock().unwrap();
-        ensure!(list.len() < MAX, "úkolů je už příliš mnoho");
-        if list.iter().any(|t| normalize(&t.text) == normalize(&text)) {
-            return Ok(format!("Úkol „{text}“ už máte."));
-        }
-        let mut next = list.clone();
-        next.push(Task {
-            text: text.clone(),
-            od: Now::local().stamp(),
-        });
-        self.db.save(TABLE, &next)?;
-        *list = next;
-        Ok(format!("Přidávám úkol: {text}."))
+        self.add_at(text, Now::local())
+    }
+
+    fn add_at(&self, text: &str, now: Now) -> Result<String> {
+        let said = read(text, now);
+        ensure!(!said.text.is_empty(), "úkol je prázdný");
+        ensure!(said.text.chars().count() <= 300, "úkol je příliš dlouhý");
+        let known = self.known();
+        self.list.change(|list| {
+            ensure!(list.len() < MAX, "úkolů je už příliš mnoho");
+            if let Some(same) = list
+                .iter()
+                .find(|t| normalize(&t.text) == normalize(&said.text))
+            {
+                return Ok(format!("Úkol „{}“ už máte.", same.title()));
+            }
+            let last = list.iter().map(|t| t.od).max().unwrap_or(i64::MIN);
+            let task = Task {
+                kategorie: said
+                    .category
+                    .unwrap_or_else(|| Category::guess(&said.text, &known)),
+                potvrzena: said.category.is_some(),
+                text: said.text,
+                od: now.stamp().max(last.saturating_add(1)),
+                priorita: said.priority.unwrap_or_default(),
+                termin: said.due,
+                poprve: said.every.and(said.due),
+                opakovani: said.every,
+                splneno: 0,
+                projekt: said.project,
+                prilohy: Vec::new(),
+            };
+            let mut answer = format!("Přidávám úkol: {}", task.spoken(today(now)));
+            if let Some(every) = task.opakovani {
+                answer += &format!(", {}", every.name());
+            }
+            if let Some(project) = &task.projekt {
+                answer += &format!(", projekt {project}");
+            }
+            answer += ".";
+            if task.kategorie != Category::default() {
+                answer += &format!(" Kategorie {}.", task.kategorie.name());
+            }
+            list.push(task);
+            Ok(answer)
+        })
+    }
+
+    /// Úkoly, u kterých kategorii určil uživatel.
+    fn known(&self) -> Vec<(String, Category)> {
+        let done = self.done.all().into_iter().filter(|d| d.potvrzena);
+        let open = self.list.all().into_iter().filter(|t| t.potvrzena);
+        done.map(|d| (d.text, d.kategorie))
+            .chain(open.map(|t| (t.text, t.kategorie)))
+            .collect()
     }
 
     pub fn all(&self) -> Vec<Task> {
-        self.list.lock().unwrap().clone()
+        self.list.all()
     }
 
-    /// Vrátí dřívější změnu.
+    pub fn done_list(&self) -> Vec<Done> {
+        self.done.all()
+    }
+
+    /// Vybrané úkoly, co hoří první.
+    pub fn filtered(&self, filter: &Filter, now: Now) -> Vec<Task> {
+        let today = today(now);
+        let mut list = self.list.all();
+        list.retain(|t| t.matches(filter, today));
+        list.sort_by_key(|t| t.order(today));
+        list
+    }
+
+    /// Vrátí dřívější změnu. Vrácené splnění zmizí i ze splněných.
     pub fn put_back(&self, change: &Change<Task>) -> Result<()> {
-        let mut list = self.list.lock().unwrap();
-        let mut next = change.undone(&list);
-        next.sort_by_key(|t| t.od);
-        self.db.save(TABLE, &next)?;
-        *list = next;
-        Ok(())
+        let before = self.list.all();
+        self.list.put_back(change)?;
+        self.list.change(|list| {
+            list.sort_by_key(|t| t.od);
+            Ok(())
+        })?;
+        let now = self.list.all();
+        self.done.change(|done| {
+            done.retain(|d| {
+                let was_done = |list: &[Task]| {
+                    list.iter()
+                        .find(|t| t.od == d.od)
+                        .is_none_or(|t| t.splneno > d.splneno)
+                };
+                !was_done(&before) || was_done(&now)
+            });
+            Ok(())
+        })
     }
 
     pub fn count(&self) -> usize {
-        self.list.lock().unwrap().len()
+        self.list.count()
     }
 
     pub fn spoken(&self) -> String {
-        let list = self.list.lock().unwrap();
+        self.spoken_only(&Filter::default(), Now::local())
+    }
+
+    pub fn spoken_only(&self, filter: &Filter, now: Now) -> String {
+        let list = self.filtered(filter, now);
         if list.is_empty() {
-            return "Žádné úkoly nemáte.".into();
+            return match filter.is_empty() {
+                true => "Žádné úkoly nemáte.".into(),
+                false => "Žádný takový úkol nemáte.".into(),
+            };
         }
-        let texts: Vec<_> = list.iter().take(6).map(|t| t.text.as_str()).collect();
+        let texts: Vec<_> = list.iter().take(6).map(|t| t.spoken(today(now))).collect();
         let more = match list.len().saturating_sub(6) {
             0 => String::new(),
             n => format!(" A ještě další: {n}."),
@@ -86,45 +319,190 @@ impl Tasks {
         format!("Úkoly: {}.{more}", texts.join("; "))
     }
 
+    /// Do ranního přehledu: co hoří, a kolik je toho dál.
+    pub fn brief(&self, now: Now) -> String {
+        let mut burning = self.filtered(&Filter::default(), now);
+        let all = burning.len();
+        burning.retain(|t| {
+            t.termin.is_some_and(|d| d <= today(now)) || t.priorita == Priority::Vysoka
+        });
+        if burning.is_empty() {
+            return self.spoken_only(&Filter::default(), now);
+        }
+        let texts: Vec<_> = burning
+            .iter()
+            .take(6)
+            .map(|t| t.spoken(today(now)))
+            .collect();
+        let more = match all - texts.len() {
+            0 => String::new(),
+            n => format!(" Dalších úkolů: {n}."),
+        };
+        format!("Nejdřív: {}.{more}", texts.join("; "))
+    }
+
+    /// Číslo úkolu podle slov, nebo co na to říct.
+    fn find(&self, query: &str) -> std::result::Result<i64, String> {
+        let list = self.list.all();
+        let names: Vec<String> = list.iter().map(Task::title).collect();
+        match pick(query, &names) {
+            _ if list.is_empty() => Err("Žádné úkoly nemáte.".into()),
+            Hit::None => Err(format!("Úkol „{query}“ nemám.")),
+            Hit::One(i) => Ok(list[i].od),
+            Hit::Many(which) => {
+                let texts: Vec<_> = which.iter().take(4).map(|i| names[*i].as_str()).collect();
+                Err(format!("Je jich víc, řekněte který: {}.", texts.join("; ")))
+            }
+        }
+    }
+
     /// Odškrtne úkol podle slov z jeho textu.
     pub fn done(&self, query: &str) -> Result<String> {
-        let mut list = self.list.lock().unwrap();
-        if list.is_empty() {
-            return Ok("Žádné úkoly nemáte.".into());
+        match self.find(query) {
+            Ok(id) => self.finish(id, Now::local()),
+            Err(answer) => Ok(answer),
         }
-        let wanted = normalize(query);
-        let hits: Vec<usize> = (0..list.len())
-            .filter(|i| {
-                let text = normalize(&list[*i].text);
-                wanted.iter().all(|w| {
-                    text.iter().any(|t| {
-                        word_similarity(w, t) > 0.0
-                            || (w.len() >= 4 && t.len() >= 4 && w.get(..4) == t.get(..4))
-                    })
-                })
-            })
-            .collect();
-        match hits.as_slice() {
-            [] => Ok(format!("Úkol „{query}“ nemám.")),
-            [one] => {
-                let mut next = list.clone();
-                let gone = next.remove(*one);
-                self.db.save(TABLE, &next)?;
-                *list = next;
-                Ok(match list.len() {
-                    0 => format!("Hotovo: {}. Tím je seznam prázdný.", gone.text),
-                    n => format!("Hotovo: {}. Zbývá {n}.", gone.text),
-                })
+    }
+
+    /// Odškrtne úkol. Opakovaný se jen posune na další termín.
+    pub fn finish(&self, id: i64, now: Now) -> Result<String> {
+        let (gone, answer) = self.list.change(|list| {
+            let Some(at) = list.iter().position(|t| t.od == id) else {
+                bail!("úkol už v seznamu není");
+            };
+            let gone = list[at].clone();
+            let title = gone.title();
+            if let Some(every) = gone.opakovani {
+                let first = gone.poprve.or(gone.termin).unwrap_or(today(now));
+                let after = today(now).max(gone.termin.unwrap_or(i64::MIN));
+                let task = &mut list[at];
+                task.termin = Some(every.next(first, after));
+                task.splneno += 1;
+                let next = task.due_words(today(now));
+                return Ok((gone, format!("Hotovo: {title}. Příště {next}.")));
             }
-            many => {
-                let texts: Vec<_> = many
-                    .iter()
-                    .take(4)
-                    .map(|i| list[*i].text.as_str())
-                    .collect();
-                Ok(format!("Je jich víc, řekněte který: {}.", texts.join("; ")))
-            }
+            list.remove(at);
+            let left = match list.len() {
+                0 => "Tím je seznam prázdný.".to_string(),
+                n => format!("Zbývá {n}."),
+            };
+            Ok((gone, format!("Hotovo: {title}. {left}")))
+        })?;
+        self.done.change(|done| {
+            done.push(Done {
+                text: gone.title(),
+                od: gone.od,
+                splneno: gone.splneno,
+                kdy: now.stamp(),
+                kategorie: gone.kategorie,
+                potvrzena: gone.potvrzena,
+                projekt: gone.projekt,
+            });
+            let old = done.len().saturating_sub(MAX_DONE);
+            done.drain(..old);
+            Ok(())
+        })?;
+        Ok(answer)
+    }
+
+    /// Změní úkol slovy: „důležité, do pátku“, „bez termínu“, „přejmenuj na …“, „smazat“.
+    pub fn edit(&self, query: &str, change: &str) -> Result<String> {
+        match self.find(query) {
+            Ok(id) => self.edit_id(id, change, Now::local()),
+            Err(answer) => Ok(answer),
         }
+    }
+
+    pub fn edit_id(&self, id: i64, change: &str, now: Now) -> Result<String> {
+        self.list.change(|list| {
+            let Some(at) = list.iter().position(|t| t.od == id) else {
+                bail!("úkol už v seznamu není");
+            };
+            let task = &mut list[at];
+            let mut said = Said::default();
+            for part in change.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                let words = normalize(part).join(" ");
+                match words.as_str() {
+                    "smazat" | "smaz" | "zrusit" | "zrus" => {
+                        let title = list.remove(at).title();
+                        return Ok(format!("Úkol „{title}“ je smazaný."));
+                    }
+                    "bez terminu" => {
+                        task.termin = None;
+                        task.opakovani = None;
+                    }
+                    "bez projektu" => task.projekt = None,
+                    "neopakovat" | "bez opakovani" => task.opakovani = None,
+                    _ if words.starts_with("prejmenuj na ") => {
+                        let raw: Vec<&str> = part.split_whitespace().skip(2).collect();
+                        task.text = raw.join(" ");
+                    }
+                    _ if said.property(part, now) => {}
+                    _ => bail!("nevím, co u úkolu změnit na „{part}“"),
+                }
+            }
+            if let Some(p) = said.priority {
+                task.priorita = p;
+            }
+            if let Some(c) = said.category {
+                task.kategorie = c;
+                task.potvrzena = true;
+            }
+            if let Some(every) = said.every {
+                task.opakovani = Some(every);
+            }
+            if let Some(day) = said.due {
+                task.termin = Some(day);
+                task.poprve = Some(day);
+            }
+            if said.project.is_some() {
+                task.projekt = said.project;
+            }
+            let mut answer = format!("Upraveno: {}", task.spoken(today(now)));
+            if let Some(every) = task.opakovani {
+                answer += &format!(", {}", every.name());
+            }
+            if let Some(project) = &task.projekt {
+                answer += &format!(", projekt {project}");
+            }
+            Ok(format!("{answer}, {}.", task.kategorie.name()))
+        })
+    }
+
+    /// Připojí soubor. Uloží se jen cesta, soubor zůstane, kde je.
+    pub fn attach(&self, query: &str, path: &str) -> Result<String> {
+        match self.find(query) {
+            Ok(id) => self.attach_id(id, path),
+            Err(answer) => Ok(answer),
+        }
+    }
+
+    pub fn attach_id(&self, id: i64, path: &str) -> Result<String> {
+        ensure!(
+            crate::places::is_safe_file(path),
+            "připojit jde jen dokument nebo obrázek"
+        );
+        self.list.change(|list| {
+            let Some(task) = list.iter_mut().find(|t| t.od == id) else {
+                bail!("úkol už v seznamu není");
+            };
+            let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
+            if task.prilohy.iter().any(|p| p == path) {
+                return Ok(format!("{name} už u úkolu je."));
+            }
+            ensure!(task.prilohy.len() < MAX_FILES, "u úkolu už je příloh dost");
+            task.prilohy.push(path.to_string());
+            Ok(format!("{name} je u úkolu {}.", task.title()))
+        })
+    }
+
+    pub fn detach(&self, id: i64, path: &str) -> Result<()> {
+        self.list.change(|list| {
+            if let Some(task) = list.iter_mut().find(|t| t.od == id) {
+                task.prilohy.retain(|p| p != path);
+            }
+            Ok(())
+        })
     }
 }
 
@@ -132,6 +510,11 @@ impl Tasks {
 mod tests {
     use super::*;
     use crate::settings::Store;
+
+    /// Středa 23. prosince 2026
+    fn now() -> Now {
+        Now::parse("2026-12-23 10:00").unwrap()
+    }
 
     #[test]
     fn tasks_are_added_once_and_ticked_off() {
@@ -150,5 +533,91 @@ mod tests {
         assert!(tasks.done("auto").unwrap().contains("nemám"));
         // Přežije restart.
         assert!(Tasks::open(db).unwrap().spoken().contains("servisu"));
+    }
+
+    /// Úkoly uložené starší verzí se načtou.
+    #[test]
+    fn older_tasks_are_still_read() {
+        let old: Task = serde_json::from_str(r#"{"text":"koupit mléko","od":5}"#).unwrap();
+        assert_eq!(old.priorita, Priority::Bezna);
+        assert_eq!(old.title(), "koupit mléko");
+    }
+
+    #[test]
+    fn urgent_tasks_come_first_and_filters_choose() {
+        let tasks = Tasks::open(Db::in_memory(Store::in_memory())).unwrap();
+        for text in [
+            "koupit mléko",
+            "poslat klientovi nabídku do pátku, důležité",
+            "zaplatit nájem do dneška",
+            "projít smlouvu, projekt Luna",
+        ] {
+            tasks.add_at(text, now()).unwrap();
+        }
+        assert_eq!(
+            tasks.spoken_only(&Filter::default(), now()),
+            "Úkoly: zaplatit nájem, dnes; poslat klientovi nabídku, důležité, v pátek; \
+             koupit mléko; projít smlouvu."
+        );
+        let only = |text| tasks.spoken_only(&Filter::read(text).unwrap(), now());
+        assert_eq!(
+            only("jaké mám úkoly na dnes"),
+            "Úkoly: zaplatit nájem, dnes."
+        );
+        assert_eq!(only("úkoly k projektu luna"), "Úkoly: projít smlouvu.");
+        assert_eq!(only("úkoly na nákup"), "Úkoly: koupit mléko.");
+        assert_eq!(only("úkoly po termínu"), "Žádný takový úkol nemáte.");
+        assert!(tasks.brief(now()).ends_with("Dalších úkolů: 2."));
+    }
+
+    #[test]
+    fn repeating_task_moves_on_and_can_be_taken_back() {
+        let tasks = Tasks::open(Db::in_memory(Store::in_memory())).unwrap();
+        tasks
+            .add_at("poslat fakturu za minulý měsíc každého prvního", now())
+            .unwrap();
+        let before = tasks.all();
+        assert_eq!(before[0].title(), "poslat fakturu za prosinec");
+        let answer = tasks.finish(before[0].od, now()).unwrap();
+        assert_eq!(
+            answer,
+            "Hotovo: poslat fakturu za prosinec. Příště 1. února."
+        );
+        assert_eq!(tasks.all()[0].title(), "poslat fakturu za leden");
+        assert_eq!(tasks.done_list().len(), 1);
+        let change = Change::between(&before, &tasks.all()).unwrap();
+        tasks.put_back(&change).unwrap();
+        assert_eq!(tasks.all(), before);
+        assert!(tasks.done_list().is_empty());
+    }
+
+    #[test]
+    fn tasks_are_changed_by_words() {
+        let tasks = Tasks::open(Db::in_memory(Store::in_memory())).unwrap();
+        tasks.add_at("připravit scénář", now()).unwrap();
+        let id = tasks.all()[0].od;
+        let edit = |change| tasks.edit_id(id, change, now());
+        assert_eq!(
+            edit("vysoká priorita, do pátku, kategorie práce").unwrap(),
+            "Upraveno: připravit scénář, důležité, v pátek, práce."
+        );
+        // Podle toho se zařadí i další.
+        tasks.add_at("dopsat scénář", now()).unwrap();
+        assert_eq!(tasks.all()[1].kategorie, Category::Prace);
+        assert!(edit("na fialovo").is_err());
+        assert_eq!(
+            edit("bez termínu").unwrap(),
+            "Upraveno: připravit scénář, důležité, práce."
+        );
+        assert!(
+            tasks
+                .attach_id(id, r"C:\a\plan.pdf")
+                .unwrap()
+                .contains("plan.pdf")
+        );
+        assert!(tasks.attach_id(id, r"C:\a\virus.exe").is_err());
+        assert_eq!(tasks.all()[0].prilohy.len(), 1);
+        assert!(edit("smazat").unwrap().contains("smazaný"));
+        assert_eq!(tasks.count(), 1);
     }
 }

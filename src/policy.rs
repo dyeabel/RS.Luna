@@ -11,10 +11,13 @@
 use crate::{
     apps::App,
     dialog::Reply,
+    habits,
     matcher::normalize,
+    projects,
     screen::{self, Element, Kind, Part, Risk, View},
     shell,
     tools::{Action, Power, Target, Volume},
+    tracking,
 };
 
 /// Hlasitější zvuk může ve sluchátkách poškodit sluch.
@@ -296,6 +299,28 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         Action::Copy(_) => ask_if(untrusted, "Mám výsledek dát do schránky?".into()),
         Action::AddTask(text) => ask_if(untrusted, format!("Mám přidat úkol: {text}?")),
         Action::TaskDone(text) => ask_if(untrusted, format!("Mám odškrtnout úkol {text}?")),
+        Action::EditTask { task, change } => {
+            ask_if(untrusted, format!("Mám změnit úkol {task} na {change}?"))
+        }
+        Action::Attach { task, file } => {
+            ask_if(untrusted, format!("Mám k úkolu {task} připojit {file}?"))
+        }
+        Action::Habit(habits::Ask::New(name) | habits::Ask::Mark(name)) => {
+            ask_if(untrusted, format!("Mám zapsat návyk {name}?"))
+        }
+        // Zmizí i celá historie splněných dnů.
+        Action::Habit(habits::Ask::Remove(name)) => {
+            Rule::Ask(format!("Mám smazat návyk {name} i s jeho historií?"))
+        }
+        Action::Project(projects::Ask::New(name)) => {
+            ask_if(untrusted, format!("Mám založit projekt {name}?"))
+        }
+        Action::Project(projects::Ask::Finish(name)) => {
+            ask_if(untrusted, format!("Mám uzavřít projekt {name}?"))
+        }
+        Action::Time(tracking::Ask::Start(_) | tracking::Ask::Stop) => {
+            ask_if(untrusted, "Mám změnit měření času?".into())
+        }
         // Název města odchází na internet.
         Action::Weather {
             city: Some(city), ..
@@ -323,6 +348,10 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::TimerStatus
         | Action::SpeakReminders
         | Action::SpeakTasks
+        | Action::ListTasks(_)
+        | Action::Habit(habits::Ask::List)
+        | Action::Project(projects::Ask::List | projects::Ask::Status(_))
+        | Action::Time(tracking::Ask::Now | tracking::Ask::Report { .. })
         | Action::Weather { city: None, .. }
         | Action::SetCity(_)
         | Action::Today

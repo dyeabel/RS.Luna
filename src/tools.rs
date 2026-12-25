@@ -29,6 +29,7 @@ use crate::{
     device::Device,
     dialog::{Dialog, Question, Reply},
     focus::Focus,
+    habits::Habits,
     knowledge::Knowledge,
     learned::Learned,
     memory::Memory,
@@ -37,6 +38,7 @@ use crate::{
     pace::Pace,
     pc, places,
     policy::{self, Rule},
+    projects::Projects,
     reminders::Reminders,
     routines::Routines,
     screen::{self, Found, Kind, View},
@@ -46,6 +48,7 @@ use crate::{
     tasks::Tasks,
     terminal,
     timers::Timers,
+    tracking::Tracking,
     undo::{Step, Undo},
     watch::{Object, Watches},
     when::Repeat,
@@ -260,6 +263,21 @@ pub enum Action {
     AddTask(String),
     TaskDone(String),
     SpeakTasks,
+    /// Úkoly vybrané slovy, viz [`crate::tasks::Filter`].
+    ListTasks(String),
+    /// Změna popsaná slovy, viz [`crate::tasks::Tasks::edit`].
+    EditTask {
+        task: String,
+        change: String,
+    },
+    /// Dokument podle slov v názvu k úkolu.
+    Attach {
+        task: String,
+        file: String,
+    },
+    Habit(crate::habits::Ask),
+    Project(crate::projects::Ask),
+    Time(crate::tracking::Ask),
     /// Bez města platí to z nastavení.
     Weather {
         city: Option<String>,
@@ -432,6 +450,10 @@ impl Action {
                 | Self::SpeakNotes
                 | Self::SpeakReminders
                 | Self::SpeakTasks
+                | Self::ListTasks(_)
+                | Self::Habit(crate::habits::Ask::List)
+                | Self::Project(crate::projects::Ask::List)
+                | Self::Time(_)
                 | Self::Weather { .. }
                 | Self::Today
                 | Self::TimerStatus
@@ -458,6 +480,9 @@ pub struct Tools {
     pub reminders: Reminders,
     pub routines: Routines,
     pub tasks: Tasks,
+    pub habits: Habits,
+    pub projects: Projects,
+    pub tracking: Tracking,
     pub morning: Morning,
     pub watches: Watches,
     pub learned: Learned,
@@ -502,6 +527,9 @@ impl Tools {
             reminders: Reminders::open(db.clone())?,
             routines: Routines::open(db.clone())?,
             tasks: Tasks::open(db.clone())?,
+            habits: Habits::open(db.clone())?,
+            projects: Projects::open(db.clone())?,
+            tracking: Tracking::open(db.clone())?,
             morning: Morning::open(db.clone())?,
             watches: Watches::default(),
             learned: Learned::open(db.clone())?,

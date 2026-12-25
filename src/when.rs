@@ -627,7 +627,7 @@ fn clock(s: &mut Scan, alarm: bool) -> Option<(u32, u32)> {
     None
 }
 
-fn is_weekend(at: i64) -> bool {
+pub fn is_weekend(at: i64) -> bool {
     matches!(Now::from_stamp(at).weekday, 0 | 6)
 }
 

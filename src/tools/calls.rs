@@ -1,6 +1,10 @@
 //! Nástroje, jak je vidí Claude: popis vstupů a převod volání na [`Action`].
 
 use super::*;
+use crate::{
+    habits, projects,
+    tracking::{self, Range},
+};
 
 #[derive(Deserialize, JsonSchema)]
 struct OpenAppInput {
@@ -236,6 +240,54 @@ struct NoteInput {
     text: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct TaskListInput {
+    /// „pracovní“, „důležité na dnes“, „po termínu“, „projekt Web“, nebo slova z úkolu. Prázdné = všechny
+    #[serde(default)]
+    filter: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct TaskChangeInput {
+    /// Slova z textu úkolu
+    task: String,
+    /// „důležité, do pátku“, „kategorie práce“, „projekt Web“, „bez termínu“, „přejmenuj na …“, „smazat“
+    #[serde(default)]
+    change: String,
+    /// Slova z názvu dokumentu nebo obrázku, který se má k úkolu připojit
+    #[serde(default)]
+    file: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum PlanInput {
+    /// Přidat návyk („běhat 3× týdně“)
+    HabitNew,
+    /// Dnes splněný návyk
+    HabitDone,
+    HabitList,
+    /// Založit projekt, i s termínem („Web do konce března“)
+    ProjectNew,
+    ProjectStatus,
+    ProjectList,
+    ProjectFinish,
+    /// Začít měřit čas na činnosti
+    TimeStart,
+    TimeStop,
+    TimeToday,
+    TimeWeek,
+    TimeMonth,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct PlannerInput {
+    what: PlanInput,
+    /// Název návyku, projektu nebo činnosti. U přehledů může být prázdné
+    #[serde(default)]
+    name: String,
+}
+
 pub fn definitions() -> Vec<BetaTool> {
     vec![
         BetaTool::for_type::<EmptyInput>(FINISH).description(
@@ -313,9 +365,17 @@ pub fn definitions() -> Vec<BetaTool> {
         ),
         BetaTool::for_type::<NoteInput>("add_note").description("Přidá poznámku do poznámek uživatele."),
         BetaTool::for_type::<WeatherInput>("weather").description("Předpověď počasí na dnešek nebo zítřek."),
-        BetaTool::for_type::<NoteInput>("add_task").description("Přidá uživateli úkol."),
+        BetaTool::for_type::<NoteInput>("add_task").description(
+            "Přidá uživateli úkol. Vlastnosti jdou za čárky: „poslat výkaz každý pátek, důležité, \
+             kategorie práce, projekt Web“, termín i slovy „do středy“. V opakovaném se dají použít \
+             proměnné {datum}, {týden}, {měsíc}, {minulý měsíc}, {rok}, {pořadí} a střídání {Petr|Jana}.",
+        ),
         BetaTool::for_type::<NoteInput>("task_done").description("Odškrtne úkol podle slov z jeho textu."),
-        BetaTool::for_type::<EmptyInput>("list_tasks").description("Vrátí nesplněné úkoly."),
+        BetaTool::for_type::<TaskListInput>("list_tasks").description("Vrátí nesplněné úkoly."),
+        BetaTool::for_type::<TaskChangeInput>("change_task")
+            .description("Změní úkol, smaže ho, nebo k němu připojí soubor."),
+        BetaTool::for_type::<PlannerInput>("planner")
+            .description("Návyky, dlouhodobé projekty a měření času uživatele."),
         BetaTool::for_type::<EmptyInput>("read_notes")
             .description("Vrátí posledních 30 poznámek uživatele s datem."),
         BetaTool::for_type::<ReminderInput>("set_reminder").description(
@@ -499,7 +559,41 @@ impl Action {
             }
             "add_task" => Self::AddTask(parse::<NoteInput>(input)?.text),
             "task_done" => Self::TaskDone(parse::<NoteInput>(input)?.text),
-            "list_tasks" => Self::SpeakTasks,
+            "list_tasks" => match parse::<TaskListInput>(input)?.filter {
+                filter if filter.trim().is_empty() => Self::SpeakTasks,
+                filter => Self::ListTasks(filter),
+            },
+            "change_task" => {
+                let TaskChangeInput { task, change, file } = parse(input)?;
+                ensure!(!task.trim().is_empty(), "chybí, který úkol");
+                match file.trim().is_empty() {
+                    true => Self::EditTask { task, change },
+                    false => Self::Attach { task, file },
+                }
+            }
+            "planner" => {
+                let PlannerInput { what, name } = parse(input)?;
+                let report = |kdy| {
+                    let co = Some(name.trim().to_string()).filter(|n| !n.is_empty());
+                    Self::Time(tracking::Ask::Report { co, kdy })
+                };
+                use PlanInput as P;
+                match what {
+                    P::HabitList => Self::Habit(habits::Ask::List),
+                    P::ProjectList => Self::Project(projects::Ask::List),
+                    P::TimeStop => Self::Time(tracking::Ask::Stop),
+                    P::TimeToday => report(Range::Dnes),
+                    P::TimeWeek => report(Range::Tyden),
+                    P::TimeMonth => report(Range::Mesic),
+                    _ if name.trim().is_empty() => bail!("chybí název"),
+                    P::HabitNew => Self::Habit(habits::Ask::New(name)),
+                    P::HabitDone => Self::Habit(habits::Ask::Mark(name)),
+                    P::ProjectNew => Self::Project(projects::Ask::New(name)),
+                    P::ProjectStatus => Self::Project(projects::Ask::Status(name)),
+                    P::ProjectFinish => Self::Project(projects::Ask::Finish(name)),
+                    P::TimeStart => Self::Time(tracking::Ask::Start(name)),
+                }
+            }
             "list_reminders" => Self::SpeakReminders,
             "cancel_reminder" => {
                 let text = parse::<CancelReminderInput>(input)?.text;

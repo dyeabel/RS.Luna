@@ -1,6 +1,7 @@
 //! Provedení akcí.
 
 use super::*;
+use crate::tasks::Filter;
 
 impl Tools {
     pub fn run(&self, action: &Action) -> Result<String> {
@@ -91,9 +92,22 @@ impl Tools {
             _ => format!(" Dnes: {}.", today.join("; ")),
         };
         if self.tasks.count() > 0 {
-            out += &format!(" {}", self.tasks.spoken());
+            out += &format!(" {}", self.tasks.brief(now));
+        }
+        let habits = self.habits.waiting(now);
+        if !habits.is_empty() {
+            out += &format!(" Návyky na dnes: {}.", habits.join(", "));
         }
         out
+    }
+
+    /// Projekt, který uživatel u úkolu jmenoval, dostane i svůj přehled.
+    fn know_project(&self, text: &str) -> Result<()> {
+        let now = Now::local();
+        match crate::tasks::read(&format!("-, {text}"), now).project {
+            Some(name) => self.projects.ensure(&name, now),
+            None => Ok(()),
+        }
     }
 
     pub(super) fn screen_note(&self, action: &Action) -> String {
@@ -120,6 +134,11 @@ impl Tools {
             | Action::Note(_)
             | Action::Remind { .. }
             | Action::AddTask(_)
+            | Action::EditTask { .. }
+            | Action::Attach { .. }
+            | Action::Habit(crate::habits::Ask::New(_) | crate::habits::Ask::Mark(_))
+            | Action::Project(crate::projects::Ask::New(_))
+            | Action::Time(crate::tracking::Ask::Start(_))
             | Action::SetAddress(_)
             | Action::SetCity(_)
                 if self.db.is_anonymous() =>
@@ -394,9 +413,35 @@ impl Tools {
             Action::Remind { at, text, repeat } => {
                 self.reminders.add(*at, text, *repeat, Now::local())?
             }
-            Action::AddTask(text) => self.tasks.add(text)?,
+            Action::AddTask(text) => {
+                let answer = self.tasks.add(text)?;
+                self.know_project(text)?;
+                answer
+            }
             Action::TaskDone(text) => self.tasks.done(text)?,
             Action::SpeakTasks => self.tasks.spoken(),
+            Action::ListTasks(words) => {
+                let filter = Filter::read(words).unwrap_or_else(|| Filter {
+                    words: words.clone(),
+                    ..Filter::default()
+                });
+                self.tasks.spoken_only(&filter, Now::local())
+            }
+            Action::EditTask { task, change } => {
+                let answer = self.tasks.edit(task, change)?;
+                self.know_project(change)?;
+                answer
+            }
+            Action::Attach { task, file } => {
+                let path = self.device.find_file(file)?;
+                self.tasks.attach(task, &path)?
+            }
+            Action::Habit(ask) => self.habits.ask(ask, Now::local())?,
+            Action::Project(ask) => {
+                self.projects
+                    .ask(ask, &self.tasks, &self.tracking, Now::local())?
+            }
+            Action::Time(ask) => self.tracking.ask(ask, Now::local())?,
             Action::Weather { city, tomorrow } => {
                 let home = self.db.store().get().mesto;
                 let city = city.clone().unwrap_or(home);

@@ -2,9 +2,12 @@
 
 use super::*;
 use crate::{
+    habits::Habit,
+    projects::Project,
     reminders::Reminder,
     tasks::Task,
     timers::Timer,
+    tracking::Span,
     undo::{self, Change, Step},
 };
 
@@ -12,6 +15,9 @@ use crate::{
 pub(super) struct Before {
     steps: Vec<Step>,
     tasks: Vec<Task>,
+    habits: Vec<Habit>,
+    projects: Vec<Project>,
+    time: Vec<Span>,
     reminders: Vec<Reminder>,
     timers: Vec<Timer>,
 }
@@ -21,6 +27,9 @@ impl Tools {
         Before {
             steps: self.step_for(action).into_iter().collect(),
             tasks: self.tasks.all(),
+            habits: self.habits.all(),
+            projects: self.projects.all(),
+            time: self.tracking.all(),
             reminders: self.reminders.all(),
             timers: self.timers.all(),
         }
@@ -34,11 +43,17 @@ impl Tools {
         let tasks = Change::between(&before.tasks, &self.tasks.all());
         let reminders = Change::between(&before.reminders, &self.reminders.all());
         let timers = Change::between(&before.timers, &self.timers.all());
+        let habits = Change::between(&before.habits, &self.habits.all());
+        let projects = Change::between(&before.projects, &self.projects.all());
+        let time = Change::between(&before.time, &self.tracking.all());
         let steps = tasks
             .map(Step::Tasks)
             .into_iter()
             .chain(reminders.map(Step::Reminders))
-            .chain(timers.map(Step::Timers));
+            .chain(timers.map(Step::Timers))
+            .chain(habits.map(Step::Habits))
+            .chain(projects.map(Step::Projects))
+            .chain(time.map(Step::Time));
         steps.for_each(|s| self.undo.push(s));
     }
 
@@ -156,6 +171,18 @@ impl Tools {
             Step::Tasks(change) => {
                 self.tasks.put_back(&change)?;
                 "Úkoly jsou zpátky, jak byly.".into()
+            }
+            Step::Habits(change) => {
+                self.habits.put_back(&change)?;
+                "Návyky jsou zpátky, jak byly.".into()
+            }
+            Step::Projects(change) => {
+                self.projects.put_back(&change)?;
+                "Projekty jsou zpátky, jak byly.".into()
+            }
+            Step::Time(change) => {
+                self.tracking.put_back(&change)?;
+                "Měření času je zpátky, jak bylo.".into()
             }
             Step::Reminders(change) => {
                 let kept = self.reminders.put_back(&change, Now::local())?;

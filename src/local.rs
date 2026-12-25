@@ -1,5 +1,7 @@
 //! Jednoduché povely, které se vyřídí hned na tomto počítači bez modelu.
 
+mod planning;
+
 use crate::terminal::Said;
 use crate::{
     clock::Now,
@@ -580,16 +582,6 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Do(Action::Today));
     }
-    if any(&[
-        "jaké mám úkoly",
-        "přečti úkoly",
-        "přečti mi úkoly",
-        "co mám za úkoly",
-        "úkoly",
-        "seznam úkolů",
-    ]) {
-        return Some(Local::Do(Action::SpeakTasks));
-    }
     for (phrases, tomorrow) in [
         (
             &[
@@ -674,6 +666,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
             Ok(answer) => answer,
             Err(e) => format!("Nejde to zjistit: {e:#}"),
         }));
+    }
+    if let Some(local) = planning::planning(text) {
+        return Some(local);
     }
     if let Some(local) = errands(text) {
         return Some(local);
@@ -1095,26 +1090,10 @@ fn courtesy(text: &str, tools: &Tools) -> Option<String> {
     None
 }
 
-/// „Přidej úkol zavolat účetní“, „odškrtni účetní“, „moje město je Brno“
+/// „Odškrtni účetní“, „moje město je Brno“
 fn errands(text: &str) -> Option<Local> {
     if is_negated(text) {
         return None;
-    }
-    let count = |rest: String| rest.split_whitespace().count();
-    if let Some(rest) = after_verb(
-        text,
-        &["pridej", "zapis", "dej", "novi"],
-        &["si", "me", "novi", "mezi", "do"],
-    ) && let Some(what) = ["ukol ", "ukolu ", "ukoli "]
-        .iter()
-        .find_map(|w| rest.strip_prefix(w))
-    {
-        let task = original(text, count(what.into()), true);
-        let polite = [" prosím", " Luno"]
-            .iter()
-            .find_map(|p| task.strip_suffix(p));
-        let task = tidy(&[polite.unwrap_or(&task)]);
-        return Some(Local::Do(Action::AddTask(task)));
     }
     if let Some(rest) = after_verb(
         text,
@@ -1124,7 +1103,7 @@ fn errands(text: &str) -> Option<Local> {
     {
         return Some(Local::Do(Action::TaskDone(original(
             text,
-            count(rest),
+            rest.split_whitespace().count(),
             false,
         ))));
     }

@@ -4,6 +4,7 @@ Potřebuje běžící emulátor, `adb` a `openssl`. Snímky uloží do složky z
 druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, fronta, vety,
 mluvit, pripominky, restart, odebrani, prilohy, otevirani, format.
 """
+import atexit
 import base64
 import hashlib
 import http.server
@@ -11,10 +12,12 @@ import json
 import pathlib
 import queue
 import re
+import shutil
 import ssl
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -181,12 +184,16 @@ def pozvanka(otisk):
     return f"'jarvis://sparovat?v=1&a=10.0.2.2&n=&p={PORT}&o={otisk}&k={KOD}'"
 
 
+# Klíč je jen pro tenhle běh, do složky projektu nepatří.
+slozka = pathlib.Path(tempfile.mkdtemp(prefix="luna-zkouska-"))
+atexit.register(shutil.rmtree, slozka, ignore_errors=True)
+CERT, TLS_KLIC = str(slozka / "cert.pem"), str(slozka / "klic.pem")
 subprocess.run(
     ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "9",
-     "-subj", "/CN=Luna", "-keyout", "klic.pem", "-out", "cert.pem"], check=True, capture_output=True)
-otisk = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path("cert.pem").read_text())).hexdigest()
+     "-subj", "/CN=Luna", "-keyout", TLS_KLIC, "-out", CERT], check=True, capture_output=True)
+otisk = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pathlib.Path(CERT).read_text())).hexdigest()
 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-tls.load_cert_chain("cert.pem", "klic.pem")
+tls.load_cert_chain(CERT, TLS_KLIC)
 server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Luna)
 server.daemon_threads = True
 server.socket = tls.wrap_socket(server.socket, server_side=True)

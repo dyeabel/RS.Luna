@@ -6,6 +6,11 @@ use super::*;
 const PRIVATE_ANSWER: &str = "(radila jsem s kódem)";
 
 impl Assistant {
+    /// Je to souhlas s otázkou, která teď čeká?
+    fn agrees(&self, text: &str) -> bool {
+        is_consent(text) || self.waiting.is_some() && is_repeated(text, &self.pending)
+    }
+
     /// Povoluje větou něco někdo, v kom Luna uživatele nepoznala? Otázka pak platí dál.
     pub(super) fn is_doubtful(&mut self, text: &str) -> bool {
         let whose = match self.spoken.and_then(|s| s.whose) {
@@ -13,7 +18,7 @@ impl Assistant {
             Some(whose) => whose,
         };
         let asked = self.waiting.is_some() || self.game_question.is_some();
-        let allows = asked && is_consent(text) || !asked && self.tools.is_dialog_reply(text);
+        let allows = asked && self.agrees(text) || !asked && self.tools.is_dialog_reply(text);
         if !allows {
             return false;
         }
@@ -73,7 +78,7 @@ impl Assistant {
         if corrected.is_none()
             && let Some(answer) = self.waiting.take()
         {
-            let yes = is_consent(text);
+            let yes = is_consent(text) || is_repeated(text, &self.pending);
             if yes && self.firm && !is_firm_consent(text) {
                 self.waiting = Some(answer);
                 self.speak("Na tohle potřebuji slovo potvrzuji.");

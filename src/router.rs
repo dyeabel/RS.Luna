@@ -64,6 +64,8 @@ const TEXT_TIMEOUT: Duration = Duration::from_secs(60);
 const STEP_TIMEOUT: Duration = Duration::from_secs(25);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(12);
 const RETRY_AFTER: Duration = Duration::from_secs(60);
+/// Načítání modelu na vývoj sebere na minuty i ten běžný, zkouší se proto řidčeji.
+const DEV_RETRY_AFTER: Duration = Duration::from_secs(30 * 60);
 /// Kolik paměti karty model potřebuje navíc ke svému souboru. Naměřeno 1,2 GB, chybějících
 /// pár set MB ale Windows uvolní jinde.
 const OVERHEAD: u64 = 900 << 20;
@@ -135,6 +137,8 @@ struct Inner {
     last_used: Mutex<Instant>,
     /// Poslední otázka na vývoj.
     last_code: Mutex<Instant>,
+    /// Který model na vývoj se naposledy nenačetl a kdy.
+    bad_code: Mutex<Option<(String, Instant)>>,
     /// Kolik dotazů model zrovna vyřizuje.
     running: AtomicU32,
     failed_at: Mutex<Option<Instant>>,
@@ -266,6 +270,7 @@ impl Router {
             server: Mutex::new(None),
             last_used: Mutex::new(Instant::now()),
             last_code: Mutex::new(Instant::now()),
+            bad_code: Mutex::new(None),
             running: AtomicU32::new(0),
             failed_at: Mutex::new(None),
             was_slow: AtomicBool::new(false),
@@ -352,7 +357,8 @@ impl Router {
             for (i, small) in tries.into_iter().take(count).enumerate() {
                 router.0.space.lock().unwrap().small = small;
                 let mut settings = settings.clone();
-                if Space::takes_code(&router.0.space, i) {
+                let code = Space::takes_code(&router.0.space, i);
+                if code {
                     settings.mistni_model_soubor = std::mem::take(&mut settings.mistni_model_vyvoj);
                     settings.mistni_model_obraz.clear();
                 } else if small {
@@ -368,6 +374,10 @@ impl Router {
                     return;
                 }
                 crate::problem!("místní model: {e:#}");
+                if code {
+                    let failed = (settings.mistni_model_soubor.clone(), Instant::now());
+                    *router.0.bad_code.lock().unwrap() = Some(failed);
+                }
                 if i + 1 == count {
                     router.fail();
                 }
@@ -507,6 +517,16 @@ impl Router {
         self.spawn(settings, false);
     }
 
+    /// Je nastavený model na vývoj a naposledy se načetl?
+    fn has_code_model(&self, settings: &Settings) -> bool {
+        let file = &settings.mistni_model_vyvoj;
+        let bad = self.0.bad_code.lock().unwrap();
+        let failed = bad
+            .as_ref()
+            .is_some_and(|(bad, at)| bad == file && at.elapsed() < DEV_RETRY_AFTER);
+        !failed && Path::new(file).is_file()
+    }
+
     /// Odpoví na otázku z programování. `None`, když není žádný místní model.
     /// `written` dostává odpověď po kouscích, jak ji model píše.
     pub async fn develop(
@@ -517,7 +537,7 @@ impl Router {
         written: impl FnMut(&str),
     ) -> Option<String> {
         let settings = self.0.store.get();
-        let own = Path::new(&settings.mistni_model_vyvoj).is_file();
+        let own = self.has_code_model(&settings);
         let playing = (self.0.game)();
         if own && !playing && matches!(self.phase(), Phase::Off | Phase::Failed) {
             // Běžný model by se načítal zbytečně.
@@ -528,6 +548,8 @@ impl Router {
             self.0.space.lock().unwrap().code = false;
         }
         self.loaded().await;
+        // Mezitím se mohlo ukázat, že se model na vývoj načíst nedá.
+        let own = own && self.has_code_model(&settings);
         if own && !playing && Self::enabled(&settings) && !self.is_for_code() {
             self.switch(settings, true);
             self.loaded().await;

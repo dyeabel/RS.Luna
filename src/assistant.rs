@@ -120,6 +120,8 @@ pub struct Assistant {
     waiting: Option<oneshot::Sender<bool>>,
     /// Na čekající otázku nestačí „ano“.
     firm: bool,
+    /// Znění otázky, která čeká na souhlas.
+    pending: String,
     /// Na co se Luna ptá, pro záznam souhlasu.
     question: String,
     /// Připomínka, u které chyběl čas, a kdy se na něj Luna zeptala.
@@ -240,6 +242,7 @@ impl Assistant {
             waiting: None,
             firm: false,
             question: String::new(),
+            pending: String::new(),
             unfinished: None,
             answers: nothing(),
             said: String::new(),
@@ -424,6 +427,7 @@ impl Assistant {
                         self.report(outcome);
                     }
                     Event::Refused { shown, spoken } => {
+                        self.feed.drop_draft();
                         self.turn = None;
                         self.fail(shown);
                         self.speak(spoken);
@@ -436,6 +440,7 @@ impl Assistant {
                         self.waiting = Some(answer);
                         self.firm = firm;
                         self.ask(&question, detail.as_deref(), firm);
+                        self.pending = question;
                         self.hud.set(State::Confirm, &shown);
                         self.question = note;
                     }
@@ -487,6 +492,8 @@ impl Assistant {
             return;
         }
         self.switch_to(None).await;
+        // Minulou odpověď by konec otázky zapsal znovu, i tu z anonymního režimu.
+        self.said.clear();
         self.asked.clear();
         self.by_claude = false;
         let (events, answers) = mpsc::unbounded_channel();
@@ -701,6 +708,7 @@ impl Assistant {
     async fn cancel_turn(&mut self) {
         self.waiting = None;
         self.answers = nothing();
+        self.feed.keep_draft();
         if let Some(turn) = self.turn.take() {
             turn.abort();
             let _ = turn.await;
@@ -750,6 +758,7 @@ impl Assistant {
             brain.lock().await.reset();
         }
         self.history.clear();
+        self.said.clear();
         self.seen = None;
         self.claude_asked = None;
         self.unfinished = None;

@@ -219,6 +219,8 @@ impl Assistant {
             || self.game_question.is_some()
             || self.is_dictating()
             || self.hud.state() == State::Listening
+            // Každá věta vypínání ruší, rutina to udělat nesmí.
+            || self.tools.is_powering_off()
             || self.speaker.as_ref().is_some_and(Speaker::is_busy);
         if busy {
             return;

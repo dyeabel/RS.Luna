@@ -133,6 +133,7 @@ impl Assistant {
         self.router.wake();
         self.hud.source("");
         self.hud.set(State::Working, "Čtu si to");
+        self.said.clear();
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
         let (router, brain, tools) = (

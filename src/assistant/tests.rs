@@ -1084,13 +1084,7 @@ async fn button_answers_only_its_own_question() {
 
 #[test]
 fn consent_is_only_a_clear_yes() {
-    for text in [
-        "Ano.",
-        "Ano, udělej to.",
-        "Jo, proveď to.",
-        "Potvrzuji.",
-        "Zavři ho.",
-    ] {
+    for text in ["Ano.", "Ano, udělej to.", "Jo, proveď to.", "Potvrzuji."] {
         assert!(is_consent(text), "{text}");
     }
     for text in [
@@ -1099,9 +1093,18 @@ fn consent_is_only_a_clear_yes() {
         "Neprováděj to.",
         "Neudělej to.",
         "Zavři okno.",
+        "Zavři ho.",
         "",
     ] {
         assert!(!is_consent(text), "{text}");
+    }
+    assert!(is_repeated("Zavři ho.", "Mám ukončit Discord?"));
+    for question in [
+        "Kvůli tomu pošlu Claudovi text ze schránky. Můžu?",
+        "Mám přidat úkol: ukončit smlouvu?",
+        "Mám zrušit časovače?",
+    ] {
+        assert!(!is_repeated("Zavři to.", question), "{question}");
     }
     assert!(is_firm_consent("Udělej to.") && !is_firm_consent("Ano."));
 }
@@ -1516,6 +1519,32 @@ async fn code_is_answered_locally_and_stays_private() {
     s.wait_for_shown("Zbytek máte napsaný.").await;
     let kept = format!("{:?}", s.tools.db.search("", None, 100).unwrap());
     assert!(!kept.contains("tajna_funkce"), "{kept}");
+}
+
+#[tokio::test]
+async fn question_from_the_claude_app_does_not_repeat_the_last_answer() {
+    let s = start("claude-app-otazka");
+    s.api.push_message_stream(BetaMessage::mock("Bude mír."));
+    s.say("jaké jsou dnes zprávy");
+    s.wait_for(State::Done).await;
+    let kept = || {
+        let all = s.tools.db.search("", None, 100).unwrap();
+        format!("{all:?}").matches("Bude mír.").count()
+    };
+    assert_eq!(kept(), 1);
+    let (answer, reply) = oneshot::channel();
+    let _ = s.input.send(Input::Desktop(crate::desktop::Asking {
+        question: "Žádá o to Claude Desktop. Mám otevřít stránku?".into(),
+        note: "stránka".into(),
+        firm: false,
+        answer,
+    }));
+    s.wait_for(State::Confirm).await;
+    s.say("ne");
+    assert_eq!(reply.await, Ok(false));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(kept(), 1);
+    s.end().await;
 }
 
 #[tokio::test]

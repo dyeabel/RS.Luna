@@ -63,6 +63,8 @@ use crate::{
 
 mod planning;
 
+/// Jak často se zkouší spojení, které nešlo zapnout.
+const RETRY: Duration = Duration::from_secs(30);
 /// Jak dlouho platí QR kód a kolik špatných pokusů vydrží.
 const PAIRING: Duration = Duration::from_secs(5 * 60);
 const TRIES: u8 = 10;
@@ -589,7 +591,7 @@ impl Server {
     /// Sleduje nastavení a podle něj server zapíná a vypíná.
     pub async fn run(self) {
         let mut running: Option<(Place, Tasks)> = None;
-        let mut failed = None;
+        let mut failed: Option<(Place, Instant)> = None;
         loop {
             let settings = self.store.get();
             let place = (settings.telefon_adresa, settings.telefon_port);
@@ -599,16 +601,24 @@ impl Server {
                     tasks.iter().for_each(JoinHandle::abort);
                     self.phones.close_all();
                 }
+                // Síť se po startu počítače může objevit až za chvíli.
+                let known = failed.is_some_and(|(place, _)| Some(place) == wanted);
+                let waits = known && failed.is_some_and(|(_, at)| at.elapsed() < RETRY);
                 if let Some(place) = wanted
-                    && failed != wanted
+                    && !waits
                 {
                     match self.listen(place).await {
-                        Ok(tasks) => running = Some((place, tasks)),
+                        Ok(tasks) => {
+                            running = Some((place, tasks));
+                            failed = None;
+                        }
                         Err(e) => {
-                            failed = wanted;
-                            crate::problem!("spojení s telefonem: {e:#}");
-                            self.hud
-                                .set(State::Error, "Spojení s telefonem nejde zapnout");
+                            failed = Some((place, Instant::now()));
+                            if !known {
+                                crate::problem!("spojení s telefonem: {e:#}");
+                                self.hud
+                                    .set(State::Error, "Spojení s telefonem nejde zapnout");
+                            }
                         }
                     }
                 }

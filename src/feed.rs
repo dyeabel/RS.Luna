@@ -49,10 +49,17 @@ struct Inner {
     count: usize,
     /// Od kterého záznamu trvá anonymní režim.
     private: Option<usize>,
-    /// Poslední odpověď model teprve píše.
-    draft: bool,
+    /// Kolikátý záznam model teprve píše. Mezitím může přibýt upozornění.
+    draft: Option<usize>,
     question: Option<Question>,
     questions: u64,
+}
+
+impl Inner {
+    /// Kde mezi záznamy je rozepsaná odpověď.
+    fn draft_at(&self) -> Option<usize> {
+        self.entries.len().checked_sub(self.count - self.draft? + 1)
+    }
 }
 
 #[derive(Clone, Default)]
@@ -86,7 +93,6 @@ impl Feed {
         if text.is_empty() || again {
             return;
         }
-        inner.draft = false;
         inner.entries.push_back(Entry {
             kind,
             text: text.into(),
@@ -134,18 +140,15 @@ impl Feed {
     /// a [`Self::reply`].
     pub fn draft(&self, piece: &str) {
         let mut inner = self.lock();
-        if inner.draft
-            && let Some(last) = inner.entries.back_mut()
-            && last.kind == Kind::Luna
-        {
-            last.text += piece;
+        if let Some(at) = inner.draft_at() {
+            inner.entries[at].text += piece;
             return;
         }
         drop(inner);
         if !piece.trim().is_empty() {
             self.reply(piece, false, false);
             let mut inner = self.lock();
-            inner.draft = true;
+            inner.draft = Some(inner.count);
             if let Some(last) = inner.entries.back_mut() {
                 // Mezera na konci patří před další kus.
                 last.text = piece.trim_start().into();
@@ -156,11 +159,18 @@ impl Feed {
     /// Rozepsaná odpověď zmizí, přijde místo ní celá nebo jiná.
     pub fn drop_draft(&self) {
         let mut inner = self.lock();
-        let written = inner.entries.back().is_some_and(|e| e.kind == Kind::Luna);
-        if std::mem::take(&mut inner.draft) && written {
-            inner.entries.pop_back();
+        if let Some(at) = inner.draft_at() {
+            inner.entries.remove(at);
+            let gone = inner.draft.unwrap_or_default();
             inner.count -= 1;
+            inner.private = inner.private.map(|from| from - usize::from(gone <= from));
         }
+        inner.draft = None;
+    }
+
+    /// Uživatel odpověď přerušil. Co je napsané, zůstane.
+    pub fn keep_draft(&self) {
+        self.lock().draft = None;
     }
 
     pub fn entries(&self) -> Vec<Entry> {
@@ -168,7 +178,9 @@ impl Feed {
     }
 
     pub fn clear(&self) {
-        self.lock().entries.clear();
+        let mut inner = self.lock();
+        inner.entries.clear();
+        inner.draft = None;
     }
 
     /// Začal anonymní režim.
@@ -288,10 +300,17 @@ mod tests {
         // Podruhé už není co zahodit.
         feed.drop_draft();
         assert_eq!(texts(), ["Napiš funkci", "Celá odpověď"]);
-        feed.draft("Nedopsaná");
+        // Upozornění uprostřed psaní odpověď nerozdělí.
+        feed.draft("Nedo");
         feed.push(Kind::Problem, "chyba");
+        feed.draft("psaná");
+        assert_eq!(texts()[2..], ["Nedopsaná", "chyba"]);
         feed.drop_draft();
-        assert_eq!(texts().len(), 4);
+        assert_eq!(texts()[2..], ["chyba"]);
+        feed.draft("Přerušená");
+        feed.keep_draft();
+        feed.draft("Další");
+        assert_eq!(texts()[2..], ["chyba", "Přerušená", "Další"]);
         // Rozepsané kusy počítání anonymního režimu nerozhodí.
         feed.forget_hidden();
         assert_eq!(texts(), ["Napiš funkci"]);

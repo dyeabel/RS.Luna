@@ -12,11 +12,6 @@ pub(crate) fn is_consent(text: &str) -> bool {
                 .iter()
                 .any(|p| w.starts_with(p))
     };
-    // „Zavři ho“ na otázku „Mám ukončit Discord?“
-    let repeats = matches!(
-        words.iter().map(String::as_str).collect::<Vec<_>>()[..],
-        ["zavri" | "ukonci" | "spust", "ho" | "ji" | "jej" | "to"]
-    );
     let polite = [
         "luno",
         "luna",
@@ -28,11 +23,22 @@ pub(crate) fn is_consent(text: &str) -> bool {
         "muzes",
         "samozrejme",
     ];
-    repeats
-        || (words.iter().any(|w| agrees(w))
-            && words
-                .iter()
-                .all(|w| agrees(w) || polite.contains(&w.as_str())))
+    words.iter().any(|w| agrees(w))
+        && words
+            .iter()
+            .all(|w| agrees(w) || polite.contains(&w.as_str()))
+}
+
+/// „Zavři ho“ na otázku „Mám ukončit Discord?“ Jinde by totéž znamenalo „nech toho“.
+pub(super) fn is_repeated(text: &str, question: &str) -> bool {
+    let words = normalize(text);
+    let asked = normalize(question).join(" ");
+    let about = |starts: &[&str]| starts.iter().any(|s| asked.starts_with(s));
+    match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["zavri" | "ukonci", "ho" | "ji" | "jej" | "to"] => about(&["mam ukoncit", "mam zavrit"]),
+        ["spust", "ho" | "ji" | "jej" | "to"] => about(&["mam spustit"]),
+        _ => false,
+    }
 }
 
 /// Souhlas, který v řeči nepadne omylem.

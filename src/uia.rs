@@ -637,6 +637,7 @@ pub fn settled() -> Result<View> {
 }
 
 fn send(inputs: &[INPUT]) -> Result<()> {
+    crate::hands::may_touch()?;
     // SAFETY: pole je platné po dobu volání a velikost prvku odpovídá.
     let sent = unsafe {
         SendInput(
@@ -730,6 +731,7 @@ pub fn click(view: &View, index: usize) -> Result<()> {
 
 fn press_mouse(window: isize, at: (i32, i32), double: bool) -> Result<()> {
     ensure!(belongs(window, at), "to místo zakrývá jiné okno");
+    crate::hands::may_touch()?;
     // SAFETY: jen posune kurzor.
     unsafe { SetCursorPos(at.0, at.1) };
     // Stránky reagují i na najetí myší, třeba rozbalením nabídky.
@@ -869,6 +871,7 @@ pub fn write(field: Option<(&View, usize)>, text: &str) -> Result<()> {
     if let Some((view, index)) = field {
         click(view, index)?;
         sleep(Duration::from_millis(150));
+        crate::hands::may_touch()?;
         if !view.elements[index].value.is_empty() {
             crate::window::press(&[VK_CONTROL, u16::from(b'A')]);
         }

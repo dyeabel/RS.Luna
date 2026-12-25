@@ -152,6 +152,7 @@ pub struct Settings {
     pub mistni_model_ve_hre: bool,
     pub herni_povely: bool,
     pub terminal: bool,
+    pub prevzeti_ovladani: bool,
     pub claude_desktop: bool,
     pub telefon: bool,
     pub telefon_port: u16,
@@ -218,6 +219,7 @@ impl Default for Settings {
             mistni_model_ve_hre: false,
             herni_povely: true,
             terminal: true,
+            prevzeti_ovladani: true,
             claude_desktop: false,
             telefon: false,
             telefon_port: 47800,
@@ -424,6 +426,8 @@ herni_povely = {}
 
 # Spouštět příkazy v okně terminálu, každý až po vašem potvrzení
 terminal = {}
+# Přestat ovládat okno, když uživatel sáhne na myš nebo klávesnici
+prevzeti_ovladani = {}
 
 # Propojení s aplikací Claude Desktop: smí číst a zapisovat úkoly, poznámky a připomínky
 claude_desktop = {}
@@ -492,6 +496,7 @@ pst_sirsi = {}
             self.mistni_model_ve_hre,
             self.herni_povely,
             self.terminal,
+            self.prevzeti_ovladani,
             self.claude_desktop,
             self.telefon,
             self.telefon_port,

@@ -21,6 +21,9 @@ Do prohlížeče není potřeba žádný doplněk.
   místní model, nejvýš sedm po sobě, a obsah okna počítač neopustí.
 - **S Claudem:** „shrň mi tuhle stránku“ a všechno, s čím si místní model neporadí. Claude
   postupuje nejvýš 25 kroky. Zastaví ho jakákoli věta.
+- **Když sáhnete na myš nebo klávesnici**, Luna v okně hned přestane klikat a psát a řekne
+  vám to. Drcnutí do stolu nepočítá a při otázce na svolení si můžete dělat, co chcete.
+  Vypnout to jde v okně Luny v části Co smí. Vyzkoušeno s myší, s touchpadem ne.
 - **Svolení** je potřeba na nákup, odeslání, mazání a na text, který jste neřekli vy.
 - **Hry, mapy a plátna** (Figma) čtečka nepopisuje, tam Claude kliká podle snímku.
 - **Neumí:** okna spuštěná jako správce.

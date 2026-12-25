@@ -27,6 +27,7 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | psaní do stránky | Claude se zeptá, kromě hledání slov, která jste sám řekl |
 | hesla, karty, čísla účtů, kódy z SMS | nečte a nevyplňuje, pozná je podle názvu pole i podle obsahu |
 | Claude mimo okno, které jste mu ukázal | neklikne, nenapíše ani nepřečte nic |
+| práce v okně, když sáhnete na myš nebo klávesnici | hned přestane |
 | klikání a volné psaní v příkazové řádce, správci hesel, nastavení Windows | neovládá vůbec |
 | příkaz v okně terminálu | řekne který a kde, čeká na „ano“, u měnícího na slovo **„potvrzuji“** |
 | obsah terminálu pro Clauda | zeptá se pokaždé |

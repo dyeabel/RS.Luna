@@ -194,6 +194,10 @@ impl Device for Fake {
         Ok(self.1.lock().unwrap().clone())
     }
     fn click(&self, view: &View, index: usize) -> Result<()> {
+        // Uživatel při tom sáhne na myš.
+        if view.elements[index].name == crate::hands::TOUCHED {
+            crate::hands::touch();
+        }
         self.log(format!("click {}", view.elements[index].name))
     }
     fn write(&self, field: Option<(&View, usize)>, text: &str) -> Result<()> {

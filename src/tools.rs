@@ -369,6 +369,13 @@ impl Action {
         )
     }
 
+    /// Sahá v okně na myš nebo klávesnici? Samotné čtení uživateli nevadí.
+    pub fn takes_control(&self) -> bool {
+        matches!(self, Self::OpenUrl(_))
+            || self.is_on_screen()
+                && !matches!(self, Self::ReadScreen | Self::ReadAloud | Self::Look)
+    }
+
     /// Smí se tím Claude poprvé podívat do okna?
     pub fn is_first_look(&self) -> bool {
         matches!(self, Self::ReadScreen | Self::Look)

@@ -9,6 +9,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{
     brain::{CONFIRM_TIMEOUT, Event},
     guard,
+    hands::{self, Hands},
     local::Local,
     matcher::normalize,
     policy::Rule,
@@ -156,6 +157,7 @@ pub async fn work(
         Ok(Err(e)) => return say(format!("Nejde to: {e:#}.")),
         Err(_) => return Err("okno se nepodařilo přečíst"),
     };
+    let hands = Hands::watch(tools.db.store().get().prevzeti_ovladani);
     let mut done: Vec<String> = Vec::new();
     let mut last: Option<(Step, String)> = None;
     for _ in 0..MOST {
@@ -170,6 +172,9 @@ pub async fn work(
             }
             return say(said);
         }
+        if hands.taken() {
+            return say(hands::YOURS.into());
+        }
         // Stejný krok na stejné stránce znovu nic nezmění. Když se napoprvé povedl, je hotovo.
         if last.replace((step.clone(), page.clone())) == Some((step.clone(), page)) {
             return match done.last() {
@@ -183,6 +188,7 @@ pub async fn work(
         if let Rule::Ask(question) | Rule::Firm(question) =
             rule.as_ref().map_err(|_| "krok se nepodařilo posoudit")?
         {
+            hands.rest();
             let (answer, reply) = oneshot::channel();
             let _ = events.send(Event::Confirm {
                 shown: question.clone(),
@@ -202,7 +208,13 @@ pub async fn work(
         let _ = events.send(Event::Working("Pracuji v okně"));
         let device = Arc::clone(tools);
         let opened = matches!(action, Action::OpenUrl(_));
-        let ran = tokio::task::spawn_blocking(move || device.run(&action)).await;
+        hands.arm();
+        let hold = hands.hold();
+        let ran =
+            tokio::task::spawn_blocking(move || hold(Box::new(move || device.run(&action)))).await;
+        if hands.taken() {
+            return say(hands::YOURS.into());
+        }
         done.push(match ran {
             Ok(Ok(said)) if said == "Hotovo." || opened => describe(&step, &view),
             // Pole s heslem a podobné věty jsou pro uživatele.
@@ -346,6 +358,34 @@ mod tests {
                 "click Pračky a sušičky"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn hand_on_the_mouse_stops_the_work() {
+        let (tools, fake) = fake_tools("kroky-ruka");
+        let mut view = screen::whole_sample();
+        view.elements[1].name = hands::TOUCHED.into();
+        *fake.1.lock().unwrap() = view;
+        let router = Router::connected(
+            Store::in_memory(),
+            fake_model_with(vec![
+                r#"{"krok":"klikni","cislo":1}"#,
+                r#"{"krok":"klikni","cislo":8}"#,
+            ]),
+        );
+        let (events, _seen) = mpsc::unbounded_channel();
+        let done = work(
+            &router,
+            &Arc::new(tools),
+            "ukaž v prohlížeči pračky",
+            &events,
+        )
+        .await;
+        let Ok([Event::Local(Local::Private { said, .. })]) = done.as_deref() else {
+            panic!("nečekaný výsledek");
+        };
+        assert_eq!(said, hands::YOURS);
+        assert_eq!(fake.0.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

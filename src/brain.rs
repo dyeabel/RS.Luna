@@ -22,6 +22,7 @@ use crate::{
     attached::{self, Attached},
     clock::Now,
     guard,
+    hands::Hands,
     local::Local,
     markdown::Pieces,
     policy::Rule,
@@ -32,6 +33,9 @@ use crate::{
 };
 
 const MAX_STEPS: usize = 8;
+/// Odpověď na další krok, když si uživatel vzal myš nebo klávesnici.
+const TAKEN: &str = "Uživatel sáhl na myš nebo klávesnici a ovládání si vzal zpátky. V okně už \
+     nic nedělej, jen mu krátce řekni, co je hotové a co zbývá.";
 /// Vyřízení něčeho na webu je víc kliknutí za sebou.
 const SCREEN_STEPS: usize = 25;
 /// Po delší pauze začne nový rozhovor, aby se stará historie neplatila znovu.
@@ -260,6 +264,7 @@ impl Brain {
             }
         }];
 
+        let hands = Hands::watch(self.store.get().prevzeti_ovladani);
         let mut steps = MAX_STEPS;
         for step in 0..SCREEN_STEPS {
             if step == steps {
@@ -294,7 +299,7 @@ impl Brain {
                             results.push(call.result("předáno").into());
                             continue;
                         }
-                        let (result, sentence) = self.run_tool(call, text, events).await;
+                        let (result, sentence) = self.run_tool(call, text, &hands, events).await;
                         results.push(result.into());
                         spoken.push(sentence);
                     }
@@ -456,12 +461,17 @@ impl Brain {
         &self,
         call: &BetaToolUseBlock,
         asked: &str,
+        hands: &Hands,
         events: &mpsc::UnboundedSender<Event>,
     ) -> (BetaToolResultBlockParam, Option<String>) {
         let action = match Action::from_call(&call.name, &serde_json::json!(call.input)) {
             Ok(action) => action,
             Err(e) => return (call.error_result(format!("{e:#}")), None),
         };
+        let moves = action.takes_control();
+        if moves && hands.taken() {
+            return (call.error_result(TAKEN), None);
+        }
         let tools = Arc::clone(&self.tools);
         if action.is_first_look() {
             // Uživatel myslí svoje okno, ne to, ve kterém Luna běží.
@@ -497,6 +507,7 @@ impl Brain {
             }
         }
         if let Some((question, firm)) = question {
+            hands.rest();
             let (answer, reply) = oneshot::channel();
             let _ = events.send(Event::Confirm {
                 shown: shown.unwrap_or_else(|| question.clone()),
@@ -522,8 +533,16 @@ impl Brain {
         let _ = events.send(Event::Working("Pracuji"));
         let tools = Arc::clone(&self.tools);
         let is_spoken = action.is_spoken();
-        let done = tokio::task::spawn_blocking(move || tools.run_for("akce Clauda", &action));
+        let hold = moves.then(|| {
+            hands.arm();
+            hands.hold()
+        });
+        let done = tokio::task::spawn_blocking(move || match hold {
+            Some(hold) => hold(Box::new(move || tools.run_for("akce Clauda", &action))),
+            None => tools.run_for("akce Clauda", &action),
+        });
         match done.await {
+            Ok(Err(_)) if moves && hands.taken() => (call.error_result(TAKEN), None),
             Ok(Ok(result)) => match self.tools.take_picture() {
                 Some(picture) => {
                     let image = BetaBase64ImageSource::builder()
@@ -704,6 +723,25 @@ mod tests {
         assert_eq!(sent[0]["fallbacks"], "default");
         brain.reset();
         assert!(brain.messages.is_empty());
+    }
+
+    #[tokio::test]
+    async fn hand_on_the_mouse_stops_only_control() {
+        let (_, brain, fake) = setup("ruka");
+        let (events, _seen) = mpsc::unbounded_channel();
+        let hands = Hands::watch(true);
+        hands.take();
+        let run = async |name: &str, input: Value| {
+            let reply = call(name, input);
+            let call = reply.tool_uses().next().unwrap().clone();
+            format!("{:?}", brain.run_tool(&call, "", &hands, &events).await.0)
+        };
+        let stopped = run("open_url", json!({"url": "https://www.seznam.cz"})).await;
+        assert!(stopped.contains("ovládání si vzal zpátky"), "{stopped}");
+        assert!(done(&fake).is_empty());
+        // Ostatní práce pokračuje.
+        let volume = run("list_tasks", json!({})).await;
+        assert!(!volume.contains("ovládání si vzal"), "{volume}");
     }
 
     #[tokio::test]

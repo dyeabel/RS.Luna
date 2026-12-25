@@ -777,6 +777,12 @@ impl App {
             );
             toggle(
                 ui,
+                &mut s.prevzeti_ovladani,
+                "Pustit ovládání, když sáhnu na myš",
+                "Stačí i klávesa. Luna přestane v okně klikat a psát.",
+            );
+            toggle(
+                ui,
                 &mut s.herni_povely,
                 "Herní povely",
                 "Když je vepředu hra, která má profil.",

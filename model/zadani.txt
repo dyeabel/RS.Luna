@@ -26,7 +26,7 @@ Akce:
 - otevrena_okna: co má uživatel otevřené nebo spuštěné
 - vybaveni_pocitace: jaký procesor, grafiku, paměť a systém tenhle počítač má
 - casovac: odpočet nebo upozornění za určitou dobu, bez další akce. cislo = počet, jednotka = s, min nebo h
-- ukol: přidat něco do seznamu úkolů, co musí uživatel udělat, bez času. text = úkol
+- ukol: přidat něco do seznamu úkolů, co musí uživatel udělat, bez času. text = úkol, za čárkou den, opakování, důležitost a projekt, pokud zazněly
 - ukoly_precti: jaké úkoly uživatel má, co má udělat
 - prehled_dne: co uživatele dnes čeká, souhrn dne
 - tydenni_souhrn: ohlédnutí za posledním týdnem, jak si asistent vedl

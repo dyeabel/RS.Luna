@@ -630,6 +630,29 @@ pub fn read(text: &str, now: Now) -> Said {
     said
 }
 
+/// Doplní termín, který ve větě `heard` zazněl a model ho z úkolu vypustil.
+pub fn with_date(text: &str, heard: &str, now: Now) -> String {
+    let said = read(text, now);
+    if said.due.is_some() || said.every.is_some() {
+        return text.into();
+    }
+    let words: Vec<&str> = heard
+        .split_whitespace()
+        .map(|w| w.trim_matches([',', '.', '!', '?']))
+        .collect();
+    for len in (1..=words.len().min(5)).rev() {
+        for part in words.windows(len) {
+            let part = part.join(" ");
+            // Samotný „pátek“ může být jméno.
+            let bare = len == 1 && is_weekday(&normalize(&part).concat());
+            if !bare && time(&part, now).is_some() {
+                return format!("{text}, {part}");
+            }
+        }
+    }
+    text.into()
+}
+
 /// U opakovaného úkolu se „minulý měsíc“ pokaždé dopíše podle termínu, „střídavě A a B“ se střídá.
 fn variables(text: &str) -> String {
     let mut text = text.to_string();
@@ -995,5 +1018,40 @@ mod tests {
         assert!(read("opakované úkoly s přílohou").files);
         assert!(read("jaké mám úkoly").is_empty());
         assert_eq!(Filter::read("jaké úkoly mi dal Petr"), None);
+    }
+
+    #[test]
+    fn lost_deadline_is_put_back() {
+        for (text, heard, expected) in [
+            (
+                "koupit dárek",
+                "musím ještě koupit dárek do soboty, dej to do úkolů",
+                "koupit dárek, do soboty",
+            ),
+            (
+                "zaplatit nájem",
+                "hoď do úkolů každý měsíc zaplatit nájem",
+                "zaplatit nájem, každý měsíc",
+            ),
+            (
+                "umýt auto, pátek",
+                "do pátku umýt auto, dej to do úkolů",
+                "umýt auto, pátek",
+            ),
+            ("umýt auto", "hoď mi do úkolů umýt auto", "umýt auto"),
+            (
+                "přečíst knihu Pátek",
+                "dej do úkolů přečíst knihu Pátek",
+                "přečíst knihu Pátek",
+            ),
+        ] {
+            assert_eq!(with_date(text, heard, now()), expected);
+        }
+        for day in ["pátek", "středa", "sobota", "neděle", "zítra"] {
+            assert!(
+                read(&format!("umýt auto, {day}"), now()).due.is_some(),
+                "{day}"
+            );
+        }
     }
 }

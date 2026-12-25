@@ -1266,7 +1266,10 @@ impl Choice {
             {
                 Action::Note(self.text)
             }
-            "ukol" => Action::AddTask(self.text),
+            "ukol" => {
+                let now = crate::clock::Now::local();
+                Action::AddTask(crate::tasks::with_date(&self.text, heard, now))
+            }
             "ukoly_precti" => match Filter::read(heard) {
                 Some(filter) if !filter.is_empty() => Action::ListTasks(heard.into()),
                 _ => Action::SpeakTasks,

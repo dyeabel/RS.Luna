@@ -1166,6 +1166,29 @@ impl App {
                 card(ui, icons::GAME, "Hry", |ui| {
                     ui.label(self.parts.games.status().trim());
                 });
+                card(ui, icons::CLAUDE, "Claude Desktop", |ui| {
+                    let mut on = s.claude_desktop;
+                    let hint = "Claude Desktop pak čte a zapisuje vaše úkoly, poznámky a \
+                                připomínky. Na otevření stránky nebo souboru se Luna zeptá.";
+                    if toggle(ui, &mut on, "Pustit Clauda k úkolům", hint) {
+                        self.report(self.parts.store.change(|s| s.claude_desktop = on));
+                    }
+                    if on {
+                        ui.label(
+                            RichText::new(
+                                "V Claude Desktop otevřete Settings › Developer › Edit Config, \
+                                 vložte zkopírovaný text a Clauda spusťte znovu.",
+                            )
+                            .color(DIM),
+                        );
+                        if ui.button("Zkopírovat nastavení pro Clauda").clicked() {
+                            match crate::desktop::config() {
+                                Ok(text) => ui.ctx().copy_text(text),
+                                Err(e) => self.report(Err(e)),
+                            }
+                        }
+                    }
+                });
                 card(ui, icons::PHONE, "Telefon", |ui| {
                     let mut on = s.telefon;
                     if toggle(ui, &mut on, "Spojení v domácí síti", "") {

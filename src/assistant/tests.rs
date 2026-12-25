@@ -1442,3 +1442,44 @@ async fn waiting_is_measured() {
     assert!(!report.reasons[0].0.is_empty());
     s.end().await;
 }
+
+#[tokio::test]
+async fn claude_desktop_asks_through_luna() {
+    let s = start("claude-desktop-souhlas");
+    for (said, allowed) in [("Ano", true), ("Ne", false)] {
+        let (answer, reply) = oneshot::channel();
+        let _ = s.input.send(Input::Desktop(crate::desktop::Asking {
+            question: "Žádá o to Claude Desktop. Mám otevřít stránku?".into(),
+            note: "stránka".into(),
+            firm: false,
+            answer,
+        }));
+        s.wait_for(State::Confirm).await;
+        // Druhá žádost první otázku nepřebije.
+        let (second, refused) = oneshot::channel();
+        let _ = s.input.send(Input::Desktop(crate::desktop::Asking {
+            question: "Jiná otázka?".into(),
+            note: String::new(),
+            firm: false,
+            answer: second,
+        }));
+        assert!(refused.await.is_err());
+        s.say(said);
+        assert_eq!(reply.await, Ok(allowed));
+        s.wait_for(State::Idle).await;
+    }
+}
+
+#[tokio::test]
+async fn answer_is_carried_to_the_claude_app() {
+    let s = start("do-aplikace-claude");
+    s.say("Pošli to do Clauda");
+    s.wait_for_shown("nemám co předat").await;
+    s.say("Napiš do Clauda, ať mi vysvětlí monády");
+    s.wait_for_shown("připravené v Claudovi").await;
+    let done = s.fake.0.lock().unwrap().join(" ");
+    assert!(
+        done.contains("claude://claude.ai/new?q=a%C5%A5%20mi"),
+        "{done}"
+    );
+}

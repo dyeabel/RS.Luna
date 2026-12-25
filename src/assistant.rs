@@ -76,6 +76,8 @@ pub enum Input {
     /// Povel, odpověď nebo „ticho“ z telefonu.
     Phone(Line, Order),
     NewConversation,
+    /// Souhlas s akcí, o kterou žádá Claude Desktop.
+    Desktop(crate::desktop::Asking),
     Anonymous(bool),
     /// Tlačítko v okně pod otázkou s tímto číslem.
     Answer {
@@ -346,6 +348,7 @@ impl Assistant {
                         self.switch_to(None).await;
                         self.new_conversation().await;
                     }
+                    Some(Input::Desktop(asking)) => self.ask_for_desktop(asking).await,
                     Some(Input::Anonymous(on)) => {
                         self.switch_to(None).await;
                         self.anonymous(on).await;
@@ -455,6 +458,37 @@ impl Assistant {
             left.settled();
             left.state(State::Idle, "", "");
         }
+    }
+
+    /// Zeptá se místo Claude Desktop. Rozdělanou práci kvůli tomu nepřeruší, raději odmítne.
+    async fn ask_for_desktop(&mut self, asking: crate::desktop::Asking) {
+        let busy = self.turn.is_some()
+            || self.waiting.is_some()
+            || self.game_question.is_some()
+            || self.is_dictating()
+            || self.ear.is_user_talking();
+        if busy {
+            return;
+        }
+        self.switch_to(None).await;
+        self.asked.clear();
+        self.by_claude = false;
+        let (events, answers) = mpsc::unbounded_channel();
+        self.answers = answers;
+        self.turn = Some(tokio::spawn(async move {
+            let (answer, reply) = oneshot::channel();
+            let _ = events.send(Event::Confirm {
+                shown: asking.question.clone(),
+                note: asking.note,
+                question: asking.question,
+                detail: None,
+                firm: asking.firm,
+                answer,
+            });
+            let yes = tokio::time::timeout(CONFIRM_TIMEOUT, reply).await;
+            let _ = asking.answer.send(yes == Ok(Ok(true)));
+            Ok(())
+        }));
     }
 
     /// Tlačítko platí jen pro otázku, pod kterou v okně bylo.

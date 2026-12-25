@@ -51,6 +51,8 @@ enum Cmd {
         #[arg(long, default_value = "data")]
         data: PathBuf,
     },
+    /// Propojení s Claude Desktop, spouští ho Claude Desktop sám
+    Mcp,
     /// Namluví text do souboru WAV hlasem z nastavení
     Hlas {
         text: String,
@@ -324,6 +326,10 @@ fn main() -> Result<()> {
                 anyhow::Ok(())
             })?;
         }
+        #[cfg(windows)]
+        Cmd::Mcp => tokio::runtime::Runtime::new()?.block_on(luna::desktop::serve())?,
+        #[cfg(not(windows))]
+        Cmd::Mcp => anyhow::bail!("jen ve Windows"),
         Cmd::Hlas { text, soubor, data } => {
             let store = Store::open(&data.join("nastaveni.toml"))?;
             std::fs::write(soubor, speech::to_wav(&store, &text)?)?;
@@ -541,6 +547,12 @@ fn assistant(args: Assist) -> Result<()> {
         router.wake();
         let pairing = phone.clone();
         tokio::spawn(phone.run());
+        #[cfg(windows)]
+        tokio::spawn(luna::desktop::listen(
+            store.clone(),
+            Arc::clone(&tools),
+            restarted.clone(),
+        ));
         if let Ok(client) = client {
             let (hud, model) = (hud.clone(), store.get().model);
             tokio::spawn(async move {

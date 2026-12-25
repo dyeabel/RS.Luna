@@ -128,6 +128,10 @@ impl Tools {
         }
     }
 
+    pub fn open_link(&self, link: &str) -> Result<()> {
+        self.device.open_url(link)
+    }
+
     /// Příloha úkolu. Program se takhle spustit nedá.
     pub fn open_attachment(&self, path: &str) -> Result<()> {
         ensure!(std::path::Path::new(path).is_file(), "soubor už tam není");

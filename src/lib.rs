@@ -20,6 +20,7 @@ pub mod clock;
 pub mod closing;
 pub mod day;
 pub mod db;
+pub mod desktop;
 pub mod device;
 pub mod dialog;
 pub mod document;

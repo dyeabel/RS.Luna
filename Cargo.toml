@@ -29,7 +29,7 @@ sha2 = "0.11.3"
 strsim = "0.11"
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 tiny-skia = "0.12.0"
-tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.55.0", features = ["io-std", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 toml = "0.9"
 unicode-normalization = "0.1.26"

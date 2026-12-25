@@ -302,3 +302,27 @@ Když si místní strana neporadí, Claude jen určí, které akce větu splní.
 a oznámí je program a další povely zase bere místní model.
 
 - **„Co šlo přes Clauda“** řekne, kolikrát za týden pomáhal a proč.
+
+## Propojení s Claude Desktop
+
+**Claude vidí na vaše úkoly.** Claude Desktop pak umí třeba „podívej se na moje úkoly a navrhni,
+čím začít“ nebo „rozepiš ten projekt do úkolů v Luně“. Čte a zapisuje úkoly, návyky, projekty,
+měření času, poznámky a připomínky a umí otevřít aplikaci, soubor nebo stránku.
+
+1. V okně Luny na záložce **Přehled** zapněte **Pustit Clauda k úkolům** a klikněte na
+   **Zkopírovat nastavení pro Clauda**.
+2. V Claude Desktop otevřete **Settings › Developer › Edit Config** a text vložte. Když už tam
+   nějaké `mcpServers` máte, přidejte jen část `"luna": { … }`.
+3. Claude Desktop úplně ukončete (i u hodin) a znovu spusťte.
+
+Pro Claude Code stačí `claude mcp add luna -- "C:\cesta\k\luna.exe" mcp`.
+
+- Luna musí běžet. Když neběží nebo je propojení vypnuté, Claude to napíše.
+- Změny v plánu provede hned a jdou vrátit slovy „vrať to“. Na otevření stránky nebo souboru se
+  Luna zeptá vás. Na obrazovku, schránku, příkazy, vypnutí počítače ani na historii rozhovorů
+  Claude Desktop nedosáhne.
+- Co si Claude Desktop přečte, odchází do Anthropicu stejně jako zbytek toho rozhovoru.
+
+**Luna předá rozhovor Claudovi.** „Pošli to do Clauda“ nebo „otevři to v Claude Desktop“ tam
+připraví poslední otázku s odpovědí, „napiš do Clauda, ať…“ váš text. Nic se neodešle, dokud to
+v Claudovi neodešlete sami.

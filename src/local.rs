@@ -54,6 +54,8 @@ pub enum Local {
     EndDictation,
     /// Položit Claudovi znovu předchozí otázku.
     AskClaude,
+    /// Připravit text v aplikaci Claude, bez textu poslední odpověď.
+    ToClaudeApp(Option<String>),
     /// Připomínka bez času. Odpověď se připojí za `sentence`.
     AskWhen {
         question: &'static str,
@@ -248,6 +250,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     }
     if let Some(local) = anonymous(text, tools.db.is_anonymous()) {
         return Some(local);
+    }
+    if let Some(text) = crate::desktop::wanted(text) {
+        return Some(Local::ToClaudeApp(text));
     }
     if any(&["to není pravda zeptej se clauda"])
         || crate::guard::for_claude(text).is_some_and(|q| q.is_empty())

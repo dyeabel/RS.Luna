@@ -309,6 +309,7 @@ impl Assistant {
             Local::Silence if self.is_dictating() => self.end_dictation(),
             Local::Silence => self.hud.set(State::Idle, ""),
             Local::AskClaude => {}
+            Local::ToClaudeApp(text) => self.hand_to_claude(text),
             Local::NewConversation => self.new_conversation().await,
             Local::PairPhone => self.pair_phone(),
             Local::Routine(request) => {
@@ -521,6 +522,30 @@ impl Assistant {
             }));
             Ok(())
         }));
+    }
+
+    /// Rozhovor předá do aplikace Claude rozepsaný, odešle ho uživatel sám.
+    fn hand_to_claude(&mut self, text: Option<String>) {
+        let last = self.history.last();
+        let text = text.or_else(|| {
+            last.map(|e| {
+                format!(
+                    "Navazuji na rozhovor s asistentkou Lunou.\n\nPtal jsem se: {}\n\n\
+                     Odpověď: {}\n\n",
+                    e.question, e.answer
+                )
+            })
+        });
+        let Some(text) = text else {
+            return self.finish("Zatím nemám co předat.");
+        };
+        match crate::desktop::open(&self.tools, &text) {
+            Ok(said) => self.finish(&said),
+            Err(e) => {
+                self.fail(&format!("{e:#}"));
+                self.speak("Claude Desktop se nepodařilo otevřít.");
+            }
+        }
     }
 
     /// Oznámí výsledek akcí. Zápis udělaly už nástroje.

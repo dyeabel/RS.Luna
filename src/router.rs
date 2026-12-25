@@ -53,6 +53,8 @@ const GRAMMAR: &str = include_str!("../model/gramatika.gbnf");
 /// Písma od hebrejštiny po barmštinu, čínština, japonština a korejština se proto nenabízejí.
 const SPEAKABLE: &str = r"root ::= [^\u0590-\u109f\u2e80-\ud7ff\uf900-\ufaff]+";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(90);
+/// Model na vývoj bývá větší než karta a z běžného disku se čte i dvě minuty.
+const DEV_LOAD_TIMEOUT: Duration = Duration::from_secs(240);
 /// Déle se na načítání nečeká a větu dostane Claude.
 const WAIT_FOR_LOAD: Duration = Duration::from_secs(20);
 const CHOICE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -374,7 +376,9 @@ impl Router {
     }
 
     async fn load(&self, settings: &Settings) -> Result<()> {
-        let server = start(settings)?;
+        let code = self.is_for_code();
+        let limit = if code { DEV_LOAD_TIMEOUT } else { LOAD_TIMEOUT };
+        let server = start(settings, code)?;
         let port = server.port;
         *self.0.server.lock().unwrap() = Some(server);
         let started = Instant::now();
@@ -401,14 +405,11 @@ impl Router {
             if health.is_ok_and(|r| r.status().is_success()) {
                 break;
             }
-            ensure!(
-                started.elapsed() < LOAD_TIMEOUT,
-                "načítání trvá příliš dlouho"
-            );
+            ensure!(started.elapsed() < limit, "načítání trvá příliš dlouho");
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         // První dotaz zpracuje celé zadání, další už ho mají v mezipaměti.
-        self.request(port, "ahoj", LOAD_TIMEOUT).await?;
+        self.request(port, "ahoj", limit).await?;
         self.0.phase.send_if_modified(|p| {
             let ready = *p == Phase::Loading;
             if ready {
@@ -516,9 +517,16 @@ impl Router {
         written: impl FnMut(&str),
     ) -> Option<String> {
         let settings = self.0.store.get();
-        self.wake();
         let own = Path::new(&settings.mistni_model_vyvoj).is_file();
         let playing = (self.0.game)();
+        if own && !playing && matches!(self.phase(), Phase::Off | Phase::Failed) {
+            // Běžný model by se načítal zbytečně.
+            self.0.space.lock().unwrap().code = true;
+        }
+        self.wake();
+        if matches!(self.phase(), Phase::Off | Phase::Failed) {
+            self.0.space.lock().unwrap().code = false;
+        }
         self.loaded().await;
         if own && !playing && Self::enabled(&settings) && !self.is_for_code() {
             self.switch(settings, true);
@@ -923,7 +931,12 @@ impl Router {
         self.wake();
         let mut phase = self.0.phase.subscribe();
         let settled = phase.wait_for(|p| *p != Phase::Loading);
-        let _ = tokio::time::timeout(LOAD_TIMEOUT, settled).await;
+        let limit = if self.is_for_code() {
+            DEV_LOAD_TIMEOUT
+        } else {
+            LOAD_TIMEOUT
+        };
+        let _ = tokio::time::timeout(limit, settled).await;
     }
 
     async fn ready_port(&self) -> Option<u16> {
@@ -1072,7 +1085,8 @@ fn is_timeout(error: &anyhow::Error) -> bool {
         .is_some_and(reqwest::Error::is_timeout)
 }
 
-fn start(settings: &Settings) -> Result<Server> {
+/// `larger`: model smí být větší než volná paměť karty, zbytek pak počítá procesor.
+fn start(settings: &Settings, larger: bool) -> Result<Server> {
     for path in [&settings.mistni_model_server, &settings.mistni_model_soubor] {
         ensure!(Path::new(path).is_file(), "soubor {path} neexistuje");
     }
@@ -1088,7 +1102,10 @@ fn start(settings: &Settings) -> Result<Server> {
             "--port",
             &port.to_string(),
         ])
-        .args(["-ngl", "all", "-c", "8192", "-np", "2", "--offline"])
+        .args(["-ngl", if larger { "auto" } else { "all" }])
+        // Kolik MB karty nechat volných, když se model dělí.
+        .args(["--fit-target", "512"])
+        .args(["-c", "8192", "-np", "2", "--offline"])
         // Obě místa se o paměť dělí, takže se vejde i dlouhá stránka.
         .args(["-kvu"])
         .args(["--reasoning", "off", "--reasoning-budget", "0"])

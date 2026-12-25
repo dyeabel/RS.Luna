@@ -338,8 +338,8 @@ měření času, poznámky a připomínky a umí otevřít aplikaci, soubor nebo
 Pro Claude Code stačí `claude mcp add luna -- "C:\cesta\k\luna.exe" mcp`.
 
 - Luna musí běžet. Když neběží nebo je propojení vypnuté, Claude to napíše.
-- Změny v plánu provede hned a jdou vrátit slovy „vrať to“. Na otevření stránky nebo souboru se
-  Luna zeptá vás. Na obrazovku, schránku, příkazy, vypnutí počítače ani na historii rozhovorů
+- Změny v plánu provede hned a jdou vrátit slovy „vrať to“. Na smazání nebo přejmenování úkolu
+  a na otevření stránky nebo souboru se Luna zeptá vás. Na obrazovku, schránku, příkazy, vypnutí počítače ani na historii rozhovorů
   Claude Desktop nedosáhne.
 - Co si Claude Desktop přečte, odchází do Anthropicu stejně jako zbytek toho rozhovoru.
 

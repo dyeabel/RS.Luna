@@ -64,6 +64,19 @@ ho načte místo běžného a čtyři minuty po poslední takové otázce vrát�
 nevejdou. Dokud je načtený, vybírá i povely, ale nepopisuje obrázky. Prázdné pole znamená, že
 i na kód odpovídá běžný model.
 
+Model smí být větší než paměť karty, zbytek pak počítá procesor z RAM. Na RTX 4070 (12 GB) vyšlo
+12 krátkých úloh v Pythonu a Rustu takhle:
+
+| Model | Splněno | Jedna odpověď |
+|---|---|---|
+| Gemma 4 12B s promýšlením (výchozí) | 10 z 12 | 38 s |
+| Gemma 4 26B A4B s promýšlením | 11 z 12 | 50 s a první načtení přes minutu |
+| Ornith 1.5 9B s promýšlením | 6 z 12 | 21 s |
+| Gemma 4 12B bez promýšlení | 6 z 12 | 8 s |
+| Mellum 2.1 12B bez promýšlení | 5 z 12 | 5 s |
+
+Rozdíl jedné úlohy je v mezích náhody, proto na kód stačí běžný model.
+
 ### Zkouška nanečisto
 
 - Co by model s větou udělal, ukáže bez provedení `cargo run --release -- model`.

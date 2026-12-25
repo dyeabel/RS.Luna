@@ -198,7 +198,7 @@ class MainActivity : Obrazovka() {
                     // Do prvního stavu chodí, co telefon zmeškal. To už se nahlas neříká.
                     var zive = false
                     try {
-                        pres.zpravy(naposledy, { otevrene = it; naHlavnim { odlozOtazku() } }) { zprava ->
+                        pres.zpravy(naposledy, { otevrene = it; naHlavnim { zapisVenku(pres.venku); odlozOtazku() } }) { zprava ->
                             val nahlas = zive
                             if (zprava.optString("typ") == "stav") zive = true
                             naHlavnim { prijmi(zprava, nahlas) }
@@ -544,7 +544,7 @@ class MainActivity : Obrazovka() {
         obsah.addView(kruh, LayoutParams(dp(150), dp(150)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         obsah.addView(nadpis("Luna", 34f).apply { gravity = Gravity.CENTER }, sirka(4))
         obsah.addView(
-            popisek("Mluvte s ní z domácí Wi‑Fi", 16f, barvy.tlumeny).apply { gravity = Gravity.CENTER },
+            popisek("Mluvte s ní z telefonu", 16f, barvy.tlumeny).apply { gravity = Gravity.CENTER },
             sirka(2),
         )
         val postup = sloupec().apply {
@@ -1172,6 +1172,14 @@ class MainActivity : Obrazovka() {
         ticho()
         odlozOtazku()
         posli("/odpovez", JSONObject().put("id", id).put("ano", ano))
+    }
+
+    /** Počítač řekl, na jaké adrese je mimo domov. */
+    private fun zapisVenku(adresa: String) {
+        val pocitac = Pocitac.nacti(volby.pamet) ?: return
+        if (pocitac.venku == adresa) return
+        pocitac.copy(venku = adresa).uloz(volby.pamet)
+        upozorneni.sleduj(znovu = true)
     }
 
     private fun odlozOtazku() {

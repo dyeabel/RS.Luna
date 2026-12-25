@@ -1,7 +1,11 @@
 //! Pohled na obrazovku: co je vidět, co smí vidět Claude a na co se smí kliknout.
 
 use super::*;
-use crate::{matcher::normalize, screen::Element};
+use crate::{
+    labels::{self, Label},
+    matcher::normalize,
+    screen::Element,
+};
 
 /// Co kliknutí podle snímku udělalo.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -128,9 +132,16 @@ impl Tools {
     }
 
     /// Podrobný snímek okna vepředu pro místní model, z počítače neodchází.
-    pub fn shoot_for_local(&self) -> Result<Shot> {
+    pub fn shoot_for_local(&self) -> Result<(Shot, Vec<Label>)> {
         self.device.step_aside()?;
-        self.device.shot(Frame::Fine)
+        let shot = self.device.shot(Frame::Sharp)?;
+        // Bez nápisů se hledá jen podle obrázku.
+        let read = self.device.read(&shot.picture);
+        let read = read.inspect_err(|e| crate::problem!("nápisy na snímku: {e:#}"));
+        let view = self.device.view(false);
+        let elements = view.map(|v| v.elements).unwrap_or_default();
+        let labels = labels::join(read.unwrap_or_default(), &elements, &shot);
+        Ok((shot, labels))
     }
 
     /// Ukáže myší místo, které našel místní model, a řekne, na co se má před kliknutím

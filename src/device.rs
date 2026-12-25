@@ -8,6 +8,7 @@ use crate::{
     closing::Closed,
     day::Weather,
     dialog::{Dialog, Reply},
+    labels::Label,
     screen::{Element, View},
     sight::{Frame, Picture, Shot},
     terminal,
@@ -81,6 +82,8 @@ pub trait Device: Send + Sync {
     fn click(&self, view: &View, index: usize) -> Result<()>;
     fn write(&self, field: Option<(&View, usize)>, text: &str) -> Result<()>;
     fn shot(&self, frame: Frame) -> Result<Shot>;
+    /// Nápisy na snímku.
+    fn read(&self, picture: &Picture) -> Result<Vec<Label>>;
     /// Obrázek ze schránky nebo ze souboru.
     fn picture(&self, file: Option<&str>) -> Result<Picture>;
     /// Prvek okna na místě obrazovky, když tam nějaký pojmenovaný je.
@@ -451,6 +454,10 @@ mod win {
 
         fn shot(&self, frame: Frame) -> Result<Shot> {
             crate::sight::shot(frame)
+        }
+
+        fn read(&self, picture: &Picture) -> Result<Vec<Label>> {
+            Ok(crate::labels::split(&crate::labels::read(picture)?))
         }
 
         fn picture(&self, file: Option<&str>) -> Result<Picture> {

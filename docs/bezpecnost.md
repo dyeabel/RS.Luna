@@ -82,7 +82,8 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
   přičte tomu, kdo mluvil před ním. Luna do svého okna
   klikat ani psát neumí, takže si nic neodsouhlasí sama.
 - **Jen s vaším svolením** dostane obsah okna, terminálu nebo schránky, přílohu z telefonu a výstup příkazu.
-- **Spárovaný telefon** dostane odpovědi a připomínky, šifrovaně a jen v domácí síti.
+- **Spárovaný telefon** dostane odpovědi a připomínky, šifrovaně a jen v domácí síti. Mimo ni
+  až po zapnutí, a jen přes [vaši vlastní VPN](telefon.md#mimo-domov).
   Bez [zapnutí](telefon.md) Luna žádná spojení nepřijímá.
 - **Hlídané okno nebo terminál** čte jen tento počítač a nic z něj neukládá. Diktát ani
   přepisovaný text se do záznamu nedostanou.

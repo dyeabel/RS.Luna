@@ -277,8 +277,14 @@ fn phone(s: &Settings, phones: &Phones) -> Finding {
             "Port nejspíš drží jiný program, v nastavení telefonu zvolte jiný.",
         );
     }
+    let away = s.telefon_mimo_domov && crate::vpn::find().is_none();
     match phones.list().len() {
         0 => off(about, "žádný není spárovaný"),
+        _ if away => bad(
+            about,
+            "doma funguje, ale mimo domov se nepřipojí, VPN na počítači neběží",
+            "Zapněte ji, nebo v Přehledu vypněte „I mimo domov“.",
+        ),
         n => good(
             about,
             format!("spojení je zapnuté, spárovaných telefonů: {n}"),

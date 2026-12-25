@@ -29,7 +29,8 @@ Věta mimo rozhovor se hned zahodí, nikam se neposílá ani neukládá.
 - **Mluvit můžete i s pauzami.** Po delší větě Luna sekundu počká, po nedokončené („najdi mi
   recept na…“) ještě déle. Jasný povel a otázka nečekají: „stačí“ nebo „další písničku“ platí
   po necelé půlvteřině ticha, „otevři Discord“ po půl vteřině. Dobu změníte v nastavení
-  (`pauza_sekund`). Když budete pokračovat, až když přemýšlí, spojí to s předchozí větou.
+  (`pauza_sekund`). O větě přemýšlí už během toho čekání, udělá ale něco, až když je jisté, že
+  jste domluvili. Když budete pokračovat, až když přemýšlí, spojí to s předchozí větou.
 - **Do řeči jí skočit můžete.** Jakmile v rozhovoru promluvíte, zmlkne a poslouchá.
   „Počkej“ nebo „stop“ ji jen umlčí. Když nic nechcete a třeba zakašlete, větu dořekne.
   Se sluchátky to jde vždy. Hlasité reproduktory vás ale přehluší, pak ji přerušíte

@@ -48,6 +48,7 @@ const APP_PROMPT: &str = include_str!("../model/jmeno.txt");
 const MAIL_PROMPT: &str = include_str!("../model/posta.txt");
 const FROM_MAIL_PROMPT: &str = include_str!("../model/z-posty.txt");
 const IMPORTANT_PROMPT: &str = include_str!("../model/dulezite.txt");
+const LABEL_PROMPT: &str = include_str!("../model/napis.txt");
 const ABOUT_PROMPT: &str = include_str!("../model/souvisi.txt");
 const SAME_PROMPT: &str = include_str!("../model/totez.txt");
 const STEPS_PROMPT: &str = include_str!("../model/kroky.txt");
@@ -401,15 +402,27 @@ pub struct Locator {
 }
 
 impl Locator {
-    /// Najde na snímku místo, na které se má kliknout. `None`, když tam není.
+    /// Najde na snímku místo, na které se má kliknout. `None`, když tam není. Nejdřív hledá
+    /// u nápisu, který k tomu patří, pokud se takový našel.
     pub async fn find(
         &self,
         picture: &crate::sight::Picture,
         what: &str,
+        label: Option<(u32, u32)>,
     ) -> Result<Option<(u32, u32)>> {
-        let Some(at) = self.find_in(picture, what).await? else {
+        if let Some(label) = label {
+            let (near, from) = crate::sight::around(picture, label)?;
+            if let Some((x, y)) = self.find_in(&near, what).await? {
+                let zoom = crate::sight::ZOOM;
+                return Ok(Some((from.0 + x / zoom, from.1 + y / zoom)));
+            }
+        }
+        let (whole, scale) = crate::sight::smaller(picture, crate::sight::FINE)?;
+        let Some((x, y)) = self.find_in(&whole, what).await? else {
             return Ok(None);
         };
+        let back = |v: u32, all: u32| ((f64::from(v) * scale) as u32).min(all - 1);
+        let at = (back(x, picture.width), back(y, picture.height));
         // Zblízka je drobná ikona vidět líp. Když ji tam model nenajde, platí první pohled.
         let (near, from) = crate::sight::closer(picture, at)?;
         let again = self.find_in(&near, what).await?;
@@ -841,6 +854,23 @@ impl Router {
             _server: Some(server),
             _card: Some(card),
         })
+    }
+
+    /// Který z nápisů v okně patří k tomu, na co chce uživatel kliknout.
+    pub async fn label(&self, what: &str, labels: &[crate::labels::Label]) -> Option<usize> {
+        if labels.is_empty() {
+            return None;
+        }
+        let mut said = String::from("Nápisy:\n");
+        for (n, label) in (1..).zip(labels) {
+            said += &format!("{n}. {}\n", label.text.replace('\n', " "));
+        }
+        said += &format!("\nKliknout na: {what}");
+        let grammar = r#"root ::= "0" | [1-9] [0-9]? [0-9]?"#;
+        let picked = self.pick_with(LABEL_PROMPT, &said, grammar).await;
+        let picked = picked.inspect_err(|e| crate::problem!("výběr nápisu: {e:#}"));
+        let n: usize = picked.ok()??.trim().parse().ok()?;
+        n.checked_sub(1).filter(|n| *n < labels.len())
     }
 
     /// Rozepíše přání na kliknutí a psaní, která jde udělat jen podle snímku. `None`, když to

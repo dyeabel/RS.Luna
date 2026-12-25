@@ -3,6 +3,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use anyhow::Context;
 use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 
@@ -10,11 +11,13 @@ use crate::{
     brain::{CONFIRM_TIMEOUT, Event},
     guard,
     hands::{self, Hands},
+    labels::{self, Label},
     local::{self, Local},
     matcher::normalize,
     policy::Rule,
     router::{Locator, Move, Router},
     screen::{self, Kind, PAGE_FOR_LOCAL, Part, View},
+    sight::Shot,
     tools::{Action, After, PageKey, Tabs, Target, Tools, Which},
 };
 
@@ -178,16 +181,34 @@ async fn by_sight(
     asked: &str,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
-    let _ = events.send(Event::Working("Hledám to na snímku"));
-    let locator = router.locator().await.map_err(|e| {
-        crate::problem!("model na klikání: {e:#}");
-        LOST
-    })?;
-    follow(&locator, tools, plan, asked, events).await
+    follow(router, None, tools, plan, asked, events).await
+}
+
+/// Místo na snímku. Co je v okně přesně takhle napsané, to se najde hned. Jinak model ukáže
+/// na nejbližší nápis a hledá se kolem něj, a teprve bez nápisu na celém snímku.
+async fn place(
+    router: &Router,
+    locator: &mut Option<Locator>,
+    shot: &Shot,
+    labels: &[Label],
+    what: &str,
+) -> anyhow::Result<Option<(u32, u32)>> {
+    if let Some(label) = labels::exact(labels, what) {
+        return Ok(Some(label.at));
+    }
+    let mut near = None;
+    if locator.is_none() {
+        // Potom už na kartě místo pro oba modely není.
+        near = router.label(what, labels).await.map(|i| labels[i].at);
+        *locator = Some(router.locator().await?);
+    }
+    let locator = locator.as_ref().context("model na klikání není načtený")?;
+    locator.find(&shot.picture, what, near).await
 }
 
 async fn follow(
-    locator: &Locator,
+    router: &Router,
+    mut locator: Option<Locator>,
     tools: &Arc<Tools>,
     plan: &[Move],
     asked: &str,
@@ -218,15 +239,15 @@ async fn follow(
         let shot = tokio::task::spawn_blocking(move || device.shoot_for_local()).await;
         let shot = shot.map_err(|_| LOST)?;
         let found = match &shot {
-            Ok(shot) => locator.find(&shot.picture, what).await,
+            Ok((shot, labels)) => place(router, &mut locator, shot, labels, what).await,
             Err(e) => Err(anyhow::anyhow!("snímek okna: {e:#}")),
         };
         let found = found
             .inspect_err(|e| crate::problem!("hledání na snímku: {e:#}"))
             .ok()
             .flatten();
-        let place = |(x, y)| shot.as_ref().ok()?.place(x, y).ok();
-        let (Some(at), Ok(shot)) = (found.and_then(place), &shot) else {
+        let on_screen = |(x, y)| shot.as_ref().ok()?.0.place(x, y).ok();
+        let (Some(at), Ok((shot, _))) = (found.and_then(on_screen), &shot) else {
             // Co už je hotové, by Claude udělal znovu.
             return match i {
                 0 => Err("na snímku to místní model nevidí"),
@@ -562,8 +583,9 @@ mod tests {
             }
             all
         });
-        let locator = Locator::connected(fake_model_with(places));
-        let done = follow(&locator, &tools, plan, asked, &events).await;
+        let router = Router::connected(Store::in_memory(), fake_model_with(vec![]));
+        let locator = Some(Locator::connected(fake_model_with(places)));
+        let done = follow(&router, locator, &tools, plan, asked, &events).await;
         drop(events);
         let log = fake.0.lock().unwrap().clone();
         let log = log.into_iter().filter(|l| !l.starts_with("shot"));
@@ -597,6 +619,40 @@ mod tests {
         .await;
         assert!(asked[0].contains("potvrzuji"));
         assert_eq!(log.len(), 1, "{log:?}");
+    }
+
+    #[tokio::test]
+    async fn written_name_needs_no_model() {
+        let picture = crate::sight::encode(&[9; 40 * 40 * 4], 40, 40).unwrap().0;
+        let shot = Shot {
+            picture,
+            window: 1,
+            app: "mapy".into(),
+            origin: (0, 0),
+            scale: 1.0,
+        };
+        let label = |text: &str, at| Label {
+            text: text.into(),
+            at,
+        };
+        let labels = [label("Hotel Praha", (10, 12)), label("Uložit", (30, 31))];
+        let router = Router::connected(Store::in_memory(), fake_model_with(vec![]));
+        let mut none = None;
+        let at = place(&router, &mut none, &shot, &labels, "uložit").await;
+        assert_eq!(at.unwrap(), Some((30, 31)));
+        assert!(none.is_none());
+
+        // U nápisu se hledá na dvojnásobně zvětšeném okolí a výsledek se přepočte zpátky.
+        let locator = Locator::connected(fake_model_with(vec![r#"{"x": 500, "y": 250}"#]));
+        let at = locator.find(&shot.picture, "hotel", Some((10, 12))).await;
+        assert_eq!(at.unwrap(), Some((20, 10)));
+
+        // Číslo mimo seznam ani nula nápis nevyberou.
+        let answers = vec!["1", "0", "9"];
+        let router = Router::connected(Store::in_memory(), fake_model_with(answers));
+        assert_eq!(router.label("hotel", &labels).await, Some(0));
+        assert_eq!(router.label("hotel", &labels).await, None);
+        assert_eq!(router.label("hotel", &labels).await, None);
     }
 
     #[tokio::test]

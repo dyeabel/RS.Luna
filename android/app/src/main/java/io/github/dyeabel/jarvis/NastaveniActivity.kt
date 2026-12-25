@@ -219,7 +219,10 @@ class NastaveniActivity : Obrazovka() {
     private fun pocitac(kam: LinearLayout) = sekce(kam, R.drawable.pocitac, "Počítač") {
         val pocitac = Pocitac.nacti(volby.pamet)
         addView(popisek(pocitac?.jmeno?.uppercase().orEmpty().ifEmpty { "Počítač s Lunou" }, 16f, barvy.text), sirka(12))
-        pocitac?.let { addView(popisek("Adresa ${it.adresa}", 13f, barvy.tlumeny)) }
+        pocitac?.let {
+            val venku = it.venku.ifEmpty { "jen doma" }
+            addView(popisek("Adresa ${it.adresa}, mimo domov $venku", 13f, barvy.tlumeny))
+        }
         addView(
             tlacitko("Smazat rozhovor z telefonu", barvy.linka) {
                 dotaz(

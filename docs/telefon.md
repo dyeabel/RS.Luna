@@ -1,7 +1,7 @@
 # Telefon
 
-S Lunou můžete mluvit i z telefonu s Androidem, když jste doma na stejné Wi‑Fi. Aplikace
-je jen ovladač: rozumí, rozhoduje a provádí pořád Luna v počítači, takže musí být zapnutá.
+S Lunou můžete mluvit i z telefonu s Androidem, doma na Wi‑Fi, a s
+[vlastní VPN](#mimo-domov) odkudkoli. Aplikace je jen ovladač: rozumí, rozhoduje a provádí pořád Luna v počítači, takže musí být zapnutá.
 
 ## Spárování
 
@@ -23,6 +23,26 @@ Telefon odeberete na stejné záložce. Přístup ztratí hned.
 - **Wi‑Fi pro hosty** od sebe zařízení často odděluje. Připojte telefon do hlavní sítě.
 - **Počítač dostal jinou adresu.** Aplikace zkusí i jeho jméno. Když to nepomůže, spárujte
   telefon znovu, nebo počítači v routeru přidělte stálou adresu.
+
+## Mimo domov
+
+Luna sama na internetu nečeká. Odjinud se k ní telefon dostane jen přes vaši vlastní šifrovanou
+síť (VPN), do které patří váš počítač a váš telefon.
+
+1. Založte si ji a přihlaste do ní počítač i telefon. Nejmíň práce dá **Tailscale**: má aplikaci
+   pro Windows i v Google Play a nic se nenastavuje v routeru. Luna pozná i WireGuard, ZeroTier
+   a NetBird.
+2. V okně Luny na záložce Přehled zapněte **Telefon → I mimo domov**. Pod přepínačem se ukáže
+   adresa, na kterou se telefon připojí.
+3. Otevřete aplikaci v telefonu jednou ještě doma. Adresu si zapamatuje, znovu se nepáruje.
+   V jejím nastavení dole pak stojí, jakou adresu má mimo domov.
+
+- **Počítač musí být zapnutý** a VPN musí běžet na obou stranách.
+- **Firemní VPN se nepoužije.** Jsou v ní i cizí zařízení.
+- **Telefon spravovaný firmou** může vlastní VPN zakazovat. To změní jen správce.
+- **Nepřipojí se, i když VPN běží?** Windows mohou její síť brát jako veřejnou a spojení blokovat.
+  Pomůže povolit Lunu ve firewallu i pro ten typ sítě, který má VPN.
+- Připomínky si telefon mimo domov obnovuje také, asi po čtvrt hodině.
 
 ## Co telefon umí
 
@@ -125,8 +145,9 @@ Otevřete ho ozubeným kolem vpravo nahoře. Změny platí hned a zůstávají j
 ## Bezpečnost
 
 - Spojení je **vypnuté**, dokud ho nezapnete nebo nespárujete telefon.
-- Přijímá jen adresy z domácí sítě. Přes internet se připojit nedá, k ničemu se neregistruje
-  a nic neposílá dál.
+- Přijímá jen adresy z domácí sítě a po zapnutí **I mimo domov** z vaší vlastní VPN. Přímo
+  z internetu se připojit nedá, k ničemu se neregistruje a nic neposílá dál.
+- I ve VPN platí totéž co doma: šifrování, otisk certifikátu a klíč telefonu.
 - Všechno je šifrované (TLS). Telefon si z QR kódu zapamatuje otisk certifikátu, takže se za
   Lunu nemůže vydávat jiné zařízení.
 - Každý telefon má vlastní klíč. V počítači je z něj jen otisk.
@@ -148,4 +169,6 @@ telefon = true
 telefon_port = 47800
 # Adresa síťové karty, na které Luna telefon čeká. 0.0.0.0 jsou všechny
 telefon_adresa = "0.0.0.0"
+# Pustit telefon k Luně i přes vaši vlastní VPN
+telefon_mimo_domov = false
 ```

@@ -160,6 +160,7 @@ pub struct Settings {
     pub telefon: bool,
     pub telefon_port: u16,
     pub telefon_adresa: Ipv4Addr,
+    pub telefon_mimo_domov: bool,
     pub poznat_hlas: bool,
     pub poznat_hlas_model: String,
     pub pst_sirsi: bool,
@@ -230,6 +231,7 @@ impl Default for Settings {
             telefon: false,
             telefon_port: 47800,
             telefon_adresa: Ipv4Addr::UNSPECIFIED,
+            telefon_mimo_domov: false,
             poznat_hlas: false,
             poznat_hlas_model: String::new(),
             pst_sirsi: false,
@@ -449,6 +451,8 @@ telefon = {}
 telefon_port = {}
 # Adresa síťové karty, na které Luna telefon čeká. 0.0.0.0 jsou všechny
 telefon_adresa = {}
+# Pustit telefon k Luně i přes vaši vlastní VPN (Tailscale, WireGuard, ZeroTier, NetBird)
+telefon_mimo_domov = {}
 
 # Bez oslovení reagovat jen na váš hlas a od cizího nebrat souhlas. Hlas Luně ukážete v okně, záložka Nastavení
 poznat_hlas = {}
@@ -517,6 +521,7 @@ pst_sirsi = {}
             self.telefon,
             self.telefon_port,
             text(&self.telefon_adresa.to_string()),
+            self.telefon_mimo_domov,
             self.poznat_hlas,
             text(&self.poznat_hlas_model),
             self.pst_sirsi,

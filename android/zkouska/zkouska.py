@@ -29,6 +29,8 @@ BALIK = "io.github.dyeabel.jarvis"
 KOD, KLIC, PORT = "cd" * 16, "ef" * 32, 47801
 # Čtyři vteřiny ticha, ať se zkouší i přehrávání.
 ZVUK = struct.pack("<4sI8sIHHIIHH4sI", b"RIFF", 128036, b"WAVEfmt ", 16, 1, 1, 16000, 32000, 2, 16, b"data", 128000) + bytes(128000)
+# Co server řekne o adrese mimo domov. None jako starší Luna.
+venku = None
 prislo, zpravy = queue.Queue(), []
 zmena = threading.Condition()
 cislo = 1000
@@ -134,6 +136,8 @@ class Luna(http.server.BaseHTTPRequestHandler):
             return self.odpovez(404) if neumi_ukoly else self.odpovez(200, json.dumps(ukoly).encode())
         od = int(self.path.split("od=")[1])
         self.send_response(200)
+        if venku is not None:
+            self.send_header("X-Venku", venku)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")
         self.end_headers()
@@ -238,9 +242,9 @@ def spust(*navic):
     adb("shell", "am", "start", "-W", "-n", f"{BALIK}/.MainActivity", *navic)
 
 
-def pozvanka(otisk):
+def pozvanka(otisk, doma="10.0.2.2", mimo=""):
     # V shellu telefonu musí být & v uvozovkách.
-    return f"'jarvis://sparovat?v=1&a=10.0.2.2&n=&p={PORT}&o={otisk}&k={KOD}'"
+    return f"'jarvis://sparovat?v=1&a={doma}&n=&p={PORT}{mimo}&o={otisk}&k={KOD}'"
 
 
 # Klíč je jen pro tenhle běh, do složky projektu nepatří.
@@ -958,7 +962,38 @@ def odebrani():
 
 
 adb("install", "-r", APK)
-CASTI = {"rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "format": format, "plan": planovani, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
+def mimo_domov():
+    """Domácí adresa neodpovídá, k počítači vede jen ta z VPN."""
+    global venku
+    adb("shell", "pm", "clear", BALIK)
+    zpravy.clear()
+    venku = "10.0.2.2"
+    # Adresa z rozsahu pro příklady, nikdy nikomu nepatří.
+    spust("--es", "kod", pozvanka(otisk, "192.0.2.9", "&m=10.0.2.2"))
+    najdi("Připojeno")
+    tukni("Nastavení")
+    najdi("Vzhled")
+    posun(1400)
+    najdi("mimo domov 10.0.2.2")
+    snimek("20-mimo-domov")
+    adb("shell", "input", "keyevent", "BACK")
+    # Po novém spuštění si adresu pamatuje.
+    adb("shell", "am", "force-stop", BALIK)
+    spust()
+    najdi("Připojeno")
+    print("OK mimo domov")
+    # Počítač to vypnul, telefon na adresu zapomene.
+    venku = ""
+    sparuj()
+    tukni("Nastavení")
+    najdi("Vzhled")
+    posun(1400)
+    najdi("mimo domov jen doma")
+    venku = None
+    print("OK jen doma")
+
+
+CASTI = {"venku": mimo_domov, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "format": format, "plan": planovani, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

@@ -28,7 +28,8 @@ Do prohlížeče není potřeba žádný doplněk.
 - **Mapy a plátna** (Figma) čtečka nepopisuje. „Klikni na žlutý trojúhelník“ tam najde na
   snímku [malý místní model](instalace.md#modely-na-dokumenty-skeny-a-obrázky): Luna na místo
   najede myší, zeptá se „Mám kliknout sem?“ a klikne až po „ano“. Trvá to 6 až 9 s a snímek
-  počítač neopustí. Když to nenajde, zeptá se, jestli smí okno ukázat Claudovi.
+  počítač neopustí. Co je v okně napsané přesně tak, jak to řeknete („klikni na Undo History“),
+  najde hned a bez modelu. Když to nenajde, zeptá se, jestli smí okno ukázat Claudovi.
 - **Víc kroků na plátně** („klikni na modrý čtverec a pak na zelený“) zvládne taky místní model.
   Na každé kliknutí se zeptá zvlášť.
 - **Po kliknutí podle snímku** se Luna podívá, jestli se v okně něco změnilo, a když ne, řekne to.

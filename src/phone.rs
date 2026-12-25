@@ -59,6 +59,7 @@ use crate::{
     settings::Store,
     speech::Narrator,
     tools::Tools,
+    vpn,
 };
 
 mod planning;
@@ -75,6 +76,8 @@ const LONGEST_RECORDING: usize = 4 * 1024 * 1024;
 const LONGEST_TEXT: usize = 2000;
 /// Soubory mají v telefonu nejvýš 20 MB, zapsané jako text o třetinu víc.
 const LARGEST_ATTACHMENT: usize = 32 * 1024 * 1024;
+/// Hlavička s adresou počítače ve vlastní VPN uživatele.
+const AWAY: &str = "x-venku";
 /// Telefon chce odkazy a hudbu otevírat sám, i když to uživatel neřekne.
 const OPENS_HERE: &str = "x-otevirat";
 
@@ -579,6 +582,21 @@ fn is_home(ip: Ipv4Addr) -> bool {
     ip.is_private() || ip.is_loopback() || ip.is_link_local()
 }
 
+/// Smí se odtud připojit? `to` je adresa počítače, na kterou spojení přišlo, a `vpn` jeho
+/// adresa ve vlastní síti uživatele. Tou se smí, jen když to zapnul.
+fn is_let_in(from: Ipv4Addr, to: Ipv4Addr, vpn: Option<Ipv4Addr>, away: bool) -> bool {
+    match vpn {
+        Some(vpn) if vpn == to => away && (is_home(from) || vpn::is_shared(from)),
+        _ => is_home(from),
+    }
+}
+
+/// Adresa ve vlastní síti uživatele, když ji telefon smí používat.
+fn away_address(store: &Store) -> Option<Ipv4Addr> {
+    let on = store.get().telefon_mimo_domov;
+    on.then(vpn::find).flatten().map(|card| card.address)
+}
+
 /// Adresa a port, na kterých Luna čeká.
 type Place = (Ipv4Addr, u16);
 type Tasks = [JoinHandle<()>; 2];
@@ -666,7 +684,12 @@ impl Server {
         tls.alpn_protocols = vec![b"http/1.1".to_vec()];
         let address = listener.local_addr()?;
         let (ready, accepted) = mpsc::channel(8);
-        let doorman = tokio::spawn(accept(listener, TlsAcceptor::from(Arc::new(tls)), ready));
+        let doorman = tokio::spawn(accept(
+            listener,
+            TlsAcceptor::from(Arc::new(tls)),
+            ready,
+            self.store.clone(),
+        ));
         let app = self.clone().routes();
         let server = tokio::spawn(async move {
             let _ = axum::serve(Accepted { accepted, address }, app).await;
@@ -711,7 +734,9 @@ impl Server {
         self.store.change(|s| s.telefon = true)?;
         let code = self.phones.start_pairing()?;
         let name = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "jarvis".into());
-        let link = invitation(&name, ip, self.store.get().telefon_port, &cert, &code);
+        let away = away_address(&self.store);
+        let port = self.store.get().telefon_port;
+        let link = invitation(&name, ip, away, port, &cert, &code);
         // Zkouška s virtuálním telefonem okno s kódem nepřečte. V ostrém sestavení tohle není.
         #[cfg(debug_assertions)]
         if let Some(file) = std::env::var_os("LUNA_KOD_DO_SOUBORU") {
@@ -737,18 +762,27 @@ impl Server {
 }
 
 /// Obsah QR kódu. Jméno počítače pomůže, když router později přidělí jinou adresu.
-fn invitation(name: &str, ip: Ipv4Addr, port: u16, cert: &[u8], code: &str) -> String {
+fn invitation(
+    name: &str,
+    ip: Ipv4Addr,
+    away: Option<Ipv4Addr>,
+    port: u16,
+    cert: &[u8],
+    code: &str,
+) -> String {
     let safe = |c: &char| c.is_ascii_alphanumeric() || *c == '-';
     let name: String = name.chars().filter(safe).collect::<String>().to_lowercase();
     let print = digest(cert);
-    format!("jarvis://sparovat?v=1&a={ip}&n={name}&p={port}&o={print}&k={code}")
+    let away = away.map(|ip| format!("&m={ip}")).unwrap_or_default();
+    format!("jarvis://sparovat?v=1&a={ip}&n={name}&p={port}{away}&o={print}&k={code}")
 }
 
-/// Přijímá spojení jen z domácí sítě. Každé se domlouvá zvlášť, takže pomalé nezdrží ostatní.
+/// Přijímá spojení jen z domácí sítě a z vlastní VPN uživatele. Každé se domlouvá zvlášť, takže pomalé nezdrží ostatní.
 async fn accept(
     listener: TcpListener,
     tls: TlsAcceptor,
     ready: mpsc::Sender<(TlsStream<TcpStream>, SocketAddr)>,
+    store: Store,
 ) {
     let waiting = Arc::new(tokio::sync::Semaphore::new(32));
     loop {
@@ -756,7 +790,12 @@ async fn accept(
             tokio::time::sleep(Duration::from_millis(100)).await;
             continue;
         };
-        if !matches!(from.ip(), IpAddr::V4(ip) if is_home(ip)) {
+        let (IpAddr::V4(ip), Ok(SocketAddr::V4(to))) = (from.ip(), stream.local_addr()) else {
+            continue;
+        };
+        let known = is_home(ip) || vpn::is_shared(ip);
+        let vpn = known.then(vpn::find).flatten().map(|card| card.address);
+        if !is_let_in(ip, *to.ip(), vpn, store.get().telefon_mimo_domov) {
             continue;
         }
         let Ok(place) = Arc::clone(&waiting).try_acquire_owned() else {
@@ -878,12 +917,17 @@ impl futures_core::Stream for Messages {
     }
 }
 
+/// V hlavičce jde i adresa pro cesty mimo domov, ať se telefon nemusí párovat znovu. Prázdná
+/// znamená, že tudy se k Luně nedostane.
 async fn messages(
     Paired(line): Paired,
+    Shared(server): Shared<Server>,
     Query(after): Query<After>,
-) -> Sse<impl futures_core::Stream<Item = Result<Sent, axum::Error>>> {
-    Sse::new(Messages(line.follow(after.od)))
-        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+) -> Response {
+    let away = away_address(&server.store).map(|ip| ip.to_string());
+    let sent = Sse::new(Messages(line.follow(after.od)))
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)));
+    ([(AWAY, away.unwrap_or_default())], sent).into_response()
 }
 
 /// Plán připomínek pro telefon, který se probudil jen na chvíli a zprávy nečeká.
@@ -1193,6 +1237,19 @@ pub mod tests {
         }
     }
 
+    #[test]
+    fn own_vpn_is_let_in_only_when_allowed() {
+        let ip = |text: &str| text.parse::<Ipv4Addr>().unwrap();
+        let (home, mine) = (ip("192.168.1.5"), ip("100.101.7.8"));
+        let away = |from: &str, to, on| is_let_in(ip(from), to, Some(mine), on);
+        assert!(away("100.90.1.2", mine, true) && !away("100.90.1.2", mine, false));
+        // Stejný rozsah používají i mobilní operátoři, odjinud než z VPN se proto nebere.
+        assert!(!away("100.90.1.2", home, true) && !away("8.8.8.8", mine, true));
+        assert!(away("192.168.1.9", home, false) && !away("10.8.0.3", mine, false));
+        assert!(!is_let_in(ip("100.90.1.2"), mine, None, true));
+        assert!(is_let_in(ip("192.168.1.9"), home, None, false));
+    }
+
     #[tokio::test]
     async fn phone_gets_what_it_missed() {
         let line = Line::new("a");
@@ -1389,12 +1446,16 @@ pub mod tests {
         let link = invitation(
             "PC-Doma_1",
             Ipv4Addr::new(192, 168, 1, 5),
+            None,
             47800,
             b"x",
             "abc",
         );
         assert!(link.starts_with("jarvis://sparovat?v=1&a=192.168.1.5&n=pc-doma1&p=47800&o="));
         assert!(link.ends_with("&k=abc"));
+        let away = Some(Ipv4Addr::new(100, 101, 7, 8));
+        let away = invitation("pc", Ipv4Addr::LOCALHOST, away, 1, b"x", "abc");
+        assert!(away.contains("&p=1&m=100.101.7.8&o="), "{away}");
         assert!(qrcode::QrCode::new(link).is_ok());
     }
 }

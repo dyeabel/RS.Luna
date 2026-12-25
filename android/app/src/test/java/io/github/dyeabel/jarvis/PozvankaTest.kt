@@ -17,6 +17,14 @@ class PozvankaTest {
         assertEquals(Pozvanka("192.168.1.5", "pc-doma", 47800, otisk, kod), Pozvanka.precti(dobra))
 
     @Test
+    fun precteAdresuMimoDomov() {
+        val kod = Pozvanka.precti(dobra.replace("&o=", "&m=100.101.7.8&o="))
+        assertEquals("100.101.7.8", kod?.venku)
+        assertNull(Pozvanka.precti(dobra.replace("&o=", "&m=zly.example.com&o=")))
+        assertTrue(Pozvanka.jeVenku("") && !Pozvanka.jeVenku("a/b"))
+    }
+
+    @Test
     fun ciziKodyOdmitne() {
         for (kod in listOf(
             "",

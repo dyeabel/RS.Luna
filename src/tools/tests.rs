@@ -204,6 +204,9 @@ impl Device for Fake {
         let field = field.map_or("", |(v, i)| v.elements[i].name.as_str());
         self.log(format!("write {field}: {text}"))
     }
+    fn read(&self, _: &Picture) -> Result<Vec<crate::labels::Label>> {
+        Ok(Vec::new())
+    }
     fn shot(&self, frame: Frame) -> Result<Shot> {
         self.log(format!("shot {frame:?}"))?;
         Ok(Shot {

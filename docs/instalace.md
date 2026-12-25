@@ -104,9 +104,13 @@ složitých programů (Blender, Photoshop, AutoCAD…) a k 20 věcem, které na 
 
 | Model | Mapa a plátno | Složité programy | Správně odmítl |
 |---|---|---|---|
-| Deixis 4B, druhý pohled zblízka | 19 z 23 | 22 z 40 | 12 z 20 |
+| **Luna:** Deixis 4B podle nápisů v okně | 21 z 23 | 25 z 40 | 13 z 20 |
+| Deixis 4B samotný, druhý pohled zblízka | 19 z 23 | 22 z 40 | 12 z 20 |
 | Holo 3.1 4B, jeden pohled | 19 z 23 | 18 z 40 | 5 z 20 |
 | Gemma 4 12B, podrobný obrázek | 17 z 23 | 5 z 40 | 20 z 20, ale 11 s na otázku |
+
+Nápisy na snímku přečtou Windows samy, v počítači. Model pak hledá v okolí toho, který k povelu
+patří.
 
 Plete se tedy dost na to, aby se před kliknutím pokaždé zeptala.
 

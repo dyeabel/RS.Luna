@@ -1261,6 +1261,15 @@ impl App {
                     if toggle(ui, &mut on, "Spojení v domácí síti", "") {
                         self.report(self.parts.store.change(|s| s.telefon = on));
                     }
+                    let mut away = s.telefon_mimo_domov;
+                    let hint = match (away, crate::vpn::seen()) {
+                        (false, _) => "Přes vaši vlastní VPN. Jak ji založit, je v návodu k telefonu.".into(),
+                        (true, Some(card)) => format!("Telefon se připojí na {}.", card.address),
+                        (true, None) => "Na počítači teď žádná vlastní VPN neběží.".to_string(),
+                    };
+                    if toggle(ui, &mut away, "I mimo domov", &hint) {
+                        self.report(self.parts.store.change(|s| s.telefon_mimo_domov = away));
+                    }
                     for (id, name) in self.parts.phone.phones.list() {
                         row(ui, &name, "", |ui| {
                             if ui.button("Odebrat").clicked() {

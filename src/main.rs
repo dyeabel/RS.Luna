@@ -334,15 +334,14 @@ fn main() -> Result<()> {
                         println!("{line}\t{:.1?}\t{plan:?}", start.elapsed());
                         continue;
                     }
-                    // „klik: C:\\okno.png | co“ ukáže, kam by se podle snímku kliklo.
-                    if let Some((file, what)) = line
-                        .strip_prefix("klik: ")
-                        .and_then(|l| l.split_once(" | "))
-                    {
-                        let start = std::time::Instant::now();
-                        let picture = luna::sight::open(&std::fs::read(file)?)?;
-                        let at = router.locator().await?.find(&picture, what).await?;
-                        println!("{line}\t{:.1?}\t{at:?}", start.elapsed());
+                    // „klik: C:\\okno.png | co“ ukáže, kam by se podle snímku kliklo. Místo toho může
+                    // být soubor s takovými řádky, modely se pak vystřídají jen jednou.
+                    if let Some(task) = line.strip_prefix("klik: ") {
+                        let tasks = match task.contains(" | ") {
+                            true => task.to_string(),
+                            false => std::fs::read_to_string(task)?,
+                        };
+                        try_clicks(&router, &tasks).await?;
                         continue;
                     }
                     // „preloz: povel | text“ přeloží modelem na překlady.
@@ -709,4 +708,35 @@ fn assistant(args: Assist) -> Result<()> {
         luna::duck::lift();
         done
     })
+}
+
+/// Ukáže, kam by se na snímcích kliklo a podle kterého nápisu.
+async fn try_clicks(router: &Router, tasks: &str) -> Result<()> {
+    let mut ready = Vec::new();
+    for (file, what) in tasks.lines().filter_map(|l| l.split_once(" | ")) {
+        let start = std::time::Instant::now();
+        let picture = luna::sight::open(&std::fs::read(file)?)?;
+        let labels = luna::labels::split(&luna::labels::read(&picture)?);
+        let exact = luna::labels::exact(&labels, what).cloned();
+        let near = match exact {
+            Some(_) => None,
+            None => router.label(what, &labels).await.map(|i| labels[i].clone()),
+        };
+        ready.push((file, what, picture, exact, near, start.elapsed()));
+    }
+    let locator = router.locator().await?;
+    for (file, what, picture, exact, near, before) in ready {
+        let start = std::time::Instant::now();
+        let at = match &exact {
+            Some(label) => Some(label.at),
+            None => {
+                locator
+                    .find(&picture, what, near.as_ref().map(|l| l.at))
+                    .await?
+            }
+        };
+        let (label, took) = (exact.or(near).map(|l| l.text), before + start.elapsed());
+        println!("{file} | {what}\t{took:.1?}\t{at:?}\t{label:?}");
+    }
+    Ok(())
 }

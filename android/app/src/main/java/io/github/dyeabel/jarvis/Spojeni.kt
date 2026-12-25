@@ -24,6 +24,8 @@ data class Pocitac(
     val port: Int,
     val otisk: String,
     val klic: String,
+    /** Adresa ve vlastní VPN. Prázdná, když se k počítači mimo domov nedá. */
+    val venku: String = "",
 ) {
     fun uloz(kam: SharedPreferences) = kam.edit()
         .putString("adresa", adresa)
@@ -31,6 +33,7 @@ data class Pocitac(
         .putInt("port", port)
         .putString("otisk", otisk)
         .putString("klic", klic)
+        .putString("venku", venku)
         .apply()
 
     companion object {
@@ -44,6 +47,7 @@ data class Pocitac(
                 odkud.getInt("port", 0),
                 odkud.getString("otisk", null) ?: return null,
                 klic,
+                odkud.getString("venku", null).orEmpty(),
             )
         }
     }
@@ -51,9 +55,15 @@ data class Pocitac(
 
 /** Šifrované volání Luny. Všechno tu blokuje, volá se mimo hlavní vlákno. */
 class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boolean = { false }) {
-    /** Adresa z QR kódu, a když ji router změnil, jméno počítače v síti. */
-    private val adresy = buildList {
+    /** Adresa ve vlastní VPN, jak ji počítač řekl naposledy. */
+    @Volatile
+    var venku = pocitac.venku
+        private set
+
+    /** Adresa z QR kódu, adresa mimo domov, a když ji router změnil, jméno počítače v síti. */
+    private val adresy get() = buildList {
         add(pocitac.adresa)
+        if (venku.isNotEmpty()) add(venku)
         if (pocitac.jmeno.isNotEmpty()) {
             add("${pocitac.jmeno}.local")
             add(pocitac.jmeno)
@@ -61,7 +71,7 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
     }
 
     @Volatile
-    private var funguje = adresy.first()
+    private var funguje = pocitac.adresa
 
     private val tls = SSLContext.getInstance("TLS").apply {
         init(null, arrayOf(JenLuna(pocitac.otisk)), null)
@@ -167,6 +177,8 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
     /** Čte zprávy, dokud se spojení nepřeruší. Luna se ozve aspoň každých 15 sekund. */
     fun zpravy(od: Long, pripojeno: (HttpURLConnection) -> Unit, zprava: (JSONObject) -> Unit) {
         val spojeni = zavolej("/zpravy?od=$od", cekat = 40_000)
+        // Starší Luna hlavičku neposílá, pak zůstane, co telefon ví.
+        spojeni.getHeaderField("X-Venku")?.takeIf(Pozvanka::jeVenku)?.let { venku = it }
         pripojeno(spojeni)
         try {
             spojeni.inputStream.bufferedReader().useLines { radky ->
@@ -181,7 +193,7 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
     companion object {
         fun sparuj(pozvanka: Pozvanka): Pocitac {
             val nesparovany =
-                Pocitac(pozvanka.adresa, pozvanka.jmeno, pozvanka.port, pozvanka.otisk, "")
+                Pocitac(pozvanka.adresa, pozvanka.jmeno, pozvanka.port, pozvanka.otisk, "", pozvanka.venku)
             val zadost = JSONObject().put("kod", pozvanka.kod).put("jmeno", Build.MODEL)
             val klic = Spojeni(nesparovany).posli("/sparovat", zadost).getString("klic")
             return nesparovany.copy(klic = klic)

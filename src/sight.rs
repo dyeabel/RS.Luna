@@ -15,6 +15,9 @@ pub const LONGEST: u32 = 1568;
 pub const FINE: u32 = 2560;
 /// Jakou část strany okna ukáže pohled zblízka.
 const CLOSER: f64 = 2.5;
+/// Jak velké okolí nápisu se prohlédne a kolikrát se zvětší.
+const AROUND: (u32, u32) = (900, 600);
+pub const ZOOM: u32 = 2;
 
 /// Odkud obrázek vzít.
 #[derive(Debug, Clone, PartialEq)]
@@ -70,6 +73,16 @@ impl Shot {
         let at = |v: u32, origin: i32| origin + ((f64::from(v) + 0.5) * self.scale) as i32;
         Ok((at(x, self.origin.0), at(y, self.origin.1)))
     }
+
+    /// Bod snímku podle místa na obrazovce. `None`, když je mimo něj.
+    pub fn find(&self, (x, y): (i32, i32)) -> Option<(u32, u32)> {
+        let at = |v: i32, origin: i32, size: u32| {
+            let v = u32::try_from(v.checked_sub(origin)?).ok()?;
+            Some((f64::from(v) / self.scale) as u32).filter(|v| *v < size)
+        };
+        let (width, height) = (self.picture.width, self.picture.height);
+        Some((at(x, self.origin.0, width)?, at(y, self.origin.1, height)?))
+    }
 }
 
 /// Co přesně se má vyfotit.
@@ -77,8 +90,10 @@ impl Shot {
 pub enum Frame {
     Screen,
     Window,
-    /// Okno podrobně, na hledání místa ke kliknutí.
+    /// Okno podrobně, na porovnání před kliknutím a po něm.
     Fine,
+    /// Okno bod po bodu, na hledání místa ke kliknutí.
+    Sharp,
     /// Jen to, co smí vidět Claude: z prohlížeče stránka a nikdy jiné okno přes ni.
     ForClaude,
 }
@@ -151,6 +166,47 @@ pub fn changed(before: &Picture, after: &Picture) -> Result<usize> {
         .zip(after.data().as_chunks::<4>().0)
         .filter(|&(a, b)| differs((a, b)))
         .count())
+}
+
+/// Obrázek zmenšený tak, aby se delší strana vešla do `longest`, a kolikrát se zmenšil.
+pub fn smaller(picture: &Picture, longest: u32) -> Result<(Picture, f64)> {
+    if picture.width.max(picture.height) <= longest {
+        return Ok((picture.clone(), 1.0));
+    }
+    // Windows zmenšují hladčeji, na hrubším snímku drobné ikony zanikaly.
+    #[cfg(windows)]
+    let small = win::decode_to(&picture.png, longest)?;
+    #[cfg(not(windows))]
+    let small = {
+        let map = Pixmap::decode_png(&picture.png)?;
+        encode_to(map.data(), map.width(), map.height(), longest)?.0
+    };
+    let scale = f64::from(picture.width) / f64::from(small.width);
+    Ok((small, scale))
+}
+
+/// Dvakrát zvětšené okolí nápisu a kde jeho levý horní roh v obrázku leží.
+pub fn around(picture: &Picture, (x, y): (u32, u32)) -> Result<(Picture, (u32, u32))> {
+    let map = Pixmap::decode_png(&picture.png)?;
+    let (width, height) = (map.width().min(AROUND.0), map.height().min(AROUND.1));
+    let from = |v: u32, size: u32, all: u32| v.saturating_sub(size / 2).min(all - size);
+    let (left, top) = (from(x, width, map.width()), from(y, height, map.height()));
+    let mut large = Pixmap::new(width * ZOOM, height * ZOOM)
+        .ok_or_else(|| anyhow::anyhow!("obrázek je prázdný"))?;
+    let paint = tiny_skia::PixmapPaint {
+        quality: tiny_skia::FilterQuality::Bicubic,
+        ..Default::default()
+    };
+    let zoom = ZOOM as f32;
+    let place = tiny_skia::Transform::from_translate(-(left as f32), -(top as f32));
+    let place = place.post_scale(zoom, zoom);
+    large.draw_pixmap(0, 0, map.as_ref(), &paint, place, None);
+    let picture = Picture {
+        png: large.encode_png()?,
+        width: large.width(),
+        height: large.height(),
+    };
+    Ok((picture, (left, top)))
 }
 
 /// Okolí místa zblízka a kde jeho levý horní roh v obrázku leží.
@@ -461,7 +517,11 @@ mod win {
         let claude = frame == Frame::ForClaude;
         crate::screen::check_app(&app, claude)?;
         let area = area_of(window)?;
-        let longest = if frame == Frame::Fine { FINE } else { LONGEST };
+        let longest = match frame {
+            Frame::Fine => FINE,
+            Frame::Sharp => u32::MAX,
+            _ => LONGEST,
+        };
         let shot = shoot(area, window, app, longest)?;
         if claude {
             // Přes okno může ležet oznámení nebo jiné okno, které uživatel ukázat nechtěl.
@@ -621,6 +681,10 @@ mod win {
 
     /// Otevře obrázek v kterémkoli formátu, který Windows umí.
     pub fn decode(file: &[u8]) -> Result<Picture> {
+        decode_to(file, LONGEST)
+    }
+
+    pub fn decode_to(file: &[u8], longest: u32) -> Result<Picture> {
         // SAFETY: běžná příprava COM na tomto vlákně.
         let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
         let stream = InMemoryRandomAccessStream::new()?;
@@ -633,7 +697,7 @@ mod win {
             .join()
             .context("tenhle obrázek otevřít neumím")?;
         let (width, height) = (decoder.PixelWidth()?, decoder.PixelHeight()?);
-        let scale = (f64::from(width.max(height)) / f64::from(LONGEST)).max(1.0);
+        let scale = (f64::from(width.max(height)) / f64::from(longest)).max(1.0);
         let small = |v: u32| ((f64::from(v) / scale) as u32).max(1);
         let transform = BitmapTransform::new()?;
         transform.SetScaledWidth(small(width))?;
@@ -654,7 +718,7 @@ mod win {
         if decoder.OrientedPixelWidth()? != width {
             (w, h) = (h, w);
         }
-        Ok(encode(&data, w, h)?.0)
+        Ok(encode_to(&data, w, h, longest)?.0)
     }
 }
 

@@ -7,7 +7,7 @@ use crate::{
     clock::{DAY, Now},
     db::Db,
     matcher::normalize,
-    shelf::Shelf,
+    shelf::{Shelf, new_id},
     tasks::{Filter, Hit, Task, Tasks, pick, read, today},
     tracking::{Range, Tracking, spoken_length},
     undo::Change,
@@ -111,7 +111,7 @@ impl Projects {
             if list.len() < MAX && !list.iter().any(|p| normalize(&p.nazev) == normalize(name)) {
                 list.push(Project {
                     nazev: name.to_string(),
-                    od: now.stamp(),
+                    od: new_id(now.stamp(), list.iter().map(|p| p.od)),
                     termin: None,
                     hotovo: None,
                 });
@@ -179,10 +179,9 @@ impl Projects {
             if same {
                 return Ok(format!("Projekt „{}“ už máte.", said.text));
             }
-            let last = list.iter().map(|p| p.od).max().unwrap_or(i64::MIN);
             list.push(Project {
                 nazev: said.text.clone(),
-                od: now.stamp().max(last.saturating_add(1)),
+                od: new_id(now.stamp(), list.iter().map(|p| p.od)),
                 termin: said.due,
                 hotovo: None,
             });

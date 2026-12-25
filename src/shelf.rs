@@ -7,6 +7,11 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{db::Db, undo::Change};
 
+/// Číslo nové položky: čas zápisu, ale nikdy stejné jako u jiné.
+pub fn new_id(now: i64, used: impl Iterator<Item = i64>) -> i64 {
+    used.max().map_or(now, |last| now.max(last + 1))
+}
+
 pub struct Shelf<T> {
     db: Db,
     name: &'static str,

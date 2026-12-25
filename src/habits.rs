@@ -7,7 +7,7 @@ use crate::{
     clock::Now,
     db::Db,
     matcher::normalize,
-    shelf::Shelf,
+    shelf::{Shelf, new_id},
     tasks::{Hit, pick, today},
     undo::Change,
 };
@@ -233,7 +233,7 @@ impl Habits {
             }
             let habit = Habit {
                 nazev: name,
-                od: now.stamp(),
+                od: new_id(now.stamp(), list.iter().map(|h| h.od)),
                 tydne,
                 dny: Vec::new(),
             };
@@ -372,6 +372,8 @@ mod tests {
         habits
             .ask(&Ask::New("běhat 2x týdně".into()), start)
             .unwrap();
+        // Ve stejné vteřině, a přesto se dají rozlišit.
+        assert_ne!(habits.all()[0].od, habits.all()[1].od);
         let run = |day| habits.ask(&Ask::Mark("běhat".into()), on(day)).unwrap();
         assert!(run(0).contains("Tento týden ještě 1×"));
         assert!(run(3).contains("1 týden v řadě"));

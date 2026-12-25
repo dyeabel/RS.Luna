@@ -102,7 +102,7 @@ impl Tools {
     }
 
     /// Projekt, který uživatel u úkolu jmenoval, dostane i svůj přehled.
-    fn know_project(&self, text: &str) -> Result<()> {
+    pub fn know_project(&self, text: &str) -> Result<()> {
         let now = Now::local();
         match crate::tasks::read(&format!("-, {text}"), now).project {
             Some(name) => self.projects.ensure(&name, now),
@@ -128,7 +128,23 @@ impl Tools {
         }
     }
 
-    pub(super) fn perform(&self, action: &Action) -> Result<String> {
+    /// Příloha úkolu. Program se takhle spustit nedá.
+    pub fn open_attachment(&self, path: &str) -> Result<()> {
+        ensure!(std::path::Path::new(path).is_file(), "soubor už tam není");
+        self.device.open_place(path)
+    }
+
+    /// Změna z okna. Jde vrátit jako povel, v anonymním režimu se neprovede.
+    pub fn by_hand<R>(&self, work: impl FnOnce(&Self) -> Result<R>) -> Result<R> {
+        ensure!(!self.db.is_anonymous(), "{NOT_SAVED}");
+        self.undo.begin();
+        let before = self.before(&Action::SpeakTasks);
+        let done = work(self)?;
+        self.noticed(before);
+        Ok(done)
+    }
+
+    pub(crate) fn perform(&self, action: &Action) -> Result<String> {
         Ok(match action {
             Action::Remember(..)
             | Action::Note(_)

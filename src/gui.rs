@@ -2,6 +2,8 @@
 //!
 //! Vznikne až při prvním otevření. Křížek ho jen schová, Luna běží dál.
 
+mod planning;
+
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -62,6 +64,7 @@ pub enum Tab {
     Settings,
     Memory,
     Overview,
+    Plan,
 }
 
 /// Části programu, které okno ukazuje a ovládá.
@@ -92,6 +95,8 @@ struct Shared {
     wanted: Mutex<Option<Tab>>,
     ctx: Mutex<Option<egui::Context>>,
     started: Mutex<bool>,
+    #[cfg(test)]
+    view: Mutex<Option<planning::View>>,
     /// Při zkoušce okno nebere klávesnici.
     #[cfg(test)]
     quiet: bool,
@@ -265,6 +270,7 @@ struct App {
     /// Je vidět záchranný klíč?
     key_shown: bool,
     told_hidden: bool,
+    plan: planning::Plan,
 }
 
 impl App {
@@ -274,6 +280,7 @@ impl App {
             parts,
             shared,
             tab: Tab::Talk,
+            plan: planning::Plan::default(),
             text: String::new(),
             typed: Vec::new(),
             recalled: 0,
@@ -338,6 +345,7 @@ impl App {
         ui.add_space(12.0);
         for (tab, icon, name) in [
             (Tab::Talk, icons::TALK, "Rozhovor"),
+            (Tab::Plan, icons::PLAN, "Plán"),
             (Tab::Settings, icons::SETTINGS, "Nastavení"),
             (Tab::Memory, icons::MEMORY, "Paměť"),
             (Tab::Overview, icons::OVERVIEW, "Přehled"),
@@ -1229,6 +1237,15 @@ impl eframe::App for App {
                 Tab::Settings => self.settings(ui),
                 Tab::Memory => self.memory(ui),
                 Tab::Overview => self.overview(ui),
+                Tab::Plan => {
+                    #[cfg(test)]
+                    if let Some(view) = self.shared.view.lock().unwrap().take() {
+                        self.plan.view = view;
+                        let first = self.parts.tools.tasks.all().first().map(|t| t.od);
+                        self.plan.open = first;
+                    }
+                    self.planning(ui)
+                }
             });
     }
 }
@@ -1903,6 +1920,7 @@ pub mod tests {
         };
         parts.tools.db.save(reflection::REPORTS, &[lesson]).unwrap();
         parts.spending.add(4.2);
+        planning::sample(&parts.tools);
         for (kdo, mysleni) in [
             (Who::Pevne, 5),
             (Who::Pevne, 9),
@@ -1961,9 +1979,19 @@ pub mod tests {
                 (Tab::Settings, "nastaveni"),
                 (Tab::Memory, "pamet"),
                 (Tab::Overview, "prehled"),
+                (Tab::Plan, "plan"),
             ] {
                 *remote.wanted.lock().unwrap() = Some(tab);
                 ctx.request_repaint();
+                shot(name);
+            }
+            for (view, name) in [
+                (planning::View::Tasks, "uprava"),
+                (planning::View::Habits, "navyky"),
+                (planning::View::Projects, "projekty"),
+                (planning::View::Time, "cas"),
+            ] {
+                *remote.view.lock().unwrap() = Some(view);
                 shot(name);
             }
             // Naučená slova po dokončeném doladění.

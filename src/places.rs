@@ -59,6 +59,11 @@ pub fn is_safe_file(path: &str) -> bool {
         .is_some_and(|e| SAFE.contains(&e.to_string_lossy().to_lowercase().as_str()))
 }
 
+pub fn is_picture(path: &str) -> bool {
+    let end = path.rsplit('.').next().unwrap_or_default().to_lowercase();
+    ["jpg", "jpeg", "png", "gif", "webp", "heic", "bmp"].contains(&end.as_str())
+}
+
 /// Jméno, které v žádné složce nic nepřepíše ani neodkáže jinam.
 pub fn file_name(name: &str) -> String {
     let last = name.rsplit(['/', '\\']).next().unwrap_or_default();

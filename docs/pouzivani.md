@@ -145,7 +145,10 @@ Mluvte, jak jste zvyklí. Luna bere hovorovou češtinu, anglické povely i jeji
 | pohled | „co vidíš?“, „co je to za chybu?“, „co je na tom obrázku?“ |
 | terminál | „spusť v terminálu git status“, „co je to za chybu v terminálu?“, „zastav to v terminálu“ |
 | den | „co mě dnes čeká“, „jaké bude počasí“, „kdo má zítra svátek“ |
-| úkoly | „přidej úkol zavolat účetní“, „jaké mám úkoly“, „odškrtni účetní“ |
+| úkoly | „přidej důležitý úkol zavolat účetní do pátku“, „jaké mám pracovní úkoly“, „odškrtni účetní“ |
+| návyky | „přidej návyk běhat třikrát týdně“, „splnil jsem návyk běhat“, „jak jsem na tom s návyky“ |
+| projekty | „založ projekt Nový web do konce března“, „jak je na tom projekt Nový web“ |
+| měření času | „začni měřit čas na faktury“, „přestaň měřit“, „kolik času jsem dnes strávil na fakturách“ |
 | povaha | „buď vtipnější“, „mluv stručně“, „mluv normálně“, „oslovuj mě šéfe“ |
 | časovač | „kolik zbývá“, „zruš časovač“ |
 | hlídání | „řekni mi, až doběhne sestavení“, „co hlídáš?“, „přestaň hlídat“ |
@@ -162,13 +165,37 @@ Poznámky jsou v `data/poznamky.txt`.
 S Claudem navíc delší rozhovor, hledání na webu, otevření stránky a příkazy
 PowerShellu.
 
+### Úkoly, návyky, projekty a čas
+
+Všechno je pohromadě v okně na záložce **Plán** a jde to i říct.
+
+- **Vlastnosti úkolu** řekněte rovnou ve větě nebo je napište za čárky: „poslat výkaz každý pátek,
+  důležité, kategorie práce, projekt Web“. Termín může být i „do středy“ nebo „do konce měsíce“.
+- **Kategorii** (práce, osobní, domácnost, finance, zdraví, nákupy) pozná Luna sama. Když ji
+  změníte, zařadí podle toho i další podobné úkoly.
+- **Barvy:** proužek vlevo je priorita (červená důležité, modrá běžné, šedá nespěchá), tečka je
+  kategorie. Název stojí vždy vedle.
+- **Změny:** „nastav úkolu účetní vysokou prioritu“, „odlož úkol účetní na zítra“, „přiřaď úkol
+  účetní k projektu Web“, „smaž úkol účetní“. V okně na úkol klikněte.
+- **Přílohy:** „přilož fakturu k úkolu účetní“, nebo klikněte na úkol a přetáhněte do okna soubor.
+  Ukládá se jen odkaz, soubor zůstane, kde je.
+- **Opakovaný úkol** se po odškrtnutí posune na další termín. Umí proměnné `{datum}`, `{den}`,
+  `{týden}`, `{měsíc}`, `{minulý měsíc}`, `{rok}` a `{pořadí}`. Slova „za minulý měsíc“ se doplní
+  sama a „vynést koš střídavě Petr, Jana a Eva“ se střídá.
+- **Filtry:** „úkoly po termínu“, „důležité úkoly na dnes“, „úkoly k projektu Web“, „opakované
+  úkoly s přílohou“.
+- **Návyky** počítají, kolik dnů nebo týdnů v řadě vydržíte, a dávají za to odznaky. Zapomenutý den
+  doplníte kliknutím do kalendáře.
+- **Projekt** ukazuje, kolik úkolů je hotovo, kolik zbývá do termínu a kolik zabral času. Čas se
+  počítá z měření se stejným názvem.
+
 ### „Vrať to zpátky“
 
 Vrátí poslední povel, dalším „vrať to“ jdete o krok dál. Luna si pamatuje deset povelů
 z poslední hodiny, jen do vypnutí nebo nové konverzace.
 
 - **Vrátí** hlasitost, posunuté okno, zavřenou aplikaci (znovu ji otevře), otevřenou aplikaci,
-  úkol, připomínku, časovač, rutinu, poznámku, zapamatovanou věc, naučený povel a změnu města,
+  úkol, návyk, projekt, měření času, připomínku, časovač, rutinu, poznámku, zapamatovanou věc, naučený povel a změnu města,
   povahy nebo oslovení.
 - **Nevrátí** třeba kliknutí, napsaný text, příkaz v terminálu nebo smazaný záznam. Řekne to
   hned a proč, a nic staršího místo toho nevrátí.

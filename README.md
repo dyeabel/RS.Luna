@@ -16,6 +16,7 @@ počítač**, Claude pomáhá jen s tím, na co místní model nestačí.
 | **Texty** | „přepiš to slušněji“ · „oprav, co jsem napsal“ · „budu diktovat“ |
 | **Hlídání** | „řekni mi, až doběhne sestavení“ · „ozvi se, až se to stáhne“ |
 | **Den** | „co mě dnes čeká?“ · „zítra v osm mi připomeň zubaře“ · „přidej úkol zavolat účetní“ |
+| **Plán** | „přidej důležitý úkol poslat nabídku do pátku“ · „začni měřit čas na faktury“ · „jak jsem na tom s návyky?“ |
 | **Rutiny** | „každý všední den v osm mi řekni počasí a úkoly“ |
 | **Paměť** | „zapamatuj si, že…“ · „co jsme včera řešili?“ · „zapni anonymní režim“ |
 | **Hry** | „zapni senzor X“ stiskne ve hře správnou klávesu |

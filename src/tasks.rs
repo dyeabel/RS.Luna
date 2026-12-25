@@ -11,7 +11,7 @@ use crate::{
     clock::{DAY, Now},
     db::Db,
     matcher::{normalize, word_similarity},
-    shelf::Shelf,
+    shelf::{Shelf, new_id},
     undo::Change,
 };
 
@@ -215,14 +215,13 @@ impl Tasks {
             {
                 return Ok(format!("Úkol „{}“ už máte.", same.title()));
             }
-            let last = list.iter().map(|t| t.od).max().unwrap_or(i64::MIN);
             let task = Task {
                 kategorie: said
                     .category
                     .unwrap_or_else(|| Category::guess(&said.text, &known)),
                 potvrzena: said.category.is_some(),
                 text: said.text,
-                od: now.stamp().max(last.saturating_add(1)),
+                od: new_id(now.stamp(), list.iter().map(|t| t.od)),
                 priorita: said.priority.unwrap_or_default(),
                 termin: said.due,
                 poprve: said.every.and(said.due),

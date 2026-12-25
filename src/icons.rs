@@ -45,6 +45,15 @@ pub const REPEAT: Icon = "M4.5,11 Q4.5,6.5 9,6.5 L18.5,6.5 M15.5,3.5 L18.5,6.5 L
 pub const GAME: Icon = "M8,7 L16,7 Q20,7 21,13 Q22,18 19,18 Q17.5,18 15.5,15.5 L8.5,15.5 Q6.5,18 5,18 Q2,18 3,13 Q4,7 8,7 Z M8.5,9.5 L8.5,13 M6.8,11.3 L10.2,11.3 M15.5,11.3 L15.8,11.3";
 pub const PHONE: Icon = "M7,3 L17,3 L17,21 L7,21 Z M11,18 L13,18";
 
+pub const PLAN: Icon = "M4,6 L5.5,7.5 L8,4.5 M4,12.5 L5.5,14 L8,11 M4,19 L5.5,20.5 L8,17.5 M11.5,6 L20.5,6 M11.5,12.5 L20.5,12.5 M11.5,19 L20.5,19";
+pub const CHECK: Icon = "O12,12 8.8 M8,12.3 L11,15.2 L16.2,9.2";
+pub const FLAG: Icon = "M6,21 L6,4 L18.5,4 L15.5,8.5 L18.5,13 L6,13";
+pub const CLIP: Icon = "M17,8 L17,15.5 Q17,20.5 12,20.5 Q7,20.5 7,15.5 L7,7 Q7,3.5 10.3,3.5 Q13.5,3.5 13.5,7 L13.5,15 Q13.5,16.8 12,16.8 Q10.5,16.8 10.5,15 L10.5,8";
+pub const FLAME: Icon = "M12,3 Q13,7 16,10 Q18.5,12.5 18.5,15 Q18.5,21 12,21 Q5.5,21 5.5,15 Q5.5,12 8,9.5 Q8.5,12 10,12.5 Q9.5,7 12,3 Z";
+pub const MEDAL: Icon =
+    "O12,14.5 6 M8.3,9.5 L5.5,3 L10,3 L12,7.5 L14,3 L18.5,3 L15.7,9.5 M12,11.8 L12,17";
+pub const CLOCK: Icon = "O12,12 8.8 M12,7 L12,12.3 L15.5,14.3";
+pub const TRASH: Icon = "M4.5,6.5 L19.5,6.5 M9,6.5 L9,3.8 L15,3.8 L15,6.5 M6.3,6.5 L7.2,20.5 L16.8,20.5 L17.7,6.5 M10.3,10.5 L10.3,16.5 M13.7,10.5 L13.7,16.5";
 pub const COPY: Icon =
     "M8.5,8.5 L19.5,8.5 L19.5,20 L8.5,20 Z M15.5,8.5 L15.5,4 L4.5,4 L4.5,15.5 L8.5,15.5";
 
@@ -181,7 +190,7 @@ mod tests {
     const ALL: &[Icon] = &[
         TALK, SETTINGS, MEMORY, OVERVIEW, QUIT, SEND, NEW, STOP, MIC, TUNE, VOICE, SPEAKER, PERSON,
         CLAUDE, CHIP, SHIELD, LOCK, SCREEN, FOLDER, BOLT, BULB, SPEED, WEEK, BACKUP, BELL, REPEAT,
-        GAME, PHONE, COPY,
+        GAME, PHONE, COPY, PLAN, CHECK, FLAG, CLIP, FLAME, MEDAL, CLOCK, TRASH,
     ];
 
     #[test]
@@ -203,7 +212,7 @@ mod tests {
     #[test]
     #[ignore = "jen na prohlédnutí"]
     fn icons_for_a_look() {
-        let mut sheet = Pixmap::new(7 * 90, 4 * 90).unwrap();
+        let mut sheet = Pixmap::new(7 * 90, 6 * 90).unwrap();
         sheet.fill(tiny_skia::Color::from_rgba8(23, 29, 39, 255));
         for (i, icon) in ALL.iter().enumerate() {
             let (x, y) = ((i % 7 * 90 + 15) as i32, (i / 7 * 90 + 15) as i32);

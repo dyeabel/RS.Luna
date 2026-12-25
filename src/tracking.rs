@@ -7,7 +7,7 @@ use crate::{
     clock::{DAY, Now},
     db::Db,
     matcher::normalize,
-    shelf::Shelf,
+    shelf::{Shelf, new_id},
     tasks::covers,
     undo::Change,
 };
@@ -164,10 +164,9 @@ impl Tracking {
                     spoken_length(old.within(0, now.stamp()))
                 );
             }
-            let last = list.iter().map(|s| s.od).max().unwrap_or(i64::MIN);
             list.push(Span {
                 co: what.clone(),
-                od: now.stamp().max(last.saturating_add(1)),
+                od: new_id(now.stamp(), list.iter().map(|s| s.od)),
                 konec: None,
             });
             let old = list.len().saturating_sub(MAX);

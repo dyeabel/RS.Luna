@@ -348,6 +348,11 @@ Claude (Pro, Max nebo firemním), ne na placeném API.
   text se při otázce čte znovu ze souboru.
 - Ze skenu čte nejvýš čtyři strany.
 
+Když přepis řeči napíše slovo, které v češtině není („obrázek rocha“), Luna k němu najde
+podobně znějící slova a vybere to, které se do obrázku hodí: „hrocha“. Používá k tomu
+českou kontrolu pravopisu ve Windows, nic se nikam neposílá. Když řeknete „rysa“ a přepis
+napíše „krysa“, nepozná to, protože to slovo existuje.
+
 ## Dlouhá práce běží stranou
 
 Kreslení, překlad a úpravy textu, hledání v dokumentech, čtení skenů, pošta,
@@ -428,14 +433,6 @@ pracovní den v sedm“. Když čas chybí, zeptá se. Čas počítá program, n
   přihlášení do Windows“**. Poběží bez okna, chyby zapisuje do `data/luna.log`.
 - Když Luna spadne, malý hlídač ji do pár vteřin spustí znovu a Luna vám to řekne. Důvod je
   v `data/pady.log`. Po třech pádech za deset minut to vzdá. Když ji ukončíte sami, zůstane vypnutá.
-
-## Přeslechy
-
-Když přepis řeči napíše slovo, které v češtině není („obrázek rocha“), Luna k němu najde
-podobně znějící slova a vybere to, které se do věty hodí: „obrázek hrocha“. Používá k tomu
-českou kontrolu pravopisu ve Windows, nic se nikam neposílá. Funguje to u kreslení
-a zčásti u otázek, na které odpovídá sama. Slovo, které existuje, ale řekl jste jiné („krysa“
-místo „rysa“), takhle nepozná.
 
 ## Povaha, návaznost a vlastní upozornění
 

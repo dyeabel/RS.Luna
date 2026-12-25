@@ -29,6 +29,9 @@ const LETTERS: &str = "bcčdďfghjklmnňprřsštťvzžaeiouáéíýůúěy";
 /// Nejasné místo ve větě a slova, která tam mohla zaznít.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unclear {
+    /// Kolikáté slovo věty to je a kolik jich zabírá.
+    at: usize,
+    long: usize,
     pub heard: String,
     pub maybe: Vec<String>,
 }
@@ -128,10 +131,9 @@ fn find(text: &str, words: &impl Words) -> Vec<Unclear> {
         return Vec::new();
     }
     let checked = |w: &String| w.chars().count() < 3 || !w.chars().all(char::is_alphabetic);
-    // Jména píše přepis někdy malým: „do ostravy“ není přeslech.
     let known: Vec<bool> = said
         .iter()
-        .map(|w| checked(w) || words.is_word(w) || words.is_word(&capital(w)))
+        .map(|w| checked(w) || words.is_word(w))
         .collect();
     let mut out = Vec::new();
     let mut i = 0;
@@ -158,6 +160,8 @@ fn find(text: &str, words: &impl Words) -> Vec<Unclear> {
                 }
                 maybe.truncate(OFFERED);
                 out.push(Unclear {
+                    at: i,
+                    long: 2,
                     heard: format!("{} {next}", said[i]),
                     maybe,
                 });
@@ -174,6 +178,8 @@ fn find(text: &str, words: &impl Words) -> Vec<Unclear> {
             maybe.truncate(OFFERED + 2);
             if !maybe.is_empty() {
                 out.push(Unclear {
+                    at: i,
+                    long: 1,
                     heard: said[i].clone(),
                     maybe,
                 });
@@ -182,14 +188,6 @@ fn find(text: &str, words: &impl Words) -> Vec<Unclear> {
         i += 1;
     }
     out
-}
-
-fn capital(word: &str) -> String {
-    let mut letters = word.chars();
-    letters
-        .next()
-        .map(|first| first.to_uppercase().chain(letters).collect())
-        .unwrap_or_default()
 }
 
 /// Předložka slepená se slovem na jedné nebo druhé straně.
@@ -342,18 +340,43 @@ fn distance(heard: &str, said: &str) -> u32 {
     before[b.len()]
 }
 
-/// Řádky pro místní model, prázdné, když je věta v pořádku.
-pub fn hint(text: &str) -> String {
-    unclear(text)
+/// Nejasná místa tak, jak je dostane místní model.
+pub fn lines(unclear: &[Unclear]) -> String {
+    unclear
         .iter()
-        .map(|u| {
-            format!(
-                "Nejasně slyšené: „{}“, možná {}\n",
-                u.heard,
-                u.maybe.join(", ")
-            )
-        })
+        .map(|u| format!("Nejasné: „{}“, možná {}\n", u.heard, u.maybe.join(", ")))
         .collect()
+}
+
+/// Gramatika, se kterou model smí změnit jen nejasná místa, a to jen za nabídnutá slova.
+pub fn grammar(text: &str, unclear: &[Unclear]) -> String {
+    let quoted = |t: &str| format!("\"{}\"", t.replace('\\', "\\\\").replace('"', "\\\""));
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut parts = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let space = if i == 0 { "" } else { " " };
+        let Some(u) = unclear.iter().find(|u| u.at == i) else {
+            parts.push(quoted(&format!("{space}{}", words[i])));
+            i += 1;
+            continue;
+        };
+        let last = words[i + u.long - 1];
+        // Čárky a uvozovky kolem slova zůstanou.
+        let before = &words[i][..words[i].find(char::is_alphanumeric).unwrap_or(0)];
+        let after = last.trim_start_matches(|c: char| !c.is_alphanumeric());
+        let after = &after[after.trim_end_matches(|c: char| !c.is_alphanumeric()).len()..];
+        let heard = words[i..i + u.long].join(" ");
+        let heard = heard.trim_matches(|c: char| !c.is_alphanumeric());
+        let choices: Vec<String> = u.maybe.iter().map(|w| quoted(w)).collect();
+        parts.push(quoted(&format!("{space}{before}")));
+        parts.push(format!("({} | {})", choices.join(" | "), quoted(heard)));
+        if !after.is_empty() {
+            parts.push(quoted(after));
+        }
+        i += u.long;
+    }
+    format!("root ::= {}", parts.join(" "))
 }
 
 #[cfg(test)]
@@ -420,11 +443,24 @@ mod tests {
     }
 
     #[test]
+    fn model_may_change_only_unclear_places() {
+        let text = "Obrázek „rocha“, zvíře.";
+        assert_eq!(
+            grammar(text, &find(text, &Few(&["obrázek", "hrocha", "zvíře"]))),
+            "root ::= \"Obrázek\" \" „\" (\"hrocha\" | \"rocha\") \"“,\" \" zvíře.\""
+        );
+        let text = "Sněhu láka!";
+        assert_eq!(
+            grammar(text, &find(text, &KNOWN)),
+            "root ::= \"\" (\"sněhuláka\" | \"Sněhu láka\") \"!\""
+        );
+    }
+
+    #[test]
     fn known_words_numbers_and_dictation_stay() {
         assert!(find("obrázek hrocha", &KNOWN).is_empty());
         assert!(find("žáby na leknínu", &KNOWN).is_empty());
         assert!(find("v 18:30 za 5 min2", &KNOWN).is_empty());
-        assert!(find("žáby v Brně", &Few(&["žáby", "Brně"])).is_empty());
         assert!(find("žáby má", &Few(&["žáby", "má", "žabymá"])).is_empty());
         assert!(find("mrkví 1953", &Few(&["mrkví", "mrkví1953"])).is_empty());
         assert!(find("", &KNOWN).is_empty());
@@ -441,8 +477,8 @@ mod tests {
     #[test]
     #[ignore = "potřebuje češtinu ve Windows"]
     fn windows_know_czech_words() {
-        assert!(hint("Vygeneruj obrázek rocha v bazénu.").contains("hrocha"));
-        assert_eq!(hint("Otevři prohlížeč a najdi recept na guláš."), "");
-        assert_eq!(hint("Pošli screenshot na meeting."), "");
+        assert!(lines(&unclear("Vygeneruj obrázek rocha v bazénu.")).contains("hrocha"));
+        assert_eq!(unclear("Otevři prohlížeč a najdi recept na guláš."), []);
+        assert_eq!(unclear("Pošli screenshot na meeting."), []);
     }
 }

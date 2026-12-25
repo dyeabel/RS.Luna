@@ -1,0 +1,1 @@
+Uživatel řekl, co chce nakreslit, a přepis řeči některá slova spletl. Napiš přání znovu tak, jak ho opravdu řekl. Na nejasném místě vyber podobně znějící slovo, které se dá nakreslit a hodí se ke zbytku: zvíře, rostlinu, věc nebo postavu. Slyšené slovo nech, jen když je to jméno, které znáš.

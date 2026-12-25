@@ -132,17 +132,18 @@ Canary a Nemotron 3.5 Hex nenačte. Hex tedy zůstal a přeslechy opravuje Luna.
 
 ## Přeslechy
 
-Slova, která nejsou v českém slovníku Windows, dostane místní model i s tím, co podobně zní
-(`src/spelling.rs`). `obrazky.tsv` jsou přání na obrázek z téhož přepisu.
+Slova z přání na obrázek, která nejsou v českém slovníku Windows, smí místní model nahradit
+jen podobně znějícími slovy, která existují (`src/spelling.rs`, `model/preslech.txt`).
+`obrazky.tsv` jsou přání z téhož přepisu, každé ze dvou hlasů.
 
-| Poznaná přání na obrázek | bez nápovědy | s nápovědou |
+| Poznaná přání na obrázek | bez opravy | s opravou |
 |---|---|---|
-| špatně slyšená (36) | 16 | 28 |
+| špatně slyšená (36) | 16 | 29 |
 | správně slyšená (39) | 35 | 37 |
-| z toho kontrolní sada (38) | 28 | 34 |
+| z toho kontrolní sada (38) | 28 | 35 |
 
-U otázek (`otazky-preslechy.tsv`, 14) nápověda skóre nezměnila (8 a 8), běžným otázkám neuškodila:
-`otazky.tsv` dopadly s ní i bez ní stejně.
+U otázek (`otazky-preslechy.tsv`, 14) oprava nepomohla (8 bez ní, 7 s ní) a některé
+správné kazila („rachovina“ → „rakovina“, „RUR“ → „rubriky“), takže se u nich nepoužívá.
 
 ## Navazující věty
 
@@ -159,5 +160,4 @@ Doplnění trvá asi půl vteřiny a běží už během čekání, jestli jste d
 ```powershell
 python mereni/navaznost.py target/release/luna.exe <slozka-data>
 python mereni/obrazky.py target/release/luna.exe <slozka-data>
-python mereni/otazky.py target/release/luna.exe <slozka-data> mereni/otazky-preslechy.tsv
 ```

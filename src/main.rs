@@ -363,13 +363,7 @@ fn main() -> Result<()> {
                         println!("{line}\t{to:?}\t{:.1?}\t{said:?}", start.elapsed());
                         continue;
                     }
-                    // „slova: věta“ vypíše nejasná slova, „namet: obrázek“ zadání bez kreslení.
-                    if let Some(text) = line.strip_prefix("slova: ") {
-                        let start = std::time::Instant::now();
-                        let hint = luna::spelling::hint(text).replace('\n', "; ");
-                        println!("{text}\t{:.2?}\t{hint}", start.elapsed());
-                        continue;
-                    }
+                    // „namet: obrázek“ je zadání bez kreslení.
                     if let Some(text) = line.strip_prefix("namet: ") {
                         let wish = luna::drawing::wanted(text).context("to není obrázek")?;
                         let start = std::time::Instant::now();

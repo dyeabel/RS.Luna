@@ -39,6 +39,7 @@ use crate::{
 };
 
 const PROMPT: &str = include_str!("../model/zadani.txt");
+const MEND_PROMPT: &str = include_str!("../model/preslech.txt");
 const ANSWER_PROMPT: &str = include_str!("../model/odpoved.txt");
 const SIGHT_PROMPT: &str = include_str!("../model/pohled.txt");
 const TEXT_PROMPT: &str = include_str!("../model/text.txt");
@@ -950,6 +951,10 @@ impl Router {
         let Some(port) = self.ready_port().await else {
             return Prompt::plain(what);
         };
+        // Celou větou, ať model ví, že jde o obrázek.
+        const WISH: &str = "Nakresli obrázek ";
+        let mended = self.mend(port, &format!("{WISH}{what}")).await;
+        let what = mended.strip_prefix(WISH).unwrap_or(what);
         let before: String = history[history.len().saturating_sub(3)..]
             .iter()
             .map(|(question, _)| format!("Předtím: {question}\n"))
@@ -957,7 +962,7 @@ impl Router {
         let body = json!({
             "messages": [
                 { "role": "system", "content": PICTURE_PROMPT },
-                { "role": "user", "content": format!("{before}{}Přání: {what}", crate::spelling::hint(what)) },
+                { "role": "user", "content": format!("{before}Přání: {what}") },
             ],
             "temperature": 0,
             "max_tokens": 260,
@@ -1675,6 +1680,33 @@ n ::= [1-9] [0-9]?"#;
         }
     }
 
+    /// Přání na obrázek s opravenými přeslechy. U otázek oprava škodila, viz `mereni/README.md`. Bez nejasných slov a bez modelu zůstane, jak je.
+    async fn mend(&self, port: u16, text: &str) -> String {
+        let unclear = crate::spelling::unclear(text);
+        if unclear.is_empty() {
+            return text.into();
+        }
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": MEND_PROMPT },
+                { "role": "user", "content": format!("{}Věta: {text}", crate::spelling::lines(&unclear)) },
+            ],
+            "temperature": 0,
+            "max_tokens": 200,
+            "cache_prompt": true,
+            "id_slot": 2,
+            "grammar": crate::spelling::grammar(text, &unclear),
+        });
+        match self.complete(port, &body, CHOICE_TIMEOUT).await {
+            Ok((said, true)) if !said.trim().is_empty() => said.trim().into(),
+            Ok(_) => text.into(),
+            Err(e) => {
+                crate::problem!("místní model: {e:#}");
+                text.into()
+            }
+        }
+    }
+
     async fn answer(&self, port: u16, text: &str, talk: &Talk) -> Result<Verdict> {
         let settings = self.0.store.get();
         let mut system = ANSWER_PROMPT.to_string();
@@ -1705,7 +1737,7 @@ n ::= [1-9] [0-9]?"#;
         let now = Now::local();
         messages.push(json!({
             "role": "user",
-            "content": format!("[{}, {}]\n{}{text}", now.date(), now.time(), crate::spelling::hint(text)),
+            "content": format!("[{}, {}]\n{text}", now.date(), now.time()),
         }));
         let body = json!({
             "messages": messages,

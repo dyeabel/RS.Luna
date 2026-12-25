@@ -215,8 +215,20 @@ impl Device for Fake {
         })
     }
     fn picture(&self, _: Option<&str>) -> Result<Picture> {
+        // Každé kliknutí přidá na snímek čtverec, dokud okno nezamrzne.
+        let mut picture = tiny_skia::Pixmap::new(800, 600).unwrap();
+        let log = self.0.lock().unwrap();
+        let clicks = log.iter().filter(|l| l.starts_with("click at")).count();
+        if self.front_app()? != "Zamrzlé okno" {
+            for i in 0..clicks {
+                let square = tiny_skia::Rect::from_xywh(30.0 * i as f32, 0.0, 20.0, 20.0);
+                let mut paint = tiny_skia::Paint::default();
+                paint.set_color_rgba8(255, 255, 255, 255);
+                picture.fill_rect(square.unwrap(), &paint, Default::default(), None);
+            }
+        }
         Ok(Picture {
-            png: vec![1, 2, 3],
+            png: picture.encode_png()?,
             width: 800,
             height: 600,
         })

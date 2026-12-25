@@ -136,6 +136,23 @@ pub fn open(png: &[u8]) -> Result<Picture> {
     })
 }
 
+/// Kolik bodů se mezi dvěma snímky stejného okna viditelně změnilo.
+pub fn changed(before: &Picture, after: &Picture) -> Result<usize> {
+    if (before.width, before.height) != (after.width, after.height) {
+        return Ok(usize::MAX);
+    }
+    let (before, after) = (
+        Pixmap::decode_png(&before.png)?,
+        Pixmap::decode_png(&after.png)?,
+    );
+    let differs = |(a, b): (&[u8; 4], &[u8; 4])| (0..3).any(|i| a[i].abs_diff(b[i]) > 24);
+    let pixels = before.data().as_chunks::<4>().0.iter();
+    Ok(pixels
+        .zip(after.data().as_chunks::<4>().0)
+        .filter(|&(a, b)| differs((a, b)))
+        .count())
+}
+
 /// Okolí místa zblízka a kde jeho levý horní roh v obrázku leží.
 pub fn closer(picture: &Picture, (x, y): (u32, u32)) -> Result<(Picture, (u32, u32))> {
     let map = Pixmap::decode_png(&picture.png)?;
@@ -717,6 +734,17 @@ mod tests {
         assert_eq!(shot.place(100, 10).unwrap(), (101, 61));
         assert!(shot.place(1568, 0).is_err());
         assert!(encode(&[0; 7], 2, 1).is_err());
+        // Zelený čtverec 20 × 20 je změna, stejný snímek ne.
+        let plain = encode(&[90; 200 * 100 * 4], 200, 100).unwrap().0;
+        let mut marked = [90; 200 * 100 * 4];
+        for (i, pixel) in marked.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            if i % 200 < 20 && i / 200 < 20 {
+                *pixel = [0, 255, 0, 255];
+            }
+        }
+        let marked = encode(&marked, 200, 100).unwrap().0;
+        assert_eq!(changed(&plain, &plain).unwrap(), 0);
+        assert_eq!(changed(&plain, &marked).unwrap(), 400);
         // Zblízka u pravého okraje zůstane výřez uvnitř a barva na svém místě.
         let (part, from) = closer(&shot.picture, (1560, 0)).unwrap();
         assert_eq!((part.width, part.height, from), (627, 20, (941, 0)));
@@ -766,6 +794,10 @@ mod tests {
                 continue;
             }
             for line in std::fs::read_to_string(path).unwrap().lines() {
+                // Sada pro poznávání podle smyslu má i věty, které k pohledu patří.
+                if line.ends_with("\tpohled") {
+                    continue;
+                }
                 let sentence = line.split('\t').next().unwrap();
                 let said = sentence.rsplit(" => ").next().unwrap();
                 let czech = crate::mixed::to_czech(said);

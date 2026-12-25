@@ -87,6 +87,9 @@ Příklady:
 „za kolik je teď benzín“ -> {"akce":"claude"}
 „kdo je teď prezidentem francie“ -> {"akce":"claude"}
 „zavři všechna okna“ -> {"akce":"claude"}
+„vyrob mi obrázek na přání k narozeninám“ -> {"akce":"claude"}
+„rozklikni tu nabídku“ -> {"akce":"claude"}
+„odsouhlas to okénko“ -> {"akce":"claude"}
 „pošli zprávu petrovi“ -> {"akce":"claude"}
 „ztlum to a otevři mapy“ -> {"akce":"claude"}
 Předtím: „co je nového na slacku“, odpověď: „To nevidím.“

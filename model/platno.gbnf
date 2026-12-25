@@ -1,0 +1,3 @@
+root ::= "[" (krok (", " krok){0,5})? "]"
+krok ::= "{\"krok\":\"" ("klik" | "dvojklik" | "napis") "\",\"co\":" text "}"
+text ::= "\"" [^"\\\x00-\x1F]{1,120} "\""

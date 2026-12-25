@@ -48,6 +48,10 @@ const APP_PROMPT: &str = include_str!("../model/jmeno.txt");
 const SAME_PROMPT: &str = include_str!("../model/totez.txt");
 const STEPS_PROMPT: &str = include_str!("../model/kroky.txt");
 const STEPS_GRAMMAR: &str = include_str!("../model/kroky.gbnf");
+const PLAN_PROMPT: &str = include_str!("../model/platno.txt");
+const PLAN_GRAMMAR: &str = include_str!("../model/platno.gbnf");
+const KIND_PROMPT: &str = include_str!("../model/druh.txt");
+const KIND_GRAMMAR: &str = include_str!("../model/druh.gbnf");
 const GRAMMAR: &str = include_str!("../model/gramatika.gbnf");
 /// Model občas uprostřed české věty napíše čínské znaky a hlas je neumí přečíst.
 /// Písma od hebrejštiny po barmštinu, čínština, japonština a korejština se proto nenabízejí.
@@ -58,7 +62,6 @@ const DEV_LOAD_TIMEOUT: Duration = Duration::from_secs(240);
 /// Déle se na načítání nečeká a větu dostane Claude.
 const WAIT_FOR_LOAD: Duration = Duration::from_secs(20);
 const CHOICE_TIMEOUT: Duration = Duration::from_secs(5);
-/// Překlad celé stránky trvá.
 /// Přesně takhle znělo zadání při učení modelu na klikání, cíl se připíše na konec.
 const CLICK_PROMPT: &str = include_str!("../model/klik.txt");
 
@@ -77,6 +80,7 @@ fn point_of(answer: &str, picture: &crate::sight::Picture) -> Result<Option<(u32
     Ok(Some((at("x", picture.width)?, at("y", picture.height)?)))
 }
 
+/// Překlad celé stránky trvá.
 const TEXT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Čtení dlouhé stránky trvá několik vteřin.
 const STEP_TIMEOUT: Duration = Duration::from_secs(25);
@@ -95,11 +99,28 @@ const LOOK_AT_CARD: Duration = Duration::from_secs(30);
 /// Pod touto částí své nejlepší rychlosti model nejspíš přetekl z karty do RAM.
 const SLOW: f64 = 0.55;
 
+/// Zvláštní nástroj, který věta potřebuje, i když ho uživatel nejmenoval obvyklými slovy.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "druh", content = "text", rename_all = "snake_case")]
+pub enum Need {
+    /// Předělat označený nebo zkopírovaný text.
+    Prepis,
+    /// Říct, co v něm stojí.
+    Vyklad,
+    Obrazek(String),
+    Pohled,
+    Okno,
+    Dokumenty(String),
+    Nic,
+}
+
 /// Kdo a jak větu vyřídí.
 #[derive(Debug, PartialEq)]
 pub enum Verdict {
     Act(Local),
     Answer(String),
+    /// Žádný povel to není, ale věta potřebuje zvláštní nástroj.
+    Special(Need),
     /// Důvod, proč to místní model nechal na Claudovi.
     Claude(&'static str),
 }
@@ -313,6 +334,73 @@ pub struct Lent {
     router: Router,
     was_loaded: bool,
     _alone: tokio::sync::OwnedMutexGuard<()>,
+}
+
+/// Jeden krok postupu podle snímku.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "krok", content = "co", rename_all = "snake_case")]
+pub enum Move {
+    Klik(String),
+    Dvojklik(String),
+    Napis(String),
+}
+
+/// Načtený model, který na snímku najde místo ke kliknutí.
+pub struct Locator {
+    port: u16,
+    http: reqwest::Client,
+    // Nejdřív skončí program, potom se vrátí karta.
+    _server: Option<Server>,
+    _card: Option<Lent>,
+}
+
+impl Locator {
+    /// Najde na snímku místo, na které se má kliknout. `None`, když tam není.
+    pub async fn find(
+        &self,
+        picture: &crate::sight::Picture,
+        what: &str,
+    ) -> Result<Option<(u32, u32)>> {
+        let Some(at) = self.find_in(picture, what).await? else {
+            return Ok(None);
+        };
+        // Zblízka je drobná ikona vidět líp. Když ji tam model nenajde, platí první pohled.
+        let (near, from) = crate::sight::closer(picture, at)?;
+        let again = self.find_in(&near, what).await?;
+        Ok(Some(again.map_or(at, |(x, y)| (from.0 + x, from.1 + y))))
+    }
+
+    /// Místo skutečného modelu falešný server.
+    #[cfg(test)]
+    pub fn connected(port: u16) -> Self {
+        Self {
+            port,
+            http: reqwest::Client::new(),
+            _server: None,
+            _card: None,
+        }
+    }
+
+    async fn find_in(
+        &self,
+        picture: &crate::sight::Picture,
+        what: &str,
+    ) -> Result<Option<(u32, u32)>> {
+        let body = json!({
+            "messages": [{ "role": "user", "content": [
+                { "type": "image_url", "image_url": { "url": picture.url() } },
+                { "type": "text", "text": format!("{CLICK_PROMPT}{what}") },
+            ]}],
+            "temperature": 0,
+            "max_tokens": 64,
+            "chat_template_kwargs": { "enable_thinking": false },
+        });
+        let url = format!("http://127.0.0.1:{}/v1/chat/completions", self.port);
+        let answer = self.http.post(url).timeout(TEXT_TIMEOUT).json(&body);
+        let answer: Value = answer.send().await?.error_for_status()?.json().await?;
+        let text = answer["choices"][0]["message"]["content"].as_str();
+        point_of(text.unwrap_or_default(), picture)
+    }
 }
 
 impl Drop for Lent {
@@ -685,58 +773,60 @@ impl Router {
         !settings.klikani_model.is_empty() && !settings.klikani_obraz.is_empty()
     }
 
-    /// Najde na snímku místo, na které se má kliknout. `None`, když tam není nebo model
-    /// na klikání není nastavený.
-    pub async fn locate(
-        &self,
-        picture: &crate::sight::Picture,
-        what: &str,
-    ) -> Result<Option<(u32, u32)>> {
-        if !self.can_locate() {
-            return Ok(None);
-        }
+    /// Načte model na klikání. Karta je jeho, dokud se nezahodí.
+    pub async fn locator(&self) -> Result<Locator> {
         let settings = self.0.store.get();
         let (model, eye) = (&settings.klikani_model, &settings.klikani_obraz);
         for path in [&settings.mistni_model_server, model, eye] {
             ensure!(Path::new(path).is_file(), "soubor {path} neexistuje");
         }
-        let _card = self.lend_card().await?;
+        let card = self.lend_card().await?;
         let (mut command, port) = llama(&settings.mistni_model_server, model)?;
         command
             .args(["--mmproj", eye, "-ngl", "all", "-c", "12288", "-np", "1"])
             .args(["--offline", "--cache-ram", "0", "--jinja"])
             .args(["--reasoning-budget", "0", "--image-max-tokens", "4096"])
             .env("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1");
-        let _server = self.helper(command, port).await?;
-        let Some(at) = self.find_in(port, picture, what).await? else {
-            return Ok(None);
-        };
-        // Zblízka je drobná ikona vidět líp. Když ji tam model nenajde, platí první pohled.
-        let (near, from) = crate::sight::closer(picture, at)?;
-        let again = self.find_in(port, &near, what).await?;
-        Ok(Some(again.map_or(at, |(x, y)| (from.0 + x, from.1 + y))))
+        let server = self.helper(command, port).await?;
+        Ok(Locator {
+            port,
+            http: self.0.http.clone(),
+            _server: Some(server),
+            _card: Some(card),
+        })
     }
 
-    async fn find_in(
-        &self,
-        port: u16,
-        picture: &crate::sight::Picture,
-        what: &str,
-    ) -> Result<Option<(u32, u32)>> {
+    /// Rozepíše přání na kliknutí a psaní, která jde udělat jen podle snímku. `None`, když to
+    /// tak splnit nejde.
+    pub async fn plan(&self, asked: &str) -> Option<Vec<Move>> {
+        self.wake();
+        let port = self.ready_port().await?;
         let body = json!({
-            "messages": [{ "role": "user", "content": [
-                { "type": "image_url", "image_url": { "url": picture.url() } },
-                { "type": "text", "text": format!("{CLICK_PROMPT}{what}") },
-            ]}],
+            "messages": [
+                { "role": "system", "content": PLAN_PROMPT },
+                { "role": "user", "content": asked },
+            ],
             "temperature": 0,
-            "max_tokens": 64,
-            "chat_template_kwargs": { "enable_thinking": false },
+            "max_tokens": 300,
+            "cache_prompt": true,
+            "id_slot": 1,
+            "grammar": PLAN_GRAMMAR,
         });
-        let url = format!("http://127.0.0.1:{port}/v1/chat/completions");
-        let answer = self.0.http.post(url).timeout(TEXT_TIMEOUT).json(&body);
-        let answer: Value = answer.send().await?.error_for_status()?.json().await?;
-        let text = answer["choices"][0]["message"]["content"].as_str();
-        point_of(text.unwrap_or_default(), picture)
+        let answer = self.complete(port, &body, STEP_TIMEOUT).await;
+        *self.0.last_used.lock().unwrap() = Instant::now();
+        let plan = answer.and_then(|(text, _)| {
+            serde_json::from_str::<Vec<Move>>(&text)
+                .with_context(|| format!("nečekaný postup „{text}“"))
+        });
+        let plan = plan.inspect_err(|e| crate::problem!("místní model: {e:#}"));
+        // „Klikni na hotel a rezervuj mi pokoj“ o psaní nemluví.
+        let writes = guard::has(
+            asked,
+            &["napis", "napsat", "zadej", "vipln", "dopis", "vloz"],
+        );
+        let writing = |plan: &[Move]| plan.iter().any(|m| matches!(m, Move::Napis(_)));
+        plan.ok()
+            .filter(|plan| !plan.is_empty() && (writes || !writing(plan)))
     }
 
     /// Přání na obrázek anglicky, tak mu model na obrázky rozumí nejlíp. Bez místního modelu
@@ -965,6 +1055,15 @@ impl Router {
 
     /// Rozhodne o větě a na otázku rovnou odpoví.
     pub async fn decide(&self, text: &str, talk: &Talk) -> Verdict {
+        self.judge(text, talk, true).await
+    }
+
+    /// Totéž, když zvláštní nástroj použít nejde.
+    pub async fn decide_without_tools(&self, text: &str, talk: &Talk) -> Verdict {
+        self.judge(text, talk, false).await
+    }
+
+    async fn judge(&self, text: &str, talk: &Talk, special: bool) -> Verdict {
         // Obrazovku místní model nevidí a její obsah by si vymyslel.
         if crate::screen::is_about(text) {
             return Verdict::Claude("potřebuje vidět obrazovku");
@@ -982,7 +1081,7 @@ impl Router {
                 "místní model je vypnutý"
             });
         };
-        let verdict = self.ask_model(port, text, talk, risky).await;
+        let verdict = self.ask_model(port, text, talk, risky, special).await;
         *self.0.last_used.lock().unwrap() = Instant::now();
         let slow = verdict.as_ref().is_err_and(is_timeout);
         let again = self.0.was_slow.swap(slow, Ordering::Relaxed);
@@ -995,7 +1094,42 @@ impl Router {
         })
     }
 
-    async fn ask_model(&self, port: u16, text: &str, talk: &Talk, risky: bool) -> Result<Verdict> {
+    /// Pozná zvláštní nástroj podle smyslu věty.
+    pub async fn kind(&self, text: &str) -> Need {
+        self.wake();
+        let Some(port) = self.ready_port().await else {
+            return Need::Nic;
+        };
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": KIND_PROMPT },
+                { "role": "user", "content": format!("„{text}“") },
+            ],
+            "temperature": 0,
+            "max_tokens": 120,
+            "cache_prompt": true,
+            "id_slot": 1,
+            "grammar": KIND_GRAMMAR,
+        });
+        let answer = self.complete(port, &body, CHOICE_TIMEOUT).await;
+        *self.0.last_used.lock().unwrap() = Instant::now();
+        let kind = answer.and_then(|(text, _)| {
+            serde_json::from_str(&text).with_context(|| format!("nečekaný druh „{text}“"))
+        });
+        kind.unwrap_or_else(|e| {
+            crate::problem!("místní model: {e:#}");
+            Need::Nic
+        })
+    }
+
+    async fn ask_model(
+        &self,
+        port: u16,
+        text: &str,
+        talk: &Talk,
+        risky: bool,
+        special: bool,
+    ) -> Result<Verdict> {
         // „Dej to ještě víc“ samo smysl nedává, model potřebuje i předchozí větu.
         let before = talk.history.last().filter(|_| refers_back(text));
         let sentence = match before {
@@ -1019,25 +1153,39 @@ impl Router {
             CHOICE_TIMEOUT
         };
         let choice = self.request(port, &sentence, limit).await?;
-        match choice.akce.as_str() {
-            // Slíbit, co se stane potom, by byla lež.
-            "odpoved" if risky && !guard::is_question(text) => {
-                Ok(Verdict::Claude("složitější povel"))
-            }
-            "odpoved" if self.0.store.get().mistni_model_odpovida => {
-                self.answer(port, text, talk).await
-            }
-            "odpoved" => Ok(Verdict::Claude("odpovědi má na starosti Claude")),
-            "claude" => Ok(Verdict::Claude("potřebuje internet nebo víc kroků")),
-            "hlidej" => Ok(choice
-                .into_local(text, None)
-                .map_or(Verdict::Claude("nejasný povel"), Verdict::Act)),
-            _ if risky => Ok(Verdict::Claude("složitější povel")),
-            _ if guard::is_rework(text) => Ok(Verdict::Claude("má se text zpracovat")),
-            _ => Ok(choice
-                .into_local(text, before.map(|(question, _)| question.as_str()))
-                .map_or(Verdict::Claude("nejasný povel"), Verdict::Act)),
+        let akce = choice.akce.clone();
+        let speaks = akce == "odpoved";
+        let order = risky && !guard::is_question(text);
+        let local = match akce.as_str() {
+            "odpoved" | "claude" => None,
+            "hlidej" => choice.into_local(text, None),
+            _ if risky || guard::is_rework(text) => None,
+            _ => choice.into_local(text, before.map(|(question, _)| question.as_str())),
+        };
+        if let Some(local) = local {
+            return Ok(Verdict::Act(local));
         }
+        if special && !order {
+            match self.kind(text).await {
+                Need::Nic => {}
+                // Na předchozí odpověď navazuje i věta, která jinak zní jako otázka na obrazovku.
+                Need::Pohled | Need::Vyklad if before.is_some() => {}
+                kind => return Ok(Verdict::Special(kind)),
+            }
+        }
+        // Slíbit, co se stane potom, by byla lež.
+        if speaks && !order && self.0.store.get().mistni_model_odpovida {
+            return self.answer(port, text, talk).await;
+        }
+        Ok(Verdict::Claude(match akce.as_str() {
+            "odpoved" if order => "složitější povel",
+            "odpoved" => "odpovědi má na starosti Claude",
+            "claude" => "potřebuje internet nebo víc kroků",
+            "hlidej" => "nejasný povel",
+            _ if risky => "složitější povel",
+            _ if guard::is_rework(text) => "má se text zpracovat",
+            _ => "nejasný povel",
+        }))
     }
 
     /// Chtěl uživatel oběma větami totéž? `None`, když model zrovna není k dispozici.
@@ -1667,8 +1815,9 @@ mod job {
 
     pub struct Job(HANDLE);
 
-    // SAFETY: handle úlohy není vázaný na vlákno.
+    // SAFETY: handle úlohy není vázaný na vlákno a kromě zavření se s ním nic nedělá.
     unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
 
     impl Job {
         pub fn with(child: &Child) -> io::Result<Self> {
@@ -1930,7 +2079,7 @@ pub mod tests {
         match router.decide(text, &Talk::default()).await {
             Verdict::Act(local) => Some(local),
             Verdict::Answer(text) => panic!("{text}"),
-            Verdict::Claude(_) => None,
+            Verdict::Claude(_) | Verdict::Special(_) => None,
         }
     }
 

@@ -24,6 +24,25 @@ pub struct Wish {
     pub again: bool,
 }
 
+/// Rozměry podle toho, k čemu obrázek je.
+pub fn size(text: &str) -> (u32, u32) {
+    let said = normalize(text).join(" ");
+    let has = |any: &[&str]| any.iter().any(|a| said.contains(a));
+    if has(&[
+        "na sirku",
+        "sirokouhl",
+        "tapet",
+        "na plochu",
+        "pozadi plochi",
+    ]) {
+        (1344, 768)
+    } else if has(&["na visku", "na mobil", "na telefon", "plakat"]) {
+        (832, 1216)
+    } else {
+        (1024, 1024)
+    }
+}
+
 /// „Nakresli mi draka nad Prahou“, „vygeneruj obrázek kočky na výšku“.
 pub fn wanted(text: &str) -> Option<Wish> {
     let raw: Vec<&str> = text.split_whitespace().collect();
@@ -94,21 +113,6 @@ pub fn wanted(text: &str) -> Option<Wish> {
     if !(draws || picture.is_some() || makes && kind) {
         return None;
     }
-    let said = words.join(" ");
-    let has = |any: &[&str]| any.iter().any(|a| said.contains(a));
-    let size = if has(&[
-        "na sirku",
-        "sirokouhl",
-        "tapet",
-        "na plochu",
-        "pozadi plochi",
-    ]) {
-        (1344, 768)
-    } else if has(&["na visku", "na mobil", "na telefon", "plakat"]) {
-        (832, 1216)
-    } else {
-        (1024, 1024)
-    };
     let from = picture.map_or(at, |i| i + 1);
     let what = if repeats {
         String::new()
@@ -117,7 +121,7 @@ pub fn wanted(text: &str) -> Option<Wish> {
     };
     Some(Wish {
         what: what.trim_end_matches(['.', '!', '?']).into(),
-        size,
+        size: size(text),
         again: repeats,
     })
 }

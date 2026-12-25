@@ -13,10 +13,9 @@ use crate::{
     local::{self, Local},
     matcher::normalize,
     policy::Rule,
-    router::Router,
+    router::{Locator, Move, Router},
     screen::{self, Kind, PAGE_FOR_LOCAL, Part, View},
-    sight::Shot,
-    tools::{Action, PageKey, Tabs, Target, Tools, Which},
+    tools::{Action, After, PageKey, Tabs, Target, Tools, Which},
 };
 
 /// Delší práci převezme Claude.
@@ -151,6 +150,14 @@ async fn agreed(
     )
 }
 
+/// Postup podle snímku. Jedno pojmenované kliknutí se pozná i bez modelu.
+async fn plan(router: &Router, asked: &str) -> Option<Vec<Move>> {
+    match local::click_target(asked) {
+        Some(what) => Some(vec![Move::Klik(what)]),
+        None => router.plan(asked).await,
+    }
+}
+
 /// Umí okno samo říct, co v něm je? Mapa nebo plátno popíše nanejvýš pár tlačítek kolem.
 fn is_blind(view: &View) -> bool {
     let named = |e: &&screen::Element| {
@@ -159,64 +166,140 @@ fn is_blind(view: &View) -> bool {
     view.elements.iter().filter(named).count() < 4
 }
 
-/// Najde místo na snímku okna, ukáže na něj myší a klikne, až když uživatel souhlasí.
+const LOST: &str = "místo na snímku se nepodařilo najít";
+const BROKEN: &str = "krok v okně selhal";
+
+/// Splní kroky v okně, které jde ovládat jen podle snímku. Než klikne, ukáže místo myší
+/// a zeptá se. Model na klikání zůstane načtený po celou dobu.
 async fn by_sight(
     router: &Router,
     tools: &Arc<Tools>,
-    what: &str,
+    plan: &[Move],
+    asked: &str,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
-    const FAILED: &str = "místo na snímku se nepodařilo najít";
     let _ = events.send(Event::Working("Hledám to na snímku"));
-    let device = Arc::clone(tools);
-    let shot = tokio::task::spawn_blocking(move || device.shoot_for_local()).await;
-    let shot = shot.map_err(|_| FAILED)?.map_err(|e| {
-        crate::problem!("snímek okna: {e:#}");
-        FAILED
+    let locator = router.locator().await.map_err(|e| {
+        crate::problem!("model na klikání: {e:#}");
+        LOST
     })?;
-    let found = router.locate(&shot.picture, what).await.map_err(|e| {
-        crate::problem!("hledání na snímku: {e:#}");
-        FAILED
-    })?;
-    let Some((x, y)) = found else {
-        return Err("na snímku to místní model nevidí");
-    };
-    let at = shot.place(x, y).map_err(|_| FAILED)?;
-    point_and_click(tools, shot, at, what, events).await
+    follow(&locator, tools, plan, asked, events).await
 }
 
-async fn point_and_click(
+async fn follow(
+    locator: &Locator,
     tools: &Arc<Tools>,
-    shot: Shot,
-    at: (i32, i32),
-    what: &str,
+    plan: &[Move],
+    asked: &str,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
     let say = |said: String| {
         let note = "(klikala jsem v okně uživatele)".into();
         Ok(vec![Event::Local(Local::Private { said, note })])
     };
-    let (device, seen, named) = (Arc::clone(tools), shot.clone(), what.to_string());
-    let rule = tokio::task::spawn_blocking(move || device.point(&seen, at, &named)).await;
-    match rule.map_err(|_| "krok v okně selhal")? {
-        Err(e) => return say(format!("Nejde to: {e:#}.")),
-        Ok(Rule::Allow) => {}
-        Ok(rule @ (Rule::Ask(_) | Rule::Firm(_))) => {
-            let firm = matches!(rule, Rule::Firm(_));
-            let (Rule::Ask(question) | Rule::Firm(question)) = rule else {
-                unreachable!()
+    let hands = Hands::watch(tools.db.store().get().prevzeti_ovladani);
+    let mut after = After::Changed;
+    for (i, step) in plan.iter().enumerate() {
+        if hands.taken() {
+            return say(hands::YOURS.into());
+        }
+        let (what, double) = match step {
+            Move::Klik(what) => (what, false),
+            Move::Dvojklik(what) => (what, true),
+            Move::Napis(text) => {
+                if let Some(said) = type_here(tools, text, asked, &hands, events).await? {
+                    return say(said);
+                }
+                continue;
+            }
+        };
+        let _ = events.send(Event::Working("Hledám to na snímku"));
+        let device = Arc::clone(tools);
+        let shot = tokio::task::spawn_blocking(move || device.shoot_for_local()).await;
+        let shot = shot.map_err(|_| LOST)?;
+        let found = match &shot {
+            Ok(shot) => locator.find(&shot.picture, what).await,
+            Err(e) => Err(anyhow::anyhow!("snímek okna: {e:#}")),
+        };
+        let found = found
+            .inspect_err(|e| crate::problem!("hledání na snímku: {e:#}"))
+            .ok()
+            .flatten();
+        let place = |(x, y)| shot.as_ref().ok()?.place(x, y).ok();
+        let (Some(at), Ok(shot)) = (found.and_then(place), &shot) else {
+            // Co už je hotové, by Claude udělal znovu.
+            return match i {
+                0 => Err("na snímku to místní model nevidí"),
+                _ => say(format!("Dál to nejde, „{what}“ na snímku nevidím.")),
             };
-            if !agreed(events, &question, "práce v okně".into(), firm).await {
-                return Ok(vec![Event::Local(Local::Silence)]);
+        };
+        let (device, seen, named) = (Arc::clone(tools), shot.clone(), what.clone());
+        let rule = tokio::task::spawn_blocking(move || device.point(&seen, at, &named)).await;
+        match rule.map_err(|_| BROKEN)? {
+            Err(e) => return say(format!("Nejde to: {e:#}.")),
+            Ok(Rule::Allow) => {}
+            Ok(rule @ (Rule::Ask(_) | Rule::Firm(_))) => {
+                let firm = matches!(rule, Rule::Firm(_));
+                let (Rule::Ask(question) | Rule::Firm(question)) = rule else {
+                    unreachable!()
+                };
+                hands.rest();
+                if !agreed(events, &question, "práce v okně".into(), firm).await {
+                    return Ok(vec![Event::Local(Local::Silence)]);
+                }
             }
         }
+        hands.arm();
+        let (device, seen, hold) = (Arc::clone(tools), shot.clone(), hands.hold());
+        let clicked = tokio::task::spawn_blocking(move || {
+            hold(Box::new(move || device.click_pointed(&seen, at, double)))
+        });
+        after = match clicked.await.map_err(|_| BROKEN)? {
+            Ok(After::Same) => {
+                return say(format!(
+                    "Na „{what}“ jsem klikla, ale v okně se nic nezměnilo."
+                ));
+            }
+            Ok(after) => after,
+            Err(_) if hands.taken() => return say(hands::YOURS.into()),
+            Err(e) => return say(format!("Nejde to: {e:#}.")),
+        };
     }
-    let device = Arc::clone(tools);
-    let clicked = tokio::task::spawn_blocking(move || device.click_pointed(&shot, at)).await;
-    match clicked.map_err(|_| "krok v okně selhal")? {
-        Ok(()) => say("Hotovo.".into()),
-        Err(e) => say(format!("Nejde to: {e:#}.")),
+    say(match after {
+        After::Unknown if plan.len() == 1 => "Kliknuto.".into(),
+        _ => "Hotovo.".into(),
+    })
+}
+
+/// Napíše text tam, kde je kurzor. Vrátí větu, když se dál pokračovat nemá.
+async fn type_here(
+    tools: &Arc<Tools>,
+    text: &str,
+    asked: &str,
+    hands: &Hands,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Option<String>, &'static str> {
+    if !screen::is_from_user(text, asked) {
+        hands.rest();
+        let question = format!("Mám napsat: {}?", screen::short(text, 200));
+        if !agreed(events, &question, "práce v okně".into(), false).await {
+            return Ok(Some("Dobře, nic nepíšu.".into()));
+        }
     }
+    hands.arm();
+    let (device, hold) = (Arc::clone(tools), hands.hold());
+    let action = Action::Write {
+        field: None,
+        text: text.into(),
+        submit: false,
+    };
+    let ran = tokio::task::spawn_blocking(move || hold(Box::new(move || device.run(&action))));
+    Ok(match ran.await.map_err(|_| BROKEN)? {
+        _ if hands.taken() => Some(hands::YOURS.into()),
+        Ok(said) if said == "Napsáno." => None,
+        Ok(said) => Some(said),
+        Err(e) => Some(format!("Napsat to nejde: {e:#}.")),
+    })
 }
 
 /// Splní přání v okně vepředu. `Err` je důvod, proč ho předat Claudovi.
@@ -248,12 +331,13 @@ pub async fn work(
         Ok(Err(e)) => return say(format!("Nejde to: {e:#}.")),
         Err(_) => return Err("okno se nepodařilo přečíst"),
     };
-    // Jedno kliknutí jde najít i na snímku, když okno samo nic neprozradí.
-    let target = local::click_target(asked).filter(|_| router.can_locate());
-    if let Some(what) = &target
+    // Když okno samo nic neprozradí, jde se řídit snímkem.
+    let by_picture = router.can_locate() && guard::is_command(asked);
+    if by_picture
         && is_blind(&view)
+        && let Some(plan) = plan(router, asked).await
     {
-        return by_sight(router, tools, what, events).await;
+        return by_sight(router, tools, &plan, asked, events).await;
     }
     let hands = Hands::watch(tools.db.store().get().prevzeti_ovladani);
     let mut done: Vec<String> = Vec::new();
@@ -282,9 +366,10 @@ pub async fn work(
         }
         if step.krok == "claude"
             && done.is_empty()
-            && let Some(what) = &target
+            && by_picture
+            && let Some(plan) = plan(router, asked).await
         {
-            return by_sight(router, tools, what, events).await;
+            return by_sight(router, tools, &plan, asked, events).await;
         }
         let action = action(&step, &view, asked)?;
         let (judge, judged, said) = (Arc::clone(tools), action.clone(), asked.to_string());
@@ -453,39 +538,108 @@ mod tests {
         );
     }
 
+    /// Projde postup s falešným modelem, který odpovídá předem danými místy.
+    async fn followed(
+        name: &str,
+        plan: &[Move],
+        asked: &str,
+        places: Vec<&'static str>,
+        agrees: bool,
+    ) -> (Result<Vec<Event>, &'static str>, Vec<String>, Vec<String>) {
+        let (tools, fake) = fake_tools(name);
+        let tools = Arc::new(tools);
+        let (events, mut seen) = mpsc::unbounded_channel();
+        let questions = tokio::spawn(async move {
+            let mut all = Vec::new();
+            while let Some(event) = seen.recv().await {
+                if let Event::Confirm {
+                    question, answer, ..
+                } = event
+                {
+                    all.push(question);
+                    let _ = answer.send(agrees);
+                }
+            }
+            all
+        });
+        let locator = Locator::connected(fake_model_with(places));
+        let done = follow(&locator, &tools, plan, asked, &events).await;
+        drop(events);
+        let log = fake.0.lock().unwrap().clone();
+        let log = log.into_iter().filter(|l| !l.starts_with("shot"));
+        (done, questions.await.unwrap(), log.collect())
+    }
+
     #[tokio::test]
     async fn pointed_place_is_clicked_only_after_consent() {
-        for (what, agrees, asks, clicks) in [
-            ("žlutý trojúhelník", true, "ukazuje myš", true),
-            ("žlutý trojúhelník", false, "ukazuje myš", false),
-            ("Zaplatit", false, "potvrzuji", false),
-        ] {
-            let (tools, fake) = fake_tools(&format!("ukazani-{what}-{agrees}"));
-            let tools = Arc::new(tools);
-            let (events, mut seen) = mpsc::unbounded_channel();
-            let asked = tokio::spawn(async move {
-                while let Some(event) = seen.recv().await {
-                    if let Event::Confirm {
-                        question, answer, ..
-                    } = event
-                    {
-                        let _ = answer.send(agrees);
-                        return question;
-                    }
-                }
-                String::new()
-            });
-            let shot = tools.shoot_for_local().unwrap();
-            let done = point_and_click(&tools, shot, (120, 90), what, &events).await;
-            assert!(done.is_ok());
-            assert!(asked.await.unwrap().contains(asks), "{what}");
-            let log = fake.0.lock().unwrap().clone();
-            assert!(log.contains(&"point (120, 90)".into()), "{log:?}");
-            let clicked = log.iter().any(|l| l.starts_with("click at"));
-            assert_eq!(clicked, clicks, "{log:?}");
-        }
-        assert!(!is_blind(&screen::whole_sample()));
-        assert!(is_blind(&View::default()));
+        const PLACE: &str = r#"{"x": 500, "y": 500}"#;
+        let click = |what: &str| [Move::Klik(what.into())];
+        let (done, asked, log) = followed(
+            "platno-ano",
+            &click("žlutý kruh"),
+            "",
+            vec![PLACE, PLACE],
+            true,
+        )
+        .await;
+        assert!(done.is_ok());
+        assert_eq!(asked, ["Mám kliknout sem, kam ukazuje myš?"]);
+        assert_eq!(log.len(), 2, "{log:?}");
+        assert!(log[0].starts_with("point") && log[1].starts_with("click at"));
+
+        let (_, asked, log) = followed(
+            "platno-ne",
+            &click("Zaplatit"),
+            "",
+            vec![PLACE, PLACE],
+            false,
+        )
+        .await;
+        assert!(asked[0].contains("potvrzuji"));
+        assert_eq!(log.len(), 1, "{log:?}");
+    }
+
+    #[tokio::test]
+    async fn canvas_is_worked_step_by_step() {
+        const PLACE: &str = r#"{"x": 500, "y": 500}"#;
+        const NOTHING: &str = r#"{"not_found": true}"#;
+        let steps = [
+            Move::Klik("nástroj text".into()),
+            Move::Napis("ahoj".into()),
+            Move::Dvojklik("kruh".into()),
+        ];
+        let asked = "vyber nástroj text, napiš ahoj a dvakrát klikni na kruh";
+        let places = vec![PLACE; 4];
+        let (_, questions, log) = followed("platno-kroky", &steps, asked, places, true).await;
+        assert_eq!(questions.len(), 2);
+        assert_eq!(log.len(), 5, "{log:?}");
+        assert!(
+            log[2].contains("ahoj") && log[4].ends_with("true"),
+            "{log:?}"
+        );
+
+        // Text, který uživatel neřekl, se nenapíše bez otázky.
+        let (_, questions, log) = followed(
+            "platno-text",
+            &[Move::Napis("tajné".into())],
+            asked,
+            vec![],
+            false,
+        )
+        .await;
+        assert!(questions[0].contains("tajné") && log.is_empty());
+
+        // Claude dostane přání, jen dokud se nic neudělalo.
+        let first = followed("platno-nic", &steps[..1], asked, vec![NOTHING], true).await;
+        assert!(first.0.is_err());
+        let later = [steps[0].clone(), steps[2].clone()];
+        let places = vec![PLACE, PLACE, NOTHING];
+        let (done, ..) = followed("platno-pul", &later, asked, places, true).await;
+        let Ok([Event::Local(Local::Private { said, .. })]) = done.as_deref() else {
+            panic!("nečekaný výsledek");
+        };
+        assert!(said.contains("„kruh“ na snímku nevidím"), "{said}");
+        assert!(!is_blind(&screen::whole_sample()) && is_blind(&View::default()));
     }
 
     #[tokio::test]

@@ -1,0 +1,22 @@
+Uživatel mluví na asistenta v počítači. Urči, jestli jeho věta potřebuje jeden ze zvláštních nástrojů, a vrať jen JSON.
+
+Druhy:
+- prepis: předělat text, který má uživatel označený nebo zkopírovaný: přeložit, opravit, zkrátit, rozepsat, přeformulovat. Text sám ve větě není, uživatel říká „to“, „tohle“ nebo „ten text“
+- vyklad: říct, co v označeném nebo zkopírovaném textu stojí: shrnout ho nebo vysvětlit
+- obrazek: vytvořit nový obrázek. text = co má na obrázku být
+- pohled: podívat se na obrazovku. Uživatel se ptá na něco, co má právě před sebou: okno, hlášku, stránku, graf, tlačítko
+- okno: udělat něco v okně nebo na stránce, kterou má uživatel před sebou: zmáčknout, potvrdit, zaškrtnout, vyplnit, posunout, přidat do košíku
+- dokumenty: najít údaj v dokumentech uživatele: smlouvy, faktury, záruky, pojistky a jiné papíry. text = co se hledá
+- nic: všechno ostatní: obecné otázky, povídání, internet, zprávy lidem, spouštění programů, psaní nového textu. Také když si nejsi jistý
+
+Příklady:
+„dej mi tohle do francouzštiny“ -> {"druh":"prepis"}
+„přelož větu kde je nádraží“ -> {"druh":"nic"}
+„oč v tom dopise jde“ -> {"druh":"vyklad"}
+„vymaluj mi loď v bouři“ -> {"druh":"obrazek","text":"loď v bouři"}
+„kdo maloval lekníny“ -> {"druh":"nic"}
+„co to tady po mně chce“ -> {"druh":"pohled"}
+„odsouhlas to tam“ -> {"druh":"okno"}
+„kolik nás stála ta kuchyň podle faktury“ -> {"druh":"dokumenty","text":"cena kuchyně, faktura"}
+„kolik stojí kuchyň na míru“ -> {"druh":"nic"}
+„a proč je to tak“ -> {"druh":"nic"}

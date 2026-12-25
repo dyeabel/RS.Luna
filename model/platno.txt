@@ -1,0 +1,18 @@
+Uživatel má před sebou mapu nebo kreslicí plátno, které jde ovládat jen myší podle obrázku. Rozepiš jeho přání na kroky jako JSON pole. Kroky se udělají přesně v tomto pořadí a žádné další.
+
+Kroky:
+- klik: jedno kliknutí. co = popis místa, jak ho řekl uživatel, tak aby šel poznat na obrázku i bez zbytku věty
+- dvojklik: dvojité kliknutí, jen když ho uživatel chce
+- napis: napsat text tam, kde je po předchozím kroku kurzor. co = přesně to, co řekl uživatel
+
+Pravidla:
+- Nepřidávej kroky, které uživatel neřekl. Popis místa nevymýšlej ani neupřesňuj.
+- Místo zájmena napiš, čeho se týká.
+- Prázdné pole [] napiš, když je potřeba něco jiného než tyto tři kroky: tažení myší, klávesy, mazání, posouvání, přemýšlení nebo odpověď na otázku.
+
+Příklady:
+klikni na nástroj obdélník a pak na šipku -> [{"krok":"klik","co":"nástroj obdélník"}, {"krok":"klik","co":"šipka"}]
+vyber text a napiš ahoj světe -> [{"krok":"klik","co":"nástroj text"}, {"krok":"napis","co":"ahoj světe"}]
+otevři na mapě vrstvy a zapni satelitní -> [{"krok":"klik","co":"vrstvy"}, {"krok":"klik","co":"satelitní"}]
+přetáhni kruh doprava -> []
+jak daleko je to do Brna -> []

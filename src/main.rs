@@ -281,6 +281,31 @@ fn main() -> Result<()> {
                         );
                         continue;
                     }
+                    // „druh: věta“ ukáže, který zvláštní nástroj věta potřebuje.
+                    if let Some(asked) = line.strip_prefix("druh: ") {
+                        let start = std::time::Instant::now();
+                        let kind = router.kind(asked).await;
+                        let took = start.elapsed().as_millis();
+                        // Poznala by to Luna už podle slov?
+                        let words = luna::drawing::wanted(asked).is_some()
+                            || luna::sight::wanted(asked).is_some()
+                            || luna::library::wanted(asked).is_some()
+                            || luna::clipboard::job(asked, true).is_some()
+                            || luna::steps::is_for(asked);
+                        let whole = match kind {
+                            luna::router::Need::Nic => None,
+                            _ => Some(router.decide(asked, &Talk::default()).await),
+                        };
+                        println!("{asked}\t{kind:?}\t{took}\t{words}\t{whole:?}");
+                        continue;
+                    }
+                    // „platno: přání“ ukáže postup podle snímku.
+                    if let Some(asked) = line.strip_prefix("platno: ") {
+                        let start = std::time::Instant::now();
+                        let plan = router.plan(asked).await;
+                        println!("{line}\t{:.1?}\t{plan:?}", start.elapsed());
+                        continue;
+                    }
                     // „klik: C:\\okno.png | co“ ukáže, kam by se podle snímku kliklo.
                     if let Some((file, what)) = line
                         .strip_prefix("klik: ")
@@ -288,7 +313,7 @@ fn main() -> Result<()> {
                     {
                         let start = std::time::Instant::now();
                         let picture = luna::sight::open(&std::fs::read(file)?)?;
-                        let at = router.locate(&picture, what).await?;
+                        let at = router.locator().await?.find(&picture, what).await?;
                         println!("{line}\t{:.1?}\t{at:?}", start.elapsed());
                         continue;
                     }

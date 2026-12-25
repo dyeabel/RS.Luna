@@ -3,6 +3,18 @@
 use super::*;
 use crate::{matcher::normalize, screen::Element};
 
+/// Co kliknutí podle snímku udělalo.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum After {
+    Changed,
+    Same,
+    Unknown,
+}
+
+const CALM: Duration = Duration::from_millis(250);
+/// Kolik bodů se musí změnit. Blikající kurzor jich má pár desítek, rámeček výběru stovky.
+const VISIBLE: usize = 120;
+
 impl Tools {
     /// Čerstvý pohled pro povel uživatele. Když se nepovede, starý se zahodí, ať se podle
     /// něj neklikne.
@@ -144,16 +156,40 @@ impl Tools {
         })
     }
 
-    /// Klikne na místo, které uživatel viděl a potvrdil.
-    pub fn click_pointed(&self, shot: &Shot, at: (i32, i32)) -> Result<()> {
+    /// Klikne na místo, které uživatel viděl a potvrdil, a podívá se, jestli to něco udělalo.
+    pub fn click_pointed(&self, shot: &Shot, at: (i32, i32), double: bool) -> Result<After> {
         self.check_window(&shot.app, false)?;
         ensure!(
             self.device.front_window()?.0 == shot.window,
             "vepředu je mezitím jiné okno"
         );
-        self.device.click_at(shot.window, at, false)?;
+        // V okně, které se hýbe samo, se následek kliknutí poznat nedá.
+        let before = self.device.shot(Frame::Fine).ok();
+        std::thread::sleep(CALM);
+        let calm = self.differs(before.as_ref()) == Some(false);
+        self.device.click_at(shot.window, at, double)?;
         self.db.record("akce", "Kliknuto podle snímku.");
-        Ok(())
+        for _ in 0..8 {
+            std::thread::sleep(CALM);
+            match self.differs(before.as_ref()) {
+                _ if !calm => return Ok(After::Unknown),
+                Some(true) => return Ok(After::Changed),
+                Some(false) => {}
+                None => return Ok(After::Unknown),
+            }
+        }
+        Ok(After::Same)
+    }
+
+    /// Vypadá okno jinak než na snímku? `None`, když se to porovnat nedá.
+    fn differs(&self, before: Option<&Shot>) -> Option<bool> {
+        let before = before?;
+        let now = self.device.shot(Frame::Fine).ok()?;
+        if now.window != before.window {
+            return Some(true);
+        }
+        let changed = crate::sight::changed(&before.picture, &now.picture).ok()?;
+        Some(changed >= VISIBLE)
     }
 
     /// Obrázek k výsledku nástroje, pokud nějaký je.

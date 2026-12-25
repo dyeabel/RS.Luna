@@ -95,13 +95,7 @@ pub(super) async fn decide(
     if crate::library::is_on(&tools.db.store().get())
         && let Some(query) = crate::library::wanted(text)
     {
-        let _ = events.send(Event::Working("Hledám v dokumentech"));
-        let said = match crate::library::answer(&tools.db, router, &query).await {
-            Ok(said) => said,
-            Err(e) => format!("Hledat v dokumentech teď nejde: {e:#}."),
-        };
-        let note = "(odpověděla jsem z dokumentů v počítači)".into();
-        return Ok(vec![Event::Local(Local::Private { said, note })]);
+        return in_documents(router, tools, &query, events).await;
     }
     if crate::dev::is_about(said, &talk.coding) {
         return develop(router, tools, said, talk, events).await;
@@ -117,27 +111,13 @@ pub(super) async fn decide(
     }
     let parts = guard::split(text).or_else(|| local::both_apps(text, tools));
     if let Some(parts) = parts {
-        // Provede se obojí, nebo nic.
-        let mut actions = Vec::new();
-        for part in &parts {
-            let mut local = match local::find(part, tools) {
-                Some(local) => local,
-                None => match router.decide(part, talk).await {
-                    Verdict::Act(local) => local,
-                    _ => return Err("víc úkolů najednou"),
-                },
-            };
-            if !is_doable(&local, Arc::clone(tools)).await {
-                local = meant(router, tools, local)
-                    .await
-                    .ok_or("aplikaci v nabídce Start nevidím")?;
+        return match all_parts(router, tools, &parts, talk).await {
+            // „Sjeď dolů a zmáčkni Další“ jsou dva kroky v jednom okně.
+            Err(_) if router.kind(text).await == Need::Okno => {
+                steps::work(router, tools, text, events).await
             }
-            match local {
-                Local::Do(action) => actions.push(action),
-                _ => return Err("víc úkolů najednou"),
-            }
-        }
-        return Ok(vec![Event::Local(Local::All(actions))]);
+            done => done,
+        };
     }
     if let Some(answer) = tools.knowledge.answer(text).unwrap_or(None) {
         let mut events = vec![Event::AnsweringLocally];
@@ -149,13 +129,25 @@ pub(super) async fn decide(
         Some(Known::AskClaude) => return Err("minule jsem se v tom spletla"),
         None => {}
     }
-    match router.decide(text, talk).await {
+    let mut verdict = router.decide(text, talk).await;
+    if let Verdict::Special(kind) = &verdict {
+        if let Some(done) = special(router, tools, text, kind.clone(), talk, events).await {
+            return done;
+        }
+        verdict = router.decide_without_tools(text, talk).await;
+    }
+    match verdict {
         Verdict::Act(local) if is_doable(&local, Arc::clone(tools)).await => {
             Ok(vec![Event::Local(local)])
         }
         Verdict::Act(local) => match meant(router, tools, local).await {
             Some(local) => Ok(vec![Event::Local(local)]),
-            None => Err("aplikaci v nabídce Start nevidím"),
+            // „Chtěl bych tapetu s horami“ se modelu plete s názvem aplikace.
+            None => {
+                let kind = router.kind(text).await;
+                let done = special(router, tools, text, kind, talk, events).await;
+                done.unwrap_or(Err("aplikaci v nabídce Start nevidím"))
+            }
         },
         Verdict::Answer(answer) => {
             let mut events = vec![Event::AnsweringLocally];
@@ -163,7 +155,94 @@ pub(super) async fn decide(
             Ok(events)
         }
         Verdict::Claude(why) => Err(why),
+        Verdict::Special(_) => Err("nejasný povel"),
     }
+}
+
+/// Víc povelů v jedné větě. Provede se všechno, nebo nic.
+async fn all_parts(
+    router: &Router,
+    tools: &Arc<Tools>,
+    parts: &[String],
+    talk: &Talk,
+) -> Result<Vec<Event>, &'static str> {
+    let mut actions = Vec::new();
+    for part in parts {
+        let mut local = match local::find(part, tools) {
+            Some(local) => local,
+            None => match router.decide(part, talk).await {
+                Verdict::Act(local) => local,
+                _ => return Err("víc úkolů najednou"),
+            },
+        };
+        if !is_doable(&local, Arc::clone(tools)).await {
+            local = meant(router, tools, local)
+                .await
+                .ok_or("aplikaci v nabídce Start nevidím")?;
+        }
+        match local {
+            Local::Do(action) => actions.push(action),
+            _ => return Err("víc úkolů najednou"),
+        }
+    }
+    Ok(vec![Event::Local(Local::All(actions))])
+}
+
+/// Použije nástroj, který poznal model. `None`, když tu použít nejde.
+async fn special(
+    router: &Router,
+    tools: &Arc<Tools>,
+    text: &str,
+    kind: Need,
+    talk: &Talk,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Option<Result<Vec<Event>, &'static str>> {
+    let settings = tools.db.store().get();
+    match kind {
+        Need::Obrazek(what) if crate::drawing::is_on(&settings) => {
+            let wish = crate::drawing::Wish {
+                what,
+                size: crate::drawing::size(text),
+                again: false,
+            };
+            Some(draw(router, tools, wish, events).await)
+        }
+        Need::Dokumenty(query) if crate::library::is_on(&settings) => {
+            Some(in_documents(router, tools, &query, events).await)
+        }
+        Need::Prepis | Need::Vyklad => {
+            let outcome = match kind {
+                Need::Prepis => Outcome::Replace,
+                _ => Outcome::Say,
+            };
+            let source = Source::Here;
+            let job = Job { source, outcome };
+            // V rozhovoru „to“ znamená poslední odpověď, ledaže má uživatel něco označené.
+            let device = Arc::clone(tools);
+            let found = tokio::task::spawn_blocking(move || device.selected(false)).await;
+            let found = found.ok().and_then(Result::ok).flatten();
+            (found.is_some() || talk.history.is_empty()).then_some(())?;
+            Some(on_text(router, tools, text, job, found).await)
+        }
+        Need::Pohled => Some(on_picture(router, tools, text, Some(sight::Source::Window)).await),
+        Need::Okno => Some(steps::work(router, tools, text, events).await),
+        _ => None,
+    }
+}
+
+async fn in_documents(
+    router: &Router,
+    tools: &Arc<Tools>,
+    query: &str,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Vec<Event>, &'static str> {
+    let _ = events.send(Event::Working("Hledám v dokumentech"));
+    let said = match crate::library::answer(&tools.db, router, query).await {
+        Ok(said) => said,
+        Err(e) => format!("Hledat v dokumentech teď nejde: {e:#}."),
+    };
+    let note = "(odpověděla jsem z dokumentů v počítači)".into();
+    Ok(vec![Event::Local(Local::Private { said, note })])
 }
 
 /// Nakreslí obrázek, uloží ho do stažených souborů a otevře.

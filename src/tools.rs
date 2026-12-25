@@ -2,6 +2,7 @@
 
 mod calls;
 mod look;
+pub use look::After;
 mod perform;
 #[cfg(test)]
 pub mod tests;

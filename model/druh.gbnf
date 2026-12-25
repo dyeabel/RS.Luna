@@ -1,0 +1,3 @@
+root ::= "{\"druh\":\"" (bez | s-textem) "}"
+bez ::= ("nic" | "prepis" | "vyklad" | "pohled" | "okno") "\""
+s-textem ::= ("obrazek" | "dokumenty") "\",\"text\":\"" [^"\\\x00-\x1F]{1,160} "\""

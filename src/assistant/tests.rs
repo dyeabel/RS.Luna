@@ -1567,6 +1567,65 @@ async fn window_that_never_opens_stops_the_rest() {
     s.end().await;
 }
 
+/// Otázka zavírané aplikace je vepředu. Text ani klávesa z téže věty jí nesmějí odpovědět.
+#[tokio::test]
+async fn question_of_a_closed_app_stops_the_rest() {
+    use crate::dialog::{Question, Reply};
+    let front = "window Some(\"Spotify\") Front";
+    for (i, (text, wanted, whole)) in [
+        (
+            "zavři Spotify a napiš sem ahoj",
+            &["close Spotify"][..],
+            false,
+        ),
+        (
+            "zavři Spotify a maximalizuj okno",
+            &["close Spotify"],
+            false,
+        ),
+        (
+            "zavři Spotify, ztlum zvuk a obnov stránku",
+            &["close Spotify", "volume Mute"],
+            false,
+        ),
+        // Otázka je v okně, které se tím dá dopředu.
+        (
+            "zavři Spotify, přepni na Spotify a obnov stránku",
+            &["close Spotify", front],
+            false,
+        ),
+        (
+            "zavři Spotify, přepni na Chrome a obnov stránku",
+            &["close Spotify", SWITCHED, SWITCHED, "key Reload"],
+            true,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let s = start(&format!("otazka-pri-zavreni-{i}"));
+        *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+        s.fake.4.lock().unwrap().push(Question::Save);
+        assert_eq!(done_after(&s, text, Some("ano")).await, wanted, "{text}");
+        assert!(is_told(&s, "Spotify má neuložené změny."), "{text}");
+        let stopped = is_told(&s, "povel se nepovedl: vepředu je otázka aplikace Spotify.");
+        assert_eq!(stopped, !whole, "{text}: {:?}", s.feed.entries());
+        // Odpovědět jde dál.
+        assert_eq!(s.tools.dialog_reply("Neukládej."), Some(Reply::Discard));
+        s.end().await;
+    }
+
+    // Starší otázka, kterou už uživatel vyřídil sám, nevadí.
+    let s = start("otazka-starsi");
+    *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+    s.fake.4.lock().unwrap().push(Question::Save);
+    s.tools.run(&Action::CloseApp("Spotify".into())).unwrap();
+    s.fake.0.lock().unwrap().clear();
+    let done = done_after(&s, "zavři Spotify a obnov stránku", Some("ano")).await;
+    assert_eq!(done, ["close Spotify", "key Reload"]);
+    s.end().await;
+}
+
 #[tokio::test]
 async fn several_commands_run_all_or_none() {
     let s = start("sest-povelu");

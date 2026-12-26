@@ -1090,6 +1090,13 @@ impl Tools {
         reply
     }
 
+    /// Aplikace, která se při zavírání na něco zeptala od chvíle `since`.
+    pub fn asking_since(&self, since: Instant) -> Option<String> {
+        let pending = self.dialog.lock().unwrap();
+        let (dialog, ..) = pending.as_ref().filter(|(_, at, _)| *at >= since)?;
+        Some(dialog.app.clone())
+    }
+
     /// Je to odpověď na otázku zavírané aplikace? Nic tím neodpoví.
     pub fn is_dialog_reply(&self, text: &str) -> bool {
         let pending = self.dialog.lock().unwrap();

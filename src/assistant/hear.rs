@@ -668,6 +668,7 @@ impl Assistant {
                 let mut windows = Windows::default();
                 for (i, action) in actions.iter().enumerate() {
                     let ready = windows.await_for(action, &tools);
+                    let since = Instant::now();
                     match ready.and_then(|()| tools.run(action)) {
                         Ok(answer) => said.push(answer),
                         // Další akce by mohly na nepovedené stavět.
@@ -677,7 +678,7 @@ impl Assistant {
                             return (said, Some(format!("{e:#}")), told);
                         }
                     }
-                    windows.notice(action, &tools);
+                    windows.notice(action, since, &tools);
                 }
                 (said.join(" "), None, None)
             });
@@ -782,6 +783,10 @@ struct Windows {
     known: Vec<String>,
     /// Okno, které má být vepředu. `None`, když ho věta umístila, zavřela nebo neměnila.
     front: Option<String>,
+    /// Aplikace, které se při zavírání v téhle větě na něco zeptaly.
+    asking: Vec<String>,
+    /// Ta z nich, jejíž otázka je teď vepředu. Klávesa nebo text by jí odpověděly.
+    question: Option<String>,
 }
 
 impl Windows {
@@ -790,6 +795,10 @@ impl Windows {
     }
 
     fn await_for(&self, action: &Action, tools: &Tools) -> Result<()> {
+        let in_front = action.is_on_screen() || matches!(action, Action::Window { app: None, .. });
+        if let Some(app) = self.question.as_ref().filter(|_| in_front) {
+            anyhow::bail!("vepředu je otázka aplikace {app}");
+        }
         let name = match action {
             Action::Window { app: Some(app), .. } => {
                 let name = Self::name(app, tools);
@@ -805,7 +814,24 @@ impl Windows {
         name.map_or(Ok(()), |name| tools.await_window(&name))
     }
 
-    fn notice(&mut self, action: &Action, tools: &Tools) {
+    /// `since`: kdy se akce začala provádět.
+    fn notice(&mut self, action: &Action, since: Instant, tools: &Tools) {
+        let shown = match action {
+            Action::OpenApp(app) => Some(app),
+            Action::Window {
+                app: Some(app),
+                place,
+            } if *place != Place::Minimized => Some(app),
+            _ => None,
+        };
+        if let Some(app) = shown {
+            let name = Self::name(app, tools);
+            self.question = self.asking.contains(&name).then_some(name);
+        }
+        if let Some(app) = tools.asking_since(since) {
+            self.asking.push(app.clone());
+            self.question = Some(app);
+        }
         match action {
             Action::OpenApp(app)
             | Action::Window {

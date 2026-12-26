@@ -85,8 +85,11 @@ Otevře se po spuštění a kliknutím na ikonu u hodin. Křížek ho jen schov�
   poslední. Nový rozhovor začne tlačítkem **Nová konverzace**, nebo sám po půl hodině ticha.
   - Kliknutím si starší rozhovor prohlédnete, běžící to nepřeruší. Když do něj něco napíšete,
     Luna na něj naváže a ví, o čem v něm byla řeč.
-  - Hledání nad seznamem prochází celé rozhovory, ne jen názvy.
-  - Koš u rozhovoru ho po druhém kliknutí smaže i se vším, co se během něj zapsalo.
+  - Hledání nad seznamem prochází celé rozhovory a pod názvem ukáže místo, kde to zaznělo.
+  - Rozhovor o víc otázkách pojmenuje místní model podle obsahu, jakmile má chvíli volno. Do té
+    doby se jmenuje podle první věty.
+  - Tři tečky u rozhovoru ho **připnou** nahoru, **přejmenují** nebo smažou i se vším, co se během
+    něj zapsalo. Vlastní název Luna nemění, prázdný jí pojmenování vrátí.
   - Jsou v zašifrované databázi v tomto počítači, nejdéle rok. Anonymní režim v nich není a co
     Luna četla z okna nebo z vašeho kódu, je tam jen jako poznámka.
 - **Nastavení** má všechny volby, změny platí hned.
@@ -496,6 +499,10 @@ stačí „dej mi to do kalendáře“. Jak větu pochopila, ukáže na ukazatel
 
 - **Povaha** má tři polohy: stručný, majordom se suchým humorem a uvolněný kamarád.
   Platí pro místní model i Clauda od nové konverzace.
+- **Dlouhý rozhovor:** posledních pět otázek má Luna doslova, starší část si místní model průběžně
+  shrnuje. „Kam že to nakonec jedeme?“ tak zodpoví i po hodině povídání. Shrnutí zmizí s koncem
+  rozhovoru, a když se k němu vrátíte přes historii, vznikne znovu. Claude ho dostane jen
+  s otázkou, kterou mu Luna předává.
 - **Návaznost:** na začátku rozhovoru Luna ví, na co jste se ptal v minulých čtyřech
   dnech. Claude z toho dostane jen otázky, které už tehdy řešil sám.
 - **Sama se ozve**, když na disku zbývá pod 5 % a 10 GB, baterie klesne na 15 % nebo

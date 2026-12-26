@@ -190,9 +190,7 @@ impl Assistant {
             self.asked = text;
             return self.perform(local).await;
         }
-        if self.last_exchange.elapsed() > FORGET_HISTORY {
-            self.history.clear();
-        }
+        self.let_go();
 
         self.hud.source("");
         self.hud.set(State::Working, &format!("„{text}“"));
@@ -209,6 +207,10 @@ impl Assistant {
             .filter(|e| !e.told_claude && !e.private)
             .map(|e| (e.question.clone(), e.answer.clone()))
             .collect();
+        let untold_earlier = match self.earlier.told_claude {
+            true => String::new(),
+            false => self.earlier.text(),
+        };
         let (router, tools, brain) = (
             self.router.clone(),
             Arc::clone(&self.tools),
@@ -296,6 +298,7 @@ impl Assistant {
                     let mut brain = brain.lock().await;
                     brain.game = game;
                     brain.missed = untold;
+                    brain.earlier = untold_earlier;
                     brain.meant = meant;
                     return brain.ask(&text, &events).await;
                 }
@@ -322,6 +325,7 @@ impl Assistant {
                     (e.question.clone(), answer.into())
                 })
                 .collect(),
+            earlier: self.earlier.text(),
             coding: coding
                 .iter()
                 .map(|e| (e.question.clone(), e.answer.clone()))
@@ -366,9 +370,7 @@ impl Assistant {
         {
             return self.router.forget_ahead();
         }
-        if self.last_exchange.elapsed() > FORGET_HISTORY {
-            self.history.clear();
-        }
+        self.let_go();
         let talk = self.talk(text);
         if decide::may_follow(text, &talk) {
             return self.router.complete_ahead(text, talk);

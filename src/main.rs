@@ -743,8 +743,21 @@ fn assistant(args: Assist) -> Result<()> {
         let (hex, store, ear, tx) = (Hex::new(args.hex), store.clone(), ear.clone(), tx.clone());
         // Po přihlášení Hex ještě běžet nemusí a psát jde i bez něj.
         let mut patience: i32 = if args.pockej { 12 } else { 0 };
+        // Jen jednou, ať Luna neotvírá Hex, který uživatel schválně zavřel.
+        let mut opens = true;
         std::thread::spawn(move || {
             while let Err(e) = hex.check() {
+                // Po přihlášení se možná zrovna spouští sám.
+                if opens && patience <= 10 && store.get().spoustet_hex && hex.is_off() {
+                    opens = false;
+                    match hex.open() {
+                        Ok(()) => {
+                            luna::note!("Spustila jsem Hex.");
+                            continue;
+                        }
+                        Err(e) => luna::problem!("{e:#}"),
+                    }
+                }
                 if patience == 0 {
                     luna::problem!("{e:#} Zatím můžete psát, hlas se připojí sám.");
                 }

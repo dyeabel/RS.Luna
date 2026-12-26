@@ -14,7 +14,8 @@ use super::{Line, Order, Paired, Server, refuse};
 use crate::{
     clock::Now,
     feed::{Entry, Kind},
-    history, markdown,
+    history::{self, labels},
+    markdown,
     tools::Tools,
 };
 
@@ -43,10 +44,18 @@ pub enum Change {
     /// Pokračovat ve starším rozhovoru.
     Navaz(i64),
     Smaz(i64),
+    Prejmenuj {
+        id: i64,
+        nazev: String,
+    },
+    Pripni {
+        id: i64,
+        ano: bool,
+    },
 }
 
 fn list(tools: &Tools, search: &str, now: Now) -> Result<Value> {
-    let all = history::talks(&tools.db, search)?;
+    let all = history::listed(&tools.db, search)?;
     let shown = all.iter().take(TALKS).map(|talk| {
         let (at, age) = (Now::from_stamp(talk.until), history::age(talk, now));
         let when = match age {
@@ -54,7 +63,18 @@ fn list(tools: &Tools, search: &str, now: Now) -> Result<Value> {
             _ if at.year == now.year => at.day_and_month(),
             _ => format!("{} {}", at.day_and_month(), at.year),
         };
-        json!({ "id": talk.id(), "nazev": talk.name, "skupina": age, "kdy": when })
+        let mut row = json!({
+            "id": talk.id(),
+            "nazev": talk.name,
+            "skupina": history::group(talk, now),
+            "kdy": when,
+            "pripnuto": talk.pinned,
+        });
+        // Kde to zaznělo: text před slovem, slovo a text za ním.
+        if let Ok(Some(found)) = history::found(&tools.db, talk, search) {
+            row["ukazka"] = json!([found.before, found.word, found.after]);
+        }
+        row
     });
     Ok(json!({
         "rozhovory": shown.collect::<Vec<_>>(),
@@ -109,6 +129,10 @@ fn change(server: &Server, line: Line, change: Change) -> Result<Value> {
             history::find(db, id)?;
             server.send(line, Order::Resume(id));
         }
+        Change::Prejmenuj { id, nazev } => {
+            labels::rename(db, &history::find(db, id)?, &nazev)?;
+        }
+        Change::Pripni { id, ano } => labels::pin(db, &history::find(db, id)?, ano)?,
         Change::Smaz(id) => {
             let talk = history::find(db, id)?;
             let live = history::live(db)? == Some(id);
@@ -186,10 +210,9 @@ mod tests {
             (&talks[0]["nazev"], &talks[0]["skupina"]),
             (&json!("Jak na to"), &json!("Dnes"))
         );
-        assert_eq!(
-            list(&tools, "počasí", now).unwrap()["rozhovory"][0],
-            talks[1]
-        );
+        let found = &list(&tools, "počasí", now).unwrap()["rozhovory"][0];
+        assert_eq!(found["id"], talks[1]["id"]);
+        assert_eq!(found["ukazka"], json!(["jaké bude ", "počasí", ""]));
 
         let id = talks[0]["id"].as_i64().unwrap();
         let whole = talk(&tools, id, None).unwrap();

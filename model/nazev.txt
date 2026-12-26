@@ -1,0 +1,9 @@
+Pojmenuj rozhovor uživatele s asistentkou, aby ho v seznamu snadno poznal. Odpověz jen názvem.
+
+Název má dvě až šest slov, začíná podstatným jménem nebo tématem a říká, o čem se mluvilo. Není to věta ani otázka. Piš ho česky, vlastní jména a názvy nech, jak jsou. Použij jen to, co v rozhovoru zaznělo. Když se mluvilo o více věcech, vezmi tu hlavní, případně dvě spojené „a“.
+
+Příklady:
+- jaké je hlavní město Norska / a kolik má obyvatel → Oslo a jeho obyvatelé
+- napiš mi mail šéfovi že nepřijdu / udělej ho zdvořilejší → Omluvný e-mail šéfovi
+- zesil / pusť něco od Queen / další → Pouštění hudby Queen
+- proč mi nejde tisk / a co ovladač → Nefunkční tiskárna

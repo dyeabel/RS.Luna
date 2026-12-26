@@ -86,6 +86,9 @@ const TOPIC_PROMPT: &str = include_str!("../model/clanek.txt");
 const PAGE_PROMPT: &str = include_str!("../model/z-clanku.txt");
 const CHANGE_PROMPT: &str = include_str!("../model/uprava.txt");
 const CONTEXT_PROMPT: &str = include_str!("../model/navaznost.txt");
+const NAME_PROMPT: &str = include_str!("../model/nazev.txt");
+const RECAP_PROMPT: &str = include_str!("../model/shrnuti.txt");
+const EARLIER_PROMPT: &str = include_str!("../model/z-rozhovoru.txt");
 const CLICK_PROMPT: &str = include_str!("../model/klik.txt");
 
 /// Odpověď i se začátkem, který model dostal hotový. Některé verze serveru ho vracejí samy.
@@ -225,6 +228,8 @@ pub struct Talk {
     pub shows_pictures: bool,
     /// Předchozí otázky a odpovědi, nejstarší první. Bez odpovědí z kódu uživatele.
     pub history: Vec<(String, String)>,
+    /// O čem byla řeč předtím, viz [`crate::assistant`].
+    pub earlier: String,
     /// Poslední výměny i s kódem uživatele, jen pro [`Router::develop`].
     pub coding: Vec<(String, String)>,
     /// Je v `coding` něco z kódu uživatele?
@@ -1582,6 +1587,9 @@ impl Router {
                 "místní model je vypnutý"
             });
         };
+        if let Some(verdict) = self.answer_earlier(port, text, talk).await {
+            return verdict;
+        }
         let verdict = self.ask_model(port, text, talk, risky, special).await;
         *self.0.last_used.lock().unwrap() = Instant::now();
         let slow = verdict.as_ref().is_err_and(is_timeout);
@@ -1593,6 +1601,40 @@ impl Router {
             }
             Verdict::Claude("místní model selhal")
         })
+    }
+
+    /// Odpověď na otázku, která se vrací k začátku rozhovoru. Kalendář ani dokumenty by na ni
+    /// neodpověděly, i když tak zní.
+    async fn answer_earlier(&self, port: u16, text: &str, talk: &Talk) -> Option<Verdict> {
+        if !guard::is_question(text) || !crate::context::touches(text, &talk.earlier) {
+            return None;
+        }
+        let asked = format!("Poznámky:\n{}\n\nOtázka: {text}", talk.earlier);
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": EARLIER_PROMPT },
+                { "role": "user", "content": asked },
+            ],
+            "temperature": 0,
+            "max_tokens": 120,
+            "id_slot": 1,
+            "grammar": SPEAKABLE,
+        });
+        let answer = self.complete(port, &body, ANSWER_TIMEOUT).await;
+        let (said, whole) = answer
+            .inspect_err(|e| crate::problem!("místní model: {e:#}"))
+            .ok()?;
+        let plain = normalize(&said).join(" ");
+        let lost = ["nevim", "v poznamkach", "poznamky ne"];
+        if !whole || plain.is_empty() || lost.iter().any(|l| plain.contains(l)) {
+            return None;
+        }
+        // Počítat místní model neumí, spletl by se.
+        if crate::context::has_new_number(&said, &asked) {
+            return Some(Verdict::Claude(UNSURE));
+        }
+        let said = said.replace(['*', '#', '`'], "");
+        Some(Verdict::Answer(said.trim().into()))
     }
 
     /// Pozná zvláštní nástroj podle smyslu věty.
@@ -1877,6 +1919,52 @@ n ::= [1-9] [0-9]?"#;
         )
     }
 
+    /// Název rozhovoru, viz [`crate::history::labels`].
+    pub async fn name_talk(&self, talk: &str) -> Option<String> {
+        self.aside(NAME_PROMPT, talk, 30).await
+    }
+
+    /// Poznámky ze starší části rozhovoru doplněné o další kus.
+    pub async fn sum_up_talk(&self, gist: &str, talk: &str) -> Option<String> {
+        let gist = if gist.is_empty() {
+            "zatím žádné"
+        } else {
+            gist
+        };
+        let asked = format!("Dosavadní poznámky:\n{gist}\n\nDalší část rozhovoru:\n{talk}");
+        let text = self.aside(RECAP_PROMPT, &asked, 450).await?;
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Práce ve volné chvíli. Model kvůli ní ani nenačte, ani nezdrží jeho uvolnění.
+    async fn aside(&self, system: &str, asked: &str, most: u32) -> Option<String> {
+        if self.phase() != Phase::Ready || self.is_for_code() {
+            return None;
+        }
+        let port = self.ready_port().await?;
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": system },
+                { "role": "user", "content": asked },
+            ],
+            "temperature": 0,
+            "max_tokens": most,
+            "id_slot": 1,
+            "grammar": SPEAKABLE,
+        });
+        let done = self.complete(port, &body, ANSWER_TIMEOUT).await;
+        done.inspect_err(|e| crate::problem!("místní model: {e:#}"))
+            .ok()
+            .map(|(text, whole)| {
+                // Useknutá věta by říkala něco jiného.
+                let end = text
+                    .rfind('.')
+                    .filter(|_| !whole)
+                    .map_or(text.len(), |at| at + 1);
+                text[..end].trim().to_string()
+            })
+    }
+
     async fn write(&self, system: &str, asked: &str, most: u32) -> Option<String> {
         self.wake();
         let port = self.ready_port().await?;
@@ -1993,6 +2081,12 @@ n ::= [1-9] [0-9]?"#;
         }
         if !talk.facts.is_empty() {
             system += &format!("\nCo o uživateli víš:\n- {}\n", talk.facts.join("\n- "));
+        }
+        if !talk.earlier.is_empty() {
+            system += &format!(
+                "\nDřívější část tohoto rozhovoru, vrať se k ní, jen když se na ni uživatel ptá:\n{}\n",
+                talk.earlier
+            );
         }
         if !talk.topics.is_empty() {
             system += &format!(

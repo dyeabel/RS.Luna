@@ -178,6 +178,8 @@ pub struct Brain {
     pub game: Option<String>,
     /// Otázky a odpovědi, které od minula vyřídil místní model.
     pub missed: Vec<(String, String)>,
+    /// Starší část rozhovoru, o které ještě neví.
+    pub earlier: String,
     /// Celé znění věty, která navazuje na předchozí, jak ji pochopil místní model.
     pub meant: Option<String>,
     /// Fotky nebo text z telefonu, které uživatel dovolil s touhle větou ukázat.
@@ -205,6 +207,7 @@ impl Brain {
             interrupted: false,
             game: None,
             missed: Vec::new(),
+            earlier: String::new(),
             meant: None,
             attached: None,
         };
@@ -247,6 +250,10 @@ impl Brain {
         let mut note = String::new();
         if let Some(game) = &self.game {
             note += &format!(" Uživatel právě hraje {game}.");
+        }
+        let earlier = std::mem::take(&mut self.earlier);
+        if !earlier.is_empty() {
+            note += &format!(" Dřív jste v tomhle rozhovoru probrali: {earlier}");
         }
         for (question, answer) in &self.missed {
             note += &format!(" Mezitím místní model na „{question}“ odpověděl „{answer}“.");

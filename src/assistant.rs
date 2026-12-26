@@ -9,6 +9,7 @@ mod dictation;
 mod entry;
 mod hear;
 mod idle;
+mod recap;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -154,6 +155,10 @@ pub struct Assistant {
     /// Umlčela právě začatá věta Luny?
     silenced: bool,
     history: Vec<Exchange>,
+    earlier: recap::Earlier,
+    /// Práce ve volné chvíli a kdy naposledy nebylo co pojmenovat, viz [`recap`].
+    tidying: Option<JoinHandle<recap::Done>>,
+    named_at: Option<Instant>,
     /// Věta, kterou uživatel právě opravuje. Naučí se k ní akce z opravy.
     correcting: Option<String>,
     /// Běžící ohlédnutí za rozhovorem, viz [`reflection`], a kdy smí začít další.
@@ -280,6 +285,9 @@ impl Assistant {
             cut_short: None,
             silenced: false,
             history: Vec::new(),
+            earlier: Default::default(),
+            tidying: None,
+            named_at: None,
             correcting: None,
             looking_back: None,
             papers: Default::default(),
@@ -894,7 +902,8 @@ impl Assistant {
             Err(e) => return self.fail(&format!("rozhovor nejde otevřít: {e:#}")),
         };
         self.forget_conversation().await;
-        self.history = history::exchanges(&entries, HISTORY)
+        let known = history::exchanges(&entries, HISTORY + recap::KEPT);
+        self.history = known
             .into_iter()
             .map(|(question, answer)| Exchange {
                 question,
@@ -903,6 +912,8 @@ impl Assistant {
                 private: false,
             })
             .collect();
+        let extra = self.history.len().saturating_sub(HISTORY);
+        self.earlier.add(self.history.drain(..extra));
         self.last_exchange = Instant::now();
         self.feed.restore(entries);
         history::begin(&self.tools.db, Some(talk));
@@ -919,6 +930,7 @@ impl Assistant {
             brain.lock().await.reset();
         }
         self.history.clear();
+        self.forget_earlier();
         self.said.clear();
         self.seen = None;
         self.claude_asked = None;
@@ -1028,8 +1040,13 @@ impl Assistant {
             told_claude,
             private: false,
         });
-        self.history
-            .drain(..self.history.len().saturating_sub(HISTORY));
+        if told_claude {
+            // S otázkou dostal i to, co do té doby nevěděl.
+            self.history.iter_mut().for_each(|e| e.told_claude = true);
+            self.earlier.told_claude = true;
+        }
+        let extra = self.history.len().saturating_sub(HISTORY);
+        self.earlier.add(self.history.drain(..extra));
         self.last_exchange = Instant::now();
     }
 

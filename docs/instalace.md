@@ -7,7 +7,8 @@ Od spuštění přes místní model a hlas až po limit útraty.
 ## Spuštění a oslovení
 
 1. Nainstalujte a spusťte [Hex](https://github.com/anomalyco/hex) a v jeho
-   nastavení vyberte model Parakeet v3 (umí česky).
+   nastavení vyberte model Parakeet v3 (umí česky). Příště ho Luna otevře sama, když ještě neběží
+   (`spoustet_hex`).
 2. Pro rozhovor připojte Claude. Účtuje se podle spotřeby přes Claude Console,
    což je jiný účet než claude.ai. Bez připojení fungují jen místní povely.
 

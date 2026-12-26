@@ -1,6 +1,8 @@
 //! Historie rozhovorů. Skládá se ze záznamu v databázi, takže přežije vypnutí a platí pro ni
 //! totéž co pro záznam: anonymní režim v ní není a co se četlo z okna, je tam jen poznámkou.
 
+pub mod labels;
+
 use anyhow::{Context, Result};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -9,16 +11,17 @@ use crate::{
     clock::Now,
     db::Db,
     feed::{Entry, Feed, Kind, Picture},
+    matcher::normalize,
 };
 
 /// Po takové pauze začíná nový rozhovor.
-const PAUSE: i64 = 30 * 60;
+pub const PAUSE: i64 = 30 * 60;
 /// Z kolika posledních vět se seznam skládá.
 const LOOKED: usize = 20_000;
 /// Druh události s nakresleným obrázkem. Vedle popisu je cesta k souboru.
 pub const PICTURE: &str = "obrázek";
 /// Kde uživatel začal novou konverzaci nebo navázal na starší, viz [`Db::load`].
-const STARTS: &str = "zacatky_rozhovoru";
+pub(crate) const STARTS: &str = "zacatky_rozhovoru";
 const NAME: usize = 60;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -41,6 +44,16 @@ pub struct Talk {
     pub name: String,
     /// Kolik vět v něm uživatel řekl.
     pub said: usize,
+    /// Uživatel si ho připnul nahoru.
+    pub pinned: bool,
+}
+
+/// Místo, kde zaznělo hledané slovo.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Found {
+    pub before: String,
+    pub word: String,
+    pub after: String,
 }
 
 impl Talk {
@@ -58,7 +71,32 @@ impl Talk {
     }
 }
 
-/// Rozhovory od nejnovějšího. S `query` jen ty, ve kterých ta slova zazněla.
+/// Rozhovory tak, jak je ukazuje seznam: připnuté napřed.
+pub fn listed(db: &Db, query: &str) -> Result<Vec<Talk>> {
+    let mut all = talks(db, query)?;
+    all.sort_by_key(|t| !t.pinned);
+    Ok(all)
+}
+
+/// Poslední místo v rozhovoru, kde zazněla slova dotazu. `None`, když jsou jen v názvu.
+pub fn found(db: &Db, talk: &Talk, query: &str) -> Result<Option<Found>> {
+    for part in talk.parts.iter().rev() {
+        let Some(text) = db.snippet(query, *part)? else {
+            continue;
+        };
+        let (before, rest) = text.split_once(crate::db::MARKED.0).unwrap_or(("", &text));
+        let (word, after) = rest.split_once(crate::db::MARKED.1).unwrap_or((rest, ""));
+        let plain = |text: &str| text.replace([crate::db::MARKED.0, crate::db::MARKED.1], "");
+        return Ok(Some(Found {
+            before: plain(before),
+            word: word.into(),
+            after: plain(after),
+        }));
+    }
+    Ok(None)
+}
+
+/// Rozhovory od nejnovějšího. S `query` jen ty, ve kterých ta slova zazněla nebo jsou v názvu.
 pub fn talks(db: &Db, query: &str) -> Result<Vec<Talk>> {
     let starts: Vec<Start> = db.load(STARTS)?;
     let found = match query.trim() {
@@ -102,6 +140,7 @@ pub fn talks(db: &Db, query: &str) -> Result<Vec<Talk>> {
                 until: at,
                 name: String::new(),
                 said: 0,
+                pinned: false,
             });
         }
         last = Some((id, at));
@@ -117,8 +156,21 @@ pub fn talks(db: &Db, query: &str) -> Result<Vec<Talk>> {
             }
         }
     }
+    drop(select);
+    drop(lock);
+    labels::apply(db, &mut all)?;
+    let words = normalize(query);
+    let named = |talk: &Talk| {
+        let name = normalize(&talk.name);
+        words.iter().all(|w| name.iter().any(|n| n.starts_with(w)))
+    };
     // Samotné připomínky a upozornění rozhovor nejsou.
-    all.retain(|t| t.said > 0 && found.as_ref().is_none_or(|ids| t.holds(ids)));
+    all.retain(|t| {
+        t.said > 0
+            && found
+                .as_ref()
+                .is_none_or(|ids| t.holds(ids) || !words.is_empty() && named(t))
+    });
     all.sort_by_key(|t| std::cmp::Reverse((t.until, t.id())));
     Ok(all)
 }
@@ -249,6 +301,12 @@ pub fn exchanges(entries: &[Entry], most: usize) -> Vec<(String, String)> {
 
 /// Po spuštění ukáže poslední rozhovor, ať je vidět, kde uživatel skončil.
 pub fn show_last(db: &Db, feed: &Feed) {
+    // Staré rozhovory se při spuštění mažou, viz `zaznam_dni`.
+    let tidied =
+        talks(db, "").and_then(|all| labels::keep_only(db, |id| all.iter().any(|t| t.id() == id)));
+    if let Err(e) = tidied {
+        crate::problem!("historie: {e:#}");
+    }
     if db.is_anonymous() {
         return;
     }
@@ -314,10 +372,19 @@ pub fn forget(db: &Db, talk: &Talk) -> Result<()> {
     }
     // Smazané věty nesmí zůstat ani v pomocném souboru.
     lock.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
-    Ok(())
+    drop(lock);
+    labels::keep_only(db, |id| id != talk.id())
 }
 
-/// Do které skupiny v seznamu rozhovor patří.
+/// Nadpis skupiny v seznamu.
+pub fn group(talk: &Talk, now: Now) -> &'static str {
+    match talk.pinned {
+        true => "Připnuté",
+        false => age(talk, now),
+    }
+}
+
+/// Jak je rozhovor starý.
 pub fn age(talk: &Talk, now: Now) -> &'static str {
     let day = |at: i64| at.div_euclid(crate::clock::DAY);
     match day(now.stamp()) - day(talk.until) {
@@ -367,6 +434,24 @@ mod tests {
         assert!(talks(&db, "žirafa").unwrap().is_empty());
         let now = Now::from_stamp(start + 26 * 3600);
         assert_eq!(age(&all[0], now), "Včera");
+        // Hledání ukáže, kde to zaznělo, a najde i název.
+        let place = super::found(&db, &all[1], "obyvatel").unwrap().unwrap();
+        assert_eq!(
+            (place.before.as_str(), place.word.as_str()),
+            ("a kolik má ", "obyvatel")
+        );
+        labels::rename(&db, &all[1], "Severské země").unwrap();
+        labels::pin(&db, &all[1], true).unwrap();
+        let named = listed(&db, "sever").unwrap();
+        assert_eq!(named.len(), 1);
+        assert!(super::found(&db, &named[0], "sever").unwrap().is_none());
+        let all = listed(&db, "").unwrap();
+        assert_eq!(
+            (all[0].name.as_str(), group(&all[0], now)),
+            ("Severské země", "Připnuté")
+        );
+        // Na čem se naposledy skončilo, připnutí nemění.
+        assert_eq!(talks(&db, "").unwrap()[0].name, "Nakresli hrocha");
     }
 
     #[test]

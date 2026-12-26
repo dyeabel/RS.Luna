@@ -4,14 +4,17 @@
 
 use std::{
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
     thread::sleep,
     time::Duration,
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 
 use crate::input::PushToTalk;
+
+/// Kód, kterým příkazová řádka Hexu říká, že aplikace neběží.
+const NOT_RUNNING: i32 = 3;
 
 #[derive(Debug)]
 pub enum Voice {
@@ -106,6 +109,26 @@ impl Hex {
         check_status(&serde_json::from_slice(&out.stdout).context("nečekaná odpověď Hexu")?)
     }
 
+    /// Je vypnutý, i když nainstalovaný?
+    pub fn is_off(&self) -> bool {
+        let status = self.run(&["status", "--json"]);
+        status.is_ok_and(|out| out.status.code() == Some(NOT_RUNNING))
+    }
+
+    /// Spustí Hex a počká, až začne odpovídat.
+    pub fn open(&self) -> Result<()> {
+        // Spuštěný Hex by zděděný výstup držel otevřený a čekalo by se na jeho konec.
+        let status = Command::new(&self.exe)
+            .arg("start")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .context("Hex nejde spustit")?;
+        ensure!(status.success(), "Hex se nepodařilo spustit ({status})");
+        Ok(())
+    }
+
     pub fn start(&self) -> Result<()> {
         ok(&self.run(&["dictation", "start"])?)
     }
@@ -184,7 +207,7 @@ fn check_status(status: &serde_json::Value) -> Result<()> {
 fn ok(out: &Output) -> Result<()> {
     match out.status.code() {
         Some(0) => Ok(()),
-        Some(3) => bail!("Hex neběží, nejdřív ho spusťte"),
+        Some(NOT_RUNNING) => bail!("Hex neběží, nejdřív ho spusťte"),
         code => bail!(
             "Hex skončil s kódem {}: {}",
             code.map_or("?".into(), |c| c.to_string()),

@@ -104,6 +104,11 @@ struct Shared {
     view: Mutex<Option<planning::View>>,
     #[cfg(test)]
     past: Mutex<Option<usize>>,
+    /// Co má být v hledání a jestli má být u rozhovoru otevřená nabídka.
+    #[cfg(test)]
+    query: Mutex<Option<String>>,
+    #[cfg(test)]
+    menu: Mutex<bool>,
     /// Při zkoušce okno nebere klávesnici.
     #[cfg(test)]
     quiet: bool,
@@ -297,6 +302,8 @@ struct App {
     /// Je vidět záchranný klíč?
     key_shown: bool,
     told_hidden: bool,
+    /// Má ještě Luna nabídnout spouštění po přihlášení?
+    offers: bool,
     proton: ProtonDraft,
     plan: planning::Plan,
     /// Co dostal Claude a kdy se to počítalo.
@@ -306,6 +313,8 @@ struct App {
 impl App {
     fn new(parts: Parts, shared: Arc<Shared>) -> Self {
         let s = parts.store.get();
+        let offered = parts.tools.db.load::<bool>(talk::OFFERED);
+        let offers = !parts.startup.is_empty() && offered.is_ok_and(|o| o.is_empty());
         Self {
             parts,
             shared,
@@ -324,6 +333,7 @@ impl App {
             forgetting: None,
             key_shown: false,
             told_hidden: false,
+            offers,
             proton: ProtonDraft::default(),
             handed: None,
         }
@@ -454,6 +464,12 @@ impl App {
                 &mut s.poslouchat_osloveni,
                 "Poslouchat na „Luno“",
                 "Mikrofon zpracovává jen tento počítač.",
+            );
+            toggle(
+                ui,
+                &mut s.spoustet_hex,
+                "Spouštět i Hex",
+                "Přepisuje řeč. Když po spuštění Luny neběží, otevře ho sama.",
             );
             row(
                 ui,
@@ -2094,20 +2110,57 @@ pub mod tests {
         assert_eq!(talk.name, "Jaké je hlavní město Norska?");
         assert!(matches!(inputs.try_recv(), Ok(Input::Line(t)) if t == "a kolik má\nobyvatel"));
         assert!(hand.app.text.is_empty());
+        // Připnutí a jiný název jsou v nabídce u řádku.
+        let menu = |row: egui::Pos2| egui::pos2(225.0, row.y);
+        hand.click(menu(row));
+        let pin = hand.find("Připnout nahoru").unwrap();
+        hand.click(pin);
+        assert!(hand.find("Připnuté").is_some());
+        let row = hand.find("Jaké je hlavní město Norska?").unwrap();
+        hand.click(menu(row));
+        let rename = hand.find("Přejmenovat").unwrap();
+        hand.click(rename);
+        hand.frame(type_in(" A Švédska"));
+        hand.enter(egui::Modifiers::NONE);
+        let row = hand.find("Norska? A Švédska").unwrap();
         // Smaže se až druhým kliknutím.
-        let bin = egui::pos2(225.0, row.y);
-        hand.click(bin);
+        hand.click(menu(row));
+        let delete = hand.find("Smazat").unwrap();
+        hand.click(delete);
         assert_eq!(crate::history::talks(&db, "").unwrap().len(), 2);
-        hand.click(bin);
+        let sure = hand.find("Opravdu smazat?").unwrap();
+        hand.click(sure);
         assert_eq!(crate::history::talks(&db, "").unwrap().len(), 1);
         assert!(hand.find("Norska").is_none());
         // S běžícím rozhovorem zmizí i to, na co Luna navazuje.
         let row = hand.find("Kolik je hodin").unwrap();
-        for _ in 0..2 {
-            hand.click(egui::pos2(225.0, row.y));
+        hand.click(menu(row));
+        for text in ["Smazat", "Opravdu smazat?"] {
+            let button = hand.find(text).unwrap();
+            hand.click(button);
         }
         assert!(matches!(inputs.try_recv(), Ok(Input::NewConversation)));
         assert!(hand.find("Je devět.").is_none());
+    }
+
+    #[test]
+    fn start_after_sign_in_is_offered_once() {
+        // Kdo ho už zapnuté má, tomu se nenabízí. „Zapnout“ by sáhlo do registru.
+        if autostart::is_on() {
+            return;
+        }
+        let (mut parts, _inputs) = fake_parts("okno-nabidka");
+        parts.startup = "luna.exe".into();
+        let db = parts.tools.db.clone();
+        let ctx = egui::Context::default();
+        dress(&ctx);
+        let app = App::new(parts, Arc::default());
+        let mut hand = Hand { ctx, app };
+        let no = hand.find("Ne, díky").unwrap();
+        hand.click(no);
+        assert!(hand.find("Ne, díky").is_none());
+        assert_eq!(db.load::<bool>(talk::OFFERED).unwrap(), [true]);
+        assert!(!autostart::is_on());
     }
 
     /// Celé okno se vykreslí mimo obrazovku do složky `LUNA_OKNO`, bez převzetí klávesnice.
@@ -2115,7 +2168,7 @@ pub mod tests {
     #[ignore = "otevře okno mimo obrazovku"]
     fn window_is_painted() {
         let dir = std::path::PathBuf::from(std::env::var("LUNA_OKNO").unwrap());
-        let (parts, _inputs) = fake_parts("okno-obrazky");
+        let (mut parts, _inputs) = fake_parts("okno-obrazky");
         let feed = parts.feed.clone();
         feed.push(Kind::Note, "Claude je připojený (claude-sonnet-5-6).");
         feed.push(Kind::User, "Kolik je hodin?");
@@ -2244,6 +2297,9 @@ pub mod tests {
                 t.hear(&[], 16000, Some(text.into()), Instant::now());
             }
         });
+        let history = parts.tools.db.clone();
+        let found = crate::history::talks(&history, "Brně").unwrap().remove(0);
+        parts.startup = "luna.exe".into();
         let ear = parts.ear.clone();
         let shared = Arc::new(Shared {
             quiet: true,
@@ -2314,6 +2370,12 @@ pub mod tests {
             shot("odpoved");
             *remote.past.lock().unwrap() = Some(1);
             shot("starsi");
+            crate::history::labels::pin(&history, &found, true).unwrap();
+            *remote.query.lock().unwrap() = Some("poča".into());
+            *remote.menu.lock().unwrap() = true;
+            shot("hledani");
+            *remote.query.lock().unwrap() = Some(String::new());
+            shot("nabidka");
             feed.push(Kind::User, "Nakresli hrocha v řece");
             feed.picture("hroch v řece", &Arc::new(picture), path);
             feed.answer("Hotovo, tady je obrázek.", false, false);

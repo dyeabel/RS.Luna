@@ -86,6 +86,64 @@ fn stems(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Mluví věta o něčem, co v rozhovoru zaznělo? Tázací a pomocná slova o tom nic neříkají.
+pub fn touches(text: &str, earlier: &str) -> bool {
+    const EMPTY: [&str; 22] = [
+        "koli", "jaki", "jaka", "jake", "jako", "kter", "kdyz", "mame", "mate", "jsme", "jste",
+        "bude", "budu", "bylo", "byla", "nebo", "jest", "tedy", "nako", "podl", "taki", "take",
+    ];
+    // „Létat“ a „letět“ mají společné jen tři písmena. Omyl nevadí, rozhodne model.
+    let starts = |text: &str| {
+        let words = stems(text).into_iter();
+        let words = words.filter(|w| !EMPTY.contains(&w.as_str()));
+        words.map(|w| w.chars().take(3).collect()).collect()
+    };
+    let known: Vec<String> = starts(earlier);
+    starts(text).iter().any(|w| known.contains(w))
+}
+
+/// Číslo jako text číslicemi: „40“, „čtyřicet“ i „čtrnáctého“.
+fn number(word: &str) -> Option<String> {
+    const TEENS: [&str; 20] = [
+        "deset",
+        "jedenact",
+        "dvanact",
+        "trinact",
+        "ctrnact",
+        "patnact",
+        "sestnact",
+        "sedmnact",
+        "osmnact",
+        "devatenact",
+        "desat",
+        "dvacet",
+        "tricet",
+        "ctiricet",
+        "padesat",
+        "sedesat",
+        "sedmdesat",
+        "osmdesat",
+        "devadesat",
+        "dvacat",
+    ];
+    const VALUES: [u32; 20] = [
+        10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 10, 20, 30, 40, 50, 60, 70, 80, 90, 20,
+    ];
+    if word.chars().all(|c| c.is_ascii_digit()) {
+        return Some(word.into());
+    }
+    let at = TEENS.iter().position(|t| word.starts_with(t))?;
+    Some(VALUES[at].to_string())
+}
+
+/// Číslo, které v poznámkách ani v otázce není. Model ho spočítal nebo si ho vymyslel.
+pub fn has_new_number(said: &str, known: &str) -> bool {
+    let numbers =
+        |text: &str| -> Vec<String> { normalize(text).iter().filter_map(|w| number(w)).collect() };
+    let known = numbers(known);
+    numbers(said).iter().any(|n| !known.contains(n))
+}
+
 /// Doplněná věta z odpovědi modelu. `None`: věta dává smysl sama, nezměnila se, nebo si model
 /// vymýšlí. Aspoň polovina slov musí zaznít ve větě nebo v rozhovoru.
 pub fn completed(text: &str, history: &[(String, String)], answer: &str) -> Option<String> {
@@ -141,6 +199,28 @@ mod tests {
         ] {
             assert!(!may_follow(text, &talk()), "{text}");
         }
+    }
+
+    #[test]
+    fn question_about_the_beginning_is_recognised() {
+        let earlier = "Vybrali Medulin, kolik nocí ještě nevědí. Dcera Eliška se bojí létat.";
+        for text in [
+            "Jak daleko je do Medulinu?",
+            "Čeho se dcera bojí?",
+            "Kdo nechce letět?",
+        ] {
+            assert!(touches(text, earlier), "{text}");
+        }
+        for text in ["Kolik je hodin?", "Kolik ještě váží slon?"] {
+            assert!(!touches(text, earlier), "{text}");
+        }
+    }
+
+    #[test]
+    fn calculated_number_is_noticed() {
+        let known = "Rozpočet je čtyřicet tisíc, ubytování 16 tisíc.";
+        assert!(!has_new_number("Ubytování vyjde na šestnáct tisíc.", known));
+        assert!(has_new_number("Zbude vám dvacet tisíc.", known));
     }
 
     #[test]

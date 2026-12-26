@@ -3,7 +3,7 @@
 use eframe::egui::{KeyboardShortcut, Modifiers, Rect, TextWrapMode, UiBuilder, pos2};
 
 use super::*;
-use crate::history::{self, Talk};
+use crate::history::{self, Found, Talk, labels};
 
 /// Nejširší sloupec, který se ještě pohodlně čte.
 const COLUMN: f32 = 740.0;
@@ -11,6 +11,9 @@ const COLUMN: f32 = 740.0;
 const AT_ONCE: usize = 100;
 /// Delší strana obrázku v rozhovoru.
 const PICTURE: f32 = 380.0;
+
+/// Kde je v databázi poznamenané, že spouštění po přihlášení už Luna nabídla.
+pub const OFFERED: &str = "nabidka_spousteni";
 
 /// Seznam dřívějších rozhovorů a ten, který je otevřený.
 #[derive(Default)]
@@ -22,8 +25,12 @@ pub struct Past {
     /// Pro jakou poslední událost a hledání je seznam načtený.
     made_for: Option<(i64, String)>,
     pub open: Option<Open>,
+    /// Kde zaznělo hledané, podle čísla rozhovoru.
+    places: HashMap<i64, Found>,
     /// Smazání čeká na druhé kliknutí.
     sure: Option<i64>,
+    /// Rozhovor, kterému uživatel právě píše jiný název.
+    renaming: Option<(i64, String)>,
     /// O kolik rozhovorů víc než obvykle je vidět.
     more: usize,
 }
@@ -86,6 +93,10 @@ fn round_button(ui: &mut Ui, icon: Icon, name: &str, fill: Color32, ink: Color32
 impl App {
     /// Dřívější rozhovory v levém panelu.
     pub fn past(&mut self, ui: &mut Ui) {
+        #[cfg(test)]
+        if let Some(query) = self.shared.query.lock().unwrap().take() {
+            self.past.query = query;
+        }
         self.look_for_talks();
         let field = TextEdit::singleline(&mut self.past.query)
             .hint_text("Hledat v rozhovorech")
@@ -113,7 +124,7 @@ impl App {
                 let shown = AT_ONCE + self.past.more;
                 let talks: Vec<Talk> = self.past.talks.iter().take(shown).cloned().collect();
                 for talk in talks {
-                    let its = history::age(&talk, now);
+                    let its = history::group(&talk, now);
                     if std::mem::replace(&mut age, its) != its {
                         ui.add_space(10.0);
                         ui.label(RichText::new(its).size(12.0).color(DIM));
@@ -137,74 +148,155 @@ impl App {
         if self.past.made_for.as_ref() == Some(&made_for) {
             return;
         }
-        match history::talks(db, &made_for.1) {
+        match history::listed(db, &made_for.1) {
             Ok(talks) => self.past.talks = talks,
             Err(e) => problem!("historie: {e:#}"),
         }
+        let place = |talk: &Talk| {
+            let found = history::found(db, talk, &made_for.1);
+            Some((talk.id(), found.unwrap_or_default()?))
+        };
+        let shown = self.past.talks.iter().take(AT_ONCE);
+        self.past.places = shown.filter_map(place).collect();
         self.past.live = history::live(db).unwrap_or_default();
         self.past.made_for = Some(made_for);
     }
 
     fn past_row(&mut self, ui: &mut Ui, talk: &Talk) {
+        if self
+            .past
+            .renaming
+            .as_ref()
+            .is_some_and(|r| r.0 == talk.id())
+        {
+            return self.rename_row(ui, talk);
+        }
         let shown = self.past.open.as_ref().map(|o| o.talk.id());
         let on = self.tab == Tab::Talk && shown == Some(talk.id());
         // Běžící rozhovor má v panelu svou položku, tady stačí, že je výraznější.
         let bright = on || self.past.live == Some(talk.id()) && !self.parts.feed.is_empty();
-        let size = vec2(ui.available_width(), 30.0);
+        let place = self.past.places.get(&talk.id());
+        let size = vec2(
+            ui.available_width(),
+            if place.is_some() { 48.0 } else { 30.0 },
+        );
         let (area, row) = ui.allocate_exact_size(size, Sense::click());
         row.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &talk.name));
-        let trash = Rect::from_min_max(pos2(area.right() - 30.0, area.top()), area.max);
-        let over = ui.rect_contains_pointer(area);
-        let sure = self.past.sure == Some(talk.id());
-        if sure && !over {
-            self.past.sure = None;
-        }
+        let line = Rect::from_min_size(area.min, vec2(area.width(), 30.0));
+        let dots = Rect::from_min_max(pos2(line.right() - 30.0, line.top()), line.max);
+        let menu = ui.interact(dots, row.id.with("nabidka"), Sense::click());
+        let opened = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&menu));
+        let over = ui.rect_contains_pointer(area) || opened;
         if on || over || row.has_focus() {
             let fill = if on { FIELD } else { CARD };
             ui.painter().rect_filled(area, 8, fill);
         }
-        let mut job = LayoutJob::simple_singleline(
-            if sure {
-                "Smazat i s tím, co se dělo?".into()
-            } else {
-                talk.name.clone()
-            },
-            FontId::proportional(13.5),
-            match (sure, bright || over) {
-                (true, _) => BAD,
-                (_, true) => TEXT,
-                _ => DIM,
-            },
-        );
+        let ink = if bright || over { TEXT } else { DIM };
         let room = area.width() - if over { 42.0 } else { 18.0 };
-        job.wrap = egui::text::TextWrapping::truncate_at_width(room);
-        let text = ui.fonts_mut(|f| f.layout_job(job));
-        let at = pos2(area.left() + 10.0, area.center().y - text.size().y / 2.0);
-        ui.painter().galley(at, text, TEXT);
-        if over {
-            let id = row.id.with("smazat");
-            let bin = ui.interact(trash, id, Sense::click());
-            let hint = if sure {
-                "Opravdu smazat"
-            } else {
-                "Smazat rozhovor"
-            };
-            bin.widget_info(|| WidgetInfo::labeled(Role::Button, true, hint));
-            let ink = if sure || bin.hovered() { BAD } else { DIM };
-            let inside = Rect::from_center_size(trash.center(), vec2(15.0, 15.0));
-            icons::show(ui, icons::TRASH, 15.0, ink).paint_at(ui, inside);
-            if bin.on_hover_text(hint).clicked() {
-                if sure {
-                    self.forget_talk(talk);
-                } else {
-                    self.past.sure = Some(talk.id());
-                }
-                return;
+        let mut name =
+            LayoutJob::simple_singleline(talk.name.clone(), FontId::proportional(13.5), ink);
+        name.wrap = egui::text::TextWrapping::truncate_at_width(room);
+        let name = ui.fonts_mut(|f| f.layout_job(name));
+        let at = pos2(line.left() + 10.0, line.center().y - name.size().y / 2.0);
+        ui.painter().galley(at, name, TEXT);
+        if let Some(place) = place {
+            let font = FontId::proportional(12.0);
+            let mut text = LayoutJob::default();
+            for (part, ink) in [
+                (&tail(&place.before), DIM),
+                (&place.word, ACCENT),
+                (&place.after, DIM),
+            ] {
+                text.append(part, 0.0, TextFormat::simple(font.clone(), ink));
+            }
+            text.wrap = egui::text::TextWrapping::truncate_at_width(area.width() - 18.0);
+            let text = ui.fonts_mut(|f| f.layout_job(text));
+            ui.painter()
+                .galley(pos2(line.left() + 10.0, line.bottom() - 3.0), text, DIM);
+        }
+        menu.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Možnosti rozhovoru"));
+        if over || menu.has_focus() {
+            let ink = if menu.hovered() || opened { TEXT } else { DIM };
+            for step in [-5.0, 0.0, 5.0] {
+                let dot = dots.center() + vec2(step, 0.0);
+                ui.painter().circle_filled(dot, 1.5, ink);
             }
         }
+        self.row_menu(&menu, talk);
         if row.clicked() {
             self.show_talk(talk);
         }
+    }
+
+    /// Připnout, přejmenovat a smazat.
+    fn row_menu(&mut self, button: &egui::Response, talk: &Talk) {
+        #[cfg(test)]
+        if std::mem::take(&mut *self.shared.menu.lock().unwrap()) {
+            egui::Popup::open_id(&button.ctx, egui::Popup::default_response_id(button));
+        }
+        let popup =
+            egui::Popup::menu(button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let shown = popup.show(|ui| {
+            ui.set_min_width(150.0);
+            let pin = if talk.pinned {
+                "Odepnout"
+            } else {
+                "Připnout nahoru"
+            };
+            if ui.button(pin).clicked() {
+                self.label(labels::pin(&self.parts.tools.db, talk, !talk.pinned));
+                ui.close();
+            }
+            if ui.button("Přejmenovat").clicked() {
+                self.past.renaming = Some((talk.id(), talk.name.clone()));
+                ui.close();
+            }
+            let sure = self.past.sure == Some(talk.id());
+            let text = if sure { "Opravdu smazat?" } else { "Smazat" };
+            let button = Button::new(RichText::new(text).color(BAD));
+            let button = ui
+                .add(button)
+                .on_hover_text("Smaže se i to, co se během něj dělo.");
+            if button.clicked() && sure {
+                self.forget_talk(talk);
+                ui.close();
+            } else if button.clicked() {
+                self.past.sure = Some(talk.id());
+            }
+        });
+        if shown.is_none() && self.past.sure == Some(talk.id()) {
+            self.past.sure = None;
+        }
+    }
+
+    /// Místo řádku pole na nový název. Enter uloží, Esc nechá starý, prázdný vrátí ten od Luny.
+    fn rename_row(&mut self, ui: &mut Ui, talk: &Talk) {
+        let Some((_, name)) = &mut self.past.renaming else {
+            return;
+        };
+        let id = egui::Id::unique(("nazev-rozhovoru", talk.id()));
+        let field = TextEdit::singleline(name)
+            .id(id)
+            .hint_text("Název vymyslí Luna")
+            .margin(Margin::symmetric(8, 5))
+            .desired_width(f32::INFINITY);
+        let field = ui.add(field);
+        if field.lost_focus() {
+            let left = ui.input(|i| i.key_pressed(Key::Escape));
+            let named = self.past.renaming.take();
+            if let Some((_, name)) = named.filter(|(_, name)| !left && *name != talk.name) {
+                self.label(labels::rename(&self.parts.tools.db, talk, &name));
+            }
+        } else if !field.has_focus() {
+            field.request_focus();
+        }
+    }
+
+    fn label(&mut self, done: anyhow::Result<()>) {
+        if let Err(e) = done {
+            problem!("historie: {e:#}");
+        }
+        self.past.made_for = None;
     }
 
     pub fn show_talk(&mut self, talk: &Talk) {
@@ -264,6 +356,7 @@ impl App {
             self.past.open = None;
         }
         self.heading(ui);
+        self.offer(ui);
         let mut entries = match &self.past.open {
             Some(open) => open.entries.clone(),
             None => running,
@@ -341,6 +434,48 @@ impl App {
             self.past.open = None;
             self.focus = true;
         }
+    }
+
+    /// Jednou se nabídne, že se Luna bude spouštět sama.
+    fn offer(&mut self, ui: &mut Ui) {
+        if !self.offers || self.past.open.is_some() || self.slow.startup || self.slow.at.is_none() {
+            return;
+        }
+        let mut answer = None;
+        column(ui, COLUMN + 24.0, |ui| {
+            Frame::new()
+                .fill(CARD)
+                .corner_radius(12)
+                .inner_margin(Margin::symmetric(14, 9))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.button("Ne, díky").clicked() {
+                                answer = Some(false);
+                            }
+                            let yes = Button::new(RichText::new("Zapnout").color(BACK)).fill(TEXT);
+                            if ui.add(yes).clicked() {
+                                answer = Some(true);
+                            }
+                            let text = "Mám se spouštět sama, když se přihlásíte do Windows?";
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                ui.add(Label::new(text).truncate());
+                            });
+                        });
+                    });
+                });
+        });
+        let Some(yes) = answer else {
+            return;
+        };
+        self.offers = false;
+        if let Err(e) = self.parts.tools.db.save(OFFERED, &[true]) {
+            problem!("{e:#}");
+        }
+        if yes && let Err(e) = autostart::set(Some(&self.parts.startup)) {
+            problem!("{e:#}");
+        }
+        self.slow.at = None;
     }
 
     /// Nakreslený obrázek. Kliknutím se otevře celý.
@@ -594,6 +729,20 @@ impl App {
             let text = RichText::new(text).size(12.5).color(DIM);
             ui.add(Label::new(text).wrap_mode(TextWrapMode::Truncate));
         });
+    }
+}
+
+/// Poslední slova před nalezeným, ať se nalezené do řádku vejde.
+fn tail(before: &str) -> String {
+    const MOST: usize = 14;
+    let skip = before.chars().count().saturating_sub(MOST);
+    if skip == 0 {
+        return before.into();
+    }
+    let end: String = before.chars().skip(skip).collect();
+    match end.split_once(' ') {
+        Some((_, whole)) => format!("…{whole}"),
+        None => "…".into(),
     }
 }
 

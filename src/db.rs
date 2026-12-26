@@ -16,6 +16,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::{
     clock::{DAY, Now},
+    history,
     matcher::normalize,
     reflection,
     settings::Store,
@@ -32,6 +33,10 @@ const LISTED: usize = 5;
 const SPOKEN: usize = 120;
 /// Druh události: věta, kterou musel dostat Claude, a proč.
 pub const HANDOFF: &str = "proč Claude";
+/// Které události zazněly v rozhovoru. Vedle nich je v záznamu, co a proč se dělo.
+const SPOKEN_KINDS: &str = "e.kind IN ('uživatel', 'Luna', 'Claude', 'obrázek')";
+/// Čím [`Db::snippet`] ohraničí nalezené slovo. V běžném textu tyhle znaky nejsou.
+pub(crate) const MARKED: (char, char) = ('\u{1}', '\u{2}');
 const NOTHING: &str = "V záznamu o tom nic nemám.";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -218,22 +223,34 @@ impl Db {
         Ok(Vec::new())
     }
 
-    /// Čísla událostí, ve kterých zazněla všechna slova dotazu.
+    /// Čísla vět z rozhovorů, ve kterých zazněla všechna slova dotazu.
     pub(crate) fn ids_with(&self, query: &str) -> Result<Vec<i64>> {
-        // Hledá se už během psaní, poslední slovo nemusí být celé.
-        let words: Vec<String> = query
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .map(|w| format!("\"{w}\"*"))
-            .collect();
-        if words.is_empty() {
+        let Some(words) = begun(query) else {
             return Ok(Vec::new());
-        }
+        };
         let db = self.db.lock().unwrap();
-        let mut select =
-            db.prepare_cached("SELECT rowid FROM words WHERE words MATCH ?1 ORDER BY rowid")?;
-        let rows = select.query_map([words.join(" AND ")], |r| r.get(0))?;
+        let mut select = db.prepare_cached(&format!(
+            "SELECT e.id FROM words JOIN events e ON e.id = words.rowid
+             WHERE words MATCH ?1 AND {SPOKEN_KINDS} ORDER BY e.id"
+        ))?;
+        let rows = select.query_map([words], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Okolí hledaných slov v poslední větě z daného úseku. Slova jsou mezi [`MARKED`].
+    pub(crate) fn snippet(&self, query: &str, (from, to): (i64, i64)) -> Result<Option<String>> {
+        let Some(words) = begun(query) else {
+            return Ok(None);
+        };
+        let db = self.db.lock().unwrap();
+        let mut select = db.prepare_cached(&format!(
+            "SELECT snippet(words, 0, ?4, ?5, '…', 10)
+             FROM words JOIN events e ON e.id = words.rowid
+             WHERE words MATCH ?1 AND words.rowid BETWEEN ?2 AND ?3 AND {SPOKEN_KINDS}
+             ORDER BY words.rowid DESC LIMIT 1"
+        ))?;
+        let asked = params![words, from, to, MARKED.0.to_string(), MARKED.1.to_string()];
+        Ok(select.query_row(asked, |r| r.get(0)).optional()?)
     }
 
     pub(crate) fn last_id(&self) -> Result<i64> {
@@ -587,14 +604,30 @@ impl Db {
         db.execute("DELETE FROM events", [])?;
         // Poučení cituje věty ze záznamu. Značka by ukazovala za konec prázdného záznamu.
         db.execute(
-            "DELETE FROM lists WHERE name IN (?1, ?2)",
-            [reflection::MARK, reflection::REPORTS],
+            "DELETE FROM lists WHERE name IN (?1, ?2, ?3, ?4)",
+            [
+                reflection::MARK,
+                reflection::REPORTS,
+                // Čísla událostí začnou znovu od jedné a patřily by k jiným rozhovorům.
+                history::STARTS,
+                history::labels::LIST,
+            ],
         )?;
         db.execute_batch("INSERT INTO words(words) VALUES ('optimize'); VACUUM;")?;
         // Smazané věty nesmí zůstat ani v pomocném souboru.
         db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
         Ok(())
     }
+}
+
+/// Dotaz na všechna slova. Hledá se už během psaní, poslední slovo nemusí být celé.
+fn begun(query: &str) -> Option<String> {
+    let words: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(|w| format!("\"{w}\"*"))
+        .collect();
+    (!words.is_empty()).then(|| words.join(" AND "))
 }
 
 /// Databáze ze starší verze začíná čitelnou hlavičkou, zašifrovaná náhodnými bajty.

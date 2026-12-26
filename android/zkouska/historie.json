@@ -1,8 +1,9 @@
 {
   "5": {
-    "kdy": "10:15",
+    "pripnuto": false,
     "nazev": "Jak si vezmu změny z gitu",
     "skupina": "Dnes",
+    "kdy": "10:15",
     "zpravy": [
       {
         "text": "jak si vezmu změny z gitu",
@@ -63,9 +64,10 @@
     ]
   },
   "6": {
-    "kdy": "23. prosince",
+    "pripnuto": false,
     "nazev": "Nakresli hrocha",
     "skupina": "Posledních 7 dní",
+    "kdy": "23. prosince",
     "zpravy": [
       {
         "text": "nakresli hrocha",

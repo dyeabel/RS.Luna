@@ -104,6 +104,7 @@ pub struct Settings {
     pub anonymni: bool,
     pub klavesa: String,
     pub poslouchat_osloveni: bool,
+    pub spoustet_hex: bool,
     pub rozhovor_sekund: u16,
     pub pauza_sekund: f32,
     pub zvuky: bool,
@@ -178,6 +179,7 @@ impl Default for Settings {
             anonymni: false,
             klavesa: "RCtrl".into(),
             poslouchat_osloveni: true,
+            spoustet_hex: true,
             rozhovor_sekund: 30,
             pauza_sekund: 1.0,
             zvuky: true,
@@ -341,6 +343,8 @@ impl Settings {
 klavesa = {}
 # Poslouchat na oslovení „Luno“; false = mluvit jen s podrženou klávesou
 poslouchat_osloveni = {}
+# Spustit Hex, který přepisuje řeč, spolu s Lunou, když ještě neběží
+spoustet_hex = {}
 # Kolik sekund ticha po oslovení ještě poslouchat bez „Luno“, 0 = oslovit vždy
 rozhovor_sekund = {}
 # Kolik sekund navíc počkat, jestli delší větu ještě nedokončíte. Povely nečekají, 0 = nikdy
@@ -477,6 +481,7 @@ pst_sirsi = {}
 {}",
             text(&self.klavesa),
             self.poslouchat_osloveni,
+            self.spoustet_hex,
             self.rozhovor_sekund,
             self.pauza_sekund,
             self.zvuky,

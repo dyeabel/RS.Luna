@@ -403,7 +403,8 @@ nahradí ten opravený.
   zůstane. Potřebují vlastní [model](instalace.md#modely-na-dokumenty-skeny-a-obrázky), bez něj se
   obrázek nakreslí celý znovu.
 - Zůstane i v rozhovoru v okně Luny, kliknutím ho otevřete znovu.
-- Obrázek, o který si řeknete z telefonu, přijde [do telefonu](telefon.md#obrázky-od-luny).
+- Obrázek, o který si řeknete z telefonu, přijde [do telefonu](telefon.md#obrázky-od-luny). Nakreslený
+  u počítače tam pošlete větou „pošli ten obrázek do telefonu“.
 
 Slovník vychází z českého [Wikislovníku](https://cs.wiktionary.org) ve zpracování
 [kaikki.org](https://kaikki.org), licence CC BY-SA 4.0.

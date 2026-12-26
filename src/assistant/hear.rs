@@ -125,7 +125,11 @@ impl Assistant {
             return self.perform(Local::Do(Action::AnswerDialog(reply))).await;
         }
         let text = guard::after_no(text).unwrap_or(text);
-        if self.open_on_phone(text) || self.stops_aside(text) || self.tells_works(text) {
+        if self.picture_to_phone(text)
+            || self.open_on_phone(text)
+            || self.stops_aside(text)
+            || self.tells_works(text)
+        {
             return;
         }
         let lesson = learned::lesson(text).is_some();

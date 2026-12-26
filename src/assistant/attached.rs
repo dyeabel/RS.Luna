@@ -19,6 +19,39 @@ impl Assistant {
         (asks && at.elapsed() < REMEMBERED && self.waiting.is_none()).then(|| attached.clone())
     }
 
+    /// Pošle do telefonu poslední nakreslený obrázek.
+    pub(super) fn picture_to_phone(&mut self, text: &str) -> bool {
+        let last = self.history.last();
+        let just_drawn = last.is_some_and(|e| e.answer.contains("obrázek"));
+        if !crate::drawing::wants_on_phone(text, just_drawn) {
+            return false;
+        }
+        self.asked = text.to_string();
+        self.hud.source("místně");
+        self.router.count(false);
+        let drawn = self.tools.drawn.lock().unwrap().clone();
+        let picture = drawn.and_then(|d| Some((d.prompt.czech, d.picture?)));
+        let Some((what, picture)) = picture else {
+            self.finish("Od spuštění jsem ještě nic nenakreslila.");
+            return true;
+        };
+        let sent = match &self.phone {
+            Some(phone) if phone.shows_pictures() => {
+                phone.picture(&what, &picture);
+                true
+            }
+            _ => self.phones.picture(&what, &picture),
+        };
+        self.finish(match sent {
+            true => "Obrázek je v telefonu, najdete ho v rozhovoru.",
+            false => {
+                "Telefon s aplikací, která umí obrázky, se mi ještě neozval. \
+                 Otevřete ji a řekněte mi to znovu."
+            }
+        });
+        true
+    }
+
     /// Otevře v telefonu, co v něm uživatel otevřít chtěl.
     pub(super) fn open_on_phone(&mut self, text: &str) -> bool {
         let here = self.phone.as_ref().is_some_and(Line::opens_here);

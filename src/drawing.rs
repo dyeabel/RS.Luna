@@ -65,6 +65,29 @@ fn without_refused(what: &str) -> &str {
     what
 }
 
+/// „Pošli mi ten obrázek do telefonu“, hned po nakreslení i „pošli ho do mobilu“.
+/// Věta o čemkoli dalším je jiné přání.
+pub fn wants_on_phone(text: &str, just_drawn: bool) -> bool {
+    let words = normalize(text);
+    let has = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
+    const SEND: &[&str] = &["posli", "poslat", "posles", "preposli", "hod", "dej"];
+    const WHERE: &[&str] = &["telefonu", "telefon", "mobilu", "mobil"];
+    const PICTURE: &[&str] = &["obrazek", "obraz", "kresbu"];
+    const IT: &[&str] = &["ho", "to", "jej"];
+    const SMALL: &[&str] = &[
+        "a", "luno", "luna", "prosim", "te", "muzes", "mi", "nam", "ten", "tenhle", "tu", "tuhle",
+        "posledni", "hotovi", "do", "na", "i", "taky", "jeste", "muj", "meho",
+    ];
+    has(SEND)
+        && has(WHERE)
+        && (has(PICTURE) || just_drawn && has(IT))
+        && words.iter().all(|w| {
+            [SEND, WHERE, PICTURE, IT, SMALL]
+                .iter()
+                .any(|l| l.contains(&w.as_str()))
+        })
+}
+
 /// „Nakresli mi draka nad Prahou“, „vygeneruj obrázek kočky na výšku“.
 pub fn wanted(text: &str) -> Option<Wish> {
     let raw: Vec<&str> = text.split_whitespace().collect();
@@ -580,6 +603,25 @@ mod tests {
         assert_eq!(again, Some(Change::Redraw("hrocha v lese".into())));
         assert_eq!(Change::read("nic"), None);
         assert_eq!(Change::read("úprava\nčesky: hroch"), None);
+    }
+
+    #[test]
+    fn picture_is_sent_to_the_phone_only_when_asked() {
+        for text in [
+            "Pošli mi ten obrázek do telefonu",
+            "Luno, hoď poslední obrázek na mobil, prosím.",
+        ] {
+            assert!(wants_on_phone(text, false), "{text}");
+        }
+        assert!(wants_on_phone("pošli ho do mobilu", true));
+        for text in [
+            "pošli ho do mobilu",
+            "pošli mi do telefonu obrázek kočky",
+            "pošli Petrovi ten obrázek",
+            "ukaž mi telefon",
+        ] {
+            assert!(!wants_on_phone(text, false), "{text}");
+        }
     }
 
     #[test]

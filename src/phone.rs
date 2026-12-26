@@ -528,6 +528,14 @@ impl Phones {
         }
     }
 
+    /// Pošle obrázek telefonům, které ho umí ukázat. `false`: žádný takový se od spuštění
+    /// Luny neozval.
+    pub fn picture(&self, what: &str, data: &Arc<Vec<u8>>) -> bool {
+        let lines: Vec<Line> = self.list().iter().map(|(id, _)| self.line(id)).collect();
+        let able = lines.iter().filter(|l| l.shows_pictures());
+        able.map(|l| l.picture(what, data)).count() > 0
+    }
+
     pub fn notice(&self, text: &str) {
         for (id, _) in self.list() {
             self.line(&id).notice(text);
@@ -1498,6 +1506,26 @@ pub mod tests {
             assert!(phones.pair("špatně", "X").unwrap().is_none());
         }
         assert!(phones.pair(&code, "X").unwrap().is_none());
+    }
+
+    #[test]
+    fn picture_goes_only_to_phones_that_can_show_it() {
+        let phones = Phones::default();
+        for name in ["Nový", "Starý"] {
+            let code = phones.start_pairing().unwrap();
+            phones.pair(&code, name).unwrap().unwrap();
+        }
+        let lines: Vec<Line> = phones
+            .list()
+            .iter()
+            .map(|(id, _)| phones.line(id))
+            .collect();
+        let picture = Arc::new(vec![1, 2, 3]);
+        assert!(!phones.picture("hroch", &picture));
+        lines[0].set_shows_pictures();
+        assert!(phones.picture("hroch", &picture));
+        let kept = |l: &Line| l.0.kept.lock().unwrap().len();
+        assert_eq!((kept(&lines[0]), kept(&lines[1])), (1, 0));
     }
 
     #[test]

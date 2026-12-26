@@ -413,6 +413,43 @@ async fn consent_counts_only_where_the_question_was_asked() {
     s.end().await;
 }
 
+/// Obrázek nakreslený u počítače jde poslat do telefonu dodatečně.
+#[tokio::test]
+async fn drawn_picture_is_sent_to_the_phone() {
+    let s = start("obrazek-do-telefonu");
+    let (line, mut events) = fake_phone("a");
+    line.set_shows_pictures();
+    let ask = || Order::Text("Pošli mi ten obrázek do telefonu".into());
+    s.phone(&line, ask());
+    let answer = told(&mut events, "jarvis").await;
+    assert!(
+        answer["text"]
+            .as_str()
+            .unwrap()
+            .contains("nic nenakreslila")
+    );
+
+    *s.tools.drawn.lock().unwrap() = Some(crate::drawing::Drawn {
+        prompt: crate::drawing::Prompt {
+            czech: "hroch v zimě".into(),
+            english: "a hippo".into(),
+            main: Vec::new(),
+        },
+        size: (64, 64),
+        picture: Some(Arc::new(vec![1, 2, 3])),
+    });
+    s.phone(&line, ask());
+    assert_eq!(told(&mut events, "obrazek").await["text"], "hroch v zimě");
+    let answer = told(&mut events, "jarvis").await;
+    assert!(answer["text"].as_str().unwrap().contains("je v telefonu"));
+
+    // Řečeno u počítače a žádný telefon se ještě neozval.
+    s.say("Pošli mi ten obrázek do telefonu");
+    s.wait_for_shown("ještě neozval").await;
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
 fn photo() -> Attached {
     Attached {
         photos: vec![vec![0xFF, 0xD8, 0xFF, 7]],

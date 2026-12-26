@@ -2,10 +2,15 @@
 //!
 //! Píše jen to, co zaznělo bez oslovení. „Luno, …“ zůstává povelem i uprostřed diktátu.
 //! Obsah se nikam nezapisuje.
-
-use anyhow::Context;
+//!
+//! Opravit jde jen to, co Luna v tomhle okně sama napsala a na co od té doby nikdo nesáhl.
+//! Kurzor je na konci, proto se smaže a napíše znovu všechno od opravovaného místa.
 
 use super::*;
+use crate::{dictionary, hands::Typing};
+
+const CHANGED: &str = "V okně se mezitím něco změnilo, radši nic nepřepisuji.";
+const NOTHING: &str = "V tomhle okně jsem zatím nic nenapsala.";
 
 /// Po takovém tichu diktování skončí samo.
 const LIMIT: Duration = Duration::from_secs(3 * 60);
@@ -27,11 +32,18 @@ pub(super) struct Dictation {
     target: Option<Target>,
     /// Kam šla poslední věta.
     window: Option<isize>,
-    /// Délky napsaných kusů, aby šly po jednom smazat.
-    pieces: Vec<usize>,
-    /// Končí napsané novým řádkem?
+    /// Napsané kusy, aby šly po jednom smazat a opravit.
+    pieces: Vec<String>,
+    /// Stojí první kus na začátku řádku?
     fresh_line: bool,
     count: usize,
+    /// Sáhl od posledního zápisu do okna někdo jiný? Pak se nic nepřepisuje.
+    touched: bool,
+    /// [`Tools::touches`] při posledním zápisu.
+    touches: u64,
+    typing: Option<Typing>,
+    /// Klávesa na mluvení pro [`Typing::watch`].
+    key: u16,
     until: Instant,
 }
 
@@ -39,6 +51,14 @@ pub(super) struct Dictation {
 pub(super) enum Said {
     End,
     Erase,
+    /// Smaže tolik posledních slov.
+    EraseWords(usize),
+    Replace {
+        old: String,
+        new: String,
+        /// Nové slovo zaznělo v sedmém pádě a do věty se teprve musí vyskloňovat.
+        inflect: bool,
+    },
     /// Text, `\n` jsou konce řádků.
     Write(String),
 }
@@ -61,6 +81,9 @@ pub(super) fn parse(text: &str) -> Said {
     .contains(&joined.as_str())
     {
         return Said::Erase;
+    }
+    if let Some(edit) = edit(text, &words) {
+        return edit;
     }
     // „Nový řádek“ je povel, jen když stojí sám mezi čárkami nebo tečkami.
     let mut out = String::new();
@@ -90,6 +113,42 @@ pub(super) fn parse(text: &str) -> Said {
     Said::Write(out)
 }
 
+/// Oprava jen celou větou, která nic jiného neříká. Všechno ostatní je diktovaný text.
+fn edit(text: &str, words: &[String]) -> Option<Said> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    if let ["smaz", "posledni" | "poslednich", rest @ ..] = &words[..] {
+        let rest: Vec<String> = rest.iter().map(|w| w.to_string()).collect();
+        let (count, used) = when::number(&rest).unwrap_or((1, 0));
+        let ends = matches!(&rest[used..], [w] if ["slovo", "slova", "slov"].contains(&w.as_str()));
+        return (ends && count > 0).then_some(Said::EraseWords(count as usize));
+    }
+    let spoken: Vec<&str> = text.split_whitespace().map(bare).collect();
+    // Slovo s pomlčkou uvnitř je jedno, samotná pomlčka žádné.
+    if spoken.len() != words.len() {
+        return None;
+    }
+    let (old, new, inflect) = match &words[..] {
+        ["misto", _, "napis", _] => (1, 3, false),
+        ["oprav", _, "na", _] => (1, 3, false),
+        ["nahrad", _, _] => (1, 2, true),
+        _ => return None,
+    };
+    // „Místo toho napiš zprávu“ neříká, které slovo je špatně.
+    if ["to", "toho", "tohle", "tohoto", "ho"].contains(&words[old]) {
+        return None;
+    }
+    Some(Said::Replace {
+        old: spoken[old].into(),
+        new: spoken[new].into(),
+        inflect,
+    })
+}
+
+/// Slovo bez čárek, teček a uvozovek kolem.
+fn bare(word: &str) -> &str {
+    word.trim_matches(|c: char| !c.is_alphanumeric())
+}
+
 pub(super) fn is_end(text: &str) -> bool {
     let words = normalize(text);
     let has = |starts: &[&str]| {
@@ -114,6 +173,7 @@ impl Assistant {
             return self
                 .finish("K diktování musím poslouchat i bez klávesy. Zapnete to v nastavení.");
         }
+        let key = parse_key(&self.store.get().klavesa).map_or(0, |k| k.scan_code());
         let mut target = None;
         let mut said = "Diktujte. Skončíte slovy konec diktování.".to_string();
         if let Some(app) = app {
@@ -140,14 +200,7 @@ impl Assistant {
                 Err(_) => return self.fail("vnitřní chyba"),
             }
         }
-        self.dictation = Some(Dictation {
-            target,
-            window: None,
-            pieces: Vec::new(),
-            fresh_line: true,
-            count: 0,
-            until: Instant::now() + LIMIT,
-        });
+        self.dictation = Some(Dictation::new(target, key, self.tools.touches()));
         self.finish(&said);
     }
 
@@ -202,7 +255,11 @@ impl Assistant {
         // Chyba diktování nekončí, další věty by se jinak braly jako povely.
         self.dictation = Some(d);
         match result {
-            Ok(shown) => self.hud.set(State::Done, &shown),
+            Ok(Done::Shown(text)) => self.hud.set(State::Done, &text),
+            Ok(Done::Told(text)) => {
+                self.hud.set(State::Done, &text);
+                self.speak(&text);
+            }
             Err(e) => {
                 self.fail(&format!("{e:#}"));
                 self.speak(&format!("Tohle jsem nenapsala: {e}."));
@@ -211,9 +268,31 @@ impl Assistant {
     }
 }
 
+enum Done {
+    /// Ukáže se na obrazovce.
+    Shown(String),
+    /// Luna to řekne.
+    Told(String),
+}
+
 impl Dictation {
+    fn new(target: Option<Target>, key: u16, touches: u64) -> Self {
+        Self {
+            target,
+            window: None,
+            pieces: Vec::new(),
+            fresh_line: true,
+            count: 0,
+            touched: false,
+            touches,
+            typing: None,
+            key,
+            until: Instant::now() + LIMIT,
+        }
+    }
+
     /// Napíše nebo smaže text a vrátí, co ukázat na obrazovce.
-    fn write(&mut self, tools: &Tools, said: Said) -> Result<String> {
+    fn write(&mut self, tools: &Tools, said: Said) -> Result<Done> {
         let (mut window, program) = tools.front()?;
         if let Some(target) = self.target.as_ref().filter(|t| t.program != program) {
             tools.show_for_dictation(&target.name)?;
@@ -230,28 +309,437 @@ impl Dictation {
             self.pieces.clear();
             self.fresh_line = true;
         }
-        let Said::Write(text) = said else {
-            let length = self
-                .pieces
-                .pop()
-                .context("v tomhle okně jsem nic nenapsala")?;
-            self.fresh_line = self.pieces.is_empty();
-            tools.dictate("", length, self.window)?;
-            return Ok("Smazáno".into());
-        };
-        let begins = self.fresh_line || text.starts_with('\n');
-        let text = if begins { text } else { format!(" {text}") };
-        self.window = Some(tools.dictate(&text, 0, None)?);
-        self.pieces.push(text.chars().count());
-        self.fresh_line = text.ends_with('\n');
-        self.count += 1;
-        Ok(text.trim().replace('\n', " "))
+        self.touched |=
+            tools.touches() != self.touches || self.typing.as_ref().is_some_and(Typing::touched);
+        let mut pieces = self.pieces.clone();
+        match said {
+            Said::Write(text) => {
+                let fresh = pieces.last().map_or(self.fresh_line, |p| p.ends_with('\n'));
+                if self.touched {
+                    // Co je v okně teď, Luna neví. Opravovat půjde až to, co napíše odteď.
+                    pieces.clear();
+                    self.pieces.clear();
+                    self.fresh_line = fresh;
+                    self.typing = None;
+                }
+                let shown = text.trim().replace('\n', " ");
+                let begins = fresh || text.starts_with('\n');
+                pieces.push(if begins { text } else { format!(" {text}") });
+                self.put(tools, pieces)?;
+                self.count += 1;
+                return Ok(Done::Shown(shown));
+            }
+            Said::Erase | Said::EraseWords(_) if pieces.is_empty() => {
+                return Ok(Done::Told(NOTHING.into()));
+            }
+            _ if self.touched && !pieces.is_empty() => return Ok(Done::Told(CHANGED.into())),
+            Said::EraseWords(count) => {
+                for _ in 0..count {
+                    if pieces.is_empty() {
+                        break;
+                    }
+                    erase_word(&mut pieces);
+                }
+            }
+            Said::Replace { old, new, inflect } => {
+                if let Err(told) = replace(&mut pieces, &old, &new, inflect) {
+                    return Ok(Done::Told(told));
+                }
+                self.put(tools, pieces)?;
+                return Ok(Done::Shown("Opraveno".into()));
+            }
+            // Konec vyřídí už `dictate`.
+            Said::Erase | Said::End => drop(pieces.pop()),
+        }
+        self.put(tools, pieces)?;
+        Ok(Done::Shown("Smazáno".into()))
     }
+
+    /// Změní napsané na `pieces`: smaže a napíše jen to, co se od konce liší.
+    fn put(&mut self, tools: &Tools, pieces: Vec<String>) -> Result<()> {
+        let (old, new) = (self.pieces.concat(), pieces.concat());
+        let same = old.chars().zip(new.chars()).take_while(|(a, b)| a == b);
+        let same = same.count();
+        let rest: String = new.chars().skip(same).collect();
+        // Hlídá se i během psaní, první věta jinak hlídání ještě nemá.
+        let key = self.key;
+        let typing = self.typing.take().unwrap_or_else(|| Typing::watch(key));
+        self.touches = tools.touches();
+        let done = tools.dictate(&rest, old.chars().count() - same, self.window);
+        // Po chybě může být napsaná jen část.
+        self.touched = done.is_err() || typing.touched();
+        // Windows mají posluchače jediného, starý musí skončit dřív, než začne nový.
+        drop(typing);
+        self.typing = Some(Typing::watch(key));
+        self.window = Some(done?);
+        self.pieces = pieces;
+        Ok(())
+    }
+}
+
+/// Smaže poslední slovo i s mezerou před ním. Konec řádku před slovem zůstane.
+fn erase_word(pieces: &mut Vec<String>) {
+    while let Some(last) = pieces.last_mut() {
+        let text = last.trim_end();
+        let word = text.split_whitespace().next_back().unwrap_or_default();
+        let is_word = !bare(word).is_empty();
+        let kept = text[..text.len() - word.len()].trim_end_matches(' ').len();
+        last.truncate(kept);
+        if last.is_empty() {
+            pieces.pop();
+        }
+        if is_word {
+            return;
+        }
+    }
+}
+
+/// Vymění poslední výskyt slova. Chyba je věta, kterou Luna řekne.
+fn replace(
+    pieces: &mut [String],
+    old: &str,
+    new: &str,
+    inflect: bool,
+) -> std::result::Result<(), String> {
+    let wanted = old.to_lowercase();
+    let found = pieces.iter_mut().rev().find_map(|piece| {
+        let mut words = piece.split_whitespace().rev().map(bare);
+        let word = words.find(|w| w.to_lowercase() == wanted)?;
+        let at = word.as_ptr() as usize - piece.as_ptr() as usize;
+        let range = at..at + word.len();
+        Some((piece, range))
+    });
+    let Some((piece, range)) = found else {
+        return Err(format!("Slovo {old} jsem v tomhle diktování nenapsala."));
+    };
+    let is_capital = |w: &str| w.chars().next().is_some_and(char::is_uppercase);
+    let mut word = new.to_string();
+    if inflect {
+        let forms = dictionary::noun_forms(new);
+        let like = |w: &str| {
+            if is_capital(new) {
+                capital(w)
+            } else {
+                w.into()
+            }
+        };
+        let Some(fitting) = fitting(&wanted, &forms) else {
+            let base = forms.first().map_or(new.into(), |f| like(&f[0]));
+            return Err(format!(
+                "Řekněte to prosím takhle: místo {old} napiš {base}."
+            ));
+        };
+        word = like(&fitting);
+    }
+    if is_capital(&piece[range.clone()]) {
+        word = capital(&word);
+    }
+    piece.replace_range(range, &word);
+    Ok(())
+}
+
+fn capital(word: &str) -> String {
+    let mut chars = word.chars();
+    let first = chars.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(chars).collect()
+}
+
+/// Tvar nového slova ve stejném pádě, jako je ve větě `old`. Koncovka se přenese jen mezi slovy,
+/// která se skloňují stejně, jinak `None`.
+fn fitting(old: &str, new: &[Vec<String>]) -> Option<String> {
+    let last = |word: &str| normalize(word).concat().chars().last();
+    let is_alive = |forms: &[String]| forms.iter().any(|f| f.ends_with("ovi"));
+    let mut found: Vec<String> = Vec::new();
+    for was in dictionary::noun_forms(old) {
+        for now in new {
+            if last(&was[0]) != last(&now[0]) || is_alive(&was) != is_alive(now) {
+                continue;
+            }
+            if was[0] == old {
+                found.push(now[0].clone());
+                continue;
+            }
+            let same = old.chars().zip(was[0].chars()).take_while(|(a, b)| a == b);
+            let same: usize = same.map(|(c, _)| c.len_utf8()).sum();
+            let stem = now[0].strip_suffix(&was[0][same..]);
+            let form = stem.map(|stem| format!("{stem}{}", &old[same..]));
+            found.extend(form.filter(|f| now.contains(f)));
+        }
+    }
+    found.sort();
+    found.dedup();
+    found.pop().filter(|_| found.is_empty())
 }
 
 #[cfg(test)]
 mod dictation_tests {
     use super::*;
+    use crate::{
+        screen,
+        tools::{
+            Volume,
+            tests::{Fake, fake_tools},
+        },
+    };
+
+    const CHANGED: &str = "V okně se mezitím něco změnilo, radši nic nepřepisuji.";
+
+    struct Typed {
+        dictation: Dictation,
+        tools: Tools,
+        fake: Fake,
+    }
+
+    impl Typed {
+        /// Diktování, ve kterém už zazněly tyhle věty.
+        fn new(name: &str, sentences: &[&str]) -> Self {
+            let (tools, fake) = fake_tools(name);
+            let dictation = Dictation::new(None, 0, tools.touches());
+            let mut typed = Self {
+                dictation,
+                tools,
+                fake,
+            };
+            for text in sentences {
+                typed.say(text);
+            }
+            typed
+        }
+
+        /// Co Luna ukáže nebo řekne a co se v okně stalo.
+        fn say(&mut self, text: &str) -> (String, Vec<String>) {
+            self.fake.0.lock().unwrap().clear();
+            let said = match self.dictation.write(&self.tools, parse(text)) {
+                Ok(Done::Shown(_)) => String::new(),
+                Ok(Done::Told(text)) => text,
+                Err(e) => format!("chyba: {e:#}"),
+            };
+            let done = std::mem::take(&mut *self.fake.0.lock().unwrap());
+            (said, done)
+        }
+
+        #[track_caller]
+        fn types(&mut self, text: &str, expected: &str) {
+            let (said, done) = self.say(text);
+            assert_eq!((said.as_str(), done), ("", vec![expected.into()]), "{text}");
+        }
+
+        #[track_caller]
+        fn refuses(&mut self, text: &str, expected: &str) {
+            let (said, done) = self.say(text);
+            assert_eq!((said.as_str(), done), (expected, vec![]), "{text}");
+        }
+    }
+
+    #[test]
+    fn edits_are_told_from_the_text() {
+        let write = |t: &str| Said::Write(t.into());
+        let replace = |old: &str, new: &str, inflect| Said::Replace {
+            old: old.into(),
+            new: new.into(),
+            inflect,
+        };
+        for (text, expected) in [
+            ("Smaž poslední slovo.", Said::EraseWords(1)),
+            ("smaž poslední dvě slova", Said::EraseWords(2)),
+            ("smaž posledních pět slov", Said::EraseWords(5)),
+            ("smaž posledních deset slov", Said::EraseWords(10)),
+            ("smaž posledních 12 slov", Said::EraseWords(12)),
+            (
+                "Místo pondělí napiš úterý.",
+                replace("pondělí", "úterý", false),
+            ),
+            (
+                "Oprav pondělí na úterý.",
+                replace("pondělí", "úterý", false),
+            ),
+            ("Nahraď pondělí úterým.", replace("pondělí", "úterým", true)),
+            (
+                "Smaž poslední slovo ve smlouvě.",
+                write("Smaž poslední slovo ve smlouvě."),
+            ),
+            (
+                "Smaž posledních nula slov.",
+                write("Smaž posledních nula slov."),
+            ),
+            (
+                "Místo toho přijď v úterý.",
+                write("Místo toho přijď v úterý."),
+            ),
+            (
+                "Místo toho napiš zprávu.",
+                write("Místo toho napiš zprávu."),
+            ),
+            ("Oprav to do úterka.", write("Oprav to do úterka.")),
+            ("Oprav to na úterý.", write("Oprav to na úterý.")),
+            (
+                "Nahraď starý kabel novým kusem.",
+                write("Nahraď starý kabel novým kusem."),
+            ),
+            ("Smaž to.", Said::Erase),
+        ] {
+            assert_eq!(parse(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn edits_type_only_the_end() {
+        let mut d = Typed::new("oprava-konce", &["V pondělí přijdu, ano."]);
+        d.types(
+            "Místo pondělí napiš úterý.",
+            "dictate 20 úterý přijdu, ano.",
+        );
+        d.types("Smaž to.", "dictate 20 ");
+
+        // Poslední výskyt, s tečkou a velkým písmenem.
+        let mut d = Typed::new("oprava-vyskyt", &["Pondělí, pak pondělí."]);
+        d.types("Oprav pondělí na úterý.", "dictate 8 úterý.");
+        d.types("Oprav pondělí na úterý.", "dictate 19 Úterý, pak úterý.");
+
+        // Oprava ve starší větě nechá hranice vět.
+        let mut d = Typed::new("oprava-starsi", &["V pondělí ano.", "Děkuji."]);
+        d.types(
+            "Místo pondělí napiš úterý.",
+            "dictate 20 úterý ano. Děkuji.",
+        );
+        d.types("Smaž to.", "dictate 8 ");
+        d.types("Smaž to.", "dictate 12 ");
+        d.types("Znovu.", "dictate 0 Znovu.");
+
+        let mut d = Typed::new("mazani-slov", &["Dobrý den."]);
+        d.types("Smaž poslední slovo.", "dictate 5 ");
+        d.types("Smaž posledních deset slov.", "dictate 5 ");
+        d.types("Ahoj.", "dictate 0 Ahoj.");
+
+        // Přes hranici vět i řádků.
+        let text = "Dobrý den, nový odstavec, posílám fakturu.";
+        let mut d = Typed::new("mazani-radku", &[text, "Děkuji."]);
+        d.types("Smaž poslední tři slova.", "dictate 24 ");
+        d.types("Prosím.", "dictate 0 Prosím.");
+        d.types("Smaž poslední dvě slova.", "dictate 13 ");
+
+        const NOTHING: &str = "V tomhle okně jsem zatím nic nenapsala.";
+        let mut d = Typed::new("mazani-niceho", &[]);
+        d.refuses("Smaž poslední dvě slova.", NOTHING);
+        d.refuses("Smaž to.", NOTHING);
+
+        let mut d = Typed::new("oprava-chybi", &["Přijdu v úterý.", "Pondělky nemám rád."]);
+        d.refuses(
+            "Místo pondělí napiš středa.",
+            "Slovo pondělí jsem v tomhle diktování nenapsala.",
+        );
+    }
+
+    #[test]
+    fn user_edit_blocks_changes() {
+        let mut d = Typed::new("zasah", &["V pondělí přijdu."]);
+        d.dictation.touched = true;
+        for text in [
+            "Smaž to.",
+            "Smaž poslední slovo.",
+            "Místo pondělí napiš úterý.",
+            "Nahraď pondělí úterým.",
+        ] {
+            d.refuses(text, CHANGED);
+        }
+        d.types("Děkuji.", "dictate 0  Děkuji.");
+        d.types("Smaž to.", "dictate 8 ");
+        // Starší věta už Luně nepatří, další se od ní ale oddělí.
+        assert!(d.say("Smaž to.").1.is_empty());
+        d.types("Ahoj.", "dictate 0  Ahoj.");
+    }
+
+    #[test]
+    fn nothing_is_rewritten_after_a_failure() {
+        let mut d = Typed::new("chyba-psani", &["V pondělí přijdu."]);
+        assert!(d.say("4111 1111 1111 1111").0.starts_with("chyba"));
+        // Psaní mohlo skončit v půlce, délka napsaného je nejistá.
+        d.refuses("Smaž to.", CHANGED);
+        d.types("Děkuji.", "dictate 0  Děkuji.");
+        d.types("Smaž to.", "dictate 8 ");
+    }
+
+    #[test]
+    fn own_clicks_block_changes() {
+        let click = Action::Click(crate::tools::Target::Named("Přidat do košíku".into()));
+        let shot = crate::sight::Shot {
+            picture: crate::sight::Picture {
+                png: Vec::new(),
+                width: 1,
+                height: 1,
+            },
+            window: 1,
+            app: "chrome".into(),
+            origin: (0, 0),
+            scale: 1.0,
+        };
+        let clicks: [&dyn Fn(&Tools); 3] = [
+            &|tools| drop(tools.run(&click)),
+            &|tools| drop(tools.run_for("akce Clauda", &click)),
+            &|tools| assert!(tools.click_pointed(&shot, (1, 1), false).is_ok()),
+        ];
+        for (i, work) in clicks.iter().enumerate() {
+            let mut d = Typed::new(&format!("klik-{i}"), &[]);
+            *d.fake.1.lock().unwrap() = screen::sample();
+            d.say("V pondělí přijdu.");
+            work(&d.tools);
+            d.refuses("Smaž to.", CHANGED);
+            d.refuses("Smaž poslední slovo.", CHANGED);
+            d.refuses("Místo pondělí napiš úterý.", CHANGED);
+            d.types("Děkuji.", "dictate 0  Děkuji.");
+            d.types("Smaž to.", "dictate 8 ");
+        }
+        let mut d = Typed::new("klik-hlasitost", &["V pondělí přijdu."]);
+        d.tools.run(&Action::Volume(Volume::Up)).unwrap();
+        d.types("Smaž to.", "dictate 17 ");
+    }
+
+    #[test]
+    fn replaced_word_fits_the_sentence() {
+        for (sentence, edit, expected) in [
+            (
+                "V pondělí přijdu.",
+                "Nahraď pondělí úterým.",
+                "dictate 15 úterý přijdu.",
+            ),
+            (
+                "Posílám fakturu.",
+                "Nahraď fakturu smlouvou.",
+                "dictate 8 smlouvu.",
+            ),
+            (
+                "Fakturu mám.",
+                "Nahraď fakturu smlouvou.",
+                "dictate 12 Smlouvu mám.",
+            ),
+            ("Do pátku.", "Nahraď pátku čtvrtkem.", "dictate 6 čtvrtku."),
+            ("Vidím hrad.", "Nahraď hrad obchodem.", "dictate 5 obchod."),
+        ] {
+            let mut d = Typed::new("sklonovani", &[sentence]);
+            d.types(edit, expected);
+        }
+        for (sentence, edit, expected) in [
+            // Jiné zakončení, životnost a slovo, které slovník nezná.
+            (
+                "V pondělí přijdu.",
+                "Nahraď pondělí středou.",
+                "Řekněte to prosím takhle: místo pondělí napiš středa.",
+            ),
+            (
+                "Vidím hrad.",
+                "Nahraď hrad medvědem.",
+                "Řekněte to prosím takhle: místo hrad napiš medvěd.",
+            ),
+            (
+                "Volal Xyzqw.",
+                "Nahraď Xyzqw Qwxyzem.",
+                "Řekněte to prosím takhle: místo Xyzqw napiš Qwxyzem.",
+            ),
+        ] {
+            let mut d = Typed::new("sklonovani-nejiste", &[sentence]);
+            d.refuses(edit, expected);
+        }
+    }
 
     #[test]
     fn commands_are_told_from_the_text() {

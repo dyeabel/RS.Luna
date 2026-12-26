@@ -22,12 +22,34 @@ pub struct Entry {
 
 /// Najde ve slovníku všechna slova věty. Slova, která neobsahuje, vynechá.
 pub fn look_up(text: &str) -> Vec<Entry> {
+    find(text, &unpack())
+}
+
+fn unpack() -> String {
     let mut all = String::new();
     if let Err(e) = flate2::read::GzDecoder::new(DATA).read_to_string(&mut all) {
         crate::problem!("slovník: {e}");
+        return String::new();
+    }
+    all
+}
+
+/// Tvary podstatných jmen, ke kterým slovo patří. První tvar je základní.
+pub fn noun_forms(word: &str) -> Vec<Vec<String>> {
+    let word = word.to_lowercase();
+    if word.is_empty() {
         return Vec::new();
     }
-    find(text, &all)
+    unpack()
+        .lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\t');
+            let is_noun = matches!(parts.next(), Some("n" | "j"));
+            parts.next().filter(|_| is_noun)
+        })
+        .filter(|forms| forms.split(' ').any(|f| f == word))
+        .map(|forms| forms.split(' ').map(String::from).collect())
+        .collect()
 }
 
 fn find(text: &str, all: &str) -> Vec<Entry> {
@@ -216,6 +238,29 @@ mod tests {
             assert_eq!(first(said), meaning, "{said}");
         }
         assert_eq!(look_up("Nakresli xyzqw"), look_up("Nakresli"));
+    }
+
+    #[test]
+    fn noun_forms_start_with_the_base() {
+        let contract = noun_forms("Smlouvou");
+        assert_eq!(contract.len(), 1, "{contract:?}");
+        assert_eq!(contract[0][0], "smlouva");
+        assert!(contract[0].iter().any(|f| f == "smlouvu"));
+        // Slovo může patřit k víc jménům, sloveso k žádnému.
+        let bases: Vec<_> = noun_forms("čtvrtek").iter().map(|f| f[0].clone()).collect();
+        assert_eq!(bases, ["čtvrtek", "čtvrtka"]);
+        assert!(noun_forms("přijdu").is_empty());
+        assert!(noun_forms("").is_empty());
+        for day in [
+            "pondělím",
+            "úterým",
+            "středou",
+            "pátkem",
+            "sobotou",
+            "nedělí",
+        ] {
+            assert!(!noun_forms(day).is_empty(), "{day}");
+        }
     }
 
     #[test]

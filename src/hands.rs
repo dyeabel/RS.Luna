@@ -24,8 +24,14 @@ const WINDOW: Duration = Duration::from_millis(300);
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Touch {
     Move(i32),
-    /// Klávesa, tlačítko nebo kolečko.
+    /// Tlačítko myši.
     Press,
+    Wheel,
+    Key {
+        virtual_key: u16,
+        /// Číslo klávesy jako u [`Typing::watch`].
+        scan: u16,
+    },
 }
 
 #[derive(Default)]
@@ -34,15 +40,35 @@ struct State {
     since: Option<Instant>,
     moved: Option<(Instant, i32)>,
     taken: bool,
+    /// Hlídá se jen zásah do textu. Hodnota je klávesa na mluvení, která jím není.
+    typing: Option<u16>,
+}
+
+impl Touch {
+    /// Mohl tím uživatel změnit text nebo posunout kurzor?
+    fn is_edit(self, ignored: u16) -> bool {
+        match self {
+            Self::Move(_) | Self::Wheel => false,
+            Self::Press => true,
+            // Samotný Shift, Ctrl, Alt a klávesa Windows nic nenapíšou.
+            Self::Key { virtual_key, scan } => {
+                scan != ignored && !matches!(virtual_key, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5)
+            }
+        }
+    }
 }
 
 impl State {
     fn see(&mut self, touch: Touch, now: Instant) {
+        if let Some(ignored) = self.typing {
+            self.taken |= touch.is_edit(ignored);
+            return;
+        }
         let Some(since) = self.since else {
             return;
         };
         let by = match touch {
-            Touch::Press => ENOUGH,
+            Touch::Press | Touch::Wheel | Touch::Key { .. } => ENOUGH,
             Touch::Move(_) if now.duration_since(since) < LEAVING => return,
             Touch::Move(by) => by,
         };
@@ -70,12 +96,8 @@ impl Hands {
         let state = Shared::default();
         #[cfg(windows)]
         let listener = (on && !cfg!(test))
-            .then(|| os::Listener::start(Arc::clone(&state)))
-            .and_then(|started| {
-                started
-                    .inspect_err(|e| crate::problem!("sáhnutí na myš nepoznám: {e:#}"))
-                    .ok()
-            });
+            .then(|| os::Listener::start(Arc::clone(&state), true))
+            .flatten();
         #[cfg(not(windows))]
         let _ = on;
         Self {
@@ -118,6 +140,74 @@ impl Hands {
     #[cfg(test)]
     pub fn take(&self) {
         self.state.lock().unwrap().taken = true;
+    }
+}
+
+/// Hlídá, jestli uživatel mezi dvěma nadiktovanými větami sám nesáhl do textu.
+pub struct Typing {
+    state: Shared,
+    #[cfg(windows)]
+    listener: Option<os::Listener>,
+}
+
+impl Typing {
+    /// `ignored` je klávesa na mluvení: scan kód, u rozšířené klávesy s 0xE000.
+    pub fn watch(ignored: u16) -> Self {
+        let state = Arc::new(Mutex::new(State {
+            typing: Some(ignored),
+            ..State::default()
+        }));
+        Self {
+            #[cfg(windows)]
+            listener: (!cfg!(test))
+                .then(|| os::Listener::start(Arc::clone(&state), false))
+                .flatten(),
+            state,
+        }
+    }
+
+    /// Bez vlastního posluchače se to poznat nedá, a tak platí, že ano.
+    pub fn touched(&self) -> bool {
+        #[cfg(windows)]
+        if !cfg!(test) && !self.listener.as_ref().is_some_and(os::Listener::is_last) {
+            return true;
+        }
+        self.state.lock().unwrap().taken
+    }
+}
+
+/// Windows mají na celý program jediného posluchače, nový nahradí předchozího.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct Listeners {
+    last: u64,
+    /// Kolik žije posluchačů, kteří hlídají práci v okně.
+    hands: usize,
+}
+
+#[cfg(any(windows, test))]
+impl Listeners {
+    /// Číslo nového posluchače. Hlídání psaní ustoupí hlídání práce v okně, to je důležitější.
+    fn start(&mut self, hands: bool) -> Option<u64> {
+        if hands {
+            self.hands += 1;
+        } else if self.hands > 0 {
+            return None;
+        }
+        self.last += 1;
+        Some(self.last)
+    }
+
+    fn is_last(&self, id: u64) -> bool {
+        self.last == id
+    }
+
+    /// Má se poslech ve Windows zrušit? Jen když ho mezitím nepřevzal někdo jiný.
+    fn end(&mut self, id: u64, hands: bool) -> bool {
+        if hands {
+            self.hands -= 1;
+        }
+        self.is_last(id)
     }
 }
 
@@ -165,8 +255,12 @@ mod os {
         w,
     };
 
-    /// Stisk tlačítka nebo kolečko. Puštění se nepočítá.
-    const PRESSED: u16 = 0x1 | 0x4 | 0x10 | 0x40 | 0x100 | 0x400 | 0x800;
+    /// Pod tímhle zámkem se posluchači ve Windows přihlašují i odhlašují.
+    static LISTENERS: Mutex<Listeners> = Mutex::new(Listeners { last: 0, hands: 0 });
+
+    /// Stisk tlačítka. Puštění se nepočítá.
+    const PRESSED: u16 = 0x1 | 0x4 | 0x10 | 0x40 | 0x100;
+    const WHEEL: u16 = 0x400 | 0x800;
     /// Hlasitost a přehrávání nejsou zásah do práce.
     const MEDIA: std::ops::RangeInclusive<u16> = 0xAD..=0xB3;
 
@@ -177,18 +271,29 @@ mod os {
     /// Vlákno s neviditelným oknem, kterému Windows hlásí pohyby.
     pub struct Listener {
         thread: u32,
+        id: u64,
         handle: Option<JoinHandle<()>>,
     }
 
     impl Listener {
-        pub fn start(state: Shared) -> Result<Self> {
+        /// `hands`: hlídá se práce v okně, ne psaní. `None`, když se poslouchat nedá.
+        pub fn start(state: Shared, hands: bool) -> Option<Self> {
             let (ready, started) = mpsc::channel();
-            let handle = std::thread::spawn(move || listen(&state, &ready));
-            let thread = started.recv().context("vlákno skončilo")??;
-            Ok(Self {
+            let handle = std::thread::spawn(move || listen(&state, hands, &ready));
+            let started = started.recv().context("vlákno skončilo").flatten();
+            let started =
+                started.inspect_err(|e| crate::problem!("sáhnutí na myš nepoznám: {e:#}"));
+            let (thread, id) = started.ok().flatten()?;
+            Some(Self {
                 thread,
+                id,
                 handle: Some(handle),
             })
+        }
+
+        /// Hlásí Windows vstup pořád tomuhle posluchači?
+        pub fn is_last(&self) -> bool {
+            LISTENERS.lock().unwrap().is_last(self.id)
         }
     }
 
@@ -220,7 +325,8 @@ mod os {
         }
     }
 
-    fn listen(state: &Shared, ready: &mpsc::Sender<Result<u32>>) {
+    /// Ohlásí číslo vlákna a posluchače, nebo `None`, když musí ustoupit jinému.
+    fn listen(state: &Shared, hands: bool, ready: &mpsc::Sender<Result<Option<(u32, u64)>>>) {
         // SAFETY: okno patří tomuhle vláknu a na konci se zruší, struktury mají správné velikosti.
         unsafe {
             let window = CreateWindowExW(
@@ -237,11 +343,24 @@ mod os {
                 std::ptr::null_mut(),
                 std::ptr::null(),
             );
-            if window.is_null() || !register(RIDEV_INPUTSINK, window) {
+            if window.is_null() {
                 let _ = ready.send(Err(std::io::Error::last_os_error().into()));
                 return;
             }
-            let _ = ready.send(Ok(GetCurrentThreadId()));
+            let mut listeners = LISTENERS.lock().unwrap();
+            let id = listeners.start(hands);
+            let refused = id.filter(|_| !register(RIDEV_INPUTSINK, window));
+            if let Some(refused) = refused {
+                let _ = ready.send(Err(std::io::Error::last_os_error().into()));
+                listeners.end(refused, hands);
+            }
+            drop(listeners);
+            let Some(id) = id.filter(|_| refused.is_none()) else {
+                let _ = ready.send(Ok(None));
+                DestroyWindow(window);
+                return;
+            };
+            let _ = ready.send(Ok(Some((GetCurrentThreadId(), id))));
             let mut message: MSG = std::mem::zeroed();
             while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
                 if message.message == WM_INPUT
@@ -251,7 +370,11 @@ mod os {
                 }
                 DispatchMessageW(&message);
             }
-            register(RIDEV_REMOVE, std::ptr::null_mut());
+            let mut listeners = LISTENERS.lock().unwrap();
+            if listeners.end(id, hands) {
+                register(RIDEV_REMOVE, std::ptr::null_mut());
+            }
+            drop(listeners);
             DestroyWindow(window);
         }
     }
@@ -282,6 +405,8 @@ mod os {
                     let mouse = raw.data.mouse;
                     if mouse.Anonymous.Anonymous.usButtonFlags & PRESSED != 0 {
                         Some(Touch::Press)
+                    } else if mouse.Anonymous.Anonymous.usButtonFlags & WHEEL != 0 {
+                        Some(Touch::Wheel)
                     } else if mouse.usFlags & 1 != 0 {
                         // Tablet hlásí místo, ne posun.
                         Some(Touch::Move(4))
@@ -294,7 +419,11 @@ mod os {
                 RIM_TYPEKEYBOARD => {
                     let key = raw.data.keyboard;
                     let pressed = key.Flags & 1 == 0 && key.VKey != 0xFF;
-                    (pressed && !MEDIA.contains(&key.VKey)).then_some(Touch::Press)
+                    let extended = if key.Flags & 2 != 0 { 0xE000 } else { 0 };
+                    (pressed && !MEDIA.contains(&key.VKey)).then_some(Touch::Key {
+                        virtual_key: key.VKey,
+                        scan: key.MakeCode | extended,
+                    })
                 }
                 _ => None,
             })
@@ -349,6 +478,53 @@ mod tests {
         assert!(may_touch().is_ok());
     }
 
+    #[test]
+    fn talk_key_is_not_an_edit() {
+        const TALK: u16 = 0xE01D;
+        let touched = |touch: Touch| {
+            let typing = Typing::watch(TALK);
+            typing.state.lock().unwrap().see(touch, Instant::now());
+            typing.touched()
+        };
+        let key = |virtual_key, scan| Touch::Key { virtual_key, scan };
+        // Ctrl, Shift, Alt a obě klávesy Windows samy text nemění.
+        for (virtual_key, scan) in [
+            (0x11, 0x1D),
+            (0x10, 0x2A),
+            (0x12, 0x38),
+            (0x5B, 0xE05B),
+            (0x5C, 0xE05C),
+        ] {
+            assert!(!touched(key(virtual_key, scan)), "{virtual_key:x}");
+        }
+        assert!(!touched(key(0x11, TALK)));
+        assert!(!touched(Touch::Wheel));
+        assert!(!touched(Touch::Move(500)));
+        assert!(touched(key(0x41, 0x1E)));
+        assert!(touched(key(0x08, 0x0E)));
+        assert!(touched(Touch::Press));
+        // Na mluvení může být i obyčejná klávesa. Šipka se stejným číslem je jiná.
+        let typing = Typing::watch(0x4B);
+        let see = |touch| typing.state.lock().unwrap().see(touch, Instant::now());
+        see(key(0x64, 0x4B));
+        assert!(!typing.touched());
+        see(key(0x25, 0xE04B));
+        assert!(typing.touched());
+    }
+
+    #[test]
+    fn typing_never_silences_the_hands() {
+        let mut all = Listeners::default();
+        assert_eq!(all.start(true), Some(1));
+        assert_eq!(all.start(false), None);
+        assert!(all.end(1, true));
+        assert_eq!(all.start(false), Some(2));
+        assert_eq!(all.start(true), Some(3));
+        assert!(!all.is_last(2));
+        assert!(!all.end(2, false));
+        assert!(all.end(3, true));
+    }
+
     /// Opravdové Windows: pohyb od programu se nepočítá. Myš se pohne o bod tam a zpátky.
     #[cfg(windows)]
     #[test]
@@ -358,7 +534,7 @@ mod tests {
             INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
         };
         let state = Shared::default();
-        let listener = os::Listener::start(Arc::clone(&state)).unwrap();
+        let listener = os::Listener::start(Arc::clone(&state), true).unwrap();
         state.lock().unwrap().since = Some(Instant::now() - LEAVING);
         for i in 0..100 {
             let input = INPUT {

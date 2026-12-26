@@ -42,7 +42,11 @@ impl Tools {
             self.undo.begin();
         }
         let before = self.before(action);
-        let result = self.perform(action);
+        let result = if action.takes_control() {
+            self.touching(|| self.perform(action))
+        } else {
+            self.perform(action)
+        };
         // Vrácení se nezapisuje, jinak by se dalším „vrať to“ jen provedlo znovu.
         if result.is_ok() && *action != Action::Undo {
             self.noticed(before);

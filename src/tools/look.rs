@@ -178,7 +178,7 @@ impl Tools {
         let before = self.device.shot(Frame::Fine).ok();
         std::thread::sleep(CALM);
         let calm = self.differs(before.as_ref()) == Some(false);
-        self.device.click_at(shot.window, at, double)?;
+        self.touching(|| self.device.click_at(shot.window, at, double))?;
         self.db.record("akce", "Kliknuto podle snímku.");
         for _ in 0..8 {
             std::thread::sleep(CALM);

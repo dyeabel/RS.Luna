@@ -9,7 +9,10 @@ pub mod tests;
 mod undoing;
 
 use std::{
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -521,6 +524,8 @@ pub struct Tools {
     /// Potvrzené vypnutí, které ještě jde zrušit.
     power: Mutex<Option<(Instant, Power)>>,
     last_app: Mutex<Option<(String, Instant)>>,
+    /// Mění se, kdykoli Luna sama sáhne do okna.
+    touches: AtomicU64,
     /// Pohled na okno, podle kterého se posoudil a provede povel uživatele.
     view: Mutex<Option<View>>,
     /// Poslední výpis, který dostal Claude. Jeho čísla platí jen pro něj.
@@ -571,6 +576,7 @@ impl Tools {
             programs: Mutex::default(),
             power: Mutex::default(),
             last_app: Mutex::default(),
+            touches: AtomicU64::default(),
             view: Mutex::default(),
             shown: Mutex::default(),
             allowed: Mutex::default(),
@@ -918,6 +924,10 @@ impl Tools {
     }
 
     pub fn selected(&self, all: bool) -> Result<Option<Selected>> {
+        if all {
+            // Celý text zůstane označený, další klávesa by ho přepsala.
+            return self.touching(|| self.device.selected(all));
+        }
         self.device.selected(all)
     }
 
@@ -928,7 +938,21 @@ impl Tools {
             "platební údaje do okna nepíšu"
         );
         check_typed(text)?;
-        self.device.replace(was, text)
+        self.touching(|| self.device.replace(was, text))
+    }
+
+    /// Podle změny diktování pozná, že Luna mezitím v okně klikala nebo psala.
+    pub fn touches(&self) -> u64 {
+        self.touches.load(Ordering::SeqCst)
+    }
+
+    /// Práce, která v okně kliká nebo píše. Počítá se začátek i konec, ať diktování pozná i tu,
+    /// která běžela, zrovna když psalo.
+    fn touching<T>(&self, work: impl FnOnce() -> T) -> T {
+        self.touches.fetch_add(1, Ordering::SeqCst);
+        let done = work();
+        self.touches.fetch_add(1, Ordering::SeqCst);
+        done
     }
 
     /// Okno vepředu a jméno jeho programu.

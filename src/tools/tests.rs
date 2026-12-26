@@ -358,6 +358,31 @@ fn closing_asks_about_unsaved_work() {
 }
 
 #[test]
+fn own_work_in_the_window_is_counted() {
+    let (tools, fake) = fake_tools("vlastni-zasahy");
+    *fake.1.lock().unwrap() = screen::sample();
+    let counts = |work: &dyn Fn()| {
+        let before = tools.touches();
+        work();
+        tools.touches() != before
+    };
+    let run = |action: Action| drop(tools.run(&action));
+    assert!(counts(&|| run(Action::PressKey(PageKey::Enter))));
+    assert!(counts(&|| run(Action::Click(Target::Number(0)))));
+    // Označení celého textu i jeho přepsání.
+    assert!(counts(&|| drop(tools.selected(true))));
+    let was = Selected {
+        window: 1,
+        text: "text".into(),
+        editable: true,
+    };
+    assert!(counts(&|| drop(tools.replace(&was, "jiný text"))));
+    assert!(!counts(&|| drop(tools.selected(false))));
+    assert!(!counts(&|| run(Action::ReadAloud)));
+    assert!(!counts(&|| run(Action::Volume(Volume::Up))));
+}
+
+#[test]
 fn old_view_is_never_clicked() {
     let (tools, fake) = fake_tools("stary-pohled");
     let pay = Action::Click(Target::Named("zaplatit objednávku".into()));

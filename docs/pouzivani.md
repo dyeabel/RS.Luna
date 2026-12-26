@@ -465,6 +465,13 @@ a když při mluvení držíte klávesu, píše se taky.
   mezitím kliknete jinam.
 - „Diktuj do Wordu: Dobrý den, …“ rovnou začne psát.
 - „Nový řádek“, „nový odstavec“ a „smaž to“ (poslední věta) jsou povely, když zazní samostatně.
+- Slovo opravíte větou „smaž poslední slovo“ (nebo „smaž posledních pět slov“), „místo pondělí
+  napiš úterý“, „oprav pondělí na úterý“ nebo „nahraď pondělí úterým“. Luna vymění poslední
+  výskyt slova a zbytek textu nechá. Po „nahraď“ nové slovo sama vyskloňuje, a když si
+  tvarem není jistá, řekne vám, jak to říct jinak.
+- Opravit a smazat jde jen to, co Luna v tomhle okně sama napsala. Když mezitím kliknete, něco
+  napíšete nebo Luna v okně pracuje, už nic nepřepíše a řekne to. Opravovat jde zase od další
+  nadiktované věty.
 - „Luno, …“ zůstává povelem i uprostřed diktátu.
 - Skončíte slovy „konec diktování“, jinak samo po třech minutách ticha.
 - Nic neodesílá, nový řádek je Shift+Enter. Obsah se neukládá. Do příkazové řádky, správce

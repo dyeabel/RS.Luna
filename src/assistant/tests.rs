@@ -1591,6 +1591,38 @@ async fn dictated_sentences_are_typed_until_the_end() {
 }
 
 #[tokio::test]
+async fn dictated_word_is_corrected_by_voice() {
+    let s = start("diktovani-oprava");
+    s.say("Budu diktovat.");
+    s.wait_for_shown("Diktujte").await;
+    let dictate = |text: &str| {
+        let _ = s.input.send(Input::Voice(Voice::KeyDown));
+        let _ = s.input.send(Input::Voice(Voice::More(text.into())));
+    };
+    dictate("Posílám fakturu.");
+    s.wait_for_shown("Posílám fakturu.").await;
+    dictate("Nahraď fakturu smlouvou.");
+    s.wait_for_shown("Opraveno").await;
+    // Co opravit nejde, řekne Luna doslova a diktování běží dál.
+    dictate("Místo pondělí napiš úterý.");
+    s.wait_for_shown("Slovo pondělí jsem v tomhle diktování nenapsala.")
+        .await;
+    dictate("Smaž poslední slovo.");
+    s.wait_for_shown("Smazáno").await;
+    let done = s.fake.0.lock().unwrap().clone();
+    assert_eq!(
+        done,
+        [
+            "dictate 0 Posílám fakturu.",
+            "dictate 8 smlouvu.",
+            "dictate 9 "
+        ]
+    );
+    let log = s.tools.db.search("smlouv", None, 10).unwrap();
+    assert!(log.is_empty(), "{:?}", log.len());
+}
+
+#[tokio::test]
 async fn finished_work_is_announced() {
     let s = start("hlidani");
     *s.fake.6.lock().unwrap() = Some("PS C:\\> cargo build\nCompiling".into());

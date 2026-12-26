@@ -17,6 +17,11 @@ impl Key {
         matches!(self.scan, 0x1D | 0x2A | 0x36 | 0x38)
             || (self.extended && matches!(self.scan, 0x5B | 0x5C))
     }
+
+    /// Jedno číslo, rozšířená klávesa má navíc 0xE000.
+    pub fn scan_code(self) -> u16 {
+        self.scan | if self.extended { 0xE000 } else { 0 }
+    }
 }
 
 pub fn parse_key(name: &str) -> Result<Key> {

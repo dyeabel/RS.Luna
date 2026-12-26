@@ -208,6 +208,15 @@ pub fn is_about_other_day(text: &str, now: Now) -> bool {
         && (has("tid") || has("vikend") || day.is_some_and(|d| d != now.stamp().div_euclid(DAY)))
 }
 
+/// „Co mám v sobotu“ řečené v sobotu. Samotné připomínky by zamlčely kalendář a úkoly.
+pub fn is_about_today(text: &str, now: Now) -> bool {
+    let words = plain(text);
+    let day = crate::when::details(text, now, false).day;
+    words.iter().any(|w| w == "co")
+        && !words.iter().any(|w| w.starts_with("pripom"))
+        && day == Some(now.stamp().div_euclid(DAY))
+}
+
 pub(super) fn agenda(text: &str, tools: &Tools, now: Now) -> Option<Local> {
     let mut words = plain(text);
     let lead = words
@@ -470,6 +479,11 @@ mod tests {
         assert!(is_about_other_day("co mám pozítří", now()));
         assert!(!is_about_other_day("co mě dnes čeká", now()));
         assert!(!is_about_other_day("jaké připomínky mám na zítra", now()));
+        assert!(is_about_today("co mám ve středu", now()));
+        assert!(is_about_today("co mám dneska", now()));
+        assert!(!is_about_today("co mám ve čtvrtek", now()));
+        assert!(!is_about_today("jaké mám připomínky", now()));
+        assert!(!is_about_today("co mi máš dnes připomenout", now()));
     }
 
     #[test]

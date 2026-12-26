@@ -2328,6 +2328,11 @@ impl Choice {
                 Action::SpeakReminders
             }
             "prehled_dne" => Action::Today,
+            "pripominky_precti"
+                if crate::local::agenda::is_about_today(heard, crate::clock::Now::local()) =>
+            {
+                Action::Today
+            }
             "pocasi_dnes" | "pocasi_zitra" if guard::elsewhere(heard) => return None,
             "pocasi_dnes" | "pocasi_zitra" => Action::Weather {
                 city: None,

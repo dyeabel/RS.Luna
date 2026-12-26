@@ -21,7 +21,8 @@ Devět vylepšení ve třech částech, v tomto pořadí. Každá část jde nas
 ## Cíle
 
 - Všech devět věcí vyřídí Luna na počítači, bez dotazu na Clauda.
-- Co dnes funguje, funguje stejně: všechny dosavadní zkoušky projdou a sady v `mereni/` nevyjdou hůř.
+- Co dnes funguje, funguje stejně: dosavadní zkoušky projdou (kromě řádku v `src/guard.rs`, který tvrdí, že tři
+  povely rozdělit nejdou, ten se změní záměrně) a sady v `mereni/` nevyjdou hůř.
 - Každá nová akce, která něco mění, projde pravidly v `src/policy.rs` a jde vrátit, pokud to jde.
 
 ## Co neděláme
@@ -39,7 +40,7 @@ Devět vylepšení ve třech částech, v tomto pořadí. Každá část jde nas
 - Luna udělá půlku věty a druhou zahodí beze slova.
 - Oprava přeslechu změní otázku nebo souhlas. U obecných otázek už se to jednou zkusilo a škodilo
   („rachovina“ → „rakovina“).
-- Dvě otázky za sebou na jednu věc.
+- Dvě otázky, kde stačí jedna: když je jasné, o co jde, ptá se Luna jen na svolení.
 
 ## Omezení
 
@@ -47,7 +48,8 @@ Devět vylepšení ve třech částech, v tomto pořadí. Každá část jde nas
 - Bez nové závislosti. Přidat smí jen funkce (`features`) k `windows` a `windows-sys`.
 - `Settings` má `deny_unknown_fields`. Nové nastavení tenhle návrh nepotřebuje.
 - V anonymním režimu se nic neukládá, ani naučený přeslech.
-- `README.md`, `src/gui.rs`, `src/gui/wizard.rs`, `src/setup/download.rs`, `src/setup/place.rs` mají konce řádků CRLF
+- `README.md`, `src/gui.rs`, `src/gui/wizard.rs`, `src/setup/download.rs`, `src/setup/place.rs`,
+  `src/speech.rs` a `docs/instalace.md` mají konce řádků CRLF
   a tak zůstanou.
 - Zkoušky nesmějí hýbat myší, mačkat klávesy, měnit zvuk, jas ani soubory uživatele. Jdou přes `fake_tools`
   a dočasnou složku. Uživatel u počítače pracuje.
@@ -62,12 +64,14 @@ Dnešní doladění (`src/tuning.rs`) učí jméno, konec rozhovoru a pět krát
 
 „Posuň dolů“, „Posuň nahoru“, „Další záložka“, „Předchozí záložka“, „Stránku zpět“, „Obnov stránku“,
 „Ukaž plochu“, „Minimalizuj okno“, „Udělej snímek obrazovky“, „Otevři stažené soubory“, „Přečti úkoly“,
-„Co mě dnes čeká“, „Budu diktovat“, „Ukaž čísla“, „Schovej čísla“.
+„Přečti poznámky“, „Budu diktovat“, „Ukaž čísla“, „Schovej čísla“.
 
 - Každý z nich musí sám o sobě projít pevnými pravidly. Když některý neprojde, změní se znění v seznamu,
   ne pravidla. „Ukaž čísla“ a „Schovej čísla“ začnou platit s částí 2, do té doby v seznamu nejsou.
 - Naučený přepis platí jen jako celá věta, stejně jako u dnešních pěti.
-- Neučí se: přepis, který je sám povelem nebo otázkou, obyčejné slovo, přepis se dvěma významy.
+- Neučí se: přepis, který sám pevná pravidla poznají jako jiný povel, otázka, obyčejné slovo, přepis se dvěma
+  významy. Pouhé známé sloveso na začátku nevadí, jinak by se „posuň tolů“ nikdy nenaučilo.
+- Dnešní meze (tři slova, 16 písmen) jsou na delší povely krátké, zvednou se jen pro ně.
 - „Ano“, „souhlasím“ a cokoli, co maže, zavírá nebo vypíná, se neučí nikdy.
 - Přeskočit slovo a skončit jde jako dnes. Už naučená slova zůstanou.
 - Úvodní věta v okně se změní z „Asi minutu“ na „Asi dvě minuty“ a řekne, že na konci jsou i běžné povely.
@@ -83,10 +87,16 @@ Vždy jen ten seznam, ke kterému povel patří („otevři…“ aplikace, „o
 - Platí odpověď „ano“ (u jednoho jména), samotné jméno, „první“ a „druhé“. „Ne“ věc nechá být. Otázka platí
   stejně dlouho jako dnešní potvrzení. Jiná věta otázku zruší a vyřídí se jako nový povel.
 - **Nic podobného:** dnešní hláška, že to nevidí, nebo dnešní předání Claudovi.
-- Po „ano“ nebo vybraném jménu si Luna dvojici zapamatuje do dnešního seznamu přeslechů (`src/misheard.rs`),
-  za stejných podmínek jako u opravy jednou větou. Je vidět v Paměti a jde zapomenout.
-- Má-li akce vlastní otázku (zavření, soubor, odinstalace), stačí ta jedna: jmenuje, co Luna našla. U mazání,
-  vypínání a placení se Luna zeptá vždy.
+- Po „ano“ nebo vybraném jménu si Luna zapamatuje, jak věc slyšela a co to bylo, i s druhem věci. Příště to použije
+  jen při hledání věci toho druhu. Nesmí to jít do dnešního seznamu přeslechů, ten opravuje celou větu včetně otázek
+  a bere jen slova ze slovníku. U aplikací na to už je přezdívka (`nickname` v `src/learned.rs`). Všechno je vidět
+  v Paměti a jde to zapomenout stejně jako přeslech.
+- Má-li akce vlastní otázku (zavření, soubor, odinstalace) a podobná věc je jediná, stačí ta jedna otázka: jmenuje,
+  co Luna našla. „Ano“ na ni potvrzuje i přeslech.
+- Vybrat z víc věcí není souhlas. Po „druhé“ následuje otázka na svolení s celým názvem, u odinstalace i se slovem
+  „souhlasím“.
+- Když Luna jméno jen odhadla a akce něco maže, vypíná nebo platí, zeptá se vždy, i kde by se na přesné jméno
+  neptala. Smazání přesně pojmenovaného úkolu nebo připomínky zůstává jako dnes.
 - Mění se jen jméno věci v povelu. Otázky, diktát, texty úkolů a poznámek a odpověď na otázku o svolení ne.
 
 ### 3. Víc povelů v jedné větě
@@ -95,7 +105,12 @@ Vždy jen ten seznam, ke kterému povel patří („otevři…“ aplikace, „o
 
 - Dělí se na čárce, „a“, „pak“, „potom“, „následně“, když za nimi stojí sloveso v rozkazu.
 - „Ho“, „ji“ a „to“ v dalším povelu znamená věc z předchozího povelu téže věty, ne z minulého rozhovoru.
-- Okno právě otevřené aplikace se objeví později. Další povel s ním na něj počká, nejvýš 10 sekund.
+- „To“ v ustáleném povelu („vlož to“, „ulož to“) je jeho součást, ne věc z předchozího povelu.
+- Okno právě otevřené aplikace se objeví později. Další povel v něm na něj počká, nejvýš 10 sekund. Neobjeví-li se,
+  nic dalšího se neudělá a Luna to řekne.
+- Po otevření nebo přepnutí okna smí v téže větě následovat jen to, co se dá posoudit předem: umístění okna a
+  zkratky bez ptaní z vylepšení 7. Klikání, přetažení a jiné zkratky v okně, které ještě není vidět, předem posoudit
+  nejde, taková věta jde celá dál jako dnes.
 - Všechno, nebo nic: když jedné části Luna nerozumí, neudělá se žádná a věta jde dál jako dnes (kroky v okně,
   jinak Claude). Totéž šest a víc povelů, zápor, podmínka a odklad.
 - Otázky o svolení zazní najednou a předem, jako dnes. Když některý povel při provádění selže, další se neudělají
@@ -142,7 +157,8 @@ malý štítek s číslem.
 
 - Jen prvky, které jsou právě vidět a jde je použít. Pořadí odshora dolů a zleva doprava, nejvýš 99. Když je
   jich víc, očísluje se prvních 99 a Luna řekne: „Očíslovala jsem prvních 99.“
-- Bez štítku zůstanou pole s heslem, platební údaje a správce hesel, jako dnes při klikání.
+- Bez štítku zůstanou pole s heslem, platební údaje a správce hesel. Klikání podle jména dnes hlídá jen správce
+  hesel, takže tohle musí štítky zařídit samy.
 - „Sedm“, „číslo sedm“ a „klikni na sedm“ na prvek klikne a štítky zmizí. „Klikni pravým na sedm“ a „přetáhni tři
   na sedm“ viz vylepšení 7.
 - Zmizí i po „schovej čísla“, po 15 sekundách, po přepnutí okna a po jakékoli jiné větě, která se pak normálně vyřídí.
@@ -180,7 +196,10 @@ Bez ptaní, v okně vepředu:
 - Na zkratku s Delete a na Alt+F4 nestačí „ano“, je potřeba „souhlasím“.
 - **Přetažení** „přetáhni X na Y“: oba prvky jsou v okně vepředu, jménem nebo číslem. Vždy otázka „Mám přetáhnout
   X na Y?“. Vrátit ho Luna neumí a po „vrať to zpátky“ to řekne.
-- Souhlas s jinou zkratkou a s přetažením se nepamatuje.
+- Souhlas s jinou zkratkou a s přetažením se nepamatuje. Dřívější „a už se neptej“ pro klikání a psaní v okně na ně
+  neplatí.
+- Každá nová akce na obrazovce musí mít v `screen_rule` (`src/tools/look.rs`) vlastní řádek. Dnešní konec `_ => Allow`
+  by ji jinak pustil bez otázky a překladač by mlčel.
 - Nic z toho nejde do terminálu, správce hesel, okna Luny a pole s heslem. V terminálu by Ctrl+C zastavilo běžící
   program a Ctrl+V mohlo spustit příkaz. Hláška vychází z dnešních odmítnutí při psaní.
 - Když uživatel sáhne na myš, přetahování se přeruší a tlačítko se pustí (`src/hands.rs`).
@@ -261,6 +280,9 @@ Moje volby, uživatel je může změnit:
 
 - Na zkratku s Delete a na Alt+F4 je potřeba „souhlasím“, jako dnes na mazání.
 - Souhlas se zkratkou, přetažením a vypnutím Bluetooth se nepamatuje.
+- Vybrat z víc věcí není souhlas, otázka na svolení zazní potom zvlášť.
+- Přeslech jména platí jen pro stejný druh věcí, neopravuje otázky ani jiný text.
+- V jedné větě nejde po otevření okna rovnou klikat, jen okno umístit nebo použít zkratku bez ptaní.
 - Jas nejméně 10 %, krok 10.
 - Čísel nejvýš 99, čekání na okno nejvýš 10 sekund.
 - Opakování ve více dnech platí i v kalendáři, protože čas čte stejný kód.
@@ -309,7 +331,10 @@ Moje volby, uživatel je může změnit:
 - `src/apps.rs:114-215` – hledání aplikace, i podle zvuku
 - `src/screen.rs:104-155` – hledání prvku podle jména
 - `src/local.rs:1395-1580` – klikání, klávesy a psaní pevnými pravidly
-- `src/policy.rs:120-330` – pravidla; nová akce se bez zařazení nepřeloží
+- `src/policy.rs:120-330` – pravidla; nová akce se bez zařazení nepřeloží, neplatí to pro akce na obrazovce
+- `src/tools/look.rs:270-315` – `screen_rule`, pravidla akcí na obrazovce, na konci `_ => Allow`
+- `src/tools.rs:845-860` – otázky na obrazovce sdílejí jeden zapamatovaný souhlas
+- `src/learned.rs:205-230` – přezdívky aplikací
 - `src/consent.rs:230-330` – co si souhlas pamatuje
 - `src/undo.rs:78-110` – kroky návratu
 - `src/places.rs:8-60`, `105-218` – složky, povolené typy, ukládání bez přepsání, hledání souboru

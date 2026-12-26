@@ -2333,6 +2333,20 @@ pub mod tests {
                 let map = tiny_skia::Pixmap::from_vec(bytes, size.unwrap()).unwrap();
                 map.save_png(file).unwrap();
             };
+            feed.works(vec![
+                crate::feed::Work {
+                    id: 1,
+                    label: "Kreslím obrázek: hroch v řece při západu slunce".into(),
+                    progress: "krok 5 z 8".into(),
+                    seconds: 23,
+                },
+                crate::feed::Work {
+                    id: 2,
+                    label: "Hledám v dokumentech".into(),
+                    progress: String::new(),
+                    seconds: 71,
+                },
+            ]);
             for (tab, name) in [
                 (Tab::Talk, "rozhovor"),
                 (Tab::Settings, "nastaveni"),

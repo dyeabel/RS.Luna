@@ -67,6 +67,7 @@ interní test, vystavte někde veřejně tento text (repozitář je soukromý, o
 > podržením tlačítka nebo v rozhovoru, který ťuknutím začnete, a fotky nebo soubory, které k němu sami přidáte, posílá šifrovaně jen do
 > počítače, se kterým jste ji spárovali. Autorovi
 > ani nikomu dalšímu nic neposílá, neobsahuje reklamy ani měření. V telefonu je uložená
-> adresa počítače, přístupový klíč, nastavení a naplánované připomínky. Spojení a připomínky
+> adresa počítače, přístupový klíč, nastavení a naplánované připomínky. Obrázky, které vám Luna
+> nakreslila, jsou v ní do příštího spuštění, do galerie se dostanou, jen když je uložíte. Spojení a připomínky
 > smažete volbou Odpojit, všechno odinstalací. Co počítač
 > předává dál, určuje nastavení Luny v něm.

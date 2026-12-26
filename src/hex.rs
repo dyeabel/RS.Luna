@@ -109,6 +109,25 @@ impl Hex {
         check_status(&serde_json::from_slice(&out.stdout).context("nečekaná odpověď Hexu")?)
     }
 
+    pub fn is_installed(&self) -> bool {
+        self.run(&["--version"])
+            .is_ok_and(|out| out.status.success())
+    }
+
+    /// Má stažený model řeči, který je v něm vybraný?
+    pub fn has_model(&self) -> Result<bool> {
+        let out = self.run(&["status", "--json"])?;
+        ok(&out)?;
+        let status: serde_json::Value =
+            serde_json::from_slice(&out.stdout).context("nečekaná odpověď Hexu")?;
+        Ok(status["model"]["installed"] != false)
+    }
+
+    /// Stáhne model řeči a přepne na něj. Trvá to podle rychlosti internetu.
+    pub fn get_model(&self, model: &str) -> Result<()> {
+        ok(&self.run(&["model", "install", model])?)
+    }
+
     /// Je vypnutý, i když nainstalovaný?
     pub fn is_off(&self) -> bool {
         let status = self.run(&["status", "--json"]);

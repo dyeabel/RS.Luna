@@ -10,7 +10,15 @@ fn main() {
         return;
     }
     let include = env::var("OPENSSL_INCLUDE_DIR").expect("chybí .cargo/config.toml");
-    let library = Path::new(&include).with_file_name("lib/VC/x64/MD/libcrypto_static.lib");
+    // Knihovna musí mít stejné běhové prostředí C jako zbytek programu.
+    let features = env::var("CARGO_CFG_TARGET_FEATURE").unwrap_or_default();
+    let runtime = if features.split(',').any(|f| f == "crt-static") {
+        "MT"
+    } else {
+        "MD"
+    };
+    let library =
+        Path::new(&include).with_file_name(format!("lib/VC/x64/{runtime}/libcrypto_static.lib"));
     assert!(
         library.is_file(),
         "Chybí {}. Nainstalujte OpenSSL: winget install ShiningLight.OpenSSL.Dev",

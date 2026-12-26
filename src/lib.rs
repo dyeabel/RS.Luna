@@ -85,6 +85,8 @@ pub mod scan;
 pub mod screen;
 
 pub mod settings;
+#[cfg(windows)]
+pub mod setup;
 pub mod shelf;
 pub mod shell;
 pub mod sight;

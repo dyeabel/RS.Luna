@@ -153,6 +153,12 @@ pub fn to_wav(store: &Store, text: &str) -> Result<Vec<u8>> {
     Voices::new().synthesize(text, &store.get())
 }
 
+/// Přehraje hotový zvuk a počká, než dozní.
+pub fn play(wav: &[u8]) {
+    let _turn = SOUND.lock();
+    os::play(wav, || true);
+}
+
 /// Windows přehrají jen jeden zvuk naráz, druhý by ten první uťal.
 static SOUND: Mutex<()> = Mutex::new(());
 

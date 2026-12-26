@@ -12,7 +12,7 @@ use luna::{
     db::{self, Db},
     device,
     games::Games,
-    gui::{Parts, Tab, Window},
+    gui::{self, Parts, Tab, Window},
     hex::{Hex, Voice},
     hud::{Hud, State},
     input::is_fullscreen,
@@ -26,6 +26,7 @@ use luna::{
     router::{Router, Talk},
     screen::{Element, Kind},
     settings::Store,
+    setup::{self, place},
     speech::{self, Speaker},
     spending::Spending,
     tools::Tools,
@@ -75,6 +76,20 @@ enum Cmd {
         /// Složka s nastavením asistenta
         #[arg(long, default_value = "data")]
         data: PathBuf,
+    },
+    /// Průvodce celým nastavením. Zároveň nainstaluje Lunu, když ještě nainstalovaná není
+    #[cfg(windows)]
+    Pruvodce {
+        /// Složka s nastavením asistenta
+        #[arg(long)]
+        data: Option<PathBuf>,
+    },
+    /// Odinstaluje Lunu, na data a modely se zeptá
+    #[cfg(windows)]
+    Odinstaluj {
+        /// Složka, ze které se Luna odinstaluje
+        #[arg(long, hide = true)]
+        odkud: Option<PathBuf>,
     },
     /// Ukáže, co by poslech na oslovení slyšel v nahrávkách WAV (16 bitů, mono)
     Usi { soubory: Vec<PathBuf> },
@@ -187,8 +202,17 @@ fn start_from_icon() -> Result<()> {
     let here = std::env::current_dir()?;
     let home = std::iter::once(here.as_path())
         .chain(program.ancestors().skip(1))
-        .find(|dir| dir.join("data/nastaveni.toml").is_file() || dir.join("profily").is_dir())
-        .unwrap_or(&here);
+        .find(|dir| dir.join("data/nastaveni.toml").is_file() || dir.join("profily").is_dir());
+    // Stažený soubor nemá kolem sebe nic, co by k Luně patřilo. Nabídne se k instalaci.
+    #[cfg(windows)]
+    if home.is_none() || setup::is_installer(&program) {
+        return in_window(install);
+    }
+    #[cfg(windows)]
+    if let Some(home) = home.filter(|h| setup::is_unfinished(&h.join("data"))) {
+        return in_window(|| wizard(&home.join("data")));
+    }
+    let home = home.unwrap_or(&here);
     assistant(Assist {
         text: false,
         potichu: false,
@@ -201,6 +225,46 @@ fn start_from_icon() -> Result<()> {
         okno: true,
         hlidej: false,
         po_padu: None,
+    })
+}
+
+/// Průvodce bez konzole. Co se nepovede, ukáže okno Windows.
+#[cfg(windows)]
+fn in_window(work: impl FnOnce() -> Result<()>) -> Result<()> {
+    if std::env::var_os(setup::HIDDEN).is_none() {
+        // Skrytou konzoli pak zdědí i Hex a ostatní pomocníci, jinak by jejich okna problikávala.
+        let mut again = std::process::Command::new(std::env::current_exe()?);
+        again
+            .args(std::env::args_os().skip(1))
+            .env(setup::HIDDEN, "1");
+        watchdog::without_console(&mut again).spawn()?;
+        return Ok(());
+    }
+    let done = work();
+    if let Err(e) = &done {
+        tray::startup_failed(&format!("{e:#}"));
+    }
+    done
+}
+
+#[cfg(windows)]
+fn install() -> Result<()> {
+    let home = place::installed().unwrap_or_else(place::default_home);
+    gui::wizard::open(gui::wizard::Start {
+        data: home.join("data"),
+        home,
+        installs: true,
+    })
+}
+
+/// Průvodce Lunou, která už na místě je.
+#[cfg(windows)]
+fn wizard(data: &std::path::Path) -> Result<()> {
+    let data = std::path::absolute(data)?;
+    gui::wizard::open(gui::wizard::Start {
+        home: data.parent().context("složka s daty nikam nepatří")?.into(),
+        data,
+        installs: false,
     })
 }
 
@@ -220,6 +284,24 @@ fn main() -> Result<()> {
             }
             done?;
         }
+        #[cfg(windows)]
+        Cmd::Pruvodce { data } => in_window(|| {
+            let beside = std::env::current_exe()?.with_file_name("data");
+            match data.or_else(|| beside.is_dir().then_some(beside)) {
+                Some(data) => wizard(&data),
+                None => install(),
+            }
+        })?,
+        #[cfg(windows)]
+        Cmd::Odinstaluj { odkud } => in_window(|| {
+            let home = odkud
+                .or_else(place::installed)
+                .context("Luna není nainstalovaná, není co odinstalovat.")?;
+            if place::move_out(&home)? {
+                return Ok(());
+            }
+            gui::wizard::open_uninstaller(home)
+        })?,
         Cmd::Model { data } => {
             let store = Store::open(&data.join("nastaveni.toml"))?;
             let router = Router::new(store.clone(), || false);

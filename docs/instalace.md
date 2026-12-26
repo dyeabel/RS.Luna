@@ -2,7 +2,38 @@
 
 # Instalace a nastavení
 
-Od spuštění přes místní model a hlas až po limit útraty.
+Nejjednodušší je průvodce. Zbytek stránky popisuje, co nastavuje a jak to udělat ručně.
+
+## Průvodce
+
+Spusťte `Luna-instalace.exe`. Je to jediný soubor, nepotřebuje Rust, OpenSSL ani správce počítače.
+Sestavíte ho příkazem `.\instalace\sestav.ps1`, výsledek je v `target\Luna-instalace.exe`.
+
+<p align="center">
+  <img src="../assets/pruvodce.png" alt="Průvodce nastavením: výběr součástí s velikostmi a licencemi." width="80%">
+</p>
+
+| Krok | Co se v něm děje |
+|---|---|
+| Vítejte | Zkontroluje grafickou kartu, paměť a disky |
+| Umístění | Vyberete složku programu a složku modelů, nabídne rychlý disk s místem |
+| Co má umět | Součásti s velikostí a licencí, předem vybrané podle karty |
+| Stahování | Běží na pozadí, po výpadku i restartu naváže, každý soubor ověří součtem SHA-256 |
+| Řeč | Nainstaluje a spustí Hex, stáhne do něj Parakeet v3 a vyzkouší mikrofon |
+| Claude | Přihlášení v prohlížeči, model a měsíční limit. Jde přeskočit |
+| O vás | Oslovení, povaha, město, hlas s ukázkou |
+| Chování | Spouštění po přihlášení, ranní přehled, terminál, telefon |
+| Hotovo | Shrne, co funguje a co chybí, a spustí Lunu |
+
+- **Později** ho otevřete v Nastavení tlačítkem „Otevřít průvodce“, třeba když chcete přidat kreslení.
+  Co už máte, nechá být.
+- **Nová verze:** spusťte nový `Luna-instalace.exe`. Vymění program, data, nastavení a modely nechá.
+  Minulou verzi najdete vedle jako `luna-predchozi.exe`.
+- **Odinstalace** je v Nastavení Windows → Aplikace → Luna. Zeptá se, jestli smazat i data a modely.
+  Smaže jen modely, které stáhla sama, a Hex nechá.
+- **Bez podpisu.** Soubor není podepsaný certifikátem, Windows proto při prvním spuštění staženého
+  souboru ukážou varování SmartScreen. Zobrazí se jen u souboru z internetu.
+- Seznam stahovaných souborů s odkazy a součty je v `src/setup/catalog.rs`.
 
 ## Spuštění a oslovení
 

@@ -7,8 +7,8 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError},
     System::{
         Registry::{
-            HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
-            RegSetKeyValueW,
+            HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW,
+            RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
         },
         Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE},
     },
@@ -27,9 +27,13 @@ fn wide(text: &str) -> Vec<u16> {
 
 /// Příkaz, kterým Windows Lunu spustí. Pracovní složku určit nejde, proto celé cesty.
 pub fn command(data: &Path, profiles: &Path) -> io::Result<String> {
+    command_of(&std::env::current_exe()?, data, profiles)
+}
+
+pub fn command_of(program: &Path, data: &Path, profiles: &Path) -> io::Result<String> {
     Ok(format!(
         "\"{}\" asistent --na-pozadi --data \"{}\" --profily \"{}\"",
-        std::env::current_exe()?.display(),
+        program.display(),
         std::path::absolute(data)?.display(),
         std::path::absolute(profiles)?.display()
     ))
@@ -37,6 +41,64 @@ pub fn command(data: &Path, profiles: &Path) -> io::Result<String> {
 
 pub fn is_on() -> bool {
     is_set(KEY, NAME) || is_set(KEY, OLD_NAME)
+}
+
+/// Čím se Luna po přihlášení spouští.
+pub fn startup_command() -> Option<String> {
+    read(KEY, NAME).or_else(|| read(KEY, OLD_NAME))
+}
+
+/// Text z registru přihlášeného uživatele.
+pub fn read(key: &str, name: &str) -> Option<String> {
+    let mut text = vec![0u16; 2048];
+    let mut bytes = size_of_val(text.as_slice()) as u32;
+    // SAFETY: názvy jsou ukončené nulou a zapíše se nejvýš velikost pole.
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            text.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    let length = (bytes as usize / 2).saturating_sub(1);
+    (code == 0).then(|| String::from_utf16_lossy(&text[..length]))
+}
+
+pub fn write_number(key: &str, name: &str, number: u32) -> Result<()> {
+    // SAFETY: názvy jsou ukončené nulou a délka dat odpovídá.
+    let code = unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            REG_DWORD,
+            (&raw const number).cast(),
+            4,
+        )
+    };
+    done(code)
+}
+
+/// Smaže klíč i se vším, co v něm je.
+pub fn remove_key(key: &str) -> Result<()> {
+    // SAFETY: název je ukončený nulou.
+    match unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr()) } {
+        ERROR_FILE_NOT_FOUND => Ok(()),
+        code => done(code),
+    }
+}
+
+fn done(code: u32) -> Result<()> {
+    ensure!(
+        code == 0,
+        "registr: {}",
+        io::Error::from_raw_os_error(code as i32)
+    );
+    Ok(())
 }
 
 fn is_set(key: &str, name: &str) -> bool {
@@ -99,7 +161,7 @@ pub fn take_over(command: &str) -> Result<()> {
     }
 }
 
-fn write(key: &str, name: &str, command: Option<&str>) -> Result<()> {
+pub fn write(key: &str, name: &str, command: Option<&str>) -> Result<()> {
     let (key, name) = (wide(key), wide(name));
     // SAFETY: texty jsou ukončené nulou a délka dat odpovídá.
     let code = unsafe {
@@ -121,12 +183,7 @@ fn write(key: &str, name: &str, command: Option<&str>) -> Result<()> {
             },
         }
     };
-    ensure!(
-        code == 0,
-        "registr: {}",
-        io::Error::from_raw_os_error(code as i32)
-    );
-    Ok(())
+    done(code)
 }
 
 /// Běží už Luna? Na rozdíl od [`is_first`] její místo nezabere.

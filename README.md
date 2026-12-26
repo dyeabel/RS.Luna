@@ -31,8 +31,18 @@ Všechny povely najdete v [návodu](docs/pouzivani.md).
 
 ## Rychlý start
 
-Potřebujete Windows 11, [Rust](https://rustup.rs), mikrofon a kvůli šifrování paměti OpenSSL
-(`winget install ShiningLight.OpenSSL.Dev`).
+Potřebujete Windows 11 a mikrofon. Spusťte `Luna-instalace.exe`, [průvodce](docs/instalace.md#průvodce)
+Lunu nainstaluje, stáhne modely podle vaší grafické karty a všechno s vámi nastaví.
+
+<p align="center">
+  <img src="assets/pruvodce.png" alt="Průvodce nastavením: výběr součástí s velikostmi a licencemi." width="80%">
+</p>
+
+### Ze zdrojového kódu
+
+Navíc je potřeba [Rust](https://rustup.rs) a kvůli šifrování paměti OpenSSL
+(`winget install ShiningLight.OpenSSL.Dev`). Instalační soubor sestaví `.\instalace\sestav.ps1`.
+Bez instalace a ručně to jde takhle:
 
 1. Nainstalujte a spusťte [Hex](https://github.com/anomalyco/hex) a vyberte v něm model
    **Parakeet v3**. Přepisuje řeč na text.

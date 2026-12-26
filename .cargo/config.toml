@@ -3,3 +3,7 @@
 [env]
 OPENSSL_INCLUDE_DIR = "C:/Program Files/OpenSSL-Win64/include"
 OPENSSL_LIB_DIR = { value = "assets", relative = true }
+
+# Běhové prostředí C je uvnitř programu, na čistých Windows by chybělo vcruntime140.dll.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

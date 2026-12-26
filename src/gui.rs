@@ -4,6 +4,7 @@
 
 mod planning;
 mod talk;
+pub mod wizard;
 
 use std::{
     collections::HashMap,
@@ -457,6 +458,7 @@ impl App {
     }
 
     fn choices(&mut self, ui: &mut Ui) {
+        self.guide(ui);
         let s = &mut self.draft;
         card(ui, icons::MIC, "Poslouchání", |ui| {
             toggle(
@@ -595,13 +597,7 @@ impl App {
                 },
             );
             row(ui, "Povaha", "Platí od nové konverzace.", |ui| {
-                let styles = [
-                    ("Stručný", Style::Strucny),
-                    ("Majordom", Style::Majordom),
-                    ("Kamarád", Style::Kamarad),
-                ];
-                let now = styles.iter().find(|x| x.1 == s.styl).unwrap().0;
-                pick(ui, "styl", now, styles, &mut s.styl);
+                styles(ui, s)
             });
             row(
                 ui,
@@ -614,22 +610,7 @@ impl App {
         });
         card(ui, icons::CLAUDE, "Claude", |ui| {
             row(ui, "Model", "Platí od nové konverzace.", |ui| {
-                let models = [
-                    ("Sonnet 5.6 (doporučený)", "claude-sonnet-5-6"),
-                    ("Opus 5.6 (chytřejší, 2× dražší)", "claude-opus-5-6"),
-                    ("Haiku 5.5 (nejlevnější)", "claude-haiku-5-5"),
-                ];
-                let now = models
-                    .iter()
-                    .find(|m| m.1 == s.model)
-                    .map_or(s.model.clone(), |m| m.0.into());
-                pick(
-                    ui,
-                    "model",
-                    now,
-                    models.map(|(n, m)| (n, m.to_string())),
-                    &mut s.model,
-                );
+                claude_model(ui, s)
             });
             row(
                 ui,
@@ -853,6 +834,26 @@ impl App {
     }
 
     /// Uloží změny, jakmile uživatel pustí myš a dopíše. Jinak převezme, co se změnilo jinde.
+    /// Cesta k průvodci. Otevře se zvlášť a změny z něj si Luna načte sama.
+    fn guide(&mut self, ui: &mut Ui) {
+        card(ui, icons::BULB, "Průvodce nastavením", |ui| {
+            row(
+                ui,
+                "Projít všechno krok za krokem",
+                "Stáhne i další hlasy a modely, třeba na překlady nebo kreslení.",
+                |ui| {
+                    if ui.button("Otevřít průvodce").clicked() {
+                        let path = self.parts.store.path();
+                        let data = path.as_deref().and_then(std::path::Path::parent);
+                        self.report(crate::setup::open_wizard(
+                            data.unwrap_or(std::path::Path::new("data")),
+                        ));
+                    }
+                },
+            );
+        });
+    }
+
     fn store(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.pointer.any_down()) || ctx.memory(|m| m.focused().is_some()) {
             return;
@@ -1464,6 +1465,35 @@ pub fn open_file(store: &Store) {
     if let Err(e) = std::process::Command::new("notepad.exe").arg(path).spawn() {
         problem!("Poznámkový blok: {e}");
     }
+}
+
+fn styles(ui: &mut Ui, s: &mut Settings) {
+    let styles = [
+        ("Stručný", Style::Strucny),
+        ("Majordom", Style::Majordom),
+        ("Kamarád", Style::Kamarad),
+    ];
+    let now = styles.iter().find(|x| x.1 == s.styl).unwrap().0;
+    pick(ui, "styl", now, styles, &mut s.styl);
+}
+
+fn claude_model(ui: &mut Ui, s: &mut Settings) {
+    let models = [
+        ("Sonnet 5.6 (doporučený)", "claude-sonnet-5-6"),
+        ("Opus 5.6 (chytřejší, 2× dražší)", "claude-opus-5-6"),
+        ("Haiku 5.5 (nejlevnější)", "claude-haiku-5-5"),
+    ];
+    let now = models
+        .iter()
+        .find(|m| m.1 == s.model)
+        .map_or(s.model.clone(), |m| m.0.into());
+    pick(
+        ui,
+        "model",
+        now,
+        models.map(|(n, m)| (n, m.to_string())),
+        &mut s.model,
+    );
 }
 
 fn voice_name(voice: &str) -> String {

@@ -33,6 +33,7 @@ const CALLBACK: u32 = WM_APP + 1;
 const OPEN_MENU: u32 = WM_APP + 2;
 const ADD_AGAIN: u32 = WM_APP + 3;
 const OPEN_WINDOW: u32 = WM_APP + 4;
+const QUIT: u32 = WM_APP + 5;
 const CLASS: &str = "JarvisTray";
 
 /// Zpráva, kterou Windows ohlásí nový hlavní panel (po pádu Průzkumníka).
@@ -106,6 +107,15 @@ pub fn open_running() -> bool {
         // Bez svolení by Windows nechaly okno jen blikat na hlavním panelu.
         AllowSetForegroundWindow(pid);
         !window.is_null() && PostMessageW(window, OPEN_WINDOW, 0, 0) != 0
+    }
+}
+
+/// Požádá běžící Lunu, ať skončí jako po „Ukončit Lunu“. Posílá to instalace nové verze.
+pub fn quit_running() -> bool {
+    // SAFETY: název je ukončený nulou, zpráva nenese ukazatel.
+    unsafe {
+        let window = FindWindowW(wide(CLASS).as_ptr(), null());
+        !window.is_null() && PostMessageW(window, QUIT, 0, 0) != 0
     }
 }
 
@@ -233,6 +243,11 @@ fn run(window: &Window) -> Result<()> {
                     Shell_NotifyIconW(NIM_ADD, &data);
                 }
                 OPEN_WINDOW => window.open(Tab::Talk),
+                QUIT => {
+                    Shell_NotifyIconW(NIM_DELETE, &data);
+                    let _ = phone.inputs.send(Input::Quit);
+                    return Ok(());
+                }
                 OPEN_MENU => match choose(hwnd, &menu(&store.get())) {
                     None => {}
                     Some(Command::Open(tab)) => window.open(tab),

@@ -51,6 +51,114 @@ pub fn disks() -> Vec<Disk> {
     }
 }
 
+/// Grafická karta a její vlastní paměť, ta největší v počítači.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Card {
+    pub name: String,
+    pub memory: u64,
+}
+
+/// Paměť karty zapisuje do registru ovladač každého výrobce.
+pub fn card() -> Option<Card> {
+    const CARDS: &str =
+        r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+    let read = |i: u32| {
+        let key = format!(r"{CARDS}\{i:04}");
+        let memory = machine_value(&key, "HardwareInformation.qwMemorySize")?;
+        let name = machine_value(&key, "DriverDesc")?;
+        let name: Vec<u16> = name
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u16::from_le_bytes(*b))
+            .take_while(|c| *c != 0)
+            .collect();
+        Some(Card {
+            name: String::from_utf16_lossy(&name),
+            memory: u64::from_le_bytes(memory.get(..8)?.try_into().ok()?),
+        })
+    };
+    (0..16).filter_map(read).max_by_key(|c| c.memory)
+}
+
+fn machine_value(key: &str, name: &str) -> Option<Vec<u8>> {
+    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_ANY, RegGetValueW};
+    let wide = |text: &str| -> Vec<u16> { text.encode_utf16().chain([0]).collect() };
+    let mut data = vec![0u8; 512];
+    let mut size = data.len() as u32;
+    // SAFETY: názvy jsou ukončené nulou a zapíše se nejvýš velikost pole.
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            RRF_RT_ANY,
+            std::ptr::null_mut(),
+            data.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    data.truncate(size as usize);
+    (code == 0).then_some(data)
+}
+
+/// Je disk rychlý, bez otáčejících se ploten? `None`, když to neprozradí.
+pub fn is_fast(letter: char) -> Option<bool> {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING},
+        System::{
+            IO::DeviceIoControl,
+            Ioctl::{
+                DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY,
+                PropertyStandardQuery, STORAGE_PROPERTY_QUERY, StorageDeviceSeekPenaltyProperty,
+            },
+        },
+    };
+    let path: Vec<u16> = format!(r"\\.\{letter}:")
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    // SAFETY: disk se otevírá jen na dotaz, vstup i výstup mají správný typ a velikost.
+    unsafe {
+        let disk = CreateFileW(
+            path.as_ptr(),
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            0,
+            std::ptr::null_mut(),
+        );
+        if disk == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut query: STORAGE_PROPERTY_QUERY = std::mem::zeroed();
+        query.PropertyId = StorageDeviceSeekPenaltyProperty;
+        query.QueryType = PropertyStandardQuery;
+        let mut found: DEVICE_SEEK_PENALTY_DESCRIPTOR = std::mem::zeroed();
+        let mut size = 0;
+        let done = DeviceIoControl(
+            disk,
+            IOCTL_STORAGE_QUERY_PROPERTY,
+            (&raw const query).cast(),
+            size_of_val(&query) as u32,
+            (&raw mut found).cast(),
+            size_of_val(&found) as u32,
+            &mut size,
+            std::ptr::null_mut(),
+        );
+        CloseHandle(disk);
+        (done != 0).then_some(!found.IncursSeekPenalty)
+    }
+}
+
+/// Kolik má počítač paměti RAM.
+pub fn ram() -> u64 {
+    let what = RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram());
+    System::new_with_specifics(what).map_or(0, |s| s.total_memory())
+}
+
 pub fn disks_spoken() -> String {
     let list: Vec<_> = disks()
         .iter()

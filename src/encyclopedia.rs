@@ -1,7 +1,7 @@
 //! Ověřování faktů ve Wikipedii. Místní model si čísla a jména vymýšlí: hroch podle něj váží
 //! sto kilo a jí ryby. Na otázku s konkrétní odpovědí proto najde článek a odpoví z něj.
 //!
-//! Ven jde jen název článku, který model z otázky vybral, nikdy celá věta. Otázky na
+//! Ven jde jen název článku a nejvýš jedno hledané slovo, nikdy celá věta. Otázky na
 //! uživatele se nehledají vůbec a v anonymním režimu se nehledá nic.
 
 use std::time::Duration;
@@ -82,41 +82,61 @@ async fn ask(http: &reqwest::Client, query: &[(&str, &str)]) -> Result<Value> {
     Ok(answer.error_for_status()?.json().await?)
 }
 
-/// Najde článek a vybere z něj, co se otázky týká. `None`: takový článek není.
-pub async fn find(topic: &Topic) -> Result<Option<Page>> {
-    let http = reqwest::Client::builder()
+fn client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
         .timeout(TIMEOUT)
         .user_agent("Luna/0.1 (personal voice assistant)")
-        .build()?;
-    let get = async |title: &str| {
-        ask(
-            &http,
-            &[
-                ("titles", title),
-                ("redirects", "1"),
-                ("prop", "extracts|revisions|pageprops"),
-                ("explaintext", "1"),
-                ("rvprop", "content"),
-                ("rvslots", "main"),
-                ("rvsection", "0"),
-                ("ppprop", "disambiguation"),
-            ],
-        )
-        .await
-    };
-    let exact = get(&topic.title).await?;
-    let page = &exact["query"]["pages"][0];
-    // Rozcestník ani chybějící stránka odpověď nemají, najde se nejbližší článek.
-    if page["missing"].as_bool() != Some(true) && page["pageprops"].is_null() {
-        return Ok(read(page, topic));
-    }
-    let found = ask(
-        &http,
+        .build()?)
+}
+
+/// Stránka i s tabulkou údajů.
+async fn page(http: &reqwest::Client, title: &str) -> Result<Value> {
+    let mut found = ask(
+        http,
         &[
-            ("list", "search"),
-            ("srsearch", &topic.title),
-            ("srlimit", "3"),
+            ("titles", title),
+            ("redirects", "1"),
+            ("prop", "extracts|revisions|pageprops"),
+            ("explaintext", "1"),
+            ("rvprop", "content"),
+            ("rvslots", "main"),
+            ("rvsection", "0"),
+            ("ppprop", "disambiguation"),
         ],
+    )
+    .await?;
+    Ok(found["query"]["pages"][0].take())
+}
+
+/// Najde článek a vybere z něj, co se otázky týká. `None`: takový článek není.
+pub async fn find(topic: &Topic) -> Result<Option<Page>> {
+    let http = client()?;
+    let exact = page(&http, &topic.title).await?;
+    // Rozcestník ani chybějící stránka odpověď nemají, najde se nejbližší článek.
+    if exact["missing"].as_bool() != Some(true) && exact["pageprops"].is_null() {
+        return Ok(read(&exact, topic));
+    }
+    nearest(&http, &topic.title, topic, None).await
+}
+
+/// Další článek o tomtéž, když v `seen` odpověď není. „Gepard“ je jen krátké heslo o rodu,
+/// rychlost je až v článku „Gepard štíhlý“.
+pub async fn find_other(topic: &Topic, seen: &Page) -> Result<Option<Page>> {
+    let word = topic.words.iter().flat_map(|w| w.split_whitespace()).next();
+    let word = word.unwrap_or_default();
+    let query = format!("{} {word}", topic.title);
+    nearest(&client()?, query.trim(), topic, Some(&seen.title)).await
+}
+
+async fn nearest(
+    http: &reqwest::Client,
+    query: &str,
+    topic: &Topic,
+    seen: Option<&str>,
+) -> Result<Option<Page>> {
+    let found = ask(
+        http,
+        &[("list", "search"), ("srsearch", query), ("srlimit", "5")],
     )
     .await?;
     let wanted = stems(&topic.title);
@@ -124,9 +144,10 @@ pub async fn find(topic: &Topic) -> Result<Option<Page>> {
     // Článek, který s hledaným nemá společné ani slovo, jen něco cituje.
     let near = titles
         .filter_map(|s| s["title"].as_str())
+        .filter(|t| Some(*t) != seen)
         .find(|t| stems(t).iter().any(|w| wanted.contains(w)));
     match near {
-        Some(title) => Ok(read(&get(title).await?["query"]["pages"][0], topic)),
+        Some(title) => Ok(read(&page(http, title).await?, topic)),
         None => Ok(None),
     }
 }

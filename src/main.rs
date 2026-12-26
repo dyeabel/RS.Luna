@@ -382,7 +382,7 @@ fn main() -> Result<()> {
                             true => router.article(question).await,
                             false => None,
                         };
-                        let page = match &topic {
+                        let mut page = match &topic {
                             // Wikipedie rychlý sled dotazů odmítá.
                             Some(topic) => {
                                 let wait =
@@ -403,10 +403,17 @@ fn main() -> Result<()> {
                             }
                             None => None,
                         };
-                        let said = match &page {
+                        let mut said = match &page {
                             Some(page) => router.answer_from(page, question).await,
                             None => None,
                         };
+                        if let (Some(topic), Some(first), None) = (&topic, &page, &said) {
+                            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                            if let Ok(Some(other)) = encyclopedia::find_other(topic, first).await {
+                                said = router.answer_from(&other, question).await;
+                                page = Some(other);
+                            }
+                        }
                         println!(
                             "{question}\t{:.2}\t{}\t{}\t{}",
                             start.elapsed().as_secs_f32(),

@@ -914,7 +914,7 @@ impl App {
                 ui,
                 &mut s.wikipedie,
                 "Ověřovat fakta ve Wikipedii",
-                "Ven jde jen název článku, ne vaše věta. V anonymním režimu nic.",
+                "Ven jde jen název článku a nejvýš jedno slovo, ne vaše věta. V anonymním režimu nic.",
             );
             toggle(
                 ui,

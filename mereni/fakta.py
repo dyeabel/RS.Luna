@@ -14,7 +14,7 @@ assert len(said) == len(rows), run.stderr[-500:]
 score, times = {}, []
 for (question, want, part), (_, took, topic, page, answer) in zip(rows, said):
     kind = "nehledat" if want == "-" else "odpověď"
-    result = "ano" if (topic == "-" if want == "-" else any(w in answer.lower() for w in want.split("|"))) else "neví" if answer == "-" else "špatně"
+    result = "ano" if (topic == "-" if want == "-" else any(w in ' '.join(answer.lower().split()) for w in want.split("|"))) else "neví" if answer == "-" else "špatně"
     if topic == "chyba": result = "chyba spojení"
     if want != "-": times.append(float(took))
     good = score.setdefault((kind, part), {}); good[result] = good.get(result, 0) + 1

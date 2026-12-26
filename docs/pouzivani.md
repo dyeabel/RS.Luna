@@ -367,9 +367,10 @@ ukáže na záložce **Paměť** a „zapomeň přeslech hrocha“ jeden smaže.
 
 „Kolik váží hroch?“, „kdy zemřel Karel Čapek?“ Na otázky s konkrétní odpovědí Luna najde článek
 v české Wikipedii a odpoví podle něj. Trvá to asi tři vteřiny. Když v článku odpověď není,
-zeptá se Clauda.
+zkusí ještě jeden příbuzný a pak se zeptá Clauda.
 
-- Ven jde jen název článku, třeba „Hroch“. Celá věta ani otázky na vás a vaše věci ne.
+- Ven jde jen název článku, třeba „Hroch“, nejvýš s jedním hledaným slovem („hmotnost“). Celá
+  věta ani otázky na vás a vaše věci ne.
 - V anonymním režimu se nehledá nic. Vypnete to v nastavení (`wikipedie`).
 
 ## Dlouhá práce běží stranou

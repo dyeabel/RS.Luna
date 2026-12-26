@@ -278,8 +278,17 @@ pub(crate) async fn by_encyclopedia(
             return None;
         }
     };
-    let Some(page) = page else { return Some(None) };
-    let Some(answer) = router.answer_from(&page, text).await else {
+    let Some(mut page) = page else {
+        return Some(None);
+    };
+    let mut answer = router.answer_from(&page, text).await;
+    if answer.is_none()
+        && let Ok(Some(other)) = encyclopedia::find_other(&topic, &page).await
+    {
+        answer = router.answer_from(&other, text).await;
+        page = other;
+    }
+    let Some(answer) = answer else {
         return Some(None);
     };
     crate::note!("Ověřeno ve Wikipedii, článek {}.", page.title);

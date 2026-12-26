@@ -384,7 +384,7 @@ limit_mesicne = {:?}
 
 # Učit se z rozhovorů: povely, stálé vědomosti a co o sobě řeknete. „Co ses naučil“ to vypíše.
 uceni = {}
-# Čísla, jména a data ověřovat v české Wikipedii. Ven jde jen název článku, ne vaše věta
+# Čísla, jména a data ověřovat v české Wikipedii. Ven jde jen název článku a nejvýš jedno slovo
 wikipedie = {}
 # Sama upozornit na plný disk, slabou baterii a dlouhé sezení. Ve hře a u filmu mlčí.
 upozorneni = {}

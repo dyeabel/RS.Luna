@@ -11,7 +11,7 @@ mod undoing;
 use std::{
     sync::{
         Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -995,8 +995,9 @@ impl Tools {
         bail!("{name} se zatím neotevřelo")
     }
 
-    /// Počká na okno aplikace, kterou táž věta otevřela, a dá ho dopředu.
-    pub fn await_window(&self, name: &str) -> Result<()> {
+    /// Počká na okno aplikace, kterou táž věta otevřela, a dá ho dopředu. `stopped`: uživatel
+    /// mezitím práci zastavil.
+    pub fn await_window(&self, name: &str, stopped: &AtomicBool) -> Result<()> {
         // Ve zkouškách se na skutečné okno nečeká.
         const PATIENCE: Duration = match cfg!(test) {
             true => Duration::from_millis(50),
@@ -1012,6 +1013,7 @@ impl Tools {
                 bail!(Told(format!("{name} se do deseti sekund neotevřel.")));
             }
             std::thread::sleep(PAUSE);
+            ensure!(!stopped.load(Ordering::Relaxed), "čekání je zastavené");
         }
         Ok(())
     }

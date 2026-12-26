@@ -1,5 +1,7 @@
 //! Co se stane s větou, kterou Luna slyšela.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::*;
 use crate::tools::{Place, Screen, Told};
 
@@ -660,6 +662,9 @@ impl Assistant {
                 }
             }
             let private = actions.iter().any(|a| tools.is_private(a));
+            // Zrušená úloha zahodí jen čekání, vlákno s akcemi se musí zastavit samo.
+            let stop = StopOnDrop::default();
+            let stopped = Arc::clone(&stop.0);
             let done = tokio::task::spawn_blocking(move || {
                 let mut said = Vec::new();
                 if actions != [Action::Undo] {
@@ -667,7 +672,10 @@ impl Assistant {
                 }
                 let mut windows = Windows::default();
                 for (i, action) in actions.iter().enumerate() {
-                    let ready = windows.await_for(action, &tools);
+                    let ready = windows.await_for(action, &tools, &stopped);
+                    if stopped.load(Ordering::Relaxed) {
+                        break;
+                    }
                     let since = Instant::now();
                     match ready.and_then(|()| tools.run(action)) {
                         Ok(answer) => said.push(answer),
@@ -776,6 +784,16 @@ impl Assistant {
     }
 }
 
+/// Zastaví zbylé akce, když úloha, která na ně čeká, skončí.
+#[derive(Default)]
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Okna, která otevřela nebo dala dopředu táž věta. Další povel na ně musí počkat, jinak by
 /// sáhl do předchozího okna.
 #[derive(Default)]
@@ -794,7 +812,7 @@ impl Windows {
         tools.closable(app).unwrap_or_else(|| app.into())
     }
 
-    fn await_for(&self, action: &Action, tools: &Tools) -> Result<()> {
+    fn await_for(&self, action: &Action, tools: &Tools, stopped: &AtomicBool) -> Result<()> {
         let in_front = action.is_on_screen() || matches!(action, Action::Window { app: None, .. });
         if let Some(app) = self.question.as_ref().filter(|_| in_front) {
             anyhow::bail!("vepředu je otázka aplikace {app}");
@@ -811,7 +829,7 @@ impl Windows {
             | Action::Write { .. } => self.front.clone(),
             _ => None,
         };
-        name.map_or(Ok(()), |name| tools.await_window(&name))
+        name.map_or(Ok(()), |name| tools.await_window(&name, stopped))
     }
 
     /// `since`: kdy se akce začala provádět.

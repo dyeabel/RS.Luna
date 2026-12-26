@@ -1626,6 +1626,30 @@ async fn question_of_a_closed_app_stops_the_rest() {
     s.end().await;
 }
 
+/// „Ticho“ při čekání na okno zastaví i zbytek věty.
+#[tokio::test]
+async fn stop_during_the_wait_stops_the_rest() {
+    let s = start("ticho-pri-cekani");
+    *s.fake.8.lock().unwrap() = usize::MAX;
+    s.say("Otevři Chrome, dej ho doleva a ztlum hudbu");
+    for _ in 0..2000 {
+        if !s.fake.0.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_ne!(s.hud.state(), State::Idle);
+    let _ = s.input.send(Input::Stop);
+    while s.hud.state() != State::Idle {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    // Okno se objeví až po zastavení.
+    *s.fake.8.lock().unwrap() = 0;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["app Google Chrome"]);
+    s.end().await;
+}
+
 #[tokio::test]
 async fn several_commands_run_all_or_none() {
     let s = start("sest-povelu");

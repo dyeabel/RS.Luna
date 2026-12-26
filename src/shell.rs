@@ -110,8 +110,15 @@ pub fn is_destructive(command: &str) -> bool {
 }
 
 /// Příkaz, na který se Luna ptá pokaždé, i když jí uživatel ostatní příkazy povolil.
+///
+/// shortcut: seznam chytí omyl, ne záměrně zamaskovaný příkaz. Text, který mohl příkaz
+/// podstrčit, proto povolení zužuje na přesné znění. Kdyby to přestalo platit, musí se
+/// seznam obrátit na to, co se bez otázky smí.
 pub fn is_fatal(command: &str) -> bool {
-    let text = command.to_lowercase();
+    // PowerShell bere jako spojovník i dlouhé pomlčky.
+    let text = command
+        .to_lowercase()
+        .replace(['\u{2013}', '\u{2014}', '\u{2015}'], "-");
     let words: Vec<&str> = text
         .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_'))
         .collect();
@@ -122,15 +129,41 @@ pub fn is_fatal(command: &str) -> bool {
             && !["format-table", "format-list", "format-wide", "format-hex"].contains(w)
     });
     let deletes = has(&["rm", "ri", "del", "erase", "rd", "rmdir", "remove-item"]);
-    let whole = has(&["-recurse", "-rec", "-r", "-rf", "-fr", "s"]) || text.contains('*');
-    formats
-        || deletes && whole
-        || ["mkfs", "hklm", "hkcu", "registry::", "::delete", "download"]
-            .iter()
-            .any(|p| text.contains(p))
+    // Přepínač jde zkrátit na kterýkoli začátek, `-Recur` je totéž co `-Recurse`.
+    let whole = has(&["-fr", "s"])
         || words
             .iter()
-            .any(|w| w.starts_with("invoke-") || w.ends_with("-partition"))
+            .any(|w| w.starts_with("-r") || w.starts_with("--r"))
+        || text.contains(['*', '?', '|', '{']);
+    formats
+        || deletes && whole
+        || has(&["robocopy"]) && has(&["mir", "purge", "mov", "move"])
+        || has(&["git"]) && has(&["clean", "--hard", "--force", "-f"])
+        || has(&["net"]) && has(&["user", "localgroup"])
+        || [
+            "mkfs",
+            "hklm",
+            "hkcu",
+            "registry::",
+            "::delete",
+            "download",
+            "scriptblock",
+            "-local",
+            // Přerušené nebo složené jméno příkazu.
+            "`",
+            "&(",
+            "& (",
+            "&$",
+            "& $",
+        ]
+        .iter()
+        .any(|p| text.contains(p))
+        || words.iter().any(|w| {
+            let starts = ["invoke-", "uninstall", "install-", "remove-"];
+            let about = ["-partition", "-disk", "-mppreference", "-netfirewall"];
+            starts.iter().any(|p| w.starts_with(p)) && *w != "remove-item"
+                || about.iter().any(|p| w.contains(p)) && !w.starts_with("get-")
+        })
         || has(&[
             // Stažené a vnořené příkazy ukážou, co udělají, až při spuštění.
             "iwr",
@@ -170,6 +203,12 @@ pub fn is_fatal(command: &str) -> bool {
             "-encodedcommand",
             "-enc",
             "-verb",
+            // Instalace a odinstalace.
+            "winget",
+            "choco",
+            "scoop",
+            "msiexec",
+            "wmic",
         ])
 }
 
@@ -228,20 +267,30 @@ pub fn only_looks(command: &str) -> bool {
         "ft",
         "fl",
     ];
-    const GIT: &[&str] = &["status", "log", "diff", "show"];
+    // `git diff`, `show` a některé přepínače vypíšou obsah souborů.
+    const GIT: &[&str] = &["status", "log"];
+    const GIT_OPTIONS: &[&str] = &[
+        "-s",
+        "-b",
+        "-sb",
+        "-n",
+        "--short",
+        "--branch",
+        "--porcelain",
+        "--oneline",
+        "--graph",
+        "--all",
+        "--decorate",
+        "--stat",
+        "--name-only",
+        "--name-status",
+    ];
     let text = command.to_lowercase();
     // Volání metod, vnořené příkazy a proměnné by mohly spustit cokoli.
     let hidden = [
-        "::",
-        "`",
-        "$(",
-        "@(",
-        "&",
-        ">",
-        "env:",
-        "cert:",
-        "--output",
-        "--ext-diff",
+        "::", "`", "$(", "@(", "&", ">", "env:", "cert:",
+        // Složka na jiném počítači.
+        r"\\", "//",
     ];
     if hidden.iter().any(|p| text.contains(p)) || text.contains('(') || is_fatal(&text) {
         return false;
@@ -258,7 +307,13 @@ pub fn only_looks(command: &str) -> bool {
     text.split(['|', ';', '\n']).all(|part| {
         let mut words = part.split_whitespace();
         match words.next() {
-            Some("git") => words.next().is_some_and(|w| GIT.contains(&w)),
+            Some("git") => {
+                words.next().is_some_and(|w| GIT.contains(&w))
+                    && words.all(|w| {
+                        let number = w.strip_prefix('-').is_none_or(|n| n.parse::<u32>().is_ok());
+                        number || GIT_OPTIONS.contains(&w)
+                    })
+            }
             Some(first) => LOOKS.contains(&first),
             None => false,
         }
@@ -437,7 +492,16 @@ mod tests {
             "Get-Process && del x",
             "[IO.File]::Delete('x')",
             "git push",
-            "git diff --output=x",
+            "git diff",
+            // Vypíšou obsah souboru.
+            "git diff --no-index NUL heslo.txt",
+            "git show HEAD:heslo.txt",
+            "git log -p",
+            "git log --patch -1",
+            "git log -L1,5:heslo.txt",
+            "git status -vv",
+            // Cizí počítač v síti.
+            r"dir \\cizi\x",
             "python x.py",
             "$x = 1",
             "",
@@ -459,10 +523,40 @@ mod tests {
             "[IO.Directory]::Delete('x', $true)",
             "Invoke-Expression $x",
             "Start-Process x -Verb RunAs",
+            // Jiný zápis téhož.
+            "Remove-Item C:/x -Recur -Force",
+            "Remove-Item C:/x \u{2013}Recurse",
+            "Remove-It`em C:/x",
+            "& ('Remove' + '-Item') x",
+            "rm --recursive x",
+            "Get-ChildItem x | Remove-Item",
+            "robocopy C:/prazdna C:/x /MIR",
+            "git clean -fdx",
+            "git reset --hard",
+            "git push --force",
+            // Odinstalace a instalace.
+            "winget uninstall Discord",
+            "winget install x",
+            "Uninstall-Package x",
+            "Get-AppxPackage x | Remove-AppxPackage",
+            "msiexec /x {A}",
+            "Install-Module x",
+            // Ochrana počítače a účty.
+            "Set-MpPreference -DisableRealtimeMonitoring 1",
+            "Set-NetFirewallProfile -Enabled False",
+            "net user a b /add",
+            "New-LocalUser a",
         ] {
             assert!(is_fatal(command), "{command}");
         }
-        for command in ["Remove-Item x.txt", "npm install", "git push"] {
+        for command in [
+            "Remove-Item x.txt",
+            "Remove-Item x.txt -Force",
+            "robocopy a b",
+            "npm install",
+            "git push",
+            "net use",
+        ] {
             assert!(!is_fatal(command), "{command}");
         }
     }

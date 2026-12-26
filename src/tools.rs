@@ -826,14 +826,20 @@ impl Tools {
 
     /// Otázku, na kterou uživatel odpověděl už dřív, vynechá.
     pub fn pass(&self, rule: Rule, scope: Scope) -> (Rule, Scope) {
-        if rule != Rule::Allow
-            && let Some(what) = self.grants.covering(&scope)
-        {
-            self.db
-                .record("souhlas", &format!("podle povolení: {what}"));
+        if rule != Rule::Allow && self.is_granted(&scope) {
             return (Rule::Allow, scope);
         }
         (rule, scope)
+    }
+
+    /// Povolil už tohle uživatel dřív? Když ano, zapíše, že se Luna neptala.
+    pub fn is_granted(&self, scope: &Scope) -> bool {
+        let known = self.grants.covering(scope);
+        if let Some(what) = &known {
+            self.db
+                .record("souhlas", &format!("podle povolení: {what}"));
+        }
+        known.is_some()
     }
 
     fn weigh(&self, action: &Action, untrusted: bool) -> (Rule, Scope) {
@@ -843,9 +849,15 @@ impl Tools {
                 (Rule::Ask(_), Action::Tab(_) | Action::TabForClaude(_)) => {
                     Scope::of(action, None, untrusted)
                 }
-                (Rule::Ask(_), _) => self
-                    .front_app()
-                    .map_or_else(|_| Scope::default(), |app| Scope::working(&app)),
+                (Rule::Ask(_), _) => match self.front_app() {
+                    Ok(app) if screen::is_browser(&app) => {
+                        let view = self.device.view(false).ok();
+                        let bar = view.as_ref().and_then(View::address_bar);
+                        Scope::browsing(bar.map(|(_, url)| url))
+                    }
+                    Ok(app) => Scope::working(&app),
+                    Err(_) => Scope::default(),
+                },
                 // Platbu ani mazání žádné povolení nepokryje.
                 _ => Scope::default(),
             };

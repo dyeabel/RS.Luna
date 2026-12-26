@@ -230,7 +230,7 @@ impl Assistant {
                 }
             };
             let scope = Scope::attachments();
-            if forced.is_none() && !tools.grants.cover(&scope) {
+            if forced.is_none() && !tools.is_granted(&scope) {
                 let question = format!("Sama na to nestačím. Mám {what} ukázat Claudovi?");
                 let (answer, reply) = oneshot::channel();
                 let _ = events.send(Event::Confirm {

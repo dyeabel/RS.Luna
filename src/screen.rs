@@ -151,6 +151,13 @@ impl View {
         )
     }
 
+    /// Adresní řádek prohlížeče: číslo ve výpisu a co v něm je.
+    pub fn address_bar(&self) -> Option<(usize, &str)> {
+        let mut all = self.elements.iter().enumerate();
+        all.find(|(_, e)| e.part == Part::Frame && e.kind == Kind::Field)
+            .map(|(i, e)| (i, e.value.as_str()))
+    }
+
     /// Záložky prohlížeče v pořadí, jak jsou vedle sebe: číslo ve výpisu a prvek.
     pub fn tabs(&self) -> impl Iterator<Item = (usize, &Element)> {
         let all = self.elements.iter().enumerate();
@@ -218,8 +225,8 @@ impl View {
             let all = self.elements.iter().enumerate();
             all.filter(|(_, e)| e.part == Part::Frame)
         };
-        if let Some((i, e)) = frame().find(|(_, e)| e.kind == Kind::Field) {
-            *out += &format!("Adresa: [{i}] {}\n", address(&e.value));
+        if let Some((i, url)) = self.address_bar() {
+            *out += &format!("Adresa: [{i}] {}\n", address(url));
         }
         if self.tabs().next().is_some() {
             *out += "Záložky:\n";

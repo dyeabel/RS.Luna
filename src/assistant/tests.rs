@@ -828,6 +828,24 @@ async fn permission_lasts_until_it_is_taken_back() {
 }
 
 #[tokio::test]
+async fn permission_is_taken_back_even_during_a_question() {
+    let s = start("povoleni-v-otazce");
+    s.say("zavři spotify");
+    s.wait_for(State::Confirm).await;
+    s.say("souhlasím");
+    s.wait_for(State::Done).await;
+    s.say("otevři registry editor");
+    s.wait_for(State::Confirm).await;
+    s.say("Zruš všechna povolení.");
+    s.wait_for_text("Všechna povolení jsou zrušená").await;
+    assert!(s.tools.grants.all().is_empty());
+    // Otázka tím dostala zápornou odpověď.
+    let done = s.fake.0.lock().unwrap().clone();
+    assert!(!done.iter().any(|a| a.starts_with("app ")), "{done:?}");
+    s.end().await;
+}
+
+#[tokio::test]
 async fn whole_kind_is_allowed_only_when_asked_for() {
     let s = start("povoleni-druh");
     let ask = |app: &str| s.say(&format!("zavři {app}"));

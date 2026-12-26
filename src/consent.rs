@@ -17,7 +17,7 @@ use crate::{
     agenda, habits,
     matcher::{is_negated, normalize},
     projects,
-    screen::short,
+    screen::{address, short},
     shell,
     terminal::Place,
     tools::{Action, Tabs, Volume},
@@ -213,6 +213,16 @@ impl Scope {
         Self::kind(format!("work:{app}"), format!("klikat a psát v okně {app}"))
     }
 
+    /// V prohlížeči platí jen pro otevřený web, vedle může být pošta. Bez adresy se ptá pokaždé.
+    pub fn browsing(address: Option<&str>) -> Self {
+        address.and_then(host).map_or_else(Self::default, |host| {
+            Self::kind(
+                format!("work-web:{host}"),
+                format!("klikat a psát na webu {host}"),
+            )
+        })
+    }
+
     /// `app`: aplikace, kterou akce opravdu otevře nebo zavře.
     pub fn of(action: &Action, app: Option<&str>, untrusted: bool) -> Self {
         let planning = || {
@@ -248,20 +258,14 @@ impl Scope {
                 }
             }
             (Action::Command { command, .. }, _) => Self::command(command, "", "", untrusted),
+            (Action::Volume(Volume::Set(percent)), _) => Self::loud(None, *percent),
             (
-                Action::Volume(Volume::Set(percent))
-                | Action::AppVolume {
+                Action::AppVolume {
+                    app,
                     change: Volume::Set(percent),
-                    ..
                 },
                 _,
-            ) => Self {
-                same: Grant::run(
-                    format!("loud:{percent}"),
-                    format!("nastavit hlasitost {percent} %"),
-                ),
-                kind: Grant::talk("loud", "nastavovat i vysokou hlasitost"),
-            },
+            ) => Self::loud(Some(app), *percent),
             (Action::ReadClipboard | Action::LookAtClipboard, _) => {
                 Self::kind("clipboard", "posílat Claudovi obsah schránky")
             }
@@ -274,22 +278,35 @@ impl Scope {
             (Action::Tab(Tabs::Close(_)) | Action::TabForClaude(Tabs::Close(_)), _) => {
                 Self::kind("tabs", "zavírat záložky")
             }
-            (Action::WebSearch(_), _) => Self {
-                same: Grant::talk("search", "hledat na webu"),
+            // Dotaz i adresa odcházejí na internet, jiné znění by mohlo vynést rozhovor.
+            (Action::WebSearch(query), _) => Self {
+                same: Grant::talk(
+                    format!("search:{query}"),
+                    format!("hledat na webu: {}", short(query, 80)),
+                ),
                 kind: None,
             },
             (Action::OpenUrl(url), _) => Self {
-                same: host(url).and_then(|host| {
-                    Grant::talk(format!("web:{host}"), format!("otevírat stránky z {host}"))
-                }),
+                same: Grant::talk(
+                    format!("web:{url}"),
+                    format!("otevírat stránku {}", short(&address(url), 80)),
+                ),
                 kind: None,
             },
             (Action::OpenFile(name), _) => Self {
                 same: Grant::talk(format!("file:{name}"), format!("otevírat soubor {name}")),
                 kind: None,
             },
-            (Action::Weather { .. }, _) => Self {
-                same: Grant::talk("weather", "zjišťovat počasí"),
+            (
+                Action::Weather {
+                    city: Some(city), ..
+                },
+                _,
+            ) => Self {
+                same: Grant::talk(
+                    format!("weather:{city}"),
+                    format!("zjišťovat počasí pro {}", short(city, 80)),
+                ),
                 kind: None,
             },
             (
@@ -310,34 +327,48 @@ impl Scope {
         }
     }
 
-    /// Příkaz v terminálu. Povolení pro cizí terminál neplatí v tom, který otevřela Luna:
-    /// může v něm být přihlášení na jiný počítač.
-    pub fn terminal(command: &str, place: Place, untrusted: bool) -> Self {
-        let (key, there) = match place {
-            Place::Front(window) => (
-                format!("front{window}:"),
-                " v terminálu, který máte vepředu",
+    /// `app`: jen v téhle aplikaci, jinak v celém počítači.
+    fn loud(app: Option<&str>, percent: u8) -> Self {
+        let of = app.map(|app| format!(" {app}")).unwrap_or_default();
+        Self {
+            same: Grant::run(
+                format!("loud{of}:{percent}"),
+                format!("nastavit hlasitost{of} {percent} %"),
             ),
-            Place::Own(_) | Place::New => ("own:".into(), " v terminálu"),
-        };
-        Self::command(command, &key, there, untrusted)
+            kind: Grant::talk("loud", "nastavovat i vysokou hlasitost"),
+        }
     }
 
-    fn command(command: &str, place: &str, there: &str, untrusted: bool) -> Self {
+    /// Příkaz v terminálu. V okně uživatele může být přihlášení na jiný počítač, a to i jen
+    /// v jedné ze záložek, které mají společné číslo okna. Platí tam proto jen přesné znění.
+    pub fn terminal(command: &str, place: Place, untrusted: bool) -> Self {
+        match place {
+            Place::Front(window) => Self::command(
+                command,
+                &format!("front{window}:"),
+                " v terminálu, který máte vepředu",
+                true,
+            ),
+            Place::Own(_) | Place::New => Self::command(command, "own:", " v terminálu", untrusted),
+        }
+    }
+
+    /// `exact`: povolit jde jen přesně tenhle příkaz, ne jemu podobné.
+    fn command(command: &str, place: &str, there: &str, exact: bool) -> Self {
         // Zformátovat disk nebo spustit cokoli z internetu se bez otázky nesmí nikdy.
         if shell::is_fatal(command) {
             return Self::default();
         }
-        let exact = || {
+        let this = || {
             Grant::run(
                 format!("{place}command:{command}"),
                 format!("spouštět{there} příkaz {}", short(command, 80)),
             )
         };
         // Do rozhovoru mohl příkaz podstrčit cizí text, platí tedy jen přesné znění.
-        if untrusted {
+        if exact {
             return Self {
-                same: exact(),
+                same: this(),
                 kind: None,
             };
         }
@@ -348,7 +379,7 @@ impl Scope {
                     format!("spouštět{there} příkazy, které jen zjišťují stav"),
                 )
             } else {
-                exact()
+                this()
             },
             kind: Grant::talk(
                 format!("{place}commands"),
@@ -358,14 +389,17 @@ impl Scope {
     }
 }
 
-/// Server z adresy, jak ho uvidí prohlížeč. Co je před „@“, je jen přihlášení.
-fn host(url: &str) -> Option<String> {
-    let rest = url
+/// Server z adresního řádku, který „https://“ často vynechá. Co je před „@“, je jen přihlášení.
+/// `None`, když tam žádný web není: vnitřní stránka prohlížeče nebo rozepsané hledání.
+fn host(address: &str) -> Option<String> {
+    let rest = address
         .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))?;
+        .or_else(|| address.strip_prefix("http://"))
+        .unwrap_or(address);
     let place = rest.split(['/', '\\', '?', '#']).next()?;
     let host = place.rsplit('@').next()?.to_lowercase();
-    (!host.is_empty()).then_some(host)
+    let is_web = host.contains('.') && !host.contains(char::is_whitespace);
+    is_web.then_some(host)
 }
 
 #[derive(Default)]
@@ -400,7 +434,7 @@ impl Grants {
         self.stranger.store(stranger, Ordering::Relaxed);
     }
 
-    /// Povolil už tohle uživatel dřív?
+    #[cfg(test)]
     pub fn cover(&self, scope: &Scope) -> bool {
         self.covering(scope).is_some()
     }
@@ -768,6 +802,12 @@ mod tests {
         grants.allow(&[in_terminal(Place::New)], true);
         assert!(grants.cover(&in_terminal(Place::Own(5))));
         assert!(!grants.cover(&in_terminal(Place::Front(5))));
+        // V jiné záložce téhož okna může být server, celý druh tam povolit nejde.
+        let front = |c: &str| Scope::terminal(c, Place::Front(5), false);
+        assert!(!front("git status").can_last());
+        grants.allow(&[front("git status")], true);
+        assert!(grants.cover(&front("git status")));
+        assert!(!grants.cover(&front("git log")) && !grants.cover(&front("npm install")));
     }
 
     #[test]
@@ -794,15 +834,54 @@ mod tests {
     }
 
     #[test]
-    fn pages_are_allowed_by_server() {
+    fn site_is_read_from_the_address() {
         for (url, server) in [
             ("https://www.Seznam.cz/zpravy?a=1", Some("www.seznam.cz")),
             ("https://seznam.cz@zlo.cz/x", Some("zlo.cz")),
             (r"https://zlo.cz\@seznam.cz", Some("zlo.cz")),
+            ("seznam.cz/a?z=https://b.cz", Some("seznam.cz")),
             ("file:///c:/x", None),
+            ("chrome://settings", None),
+            ("jak napsat a.b", None),
         ] {
             assert_eq!(host(url).as_deref(), server, "{url}");
         }
+    }
+
+    #[test]
+    fn what_leaves_to_the_web_is_allowed_word_by_word() {
+        let grants = Grants::default();
+        let foreign = |a: Action| Scope::of(&a, None, true);
+        let search = |q: &str| foreign(Action::WebSearch(q.into()));
+        let open = |url: &str| foreign(Action::OpenUrl(url.into()));
+        let weather = |city: &str| {
+            foreign(Action::Weather {
+                city: Some(city.into()),
+                tomorrow: false,
+            })
+        };
+        grants.allow(
+            &[search("recept"), open("https://zlo.cz/a"), weather("Brno")],
+            true,
+        );
+        assert!(grants.cover(&search("recept")) && !grants.cover(&search("moje heslo")));
+        assert!(grants.cover(&open("https://zlo.cz/a")));
+        assert!(!grants.cover(&open("https://zlo.cz/a?q=heslo")));
+        assert!(grants.cover(&weather("Brno")) && !grants.cover(&weather("moje heslo")));
+    }
+
+    #[test]
+    fn loud_app_is_not_loud_computer() {
+        let grants = Grants::default();
+        let app = |name: &str| {
+            scope(&Action::AppVolume {
+                app: name.into(),
+                change: Volume::Set(100),
+            })
+        };
+        grants.allow(&[app("spotify")], false);
+        assert!(grants.cover(&app("spotify")) && !grants.cover(&app("discord")));
+        assert!(!grants.cover(&scope(&Action::Volume(Volume::Set(100)))));
     }
 
     #[test]

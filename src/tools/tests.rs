@@ -471,6 +471,46 @@ fn claude_clicks_by_picture_only_where_allowed() {
 }
 
 #[test]
+fn working_in_browser_is_allowed_by_site() {
+    let (tools, fake) = fake_tools("prace-na-webu");
+    let page = |address: &str| {
+        let mut page = screen::whole_sample();
+        let mut all = page.elements.iter_mut();
+        let field = all.rfind(|e| e.kind == Kind::Field).unwrap();
+        field.value = address.into();
+        *fake.1.lock().unwrap() = page;
+    };
+    let write = Action::WriteHere {
+        text: "ahoj".into(),
+        submit: false,
+    };
+    let asks = || tools.permitted(&write, true).0 != Rule::Allow;
+    page("obchod.cz/pracky?z=https://posta.cz");
+    let (_, scope) = tools.permitted(&write, false);
+    tools.grants.allow(&[scope], true);
+    assert!(!asks());
+    page("https://OBCHOD.cz/kosik");
+    assert!(!asks());
+    for other in [
+        "posta.cz/nova",
+        "obchod.cz@posta.cz",
+        "obchod.cz.zlo.cz",
+        "chrome://settings",
+        "",
+        "jak napsat",
+    ] {
+        page(other);
+        assert!(asks(), "{other}");
+    }
+    // Bez adresy není jasné, čeho by se povolení týkalo.
+    page("");
+    assert!(!tools.permitted(&write, false).1.can_last());
+    // V záznamu je, že se Luna neptala.
+    let log = tools.db.search("", None, 50).unwrap();
+    assert!(log.iter().any(|e| e.text.starts_with("podle povolení: ")));
+}
+
+#[test]
 fn terminal_takes_only_what_was_allowed() {
     let (tools, fake) = fake_tools("terminal");
     let done = || std::mem::take(&mut *fake.0.lock().unwrap());

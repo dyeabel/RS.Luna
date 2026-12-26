@@ -93,7 +93,8 @@ impl Assistant {
                 self.hud.set(State::Confirm, "řekněte „souhlasím“");
                 return;
             }
-            if yes || is_negated(text) {
+            // „Zruš povolení“ není odpověď. Otázka propadne a věta se splní níž.
+            if yes || is_negated(text) && crate::consent::wish(text).is_none() {
                 self.games.forget_question();
                 let about = std::mem::take(&mut self.about);
                 let lasting = yes && is_lasting(text);

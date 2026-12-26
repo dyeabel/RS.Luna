@@ -492,7 +492,7 @@ impl Brain {
         }
         let scope = Scope::seeing(&app);
         // K oknu, které uživatel v tomhle rozhovoru už povolil, se jde vrátit bez ptaní.
-        if self.tools.grants.cover(&scope) {
+        if self.tools.is_granted(&scope) {
             self.tools.show_to_claude(Some(app));
             return Ok(None);
         }

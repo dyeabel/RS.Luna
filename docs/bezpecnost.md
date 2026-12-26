@@ -16,8 +16,8 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | hlasitost nad 80 %, mazání z paměti, všech připomínek a záznamu | upozorní a čeká na souhlas |
 | vypnutí, restart, odinstalace programu | upozorní a čeká na **„souhlasím“**, krátké „ano“ nestačí |
 | dokumenty a složky | otevře jen známé typy dokumentů, obrázků a médií, program ani skript ne; mazat a přejmenovávat neumí |
-| text a obrázek ze schránky pro Clauda | zeptá se pokaždé |
-| fotka, soubor nebo text z telefonu pro Clauda | zeptá se pokaždé, pokud jste neřekli „zeptej se Clauda“ |
+| text a obrázek ze schránky pro Clauda | zeptá se |
+| fotka, soubor nebo text z telefonu pro Clauda | zeptá se, pokud jste neřekli „zeptej se Clauda“ |
 | soubor z telefonu | na přání ho uloží do stažených se značkou „z internetu“ a otevře jen známé typy dokumentů |
 | pošta a kalendář z Protonu | jen čte, a jen místní model; Claude je nedostane, poslat ani smazat nejde nic |
 | obsah okna pro Clauda | zeptá se jednou za rozhovor a program; z prohlížeče jde i adresa a názvy všech záložek, otázka to řekne |
@@ -32,7 +32,7 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | práce v okně, když sáhnete na myš nebo klávesnici | hned přestane |
 | klikání a volné psaní v příkazové řádce, správci hesel, nastavení Windows | neovládá vůbec |
 | příkaz v okně terminálu | řekne který a kde, čeká na souhlas, u měnícího na **„souhlasím“** |
-| obsah terminálu pro Clauda | zeptá se pokaždé |
+| obsah terminálu pro Clauda | zeptá se |
 | zavření aplikace, i programu z Windows | zeptá se a čeká na souhlas |
 | neuložené změny při zavírání | zeptá se, jestli je uložit, zahodit, nebo nechat okno otevřené |
 | ukončení natvrdo | upozorní, že se neuložené změny ztratí, a čeká na souhlas |
@@ -50,15 +50,20 @@ zopakujete. Slovo, které v posledních 20 vteřinách řekla sama, přes její 
 | Řeknete | Co smí příště bez ptaní | Jak dlouho |
 |---|---|---|
 | „souhlasím“ | přesně totéž: zavřít tutéž aplikaci, spustit tentýž příkaz. Souhlas s příkazem, který jen zjišťuje stav, platí pro všechny takové | do vypnutí Luny; pohled do okna a věci z webu do konce rozhovoru |
-| „souhlasím a už se neptej“ | celý druh: zavírat aplikace, spouštět příkazy, klikat a psát v tom okně | do konce rozhovoru, tedy do nového nebo do půl hodiny ticha |
+| „souhlasím a už se neptej“ | celý druh: zavírat aplikace, spouštět příkazy, klikat a psát v tom okně, v prohlížeči jen na tom webu | do konce rozhovoru, tedy do nového nebo do půl hodiny ticha |
 
-- **Odvolání:** „zruš povolení“, „zase se ptej“ nebo „už nesmíš zavírat Discord“. Když Luna
-  nepozná, které myslíte, zruší všechna.
+- **Odvolání:** „zruš povolení“, „zase se ptej“ nebo „už nesmíš zavírat Discord“,
+  i místo odpovědi na otázku. Když Luna nepozná, které myslíte, zruší všechna.
 - **Přehled:** „co máš povolené?“, nebo Nastavení → Povolení, kde jde každé odebrat.
 - **Pokaždé se zeptá** na vypnutí a restart, odinstalaci, kliknutí na platbu a mazání, smazání
   záznamu, paměti, všech připomínek nebo návyku, na příkazy, které mažou celé složky, formátují
-  disk, mění registr nebo práva či něco stahují, na klikání podle snímku a na žádosti
-  z Claude Desktopu.
+  disk, mění registr, práva, účty nebo ochranu počítače, stahují soubory či instalují
+  a odinstalují programy, na klikání podle snímku místním modelem a na žádosti z Claude
+  Desktopu. Balíčky pro vývoj (`npm install`) mezi ně nepatří. Příkazy pozná podle seznamu,
+  takže je to pojistka proti omylu, ne zámek.
+- V terminálu, který máte vepředu, platí jen přesné znění příkazu. V jiné jeho záložce můžete
+  být přihlášený na server.
+- U hledání, stránky a počasí platí souhlas jen pro totéž znění, na jinou otázku se zeptá.
 - Když je v rozhovoru text z webu, platí u příkazů jen přesně to znění, které jste povolili.
 - Větě řečené hlasem, ve kterém Luna poznala někoho jiného, povolení nepomůže a zeptá se.
 - Co udělala podle dřívějšího povolení, je v záznamu. Povolení se nikam neukládají.

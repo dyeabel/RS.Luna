@@ -204,6 +204,15 @@ a hippo with glasses“ kreslí přímo podle anglických slov. Další česká 
 | programování | „napiš v Pythonu funkci, která…“, „co dělá main.rs v projektu Luna“, „navrhni aplikaci na výdaje“ |
 | rozhovor | „ticho“, „nová konverzace“, „kolik jsem utratil“, „co šlo přes Clauda“ |
 
+**Víc povelů v jedné větě** jde říct až pět: „otevři Word, dej ho doleva a ztlum hudbu“. Luna
+provede všechny, nebo žádný. Když se má na něco zeptat, zeptá se jednou předem. Když se některý
+povel nepovede, řekne který a další už neudělá. „Vrať to zpátky“ vrátí celou větu.
+
+- Klikání a posouvání jde spojit s jiným povelem: „klikni na Další a ztlum zvuk“.
+- Po otevření aplikace jde v téže větě okno jen umístit: „otevři Chrome a dej ho doleva“.
+- Po přepnutí („přepni na Chrome a obnov stránku“) jde stránku i obnovit, posunout a přečíst,
+  ovládat záložky a psát tam, kde je kurzor.
+
 Místní model rozumí týmž akcím i jinými slovy a přidává časovač („dej mi vědět
 za dvacet minut“), poznámky („hoď do poznámek…“), výpočty a přesnou hlasitost.
 Poznámky jsou v `data/poznamky.txt`.

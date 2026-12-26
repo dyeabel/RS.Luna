@@ -100,6 +100,8 @@ pub async fn check(client: &Client, model: &str) -> Result<()> {
 pub struct Outcome {
     pub said: String,
     pub problem: Option<String>,
+    /// Hotová věta o tom, co se nepovedlo. Bez ní se řekne jen, že se to nepovedlo.
+    pub told: Option<String>,
     /// Četlo se okno uživatele, do rozhovoru smí jen poznámka.
     pub private: bool,
 }

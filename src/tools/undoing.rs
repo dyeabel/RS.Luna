@@ -128,13 +128,27 @@ impl Tools {
         // Vracení samo se nezapisuje, další „vrať to“ jde o krok dál do minulosti.
         self.undo.quietly(|| {
             let mut said: Vec<String> = Vec::new();
+            let mut problems = Vec::new();
             for step in steps {
-                let done = self.back(step)?;
-                if !said.contains(&done) {
-                    said.push(done);
+                match self.back(step) {
+                    Ok(done) if said.contains(&done) => {}
+                    Ok(done) => said.push(done),
+                    // Ostatní kroky na něm nezávisí.
+                    Err(e) => problems.push(e),
                 }
             }
-            Ok(said.join(" "))
+            if problems.is_empty() {
+                return Ok(said.join(" "));
+            }
+            if said.is_empty() {
+                return Err(problems.remove(0));
+            }
+            let why: Vec<String> = problems.iter().map(|e| format!("{e:#}")).collect();
+            bail!(Told(format!(
+                "{} Všechno se ale vrátit nepovedlo: {}.",
+                said.join(" "),
+                why.join("; ")
+            )))
         })
     }
 

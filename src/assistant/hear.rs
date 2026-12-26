@@ -1,6 +1,7 @@
 //! Co se stane s větou, kterou Luna slyšela.
 
 use super::*;
+use crate::tools::{Place, Screen, Told};
 
 /// Co se z odpovědi s kódem uživatele dozví běžný model.
 const PRIVATE_ANSWER: &str = "(radila jsem s kódem)";
@@ -664,19 +665,27 @@ impl Assistant {
                 if actions != [Action::Undo] {
                     tools.undo.begin();
                 }
-                for action in &actions {
-                    match tools.run(action) {
+                let mut windows = Windows::default();
+                for (i, action) in actions.iter().enumerate() {
+                    let ready = windows.await_for(action, &tools);
+                    match ready.and_then(|()| tools.run(action)) {
                         Ok(answer) => said.push(answer),
                         // Další akce by mohly na nepovedené stavět.
-                        Err(e) => return (said, Some(format!("{e:#}"))),
+                        Err(e) => {
+                            let said = said.join(" ");
+                            let told = told(&said, i, actions.len(), &e);
+                            return (said, Some(format!("{e:#}")), told);
+                        }
                     }
+                    windows.notice(action, &tools);
                 }
-                (said, None)
+                (said.join(" "), None, None)
             });
-            let (said, problem) = done.await?;
+            let (said, problem, told) = done.await?;
             let _ = events.send(Event::Finished(brain::Outcome {
-                said: said.join(" "),
+                said,
                 problem,
+                told,
                 private,
             }));
             Ok(())
@@ -757,8 +766,77 @@ impl Assistant {
             None => self.announce(&done.said),
             Some(problem) => {
                 self.fail(&problem);
-                self.speak(&format!("{} To se bohužel nepovedlo.", done.said));
+                match done.told {
+                    Some(told) => self.say(&told),
+                    None => self.speak(&format!("{} To se bohužel nepovedlo.", done.said)),
+                }
             }
         }
     }
+}
+
+/// Okna, která otevřela nebo dala dopředu táž věta. Další povel na ně musí počkat, jinak by
+/// sáhl do předchozího okna.
+#[derive(Default)]
+struct Windows {
+    known: Vec<String>,
+    /// Okno, které má být vepředu. `None`, když ho věta umístila, zavřela nebo neměnila.
+    front: Option<String>,
+}
+
+impl Windows {
+    fn name(app: &str, tools: &Tools) -> String {
+        tools.closable(app).unwrap_or_else(|| app.into())
+    }
+
+    fn await_for(&self, action: &Action, tools: &Tools) -> Result<()> {
+        let name = match action {
+            Action::Window { app: Some(app), .. } => {
+                let name = Self::name(app, tools);
+                self.known.contains(&name).then_some(name)
+            }
+            Action::Window { app: None, .. }
+            | Action::Tab(_)
+            | Action::PressKey(_)
+            | Action::ReadAloud
+            | Action::Write { .. } => self.front.clone(),
+            _ => None,
+        };
+        name.map_or(Ok(()), |name| tools.await_window(&name))
+    }
+
+    fn notice(&mut self, action: &Action, tools: &Tools) {
+        match action {
+            Action::OpenApp(app)
+            | Action::Window {
+                app: Some(app),
+                place: Place::Front,
+            } => {
+                let name = Self::name(app, tools);
+                self.front = Some(name.clone());
+                self.known.push(name);
+            }
+            Action::Window { .. }
+            | Action::CloseApp(_)
+            | Action::CloseAnd { .. }
+            | Action::Screen(Screen::Desktop) => self.front = None,
+            _ => {}
+        }
+    }
+}
+
+/// Věta o chybě v povelu s pořadím `at` od nuly. `None`, když stačí obecná.
+fn told(said: &str, at: usize, count: usize, problem: &anyhow::Error) -> Option<String> {
+    const ORDER: [&str; 5] = ["První", "Druhý", "Třetí", "Čtvrtý", "Pátý"];
+    if count == 1 {
+        return problem.downcast_ref::<Told>().map(|t| t.0.clone());
+    }
+    let why = format!("{problem:#}");
+    let why = why.trim_end_matches('.');
+    let rest = match at + 1 < count {
+        true => " Další jsem už neudělala.",
+        false => "",
+    };
+    let told = format!("{said} {} povel se nepovedl: {why}.{rest}", ORDER.get(at)?);
+    Some(told.trim_start().into())
 }

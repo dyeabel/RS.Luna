@@ -87,6 +87,18 @@ pub enum Power {
     Restart,
 }
 
+/// Chyba, jejíž text je hotová věta pro uživatele.
+#[derive(Debug)]
+pub struct Told(pub String);
+
+impl std::fmt::Display for Told {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Told {}
+
 /// Nástroj, kterým Claude končí. Není to akce, zpracuje ho [`crate::brain`].
 pub const FINISH: &str = "finish";
 /// Jak dlouho „ho“ znamená aplikaci, o které byla řeč.
@@ -981,6 +993,27 @@ impl Tools {
             }
         }
         bail!("{name} se zatím neotevřelo")
+    }
+
+    /// Počká na okno aplikace, kterou táž věta otevřela, a dá ho dopředu.
+    pub fn await_window(&self, name: &str) -> Result<()> {
+        // Ve zkouškách se na skutečné okno nečeká.
+        const PATIENCE: Duration = match cfg!(test) {
+            true => Duration::from_millis(50),
+            false => Duration::from_secs(10),
+        };
+        const PAUSE: Duration = match cfg!(test) {
+            true => Duration::from_millis(5),
+            false => Duration::from_millis(300),
+        };
+        let start = Instant::now();
+        while self.device.arrange(Some(name), Place::Front).is_err() {
+            if start.elapsed() >= PATIENCE {
+                bail!(Told(format!("{name} se do deseti sekund neotevřel.")));
+            }
+            std::thread::sleep(PAUSE);
+        }
+        Ok(())
     }
 
     /// Napíše diktovaný text, nebo smaže poslední kus v okně `last`.

@@ -20,6 +20,8 @@ pub struct Fake(
     pub Arc<Mutex<Option<String>>>,
     /// Označený text.
     pub Arc<Mutex<Option<Selected>>>,
+    /// Kolikrát se okno ještě nenajde.
+    pub Arc<Mutex<usize>>,
 );
 
 impl Fake {
@@ -77,6 +79,11 @@ impl Device for Fake {
         name == "Spotify"
     }
     fn arrange(&self, app: Option<&str>, place: Place) -> Result<()> {
+        let mut misses = self.8.lock().unwrap();
+        if *misses > 0 {
+            *misses -= 1;
+            bail!("okno není otevřené");
+        }
         self.log(format!("window {app:?} {place:?}"))
     }
     fn screen(&self, what: Screen) -> Result<()> {
@@ -784,6 +791,32 @@ fn last_change_goes_back() {
     run(Action::OpenUrl("https://a.cz".into()));
     assert!(run(Action::Undo).0.starts_with("Tohle vrátit nejde"));
     assert_eq!(tools.notes.last(5).unwrap().len(), 1);
+}
+
+/// Krok, který vrátit nejde, nezdrží ostatní a řekne se.
+#[test]
+fn failed_step_does_not_stop_going_back() {
+    let (tools, fake) = fake_tools("zpatky-castecne");
+    let window = Action::Window {
+        app: Some("Google Chrome".into()),
+        place: Place::Left,
+    };
+    tools.undo.begin();
+    tools.undo.push(Step::Do(Action::Volume(Volume::Mute)));
+    tools.undo.push(Step::Do(window.clone()));
+    tools.undo.push(Step::Do(Action::Volume(Volume::Up)));
+    *fake.8.lock().unwrap() = 1;
+    let problem = tools.run(&Action::Undo).unwrap_err();
+    assert_eq!(*fake.0.lock().unwrap(), ["volume Up", "volume Mute"]);
+    let told = &problem.downcast_ref::<Told>().unwrap().0;
+    assert!(told.contains("Zvuk je vypnutý.") && told.contains("okno není otevřené"));
+
+    // Když se nevrátí nic, je to obyčejná chyba.
+    tools.undo.begin();
+    tools.undo.push(Step::Do(window));
+    *fake.8.lock().unwrap() = 1;
+    let problem = tools.run(&Action::Undo).unwrap_err();
+    assert!(problem.downcast_ref::<Told>().is_none());
 }
 
 #[test]

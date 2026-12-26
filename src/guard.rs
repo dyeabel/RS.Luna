@@ -117,31 +117,161 @@ pub fn is_risky(text: &str) -> bool {
     joined || delayed || (conditional && words.iter().any(|w| is_verb(w)))
 }
 
-/// „Zesil a přepni na další“ rozdělí na dva povely. Když si jistý není, vrátí `None`.
-pub fn split(text: &str) -> Option<[String; 2]> {
-    let words: Vec<&str> = text.split_whitespace().collect();
+/// Celé tvary rozkazu, před kterými se věta dělí. Začátky slov jako [`VERBS`] by chytily
+/// i „menší“ nebo „Rusko“. Tvary na -te pozná [`is_order`].
+const ORDERS: &[&str] = &[
+    "otevri",
+    "spust",
+    "zapni",
+    "vipni",
+    "zavri",
+    "ukonci",
+    "zesil",
+    "zeslab",
+    "ztis",
+    "ztlum",
+    "odtlum",
+    "uber",
+    "pridej",
+    "stahni",
+    "pust",
+    "zastav",
+    "pozastav",
+    "prehraj",
+    "preskoc",
+    "nastav",
+    "restartuj",
+    "odinstaluj",
+    "prepni",
+    "skoc",
+    "jdi",
+    "prejdi",
+    "dej",
+    "hod",
+    "prichit",
+    "posun",
+    "presun",
+    "minimalizuj",
+    "maximalizuj",
+    "roztahni",
+    "schovej",
+    "skrij",
+    "ukaz",
+    "zobraz",
+    "zamkni",
+    "vifot",
+    "udelej",
+    "vrat",
+    "zrus",
+    "smaz",
+    "odskrtni",
+    "zaloz",
+    "vitvor",
+    "obnov",
+    "precti",
+    "sjed",
+    "vijed",
+    "skroluj",
+    "klikni",
+    "klepni",
+    "rozklikni",
+    "zaskrtni",
+    "stiskni",
+    "zmackni",
+];
+
+/// Rozkazy, za kterými je text nebo hledaný výraz. Co následuje, k nim patří až do konce věty.
+const WRITING: &[&str] = &[
+    "napis",
+    "zapis",
+    "poznamenej",
+    "zaznamenej",
+    "hledej",
+    "najdi",
+    "vihledej",
+    "vigoogli",
+    "vigoogluj",
+    "pripomen",
+    "zapamatuj",
+    "nadiktuj",
+    "preloz",
+    "nakresli",
+];
+
+/// Je slovo z `list`, nebo jeho tvar na -te? „Otevři“ → „otevřete“, „ztlum“ → „ztlumte“.
+fn is_form_of(list: &[&str], word: &str) -> bool {
+    let has = |w: &str| list.contains(&w);
+    has(word)
+        || word.strip_suffix("te").is_some_and(has)
+        || word
+            .strip_suffix("ete")
+            .is_some_and(|w| has(&format!("{w}i")))
+}
+
+fn is_order(word: &str) -> bool {
+    is_form_of(ORDERS, word)
+}
+
+/// Začíná povel slovesem psaní nebo hledání?
+pub fn is_writing(text: &str) -> bool {
+    let words = crate::local::command_words(text);
+    words.first().is_some_and(|w| is_form_of(WRITING, w))
+}
+
+/// „Zesil a přepni na další“ rozdělí na jednotlivé povely, může jich být i víc, než kolik
+/// jich Luna naráz udělá. Když si jistý není, vrátí `None`.
+pub fn split(text: &str) -> Option<Vec<String>> {
+    let mut words: Vec<String> = text.split_whitespace().map(Into::into).collect();
     let plain: Vec<String> = words.iter().map(|w| normalize(w).concat()).collect();
     if plain.iter().any(|w| is_negative(w)) {
         return None;
     }
-    let mut joints = (1..words.len()).filter(|&i| {
-        matches!(
-            plain[i].as_str(),
-            "a" | "pak" | "potom" | "nasledne" | "and"
-        ) && plain[..i].iter().any(|w| is_verb(w))
-            && plain
-                .get(i + 1)
-                .is_some_and(|w| is_verb(w) || w == "pak" || w == "potom" || w == "then")
-    });
-    let joint = joints.next()?;
-    let rest = joint
-        + 1
-        + usize::from(matches!(
-            plain[joint + 1].as_str(),
-            "pak" | "potom" | "then"
-        ));
-    let parts = [words[..joint].join(" "), words[rest..].join(" ")];
-    // Třetí úkol nebo odklad v kterékoli půlce už je na Clauda.
+    let is = |at: usize, what: fn(&str) -> bool| plain.get(at).is_some_and(|w| what(w));
+    let is_then = |w: &str| matches!(w, "pak" | "potom" | "nasledne" | "then");
+    let mut parts = Vec::new();
+    let (mut start, mut at) = (0, 1);
+    while at < words.len() {
+        let joint = is(at, |w| {
+            matches!(w, "a" | "pak" | "potom" | "nasledne" | "and")
+        });
+        let then = joint && is(at + 1, is_then);
+        let next = at + usize::from(joint) + usize::from(then);
+        let pronoun =
+            joint && is(next, |w| matches!(w, "ho" | "ji" | "to")) && is(next + 1, is_order);
+        let order = pronoun || is(next, is_order);
+        let before = &plain[start..at];
+        let begins = match before.iter().any(|w| is_verb(w)) {
+            true => order || (joint && (then || is(next, is_verb))),
+            // „Odškrtni koupit chleba a zavolat Petrovi“ je jeden úkol.
+            false => order && before.iter().any(|w| is_order(w)),
+        };
+        if !begins || !(joint || words[at - 1].ends_with(',')) {
+            at += 1;
+            continue;
+        }
+        let part = words[start..at].join(" ");
+        if is_writing(&part) {
+            break;
+        }
+        parts.push(part);
+        if pronoun {
+            // „Pak ho dej doleva“ → „dej ho doleva“, pravidla čekají sloveso na začátku.
+            words.swap(next, next + 1);
+            if let Some(verb) = words[next].strip_suffix(',') {
+                words[next] = verb.into();
+                words[next + 1].push(',');
+            }
+        }
+        (start, at) = (next, next + 1);
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    parts.push(words.get(start..)?.join(" "));
+    for part in &mut parts {
+        part.truncate(part.trim_end_matches(',').len());
+    }
+    // Odklad nebo podmínka v kterékoli části už je na Clauda.
     (!parts.iter().any(|p| is_risky(p) || p.is_empty())).then_some(parts)
 }
 
@@ -451,7 +581,7 @@ mod tests {
 
     #[test]
     fn two_commands_are_split() {
-        let parts = |a: &str, b: &str| Some([a.to_string(), b.to_string()]);
+        let parts = |a: &str, b: &str| Some(vec![a.to_string(), b.to_string()]);
         assert_eq!(
             split("Otevři Word a pak ztlum zvuk"),
             parts("Otevři Word", "ztlum zvuk")
@@ -462,10 +592,99 @@ mod tests {
         );
         for text in [
             "kup mléko a chleba",
-            "zesil a přepni a otevři word",
             "zesil a za hodinu to vypni",
             "nezesiluj a otevři word",
             "udělej poznámku koupit mléko a chleba",
+        ] {
+            assert_eq!(split(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn more_commands_are_split() {
+        for (text, wanted) in [
+            (
+                "Otevři Word, dej ho doleva a ztlum hudbu",
+                &["Otevři Word", "dej ho doleva", "ztlum hudbu"][..],
+            ),
+            (
+                "zesil a přepni a otevři word",
+                &["zesil", "přepni", "otevři word"],
+            ),
+            // Zájmeno před rozkazem se dá za něj, pravidla začínají slovesem.
+            (
+                "otevři Word, pak ho dej doleva, potom ztiš zvuk",
+                &["otevři Word", "dej ho doleva", "ztiš zvuk"],
+            ),
+            (
+                "otevři Word, a pak ho dej doleva a následně ztiš zvuk.",
+                &["otevři Word", "dej ho doleva", "ztiš zvuk."],
+            ),
+            (
+                "otevři Word, udělej snímek obrazovky a ztlum hudbu",
+                &["otevři Word", "udělej snímek obrazovky", "ztlum hudbu"],
+            ),
+            (
+                "maximalizuj okno a ztlum zvuk",
+                &["maximalizuj okno", "ztlum zvuk"],
+            ),
+            (
+                "obnov stránku a ztlum zvuk",
+                &["obnov stránku", "ztlum zvuk"],
+            ),
+            (
+                "Přepni na Chrome a obnov stránku",
+                &["Přepni na Chrome", "obnov stránku"],
+            ),
+            (
+                "Přepni na Chrome a přečti stránku",
+                &["Přepni na Chrome", "přečti stránku"],
+            ),
+            (
+                "odškrtni účetní a ztlum zvuk",
+                &["odškrtni účetní", "ztlum zvuk"],
+            ),
+            (
+                "otevři Chrome a roztáhni ho",
+                &["otevři Chrome", "roztáhni ho"],
+            ),
+            (
+                "Klikni na Další a ztlum zvuk",
+                &["Klikni na Další", "ztlum zvuk"],
+            ),
+            ("ztlum zvuk a sjeď dolů", &["ztlum zvuk", "sjeď dolů"]),
+            (
+                "Otevřete Word, klikněte na Další a přečtěte stránku",
+                &["Otevřete Word", "klikněte na Další", "přečtěte stránku"],
+            ),
+            // Název úkolu se nerozdělí, ani když není ve větě první.
+            (
+                "ztlum zvuk, odškrtni koupit chleba a zavolat Petrovi",
+                &["ztlum zvuk", "odškrtni koupit chleba a zavolat Petrovi"],
+            ),
+        ] {
+            let parts = split(text).unwrap_or_default();
+            assert_eq!(parts, wanted, "{text}");
+        }
+        for text in [
+            "nezesiluj, otevři word a ztiš zvuk",
+            "zesil, otevři word a za hodinu to vypni",
+            "napiš do poznámek koupit mléko a zavolat Petrovi",
+            "Luno, napiš do poznámek koupit mléko a zavolat Petrovi",
+            "zapiš koupit mléko, otevři okno a zavolej Petrovi",
+            "odškrtni koupit chleba a zavolat Petrovi",
+            "klikni na hotel a rezervuj mi pokoj",
+            "najdi na webu jak otevřít okno a zavři ho",
+        ] {
+            assert_eq!(split(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn nouns_do_not_split_a_sentence() {
+        for text in [
+            "otevři mapu Evropy, menší formát",
+            "najdi na webu Rusko, volby",
         ] {
             assert_eq!(split(text), None, "{text}");
         }

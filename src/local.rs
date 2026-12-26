@@ -771,7 +771,11 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if let Some(local) = planning::planning(text) {
         return Some(local);
     }
-    if let Some(local) = errands(text) {
+    // Pravidla, která berou zbytek věty jako jméno, by druhý povel spolkla.
+    let parts = crate::guard::split(text);
+    if parts.is_none()
+        && let Some(local) = errands(text)
+    {
         return Some(local);
     }
     if any(&["přečti poznámky", "přečti mi poznámky", "jaké mám poznámky"]) {
@@ -819,6 +823,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     }
     if any(&["stav systému", "jak je na tom počítač", "stav počítače"]) {
         return Some(Local::Do(Action::SystemStatus));
+    }
+    if let Some(parts) = parts {
+        return close_and_reply(text, &parts, tools);
     }
     cancel_reminder(text)
         .or_else(|| tab(text))
@@ -982,7 +989,7 @@ fn open_app(text: &str, tools: &Tools) -> Option<Local> {
 }
 
 /// „Otevři Word a Excel“ jsou dva povely, když obě aplikace existují.
-pub fn both_apps(text: &str, tools: &Tools) -> Option<[String; 2]> {
+pub fn both_apps(text: &str, tools: &Tools) -> Option<Vec<String>> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let joint = words.iter().position(|w| normalize(w) == ["a"])?;
     let (first, second) = (words[..joint].join(" "), words[joint + 1..].join(" "));
@@ -990,7 +997,54 @@ pub fn both_apps(text: &str, tools: &Tools) -> Option<[String; 2]> {
         .iter()
         .find(|w| crate::guard::is_command(w))?;
     let second = format!("{verb} {second}");
-    (find(&first, tools).is_some() && find(&second, tools).is_some()).then_some([first, second])
+    (find(&first, tools).is_some() && find(&second, tools).is_some()).then(|| vec![first, second])
+}
+
+/// „Dej ho doleva“ po „otevři Word“ → „dej Word doleva“. `None`, když věta neříká, koho.
+///
+/// Zájmeno se bere jen hned za slovesem. Dál ve větě patří k textu nebo k názvu úkolu.
+pub fn with_thing(part: &str, thing: Option<&str>) -> Option<String> {
+    let same = || Some(part.to_string());
+    let words = kept_words(part);
+    let Some(((verb, _), rest)) = words.split_first() else {
+        return same();
+    };
+    let small = ["zvuk", "na", "v", "u", "hned", "ted", "jeste", "zase"];
+    let next = rest
+        .iter()
+        .find(|(w, _)| !APP_WORDS.contains(&w.as_str()) && !small.contains(&w.as_str()));
+    let Some((pronoun, at)) = next.filter(|(w, _)| ["ho", "ji", "jej", "to"].contains(&w.as_str()))
+    else {
+        return same();
+    };
+    let is_to = pronoun == "to";
+    let has = |starts: &[&str]| starts.iter().any(|s| verb.starts_with(s));
+    let other = [
+        "uloz", "vloz", "kopiruj", "zkopiruj", "vijmi", "vrat", "ocisluj",
+    ];
+    if crate::guard::is_writing(part) || (is_to && has(&other)) {
+        return same();
+    }
+    let Some(thing) = thing else {
+        // Zavřít by se mohla aplikace z minulé řeči.
+        let closes = has(&["zavr", "zavir", "ukonc", "vipn", "zabij"]);
+        return (is_to && !closes).then(|| part.to_string());
+    };
+    let mut said: Vec<&str> = part.split_whitespace().collect();
+    said[*at] = thing;
+    Some(said.join(" "))
+}
+
+/// Věta, při které už hledání povelu něco smaže z paměti: „smaž povel …“, „zruš přeslech …“
+pub fn forgets(text: &str) -> bool {
+    after_verb(
+        text,
+        &["zapomen", "smaz", "zrus"],
+        &["muj", "naucenou", "ten"],
+    )
+    .is_some_and(|rest| {
+        ["povel", "vetu", "preslech"].contains(&rest.split(' ').next().unwrap_or_default())
+    })
 }
 
 /// „Zapni anonymní režim“, „nic si neukládej“, „konec anonymního režimu“
@@ -1780,6 +1834,7 @@ fn loudness(text: &str) -> Option<Volume> {
         "ztlum zvuk",
         "umlc zvuk",
         "umlc pocitac",
+        "ztlum hudbu",
     ]) || is(&["ztlum"]) && words.iter().any(|w| w == "uplne")
     {
         return Some(Volume::Mute);
@@ -1790,6 +1845,7 @@ fn loudness(text: &str) -> Option<Volume> {
     if is(&[
         "zesil",
         "zesil zvuk",
+        "zesil hudbu",
         "dej hlasiteji",
         "hlasiteji",
         "pridej hlasitost",
@@ -1800,12 +1856,14 @@ fn loudness(text: &str) -> Option<Volume> {
     is(&[
         "zeslab",
         "zeslab zvuk",
+        "zeslab hudbu",
         "dej tiseji",
         "tiseji",
         "uber hlasitost",
         "sniz hlasitost",
         "ztis",
         "ztis zvuk",
+        "ztis hudbu",
     ])
     .then_some(Volume::Down)
 }
@@ -1835,6 +1893,16 @@ fn close_app(text: &str, tools: &Tools) -> Option<Local> {
         named_app(&name, tools)?
     };
     Some(Local::Do(Action::close(name, reply)))
+}
+
+/// „Zavři Word a smaž změny“ vypadá jako dva povely, ale je to jedno zavření.
+fn close_and_reply(text: &str, parts: &[String], tools: &Tools) -> Option<Local> {
+    let [_, second] = parts else { return None };
+    let (name, reply) = dialog::split_reply(&format!("x a {}", normalize(second).join(" ")));
+    (name == "x" && reply.is_some())
+        .then(|| close_app(text, tools))
+        .flatten()
+        .filter(|l| matches!(l, Local::Do(Action::CloseAnd { .. })))
 }
 
 #[cfg(test)]
@@ -2299,8 +2367,73 @@ mod tests {
     }
 
     #[test]
+    fn whole_sentence_rules_leave_the_rest() {
+        let (tools, _) = fake_tools("cela-veta");
+        let find = |t| find(t, &tools);
+        for text in [
+            "Dej Chrome doleva a obnov stránku",
+            "odškrtni účetní a ztlum zvuk",
+            "klikni na Další, ztlum zvuk",
+            "otevři Dokumenty a zavři Spotify",
+            "zavři záložku, ztlum zvuk",
+            // „Ulož to“ patří jen k druhému zavření.
+            "zavři Chrome a zavři Spotify a ulož to",
+            "zavři Chrome, zavři Spotify a ulož to",
+        ] {
+            assert_eq!(find(text), None, "{text}");
+        }
+        for (text, reply) in [
+            ("zavři Spotify a ulož to", Reply::Save),
+            ("zavři Spotify a smaž změny", Reply::Discard),
+        ] {
+            let app = "Spotify".into();
+            let wanted = Some(Local::Do(Action::CloseAnd { app, reply }));
+            assert_eq!(find(text), wanted, "{text}");
+        }
+        let task = "koupit chleba a zavolat Petrovi";
+        assert_eq!(
+            find(&format!("odškrtni {task}")),
+            Some(Local::Do(Action::TaskDone(task.into())))
+        );
+    }
+
+    #[test]
+    fn pronoun_means_the_app_from_the_same_sentence() {
+        let chrome = Some("Google Chrome");
+        for (part, thing, wanted) in [
+            ("dej ho doleva", chrome, Some("dej Google Chrome doleva")),
+            ("zavři to", chrome, Some("zavři Google Chrome")),
+            (
+                "zavři prosím ji.",
+                chrome,
+                Some("zavři prosím Google Chrome"),
+            ),
+            (
+                "zavři ho a ulož to",
+                chrome,
+                Some("zavři Google Chrome a ulož to"),
+            ),
+            ("ulož to", chrome, Some("ulož to")),
+            ("dej ho doleva", None, None),
+            ("zavři to", None, None),
+            ("vypni to", None, None),
+            ("dej to doleva", None, Some("dej to doleva")),
+            ("ztlum zvuk", None, Some("ztlum zvuk")),
+            // Zájmeno v textu nebo v názvu úkolu s oknem nesouvisí.
+            ("napiš sem jak to jde", chrome, Some("napiš sem jak to jde")),
+            ("přidej úkol odnést ho", None, Some("přidej úkol odnést ho")),
+        ] {
+            assert_eq!(with_thing(part, thing).as_deref(), wanted, "{part}");
+        }
+    }
+
+    #[test]
     fn loudness_is_understood_with_small_words() {
         for (text, change) in [
+            ("ztlum hudbu", Some(Volume::Mute)),
+            ("zesil hudbu", Some(Volume::Up)),
+            ("zeslab hudbu", Some(Volume::Down)),
+            ("ztiš tu hudbu", Some(Volume::Down)),
             ("Vypni mi ten zvuk, prosím.", Some(Volume::Mute)),
             ("Ztlum to úplně", Some(Volume::Mute)),
             ("Trochu to ztiš", Some(Volume::Down)),

@@ -1445,6 +1445,413 @@ async fn several_risky_actions_are_confirmed_at_once() {
     s.end().await;
 }
 
+/// Okno Chromu se stránkou a tlačítky.
+fn chrome_page(buttons: &[&str]) -> crate::screen::View {
+    use crate::screen::{Element, Kind, View};
+    let element = |kind, name: &str| Element {
+        kind,
+        name: name.into(),
+        visible: true,
+        enabled: true,
+        ..Element::default()
+    };
+    let mut elements = vec![element(Kind::Text, "Dnes bude celý den pěkně.")];
+    elements.extend(buttons.iter().map(|b| element(Kind::Button, b)));
+    View {
+        window: 1,
+        app: "chrome".into(),
+        elements,
+        ..View::default()
+    }
+}
+
+const SWITCHED: &str = "window Some(\"Google Chrome\") Front";
+
+/// Řekne větu, na případnou otázku odpoví a vrátí, co se provedlo.
+async fn done_after(s: &Setup, text: &str, reply: Option<&str>) -> Vec<String> {
+    s.say(text);
+    if let Some(reply) = reply {
+        s.wait_for(State::Confirm).await;
+        assert!(s.fake.0.lock().unwrap().is_empty(), "{text}");
+        s.say(reply);
+        // Druhá otázka už přijít nesmí.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    for _ in 0..200 {
+        if matches!(s.hud.state(), State::Done | State::Error | State::Confirm) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_ne!(s.hud.state(), State::Confirm, "{text}: {}", s.hud.text());
+    s.fake.0.lock().unwrap().clone()
+}
+
+/// Připraví odpověď Clauda, který dostane větu, na kterou tu pravidla nestačí.
+fn claude_answers(s: &Setup) {
+    let answer = BetaMessage::mock("Odpovídá Claude.");
+    s.api.push_message_stream(answer);
+}
+
+fn is_told(s: &Setup, text: &str) -> bool {
+    s.feed.entries().iter().any(|e| e.text.contains(text))
+}
+
+#[tokio::test]
+async fn three_commands_run_and_go_back_together() {
+    let s = start("tri-povely");
+    let text = "Otevři Chrome, dej ho doleva a ztlum hudbu";
+    let left = "window Some(\"Google Chrome\") Left";
+    let wanted = ["app Google Chrome", SWITCHED, left, "volume Mute"];
+    assert_eq!(done_after(&s, text, None).await, wanted);
+    s.fake.0.lock().unwrap().clear();
+    s.say("vrať to zpátky");
+    s.wait_for_text("Hlasitost je zpátky").await;
+    assert_eq!(
+        *s.fake.0.lock().unwrap(),
+        [
+            "volume Set(70)",
+            "volume Unmute",
+            "window 5 back",
+            "close Google Chrome"
+        ]
+    );
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn pronoun_never_reaches_into_an_earlier_talk() {
+    let s = start("ho-v-jedne-vete");
+    s.tools.notice_app("co umí Chrome");
+    let done = done_after(&s, "Zavři Spotify a dej ho doleva", Some("ano")).await;
+    assert_eq!(done, ["close Spotify", "window Some(\"Spotify\") Left"]);
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+    for (name, text) in [
+        ("ho-odjinud", "Ztlum zvuk a zavři ho"),
+        ("to-odjinud", "ztlum zvuk a zavři to"),
+    ] {
+        let s = start(name);
+        s.tools.notice_app("co hraje Spotify");
+        claude_answers(&s);
+        assert!(done_after(&s, text, None).await.is_empty(), "{text}");
+        assert_eq!(s.api.requests().len(), 1, "{text}");
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn window_that_never_opens_stops_the_rest() {
+    let s = start("okno-se-neotevre");
+    *s.fake.8.lock().unwrap() = usize::MAX;
+    let text = "Otevři Chrome, dej ho doleva a ztlum hudbu";
+    assert_eq!(done_after(&s, text, None).await, ["app Google Chrome"]);
+    let told = "Otevírám Google Chrome. Druhý povel se nepovedl: Google Chrome se do deseti \
+                sekund neotevřel. Další jsem už neudělala.";
+    assert!(is_told(&s, told), "{:?}", s.feed.entries());
+    s.end().await;
+
+    // Na pomalé okno se počká.
+    let s = start("okno-pomalu");
+    *s.fake.8.lock().unwrap() = 2;
+    let done = done_after(&s, "Otevři Chrome a dej ho doleva", None).await;
+    assert_eq!(done.len(), 3, "{done:?}");
+    s.end().await;
+
+    // Po posledním povelu už žádný další nezbývá.
+    let s = start("okno-posledni");
+    *s.fake.8.lock().unwrap() = usize::MAX;
+    done_after(&s, "Otevři Chrome a dej ho doleva", None).await;
+    assert!(is_told(&s, "neotevřel.") && !is_told(&s, "Další jsem už"));
+    s.end().await;
+}
+
+#[tokio::test]
+async fn several_commands_run_all_or_none() {
+    let s = start("sest-povelu");
+    claude_answers(&s);
+    let six = "zesil, zeslab, zesil, zeslab, zesil a ztlum zvuk";
+    assert!(done_after(&s, six, None).await.is_empty());
+    assert_eq!(s.api.requests().len(), 1);
+    s.end().await;
+
+    let s = start("pet-povelu");
+    let five = "zesil, zeslab, zesil, zeslab a ztlum zvuk";
+    assert_eq!(done_after(&s, five, None).await.len(), 5);
+    s.end().await;
+
+    let s = start("otazka-uprostred");
+    s.say("zesil, zavři Spotify a ztlum zvuk");
+    s.wait_for(State::Confirm).await;
+    s.say("ne");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.end().await;
+
+    for (name, text, reply, wanted) in [
+        (
+            "slozka-a-zavrit",
+            "otevři Dokumenty a zavři Spotify",
+            Some("ano"),
+            ["place shell:Personal", "close Spotify"],
+        ),
+        (
+            "zalozka-a-zvuk",
+            "zavři záložku, ztlum zvuk",
+            None,
+            ["tab Close(None)", "volume Mute"],
+        ),
+    ] {
+        let s = start(name);
+        assert_eq!(done_after(&s, text, reply).await, wanted, "{text}");
+        assert!(s.api.requests().is_empty());
+        s.end().await;
+    }
+}
+
+/// Po jiné akci se nedá předem říct, co bude vepředu. Co tabulka nejmenuje, nesmí.
+#[test]
+fn only_named_actions_fit_after_a_change() {
+    use crate::tools::{PageKey, Place, Screen, Volume};
+    let app = |name: &str| Some(name.to_string());
+    let window = |app, place| Action::Window { app, place };
+    let open = || Action::OpenApp("Word".into());
+    let page = || Action::OpenUrl("https://a.cz".into());
+    let click = || Action::Click(Target::Named("Další".into()));
+    let (down, reload) = (PageKey::Down, PageKey::Reload);
+    for (before, next, fits) in [
+        (vec![], click(), true),
+        (vec![], Action::PressKey(PageKey::Enter), true),
+        (vec![Action::Volume(Volume::Up)], click(), true),
+        (vec![Action::PressKey(down)], click(), true),
+        (vec![Action::PressKey(down), click()], click(), false),
+        (vec![Action::ReadAloud], click(), false),
+        (vec![window(None, Place::Maximized)], click(), false),
+        (vec![Action::Screen(Screen::Desktop)], click(), false),
+        (vec![Action::Screen(Screen::Lock)], Action::ReadAloud, false),
+        (
+            vec![Action::Screen(Screen::Desktop)],
+            Action::PressKey(reload),
+            true,
+        ),
+        // Otevření platí do konce věty, i když po něm přišlo přepnutí nebo zavření.
+        (
+            vec![open(), window(app("Excel"), Place::Front)],
+            Action::PressKey(reload),
+            false,
+        ),
+        (
+            vec![open(), Action::CloseApp("Excel".into())],
+            Action::PressKey(reload),
+            false,
+        ),
+        (vec![page(), open()], window(None, Place::Left), false),
+        (vec![page(), open()], window(app("Word"), Place::Left), true),
+        (vec![open(), page()], Action::Volume(Volume::Up), true),
+    ] {
+        assert_eq!(fits_after(&before, &next), fits, "{before:?} → {next:?}");
+    }
+}
+
+/// Mazání z paměti dělá už samo hledání povelu, v delší větě se nesmí spustit.
+#[tokio::test]
+async fn learned_command_survives_a_longer_sentence() {
+    let s = start("smazat-povel-ve-vete");
+    let action = Action::Volume(crate::tools::Volume::Up);
+    s.tools.learned.teach("kafe", vec![action]).unwrap();
+    claude_answers(&s);
+    let text = "ztlum zvuk a smaž povel kafe";
+    assert!(done_after(&s, text, None).await.is_empty());
+    assert!(s.tools.learned.knows("kafe"));
+    s.end().await;
+}
+
+#[tokio::test]
+async fn window_step_next_to_another_command() {
+    for (name, text, wanted) in [
+        (
+            "krok-a-zvuk",
+            "Klikni na Další a ztlum zvuk",
+            &["click Další", "volume Mute"][..],
+        ),
+        (
+            "zvuk-a-krok",
+            "ztlum zvuk a sjeď dolů",
+            &["volume Mute", "key Down"],
+        ),
+        (
+            "posun-klik-zvuk",
+            "sjeď dolů, klikni na Další a ztlum zvuk",
+            &["key Down", "click Další", "volume Mute"],
+        ),
+    ] {
+        let s = start(name);
+        *s.fake.1.lock().unwrap() = chrome_page(&["Další", "Košík"]);
+        assert_eq!(done_after(&s, text, None).await, wanted, "{text}");
+        assert!(s.api.requests().is_empty(), "{text}");
+        s.end().await;
+    }
+
+    let s = start("krok-bez-tlacitka");
+    *s.fake.1.lock().unwrap() = chrome_page(&["Košík"]);
+    claude_answers(&s);
+    let text = "Klikni na Další a ztlum zvuk";
+    assert!(done_after(&s, text, None).await.is_empty());
+    assert_eq!(s.api.requests().len(), 1);
+    s.end().await;
+
+    let model = Some(r#"{"krok":"hotovo","cislo":0,"text":"Hotovo."}"#);
+    for (name, text, wanted) in [
+        (
+            "kroky-a-zvuk",
+            "klikni na Další, klikni na Košík a ztlum zvuk.",
+            "Hotovo. Neudělala jsem: ztlum zvuk.",
+        ),
+        ("jen-kroky", "sjeď dolů a zmáčkni Další", "Hotovo."),
+        (
+            "jen-zalozky",
+            "přepni v prohlížeči na tu záložku se seriálem a pusť další díl",
+            "Hotovo.",
+        ),
+    ] {
+        let s = start_with(name, model);
+        *s.fake.1.lock().unwrap() = chrome_page(&["Další", "Košík"]);
+        let done = done_after(&s, text, None).await;
+        assert_eq!(s.hud.text(), wanted, "{text}");
+        assert!(!done.iter().any(|d| d.starts_with("volume")), "{done:?}");
+        assert!(s.api.requests().is_empty(), "{text}");
+        s.end().await;
+    }
+}
+
+/// Věty, které se nesmějí provést ani zčásti. Bez místního modelu je dostane Claude.
+async fn go_to_claude(name: &str, texts: &[&str]) {
+    for (i, text) in texts.iter().enumerate() {
+        let s = start(&format!("{name}-{i}"));
+        *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+        claude_answers(&s);
+        let done = done_after(&s, text, None).await;
+        assert!(done.is_empty(), "{text}: {done:?}");
+        assert_eq!(s.api.requests().len(), 1, "{text}");
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn opened_window_takes_only_placing() {
+    go_to_claude(
+        "po-otevreni",
+        &[
+            "otevři Chrome a zavři záložku",
+            "otevři Chrome a obnov stránku",
+            "otevři Chrome, dej ho doleva a obnov stránku",
+            "otevři Chrome a přečti stránku",
+            "otevři Chrome a napiš sem ahoj",
+            "otevři Chrome a klikni na Další",
+            "otevři stažené soubory a dej to doleva",
+            "otevři stránku seznam.cz a maximalizuj okno",
+        ],
+    )
+    .await;
+    for (name, text, wanted) in [
+        (
+            "otevrit-roztahnout",
+            "otevři Chrome a maximalizuj okno",
+            &["app Google Chrome", SWITCHED, "window None Maximized"][..],
+        ),
+        (
+            "slozka-a-okno",
+            "otevři stažené soubory a dej Spotify doleva",
+            &["place shell:Downloads", "window Some(\"Spotify\") Left"],
+        ),
+    ] {
+        let s = start(name);
+        assert_eq!(done_after(&s, text, None).await, wanted, "{text}");
+        assert!(s.api.requests().is_empty());
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn page_commands_stay_after_a_switch_or_a_close() {
+    const PAGE: &str = "Dnes bude celý den pěkně.";
+    let left = "window Some(\"Google Chrome\") Left";
+    let twice = |then: &'static str| vec![SWITCHED, SWITCHED, then];
+    let closed = |then: &'static str| vec!["close Spotify", then];
+    let cases = [
+        ("Přepni na Chrome a obnov stránku", twice("key Reload")),
+        ("Přepni na Chrome a zavři záložku", twice("tab Close(None)")),
+        ("přepni na Chrome a zavři kartu", twice("tab Close(None)")),
+        (
+            "přepni na Chrome a vrať se o stránku zpět",
+            twice("key Back"),
+        ),
+        ("přepni na Chrome a stiskni escape", twice("key Escape")),
+        (
+            "Přepni na Chrome a přečti stránku",
+            vec![SWITCHED, SWITCHED],
+        ),
+        ("přepni na Chrome a napiš sem ahoj", twice("write : ahoj")),
+        (
+            "přepni na Chrome a ztlum zvuk",
+            vec![SWITCHED, "volume Mute"],
+        ),
+        (
+            "dej Chrome doleva a obnov stránku",
+            vec![left, "key Reload"],
+        ),
+        (
+            "minimalizuj okno a obnov stránku",
+            vec!["window None Minimized", "key Reload"],
+        ),
+        ("zavři Spotify a obnov stránku", closed("key Reload")),
+        ("zavři Spotify a přečti stránku", vec!["close Spotify"]),
+        ("zavři Spotify a napiš sem ahoj", closed("write : ahoj")),
+        (
+            "zavři Spotify, přepni na Chrome a obnov stránku",
+            vec!["close Spotify", SWITCHED, SWITCHED, "key Reload"],
+        ),
+    ];
+    for (i, (text, wanted)) in cases.iter().enumerate() {
+        let asks = text.starts_with("zavři");
+        let s = start(&format!("po-prepnuti-{i}"));
+        *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+        let done = done_after(&s, text, asks.then_some("ano")).await;
+        assert_eq!(done, *wanted, "{text}");
+        assert_eq!(is_told(&s, PAGE), text.contains("přečti"), "{text}");
+        assert!(s.api.requests().is_empty(), "{text}");
+        s.end().await;
+        if asks {
+            let s = start(&format!("po-prepnuti-ne-{i}"));
+            *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+            s.say(text);
+            s.wait_for(State::Confirm).await;
+            s.say("ne");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(s.fake.0.lock().unwrap().is_empty(), "{text}");
+            s.end().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn clicks_and_enter_wait_for_the_window() {
+    go_to_claude(
+        "klik-po-prepnuti",
+        &[
+            "přepni na Chrome a klikni na Další",
+            "přepni na Chrome a stiskni enter",
+            "přepni na Chrome a napiš do vyhledávání ahoj",
+            "přepni na Chrome a napiš sem ahoj a odešli",
+            "zavři Spotify a klikni na Další",
+            "zavři Spotify a stiskni enter",
+            "obnov stránku a zmáčkni Další",
+        ],
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn timer_announces_itself() {
     let s = start_with(

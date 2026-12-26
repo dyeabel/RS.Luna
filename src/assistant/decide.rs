@@ -5,6 +5,7 @@ use crate::{
     drawing::{Change, Drawn, Progress, Prompt},
     encyclopedia, english, misheard,
     router::UNSURE,
+    tools::{PageKey, Screen},
 };
 
 /// „Zavři ho“ na otázku „Mám ukončit Discord?“ Jinde by totéž znamenalo „nech toho“.
@@ -157,18 +158,24 @@ pub(super) async fn decide(
     if let Some((job, found)) = text_job(tools, text, talk.history.is_empty()).await {
         return on_text(router, tools, text, job, found, events).await;
     }
-    if steps::is_for(text) {
+    let lesson = learned::lesson(text);
+    let parts = guard::split(text);
+    let in_window = steps::is_for(text);
+    // „Klikni na Další a ztlum zvuk“: zvuk kroky v okně neumějí.
+    let mixed =
+        in_window && lesson.is_none() && parts.as_deref().is_some_and(|p| is_mixed(p, tools));
+    if in_window && !mixed {
         return steps::work(router, tools, text, events).await;
     }
-    if let Some((phrase, rest)) = learned::lesson(text) {
+    if let Some((phrase, rest)) = lesson {
         return teach(router, tools, talk, phrase, &rest).await;
     }
-    let parts = guard::split(text).or_else(|| local::both_apps(text, tools));
-    if let Some(parts) = parts {
-        return match all_parts(router, tools, &parts, talk).await {
+    if let Some(parts) = parts.or_else(|| local::both_apps(text, tools)) {
+        return match all_parts(router, tools, &parts, talk, mixed).await {
             // „Sjeď dolů a zmáčkni Další“ jsou dva kroky v jednom okně.
-            Err(_) if router.kind(text).await == Need::Okno => {
-                steps::work(router, tools, text, events).await
+            Err(_) if mixed || router.kind(text).await == Need::Okno => {
+                let done = steps::work(router, tools, text, events).await?;
+                Ok(with_undone(done, &parts, tools))
             }
             done => done,
         };
@@ -292,20 +299,165 @@ pub(super) fn learn_slip(tools: &Tools, talk: &Talk, text: &str, full: &str) {
     }
 }
 
+/// Umí tuhle akci i [`steps::work`]?
+fn is_step(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Click(_)
+            | Action::Write { .. }
+            | Action::PressKey(_)
+            | Action::Tab(_)
+            | Action::OpenUrl(_)
+    )
+}
+
+/// Je ve větě o okně i povel, který kroky v okně neumějí?
+fn is_mixed(parts: &[String], tools: &Tools) -> bool {
+    parts.iter().any(|part| {
+        !local::forgets(part)
+            && matches!(local::find(part, tools), Some(Local::Do(action)) if !is_step(&action))
+    })
+}
+
+/// K odpovědi z kroků v okně přidá povely, které kroky udělat nemohly.
+fn with_undone(mut done: Vec<Event>, parts: &[String], tools: &Tools) -> Vec<Event> {
+    let undone: Vec<&str> = parts
+        .iter()
+        .filter(|part| {
+            local::forgets(part)
+                || match local::find(part, tools) {
+                    Some(Local::Do(action)) => !is_step(&action),
+                    other => other.is_some(),
+                }
+        })
+        .map(|part| part.trim_end_matches(['.', '!', '?']))
+        .collect();
+    if !undone.is_empty() {
+        for event in &mut done {
+            if let Event::Local(Local::Private { said, .. }) = event {
+                *said = format!("{said} Neudělala jsem: {}.", undone.join("; "));
+            }
+        }
+    }
+    done
+}
+
+/// Smí `next` v téže větě následovat po `before`? Jediné místo, které to říká.
+///
+/// Pravidla pro okno se posuzují předem, kdy je vepředu ještě to staré. Po změně okna proto
+/// smí jen to, na co se neptají v žádném okně. Čerstvě otevřené okno se navíc teprve načítá,
+/// takže jde jen umístit.
+pub(super) fn fits_after(before: &[Action], next: &Action) -> bool {
+    let is_window = |a: &Action| matches!(a, Action::Window { .. });
+    if !next.is_on_screen() && !is_window(next) {
+        return true;
+    }
+    let has = |what: fn(&Action) -> bool| before.iter().any(what);
+    // Co se otevře, platí do konce věty.
+    if has(|a| {
+        matches!(
+            a,
+            Action::OpenUrl(_) | Action::OpenFolder(_) | Action::OpenFile(_) | Action::WebSearch(_)
+        )
+    }) {
+        return matches!(next, Action::Window { app: Some(_), .. });
+    }
+    // Okno, které vznikne nebo zmizí jinak, tu žádné pravidlo nemá.
+    if has(|a| {
+        matches!(
+            a,
+            Action::Terminal { .. }
+                | Action::StopTerminal
+                | Action::Uninstall(_)
+                | Action::AnswerDialog(_)
+                | Action::Power(_)
+                | Action::Screen(Screen::Lock)
+                | Action::Undo
+        )
+    }) {
+        return false;
+    }
+    if has(|a| matches!(a, Action::OpenApp(_))) {
+        return is_window(next);
+    }
+    let mut touched = before.iter().filter(|a| {
+        a.is_on_screen()
+            || is_window(a)
+            || matches!(
+                a,
+                Action::CloseApp(_) | Action::CloseAnd { .. } | Action::Screen(Screen::Desktop)
+            )
+    });
+    match next {
+        Action::Window { .. } | Action::Tab(_) | Action::ReadAloud => true,
+        Action::PressKey(key) if *key != PageKey::Enter => true,
+        Action::Write {
+            field: None,
+            submit: false,
+            ..
+        } => true,
+        // Posunutím se okno nezmění, jen je v něm vidět něco jiného.
+        Action::Click(_) => touched.all(|a| {
+            matches!(
+                a,
+                Action::PressKey(PageKey::Down | PageKey::Up | PageKey::Top | PageKey::Bottom)
+            )
+        }),
+        _ => touched.next().is_none(),
+    }
+}
+
+/// Aplikace, o které akce mluví. Na ni ukazuje „ho“ v další části věty.
+fn app_of(action: &Action) -> Option<&str> {
+    match action {
+        Action::OpenApp(app)
+        | Action::CloseApp(app)
+        | Action::CloseAnd { app, .. }
+        | Action::Window { app: Some(app), .. }
+        | Action::AppVolume { app, .. } => Some(app),
+        _ => None,
+    }
+}
+
 /// Víc povelů v jedné větě. Provede se všechno, nebo nic.
+///
+/// `mixed`: věta mluví o okně. Část, kterou neznají pravidla, pak model nehádá, udělají ji
+/// kroky v okně.
 async fn all_parts(
     router: &Router,
     tools: &Arc<Tools>,
     parts: &[String],
     talk: &Talk,
+    mixed: bool,
 ) -> Result<Vec<Event>, &'static str> {
-    let mut actions = Vec::new();
-    for part in parts {
-        let mut local = match local::find(part, tools) {
+    const MOST: usize = 5;
+    const SEVERAL: &str = "víc úkolů najednou";
+    // Takovou část by provedlo už samotné hledání.
+    if parts.iter().any(|p| local::forgets(p)) {
+        return Err(SEVERAL);
+    }
+    let parts: Vec<String> = parts
+        .iter()
+        .flat_map(|p| local::both_apps(p, tools).unwrap_or_else(|| vec![p.clone()]))
+        .collect();
+    if parts.len() > MOST {
+        return Err(SEVERAL);
+    }
+    let mut actions: Vec<Action> = Vec::new();
+    for (i, part) in parts.iter().enumerate() {
+        let part = match i {
+            0 => part.clone(),
+            _ => {
+                let thing = actions.iter().rev().find_map(app_of);
+                local::with_thing(part, thing).ok_or(SEVERAL)?
+            }
+        };
+        let mut local = match local::find(&part, tools) {
             Some(local) => local,
-            None => match router.decide(part, talk).await {
+            None if mixed => return Err(SEVERAL),
+            None => match router.decide(&part, talk).await {
                 Verdict::Act(local) => local,
-                _ => return Err("víc úkolů najednou"),
+                _ => return Err(SEVERAL),
             },
         };
         if !is_doable(&local, Arc::clone(tools)).await {
@@ -313,10 +465,20 @@ async fn all_parts(
                 .await
                 .ok_or("aplikaci v nabídce Start nevidím")?;
         }
-        match local {
-            Local::Do(action) => actions.push(action),
-            _ => return Err("víc úkolů najednou"),
+        let Local::Do(action) = local else {
+            return Err(SEVERAL);
+        };
+        if !fits_after(&actions, &action) {
+            return Err(SEVERAL);
         }
+        if let Action::Click(Target::Named(name)) = &action {
+            let (device, name) = (Arc::clone(tools), name.clone());
+            let seen = tokio::task::spawn_blocking(move || device.can_click(&name)).await;
+            if !seen.unwrap_or(false) {
+                return Err(SEVERAL);
+            }
+        }
+        actions.push(action);
     }
     Ok(vec![Event::Local(Local::All(actions))])
 }

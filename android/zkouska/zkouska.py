@@ -837,8 +837,8 @@ def prilohy():
     adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_A")
     adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_X")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
-    time.sleep(1)
-    # Bublina systému o zkopírování chvíli zakrývá levý dolní roh.
+    # Bublina systému o zkopírování chvíli zakrývá levý dolní roh a vyjede až za okamžik.
+    time.sleep(4)
     pockej(lambda: not any(u.get("text") == "From Luna" for u in okno()), 20, "konec bubliny")
     tukni("Přidat fotku")
     najdi("Vybrat soubor")

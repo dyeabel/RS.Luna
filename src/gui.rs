@@ -5,6 +5,7 @@
 mod planning;
 
 use std::{
+    collections::HashMap,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -267,6 +268,8 @@ struct App {
     shared: Arc<Shared>,
     tab: Tab,
     text: String,
+    /// Obrázky z rozhovoru připravené k zobrazení, podle čísla. Prázdný nejde přečíst.
+    pictures: HashMap<usize, Option<egui::TextureHandle>>,
     /// Napsané věty, šipkou nahoru se k nim jde vrátit.
     typed: Vec<String>,
     recalled: usize,
@@ -296,6 +299,7 @@ impl App {
             tab: Tab::Talk,
             plan: planning::Plan::default(),
             text: String::new(),
+            pictures: HashMap::new(),
             typed: Vec::new(),
             recalled: 0,
             focus: true,
@@ -468,9 +472,42 @@ impl App {
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 for (i, entry) in entries.iter().enumerate() {
-                    bubble(ui, entry, egui::Id::unique(("promluva", i)));
+                    match &entry.picture {
+                        Some(picture) => self.picture(ui, entry, picture),
+                        None => bubble(ui, entry, egui::Id::unique(("promluva", i))),
+                    }
                 }
             });
+        let shown = |id: &usize| entries.iter().flat_map(|e| &e.picture).any(|p| p.id == *id);
+        self.pictures.retain(|id, _| shown(id));
+    }
+
+    /// Nakreslený obrázek. Kliknutím se otevře celý.
+    fn picture(&mut self, ui: &mut Ui, entry: &Entry, picture: &crate::feed::Picture) {
+        let ready = self.pictures.entry(picture.id).or_insert_with(|| {
+            let image = thumbnail(&picture.png)?;
+            let name = format!("obrazek-{}", picture.id);
+            Some(ui.ctx().load_texture(name, image, Default::default()))
+        });
+        let Some(ready) = ready else { return };
+        let size = ready.resolution_vec2();
+        let size = size * (PICTURE / size.max_elem()).min(1.0);
+        let image = egui::Image::new((ready.id(), size))
+            .corner_radius(12)
+            .alt_text(&entry.text);
+        let shown = ui.add(image.sense(egui::Sense::click()));
+        if let Some(path) = &picture.path {
+            let shown = shown
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(format!("{}\nKliknutím otevřete celý.", entry.text));
+            if shown.clicked()
+                && let Err(e) = self.parts.tools.open_place(path)
+            {
+                problem!("obrázek nejde otevřít: {e:#}");
+            }
+        }
+        ui.label(RichText::new(&entry.time).small().color(DIM));
+        ui.add_space(4.0);
     }
 
     fn welcome(&mut self, ui: &mut Ui) {
@@ -2067,6 +2104,29 @@ fn formatted(ui: &mut Ui, blocks: &[Block], id: egui::Id) {
     }
 }
 
+/// Delší strana obrázku v rozhovoru.
+const PICTURE: f32 = 320.0;
+
+/// Zmenšený obrázek, ať v paměti karty neleží celý. Dvojnásobek stačí i na jemné obrazovky.
+fn thumbnail(png: &[u8]) -> Option<egui::ColorImage> {
+    let whole = tiny_skia::Pixmap::decode_png(png).ok()?;
+    let longer = whole.width().max(whole.height()) as f32;
+    let scale = (PICTURE * 2.0 / longer).min(1.0);
+    let part = |side: u32| ((side as f32 * scale).round() as u32).max(1);
+    let mut small = tiny_skia::Pixmap::new(part(whole.width()), part(whole.height()))?;
+    let paint = tiny_skia::PixmapPaint {
+        quality: tiny_skia::FilterQuality::Bilinear,
+        ..Default::default()
+    };
+    let scale = tiny_skia::Transform::from_scale(scale, scale);
+    small.draw_pixmap(0, 0, whole.as_ref(), &paint, scale, None);
+    let size = [small.width() as usize, small.height() as usize];
+    Some(egui::ColorImage::from_rgba_premultiplied(
+        size,
+        small.data(),
+    ))
+}
+
 /// Jedna promluva. Uživatel vpravo, Luna vlevo, poznámky drobně.
 fn bubble(ui: &mut Ui, entry: &Entry, id: egui::Id) {
     let mine = matches!(entry.kind, Kind::User | Kind::Phone);
@@ -2358,6 +2418,24 @@ pub mod tests {
                 ctx.request_repaint();
                 shot(name);
             }
+            // Obrázek z vlastního souboru, nebo barevný přechod.
+            let picture = std::env::var("LUNA_OBRAZEK").map_or_else(
+                |_| {
+                    tiny_skia::Pixmap::new(900, 600)
+                        .unwrap()
+                        .encode_png()
+                        .unwrap()
+                },
+                |file| std::fs::read(file).unwrap(),
+            );
+            let path = Some("C:/hroch.png".to_string());
+            feed.settled();
+            feed.push(Kind::User, "Nakresli hrocha v řece");
+            feed.picture("hroch v řece", &Arc::new(picture), path);
+            feed.answer("Hotovo, tady je obrázek.", false, false);
+            *remote.wanted.lock().unwrap() = Some(Tab::Talk);
+            shot("obrazek");
+            *remote.wanted.lock().unwrap() = Some(Tab::Plan);
             for (view, name) in [
                 (planning::View::Tasks, "uprava"),
                 (planning::View::Habits, "navyky"),

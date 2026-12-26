@@ -401,6 +401,7 @@ nahradí ten opravený.
 - **Úpravy**: „přidej mu brýle“, „udělej z toho noc“, „předělej to na kresbu tužkou“. Zbytek obrázku
   zůstane. Potřebují vlastní [model](instalace.md#modely-na-dokumenty-skeny-a-obrázky), bez něj se
   obrázek nakreslí celý znovu.
+- Zůstane i v rozhovoru v okně Luny, kliknutím ho otevřete znovu.
 - Obrázek, o který si řeknete z telefonu, přijde [do telefonu](telefon.md#obrázky-od-luny).
 
 Slovník vychází z českého [Wikislovníku](https://cs.wiktionary.org) ve zpracování

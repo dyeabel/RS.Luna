@@ -498,9 +498,10 @@ impl Assistant {
                             ..Work::new(Chore::Drawing, &label)
                         });
                     }
-                    Event::Picture(what, picture) => {
+                    Event::Picture { what, png, path } => {
+                        self.feed.picture(&what, &png, path);
                         if let Some(phone) = &self.phone {
-                            phone.picture(&what, &picture);
+                            phone.picture(&what, &png);
                         }
                     }
                     Event::Finished(outcome) => {

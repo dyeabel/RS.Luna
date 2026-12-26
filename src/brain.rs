@@ -135,7 +135,11 @@ pub enum Event {
     /// Totéž pro kreslení, které umí říct, jak je daleko.
     Drawing(String, crate::drawing::Progress),
     /// Hotový obrázek a co na něm je. Do telefonu se pošle, u počítače už je otevřený.
-    Picture(String, std::sync::Arc<Vec<u8>>),
+    Picture {
+        what: String,
+        png: std::sync::Arc<Vec<u8>>,
+        path: Option<String>,
+    },
     /// Místní akce doběhly.
     Finished(Outcome),
     /// Větu nemá kdo vyřídit.

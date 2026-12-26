@@ -526,11 +526,17 @@ pub fn name(what: &str) -> String {
         .chars()
         .map(|c| if c.is_alphanumeric() { c } else { ' ' })
         .collect();
-    let mut short = String::new();
-    for word in clean.split_whitespace().take(6) {
-        let word: String = word.chars().take(30).collect();
-        short = format!("{short} {word}").trim().into();
+    let mut words: Vec<String> = clean
+        .split_whitespace()
+        .take(10)
+        .map(|word| word.chars().take(30).collect())
+        .collect();
+    // Useknuté jméno nesmí končit předložkou: „hroch s brýlemi v“.
+    let cut = words.len() == 10;
+    while cut && words.last().is_some_and(|w| w.chars().count() < 3) {
+        words.pop();
     }
+    let short = words.join(" ");
     let short = if short.is_empty() { "obrázek" } else { &short };
     debug_assert!(Path::new(short).components().count() == 1);
     format!("Luna {short}.png")
@@ -691,7 +697,11 @@ mod tests {
         assert_eq!(name("../.."), "Luna obrázek.png");
         assert_eq!(
             name("zrzavou kočku, jak spí na knihách u okna"),
-            "Luna zrzavou kočku jak spí na knihách.png"
+            "Luna zrzavou kočku jak spí na knihách u okna.png"
+        );
+        assert_eq!(
+            name("velký hroch v široké řece s kulatými brýlemi a v noci"),
+            "Luna velký hroch v široké řece s kulatými brýlemi.png"
         );
     }
 }

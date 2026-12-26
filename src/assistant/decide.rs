@@ -526,22 +526,26 @@ async fn show(
     on_phone: bool,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<(), String> {
-    let _ = events.send(Event::Picture(what.into(), Arc::clone(picture)));
     let (device, name) = (Arc::clone(tools), crate::drawing::name(what));
-    let picture = Arc::clone(picture);
-    let shown = tokio::task::spawn_blocking(move || {
-        let path = device.save(&name, &picture)?;
-        // U počítače nikdo nesedí, obrázek je v telefonu.
-        if on_phone {
-            return Ok(());
-        }
-        device.open_place(&path)
+    let png = Arc::clone(picture);
+    let saved = tokio::task::spawn_blocking(move || device.save(&name, &png));
+    let saved = saved.await.unwrap_or_else(|e| Err(e.into()));
+    let _ = events.send(Event::Picture {
+        what: what.into(),
+        png: Arc::clone(picture),
+        path: saved.as_ref().ok().cloned(),
     });
-    match shown.await {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(e)) => Err(format!("Obrázek je hotový, ale otevřít ho nejde: {e:#}.")),
-        Err(_) => Err("Obrázek se nepodařilo uložit.".into()),
+    let path = saved.map_err(|e| format!("Obrázek je hotový, ale uložit ho nejde: {e:#}."))?;
+    // U počítače nikdo nesedí, obrázek je v telefonu.
+    if on_phone {
+        return Ok(());
     }
+    let device = Arc::clone(tools);
+    let opened = tokio::task::spawn_blocking(move || device.open_place(&path));
+    opened
+        .await
+        .unwrap_or_else(|e| Err(e.into()))
+        .map_err(|e| format!("Obrázek je hotový, ale otevřít ho nejde: {e:#}."))
 }
 
 /// „Přidej mu brýle“, „ne, hrocha“: věta o posledním obrázku. `None`, když mluví o něčem jiném.

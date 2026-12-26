@@ -9,6 +9,8 @@ use std::{
 use crate::clock::Now;
 
 const MOST: usize = 500;
+/// Kolik posledních obrázků zůstane v paměti. Na disku jsou všechny.
+const PICTURES: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -16,8 +18,32 @@ pub enum Kind {
     /// Uživatel z telefonu.
     Phone,
     Luna,
+    /// Nakreslený obrázek, text je jeho popis.
+    Picture,
     Note,
     Problem,
+}
+
+/// Obrázek v rozhovoru.
+#[derive(Clone)]
+pub struct Picture {
+    /// Okno podle něj pozná, že ho už má připravený.
+    pub id: usize,
+    pub png: Arc<Vec<u8>>,
+    /// Kde leží, když se ho podařilo uložit.
+    pub path: Option<String>,
+}
+
+impl PartialEq for Picture {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Picture({}, {:?})", self.id, self.path)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +55,7 @@ pub struct Entry {
     pub by_claude: bool,
     /// Odpověď od modelu, značky v ní jsou formátování. Jinde patří k textu.
     pub formatted: bool,
+    pub picture: Option<Picture>,
 }
 
 /// Otázka na svolení, kterou jde potvrdit i tlačítkem.
@@ -119,11 +146,25 @@ impl Feed {
             time: Now::local().time(),
             by_claude,
             formatted: false,
+            picture: None,
         });
         inner.count += 1;
         if inner.entries.len() > MOST {
             inner.entries.pop_front();
         }
+    }
+
+    pub fn picture(&self, what: &str, png: &Arc<Vec<u8>>, path: Option<String>) {
+        self.push(Kind::Picture, what);
+        let mut inner = self.lock();
+        let id = inner.count;
+        if let Some(last) = inner.entries.back_mut() {
+            let png = Arc::clone(png);
+            last.picture = Some(Picture { id, png, path });
+        }
+        let shown = inner.entries.iter_mut().rev();
+        let old = shown.filter(|e| e.picture.is_some()).skip(PICTURES);
+        old.for_each(|e| e.picture = None);
     }
 
     /// Věta Luny. `follows` znamená, že pokračuje v rozdělané odpovědi.
@@ -286,6 +327,22 @@ mod tests {
         // Bez anonymního režimu není co zapomínat.
         feed.forget_hidden();
         assert_eq!(texts(&feed), before);
+    }
+
+    #[test]
+    fn pictures_stay_apart_and_old_ones_are_let_go() {
+        let feed = Feed::default();
+        feed.answer("Kreslím.", false, false);
+        for i in 0..=PICTURES {
+            feed.picture(&format!("hroch {i}"), &Arc::default(), None);
+        }
+        feed.answer("Hotovo.", false, true);
+        let entries = feed.entries();
+        assert_eq!(entries[1].text, "hroch 0");
+        assert_eq!(entries[1].picture, None);
+        let last = &entries[PICTURES + 1];
+        assert!(last.picture.is_some() && last.kind == Kind::Picture);
+        assert_eq!(entries[PICTURES + 2].text, "Hotovo.");
     }
 
     #[test]

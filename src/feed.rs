@@ -154,6 +154,19 @@ impl Feed {
         }
     }
 
+    /// Kolik záznamů zatím přibylo, viz [`Self::since`].
+    pub fn mark(&self) -> usize {
+        self.lock().count
+    }
+
+    /// Co přibylo od `mark`.
+    pub fn since(&self, mark: usize) -> Vec<Entry> {
+        let inner = self.lock();
+        let new = inner.count.saturating_sub(mark);
+        let old = inner.entries.len().saturating_sub(new);
+        inner.entries.iter().skip(old).cloned().collect()
+    }
+
     pub fn picture(&self, what: &str, png: &Arc<Vec<u8>>, path: Option<String>) {
         self.push(Kind::Picture, what);
         let mut inner = self.lock();

@@ -251,6 +251,26 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     })
 }
 
+/// „Kolik bude za dvě hodiny hodin?“
+fn clock_later(text: &str, now: Now) -> Option<String> {
+    let words = normalize(text);
+    let has = |w: &str| words.iter().any(|x| x == w);
+    if !(has("kolik") && has("za") && (has("bude") || has("hodin"))) {
+        return None;
+    }
+    let (crate::when::Found::At(when), rest) = crate::when::find(text, now, false) else {
+        return None;
+    };
+    let known = [
+        "kolik", "bude", "je", "hodin", "luno", "luna", "a", "ted", "od",
+    ];
+    let clear = rest
+        .iter()
+        .flat_map(|w| normalize(w))
+        .all(|w| known.contains(&w.as_str()));
+    clear.then(|| format!("Bude {}.", Now::from_stamp(when.at).time()))
+}
+
 fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     let any = |phrases: &[&str]| phrases.iter().any(|p| says(text, p));
     let volume = |v| Some(Local::Do(Action::Volume(v)));
@@ -751,6 +771,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     }
     if any(&["přečti poznámky", "přečti mi poznámky", "jaké mám poznámky"]) {
         return Some(Local::Do(Action::SpeakNotes));
+    }
+    if let Some(said) = clock_later(text, Now::local()) {
+        return Some(Local::Say(said));
     }
     if any(&[
         "kolik je hodin",
@@ -2295,6 +2318,23 @@ mod tests {
         let (tools, _) = fake_tools("local");
         let find = |t| find(t, &tools);
         assert!(matches!(find("Luno, kolik je hodin?"), Some(Local::Say(_))));
+        let now = Now::local();
+        let later = |minutes: i64| Now::from_stamp(now.stamp() + minutes * 60).time();
+        for (text, minutes) in [
+            ("kolik bude za hodinu hodin", 60),
+            ("Kolik bude hodin za dvě hodiny?", 120),
+            ("a kolik bude za dvacet minut", 20),
+        ] {
+            let said = clock_later(text, now);
+            assert_eq!(said, Some(format!("Bude {}.", later(minutes))), "{text}");
+        }
+        for text in [
+            "kolik bude za hodinu stupňů",
+            "za kolik hodin bude půlnoc",
+            "za hodinu mi zavolej",
+        ] {
+            assert_eq!(clock_later(text, now), None, "{text}");
+        }
         assert_eq!(find("Zesil."), Some(Local::Do(Action::Volume(Volume::Up))));
         assert_eq!(
             find("Wypnij zwuk."),

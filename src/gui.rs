@@ -1392,6 +1392,8 @@ impl eframe::App for App {
         if let Some(tab) = self.shared.wanted.lock().unwrap().take() {
             self.tab = tab;
             self.focus = tab == Tab::Talk;
+            // Kdo si okno zavolá, chce vidět, co se děje teď, ne dávno čtený rozhovor.
+            self.past.open = None;
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             #[cfg(test)]
@@ -2374,6 +2376,16 @@ pub mod tests {
             *remote.query.lock().unwrap() = Some("poča".into());
             *remote.menu.lock().unwrap() = true;
             shot("hledani");
+            *remote.query.lock().unwrap() = Some(String::new());
+            *remote.past.lock().unwrap() = None;
+            feed.clear();
+            feed.answer(
+                "2 z 15: „Luno, kolikátého je dnes?“\nŘekněte ji z větší dálky, třeba od dveří.",
+                false,
+                false,
+            );
+            *remote.wanted.lock().unwrap() = Some(Tab::Talk);
+            shot("zkouska");
             *remote.query.lock().unwrap() = Some(String::new());
             shot("nabidka");
             feed.push(Kind::User, "Nakresli hrocha v řece");

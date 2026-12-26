@@ -22,12 +22,14 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import org.json.JSONObject
 
 /** Číslo žádosti o povolení oznámení. */
 const val POVOLIT_UPOZORNENI = 2
@@ -254,6 +256,45 @@ abstract class Obrazovka : Activity() {
         okno.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(barvy.tlumeny)
         okno.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(barvy.chyba)
         return okno
+    }
+
+    /** Co jde s dřívějším rozhovorem udělat, stejně jako v okně u počítače. */
+    protected fun moznostiRozhovoru(ktery: Long, nazev: String, pripnuto: Boolean, zmen: (JSONObject) -> Unit) = nabidka(
+        listOf(
+            (if (pripnuto) "Odepnout" else "Připnout nahoru") to {
+                zmen(JSONObject().put("pripni", JSONObject().put("id", ktery).put("ano", !pripnuto)))
+            },
+            "Přejmenovat" to {
+                prejmenuj(nazev) { zmen(JSONObject().put("prejmenuj", JSONObject().put("id", ktery).put("nazev", it))) }
+            },
+            "Smazat rozhovor" to {
+                dotaz("Smazat rozhovor?", "„$nazev“ zmizí z telefonu i z počítače. Vrátit to nejde.", "Smazat", "Nechat") {
+                    zmen(JSONObject().put("smaz", ktery))
+                }
+            },
+        ),
+    )
+
+    private fun prejmenuj(nazev: String, uloz: (String) -> Unit) {
+        val pole = EditText(this).apply {
+            setText(nazev)
+            hint = "Název vymyslí Luna"
+            isSingleLine = true
+            setTextColor(barvy.text)
+            setHintTextColor(barvy.tlumeny)
+            backgroundTintList = ColorStateList.valueOf(barvy.zare)
+            selectAll()
+        }
+        val obsah = sloupec().apply {
+            setPadding(dp(22), dp(8), dp(22), 0)
+            addView(pole, sirka(0))
+        }
+        val okno = okno("Přejmenovat rozhovor", obsah, "Uložit", null)
+        okno.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            okno.dismiss()
+            uloz(pole.text.toString().trim())
+        }
+        pole.requestFocus()
     }
 
     protected fun prepinac(text: CharSequence, zapnuto: Boolean, zmena: (Boolean) -> Unit) = Switch(this).apply {

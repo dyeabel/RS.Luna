@@ -7,11 +7,13 @@ mod clipboard_tests;
 mod decide;
 mod dictation;
 mod entry;
+mod handover;
 mod hear;
 mod idle;
 mod recap;
 #[cfg(test)]
 mod tests;
+mod trial;
 #[cfg(test)]
 mod understanding;
 
@@ -83,6 +85,8 @@ pub enum Input {
     /// Povel, odpověď nebo „ticho“ z telefonu.
     Phone(Line, Order),
     NewConversation,
+    /// Pokračovat v telefonu, tlačítko v okně.
+    ToPhone,
     /// Navázat na rozhovor z historie.
     Resume(history::Talk),
     /// Souhlas s akcí, o kterou žádá Claude Desktop.
@@ -170,6 +174,7 @@ pub struct Assistant {
     asides: Vec<aside::Aside>,
     /// Telefony, které vidí nějakou práci. Až skončí, musí se to dozvědět.
     busy_phones: Vec<Line>,
+    trial: Option<trial::Trial>,
     look_back_at: Option<Instant>,
     /// Dokdy se ohlédne, i když rozhovor pořád běží.
     look_back_by: Option<Instant>,
@@ -208,6 +213,8 @@ pub struct Assistant {
     pub quiet: bool,
     /// Ukáže na obrazovce QR kód pro spárování.
     pub show_code: Option<Box<dyn Fn() -> Result<()> + Send>>,
+    /// Otevře okno s rozhovorem.
+    pub show_window: Option<Box<dyn Fn() + Send>>,
     /// Poslední fotky z telefonu, aby se na ně šlo ptát dál.
     seen: Option<(Attached, Instant)>,
     /// Telefon, ze kterého přišel poslední povel. Odpověď a otázky patří jen jemu.
@@ -294,6 +301,7 @@ impl Assistant {
             chore: None,
             asides: Vec::new(),
             busy_phones: Vec::new(),
+            trial: None,
             look_back_at: Some(Instant::now() + QUIET),
             look_back_by: None,
             look_back_asked: false,
@@ -317,6 +325,7 @@ impl Assistant {
             hex: None,
             quiet: false,
             show_code: None,
+            show_window: None,
             seen: None,
             phone: None,
             released: None,
@@ -378,6 +387,9 @@ impl Assistant {
                         if self.is_doubtful(&text) {
                             continue;
                         }
+                        if self.trial_hears(&text).await || self.moves_talk(&text).await {
+                            continue;
+                        }
                         if let Some(text) = self.continued(text, follows) {
                             self.hear(&text).await;
                         }
@@ -389,11 +401,19 @@ impl Assistant {
                         self.ear.vouch();
                         self.feed.push(Kind::User, &text);
                         self.switch_to(None).await;
+                        if self.trial_hears(&text).await || self.moves_talk(&text).await {
+                            continue;
+                        }
                         self.hear(&text).await;
                     }
                     Some(Input::NewConversation) => {
                         self.switch_to(None).await;
                         self.new_conversation().await;
+                    }
+                    Some(Input::ToPhone) => {
+                        if self.phone.is_none() {
+                            self.said_to_move(handover::Place::Phone).await;
+                        }
                     }
                     Some(Input::Resume(talk)) => {
                         self.switch_to(None).await;
@@ -555,6 +575,7 @@ impl Assistant {
                     self.tell_phone();
                     self.show_works();
                     self.resume().await;
+                    self.watch_trial().await;
                     let busy = self.turn.is_some()
                         || !self.asides.is_empty()
                         || self.speaker.as_ref().is_some_and(Speaker::is_busy);
@@ -584,9 +605,18 @@ impl Assistant {
         self.unfinished = None;
         self.expects_until = None;
         self.claude_asked = None;
+        self.place(phone);
+    }
+
+    /// Kam patří odpovědi.
+    fn place(&mut self, phone: Option<Line>) {
         if let Some(left) = std::mem::replace(&mut self.phone, phone) {
             left.settled();
             left.state(State::Idle, "", "");
+            left.set_here(false);
+        }
+        if let Some(phone) = &self.phone {
+            phone.set_here(true);
         }
     }
 
@@ -657,6 +687,20 @@ impl Assistant {
                 line.heard_with(&text, &attached);
                 self.hear_with(text, attached).await;
             }
+            Order::Text(text) if handover::wanted(&text).is_some() => {
+                line.heard(&text);
+                self.feed.push(Kind::Phone, &text);
+                let here = self.phone.as_ref() == Some(&line);
+                match handover::wanted(&text) {
+                    Some(handover::Place::Phone) if !here => self.hand_over(Some(line), None).await,
+                    Some(place) if here => self.said_to_move(place).await,
+                    _ => line.say("U počítače už jsme."),
+                }
+            }
+            Order::ToComputer if self.phone.as_ref() == Some(&line) => {
+                self.said_to_move(handover::Place::Computer).await;
+            }
+            Order::ToComputer => {}
             Order::Text(text) => {
                 self.switch_to(Some(line.clone())).await;
                 self.router.wake();
@@ -689,6 +733,14 @@ impl Assistant {
                 self.begin_again().await;
                 self.feed.clear();
                 self.hud.set(State::Idle, "");
+            }
+            // Právě vedený rozhovor se neotvírá znovu, jen přejde i s tím, co Luna dělá.
+            Order::Resume(id)
+                if self.phone.as_ref() != Some(&line)
+                    && !self.store.is_anonymous()
+                    && history::live(&self.tools.db).is_ok_and(|l| l == Some(id)) =>
+            {
+                self.hand_over(Some(line), None).await;
             }
             Order::Resume(id) => match history::find(&self.tools.db, id) {
                 Ok(talk) => {
@@ -805,7 +857,7 @@ impl Assistant {
             at: Instant::now(),
         });
         if !said.is_empty() {
-            self.remember(format!("{} (uživatel mě přerušil)", said.trim()), false);
+            self.remember(format!("{} {}", said.trim(), handover::INTERRUPTED), false);
         }
     }
 

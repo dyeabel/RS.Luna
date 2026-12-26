@@ -108,7 +108,7 @@ pub(super) struct Aside {
     said: String,
     by_claude: bool,
     by_claude_code: bool,
-    phone: Option<Line>,
+    pub(super) phone: Option<Line>,
 }
 
 impl Aside {

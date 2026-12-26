@@ -106,11 +106,23 @@ jejich přesné znění.
 ### Dřívější rozhovory
 
 Nabídka vlevo nahoře ukáže stejné rozhovory jako okno u počítače, i ty, které jste vedli tam.
-Hledá i v tom, co v nich zaznělo. Ťuknutím rozhovor otevřete a můžete v něm **pokračovat** nebo ho smazat.
-Smaže se tím i v počítači. Tužka vpravo nahoře začne novou konverzaci.
+Hledá i v tom, co v nich zaznělo, a ukáže to místo. Ťuknutím rozhovor otevřete a můžete v něm
+**pokračovat**. Podržením řádku nebo třemi tečkami v otevřeném rozhovoru ho připnete nahoru,
+přejmenujete nebo smažete. Změní se tím i v počítači. Tužka vpravo nahoře začne novou konverzaci.
 
 Rozhovory zůstávají v počítači, telefon si je jen půjčuje ke čtení, takže bez spojení vidět
 nejsou. Co řeknete v anonymním režimu, v historii není.
+
+### Přechod mezi počítačem a telefonem
+
+Rozhovor je jeden, jen se přesune jinam. Řekněte **„pokračuj v telefonu“**, nebo v telefonu
+**„pokračuj na počítači“**. Totéž je v nabídce telefonu (*Převzít rozhovor z počítače*, *Pokračovat
+na počítači*) a v okně u rozhovoru pod třemi tečkami.
+
+- Přejde i odpověď, kterou Luna zrovna vymýšlí, a dlouhá práce, třeba kreslení.
+- Telefon se o přechodu dozví, jen když máte Lunu otevřenou. Jinak tam rozhovor počká.
+- S víc telefony přejde do toho, který je otevřený, jinak do naposledy použitého.
+- Otázka na svolení nepřejde. Povel je potřeba říct znovu.
 
 ### Obrázky od Luny
 

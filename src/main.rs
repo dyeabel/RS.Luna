@@ -801,6 +801,7 @@ fn assistant(args: Assist) -> Result<()> {
         startup,
     });
     #[cfg(windows)]
+    let talk_window = window.clone();
     tray::start(window.clone());
     #[cfg(windows)]
     if args.okno || !(args.pockej || args.text) {
@@ -842,6 +843,7 @@ fn assistant(args: Assist) -> Result<()> {
         assistant.phones = phones;
         assistant.hex = Some(checked_hex);
         assistant.quiet = args.potichu;
+        assistant.show_window = Some(Box::new(move || talk_window.open(Tab::Talk)));
         assistant.show_code = Some(Box::new(move || pairing.show_code()));
         #[cfg(windows)]
         luna::duck::start(&args.data);

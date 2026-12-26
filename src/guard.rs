@@ -370,6 +370,12 @@ pub fn note(text: &str) -> Option<String> {
     (!rest.is_empty()).then_some(rest)
 }
 
+/// „Kolik bude za hodinu?“, „za jak dlouho…“
+pub fn asks_how_much(text: &str) -> bool {
+    let asks = ["kolik", "kdy", "jak", "kolikateho"].map(|w| normalize(w).concat());
+    normalize(text).iter().any(|w| asks.contains(w))
+}
+
 /// Mluví věta o době („za deset minut“), a ne o hodině na ciferníku („v osm“)?
 pub fn is_duration(text: &str) -> bool {
     let words = normalize(text);

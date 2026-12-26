@@ -41,6 +41,8 @@ pub struct Until {
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
 pub enum Change {
     Nova {},
+    /// Pokračovat u počítače.
+    Predej {},
     /// Pokračovat ve starším rozhovoru.
     Navaz(i64),
     Smaz(i64),
@@ -125,6 +127,9 @@ fn change(server: &Server, line: Line, change: Change) -> Result<Value> {
         Change::Nova {} => {
             server.send(line, Order::NewTalk);
         }
+        Change::Predej {} => {
+            server.send(line, Order::ToComputer);
+        }
         Change::Navaz(id) => {
             history::find(db, id)?;
             server.send(line, Order::Resume(id));
@@ -155,11 +160,18 @@ async fn work(job: impl FnOnce() -> Result<Value> + Send + 'static) -> Response 
 }
 
 pub async fn show(
-    _: Paired,
+    Paired(line): Paired,
     Shared(server): Shared<Server>,
     Query(search): Query<Search>,
 ) -> Response {
-    work(move || list(&server.tools, &search.hledej, Now::local())).await
+    work(move || {
+        let mut all = list(&server.tools, &search.hledej, Now::local())?;
+        // Jestli se rozhovor vede odsud a který právě běží, aby šel převzít nebo předat.
+        all["tady"] = line.is_here().into();
+        all["ziva"] = history::live(&server.tools.db)?.into();
+        Ok(all)
+    })
+    .await
 }
 
 pub async fn read(

@@ -106,7 +106,8 @@ pub fn talks(db: &Db, query: &str) -> Result<Vec<Talk>> {
     let lock = db.lock();
     let mut select = lock.prepare_cached(
         "SELECT id, at, kind, substr(text, 1, 200) FROM events
-         WHERE kind IN ('uživatel', 'Luna', 'Claude', ?1) ORDER BY id DESC LIMIT ?2",
+         WHERE kind IN ('uživatel', 'Luna', 'Claude', ?1)
+            OR kind = 'akce' AND text NOT LIKE 'Nepovedlo se%' ORDER BY id DESC LIMIT ?2",
     )?;
     let rows = select.query_map(params![PICTURE, LOOKED as i64], |r| {
         Ok((
@@ -123,6 +124,19 @@ pub fn talks(db: &Db, query: &str) -> Result<Vec<Talk>> {
     let (mut current, mut last) = (0, None::<(i64, i64)>);
     let mut starts = starts.into_iter().peekable();
     for (id, at, kind, text) in rows {
+        // Provedená akce je odpověď na větu před ní. Sama rozhovor nezačne, třeba kliknutí v plánu.
+        if kind == "akce" {
+            let new = starts.peek().is_some_and(|s| s.po < id);
+            if let Some((_, before)) = last.filter(|l| !new && at - l.1 <= PAUSE) {
+                let talk = &mut all[current];
+                talk.until = at.max(before);
+                if let Some(part) = talk.parts.last_mut() {
+                    part.1 = id;
+                }
+                last = Some((id, at));
+            }
+            continue;
+        }
         let mut start = None;
         while let Some(passed) = starts.next_if(|s| s.po < id) {
             start = Some(passed);
@@ -220,7 +234,8 @@ fn read_part(db: &Db, (from, to): (i64, i64)) -> Result<Vec<Entry>> {
     let lock = db.lock();
     let mut select = lock.prepare_cached(
         "SELECT id, at, kind, text, shown FROM events
-         WHERE id BETWEEN ?1 AND ?2 AND kind IN ('uživatel', 'Luna', 'Claude', ?3) ORDER BY id",
+         WHERE id BETWEEN ?1 AND ?2 AND (kind IN ('uživatel', 'Luna', 'Claude', ?3)
+            OR kind = 'akce' AND text NOT LIKE 'Nepovedlo se%') ORDER BY id",
     )?;
     let rows = select.query_map(params![from, to, PICTURE], |r| {
         let (id, at): (i64, i64) = (r.get(0)?, r.get(1)?);
@@ -507,6 +522,30 @@ mod tests {
         assert_eq!(ends.1, "Norskou korunu.");
         assert!(ends.0.contains("Norska"));
         assert_eq!(talks(&db, "korunu").unwrap(), now[..1]);
+    }
+
+    #[test]
+    fn finished_action_is_the_answer() {
+        let (db, start) = sample();
+        begin(&db, None);
+        // Kliknutí v plánu rozhovor nezačne a nepovedená akce v něm není.
+        db.record_at(start + 600 * 60, "akce", "Úkol je hotový.");
+        assert_eq!(talks(&db, "").unwrap().len(), 2);
+        db.record_at(start + 601 * 60, "uživatel", "nastav časovač na hodinu");
+        db.record_at(start + 601 * 60, "akce", "Nepovedlo se Timer: chyba");
+        db.record_at(start + 601 * 60, "akce", "Časovač na 1 hodinu běží.");
+        let all = talks(&db, "").unwrap();
+        assert_eq!((all.len(), all[0].said), (3, 1));
+        let shown = read(&db, &all[0]).unwrap();
+        let shown: Vec<_> = shown.iter().map(|e| (e.kind, e.text.as_str())).collect();
+        assert_eq!(
+            shown,
+            [
+                (Kind::User, "nastav časovač na hodinu"),
+                (Kind::Luna, "Časovač na 1 hodinu běží.")
+            ]
+        );
+        assert_eq!(live(&db).unwrap(), Some(all[0].id()));
     }
 
     #[test]

@@ -126,6 +126,16 @@ Slovo „hra“, „místně“ nebo „Claude“ za stavem říká, kdo větu v
 
 Přes hru v režimu výhradní celé obrazovky vidět není, v okně bez okrajů by být měl.
 
+### Společná zkouška hlasem
+
+Řekněte **„začni zkoušku“**. Luna otevře okno a postupně v něm ukáže patnáct vět, které máte říct:
+otázky, navazování bez oslovení, přerušení, opravu, angličtinu i odmítnutí. Trvá to asi čtvrt hodiny.
+Každou větu normálně vyřídí a poznamená si, co slyšela, co odpověděla a jak dlouho to trvalo.
+
+- „Dál“ jde na další větu, „znovu“ se vrátí, „to bylo špatně“ označí chybu, kterou sama nepozná.
+- „Konec zkoušky“ ji ukončí. Co nevyšlo, uvidíte v okně a v souboru `data/zkouska.md`.
+- Soubor zůstává jen v počítači a příští zkouška ho přepíše.
+
 ## Čeština s angličtinou
 
 Mluvte, jak jste zvyklí. Luna bere hovorovou češtinu, anglické povely i jejich směs:
@@ -392,6 +402,11 @@ zkusí ještě jeden příbuzný a pak se zeptá Clauda.
 - Ven jde jen název článku, třeba „Hroch“, nejvýš s jedním hledaným slovem („hmotnost“). Celá
   věta ani otázky na vás a vaše věci ne.
 - V anonymním režimu se nehledá nic. Vypnete to v nastavení (`wikipedie`).
+
+## Přechod do telefonu a zpátky
+
+„Pokračuj v telefonu“ přesune rozhovor do [telefonu](telefon.md#přechod-mezi-počítačem-a-telefonem)
+i s odpovědí, na které Luna pracuje. „Pokračuj na počítači“ ho vrátí.
 
 ## Dlouhá práce běží stranou
 

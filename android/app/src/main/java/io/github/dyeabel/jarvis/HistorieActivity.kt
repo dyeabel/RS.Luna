@@ -8,8 +8,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.SpannableString
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -23,6 +25,7 @@ import kotlin.concurrent.thread
 
 private const val KTERY = "ktery"
 private const val NAZEV = "nazev"
+private const val PRIPNUTO = "pripnuto"
 private const val HLEDANI = "hledani"
 
 /** Než se začne hledat, počká se, jestli uživatel nepíše dál. */
@@ -170,6 +173,15 @@ class HistorieActivity : Obrazovka() {
             seznam.addView(popisek(text, 15f, barva).apply { setPadding(dp(12), 0, dp(12), 0) }, sirka(16))
         if (chyba.isNotEmpty()) zprava(chyba, barvy.chyba)
         val vse = odpoved ?: return
+        if (hledani.isEmpty() && vse.optBoolean("tady")) {
+            seznam.addView(cesta(R.drawable.pocitac, "Pokračovat na počítači") {
+                zeptejSe(JSONObject().put("predej", JSONObject())) { navrat(this) }
+            }, sirka(8))
+        } else if (hledani.isEmpty() && vse.has("ziva") && !vse.isNull("ziva")) {
+            seznam.addView(cesta(R.drawable.telefon, "Převzít rozhovor z počítače") {
+                zeptejSe(JSONObject().put("navaz", vse.getLong("ziva"))) { navrat(this) }
+            }, sirka(8))
+        }
         val rozhovory = vse.optJSONArray("rozhovory")?.let { r -> List(r.length()) { r.getJSONObject(it) } }.orEmpty()
         rozhovory.groupBy { it.optString("skupina") }.forEach { (skupina, cast) ->
             seznam.addView(
@@ -196,18 +208,38 @@ class HistorieActivity : Obrazovka() {
         setPadding(dp(12), dp(6), dp(12), dp(6))
         background = tukaci(Color.TRANSPARENT, 14)
         val nazev = r.optString("nazev")
-        addView(
+        val pripnuto = r.optBoolean("pripnuto")
+        val texty = sloupec()
+        texty.addView(
             popisek(nazev, 16f, barvy.text).apply {
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             },
-            LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f),
         )
+        // Kde to zaznělo: text před slovem, slovo a text za ním.
+        r.optJSONArray("ukazka")?.let { u ->
+            val pred = u.optString(0)
+            val misto = SpannableString(pred + u.optString(1) + u.optString(2))
+            misto.setSpan(ForegroundColorSpan(barvy.zare), pred.length, pred.length + u.optString(1).length, 0)
+            texty.addView(
+                popisek("", 14f, barvy.tlumeny).apply {
+                    text = misto
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                },
+            )
+        }
+        addView(texty, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
         addView(popisek(r.optString("kdy"), 13f, barvy.tlumeny).apply { setPadding(dp(12), 0, 0, 0) })
         setOnClickListener {
             startActivity(
-                Intent(context, RozhovorActivity::class.java).putExtra(KTERY, r.getLong("id")).putExtra(NAZEV, nazev),
+                Intent(context, RozhovorActivity::class.java).putExtra(KTERY, r.getLong("id"))
+                    .putExtra(NAZEV, nazev).putExtra(PRIPNUTO, pripnuto),
             )
+        }
+        setOnLongClickListener {
+            moznostiRozhovoru(r.getLong("id"), nazev, pripnuto) { zmena -> zeptejSe(zmena) { zeptejSe() } }
+            true
         }
     }
 }
@@ -272,7 +304,9 @@ class RozhovorActivity : SRozhovorem() {
                     },
                     LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(8) },
                 )
-                addView(ikona(R.drawable.smazat, "Smazat rozhovor", barvy.tlumeny) { smaz(nazev) })
+                addView(ikona(R.drawable.moznosti, "Další možnosti", barvy.tlumeny) {
+                    moznostiRozhovoru(ktery, nazev, intent.getBooleanExtra(PRIPNUTO, false), ::zmen)
+                })
             },
         )
         stav = popisek("", 14f, barvy.tlumeny).apply {
@@ -293,8 +327,10 @@ class RozhovorActivity : SRozhovorem() {
         odsad(obsah)
     }
 
-    private fun smaz(nazev: String) =
-        dotaz("Smazat rozhovor?", "„$nazev“ zmizí z telefonu i z počítače. Vrátit to nejde.", "Smazat", "Nechat") {
-            zavolej({ it.historie(JSONObject().put("smaz", ktery)) }) { finish() }
-        }
+    private fun zmen(zmena: JSONObject) = zavolej({ it.historie(zmena) }) {
+        zmena.optJSONObject("pripni")?.let { intent.putExtra(PRIPNUTO, it.getBoolean("ano")) }
+        zmena.optJSONObject("prejmenuj")?.let { intent.putExtra(NAZEV, it.getString("nazev")) }
+        // Bez názvu ho vymyslí Luna, a ten ukáže až seznam.
+        if (zmena.has("smaz") || intent.getStringExtra(NAZEV).isNullOrEmpty()) finish() else ukaz()
+    }
 }

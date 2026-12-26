@@ -6,6 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::phone::tests::fake_phone;
+use crate::router::tests::slow_talker;
 use crate::{
     games::tests::{Log, fake_games},
     router::tests::{fake_model, fake_model_with, slow_model},
@@ -23,6 +24,7 @@ struct Setup {
     input: mpsc::UnboundedSender<Input>,
     ear: Ear,
     feed: Feed,
+    phones: Phones,
     running: JoinHandle<Result<()>>,
 }
 
@@ -75,6 +77,7 @@ fn start_on(name: &str, model: Option<u16>) -> Setup {
         input,
         ear: assistant.ear.clone(),
         feed: assistant.feed.clone(),
+        phones: assistant.phones.clone(),
         running: tokio::spawn(assistant.run(inputs)),
     }
 }
@@ -1860,5 +1863,138 @@ async fn sentence_is_completed_from_the_conversation() {
     s.wait_for_state_text(State::Done, "Spotify").await;
     s.say("Tak ji zase zavři.");
     s.wait_for_shown("ukončit Spotify").await;
+    s.end().await;
+}
+
+/// „Pokračuj v telefonu“ ukáže rozhovor v telefonu a zpátky ho vrátí stejná věta odtamtud.
+#[tokio::test]
+async fn talk_moves_to_the_phone_and_back() {
+    let s = start("prechod");
+    let (line, mut events) = fake_phone("a");
+    s.say("pokračuj v telefonu");
+    s.wait_for_text("Žádný telefon").await;
+    s.phones.add(&line);
+    s.say("kolikátého je dnes");
+    s.wait_for_text("Dnes je").await;
+    s.say("Luno, pokračuj v telefonu");
+    let moved = told(&mut events, "rozhovor").await;
+    let live = crate::history::live(&s.tools.db).unwrap();
+    assert_eq!(moved["rozhovor"].as_i64(), live);
+    s.wait_for_text("Pokračujeme v telefonu").await;
+    // Paměť je společná, další odpověď už patří telefonu.
+    s.phone(&line, Order::Text("kolik je hodin".into()));
+    told(&mut events, "jarvis").await;
+    s.phone(&line, Order::Text("pokračuj na počítači".into()));
+    let said = told(&mut events, "jarvis").await;
+    assert_eq!(said["text"], "Pokračujeme u počítače.");
+    s.wait_for_text("Pokračujeme u počítače").await;
+    assert_eq!(crate::history::live(&s.tools.db).unwrap(), live);
+    // Telefon si rozhovor vezme i sám, bez smazání paměti a obrazovky u počítače.
+    let shown = s.feed.entries().len();
+    s.phone(&line, Order::Resume(live.unwrap()));
+    assert_eq!(
+        told(&mut events, "rozhovor").await["rozhovor"].as_i64(),
+        live
+    );
+    s.wait_for_text("Pokračujeme v telefonu").await;
+    assert_eq!(s.feed.entries().len(), shown);
+    s.end().await;
+}
+
+/// Rozdělaná odpověď přejde taky: po hlasu zazní znovu, po tlačítku jen doteče jinam.
+#[tokio::test]
+async fn unfinished_answer_moves_too() {
+    let port = slow_talker(
+        r#"odpoved"}"#,
+        "Praha je hlavní město.",
+        Duration::from_millis(400),
+    );
+    let s = start_on("prechod-odpoved", Some(port));
+    let (line, mut events) = fake_phone("a");
+    s.phones.add(&line);
+    let ask = "řekni mi něco o Praze";
+    let answered = async |events: &mut _| {
+        let mut all = String::new();
+        while !all.contains("hlavní město") {
+            all += told(events, "jarvis").await["text"].as_str().unwrap();
+        }
+    };
+    s.say(ask);
+    s.wait_for(State::Working).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let _ = s.input.send(Input::ToPhone);
+    told(&mut events, "rozhovor").await;
+    answered(&mut events).await;
+
+    let _ = s.input.send(Input::NewConversation);
+    s.wait_for_text("Začínáme znovu").await;
+    s.say(ask);
+    s.wait_for(State::Working).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    s.say("pokračuj v telefonu");
+    told(&mut events, "rozhovor").await;
+    answered(&mut events).await;
+    s.end().await;
+}
+
+/// Svolení se nepřenáší a anonymní rozhovor se nikam nezapíše, telefon ho dostane rovnou.
+#[tokio::test]
+async fn consent_does_not_move_and_anonymous_talk_stays_unsaved() {
+    let s = start("prechod-svoleni");
+    let (line, mut events) = fake_phone("a");
+    s.phones.add(&line);
+    s.say("otevři registry editor");
+    s.wait_for(State::Confirm).await;
+    s.say("pokračuj v telefonu");
+    s.wait_for_text("už neplatí").await;
+    s.phone(&line, Order::Text("ano".into()));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+
+    let _ = s.input.send(Input::Anonymous(true));
+    s.wait_for_text("Anonymní režim je zapnutý").await;
+    s.say("kolikátého je dnes");
+    s.wait_for_text("Dnes je").await;
+    while events.try_recv().is_ok() {}
+    s.say("pokračuj v telefonu");
+    assert!(told(&mut events, "rozhovor").await["rozhovor"].is_null());
+    let mut all = String::new();
+    while !all.contains("Dnes je") {
+        all += told(&mut events, "jarvis").await["text"].as_str().unwrap();
+    }
+    s.end().await;
+}
+
+/// Zkouška hlasem sama jde větu po větě a řekne, co nevyšlo.
+#[tokio::test]
+async fn trial_goes_through_sentences_and_reports() {
+    let s = start("zkouska");
+    let shown = async |part: &str| {
+        for _ in 0..500 {
+            if s.feed.entries().iter().any(|e| e.text.contains(part)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("chybí „{part}“: {:?}", s.feed.entries());
+    };
+    s.say("začni zkoušku");
+    shown("1 z 15").await;
+    s.say("kolik je hodin");
+    shown("2 z 15").await;
+    s.say("kolikátého je dne");
+    s.say("dál");
+    shown("3 z 15").await;
+    // Vrátit se jde k minulé větě i přeskočit tu, která zrovna čeká.
+    s.say("znovu");
+    s.say("kolikátého je dnes");
+    s.say("dál");
+    s.say("dál");
+    shown("4 z 15").await;
+    s.say("konec zkoušky");
+    shown("V pořádku 2 z 3").await;
+    // Potom už je „dál“ obyčejná věta.
+    s.say("kolik je hodin");
+    s.wait_for_text("Je ").await;
     s.end().await;
 }

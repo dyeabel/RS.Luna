@@ -49,6 +49,7 @@ otevrene = set()
 plati, neumi_prilohy, neumi_ukoly, neumi_historii = True, False, False, False
 # Dřívější rozhovory: název, skupina, čas a zprávy.
 historie = {}
+misto = {"tady": False, "ziva": None}
 # Co Luna slyšela v další nahrávce. Prázdné = nic.
 slysela = []
 UKOL = {"den": None, "termin": "", "pozde": False, "dnes": False, "priorita": "bezna", "kategorie": "osobní", "projekt": None, "priloh": 0}
@@ -194,16 +195,27 @@ class Luna(http.server.BaseHTTPRequestHandler):
                 return self.odpovez(409, '{"chyba":"ten rozhovor už tu není"}'.encode())
             return self.odpovez(200, json.dumps({"nazev": rozhovor["nazev"], "zpravy": rozhovor["zpravy"]}).encode())
         hledej = dict(urllib.parse.parse_qsl(cesta.query)).get("hledej", "").lower()
-        vse = [{"id": id, **{k: r[k] for k in ("nazev", "skupina", "kdy")}} for id, r in historie.items()
+        vse = [{"id": id, **{k: r[k] for k in ("nazev", "skupina", "kdy", "pripnuto")}} for id, r in historie.items()
                if hledej in json.dumps(r, ensure_ascii=False).lower()]
-        self.odpovez(200, json.dumps({"rozhovory": vse, "dalsich": 0, "uklada": True}).encode())
+        for r in vse if hledej else []:
+            r["ukazka"] = ["Spusťte git ", hledej, " a je to."]
+        self.odpovez(200, json.dumps({"rozhovory": vse, "dalsich": 0, "uklada": True, **misto}).encode())
 
     def zmen_historii(self, zmena):
         if neumi_historii:
             return self.odpovez(404)
         if "smaz" in zmena:
             del historie[zmena["smaz"]]
+        elif "pripni" in zmena:
+            r = historie[zmena["pripni"]["id"]]
+            r["pripnuto"], r["skupina"] = zmena["pripni"]["ano"], "Připnuté" if zmena["pripni"]["ano"] else "Dnes"
+        elif "prejmenuj" in zmena:
+            historie[zmena["prejmenuj"]["id"]]["nazev"] = zmena["prejmenuj"]["nazev"]
+        elif "predej" in zmena:
+            misto["tady"] = False
+            rekni("jarvis", text="Pokračujeme u počítače.")
         else:
+            misto["tady"] = True
             # Délka zůstane, otevřená spojení podle ní poznají, co je nové.
             zpravy[:] = [{"typ": "pryc", "id": 0}] * len(zpravy)
             rekni("rozhovor", text="", rozhovor=zmena.get("navaz"), do=99 if "navaz" in zmena else None)
@@ -1020,6 +1032,17 @@ def planovani():
     print("OK plán")
 
 
+def dopis(text):
+    """Klávesnice emulátoru umí první písmeno zdvojit, proto se napsané ověří."""
+    for _ in range(4):
+        adb("shell", "input", "text", text.replace(" ", "%s"))
+        time.sleep(1)
+        if any(u.get("text", "") == text for u in okno()):
+            return
+        adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *["KEYCODE_DEL"] * 40)
+    raise SystemExit(f"nejde napsat „{text}“")
+
+
 def drivejsi():
     """Historie: seznam, hledání, čtení, navázání, nová konverzace a smazání."""
     global neumi_historii
@@ -1037,10 +1060,11 @@ def drivejsi():
     snimek("40-historie")
     tukni("Hledat v rozhovorech")
     time.sleep(1.5)  # Než vyjede klávesnice, první písmeno by se zdvojilo.
-    adb("shell", "input", "text", "pull")
+    dopis("pull")
     pockej(lambda: not any("hrocha" in u.get("text", "") for u in okno()), 10, "hledání")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     najdi("Jak si vezmu")
+    najdi("Spusťte git pull a je to.")
     snimek("41-hledani")
     tukni("Jak si vezmu změny z gitu")
     najdi("dva kroky")
@@ -1073,9 +1097,45 @@ def drivejsi():
     tukni("Nabídka a rozhovory")
     tukni("Nakresli hrocha")
     dostal("/obrazek/77")
-    najdi("Smazat rozhovor")
+    najdi("Další možnosti")
     time.sleep(1)
     snimek("44-obrazek")
+    while not prislo.empty():
+        prislo.get()
+    tukni("Další možnosti")
+    najdi("Smazat rozhovor")
+    snimek("46-moznosti")
+    tukni("Připnout nahoru")
+    assert json.loads(dostal("/historie")) == {"pripni": {"id": 6, "ano": True}}
+    tukni("Další možnosti")
+    najdi("Odepnout")
+    tukni("Přejmenovat")
+    najdi("Přejmenovat rozhovor")
+    time.sleep(1.5)
+    snimek("47-prejmenovat")
+    adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *["KEYCODE_DEL"] * 40)
+    dopis("Hroch na prani")
+    tukni("Uložit")
+    assert json.loads(dostal("/historie")) == {"prejmenuj": {"id": 6, "nazev": "Hroch na prani"}}
+    tukni("Zpět")
+    najdi("Připnuté")
+    najdi("Hroch na prani")
+    snimek("48-pripnute")
+    print("OK připnutí a přejmenování")
+    # Přechod mezi telefonem a počítačem, tady i tam.
+    tukni("Pokračovat na počítači")
+    assert json.loads(dostal("/historie")) == {"predej": {}}
+    najdi("Pokračujeme u počítače.")
+    misto["ziva"] = 5
+    tukni("Nabídka a rozhovory")
+    snimek("49-prevzit")
+    tukni("Převzít rozhovor z počítače")
+    assert json.loads(dostal("/historie")) == {"navaz": 5}
+    najdi("dva kroky")
+    print("OK přechod na počítač a zpět")
+    tukni("Nabídka a rozhovory")
+    tukni("Hroch na prani")
+    tukni("Další možnosti")
     tukni("Smazat rozhovor")
     najdi("Vrátit to nejde")
     snimek("45-smazat")
@@ -1084,7 +1144,7 @@ def drivejsi():
     adb("shell", "input", "tap", str((a + c) // 2), str((b + d) // 2))
     pockej(lambda: 6 not in historie, 10, "smazání")
     najdi("Jak si vezmu")
-    assert not any("hrocha" in u.get("text", "") for u in okno()), "smazaný rozhovor zůstal v seznamu"
+    assert not any("Hroch" in u.get("text", "") for u in okno()), "smazaný rozhovor zůstal v seznamu"
     neumi_historii = True
     tukni("Zpět")
     tukni("Nabídka a rozhovory")

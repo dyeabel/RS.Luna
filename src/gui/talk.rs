@@ -247,6 +247,16 @@ impl App {
                 self.label(labels::pin(&self.parts.tools.db, talk, !talk.pinned));
                 ui.close();
             }
+            let live = self.past.live == Some(talk.id());
+            if live && !self.parts.phone.phones.list().is_empty() {
+                let button = ui
+                    .button("Pokračovat v telefonu")
+                    .on_hover_text("Stačí i říct „pokračuj v telefonu“.");
+                if button.clicked() {
+                    self.parts.send(Input::ToPhone);
+                    ui.close();
+                }
+            }
             if ui.button("Přejmenovat").clicked() {
                 self.past.renaming = Some((talk.id(), talk.name.clone()));
                 ui.close();

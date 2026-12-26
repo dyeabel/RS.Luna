@@ -2443,7 +2443,8 @@ impl Choice {
             "misto_na_disku" => Action::Computer(Topic::Disks),
             "otevrena_okna" => Action::Computer(Topic::Windows),
             "vybaveni_pocitace" => Action::Computer(Topic::Hardware),
-            "casovac" if guard::is_duration(heard) => {
+            // „Kolik bude za hodinu hodin“ je otázka.
+            "casovac" if guard::is_duration(heard) && !guard::asks_how_much(heard) => {
                 let unit = match self.jednotka.as_str() {
                     "s" => 1,
                     "min" => 60,
@@ -2584,6 +2585,11 @@ pub mod tests {
 
     /// Na výběr akce vrátí `choice`, na žádost o odpověď `answer`.
     pub fn fake_talker(choice: &str, answer: &str) -> u16 {
+        slow_talker(choice, answer, Duration::ZERO)
+    }
+
+    /// Jako [`fake_talker`], jen odpověď si vždycky rozmýšlí.
+    pub fn slow_talker(choice: &str, answer: &str, delay: Duration) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let written = streamed(choice);
@@ -2604,6 +2610,7 @@ pub mod tests {
                 } else if choosing.iter().any(|c| data.contains(c)) {
                     &choice
                 } else {
+                    std::thread::sleep(delay);
                     &answer
                 };
                 respond(&mut stream, body);

@@ -1,0 +1,524 @@
+//! Společná zkouška hlasem. Luna ukáže větu, uživatel ji řekne, ona ji normálně vyřídí a
+//! zapíše, co slyšela, co odpověděla a jak dlouho to trvalo.
+//!
+//! Větu, kterou má uživatel říct, sama nahlas neříká: mikrofon by ji slyšel od ní.
+
+use super::*;
+use crate::feed::Entry;
+
+/// Kam se zapisuje, co vyšlo a co ne. Leží vedle nastavení.
+const REPORT: &str = "zkouska.md";
+/// Jak dlouho se čeká, než uživatel větu řekne.
+const PATIENCE: Duration = Duration::from_secs(45);
+/// Tak dlouho musí být po odpovědi klid, než přijde další věta.
+const CALM: Duration = Duration::from_millis(1800);
+
+struct Task {
+    /// Co má uživatel říct. Víc vět jde po sobě.
+    say: &'static [&'static str],
+    /// Co přitom udělat jinak než obvykle.
+    how: &'static str,
+    /// Co musí zaznít v odpovědi, stačí jedno z nich. Prázdné: stačí jakákoli.
+    answer: &'static [&'static str],
+}
+
+const TASKS: &[Task] = &[
+    Task {
+        say: &["Luno, kolik je hodin?"],
+        how: "",
+        answer: &["je "],
+    },
+    Task {
+        say: &["Luno, kolikátého je dnes?"],
+        how: "Řekněte ji z větší dálky, třeba od dveří.",
+        answer: &["dnes je"],
+    },
+    Task {
+        say: &["Luno, jaké bude zítra počasí?"],
+        how: "",
+        answer: &["zítra", "stup"],
+    },
+    Task {
+        say: &["A pozítří?"],
+        how: "Navažte hned, bez oslovení.",
+        answer: &[
+            "pozítří",
+            "stup",
+            "pondělí",
+            "úterý",
+            "střed",
+            "čtvrt",
+            "pátek",
+            "sobot",
+            "neděl",
+        ],
+    },
+    Task {
+        say: &["Luno, kolik je sedm krát osm?"],
+        how: "Uprostřed věty se na dvě vteřiny odmlčte.",
+        answer: &["56", "padesát šest"],
+    },
+    Task {
+        say: &["Luno, otevři kalkulačku."],
+        how: "",
+        answer: &["kalkula"],
+    },
+    Task {
+        say: &["Zavři ji."],
+        how: "Zase bez oslovení.",
+        answer: &["zavř", "zavír", "kalkula"],
+    },
+    Task {
+        say: &["Luno, nastav časovač na čtyřicet minut."],
+        how: "",
+        answer: &["40", "čtyřicet"],
+    },
+    Task {
+        say: &["Luno, zruš časovač."],
+        how: "",
+        answer: &["zruš"],
+    },
+    Task {
+        say: &["Luno, kolik váží hroch?"],
+        how: "",
+        answer: &["kg", "kilogram", "tun"],
+    },
+    Task {
+        say: &["Luno, kolik obyvatel má Brno?", "Ne Brno, Ostrava."],
+        how: "Druhou větu řekněte, až na první odpoví.",
+        answer: &["ostrav"],
+    },
+    Task {
+        say: &["Luno, vyprávěj mi o Karlu Čapkovi.", "Luno, pšt."],
+        how: "Druhou větu řekněte, sotva začne vyprávět.",
+        answer: &[],
+    },
+    Task {
+        say: &["Luno, otevři editor registru.", "Ne."],
+        how: "Druhou větou odmítněte, až se zeptá.",
+        answer: &[],
+    },
+    Task {
+        say: &["Luna, what time is it?"],
+        how: "Anglicky.",
+        answer: &["it's", "it is"],
+    },
+    Task {
+        say: &["Luno, vymysli jméno pro černého kocoura."],
+        how: "Rychle a trochu ledabyle.",
+        answer: &[],
+    },
+];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Mark {
+    Good,
+    /// Přepis řeči zapsal něco jiného.
+    Misheard,
+    /// Slyšela dobře, ale odpověděla jinak.
+    Odd,
+    /// Oslovení ani větu nezachytila.
+    Silent,
+    Skipped,
+    /// Řekl to uživatel.
+    Wrong,
+}
+
+impl Mark {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Good => "v pořádku",
+            Self::Misheard => "přeslech",
+            Self::Odd => "jiná odpověď",
+            Self::Silent => "neslyšela jsem",
+            Self::Skipped => "přeskočeno",
+            Self::Wrong => "podle vás špatně",
+        }
+    }
+}
+
+struct Outcome {
+    task: usize,
+    mark: Mark,
+    heard: Vec<String>,
+    answered: String,
+    seconds: Option<f32>,
+}
+
+/// Rozdělaná zkouška.
+pub(super) struct Trial {
+    at: usize,
+    done: Vec<Outcome>,
+    heard: Vec<String>,
+    /// Od kterého záznamu v okně běží tahle věta.
+    mark: usize,
+    /// Kdy zazněla poslední věta a za jak dlouho přišla první odpověď.
+    said_at: Option<Instant>,
+    seconds: Option<f32>,
+    asked_at: Instant,
+    calm_since: Option<Instant>,
+}
+
+#[derive(Debug, PartialEq)]
+enum Control {
+    Next,
+    Again,
+    Wrong,
+    End,
+}
+
+fn control(text: &str) -> Option<Control> {
+    let said = wake::addressed(text).unwrap_or_else(|| text.to_string());
+    Some(match normalize(&said).join(" ").as_str() {
+        "dal" | "dalsi" | "dalsi veta" | "preskoc" | "preskoc to" => Control::Next,
+        "znovu" | "jeste jednou" | "zopakuj" | "zopakuj to" => Control::Again,
+        "spatne" | "to bilo spatne" | "to je spatne" => Control::Wrong,
+        "konec zkouski" | "ukonci zkousku" | "zastav zkousku" | "konec" => Control::End,
+        _ => return None,
+    })
+}
+
+/// „Začni zkoušku“, „pojďme na společnou zkoušku“.
+pub(super) fn wanted(text: &str) -> bool {
+    let words = normalize(text);
+    let has = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
+    const TRIAL: &[&str] = &["zkousku", "zkouska", "zkouseni"];
+    const GO: &[&str] = &[
+        "zacni",
+        "zacneme",
+        "zacnem",
+        "zacit",
+        "spust",
+        "spustme",
+        "pojd",
+        "pojdme",
+        "udelej",
+        "udelejme",
+        "spolecnou",
+        "spolecna",
+    ];
+    const SMALL: &[&str] = &[
+        "luno", "luna", "prosim", "te", "tu", "na", "se", "mnou", "hlasem", "hlasu", "naostro",
+        "ted", "tak", "me", "hlasovou", "hlasova",
+    ];
+    has(TRIAL)
+        && has(GO)
+        && words
+            .iter()
+            .all(|w| [TRIAL, GO, SMALL].iter().any(|l| l.contains(&w.as_str())))
+}
+
+/// Rozumí si přepis se zadáním? Na velikosti písmen, znaménkách ani oslovení nezáleží.
+fn is_same(said: &str, heard: &str) -> bool {
+    let bare = |text: &str| {
+        let text = wake::addressed(text).unwrap_or_else(|| text.to_string());
+        normalize(&text).concat()
+    };
+    bare(said) == bare(heard)
+}
+
+fn judge(task: &Task, heard: &[String], answered: &str, failed: bool) -> Mark {
+    if heard.is_empty() {
+        return Mark::Silent;
+    }
+    let same = heard.len() >= task.say.len()
+        && task.say.iter().all(|s| heard.iter().any(|h| is_same(s, h)));
+    let low = answered.to_lowercase();
+    let fits = !failed && (task.answer.is_empty() || task.answer.iter().any(|a| low.contains(a)));
+    match (same, fits) {
+        (true, true) => Mark::Good,
+        (false, _) => Mark::Misheard,
+        (true, false) => Mark::Odd,
+    }
+}
+
+/// Zápis pro toho, kdo bude chyby opravovat.
+fn report(done: &[Outcome], when: &str) -> String {
+    let good = done.iter().filter(|o| o.mark == Mark::Good).count();
+    let mut all = format!(
+        "# Společná zkouška {when}\n\nV pořádku {good} z {}.\n",
+        done.len()
+    );
+    for o in done {
+        let said = TASKS[o.task].say.join(" / ");
+        all += &format!("\n## {}. {said} – {}\n\n", o.task + 1, o.mark.name());
+        if !o.heard.is_empty() {
+            all += &format!("- slyšela: {}\n", o.heard.join(" / "));
+        }
+        if !o.answered.is_empty() {
+            all += &format!("- odpověděla: {}\n", o.answered.replace('\n', " "));
+        }
+        if let Some(s) = o.seconds {
+            all += &format!("- první slovo za {}\n", crate::pace::seconds(s));
+        }
+    }
+    all
+}
+
+impl Assistant {
+    /// Věta během zkoušky. `true`: byla o zkoušce samotné a dál se nevyřizuje.
+    pub(super) async fn trial_hears(&mut self, text: &str) -> bool {
+        if self.trial.is_none() {
+            if !wanted(text) {
+                return false;
+            }
+            self.start_trial().await;
+            return true;
+        }
+        match control(text) {
+            // „Dál“ po odpovědi jen nečeká na klid, nic se nepřeskakuje.
+            Some(Control::Next) => {
+                let skipped = self.trial.as_ref().is_some_and(|t| t.heard.is_empty());
+                self.close_task(skipped.then_some(Mark::Skipped)).await;
+            }
+            Some(Control::Again) => {
+                // Po odpovědi už běží další věta, vrací se k té minulé.
+                if let Some(trial) = &mut self.trial
+                    && trial.heard.is_empty()
+                    && trial.done.pop().is_some()
+                {
+                    trial.at -= 1;
+                }
+                self.next_task().await;
+            }
+            Some(Control::Wrong) => {
+                let trial = self.trial.as_mut().expect("zkouška běží");
+                if !trial.heard.is_empty() {
+                    self.close_task(Some(Mark::Wrong)).await;
+                } else if let Some(last) = trial.done.last_mut() {
+                    last.mark = Mark::Wrong;
+                    self.next_task().await;
+                }
+            }
+            Some(Control::End) => self.end_trial().await,
+            None => {
+                let trial = self.trial.as_mut().expect("zkouška běží");
+                trial.heard.push(text.trim().to_string());
+                trial.said_at = Some(Instant::now());
+                trial.calm_since = None;
+                return false;
+            }
+        }
+        true
+    }
+
+    async fn start_trial(&mut self) {
+        // Vlastní rozhovor, aby se zkouška nepletla do toho, o čem byla řeč.
+        self.begin_again().await;
+        self.feed.clear();
+        if let Some(show) = &self.show_window {
+            show();
+        }
+        self.trial = Some(Trial {
+            at: 0,
+            done: Vec::new(),
+            heard: Vec::new(),
+            mark: 0,
+            said_at: None,
+            seconds: None,
+            asked_at: Instant::now(),
+            calm_since: None,
+        });
+        self.tell(
+            "Začínáme. Větu vždycky najdete v okně, řekněte ji nahlas. Pomůže i dál, znovu, \
+             to bylo špatně nebo konec zkoušky.",
+        );
+        self.next_task().await;
+    }
+
+    /// Slovo o zkoušce. Do rozhovoru ani do paměti nepatří.
+    fn tell(&self, text: &str) {
+        println!("Luna: {text}");
+        self.feed.answer(text, false, false);
+        self.speak_here(text);
+    }
+
+    /// Ukáže další větu, nebo zkoušku uzavře.
+    async fn next_task(&mut self) {
+        self.make_way().await;
+        let Some(trial) = &mut self.trial else { return };
+        let Some(task) = TASKS.get(trial.at) else {
+            return self.end_trial().await;
+        };
+        let count = TASKS.len();
+        let shown = format!(
+            "{} z {count}: {}{}",
+            trial.at + 1,
+            task.say
+                .iter()
+                .map(|s| format!("„{s}“"))
+                .collect::<Vec<_>>()
+                .join(" a potom "),
+            if task.how.is_empty() {
+                String::new()
+            } else {
+                format!("\n{}", task.how)
+            }
+        );
+        trial.heard.clear();
+        trial.said_at = None;
+        trial.seconds = None;
+        trial.calm_since = None;
+        trial.asked_at = Instant::now();
+        let aloud = format!("Věta {}. {}", trial.at + 1, task.how);
+        println!("Zkouška {shown}");
+        // Poznámku by okno na začátku schovalo pod uvítání.
+        self.feed.answer(&shown, false, false);
+        self.speak_here(aloud.trim());
+        self.hud
+            .set(State::Done, &format!("Řekněte {}", task.say[0]));
+        if let Some(trial) = &mut self.trial {
+            trial.mark = self.feed.mark();
+        }
+    }
+
+    async fn close_task(&mut self, mark: Option<Mark>) {
+        let Some(trial) = &mut self.trial else { return };
+        let new: Vec<Entry> = self.feed.since(trial.mark);
+        let failed = new.iter().any(|e| e.kind == Kind::Problem);
+        let answers = new
+            .iter()
+            .filter(|e| matches!(e.kind, Kind::Luna | Kind::Problem));
+        let answered = answers
+            .map(|e| e.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let heard = std::mem::take(&mut trial.heard);
+        trial.done.push(Outcome {
+            task: trial.at,
+            mark: mark.unwrap_or_else(|| judge(&TASKS[trial.at], &heard, &answered, failed)),
+            heard,
+            answered,
+            seconds: trial.seconds,
+        });
+        trial.at += 1;
+        self.next_task().await;
+    }
+
+    /// Hlídá, jestli je věta vyřízená, nebo jestli ji Luna vůbec zaslechla.
+    pub(super) async fn watch_trial(&mut self) {
+        let Some(trial) = &self.trial else { return };
+        let speaking = self.speaker.as_ref().is_some_and(Speaker::is_busy);
+        let busy = self.turn.is_some()
+            || self.waiting.is_some()
+            || !self.asides.is_empty()
+            || self.ear.is_user_talking()
+            || matches!(self.hud.state(), State::Listening | State::Working)
+            || speaking;
+        let answered = trial
+            .said_at
+            .filter(|_| trial.seconds.is_none())
+            .filter(|_| {
+                let new = self.feed.since(trial.mark);
+                new.iter().any(|e| e.kind == Kind::Luna)
+            });
+        let wants = TASKS[trial.at].say.len();
+        let trial = self.trial.as_mut().expect("zkouška běží");
+        if let Some(said) = answered {
+            trial.seconds = Some(said.elapsed().as_secs_f32());
+        }
+        if busy {
+            trial.calm_since = None;
+            if speaking && trial.heard.is_empty() {
+                trial.asked_at = Instant::now();
+            }
+            return;
+        }
+        let calm = trial.calm_since.get_or_insert_with(Instant::now).elapsed();
+        let whole = trial.heard.len() >= wants;
+        if whole && calm > CALM
+            || !trial.heard.is_empty() && calm > PATIENCE / 3
+            || trial.heard.is_empty() && trial.asked_at.elapsed() > PATIENCE
+        {
+            self.close_task(None).await;
+        }
+    }
+
+    pub(super) async fn end_trial(&mut self) {
+        let Some(trial) = self.trial.take() else {
+            return;
+        };
+        self.make_way().await;
+        let good = trial.done.iter().filter(|o| o.mark == Mark::Good).count();
+        let now = Now::local();
+        let text = report(
+            &trial.done,
+            &format!("{} {}", now.day_and_month(), now.time()),
+        );
+        // V anonymním režimu se nezapisuje nic.
+        let path = self.store.path().filter(|_| !self.store.is_anonymous());
+        let path = path.map(|p| p.with_file_name(REPORT));
+        let kept = path.is_some_and(|p| match std::fs::write(&p, &text) {
+            Ok(()) => true,
+            Err(e) => {
+                self.fail(&format!("zápis zkoušky: {e}"));
+                false
+            }
+        });
+        let bad = trial.done.iter().filter(|o| o.mark != Mark::Good);
+        for o in bad {
+            let said = TASKS[o.task].say.join(" / ");
+            let heard = o.heard.join(" / ");
+            let heard = if heard.is_empty() { "nic" } else { &heard };
+            let line = format!("{said}\n{}, slyšela jsem: {heard}", o.mark.name());
+            self.feed.answer(&line, false, false);
+        }
+        let mut last = format!("Konec zkoušky. V pořádku {good} z {}.", trial.done.len());
+        if kept {
+            last += " Zápis jsem uložila.";
+        }
+        self.tell(&last);
+        self.hud.set(State::Done, &last);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trial_starts_only_when_asked() {
+        for text in [
+            "Luno, začni zkoušku",
+            "Pojďme na společnou zkoušku",
+            "spusť zkoušku hlasem",
+        ] {
+            assert!(wanted(text), "{text}");
+        }
+        for text in [
+            "Zítra mám zkoušku",
+            "Připomeň mi zkoušku v pátek",
+            "Udělej ze mě zkoušku z chemie",
+        ] {
+            assert!(!wanted(text), "{text}");
+        }
+        assert_eq!(control("Luno, dál."), Some(Control::Next));
+        assert_eq!(control("To bylo špatně."), Some(Control::Wrong));
+        assert_eq!(control("Zavři ji."), None);
+    }
+
+    #[test]
+    fn mistakes_are_told_apart() {
+        let task = &TASKS[0];
+        let heard = |t: &str| vec![t.to_string()];
+        assert_eq!(
+            judge(task, &heard("Luno, kolik je hodin?"), "Je 9:15.", false),
+            Mark::Good
+        );
+        assert_eq!(
+            judge(task, &heard("kolik je hodin"), "Je 9:15.", false),
+            Mark::Good
+        );
+        assert_eq!(
+            judge(task, &heard("Kolik je hodím"), "Je 9:15.", false),
+            Mark::Misheard
+        );
+        assert_eq!(
+            judge(task, &heard("kolik je hodin"), "Nevím.", false),
+            Mark::Odd
+        );
+        assert_eq!(judge(task, &[], "", false), Mark::Silent);
+        // Zkouška sama nic nerozbije: každá věta má co hodnotit.
+        assert!(TASKS.iter().all(|t| !t.say.is_empty()));
+    }
+}

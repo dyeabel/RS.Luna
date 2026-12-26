@@ -113,6 +113,8 @@ pub enum Order {
     NewTalk,
     /// Navázat na rozhovor z historie.
     Resume(i64),
+    /// Pokračovat u počítače.
+    ToComputer,
 }
 
 /// Čísla zpráv rostou i přes restart Luny, telefon podle nich pozná, co už má.
@@ -143,6 +145,10 @@ struct Wire {
     shows_pictures: AtomicBool,
     pictures: Mutex<VecDeque<(u64, Arc<Vec<u8>>)>>,
     works: Mutex<Value>,
+    /// Vede se teď rozhovor odsud?
+    here: AtomicBool,
+    /// Kdy se telefon naposledy ozval.
+    heard_at: Mutex<Option<Instant>>,
 }
 
 /// Spojení s jedním telefonem. Zprávy počkají, i když zrovna není v dosahu.
@@ -168,12 +174,27 @@ impl Line {
             shows_pictures: AtomicBool::new(false),
             pictures: Mutex::default(),
             works: Mutex::new(works_message(&[])),
+            here: AtomicBool::new(false),
+            heard_at: Mutex::default(),
         }))
     }
 
     #[cfg(test)]
     pub fn set_opens_here(&self) {
         self.0.opens_here.store(true, Ordering::Relaxed);
+    }
+
+    /// Má telefon Lunu právě otevřenou?
+    pub fn is_connected(&self) -> bool {
+        self.0.events.receiver_count() > 0
+    }
+
+    pub fn set_here(&self, here: bool) {
+        self.0.here.store(here, Ordering::Relaxed);
+    }
+
+    fn is_here(&self) -> bool {
+        self.0.here.load(Ordering::Relaxed)
     }
 
     pub fn opens_here(&self) -> bool {
@@ -550,6 +571,23 @@ impl Phones {
         able.map(|l| l.picture(what, data)).count() > 0
     }
 
+    /// Telefon, do kterého má rozhovor přejít: ten s otevřenou aplikací, jinak poslední použitý.
+    pub fn nearest(&self) -> Option<Line> {
+        let lines = self.list().into_iter().map(|(id, _)| self.line(&id));
+        lines.max_by_key(|l| (l.is_connected(), *l.0.heard_at.lock().unwrap()))
+    }
+
+    #[cfg(test)]
+    pub fn add(&self, line: &Line) {
+        let id = line.0.device.clone();
+        self.0.known.lock().unwrap().push(Device {
+            id: id.clone(),
+            jmeno: id.clone(),
+            klic: String::new(),
+        });
+        self.0.lines.lock().unwrap().insert(id, line.clone());
+    }
+
     pub fn notice(&self, text: &str) {
         for (id, _) in self.list() {
             self.line(&id).notice(text);
@@ -627,7 +665,9 @@ impl Phones {
             let known = self.0.known.lock().unwrap();
             known.iter().find(|d| d.klic == digest)?.id.clone()
         };
-        Some(self.line(&id))
+        let line = self.line(&id);
+        *line.0.heard_at.lock().unwrap() = Some(Instant::now());
+        Some(line)
     }
 }
 

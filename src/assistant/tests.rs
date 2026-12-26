@@ -689,6 +689,27 @@ async fn local_model_acts_without_claude() {
     s.end().await;
 }
 
+/// Model větu bere jako práci v okně, pravidlo ho ale předběhne.
+#[tokio::test]
+async fn loudness_does_not_wait_for_the_model() {
+    let s = start_with("hlasitost-pravidlo", Some(r#"{"akce":"claude"}"#));
+    for (text, done) in [
+        ("Vypni mi ten zvuk, prosím.", "volume Mute"),
+        ("Ztlum to úplně", "volume Mute"),
+        ("Zruš ztlumení", "volume Unmute"),
+        ("Trochu to ztiš", "volume Down"),
+    ] {
+        s.fake.0.lock().unwrap().clear();
+        s.say(text);
+        s.wait_for(State::Done).await;
+        assert_eq!(*s.fake.0.lock().unwrap(), [done], "{text}");
+        s.say("stačí");
+        s.wait_for(State::Idle).await;
+    }
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
 #[tokio::test]
 async fn claude_gets_what_the_local_model_cannot_do() {
     for (name, model, text) in [

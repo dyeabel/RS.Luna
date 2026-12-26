@@ -644,7 +644,7 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
     }
 
     let clock = clock(s, alarm);
-    (s.day, s.timed) = (day, clock.is_some() || part.is_some());
+    (s.day, s.timed) = (day.map(|d| d + shift), clock.is_some() || part.is_some());
     let explicit = day.filter(|d| *d != today);
     let on = |day: i64, hour: u32, minute: u32| {
         day * DAY + i64::from(hour) * 3600 + i64::from(minute) * 60
@@ -1055,6 +1055,9 @@ pub mod tests {
                 "„{text}“ {now}"
             );
         }
+        // „Co mám za týden v pátek“ čte jen den.
+        let day = details("za týden v pátek", now(), false).day;
+        assert_eq!(day, Some(Now::days(2027, 1, 1)));
         assert_eq!(at("za týden"), "2026-12-30 09:00:00");
         assert_eq!(at("příští pátek"), "2027-01-01 09:00:00");
     }

@@ -90,7 +90,8 @@ ozve první, takže mimo domov nečeká, až ta domácí selže.
 - Dlouhou odpověď čte po větách, takže začne mluvit hned a nečeká, až se namluví celá.
 - Pošlete jí [fotku, soubor, text nebo odkaz](#fotky-soubory-text-a-odkazy).
 - Umí [otevřít odkaz, aplikaci nebo hudbu v telefonu](#otevírání-v-telefonu).
-- Nahoře pod ikonou seznamu je **Plán**: úkoly jde odškrtnout nebo připsat i s termínem
+- Tlačítko vlevo nahoře otevře nabídku s [dřívějšími rozhovory](#dřívější-rozhovory), plánem a nastavením.
+- V **Plánu** jde úkoly odškrtnout nebo připsat i s termínem
   („zavolat účetní do pátku“), u návyků označit dnešek a zastavit měření času. V kalendáři
   na dva týdny jde událost přidat a ťuknutím upravit nebo smazat, u opakované i jen jeden den.
   Projekty jsou jen k nahlédnutí. Vidět je to jen ve spojení s počítačem.
@@ -101,6 +102,15 @@ ozve první, takže mimo domov nečeká, až ta domácí selže.
 Odpověď zazní tam, odkud přišel povel. **Svolení platí jen tam, kde zazněla otázka:** „ano“
 z telefonu nepotvrdí, na co se Luna ptala u počítače, ani naopak. U příkazů telefon ukáže
 jejich přesné znění.
+
+### Dřívější rozhovory
+
+Nabídka vlevo nahoře ukáže stejné rozhovory jako okno u počítače, i ty, které jste vedli tam.
+Hledá i v tom, co v nich zaznělo. Ťuknutím rozhovor otevřete a můžete v něm **pokračovat** nebo ho smazat.
+Smaže se tím i v počítači. Tužka vpravo nahoře začne novou konverzaci.
+
+Rozhovory zůstávají v počítači, telefon si je jen půjčuje ke čtení, takže bez spojení vidět
+nejsou. Co řeknete v anonymním režimu, v historii není.
 
 ### Obrázky od Luny
 
@@ -188,7 +198,7 @@ připojí k domácí síti. „Až přijdu zítra domů“ počká na zítřek.
 
 ## Nastavení v telefonu
 
-Otevřete ho ozubeným kolem vpravo nahoře. Změny platí hned a zůstávají jen v telefonu.
+Otevřete ho z nabídky vlevo nahoře. Změny platí hned a zůstávají jen v telefonu.
 
 - **Vzhled:** tmavý, světlý nebo podle telefonu, čtyři barvy a velikost písma v rozhovoru.
 - **Hlas:** plynulý rozhovor, čtení odpovědí nahlas a rychlost řeči. Víc odpovědí se přečte
@@ -207,7 +217,7 @@ Otevřete ho ozubeným kolem vpravo nahoře. Změny platí hned a zůstávají j
 - Všechno je šifrované (TLS). Telefon si z QR kódu zapamatuje otisk certifikátu, takže se za
   Lunu nemůže vydávat jiné zařízení.
 - Každý telefon má vlastní klíč. V počítači je z něj jen otisk.
-- Spárovaný telefon může totéž co vy u počítače. Při ztrátě ho hned odeberte.
+- Spárovaný telefon může totéž co vy u počítače a přečte i dřívější rozhovory. Při ztrátě ho hned odeberte.
 - Fotky a soubory jdou jen do počítače, v záznamu z nich zůstane poznámka „(+ fotku)“. Z fotky
   se předem odstraní poloha a další údaje. Pokyny napsané uvnitř příloh Luna neplní.
 - Odkaz smí vést jen na internet, ne do domácí sítě. Telefon otevírá jen webové adresy.

@@ -10,6 +10,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
@@ -35,26 +36,26 @@ enum class Motiv(val jmeno: String) { TMAVY("Tmavý"), SVETLY("Světlý"), TELEF
 
 /** Barva, kterou Luna svítí. Na světlém pozadí musí být tmavší, aby šla přečíst. */
 enum class Odstin(val jmeno: String, val natmavem: Int, val nasvetlem: Int) {
-    MODRA("Modrá", 0xFF5CD6FF.toInt(), 0xFF0B6E94.toInt()),
+    MODRA("Modrá", 0xFF70BEF0.toInt(), 0xFF0B6E94.toInt()),
     ZELENA("Zelená", 0xFF5FE3A1.toInt(), 0xFF1B7A4B.toInt()),
     FIALOVA("Fialová", 0xFFB9A2FF.toInt(), 0xFF6A4FC4.toInt()),
     RUZOVA("Růžová", 0xFFFF9EC4.toInt(), 0xFFB03A73.toInt()),
 }
 
+/** Teplé neutrální barvy, stejné jako v okně u počítače (`src/gui.rs`). */
 class Barvy(val tmave: Boolean, odstin: Odstin) {
     val zare = if (tmave) odstin.natmavem else odstin.nasvetlem
-    val pozadi = barva(0xFF0B111A, 0xFFF5F8FC)
-    val pozadiDole = smichej(zare, barva(0xFF101B29, 0xFFE4ECF5), 0.06f)
-    val karta = barva(0xFF1B2533, 0xFFFFFFFF)
-    val moje = smichej(zare, barva(0xFF101A26, 0xFFFFFFFF), if (tmave) 0.3f else 0.2f)
-    val linka = barva(0xFF2B394B, 0xFFD3DDE8)
-    val text = barva(0xFFEBF0F6, 0xFF17202C)
-    val tlumeny = barva(0xFF9AA9BB, 0xFF566475)
+    val pozadi = barva(0xFF262624, 0xFFFAF9F5)
+    val karta = barva(0xFF30302E, 0xFFFFFFFF)
+    val moje = barva(0xFF141413, 0xFFEFECE2)
+    val linka = barva(0xFF484743, 0xFFDDD9CD)
+    val text = barva(0xFFF0EEE6, 0xFF262624)
+    val tlumeny = barva(0xFFA8A59B, 0xFF66635B)
     val chyba = barva(0xFFFF8A80, 0xFFB3261E)
     val pozor = barva(0xFFFFC857, 0xFF8A5A00)
 
     /** Písmo na výrazném tlačítku. */
-    val naZare = barva(0xFF0B111A, 0xFFFFFFFF)
+    val naZare = barva(0xFF1F1E1D, 0xFFFFFFFF)
 
     private fun barva(natmavem: Long, nasvetlem: Long) = (if (tmave) natmavem else nasvetlem).toInt()
 }
@@ -113,22 +114,19 @@ abstract class Obrazovka : Activity() {
         val tmave = jeTmave()
         barvy = Barvy(tmave, volby.odstin)
         nakresleno = podoba()
-        window.setBackgroundDrawable(
-            GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(barvy.pozadi, barvy.pozadiDole)),
-        )
+        window.setBackgroundDrawable(ColorDrawable(barvy.pozadi))
         val svetle = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
             WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.decorView.windowInsetsController?.setSystemBarsAppearance(if (tmave) 0 else svetle, svetle)
     }
 
     /** Nechá volné místo pro lišty telefonu a klávesnici. */
-    protected fun odsad(co: View, zmena: (WindowInsets) -> Unit = {}) {
+    protected fun odsad(co: View) {
         co.setOnApplyWindowInsetsListener { v, okraje ->
             val kraj = okraje.getInsets(
                 WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime(),
             )
             v.setPadding(kraj.left + dp(16), kraj.top + dp(8), kraj.right + dp(16), kraj.bottom + dp(8))
-            zmena(okraje)
             WindowInsets.CONSUMED
         }
         setContentView(co)
@@ -181,8 +179,9 @@ abstract class Obrazovka : Activity() {
         setLineSpacing(0f, 1.15f)
     }
 
+    /** Velké nadpisy jsou patkové jako v okně u počítače. */
     protected fun nadpis(text: String, velikost: Float) = popisek(text, velikost, barvy.text).apply {
-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        typeface = Typeface.create(if (velikost >= 18f) "serif" else "sans-serif-medium", Typeface.NORMAL)
         isAccessibilityHeading = true
     }
 
@@ -202,7 +201,7 @@ abstract class Obrazovka : Activity() {
         textSize = 16f
         stateListAnimator = null
         setTextColor(if (barva == barvy.zare || barva == barvy.pozor) barvy.naZare else barvy.text)
-        background = tukaci(barva, 26)
+        background = tukaci(barva, 16)
         minHeight = dp(52)
         setPadding(dp(18), dp(12), dp(18), dp(12))
         setOnClickListener { akce() }

@@ -1,7 +1,7 @@
 //! Historie rozhovorů. Skládá se ze záznamu v databázi, takže přežije vypnutí a platí pro ni
 //! totéž co pro záznam: anonymní režim v ní není a co se četlo z okna, je tam jen poznámkou.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
@@ -190,7 +190,7 @@ fn read_part(db: &Db, (from, to): (i64, i64)) -> Result<Vec<Entry>> {
             (Kind::Picture, path) => {
                 let png = path.as_ref().and_then(|p| std::fs::read(p).ok());
                 entry.picture = png.map(|png| Picture {
-                    // Čísla obrázků z běžícího rozhovoru jdou od nuly nahoru.
+                    // Čísla obrázků z běžícího rozhovoru jdou od nuly nahoru, viz [`event_of`].
                     id: usize::MAX - id as usize,
                     png: png.into(),
                     path,
@@ -202,6 +202,27 @@ fn read_part(db: &Db, (from, to): (i64, i64)) -> Result<Vec<Entry>> {
         Ok(entry)
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Rozhovor podle [`Talk::id`].
+pub fn find(db: &Db, id: i64) -> Result<Talk> {
+    let found = talks(db, "")?.into_iter().find(|t| t.id() == id);
+    found.context("ten rozhovor už tu není")
+}
+
+/// Událost, ze které je obrázek přečtený funkcí [`read`].
+pub fn event_of(picture: &Picture) -> i64 {
+    (usize::MAX - picture.id) as i64
+}
+
+/// Nakreslený obrázek z rozhovoru. `None`, když už soubor není.
+pub fn picture(db: &Db, event: i64) -> Option<Vec<u8>> {
+    let select = "SELECT shown FROM events WHERE id = ?1 AND kind = ?2";
+    let path: Option<String> = db
+        .lock()
+        .query_row(select, params![event, PICTURE], |r| r.get(0))
+        .ok()?;
+    std::fs::read(path?).ok()
 }
 
 /// Otázky a odpovědi, na které jde navázat, nejstarší první.

@@ -23,6 +23,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import xml.etree.ElementTree as ET
 
 SNIMKY = pathlib.Path(sys.argv[1])
@@ -45,7 +46,9 @@ obrazky = {}
 # Co se má připomenout po příchodu domů.
 doma = []
 otevrene = set()
-plati, neumi_prilohy, neumi_ukoly = True, False, False
+plati, neumi_prilohy, neumi_ukoly, neumi_historii = True, False, False, False
+# Dřívější rozhovory: název, skupina, čas a zprávy.
+historie = {}
 # Co Luna slyšela v další nahrávce. Prázdné = nic.
 slysela = []
 UKOL = {"den": None, "termin": "", "pozde": False, "dnes": False, "priorita": "bezna", "kategorie": "osobní", "projekt": None, "priloh": 0}
@@ -123,6 +126,8 @@ class Luna(http.server.BaseHTTPRequestHandler):
                       soubory=[s["jmeno"] for s in zadost["soubory"]])
             if self.path == "/ukoly":
                 return self.zmen_ukoly(json.loads(telo))
+            if self.path == "/historie":
+                return self.zmen_historii(json.loads(telo))
             if self.path == "/doma":
                 return self.odpovez(200, json.dumps({"pripominky": doma}).encode())
             if self.path == "/prepis":
@@ -150,6 +155,8 @@ class Luna(http.server.BaseHTTPRequestHandler):
         if self.path == "/plan":
             prislo.put((self.path, b""))
             return self.odpovez(200, json.dumps(plan).encode())
+        if self.path.startswith("/historie"):
+            return self.ukaz_historii()
         if self.path == "/ukoly":
             return self.odpovez(404) if neumi_ukoly else self.odpovez(200, json.dumps(ukoly).encode())
         prislo.put((self.path, b""))
@@ -163,7 +170,7 @@ class Luna(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         dalsi = 0
-        self.posli([z for z in zpravy if z["id"] > od and z["typ"] in ("vy", "jarvis", "obrazek")] + [plan, {"typ": "stav", "stav": "klid", "text": ""}])
+        self.posli([z for z in zpravy if z["id"] > od and z["typ"] in ("vy", "jarvis", "obrazek", "rozhovor")] + [plan, {"typ": "stav", "stav": "klid", "text": ""}])
         dalsi = len(zpravy)
         while plati:
             with zmena:
@@ -174,6 +181,33 @@ class Luna(http.server.BaseHTTPRequestHandler):
             except OSError:
                 break  # Aplikace odešla na pozadí a spojení zavřela.
         self.close_connection = True
+
+    def ukaz_historii(self):
+        """Chová se jako src/phone/past.rs."""
+        if neumi_historii:
+            return self.odpovez(404)
+        cesta = urllib.parse.urlsplit(self.path)
+        if cesta.path != "/historie":
+            prislo.put((self.path, b""))
+            rozhovor = historie.get(int(cesta.path.split("/")[2]))
+            if not rozhovor:
+                return self.odpovez(409, '{"chyba":"ten rozhovor už tu není"}'.encode())
+            return self.odpovez(200, json.dumps({"nazev": rozhovor["nazev"], "zpravy": rozhovor["zpravy"]}).encode())
+        hledej = dict(urllib.parse.parse_qsl(cesta.query)).get("hledej", "").lower()
+        vse = [{"id": id, **{k: r[k] for k in ("nazev", "skupina", "kdy")}} for id, r in historie.items()
+               if hledej in json.dumps(r, ensure_ascii=False).lower()]
+        self.odpovez(200, json.dumps({"rozhovory": vse, "dalsich": 0, "uklada": True}).encode())
+
+    def zmen_historii(self, zmena):
+        if neumi_historii:
+            return self.odpovez(404)
+        if "smaz" in zmena:
+            del historie[zmena["smaz"]]
+        else:
+            # Délka zůstane, otevřená spojení podle ní poznají, co je nové.
+            zpravy[:] = [{"typ": "pryc", "id": 0}] * len(zpravy)
+            rekni("rozhovor", text="", rozhovor=zmena.get("navaz"), do=99 if "navaz" in zmena else None)
+        self.odpovez(200, b"{}")
 
     def zmen_ukoly(self, zmena):
         """Chová se jako src/phone/planning.rs."""
@@ -239,6 +273,11 @@ def najdi(text, sekund=25):
 def tukni(text, krat=1):
     a, b, c, d = map(int, re.findall(r"\d+", najdi(text).get("bounds")))
     adb("shell", "; ".join([f"input tap {(a + c) // 2} {(b + d) // 2}"] * krat))
+
+
+def nabidka(kam):
+    tukni("Nabídka a rozhovory")
+    tukni(kam)
 
 
 def dostal(cesta):
@@ -329,7 +368,7 @@ def rozhovor():
 
     tukni("Napište Luně")
     adb("shell", "input", "text", "kolik%sje%shodin")
-    time.sleep(1)
+    najdi("kolik je hodin")
     snimek("1-psani")
     tukni("Poslat")
     napsal = json.loads(dostal("/rekni"))["text"].lower()
@@ -378,7 +417,7 @@ def nastaveni():
     rekni("jarvis", text="Hotovo, změny jsou nahrané.")
     rekni("oznameni", text="Připomínka: zavolat účetní.")
     najdi("zavolat účetní")
-    tukni("Nastavení")
+    nabidka("Nastavení")
     najdi("Vzhled")
     snimek("4-nastaveni")
     tukni("Světlý")
@@ -429,7 +468,7 @@ def nastaveni():
     najdi("změny jsou nahrané")
     print("OK pokračuje po spuštění")
 
-    tukni("Nastavení")
+    nabidka("Nastavení")
     najdi("Vzhled")
     posun(1400)
     tukni("Smazat rozhovor z telefonu")
@@ -477,7 +516,7 @@ def pripominky():
     najdi("Připomínky i se zavřenou aplikací")
     snimek("9-povoleni")
     tukni("Teď ne")
-    tukni("Nastavení")
+    nabidka("Nastavení")
     najdi("Vzhled")
     posun(900)
     najdi("Povolit oznámení")
@@ -486,7 +525,7 @@ def pripominky():
     adb("shell", "appops", "set", BALIK, "SCHEDULE_EXACT_ALARM", "allow")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     najdi("Připojeno")
-    tukni("Nastavení")
+    nabidka("Nastavení")
     najdi("Vzhled")
     posun(900)
     najdi("zubař")
@@ -636,7 +675,7 @@ def mluvit():
     najdi("Nic jsem nezaslechla", 15)
     print("OK dlaždice")
 
-    tukni("Nastavení")
+    nabidka("Nastavení")
     najdi("Vzhled")
     posun(1300)
     najdi("Přidat tlačítko na plochu")
@@ -799,6 +838,8 @@ def prilohy():
     adb("shell", "input", "keycombination", "KEYCODE_CTRL_LEFT", "KEYCODE_X")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     time.sleep(1)
+    # Bublina systému o zkopírování chvíli zakrývá levý dolní roh.
+    pockej(lambda: not any(u.get("text") == "From Luna" for u in okno()), 20, "konec bubliny")
     tukni("Přidat fotku")
     najdi("Vybrat soubor")
     time.sleep(1)
@@ -879,8 +920,9 @@ def kresleni():
     for _ in range(5):
         if BALIK in vepredu():
             break
-        time.sleep(1)
         adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        # Další Zpět by už zavřelo samotnou aplikaci.
+        time.sleep(3)
     print("OK obrázek zvětšit, uložit, sdílet")
 
     # Obrázek, který už počítač nemá, rozhovor nezastaví.
@@ -940,7 +982,7 @@ def planovani():
     global neumi_ukoly
     sparuj()
     najdi("Připojeno")
-    tukni("Plán")
+    nabidka("Plán")
     for text in ("Schůzka s Petrem", "Zavolat účetní", "důležité · po termínu", "Uklidit garáž", "Běhat"):
         najdi(text)
     posun(900)
@@ -972,17 +1014,90 @@ def planovani():
     snimek("21-plan-chyba")
     neumi_ukoly = True
     tukni("Zpět")
-    tukni("Plán")
+    nabidka("Plán")
     najdi("novější verzi Luny")
     neumi_ukoly = False
     print("OK plán")
+
+
+def drivejsi():
+    """Historie: seznam, hledání, čtení, navázání, nová konverzace a smazání."""
+    global neumi_historii
+    kus = json.loads((pathlib.Path(__file__).parent / "historie.json").read_text("utf8"))
+    historie.clear()
+    historie.update({int(id): r for id, r in kus.items()})
+    obrazky[77] = adb("exec-out", "screencap", "-p")
+    sparuj()
+    rekni("vy", text="Kolik je hodin?")
+    rekni("jarvis", text="Je 10:15.")
+    najdi("Je 10:15.")
+    tukni("Nabídka a rozhovory")
+    for text in ("Nová konverzace", "Plán", "Nastavení", "Dnes", "Jak si vezmu změny z gitu", "Posledních 7 dní", "Nakresli hrocha"):
+        najdi(text)
+    snimek("40-historie")
+    tukni("Hledat v rozhovorech")
+    time.sleep(1.5)  # Než vyjede klávesnice, první písmeno by se zdvojilo.
+    adb("shell", "input", "text", "pull")
+    pockej(lambda: not any("hrocha" in u.get("text", "") for u in okno()), 10, "hledání")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    najdi("Jak si vezmu")
+    snimek("41-hledani")
+    tukni("Jak si vezmu změny z gitu")
+    najdi("dva kroky")
+    najdi("Pokračovat v rozhovoru")
+    snimek("42-drivejsi")
+    print("OK seznam, hledání a čtení")
+    while not prislo.empty():
+        prislo.get()
+    tukni("Pokračovat v rozhovoru")
+    assert json.loads(dostal("/historie")) == {"navaz": 5}
+    assert b"" == dostal("/historie/5?do=99")
+    najdi("dva kroky")
+    najdi("Napište Luně")
+    assert not any("10:15" in u.get("text", "") for u in okno()), "zůstal minulý rozhovor"
+    rekni("vy", text="A je to bezpečné?")
+    rekni("jarvis", text="Ano, nic nepřepíše.")
+    najdi("nic nepřepíše")
+    najdi("dva kroky")
+    snimek("43-pokracuje")
+    # Po novém spuštění se rozhovor stáhne znovu.
+    spust()
+    najdi("nic nepřepíše")
+    najdi("dva kroky")
+    print("OK navázání")
+    dostal("/historie/5?do=99")
+    tukni("Nová konverzace")
+    assert json.loads(dostal("/historie")) == {"nova": {}}
+    najdi("Co pro vás můžu udělat?")
+    print("OK nová konverzace")
+    tukni("Nabídka a rozhovory")
+    tukni("Nakresli hrocha")
+    dostal("/obrazek/77")
+    najdi("Smazat rozhovor")
+    time.sleep(1)
+    snimek("44-obrazek")
+    tukni("Smazat rozhovor")
+    najdi("Vrátit to nejde")
+    snimek("45-smazat")
+    # „Smazat“ je i v nadpisu, tlačítko je v okně poslední.
+    a, b, c, d = map(int, re.findall(r"\d+", [u for u in okno() if u.get("text", "").lower() == "smazat"][-1].get("bounds")))
+    adb("shell", "input", "tap", str((a + c) // 2), str((b + d) // 2))
+    pockej(lambda: 6 not in historie, 10, "smazání")
+    najdi("Jak si vezmu")
+    assert not any("hrocha" in u.get("text", "") for u in okno()), "smazaný rozhovor zůstal v seznamu"
+    neumi_historii = True
+    tukni("Zpět")
+    tukni("Nabídka a rozhovory")
+    najdi("novější verzi Luny")
+    neumi_historii = False
+    print("OK smazání a starší Luna")
 
 
 def kalendar():
     """Událost jde v telefonu přidat, změnit i smazat. Cizí událost jen vidět."""
     sparuj()
     najdi("Připojeno")
-    tukni("Plán")
+    nabidka("Plán")
     najdi("Porada (Brno)")
     assert not any("Upravit: Porada" in u.get("content-desc", "") for u in okno()), "cizí událost jde měnit"
     tukni("Upravit: Schůzka s Petrem")
@@ -1053,7 +1168,7 @@ def mimo_domov():
     # Adresa z rozsahu pro příklady, nikdy nikomu nepatří.
     spust("--es", "kod", pozvanka(otisk, "192.0.2.9", "&m=10.0.2.2"))
     najdi("Připojeno")
-    tukni("Nastavení")
+    nabidka("Nastavení")
     najdi("Vzhled")
     posun(1400)
     najdi("mimo domov 10.0.2.2")
@@ -1067,7 +1182,7 @@ def mimo_domov():
     # Počítač to vypnul, telefon na adresu zapomene.
     venku = ""
     sparuj()
-    tukni("Nastavení")
+    nabidka("Nastavení")
     najdi("Vzhled")
     posun(1400)
     najdi("mimo domov jen doma")
@@ -1092,7 +1207,7 @@ def mimo_domov():
     dostal("/zpravy")
     print(f"připojení bez domácí adresy {time.time() - od:.1f} s po startu")
     najdi("Připojeno")
-    tukni("Nastavení")
+    nabidka("Nastavení")
     najdi("Vzhled")
     posun(1400)
     najdi("mimo domov 10.0.2.2")
@@ -1209,7 +1324,7 @@ def domu():
     print("OK příchod domů")
 
 
-CASTI = {"venku": mimo_domov, "cekani": cekani, "domu": domu, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "kresleni": kresleni, "otevirani": otevirani, "format": format, "plan": planovani, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
+CASTI = {"venku": mimo_domov, "cekani": cekani, "domu": domu, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "kresleni": kresleni, "otevirani": otevirani, "format": format, "plan": planovani, "historie": drivejsi, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

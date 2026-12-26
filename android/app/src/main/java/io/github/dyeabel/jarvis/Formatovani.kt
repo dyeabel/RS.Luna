@@ -32,7 +32,7 @@ fun slozOdpoved(kusy: List<Kus>, barvy: Barvy, dp: (Int) -> Int): SpannableStrin
         ven.append(k.optString("t"))
         if (k.optBoolean("b")) styl(od, StyleSpan(Typeface.BOLD))
         if (k.optBoolean("i")) styl(od, StyleSpan(Typeface.ITALIC))
-        if (k.optBoolean("k")) styl(od, TypefaceSpan("monospace"), RelativeSizeSpan(0.9f), BackgroundColorSpan(barvy.pozadi))
+        if (k.optBoolean("k")) styl(od, TypefaceSpan("monospace"), RelativeSizeSpan(0.9f), BackgroundColorSpan(barvy.karta))
         val adresa = k.optString("url")
         if (jeOdkaz(adresa)) styl(od, URLSpan(adresa))
     }
@@ -100,7 +100,7 @@ fun slozOdpoved(kusy: List<Kus>, barvy: Barvy, dp: (Int) -> Int): SpannableStrin
                 }
                 "kod" -> {
                     ven.append(blok.optString("text"))
-                    styl(od, TypefaceSpan("monospace"), RelativeSizeSpan(0.86f), BackgroundColorSpan(barvy.pozadi), LeadingMarginSpan.Standard(dp(8)))
+                    styl(od, TypefaceSpan("monospace"), RelativeSizeSpan(0.86f), BackgroundColorSpan(barvy.karta), LeadingMarginSpan.Standard(dp(8)))
                 }
                 "tabulka" -> tabulka(blok.getJSONArray("radky"))
                 else -> radek(blok.getJSONArray("radek"))

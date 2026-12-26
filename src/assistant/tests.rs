@@ -1650,6 +1650,27 @@ async fn older_talk_can_be_continued() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let now = kept();
     assert_eq!((now.len(), now[0].id(), now[0].said), (1, first.id(), 2));
+
+    // Z telefonu jde navázat a začít znovu stejně, telefon se dozví, co má ukázat.
+    let (line, mut sent) = crate::phone::tests::fake_phone("telefon-historie");
+    let mut talk = async || loop {
+        let message = sent.recv().await.unwrap().unwrap();
+        if message["typ"] == "rozhovor" {
+            return message["rozhovor"].clone();
+        }
+    };
+    s.phone(&line, Order::Resume(first.id()));
+    assert_eq!(talk().await, first.id());
+    assert_eq!(s.feed.entries().len(), 4);
+    s.phone(&line, Order::NewTalk);
+    assert!(talk().await.is_null());
+    for _ in 0..200 {
+        if s.feed.entries().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(s.feed.entries().is_empty());
     s.end().await;
 }
 

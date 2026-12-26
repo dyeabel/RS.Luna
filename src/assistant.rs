@@ -675,6 +675,20 @@ impl Assistant {
                 }
             }
             Order::StopWork(id) => self.stop_work_of(&line, id).await,
+            // Telefon prázdnou obrazovku ukáže sám, říkat k tomu není co.
+            Order::NewTalk => {
+                self.switch_to(Some(line)).await;
+                self.begin_again().await;
+                self.feed.clear();
+                self.hud.set(State::Idle, "");
+            }
+            Order::Resume(id) => match history::find(&self.tools.db, id) {
+                Ok(talk) => {
+                    self.switch_to(Some(line)).await;
+                    self.reopen(&talk).await;
+                }
+                Err(e) => line.say(&format!("{e:#}")),
+            },
             Order::Stop => {
                 if self.phone.as_ref() == Some(&line) {
                     self.cancel_turn().await;
@@ -859,10 +873,17 @@ impl Assistant {
     }
 
     async fn new_conversation(&mut self) {
+        self.begin_again().await;
+        self.finish("Začínáme znovu.");
+    }
+
+    async fn begin_again(&mut self) {
         self.make_way().await;
         self.forget_conversation().await;
         history::begin(&self.tools.db, None);
-        self.finish("Začínáme znovu.");
+        if let Some(phone) = &self.phone {
+            phone.begin(None);
+        }
     }
 
     /// Vrátí se ke staršímu rozhovoru: ukáže ho a další věta na něj navazuje.
@@ -885,6 +906,10 @@ impl Assistant {
         self.last_exchange = Instant::now();
         self.feed.restore(entries);
         history::begin(&self.tools.db, Some(talk));
+        if let Some(phone) = &self.phone {
+            let last = self.tools.db.last_id().unwrap_or(i64::MAX);
+            phone.begin(Some((talk.id(), last)));
+        }
         self.hud
             .set(State::Done, &format!("Pokračujeme: {}", talk.name));
     }

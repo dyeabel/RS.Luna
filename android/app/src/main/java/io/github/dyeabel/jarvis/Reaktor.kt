@@ -25,11 +25,18 @@ class Reaktor(kde: Context, private val barvy: Barvy, obrazek: Int? = null) : Vi
             invalidate()
         }
 
+    /** Tlačítko ustoupí jinému, které je zrovna důležitější. */
+    var stranou = false
+        set(v) {
+            field = v
+            invalidate()
+        }
+
     /** Odkud brát hlasitost mikrofonu, dokud poslouchá. */
     var hlasitost: () -> Float = { 0f }
 
     private val stetec = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val ikona = obrazek?.let { kde.getDrawable(it)?.mutate()?.apply { setTint(barvy.naZare) } }
+    private val ikona = obrazek?.let { kde.getDrawable(it)?.mutate() }
     private val srpek = if (obrazek == null) kde.getDrawable(R.drawable.upozorneni)?.mutate() else null
     private var zar: Shader? = null
     private var zarBarva = 0
@@ -54,7 +61,8 @@ class Reaktor(kde: Context, private val barvy: Barvy, obrazek: Int? = null) : Vi
         }
         hladina = if (stav == Stav.POSLOUCHA) hladina + (hlasitost() - hladina) * 0.3f else 0f
 
-        if (stav != Stav.MIMO) {
+        // Klidné tlačítko nesvítí, záře patří tomu, co se děje.
+        if (stav != Stav.MIMO && (ikona == null || stav != Stav.KLID)) {
             if (zar == null || zarBarva != barva) {
                 zarBarva = barva
                 zar = RadialGradient(x, y, polomer, pruhledna(barva, 0.45f), pruhledna(barva, 0f), Shader.TileMode.CLAMP)
@@ -75,15 +83,18 @@ class Reaktor(kde: Context, private val barvy: Barvy, obrazek: Int? = null) : Vi
                 draw(platno)
             }
         } else {
+            val vedlejsi = stranou && stav == Stav.KLID
+            ikona.setTint(if (vedlejsi) barvy.text else barvy.naZare)
             stetec.style = Paint.Style.FILL
-            stetec.color = barva
-            platno.drawCircle(x, y, polomer * 0.56f, stetec)
-            val pul = (polomer * 0.27f).toInt()
+            stetec.color = if (vedlejsi) barvy.linka else barva
+            platno.drawCircle(x, y, polomer * 0.7f, stetec)
+            val pul = (polomer * 0.36f).toInt()
             ikona.setBounds(x.toInt() - pul, y.toInt() - pul, x.toInt() + pul, y.toInt() + pul)
             ikona.draw(platno)
         }
 
-        val prstenec = polomer * (0.68f + 0.26f * hladina)
+        if (ikona != null && stav == Stav.KLID) return
+        val prstenec = polomer * if (ikona == null) 0.68f else 0.78f + 0.18f * hladina
         val tloustka = polomer * if (ikona == null) 0.07f else 0.05f
         if (stav == Stav.PRACUJE) {
             kruh(platno, x, y, prstenec, tloustka, pruhledna(barva, 0.25f))

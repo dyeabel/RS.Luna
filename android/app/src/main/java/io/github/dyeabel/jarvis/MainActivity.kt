@@ -10,24 +10,22 @@ import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.graphics.drawable.InsetDrawable
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.provider.MediaStore
-import android.text.method.LinkMovementMethod
+import android.text.Editable
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.text.format.DateUtils
-import android.text.util.Linkify
 import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
@@ -35,12 +33,10 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -59,28 +55,8 @@ private const val STISK_MS = 400L
 /** Co říká stav nahoře: text dostane barvu a kruh vedle něj pohyb. */
 private enum class Ton { KLID, MIMO, PRACUJE, CEKA, CHYBA }
 
-/**
- * [vlozeno] je začátek textu nebo odkaz, který uživatel k větě přidal, [fotek] počet fotek
- * a [kdo] model, který odpověď zpracoval. Formátovaná odpověď se skládá z [kusy].
- */
-private class Zprava(
-    val id: Long,
-    val typ: String,
-    val text: String,
-    val vlozeno: String = "",
-    val fotek: Int = 0,
-    val soubory: List<String> = emptyList(),
-    val nahledy: List<Bitmap> = emptyList(),
-    val kdo: String = "",
-    val kusy: MutableList<Kus> = mutableListOf(),
-    val obrazek: Long = 0,
-)
-
 /** Dlouhá práce, která na počítači běží pro tenhle telefon. */
 private data class Prace(val id: Long, val text: String, val postup: String)
-
-/** Podle téhle značky se v bublině najde text, ke kterému přibude další věta. */
-private const val BUBLINA = "bublina"
 
 private const val VYFOTIT = 11
 private const val VYBRAT = 12
@@ -88,14 +64,12 @@ private const val VYBRAT_SOUBOR = 13
 
 private class Otazka(val id: Long, val text: String, val detail: String?, val pevna: Boolean)
 
-class MainActivity : Obrazovka() {
-    private val hlavni = Handler(Looper.getMainLooper())
+class MainActivity : SRozhovorem() {
     private val prace = Executors.newSingleThreadExecutor()
     private val mluvi = Executors.newSingleThreadExecutor()
     private val prehravac = Prehravac { volby.rychlost }
     private val otevirani = Otevirani(this)
     private val fronta by lazy { Fronta(this) }
-    private val obrazky by lazy { Obrazky(applicationContext) }
 
     private var spojeni: Spojeni? = null
     private var sledovani: Sledovani? = null
@@ -123,14 +97,12 @@ class MainActivity : Obrazovka() {
 
     private lateinit var kruh: Reaktor
     private lateinit var stav: TextView
-    private lateinit var rozhovor: LinearLayout
-    private lateinit var posuvnik: ScrollView
     private lateinit var karta: LinearLayout
     private lateinit var mikrofon: LinearLayout
     private lateinit var mikrofonKruh: Reaktor
-    private lateinit var mikrofonPopis: TextView
     private lateinit var konecHovoru: View
     private var vstup: EditText? = null
+    private var poslat: View? = null
     private lateinit var prilozeno: LinearLayout
     private lateinit var cekajici: LinearLayout
     private lateinit var bezici: LinearLayout
@@ -280,6 +252,16 @@ class MainActivity : Obrazovka() {
                 naposledy = id
                 pridej(Zprava(id, "obrazek", text, obrazek = zprava.optLong("obrazek")), nahlas)
             }
+            "rozhovor" -> if (id > naposledy) {
+                naposledy = id
+                // Příště se začne až tady, co bylo předtím, je v historii.
+                volby.smazanoDo = id - 1
+                zaznam.clear()
+                odlozOtazku()
+                ticho()
+                ukaz()
+                if (!zprava.isNull("rozhovor")) pokracujV(zprava.getLong("rozhovor"), zprava.getLong("do"), id)
+            }
             "vyrizeno" -> if (id == otazka?.id) odlozOtazku()
             "otazka" -> {
                 val detail = zprava.takeUnless { it.isNull("detail") }?.optString("detail")
@@ -319,6 +301,17 @@ class MainActivity : Obrazovka() {
             }
         }
     }
+
+    /** Doplní starší rozhovor před to, co v něm přibývá teď. */
+    private fun pokracujV(ktery: Long, po: Long, id: Long) = naPozadi({ it.rozhovor(ktery, po) }) { odpoved ->
+        if (volby.smazanoDo == id - 1) {
+            zaznam.addAll(0, zpravyZHistorie(odpoved, id))
+            ukaz()
+        }
+    }
+
+    override fun stahni(cislo: Long, potom: (Bitmap) -> Unit) =
+        naPozadi({ pres -> obrazky.nacti(cislo, pres::obrazek) }, potom)
 
     /** Zeptá se, až když má smysl odpovědět ano: něco už naplánované je. */
     private fun nabidniUpozorneni() {
@@ -656,14 +649,7 @@ class MainActivity : Obrazovka() {
         val obsah = sloupec()
         obsah.addView(hlavicka())
 
-        rozhovor = sloupec().apply { setPadding(0, 0, 0, dp(8)) }
-        posuvnik = ScrollView(this).apply {
-            isFillViewport = true
-            isVerticalScrollBarEnabled = false
-            isVerticalFadingEdgeEnabled = true
-            setFadingEdgeLength(dp(20))
-            addView(rozhovor)
-        }
+        pripravRozhovor()
         obsah.addView(posuvnik, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
 
         karta = sloupec().apply {
@@ -682,16 +668,6 @@ class MainActivity : Obrazovka() {
         prilozeno = sloupec()
         obsah.addView(prilozeno, sirka(0))
         ukazPrilohy()
-        val radek = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(psani(rozepsane), LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        }
-        obsah.addView(radek, sirka(8))
-        if (nalezato()) {
-            radek.addView(mikrofon, LayoutParams(dp(72), dp(72)).apply { leftMargin = dp(8) })
-        } else {
-            obsah.addView(mikrofon, sirka(4))
-        }
         konecHovoru = popisek("Ukončit rozhovor", 15f, barvy.zare).apply {
             gravity = Gravity.CENTER
             minHeight = dp(48)
@@ -699,31 +675,31 @@ class MainActivity : Obrazovka() {
             setOnClickListener { ukonciHovor() }
         }
         obsah.addView(konecHovoru, sirka(0))
+        obsah.addView(psani(rozepsane), sirka(8))
         popisMikrofon()
 
         if (zaznam.isEmpty()) napoveda() else zaznam.forEachIndexed { i, zprava -> bublina(zprava, zaznam.getOrNull(i - 1)) }
         otazka?.let(::ukazOtazku)
-        odsad(obsah) { okraje ->
-            // S klávesnicí by na rozhovor nezbylo místo.
-            if (nahravka == null) mikrofon.visibility = viditelne(!okraje.isVisible(WindowInsets.Type.ime()))
-        }
+        odsad(obsah)
     }
 
     private fun hlavicka() = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
+        addView(ikona(R.drawable.nabidka, "Nabídka a rozhovory", barvy.text) {
+            startActivity(Intent(context, HistorieActivity::class.java).putExtra(NASTAVENI_NAPOSLEDY, naposledy))
+        })
         kruh = Reaktor(context, barvy)
-        addView(kruh, LayoutParams(dp(44), dp(44)))
+        addView(kruh, LayoutParams(dp(40), dp(40)).apply { leftMargin = dp(4) })
         addView(
             sloupec().apply {
-                addView(nadpis("Luna", 18f))
+                addView(nadpis("Luna", 20f))
                 addView(stav)
             },
             LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(10) },
         )
         addView(hlasitost())
-        addView(ikona(R.drawable.plan, "Plán", barvy.tlumeny) { startActivity(Intent(context, PlanActivity::class.java)) })
-        addView(ikona(R.drawable.nastaveni, "Nastavení", barvy.tlumeny) {
-            startActivity(Intent(context, NastaveniActivity::class.java).putExtra(NASTAVENI_NAPOSLEDY, naposledy))
+        addView(ikona(R.drawable.nova, "Nová konverzace", barvy.tlumeny) {
+            naPozadi({ it.historie(JSONObject().put("nova", JSONObject())) }) {}
         })
     }
 
@@ -743,22 +719,24 @@ class MainActivity : Obrazovka() {
         return tlacitko
     }
 
+    /** Pole a pod ním tlačítka. Naležato je na výšku málo místa, tak je všechno vedle sebe. */
     private fun psani(rozepsane: String) = LinearLayout(this).apply {
-        gravity = Gravity.BOTTOM
+        val vedle = nalezato()
+        orientation = if (vedle) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_VERTICAL
         background = pozadi(barvy.karta, 26, barvy.linka)
+        setPadding(dp(6), dp(4), dp(6), dp(4))
         val pole = EditText(context).apply {
-            hint = "Napište Luně"
             setText(rozepsane)
             textSize = 16f * volby.pismo
             setTextColor(barvy.text)
-            setHintTextColor(barvy.tlumeny)
-            maxLines = 4
-            minHeight = dp(52)
+            maxLines = if (vedle) 2 else 5
+            minHeight = dp(48)
             gravity = Gravity.CENTER_VERTICAL
             imeOptions = EditorInfo.IME_ACTION_SEND
             inputType = EditorInfo.TYPE_CLASS_TEXT or EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES
             background = null
-            setPadding(dp(4), dp(12), dp(4), dp(12))
+            setPadding(dp(12), dp(10), dp(12), dp(if (vedle) 10 else 4))
             // Obrázky z klávesnice a vložené podržením pole.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 setOnReceiveContentListener(arrayOf("image/*")) { _, co ->
@@ -771,25 +749,58 @@ class MainActivity : Obrazovka() {
             setOnEditorActionListener { _, akce, _ -> (akce == EditorInfo.IME_ACTION_SEND).also { if (it) odesliText() } }
         }
         vstup = pole
-        addView(
-            ikona(R.drawable.plus, "Přidat fotku, soubor, text nebo odkaz", barvy.tlumeny) { pridat() },
-            LayoutParams(dp(48), dp(48)).apply { setMargins(dp(3), 0, 0, dp(2)) },
-        )
-        addView(pole, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        addView(
-            ikona(R.drawable.poslat, "Poslat", barvy.zare) { odesliText() },
-            LayoutParams(dp(48), dp(48)).apply { setMargins(0, 0, dp(3), dp(2)) },
-        )
+        val plus = ikona(R.drawable.plus, "Přidat fotku, soubor, text nebo odkaz", barvy.tlumeny) { pridat() }
+        poslat = ikona(R.drawable.poslat, "Poslat", barvy.naZare) { odesliText() }.apply {
+            // Kolečko je menší než místo, na které se dá ťuknout.
+            background = InsetDrawable(tukaci(barvy.zare, 24), dp(3))
+        }
+        pole.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, od: Int, pocet: Int, potom: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, od: Int, predtim: Int, pocet: Int) = Unit
+            override fun afterTextChanged(s: Editable?) = ukazPoslat()
+        })
+        ukazPoslat()
+        if (vedle) {
+            addView(plus)
+            addView(pole, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            addView(mikrofon)
+            addView(poslat)
+        } else {
+            addView(pole, sirka(0))
+            addView(
+                LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(plus)
+                    addView(View(context), LayoutParams(0, 1, 1f))
+                    addView(mikrofon)
+                    addView(poslat)
+                },
+                sirka(0),
+            )
+        }
+    }
+
+    private fun ukazNapovedu() {
+        val pole = vstup ?: return
+        pole.hint = when {
+            nahravka != null -> "Poslouchám…"
+            prilohy.isNotEmpty() -> "Co s tím?"
+            else -> "Napište Luně"
+        }
+        pole.setHintTextColor(if (nahravka != null) barvy.pozor else barvy.tlumeny)
+    }
+
+    /** Šipka je vidět, jen když je co poslat. */
+    private fun ukazPoslat() {
+        val jeCo = !vstup?.text.isNullOrBlank() || prilohy.isNotEmpty()
+        poslat?.visibility = viditelne(jeCo)
+        mikrofonKruh.stranou = jeCo
     }
 
     @SuppressLint("ClickableViewAccessibility") // Klepnutí ze čtečky obrazovky řeší OnClickListener.
-    private fun mikrofon() = sloupec().apply {
-        gravity = Gravity.CENTER_HORIZONTAL
+    private fun mikrofon() = LinearLayout(this).apply {
         mikrofonKruh = Reaktor(context, barvy, R.drawable.mikrofon).apply { hlasitost = { nahravka?.hlasitost ?: 0f } }
-        mikrofonPopis = popisek("", 14f, barvy.tlumeny).apply { visibility = viditelne(!nalezato()) }
-        val velikost = dp(if (nalezato()) 72 else 116)
-        addView(mikrofonKruh, LayoutParams(velikost, velikost))
-        addView(mikrofonPopis, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        addView(mikrofonKruh, LayoutParams(dp(60), dp(60)))
         accessibilityDelegate = object : View.AccessibilityDelegate() {
             override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(host, info)
@@ -830,9 +841,9 @@ class MainActivity : Obrazovka() {
             poznaKonec -> "Poslouchám… konec věty poznám"
             else -> "Poslouchám… pusťte nebo ťukněte"
         }
-        mikrofonPopis.text = popis
-        mikrofonPopis.setTextColor(if (posloucha) barvy.pozor else barvy.tlumeny)
+        // Tlačítko mluví za sebe, popis je jen pro čtečku obrazovky.
         mikrofon.contentDescription = popis
+        ukazNapovedu()
         konecHovoru.visibility = viditelne(hovor != null)
         mikrofonKruh.stav = if (posloucha) Reaktor.Stav.POSLOUCHA else Reaktor.Stav.KLID
     }
@@ -1107,7 +1118,8 @@ class MainActivity : Obrazovka() {
         if (spojeni == null) return
         prilozeno.removeAllViews()
         prilozeno.visibility = viditelne(prilohy.isNotEmpty())
-        vstup?.hint = if (prilohy.isEmpty()) "Napište Luně" else "Co s tím?"
+        ukazPoslat()
+        ukazNapovedu()
         if (prilohy.isEmpty()) return
         prilozeno.addView(
             posuvny { prilohy.toList().forEach { addView(nahledPrilohy(it), LayoutParams(LayoutParams.WRAP_CONTENT, dp(72)).apply { rightMargin = dp(8) }) } },
@@ -1174,17 +1186,22 @@ class MainActivity : Obrazovka() {
     /** Přípona je na jménu to důležité, zkracuje se prostředek. */
     private fun zkrat(jmeno: String) = if (jmeno.length <= 32) jmeno else "${jmeno.take(18)}…${jmeno.takeLast(12)}"
 
-    private fun obrazek(co: Bitmap) = ImageView(this).apply {
-        setImageBitmap(co)
-        scaleType = ImageView.ScaleType.CENTER_CROP
-        background = pozadi(barvy.karta, 16)
-        clipToOutline = true
-    }
-
     /** Než v rozhovoru něco je, poradí, čím začít. */
     private fun napoveda() {
         rozhovor.gravity = Gravity.CENTER
-        rozhovor.addView(nadpis("Co pro vás můžu udělat?", 22f).apply { gravity = Gravity.CENTER })
+        if (!nalezato()) {
+            rozhovor.addView(
+                Reaktor(this, barvy),
+                LayoutParams(dp(72), dp(72)).apply { gravity = Gravity.CENTER_HORIZONTAL },
+            )
+        }
+        rozhovor.addView(
+            nadpis("Co pro vás můžu udělat?", 26f).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, 0, 0, dp(8))
+            },
+            sirka(12),
+        )
         listOf("Co umíš?", "Co mě dnes čeká?", "Kolik je hodin?").forEach { veta ->
             rozhovor.addView(
                 popisek(veta, 16f, barvy.text).apply {
@@ -1216,133 +1233,6 @@ class MainActivity : Obrazovka() {
             rozhovor.removeViewAt(0)
         }
     }
-
-    /** Kdo odpovídá, stačí napsat jednou, i když odpověď přišla po větách. */
-    private fun bublina(zprava: Zprava, predchozi: Zprava?): View {
-        if (zprava.obrazek != 0L) return platno(zprava)
-        val moje = zprava.typ == "vy"
-        val oznameni = zprava.typ == "oznameni"
-        val vlozeno = when {
-            zprava.vlozeno.isEmpty() -> ""
-            jeOdkaz(zprava.vlozeno) -> "\n${zprava.vlozeno}"
-            else -> "\n„${zprava.vlozeno.take(120)}${if (zprava.vlozeno.length > 120) "…" else ""}“"
-        }
-        val soubory = zprava.soubory.joinToString("") { "\n📄 $it" }
-        // Po novém spuštění už telefon náhledy nemá.
-        val fotky = if (zprava.fotek > zprava.nahledy.size) "\n📷 ${zprava.fotek}×" else ""
-        val text = (if (oznameni) "⏰ ${zprava.text}" else zprava.text) + vlozeno + soubory + fotky
-        val bublina = popisek("", 16f * volby.pismo, barvy.text).apply {
-            background = pozadi(if (moje) barvy.moje else barvy.karta, 20, if (oznameni) barvy.pozor else null).apply {
-                // Roh u toho, kdo mluví, je ostřejší.
-                val velky = dp(20).toFloat()
-                val maly = dp(6).toFloat()
-                val vlevo = if (moje) velky else maly
-                val vpravo = if (moje) maly else velky
-                cornerRadii = floatArrayOf(velky, velky, velky, velky, vpravo, vpravo, vlevo, vlevo)
-            }
-            setPadding(dp(16), dp(10), dp(16), dp(10))
-            setTextIsSelectable(true)
-            setLinkTextColor(barvy.zare)
-            tag = BUBLINA
-            if (zprava.kusy.isEmpty()) {
-                autoLinkMask = Linkify.WEB_URLS
-                this.text = text
-            } else {
-                // Odkazy určil počítač, hledání v textu by je zahodilo.
-                movementMethod = LinkMovementMethod.getInstance()
-                this.text = odpoved(zprava)
-            }
-        }
-        val kdo = zprava.kdo.takeIf { it.isNotEmpty() && (predchozi?.typ != zprava.typ || predchozi.kdo != it) }
-        val cela = if (kdo != null) sloupec().apply {
-            addView(popisek(kdo, 12f * volby.pismo, barvy.tlumeny).apply { setPadding(dp(6), dp(4), 0, dp(4)) })
-            addView(bublina, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        } else if (zprava.nahledy.isEmpty()) bublina else sloupec().apply {
-            gravity = Gravity.END
-            addView(
-                LinearLayout(context).apply {
-                    zprava.nahledy.forEach {
-                        addView(obrazek(it), LayoutParams(dp(if (zprava.nahledy.size == 1) 160 else 72), dp(if (zprava.nahledy.size == 1) 160 else 72)).apply { leftMargin = dp(6) })
-                    }
-                },
-                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) },
-            )
-            addView(bublina, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        }
-        rozhovor.gravity = Gravity.BOTTOM
-        rozhovor.addView(
-            cela,
-            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
-                gravity = if (moje) Gravity.END else Gravity.START
-                if (moje) leftMargin = dp(48) else rightMargin = dp(48)
-            },
-        )
-        dolu()
-        return cela
-    }
-
-    /** Obrázek od Luny. Stahuje se zvlášť, místo na něj drží prázdná karta. */
-    private fun platno(zprava: Zprava): View {
-        val obraz = ImageView(this).apply {
-            background = pozadi(barvy.karta, 20)
-            clipToOutline = true
-            adjustViewBounds = true
-            minimumHeight = dp(160)
-            contentDescription = "Stahuji obrázek: ${zprava.text}"
-        }
-        rozhovor.gravity = Gravity.BOTTOM
-        rozhovor.addView(
-            obraz,
-            LayoutParams(dp(280), LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(8)
-                gravity = Gravity.START
-            },
-        )
-        dolu()
-        naPozadi({ pres -> obrazky.nacti(zprava.obrazek, pres::obrazek) }) { obrazek ->
-            obraz.setImageBitmap(obrazek)
-            obraz.contentDescription = "Obrázek: ${zprava.text}"
-            obraz.setOnClickListener { zvetsi(zprava, obrazek) }
-            dolu()
-        }
-        return obraz
-    }
-
-    private fun zvetsi(zprava: Zprava, obrazek: Bitmap) {
-        prohlizec(this, obrazek, zprava.text) { okno ->
-            fun tukatko(text: String, akce: () -> Unit) = tlacitko(text, barvy.karta) {
-                okno.dismiss()
-                akce()
-            }
-            LinearLayout(this).apply {
-                setPadding(dp(12), dp(12), dp(12), dp(12))
-                listOf(
-                    tukatko("Zavřít") {},
-                    tukatko("Uložit") { ulozObrazek(zprava) },
-                    tukatko("Sdílet") { sdilejObrazek(zprava) },
-                ).forEachIndexed { i, co ->
-                    addView(co, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) leftMargin = dp(8) })
-                }
-            }
-        }
-    }
-
-    private fun ulozObrazek(zprava: Zprava) = thread(name = "ulozeni") {
-        val slo = runCatching { obrazky.uloz(zprava.obrazek, zprava.text) }.isSuccess
-        val rekni = if (slo) "Uloženo do Obrázky/Luna" else "Obrázek se nepodařilo uložit"
-        hlavni.post { if (!isDestroyed) Toast.makeText(this, rekni, Toast.LENGTH_LONG).show() }
-    }
-
-    private fun sdilejObrazek(zprava: Zprava) = try {
-        startActivity(obrazky.sdileni(FileProvider.getUriForFile(this, "$packageName.fotka", obrazky.soubor(zprava.obrazek))))
-    } catch (_: ActivityNotFoundException) {
-        ukazStav("Obrázek nemá kdo převzít", Ton.CHYBA)
-    }
-
-    private fun odpoved(zprava: Zprava) = slozOdpoved(zprava.kusy, barvy, ::dp)
-
-    private fun dolu() = posuvnik.post { posuvnik.fullScroll(View.FOCUS_DOWN) }
 
     private fun ukazOtazku(o: Otazka) {
         val barva = if (o.pevna) barvy.pozor else barvy.zare

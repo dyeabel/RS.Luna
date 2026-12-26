@@ -1,0 +1,85 @@
+{
+  "5": {
+    "kdy": "10:15",
+    "nazev": "Jak si vezmu změny z gitu",
+    "skupina": "Dnes",
+    "zpravy": [
+      {
+        "text": "jak si vezmu změny z gitu",
+        "typ": "vy"
+      },
+      {
+        "text": "Stačí dva kroky: Otevřete složku. Spusťte git pull.",
+        "bloky": [
+          {
+            "druh": "odstavec",
+            "radek": [
+              {
+                "t": "Stačí "
+              },
+              {
+                "t": "dva kroky",
+                "b": true
+              },
+              {
+                "t": ":"
+              }
+            ]
+          },
+          {
+            "druh": "mezera"
+          },
+          {
+            "druh": "polozka",
+            "uroven": 0,
+            "znak": "1.",
+            "radek": [
+              {
+                "t": "Otevřete složku."
+              }
+            ]
+          },
+          {
+            "druh": "polozka",
+            "uroven": 0,
+            "znak": "2.",
+            "radek": [
+              {
+                "t": "Spusťte "
+              },
+              {
+                "t": "git pull",
+                "k": true
+              },
+              {
+                "t": "."
+              }
+            ]
+          }
+        ],
+        "typ": "jarvis",
+        "kdo": "Claude"
+      }
+    ]
+  },
+  "6": {
+    "kdy": "23. prosince",
+    "nazev": "Nakresli hrocha",
+    "skupina": "Posledních 7 dní",
+    "zpravy": [
+      {
+        "text": "nakresli hrocha",
+        "typ": "vy"
+      },
+      {
+        "text": "Obrázek je hotový.",
+        "typ": "jarvis"
+      },
+      {
+        "typ": "obrazek",
+        "text": "hroch",
+        "obrazek": 77
+      }
+    ]
+  }
+}

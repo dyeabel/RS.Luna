@@ -69,6 +69,7 @@ use crate::{
     tunnel, vpn,
 };
 
+mod past;
 mod planning;
 mod visitor;
 
@@ -109,6 +110,9 @@ pub enum Order {
     Stop,
     /// Zastavit jednu dlouhou práci.
     StopWork(u64),
+    NewTalk,
+    /// Navázat na rozhovor z historie.
+    Resume(i64),
 }
 
 /// Čísla zpráv rostou i přes restart Luny, telefon podle nich pozná, co už má.
@@ -196,6 +200,16 @@ impl Line {
         }
         drop(pictures);
         self.keep_message(json!({ "typ": "obrazek", "text": what, "obrazek": number }));
+    }
+
+    /// Začíná nová konverzace, nebo se navazuje na rozhovor `older` s událostmi do `last`.
+    /// Co bylo na obrazovce, zmizí. Starší rozhovor si telefon stáhne zvlášť.
+    pub fn begin(&self, older: Option<(i64, i64)>) {
+        self.0.kept.lock().unwrap().clear();
+        self.keep_message(json!({
+            "typ": "rozhovor", "text": "",
+            "rozhovor": older.map(|o| o.0), "do": older.map(|o| o.1),
+        }));
     }
 
     /// Dlouhé práce, o které si řekl tenhle telefon.
@@ -865,6 +879,8 @@ impl Server {
             .route("/plan", get(plan))
             .route("/doma", post(came_home))
             .route("/ukoly", get(planning::show).post(planning::edit))
+            .route("/historie", get(past::show).post(past::edit))
+            .route("/historie/{id}", get(past::read))
             .route("/rekni", post(say))
             .route("/odpovez", post(answer))
             .route("/ticho", post(quiet))
@@ -1264,14 +1280,21 @@ async fn stop_work(
     server.send(line, Order::StopWork(work.id))
 }
 
-/// Nakreslený obrázek. Dostane ho jen telefon, který si o něj řekl.
-async fn picture(Paired(line): Paired, Url(id): Url<u64>) -> Response {
-    let pictures = line.0.pictures.lock().unwrap();
-    let found = pictures.iter().find(|(number, _)| *number == id);
-    match found {
-        Some((_, data)) => {
-            ([(header::CONTENT_TYPE, "image/png")], data.as_ref().clone()).into_response()
-        }
+/// Nakreslený obrázek. Nový dostane jen telefon, který si o něj řekl, číslo události patří
+/// obrázku z historie. Splést se nemůžou, nová čísla začínají časem v milisekundách.
+async fn picture(
+    Paired(line): Paired,
+    Shared(server): Shared<Server>,
+    Url(id): Url<u64>,
+) -> Response {
+    let new = {
+        let pictures = line.0.pictures.lock().unwrap();
+        let found = pictures.iter().find(|(number, _)| *number == id);
+        found.map(|(_, data)| data.as_ref().clone())
+    };
+    let old = || crate::history::picture(&server.tools.db, i64::try_from(id).ok()?);
+    match new.or_else(old) {
+        Some(data) => ([(header::CONTENT_TYPE, "image/png")], data).into_response(),
         None => refuse(StatusCode::NOT_FOUND, "obrázek už nemám"),
     }
 }
@@ -1675,11 +1698,21 @@ pub mod tests {
             "/prilohy",
             "/sparovat",
             "/ukoly",
+            "/historie",
         ] {
             let (status, _) = call(port, &cert, "x", &format!("POST {path}"), hello).await;
             assert!([401, 422].contains(&status), "{path}: {status}");
         }
-        for path in ["/zpravy", "/zvuk/1", "/zvuk/1/0", "/plan", "/ukoly"] {
+        for path in [
+            "/zpravy",
+            "/zvuk/1",
+            "/zvuk/1/0",
+            "/plan",
+            "/ukoly",
+            "/historie",
+            "/historie/1",
+            "/obrazek/1",
+        ] {
             assert_eq!(
                 call(port, &cert, "", &format!("GET {path}"), "").await.0,
                 401
@@ -1745,6 +1778,37 @@ pub mod tests {
         )
         .await;
         assert!(status == 409 && body.contains("chyba"), "{body}");
+        // Historie: hledání, navázání a smazání.
+        let at = Now::local().stamp();
+        tools.db.record_at(at, "uživatel", "kolik váží hroch");
+        tools.db.record_at(at, "Luna", "Tři tuny.");
+        let (status, body) = call(
+            port,
+            &cert,
+            key,
+            "GET /historie?hledej=v%C3%A1%C5%BE%C3%AD",
+            "",
+        )
+        .await;
+        assert!(status == 200 && body.contains("Kolik váží hroch"), "{body}");
+        let list = serde_json::from_str::<Value>(&body).unwrap();
+        let id = list["rozhovory"][0]["id"].as_i64().unwrap();
+        let (status, body) = call(port, &cert, key, &format!("GET /historie/{id}"), "").await;
+        assert!(status == 200 && body.contains("Tři tuny."), "{body}");
+        for (body, expected) in [
+            (r#"{"nova":{}}"#.into(), Order::NewTalk),
+            (format!(r#"{{"navaz":{id}}}"#), Order::Resume(id)),
+            // Běžící rozhovor po smazání skončí.
+            (format!(r#"{{"smaz":{id}}}"#), Order::NewTalk),
+        ] {
+            assert_eq!(call(port, &cert, key, "POST /historie", &body).await.0, 200);
+            let Some(Input::Phone(_, order)) = received.recv().await else {
+                panic!("povel nedorazil");
+            };
+            assert_eq!(order, expected);
+        }
+        let gone = format!(r#"{{"navaz":{id}}}"#);
+        assert_eq!(call(port, &cert, key, "POST /historie", &gone).await.0, 409);
         assert_eq!(call(port, &cert, key, "GET /plan", "").await.0, 503);
         phones.plan(&[(0, "Připomínka: zubař.".into())], false);
         let (status, body) = call(port, &cert, key, "GET /plan", "").await;

@@ -6,6 +6,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
@@ -243,8 +244,20 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
     }
 
     /** Úkoly, návyky, projekty a čas. */
-    fun ukoly(): JSONObject = try {
-        JSONObject(data(zavolej("/ukoly")).decodeToString())
+    fun ukoly(): JSONObject = nove("/ukoly")
+
+    /** Dřívější rozhovory, ve kterých zaznělo [hledej]. */
+    fun historie(hledej: String): JSONObject = nove("/historie?hledej=${URLEncoder.encode(hledej, "UTF-8")}")
+
+    /** Jeden rozhovor, nejdál po událost [po]. */
+    fun rozhovor(ktery: Long, po: Long? = null): JSONObject =
+        nove("/historie/$ktery" + if (po == null) "" else "?do=$po")
+
+    /** Nová konverzace, navázání nebo smazání. */
+    fun historie(zmena: JSONObject): JSONObject = posliNove("/historie", zmena.toString().toByteArray())
+
+    private fun nove(cesta: String) = try {
+        JSONObject(data(zavolej(cesta)).decodeToString())
     } catch (e: Odmitnuto) {
         throw if (e.stav == 404) stary() else e
     }
@@ -280,6 +293,13 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
             return nesparovany.copy(klic = klic, tunel = pozvanka.tunel)
         }
     }
+}
+
+/** Proč se nepodařilo, na co se telefon ptal. */
+fun proc(chyba: Throwable) = when (chyba) {
+    is Odmitnuto -> chyba.message.orEmpty().replaceFirstChar(Char::uppercase)
+    is IOException -> "Počítač není dostupný"
+    else -> "Odpovědi z počítače nerozumím"
 }
 
 private fun otisk(certifikat: X509Certificate): String =

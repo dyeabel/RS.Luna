@@ -85,12 +85,6 @@ class PlanActivity : Obrazovka() {
         }
     }
 
-    private fun proc(chyba: Throwable) = when (chyba) {
-        is Odmitnuto -> chyba.message.orEmpty().replaceFirstChar(Char::uppercase)
-        is IOException -> "Počítač není dostupný"
-        else -> "Plánu z počítače nerozumím"
-    }
-
     override fun ukaz() {
         val kde = posuvnik?.scrollY ?: 0
         pripravBarvy()
@@ -100,7 +94,7 @@ class PlanActivity : Obrazovka() {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(ikona(R.drawable.zpet, "Zpět", barvy.text) { finish() })
                 addView(
-                    nadpis("Plán", 22f),
+                    nadpis("Plán", 24f),
                     LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(8) },
                 )
             },
@@ -384,14 +378,14 @@ class PlanActivity : Obrazovka() {
     private fun skupina(kam: LinearLayout, jmeno: String, obsah: LinearLayout.() -> Unit) {
         kam.addView(
             nadpis(jmeno, 14f).apply {
-                setTextColor(barvy.zare)
-                setPadding(dp(16), 0, 0, 0)
+                setTextColor(barvy.tlumeny)
+                setPadding(dp(4), 0, 0, 0)
             },
             sirka(18),
         )
         kam.addView(
             sloupec().apply {
-                background = pozadi(barvy.karta, 22)
+                background = pozadi(barvy.karta, 18)
                 setPadding(dp(16), dp(2), dp(16), dp(14))
                 obsah()
             },

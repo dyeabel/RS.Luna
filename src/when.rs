@@ -649,7 +649,16 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
 
     let clock = clock(s, alarm);
     // „V pátek poslat výkaz za týden“: týden patří k výkazu, ne ke dni.
-    if s.used[span].contains(&false) {
+    // Drobná slova a sama žádost („za týden mi v pátek připomeň“) nevadí.
+    let content = |w: &str| {
+        let small = [
+            "", "mi", "me", "nam", "nas", "se", "si", "to", "mam", "mame", "bich", "chtel",
+            "chtela", "chci", "prosim",
+        ];
+        let request = ["pripom", "upozorn", "vzbud", "probud"];
+        !small.contains(&w) && !request.iter().any(|r| w.starts_with(r))
+    };
+    if span.into_iter().any(|i| content(s.at(i))) {
         shift = 0;
     }
     (s.day, s.timed) = (day.map(|d| d + shift), clock.is_some() || part.is_some());
@@ -1200,6 +1209,22 @@ pub mod tests {
         }
         let day = details("v pátek poslat výkaz za týden", now(), false).day;
         assert_eq!(day, Some(Now::days(2026, 12, 25)));
+    }
+
+    #[test]
+    fn small_words_between_week_and_day_keep_the_shift() {
+        for text in [
+            "za týden mi v pátek v osm připomeň vynést koš",
+            "za týden mi připomeň v pátek v osm vynést koš",
+            "za týden mě v pátek v osm vzbuď",
+            "za týden bych chtěl v pátek v osm zavolat",
+            "za týden mám v pátek v osm zubaře, dej to do kalendáře",
+            "v pátek mi za týden v osm připomeň vynést koš",
+        ] {
+            assert_eq!(at(text), "2027-01-01 08:00:00", "„{text}“");
+        }
+        // Dva různé termíny, ne posun.
+        assert_eq!(at("v pátek a za týden zavolat"), "2026-12-25 09:00:00");
     }
 
     #[test]

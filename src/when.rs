@@ -663,6 +663,7 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
     let at_night = |h: u32, m: u32| {
         let ahead = match repeat {
             Repeat::Jednou => start != today || on(start, h, m) <= now.stamp(),
+            _ if several => h == 0,
             Repeat::Tydne | Repeat::Dny(_) => h == 0,
             Repeat::Denne | Repeat::Pracovni => false,
         };
@@ -717,10 +718,8 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
         (None, None) => return Found::Nothing,
     };
     // Půlnoc je už další den, takže se posunou všechny dny výčtu.
-    if let Repeat::Dny(days) = repeat
-        && at.div_euclid(DAY) > start
-    {
-        repeat = Repeat::on_days((days << 1 | days >> 6) & 0b111_1111);
+    if several && at.div_euclid(DAY) > start {
+        repeat = Repeat::on_days((listed << 1 | listed >> 6) & 0b111_1111);
     }
     let mut when = When { at, repeat };
     // „Od zítra každé pondělí a středu“ začne až v jeden z těch dnů.
@@ -1201,6 +1200,27 @@ pub mod tests {
         }
         let day = details("v pátek poslat výkaz za týden", now(), false).day;
         assert_eq!(day, Some(Now::days(2026, 12, 25)));
+    }
+
+    #[test]
+    fn midnight_moves_listed_working_days() {
+        for (text, expected) in [
+            (
+                "každé pondělí, úterý, středu, čtvrtek a pátek ve dvanáct v noci",
+                "2026-12-24 00:00:00 0b1111100",
+            ),
+            (
+                "každé pondělí, úterý, středu, čtvrtek a pátek o půlnoci",
+                "2026-12-24 00:00:00 0b1111100",
+            ),
+            // Neděle až čtvrtek v noci jsou půlnoci pracovních dnů.
+            (
+                "každou neděli, pondělí, úterý, středu a čtvrtek ve dvanáct v noci",
+                "2026-12-24 00:00:00 pracovni",
+            ),
+        ] {
+            assert_eq!(at(text), expected, "„{text}“");
+        }
     }
 
     #[test]

@@ -765,32 +765,8 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Say(format!("Dnes je {}.", Now::local().date())));
     }
-    if any(&[
-        "zesil",
-        "zesil zvuk",
-        "dej to hlasitěji",
-        "hlasitěji",
-        "přidej hlasitost",
-        "zvyš hlasitost",
-    ]) {
-        return volume(Volume::Up);
-    }
-    if any(&[
-        "zeslab",
-        "zeslab zvuk",
-        "dej to tišeji",
-        "tišeji",
-        "uber hlasitost",
-        "sniž hlasitost",
-        "ztiš zvuk",
-    ]) {
-        return volume(Volume::Down);
-    }
-    if any(&["vypni zvuk", "ztlum zvuk"]) {
-        return volume(Volume::Mute);
-    }
-    if any(&["zapni zvuk"]) {
-        return volume(Volume::Unmute);
+    if let Some(change) = loudness(text) {
+        return volume(change);
     }
     if any(&[
         "pauza",
@@ -1735,6 +1711,52 @@ fn places(text: &str, tools: &Tools) -> Option<Local> {
         })
 }
 
+/// „Vypni mi ten zvuk prosím“, „trochu to ztiš“. Celá věta smí být jen o hlasitosti.
+fn loudness(text: &str) -> Option<Volume> {
+    let words = normalize(text);
+    let small = [
+        "mi", "nam", "to", "ten", "ta", "tu", "prosim", "te", "luno", "luna", "hej", "uz", "ted",
+        "hned", "zase", "zas", "trochu", "trosku", "radsi", "jeste", "uplne",
+    ];
+    let core: Vec<&str> = words.iter().map(String::as_str).collect();
+    let core: Vec<&str> = core.into_iter().filter(|w| !small.contains(w)).collect();
+    let is = |any: &[&str]| any.contains(&core.join(" ").as_str());
+    if is(&[
+        "vipni zvuk",
+        "zvuk vipni",
+        "ztlum zvuk",
+        "umlc zvuk",
+        "umlc pocitac",
+    ]) || is(&["ztlum"]) && words.iter().any(|w| w == "uplne")
+    {
+        return Some(Volume::Mute);
+    }
+    if is(&["zapni zvuk", "zvuk zapni", "vrat zvuk", "zrus ztlumeni"]) {
+        return Some(Volume::Unmute);
+    }
+    if is(&[
+        "zesil",
+        "zesil zvuk",
+        "dej hlasiteji",
+        "hlasiteji",
+        "pridej hlasitost",
+        "zvis hlasitost",
+    ]) {
+        return Some(Volume::Up);
+    }
+    is(&[
+        "zeslab",
+        "zeslab zvuk",
+        "dej tiseji",
+        "tiseji",
+        "uber hlasitost",
+        "sniz hlasitost",
+        "ztis",
+        "ztis zvuk",
+    ])
+    .then_some(Volume::Down)
+}
+
 /// „Zavři Discord“
 fn close_app(text: &str, tools: &Tools) -> Option<Local> {
     let name = after_verb(text, &CLOSE, APP_WORDS)?;
@@ -2199,6 +2221,26 @@ mod tests {
             "zavři oči",
         ] {
             assert_eq!(find(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn loudness_is_understood_with_small_words() {
+        for (text, change) in [
+            ("Vypni mi ten zvuk, prosím.", Some(Volume::Mute)),
+            ("Ztlum to úplně", Some(Volume::Mute)),
+            ("Trochu to ztiš", Some(Volume::Down)),
+            ("Luno, ještě trošku zesil", Some(Volume::Up)),
+            ("Zapni zase zvuk", Some(Volume::Unmute)),
+            ("Zruš ztlumení", Some(Volume::Unmute)),
+            // Řekne se za hodinu, ne hned, a „ztlum to“ může být i světlo.
+            ("Za hodinu ztiš zvuk", None),
+            ("Nevypínej zvuk", None),
+            ("Vypni to", None),
+            ("Ztlum to", None),
+            ("Zesil zvuk na čtyřicet", None),
+        ] {
+            assert_eq!(loudness(text), change, "{text}");
         }
     }
 

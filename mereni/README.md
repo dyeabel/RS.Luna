@@ -164,8 +164,8 @@ nejde, poznala Gemma 12B ve všech 8 ladicích a 21 z 22 kontrolních.
 
 ## Fakta (26. 12. 2026)
 
-`fakta.tsv`: otázky s ověřenou odpovědí a osm vět, kvůli kterým se hledat nemá. Pro 43 otázek
-našla Gemma 12B ve Wikipedii 38 správných odpovědí, jedna byla špatně a u čtyř poznala, že v článku
+`fakta.tsv`: otázky s ověřenou odpovědí a osm vět, kvůli kterým se hledat nemá. Pro 42 otázek
+našla Gemma 12B ve Wikipedii 37 správných odpovědí, jedna byla špatně a u čtyř poznala, že v článku
 odpověď není nebo se hledat nemá. Když první článek nestačí, zkusí ještě jeden příbuzný. Kvůli žádné z osmi vět nehledala. Bez Wikipedie tvrdila, že hroch váží sto kilo.
 Wikipedie rychlý sled dotazů odmítá, proto měření mezi otázkami čeká.
 

@@ -354,12 +354,7 @@ pub(super) fn fits_after(before: &[Action], next: &Action) -> bool {
     }
     let has = |what: fn(&Action) -> bool| before.iter().any(what);
     // Co se otevře, platí do konce věty.
-    if has(|a| {
-        matches!(
-            a,
-            Action::OpenUrl(_) | Action::OpenFolder(_) | Action::OpenFile(_) | Action::WebSearch(_)
-        )
-    }) {
+    if has(opens_unnamed) {
         return matches!(next, Action::Window { app: Some(_), .. });
     }
     // Okno, které vznikne nebo zmizí jinak, tu žádné pravidlo nemá.
@@ -407,6 +402,14 @@ pub(super) fn fits_after(before: &[Action], next: &Action) -> bool {
     }
 }
 
+/// Otevře stránku, složku nebo dokument? V jaké aplikaci, se předem neví.
+fn opens_unnamed(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::OpenUrl(_) | Action::OpenFolder(_) | Action::OpenFile(_) | Action::WebSearch(_)
+    )
+}
+
 /// Aplikace, o které akce mluví. Na ni ukazuje „ho“ v další části věty.
 fn app_of(action: &Action) -> Option<&str> {
     match action {
@@ -448,7 +451,9 @@ async fn all_parts(
         let part = match i {
             0 => part.clone(),
             _ => {
-                let thing = actions.iter().rev().find_map(app_of);
+                // „Otevři stažené soubory a dej to doleva“ už nemluví o dřívější aplikaci.
+                let mut latest = actions.iter().rev().take_while(|a| !opens_unnamed(a));
+                let thing = latest.find_map(app_of);
                 local::with_thing(part, thing).ok_or(SEVERAL)?
             }
         };

@@ -1751,6 +1751,10 @@ async fn opened_window_takes_only_placing() {
             "otevři Chrome a klikni na Další",
             "otevři stažené soubory a dej to doleva",
             "otevři stránku seznam.cz a maximalizuj okno",
+            // Zájmeno po složce nebo stránce už neukazuje na dřívější aplikaci.
+            "Dej Spotify doleva, otevři stažené soubory a dej to doprava",
+            "otevři Chrome, otevři stažené soubory a zavři to",
+            "Dej Spotify doleva, otevři stránku seznam.cz a dej ho doprava",
         ],
     )
     .await;
@@ -1764,6 +1768,15 @@ async fn opened_window_takes_only_placing() {
             "slozka-a-okno",
             "otevři stažené soubory a dej Spotify doleva",
             &["place shell:Downloads", "window Some(\"Spotify\") Left"],
+        ),
+        (
+            "slozka-a-jeho-okno",
+            "otevři stažené soubory, dej Spotify doleva a maximalizuj ho",
+            &[
+                "place shell:Downloads",
+                "window Some(\"Spotify\") Left",
+                "window Some(\"Spotify\") Maximized",
+            ],
         ),
     ] {
         let s = start(name);

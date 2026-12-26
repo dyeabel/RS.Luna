@@ -715,8 +715,14 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
         repeat = Repeat::on_days((days << 1 | days >> 6) & 0b111_1111);
     }
     let mut when = When { at, repeat };
-    if repeat == Repeat::Pracovni && is_weekend(when.at) {
-        when.at = next(when.at, repeat);
+    // „Od zítra každé pondělí a středu“ začne až v jeden z těch dnů.
+    let day_off = match repeat {
+        Repeat::Pracovni => is_weekend(at),
+        Repeat::Dny(days) => days & 1 << Now::from_stamp(at).weekday == 0,
+        _ => false,
+    };
+    if day_off {
+        when.at = next(at, repeat);
     }
     if when.at <= now.stamp() {
         if repeat != Repeat::Jednou {
@@ -1129,6 +1135,27 @@ pub mod tests {
             (0b11, "každé pondělí a neděli v 8:00"),
         ] {
             assert_eq!(describe(monday, Repeat::Dny(days), now()), expected);
+        }
+    }
+
+    #[test]
+    fn listed_days_start_on_a_listed_day() {
+        for (text, expected) in [
+            (
+                "od zítra každé pondělí a středu v osm",
+                "2026-12-28 08:00:00 0b1010",
+            ),
+            (
+                "každé pondělí a středu od 1. ledna v osm",
+                "2027-01-04 08:00:00 0b1010",
+            ),
+            // Zítřek ve výčtu je, takže platí.
+            (
+                "od zítra každé pondělí a čtvrtek v osm",
+                "2026-12-24 08:00:00 0b10010",
+            ),
+        ] {
+            assert_eq!(at(text), expected, "„{text}“");
         }
     }
 

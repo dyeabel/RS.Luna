@@ -150,6 +150,12 @@ pub enum Need {
     Nic,
 }
 
+async fn accented(text: &str) -> Option<String> {
+    let text = text.to_string();
+    let found = tokio::task::spawn_blocking(move || crate::spelling::accented(&text));
+    found.await.ok()?
+}
+
 async fn look_up(text: &str) -> Vec<dictionary::Entry> {
     let text = text.to_string();
     let found = tokio::task::spawn_blocking(move || dictionary::look_up(&text));
@@ -973,8 +979,11 @@ impl Router {
             return Prompt::plain(what);
         };
         // Celou větou, ať model ví, že jde o obrázek.
+        let bare = what.is_ascii();
+        let accented = accented(what).await;
+        let what = accented.as_deref().unwrap_or(what);
         const WISH: &str = "Nakresli obrázek ";
-        let mended = self.mend(port, &format!("{WISH}{what}"), slips).await;
+        let mended = self.mend(port, &format!("{WISH}{what}"), slips, bare).await;
         let what = mended.strip_prefix(WISH).unwrap_or(what);
         let before: String = history[history.len().saturating_sub(3)..]
             .iter()
@@ -1024,6 +1033,8 @@ impl Router {
 
     /// Ve kterém článku Wikipedie odpověď bude? `None`, když tam hledat nemá smysl.
     pub async fn article(&self, question: &str) -> Option<encyclopedia::Topic> {
+        let accented = accented(question).await;
+        let question = accented.as_deref().unwrap_or(question);
         let port = self.ready_port().await?;
         let body = json!({
             "messages": [
@@ -1089,6 +1100,8 @@ impl Router {
     pub async fn change(&self, last: &Prompt, text: &str) -> Option<Change> {
         self.loaded().await;
         let port = self.ready_port().await?;
+        let accented = accented(text).await;
+        let text = accented.as_deref().unwrap_or(text);
         let hints = dictionary::lines(&look_up(text).await);
         let order = format!(
             "Obrázek: {}\nZadání: {}\n{hints}Věta: {text}",
@@ -1852,9 +1865,12 @@ n ::= [1-9] [0-9]?"#;
     }
 
     /// Přání na obrázek s opravenými přeslechy. U otázek oprava škodila, viz `mereni/README.md`. Bez nejasných slov a bez modelu zůstane, jak je.
-    async fn mend(&self, port: u16, text: &str, slips: &[Slip]) -> String {
+    async fn mend(&self, port: u16, text: &str, slips: &[Slip], bare: bool) -> String {
         let unclear = crate::spelling::unclear(text);
-        let unclear = crate::spelling::with_slips(unclear, text, slips);
+        let mut unclear = crate::spelling::with_slips(unclear, text, slips);
+        if bare {
+            unclear = crate::spelling::with_accents(unclear, text);
+        }
         if unclear.is_empty() {
             return text.into();
         }

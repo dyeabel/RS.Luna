@@ -473,12 +473,14 @@ impl Assistant {
                         self.router.count(by_claude_code);
                         self.hud.source(if by_claude_code { "Claude Code" } else { "místně" });
                         self.turn = None;
+                        self.chore = None;
                         self.developed(&text, &said, from);
                     }
                     Event::Local(local) => {
                         self.router.count(false);
                         // Úloha tím končí, výsledek ukáže provedení akce.
                         self.turn = None;
+                        self.chore = None;
                         self.perform(local).await;
                     }
                     Event::Long(chore, label) => {
@@ -503,11 +505,13 @@ impl Assistant {
                     }
                     Event::Finished(outcome) => {
                         self.turn = None;
+                        self.chore = None;
                         self.report(outcome);
                     }
                     Event::Refused { shown, spoken } => {
                         self.feed.drop_draft();
                         self.turn = None;
+                        self.chore = None;
                         self.fail(shown);
                         self.speak(spoken);
                     }

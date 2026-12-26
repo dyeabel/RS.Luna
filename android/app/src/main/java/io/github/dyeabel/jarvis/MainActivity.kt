@@ -40,6 +40,7 @@ import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -72,7 +73,11 @@ private class Zprava(
     val nahledy: List<Bitmap> = emptyList(),
     val kdo: String = "",
     val kusy: MutableList<Kus> = mutableListOf(),
+    val obrazek: Long = 0,
 )
+
+/** Dlouhá práce, která na počítači běží pro tenhle telefon. */
+private data class Prace(val id: Long, val text: String, val postup: String)
 
 /** Podle téhle značky se v bublině najde text, ke kterému přibude další věta. */
 private const val BUBLINA = "bublina"
@@ -90,6 +95,7 @@ class MainActivity : Obrazovka() {
     private val prehravac = Prehravac { volby.rychlost }
     private val otevirani = Otevirani(this)
     private val fronta by lazy { Fronta(this) }
+    private val obrazky by lazy { Obrazky(applicationContext) }
 
     private var spojeni: Spojeni? = null
     private var sledovani: Sledovani? = null
@@ -111,6 +117,7 @@ class MainActivity : Obrazovka() {
 
     /** Náhledy odeslaných fotek čekají, až Luna potvrdí, že větu dostala. */
     private val odeslane = ArrayDeque<List<Bitmap>>()
+    private var bezi = emptyList<Prace>()
     private var hlaseni = ""
     private var ton = Ton.KLID
 
@@ -126,9 +133,11 @@ class MainActivity : Obrazovka() {
     private var vstup: EditText? = null
     private lateinit var prilozeno: LinearLayout
     private lateinit var cekajici: LinearLayout
+    private lateinit var bezici: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        obrazky.uklid()
         spojeni = Pocitac.nacti(volby.pamet)?.let(::spojeniS)
         naposledy = volby.smazanoDo
         if (spojeni != null) hledam()
@@ -260,6 +269,17 @@ class MainActivity : Obrazovka() {
             }
             // Staré přání by po návratu do aplikace jen překvapilo.
             "otevri" -> if (nahlas) otevirani.proved(zprava)?.let { ukazStav(it, Ton.CHYBA) }
+            "prace" -> {
+                val vse = zprava.optJSONArray("prace")
+                bezi = List(vse?.length() ?: 0) { i ->
+                    vse!!.getJSONObject(i).run { Prace(optLong("id"), optString("text"), optString("postup")) }
+                }
+                ukazPrace()
+            }
+            "obrazek" -> if (id > naposledy) {
+                naposledy = id
+                pridej(Zprava(id, "obrazek", text, obrazek = zprava.optLong("obrazek")), nahlas)
+            }
             "vyrizeno" -> if (id == otazka?.id) odlozOtazku()
             "otazka" -> {
                 val detail = zprava.takeUnless { it.isNull("detail") }?.optString("detail")
@@ -653,6 +673,9 @@ class MainActivity : Obrazovka() {
         obsah.addView(karta, sirka(8))
 
         mikrofon = mikrofon()
+        bezici = sloupec()
+        obsah.addView(bezici, sirka(0))
+        ukazPrace()
         cekajici = sloupec()
         obsah.addView(cekajici, sirka(0))
         ukazFrontu()
@@ -857,6 +880,40 @@ class MainActivity : Obrazovka() {
 
     private fun smazVstup(text: String) {
         vstup?.run { if (this.text.toString().trim() == text) this.text.clear() }
+    }
+
+    /** Práce, které na počítači běží. Tlačítko nesmí zmizet pod prstem, tak se mění jen text. */
+    private fun ukazPrace() {
+        if (!::bezici.isInitialized) return
+        val ukazane = (0 until bezici.childCount).map { bezici.getChildAt(it).tag }
+        if (ukazane != bezi.map { it.id }) {
+            bezici.removeAllViews()
+            bezi.forEach { prace ->
+                val radek = LinearLayout(this).apply {
+                    tag = prace.id
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = pozadi(barvy.karta, 16, barvy.linka)
+                    setPadding(dp(14), dp(4), dp(4), dp(4))
+                    addView(
+                        sloupec().apply {
+                            addView(popisek("", 15f, barvy.text).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+                            addView(popisek("", 12f, barvy.tlumeny))
+                        },
+                        LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f),
+                    )
+                    addView(ikona(R.drawable.zavrit, "Zastavit: ${prace.text}", barvy.tlumeny) {
+                        posli("/zastav", JSONObject().put("id", prace.id))
+                    })
+                }
+                bezici.addView(radek, sirka(8))
+            }
+        }
+        bezi.forEachIndexed { i, prace ->
+            val popisky = (bezici.getChildAt(i) as LinearLayout).getChildAt(0) as LinearLayout
+            (popisky.getChildAt(0) as TextView).text = prace.text
+            (popisky.getChildAt(1) as TextView).text = prace.postup.ifEmpty { "Pracuji na tom" }
+        }
+        bezici.visibility = viditelne(bezi.isNotEmpty())
     }
 
     /** Co čeká na spojení. O starší zprávě rozhodne uživatel, zahodit jde každá. */
@@ -1162,6 +1219,7 @@ class MainActivity : Obrazovka() {
 
     /** Kdo odpovídá, stačí napsat jednou, i když odpověď přišla po větách. */
     private fun bublina(zprava: Zprava, predchozi: Zprava?): View {
+        if (zprava.obrazek != 0L) return platno(zprava)
         val moje = zprava.typ == "vy"
         val oznameni = zprava.typ == "oznameni"
         val vlozeno = when {
@@ -1224,6 +1282,64 @@ class MainActivity : Obrazovka() {
         return cela
     }
 
+    /** Obrázek od Luny. Stahuje se zvlášť, místo na něj drží prázdná karta. */
+    private fun platno(zprava: Zprava): View {
+        val obraz = ImageView(this).apply {
+            background = pozadi(barvy.karta, 20)
+            clipToOutline = true
+            adjustViewBounds = true
+            minimumHeight = dp(160)
+            contentDescription = "Stahuji obrázek: ${zprava.text}"
+        }
+        rozhovor.gravity = Gravity.BOTTOM
+        rozhovor.addView(
+            obraz,
+            LayoutParams(dp(280), LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+                gravity = Gravity.START
+            },
+        )
+        dolu()
+        naPozadi({ pres -> obrazky.nacti(zprava.obrazek, pres::obrazek) }) { obrazek ->
+            obraz.setImageBitmap(obrazek)
+            obraz.contentDescription = "Obrázek: ${zprava.text}"
+            obraz.setOnClickListener { zvetsi(zprava, obrazek) }
+            dolu()
+        }
+        return obraz
+    }
+
+    private fun zvetsi(zprava: Zprava, obrazek: Bitmap) {
+        prohlizec(this, obrazek, zprava.text) { okno ->
+            fun tukatko(text: String, akce: () -> Unit) = tlacitko(text, barvy.karta) {
+                okno.dismiss()
+                akce()
+            }
+            LinearLayout(this).apply {
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                listOf(
+                    tukatko("Zavřít") {},
+                    tukatko("Uložit") { ulozObrazek(zprava) },
+                    tukatko("Sdílet") { sdilejObrazek(zprava) },
+                ).forEachIndexed { i, co ->
+                    addView(co, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) leftMargin = dp(8) })
+                }
+            }
+        }
+    }
+
+    private fun ulozObrazek(zprava: Zprava) = thread(name = "ulozeni") {
+        val slo = runCatching { obrazky.uloz(zprava.obrazek, zprava.text) }.isSuccess
+        val rekni = if (slo) "Uloženo do Obrázky/Luna" else "Obrázek se nepodařilo uložit"
+        hlavni.post { if (!isDestroyed) Toast.makeText(this, rekni, Toast.LENGTH_LONG).show() }
+    }
+
+    private fun sdilejObrazek(zprava: Zprava) = try {
+        startActivity(obrazky.sdileni(FileProvider.getUriForFile(this, "$packageName.fotka", obrazky.soubor(zprava.obrazek))))
+    } catch (_: ActivityNotFoundException) {
+        ukazStav("Obrázek nemá kdo převzít", Ton.CHYBA)
+    }
+
     private fun odpoved(zprava: Zprava) = slozOdpoved(zprava.kusy, barvy, ::dp)
 
     private fun dolu() = posuvnik.post { posuvnik.fullScroll(View.FOCUS_DOWN) }
@@ -1283,6 +1399,11 @@ class MainActivity : Obrazovka() {
     private fun ukazStav(text: String, jaky: Ton) {
         hlaseni = text
         ton = jaky
+        // Bez spojení není jisté, co ještě běží. Po připojení to počítač řekne znovu.
+        if (jaky == Ton.MIMO && bezi.isNotEmpty()) {
+            bezi = emptyList()
+            ukazPrace()
+        }
         if (!::stav.isInitialized) return
         if (stav.text.toString() != text) stav.text = text
         stav.setTextColor(

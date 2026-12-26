@@ -164,6 +164,114 @@ pub fn with_slips(
     unclear
 }
 
+/// V textu bez háčků může být „strese“ i střeše. Obojí jsou slova, vybere z nich model.
+pub fn with_accents(unclear: Vec<Unclear>, text: &str) -> Vec<Unclear> {
+    if text.split_whitespace().count() > LONGEST {
+        return unclear;
+    }
+    let other: Vec<(String, String)> = CHECKER.with_borrow_mut(|checker| {
+        let Some(words) = checker.get_or_insert_with(Windows::open).as_ref() else {
+            return Vec::new();
+        };
+        text.split_whitespace()
+            .map(|w| {
+                w.trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_lowercase()
+            })
+            .filter(|w| w.is_ascii() && w.len() > 2)
+            .flat_map(|w| {
+                let one = with_accent(&w);
+                let two: Vec<String> = one.iter().flat_map(|w| with_accent(w)).collect();
+                let known = one.into_iter().chain(two).filter(|o| words.is_word(o));
+                let known: Vec<_> = known.map(|o| (w.clone(), o)).collect();
+                known
+            })
+            .collect()
+    });
+    with_slips(unclear, text, &other)
+}
+
+/// Doplní háčky a čárky do textu, který je celý bez nich: „hrocha v rece“ → „hrocha v řece“.
+/// Mění jen slova, která jinak neexistují a jdou doplnit jediným nejbližším způsobem.
+pub fn accented(text: &str) -> Option<String> {
+    if !text.is_ascii() || text.split_whitespace().count() > LONGEST {
+        return None;
+    }
+    CHECKER.with_borrow_mut(|checker| {
+        let words = checker.get_or_insert_with(Windows::open).as_ref()?;
+        accent(text, words)
+    })
+}
+
+fn accent(text: &str, words: &impl Words) -> Option<String> {
+    let mut changed = false;
+    let out: Vec<String> = text
+        .split_whitespace()
+        .map(|said| {
+            let core = said.trim_matches(|c: char| !c.is_alphanumeric());
+            let letters = core.chars().all(|c| c.is_ascii_lowercase());
+            if core.len() < 3 || !letters || words.is_word(core) {
+                return said.to_string();
+            }
+            match nearest_accents(core, words) {
+                Some(right) => {
+                    changed = true;
+                    said.replacen(core, &right, 1)
+                }
+                None => said.to_string(),
+            }
+        })
+        .collect();
+    changed.then(|| out.join(" "))
+}
+
+/// Slovo s nejmenším počtem doplněných znamének. `None`, když je takových víc.
+fn nearest_accents(word: &str, words: &impl Words) -> Option<String> {
+    let mut tried = vec![word.to_string()];
+    // Čtyři znaménka v jednom slově už skoro nejsou a možností by byly tisíce.
+    for _ in 0..3 {
+        let mut next: Vec<String> = tried.iter().flat_map(|w| with_accent(w)).collect();
+        next.sort();
+        next.dedup();
+        let known: Vec<&String> = next.iter().filter(|w| words.is_word(w)).collect();
+        match known[..] {
+            [] => tried = next,
+            [only] => return Some(only.clone()),
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn with_accent(word: &str) -> Vec<String> {
+    let letters: Vec<char> = word.chars().collect();
+    let mut out = Vec::new();
+    for (at, plain) in letters.iter().enumerate() {
+        let marked = match plain {
+            'a' => "á",
+            'c' => "č",
+            'd' => "ď",
+            'e' => "éě",
+            'i' => "í",
+            'n' => "ň",
+            'o' => "ó",
+            'r' => "ř",
+            's' => "š",
+            't' => "ť",
+            'u' => "úů",
+            'y' => "ý",
+            'z' => "ž",
+            _ => "",
+        };
+        for new in marked.chars() {
+            let mut other = letters.clone();
+            other[at] = new;
+            out.push(other.into_iter().collect());
+        }
+    }
+    out
+}
+
 /// Nejasná slova ve větě. Bez české kontroly pravopisu prázdné.
 pub fn unclear(text: &str) -> Vec<Unclear> {
     CHECKER.with_borrow_mut(|checker| {
@@ -496,6 +604,17 @@ mod tests {
             assert_eq!(first(text), [(heard.into(), said.into())], "{text}");
         }
         assert!(find("velka", &KNOWN)[0].maybe.contains(&"vlka".into()));
+    }
+
+    #[test]
+    fn accents_are_restored_only_when_it_is_clear() {
+        let known = Few(&["hrocha", "řece", "brýle", "dráhu", "dráhů", "nakresli"]);
+        let fixed = accent("nakresli hrocha v rece, prosim", &known);
+        assert_eq!(fixed.as_deref(), Some("nakresli hrocha v řece, prosim"));
+        assert_eq!(accent("bryle", &known).as_deref(), Some("brýle"));
+        // Dvě stejně blízká slova rozhodne až model.
+        assert_eq!(accent("drahu", &Few(&["dráhu", "drahů"])), None);
+        assert_eq!(accent("Rece", &known), None);
     }
 
     #[test]

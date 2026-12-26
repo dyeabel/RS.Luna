@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Jediné místo, kam smí fotoaparát uložit snímek pro Lunu. -->
+<!-- Snímek z fotoaparátu pro Lunu a obrázky od ní, když je uživatel sdílí. -->
 <paths>
     <cache-path
         name="fotka"
         path="fotka/" />
+    <cache-path
+        name="obrazky"
+        path="obrazky/" />
 </paths>

@@ -2,7 +2,7 @@
 
 Potřebuje běžící emulátor, `adb` a `openssl`. Snímky uloží do složky z prvního argumentu,
 druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, fronta, vety,
-mluvit, hovor, pripominky, restart, odebrani, prilohy, otevirani, format.
+mluvit, hovor, pripominky, restart, odebrani, prilohy, kresleni, otevirani, format.
 """
 import atexit
 import contextlib
@@ -10,6 +10,7 @@ import base64
 import hashlib
 import http.server
 import json
+import os
 import pathlib
 import queue
 import re
@@ -39,6 +40,8 @@ cislo = 1000
 # Kolik vět má zpráva a které zprávy umí Luna namluvit jen celé.
 vet, stary_luna = {}, set()
 plan = {"typ": "plan", "polozky": [], "doma": False}
+# Nakreslené obrázky podle čísla.
+obrazky = {}
 # Co se má připomenout po příchodu domů.
 doma = []
 otevrene = set()
@@ -140,6 +143,10 @@ class Luna(http.server.BaseHTTPRequestHandler):
             if veta and int(veta[0]) > 0:
                 time.sleep(2)  # Další věta se teprve namlouvá.
             return self.odpovez(200, ZVUK, "audio/wav", {"X-Casti": str(vet.get(int(id), 1))} if veta else {})
+        if self.path.startswith("/obrazek/"):
+            prislo.put((self.path, b""))
+            obrazek = obrazky.get(int(self.path.split("/")[2]))
+            return self.odpovez(200, obrazek, "image/png") if obrazek else self.odpovez(404, '{"chyba":"obrázek už nemám"}'.encode())
         if self.path == "/plan":
             prislo.put((self.path, b""))
             return self.odpovez(200, json.dumps(plan).encode())
@@ -156,7 +163,7 @@ class Luna(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         dalsi = 0
-        self.posli([z for z in zpravy if z["id"] > od and z["typ"] in ("vy", "jarvis")] + [plan, {"typ": "stav", "stav": "klid", "text": ""}])
+        self.posli([z for z in zpravy if z["id"] > od and z["typ"] in ("vy", "jarvis", "obrazek")] + [plan, {"typ": "stav", "stav": "klid", "text": ""}])
         dalsi = len(zpravy)
         while plati:
             with zmena:
@@ -832,6 +839,55 @@ def vepredu():
     return re.search(r"(?:topResumedActivity|mResumedActivity|ResumedActivity)[=:].*", vypis)[0]
 
 
+def kresleni():
+    """Obrázek přijde do rozhovoru, jde zvětšit, uložit a sdílet, a práci jde zastavit."""
+    sparuj()
+    najdi("Připojeno")
+    prace = lambda *co: rekni("prace", prace=[{"id": i, "text": t, "postup": p} for i, t, p in co])
+    prace((7, "Kreslím obrázek: hroch", "krok 2 z 8"), (9, "Hledám v dokumentech", ""))
+    najdi("krok 2 z 8")
+    prace((7, "Kreslím obrázek: hroch", "krok 5 z 8"), (9, "Hledám v dokumentech", ""))
+    najdi("krok 5 z 8")
+    snimek("13-prace")
+    tukni("Zastavit: Hledám")
+    assert json.loads(dostal("/zastav")) == {"id": 9}
+    prace()
+    pockej(lambda: not any("Zastavit" in u.get("content-desc", "") for u in okno()), 5, "konec prací")
+    print("OK přehled prací a zastavení")
+
+    obrazky[5] = pathlib.Path(os.environ["LUNA_OBRAZEK"]).read_bytes() if "LUNA_OBRAZEK" in os.environ else adb("exec-out", "screencap", "-p")
+    rekni("vy", text="nakresli hrocha")
+    rekni("obrazek", text="hroch v řece", obrazek=5)
+    rekni("jarvis", text="Hotovo, tady je obrázek „hroch v řece“.", kdo="Gemma 4 12B")
+    dostal("/obrazek/5")
+    najdi("Obrázek: hroch v řece")
+    time.sleep(1)
+    snimek("13-obrazek")
+    tukni("Obrázek: hroch v řece")
+    najdi("Sdílet")
+    time.sleep(1)
+    snimek("13-zvetseny")
+    tukni("Uložit")
+    time.sleep(2)
+    ulozene = adb("shell", "ls", "/sdcard/Pictures/Luna").decode()
+    assert "Luna hroch v řece" in ulozene, ulozene
+    tukni("Obrázek: hroch v řece")
+    tukni("Sdílet")
+    pockej(lambda: BALIK not in vepredu(), 10, "sdílení")
+    snimek("13-sdileni")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    print("OK obrázek zvětšit, uložit, sdílet")
+
+    # Obrázek, který už počítač nemá, rozhovor nezastaví.
+    rekni("obrazek", text="starý", obrazek=77)
+    rekni("jarvis", text="Jedeme dál.")
+    najdi("Jedeme dál")
+    spust()
+    najdi("Obrázek: hroch v řece")
+    adb("shell", "rm", "-r", "/sdcard/Pictures/Luna")
+    print("OK po novém spuštění se obrázek stáhne znovu")
+
+
 def format():
     """Odpověď po kusech se složí do jedné formátované bubliny."""
     sparuj()
@@ -1148,7 +1204,7 @@ def domu():
     print("OK příchod domů")
 
 
-CASTI = {"venku": mimo_domov, "cekani": cekani, "domu": domu, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "otevirani": otevirani, "format": format, "plan": planovani, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
+CASTI = {"venku": mimo_domov, "cekani": cekani, "domu": domu, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "kresleni": kresleni, "otevirani": otevirani, "format": format, "plan": planovani, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

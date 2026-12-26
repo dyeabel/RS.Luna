@@ -131,6 +131,7 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
                 readTimeout = cekat
                 useCaches = false
                 if (pocitac.klic.isNotEmpty()) setRequestProperty("Authorization", "Bearer ${pocitac.klic}")
+                setRequestProperty("X-Umi", "obrazky")
                 if (otviratTady()) setRequestProperty("X-Otevirat", "telefon")
                 if (telo != null) {
                     requestMethod = "POST"
@@ -217,6 +218,9 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
         if (e.stav != 404 || veta > 0) throw e
         Zvuk(data(zavolej("/zvuk/$id")), 1)
     }
+
+    /** Nakreslený obrázek. Luna si pamatuje jen několik posledních. */
+    fun obrazek(cislo: Long): ByteArray = data(zavolej("/obrazek/$cislo"))
 
     /** Připomínky a časovače, které má telefon ohlásit sám. */
     fun plan() = JSONObject(data(zavolej("/plan", cekat = 10_000)).decodeToString())

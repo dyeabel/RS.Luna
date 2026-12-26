@@ -57,8 +57,9 @@ nemění a naučená akce se na svolení ptá stejně jako každá jiná.
 | vlastní povely | „když řeknu pracovní režim, otevři Outlook a Teams a ztlum zvuk“ |
 | přezdívky aplikací | „když řeknu kompík, myslím Discord“ |
 | opravy | „ne, myslel jsem Discord“ hned po špatném povelu |
+| přeslechy | „ne, hrocha“ po „nakresli prochá“: příště pozná hrocha rovnou, když slova podobně znějí |
 | věty od Clauda | co Claude převedl na opakovatelné akce, příště jde bez něj; podobné věty slouží místnímu modelu jako příklady |
-| vědomosti | odpověď Clauda na neměnný fakt („kdo napsal…“) příště řekne sama; nic z webu, o čase ani o vás |
+| vědomosti | odpověď Clauda na neměnný fakt („kdo napsal…“) příště řekne sama; nic z webu, o čase ani o vás. Stejně tak odpověď ověřená ve Wikipedii |
 | kdy nevěřit místnímu modelu | „zeptej se Clauda“ po špatné odpovědi pošle stejnou otázku příště rovnou jemu |
 | fakta o vás | „moje žena se jmenuje Petra“ |
 | jak má mluvit | „odpovídej stručněji“, „tykej mi“ platí i příště; novější přání nahradí starší o téže věci |
@@ -73,7 +74,7 @@ počítač. Neběží ve hře a v anonymním režimu. Když je karta plná, zkus
 - Přání, aby se neptala na svolení nebo spouštěla příkazy, neuloží. O tom rozhodují jen
   [bezpečnostní pravidla](bezpecnost.md).
 - **„Co ses naučil“** a **„co o mně víš“** to vypíše, „to si nepamatuj“ smaže
-  poslední fakt z rozhovoru, „zapomeň povel …“ jeden povel, „to jsem nechtěl“
+  poslední fakt z rozhovoru, „zapomeň povel …“ jeden povel, „zapomeň přeslech …“ jeden přeslech, „to jsem nechtěl“
   naposledy použitý a „zapomeň naučené povely“ všechny povely i vědomosti.
 - Hesla, čísla karet, zdraví, víru, politiku a výplatu si sama neukládá. Na
   výslovné „zapamatuj si“ ano.
@@ -101,4 +102,5 @@ shrne místní model. Claude z toho nedostane nic. První ráno v novém týdnu 
 - Hlas s podrženou klávesou nahrává Luna sama, protože Hex by si větu nechal v historii.
 - Otisk hlasu se pořídit nedá. Dřív pořízený dál platí.
 - Co už bylo uložené dřív, zůstává a Luna to dál používá.
+- Ve Wikipedii se nic neověřuje.
 - Těžší otázky dál odcházejí Claudovi. Počítá se jen jejich cena.

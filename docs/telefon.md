@@ -102,6 +102,15 @@ Odpověď zazní tam, odkud přišel povel. **Svolení platí jen tam, kde zazn�
 z telefonu nepotvrdí, na co se Luna ptala u počítače, ani naopak. U příkazů telefon ukáže
 jejich přesné znění.
 
+### Obrázky od Luny
+
+„Nakresli hrocha v zimě“ řečené do telefonu přijde jako obrázek do rozhovoru. Ťuknutím ho zvětšíte
+(dvojí ťuknutí nebo prsty ho přiblíží), uložíte do Obrázky/Luna nebo pošlete dál. V počítači
+zůstane ve stažených souborech. V telefonu je jen do příštího spuštění aplikace, když ho neuložíte.
+
+Dokud Luna kreslí nebo dělá něco dlouhého, je nad mikrofonem řádek s průběhem a křížkem na zastavení.
+Telefon vidí jen práce, o které si sám řekl.
+
 ### Plynulý rozhovor
 
 Na mikrofon jen **ťukněte** a mluvte. Konec věty Luna pozná podle dvou vteřin ticha, odpoví a hned

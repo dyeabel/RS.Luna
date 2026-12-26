@@ -92,6 +92,7 @@ Každý je zvlášť a bez něj Luna funguje dál. Běžný model jim na chvíli
 | Klikání podle snímku | `klikani_model`, `klikani_obraz` | Deixis 4B Q8 a jeho `mmproj` | 5,2 GB |
 | Překlady | `preklad_model` | Hy-MT3 7B Q4 | 5,1 GB |
 | Kreslení | `obrazky_program` (`sd-cli.exe` ze stable-diffusion.cpp), `obrazky_slozka` | Z-Image-Turbo Q8, Qwen3-4B a `ae.safetensors` v jedné složce | 9,4 GB |
+| Úpravy obrázků | `obrazky_upravy`, a `obrazky_slozka` kvůli Qwen3-4B | FLUX.2 klein 4B Q8 a jeho `vae.safetensors` v jedné složce | 4,5 GB |
 
 **Dejte je na SSD.** Načítají se při každém použití, z SSD za pár vteřin, z pevného disku i přes minutu.
 

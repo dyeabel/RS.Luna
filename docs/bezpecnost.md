@@ -77,6 +77,8 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
   hry v popředí, pokud má profil.
 - **Claude dostane, když si o to řekne,** poznámky, připomínky, části záznamu, vybavení
   počítače a názvy otevřených programů (titulky oken ne).
+- **Wikipedie dostane** název článku, ve kterém Luna ověřuje odpověď, nikdy vaši větu. Jde to vypnout
+  a v anonymním režimu se neověřuje nic.
 - **Svolení dáváte jen vy**, hlasem, psaním nebo tlačítkem v okně. Bez poznávání hlasu ale Luna
   vezme „ano“ od kohokoli v místnosti. I s ním je to pojistka proti omylu, ne zámek: krátké „ano“
   přičte tomu, kdo mluvil před ním. Luna do svého okna

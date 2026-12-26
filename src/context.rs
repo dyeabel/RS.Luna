@@ -120,6 +120,7 @@ mod tests {
             "Radši otevři Word",
             "Chtěl bych obrázek hrocha jako to zvíře",
             "Znovu",
+            "ne, hrocha",
         ] {
             assert!(may_follow(text, &talk()), "{text}");
             assert!(!may_follow(text, &[]), "{text}");
@@ -129,6 +130,8 @@ mod tests {
             "Zesil hudbu",
             "Díky moc",
             "Jak se máš?",
+            "ne, to je dobré",
+            "ne, díky",
             "",
         ] {
             assert!(!may_follow(text, &talk()), "{text}");

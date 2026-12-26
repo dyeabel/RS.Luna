@@ -41,4 +41,11 @@ class PrilohyTest {
         assertEquals("Shrň to", napady(listOf(Priloha.Soubor("a.docx", ByteArray(1)))).first())
         assertEquals("Ulož to do počítače", napady(listOf(Priloha.Soubor("a.zip", ByteArray(1)))).first())
     }
+
+    @Test
+    fun jmenoObrazkuJdeUlozit() {
+        assertEquals("Luna hroch s čepicí v zimě", jmenoObrazku("hroch s čepicí: v zimě?"))
+        assertEquals("Luna", jmenoObrazku("../"))
+        assertEquals(65, jmenoObrazku("a".repeat(200)).length)
+    }
 }

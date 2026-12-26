@@ -1701,6 +1701,25 @@ async fn long_work_ends_only_by_an_order() {
     }
 }
 
+/// Hotová práce nesmí zůstat v seznamu rozdělaných.
+#[tokio::test]
+async fn finished_work_leaves_the_list() {
+    let s = with_long_work("seznam").await;
+    let shown = async |want: usize| {
+        for _ in 0..300 {
+            if s.feed.working().len() == want {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("prací je {}", s.feed.working().len());
+    };
+    shown(1).await;
+    wait_for_clipboard(&s, FIXED).await;
+    shown(0).await;
+    s.end().await;
+}
+
 /// Tlačítko Zastavit je výslovné přání.
 #[tokio::test]
 async fn button_stops_long_work() {

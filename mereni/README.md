@@ -145,6 +145,30 @@ jen podobně znějícími slovy, která existují (`src/spelling.rs`, `model/pre
 U otázek (`otazky-preslechy.tsv`, 14) oprava nepomohla (8 bez ní, 7 s ní) a některé
 správné kazila („rachovina“ → „rakovina“, „RUR“ → „rubriky“), takže se u nich nepoužívá.
 
+## Názvy v obrázcích, kontrola a úpravy (26. 12. 2026)
+
+„Hroch“ se do anglického zadání překládal jako „wild boar“. Model teď dostane ke každému slovu
+překlad ze slovníku (`src/dictionary.rs`, vyrábí ho `slovnik.py`) a chybějící podstatné jméno
+si Luna vyžádá znovu. `nameti.tsv` je 90 přání, na kontrolní části se nic neladilo.
+
+| Správně přeložený námět | bez slovníku (48) | se slovníkem (48) | kontrola (42) |
+|---|---|---|---|
+| Gemma 4 12B | 37 | 48 | 40 |
+| Gemma 4 E4B | 23 | 47 | 38 |
+
+Hotový obrázek kontroluje Gemma 12B otázkou na anglický název. Na 13 obrázcích se správným
+i cizím názvem se mýlila dvakrát z 26 a obojí byl opravdu nepovedený obrázek (rorýs, halapartna).
+
+`upravy.tsv` jsou věty po hotovém obrázku. Jestli jde o úpravu, nové kreslení, nebo o obrázek vůbec
+nejde, poznala Gemma 12B ve všech 8 ladicích a 21 z 22 kontrolních.
+
+## Fakta (26. 12. 2026)
+
+`fakta.tsv`: otázky s ověřenou odpovědí a osm vět, kvůli kterým se hledat nemá. Pro 32 otázek
+našla Gemma 12B ve Wikipedii 27 správných odpovědí, dvě byly špatně a u tří poznala, že v článku
+odpověď není. Kvůli žádné z osmi vět nehledala. Bez Wikipedie tvrdila, že hroch váží sto kilo.
+Wikipedie rychlý sled dotazů odmítá, proto měření mezi otázkami čeká.
+
 ## Navazující věty
 
 `rozhovory-*.tsv`: věta po předchozím rozhovoru a slova, která v doplněné větě musí a nesmí být.
@@ -154,10 +178,15 @@ Na kontrolní sadě se zadání neladilo až na jednu poslední úpravu, po kter
 |---|---|---|
 | ladicí | 33 z 33 | 11 z 12 |
 | kontrolní | 28 z 28 | 12 z 12 |
+| opravy („ne, hrocha“) | 12 z 12 | 1 z 3, „ne, to je dobré“ pak zachytí pravidlo |
 
 Doplnění trvá asi půl vteřiny a běží už během čekání, jestli jste domluvili.
 
 ```powershell
 python mereni/navaznost.py target/release/luna.exe <slozka-data>
 python mereni/obrazky.py target/release/luna.exe <slozka-data>
+python mereni/nameti.py target/release/luna.exe <slozka-data>
+python mereni/upravy.py target/release/luna.exe <slozka-data>
+python mereni/fakta.py target/release/luna.exe <slozka-data>
+python mereni/navaznost.py target/release/luna.exe <slozka-data> mereni/opravy.tsv
 ```

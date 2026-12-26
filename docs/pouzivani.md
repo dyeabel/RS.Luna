@@ -351,7 +351,26 @@ Claude (Pro, Max nebo firemním), ne na placeném API.
 Když přepis řeči napíše slovo, které v češtině není („obrázek rocha“), Luna k němu najde
 podobně znějící slova a vybere to, které se do obrázku hodí: „hrocha“. Používá k tomu
 českou kontrolu pravopisu ve Windows, nic se nikam neposílá. Když řeknete „rysa“ a přepis
-napíše „krysa“, nepozná to, protože to slovo existuje.
+napíše „krysa“, nepozná to, protože to slovo existuje. Stačí ji ale opravit, viz
+[oprava jednou větou](#oprava-jednou-větou).
+
+## Oprava jednou větou
+
+Když vám Luna špatně rozumí, neříkejte celé přání znovu. Stačí „ne, hrocha“, „hrocha, ne prase“,
+„myslel jsem Brno“ nebo „ne Pavlovi, Karlovi“. Dosadí opravené slovo do posledního přání a udělá ho
+znovu. Na rizikové věci se i po opravě zeptá.
+
+Když slyšela slovo, které opravdu podobně zní, zapamatuje si to a příště ho pozná sama. Přeslechy
+ukáže na záložce **Paměť** a „zapomeň přeslech hrocha“ jeden smaže.
+
+## Fakta z Wikipedie
+
+„Kolik váží hroch?“, „kdy zemřel Karel Čapek?“ Na otázky s konkrétní odpovědí Luna najde článek
+v české Wikipedii a odpoví podle něj. Trvá to asi tři vteřiny. Když v článku odpověď není,
+zeptá se Clauda.
+
+- Ven jde jen název článku, třeba „Hroch“. Celá věta ani otázky na vás a vaše věci ne.
+- V anonymním režimu se nehledá nic. Vypnete to v nastavení (`wikipedie`).
 
 ## Dlouhá práce běží stranou
 
@@ -363,6 +382,9 @@ stranou, Luna mezitím odpoví na nové přání a výsledek řekne, až bude kl
 Zastaví ji jen výslovné přání: „zruš ten obrázek“, „přestaň kreslit“, „zruš ten
 překlad“, „přestaň hledat“, hned po zadání i „zruš to“. Nebo tlačítko Zastavit.
 
+Na otázku **„na čem pracuješ?“** vyjmenuje, co běží, jak dlouho a u kreslení i kolikátý krok. V okně
+a v telefonu jsou všechny práce pod sebou a každou jde zastavit zvlášť.
+
 Klikání a psaní v oknech stranou nepokračuje. To zastaví každé vaše slovo.
 
 ## Obrázky
@@ -372,6 +394,17 @@ uloží do stažených souborů a otevře. Kreslí se v počítači, na RTX 4070
 na tu dobu uvolní kartu. Luna nejdřív řekne, co kreslí,
 takže přeslech poznáte hned. Stačí větu zopakovat zřetelněji a rozdělaný obrázek
 nahradí ten opravený.
+
+- Názvy zvířat, věcí a řemesel překládá s českým slovníkem, takže z hrocha nebude prase.
+- Hotový obrázek si prohlédne. Když na něm není, co jste chtěli, nakreslí ho jednou znovu, a když
+  ani to nevyjde, řekne to.
+- **Úpravy**: „přidej mu brýle“, „udělej z toho noc“, „předělej to na kresbu tužkou“. Zbytek obrázku
+  zůstane. Potřebují vlastní [model](instalace.md#modely-na-dokumenty-skeny-a-obrázky), bez něj se
+  obrázek nakreslí celý znovu.
+- Obrázek, o který si řeknete z telefonu, přijde [do telefonu](telefon.md#obrázky-od-luny).
+
+Slovník vychází z českého [Wikislovníku](https://cs.wiktionary.org) ve zpracování
+[kaikki.org](https://kaikki.org), licence CC BY-SA 4.0.
 
 ## Překlady
 

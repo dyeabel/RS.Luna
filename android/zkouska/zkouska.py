@@ -388,7 +388,8 @@ def rozhovor():
 
     tukni("Napište Luně")
     adb("shell", "input", "text", "kolik%sje%shodin")
-    najdi("kolik je hodin")
+    # Stejný text má i nabídnutý povel, čeká se na pole.
+    pockej(lambda: any(u.get("class", "").endswith("EditText") and u.get("text") == "kolik je hodin" for u in okno()), 15, "napsaná věta")
     snimek("1-psani")
     tukni("Poslat")
     napsal = json.loads(dostal("/rekni"))["text"].lower()

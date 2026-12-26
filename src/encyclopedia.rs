@@ -269,6 +269,17 @@ fn pick(text: &str, facts: &[String], topic: &Topic) -> String {
     all.chars().take(TEXT + 1500).collect()
 }
 
+/// Co místní model v článku našel.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Reading {
+    Answer(String),
+    /// Článek o tom nic neříká, může to být v příbuzném.
+    Silent,
+    /// Něco podobného v něm je, ale odpověď to není. Příbuzný článek by to jen zhoršil:
+    /// po Karlově mostě přijde na řadu Karlův most v Norimberku.
+    Doubtful,
+}
+
 /// Je každé číslo z odpovědi v článku nebo v otázce? Jinak si ho model vymyslel.
 pub fn is_backed(answer: &str, page: &Page, question: &str) -> bool {
     let numbers = |text: &str| -> Vec<String> {

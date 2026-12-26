@@ -164,9 +164,13 @@ nejde, poznala Gemma 12B ve všech 8 ladicích a 21 z 22 kontrolních.
 
 ## Fakta (26. 12. 2026)
 
-`fakta.tsv`: otázky s ověřenou odpovědí a osm vět, kvůli kterým se hledat nemá. Pro 42 otázek
-našla Gemma 12B ve Wikipedii 37 správných odpovědí, jedna byla špatně a u čtyř poznala, že v článku
-odpověď není nebo se hledat nemá. Když první článek nestačí, zkusí ještě jeden příbuzný. Kvůli žádné z osmi vět nehledala. Bez Wikipedie tvrdila, že hroch váží sto kilo.
+`fakta.tsv`: otázky s ověřenou odpovědí a osm vět, kvůli kterým se hledat nemá (nehledalo se kvůli
+žádné). Ze 42 otázek odpověděla Gemma 12B podle Wikipedie na 34 správně a na žádnou špatně, osm
+přenechala Claudovi. Bez Wikipedie tvrdila, že hroch váží sto kilo.
+
+Každou odpověď si ještě sama zkontroluje, jestli je to opravdu odpověď na tu otázku. Bez kontroly jich
+bylo správně 37, ale začátek stavby Národního divadla určila podle žádosti o povolení. Příbuzný
+článek zkouší, jen když první o věci mlčí. Po odmítnuté odpovědi by to jen zhoršil.
 Wikipedie rychlý sled dotazů odmítá, proto měření mezi otázkami čeká.
 
 ## Navazující věty

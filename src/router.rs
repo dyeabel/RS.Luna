@@ -27,7 +27,7 @@ use crate::{
     clock::Now,
     dictionary,
     drawing::{Change, Prompt},
-    encyclopedia::{self, Page},
+    encyclopedia::{self, Page, Reading},
     guard,
     learned::refers_back,
     local::Local,
@@ -1058,8 +1058,10 @@ impl Router {
     }
 
     /// Odpoví jen podle článku. `None`, když v něm odpověď není nebo si model číslo vymyslel.
-    pub async fn answer_from(&self, page: &Page, question: &str) -> Option<String> {
-        let port = self.ready_port().await?;
+    pub async fn answer_from(&self, page: &Page, question: &str) -> Reading {
+        let Some(port) = self.ready_port().await else {
+            return Reading::Doubtful;
+        };
         let order = format!(
             "Článek: {}\n<text>\n{}\n</text>\n\nOtázka: {question}",
             page.title, page.text
@@ -1087,12 +1089,45 @@ impl Router {
                     "není uveden",
                 ];
                 let knows = !said.is_empty() && !lost.iter().any(|l| plain.contains(l));
-                (knows && encyclopedia::is_backed(&said, page, question)).then_some(said)
+                let sound = knows
+                    && encyclopedia::is_backed(&said, page, question)
+                    && self.is_answered(port, question, &said).await;
+                match (knows, sound) {
+                    (_, true) => Reading::Answer(said),
+                    (true, false) => Reading::Doubtful,
+                    (false, false) => Reading::Silent,
+                }
             }
-            Ok(_) => None,
+            Ok(_) => Reading::Doubtful,
             Err(e) => {
                 crate::problem!("místní model: {e:#}");
-                None
+                Reading::Doubtful
+            }
+        }
+    }
+
+    /// Je to odpověď na tuhle otázku, nebo jen něco podobného z téhož článku? Žádost o stavbu
+    /// není její začátek. Sám při psaní odpovědi si toho model nevšimne. Měří to `mereni/fakta.py`.
+    async fn is_answered(&self, port: u16, question: &str, said: &str) -> bool {
+        let order = "You check answers. The question and the answer are in Czech. Does the answer \
+                     state exactly the fact the question asks for, not a different or merely \
+                     related fact? A question about the start is not answered by a plan, request \
+                     or end. Reply only yes or no.";
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": order },
+                { "role": "user", "content": format!("Otázka: {question}\nOdpověď: {said}") },
+            ],
+            "temperature": 0,
+            "max_tokens": 3,
+            "id_slot": 2,
+            "grammar": r#"root ::= "yes" | "no""#,
+        });
+        match self.complete(port, &body, TEXT_TIMEOUT).await {
+            Ok((said, _)) => said.trim() == "yes",
+            Err(e) => {
+                crate::problem!("kontrola odpovědi: {e:#}");
+                false
             }
         }
     }

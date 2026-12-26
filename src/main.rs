@@ -405,9 +405,11 @@ fn main() -> Result<()> {
                         };
                         let mut said = match &page {
                             Some(page) => router.answer_from(page, question).await,
-                            None => None,
+                            None => encyclopedia::Reading::Doubtful,
                         };
-                        if let (Some(topic), Some(first), None) = (&topic, &page, &said) {
+                        if let (Some(topic), Some(first), encyclopedia::Reading::Silent) =
+                            (&topic, &page, &said)
+                        {
                             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                             if let Ok(Some(other)) = encyclopedia::find_other(topic, first).await {
                                 said = router.answer_from(&other, question).await;
@@ -423,7 +425,10 @@ fn main() -> Result<()> {
                                 t.words.join(", ")
                             )),
                             page.map_or("-".into(), |p| p.title),
-                            said.as_deref().unwrap_or("-")
+                            match &said {
+                                encyclopedia::Reading::Answer(said) => said,
+                                _ => "-",
+                            }
                         );
                         continue;
                     }

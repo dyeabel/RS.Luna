@@ -1356,9 +1356,9 @@ fn tab(text: &str) -> Option<Local> {
 }
 
 /// Slova, která u „klikni na tlačítko …“ ke jménu nepatří.
-const CLICK_SKIP: [&str; 16] = [
-    "na", "tu", "ten", "to", "tlacitko", "odkaz", "polozku", "klavesu", "s", "strankou", "stranku",
-    "okno", "o", "kousek", "trochu", "kus",
+const CLICK_SKIP: [&str; 18] = [
+    "tam", "ze", "na", "tu", "ten", "to", "tlacitko", "odkaz", "polozku", "klavesu", "s",
+    "strankou", "stranku", "okno", "o", "kousek", "trochu", "kus",
 ];
 const PRESS: [&str; 9] = [
     "klikni",
@@ -1526,10 +1526,23 @@ fn on_screen(text: &str, tools: &Tools) -> Option<Local> {
         }
         "do" if rest.len() >= 3 => {
             rest.remove(0);
-            if rest[0] == "pole" || rest[0] == "policka" {
+            const THIS: &[&str] = &[
+                "toho", "tohohle", "tohodle", "tohoto", "te", "tehle", "teto",
+            ];
+            let this = THIS.contains(&rest[0]);
+            if this {
                 rest.remove(0);
             }
-            let name = rest.remove(0);
+            let any = ["pole", "policka", "kolonki", "okenka"].contains(&rest[0]);
+            if any {
+                rest.remove(0);
+            }
+            // „Do toho políčka“ je to, ve kterém je kurzor. „Do políčka jméno“ má název.
+            let name = match this && any {
+                true => "textu",
+                false if rest.is_empty() => return None,
+                false => rest.remove(0),
+            };
             // Do poznámek, kalendáře a jiných aplikací se píše jinak.
             let elsewhere = [
                 "poznam", "kalendar", "zprav", "mail", "email", "denik", "seznam",
@@ -1542,7 +1555,15 @@ fn on_screen(text: &str, tools: &Tools) -> Option<Local> {
         }
         _ => return None,
     };
+    // „Napiš do chatu, že jsem online“
+    if rest.first() == Some(&"ze") {
+        rest.remove(0);
+    }
     if rest.len() <= tail {
+        return None;
+    }
+    // „Napiš sem moje jméno“ chce jméno, ne tahle slova.
+    if ["moje", "muj", "moji", "mou"].contains(&rest[0]) && rest.len() - tail <= 3 {
         return None;
     }
     let mut said = original(text, rest.len(), true);
@@ -1890,6 +1911,7 @@ mod tests {
         for (text, target) in [
             ("Klikni na žlutý trojúhelník.", Some("žlutý trojúhelník")),
             ("klikni na tlačítko Přihlásit se", Some("Přihlásit se")),
+            ("zmáčkni tam Souhlasím", Some("Souhlasím")),
             ("klikni na první výsledek", None),
             ("neklikej na nic", None),
             ("klikni na", None),
@@ -2007,6 +2029,26 @@ mod tests {
                 submit,
             }))
         };
+        assert_eq!(
+            find("Napiš do toho políčka dobrý den", &tools),
+            write("dobrý den", false)
+        );
+        assert_eq!(
+            find("Napiš sem, že jsem online", &tools),
+            write("jsem online", false)
+        );
+        // Z čísel oddělených čárou nesmí být datum ani pád.
+        assert_eq!(find("1500|1 500|1800|3000", &tools), None);
+        assert_eq!(find("Napiš do toho políčka moje jméno", &tools), None);
+        assert_eq!(find("Napiš sem moje telefonní číslo", &tools), None);
+        assert_eq!(
+            find("Napiš do políčka jméno Jan Novák", &tools),
+            Some(Local::Do(Action::Write {
+                field: Some(Target::Named("jmeno".into())),
+                text: "Jan Novák".into(),
+                submit: false,
+            }))
+        );
         assert_eq!(
             find("Napiš sem pošli mi tu fakturu ještě jednou.", &tools),
             write("pošli mi tu fakturu ještě jednou", false)

@@ -426,7 +426,7 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
             } else {
                 s.raw(i).ends_with('.') && s.raw(i + len).ends_with('.')
             };
-            (looks && (1..=12).contains(&month)).then_some(month as usize - 1)
+            (looks && (1..=12).contains(&month)).then(|| month as usize - 1)
         };
         let month = month.or_else(written);
         let mut year = i64::from(now.year);

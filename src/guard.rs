@@ -183,6 +183,10 @@ const ORDERS: &[&str] = &[
 /// Rozkazy, za kterými je text nebo hledaný výraz. Co následuje, k nim patří až do konce věty.
 const WRITING: &[&str] = &[
     "napis",
+    "napsat",
+    "vepis",
+    "vloz",
+    "zadej",
     "zapis",
     "poznamenej",
     "zaznamenej",
@@ -191,6 +195,7 @@ const WRITING: &[&str] = &[
     "vihledej",
     "vigoogli",
     "vigoogluj",
+    "vigugli",
     "pripomen",
     "zapamatuj",
     "nadiktuj",
@@ -675,6 +680,11 @@ mod tests {
             "odškrtni koupit chleba a zavolat Petrovi",
             "klikni na hotel a rezervuj mi pokoj",
             "najdi na webu jak otevřít okno a zavři ho",
+            "vepiš sem dej vědět a vypni zvuk",
+            "vložte sem pošli mi to a zavolej",
+            "napsat sem zavolej mi a dej vědět",
+            "zadej na webu jak zavřít okno a zavři ho",
+            "vygůgli na webu zavřít okno a otevři ho",
         ] {
             assert_eq!(split(text), None, "{text}");
         }

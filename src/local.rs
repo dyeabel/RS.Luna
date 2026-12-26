@@ -2390,6 +2390,20 @@ mod tests {
             let wanted = Some(Local::Do(Action::CloseAnd { app, reply }));
             assert_eq!(find(text), wanted, "{text}");
         }
+        // Co se má napsat, zůstane celé, i když to zní jako další povel.
+        for (verb, text) in [
+            ("vepiš", "dej vědět a vypni zvuk"),
+            ("vlož", "pošli mi to a zavolej"),
+            ("zadej", "zavolej mi, dej vědět"),
+            ("napsat", "zavolej mi a dej vědět"),
+        ] {
+            let wanted = Some(Local::Do(Action::Write {
+                field: None,
+                text: text.into(),
+                submit: false,
+            }));
+            assert_eq!(super::find(&format!("{verb} sem {text}"), &tools), wanted);
+        }
         let task = "koupit chleba a zavolat Petrovi";
         assert_eq!(
             find(&format!("odškrtni {task}")),

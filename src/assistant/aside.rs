@@ -212,6 +212,21 @@ fn asks_about_work(text: &str) -> Option<bool> {
 }
 
 impl Assistant {
+    /// Vezme si Clauda pro sebe. Odložené otázky na něj zahodí, jinak by se čekalo, až
+    /// odpoví, a Luna by do té doby neslyšela.
+    pub(super) async fn claim_brain(&mut self) -> Option<OwnedMutexGuard<Brain>> {
+        let brain = Arc::clone(self.brain.as_ref()?);
+        self.asides
+            .retain(|a| !a.by_claude && a.work.chore != Chore::Claude);
+        let free = Arc::clone(&brain).lock_owned();
+        if let Ok(free) = tokio::time::timeout(Duration::from_millis(200), free).await {
+            return Some(free);
+        }
+        // Čtení nebo pošta si ke Claudovi došly až stranou. Kreslení ho nepotřebuje nikdy.
+        self.asides.retain(|a| a.work.chore == Chore::Drawing);
+        Some(brain.lock_owned().await)
+    }
+
     /// Uvolní místo další větě. Dlouhá práce pokračuje stranou, ostatní končí.
     pub(super) async fn make_way(&mut self) {
         let chore = self.chore.take().or_else(|| self.long_thought());

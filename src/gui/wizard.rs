@@ -707,12 +707,18 @@ impl Wizard {
     }
 
     fn set_startup(&self) -> Result<()> {
-        if !self.live || self.startup == autostart::is_on() {
+        if !self.live {
             return Ok(());
         }
-        let command = place::startup(&self.start.home)?;
-        autostart::set(self.startup.then_some(command.as_str()))
-            .context("spouštění po přihlášení nejde nastavit")
+        let command = self
+            .startup
+            .then(|| place::startup(&self.start.home))
+            .transpose()?;
+        // Zapnuté může být i pro Lunu v jiné složce.
+        if command == autostart::startup_command() {
+            return Ok(());
+        }
+        autostart::set(command.as_deref()).context("spouštění po přihlášení nejde nastavit")
     }
 
     fn leave(&mut self, ui: &mut Ui) {

@@ -26,7 +26,7 @@ use std::{
 
 use anyhow::Result;
 use tokio::{
-    sync::{Mutex, mpsc, oneshot},
+    sync::{Mutex, OwnedMutexGuard, mpsc, oneshot},
     task::JoinHandle,
 };
 
@@ -985,6 +985,10 @@ impl Assistant {
         let extra = self.history.len().saturating_sub(HISTORY);
         self.earlier.add(self.history.drain(..extra));
         self.last_exchange = Instant::now();
+        // Z čeho odpovědi tehdy vycházely, záznam neříká. Mohl to být i cizí text z webu.
+        if let Some(mut brain) = self.claim_brain().await {
+            brain.reopened = true;
+        }
         self.feed.restore(entries);
         history::begin(&self.tools.db, Some(talk));
         if let Some(phone) = &self.phone {
@@ -996,8 +1000,9 @@ impl Assistant {
     }
 
     async fn forget_conversation(&mut self) {
-        if let Some(brain) = &self.brain {
-            brain.lock().await.reset();
+        if let Some(mut brain) = self.claim_brain().await {
+            brain.reset();
+            brain.reopened = false;
         }
         self.history.clear();
         self.forget_earlier();

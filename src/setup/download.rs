@@ -149,9 +149,15 @@ impl Checked {
         })
     }
 
+    fn is_ours(&self, file: &File) -> bool {
+        self.0.get(file.to).is_some_and(|k| k.ours)
+    }
+
     fn add(&mut self, file: &File, folder: &Path, ours: bool) -> Result<()> {
+        // Mezitím mohl zapisovat i druhý průvodce.
+        *self = Self::load(folder);
         // Co jednou stáhla Luna, je pořád její.
-        let ours = ours || self.0.get(file.to).is_some_and(|k| k.ours);
+        let ours = ours || self.is_ours(file);
         self.0.insert(file.to.into(), stamp(file, folder, ours)?);
         self.save(folder)
     }
@@ -177,6 +183,11 @@ impl Checked {
 
 fn stamp(file: &File, folder: &Path, ours: bool) -> Result<Stamp> {
     let meta = fs::metadata(file.proof(folder))?;
+    ensure!(
+        file.unpack != Unpack::No || meta.len() == file.size,
+        "{} má jinou velikost, než má mít",
+        name(file)
+    );
     let changed = meta.modified()?.duration_since(SystemTime::UNIX_EPOCH)?;
     Ok(Stamp {
         sha256: file.sha256.into(),
@@ -238,7 +249,7 @@ async fn all(files: &[File], folder: &Path, on: &Progress, ready: &dyn Fn()) -> 
             missing.push(file);
         }
     }
-    let needs: u64 = missing.iter().map(|f| needed(f, folder)).sum();
+    let needs: u64 = missing.iter().map(|f| needed(f, folder, &checked)).sum();
     if needs > 0 {
         let free = free(folder)?;
         ensure!(
@@ -249,11 +260,15 @@ async fn all(files: &[File], folder: &Path, on: &Progress, ready: &dyn Fn()) -> 
         );
     }
     for file in missing {
-        let there = file.unpack == Unpack::No && file.is_there(folder);
-        // Soubor tu někdo nechal už dřív. Když sedí, stahovat se nemusí.
-        let fine = there && {
-            on.doing("Kontroluji", file);
-            hash(&file.proof(folder), on, before)?.1 == file.sha256
+        // Něco tu někdo nechal už dřív. Když to sedí, stahovat se nemusí.
+        let fine = match file.unpack {
+            Unpack::No => {
+                file.is_there(folder) && {
+                    on.doing("Kontroluji", file);
+                    hash(&file.proof(folder), on, before)?.1 == file.sha256
+                }
+            }
+            _ => is_foreign(file, folder, &checked),
         };
         if !fine {
             fetch(&http, file, folder, on, before).await?;
@@ -270,9 +285,14 @@ fn gb(bytes: u64) -> f64 {
     bytes as f64 / f64::from(1 << 30)
 }
 
+/// Rozbalený program, který tu nechal někdo jiný. Součet nemá, takže se jen nechá být.
+fn is_foreign(file: &File, folder: &Path, checked: &Checked) -> bool {
+    file.unpack != Unpack::No && file.is_there(folder) && !checked.is_ours(file)
+}
+
 /// Kolik místa ještě soubor zabere.
-fn needed(file: &File, folder: &Path) -> u64 {
-    if file.is_there(folder) && file.unpack == Unpack::No {
+fn needed(file: &File, folder: &Path, checked: &Checked) -> u64 {
+    if file.is_there(folder) && file.unpack == Unpack::No || is_foreign(file, folder, checked) {
         return 0;
     }
     let started = fs::metadata(partial(file, folder)).map_or(0, |m| m.len());
@@ -382,12 +402,12 @@ async fn fetch(
         Unpack::No => fs::rename(&part, &to)?,
         Unpack::All(_) => {
             on.doing("Rozbaluji", file);
-            unpack(&part, &to, None)?;
+            unpack(&part, &to, None, &file.proof(folder))?;
             fs::remove_file(&part)?;
         }
         Unpack::One(wanted) => {
             on.doing("Rozbaluji", file);
-            unpack(&part, &to, Some(wanted))?;
+            unpack(&part, &to, Some(wanted), &file.proof(folder))?;
             fs::remove_file(&part)?;
         }
     }
@@ -407,6 +427,27 @@ impl std::fmt::Display for Final {
 }
 
 impl std::error::Error for Final {}
+
+/// Otevře rozdělaný soubor tak, aby do něj nikdo další psát nemohl.
+fn alone(part: &Path, append: bool) -> Result<fs::File> {
+    let mut how = fs::OpenOptions::new();
+    how.create(true)
+        .write(true)
+        .append(append)
+        .truncate(!append);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        how.share_mode(windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ);
+    }
+    match how.open(part) {
+        // Sdílení odepřel jiný program.
+        Err(e) if e.raw_os_error() == Some(32) => bail!(Final(
+            "už ho stahuje jiné okno průvodce, nechte otevřené jen jedno".into()
+        )),
+        opened => Ok(opened?),
+    }
+}
 
 /// Dostahuje soubor do konce a vrátí jeho součet.
 async fn attempt(
@@ -444,12 +485,9 @@ async fn attempt(
         }
         code => bail!(Final(format!("server odpověděl {code}"))),
     }
-    let mut out = fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .append(have > 0)
-        .truncate(have == 0)
-        .open(part)?;
+    let mut out = alone(part, have > 0)?;
+    // Mezi součtem a otevřením mohl připsat druhý průvodce.
+    ensure!(out.metadata()?.len() == have, "soubor se mezitím změnil");
     while let Some(piece) = answer.chunk().await.context("spojení se přerušilo")? {
         ensure!(!on.is_stopped(), "zastaveno");
         have += piece.len() as u64;
@@ -468,8 +506,36 @@ async fn attempt(
     Ok(hex(sum))
 }
 
-/// Rozbalí celý archiv do složky, nebo jen soubor, jehož cesta končí na `wanted`.
-fn unpack(archive: &Path, to: &Path, wanted: Option<&str>) -> Result<()> {
+fn beside(path: &Path, end: &str) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(end);
+    path.with_file_name(name)
+}
+
+/// Dá nový soubor na místo starého. Běžící program přepsat nejde, přejmenovat ano.
+fn put(new: &Path, target: &Path) -> std::io::Result<()> {
+    if fs::rename(new, target).is_ok() {
+        return Ok(());
+    }
+    // shortcut: odložený běžící soubor tu zůstane do dalšího rozbalení, uklízet ho hned, až bude vadit.
+    let old = beside(target, ".stary");
+    let _ = fs::remove_file(&old);
+    fs::rename(target, &old)?;
+    fs::rename(new, target).inspect_err(|_| {
+        let _ = fs::rename(&old, target);
+    })?;
+    let _ = fs::remove_file(&old);
+    Ok(())
+}
+
+/// Rozbalí celý archiv do složky, nebo jen soubor, jehož cesta končí na `wanted`. Na své místo
+/// jdou soubory až nakonec a `proof` poslední, takže přerušené rozbalení nevypadá jako hotové.
+fn unpack(archive: &Path, to: &Path, wanted: Option<&str>, proof: &Path) -> Result<()> {
+    let fresh = beside(to, ".rozbaluje-se");
+    if fresh.exists() {
+        fs::remove_dir_all(&fresh)?;
+    }
+    let mut done: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut zip = zip::ZipArchive::new(fs::File::open(archive)?)?;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
@@ -477,6 +543,7 @@ fn unpack(archive: &Path, to: &Path, wanted: Option<&str>) -> Result<()> {
         let Some(inside) = entry.enclosed_name().filter(|_| entry.is_file()) else {
             continue;
         };
+        let new = fresh.join(&inside);
         let target = match wanted {
             None => to.join(inside),
             Some(end) => {
@@ -487,12 +554,21 @@ fn unpack(archive: &Path, to: &Path, wanted: Option<&str>) -> Result<()> {
                 to.to_path_buf()
             }
         };
+        if let Some(dir) = new.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        std::io::copy(&mut entry, &mut fs::File::create(&new)?)?;
+        done.push((new, target));
+    }
+    done.sort_by_key(|(_, target)| target == proof);
+    for (new, target) in &done {
         if let Some(dir) = target.parent() {
             fs::create_dir_all(dir)?;
         }
-        let mut out = fs::File::create(&target)
-            .with_context(|| format!("soubor {} nejde přepsat", target.display()))?;
-        std::io::copy(&mut entry, &mut out)?;
+        put(new, target).with_context(|| format!("soubor {} nejde přepsat", target.display()))?;
+    }
+    if fresh.exists() {
+        fs::remove_dir_all(&fresh)?;
     }
     Ok(())
 }
@@ -660,6 +736,103 @@ mod tests {
         // Žádný rozdělaný soubor nezůstal.
         let left = fs::read_dir(dir.join("programy")).unwrap().count();
         assert_eq!(left, 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn unpacked_program_of_someone_else_is_left_alone() {
+        let dir = folder("cizi-program");
+        let data = archive();
+        let (url, asked) = server(data.clone(), 0, 0);
+        let whole = File {
+            to: "programy/pokus",
+            ..file(url, &data, Unpack::All("program.exe"))
+        };
+        fs::create_dir_all(dir.join(whole.to)).unwrap();
+        fs::write(whole.proof(&dir), "vlastní").unwrap();
+        one(&whole, &dir, &Progress::default()).await.unwrap();
+        assert!(asked.lock().unwrap().is_empty());
+        assert_eq!(fs::read_to_string(whole.proof(&dir)).unwrap(), "vlastní");
+        assert_eq!(Checked::load(&dir).ours().count(), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Přerušené rozbalení nevypadá jako hotové: program jde na místo až poslední.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn interrupted_unpacking_does_not_look_finished() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = folder("zpola");
+        let data = archive();
+        let (url, asked) = server(data.clone(), 0, 0);
+        let whole = File {
+            to: "programy/pokus",
+            ..file(url, &data, Unpack::All("program.exe"))
+        };
+        let library = dir.join("programy/pokus/balik/lib/knihovna.dll");
+        fs::create_dir_all(library.parent().unwrap()).unwrap();
+        let mut only_me = fs::OpenOptions::new();
+        only_me
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .share_mode(0);
+        let used = only_me.open(&library).unwrap();
+        let error = one(&whole, &dir, &Progress::default()).await.unwrap_err();
+        assert!(format!("{error:#}").contains("nejde přepsat"), "{error:#}");
+        assert!(!whole.is_there(&dir));
+        drop(used);
+        // Stažený archiv zůstal, podruhé se jen rozbalí.
+        one(&whole, &dir, &Progress::default()).await.unwrap();
+        assert!(whole.is_there(&dir));
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        assert_eq!(fs::read_dir(dir.join("programy")).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Běžící program nejde přepsat, aktualizace ho proto odloží.
+    #[cfg(windows)]
+    #[test]
+    fn running_program_is_replaced() {
+        let dir = folder("bezici");
+        fs::create_dir_all(&dir).unwrap();
+        let (program, new) = (dir.join("program.exe"), dir.join("novy.exe"));
+        let ping = Path::new(&std::env::var("SystemRoot").unwrap()).join("System32/ping.exe");
+        fs::copy(ping, &program).unwrap();
+        fs::write(&new, "nový").unwrap();
+        let mut runs = std::process::Command::new(&program)
+            .args(["-n", "20", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        assert!(fs::File::create(&program).is_err(), "přepsat nejde");
+        let done = put(&new, &program);
+        runs.kill().unwrap();
+        runs.wait().unwrap();
+        done.unwrap();
+        assert_eq!(fs::read_to_string(&program).unwrap(), "nový");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn two_wizards_do_not_write_into_one_file() {
+        let dir = folder("dva-pruvodci");
+        let data = vec![1; 5000];
+        let (url, _) = server(data.clone(), 0, 0);
+        let wanted = file(url, &data, Unpack::No);
+        let part = partial(&wanted, &dir);
+        fs::create_dir_all(part.parent().unwrap()).unwrap();
+        let first = alone(&part, false).unwrap();
+        let error = one(&wanted, &dir, &Progress::default()).await.unwrap_err();
+        assert!(format!("{error:#}").contains("jiné okno"), "{error:#}");
+        drop(first);
+        one(&wanted, &dir, &Progress::default()).await.unwrap();
+        // Soubor jiné velikosti neprojde, ani kdyby ho seznam znal.
+        fs::write(dir.join(wanted.to), "zkrácený").unwrap();
+        let mut checked = Checked::load(&dir);
+        assert!(!checked.knows(&wanted, &dir));
+        assert!(checked.add(&wanted, &dir, true).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 

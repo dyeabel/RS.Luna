@@ -33,10 +33,38 @@ const SKIPPED: &[&str] = &[
     "packages",
 ];
 /// Soubory, ve kterých bývají hesla a klíče.
-const SECRET: &[&str] = &[
+pub(crate) const SECRET: &[&str] = &[
     "env", "pem", "key", "pfx", "p12", "jks", "keystore", "kdbx", "crt", "cer", "der",
 ];
-const CODE: &[&str] = &[
+/// Soubor jen s tímhle jménem nese hesla vždycky, i když je to kód.
+pub(crate) const SECRET_NAMES: &[&str] = &[
+    "secret",
+    "secrets",
+    "password",
+    "passwords",
+    "credential",
+    "credentials",
+    "token",
+    "tokens",
+    "hesla",
+    "heslo",
+    "appsettings",
+    "google-services",
+];
+/// S tímhle kdekoli ve jménu nese hesla všechno kromě [`PROGRAMS`].
+pub(crate) const SECRET_WORDS: &[&str] = &[
+    "secret",
+    "password",
+    "heslo",
+    "hesla",
+    "credential",
+    "token",
+    "id_rsa",
+    "id_ed25519",
+];
+/// Zdrojový kód, který o heslech jen mluví, třeba `token_count.rs`.
+pub(crate) const PROGRAMS: &[&str] = &["rs", "py", "kt", "ts", "js", "cs", "java"];
+pub(crate) const CODE: &[&str] = &[
     "rs", "py", "kt", "kts", "java", "js", "jsx", "ts", "tsx", "cs", "cpp", "cc", "c", "h", "hpp",
     "go", "php", "rb", "swift", "dart", "lua", "sql", "html", "css", "scss", "vue", "svelte", "sh",
     "ps1", "bat", "toml", "json", "yaml", "yml", "xml", "gradle", "md", "txt", "csproj", "sln",
@@ -242,7 +270,7 @@ pub struct Material {
 }
 
 /// Smí se soubor ukázat modelu?
-fn is_open(path: &Path) -> bool {
+pub(crate) fn is_open(path: &Path) -> bool {
     let name = path
         .file_name()
         .map_or(String::new(), |n| n.to_string_lossy().to_lowercase());
@@ -250,33 +278,8 @@ fn is_open(path: &Path) -> bool {
     let stem = name.split('.').next().unwrap_or_default();
     let secret = SECRET.contains(&end)
         || name.starts_with(".env")
-        || [
-            "secret",
-            "secrets",
-            "password",
-            "passwords",
-            "credential",
-            "credentials",
-            "token",
-            "tokens",
-            "hesla",
-            "heslo",
-            "appsettings",
-            "google-services",
-        ]
-        .contains(&stem)
-        || [
-            "secret",
-            "password",
-            "heslo",
-            "hesla",
-            "credential",
-            "token",
-            "id_rsa",
-            "id_ed25519",
-        ]
-        .iter()
-        .any(|s| name.contains(s) && !["rs", "py", "kt", "ts", "js", "cs", "java"].contains(&end));
+        || SECRET_NAMES.contains(&stem)
+        || SECRET_WORDS.iter().any(|s| name.contains(s)) && !PROGRAMS.contains(&end);
     !secret && CODE.contains(&end)
 }
 

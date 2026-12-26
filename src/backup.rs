@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::{
     clock::Now,
     db::{self, Db},
+    settings::Store,
     vault::{self, Key},
 };
 
@@ -34,6 +35,15 @@ pub struct Backup {
 struct State {
     tried: Option<Instant>,
     problem: Option<String>,
+    kept: Option<Kept>,
+}
+
+/// Co leželo ve složce záloh, když se do ní Luna naposledy dívala.
+#[derive(Clone)]
+struct Kept {
+    folder: PathBuf,
+    last: Option<String>,
+    count: usize,
 }
 
 impl Backup {
@@ -53,9 +63,35 @@ impl Backup {
         folder(&self.data()?, &self.db.store().get().zaloha_slozka)
     }
 
-    /// Je čas na dnešní zálohu?
+    fn is_wanted(&self) -> bool {
+        self.db.store().get().zaloh > 0 && self.db.key().is_some()
+    }
+
+    /// Co je v nastavené složce, pokud už se do ní Luna dívala.
+    fn kept(&self) -> Option<Kept> {
+        let folder = self.folder();
+        let kept = self.state.lock().unwrap().kept.clone();
+        kept.filter(|k| Some(&k.folder) == folder.as_ref())
+    }
+
+    fn look(&self) {
+        let kept = self.folder().map(|folder| {
+            let found = all(&folder);
+            Kept {
+                count: found.len(),
+                last: found.into_iter().next_back().map(|(day, _)| day),
+                folder,
+            }
+        });
+        self.state.lock().unwrap().kept = kept;
+    }
+
+    /// Je čas na [`Self::keep_up`]? Na disk nesahá, uspaný nebo síťový by zdržel celou Lunu.
     pub fn is_due(&self, now: Now) -> bool {
-        if self.db.store().get().zaloh == 0 || self.db.key().is_none() {
+        let is_done = self
+            .kept()
+            .is_some_and(|k| !self.is_wanted() || k.last == Some(name(now)));
+        if is_done || self.folder().is_none() {
             return false;
         }
         let mut state = self.state.lock().unwrap();
@@ -63,14 +99,23 @@ impl Backup {
             return false;
         }
         state.tried = Some(Instant::now());
-        drop(state);
-        self.folder()
-            .is_some_and(|f| all(&f).last().is_none_or(|(day, _)| *day != name(now)))
+        true
+    }
+
+    /// Podívá se do složky záloh, a když v ní dnešní chybí, udělá ji. Patří na pozadí.
+    pub fn keep_up(&self, now: Now) -> Result<()> {
+        self.look();
+        let has_today = self.kept().is_some_and(|k| k.last == Some(name(now)));
+        if has_today || !self.is_wanted() {
+            return Ok(());
+        }
+        self.make(now)
     }
 
     /// Zálohuje a smaže nejstarší zálohy nad povolený počet.
     pub fn make(&self, now: Now) -> Result<()> {
         let done = self.write(now);
+        self.look();
         self.state.lock().unwrap().problem = done.as_ref().err().map(|e| format!("{e:#}"));
         done
     }
@@ -124,6 +169,7 @@ impl Backup {
                 remove(&dir)?;
             }
         }
+        self.look();
         Ok(())
     }
 
@@ -132,12 +178,14 @@ impl Backup {
         if let Some(problem) = &self.state.lock().unwrap().problem {
             return Err(problem.clone());
         }
-        let kept = self.folder().map(|f| all(&f)).unwrap_or_default();
-        Ok(match kept.last() {
-            Some((day, _)) => {
-                format!("Poslední {}, celkem {}.", spoken(day), kept.len())
-            }
-            None => "Zatím žádná.".into(),
+        Ok(match self.kept() {
+            None if self.folder().is_some() => "Zjišťuji.".into(),
+            Some(Kept {
+                last: Some(day),
+                count,
+                ..
+            }) => format!("Poslední {}, celkem {count}.", spoken(&day)),
+            _ => "Zatím žádná.".into(),
         })
     }
 
@@ -151,6 +199,16 @@ pub fn folder(data: &Path, set: &str) -> Option<PathBuf> {
         "" => data.join("zalohy"),
         set => PathBuf::from(set),
     })
+}
+
+/// Složka záloh podle nastavení v `data`. Chybějící nastavení nezakládá, vrátí ho [`restore`].
+pub fn folder_in(data: &Path) -> Option<PathBuf> {
+    let file = data.join("nastaveni.toml");
+    let set = match file.exists() {
+        true => Store::open(&file).map(|s| s.get().zaloha_slozka),
+        false => Ok(String::new()),
+    };
+    folder(data, &set.unwrap_or_default())
 }
 
 fn name(now: Now) -> String {
@@ -219,6 +277,10 @@ pub fn restore(
         _ => Key::parse(&ask()?)?,
     };
     db::check(&copy, &key)?;
+    // Stará databáze se odsune, až když je nová celá na stejném disku.
+    std::fs::create_dir_all(data)?;
+    let new = data.join("jarvis.db.obnova");
+    std::fs::copy(&copy, &new).with_context(|| format!("kopie zálohy do {}", data.display()))?;
     let aside = data.join(format!("pred-obnovou-{}", now.stamp()));
     std::fs::create_dir_all(&aside)?;
     for file in [DATABASE, "jarvis.db-wal", "jarvis.db-shm", vault::FILE] {
@@ -227,7 +289,7 @@ pub fn restore(
                 .with_context(|| format!("{file} používá jiný program, ukončete Lunu"))?;
         }
     }
-    std::fs::copy(&copy, data.join(DATABASE))?;
+    std::fs::rename(&new, data.join(DATABASE))?;
     key.save(&data.join(vault::FILE))?;
     // Nastavení a poznámky se vrátí, jen když chybí. Jinak bývají novější než záloha.
     for file in OTHERS {
@@ -252,7 +314,7 @@ pub fn replace_key(data: &Path, typed: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{clock::DAY, settings::Store};
+    use crate::clock::DAY;
 
     #[test]
     fn backups_rotate_and_bring_the_memory_back() {
@@ -266,6 +328,19 @@ mod tests {
         let day = |n: i64| Now::from_stamp(today.stamp() + n * DAY);
         assert!(backup.is_due(today));
         assert!(!backup.is_due(today), "další pokus až za hodinu");
+        // Dokud se nepodívala do složky, nic netvrdí.
+        assert_eq!(backup.status().unwrap(), "Zjišťuji.");
+        backup.keep_up(today).unwrap();
+        assert!(backup.status().unwrap().contains("celkem 1"));
+        backup.state.lock().unwrap().tried = None;
+        assert!(!backup.is_due(today) && backup.is_due(day(1)));
+        // Jiná složka se musí prohlédnout znovu.
+        store
+            .change(|s| s.zaloha_slozka = "Q:/jinde".into())
+            .unwrap();
+        assert_eq!(backup.status().unwrap(), "Zjišťuji.");
+        store.change(|s| s.zaloha_slozka.clear()).unwrap();
+        remove(&all(&data.join("zalohy"))[0].1).unwrap();
         backup.db.save("seznam", &["důležité"]).unwrap();
         for n in 0..3 {
             backup.make(day(n)).unwrap();
@@ -305,6 +380,14 @@ mod tests {
         assert!(replace_key(&data, &Key::random().unwrap().rescue()).is_err());
         replace_key(&data, &rescue).unwrap();
         assert_eq!(open().load::<String>("seznam").unwrap(), ["důležité"]);
+        // Na novém disku se vrátí i nastavení. Hledání zálohy nesmí založit prázdné.
+        let empty = data.join("novy-disk");
+        assert_eq!(folder_in(&empty), Some(empty.join("zalohy")));
+        restore(&empty, &all(&folder)[0].1, today, || Ok(rescue.clone())).unwrap();
+        let brought = Store::open(&empty.join("nastaveni.toml")).unwrap();
+        assert_eq!(brought.get().zaloh, 2);
+        assert!(Db::open(&empty.join(DATABASE), brought).is_ok());
+        assert!(!empty.join("jarvis.db.obnova").exists());
         std::fs::remove_dir_all(data).unwrap();
     }
 }

@@ -12,6 +12,7 @@ use crate::{
     db::Db,
     feed::{Entry, Feed, Kind, Picture},
     matcher::normalize,
+    reflection::MARK,
 };
 
 /// Po takové pauze začíná nový rozhovor.
@@ -23,6 +24,9 @@ pub const PICTURE: &str = "obrázek";
 /// Kde uživatel začal novou konverzaci nebo navázal na starší, viz [`Db::load`].
 pub(crate) const STARTS: &str = "zacatky_rozhovoru";
 const NAME: usize = 60;
+/// Události, ze kterých se rozhovor skládá. `?1` je [`PICTURE`].
+const SPOKEN: &str = "(kind IN ('uživatel', 'Luna', 'Claude', ?1)
+    OR kind = 'akce' AND text NOT LIKE 'Nepovedlo se%')";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct Start {
@@ -104,11 +108,10 @@ pub fn talks(db: &Db, query: &str) -> Result<Vec<Talk>> {
         query => Some(db.ids_with(query)?),
     };
     let lock = db.lock();
-    let mut select = lock.prepare_cached(
+    let mut select = lock.prepare_cached(&format!(
         "SELECT id, at, kind, substr(text, 1, 200) FROM events
-         WHERE kind IN ('uživatel', 'Luna', 'Claude', ?1)
-            OR kind = 'akce' AND text NOT LIKE 'Nepovedlo se%' ORDER BY id DESC LIMIT ?2",
-    )?;
+         WHERE {SPOKEN} ORDER BY id DESC LIMIT ?2"
+    ))?;
     let rows = select.query_map(params![PICTURE, LOOKED as i64], |r| {
         Ok((
             r.get::<_, i64>(0)?,
@@ -232,12 +235,11 @@ pub fn read(db: &Db, talk: &Talk) -> Result<Vec<Entry>> {
 
 fn read_part(db: &Db, (from, to): (i64, i64)) -> Result<Vec<Entry>> {
     let lock = db.lock();
-    let mut select = lock.prepare_cached(
+    let mut select = lock.prepare_cached(&format!(
         "SELECT id, at, kind, text, shown FROM events
-         WHERE id BETWEEN ?1 AND ?2 AND (kind IN ('uživatel', 'Luna', 'Claude', ?3)
-            OR kind = 'akce' AND text NOT LIKE 'Nepovedlo se%') ORDER BY id",
-    )?;
-    let rows = select.query_map(params![from, to, PICTURE], |r| {
+         WHERE id BETWEEN ?2 AND ?3 AND {SPOKEN} ORDER BY id"
+    ))?;
+    let rows = select.query_map(params![PICTURE, from, to], |r| {
         let (id, at): (i64, i64) = (r.get(0)?, r.get(1)?);
         let kind: String = r.get(2)?;
         let (text, shown): (String, Option<String>) = (r.get(3)?, r.get(4)?);
@@ -379,15 +381,28 @@ pub fn begin(db: &Db, older: Option<&Talk>) {
 /// Smaže rozhovor i s tím, co se během něj dělo.
 pub fn forget(db: &Db, talk: &Talk) -> Result<()> {
     let lock = db.lock();
-    for part in &talk.parts {
+    for (from, to) in &talk.parts {
+        // Za poslední větou bývá ještě chyba nebo důvod, proč šla ke Claudovi. Opisuje ji.
         lock.execute(
-            "DELETE FROM events WHERE id BETWEEN ?1 AND ?2",
-            params![part.0, part.1],
+            &format!(
+                "DELETE FROM events WHERE id >= ?2
+                 AND id < coalesce((SELECT min(id) FROM events WHERE id > ?3 AND {SPOKEN}), ?4)
+                 AND (id <= ?3 OR at <= (SELECT at FROM events WHERE id = ?3) + ?5)"
+            ),
+            params![PICTURE, from, to, i64::MAX, PAUSE],
         )?;
     }
     // Smazané věty nesmí zůstat ani v pomocném souboru.
     lock.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
     drop(lock);
+    // Čísla událostí smazaných z konce dostanou ty další. Značky by je minuly.
+    let last = db.last_id()?;
+    if db.load::<i64>(MARK)?.first().is_some_and(|m| *m > last) {
+        db.save(MARK, &[last])?;
+    }
+    let mut starts: Vec<Start> = db.load(STARTS)?;
+    starts.iter_mut().for_each(|s| s.po = s.po.min(last));
+    db.save(STARTS, &starts)?;
     labels::keep_only(db, |id| id != talk.id())
 }
 
@@ -498,6 +513,33 @@ mod tests {
         forget(&db, &all[1]).unwrap();
         assert_eq!(talks(&db, "").unwrap(), all[..1]);
         assert!(db.search("Norska", None, 5).unwrap().is_empty());
+
+        // Nejnovější rozhovor odejde i s tím, co je v záznamu až za poslední větou.
+        db.record_at(start + 504 * 60, crate::db::HANDOFF, "nejde: tajný hroch");
+        db.record_at(start + 504 * 60, "chyba", "tajný hroch se nepovedl");
+        // Tohle už se dělo jindy.
+        db.record_at(start + 900 * 60, "chyba", "není síť");
+        db.save(MARK, &[db.last_id().unwrap()]).unwrap();
+        begin(&db, None);
+        forget(&db, &all[0]).unwrap();
+        assert!(db.search("hroch", None, 5).unwrap().is_empty());
+        let left = "SELECT group_concat(text) FROM events WHERE kind IN ('chyba', 'proč Claude')";
+        let left: String = db.lock().query_row(left, [], |r| r.get(0)).unwrap();
+        assert_eq!(left, "není síť");
+        db.lock().execute("DELETE FROM events", []).unwrap();
+        db.record_at(start, "uživatel", "ahoj");
+        db.record_at(start, "Luna", "Dobrý den.");
+        let only = talks(&db, "").unwrap();
+        db.save(MARK, &[2]).unwrap();
+        begin(&db, None);
+        forget(&db, &only[0]).unwrap();
+        // Další věty dostanou stejná čísla a nesmí se přeskočit.
+        for text in ["jedna", "dvě", "tři"] {
+            db.record_at(start + 60, "uživatel", text);
+        }
+        let mark = db.load::<i64>(MARK).unwrap()[0];
+        assert_eq!(db.since(mark, 9).unwrap().unwrap().1.len(), 3);
+        assert_eq!(talks(&db, "").unwrap().len(), 1);
     }
 
     #[test]

@@ -52,6 +52,8 @@ historie = {}
 misto = {"tady": False, "ziva": None}
 # Co Luna slyšela v další nahrávce. Prázdné = nic.
 slysela = []
+# Při kolika dalších zprávách se přeruší spojení.
+vypadky = []
 UKOL = {"den": None, "termin": "", "pozde": False, "dnes": False, "priorita": "bezna", "kategorie": "osobní", "projekt": None, "priloh": 0}
 ukoly = {
     "zprava": "",
@@ -119,6 +121,10 @@ class Luna(http.server.BaseHTTPRequestHandler):
             return self.odpovez(200, json.dumps({"klic": KLIC}).encode())
         if self.smi():
             prislo.put((self.path, telo))
+            # Spojení se přeruší, až když počítač zprávu má.
+            if vypadky and vypadky.pop():
+                self.close_connection = True
+                return self.connection.shutdown(socket.SHUT_RDWR)
             if self.path == "/prilohy":
                 if neumi_prilohy:
                     return self.odpovez(404)
@@ -160,6 +166,8 @@ class Luna(http.server.BaseHTTPRequestHandler):
             return self.ukaz_historii()
         if self.path == "/ukoly":
             return self.odpovez(404) if neumi_ukoly else self.odpovez(200, json.dumps(ukoly).encode())
+        if not self.path.startswith("/zpravy"):
+            return self.odpovez(405)
         prislo.put((self.path, b""))
         od = int(self.path.split("od=")[1])
         self.send_response(200)
@@ -520,6 +528,41 @@ def pockej(co, sekund, popis):
         time.sleep(0.5)
     snimek("chyba")
     raise SystemExit(f"nestalo se: {popis}")
+
+
+def vypadek():
+    """Spojení se přeruší po odeslání nahrávky. Nesmí zmizet ani se poslat sama znovu."""
+    sparuj()
+    adb("shell", "pm", "grant", BALIK, "android.permission.RECORD_AUDIO")
+    a, b, c, d = map(int, re.findall(r"\d+", najdi("Podržte a mluvte").get("bounds")))
+    stred = [str((a + c) // 2), str((b + d) // 2)]
+    vypadky[:] = [True]
+    adb("shell", "input", "swipe", *stred, *stred, "2000")
+    prvni = dostal("/nahravka")
+    najdi("možná už dorazila")
+    snimek("15-vypadek")
+    time.sleep(3)
+    dalsi = [prislo.get()[0] for _ in range(prislo.qsize())]
+    assert "/nahravka" not in dalsi, dalsi
+    slysela[:] = ["kolik je hodin"]
+    tukni("Poslat čekající zprávu")
+    assert dostal("/nahravka") == prvni, "poslala něco jiného"
+    pockej(lambda: not any("možná už dorazila" in u.get("text", "") for u in okno()), 10, "vyřízená zpráva")
+    print("OK nahrávka po výpadku počká na rozhodnutí")
+
+    sdilej("text/plain", "--es", "android.intent.extra.TEXT", "https://a.cz")
+    najdi("Odebrat odkaz")
+    vypadky[:] = [True]
+    a, b, c, d = map(int, re.findall(r"\d+", najdi("Podržte a mluvte").get("bounds")))
+    stred = [str((a + c) // 2), str((b + d) // 2)]
+    adb("shell", "input", "swipe", *stred, *stred, "2000")
+    prvni = dostal("/prepis")
+    najdi("Nahrávka neodešla")
+    snimek("15-vypadek-prilohy")
+    tukni("Zkusit znovu")
+    assert dostal("/prepis") == prvni, "poslala něco jiného"
+    assert json.loads(dostal("/prilohy"))["text"] == "co tam píšou"
+    print("OK nahrávka k příloze jde zopakovat")
 
 
 def pripominky():
@@ -1384,7 +1427,7 @@ def domu():
     print("OK příchod domů")
 
 
-CASTI = {"venku": mimo_domov, "cekani": cekani, "domu": domu, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "kresleni": kresleni, "otevirani": otevirani, "format": format, "plan": planovani, "historie": drivejsi, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
+CASTI = {"venku": mimo_domov, "cekani": cekani, "domu": domu, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vypadek": vypadek, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "kresleni": kresleni, "otevirani": otevirani, "format": format, "plan": planovani, "historie": drivejsi, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

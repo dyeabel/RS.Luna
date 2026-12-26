@@ -611,6 +611,11 @@ pub fn time(text: &str) -> Option<Timed> {
             "every" => match next {
                 "day" => Some(("každý den".into(), 2, true)),
                 "weekday" => Some(("každý všední den".into(), 2, true)),
+                "week" => Some(("každý týden".into(), 2, true)),
+                "month" => Some(("každý měsíc".into(), 2, true)),
+                "year" => Some(("každý rok".into(), 2, true)),
+                "hour" => Some(("každou hodinu".into(), 2, true)),
+                "other" => Some(("každý druhý den".into(), 3, true)),
                 "morning" | "afternoon" | "evening" | "night" => {
                     part(next).map(|p| (format!("každý den {p}"), 2, true))
                 }
@@ -769,6 +774,8 @@ mod tests {
             ("every weekday at noon", "každý všední den v poledne"),
             ("every morning", "každý den ráno"),
             ("next Friday", "příští pátek"),
+            ("every month", "každý měsíc"),
+            ("every other day at eight", "každý druhý den v 8:00"),
             ("on December 24th at six", "24. prosince v 6:00"),
             ("on the twenty fourth of December", "24. prosince"),
             ("tomorrow morning", "zítra ráno"),

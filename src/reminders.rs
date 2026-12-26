@@ -338,12 +338,20 @@ impl Reminders {
         self.list.lock().unwrap().clone()
     }
 
-    /// Vrátí dřívější změnu. `false`, když na všechny zrušené mezitím přišel čas.
+    /// Vrátí dřívější změnu. Opakovaná, na kterou mezitím přišel čas, zazní až příště,
+    /// jednorázová se už nevrátí. `false`, když se nevrátilo nic.
     pub fn put_back(&self, change: &Change<Reminder>, now: Now) -> Result<bool> {
         let past = |r: &Reminder| change.is_removed(r) && r.is_due(now);
         let mut list = self.list.lock().unwrap();
         let mut next = change.undone(&list);
-        next.retain(|r| !past(r));
+        next.retain(|r| r.opakovat != Repeat::Jednou || !past(r));
+        for r in next.iter_mut().filter(|r| past(r)) {
+            let mut at = r.at();
+            while at <= now.stamp() {
+                at = when::next(at, r.opakovat);
+            }
+            r.kdy = Now::from_stamp(at).written();
+        }
         next.sort_by_key(Reminder::at);
         let changed = next != *list;
         self.db.save(TABLE, &next)?;
@@ -439,7 +447,7 @@ pub fn without_homecoming(text: &str) -> Option<String> {
 pub fn home_from(rest: &str, now: Now) -> (i64, Repeat) {
     match when::find(rest, now, false).0 {
         Found::At(When { at, repeat }) => (at, repeat),
-        Found::Nothing | Found::Past => (now.stamp(), Repeat::Jednou),
+        _ => (now.stamp(), Repeat::Jednou),
     }
 }
 
@@ -588,6 +596,12 @@ pub fn request(text: &str, last: Option<String>, now: Now) -> Option<Request> {
         };
         Some(Request::AskWhen { question, sentence })
     };
+    if found == Found::Unsupported {
+        return ask(
+            "Tohle opakování u připomínek neumím, jen každý den, ve všední dny nebo jednou týdně. \
+             Kdy se mám ozvat?",
+        );
+    }
     if at_home.is_some() {
         let (at, repeat) = home_from(text, now);
         return Some(Request::Set {
@@ -613,7 +627,7 @@ pub fn request(text: &str, last: Option<String>, now: Now) -> Option<Request> {
         Found::Past => ask("Ten čas už minul. Na kdy to má být?"),
         // „Připomeň mi, kdo napsal Babičku“ je otázka na znalosti.
         Found::Nothing if crate::guard::is_question(&what) => None,
-        Found::Nothing => ask("Na kdy to má být?"),
+        Found::Nothing | Found::Unsupported => ask("Na kdy to má být?"),
     }
 }
 
@@ -786,6 +800,16 @@ mod tests {
             ("odlož to o půl hodiny", "dnes v 10:30 | vypnout troubu"),
             ("připomeň mi to za hodinu", "dnes v 11:00 | vypnout troubu"),
             ("připomeň mi koupit mléko", "kdy?"),
+            ("připomeň mi každého patnáctého zaplatit nájem", "kdy?"),
+            ("připomeň mi každý druhý den v osm zalít kytky", "kdy?"),
+            (
+                "připomeň mi každý druhý den, až přijdu domů, zalít kytky",
+                "kdy?",
+            ),
+            (
+                "připomeň mi každý týden v pátek v osm vynést koš",
+                "každý pátek v 8:00 | vynést koš",
+            ),
             ("připomeň mi dnes v 9 ráno snídani", "kdy?"),
             ("připomeň mi, kdo napsal Babičku", "-"),
             ("nepřipomínej mi to", "-"),
@@ -855,5 +879,20 @@ mod tests {
         );
         assert!(r.cancel("", now()).unwrap().contains("mámě"));
         assert_eq!(r.spoken(now()), "Žádné připomínky nemáte.");
+    }
+
+    #[test]
+    fn returned_reminder_waits_for_its_next_time() {
+        let r = Reminders::open(Db::in_memory(Store::in_memory())).unwrap();
+        let at = now().stamp() + 600;
+        r.add(at, "léky", Repeat::Denne, false, now()).unwrap();
+        r.add(at, "zubař", Repeat::Jednou, false, now()).unwrap();
+        let before = r.all();
+        r.cancel_all().unwrap();
+        let change = Change::between(&before, &[]).unwrap();
+        // Mezitím přišel čas obou.
+        assert!(r.put_back(&change, Now::from_stamp(at + 300)).unwrap());
+        let back: Vec<_> = r.all().iter().map(|r| (r.at(), r.text.clone())).collect();
+        assert_eq!(back, [(at + 86_400, "léky".to_string())]);
     }
 }

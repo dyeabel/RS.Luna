@@ -147,13 +147,14 @@ fn register(key: &str, home: &Path) -> Result<()> {
     autostart::write_number(key, "NoRepair", 1)
 }
 
-/// Příkaz, kterým se nainstalovaná Luna spouští po přihlášení.
+/// Příkaz, kterým se Luna spouští po přihlášení. Program leží u svých dat, jen při vývoji jinde.
 pub fn startup(home: &Path) -> std::io::Result<String> {
-    autostart::command_of(
-        &home.join(PROGRAM),
-        &home.join("data"),
-        &home.join("profily"),
-    )
+    let program = home.join(PROGRAM);
+    let program = match program.is_file() {
+        true => program,
+        false => std::env::current_exe()?,
+    };
+    autostart::command_of(&program, &home.join("data"), &home.join("profily"))
 }
 
 /// Spustí nainstalovanou Lunu. Sama si řekne o konzoli nebo o život na pozadí.
@@ -283,6 +284,20 @@ pub fn move_out(home: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_leads_to_a_program_that_exists() {
+        let home = std::env::temp_dir().join(format!("luna-startup-{}", std::process::id()));
+        fs::create_dir_all(&home).unwrap();
+        let here = std::env::current_exe().unwrap();
+        let command = startup(&home).unwrap();
+        assert!(command.contains(here.to_str().unwrap()), "{command}");
+        fs::write(home.join(PROGRAM), "").unwrap();
+        let command = startup(&home).unwrap();
+        assert!(!command.contains(here.to_str().unwrap()), "{command}");
+        assert!(command.contains(home.join(PROGRAM).to_str().unwrap()));
+        fs::remove_dir_all(home).unwrap();
+    }
 
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("luna-misto-{name}-{}", std::process::id()));

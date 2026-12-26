@@ -173,6 +173,48 @@ async fn waiting_is_heard_only_in_silence_at_the_computer() {
     assert!(!a.is_awaited(false, after(50_000)));
 }
 
+/// Zámek na Claudovi drží i odložená otázka. Nový rozhovor na ni nesmí čekat.
+#[tokio::test]
+async fn new_conversation_does_not_wait_for_claude() {
+    let (tools, _) = fake_tools("zamek");
+    let (tools, store) = (Arc::new(tools), Store::in_memory());
+    let brain = Brain::new(
+        MockHttpClient::new().client(),
+        store.clone(),
+        Spending::in_memory(),
+        Arc::clone(&tools),
+    );
+    let (games, ..) = fake_games("zamek", store.clone());
+    let mut a = Assistant::new(
+        tools,
+        Some(brain),
+        None,
+        Hud::off(),
+        store.clone(),
+        Spending::in_memory(),
+        Router::new(store, || false),
+        games,
+    );
+    // Přemýšlející Claude, a pošta, která si k němu došla, až když běžela stranou.
+    for chore in [None, Some(Chore::Mail)] {
+        let brain = Arc::clone(a.brain.as_ref().unwrap());
+        let (locked, is_locked) = oneshot::channel();
+        a.turn = Some(tokio::spawn(async move {
+            let _brain = brain.lock().await;
+            let _ = locked.send(());
+            std::future::pending().await
+        }));
+        is_locked.await.unwrap();
+        a.by_claude = chore.is_none();
+        a.claude_since = Instant::now().checked_sub(Duration::from_secs(9));
+        a.chore = chore.map(|c| Work::new(c, "Dívám se do pošty"));
+        a.make_way().await;
+        assert_eq!(a.asides.len(), 1);
+        let done = tokio::time::timeout(Duration::from_secs(3), a.begin_again()).await;
+        assert!(done.is_ok() && a.asides.is_empty(), "{chore:?}");
+    }
+}
+
 #[tokio::test]
 async fn interrupted_question_is_completed() {
     let (tools, _) = fake_tools("dokonceni");

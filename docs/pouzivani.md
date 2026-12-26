@@ -497,7 +497,8 @@ devět ráno.
 ## Připomínky
 
 Rozumí dnům, datům i opakování: „v pátek ve tři“, „24. prosince v osm“, „každý
-pracovní den v sedm“. Když čas chybí, zeptá se. Čas počítá program, ne model.
+pracovní den v sedm“, „každé pondělí ve tři“. Jiné opakování než denní, ve všední dny a týdenní
+neumí a řekne to. Když čas chybí, zeptá se. Čas počítá program, ne model.
 
 - Připomínky i časovače přežijí restart. Co mezitím prošlo, ohlásí Luna po
   spuštění. **Vypnutý nebo uspaný počítač neprobudí.**

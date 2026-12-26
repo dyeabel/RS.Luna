@@ -30,6 +30,8 @@ pub enum Found {
     At(When),
     /// Čas ve větě je, ale už minul.
     Past,
+    /// Opakování, které [`Repeat`] neumí: „každého patnáctého“, „každý druhý den“.
+    Unsupported,
     /// Den bez hodiny („dnes“) nebo žádný čas.
     Nothing,
 }
@@ -197,6 +199,44 @@ impl Scan<'_> {
         })
     }
 
+    /// Kolik slov od `i` zabere opakování, které [`Repeat`] neumí. Nula, když tam není.
+    fn unsupported(&self, i: usize) -> usize {
+        match self.at(i) {
+            "mesicne" | "rocne" | "kazdorocne" | "ctvrtletne" | "obden" => return 1,
+            "ob" if self.at(i + 1) == "den" => return 2,
+            every if every.starts_with("kazd") => {}
+            _ => return 0,
+        }
+        let is_weekday = |i: usize| WEEKDAYS.iter().any(|d| d.contains(&self.at(i)));
+        let mut j = i + 1;
+        if is_weekday(j) {
+            return 0;
+        }
+        if let Some((_, n)) = self.day_ordinal(j) {
+            return 1 + n;
+        }
+        // „každý druhý den“, „každých 14 dní“, „každou poslední sobotu“
+        let is_nth = |w: &str| {
+            let end = |stem: &&str| w.strip_prefix(*stem).is_some_and(|e| e.len() <= 2);
+            w == "posledni" || ORDINALS.iter().any(end)
+        };
+        if let Some((_, n)) = self.number(j) {
+            j += n;
+            // „každého 15.“
+            if self.at(i) == "kazdeho" {
+                return j - i;
+            }
+        } else if is_nth(self.at(j)) {
+            j += 1;
+        }
+        let what = self.at(j);
+        let period = unit(what.trim_start_matches("pul").trim_start_matches("ctvrt")).is_some()
+            || ["rok", "roki", "let", "vikend"].contains(&what)
+            || what.starts_with("pracovn")
+            || is_weekday(j);
+        if period { j + 1 - i } else { 0 }
+    }
+
     fn raw(&self, i: usize) -> &str {
         self.words[self.word[i]]
     }
@@ -355,6 +395,7 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
     }
 
     // „každý den“, „ve všední dny“, „každé pondělí“
+    let mut every_night = false;
     for i in 0..count {
         let every = s.at(i).starts_with("kazd");
         let j = i + usize::from(every);
@@ -370,9 +411,33 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
             s.mark(i, j + 1);
         } else if every && WEEKDAYS.iter().any(|d| d.contains(&s.at(j))) {
             repeat = Repeat::Tydne;
+        } else if every && s.at(j) == "tiden" || s.at(i) == "tidne" {
+            repeat = Repeat::Tydne;
+            s.mark(i, j + usize::from(every));
+        } else if every && s.at(j) == "noc" {
+            repeat = Repeat::Denne;
+            every_night = true;
+            s.mark(i, j + 1);
         } else if every && part_of_day(s.at(j)).is_some() {
             repeat = Repeat::Denne;
             s.mark(i, i + 1);
+        }
+    }
+
+    for i in 0..count {
+        let len = s.unsupported(i);
+        if len > 0 {
+            s.mark(i, i + len);
+            return Found::Unsupported;
+        }
+    }
+
+    // „příští týden v pátek“ i „v pátek příští týden“
+    let mut next_week = false;
+    for i in 0..count {
+        if s.at(i).starts_with("prist") && s.at(i + 1) == "tiden" {
+            next_week = true;
+            s.mark_with_lead(i, i + 2);
         }
     }
 
@@ -381,7 +446,7 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
             continue;
         };
         let lead = if i == 0 { "" } else { s.at(i - 1) };
-        let next = lead.starts_with("prist");
+        let next = next_week || lead.starts_with("prist");
         if i > 0
             && !next
             && !matches!(lead, "v" | "w" | "ve" | "na" | "od")
@@ -403,7 +468,7 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
         s.mark_with_lead(from, i + 1);
         break;
     }
-    let weekday = day.is_some() && repeat != Repeat::Denne;
+    let mut weekday = day.is_some() && repeat != Repeat::Denne;
 
     // „24. prosince“, „24. 12.“, „patnáctého“
     for i in 0..count {
@@ -471,6 +536,7 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
             None => continue,
         };
         day = Some(date);
+        weekday = false;
         s.mark_with_lead(i, i + len);
         break;
     }
@@ -489,7 +555,12 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
         break;
     }
 
-    let mut part = None;
+    // „Příští týden v osm“: který den?
+    if next_week && day.is_none() {
+        return Found::Nothing;
+    }
+
+    let mut part = every_night.then_some(Part::Night);
     for i in 0..count {
         let Some(p) = part_of_day(s.at(i)) else {
             continue;
@@ -507,12 +578,24 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
     };
     let start = day.unwrap_or(today);
     let is_open = day.is_none() || repeat != Repeat::Jednou;
+    // Noc patří ke dni, který jí předchází. Kdo mluví až po půlnoci, myslí tuhle.
+    let at_night = |h: u32, m: u32| {
+        let ahead = match repeat {
+            Repeat::Jednou => start != today || on(start, h, m) <= now.stamp(),
+            Repeat::Tydne => h == 0,
+            Repeat::Denne | Repeat::Pracovni => false,
+        };
+        on(start + i64::from(ahead), h, m)
+    };
     let at = match (clock, part) {
         (Some((h, m)), _) if h > 12 || h == 0 => on(start, h, m),
         (Some((h, m)), Some(part)) => match part {
             Part::Afternoon | Part::Evening if h < 12 => on(start, h + 12, m),
+            // „ve dvanáct v noci“, „v půl jedné v noci“
+            Part::Evening | Part::Night | Part::Midnight if h == 12 => at_night(0, m),
+            Part::Morning if h == 12 => on(start, 0, m),
             // „dnes v noci ve dvě“ je až po půlnoci.
-            Part::Night if h < 7 => on(start + i64::from(repeat == Repeat::Jednou), h, m),
+            Part::Night if h < 7 => at_night(h, m),
             Part::Night if h < 12 => on(start, h + 12, m),
             _ => on(start, h, m),
         },
@@ -531,6 +614,8 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
             options.sort_unstable();
             match options.into_iter().find(|t| *t > now.stamp()) {
                 Some(at) => at,
+                // „v pátek ve tři“ v pátek večer
+                None if weekday && !said_today => on(today + 7, if h < 7 { h + 12 } else { h }, m),
                 None => return Found::Past,
             }
         }
@@ -788,6 +873,39 @@ pub mod tests {
             ("koupit 8 rohlíků", "Nothing"),
             ("zavolat za mámu", "Nothing"),
             ("31. února", "Nothing"),
+            ("každý týden v pátek v osm", "2026-12-25 08:00:00 tydne"),
+            ("v pátek každý týden v osm", "2026-12-25 08:00:00 tydne"),
+            ("týdně ve čtvrtek v 9", "2026-12-24 09:00:00 tydne"),
+            ("každou noc ve dvě", "2026-12-24 02:00:00 denne"),
+            ("každého patnáctého", "Unsupported"),
+            ("každého 15. v osm", "Unsupported"),
+            ("každý druhý den v osm", "Unsupported"),
+            ("každé první pondělí v osm", "Unsupported"),
+            ("každých 14 dní v osm", "Unsupported"),
+            ("každé dvě hodiny", "Unsupported"),
+            ("každou půlhodinu", "Unsupported"),
+            ("každý měsíc", "Unsupported"),
+            ("každý víkend v deset", "Unsupported"),
+            ("obden v osm", "Unsupported"),
+            ("zítra v osm napsat každému z týmu", "2026-12-24 08:00:00"),
+            (
+                "zítra v osm opravit každý druhý řádek",
+                "2026-12-24 08:00:00",
+            ),
+            ("ve dvanáct v noci", "2026-12-24 00:00:00"),
+            ("dnes ve dvanáct večer", "2026-12-24 00:00:00"),
+            ("v pátek ve dvanáct v noci", "2026-12-26 00:00:00"),
+            ("každý den ve dvanáct v noci", "2026-12-24 00:00:00 denne"),
+            ("v půl jedné v noci", "2026-12-24 00:30:00"),
+            ("v půl jedné ráno", "2026-12-24 00:30:00"),
+            ("zítra v půl jedné ráno", "2026-12-24 00:30:00"),
+            ("zítra ve dvanáct", "2026-12-24 12:00:00"),
+            ("ve dvanáct v poledne", "2026-12-23 12:00:00"),
+            ("příští týden v pátek", "2027-01-01 09:00:00"),
+            ("v pátek příští týden ve tři", "2027-01-01 15:00:00"),
+            ("příští týden v pondělí v osm", "2026-12-28 08:00:00"),
+            ("příští týden v osm", "Nothing"),
+            ("příští týden 5. ledna", "2027-01-05 09:00:00"),
             ("", "Nothing"),
         ] {
             assert_eq!(at(text), expected, "„{text}“");
@@ -808,6 +926,28 @@ pub mod tests {
                 panic!("{text}")
             };
             assert_eq!(Now::from_stamp(when.at).written(), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn passed_weekday_moves_and_night_belongs_to_the_evening_before() {
+        let friday = Now::parse("2026-12-25 16:00").unwrap();
+        let after_midnight = Now::parse("2026-12-23 00:10").unwrap();
+        for (now, text, expected) in [
+            (friday, "v pátek ve tři", "2027-01-01 15:00:00"),
+            (friday, "v pátek v pět", "2026-12-25 17:00:00"),
+            (after_midnight, "dnes v noci ve dvě", "2026-12-23 02:00:00"),
+            (after_midnight, "v půl jedné v noci", "2026-12-23 00:30:00"),
+            (after_midnight, "ve dvanáct v noci", "2026-12-24 00:00:00"),
+        ] {
+            let Found::At(when) = find(text, now, false).0 else {
+                panic!("{text}")
+            };
+            assert_eq!(Now::from_stamp(when.at).written(), expected, "{text}");
+        }
+        // Den řečený datem nebo slovem „dnes“ se neposouvá.
+        for text in ["v pátek 25. prosince ve tři", "dnes ve tři"] {
+            assert_eq!(find(text, friday, false).0, Found::Past, "{text}");
         }
     }
 

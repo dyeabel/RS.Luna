@@ -427,11 +427,6 @@ fn main() -> Result<()> {
                         try_clicks(&router, &tasks).await?;
                         continue;
                     }
-                    // „krok: soubor“ udělá totéž podle výpisu okna.
-                    if let Some(file) = line.strip_prefix("krok: ") {
-                        try_steps(&router, &std::fs::read_to_string(file)?).await?;
-                        continue;
-                    }
                     // „preloz: povel | text“ přeloží modelem na překlady.
                     if let Some((order, text)) = line
                         .strip_prefix("preloz: ")
@@ -677,12 +672,9 @@ fn main() -> Result<()> {
         Cmd::Obnov { zaloha, data } => {
             #[cfg(windows)]
             anyhow::ensure!(autostart::is_first(), "Nejdřív ukončete Lunu.");
-            let set = Store::open(&data.join("nastaveni.toml"))
-                .map(|s| s.get().zaloha_slozka)
-                .unwrap_or_default();
             let from = match zaloha {
                 Some(from) => from,
-                None => backup::folder(&data, &set)
+                None => backup::folder_in(&data)
                     .and_then(|f| Some(backup::all(&f).pop()?.1))
                     .context("Žádnou zálohu jsem nenašla, zadejte její složku.")?,
             };
@@ -939,7 +931,6 @@ fn assistant(args: Assist) -> Result<()> {
     })
 }
 
-/// Ukáže, kam by se na snímcích kliklo a podle kterého nápisu.
 /// Prvky, které by o sobě řeklo živé okno. Leží vedle obrázku v souboru .json.
 fn named_in(file: &str) -> Result<Vec<Element>> {
     let path = std::path::Path::new(file).with_extension("json");
@@ -967,34 +958,7 @@ fn named_in(file: &str) -> Result<Vec<Element>> {
     Ok(elements.collect())
 }
 
-/// Jak by Luna klikla, kdyby se řídila jen výpisem okna.
-async fn try_steps(router: &Router, tasks: &str) -> Result<()> {
-    router.wake();
-    while router.phase() == luna::router::Phase::Loading {
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    }
-    for (file, what) in tasks.lines().filter_map(|l| l.split_once(" | ")) {
-        let start = std::time::Instant::now();
-        let view = luna::screen::View {
-            app: "msedge".into(),
-            elements: named_in(file)?,
-            ..Default::default()
-        };
-        let page = view.listing_in(luna::screen::PAGE_FOR_LOCAL);
-        let asked = format!("klikni na: {what}");
-        let step = router.step(&asked, &[], &page).await;
-        let step = step.context("místní model neodpověděl")?;
-        let chosen = view
-            .elements
-            .get(step.cislo)
-            .filter(|_| step.krok == "klikni");
-        let at = chosen.map(|e| (e.at.0 as u32, e.at.1 as u32));
-        let name = chosen.map_or(step.krok, |e| e.name.clone());
-        println!("{file} | {what}\t{:.1?}\t{at:?}\t{name}", start.elapsed());
-    }
-    Ok(())
-}
-
+/// Ukáže, kam by se na snímcích kliklo a podle kterého nápisu.
 async fn try_clicks(router: &Router, tasks: &str) -> Result<()> {
     let mut ready = Vec::new();
     for (file, what) in tasks.lines().filter_map(|l| l.split_once(" | ")) {

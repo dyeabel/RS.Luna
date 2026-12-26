@@ -3,12 +3,12 @@
 
 use std::{
     io::Read,
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 /// Víc výstupu Claude nepotřebuje a jen by stál peníze.
@@ -320,6 +320,46 @@ pub fn only_looks(command: &str) -> bool {
     })
 }
 
+/// Nechá program doběhnout a vrátí, co vypsal. `None`: do `limit` neskončil, tak ho ukončí.
+pub fn finish(command: &mut Command, limit: Duration) -> std::io::Result<Option<Output>> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    fn read(from: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut from) = from {
+                let _ = from.read_to_end(&mut bytes);
+            }
+            let _ = tx.send(bytes);
+        });
+        rx
+    }
+    let (out, err) = (read(child.stdout.take()), read(child.stderr.take()));
+    let started = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if started.elapsed() > limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    // Program puštěný na pozadí může výstup držet otevřený.
+    let wait = Duration::from_secs(2);
+    Ok(Some(Output {
+        status,
+        stdout: out.recv_timeout(wait).unwrap_or_default(),
+        stderr: err.recv_timeout(wait).unwrap_or_default(),
+    }))
+}
+
 /// Spustí příkaz bez okna a bez práv správce a vrátí, co vypsal.
 pub fn run(command: &str) -> Result<String> {
     check(command)?;
@@ -331,10 +371,7 @@ pub fn run(command: &str) -> Result<String> {
         ))
         // Příkaz nemá vidět přihlášení ke Claudovi.
         .env_remove("ANTHROPIC_API_KEY")
-        .env_remove("ANTHROPIC_AUTH_TOKEN")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .env_remove("ANTHROPIC_AUTH_TOKEN");
     if let Some(home) = std::env::home_dir() {
         shell.current_dir(home);
     }
@@ -343,35 +380,11 @@ pub fn run(command: &str) -> Result<String> {
         use std::os::windows::process::CommandExt;
         shell.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     }
-    let mut child = shell.spawn().context("PowerShell nejde spustit")?;
-    fn read(from: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<String> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut from) = from {
-                let _ = from.read_to_end(&mut bytes);
-            }
-            let _ = tx.send(String::from_utf8_lossy(&bytes).trim().to_string());
-        });
-        rx
-    }
-    let (out, err) = (read(child.stdout.take()), read(child.stderr.take()));
-    let started = Instant::now();
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if started.elapsed() > TIMEOUT {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("příkaz běžel déle než dvě minuty, tak jsem ho zastavila");
-        }
-        thread::sleep(Duration::from_millis(50));
-    };
-    // Program puštěný na pozadí může výstup držet otevřený.
-    let wait = Duration::from_secs(2);
-    let mut text = out.recv_timeout(wait).unwrap_or_default();
-    let errors = err.recv_timeout(wait).unwrap_or_default();
+    let done = finish(&mut shell, TIMEOUT)
+        .context("PowerShell nejde spustit")?
+        .context("příkaz běžel déle než dvě minuty, tak jsem ho zastavila")?;
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
+    let (mut text, errors) = (text(&done.stdout), text(&done.stderr));
     if !errors.is_empty() {
         text += &format!("\nChyby:\n{errors}");
     }
@@ -380,7 +393,7 @@ pub fn run(command: &str) -> Result<String> {
     }
     Ok(format!(
         "Kód {}.\n{}",
-        status.code().unwrap_or(-1),
+        done.status.code().unwrap_or(-1),
         text.trim()
     ))
 }
@@ -406,6 +419,21 @@ pub fn split(command: &str) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frozen_program_is_ended() {
+        let started = Instant::now();
+        let ping = |count| {
+            let mut ping = Command::new("ping");
+            ping.args(["-n", count, "127.0.0.1"]);
+            ping
+        };
+        let frozen = finish(&mut ping("30"), Duration::from_millis(300)).unwrap();
+        assert!(frozen.is_none() && started.elapsed() < Duration::from_secs(5));
+        let done = finish(&mut ping("1"), Duration::MAX).unwrap().unwrap();
+        assert!(done.status.success() && !done.stdout.is_empty());
+        assert!(finish(&mut Command::new("neni-takovy-program"), TIMEOUT).is_err());
+    }
 
     #[test]
     fn uninstall_commands_are_split() {

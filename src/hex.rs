@@ -3,6 +3,7 @@
 //! `hex dictation stop --print` vrátí přepis na stdout místo vložení do okna.
 
 use std::{
+    ffi::OsStr,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     thread::sleep,
@@ -11,10 +12,14 @@ use std::{
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::input::PushToTalk;
+use crate::{input::PushToTalk, shell};
 
 /// Kód, kterým příkazová řádka Hexu říká, že aplikace neběží.
 const NOT_RUNNING: i32 = 3;
+/// Jak dlouho se čeká na přepis a jak dlouho na cokoli ostatního. Zamrzlý Hex by jinak Lunu
+/// ohlušil, zatímco zvuk z mikrofonu by se dál hromadil.
+const WRITING: Duration = Duration::from_secs(60);
+const ANSWER: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub enum Voice {
@@ -125,7 +130,7 @@ impl Hex {
 
     /// Stáhne model řeči a přepne na něj. Trvá to podle rychlosti internetu.
     pub fn get_model(&self, model: &str) -> Result<()> {
-        ok(&self.run(&["model", "install", model])?)
+        ok(&self.wait(&["model", "install", model], Duration::MAX)?)
     }
 
     /// Je vypnutý, i když nainstalovaný?
@@ -154,7 +159,7 @@ impl Hex {
 
     /// Ukončí nahrávání a vrátí přepis. `None`, když nebyla slyšet řeč.
     pub fn stop(&self) -> Result<Option<String>> {
-        let out = self.run(&["dictation", "stop", "--print"])?;
+        let out = self.wait(&["dictation", "stop", "--print"], WRITING)?;
         if out.status.code() == Some(4) {
             return Ok(None);
         }
@@ -174,11 +179,9 @@ impl Hex {
 
     /// Přepíše zvukový soubor. `None`, když v něm není řeč.
     pub fn transcribe(&self, file: &Path) -> Result<Option<String>> {
-        let out = Command::new(&self.exe)
-            .args(["transcribe", "--language", "cs"])
-            .arg(file)
-            .output()
-            .context("Hex nejde spustit")?;
+        let file = file.as_os_str();
+        let args = ["transcribe", "--language", "cs"].map(OsStr::new);
+        let out = self.wait(&[&args[..], &[file]].concat(), WRITING)?;
         if out.status.code() == Some(4) {
             return Ok(None);
         }
@@ -197,15 +200,18 @@ impl Hex {
     }
 
     fn run(&self, args: &[&str]) -> Result<Output> {
-        Command::new(&self.exe)
-            .args(args)
-            .output()
+        self.wait(args, ANSWER)
+    }
+
+    fn wait(&self, args: &[impl AsRef<OsStr>], limit: Duration) -> Result<Output> {
+        shell::finish(Command::new(&self.exe).args(args), limit)
             .with_context(|| {
                 format!(
                     "Hex nejde spustit ({}). Je nainstalovaný?",
                     self.exe.display()
                 )
-            })
+            })?
+            .context("Hex neodpovídá, zkuste ho ukončit a znovu spustit")
     }
 }
 

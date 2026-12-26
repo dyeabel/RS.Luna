@@ -73,6 +73,8 @@ pub struct Slot {
 pub enum Timing {
     At(Slot),
     Past,
+    /// Opakování, které kalendář neumí.
+    Unsupported,
     Missing,
 }
 
@@ -261,6 +263,7 @@ pub fn timing(text: &str, now: Now) -> (Timing, Vec<String>) {
         }),
         Found::Nothing => Timing::Missing,
         Found::Past => Timing::Past,
+        Found::Unsupported => Timing::Unsupported,
     };
     (timing, found.rest)
 }

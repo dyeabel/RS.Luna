@@ -39,11 +39,25 @@ pub fn target(order: &str, text: &str) -> Option<&'static str> {
         "mam", "je", "a", "vloz", "ho", "zpatky", "tu", "vetu", "sken", "dokument", "fotku",
         "obrazek", "soubor", "clanek", "odstavec", "zpravu", "mail",
     ];
+    let things = [
+        "text", "vetu", "sken", "dokument", "fotku", "obrazek", "soubor", "clanek", "odstavec",
+        "zpravu", "mail",
+    ];
     let mut to = None;
     let mut from = false;
-    for word in &words {
+    for (i, word) in words.iter().enumerate() {
         let language = LANGUAGES.iter().find(|(start, _)| word.starts_with(start));
-        if let Some((_, name)) = language {
+        if let Some((start, name)) = language {
+            // „Ten anglický text“ říká, jaký je. „Na anglický text“ už zas, co z něj má být.
+            let describes = start.ends_with('k')
+                && words
+                    .get(i + 1)
+                    .is_some_and(|w| things.contains(&w.as_str()))
+                && !(i > 0 && ["na", "do"].contains(&words[i - 1].as_str()));
+            if describes {
+                from = false;
+                continue;
+            }
             // „Z němčiny do češtiny“: platí ten druhý.
             if !std::mem::take(&mut from) {
                 to = Some(*name);
@@ -79,6 +93,17 @@ mod tests {
             ("Přelož to z němčiny do češtiny", "Guten Tag", Some("Czech")),
             ("Přelož to z němčiny", "Guten Tag", Some("Czech")),
             ("Přelož označený text do němčiny", czech, Some("German")),
+            ("Přelož ten anglický text", english, Some("Czech")),
+            ("Přelož označený anglický text", english, Some("Czech")),
+            ("Přelož mi ten anglický mail", english, Some("Czech")),
+            ("Přelož ten český text", czech, Some("English")),
+            (
+                "Přelož ten anglický text do němčiny",
+                english,
+                Some("German"),
+            ),
+            ("Přelož to na anglický text", czech, Some("English")),
+            ("Přelož do angličtiny text", czech, Some("English")),
             ("Přelož to do angličtiny a zkrať", czech, None),
             ("Přelož to zdvořileji do angličtiny", czech, None),
             ("Oprav to", czech, None),

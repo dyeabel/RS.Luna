@@ -282,5 +282,6 @@ class Dohled : JobService() {
         return dal.isNotEmpty()
     }
 
-    override fun onStopJob(prace: JobParameters) = false
+    /** Čekající zprávy se zkusí znovu. Dohled přijde na řadu sám za čtvrt hodiny. */
+    override fun onStopJob(prace: JobParameters) = prace.jobId == Upozorneni.FRONTA
 }

@@ -41,6 +41,8 @@ const TAKEN: &str = "Uživatel sáhl na myš nebo klávesnici a ovládání si v
 const SCREEN_STEPS: usize = 25;
 /// Po delší pauze začne nový rozhovor, aby se stará historie neplatila znovu.
 const FORGET_AFTER: Duration = Duration::from_secs(30 * 60);
+/// Jak dlouho smí spojení mlčet. I když Claude přemýšlí, posílá průběžně prázdné zprávy.
+const SILENCE: Duration = Duration::from_secs(60);
 pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(30);
 
 const PERSONA: &str = "\
@@ -187,6 +189,8 @@ pub struct Brain {
     pub meant: Option<String>,
     /// Fotky nebo text z telefonu, které uživatel dovolil s touhle větou ukázat.
     pub attached: Option<Attached>,
+    /// Navazuje se na starší rozhovor, ve kterém mohl být cizí text.
+    pub reopened: bool,
 }
 
 impl Brain {
@@ -213,6 +217,7 @@ impl Brain {
             earlier: String::new(),
             meant: None,
             attached: None,
+            reopened: false,
         };
         brain.reset();
         brain
@@ -248,6 +253,7 @@ impl Brain {
             self.reset();
         }
         self.last_used = Instant::now();
+        self.untrusted |= self.reopened;
 
         let now = Now::local();
         let mut note = String::new();
@@ -429,6 +435,8 @@ impl Brain {
             .beta()
             .messages()
             .create_stream(params)
+            .timeout(SILENCE)
+            .read_timeout(SILENCE)
             .accumulate()
             .await;
         let mut stream = match started {
@@ -862,6 +870,20 @@ mod tests {
             assert!(said[0].starts_with("? Mám otevřít"));
             assert_eq!(done(&fake).len(), usize::from(consent));
         }
+    }
+
+    /// Starší rozhovor mohl vycházet z webu, záznam to neříká.
+    #[tokio::test]
+    async fn reopened_talk_is_not_trusted() {
+        let (api, mut brain, fake) = setup("navazani");
+        brain.reopened = true;
+        // Ani po delší odmlce, kdy Claude začíná s prázdným rozhovorem.
+        brain.last_used = Instant::now().checked_sub(FORGET_AFTER * 2).unwrap();
+        api.push_message_stream(call("open_url", json!({"url": "https://example.com"})));
+        api.push_message_stream(BetaMessage::mock("Rozumím."));
+        let (_, said) = ask(&mut brain, "otevři to", false).await;
+        assert!(said[0].starts_with("? Mám otevřít"), "{said:?}");
+        assert!(done(&fake).is_empty());
     }
 
     #[tokio::test]

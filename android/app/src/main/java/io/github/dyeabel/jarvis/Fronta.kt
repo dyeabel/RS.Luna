@@ -36,15 +36,21 @@ class Fronta(kde: Context) {
         }.sortedBy { it.id }
     }
 
-    /** Vrátí `false`, když už se další nevejde. */
-    fun pridej(cesta: String, telo: ByteArray, typ: String, popis: String): Boolean = synchronized(ZAMEK) {
+    /** Vrátí `false`, když už se další nevejde. Ne[jista] možná k počítači dorazila. */
+    fun pridej(
+        cesta: String,
+        telo: ByteArray,
+        typ: String,
+        popis: String,
+        jista: Boolean = true,
+    ): Boolean = synchronized(ZAMEK) {
         val cekaji = vse()
         if (cekaji.size >= NEJVIC) return false
         val id = maxOf(System.currentTimeMillis(), (cekaji.lastOrNull()?.id ?: 0) + 1)
         runCatching {
             slozka.mkdirs()
             telo(id).writeBytes(telo)
-            zapis(Cekajici(id, cesta, typ, popis))
+            zapis(Cekajici(id, cesta, typ, popis, jista))
         }.onFailure { zahod(id) }.isSuccess
     }
 

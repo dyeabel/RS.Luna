@@ -108,6 +108,9 @@ class Nahravka(cekat: Int = 70) {
         }
     }
 
+    /** Skončila sama? Po dvou minutách, nebo když mikrofon přestal dávat zvuk. */
+    val dobehla get() = !vlakno.isAlive
+
     /** Vrátí WAV, nebo `null`, když zvuk nestojí za přepis. */
     fun konec(): ByteArray? {
         bezi = false

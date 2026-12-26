@@ -185,7 +185,7 @@ class MainActivity : SRozhovorem() {
                     // Do prvního stavu chodí, co telefon zmeškal. To už se nahlas neříká.
                     var zive = false
                     try {
-                        pres.zpravy(naposledy, { otevrene = it; naHlavnim { zapisVenku(pres.venku, pres.tunel); odlozOtazku(); posliFrontu() } }) { zprava ->
+                        pres.zpravy(naposledy, ::pripojeno) { zprava ->
                             val nahlas = zive
                             if (zprava.optString("typ") == "stav") zive = true
                             naHlavnim { prijmi(zprava, nahlas) }
@@ -201,6 +201,17 @@ class MainActivity : SRozhovorem() {
                         SystemClock.sleep(2_000)
                     }
                 }
+            }
+        }
+
+        private fun pripojeno(spojeni: HttpURLConnection) {
+            otevrene = spojeni
+            // Uživatel mohl odejít, zatímco se připojovalo. Tehdy ještě nebylo co zavřít.
+            if (!bezi) return spojeni.disconnect()
+            naHlavnim {
+                zapisVenku(pres.venku, pres.tunel)
+                odlozOtazku()
+                posliFrontu()
             }
         }
 
@@ -358,28 +369,38 @@ class MainActivity : SRozhovorem() {
         }
     }
 
-    /** Pošle zprávu, a když se spojit nejde, nechá ji počkat. S odpovědí volá [potom] jen odeslaná. */
+    /**
+     * Pošle zprávu, a když se spojit nejde, nechá ji počkat. S odpovědí volá [potom] jen odeslaná.
+     * [jedina]: jinde už není, takže se nechá i ta, u které se spojení přerušilo.
+     */
     private fun posliNeboPockej(
         cesta: String,
         telo: ByteArray,
         typ: String,
         popis: String,
+        jedina: Boolean = false,
         prevzato: () -> Unit = {},
         potom: (JSONObject) -> Unit = {},
-    ) = naPozadi({
-        try {
-            it.posliNove(cesta, telo, typ)
-        } catch (e: Nedostupna) {
-            if (!fronta.pridej(cesta, telo, typ, popis)) throw e
-            null
+    ) {
+        var jista = true
+        naPozadi({
+            try {
+                it.posliNove(cesta, telo, typ)
+            } catch (e: IOException) {
+                jista = e is Nedostupna
+                val necha = jista || jedina && e !is Odmitnuto
+                if (!necha || !fronta.pridej(cesta, telo, typ, popis, jista)) throw e
+                null
+            }
+        }) { odpoved ->
+            prevzato()
+            if (odpoved != null) return@naPozadi potom(odpoved)
+            if (hovor != null) ukonciHovor()
+            ukazFrontu()
+            if (!jista) return@naPozadi ukazStav("Spojení se přerušilo, rozhodněte o zprávě", Ton.CHYBA)
+            ukazStav("Luna není v síti, zpráva počká", Ton.MIMO)
+            upozorneni.odesliPozdeji()
         }
-    }) { odpoved ->
-        prevzato()
-        if (odpoved != null) return@naPozadi potom(odpoved)
-        if (hovor != null) ukonciHovor()
-        ukazStav("Luna není v síti, zpráva počká", Ton.MIMO)
-        ukazFrontu()
-        upozorneni.odesliPozdeji()
     }
 
     /** Spojení je zpátky, odejde, co na něj čekalo. Starší zprávu jen tu, kterou uživatel [schvalil]. */
@@ -449,7 +470,7 @@ class MainActivity : SRozhovorem() {
         hlavni.postDelayed({
             if (nahravka !== ktera) return@postDelayed
             when (ktera.odmlka.stav) {
-                Odmlka.Stav.POSLOUCHA -> hlidejKonec(ktera)
+                Odmlka.Stav.POSLOUCHA -> if (ktera.dobehla) domluveno(true) else hlidejKonec(ktera)
                 Odmlka.Stav.DOMLUVENO -> domluveno(true)
                 Odmlka.Stav.NIC -> {
                     ukonciHovor()
@@ -510,17 +531,46 @@ class MainActivity : SRozhovorem() {
         nahravka = null
         popisMikrofon()
         prekresliPriZmene()
-        if (!odeslat || wav == null) return
+        if (!odeslat) return
+        if (wav == null) {
+            // V rozhovoru by se jinak nahrávalo pořád znovu.
+            if (hovor == null) return
+            ukonciHovor()
+            return ukazStav("Mikrofon přestal nahrávat", Ton.CHYBA)
+        }
         ukazStav("Přepisuji", Ton.PRACUJE)
         hovor?.odeslano()
-        if (prilohy.isNotEmpty()) {
-            return naPozadi({ it.posliNove("/prepis", wav, "audio/wav") }) { odpoved ->
-                if (!odpoved.isNull("text")) odesli(odpoved.getString("text"))
-                prepsano(odpoved)
+        if (prilohy.isNotEmpty()) return prepis(wav)
+        // 16 kHz po dvou bajtech.
+        val popis = "Nahrávka, ${wav.size / 32_000} s"
+        posliNeboPockej("/nahravka", wav, "audio/wav", popis, jedina = true, potom = ::prepsano)
+    }
+
+    /** Věta k přílohám. Přepis nic neprovede, takže ho po výpadku jde beze strachu zopakovat. */
+    private fun prepis(wav: ByteArray): Unit = naPozadi({
+        try {
+            it.posliNove("/prepis", wav, "audio/wav")
+        } catch (e: IOException) {
+            if (e is Odmitnuto) throw e
+            null
+        }
+    }) { odpoved ->
+        if (odpoved == null) {
+            ukonciHovor()
+            ukazStav("Neodesláno, spojení s Lunou nejde", Ton.CHYBA)
+            // shortcut: nahrávka čeká jen v paměti, ukládat ji i s přílohami, až se bude ztrácet se zavřením aplikace.
+            return@naPozadi dotaz(
+                "Nahrávka neodešla",
+                "Spojení s počítačem nejde. Nahrávka i přílohy tu počkají, dokud je znovu nepošlete.",
+                "Zkusit znovu",
+                "Zahodit nahrávku",
+            ) {
+                ukazStav("Přepisuji", Ton.PRACUJE)
+                prepis(wav)
             }
         }
-        // 16 kHz po dvou bajtech.
-        posliNeboPockej("/nahravka", wav, "audio/wav", "Nahrávka, ${wav.size / 32_000} s", potom = ::prepsano)
+        if (!odpoved.isNull("text")) odesli(odpoved.getString("text"))
+        prepsano(odpoved)
     }
 
     // Párování
@@ -549,6 +599,7 @@ class MainActivity : SRozhovorem() {
                 if (isDestroyed) return@post
                 vysledek.onSuccess {
                     it.uloz(volby.pamet)
+                    upozorneni.sleduj(znovu = true)
                     volby.smazanoDo = 0
                     prejdiNa(spojeniS(it))
                 }.onFailure {

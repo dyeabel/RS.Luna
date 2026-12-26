@@ -16,7 +16,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::{matcher::normalize, router::Talk, settings::Settings, tools::Tools};
+use crate::{dev, matcher::normalize, router::Talk, settings::Settings, tools::Tools};
 
 /// Prochází projekt, takže odpovídá déle než místní model.
 const TIMEOUT: Duration = Duration::from_secs(420);
@@ -32,38 +32,23 @@ const PROMPT: &str = "Odpovídáš přes hlasovou asistentku Lunu. Piš česky, 
 
 /// Soubory s hesly a klíči, stejné jako v [`crate::dev`]. Vzory jsou jako v `.gitignore`.
 fn secret() -> Vec<String> {
-    let mut all: Vec<String> = [
-        ".env*",
-        "*.env",
-        "*.pem",
-        "*.key",
-        "*.pfx",
-        "*.p12",
-        "*.jks",
-        "*.keystore",
-        "*.kdbx",
-        "*.crt",
-        "*.cer",
-        "*.der",
-        "id_rsa*",
-        "id_ed25519*",
-        "appsettings*.json",
-        "google-services.json",
-    ]
-    .map(String::from)
-    .into();
-    for word in [
-        "secret",
-        "password",
-        "credential",
-        "token",
-        "heslo",
-        "hesla",
-    ] {
-        for end in ["json", "toml", "yaml", "yml", "txt", "xml", "properties"] {
-            all.push(format!("*{word}*.{end}"));
+    // Tyhle by Luna neotevřela tak jako tak, Claude Code ale čte všechno.
+    let other = ["properties", "ini", "cfg", "conf", "config"];
+    let ends = || dev::CODE.iter().chain(&other);
+    let plain = ends().filter(|end| !dev::PROGRAMS.contains(end));
+    let mut all = vec![".env*".to_string()];
+    all.extend(dev::SECRET.iter().map(|end| format!("*.{end}")));
+    for name in dev::SECRET_NAMES {
+        all.extend([name.to_string(), format!("{name}.*")]);
+    }
+    for word in dev::SECRET_WORDS {
+        match word.strip_prefix("id_") {
+            // Klíče k SSH jsou bez koncovky.
+            Some(_) => all.push(format!("*{word}*")),
+            None => all.extend(plain.clone().map(|end| format!("*{word}*.{end}"))),
         }
     }
+    all.push("appsettings*.json".into());
     all
 }
 
@@ -461,6 +446,52 @@ pub fn wanted(text: &str) -> Option<Work> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Vzor z `.gitignore` s hvězdičkami proti jménu souboru.
+    fn matches(pattern: &str, name: &str) -> bool {
+        match pattern.split_once('*') {
+            None => pattern == name,
+            Some((start, rest)) => name.strip_prefix(start).is_some_and(|name| {
+                (0..=name.len()).any(|i| name.is_char_boundary(i) && matches(rest, &name[i..]))
+            }),
+        }
+    }
+
+    #[test]
+    fn it_reads_no_secret_that_luna_would_not() {
+        let denied = secret();
+        let is_denied = |name: &str| denied.iter().any(|p| matches(p, name));
+        let words = dev::SECRET_NAMES.iter().chain(dev::SECRET_WORDS);
+        for word in words.chain(&["main", "count"]) {
+            for end in dev::CODE.iter().chain(dev::SECRET) {
+                for name in [
+                    format!("{word}.{end}"),
+                    format!("{word}.local.{end}"),
+                    format!("my-{word}-2.{end}"),
+                ] {
+                    let open = dev::is_open(Path::new(&name));
+                    assert!(open || is_denied(&name), "{name} by přečetl");
+                }
+            }
+        }
+        for name in [
+            "secrets.py",
+            "credentials.ts",
+            "hesla.md",
+            "secret",
+            "id_rsa",
+            "db-password.ini",
+            ".env.local",
+        ] {
+            assert!(is_denied(name), "{name}");
+        }
+        for name in ["main.rs", "token_count.rs", "nastaveni.toml", "README.md"] {
+            assert!(!is_denied(name), "{name}");
+        }
+        // Celý seznam jde v jednom parametru a Windows jich víc než 32 tisíc znaků nevezmou.
+        let length: usize = options("", true).iter().map(|o| o.len()).sum();
+        assert!(length < 20_000, "{length}");
+    }
 
     #[test]
     fn what_goes_to_its_window() {

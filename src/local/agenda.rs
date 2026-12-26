@@ -137,6 +137,9 @@ pub fn new_event(text: &str, now: Now) -> Option<Local> {
         }),
         Timing::At(slot) => Some(Local::Do(Action::Calendar(Ask::Add(slot.event(&name))))),
         Timing::Past => ask("Ten čas už minul. Na kdy to má být?"),
+        Timing::Unsupported => {
+            ask("Tohle opakování neumím, jen každý den, týden, měsíc nebo rok. Na kdy to má být?")
+        }
         Timing::Missing => ask("Na kdy to má být?"),
     }
 }
@@ -387,6 +390,11 @@ mod tests {
             (
                 "přidej do kalendáře schůzku s Petrem v úterý ve dvě",
                 "+ Schůzka s Petrem | 12-29 14:00",
+            ),
+            (
+                "přidej do kalendáře nájem každého patnáctého",
+                "Tohle opakování neumím, jen každý den, týden, měsíc nebo rok. Na kdy to má být? \
+                 [přidej do kalendáře Nájem]",
             ),
             (
                 "Luno, zapiš mi do kalendáře zubaře na pátek v deset.",

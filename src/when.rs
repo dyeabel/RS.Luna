@@ -366,6 +366,8 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
     let mut repeat = Repeat::Jednou;
     // „Za týden“ i se dnem v týdnu znamená posun toho dne.
     let mut weeks = 0;
+    // Slova od „za týden“ po den v týdnu.
+    let mut span = 0..0;
 
     // „za dvacet minut“, „za hodinu a půl“, „za tři dny“
     for i in 0..count {
@@ -424,6 +426,7 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
                 let ahead = (quarters * size / 4).max(1);
                 day = Some(today + ahead);
                 weeks = if ahead % 7 == 0 { ahead } else { 0 };
+                span = i..j;
             }
             Unit::Month => {
                 let month = u32::from(now.month) - 1 + (quarters / 4).max(1) as u32;
@@ -535,6 +538,7 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
         day = Some(today + ahead(wanted, next));
         if repeat == Repeat::Jednou {
             shift = weeks;
+            span = span.start.min(i)..span.end.max(i + 1);
         }
         let from = if lead.starts_with("kazd") { i - 1 } else { i };
         s.mark_with_lead(from, i + 1);
@@ -644,6 +648,10 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
     }
 
     let clock = clock(s, alarm);
+    // „V pátek poslat výkaz za týden“: týden patří k výkazu, ne ke dni.
+    if s.used[span].contains(&false) {
+        shift = 0;
+    }
     (s.day, s.timed) = (day.map(|d| d + shift), clock.is_some() || part.is_some());
     let explicit = day.filter(|d| *d != today);
     let on = |day: i64, hour: u32, minute: u32| {
@@ -1174,6 +1182,25 @@ pub mod tests {
         ] {
             assert_eq!(at_time(text, friday), expected, "„{text}“");
         }
+    }
+
+    #[test]
+    fn week_in_the_content_does_not_move_the_day() {
+        for (text, expected) in [
+            ("v pátek poslat výkaz za týden", "2026-12-25 09:00:00"),
+            (
+                "v pátek v pět vyplnit hodiny za týden",
+                "2026-12-25 17:00:00",
+            ),
+            ("v pondělí zaplatit obědy za 14 dní", "2026-12-28 09:00:00"),
+            // Mezi týdnem a dnem smí být jen další určení času.
+            ("v pátek v osm za týden poslat výkaz", "2027-01-01 08:00:00"),
+            ("za týden ráno v pátek", "2027-01-01 08:00:00"),
+        ] {
+            assert_eq!(at(text), expected, "„{text}“");
+        }
+        let day = details("v pátek poslat výkaz za týden", now(), false).day;
+        assert_eq!(day, Some(Now::days(2026, 12, 25)));
     }
 
     #[test]

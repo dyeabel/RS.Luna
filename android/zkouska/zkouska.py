@@ -875,7 +875,12 @@ def kresleni():
     tukni("Sdílet")
     pockej(lambda: BALIK not in vepredu(), 10, "sdílení")
     snimek("13-sdileni")
-    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    # Nabídka, která se ještě vysouvá, první Zpět přejde.
+    for _ in range(5):
+        if BALIK in vepredu():
+            break
+        time.sleep(1)
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
     print("OK obrázek zvětšit, uložit, sdílet")
 
     # Obrázek, který už počítač nemá, rozhovor nezastaví.

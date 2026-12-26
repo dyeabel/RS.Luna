@@ -319,14 +319,22 @@ impl Progress {
     }
 }
 
-/// „3/8 - 1.27s/it“ z výpisu programu. Načítání souborů měří v MB/s a krokem není.
-fn step(line: &str) -> Option<(u32, u32)> {
+/// Co říká řádek výpisu: „3/8 - 1.27s/it“ je krok kreslení, „35/69 - 19.14MB/s“ načítání.
+/// Z pevného disku trvá i minuty a bez čísla by vypadalo jako zamrzlé.
+fn stage(line: &str) -> Option<String> {
     let (counts, speed) = line.rsplit_once('|')?.1.split_once('-')?;
+    let (done, all) = counts.trim().split_once('/')?;
+    let (done, all): (u32, u32) = (done.parse().ok()?, all.parse().ok()?);
+    if speed.contains("B/s") {
+        return Some(format!("načítám model, {} %", done * 100 / all.max(1)));
+    }
     if !speed.contains("s/it") && !speed.contains("it/s") {
         return None;
     }
-    let (done, all) = counts.trim().split_once('/')?;
-    Some((done.parse().ok()?, all.parse().ok()?))
+    Some(match done == all {
+        true => "dokončuji".into(),
+        false => format!("krok {done} z {all}"),
+    })
 }
 
 /// Soubory modelu ve složce z nastavení.
@@ -486,10 +494,8 @@ async fn run(
                     line.push(c);
                     continue;
                 }
-                match step(&line) {
-                    Some((done, all)) if done == all => progress.set("dokončuji"),
-                    Some((done, all)) => progress.set(&format!("krok {done} z {all}")),
-                    None => {}
+                if let Some(now) = stage(&line) {
+                    progress.set(&now);
                 }
                 line.clear();
             }
@@ -545,9 +551,11 @@ mod tests {
     #[test]
     fn progress_is_read_from_the_program() {
         let line = "  |============>                         | 3/8 -   1.27s/it\u{1b}[K";
-        assert_eq!(step(line), Some((3, 8)));
-        assert_eq!(step("  |####      | 35/69 -  19.14MB/s"), None);
-        assert_eq!(step("[I] sampling started: method=euler, steps=4"), None);
+        assert_eq!(stage(line).as_deref(), Some("krok 3 z 8"));
+        assert_eq!(stage("| 8/8 - 1.27s/it").as_deref(), Some("dokončuji"));
+        let loading = stage("  |####      | 35/69 -  19.14MB/s");
+        assert_eq!(loading.as_deref(), Some("načítám model, 50 %"));
+        assert_eq!(stage("[I] sampling started: method=euler, steps=4"), None);
     }
 
     #[test]

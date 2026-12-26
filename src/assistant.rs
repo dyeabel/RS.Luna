@@ -70,6 +70,7 @@ use crate::{
 };
 
 pub use aside::Chore;
+use aside::Work;
 pub(crate) use decide::is_consent;
 use decide::*;
 pub use entry::{read_lines, read_voice};
@@ -90,6 +91,8 @@ pub enum Input {
     },
     /// Přestat mluvit i pracovat.
     Stop,
+    /// Zastavit jednu dlouhou práci, viz [`crate::feed::Work`].
+    StopWork(u64),
     /// Uživatel změnil hlas a chce ho slyšet.
     TryVoice,
     /// Hlídač Luny po pádu znovu spustil. Nese důvod.
@@ -154,9 +157,11 @@ pub struct Assistant {
     looking_back: Option<JoinHandle<Result<Option<Report>>>>,
     papers: crate::library::Upkeep,
     /// Dlouhá práce, kterou právě vyřizuje `turn`, a jak ji ukázat.
-    chore: Option<(Chore, String)>,
+    chore: Option<Work>,
     /// Dlouhé práce, které uživatel přerušil jinou větou. Běží dál.
     asides: Vec<aside::Aside>,
+    /// Telefony, které vidí nějakou práci. Až skončí, musí se to dozvědět.
+    busy_phones: Vec<Line>,
     look_back_at: Option<Instant>,
     /// Dokdy se ohlédne, i když rozhovor pořád běží.
     look_back_by: Option<Instant>,
@@ -277,6 +282,7 @@ impl Assistant {
             papers: Default::default(),
             chore: None,
             asides: Vec::new(),
+            busy_phones: Vec::new(),
             look_back_at: Some(Instant::now() + QUIET),
             look_back_by: None,
             look_back_asked: false,
@@ -388,6 +394,7 @@ impl Assistant {
                         self.switch_to(None).await;
                         self.stop().await;
                     }
+                    Some(Input::StopWork(id)) => self.stop_work(id).await,
                     // Rozdělanou odpověď ukázka nepřeruší.
                     Some(Input::TryVoice) => self.speak_here("Dobrý den. Takhle teď budu znít."),
                     Some(Input::Restarted(why)) => {
@@ -439,9 +446,13 @@ impl Assistant {
                         self.router.count(false);
                         self.hud.source("místně");
                     }
+                    Event::FromWikipedia(_) => {
+                        self.router.count(false);
+                        self.hud.source("z Wikipedie");
+                    }
                     Event::AskingClaudeCode => {
                         self.by_claude_code = true;
-                        self.chore = Some((Chore::Code, "Ptám se Claude Code".into()));
+                        self.chore = Some(Work::new(Chore::Code, "Ptám se Claude Code"));
                         self.hud.source("Claude Code");
                         self.hud
                             .set(State::Working, "Ptám se Claude Code, chvíli to potrvá");
@@ -450,7 +461,7 @@ impl Assistant {
                         // Claude Code mohl selhat uprostřed věty.
                         self.feed.drop_draft();
                         self.by_claude_code = false;
-                        self.chore = Some((Chore::Code, "Promýšlím to".into()));
+                        self.chore = Some(Work::new(Chore::Code, "Promýšlím to"));
                         self.hud.source("místně");
                         self.hud
                             .set(State::Working, "Promýšlím to, chvíli to potrvá");
@@ -473,7 +484,22 @@ impl Assistant {
                     Event::Long(chore, label) => {
                         self.acted = true;
                         self.hud.set(State::Working, &label);
-                        self.chore = Some((chore, label));
+                        self.chore = Some(Work::new(chore, &label));
+                    }
+                    Event::Drawing(label, progress) => {
+                        self.acted = true;
+                        self.hud.set(State::Working, &label);
+                        let since = self.chore.as_ref().map_or_else(Instant::now, |w| w.since);
+                        self.chore = Some(Work {
+                            progress,
+                            since,
+                            ..Work::new(Chore::Drawing, &label)
+                        });
+                    }
+                    Event::Picture(what, picture) => {
+                        if let Some(phone) = &self.phone {
+                            phone.picture(&what, &picture);
+                        }
                     }
                     Event::Finished(outcome) => {
                         self.turn = None;
@@ -503,6 +529,7 @@ impl Assistant {
                 _ = tick.tick() => {
                     self.tick().await;
                     self.tell_phone();
+                    self.show_works();
                     self.resume().await;
                     let busy = self.turn.is_some()
                         || !self.asides.is_empty()
@@ -631,6 +658,7 @@ impl Assistant {
                     _ => line.say("Tahle otázka už neplatí."),
                 }
             }
+            Order::StopWork(id) => self.stop_work_of(&line, id).await,
             Order::Stop => {
                 if self.phone.as_ref() == Some(&line) {
                     self.cancel_turn().await;
@@ -850,6 +878,7 @@ impl Assistant {
         } else {
             // Výsledek práce z anonymního režimu by se už zapsal.
             self.asides.clear();
+            *self.tools.drawn.lock().unwrap() = None;
             self.forget_conversation().await;
             self.tools.forget_last_app();
             self.store.set_anonymous(false);

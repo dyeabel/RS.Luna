@@ -1,19 +1,24 @@
 //! Kreslení obrázků v počítači: stable-diffusion.cpp s modelem Z-Image-Turbo.
 //!
 //! S místním modelem se na kartu nevejdou oba. Běžný model proto nejdřív převede přání do
-//! angličtiny, na dobu kreslení kartu uvolní a potom se načte zpátky.
+//! angličtiny, na dobu kreslení kartu uvolní a potom se načte zpátky. Hotový obrázek upravuje
+//! druhý model, FLUX.2 klein: „přidej mu brýle“.
 
 use std::{
     path::{Path, PathBuf},
     process::Stdio,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
 use anyhow::{Context, Result, bail, ensure};
 
+use tokio::io::AsyncReadExt;
+
 use crate::{matcher::normalize, router::Router, settings::Settings};
 
 const TIMEOUT: Duration = Duration::from_secs(420);
+const SQUARE: (u32, u32) = (1024, 1024);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wish {
@@ -39,8 +44,25 @@ pub fn size(text: &str) -> (u32, u32) {
     } else if has(&["na visku", "na mobil", "na telefon", "plakat"]) {
         (832, 1216)
     } else {
-        (1024, 1024)
+        SQUARE
     }
+}
+
+/// „hrocha a ne prasete“: co na obrázku být nemá, kreslicí model jen splete.
+fn without_refused(what: &str) -> &str {
+    let lower = what.to_lowercase();
+    for start in [" a ne ", ", ne ", " ale ne ", ", a ne ", ", ale ne "] {
+        let Some(at) = lower.find(start).filter(|at| *at > 0) else {
+            continue;
+        };
+        let rest = normalize(&lower[at + start.len()..]);
+        let degree = ["moc", "prilis", "uplne", "jen", "tak", "vic"];
+        let whole = lower.len() == what.len() && what.is_char_boundary(at);
+        if whole && (1..=3).contains(&rest.len()) && !degree.contains(&rest[0].as_str()) {
+            return &what[..at];
+        }
+    }
+    what
 }
 
 /// „Nakresli mi draka nad Prahou“, „vygeneruj obrázek kočky na výšku“.
@@ -136,8 +158,9 @@ pub fn wanted(text: &str) -> Option<Wish> {
     } else {
         raw[from..].join(" ")
     };
+    let what = what.trim_end_matches(['.', '!', '?']);
     Some(Wish {
-        what: what.trim_end_matches(['.', '!', '?']).into(),
+        what: without_refused(what).into(),
         size: size(text),
         again: repeats,
     })
@@ -177,7 +200,7 @@ fn wished(raw: &[&str], words: &[String], mut at: usize) -> Option<Wish> {
     let what = raw[at + 1..].join(" ");
     Some(Wish {
         size: size(&what),
-        what: what.trim_end_matches(['.', '!', '?']).into(),
+        what: without_refused(what.trim_end_matches(['.', '!', '?'])).into(),
         again: false,
     })
 }
@@ -187,6 +210,8 @@ fn wished(raw: &[&str], words: &[String], mut at: usize) -> Option<Wish> {
 pub struct Prompt {
     pub czech: String,
     pub english: String,
+    /// Anglicky hlavní věc na obrázku, možné významy. Prázdné: slovník ji nezná.
+    pub main: Vec<String>,
 }
 
 impl Prompt {
@@ -200,6 +225,7 @@ impl Prompt {
         Some(Self {
             czech: line("česky:")?,
             english: line("anglicky:")?,
+            main: Vec::new(),
         })
     }
 
@@ -208,12 +234,100 @@ impl Prompt {
         Self {
             czech: what.into(),
             english: what.into(),
+            main: Vec::new(),
         }
     }
 }
 
-/// Poslední obrázek: přání, anglické zadání a rozměry. Podle nich jde nakreslit znovu a jinak.
-pub type Drawn = (String, String, (u32, u32));
+/// Poslední obrázek. Podle něj jde nakreslit další, jiný nebo upravený.
+#[derive(Debug, Clone)]
+pub struct Drawn {
+    pub prompt: Prompt,
+    pub size: (u32, u32),
+    /// PNG, jakmile je hotové. Zůstává jen v paměti, soubor může uživatel smazat.
+    pub picture: Option<Arc<Vec<u8>>>,
+}
+
+/// Co má věta udělat s posledním obrázkem.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Change {
+    /// Obrázek zůstane, jen se na něm něco změní. Anglicky je příkaz pro model.
+    Edit(Prompt),
+    /// Na obrázku je něco jiného, než uživatel chtěl.
+    Redraw(String),
+}
+
+impl Change {
+    /// Tak, jak ji napsal místní model, viz `model/uprava.txt`.
+    pub fn read(text: &str) -> Option<Self> {
+        let line = |start: &str| {
+            let found = text.lines().find_map(|l| l.trim().strip_prefix(start))?;
+            let found = found.trim();
+            (!found.is_empty()).then(|| found.to_string())
+        };
+        let czech = || line("česky:").map(|c| c.trim_end_matches('.').to_string());
+        match text.lines().next()?.trim() {
+            "úprava" => Some(Self::Edit(Prompt {
+                czech: czech()?,
+                english: line("anglicky:")?,
+                main: Vec::new(),
+            })),
+            "znovu" => czech().map(Self::Redraw),
+            _ => None,
+        }
+    }
+}
+
+/// Může věta mluvit o posledním obrázku? `just_drawn`: řeč o něm byla naposledy. Jestli
+/// opravdu mluví, rozhodne místní model.
+pub fn may_change(text: &str, just_drawn: bool) -> bool {
+    let words = normalize(text);
+    let starts = |any: &[&str]| words.iter().any(|w| any.iter().any(|s| w.starts_with(s)));
+    if words.is_empty() || words.len() > 25 || text.trim_end().ends_with('?') {
+        return false;
+    }
+    // Nové přání model nepotřebuje, „namaluj ho jako olejomalbu“ ano.
+    let to_it = words
+        .iter()
+        .take(4)
+        .any(|w| ["ho", "ji", "to", "je"].contains(&w.as_str()));
+    let new = wanted(text).is_some_and(|w| w.again || !(just_drawn && to_it));
+    if new {
+        return false;
+    }
+    if just_drawn {
+        return true;
+    }
+    starts(&["obraz", "kresb", "ilustrac"])
+        && starts(&[
+            "stejn", "uprav", "zmen", "predel", "pridej", "dokresl", "odstran", "odeber", "sundej",
+            "smaz", "oprav", "tent", "posledn", "misto",
+        ])
+}
+
+/// Jak daleko kreslení je. Kdo se ptá, čte to, co kreslení průběžně zapisuje.
+#[derive(Debug, Clone, Default)]
+pub struct Progress(Arc<Mutex<String>>);
+
+impl Progress {
+    pub fn set(&self, text: &str) {
+        *self.0.lock().unwrap() = text.into();
+    }
+
+    pub fn get(&self) -> String {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// „3/8 - 1.27s/it“ z výpisu programu. Načítání souborů měří v MB/s a krokem není.
+fn step(line: &str) -> Option<(u32, u32)> {
+    let (counts, speed) = line.rsplit_once('|')?.1.split_once('-')?;
+    if !speed.contains("s/it") && !speed.contains("it/s") {
+        return None;
+    }
+    let (done, all) = counts.trim().split_once('/')?;
+    Some((done.parse().ok()?, all.parse().ok()?))
+}
 
 /// Soubory modelu ve složce z nastavení.
 struct Files {
@@ -227,24 +341,27 @@ pub fn is_on(settings: &Settings) -> bool {
     !settings.obrazky_program.is_empty() && !settings.obrazky_slozka.is_empty()
 }
 
+fn inside(folder: &Path) -> Result<Vec<PathBuf>> {
+    let files = std::fs::read_dir(folder).context("složku s modelem na obrázky nejde přečíst")?;
+    Ok(files.flatten().map(|f| f.path()).collect())
+}
+
+/// Soubor, jehož jméno začíná na `part`.
+fn find(files: &[PathBuf], part: &str) -> Option<PathBuf> {
+    let named = |p: &&PathBuf| {
+        let name = p.file_name().unwrap_or_default().to_string_lossy();
+        name.to_lowercase().starts_with(part)
+    };
+    files.iter().find(named).cloned()
+}
+
 fn files(settings: &Settings) -> Result<Files> {
     ensure!(is_on(settings), "v nastavení chybí model na obrázky");
     let program = PathBuf::from(&settings.obrazky_program);
     ensure!(program.is_file(), "soubor {} neexistuje", program.display());
-    let inside: Vec<PathBuf> = std::fs::read_dir(&settings.obrazky_slozka)
-        .context("složku s modelem na obrázky nejde přečíst")?
-        .flatten()
-        .map(|f| f.path())
-        .collect();
+    let inside = inside(Path::new(&settings.obrazky_slozka))?;
     let find = |part: &str, what: &str| {
-        inside
-            .iter()
-            .find(|p| {
-                let name = p.file_name().unwrap_or_default().to_string_lossy();
-                name.to_lowercase().starts_with(part)
-            })
-            .cloned()
-            .with_context(|| format!("ve složce s modelem na obrázky chybí {what}"))
+        find(&inside, part).with_context(|| format!("ve složce s modelem na obrázky chybí {what}"))
     };
     Ok(Files {
         program,
@@ -254,6 +371,11 @@ fn files(settings: &Settings) -> Result<Files> {
     })
 }
 
+/// Umí Luna hotový obrázek upravit, nebo ho jen nakreslí znovu?
+pub fn can_edit(settings: &Settings) -> bool {
+    is_on(settings) && !settings.obrazky_upravy.is_empty()
+}
+
 /// Nakreslí obrázek a vrátí ho jako PNG. Zahození budoucnosti kreslení zastaví.
 pub async fn draw(
     router: &Router,
@@ -261,28 +383,85 @@ pub async fn draw(
     prompt: &str,
     (width, height): (u32, u32),
     seed: u32,
+    progress: &Progress,
 ) -> Result<Vec<u8>> {
     let files = files(settings)?;
-    let _card = router.lend_card().await?;
-    let out = Picture(std::env::temp_dir().join(format!("luna-obrazek-{seed}.png")));
     let mut command = std::process::Command::new(&files.program);
     command
         .arg("--diffusion-model")
         .arg(&files.model)
-        .arg("--llm")
-        .arg(&files.text)
         .arg("--vae")
         .arg(&files.vae)
+        .args(["--steps", "8"]);
+    run(
+        router,
+        command,
+        &files,
+        prompt,
+        (width, height),
+        seed,
+        progress,
+    )
+    .await
+}
+
+/// Upraví hotový obrázek podle anglického příkazu: „Add round glasses to the hippo.“
+pub async fn edit(
+    router: &Router,
+    settings: &Settings,
+    picture: &[u8],
+    order: &str,
+    size: (u32, u32),
+    seed: u32,
+    progress: &Progress,
+) -> Result<Vec<u8>> {
+    let files = files(settings)?;
+    let folder = Path::new(&settings.obrazky_upravy);
+    let model = inside(folder)?;
+    let model = |part: &str| {
+        find(&model, part).with_context(|| format!("ve složce s modelem na úpravy chybí {part}"))
+    };
+    let base = Picture(std::env::temp_dir().join(format!("luna-predloha-{seed}.png")));
+    std::fs::write(&base.0, picture).context("předlohu nejde uložit")?;
+    let mut command = std::process::Command::new(&files.program);
+    command
+        .arg("--diffusion-model")
+        .arg(model("flux")?)
+        .arg("--vae")
+        .arg(model("vae")?)
+        .arg("-r")
+        .arg(&base.0)
+        .args(["--steps", "4"]);
+    run(router, command, &files, order, size, seed, progress).await
+}
+
+/// Co mají kreslení i úpravy společné.
+async fn run(
+    router: &Router,
+    mut command: std::process::Command,
+    files: &Files,
+    prompt: &str,
+    (width, height): (u32, u32),
+    seed: u32,
+    progress: &Progress,
+) -> Result<Vec<u8>> {
+    progress.set("čekám na grafickou kartu");
+    let _card = router.lend_card().await?;
+    progress.set("načítám model");
+    let out = Picture(std::env::temp_dir().join(format!("luna-obrazek-{seed}.png")));
+    command
+        .arg("--llm")
+        .arg(&files.text)
         .args(["-p", prompt])
         .args(["-W", &width.to_string(), "-H", &height.to_string()])
-        .args(["--steps", "8", "--cfg-scale", "1", "-s", &seed.to_string()])
+        .args(["--cfg-scale", "1", "-s", &seed.to_string()])
         // Bez obojího se model na 12GB kartu nevejde celý a kreslí desetkrát pomaleji.
         .args(["--attn-type", "off,diffusion=flash"])
         .env("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1")
         .arg("-o")
         .arg(&out.0)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(windows)]
     {
@@ -293,7 +472,31 @@ pub async fn draw(
         .kill_on_drop(true)
         .spawn()
         .context("program na obrázky nejde spustit")?;
-    let done = tokio::time::timeout(TIMEOUT, child.wait())
+    let mut said = child.stdout.take();
+    let drawing = async {
+        // Výpis se musí číst až do konce, jinak by se program o plnou rouru zastavil.
+        let (mut line, mut chunk) = (String::new(), [0u8; 1024]);
+        while let Some(said) = &mut said {
+            let read = said.read(&mut chunk).await?;
+            if read == 0 {
+                break;
+            }
+            for c in String::from_utf8_lossy(&chunk[..read]).chars() {
+                if c != '\r' && c != '\n' {
+                    line.push(c);
+                    continue;
+                }
+                match step(&line) {
+                    Some((done, all)) if done == all => progress.set("dokončuji"),
+                    Some((done, all)) => progress.set(&format!("krok {done} z {all}")),
+                    None => {}
+                }
+                line.clear();
+            }
+        }
+        child.wait().await
+    };
+    let done = tokio::time::timeout(TIMEOUT, drawing)
         .await
         .context("kreslení trvá moc dlouho")??;
     if !done.success() {
@@ -337,6 +540,71 @@ mod tests {
         assert_eq!(read.czech, "hroch v čepici");
         assert_eq!(read.english, "A hippo in a hat");
         assert_eq!(Prompt::read("A hippo"), None);
+    }
+
+    #[test]
+    fn progress_is_read_from_the_program() {
+        let line = "  |============>                         | 3/8 -   1.27s/it\u{1b}[K";
+        assert_eq!(step(line), Some((3, 8)));
+        assert_eq!(step("  |####      | 35/69 -  19.14MB/s"), None);
+        assert_eq!(step("[I] sampling started: method=euler, steps=4"), None);
+    }
+
+    #[test]
+    fn change_is_read_or_ignored() {
+        let edit =
+            "úprava\nčesky: hroch v noci\nanglicky: Make it night. Keep everything else the same.";
+        assert_eq!(
+            Change::read(edit),
+            Some(Change::Edit(Prompt {
+                czech: "hroch v noci".into(),
+                english: "Make it night. Keep everything else the same.".into(),
+                main: Vec::new(),
+            }))
+        );
+        let again = Change::read("znovu\nčesky: hrocha v lese");
+        assert_eq!(again, Some(Change::Redraw("hrocha v lese".into())));
+        assert_eq!(Change::read("nic"), None);
+        assert_eq!(Change::read("úprava\nčesky: hroch"), None);
+    }
+
+    #[test]
+    fn talk_about_the_last_picture_is_noticed() {
+        for text in [
+            "Přidej mu brýle",
+            "Ne, hrocha",
+            "Stejný obrázek, ale v noci",
+            "Namaluj ho jako olejomalbu",
+        ] {
+            assert!(may_change(text, true), "{text}");
+        }
+        assert!(may_change("Uprav ten obrázek, ať je v noci", false));
+        assert!(may_change("Stejný obrázek, ale v noci", false));
+        for text in [
+            "Přidej mléko do nákupu",
+            "Otevři obrázky",
+            "Nakresli kočku",
+            "Co je na tom obrázku?",
+        ] {
+            assert!(!may_change(text, false), "{text}");
+        }
+        assert!(!may_change("Nakresli kočku", true));
+        assert!(!may_change("Nakresli ještě jeden", true));
+    }
+
+    #[test]
+    fn refused_thing_is_not_drawn() {
+        for (text, what) in [
+            ("Vygeneruj obrázek hrocha a ne prasete.", "hrocha"),
+            ("Nakresli hrocha, ne prase", "hrocha"),
+            (
+                "Nakresli psa, ale ne moc velkého",
+                "psa, ale ne moc velkého",
+            ),
+            ("Nakresli kočku a neděli", "kočku a neděli"),
+        ] {
+            assert_eq!(wanted(text).unwrap().what, what, "{text}");
+        }
     }
 
     #[test]

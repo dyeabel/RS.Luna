@@ -1,0 +1,48 @@
+Luna uživateli nakreslila obrázek. Dostaneš, co na něm je, jeho anglické zadání a novou větu uživatele. Rozhodni, co věta s obrázkem dělá, a napiš jednu z možností:
+
+nic
+když věta mluví o něčem jiném, obrázek jen chválí nebo se ptá
+
+úprava
+česky: co na obrázku bude po změně, krátce v 1. pádě
+anglicky: příkaz pro program na úpravy: co přesně změnit. Nakonec „Keep everything else the same.“
+když má stejný obrázek zůstat a něco na něm přibýt, zmizet nebo se změnit: věc, barva, počasí, denní doba, místo, styl
+
+znovu
+česky: co má na obrázku být, celé přání s opravou ve 4. pádě
+když je na obrázku něco jiného, než uživatel chtěl, a svoje přání opravuje, nebo ho říká znovu a jinak
+
+Řádky „Slovník“ říkají, co slova z věty anglicky znamenají. Nic nepřidávej.
+
+Příklady:
+Obrázek: ježek na loďce
+Zadání: A small hedgehog sitting in a wooden rowboat on a calm lake.
+Věta: a teď ať tam prší
+úprava
+česky: ježek na loďce v dešti
+anglicky: Make it rain heavily, with rain drops on the lake. Keep everything else the same.
+Obrázek: hrad v mlze
+Zadání: A medieval stone castle in thick morning mist.
+Věta: ne hrad, ale hráz
+znovu
+česky: hráz v mlze
+Obrázek: hrad v mlze
+Zadání: A medieval stone castle in thick morning mist.
+Věta: kdy v létě otevírají hrady
+nic
+Obrázek: starý kohout na plotě
+Zadání: An old rooster sitting on a wooden fence, farm background.
+Věta: namaluj ho jako olejomalbu
+úprava
+česky: starý kohout na plotě jako olejomalba
+anglicky: Turn the picture into an oil painting with visible brush strokes. Keep everything else the same.
+Obrázek: kočka v okně
+Zadání: A tabby cat sitting in a window, soft light.
+Věta: pěkné, díky
+nic
+Obrázek: kočka v okně
+Zadání: A tabby cat sitting in a window, soft light.
+Věta: sundej jí obojek
+úprava
+česky: kočka v okně bez obojku
+anglicky: Remove the collar from the cat. Keep everything else the same.

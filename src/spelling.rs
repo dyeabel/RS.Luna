@@ -108,6 +108,62 @@ impl Words for Windows {
     }
 }
 
+/// Je to české nebo anglické slovo? Bez kontroly pravopisu ano, ať se nic neopravuje naslepo.
+pub fn is_known(word: &str) -> bool {
+    CHECKER.with_borrow_mut(|checker| {
+        checker
+            .get_or_insert_with(Windows::open)
+            .as_ref()
+            .is_none_or(|words| {
+                // „Brnu“ zná slovník jen s velkým písmenem.
+                let mut letters = word.chars();
+                let name = letters
+                    .next()
+                    .map(|c| c.to_uppercase().chain(letters).collect());
+                words.is_word(word) || name.is_some_and(|name: String| words.is_word(&name))
+            })
+    })
+}
+
+/// Přidá slova, která už uživatel jednou opravil. Jestli šlo o přeslech i teď, rozhodne model.
+pub fn with_slips(
+    mut unclear: Vec<Unclear>,
+    text: &str,
+    slips: &[(String, String)],
+) -> Vec<Unclear> {
+    for (at, word) in text.split_whitespace().enumerate() {
+        let word = word
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase();
+        let meant: Vec<&String> = slips
+            .iter()
+            .filter(|(heard, _)| *heard == word)
+            .map(|(_, meant)| meant)
+            .collect();
+        if meant.is_empty() {
+            continue;
+        }
+        match unclear
+            .iter_mut()
+            .find(|u| (u.at..u.at + u.long).contains(&at))
+        {
+            Some(place) if place.long == 1 => {
+                place.maybe.retain(|w| !meant.contains(&w));
+                place.maybe.splice(0..0, meant.into_iter().cloned());
+            }
+            Some(_) => {}
+            None => unclear.push(Unclear {
+                at,
+                long: 1,
+                heard: word,
+                maybe: meant.into_iter().cloned().collect(),
+            }),
+        }
+    }
+    unclear.sort_by_key(|u| u.at);
+    unclear
+}
+
 /// Nejasná slova ve větě. Bez české kontroly pravopisu prázdné.
 pub fn unclear(text: &str) -> Vec<Unclear> {
     CHECKER.with_borrow_mut(|checker| {
@@ -319,7 +375,7 @@ fn alike(word: &str) -> Vec<String> {
 
 /// Jak moc se slova liší na poslech. Záměna párové hlásky stojí málo, ztracená první víc
 /// než délka, ale míň než jiné písmeno.
-fn distance(heard: &str, said: &str) -> u32 {
+pub(crate) fn distance(heard: &str, said: &str) -> u32 {
     let (a, b): (Vec<char>, Vec<char>) = (heard.chars().collect(), said.chars().collect());
     let mut before: Vec<u32> = (0..=b.len() as u32)
         .map(|j| if j == 0 { 0 } else { 3 + (j - 1) * 5 })

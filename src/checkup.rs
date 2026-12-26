@@ -248,6 +248,7 @@ fn files(s: &Settings) -> Finding {
         ("hledání podle významu", &s.hledani_model),
         ("kreslení", &s.obrazky_program),
         ("kreslení", &s.obrazky_slozka),
+        ("úpravy obrázků", &s.obrazky_upravy),
     ]
     .into_iter()
     .filter(|(_, path)| !path.is_empty() && !Path::new(path).exists())

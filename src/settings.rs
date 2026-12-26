@@ -124,6 +124,7 @@ pub struct Settings {
     pub model: String,
     pub limit_mesicne: f64,
     pub uceni: bool,
+    pub wikipedie: bool,
     pub upozorneni: bool,
     pub soustredeni_ztlumit: String,
     pub ranni_prehled: bool,
@@ -150,6 +151,7 @@ pub struct Settings {
     pub dokumenty_slozka: String,
     pub obrazky_program: String,
     pub obrazky_slozka: String,
+    pub obrazky_upravy: String,
     pub mistni_model_uvolnit_po: u16,
     pub mistni_model_ve_hre: bool,
     pub herni_povely: bool,
@@ -196,6 +198,7 @@ impl Default for Settings {
             model: "claude-opus-5-6".into(),
             limit_mesicne: 20.0,
             uceni: true,
+            wikipedie: true,
             upozorneni: true,
             soustredeni_ztlumit: "Discord, Slack, WhatsApp, Telegram, Signal".into(),
             ranni_prehled: true,
@@ -222,6 +225,7 @@ impl Default for Settings {
             dokumenty_slozka: String::new(),
             obrazky_program: String::new(),
             obrazky_slozka: String::new(),
+            obrazky_upravy: String::new(),
             mistni_model_uvolnit_po: 10,
             mistni_model_ve_hre: false,
             herni_povely: true,
@@ -380,6 +384,8 @@ limit_mesicne = {:?}
 
 # Učit se z rozhovorů: povely, stálé vědomosti a co o sobě řeknete. „Co ses naučil“ to vypíše.
 uceni = {}
+# Čísla, jména a data ověřovat v české Wikipedii. Ven jde jen název článku, ne vaše věta
+wikipedie = {}
 # Sama upozornit na plný disk, slabou baterii a dlouhé sezení. Ve hře a u filmu mlčí.
 upozorneni = {}
 # Komu při soustředění („hodinu se soustředím“) vypnout zvuk, oddělené čárkou
@@ -430,6 +436,8 @@ dokumenty_slozka = {}
 # Kreslení obrázků: cesta k sd-cli.exe a složka s modelem Z-Image, prázdné = bez něj
 obrazky_program = {}
 obrazky_slozka = {}
+# Úpravy hotových obrázků: složka s modelem FLUX.2 klein, prázdné = obrázek se nakreslí znovu
+obrazky_upravy = {}
 # Po kolika minutách nečinnosti uvolnit paměť karty, 0 = nikdy
 mistni_model_uvolnit_po = {}
 # Používat model i při hře s profilem nebo čemkoli na celé obrazovce
@@ -489,6 +497,7 @@ pst_sirsi = {}
             text(&self.model),
             self.limit_mesicne,
             self.uceni,
+            self.wikipedie,
             self.upozorneni,
             text(&self.soustredeni_ztlumit),
             self.ranni_prehled,
@@ -515,6 +524,7 @@ pst_sirsi = {}
             text(&self.dokumenty_slozka),
             text(&self.obrazky_program),
             text(&self.obrazky_slozka),
+            text(&self.obrazky_upravy),
             self.mistni_model_uvolnit_po,
             self.mistni_model_ve_hre,
             self.herni_povely,

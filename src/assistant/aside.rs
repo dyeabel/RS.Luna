@@ -5,12 +5,23 @@
 //! jen když přemýšlí déle a ještě nic neudělal ani neřekl: na čerstvou otázku se totiž
 //! navazuje, když uživatel ještě nedomluvil.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::*;
+use crate::drawing::Progress;
 
 /// Jak dlouho po odložení obrázku je další věta o obrázku jeho oprava.
 const RECENT: Duration = Duration::from_secs(40);
 /// Jak dlouho Claude přemýšlí, než je z toho práce, kterou další věta nezahodí.
 const LONG_THOUGHT: Duration = Duration::from_secs(8);
+
+fn plural(count: u64, one: &'static str, few: &'static str, many: &'static str) -> &'static str {
+    match count {
+        1 => one,
+        2..=4 => few,
+        _ => many,
+    }
+}
 
 /// Druh dlouhé práce.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,10 +54,54 @@ impl Chore {
     }
 }
 
+/// Dlouhá práce, na kterou se jde zeptat a která jde zastavit.
+pub(super) struct Work {
+    pub id: u64,
+    pub chore: Chore,
+    pub label: String,
+    pub progress: Progress,
+    pub since: Instant,
+}
+
+impl Work {
+    pub fn new(chore: Chore, label: &str) -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self {
+            id: LAST.fetch_add(1, Ordering::Relaxed) + 1,
+            chore,
+            label: label.into(),
+            progress: Progress::default(),
+            since: Instant::now(),
+        }
+    }
+
+    /// „Kreslím obrázek: hroch. Krok 3 z 8, trvá to 20 vteřin.“
+    fn told(&self) -> String {
+        let long = match self.since.elapsed().as_secs() {
+            0..3 => String::new(),
+            s @ 3..90 => format!("trvá to {s} {}", plural(s, "vteřinu", "vteřiny", "vteřin")),
+            s => {
+                let m = (s + 30) / 60;
+                format!("trvá to {m} {}", plural(m, "minutu", "minuty", "minut"))
+            }
+        };
+        let mut rest = [self.progress.get(), long];
+        let mut parts = rest.iter_mut().filter(|p| !p.is_empty());
+        if let Some(first) = parts.next() {
+            let start: String = first.chars().take(1).flat_map(char::to_uppercase).collect();
+            *first = start + &first.chars().skip(1).collect::<String>();
+        }
+        let rest: Vec<String> = rest.into_iter().filter(|p| !p.is_empty()).collect();
+        match rest.is_empty() {
+            true => format!("{}.", self.label),
+            false => format!("{}. {}.", self.label, rest.join(", ")),
+        }
+    }
+}
+
 /// Práce, která běží vedle rozhovoru, i s tím, co k ní rozhovor věděl.
 pub(super) struct Aside {
-    chore: Chore,
-    label: String,
+    work: Work,
     turn: JoinHandle<Result<()>>,
     answers: mpsc::UnboundedReceiver<Event>,
     asked: String,
@@ -54,7 +109,6 @@ pub(super) struct Aside {
     by_claude: bool,
     by_claude_code: bool,
     phone: Option<Line>,
-    since: Instant,
 }
 
 impl Aside {
@@ -65,7 +119,7 @@ impl Aside {
 
     /// Co o práci zatím stojí v rozhovoru.
     fn note(&self) -> String {
-        format!("{} (ještě na tom pracuji)", self.label)
+        format!("{} (ještě na tom pracuji)", self.work.label)
     }
 }
 
@@ -92,11 +146,76 @@ fn is_stop(text: &str, chore: Chore, about: bool) -> bool {
     ends && (named || it)
 }
 
+/// Ptá se uživatel, co Luna dělá? `Some(true)`: jistě, i když nic neběží. `Some(false)`:
+/// jen když nějaká práce běží, jinak věta mluví o něčem jiném.
+fn asks_about_work(text: &str) -> Option<bool> {
+    let words = normalize(text);
+    let words: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| {
+            ![
+                "luno", "luna", "prosim", "te", "a", "tak", "mi", "rekni", "hele",
+            ]
+            .contains(w)
+        })
+        .collect();
+    let said = words.join(" ");
+    let starts = |any: &[&str]| any.iter().any(|s| said.starts_with(s));
+    let short = words.len() <= 7;
+    let sure = short
+        && (starts(&[
+            "na cem pracujes",
+            "na cem ted pracujes",
+            "na cem prave",
+            "na cem delas",
+            "na cem ted delas",
+        ]) || starts(&[
+            "co delas",
+            "co ted delas",
+            "co prave delas",
+            "co zrovna delas",
+        ]) && words.len() <= 4);
+    if sure {
+        return Some(true);
+    }
+    let maybe = starts(&[
+        "jak jsi daleko",
+        "jak daleko",
+        "jak je to daleko",
+        "jak dlouho jeste",
+        "jak dlouho to jeste",
+        "jak dlouho to bude",
+        "jak dlouho budes",
+        "za jak dlouho to",
+        "kdy to bude",
+        "kdy to budes",
+        "uz to mas",
+        "uz to bude",
+        "uz je to hotov",
+        "uz jsi hotov",
+        "mas uz to",
+        "mas to uz",
+        "jak to jde",
+        "jak to pokracuje",
+        "jak to vipada s",
+        "jak je na tom",
+        "co obrazek",
+        "co ten obrazek",
+        "kde je ten obrazek",
+        "delas na tom",
+        "pracujes na tom",
+        "jeste na tom",
+        "porad na tom",
+    ]);
+    (short && maybe).then_some(false)
+}
+
 impl Assistant {
     /// Uvolní místo další větě. Dlouhá práce pokračuje stranou, ostatní končí.
     pub(super) async fn make_way(&mut self) {
         let chore = self.chore.take().or_else(|| self.long_thought());
-        let Some((chore, label)) = chore.filter(|_| self.waiting.is_none()) else {
+        let Some(work) = chore.filter(|_| self.waiting.is_none()) else {
             return self.cancel_turn().await;
         };
         let Some(turn) = self.turn.take() else {
@@ -104,8 +223,7 @@ impl Assistant {
         };
         self.feed.keep_draft();
         let aside = Aside {
-            chore,
-            label,
+            work,
             turn,
             answers: std::mem::replace(&mut self.answers, nothing()),
             asked: std::mem::take(&mut self.asked),
@@ -113,7 +231,6 @@ impl Assistant {
             by_claude: self.by_claude,
             by_claude_code: self.by_claude_code,
             phone: self.phone.clone(),
-            since: Instant::now(),
         };
         // Další věta na práci může navazovat, i když ještě není hotová.
         self.asked.clone_from(&aside.asked);
@@ -122,13 +239,15 @@ impl Assistant {
     }
 
     /// Claude už chvíli přemýšlí a zatím nic neřekl ani neudělal.
-    pub(super) fn long_thought(&self) -> Option<(Chore, String)> {
+    pub(super) fn long_thought(&self) -> Option<Work> {
         let long = self
             .claude_since
             .is_some_and(|t| t.elapsed() > LONG_THOUGHT);
         let quiet = self.by_claude && self.said.is_empty() && !self.acted;
-        (long && quiet && self.turn.is_some() && self.answers.is_empty())
-            .then(|| (Chore::Claude, "Ptám se Clauda".into()))
+        (long && quiet && self.turn.is_some() && self.answers.is_empty()).then(|| Work {
+            since: self.claude_since.unwrap_or_else(Instant::now),
+            ..Work::new(Chore::Claude, "Ptám se Clauda")
+        })
     }
 
     /// Je klid na to vrátit se k odložené práci?
@@ -161,7 +280,7 @@ impl Assistant {
         }
         self.by_claude = aside.by_claude;
         self.acted = false;
-        self.claude_since = aside.by_claude.then_some(aside.since);
+        self.claude_since = aside.by_claude.then_some(aside.work.since);
         self.by_claude_code = aside.by_claude_code;
         self.correcting = None;
         self.running = None;
@@ -173,9 +292,114 @@ impl Assistant {
             &mut aside.turn,
             tokio::spawn(async { Ok(()) }),
         ));
-        self.hud.set(State::Working, &aside.label);
-        let label = std::mem::take(&mut aside.label);
-        self.chore = (aside.chore != Chore::Claude).then_some((aside.chore, label));
+        self.hud.set(State::Working, &aside.work.label);
+        // Zahození odložené práce ruší její úlohu, proto se práce bere ven kusem.
+        let work = std::mem::replace(&mut aside.work, Work::new(Chore::Claude, ""));
+        self.chore = (work.chore != Chore::Claude).then_some(work);
+    }
+
+    /// Všechno, na čem Luna právě dělá, od nejstaršího.
+    fn works(&self) -> Vec<&Work> {
+        let mut all: Vec<&Work> = self.asides.iter().map(|a| &a.work).collect();
+        all.extend(&self.chore);
+        all.sort_by_key(|w| w.since);
+        all
+    }
+
+    /// Přehled prací pro okno a telefony. Telefon vidí jen to, o co si řekl sám.
+    pub(super) fn show_works(&mut self) {
+        let shown = |w: &Work| crate::feed::Work {
+            id: w.id,
+            label: w.label.clone(),
+            progress: w.progress.get(),
+            seconds: w.since.elapsed().as_secs(),
+        };
+        let mut all: Vec<_> = self
+            .asides
+            .iter()
+            .map(|a| (a.phone.clone(), shown(&a.work)))
+            .collect();
+        if let Some(work) = &self.chore {
+            all.push((self.phone.clone(), shown(work)));
+        } else if let Some(work) = self.long_thought() {
+            // Přemýšlející Claude je práce, až když to trvá.
+            all.push((
+                self.phone.clone(),
+                crate::feed::Work {
+                    id: 0,
+                    ..shown(&work)
+                },
+            ));
+        }
+        for (phone, _) in &all {
+            if let Some(phone) = phone
+                && !self.busy_phones.contains(phone)
+            {
+                self.busy_phones.push(phone.clone());
+            }
+        }
+        self.busy_phones.retain(|phone| {
+            let of_phone = all.iter().filter(|(p, _)| p.as_ref() == Some(phone));
+            let works: Vec<_> = of_phone.map(|(_, w)| w.clone()).collect();
+            phone.works(&works);
+            !works.is_empty()
+        });
+        // Ukazatel jde s kreslením krok za krokem.
+        if let Some(work) = &self.chore
+            && self.hud.state() == State::Working
+        {
+            let text = match work.progress.get() {
+                p if p.is_empty() => work.label.clone(),
+                p => format!("{} · {p}", work.label),
+            };
+            if self.hud.text().starts_with(&work.label) && self.hud.text() != text {
+                self.hud.set(State::Working, &text);
+            }
+        }
+        self.feed.works(all.into_iter().map(|(_, w)| w).collect());
+    }
+
+    /// Telefon smí zastavit jen práci, o kterou si řekl.
+    pub(super) async fn stop_work_of(&mut self, line: &Line, id: u64) {
+        let aside = self.asides.iter().find(|a| a.work.id == id);
+        let owner = aside.map_or(self.phone.as_ref(), |a| a.phone.as_ref());
+        if owner == Some(line) {
+            self.stop_work(id).await;
+        }
+    }
+
+    /// Zastaví jednu práci tlačítkem. Nula je Claude, který právě přemýšlí.
+    pub(super) async fn stop_work(&mut self, id: u64) {
+        if let Some(at) = self.asides.iter().position(|a| a.work.id == id) {
+            let note = self.asides.remove(at).note();
+            self.history.retain(|e| e.answer != note);
+        } else if self.chore.as_ref().map_or(0, |w| w.id) == id && self.turn.is_some() {
+            self.cancel_turn().await;
+            self.hud.set(State::Idle, "");
+        }
+        self.show_works();
+    }
+
+    /// „Na čem pracuješ?“, „jak je na tom ten obrázek?“
+    pub(super) fn tells_works(&mut self, text: &str) -> bool {
+        let works = self.works();
+        let Some(sure) = asks_about_work(text) else {
+            return false;
+        };
+        let said = match works[..] {
+            [] if !sure => return false,
+            [] => "Teď na ničem nepracuji.".into(),
+            [work] => work.told(),
+            _ => {
+                let all: Vec<String> = works.iter().map(|w| w.told()).collect();
+                let count = works.len() as u64;
+                let what = plural(count, "věci", "věcech", "věcech");
+                format!("Dělám na {count} {what}. {}", all.join(" "))
+            }
+        };
+        self.asked = text.into();
+        self.finish(&said);
+        true
     }
 
     /// „Přestaň kreslit“, „zruš ten překlad“. Když nic takového neběží, je to jiný povel.
@@ -185,7 +409,7 @@ impl Assistant {
             .asides
             .iter()
             // „Zruš to“ patří tomu, o čem byla řeč naposledy.
-            .rposition(|a| is_stop(text, a.chore, last == Some(a.note())));
+            .rposition(|a| is_stop(text, a.work.chore, last == Some(a.note())));
         let Some(at) = found else { return false };
         let all = normalize(text).iter().any(|w| w == "vsechno");
         let gone = match all {
@@ -202,7 +426,7 @@ impl Assistant {
 
     /// Obrázek, který uživatel právě opravuje, se nedokreslí.
     pub(super) fn drop_last_drawing(&mut self) {
-        let recent = |a: &Aside| a.chore == Chore::Drawing && a.since.elapsed() < RECENT;
+        let recent = |a: &Aside| a.work.chore == Chore::Drawing && a.work.since.elapsed() < RECENT;
         if let Some(at) = self.asides.iter().rposition(recent) {
             let note = self.asides.remove(at).note();
             self.history.retain(|e| e.answer != note);
@@ -213,6 +437,38 @@ impl Assistant {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn question_about_work_is_recognised() {
+        for text in [
+            "Na čem pracuješ?",
+            "Luno, co teď děláš?",
+            "Co děláš",
+            "Na čem teď děláš",
+        ] {
+            assert_eq!(asks_about_work(text), Some(true), "{text}");
+        }
+        for text in [
+            "Jak dlouho ještě?",
+            "Už to máš?",
+            "Jak je na tom ten obrázek?",
+            "Jak to jde?",
+        ] {
+            assert_eq!(asks_about_work(text), Some(false), "{text}");
+        }
+        for text in [
+            "Co děláš nejraději o víkendu",
+            "Na čem pracuje Petr?",
+            "Co mám dneska dělat?",
+            "Kolik je hodin?",
+        ] {
+            assert_eq!(asks_about_work(text), None, "{text}");
+        }
+        let work = Work::new(Chore::Drawing, "Kreslím obrázek: hroch");
+        assert_eq!(work.told(), "Kreslím obrázek: hroch.");
+        work.progress.set("krok 3 z 8");
+        assert_eq!(work.told(), "Kreslím obrázek: hroch. Krok 3 z 8.");
+    }
 
     #[test]
     fn only_a_clear_order_stops_the_work() {

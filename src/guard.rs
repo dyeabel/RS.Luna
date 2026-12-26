@@ -160,7 +160,7 @@ pub fn is_question(text: &str) -> bool {
             [
                 "co", "kdo", "kde", "kdi", "kam", "jak", "proc", "kolik", "ktery", "kteri",
                 "ktera", "ktere", "cim", "ceho", "komu", "koho", "odkud", "jaky", "jaki", "jaka",
-                "jake",
+                "jake", "kterem", "kterou", "ktereho", "jakem", "jakou", "jakeho",
             ]
             .contains(&w.as_str())
         })

@@ -47,6 +47,9 @@ impl Assistant {
             return self.settle();
         }
         self.tools.db.record("uživatel", text);
+        let slips = self.tools.learned.slips();
+        let fixed = crate::misheard::fixed(text, &slips);
+        let text = fixed.as_deref().unwrap_or(text);
         self.look_back_at = Some(Instant::now() + QUIET);
         self.look_back_by.get_or_insert(Instant::now() + REGULARLY);
         self.game_question = None;
@@ -119,7 +122,7 @@ impl Assistant {
             return self.perform(Local::Do(Action::AnswerDialog(reply))).await;
         }
         let text = guard::after_no(text).unwrap_or(text);
-        if self.open_on_phone(text) || self.stops_aside(text) {
+        if self.open_on_phone(text) || self.stops_aside(text) || self.tells_works(text) {
             return;
         }
         let lesson = learned::lesson(text).is_some();
@@ -235,12 +238,17 @@ impl Assistant {
                     }
                     // Místní model by si minulost vymyslel.
                     Err("potřebuje projít záznam")
+                } else if let Some(done) =
+                    decide::on_drawn(&router, &tools, &text, &talk, &events).await
+                {
+                    Ok(done)
                 } else {
                     if decide::may_follow(&text, &talk) {
                         meant = router.complete_sentence(&text, &talk).await;
                     }
                     if let Some(full) = &meant {
                         crate::note!("Rozumím tomu jako: {full}");
+                        decide::learn_slip(&tools, &talk, &text, full);
                         let _ = events.send(Event::Understood(full.clone()));
                     }
                     let ruled = match &meant {
@@ -298,6 +306,7 @@ impl Assistant {
     fn talk(&self, text: &str) -> Talk {
         let coding = &self.history[self.history.len().saturating_sub(2)..];
         Talk {
+            shows_pictures: self.phone.as_ref().is_some_and(Line::shows_pictures),
             history: self
                 .history
                 .iter()
@@ -482,7 +491,7 @@ impl Assistant {
         self.answers = answers;
         self.said.clear();
         self.hud.set(State::Working, "Týdenní souhrn");
-        self.chore = Some((Chore::Week, "Týdenní souhrn".into()));
+        self.chore = Some(Work::new(Chore::Week, "Týdenní souhrn"));
         let (tools, router) = (Arc::clone(&self.tools), self.router.clone());
         let (spending, store) = (self.spending.clone(), self.store.clone());
         self.turn = Some(tokio::spawn(async move {

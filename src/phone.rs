@@ -90,6 +90,10 @@ const AWAY: &str = "x-venku";
 const TUNNEL: &str = "x-tunel";
 /// Telefon chce odkazy a hudbu otevírat sám, i když to uživatel neřekne.
 const OPENS_HERE: &str = "x-otevirat";
+/// Co telefon umí navíc. Starší aplikace hlavičku neposílá.
+const CAN: &str = "x-umi";
+/// Kolik obrázků počká, až si je telefon stáhne.
+const PICTURES: usize = 12;
 
 /// Co telefon poslal.
 #[derive(Debug, PartialEq)]
@@ -103,6 +107,8 @@ pub enum Order {
         yes: bool,
     },
     Stop,
+    /// Zastavit jednu dlouhou práci.
+    StopWork(u64),
 }
 
 /// Čísla zpráv rostou i přes restart Luny, telefon podle nich pozná, co už má.
@@ -130,6 +136,9 @@ struct Wire {
     question: Mutex<Option<Asked>>,
     plan: Mutex<Option<Value>>,
     opens_here: AtomicBool,
+    shows_pictures: AtomicBool,
+    pictures: Mutex<VecDeque<(u64, Arc<Vec<u8>>)>>,
+    works: Mutex<Value>,
 }
 
 /// Spojení s jedním telefonem. Zprávy počkají, i když zrovna není v dosahu.
@@ -152,6 +161,9 @@ impl Line {
             question: Mutex::default(),
             plan: Mutex::default(),
             opens_here: AtomicBool::new(false),
+            shows_pictures: AtomicBool::new(false),
+            pictures: Mutex::default(),
+            works: Mutex::new(works_message(&[])),
         }))
     }
 
@@ -162,6 +174,38 @@ impl Line {
 
     pub fn opens_here(&self) -> bool {
         self.0.opens_here.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub fn set_shows_pictures(&self) {
+        self.0.shows_pictures.store(true, Ordering::Relaxed);
+    }
+
+    /// Umí aplikace v telefonu ukázat obrázek?
+    pub fn shows_pictures(&self) -> bool {
+        self.0.shows_pictures.load(Ordering::Relaxed)
+    }
+
+    /// Obrázek do rozhovoru. Zpráva nese jen jeho číslo, data si telefon stáhne zvlášť.
+    pub fn picture(&self, what: &str, data: &Arc<Vec<u8>>) {
+        let number = next_id();
+        let mut pictures = self.0.pictures.lock().unwrap();
+        pictures.push_back((number, Arc::clone(data)));
+        if pictures.len() > PICTURES {
+            pictures.pop_front();
+        }
+        drop(pictures);
+        self.keep_message(json!({ "typ": "obrazek", "text": what, "obrazek": number }));
+    }
+
+    /// Dlouhé práce, o které si řekl tenhle telefon.
+    pub fn works(&self, works: &[crate::feed::Work]) {
+        let message = works_message(works);
+        let mut last = self.0.works.lock().unwrap();
+        if *last != message {
+            *last = message.clone();
+            let _ = self.0.events.send(Some(message));
+        }
     }
 
     /// Řekne telefonu, ať něco otevře. Nečeká se, až se připojí, za chvíli už by to nikdo
@@ -291,6 +335,7 @@ impl Line {
                 .map(|(_, m)| m.clone())
                 .chain(self.0.plan.lock().unwrap().clone())
                 .chain(question.as_ref().map(|q| q.message.clone()))
+                .chain([self.0.works.lock().unwrap().clone()])
                 .chain([self.0.state.lock().unwrap().clone()])
                 .collect()
         };
@@ -334,6 +379,14 @@ impl Line {
     fn close(&self) {
         let _ = self.0.events.send(None);
     }
+}
+
+fn works_message(works: &[crate::feed::Work]) -> Value {
+    let works: Vec<Value> = works
+        .iter()
+        .map(|w| json!({ "id": w.id, "text": w.label, "postup": w.progress }))
+        .collect();
+    json!({ "typ": "prace", "prace": works })
 }
 
 fn state_message(state: State, text: &str) -> Value {
@@ -807,6 +860,8 @@ impl Server {
             .route("/rekni", post(say))
             .route("/odpovez", post(answer))
             .route("/ticho", post(quiet))
+            .route("/zastav", post(stop_work))
+            .route("/obrazek/{id}", get(picture))
             .route("/zvuk/{id}", get(sound))
             .route("/zvuk/{id}/{part}", get(sentence))
             .layer(DefaultBodyLimit::max(16 * 1024))
@@ -1034,6 +1089,9 @@ impl FromRequestParts<Server> for Paired {
             .get(OPENS_HERE)
             .is_some_and(|v| v == "telefon");
         line.0.opens_here.store(here, Ordering::Relaxed);
+        let can = parts.headers.get(CAN).and_then(|v| v.to_str().ok());
+        let pictures = can.is_some_and(|c| c.split(',').any(|c| c.trim() == "obrazky"));
+        line.0.shows_pictures.store(pictures, Ordering::Relaxed);
         Ok(Self(line))
     }
 }
@@ -1183,6 +1241,31 @@ async fn answer(
 
 async fn quiet(Paired(line): Paired, Shared(server): Shared<Server>) -> StatusCode {
     server.send(line, Order::Stop)
+}
+
+#[derive(Deserialize)]
+struct StopWork {
+    id: u64,
+}
+
+async fn stop_work(
+    Paired(line): Paired,
+    Shared(server): Shared<Server>,
+    Json(work): Json<StopWork>,
+) -> StatusCode {
+    server.send(line, Order::StopWork(work.id))
+}
+
+/// Nakreslený obrázek. Dostane ho jen telefon, který si o něj řekl.
+async fn picture(Paired(line): Paired, Url(id): Url<u64>) -> Response {
+    let pictures = line.0.pictures.lock().unwrap();
+    let found = pictures.iter().find(|(number, _)| *number == id);
+    match found {
+        Some((_, data)) => {
+            ([(header::CONTENT_TYPE, "image/png")], data.as_ref().clone()).into_response()
+        }
+        None => refuse(StatusCode::NOT_FOUND, "obrázek už nemám"),
+    }
 }
 
 #[derive(Deserialize)]
@@ -1467,12 +1550,12 @@ pub mod tests {
         line.ask("Mám?", Some("git push"), true);
         let mut stream = line.follow(first);
         let mut kinds = Vec::new();
-        for _ in 0..3 {
+        for _ in 0..4 {
             let message = stream.recv().await.unwrap();
             kinds.push(message["typ"].as_str().unwrap().to_string());
             assert_ne!(message["text"], "první");
         }
-        assert_eq!(kinds, ["jarvis", "otazka", "stav"]);
+        assert_eq!(kinds, ["jarvis", "otazka", "prace", "stav"]);
         assert_eq!(line.text_of(line.question().unwrap().0).unwrap(), "Mám?");
         assert_eq!(line.text_of(first).unwrap(), "první");
         line.settled();

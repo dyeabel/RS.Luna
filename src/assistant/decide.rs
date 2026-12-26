@@ -1,6 +1,11 @@
 //! Rozhodnutí o větě: souhlas, místní vyřízení, nebo Claude.
 
 use super::*;
+use crate::{
+    drawing::{Change, Drawn, Progress, Prompt},
+    encyclopedia, misheard,
+    router::UNSURE,
+};
 
 /// Souhlas s tím, na co se Luna zeptala. Každé slovo věty musí patřit k souhlasu,
 /// „ano, ale nejdřív…“ jím není.
@@ -219,6 +224,18 @@ pub(super) async fn decide(
         }
         verdict = router.decide_without_tools(text, talk).await;
     }
+    if matches!(verdict, Verdict::Answer(_) | Verdict::Claude(UNSURE))
+        && let Some(checked) = by_encyclopedia(router, tools, text).await
+    {
+        return match checked {
+            Some((title, answer)) => {
+                let mut events = vec![Event::FromWikipedia(title)];
+                events.extend(markdown::pieces(&answer).into_iter().map(Event::Sentence));
+                Ok(events)
+            }
+            None => Err("ve Wikipedii jsem to nenašla"),
+        };
+    }
     match verdict {
         Verdict::Act(local) if is_doable(&local, Arc::clone(tools)).await => {
             Ok(vec![Event::Local(local)])
@@ -239,6 +256,55 @@ pub(super) async fn decide(
         }
         Verdict::Claude(why) => Err(why),
         Verdict::Special(_) => Err("nejasný povel"),
+    }
+}
+
+/// Odpověď na otázku podle Wikipedie i s názvem článku. Vnější `None`: ověřovat není co nebo
+/// to nejde, platí, co řekl model. Vnitřní: v článku odpověď není a z hlavy by byla nejistá.
+pub(crate) async fn by_encyclopedia(
+    router: &Router,
+    tools: &Tools,
+    text: &str,
+) -> Option<Option<(String, String)>> {
+    let store = tools.db.store();
+    if !store.get().wikipedie || store.is_anonymous() || !encyclopedia::is_factual(text) {
+        return None;
+    }
+    let topic = router.article(text).await?;
+    let page = match encyclopedia::find(&topic).await {
+        Ok(page) => page,
+        Err(e) => {
+            crate::note!("Ve Wikipedii teď nic neověřím: {e:#}");
+            return None;
+        }
+    };
+    let Some(page) = page else { return Some(None) };
+    let Some(answer) = router.answer_from(&page, text).await else {
+        return Some(None);
+    };
+    crate::note!("Ověřeno ve Wikipedii, článek {}.", page.title);
+    // Příště odpoví rovnou z paměti.
+    if store.get().uceni
+        && let Err(e) = tools.knowledge.learn(text, &answer)
+    {
+        crate::problem!("{e:#}");
+    }
+    Some(Some((page.title, answer)))
+}
+
+/// Po „ne, hrocha“ si zapamatuje, co Luna místo hrocha slyšela.
+pub(super) fn learn_slip(tools: &Tools, talk: &Talk, text: &str, full: &str) {
+    let Some((before, _)) = talk.history.last() else {
+        return;
+    };
+    if !tools.db.store().get().uceni || !misheard::is_correction(text) {
+        return;
+    }
+    if let Some((heard, meant)) = misheard::slip(before, text, full) {
+        crate::note!("Přeslech „{heard}“ je {meant}, budu si to pamatovat.");
+        if let Err(e) = tools.learned.misheard((heard, meant)) {
+            crate::problem!("{e:#}");
+        }
     }
 }
 
@@ -359,52 +425,212 @@ async fn draw(
     talk: &Talk,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
-    let say = |text: String| Ok(vec![Event::Local(Local::Say(text))]);
-    let settings = tools.db.store().get();
-    if !crate::drawing::is_on(&settings) {
-        return say("Na kreslení nemám model, cestu k němu doplníte v nastavení.".into());
+    let say = |text: &str| Ok(vec![Event::Local(Local::Say(text.into()))]);
+    if !crate::drawing::is_on(&tools.db.store().get()) {
+        return say("Na kreslení nemám model, cestu k němu doplníte v nastavení.");
     }
+    let progress = Progress::default();
     let begun = |what: &str| {
         let label = format!("Kreslím obrázek: {what}");
-        let _ = events.send(Event::Long(Chore::Drawing, label));
+        let _ = events.send(Event::Drawing(label, progress.clone()));
     };
     let last = tools.drawn.lock().unwrap().clone();
-    let drawn = match last {
+    let (prompt, size) = match last {
         Some(last) if wish.again => {
-            begun(&last.0);
-            last
+            begun(&last.prompt.czech);
+            (last.prompt, last.size)
         }
-        _ if wish.what.is_empty() => return say("Co mám nakreslit?".into()),
+        _ if wish.what.is_empty() => return say("Co mám nakreslit?"),
         _ => {
             begun(&wish.what);
-            let prompt = router.picture_prompt(&wish.what, &talk.history).await;
+            let prompt = router
+                .picture_prompt(&wish.what, &talk.history, &tools.learned.slips())
+                .await;
             begun(&prompt.czech);
             // Uživatel hned uslyší, jestli mu Luna rozuměla.
             let sentence = format!("Kreslím obrázek: {}.", prompt.czech);
             let _ = events.send(Event::Sentence(sentence));
-            (prompt.czech, prompt.english, wish.size)
+            (prompt, wish.size)
         }
     };
-    let seed = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(1, |t| t.subsec_nanos() / 7);
-    let (what, prompt, size) = drawn.clone();
-    let picture = match crate::drawing::draw(router, &settings, &prompt, size, seed).await {
-        Ok(picture) => picture,
-        Err(e) => return say(format!("Nakreslit to nejde: {e:#}.")),
+    let mut drawn = Drawn {
+        prompt,
+        size,
+        picture: None,
     };
-    *tools.drawn.lock().unwrap() = Some(drawn);
-    let (device, name) = (Arc::clone(tools), crate::drawing::name(&what));
+    *tools.drawn.lock().unwrap() = Some(drawn.clone());
+    let settings = tools.db.store().get();
+    let main = drawn.prompt.main.clone();
+    let mut english = drawn.prompt.english.clone();
+    let mut fits = true;
+    // Když je na obrázku něco jiného, dostane kreslení ještě jednu možnost.
+    for attempt in 0..2 {
+        let draw = crate::drawing::draw(router, &settings, &english, size, seed(), &progress);
+        let picture = match draw.await {
+            Ok(picture) => Arc::new(picture),
+            Err(e) => return say(&format!("Nakreslit to nejde: {e:#}.")),
+        };
+        drawn.picture = Some(Arc::clone(&picture));
+        *tools.drawn.lock().unwrap() = Some(drawn.clone());
+        if let Err(e) = show(
+            tools,
+            &drawn.prompt.czech,
+            &picture,
+            talk.shows_pictures,
+            events,
+        )
+        .await
+        {
+            return say(&e);
+        }
+        progress.set("kontroluji, jestli na něm je, co má");
+        let seen = crate::sight::data_url("image/png", &picture);
+        fits = router.shows(&seen, &main).await != Some(false);
+        if fits {
+            break;
+        }
+        crate::note!("Na obrázku není {}.", main.join(" / "));
+        if attempt == 0 {
+            english = format!("{}. {english}", main[0]);
+            let sentence = "Na obrázku není to, co na něm má být, kreslím ho znovu.";
+            let _ = events.send(Event::Sentence(sentence.into()));
+        }
+    }
+    let what = &drawn.prompt.czech;
+    say(&match fits {
+        true if talk.shows_pictures => {
+            format!("Hotovo, tady je obrázek „{what}“. V počítači je ve stažených souborech.")
+        }
+        true => {
+            format!("Hotovo, obrázek „{what}“ máte otevřený a uložený ve stažených souborech.")
+        }
+        false => format!(
+            "Obrázek „{what}“ je hotový, ale ani napodruhé na něm asi není to pravé. \
+             Zkuste mi ho popsat jinak."
+        ),
+    })
+}
+
+fn seed() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |t| t.subsec_nanos() / 7)
+}
+
+/// Uloží obrázek do stažených a otevře ho. Chyba je věta pro uživatele.
+async fn show(
+    tools: &Arc<Tools>,
+    what: &str,
+    picture: &Arc<Vec<u8>>,
+    on_phone: bool,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<(), String> {
+    let _ = events.send(Event::Picture(what.into(), Arc::clone(picture)));
+    let (device, name) = (Arc::clone(tools), crate::drawing::name(what));
+    let picture = Arc::clone(picture);
     let shown = tokio::task::spawn_blocking(move || {
         let path = device.save(&name, &picture)?;
+        // U počítače nikdo nesedí, obrázek je v telefonu.
+        if on_phone {
+            return Ok(());
+        }
         device.open_place(&path)
     });
     match shown.await {
-        Ok(Ok(())) => say(format!(
-            "Hotovo, obrázek „{what}“ máte otevřený a uložený ve stažených souborech."
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(e)) => Err(format!("Obrázek je hotový, ale otevřít ho nejde: {e:#}.")),
+        Err(_) => Err("Obrázek se nepodařilo uložit.".into()),
+    }
+}
+
+/// „Přidej mu brýle“, „ne, hrocha“: věta o posledním obrázku. `None`, když mluví o něčem jiném.
+pub(super) async fn on_drawn(
+    router: &Router,
+    tools: &Arc<Tools>,
+    text: &str,
+    talk: &Talk,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Option<Vec<Event>> {
+    let last = tools.drawn.lock().unwrap().clone()?;
+    let just_drawn = talk
+        .history
+        .last()
+        .is_some_and(|(_, said)| said.contains("obrázek"));
+    let settings = tools.db.store().get();
+    if !crate::drawing::may_change(text, just_drawn)
+        || guard::is_small_talk(text)
+        || !crate::drawing::is_on(&settings)
+    {
+        return None;
+    }
+    let change = router.change(&last.prompt, text).await?;
+    let size = match crate::drawing::size(text) {
+        (w, h) if w == h => last.size,
+        size => size,
+    };
+    let understood = |czech: &str| {
+        learn_slip(tools, talk, text, czech);
+        let _ = events.send(Event::Understood(format!("Nakresli obrázek: {czech}")));
+    };
+    let (order, before) = match (change, last.picture) {
+        (Change::Edit(order), Some(before)) if crate::drawing::can_edit(&settings) => {
+            (order, before)
+        }
+        // Bez hotové předlohy nebo bez modelu na úpravy zbývá nakreslit obrázek celý.
+        (Change::Edit(Prompt { czech: what, .. }) | Change::Redraw(what), _) => {
+            understood(&what);
+            let wish = crate::drawing::Wish {
+                what,
+                size,
+                again: false,
+            };
+            // Předchozí přání bylo špatně, k novému by jen mátlo.
+            let alone = Talk {
+                shows_pictures: talk.shows_pictures,
+                ..Talk::default()
+            };
+            return draw(router, tools, wish, &alone, events).await.ok();
+        }
+    };
+    understood(&order.czech);
+    let progress = Progress::default();
+    let label = format!("Upravuji obrázek: {}", order.czech);
+    let _ = events.send(Event::Sentence(format!("{label}.")));
+    let _ = events.send(Event::Drawing(label, progress.clone()));
+    let say = |text: String| Some(vec![Event::Local(Local::Say(text))]);
+    let edit = crate::drawing::edit(
+        router,
+        &settings,
+        &before,
+        &order.english,
+        size,
+        seed(),
+        &progress,
+    );
+    let picture = match edit.await {
+        Ok(picture) => Arc::new(picture),
+        Err(e) => return say(format!("Upravit to nejde: {e:#}.")),
+    };
+    let change = order.english.replace("Keep everything else the same.", "");
+    *tools.drawn.lock().unwrap() = Some(Drawn {
+        prompt: Prompt {
+            czech: order.czech.clone(),
+            english: format!("{}. {}", last.prompt.english, change.trim()),
+            main: last.prompt.main,
+        },
+        size,
+        picture: Some(Arc::clone(&picture)),
+    });
+    match show(tools, &order.czech, &picture, talk.shows_pictures, events).await {
+        Ok(()) if talk.shows_pictures => say(format!(
+            "Hotovo, tady je upravený obrázek „{}“.",
+            order.czech
         )),
-        Ok(Err(e)) => say(format!("Obrázek je hotový, ale otevřít ho nejde: {e:#}.")),
-        Err(_) => say("Obrázek se nepodařilo uložit.".into()),
+        Ok(()) => say(format!(
+            "Hotovo, upravený obrázek „{}“ máte otevřený.",
+            order.czech
+        )),
+        Err(e) => say(e),
     }
 }
 

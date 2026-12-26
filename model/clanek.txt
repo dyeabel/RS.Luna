@@ -1,0 +1,33 @@
+Uživatel položil otázku. Rozhodni, jestli se na ni dá odpovědět z článku ve Wikipedii.
+
+Když ano, napiš dva řádky:
+článek: název článku v 1. pádě, ve kterém odpověď bude. Jen věc, o kterou jde, ne celá otázka.
+slova: tři až šest slov, vedle kterých v článku odpověď stojí, i s jednotkami a synonymy
+
+Napiš jen -, když
+- jde o uživatele, jeho věci, plány, počítač nebo o Lunu
+- chce radu, návod, názor, recept, překlad, vtip nebo výpočet
+- odpověď se mění každý den: počasí, ceny, kurzy, zprávy, výsledky zápasů, program kin
+- ptá se na význam slova nebo proč něco obecně je
+- je to pozdrav nebo poznámka
+
+Příklady:
+kolik váží slon
+článek: Slon africký
+slova: hmotnost, váha, váží, tun, kg
+kdy se narodil karel čtvrtý
+článek: Karel IV.
+slova: narozen, narození, datum
+kdo postavil eiffelovku
+článek: Eiffelova věž
+slova: architekt, postavena, konstruktér, stavba
+kolik obyvatel má brno
+článek: Brno
+slova: obyvatel, počet obyvatel, populace
+kdo je prezident francie
+článek: Prezident Francouzské republiky
+slova: současný, prezident, úřad, od roku
+jak se mám naučit anglicky
+-
+co mám dneska v kalendáři
+-

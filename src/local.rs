@@ -527,6 +527,18 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
             format!("Povel „{phrase}“ neznám.")
         }));
     }
+    if let Some(word) = after_verb(text, &["zapomen", "smaz", "zrus"], &["muj", "ten"])
+        && let Some(word) = word
+            .strip_prefix("přeslech ")
+            .or_else(|| word.strip_prefix("preslech "))
+    {
+        let done = tools.learned.forget_slip(word).unwrap_or(false);
+        return Some(Local::Say(if done {
+            format!("Přeslech „{word}“ je pryč.")
+        } else {
+            format!("Přeslech „{word}“ v paměti nemám.")
+        }));
+    }
     if any(&["zapomeň naučené povely", "zapomeň co ses naučil"]) {
         return Some(Local::Do(Action::ForgetLearned));
     }

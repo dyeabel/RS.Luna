@@ -130,6 +130,12 @@ pub enum Event {
     Local(Local),
     /// Začíná práce, kterou další věta nepřeruší. Nese text pro ukazatel.
     Long(crate::assistant::Chore, String),
+    /// Odpověď je z tohohle článku Wikipedie.
+    FromWikipedia(String),
+    /// Totéž pro kreslení, které umí říct, jak je daleko.
+    Drawing(String, crate::drawing::Progress),
+    /// Hotový obrázek a co na něm je. Do telefonu se pošle, u počítače už je otevřený.
+    Picture(String, std::sync::Arc<Vec<u8>>),
     /// Místní akce doběhly.
     Finished(Outcome),
     /// Větu nemá kdo vyřídit.

@@ -367,10 +367,89 @@ fn main() -> Result<()> {
                     if let Some(text) = line.strip_prefix("namet: ") {
                         let wish = luna::drawing::wanted(text).context("to není obrázek")?;
                         let start = std::time::Instant::now();
-                        let prompt = router.picture_prompt(&wish.what, &[]).await;
+                        let prompt = router.picture_prompt(&wish.what, &[], &[]).await;
                         let (took, czech, english) =
                             (start.elapsed(), prompt.czech, prompt.english);
                         println!("{text}\t{:.2}\t{czech}\t{english}", took.as_secs_f32());
+                        continue;
+                    }
+                    // „fakt: otázka“ odpoví podle Wikipedie a ukáže, z kterého článku.
+                    if let Some(question) = line.strip_prefix("fakt: ") {
+                        use luna::encyclopedia;
+                        let start = std::time::Instant::now();
+                        router.loaded().await;
+                        let topic = match encyclopedia::is_factual(question) {
+                            true => router.article(question).await,
+                            false => None,
+                        };
+                        let page = match &topic {
+                            // Wikipedie rychlý sled dotazů odmítá.
+                            Some(topic) => {
+                                let wait =
+                                    |s| tokio::time::sleep(std::time::Duration::from_secs(s));
+                                wait(3).await;
+                                let mut found = encyclopedia::find(topic).await;
+                                if found.is_err() {
+                                    wait(25).await;
+                                    found = encyclopedia::find(topic).await;
+                                }
+                                match found {
+                                    Ok(page) => page,
+                                    Err(e) => {
+                                        println!("{question}\t0\tchyba\t{e:#}\t-");
+                                        continue;
+                                    }
+                                }
+                            }
+                            None => None,
+                        };
+                        let said = match &page {
+                            Some(page) => router.answer_from(page, question).await,
+                            None => None,
+                        };
+                        println!(
+                            "{question}\t{:.2}\t{}\t{}\t{}",
+                            start.elapsed().as_secs_f32(),
+                            topic.map_or("-".into(), |t| format!(
+                                "{} ({})",
+                                t.title,
+                                t.words.join(", ")
+                            )),
+                            page.map_or("-".into(), |p| p.title),
+                            said.as_deref().unwrap_or("-")
+                        );
+                        continue;
+                    }
+                    // „zmen: co na něm je => anglické zadání => věta“ ukáže, co věta s posledním
+                    // obrázkem udělá.
+                    if let Some(all) = line.strip_prefix("zmen: ") {
+                        let parts: Vec<&str> = all.split(" => ").collect();
+                        let [czech, english, said] = parts[..] else {
+                            anyhow::bail!("čekám tři části");
+                        };
+                        let last = luna::drawing::Prompt {
+                            czech: czech.into(),
+                            english: english.into(),
+                            main: Vec::new(),
+                        };
+                        let start = std::time::Instant::now();
+                        let change = match luna::drawing::may_change(said, true) {
+                            true => router.change(&last, said).await,
+                            false => None,
+                        };
+                        println!("{said}\t{:.2}\t{change:?}", start.elapsed().as_secs_f32());
+                        continue;
+                    }
+                    // „je: soubor.png => hippo / rhino“ zeptá se, jestli to na obrázku je.
+                    if let Some((file, what)) =
+                        line.strip_prefix("je: ").and_then(|l| l.split_once(" => "))
+                    {
+                        let picture = luna::sight::data_url("image/png", &std::fs::read(file)?);
+                        let main: Vec<String> = what.split(" / ").map(String::from).collect();
+                        let start = std::time::Instant::now();
+                        let seen = router.shows(&picture, &main).await;
+                        let took = start.elapsed().as_secs_f32();
+                        println!("{file}\t{what}\t{took:.1}\t{seen:?}");
                         continue;
                     }
                     // „kresli: přání“ nakreslí obrázek vedle nastavení.
@@ -378,10 +457,17 @@ fn main() -> Result<()> {
                         let wish = luna::drawing::wanted(wish).context("to není obrázek")?;
                         let start = std::time::Instant::now();
                         let settings = store.get();
-                        let prompt = router.picture_prompt(&wish.what, &[]).await;
+                        let prompt = router.picture_prompt(&wish.what, &[], &[]).await;
                         let asked = start.elapsed();
-                        let picture =
-                            luna::drawing::draw(&router, &settings, &prompt.english, wish.size, 7);
+                        let (size, progress) = (wish.size, luna::drawing::Progress::default());
+                        let picture = luna::drawing::draw(
+                            &router,
+                            &settings,
+                            &prompt.english,
+                            size,
+                            7,
+                            &progress,
+                        );
                         let picture = picture.await?;
                         let path = std::env::temp_dir().join(luna::drawing::name(&wish.what));
                         std::fs::write(&path, picture)?;
@@ -435,7 +521,7 @@ fn main() -> Result<()> {
                         println!("{line}\t{:?}", router.step(parts[1], &done, &page).await);
                         continue;
                     }
-                    if db::is_recall(&line) {
+                    if db::is_recall(&line) && !line.starts_with("navaz: ") {
                         println!("{line}\t{:?}", db.recall(&line, Now::local())?);
                         continue;
                     }

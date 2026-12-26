@@ -859,7 +859,7 @@ mod tests {
             }
             for line in std::fs::read_to_string(path).unwrap().lines() {
                 // Sada pro poznávání podle smyslu má i věty, které k pohledu patří.
-                if line.ends_with("\tpohled") {
+                if line.ends_with("\tpohled") || line.starts_with('#') {
                     continue;
                 }
                 let sentence = line.split('\t').next().unwrap();

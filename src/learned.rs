@@ -20,11 +20,15 @@ use crate::{
     guard,
     local::command_words,
     matcher::{normalize, word_similarity},
+    misheard::Slip,
     tools::{Action, MediaKey, Topic, Volume},
 };
 
 const LESSONS: &str = "naucene";
 const NICKNAMES: &str = "prezdivky";
+const SLIPS: &str = "preslechy";
+/// Starší přeslechy ustoupí novějším.
+const MAX_SLIPS: usize = 200;
 const MAX: usize = 400;
 /// Jak dlouho „to jsem nechtěl“ patří k naposledy naučené nebo použité větě.
 const REGRET: Duration = Duration::from_secs(2 * 60);
@@ -48,6 +52,8 @@ pub struct Learned {
     lessons: Mutex<Vec<Lesson>>,
     /// Přezdívka a skutečný název aplikace.
     nicknames: Mutex<Vec<(String, String)>>,
+    /// Slyšené slovo a co jím uživatel myslel, viz [`crate::misheard`].
+    slips: Mutex<Vec<Slip>>,
     last: Mutex<Option<(String, Instant)>>,
 }
 
@@ -75,6 +81,7 @@ impl Learned {
         Ok(Self {
             lessons: Mutex::new(db.load(LESSONS)?),
             nicknames: Mutex::new(db.load(NICKNAMES)?),
+            slips: Mutex::new(db.load(SLIPS)?),
             db,
             last: Mutex::default(),
         })
@@ -214,6 +221,38 @@ impl Learned {
         Ok(())
     }
 
+    pub fn slips(&self) -> Vec<Slip> {
+        self.slips.lock().unwrap().clone()
+    }
+
+    /// Zapamatuje si přeslech, který uživatel opravil.
+    pub fn misheard(&self, slip: Slip) -> Result<()> {
+        if self.db.is_anonymous() {
+            return Ok(());
+        }
+        let mut list = self.slips.lock().unwrap();
+        let mut changed = list.clone();
+        // Oprava opravy: když „hrocha“ bylo ve skutečnosti něco jiného, platí to poslední.
+        changed.retain(|(heard, _)| *heard != slip.0);
+        changed.push(slip);
+        let old = changed.len().saturating_sub(MAX_SLIPS);
+        changed.drain(..old);
+        self.db.save(SLIPS, &changed)?;
+        *list = changed;
+        Ok(())
+    }
+
+    pub fn forget_slip(&self, word: &str) -> Result<bool> {
+        let word = word.trim().to_lowercase();
+        let mut list = self.slips.lock().unwrap();
+        let mut rest = list.clone();
+        rest.retain(|(heard, meant)| *heard != word && *meant != word);
+        let found = rest.len() < list.len();
+        self.db.save(SLIPS, &rest)?;
+        *list = rest;
+        Ok(found)
+    }
+
     pub fn real_name(&self, name: &str) -> Option<String> {
         let name = normalize(name);
         let same = |nickname: &str| {
@@ -231,6 +270,8 @@ impl Learned {
     pub fn clear(&self) -> Result<()> {
         self.db.save::<Lesson>(LESSONS, &[])?;
         self.db.save::<(String, String)>(NICKNAMES, &[])?;
+        self.db.save::<Slip>(SLIPS, &[])?;
+        self.slips.lock().unwrap().clear();
         self.lessons.lock().unwrap().clear();
         self.nicknames.lock().unwrap().clear();
         Ok(())
@@ -258,7 +299,15 @@ impl Learned {
                 .map(|(n, app)| format!("„{n}“ je {app}"))
                 .collect()
         };
+        let slips: Vec<_> = {
+            let list = self.slips.lock().unwrap();
+            let newest = list.iter().rev();
+            newest
+                .map(|(heard, meant)| format!("„{heard}“ je {meant}"))
+                .collect()
+        };
         [
+            list(slips, "Opravené přeslechy"),
             list(named(true), "Povely od vás"),
             list(named(false), "Věty odkoukané od Clauda"),
             list(nicknames, "Přezdívky aplikací"),

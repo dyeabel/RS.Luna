@@ -18,6 +18,13 @@ pub fn may_follow(text: &str, history: &[(String, String)]) -> bool {
     let thanks = [
         "diki", "dekuju", "dekuji", "diky", "super", "ahoj", "dobre", "ok",
     ];
+    // „Ne, to je dobré“ nic neopravuje. Doplněná by předchozí povel spustila znovu.
+    let content = [
+        "dobre", "diki", "dekuju", "dekuji", "staci", "nic", "vazne", "nevadi", "ok",
+    ];
+    if words[0] == "ne" && words.len() < 6 && words.iter().any(|w| content.contains(&w.as_str())) {
+        return false;
+    }
     // Kód a klikání mají vlastní cestu, která předchozí odpověď zná.
     let code = history.last().is_some_and(|(_, a)| a.contains("```"));
     let clicks = ["klikn", "klepn", "rozklikn"];

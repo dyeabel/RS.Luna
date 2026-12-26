@@ -42,6 +42,16 @@ pub struct Question {
     pub firm: bool,
 }
 
+/// Dlouhá práce, na které Luna právě dělá.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Work {
+    pub id: u64,
+    pub label: String,
+    /// „krok 3 z 8“, prázdné: neví se.
+    pub progress: String,
+    pub seconds: u64,
+}
+
 #[derive(Default)]
 struct Inner {
     entries: VecDeque<Entry>,
@@ -53,6 +63,7 @@ struct Inner {
     draft: Option<usize>,
     question: Option<Question>,
     questions: u64,
+    works: Vec<Work>,
 }
 
 impl Inner {
@@ -75,6 +86,15 @@ pub fn shared() -> Feed {
 impl Feed {
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.0.lock().unwrap()
+    }
+
+    /// Nový přehled běžících prací.
+    pub fn works(&self, works: Vec<Work>) {
+        self.lock().works = works;
+    }
+
+    pub fn working(&self) -> Vec<Work> {
+        self.lock().works.clone()
     }
 
     pub fn push(&self, kind: Kind, text: &str) {

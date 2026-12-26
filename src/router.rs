@@ -25,11 +25,14 @@ use tokio::sync::watch;
 use crate::{
     card,
     clock::Now,
-    drawing::Prompt,
+    dictionary,
+    drawing::{Change, Prompt},
+    encyclopedia::{self, Page},
     guard,
     learned::refers_back,
     local::Local,
     matcher::normalize,
+    misheard::Slip,
     policy,
     settings::{Settings, Store},
     steps::Step,
@@ -76,6 +79,11 @@ const WAIT_FOR_LOAD: Duration = Duration::from_secs(20);
 const CHOICE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Přesně takhle znělo zadání při učení modelu na klikání, cíl se připíše na konec.
 const PICTURE_PROMPT: &str = include_str!("../model/obrazek.txt");
+/// Důvod, se kterým ještě jde zkusit Wikipedii.
+pub const UNSURE: &str = "místní model si není jistý";
+const TOPIC_PROMPT: &str = include_str!("../model/clanek.txt");
+const PAGE_PROMPT: &str = include_str!("../model/z-clanku.txt");
+const CHANGE_PROMPT: &str = include_str!("../model/uprava.txt");
 const CONTEXT_PROMPT: &str = include_str!("../model/navaznost.txt");
 const CLICK_PROMPT: &str = include_str!("../model/klik.txt");
 
@@ -142,6 +150,12 @@ pub enum Need {
     Nic,
 }
 
+async fn look_up(text: &str) -> Vec<dictionary::Entry> {
+    let text = text.to_string();
+    let found = tokio::task::spawn_blocking(move || dictionary::look_up(&text));
+    found.await.unwrap_or_default()
+}
+
 fn asks_to_remind(text: &str) -> bool {
     let known = [
         "pripom", "upozorn", "nezapom", "vzpomen", "vzbud", "budik", "zavolej", "rekni", "ozvi",
@@ -192,6 +206,8 @@ impl Drop for Completing {
 /// Co má místní model vědět, když sám odpovídá.
 #[derive(Clone, Default, PartialEq)]
 pub struct Talk {
+    /// Odpověď půjde do telefonu, který umí ukázat obrázek.
+    pub shows_pictures: bool,
     /// Předchozí otázky a odpovědi, nejstarší první. Bez odpovědí z kódu uživatele.
     pub history: Vec<(String, String)>,
     /// Poslední výměny i s kódem uživatele, jen pro [`Router::develop`].
@@ -945,7 +961,12 @@ impl Router {
 
     /// Zadání pro model na obrázky, anglicky mu rozumí nejlíp. Špatně slyšené slovo se
     /// opraví podle smyslu a podle předchozích vět.
-    pub async fn picture_prompt(&self, what: &str, history: &[(String, String)]) -> Prompt {
+    pub async fn picture_prompt(
+        &self,
+        what: &str,
+        history: &[(String, String)],
+        slips: &[Slip],
+    ) -> Prompt {
         self.wake();
         self.loaded().await;
         let Some(port) = self.ready_port().await else {
@@ -953,27 +974,177 @@ impl Router {
         };
         // Celou větou, ať model ví, že jde o obrázek.
         const WISH: &str = "Nakresli obrázek ";
-        let mended = self.mend(port, &format!("{WISH}{what}")).await;
+        let mended = self.mend(port, &format!("{WISH}{what}"), slips).await;
         let what = mended.strip_prefix(WISH).unwrap_or(what);
         let before: String = history[history.len().saturating_sub(3)..]
             .iter()
             .map(|(question, _)| format!("Předtím: {question}\n"))
             .collect();
+        let words = look_up(what).await;
+        let hints = dictionary::lines(&words);
+        let mut must = String::new();
+        let mut prompt = None;
+        // Když v překladu něco z přání chybí, dostane model ještě jednu možnost.
+        for _ in 0..2 {
+            let body = json!({
+                "messages": [
+                    { "role": "system", "content": PICTURE_PROMPT },
+                    { "role": "user", "content": format!("{before}{hints}{must}Přání: {what}") },
+                ],
+                "temperature": 0,
+                "max_tokens": 260,
+                "id_slot": 1,
+                "grammar": "root ::= \"česky: \" line \"\\nanglicky: \" line\nline ::= [^\\n]+",
+            });
+            match self.complete(port, &body, TEXT_TIMEOUT).await {
+                Ok((said, _)) => prompt = Prompt::read(&said).or(prompt),
+                Err(e) => {
+                    crate::problem!("místní model: {e:#}");
+                    break;
+                }
+            }
+            let Some(prompt) = &prompt else { break };
+            must = dictionary::missing(&words, &prompt.english)
+                .iter()
+                .map(|e| {
+                    format!(
+                        "V anglickém řádku nesmí chybět: {}\n",
+                        e.meanings.join(" / ")
+                    )
+                })
+                .collect();
+            if must.is_empty() {
+                break;
+            }
+        }
+        let mut prompt = prompt.unwrap_or_else(|| Prompt::plain(what));
+        prompt.main = dictionary::main(&words);
+        prompt
+    }
+
+    /// Ve kterém článku Wikipedie odpověď bude? `None`, když tam hledat nemá smysl.
+    pub async fn article(&self, question: &str) -> Option<encyclopedia::Topic> {
+        let port = self.ready_port().await?;
         let body = json!({
             "messages": [
-                { "role": "system", "content": PICTURE_PROMPT },
-                { "role": "user", "content": format!("{before}Přání: {what}") },
+                { "role": "system", "content": TOPIC_PROMPT },
+                { "role": "user", "content": question },
             ],
             "temperature": 0,
-            "max_tokens": 260,
-            "id_slot": 1,
-            "grammar": "root ::= \"česky: \" line \"\\nanglicky: \" line\nline ::= [^\\n]+",
+            "max_tokens": 70,
+            "cache_prompt": true,
+            "id_slot": 2,
+            "grammar": "root ::= \"-\" | \"článek: \" line \"\\nslova: \" line\nline ::= [^\\n]+",
         });
-        match self.complete(port, &body, TEXT_TIMEOUT).await {
-            Ok((said, _)) => Prompt::read(&said).unwrap_or_else(|| Prompt::plain(what)),
+        match self.complete(port, &body, CHOICE_TIMEOUT).await {
+            Ok((said, _)) => encyclopedia::Topic::read(&said),
             Err(e) => {
                 crate::problem!("místní model: {e:#}");
-                Prompt::plain(what)
+                None
+            }
+        }
+    }
+
+    /// Odpoví jen podle článku. `None`, když v něm odpověď není nebo si model číslo vymyslel.
+    pub async fn answer_from(&self, page: &Page, question: &str) -> Option<String> {
+        let port = self.ready_port().await?;
+        let order = format!(
+            "Článek: {}\n<text>\n{}\n</text>\n\nOtázka: {question}",
+            page.title, page.text
+        );
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": PAGE_PROMPT },
+                { "role": "user", "content": order },
+            ],
+            "temperature": 0,
+            "max_tokens": 160,
+            "id_slot": 1,
+            "grammar": SPEAKABLE,
+        });
+        match self.complete(port, &body, ANSWER_TIMEOUT).await {
+            Ok((said, true)) => {
+                let said = said.replace(['*', '#', '`'], "").trim().to_string();
+                let plain = said.to_lowercase();
+                let lost = [
+                    "nevim",
+                    "nevím",
+                    "v textu",
+                    "text neuvád",
+                    "článek neuvád",
+                    "není uveden",
+                ];
+                let knows = !said.is_empty() && !lost.iter().any(|l| plain.contains(l));
+                (knows && encyclopedia::is_backed(&said, page, question)).then_some(said)
+            }
+            Ok(_) => None,
+            Err(e) => {
+                crate::problem!("místní model: {e:#}");
+                None
+            }
+        }
+    }
+
+    /// Mluví věta o posledním obrázku, a co s ním má být? Viz `model/uprava.txt`.
+    pub async fn change(&self, last: &Prompt, text: &str) -> Option<Change> {
+        self.loaded().await;
+        let port = self.ready_port().await?;
+        let hints = dictionary::lines(&look_up(text).await);
+        let order = format!(
+            "Obrázek: {}\nZadání: {}\n{hints}Věta: {text}",
+            last.czech, last.english
+        );
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": CHANGE_PROMPT },
+                { "role": "user", "content": order },
+            ],
+            "temperature": 0,
+            "max_tokens": 200,
+            "id_slot": 2,
+            "grammar": "root ::= \"nic\" | \"úprava\\nčesky: \" line \"\\nanglicky: \" line | \
+                        \"znovu\\nčesky: \" line\nline ::= [^\\n]+",
+        });
+        match self.complete(port, &body, TEXT_TIMEOUT).await {
+            Ok((said, _)) => Change::read(&said),
+            Err(e) => {
+                crate::problem!("místní model: {e:#}");
+                None
+            }
+        }
+    }
+
+    /// Je na obrázku to, co na něm být mělo? `None`, když to nejde poznat.
+    ///
+    /// Ptá se anglicky. Na českou otázku model u divočáka potvrdil, že je to hroch.
+    pub async fn shows(&self, picture: &str, main: &[String]) -> Option<bool> {
+        if main.is_empty() {
+            return None;
+        }
+        self.loaded().await;
+        if !self.can_see() {
+            return None;
+        }
+        let port = self.ready_port().await?;
+        let question = format!(
+            "Does this picture show {}? Answer yes or no.",
+            main.join(" or ")
+        );
+        let body = json!({
+            "messages": [{ "role": "user", "content": [
+                { "type": "image_url", "image_url": { "url": picture } },
+                { "type": "text", "text": question },
+            ]}],
+            "temperature": 0,
+            "max_tokens": 3,
+            "id_slot": 1,
+            "grammar": r#"root ::= "yes" | "no""#,
+        });
+        match self.complete(port, &body, TEXT_TIMEOUT).await {
+            Ok((said, _)) => Some(said.trim() == "yes"),
+            Err(e) => {
+                crate::problem!("kontrola obrázku: {e:#}");
+                None
             }
         }
     }
@@ -1681,8 +1852,9 @@ n ::= [1-9] [0-9]?"#;
     }
 
     /// Přání na obrázek s opravenými přeslechy. U otázek oprava škodila, viz `mereni/README.md`. Bez nejasných slov a bez modelu zůstane, jak je.
-    async fn mend(&self, port: u16, text: &str) -> String {
+    async fn mend(&self, port: u16, text: &str, slips: &[Slip]) -> String {
         let unclear = crate::spelling::unclear(text);
+        let unclear = crate::spelling::with_slips(unclear, text, slips);
         if unclear.is_empty() {
             return text.into();
         }
@@ -1751,7 +1923,7 @@ n ::= [1-9] [0-9]?"#;
         let (said, whole) = self.complete(port, &body, ANSWER_TIMEOUT).await?;
         let said = said.replace(['*', '#', '`'], "").trim().to_string();
         Ok(if said.is_empty() || said.contains("CLAUDE") {
-            Verdict::Claude("místní model si není jistý")
+            Verdict::Claude(UNSURE)
         } else if guard::denies_ability(&said) {
             Verdict::Claude("místní model tvrdil, že to neumím")
         } else if policy::is_harmful_advice(&said) {

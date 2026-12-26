@@ -2644,6 +2644,7 @@ dependencies = [
  "cpal",
  "eframe",
  "encoding_rs",
+ "flate2",
  "futures-core",
  "getrandom 0.4.4",
  "mail-parser",

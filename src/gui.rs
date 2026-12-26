@@ -446,6 +446,7 @@ impl App {
             }))
             .show_separator_line(false)
             .show(ui, |ui| {
+                self.works(ui);
                 if let Some(question) = self.parts.feed.question() {
                     self.question(ui, &question);
                 }
@@ -492,6 +493,37 @@ impl App {
                 }
             }
         });
+    }
+
+    /// Dlouhé práce, každá se svým zastavením.
+    fn works(&self, ui: &mut Ui) {
+        let works = self.parts.feed.working();
+        for work in &works {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(14.0).color(DIM));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let stop = icons::show(ui, icons::STOP, 13.0, TEXT);
+                    let button = Button::image_and_text(stop, "Zastavit");
+                    if ui.push_id(work.id, |ui| ui.add(button)).inner.clicked() {
+                        self.parts.send(Input::StopWork(work.id));
+                    }
+                    let time = format!("{}:{:02}", work.seconds / 60, work.seconds % 60);
+                    let rest = match work.progress.is_empty() {
+                        true => time,
+                        false => format!("{} · {time}", work.progress),
+                    };
+                    ui.label(RichText::new(rest).color(DIM));
+                    let name = Label::new(RichText::new(&work.label).color(TEXT)).truncate();
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(name));
+                });
+            });
+        }
+        if !works.is_empty() {
+            ui.add_space(6.0);
+            // Čas a krok běží, i když se v okně nic jiného neděje.
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(500));
+        }
     }
 
     fn question(&self, ui: &mut Ui, question: &Question) {
@@ -843,6 +875,12 @@ impl App {
             );
             toggle(
                 ui,
+                &mut s.wikipedie,
+                "Ověřovat fakta ve Wikipedii",
+                "Ven jde jen název článku, ne vaše věta. V anonymním režimu nic.",
+            );
+            toggle(
+                ui,
                 &mut s.zaznam,
                 "Zapisovat, co se dělo",
                 "Zůstává v tomto počítači.",
@@ -941,6 +979,7 @@ impl App {
                     ),
                     ("Program na obrázky (sd-cli.exe)", &mut s.obrazky_program),
                     ("Složka s modelem na obrázky", &mut s.obrazky_slozka),
+                    ("Složka s modelem na úpravy obrázků", &mut s.obrazky_upravy),
                     ("Složka hlasů Supertonic", &mut s.hlas_slozka),
                 ] {
                     ui.label(RichText::new(name).color(DIM));

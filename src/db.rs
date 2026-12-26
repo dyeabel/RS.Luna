@@ -25,6 +25,8 @@ use crate::{
 
 /// Delší text se zkrátí, na připomenutí stačí začátek.
 const MAX_LENGTH: usize = 1000;
+/// V historii má být odpověď celá.
+const MAX_SHOWN: usize = 40_000;
 /// Kolik událostí Luna vyjmenuje a kolik znaků z každé přečte.
 const LISTED: usize = 5;
 const SPOKEN: usize = 120;
@@ -129,6 +131,13 @@ impl Db {
              END;
              INSERT INTO words(words, rank) VALUES ('secure-delete', 1);",
         )?;
+        // Odpověď i s formátováním nebo cesta k obrázku, pro historii rozhovorů.
+        let known = db
+            .prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'shown'")?
+            .exists([])?;
+        if !known {
+            db.execute_batch("ALTER TABLE events ADD COLUMN shown TEXT")?;
+        }
         let db = Self {
             db: Arc::new(Mutex::new(db)),
             store,
@@ -168,14 +177,22 @@ impl Db {
     }
 
     pub(crate) fn record_at(&self, at: i64, kind: &str, text: &str) {
+        self.record_shown(at, kind, text, None);
+    }
+
+    /// `shown`: jak událost vypadala v okně, když se to od textu liší.
+    pub(crate) fn record_shown(&self, at: i64, kind: &str, text: &str, shown: Option<&str>) {
         let settings = self.store.get();
         if !settings.zaznam || settings.anonymni || text.trim().is_empty() {
             return;
         }
+        let long = text.trim().chars().count() > MAX_LENGTH;
+        let shown = shown.or(long.then_some(text.trim()));
+        let shown: Option<String> = shown.map(|s| s.chars().take(MAX_SHOWN).collect());
         let text: String = text.trim().chars().take(MAX_LENGTH).collect();
         let written = self.db.lock().unwrap().execute(
-            "INSERT INTO events(at, kind, text) VALUES (?1, ?2, ?3)",
-            params![at, kind, text],
+            "INSERT INTO events(at, kind, text, shown) VALUES (?1, ?2, ?3, ?4)",
+            params![at, kind, text, shown],
         );
         if let Err(e) = written {
             crate::problem!("záznam: {e}");
@@ -199,6 +216,30 @@ impl Db {
             }
         }
         Ok(Vec::new())
+    }
+
+    /// Čísla událostí, ve kterých zazněla všechna slova dotazu.
+    pub(crate) fn ids_with(&self, query: &str) -> Result<Vec<i64>> {
+        // Hledá se už během psaní, poslední slovo nemusí být celé.
+        let words: Vec<String> = query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(|w| format!("\"{w}\"*"))
+            .collect();
+        if words.is_empty() {
+            return Ok(Vec::new());
+        }
+        let db = self.db.lock().unwrap();
+        let mut select =
+            db.prepare_cached("SELECT rowid FROM words WHERE words MATCH ?1 ORDER BY rowid")?;
+        let rows = select.query_map([words.join(" AND ")], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub(crate) fn last_id(&self) -> Result<i64> {
+        let db = self.db.lock().unwrap();
+        let mut select = db.prepare_cached("SELECT coalesce(max(id), 0) FROM events")?;
+        Ok(select.query_row([], |r| r.get(0))?)
     }
 
     fn select(&self, matching: &str, from: i64, to: i64, limit: usize) -> Result<Vec<Entry>> {

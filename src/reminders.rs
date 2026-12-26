@@ -535,6 +535,11 @@ pub fn request(text: &str, last: Option<String>, now: Now) -> Option<Request> {
                 "o",
                 "to",
                 "ji",
+                // „Remind me to…“, „wake me up“
+                "that",
+                "about",
+                "up",
+                "please",
                 "",
             ]
             .contains(&w.as_str())

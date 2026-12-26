@@ -111,6 +111,21 @@ $env:LUNA_DATA = "data"; $env:LUNA_VETY = "<pracovni-slozka>/cestina-kontrola-pr
 cargo test --lib speech_is_understood -- --ignored --nocapture
 ```
 
+## Celé věty anglicky (26. 12. 2026)
+
+`anglicky-ladeni.tsv` (47) a `anglicky-kontrola.tsv` (25) hlídají, že anglická věta zůstane
+anglicky celou cestou: text připomínky, odpověď i zadání obrázku se do češtiny nepřekládá.
+
+| | předtím | teď |
+|---|---|---|
+| správně (72) | 62 | 70 |
+
+Předtím se nerozuměl čas v připomínkách, „shut down the computer at ten“ vypínalo hned a všechny
+odpovědi byly česky. Zbylé dvě věty dostane Claude („when the download finishes let me know“).
+
+Hlas: anglické věty namluvené hlasem F5 přepsal Hex slovo od slova. Přepínač jazyka u přepisu
+nic nemění, model si ho pozná sám.
+
 ## Přepis řeči (25. 12. 2026)
 
 54 vět z `prepis.tsv` namluvily tři umělé hlasy, k nahrávkám se přidala ozvěna pokoje a šum

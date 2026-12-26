@@ -197,6 +197,25 @@ impl Feed {
         }
     }
 
+    /// Poslední odpověď i s formátováním, když je to ta, která zazněla jako `plain`.
+    pub fn formatted(&self, plain: &str) -> Option<String> {
+        let inner = self.lock();
+        let last = inner.entries.iter().rev().find(|e| e.kind == Kind::Luna)?;
+        // Do historie smí jen totéž, co zaznělo. Soukromý text se místo toho zapisuje poznámkou
+        // a odpověď, kterou v okně něco rozdělilo, by nebyla celá.
+        let bare = |text: &str| text.split_whitespace().collect::<String>();
+        let whole = bare(&crate::markdown::plain(&last.text)) == bare(plain);
+        (last.formatted && whole).then(|| last.text.clone())
+    }
+
+    /// Ukáže dřívější rozhovor místo toho, co je v okně teď.
+    pub fn restore(&self, entries: Vec<Entry>) {
+        self.clear();
+        let mut inner = self.lock();
+        inner.count += entries.len();
+        inner.entries.extend(entries);
+    }
+
     /// Kus odpovědi, kterou model teprve píše. Celou ji nahradí [`Self::drop_draft`]
     /// a [`Self::reply`].
     pub fn draft(&self, piece: &str) {
@@ -236,6 +255,10 @@ impl Feed {
 
     pub fn entries(&self) -> Vec<Entry> {
         self.lock().entries.iter().cloned().collect()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lock().entries.is_empty()
     }
 
     pub fn clear(&self) {
@@ -307,6 +330,16 @@ mod tests {
 
     fn texts(feed: &Feed) -> Vec<String> {
         feed.entries().into_iter().map(|e| e.text).collect()
+    }
+
+    #[test]
+    fn only_what_was_said_keeps_its_formatting() {
+        let feed = Feed::default();
+        feed.reply("Stačí **dva kroky**:", true, false);
+        feed.reply("\n\n1. Otevřete složku.", true, true);
+        let said = "Stačí dva kroky: Otevřete složku. ";
+        assert!(feed.formatted(said).unwrap().contains("**dva kroky**"));
+        assert_eq!(feed.formatted("Přečetla jsem vám zprávu."), None);
     }
 
     #[test]

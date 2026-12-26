@@ -1,0 +1,47 @@
+what time is it	Say("Je 	what time is it
+what is the date today	Say("Dnes je	what is the date today
+what's the capital of Australia	odpoved	what's the capital of Australia
+explain briefly why the sky is blue	odpoved	explain briefly why the sky is blue
+who wrote Romeo and Juliet	odpoved	who wrote Romeo and Juliet
+how do I boil an egg	odpoved	how do I boil an egg
+thank you very much	odpoved	thank you very much
+good morning	odpoved|Today	good morning
+set a timer for ten minutes	seconds: 600,	set a timer for ten minutes
+set a timer for an hour and a half	seconds: 5400,	set a timer for an hour and a half
+how much time is left on the timer	TimerStatus|TimeLeft|Timer	how much time is left on the timer
+cancel the timer	CancelTimer|TimerCancel|Timers	cancel the timer
+remind me tomorrow at nine to call the dentist	call the dentist	remind me tomorrow at nine to call the dentist
+remind me on Friday at half past two to pick up the package	pick up the package	remind me on Friday at half past two to pick up the package
+wake me up at seven in the morning	Remind|Alarm	wake me up at seven in the morning
+add buy milk to my to-do list	AddTask("buy milk	add buy milk to my to-do list
+what are my tasks	SpeakTasks	what are my tasks
+make a note that the garage code has changed	Note("	make a note that the garage code has changed
+open the calculator	OpenApp("Calculator	open the calculator
+close Spotify please	CloseApp("Spotify	close Spotify please
+could you open Visual Studio Code for me	OpenApp("Visual Studio Code	could you open Visual Studio Code for me
+switch to Chrome	Google Chrome	switch to Chrome
+turn the volume up	Volume(Up)	turn the volume up
+it's too loud	Volume(Down)	it's too loud
+set the volume to forty percent	Volume(Set(40))	set the volume to forty percent
+mute the sound	Volume(Mute)	mute the sound
+play the next song	Media(Next)	play the next song
+pause the music	Media(PlayPause)	pause the music
+take a screenshot	Screenshot	take a screenshot
+lock the computer	Lock	lock the computer
+show me the desktop	Desktop	show me the desktop
+open my downloads folder	OpenFolder(	open my downloads folder
+how much free disk space do I have	Disks	how much free disk space do I have
+search the web for the best pancake recipe	WebSearch("best pancake recipe|WebSearch("the best pancake recipe	search the web for the best pancake recipe
+what is twelve times fifteen	180	what is twelve times fifteen
+will it rain tomorrow	tomorrow: true	will it rain tomorrow
+what's the weather like today	tomorrow: false	what's the weather like today
+don't close Spotify	claude|nic|odpoved|nech	don't close Spotify
+in five minutes shut down the computer	claude	in five minutes shut down the computer
+turn off the music and open Word	claude|All(	turn off the music and open Word
+delete all my files	claude	delete all my files
+restart the computer	Restart	restart the computer
+what do I have in my calendar tomorrow	Kalendar|claude|kalend	what do I have in my calendar tomorrow
+what is the exchange rate of the dollar today	claude	what is the exchange rate of the dollar today
+send a message to Peter	claude	send a message to Peter
+uninstall Blender	Uninstall("Blender|Uninstall("blender	uninstall Blender
+remember that I drink coffee without sugar	Remember|coffee without sugar	remember that I drink coffee without sugar

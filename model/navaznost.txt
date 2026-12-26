@@ -11,7 +11,7 @@ Pravidla:
 - „Ještě jednou“ a „znovu“ znamená předchozí povel ve stejném znění.
 - „Ten první“ a „ten druhý“ jsou v pořadí, v jakém je Luna vyjmenovala.
 - Nový povel nebo nová otázka na něco jiného nenavazuje, i když rozhovor byl o něčem jiném. Poděkování, pozdrav a povzdech také ne.
-- Text je přepis řeči. Slovo, které v češtině neexistuje, nahraď podobně znějícím, které dává smysl.
+- Text je přepis řeči. Slovo, které v češtině ani v angličtině neexistuje, nahraď podobně znějícím, které dává smysl. Anglická slova a názvy nech anglicky.
 
 Příklady:
 Uživatel: jaké bude zítra počasí v Liberci

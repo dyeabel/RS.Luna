@@ -41,6 +41,7 @@ use crate::{
     games::{Games, Reply},
     guard,
     hex::{Hex, Voice, listen},
+    history,
     hud::{Hud, State},
     input::PushToTalk,
     keys::parse_key,
@@ -81,6 +82,8 @@ pub enum Input {
     /// Povel, odpověď nebo „ticho“ z telefonu.
     Phone(Line, Order),
     NewConversation,
+    /// Navázat na rozhovor z historie.
+    Resume(history::Talk),
     /// Souhlas s akcí, o kterou žádá Claude Desktop.
     Desktop(crate::desktop::Asking),
     Anonymous(bool),
@@ -384,6 +387,10 @@ impl Assistant {
                         self.switch_to(None).await;
                         self.new_conversation().await;
                     }
+                    Some(Input::Resume(talk)) => {
+                        self.switch_to(None).await;
+                        self.reopen(&talk).await;
+                    }
                     Some(Input::Desktop(asking)) => self.ask_for_desktop(asking).await,
                     Some(Input::Anonymous(on)) => {
                         self.switch_to(None).await;
@@ -499,6 +506,10 @@ impl Assistant {
                         });
                     }
                     Event::Picture { what, png, path } => {
+                        let at = Now::local().stamp();
+                        self.tools
+                            .db
+                            .record_shown(at, history::PICTURE, &what, path.as_deref());
                         self.feed.picture(&what, &png, path);
                         if let Some(phone) = &self.phone {
                             phone.picture(&what, &png);
@@ -850,7 +861,32 @@ impl Assistant {
     async fn new_conversation(&mut self) {
         self.make_way().await;
         self.forget_conversation().await;
+        history::begin(&self.tools.db, None);
         self.finish("Začínáme znovu.");
+    }
+
+    /// Vrátí se ke staršímu rozhovoru: ukáže ho a další věta na něj navazuje.
+    async fn reopen(&mut self, talk: &history::Talk) {
+        self.make_way().await;
+        let entries = match history::read(&self.tools.db, talk) {
+            Ok(entries) => entries,
+            Err(e) => return self.fail(&format!("rozhovor nejde otevřít: {e:#}")),
+        };
+        self.forget_conversation().await;
+        self.history = history::exchanges(&entries, HISTORY)
+            .into_iter()
+            .map(|(question, answer)| Exchange {
+                question,
+                answer,
+                told_claude: false,
+                private: false,
+            })
+            .collect();
+        self.last_exchange = Instant::now();
+        self.feed.restore(entries);
+        history::begin(&self.tools.db, Some(talk));
+        self.hud
+            .set(State::Done, &format!("Pokračujeme: {}", talk.name));
     }
 
     async fn forget_conversation(&mut self) {

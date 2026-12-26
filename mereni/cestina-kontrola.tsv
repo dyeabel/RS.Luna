@@ -36,7 +36,7 @@ jaká je dneska venku teplota	jaká je dneska venku teplota	Weather { city: None
 	what's the date today	Dnes je
 co znamená slovo dedlajn	co znamená slovo deadline	odpoved
 jak funguje dokr kontejner	jak funguje Docker kontejner	odpoved
-bukni mi míting s Petrem na zítra	bookni mi meeting s Petrem na zítra	claude|Remind {
+bukni mi míting s Petrem na zítra	bookni mi meeting s Petrem na zítra	claude|Remind {|Calendar(Add
 kolik zbejvá na tajmru	kolik zbejvá na timeru	TimerStatus
 kencelni ten tajmr	cancelni ten timer	CancelTimers
 jakej mám procák a grafiku	jakej mám procák a grafiku	Hardware

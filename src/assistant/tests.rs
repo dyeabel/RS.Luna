@@ -1615,6 +1615,44 @@ async fn question_from_the_claude_app_does_not_repeat_the_last_answer() {
     s.end().await;
 }
 
+/// Odpověď se do historie uloží i s formátováním a po návratu na ni jde navázat.
+#[tokio::test]
+async fn older_talk_can_be_continued() {
+    let s = start("historie-navazani");
+    let formatted = "Stačí **dva kroky**:\n\n1. Otevřete složku.\n2. Spusťte `git pull`.";
+    s.api.push_message_stream(BetaMessage::mock(formatted));
+    s.say("jak si vezmu změny z gitu");
+    let kept = || crate::history::talks(&s.tools.db, "").unwrap();
+    for _ in 0..200 {
+        let done = kept().first().map(|t| t.parts[0].1);
+        if done.is_some_and(|last| last > 2) && s.hud.state() == State::Done {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let first = kept().remove(0);
+    let shown = crate::history::read(&s.tools.db, &first).unwrap();
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert!(shown[1].text.contains("**dva kroky**") && shown[1].by_claude);
+
+    let _ = s.input.send(Input::NewConversation);
+    s.wait_for_text("Začínáme znovu").await;
+    let _ = s.input.send(Input::Resume(first.clone()));
+    s.wait_for_text("Pokračujeme").await;
+    assert_eq!(s.feed.entries().len(), 2);
+    s.api
+        .push_message_stream(BetaMessage::mock("Ten nic nepřepíše."));
+    s.say("Zeptej se Clauda, jestli je to bezpečné");
+    s.wait_for_text("nepřepíše").await;
+    let sent = format!("{:?}", s.api.requests().last().unwrap());
+    assert!(sent.contains("dva kroky"), "{sent}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let now = kept();
+    assert_eq!((now.len(), now[0].id(), now[0].said), (1, first.id(), 2));
+    s.end().await;
+}
+
 #[tokio::test]
 async fn follow_up_on_private_code_stays_private() {
     let secret = "Tajne tak.\n\n```rust\nfn tajna_funkce() {}\n```";

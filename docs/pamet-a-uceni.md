@@ -19,6 +19,7 @@ Obojí je v místní databázi SQLite `data/jarvis.db` s fulltextovým hledání
   nejbližší věty a místní model z nich vyřadí ty, které s tím nesouvisejí. Trvá to asi dvě
   sekundy. Totéž používá Claude, když v záznamu nebo v paměti hledá a podle slov najde málo.
   Otisky vět leží v téže zašifrované databázi a s větou se smažou.
+- Ze záznamu se skládají i [dřívější rozhovory](pouzivani.md#okno-luny) v okně Luny.
 - Záznam starší než rok se při spuštění smaže (`zaznam_dni`). Vypnete ho
   v nastavení, celý ho smaže „smaž záznam“.
 

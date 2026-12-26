@@ -773,6 +773,7 @@ fn assistant(args: Assist) -> Result<()> {
         voice,
     };
     let feed = luna::feed::shared();
+    luna::history::show_last(&tools.db, &feed);
     #[cfg(windows)]
     let window = Window::new(Parts {
         store: store.clone(),

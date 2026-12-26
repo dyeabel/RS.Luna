@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     drawing::{Change, Drawn, Progress, Prompt},
-    encyclopedia, misheard,
+    encyclopedia, english, misheard,
     router::UNSURE,
 };
 
@@ -137,6 +137,8 @@ pub(super) async fn decide(
     let said = text;
     let czech = crate::mixed::to_czech(said);
     let text = czech.as_deref().unwrap_or(said);
+    // Anglickou větu dostane model, jak zazněla. Pevná pravidla a pojistky čtou obě podoby.
+    let heard = crate::mixed::for_model(said);
     if guard::is_refusal(text) {
         let nothing = Local::Say("Dobře, nechám to být.".into());
         return Ok(vec![Event::Local(nothing)]);
@@ -217,12 +219,16 @@ pub(super) async fn decide(
         Some(Known::AskClaude) => return Err("minule jsem se v tom spletla"),
         None => {}
     }
-    let mut verdict = router.decide(text, talk).await;
+    // Směs dostane model česky, a tam by se anglický zápor nebo odklad už nepoznal.
+    if heard != said && english::is_risky(said) && !guard::is_question(said) {
+        return Err("složitější povel");
+    }
+    let mut verdict = router.decide(&heard, talk).await;
     if let Verdict::Special(kind) = &verdict {
-        if let Some(done) = special(router, tools, text, kind.clone(), talk, events).await {
+        if let Some(done) = special(router, tools, &heard, kind.clone(), talk, events).await {
             return done;
         }
-        verdict = router.decide_without_tools(text, talk).await;
+        verdict = router.decide_without_tools(&heard, talk).await;
     }
     if matches!(verdict, Verdict::Answer(_) | Verdict::Claude(UNSURE))
         && let Some(checked) = by_encyclopedia(router, tools, text).await
@@ -244,8 +250,8 @@ pub(super) async fn decide(
             Some(local) => Ok(vec![Event::Local(local)]),
             // „Chtěl bych tapetu s horami“ se modelu plete s názvem aplikace.
             None => {
-                let kind = router.kind(text).await;
-                let done = special(router, tools, text, kind, talk, events).await;
+                let kind = router.kind(&heard).await;
+                let done = special(router, tools, &heard, kind, talk, events).await;
                 done.unwrap_or(Err("aplikaci v nabídce Start nevidím"))
             }
         },
@@ -267,7 +273,11 @@ pub(crate) async fn by_encyclopedia(
     text: &str,
 ) -> Option<Option<(String, String)>> {
     let store = tools.db.store();
-    if !store.get().wikipedie || store.is_anonymous() || !encyclopedia::is_factual(text) {
+    if !store.get().wikipedie
+        || store.is_anonymous()
+        || english::is_english(text)
+        || !encyclopedia::is_factual(text)
+    {
         return None;
     }
     let topic = router.article(text).await?;

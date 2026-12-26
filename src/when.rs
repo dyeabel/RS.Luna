@@ -247,6 +247,8 @@ pub struct Details {
 }
 
 pub fn details(text: &str, now: Now, alarm: bool) -> Details {
+    let timed = crate::english::time(text);
+    let text = timed.as_ref().map_or(text, |t| &t.text);
     let words: Vec<&str> = text.split_whitespace().collect();
     let (mut tokens, mut word) = (Vec::new(), Vec::new());
     for (i, w) in words.iter().enumerate() {

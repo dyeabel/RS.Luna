@@ -33,7 +33,7 @@ async fn path(router: &Router, tools: &Arc<Tools>, text: &str) -> String {
         return format!("pevně {}", shown(&local));
     }
     let czech = crate::mixed::to_czech(text);
-    let text = czech.as_deref().unwrap_or(text);
+    let (said, text) = (text, czech.as_deref().unwrap_or(text));
     if sight::inside(text).is_some() || sight::wanted(text).is_some() {
         return "pohled".into();
     }
@@ -44,7 +44,7 @@ async fn path(router: &Router, tools: &Arc<Tools>, text: &str) -> String {
         return "krok".into();
     }
     let events = mpsc::unbounded_channel().0;
-    match decide(router, tools, text, &Talk::default(), &events).await {
+    match decide(router, tools, said, &Talk::default(), &events).await {
         Err(why) => format!("claude: {why}"),
         Ok(events) => match events.first() {
             Some(Event::Local(local)) => shown(local),

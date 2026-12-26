@@ -143,7 +143,14 @@ impl Supertonic {
     }
 
     /// Vrátí WAV. `voice` je název souboru ve `voice_styles`, třeba `M5`.
-    pub fn synthesize(&mut self, text: &str, voice: &str, speed: f32) -> Result<Vec<u8>> {
+    /// `language`: značka jazyka, kterým se text čte, „cs“ nebo „en“.
+    pub fn synthesize(
+        &mut self,
+        text: &str,
+        language: &str,
+        voice: &str,
+        speed: f32,
+    ) -> Result<Vec<u8>> {
         if !self.styles.contains_key(voice) {
             let path = self.dir.join("voice_styles").join(format!("{voice}.json"));
             self.styles.insert(voice.into(), json(&path)?);
@@ -151,14 +158,14 @@ impl Supertonic {
         let rate = self.config.ae.sample_rate;
         let mut samples = Vec::new();
         for part in split(text) {
-            samples.extend(self.infer(&part, voice, speed)?);
+            samples.extend(self.infer(&part, language, voice, speed)?);
             samples.extend(std::iter::repeat_n(0.0, rate / 5));
         }
         Ok(wav(&samples, rate as u32))
     }
 
-    fn infer(&mut self, text: &str, voice: &str, speed: f32) -> Result<Vec<f32>> {
-        let ids: Vec<i64> = format!("<cs>{text}</cs>")
+    fn infer(&mut self, text: &str, language: &str, voice: &str, speed: f32) -> Result<Vec<f32>> {
+        let ids: Vec<i64> = format!("<{language}>{text}</{language}>")
             .nfkd()
             .filter_map(|c| self.index.get(c as usize).copied())
             .filter(|id| *id >= 0)

@@ -1,0 +1,25 @@
+tell me the time	Say("Je 	tell me the time
+how many planets are there	odpoved	how many planets are there
+what does the word serendipity mean	odpoved	what does the word serendipity mean
+who painted the Mona Lisa	odpoved	who painted the Mona Lisa
+start a twenty five minute timer	seconds: 1500,	start a twenty five minute timer
+remind me in half an hour to check the oven	check the oven	remind me in half an hour to check the oven
+remind me every Monday at eight to water the plants	water the plants	remind me every Monday at eight to water the plants
+put call the bank on my task list	AddTask("call the bank|AddTask("Call the bank	put call the bank on my task list
+launch Discord	OpenApp("Discord	launch Discord
+can you close the browser Brave	CloseApp("Brave	can you close the browser Brave
+make it quieter	Volume(Down)	make it quieter
+turn the sound back on	Volume(Unmute)	turn the sound back on
+go back to the previous track	Media(Previous)	go back to the previous track
+minimize this window	Minimized	minimize this window
+which apps are open	Windows	which apps are open
+open the pictures folder	OpenFolder(	open the pictures folder
+google how to tie a tie	WebSearch("how to tie a tie	google how to tie a tie
+what is fifteen percent of two hundred	30	what is fifteen percent of two hundred
+do I need an umbrella	Weather	do I need an umbrella
+never restart the computer	claude|nic|odpoved|nech	never restart the computer
+when the download finishes let me know	Watch|Hlid|Until	when the download finishes let me know
+shut down the computer at ten	claude	shut down the computer at ten
+who won the match yesterday	claude	who won the match yesterday
+close all windows	claude	close all windows
+I'm leaving the computer	Lock	I'm leaving the computer

@@ -1,0 +1,863 @@
+//! Anglické věty. Berou se tak, jak zazněly: model dostane anglickou větu, anglicky odpoví
+//! a do češtiny se nic nepřevádí. Česky se čtou jen časy a pojistky, protože ty mají pevná
+//! pravidla, a jejich převod uživatel nikde neuvidí.
+
+/// Přidává se k pokynům modelu, když uživatel mluví anglicky.
+pub const ORDER: &str = "Uživatel teď mluví anglicky. Odpověz přirozenou angličtinou, nic \
+     nepřekládej do češtiny. Ostatní pravidla platí dál.";
+
+/// Slova, která čeština nemá a bez kterých se anglická věta obejde málokdy.
+const ENGLISH: &[&str] = &[
+    "the",
+    "is",
+    "are",
+    "was",
+    "were",
+    "am",
+    "be",
+    "been",
+    "what",
+    "what's",
+    "who",
+    "who's",
+    "where",
+    "when",
+    "why",
+    "how",
+    "which",
+    "whose",
+    "my",
+    "your",
+    "his",
+    "her",
+    "our",
+    "their",
+    "i'm",
+    "i'll",
+    "i'd",
+    "i've",
+    "it's",
+    "that's",
+    "there's",
+    "let's",
+    "you",
+    "he",
+    "she",
+    "we",
+    "they",
+    "this",
+    "that",
+    "these",
+    "those",
+    "there",
+    "of",
+    "for",
+    "with",
+    "from",
+    "about",
+    "into",
+    "and",
+    "or",
+    "but",
+    "not",
+    "don't",
+    "dont",
+    "doesn't",
+    "didn't",
+    "can't",
+    "won't",
+    "never",
+    "please",
+    "could",
+    "would",
+    "should",
+    "will",
+    "can",
+    "did",
+    "does",
+    "have",
+    "has",
+    "had",
+    "in",
+    "at",
+    "an",
+    "it",
+    "me",
+    "thank",
+    "thanks",
+    "hello",
+    "good",
+    "morning",
+    "tomorrow",
+    "today",
+    "yesterday",
+    "tonight",
+    "every",
+    "all",
+    "some",
+    "any",
+    "much",
+    "many",
+    "more",
+    "tell",
+    "remind",
+    "want",
+    "need",
+    "like",
+    "make",
+    "give",
+    "show",
+    "draw",
+    "paint",
+    "add",
+    "take",
+    "set",
+    "turn",
+    "too",
+    "very",
+    "back",
+    "next",
+    "previous",
+];
+
+/// Z anglických slov tahle v české větě nic neznamenají: buď jsou i česká, nebo je Češi
+/// do vět míchají.
+const SHARED: &[&str] = &[
+    "in", "me", "set", "next", "previous", "like", "show", "back", "add", "can", "all",
+];
+
+/// Krátká česká slova bez háčků. Jediné stačí, aby věta byla česká.
+const CZECH: &[&str] = &[
+    "na", "je", "jsou", "co", "jak", "mi", "se", "si", "ze", "ve", "v", "z", "s", "k", "u", "od",
+    "po", "za", "pod", "nad", "pri", "mam", "mas", "ma", "chci", "jsem", "jsi", "kdo", "kde",
+    "kdy", "kolik", "proc", "tak", "ale", "nebo", "uz", "tu", "tenhle", "tohle", "toho", "prosim",
+    "dej", "udelej", "pust", "vypni", "zapni", "otevri", "zavri", "najdi", "ukaz", "napis",
+    "pridej", "nakresli", "zitra", "dnes", "ho", "ji", "mu", "slovo", "znamena", "prelozit",
+    "rekne", "anglicky", "cesky", "luno",
+];
+
+fn words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .replace('’', "'")
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .map(|w| w.trim_matches('\'').to_string())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Mluví uživatel anglicky? „Close Spotify“ říkají i Češi, celá anglická věta to není.
+pub fn is_english(text: &str) -> bool {
+    let words = words(text);
+    if is_czech_among(&words) {
+        return false;
+    }
+    let known = words.iter().filter(|w| ENGLISH.contains(&w.as_str()));
+    let own = known.clone().any(|w| !SHARED.contains(&w.as_str()));
+    // V dlouhé větě by jediné anglické slovo mohlo být z názvu.
+    own && known.count() * 6 >= words.len()
+}
+
+/// Je to anglický popis i bez spojek, třeba „red fox“? Rozhoduje kontrola pravopisu.
+pub fn is_plain(what: &str) -> bool {
+    let words = words(what);
+    !words.is_empty()
+        && !is_czech_among(&words)
+        && words
+            .iter()
+            .all(|w| w.is_ascii() && crate::spelling::is_known_in_english(w))
+        // „Pile“ i „on“ zná i čeština, jedno slovo jen anglické rozhodne.
+        && words.iter().any(|w| crate::spelling::is_only_english(w))
+}
+
+/// Je na větě vidět čeština? Pro hlas, který větu bez poznávacích znamení čte jako tu předchozí.
+pub fn is_czech(text: &str) -> bool {
+    is_czech_among(&words(text))
+}
+
+fn is_czech_among(words: &[String]) -> bool {
+    words
+        .iter()
+        .any(|w| w.chars().any(|c| "ěščřžýáíéúůňťď".contains(c)) || CZECH.contains(&w.as_str()))
+}
+
+/// Anglická slovesa povelů, základní tvar.
+const VERBS: &[&str] = &[
+    "open",
+    "close",
+    "quit",
+    "start",
+    "launch",
+    "stop",
+    "play",
+    "pause",
+    "mute",
+    "unmute",
+    "turn",
+    "set",
+    "put",
+    "lock",
+    "shut",
+    "restart",
+    "reboot",
+    "delete",
+    "remove",
+    "uninstall",
+    "switch",
+    "minimize",
+    "maximize",
+    "click",
+    "scroll",
+    "send",
+    "write",
+    "type",
+    "cancel",
+    "skip",
+    "hide",
+    "show",
+    "kill",
+    "run",
+    "install",
+    "move",
+    "copy",
+    "rename",
+    "make",
+    "take",
+    "add",
+    "search",
+    "find",
+    "create",
+    "download",
+    "call",
+    "tell",
+    "remind",
+    "wake",
+    "let",
+    "notify",
+    "draw",
+];
+/// S těmihle je odklad v pořádku, právě kvůli němu se říkají.
+const LATER: &[&str] = &[
+    "remind", "wake", "tell", "let", "notify", "set", "start", "call", "add",
+];
+
+/// Zápor, odklad, podmínka nebo víc povelů, které malý model přehlédne.
+pub fn is_risky(text: &str) -> bool {
+    let words = words(text);
+    let is = |i: usize, any: &[&str]| words.get(i).is_some_and(|w| any.contains(&w.as_str()));
+    let ordered = |range: &[String]| range.iter().any(|w| VERBS.contains(&w.as_str()));
+    // „Remind me to buy milk and call mum“: za prvním slovesem je obsah, ne další povely.
+    let first = words.iter().position(|w| VERBS.contains(&w.as_str()));
+    let content = first.filter(|&i| is(i, &["remind", "add", "write", "type", "send"]));
+    let words = &words[..content.map_or(words.len(), |i| i + 1)];
+    let is = |i: usize, any: &[&str]| words.get(i).is_some_and(|w| any.contains(&w.as_str()));
+    if !ordered(words) {
+        return false;
+    }
+    let negative = (0..words.len())
+        .any(|i| is(i, &["don't", "dont", "never"]) || is(i, &["do"]) && is(i + 1, &["not"]));
+    let joined = (1..words.len())
+        .any(|i| is(i, &["and", "then"]) && ordered(&words[..i]) && is(i + 1, VERBS));
+    // Co má počkat, nesmí se stát hned: „in five minutes shut down the computer“.
+    let first = words.iter().find(|w| VERBS.contains(&w.as_str()));
+    let later = first.is_some_and(|w| LATER.contains(&w.as_str()));
+    let delayed = !later && time(text).is_some_and(|t| t.waits);
+    let conditional = !later
+        && (0..words.len()).any(|i| is(i, &["when", "if", "until", "once", "unless", "after"]));
+    negative || joined || delayed || conditional
+}
+
+/// „Don't close Spotify“: stačí nic neudělat.
+pub fn is_refusal(text: &str) -> bool {
+    let words = words(text);
+    let rest = match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["don't" | "dont" | "never", ..] => &words[1..],
+        ["please", "don't" | "dont", ..] | ["do", "not", ..] => &words[2..],
+        _ => return false,
+    };
+    rest.len() <= 5
+        && rest.first().is_some_and(|w| VERBS.contains(&w.as_str()))
+        && rest.iter().filter(|w| VERBS.contains(&w.as_str())).count() == 1
+}
+
+pub fn is_question(text: &str) -> bool {
+    const ASKS: &[&str] = &[
+        "what", "what's", "who", "who's", "where", "why", "how", "which", "whose", "is", "are",
+        "was", "were", "does", "did", "will", "should",
+    ];
+    let words = words(text);
+    let first = words.first().map_or("", String::as_str);
+    is_english(text)
+        && (ASKS.contains(&first)
+            // „When did the war end“ se ptá, „when it ends, close it“ ne.
+            || matches!(first, "when" | "do")
+                && words
+                    .get(1)
+                    .is_some_and(|w| ["is", "are", "was", "were", "did", "does", "do", "will", "i", "we", "you"].contains(&w.as_str())))
+}
+
+/// Věta s českým časem a jestli kvůli němu má něco počkat.
+pub struct Timed {
+    pub text: String,
+    pub waits: bool,
+}
+
+const DAYS: [(&str, &str, &str); 7] = [
+    ("monday", "v pondělí", "každé pondělí"),
+    ("tuesday", "v úterý", "každé úterý"),
+    ("wednesday", "ve středu", "každou středu"),
+    ("thursday", "ve čtvrtek", "každý čtvrtek"),
+    ("friday", "v pátek", "každý pátek"),
+    ("saturday", "v sobotu", "každou sobotu"),
+    ("sunday", "v neděli", "každou neděli"),
+];
+const MONTHS: [(&str, &str); 12] = [
+    ("january", "ledna"),
+    ("february", "února"),
+    ("march", "března"),
+    ("april", "dubna"),
+    ("may", "května"),
+    ("june", "června"),
+    ("july", "července"),
+    ("august", "srpna"),
+    ("september", "září"),
+    ("october", "října"),
+    ("november", "listopadu"),
+    ("december", "prosince"),
+];
+const ONES: [&str; 20] = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+];
+const TENS: [&str; 5] = ["twenty", "thirty", "forty", "fifty", "sixty"];
+const ORDINALS: [&str; 31] = [
+    "first",
+    "second",
+    "third",
+    "fourth",
+    "fifth",
+    "sixth",
+    "seventh",
+    "eighth",
+    "ninth",
+    "tenth",
+    "eleventh",
+    "twelfth",
+    "thirteenth",
+    "fourteenth",
+    "fifteenth",
+    "sixteenth",
+    "seventeenth",
+    "eighteenth",
+    "nineteenth",
+    "twentieth",
+    "twenty-first",
+    "twenty-second",
+    "twenty-third",
+    "twenty-fourth",
+    "twenty-fifth",
+    "twenty-sixth",
+    "twenty-seventh",
+    "twenty-eighth",
+    "twenty-ninth",
+    "thirtieth",
+    "thirty-first",
+];
+
+struct Reader {
+    /// Slova malými písmeny a bez interpunkce.
+    plain: Vec<String>,
+}
+
+impl Reader {
+    fn at(&self, i: usize) -> &str {
+        self.plain.get(i).map_or("", String::as_str)
+    }
+
+    /// Číslo a kolik slov zabralo: „25“, „twenty five“, „twenty-five“.
+    fn number(&self, i: usize) -> Option<(u32, usize)> {
+        let word = self.at(i);
+        if let Ok(n) = word.parse() {
+            return Some((n, 1));
+        }
+        if let Some(n) = ONES.iter().position(|o| *o == word) {
+            return Some((n as u32, 1));
+        }
+        let (tens, rest) = word.split_once('-').unwrap_or((word, ""));
+        let tens = (TENS.iter().position(|t| *t == tens)? as u32 + 2) * 10;
+        let unit = |w: &str| {
+            ONES[1..10]
+                .iter()
+                .position(|o| *o == w)
+                .map(|n| n as u32 + 1)
+        };
+        Some(match (unit(rest), unit(self.at(i + 1))) {
+            (Some(unit), _) => (tens + unit, 1),
+            (None, Some(unit)) if rest.is_empty() => (tens + unit, 2),
+            _ => (tens, 1),
+        })
+    }
+
+    /// „24th“, „the 24th of“, „twenty fourth“
+    fn ordinal(&self, i: usize) -> Option<(u32, usize)> {
+        let word = self.at(i);
+        let two = format!("{word}-{}", self.at(i + 1));
+        let spoken = |w: &str| ORDINALS.iter().position(|o| *o == w).map(|n| n as u32 + 1);
+        if let Some(n) = spoken(&two) {
+            return Some((n, 2));
+        }
+        let written = ["st", "nd", "rd", "th"]
+            .iter()
+            .find_map(|end| word.strip_suffix(end)?.parse().ok());
+        written.or_else(|| spoken(word)).map(|n| (n, 1))
+    }
+
+    fn month(&self, i: usize) -> Option<&'static str> {
+        MONTHS
+            .iter()
+            .find(|(m, _)| *m == self.at(i))
+            .map(|(_, czech)| *czech)
+    }
+
+    /// Hodina za „at“: česky a kolik slov zabrala.
+    fn clock(&self, i: usize) -> Option<(String, usize)> {
+        match self.at(i) {
+            "noon" => return Some(("v poledne".into(), 1)),
+            "midnight" => return Some(("o půlnoci".into(), 1)),
+            _ => {}
+        }
+        let half = |hour: u32, minute: u32, len: usize| {
+            let (pm, extra) = match (self.at(i + len), self.at(i + len + 1)) {
+                ("am" | "a.m", _) => (Some(false), 1),
+                ("pm" | "p.m", _) => (Some(true), 1),
+                ("a", "m") => (Some(false), 2),
+                ("p", "m") => (Some(true), 2),
+                ("o'clock", _) => (None, 1),
+                _ => (None, 0),
+            };
+            if hour > 24 || minute > 59 {
+                return None;
+            }
+            // Bez „am“ a „pm“ si nejbližší takovou hodinu vybere české čtení času.
+            let hour = match pm {
+                Some(true) if hour < 12 => hour + 12,
+                Some(false) if hour == 12 => 0,
+                _ => hour,
+            };
+            let said = match pm {
+                Some(false) => format!("v {hour}:{minute:02} ráno"),
+                _ => format!("v {hour}:{minute:02}"),
+            };
+            Some((said, len + extra))
+        };
+        // „half past two“, „quarter to three“, „ten past six“
+        let start = i + usize::from(self.at(i) == "a");
+        let part = match self.at(start) {
+            "half" => Some((30, 1)),
+            "quarter" => Some((15, 1)),
+            _ => self.number(start),
+        };
+        if let Some((minutes, len)) = part
+            && let way @ ("past" | "to") = self.at(start + len)
+            && let Some((hour @ 1..=12, n)) = self.number(start + len + 1)
+        {
+            let len = start - i + len + 1 + n;
+            return match way {
+                "past" => half(hour, minutes, len),
+                _ => half(if hour == 1 { 12 } else { hour - 1 }, 60 - minutes, len),
+            };
+        }
+        // „7:30pm“ i „7pm“
+        let word = self.at(i);
+        let (digits, glued) = ["am", "pm"]
+            .iter()
+            .find_map(|end| word.strip_suffix(end).map(|d| (d, *end)))
+            .unwrap_or((word, ""));
+        if let Some((h, m)) = digits.split_once(':').or(digits.split_once('.'))
+            && let (Ok(h), Ok(m)) = (h.parse::<u32>(), m.parse::<u32>())
+            && h <= 24
+        {
+            let h = if glued == "pm" && h < 12 { h + 12 } else { h };
+            return half(h, m, 1);
+        }
+        if let ("am" | "pm", Ok(h)) = (glued, digits.parse::<u32>()) {
+            let h = if glued == "pm" && h < 12 { h + 12 } else { h };
+            return half(h, 0, 1);
+        }
+        let (hour, len) = self.number(i)?;
+        match self.number(i + len) {
+            Some((minute @ 10..=59, n)) => half(hour, minute, len + n),
+            _ => half(hour, 0, len),
+        }
+    }
+
+    /// Doba za „in“: „half an hour“, „twenty minutes“, „an hour and a half“
+    fn span(&self, i: usize) -> Option<(String, usize)> {
+        let unit = |w: &str| {
+            Some(match w.trim_end_matches('s') {
+                "second" => "sekund",
+                "minute" => "minut",
+                "hour" => "hodin",
+                "day" => "dní",
+                "week" => "týdnů",
+                "month" => "měsíců",
+                _ => return None,
+            })
+        };
+        let hour = |i: usize| (self.at(i) == "hour").then_some(());
+        match (self.at(i), self.at(i + 1), self.at(i + 2)) {
+            ("half", "an", _) => return hour(i + 2).map(|()| ("za půl hodiny".into(), 3)),
+            ("a", "quarter", "of") => {
+                return hour(i + 4).map(|()| ("za čtvrt hodiny".into(), 5));
+            }
+            ("three", "quarters", "of") => {
+                return hour(i + 4).map(|()| ("za tři čtvrtě hodiny".into(), 5));
+            }
+            _ => {}
+        }
+        let (n, len) = match self.at(i) {
+            "a" | "an" => (1, 1),
+            "a-couple-of" => (2, 1),
+            _ => self.number(i)?,
+        };
+        let name = unit(self.at(i + len))?;
+        let end = i + len + 1;
+        if name == "hodin"
+            && (self.at(end), self.at(end + 1), self.at(end + 2)) == ("and", "a", "half")
+        {
+            return Some((format!("za {} minut", n * 60 + 30), len + 4));
+        }
+        Some((format!("za {n} {name}"), len + 1))
+    }
+}
+
+/// Přepíše anglický čas ve větě na český, ostatních slov se nedotkne. `None`: žádný v ní není.
+pub fn time(text: &str) -> Option<Timed> {
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    let read = Reader {
+        plain: raw
+            .iter()
+            .map(|w| {
+                w.trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_lowercase()
+                    .replace('’', "'")
+            })
+            .collect(),
+    };
+    let day = |i: usize| {
+        DAYS.iter()
+            .find(|(d, ..)| *d == read.at(i).trim_end_matches('s'))
+    };
+    let part = |w: &str| {
+        Some(match w {
+            "morning" => "ráno",
+            "afternoon" => "odpoledne",
+            "evening" => "večer",
+            "night" => "večer",
+            _ => return None,
+        })
+    };
+    let mut out: Vec<String> = Vec::new();
+    let mut waits = false;
+    let mut i = 0;
+    while i < raw.len() {
+        let (word, next) = (read.at(i), read.at(i + 1));
+        // Česky, kolik slov to nahradí, a jestli to znamená počkat.
+        let found: Option<(String, usize, bool)> = match word {
+            "in" if next == "the" => part(read.at(i + 2)).map(|p| (p.into(), 3, true)),
+            "in" if part(next).is_some() => part(next).map(|p| (p.into(), 2, true)),
+            "in" => read.span(i + 1).map(|(t, n)| (t, n + 1, true)),
+            "at" if next == "night" => Some(("večer".into(), 2, true)),
+            "at" | "by" => read.clock(i + 1).map(|(t, n)| (t, n + 1, true)),
+            "tomorrow" => Some(("zítra".into(), 1, true)),
+            "today" => Some(("dnes".into(), 1, false)),
+            "tonight" => Some(("dnes večer".into(), 1, true)),
+            "the" if (next, read.at(i + 2), read.at(i + 3)) == ("day", "after", "tomorrow") => {
+                Some(("pozítří".into(), 4, true))
+            }
+            // „tomorrow morning“, „on Friday evening“
+            _ if part(word).is_some()
+                && i > 0
+                && (["tomorrow", "this"].contains(&read.at(i - 1)) || day(i - 1).is_some()) =>
+            {
+                part(word).map(|p| (p.into(), 1, true))
+            }
+            "this" if part(next).is_some() => Some(("dnes".into(), 1, true)),
+            "on" if day(i + 1).is_some() => day(i + 1).map(|d| (d.1.into(), 2, true)),
+            "next" if day(i + 1).is_some() => day(i + 1).map(|d| {
+                (
+                    format!("příští {}", d.1.split_once(' ').unwrap().1),
+                    2,
+                    true,
+                )
+            }),
+            "every" => match next {
+                "day" => Some(("každý den".into(), 2, true)),
+                "weekday" => Some(("každý všední den".into(), 2, true)),
+                "morning" | "afternoon" | "evening" | "night" => {
+                    part(next).map(|p| (format!("každý den {p}"), 2, true))
+                }
+                _ => day(i + 1).map(|d| (d.2.into(), 2, true)),
+            },
+            // „on December 24th“, „on the 24th of December“
+            "on" => {
+                let the = usize::from(next == "the");
+                let from = i + 1 + the;
+                if let (Some(month), Some((n, len))) = (
+                    read.month(from),
+                    read.ordinal(from + 1).or_else(|| read.number(from + 1)),
+                ) {
+                    Some((format!("{n}. {month}"), 2 + the + len, true))
+                } else if let Some((n, len)) = read.ordinal(from) {
+                    let of = usize::from(read.at(from + len) == "of");
+                    read.month(from + len + of)
+                        .map(|m| (format!("{n}. {m}"), 2 + the + len + of, true))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        match found {
+            Some((czech, taken, later)) => {
+                out.push(czech);
+                waits |= later;
+                i += taken;
+            }
+            None => {
+                out.push(raw[i].into());
+                i += 1;
+            }
+        }
+    }
+    let text = out.join(" ");
+    (text != raw.join(" ")).then_some(Timed { text, waits })
+}
+
+/// „Draw me a hippo with glasses“ → „a hippo with glasses“. Prázdné: ještě jednou totéž.
+pub fn picture(text: &str) -> Option<String> {
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    let plain: Vec<String> = raw.iter().map(|w| words(w).concat()).collect();
+    let is = |i: usize, any: &[&str]| plain.get(i).is_some_and(|w| any.contains(&w.as_str()));
+    const PICTURE: &[&str] = &[
+        "picture",
+        "image",
+        "drawing",
+        "illustration",
+        "painting",
+        "sketch",
+        "photo",
+        "poster",
+        "wallpaper",
+        "logo",
+        "icon",
+    ];
+    let mut at = 0;
+    while is(
+        at,
+        &[
+            "luna", "please", "can", "could", "you", "now", "ok", "okay", "hey", "and",
+        ],
+    ) {
+        at += 1;
+    }
+    let draws = is(at, &["draw", "paint", "sketch"]);
+    let makes = is(at, &["generate", "create", "make"]);
+    let wants = is(at, &["i"]) && is(at + 1, &["want", "need"])
+        || is(at, &["i'd"]) && is(at + 1, &["like"])
+        || is(at, &["i"]) && is(at + 1, &["would"]) && is(at + 2, &["like"]);
+    if !draws && !makes && !wants {
+        return None;
+    }
+    at += 1 + usize::from(wants) + usize::from(wants && is(at + 1, &["would"]));
+    while is(at, &["me", "us", "please"]) {
+        at += 1;
+    }
+    if is(at, &["it", "that", "another", "one"]) && is(raw.len() - 1, &["again", "another", "one"])
+    {
+        return Some(String::new());
+    }
+    // „A nice picture of…“: přívlastek k obrázku patří do zadání, tak zůstane.
+    let named = (at..plain.len().min(at + 5)).find(|&i| is(i, PICTURE));
+    let of = named.filter(|&i| is(i + 1, &["of", "with", "showing"]));
+    // „Make the picture smaller“ ani „I want the photo“ není nové kreslení.
+    if !draws && of.is_none() {
+        return None;
+    }
+    let from = match of {
+        Some(i) if i <= at + 1 => i + 2,
+        _ => at,
+    };
+    let what = raw[from.min(raw.len())..].join(" ");
+    let what = what.trim_end_matches(['.', '!', '?']);
+    let what = what.strip_suffix(" please").unwrap_or(what);
+    (!what.is_empty()).then(|| what.trim_end_matches(',').to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn languages_are_told_apart() {
+        for text in [
+            "what time is it",
+            "shut down the computer at ten",
+            "Remind me tomorrow at nine to call the dentist.",
+            "it's too loud",
+            "draw me a hippo",
+            "don't close Spotify",
+            "Thank you very much!",
+            "and what about tomorrow?",
+        ] {
+            assert!(is_english(text), "{text}");
+        }
+        for text in [
+            "",
+            "close Spotify",
+            "next song",
+            "stop",
+            "skipni tenhle song",
+            "pust mi the wall od pink floyd",
+            "co znamena the last of us",
+            "zapni can you feel the love tonight",
+            "nastav timer na deset minut",
+            "to do",
+            "set",
+            "Otevři The Witcher",
+            "Spotify",
+        ] {
+            assert!(!is_english(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn times_are_read() {
+        for (text, expected) in [
+            ("call mum tomorrow at nine", "call mum zítra v 9:00"),
+            ("on Friday at half past two", "v pátek v 2:30"),
+            ("at quarter to three pm", "v 14:45"),
+            ("at seven thirty in the evening", "v 7:30 večer"),
+            ("at 7:30 pm", "v 19:30"),
+            ("at 7pm", "v 19:00"),
+            ("at 6 am", "v 6:00 ráno"),
+            (
+                "in half an hour check the oven",
+                "za půl hodiny check the oven",
+            ),
+            ("in an hour and a half", "za 90 minut"),
+            ("in twenty five minutes", "za 25 minut"),
+            ("in two weeks", "za 2 týdnů"),
+            ("every Monday at eight", "každé pondělí v 8:00"),
+            ("every weekday at noon", "každý všední den v poledne"),
+            ("every morning", "každý den ráno"),
+            ("next Friday", "příští pátek"),
+            ("on December 24th at six", "24. prosince v 6:00"),
+            ("on the twenty fourth of December", "24. prosince"),
+            ("tomorrow morning", "zítra ráno"),
+            ("the day after tomorrow", "pozítří"),
+        ] {
+            assert_eq!(time(text).map(|t| t.text).as_deref(), Some(expected));
+        }
+        for text in [
+            "look at the picture",
+            "in the kitchen",
+            "may I",
+            "on the table",
+            "at home",
+        ] {
+            assert!(time(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn guards_know_english() {
+        for text in [
+            "in five minutes shut down the computer",
+            "shut down the computer at ten",
+            "never restart the computer",
+            "close Spotify at ten",
+            "turn off the music and open Word",
+            "close Spotify when the song ends",
+            "please do not delete it",
+        ] {
+            assert!(is_risky(text), "{text}");
+        }
+        for text in [
+            "shut down the computer",
+            "set a timer for ten minutes",
+            "remind me tomorrow at nine to call the dentist",
+            "what is the weather in Prague",
+            "close Spotify please",
+            "remind me to buy milk and call mum",
+        ] {
+            assert!(!is_risky(text), "{text}");
+        }
+        assert!(is_refusal("don't close Spotify"));
+        assert!(!is_refusal("don't close it but open Word"));
+        assert!(is_question("when did the war end"));
+        assert!(!is_question("when it ends close it"));
+        assert!(!is_question("do Brna"));
+    }
+
+    #[test]
+    fn plain_description_is_told_from_czech() {
+        // Bez anglické kontroly pravopisu ve Windows to poznat nejde.
+        if !is_plain("red fox") {
+            return;
+        }
+        assert!(is_plain("a cat sleeping on a pile of books, no people"));
+        for czech in [
+            "kolo",
+            "drak nad Prahou",
+            "robot",
+            "liska v lese",
+            "motor a led",
+        ] {
+            assert!(!is_plain(czech), "{czech}");
+        }
+    }
+
+    #[test]
+    fn pictures_are_recognized() {
+        for (text, expected) in [
+            ("draw me a hippo with glasses", Some("a hippo with glasses")),
+            (
+                "Luna, please paint a sunset over Prague.",
+                Some("a sunset over Prague"),
+            ),
+            ("generate a picture of a red fox", Some("a red fox")),
+            ("can you make an image of a castle please", Some("a castle")),
+            ("I want a picture of a dragon", Some("a dragon")),
+            ("draw it again", Some("")),
+            ("make the picture smaller", None),
+            ("make a note", None),
+            ("I want a pizza", None),
+            ("I would like a coffee", None),
+            (
+                "I would like a picture of a hippo in winter",
+                Some("a hippo in winter"),
+            ),
+            ("create a new folder", None),
+        ] {
+            assert_eq!(picture(text).as_deref(), expected, "{text}");
+        }
+    }
+}

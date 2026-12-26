@@ -125,6 +125,23 @@ pub fn is_known(word: &str) -> bool {
     })
 }
 
+pub fn is_known_in_english(word: &str) -> bool {
+    CHECKER.with_borrow_mut(|checker| {
+        let words = checker.get_or_insert_with(Windows::open).as_ref();
+        words.is_some_and(|w| w.english.as_ref().is_some_and(|e| passes(e, word)))
+    })
+}
+
+/// Zná slovo anglický slovník a český ne? Bez kontroly pravopisu ne.
+pub fn is_only_english(word: &str) -> bool {
+    CHECKER.with_borrow_mut(|checker| {
+        let words = checker.get_or_insert_with(Windows::open).as_ref();
+        words.is_some_and(|w| {
+            w.english.as_ref().is_some_and(|e| passes(e, word)) && !passes(&w.czech, word)
+        })
+    })
+}
+
 /// Přidá slova, která už uživatel jednou opravil. Jestli šlo o přeslech i teď, rozhodne model.
 pub fn with_slips(
     mut unclear: Vec<Unclear>,

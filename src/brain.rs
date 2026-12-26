@@ -281,6 +281,9 @@ impl Brain {
             note += " Předchozí odpověď uživatel přerušil.";
         }
         self.interrupted = true;
+        if crate::english::is_english(text) {
+            note += &format!(" {}", crate::english::ORDER);
+        }
         let said = format!("[{}, {}.{note}]\n{text}", now.date(), now.time());
         let mut turn = vec![match self.attached.take() {
             None => BetaMessageParam::user(said),

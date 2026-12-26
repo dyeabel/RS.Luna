@@ -76,11 +76,19 @@ hlas** dejte **Začít** a přečtěte šest vět. Nadechnout se uprostřed vět
 ## Okno Luny
 
 Otevře se po spuštění a kliknutím na ikonu u hodin. Křížek ho jen schová, Luna běží dál.
-Úplně ji ukončíte tlačítkem **Ukončit Lunu**.
+Úplně ji ukončíte ikonou vypínače vlevo dole.
 
 - **Rozhovor** ukazuje, co jste řekl a co Luna odpověděla, kdy to předala Claudovi a co se
-  nepovedlo. Dole můžete psát, šipka nahoru vrátí předchozí větu. Otázku na svolení potvrdíte
-  i tlačítkem. Texty jdou označit a zkopírovat. Po ukončení Luny se výpis smaže.
+  nepovedlo. Dole můžete psát: Enter odešle, Shift+Enter začne nový řádek, šipka nahoru vrátí
+  předchozí větu. Otázku na svolení potvrdíte i tlačítkem. Odpověď zkopírujete ikonou pod ní.
+- **Dřívější rozhovory** jsou v levém panelu a zůstanou tam i po vypnutí. Po spuštění se ukáže ten
+  poslední. Nový rozhovor začne tlačítkem **Nová konverzace**, nebo sám po půl hodině ticha.
+  - Kliknutím si starší rozhovor prohlédnete, běžící to nepřeruší. Když do něj něco napíšete,
+    Luna na něj naváže a ví, o čem v něm byla řeč.
+  - Hledání nad seznamem prochází celé rozhovory, ne jen názvy.
+  - Koš u rozhovoru ho po druhém kliknutí smaže i se vším, co se během něj zapsalo.
+  - Jsou v zašifrované databázi v tomto počítači, nejdéle rok. Anonymní režim v nich není a co
+    Luna četla z okna nebo z vašeho kódu, je tam jen jako poznámka.
 - **Nastavení** má všechny volby, změny platí hned.
 - **Paměť** ukazuje, co o vás Luna ví. Co nemá vědět, tam zapomene.
 - **Přehled** má útratu za Clauda, stav místního modelu, jak dlouho čekáte na odpověď a co ji
@@ -132,6 +140,15 @@ Mluvte, jak jste zvyklí. Luna bere hovorovou češtinu, anglické povely i jeji
 ```powershell
 & "$env:APPDATA\hex\bin\hex.com" vocabulary add "CurseForge" --sounds-like "kruzforč,krůsfórdž"
 ```
+
+### Celá věta anglicky
+
+Anglickou větu Luna nepřekládá do češtiny a zpátky. Rozumí jí, odpoví na ni a přečte ji anglicky:
+„remind me tomorrow at nine to call the dentist“ uloží připomínku „call the dentist“, „draw me
+a hippo with glasses“ kreslí přímo podle anglických slov. Další česká věta je zase česky.
+
+- Krátká hlášení programu („Je 9:04.“, „Časovač na 10 minut běží.“) zůstávají česky.
+- Svolení se dává jen česky: „ano“, „ne“ nebo „potvrzuji“. Anglické „yes“ nic nespustí.
 
 ## Povely
 

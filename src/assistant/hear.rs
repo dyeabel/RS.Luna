@@ -376,10 +376,9 @@ impl Assistant {
         if !decide::is_for_model(&self.tools, text) {
             return self.router.forget_ahead();
         }
-        // `decide` se ptá na českou podobu věty.
-        let czech = crate::mixed::to_czech(text);
+        // `decide` se ptá na stejnou podobu věty.
         self.router
-            .think_ahead(czech.as_deref().unwrap_or(text), talk);
+            .think_ahead(&crate::mixed::for_model(text), talk);
     }
 
     /// Ukáže výsledek herního povelu. Povedený stisk je vidět ve hře, tak o něm nemluví.
@@ -654,13 +653,11 @@ impl Assistant {
             Some(phone) => phone.reply_reading(text, said, &self.model_shown(), false),
             None => self.speak_here(said),
         }
-        self.tools.db.record(
-            "Luna",
-            &match &from {
-                Some(from) => format!("(radila jsem s kódem: {from})"),
-                None => text.to_string(),
-            },
-        );
+        let db = &self.tools.db;
+        match &from {
+            Some(from) => db.record("Luna", &format!("(radila jsem s kódem: {from})")),
+            None => db.record_shown(Now::local().stamp(), "Luna", text, Some(text)),
+        }
         self.hud.set(State::Done, said);
         self.remember(text.into(), false);
         if let Some(last) = self.history.last_mut() {

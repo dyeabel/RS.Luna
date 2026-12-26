@@ -3,6 +3,7 @@
 //! Vznikne až při prvním otevření. Křížek ho jen schová, Luna běží dál.
 
 mod planning;
+mod talk;
 
 use std::{
     collections::HashMap,
@@ -45,16 +46,17 @@ use crate::{
     when::{self, Repeat},
 };
 
-const BACK: Color32 = Color32::from_rgb(13, 17, 23);
-const SIDE: Color32 = Color32::from_rgb(17, 22, 30);
-const CARD: Color32 = Color32::from_rgb(23, 29, 39);
-const FIELD: Color32 = Color32::from_rgb(33, 41, 54);
-const HOVER: Color32 = Color32::from_rgb(43, 53, 69);
-const EDGE: Color32 = Color32::from_rgb(38, 47, 61);
-const TEXT: Color32 = Color32::from_rgb(226, 232, 240);
-const DIM: Color32 = Color32::from_rgb(144, 156, 174);
-const ACCENT: Color32 = Color32::from_rgb(90, 200, 250);
-const MINE: Color32 = Color32::from_rgb(24, 66, 92);
+// Teplé neutrální tóny jako v aplikaci Claude, modrá patří měsíci na ikoně Luny.
+const BACK: Color32 = Color32::from_rgb(38, 38, 36);
+const SIDE: Color32 = Color32::from_rgb(31, 30, 29);
+const CARD: Color32 = Color32::from_rgb(48, 48, 46);
+const FIELD: Color32 = Color32::from_rgb(58, 57, 54);
+const HOVER: Color32 = Color32::from_rgb(72, 71, 66);
+const EDGE: Color32 = Color32::from_rgb(66, 65, 61);
+const TEXT: Color32 = Color32::from_rgb(240, 238, 230);
+const DIM: Color32 = Color32::from_rgb(168, 165, 155);
+const ACCENT: Color32 = Color32::from_rgb(112, 190, 240);
+const MINE: Color32 = Color32::from_rgb(20, 20, 19);
 const WARN: Color32 = Color32::from_rgb(255, 180, 60);
 const BAD: Color32 = Color32::from_rgb(255, 120, 120);
 
@@ -100,6 +102,8 @@ struct Shared {
     started: Mutex<bool>,
     #[cfg(test)]
     view: Mutex<Option<planning::View>>,
+    #[cfg(test)]
+    past: Mutex<Option<usize>>,
     /// Při zkoušce okno nebere klávesnici.
     #[cfg(test)]
     quiet: bool,
@@ -146,8 +150,8 @@ fn options() -> eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Luna")
             .with_icon(icon)
-            .with_inner_size([920.0, 680.0])
-            .with_min_inner_size([640.0, 440.0]),
+            .with_inner_size([1120.0, 760.0])
+            .with_min_inner_size([720.0, 460.0]),
         renderer: eframe::Renderer::Glow,
         event_loop_builder: Some(Box::new(|builder| {
             builder.with_any_thread(true);
@@ -188,12 +192,18 @@ fn dress(ctx: &egui::Context) {
     let (mut bold, mut code) = (Vec::new(), Vec::new());
     load("segoeuib", &mut bold);
     load("consola", &mut code);
+    let mut serif = Vec::new();
+    load("georgia", &mut serif);
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         let list = fonts.families.entry(family).or_default();
         list.splice(0..0, names.iter().cloned());
     }
     // Znak, který tučné nebo strojové písmo nemá, se vezme z běžného.
-    for (family, own) in [(bold_font(), bold), (code_font(), code)] {
+    for (family, own) in [
+        (bold_font(), bold),
+        (code_font(), code),
+        (serif_font(), serif),
+    ] {
         let rest = fonts.families[&FontFamily::Proportional].clone();
         fonts
             .families
@@ -206,11 +216,13 @@ fn dress(ctx: &egui::Context) {
             (egui::TextStyle::Body, 14.5),
             (egui::TextStyle::Button, 14.5),
             (egui::TextStyle::Small, 12.0),
-            (egui::TextStyle::Heading, 21.0),
+            (egui::TextStyle::Heading, 25.0),
         ] {
-            style
-                .text_styles
-                .insert(kind, FontId::new(size, FontFamily::Proportional));
+            let family = match kind {
+                egui::TextStyle::Heading => serif_font(),
+                _ => FontFamily::Proportional,
+            };
+            style.text_styles.insert(kind, FontId::new(size, family));
         }
         style.spacing.item_spacing = vec2(8.0, 8.0);
         style.spacing.button_padding = vec2(12.0, 6.0);
@@ -223,7 +235,7 @@ fn dress(ctx: &egui::Context) {
         v.extreme_bg_color = FIELD;
         v.faint_bg_color = CARD;
         v.hyperlink_color = ACCENT;
-        v.selection.bg_fill = Color32::from_rgb(32, 92, 128);
+        v.selection.bg_fill = Color32::from_rgb(52, 92, 122);
         v.selection.stroke = Stroke::new(1.0, TEXT);
         v.override_text_color = Some(TEXT);
         v.weak_text_color = Some(DIM);
@@ -237,7 +249,7 @@ fn dress(ctx: &egui::Context) {
             w.bg_fill = fill;
             w.weak_bg_fill = fill;
             w.bg_stroke = Stroke::new(1.0, edge);
-            w.corner_radius = CornerRadius::same(8);
+            w.corner_radius = CornerRadius::same(9);
         }
     });
 }
@@ -268,6 +280,7 @@ struct App {
     shared: Arc<Shared>,
     tab: Tab,
     text: String,
+    past: talk::Past,
     /// Obrázky z rozhovoru připravené k zobrazení, podle čísla. Prázdný nejde přečíst.
     pictures: HashMap<usize, Option<egui::TextureHandle>>,
     /// Napsané věty, šipkou nahoru se k nim jde vrátit.
@@ -299,6 +312,7 @@ impl App {
             tab: Tab::Talk,
             plan: planning::Plan::default(),
             text: String::new(),
+            past: talk::Past::default(),
             pictures: HashMap::new(),
             typed: Vec::new(),
             recalled: 0,
@@ -351,277 +365,67 @@ impl App {
     }
 
     fn side(&mut self, ui: &mut Ui) {
-        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            let area = ui.add(icons::logo(ui, 34.0)).rect;
+            let area = ui.add(icons::logo(ui, 28.0)).rect;
             // Co Luna právě dělá, ukazuje barevná tečka v rohu ikony.
             let (r, g, b) = self.parts.hud.state().color();
-            let dot = area.right_bottom() - vec2(4.0, 4.0);
-            ui.painter().circle_filled(dot, 6.5, SIDE);
+            let dot = area.right_bottom() - vec2(3.0, 3.0);
+            ui.painter().circle_filled(dot, 5.5, SIDE);
             ui.painter()
-                .circle_filled(dot, 4.5, Color32::from_rgb(r, g, b));
-            ui.label(RichText::new("Luna").size(20.0).strong());
+                .circle_filled(dot, 3.8, Color32::from_rgb(r, g, b));
+            ui.label(RichText::new("Luna").font(FontId::new(22.0, serif_font())));
         });
-        ui.add_space(12.0);
-        for (tab, icon, name) in [
+        ui.add_space(8.0);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        if side_button(ui, icons::NEW, "Nová konverzace", false, ACCENT) {
+            self.begin();
+        }
+        let tabs = [
             (Tab::Talk, icons::TALK, "Rozhovor"),
             (Tab::Plan, icons::PLAN, "Plán"),
-            (Tab::Settings, icons::SETTINGS, "Nastavení"),
             (Tab::Memory, icons::MEMORY, "Paměť"),
             (Tab::Overview, icons::OVERVIEW, "Přehled"),
-        ] {
-            let on = self.tab == tab;
-            let text = RichText::new(name).color(if on { TEXT } else { DIM });
-            let icon = icons::show(ui, icon, 18.0, if on { ACCENT } else { DIM });
-            let button = Button::image_and_text(icon, text)
-                .fill(if on { FIELD } else { Color32::TRANSPARENT })
-                .stroke(Stroke::NONE)
-                .selected(on)
-                .min_size(vec2(ui.available_width(), 36.0));
-            if ui.add(button).clicked() {
+        ];
+        for (tab, icon, name) in tabs {
+            let on = self.tab == tab && (tab != Tab::Talk || self.past.open.is_none());
+            if side_button(ui, icon, name, on, DIM) {
                 self.tab = tab;
                 self.focus = tab == Tab::Talk;
+                if tab == Tab::Talk {
+                    self.past.open = None;
+                }
             }
         }
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.add_space(6.0);
-            let icon = icons::show(ui, icons::QUIT, 16.0, DIM);
-            let quit = Button::image_and_text(icon, RichText::new("Ukončit Lunu").color(DIM))
-                .fill(Color32::TRANSPARENT)
-                .min_size(vec2(ui.available_width(), 32.0));
-            if ui.add(quit).clicked() {
-                self.parts.send(Input::Quit);
-            }
-            let private = self.parts.store.is_anonymous();
-            ui.horizontal(|ui| {
-                let mut on = private;
-                if switch(ui, &mut on, "Anonymní režim").changed() {
-                    self.parts.send(Input::Anonymous(on));
-                }
-                ui.label(RichText::new("Anonymně").color(if private { WARN } else { DIM }))
-                    .on_hover_text("Nic z rozhovoru se neuloží a po vypnutí se zapomene.");
-            });
-        });
-    }
-
-    fn talk(&mut self, ui: &mut Ui) {
-        let (state, shown) = (self.parts.hud.state(), self.parts.hud.text());
-        Panel::top("stav")
-            .frame(Frame::new().inner_margin(Margin::symmetric(0, 6)))
-            .show_separator_line(false)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (r, g, b) = state.color();
-                    let name = match state {
-                        State::Idle => "Připravená",
-                        state => state.label(),
-                    };
-                    ui.label(
-                        RichText::new(name)
-                            .size(17.0)
-                            .color(Color32::from_rgb(r, g, b)),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let new = icons::show(ui, icons::NEW, 15.0, TEXT);
-                        if ui
-                            .add(Button::image_and_text(new, "Nová konverzace"))
-                            .clicked()
-                        {
-                            self.parts.feed.clear();
-                            self.parts.send(Input::NewConversation);
-                        }
-                        let busy = matches!(state, State::Working | State::Speaking);
-                        let stop = icons::show(ui, icons::STOP, 15.0, TEXT);
-                        if busy && ui.add(Button::image_and_text(stop, "Zastavit")).clicked() {
-                            self.parts.send(Input::Stop);
-                        }
-                        // Větu, kterou říká, ukazuje už rozhovor.
-                        if matches!(state, State::Working | State::Confirm) {
-                            ui.add(Label::new(RichText::new(shown).color(DIM)).truncate());
-                        }
-                    });
-                });
-            });
-        Panel::bottom("psani")
+        ui.add_space(10.0);
+        Panel::bottom("dole")
             .frame(Frame::new().inner_margin(Margin {
-                top: 10,
-                bottom: 4,
+                top: 8,
                 ..Margin::ZERO
             }))
             .show_separator_line(false)
             .show(ui, |ui| {
-                self.works(ui);
-                if let Some(question) = self.parts.feed.question() {
-                    self.question(ui, &question);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                let on = self.tab == Tab::Settings;
+                if side_button(ui, icons::SETTINGS, "Nastavení", on, DIM) {
+                    self.tab = Tab::Settings;
                 }
-                self.typing(ui);
-            });
-        let mut entries = self.parts.feed.entries();
-        // Čekající otázku ukazuje rámeček s tlačítky.
-        if let Some(q) = self.parts.feed.question()
-            && entries.last().is_some_and(|e| e.text == q.text)
-        {
-            entries.pop();
-        }
-        if entries.is_empty() {
-            return self.welcome(ui);
-        }
-        ScrollArea::vertical()
-            .id_salt("rozhovor")
-            .auto_shrink(false)
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                for (i, entry) in entries.iter().enumerate() {
-                    match &entry.picture {
-                        Some(picture) => self.picture(ui, entry, picture),
-                        None => bubble(ui, entry, egui::Id::unique(("promluva", i))),
-                    }
-                }
-            });
-        let shown = |id: &usize| entries.iter().flat_map(|e| &e.picture).any(|p| p.id == *id);
-        self.pictures.retain(|id, _| shown(id));
-    }
-
-    /// Nakreslený obrázek. Kliknutím se otevře celý.
-    fn picture(&mut self, ui: &mut Ui, entry: &Entry, picture: &crate::feed::Picture) {
-        let ready = self.pictures.entry(picture.id).or_insert_with(|| {
-            let image = thumbnail(&picture.png)?;
-            let name = format!("obrazek-{}", picture.id);
-            Some(ui.ctx().load_texture(name, image, Default::default()))
-        });
-        let Some(ready) = ready else { return };
-        let size = ready.resolution_vec2();
-        let size = size * (PICTURE / size.max_elem()).min(1.0);
-        let image = egui::Image::new((ready.id(), size))
-            .corner_radius(12)
-            .alt_text(&entry.text);
-        let shown = ui.add(image.sense(egui::Sense::click()));
-        if let Some(path) = &picture.path {
-            let shown = shown
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(format!("{}\nKliknutím otevřete celý.", entry.text));
-            if shown.clicked()
-                && let Err(e) = self.parts.tools.open_place(path)
-            {
-                problem!("obrázek nejde otevřít: {e:#}");
-            }
-        }
-        ui.label(RichText::new(&entry.time).small().color(DIM));
-        ui.add_space(4.0);
-    }
-
-    fn welcome(&mut self, ui: &mut Ui) {
-        ui.vertical_centered(|ui| {
-            ui.add_space(ui.available_height() * 0.18);
-            ui.add(icons::logo(ui, 88.0));
-            ui.add_space(8.0);
-            ui.label(RichText::new("Co pro vás mohu udělat?").size(24.0));
-            let s = self.parts.store.get();
-            let how = if s.poslouchat_osloveni {
-                "Řekněte „Luno“, nebo to napište dole.".to_string()
-            } else {
-                format!("Podržte {} a mluvte, nebo to napište dole.", s.klavesa)
-            };
-            ui.label(RichText::new(how).color(DIM));
-            ui.add_space(10.0);
-            for example in ["Co umíš?", "Co mám dnes v plánu?", "Jak je na tom počítač?"] {
-                if ui.button(example).clicked() {
-                    self.say(example.into());
-                }
-            }
-        });
-    }
-
-    /// Dlouhé práce, každá se svým zastavením.
-    fn works(&self, ui: &mut Ui) {
-        let works = self.parts.feed.working();
-        for work in &works {
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(14.0).color(DIM));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let stop = icons::show(ui, icons::STOP, 13.0, TEXT);
-                    let button = Button::image_and_text(stop, "Zastavit");
-                    if ui.push_id(work.id, |ui| ui.add(button)).inner.clicked() {
-                        self.parts.send(Input::StopWork(work.id));
-                    }
-                    let time = format!("{}:{:02}", work.seconds / 60, work.seconds % 60);
-                    let rest = match work.progress.is_empty() {
-                        true => time,
-                        false => format!("{} · {time}", work.progress),
-                    };
-                    ui.label(RichText::new(rest).color(DIM));
-                    let name = Label::new(RichText::new(&work.label).color(TEXT)).truncate();
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(name));
-                });
-            });
-        }
-        if !works.is_empty() {
-            ui.add_space(6.0);
-            // Čas a krok běží, i když se v okně nic jiného neděje.
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(500));
-        }
-    }
-
-    fn question(&self, ui: &mut Ui, question: &Question) {
-        Frame::new()
-            .fill(Color32::from_rgb(58, 45, 24))
-            .stroke(Stroke::new(1.0, WARN))
-            .corner_radius(10)
-            .inner_margin(12)
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(&question.text);
-                if let Some(detail) = &question.detail {
-                    ui.label(RichText::new(detail).monospace().color(WARN));
-                }
+                let private = self.parts.store.is_anonymous();
                 ui.horizontal(|ui| {
-                    let yes = if question.firm { "Potvrzuji" } else { "Ano" };
-                    for (name, yes) in [(yes, true), ("Ne", false)] {
-                        if ui.button(name).clicked() {
-                            self.parts.send(Input::Answer {
-                                question: question.id,
-                                yes,
-                            });
-                        }
+                    ui.add_space(6.0);
+                    let mut on = private;
+                    if switch(ui, &mut on, "Anonymní režim").changed() {
+                        self.parts.send(Input::Anonymous(on));
                     }
-                    ui.label(RichText::new("nebo odpovězte hlasem").small().color(DIM));
+                    ui.label(RichText::new("Anonymně").color(if private { WARN } else { DIM }))
+                        .on_hover_text("Nic z rozhovoru se neuloží a po vypnutí se zapomene.");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if talk::icon_button(ui, icons::QUIT, 17.0, "Ukončit Lunu").clicked() {
+                            self.parts.send(Input::Quit);
+                        }
+                    });
                 });
             });
-        ui.add_space(6.0);
-    }
-
-    fn typing(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            let field = TextEdit::singleline(&mut self.text)
-                .hint_text("Napište Luně…")
-                .margin(Margin::symmetric(12, 9))
-                .desired_width(ui.available_width() - 100.0);
-            let field = ui.add(field);
-            if std::mem::take(&mut self.focus) {
-                field.request_focus();
-            }
-            let pressed = |key| ui.input(|i| i.key_pressed(key));
-            if field.has_focus() && !self.typed.is_empty() {
-                if pressed(Key::ArrowUp) {
-                    self.recalled = self.recalled.saturating_sub(1);
-                    self.text = self.typed[self.recalled].clone();
-                } else if pressed(Key::ArrowDown) {
-                    self.recalled = (self.recalled + 1).min(self.typed.len());
-                    self.text = self.typed.get(self.recalled).cloned().unwrap_or_default();
-                }
-            }
-            let enter = field.lost_focus() && pressed(Key::Enter);
-            let icon = icons::show(ui, icons::SEND, 16.0, BACK);
-            let send = Button::image_and_text(icon, RichText::new("Odeslat").color(BACK))
-                .fill(ACCENT)
-                .min_size(vec2(88.0, 36.0));
-            if ui.add(send).clicked() || enter {
-                let text = std::mem::take(&mut self.text);
-                self.say(text);
-                self.focus = true;
-            }
-        });
+        self.past(ui);
     }
 
     fn settings(&mut self, ui: &mut Ui) {
@@ -1583,10 +1387,16 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.whole(ui);
+    }
+}
+
+impl App {
+    fn whole(&mut self, ui: &mut Ui) {
         ui.ctx().request_repaint_after(LOOK);
         self.refresh();
         Panel::left("zalozky")
-            .exact_size(176.0)
+            .exact_size(252.0)
             .resizable(false)
             .show_separator_line(false)
             .frame(Frame::new().fill(SIDE).inner_margin(12))
@@ -1597,20 +1407,33 @@ impl eframe::App for App {
                     .fill(BACK)
                     .inner_margin(Margin::symmetric(20, 14)),
             )
-            .show(ui, |ui| match self.tab {
-                Tab::Talk => self.talk(ui),
-                Tab::Settings => self.settings(ui),
-                Tab::Memory => self.memory(ui),
-                Tab::Overview => self.overview(ui),
-                Tab::Plan => {
-                    #[cfg(test)]
-                    if let Some(view) = self.shared.view.lock().unwrap().take() {
-                        self.plan.view = view;
-                        let first = self.parts.tools.tasks.all().first().map(|t| t.od);
-                        self.plan.open = first;
+            .show(ui, |ui| {
+                #[cfg(test)]
+                {
+                    let which = self.shared.past.lock().unwrap().take();
+                    let all = crate::history::talks(&self.parts.tools.db, "").unwrap();
+                    if let Some(talk) = which.and_then(|i| all.get(i)) {
+                        self.show_talk(talk);
                     }
-                    self.planning(ui)
                 }
+                if self.tab == Tab::Talk {
+                    return self.talk(ui);
+                }
+                talk::column(ui, 860.0, |ui| match self.tab {
+                    Tab::Talk => {}
+                    Tab::Settings => self.settings(ui),
+                    Tab::Memory => self.memory(ui),
+                    Tab::Overview => self.overview(ui),
+                    Tab::Plan => {
+                        #[cfg(test)]
+                        if let Some(view) = self.shared.view.lock().unwrap().take() {
+                            self.plan.view = view;
+                            let first = self.parts.tools.tasks.all().first().map(|t| t.od);
+                            self.plan.open = first;
+                        }
+                        self.planning(ui)
+                    }
+                });
             });
     }
 }
@@ -1652,12 +1475,24 @@ fn card(ui: &mut Ui, icon: Icon, title: &str, inside: impl FnOnce(&mut Ui)) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.add(icons::show(ui, icon, 18.0, ACCENT));
-                ui.label(RichText::new(title).size(16.0).color(ACCENT));
+                ui.add(icons::show(ui, icon, 18.0, DIM));
+                ui.label(RichText::new(title).size(16.0).strong());
             });
             ui.add_space(2.0);
             inside(ui);
         });
+}
+
+/// Položka v levém panelu. Vrátí, jestli na ni uživatel klikl.
+fn side_button(ui: &mut Ui, icon: Icon, name: &str, on: bool, ink: Color32) -> bool {
+    let text = RichText::new(name).color(if on { TEXT } else { DIM });
+    let icon = icons::show(ui, icon, 17.0, if on { TEXT } else { ink });
+    let button = Button::image_and_text(icon, text)
+        .fill(if on { FIELD } else { Color32::TRANSPARENT })
+        .stroke(Stroke::NONE)
+        .selected(on)
+        .min_size(vec2(ui.available_width(), 34.0));
+    ui.add(button).clicked()
 }
 
 /// Doladění poslechu na hlas uživatele.
@@ -1863,13 +1698,23 @@ fn row(ui: &mut Ui, name: &str, hint: &str, control: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         ui.set_min_height(38.0);
         let width = (ui.available_width() - 270.0).max(150.0);
+        if hint.is_empty() {
+            ui.allocate_ui_with_layout(
+                vec2(width, 38.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    ui.set_width(width);
+                    ui.label(name);
+                },
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), control);
+            return;
+        }
         ui.vertical(|ui| {
             ui.set_width(width);
             ui.spacing_mut().item_spacing.y = 1.0;
             ui.label(name);
-            if !hint.is_empty() {
-                ui.label(RichText::new(hint).small().color(DIM));
-            }
+            ui.label(RichText::new(hint).small().color(DIM));
         });
         ui.with_layout(Layout::right_to_left(Align::Center), control);
     });
@@ -1927,6 +1772,11 @@ fn bold_font() -> FontFamily {
     FontFamily::Name("tucne".into())
 }
 
+/// Pozdrav a nadpisy.
+fn serif_font() -> FontFamily {
+    FontFamily::Name("serif".into())
+}
+
 fn code_font() -> FontFamily {
     FontFamily::Name("strojove".into())
 }
@@ -1935,7 +1785,9 @@ fn code_font() -> FontFamily {
 fn styled(line: &[Span], size: f32, heading: bool, color: Color32, width: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = width;
+    let height = (size * 1.5).round();
     for span in line {
+        let size = if span.code { size - 1.5 } else { size };
         let family = match span {
             s if s.code => code_font(),
             s if s.bold || heading => bold_font(),
@@ -1946,6 +1798,7 @@ fn styled(line: &[Span], size: f32, heading: bool, color: Color32, width: f32) -
             0.0,
             TextFormat {
                 font_id: FontId::new(size, family),
+                line_height: Some(height),
                 color: if span.link.is_some() { ACCENT } else { color },
                 italics: span.italic,
                 background: if span.code {
@@ -1984,49 +1837,15 @@ fn line(ui: &mut Ui, spans: &[Span], size: f32, heading: bool, color: Color32) {
     });
 }
 
-const BODY: f32 = 14.5;
+const BODY: f32 = 15.0;
 const CODE: f32 = 13.0;
 /// Odsazení textu položky od odrážky a vnořené položky od okraje.
 const INDENT: f32 = 20.0;
 const CELL: f32 = 14.0;
 
-/// Jak široká by odpověď byla bez zalomení, nejvýš `most`.
-fn width_of(ui: &Ui, blocks: &[Block], most: f32) -> f32 {
-    let measure = |job: LayoutJob| ui.fonts_mut(|f| f.layout_job(job)).size().x;
-    let of =
-        |line: &[Span], size, heading| measure(styled(line, size, heading, TEXT, f32::INFINITY));
-    let widths = blocks.iter().map(|block| match block {
-        Block::Odstavec { radek } => of(radek, BODY, false),
-        Block::Nadpis { radek } => of(radek, BODY + 1.5, true),
-        Block::Citace { radek } => of(radek, BODY, false) + 14.0,
-        Block::Polozka { uroven, radek, .. } => {
-            of(radek, BODY, false) + INDENT * (f32::from(*uroven) + 1.0)
-        }
-        Block::Kod { text } => {
-            let code = Span {
-                text: text.clone(),
-                code: true,
-                ..Span::default()
-            };
-            // Vpravo je tlačítko pro zkopírování.
-            of(&[code], CODE, false) + 60.0
-        }
-        Block::Tabulka { radky } => {
-            let columns = radky.iter().map(Vec::len).max().unwrap_or(0);
-            let column = |i: usize| {
-                let cells = radky.iter().filter_map(|row| row.get(i));
-                cells.map(|c| of(c, BODY, true)).fold(0.0, f32::max) + CELL
-            };
-            (0..columns).map(column).sum()
-        }
-        Block::Mezera => 0.0,
-    });
-    widths.fold(0.0, f32::max).ceil().min(most - 1.0) + 1.0
-}
-
 /// Odpověď s formátováním.
 fn formatted(ui: &mut Ui, blocks: &[Block], id: egui::Id) {
-    ui.spacing_mut().item_spacing.y = 4.0;
+    ui.spacing_mut().item_spacing.y = 5.0;
     for (i, block) in blocks.iter().enumerate() {
         match block {
             Block::Odstavec { radek } => line(ui, radek, BODY, false, TEXT),
@@ -2050,15 +1869,20 @@ fn formatted(ui: &mut Ui, blocks: &[Block], id: egui::Id) {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     ui.add_space(INDENT * f32::from(*uroven));
                     let start = ui.cursor().left();
-                    ui.label(RichText::new(znak).size(BODY).color(ACCENT));
+                    let mark = [Span {
+                        text: znak.clone(),
+                        ..Span::default()
+                    }];
+                    ui.label(styled(&mark, BODY, false, ACCENT, f32::INFINITY));
                     ui.add_space((start + INDENT - ui.cursor().left()).max(4.0));
                     ui.vertical(|ui| line(ui, radek, BODY, false, TEXT));
                 });
             }
             Block::Kod { text } => {
                 Frame::new()
-                    .fill(BACK)
-                    .corner_radius(8)
+                    .fill(SIDE)
+                    .stroke(Stroke::new(1.0, EDGE))
+                    .corner_radius(10)
                     .inner_margin(Margin::symmetric(10, 8))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -2092,7 +1916,7 @@ fn formatted(ui: &mut Ui, blocks: &[Block], id: egui::Id) {
                     .show(ui, |ui| {
                         for (at, row) in radky.iter().enumerate() {
                             for cell in row {
-                                let color = if at == 0 { ACCENT } else { TEXT };
+                                let color = if at == 0 { DIM } else { TEXT };
                                 ui.vertical(|ui| line(ui, cell, BODY, at == 0, color));
                             }
                             ui.end_row();
@@ -2102,93 +1926,6 @@ fn formatted(ui: &mut Ui, blocks: &[Block], id: egui::Id) {
             Block::Mezera => ui.add_space(4.0),
         }
     }
-}
-
-/// Delší strana obrázku v rozhovoru.
-const PICTURE: f32 = 320.0;
-
-/// Zmenšený obrázek, ať v paměti karty neleží celý. Dvojnásobek stačí i na jemné obrazovky.
-fn thumbnail(png: &[u8]) -> Option<egui::ColorImage> {
-    let whole = tiny_skia::Pixmap::decode_png(png).ok()?;
-    let longer = whole.width().max(whole.height()) as f32;
-    let scale = (PICTURE * 2.0 / longer).min(1.0);
-    let part = |side: u32| ((side as f32 * scale).round() as u32).max(1);
-    let mut small = tiny_skia::Pixmap::new(part(whole.width()), part(whole.height()))?;
-    let paint = tiny_skia::PixmapPaint {
-        quality: tiny_skia::FilterQuality::Bilinear,
-        ..Default::default()
-    };
-    let scale = tiny_skia::Transform::from_scale(scale, scale);
-    small.draw_pixmap(0, 0, whole.as_ref(), &paint, scale, None);
-    let size = [small.width() as usize, small.height() as usize];
-    Some(egui::ColorImage::from_rgba_premultiplied(
-        size,
-        small.data(),
-    ))
-}
-
-/// Jedna promluva. Uživatel vpravo, Luna vlevo, poznámky drobně.
-fn bubble(ui: &mut Ui, entry: &Entry, id: egui::Id) {
-    let mine = matches!(entry.kind, Kind::User | Kind::Phone);
-    if matches!(entry.kind, Kind::Note | Kind::Problem) {
-        let color = if entry.kind == Kind::Note { DIM } else { BAD };
-        ui.add(
-            Label::new(
-                RichText::new(format!("{}  {}", entry.time, entry.text))
-                    .small()
-                    .color(color),
-            )
-            .selectable(true),
-        );
-        return;
-    }
-    let widest = (ui.available_width() * 0.78).max(200.0);
-    let blocks = entry
-        .formatted
-        .then(|| markdown::parse(&entry.text))
-        .filter(|blocks| markdown::is_formatted(blocks));
-    let width = match &blocks {
-        Some(blocks) => width_of(ui, blocks, widest - 24.0),
-        None => {
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            let text = entry.text.clone();
-            let galley = ui.painter().layout(text, font, TEXT, widest - 24.0);
-            galley.size().x.ceil() + 1.0
-        }
-    };
-    let layout = if mine {
-        Layout::right_to_left(Align::TOP)
-    } else {
-        Layout::left_to_right(Align::TOP)
-    };
-    ui.with_layout(Layout::top_down(Align::Min), |ui| {
-        let space = vec2(ui.available_width(), 0.0);
-        ui.allocate_ui_with_layout(space, layout, |ui| {
-            Frame::new()
-                .fill(if mine { MINE } else { CARD })
-                .corner_radius(12)
-                .inner_margin(Margin::symmetric(12, 8))
-                .show(ui, |ui| {
-                    ui.set_width(width);
-                    ui.with_layout(Layout::top_down(Align::Min), |ui| match &blocks {
-                        Some(blocks) => formatted(ui, blocks, id),
-                        None => {
-                            ui.add(Label::new(&entry.text).wrap().selectable(true));
-                        }
-                    });
-                });
-        });
-        let from = match entry.kind {
-            Kind::Phone => " z telefonu",
-            Kind::Luna if entry.by_claude => " Claude",
-            _ => "",
-        };
-        let small = RichText::new(format!("{}{from}", entry.time))
-            .small()
-            .color(DIM);
-        ui.allocate_ui_with_layout(space, layout, |ui| ui.label(small));
-    });
-    ui.add_space(4.0);
 }
 
 #[cfg(test)]
@@ -2255,6 +1992,122 @@ pub mod tests {
         store.change(|s| s.hlas = false).unwrap();
         app.store(&ctx);
         assert!(!app.draft.hlas);
+    }
+
+    /// Okno bez obrazovky, které jde ovládat myší a klávesnicí.
+    struct Hand {
+        ctx: egui::Context,
+        app: App,
+    }
+
+    impl Hand {
+        fn frame(&mut self, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    vec2(1120.0, 760.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let mut out = self.ctx.run_ui(input, |ui| app.whole(ui));
+            out.textures_delta.clear();
+            out.shapes
+        }
+
+        /// Kde je v okně text.
+        fn find(&mut self, text: &str) -> Option<egui::Pos2> {
+            fn look(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+                match shape {
+                    egui::Shape::Vec(all) => all.iter().find_map(|s| look(s, text)),
+                    egui::Shape::Text(t) if t.galley.text().contains(text) => {
+                        Some(t.pos + t.galley.size() / 2.0)
+                    }
+                    _ => None,
+                }
+            }
+            self.frame(Vec::new());
+            let shapes = self.frame(Vec::new());
+            shapes.iter().find_map(|s| look(&s.shape, text))
+        }
+
+        fn click(&mut self, at: egui::Pos2) {
+            self.frame(vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                self.frame(vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+            self.frame(Vec::new());
+        }
+
+        fn enter(&mut self, modifiers: egui::Modifiers) {
+            self.frame(vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }]);
+        }
+    }
+
+    #[test]
+    fn past_talk_is_found_continued_and_deleted() {
+        let (parts, mut inputs) = fake_parts("okno-historie");
+        let db = parts.tools.db.clone();
+        let now = Now::local().stamp();
+        for (ago, kind, text) in [
+            (90_000, "uživatel", "Luno, jaké je hlavní město Norska?"),
+            (90_000, "Luna", "Je to Oslo."),
+            (60, "uživatel", "kolik je hodin"),
+            (60, "Luna", "Je devět."),
+        ] {
+            db.record_at(now - ago, kind, text);
+        }
+        parts.feed.push(Kind::User, "kolik je hodin");
+        parts.feed.answer("Je devět.", false, false);
+        let ctx = egui::Context::default();
+        dress(&ctx);
+        let app = App::new(parts, Arc::default());
+        let mut hand = Hand { ctx, app };
+        assert!(hand.find("Je devět.").is_some());
+        // Prohlížení staršího rozhovoru běžící nepřeruší.
+        let row = hand.find("Jaké je hlavní město Norska?").unwrap();
+        hand.click(row);
+        assert!(hand.find("Je to Oslo.").is_some());
+        assert!(hand.find("Je devět.").is_none());
+        assert!(inputs.try_recv().is_err());
+        let type_in = |text: &str| vec![egui::Event::Text(text.into())];
+        hand.frame(type_in("a kolik má"));
+        hand.enter(egui::Modifiers::SHIFT);
+        hand.frame(type_in("obyvatel"));
+        assert_eq!(hand.app.text, "a kolik má\nobyvatel");
+        hand.enter(egui::Modifiers::NONE);
+        let Ok(Input::Resume(talk)) = inputs.try_recv() else {
+            panic!("na rozhovor se nenavázalo");
+        };
+        assert_eq!(talk.name, "Jaké je hlavní město Norska?");
+        assert!(matches!(inputs.try_recv(), Ok(Input::Line(t)) if t == "a kolik má\nobyvatel"));
+        assert!(hand.app.text.is_empty());
+        // Smaže se až druhým kliknutím.
+        let bin = egui::pos2(225.0, row.y);
+        hand.click(bin);
+        assert_eq!(crate::history::talks(&db, "").unwrap().len(), 2);
+        hand.click(bin);
+        assert_eq!(crate::history::talks(&db, "").unwrap().len(), 1);
+        assert!(hand.find("Norska").is_none());
+        // S běžícím rozhovorem zmizí i to, na co Luna navazuje.
+        let row = hand.find("Kolik je hodin").unwrap();
+        for _ in 0..2 {
+            hand.click(egui::pos2(225.0, row.y));
+        }
+        assert!(matches!(inputs.try_recv(), Ok(Input::NewConversation)));
+        assert!(hand.find("Je devět.").is_none());
     }
 
     /// Celé okno se vykreslí mimo obrazovku do složky `LUNA_OKNO`, bez převzetí klávesnice.
@@ -2340,6 +2193,32 @@ pub mod tests {
                 .record_at(at, crate::db::HANDOFF, &format!("{why}: {said}"));
         }
         planning::sample(&parts.tools);
+        for (days, talk) in [
+            (
+                12,
+                &[
+                    "Luno, jak se vaří svíčková?",
+                    "Hovězí se naloží do zeleniny a den odpočívá.",
+                ][..],
+            ),
+            (3, &["Napiš mi vtip o hrochovi", "Hroch jde k zubaři…"]),
+            (
+                1,
+                &[
+                    "Jaké bude zítra počasí v Brně?",
+                    "Zítra bude v Brně polojasno, ráno minus dva stupně a odpoledne kolem čtyř.",
+                    "a v neděli",
+                    "V neděli se zatáhne a večer začne sněžit.",
+                ],
+            ),
+            (0, &["Přelož mi do angličtiny: dobrou noc", "Good night."]),
+        ] {
+            for (i, text) in talk.iter().enumerate() {
+                let at = Now::local().stamp() - days * crate::clock::DAY - 7200 + i as i64;
+                let who = if i % 2 == 0 { "uživatel" } else { "Luna" };
+                parts.tools.db.record_at(at, who, text);
+            }
+        }
         for (kdo, mysleni) in [
             (Who::Pevne, 5),
             (Who::Pevne, 9),
@@ -2430,6 +2309,11 @@ pub mod tests {
             );
             let path = Some("C:/hroch.png".to_string());
             feed.settled();
+            feed.works(Vec::new());
+            *remote.wanted.lock().unwrap() = Some(Tab::Talk);
+            shot("odpoved");
+            *remote.past.lock().unwrap() = Some(1);
+            shot("starsi");
             feed.push(Kind::User, "Nakresli hrocha v řece");
             feed.picture("hroch v řece", &Arc::new(picture), path);
             feed.answer("Hotovo, tady je obrázek.", false, false);

@@ -249,7 +249,11 @@ fn question(asked: &str, code: Option<&str>, talk: &Talk) -> String {
     if let Some(code) = code {
         out += &format!("<kód>\n{code}\n</kód>\n\n");
     }
-    out + asked
+    out += asked;
+    if crate::english::is_english(asked) {
+        out += &format!("\n\n({})", crate::english::ORDER);
+    }
+    out
 }
 
 impl ClaudeCode {

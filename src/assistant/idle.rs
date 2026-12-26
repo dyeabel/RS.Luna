@@ -21,7 +21,11 @@ impl Assistant {
             let result = self.turn.take().unwrap().await;
             if matches!(result, Ok(Ok(()))) && !self.said.is_empty() {
                 let who = if self.by_claude { "Claude" } else { "Luna" };
-                self.tools.db.record(who, &self.said);
+                let shown = self.feed.formatted(&self.said);
+                let at = Now::local().stamp();
+                self.tools
+                    .db
+                    .record_shown(at, who, &self.said, shown.as_deref());
                 self.remember(self.said.trim().into(), self.by_claude);
             }
             match result {

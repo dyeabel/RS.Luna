@@ -244,7 +244,11 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         return None;
     }
     // Co platí tak, jak to zaznělo, se nepřekládá. Aplikace se může jmenovat anglicky.
-    find_czech(text, tools).or_else(|| find_czech(&crate::mixed::to_czech(text)?, tools))
+    find_czech(text, tools).or_else(|| {
+        // „Close Spotify at ten“ nesmí zavřít hned. Připomínka a časovač s odkladem počítají.
+        let czech = crate::mixed::to_czech(text).filter(|_| !crate::english::is_risky(text))?;
+        find_czech(&czech, tools)
+    })
 }
 
 fn find_czech(text: &str, tools: &Tools) -> Option<Local> {

@@ -4,7 +4,7 @@
 //! slovesa. Tady se rozkazovací slovo převede na české dřív, než je na řadě někdo další.
 //! Mění se jen povel, nikdy obsah: v „napiš Petrovi, ať closne ticket“ se nesahá na nic.
 
-use crate::{guard, matcher::normalize};
+use crate::{english, guard, matcher::normalize};
 
 /// Anglický povel, jak ho říkají Češi.
 struct Verb {
@@ -47,6 +47,8 @@ const VERBS: &[Verb] = &[
     verb(&["scroll", "scrol", "skroll", "skrol"], "posuň"),
     verb(&["click", "klik"], "klikni na"),
     verb(&["search", "serc", "sercn"], "vyhledej"),
+    verb(&["uninstall", "aninstal"], "odinstaluj"),
+    verb(&["book", "bukn"], "zapiš"),
     verb(&["cancel", "kencl", "kencel", "kancel"], "zruš"),
     verb(&["minimiz", "minimajz", "minimaliz"], "minimalizuj"),
     verb(&["maximiz", "maximajz", "maximaliz"], "maximalizuj"),
@@ -134,6 +136,19 @@ const PHRASES: &[(&str, &str)] = &[
     ("previous song", "předchozí skladba"),
     ("previous track", "předchozí skladba"),
     ("full screen", "celou obrazovku"),
+    ("vake me up", "vzbuď mě"),
+];
+
+/// Složky Windows, když za jménem stojí „folder“.
+const FOLDERS: &[(&str, &str)] = &[
+    ("pictures", "obrázky"),
+    ("photos", "obrázky"),
+    ("documents", "dokumenty"),
+    ("dovnloads", "stažené"),
+    ("music", "hudba"),
+    ("videos", "videa"),
+    ("desktop", "plocha"),
+    ("screenshots", "snímky"),
 ];
 
 /// Předměty povelů. Překládají se jen za slovesem, které něco dělá s počítačem.
@@ -249,6 +264,14 @@ fn is_form(word: &str, stem: &str) -> bool {
         ]
         .contains(&end)
     })
+}
+
+/// Věta, jak ji má dostat místní model: anglická zůstane anglicky, ze směsi je český povel.
+pub fn for_model(said: &str) -> String {
+    match english::is_english(said) {
+        true => said.into(),
+        false => to_czech(said).unwrap_or_else(|| said.into()),
+    }
 }
 
 /// Věta s českým povelem. `None`, když v ní není co převádět.
@@ -373,7 +396,15 @@ fn clause(raw: &[&str], plain: &[String], out: &mut Vec<String>, changed: &mut b
         out.extend(raw.iter().map(|w| w.to_string()));
         return false;
     }
-    for (word, said) in plain[rest..].iter().zip(&raw[rest..]) {
+    let mut words = plain[rest..].iter().zip(&raw[rest..]).peekable();
+    while let Some((word, said)) = words.next() {
+        if let Some((_, folder)) = FOLDERS.iter().find(|(english, _)| english == word)
+            && let Some((_, last)) = words.next_if(|(next, _)| *next == "folder")
+        {
+            out.push(format!("složku {folder}{}", ending(last)));
+            *changed = true;
+            continue;
+        }
         let scrolls = out.last().is_some_and(|w| w == "posuň");
         let czech = match word.as_str() {
             // Velké písmeno uvnitř věty je jméno: „pusť YouTube Music“
@@ -408,6 +439,7 @@ mod tests {
     fn commands_are_translated() {
         for (said, czech) in [
             ("close Spotify", "zavři Spotify"),
+            ("open the pictures folder", "otevři složku obrázky"),
             ("Skipni tenhle song.", "další skladba."),
             ("mutni to", "ztlum zvuk"),
             ("Miutnio.", "ztlum zvuk."),

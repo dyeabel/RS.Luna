@@ -16,6 +16,7 @@ use anyhow::{Result, anyhow, bail};
 use tokio::sync::oneshot;
 
 use crate::{
+    english,
     settings::{Settings, Store, WINDOWS_VOICE},
     spoken::in_words,
     supertonic::{Supertonic, wav},
@@ -245,6 +246,8 @@ const RETRY_AFTER: Duration = Duration::from_secs(30);
 struct Voices {
     windows: Result<os::Voice>,
     neural: Option<Supertonic>,
+    /// Zněla poslední věta anglicky?
+    english: bool,
     /// Složka, kterou nešlo načíst, a kdy. Znovu se zkusí po chvíli.
     broken: Option<(PathBuf, Instant)>,
     problem: Option<String>,
@@ -255,6 +258,7 @@ impl Voices {
         Self {
             windows: os::Voice::new(),
             neural: None,
+            english: false,
             broken: None,
             problem: None,
         }
@@ -275,7 +279,7 @@ impl Voices {
             match Supertonic::load(&dir) {
                 Ok(mut voice) => {
                     // První výpočet je pomalejší, ať na něj uživatel nečeká.
-                    let _ = voice.synthesize("Dobrý den.", &s.hlas_jmeno, 1.0);
+                    let _ = voice.synthesize("Dobrý den.", "cs", &s.hlas_jmeno, 1.0);
                     self.neural = Some(voice);
                     self.broken = None;
                 }
@@ -298,10 +302,17 @@ impl Voices {
     }
 
     fn synthesize(&mut self, text: &str, s: &Settings) -> Result<Vec<u8>> {
+        // Krátká věta, ze které jazyk poznat nejde, se čte jako ta před ní.
+        self.english = english::is_english(text) || self.english && !english::is_czech(text);
+        let english = self.english;
         if let Some(voice) = self.neural(s) {
             // Výrobce doporučuje jako běžnou rychlost 1,05.
             let speed = (s.rychlost_reci as f32 * 1.05).clamp(0.7, 2.0);
-            match voice.synthesize(&in_words(text), &s.hlas_jmeno, speed) {
+            let done = match english {
+                true => voice.synthesize(text, "en", &s.hlas_jmeno, speed),
+                false => voice.synthesize(&in_words(text), "cs", &s.hlas_jmeno, speed),
+            };
+            match done {
                 Ok(wav) => return Ok(wav),
                 Err(e) => self.report(format!("hlas {} selhal: {e:#}", s.hlas_jmeno)),
             }

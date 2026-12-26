@@ -15,7 +15,7 @@ use anyhow::{Context, Result, bail, ensure};
 
 use tokio::io::AsyncReadExt;
 
-use crate::{matcher::normalize, router::Router, settings::Settings};
+use crate::{english, matcher::normalize, router::Router, settings::Settings};
 
 const TIMEOUT: Duration = Duration::from_secs(420);
 const SQUARE: (u32, u32) = (1024, 1024);
@@ -90,6 +90,13 @@ pub fn wants_on_phone(text: &str, just_drawn: bool) -> bool {
 
 /// „Nakresli mi draka nad Prahou“, „vygeneruj obrázek kočky na výšku“.
 pub fn wanted(text: &str) -> Option<Wish> {
+    if let Some(what) = english::picture(text) {
+        return Some(Wish {
+            again: what.is_empty(),
+            what,
+            size: size(text),
+        });
+    }
     let raw: Vec<&str> = text.split_whitespace().collect();
     let words: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
     let is = |i: usize, any: &[&str]| words.get(i).is_some_and(|w| any.contains(&w.as_str()));
@@ -249,6 +256,20 @@ impl Prompt {
             czech: line("česky:")?,
             english: line("anglicky:")?,
             main: Vec::new(),
+        })
+    }
+
+    /// Zadání k anglickému přání, viz `model/picture.txt`. Uživatel uvidí svoje slova.
+    pub fn from_english(what: &str, text: &str) -> Option<Self> {
+        let line = |start: &str| {
+            let found = text.lines().find_map(|l| l.trim().strip_prefix(start))?;
+            let found = found.trim().trim_end_matches('.');
+            (!found.is_empty()).then(|| found.to_string())
+        };
+        Some(Self {
+            czech: what.into(),
+            english: line("prompt:")?,
+            main: line("main:").into_iter().collect(),
         })
     }
 

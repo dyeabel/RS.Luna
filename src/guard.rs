@@ -4,7 +4,7 @@
 //! pozná program a předá je Claudovi. Zbytečné předání stojí haléře, špatně
 //! provedený povel vadí víc.
 
-use crate::matcher::normalize;
+use crate::{english, matcher::normalize};
 
 /// Začátky slovesných tvarů, kterými se dávají povely (bez diakritiky, y → i).
 const VERBS: &[&str] = &[
@@ -84,6 +84,9 @@ fn is_time_unit(token: &str) -> bool {
 
 /// Má větu dostat rovnou Claude?
 pub fn is_risky(text: &str) -> bool {
+    if english::is_risky(text) {
+        return true;
+    }
     let words = normalize(text);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     // „to už je hodně, ne“ se jen ptá na souhlas.
@@ -122,14 +125,21 @@ pub fn split(text: &str) -> Option<[String; 2]> {
         return None;
     }
     let mut joints = (1..words.len()).filter(|&i| {
-        matches!(plain[i].as_str(), "a" | "pak" | "potom" | "nasledne")
-            && plain[..i].iter().any(|w| is_verb(w))
+        matches!(
+            plain[i].as_str(),
+            "a" | "pak" | "potom" | "nasledne" | "and"
+        ) && plain[..i].iter().any(|w| is_verb(w))
             && plain
                 .get(i + 1)
-                .is_some_and(|w| is_verb(w) || w == "pak" || w == "potom")
+                .is_some_and(|w| is_verb(w) || w == "pak" || w == "potom" || w == "then")
     });
     let joint = joints.next()?;
-    let rest = joint + 1 + usize::from(matches!(plain[joint + 1].as_str(), "pak" | "potom"));
+    let rest = joint
+        + 1
+        + usize::from(matches!(
+            plain[joint + 1].as_str(),
+            "pak" | "potom" | "then"
+        ));
     let parts = [words[..joint].join(" "), words[rest..].join(" ")];
     // Třetí úkol nebo odklad v kterékoli půlce už je na Clauda.
     (!parts.iter().any(|p| is_risky(p) || p.is_empty())).then_some(parts)
@@ -146,6 +156,9 @@ pub fn after_no(text: &str) -> Option<&str> {
 
 /// Prostý zákaz „nevypínej to“: stačí nic neudělat.
 pub fn is_refusal(text: &str) -> bool {
+    if english::is_refusal(text) {
+        return true;
+    }
     let words = normalize(text);
     let forbidden = |w: &String| w.strip_prefix("ne").is_some_and(is_verb);
     words.len() <= 4
@@ -156,6 +169,7 @@ pub fn is_refusal(text: &str) -> bool {
 
 pub fn is_question(text: &str) -> bool {
     text.trim_end().ends_with('?')
+        || english::is_question(text)
         || normalize(text).iter().take(3).any(|w| {
             [
                 "co", "kdo", "kde", "kdi", "kam", "jak", "proc", "kolik", "ktery", "kteri",

@@ -65,7 +65,12 @@ pub fn question(text: &str, history: &[(String, String)]) -> String {
         let answer: String = answer.chars().take(ANSWER).collect();
         out += &format!("Uživatel: {}\nLuna: {}\n", line(said), line(&answer));
     }
-    out + &format!("Nová věta: {}", line(text))
+    // Bez toho model anglickou větu doplní česky.
+    let order = match crate::english::is_english(text) {
+        true => "Nová věta je anglicky, doplněnou napiš také anglicky.\n",
+        false => "",
+    };
+    out + order + &format!("Nová věta: {}", line(text))
 }
 
 fn line(text: &str) -> String {

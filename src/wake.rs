@@ -2688,7 +2688,7 @@ mod tests {
             .unwrap();
         let mut voice = crate::supertonic::Supertonic::load(&store.get().voice_dir()).unwrap();
         let mut say = |text: &str| -> Vec<f32> {
-            let wav = voice.synthesize(text, "M2", 1.1).unwrap();
+            let wav = voice.synthesize(text, "cs", "M2", 1.1).unwrap();
             let bytes = wav[44..].as_chunks::<2>().0;
             bytes
                 .iter()

@@ -28,7 +28,7 @@ use crate::{
     dictionary,
     drawing::{Change, Prompt},
     encyclopedia::{self, Page, Reading},
-    guard,
+    english, guard,
     learned::refers_back,
     local::Local,
     matcher::normalize,
@@ -81,6 +81,7 @@ const CHOICE_TIMEOUT: Duration = Duration::from_secs(5);
 const PICTURE_PROMPT: &str = include_str!("../model/obrazek.txt");
 /// Důvod, se kterým ještě jde zkusit Wikipedii.
 pub const UNSURE: &str = "místní model si není jistý";
+const ENGLISH_PICTURE_PROMPT: &str = include_str!("../model/picture.txt");
 const TOPIC_PROMPT: &str = include_str!("../model/clanek.txt");
 const PAGE_PROMPT: &str = include_str!("../model/z-clanku.txt");
 const CHANGE_PROMPT: &str = include_str!("../model/uprava.txt");
@@ -170,6 +171,14 @@ fn asks_to_remind(text: &str) -> bool {
     crate::matcher::normalize(text)
         .iter()
         .any(|w| known.iter().any(|k| w.starts_with(k)))
+}
+
+/// Pokyn navíc k větě, na kterou se má odpovědět anglicky. K jiné prázdný.
+fn english_order(asked: &str) -> String {
+    match english::is_english(asked) {
+        true => format!("\n({})", english::ORDER),
+        false => String::new(),
+    }
 }
 
 /// Kdo a jak větu vyřídí.
@@ -978,6 +987,9 @@ impl Router {
         let Some(port) = self.ready_port().await else {
             return Prompt::plain(what);
         };
+        if english::is_english(what) || english::is_plain(what) {
+            return self.english_picture(port, what, history).await;
+        }
         // Celou větou, ať model ví, že jde o obrázek.
         let accented = accented(what).await;
         let what = accented.as_deref().unwrap_or(what);
@@ -1030,6 +1042,32 @@ impl Router {
         let mut prompt = prompt.unwrap_or_else(|| Prompt::plain(what));
         prompt.main = dictionary::main(&words);
         prompt
+    }
+
+    /// Přání řečené anglicky jde do zadání rovnou, bez okliky přes češtinu a slovník.
+    async fn english_picture(&self, port: u16, what: &str, history: &[(String, String)]) -> Prompt {
+        let before: String = history[history.len().saturating_sub(3)..]
+            .iter()
+            .map(|(question, _)| format!("Before: {question}\n"))
+            .collect();
+        let body = json!({
+            "messages": [
+                { "role": "system", "content": ENGLISH_PICTURE_PROMPT },
+                { "role": "user", "content": format!("{before}Wish: {what}") },
+            ],
+            "temperature": 0,
+            "max_tokens": 260,
+            "id_slot": 1,
+            "grammar": "root ::= \"main: \" line \"\\nprompt: \" line\nline ::= [^\\n]+",
+        });
+        let said = match self.complete(port, &body, TEXT_TIMEOUT).await {
+            Ok((said, _)) => said,
+            Err(e) => {
+                crate::problem!("místní model: {e:#}");
+                return Prompt::plain(what);
+            }
+        };
+        Prompt::from_english(what, &said).unwrap_or_else(|| Prompt::plain(what))
     }
 
     /// Ve kterém článku Wikipedie odpověď bude? `None`, když tam hledat nemá smysl.
@@ -1138,7 +1176,11 @@ impl Router {
         let port = self.ready_port().await?;
         let accented = accented(text).await;
         let text = accented.as_deref().unwrap_or(text);
-        let hints = dictionary::lines(&look_up(text).await);
+        let hints = if english::is_english(text) || english::is_plain(text) {
+            "Věta je anglicky. I řádek „česky“ napiš anglicky, nic nepřekládej.\n".into()
+        } else {
+            dictionary::lines(&look_up(text).await)
+        };
         let order = format!(
             "Obrázek: {}\nZadání: {}\n{hints}Věta: {text}",
             last.czech, last.english
@@ -1325,7 +1367,7 @@ impl Router {
         messages.push(json!({ "role": "user", "content": match code {
             Some(code) => format!("<kod>\n{code}\n</kod>\n\n{asked}"),
             None => asked.to_string(),
-        }}));
+        } + &english_order(asked) }));
         let mut body = json!({
             "messages": messages,
             "temperature": 0,
@@ -1505,8 +1547,7 @@ impl Router {
             full: tokio::spawn(async move {
                 let full = router.work_out(&said, &history, false).await;
                 let sentence = full.as_deref().unwrap_or(&said);
-                let czech = crate::mixed::to_czech(sentence);
-                router.think_ahead(czech.as_deref().unwrap_or(sentence), talk);
+                router.think_ahead(&crate::mixed::for_model(sentence), talk);
                 full
             }),
         });
@@ -1606,7 +1647,11 @@ impl Router {
             .iter()
             .map(|(said, answer)| format!("Naučené: „{said}“ -> {answer}\n"))
             .collect();
-        let sentence = format!("{examples}{sentence}");
+        let mut sentence = format!("{examples}{sentence}");
+        let is_english = english::is_english(text);
+        if is_english {
+            sentence += "\n(Věta je anglicky. Obsah „text“ napiš také anglicky, nepřekládej ho.)";
+        }
         // Zkoušky s falešným modelem nečekají, měření s opravdovým má čas jako asistent.
         let quick = cfg!(test) && std::env::var_os("LUNA_DATA").is_none();
         let limit = if quick {
@@ -1633,14 +1678,20 @@ impl Router {
             return Ok(Verdict::Special(Need::Kalendar));
         }
         let speaks = akce == "odpoved";
+        // Pojistky a pravidla znají česká slovesa, model dostal větu, jak zazněla.
+        let czech = crate::mixed::to_czech(text);
+        let ruled = czech.as_deref().unwrap_or(text);
         let order = risky && !guard::is_question(text);
         let local = match akce.as_str() {
             "odpoved" | "claude" => None,
-            "hlidej" => choice.into_local(text, None),
-            _ if risky || guard::is_rework(text) => None,
-            _ => choice.into_local(text, before.map(|(question, _)| question.as_str())),
+            "hlidej" => choice.into_local(ruled, None),
+            _ if risky || guard::is_rework(ruled) => None,
+            _ => choice.into_local(ruled, before.map(|(question, _)| question.as_str())),
         };
-        if let Some(local) = local {
+        if let Some(mut local) = local {
+            if is_english && let Local::Do(Action::Timer { label, .. }) = &mut local {
+                *label = text.into();
+            }
             return Ok(Verdict::Act(local));
         }
         if special && !order {
@@ -1873,6 +1924,7 @@ n ::= [1-9] [0-9]?"#;
             order += &format!("Text okna:\n<text>\n{page}\n</text>\n\n");
         }
         order += question;
+        order += &english_order(question);
         let mut content = Vec::new();
         for url in pictures {
             content.push(json!({ "type": "image_url", "image_url": { "url": url } }));
@@ -1935,6 +1987,7 @@ n ::= [1-9] [0-9]?"#;
         let settings = self.0.store.get();
         let mut system = ANSWER_PROMPT.to_string();
         system += settings.styl.local_order();
+        let order = english_order(text);
         if !settings.osloveni.trim().is_empty() {
             system += &format!("\nUživatele občas oslov „{}“.\n", settings.osloveni.trim());
         }
@@ -1961,7 +2014,7 @@ n ::= [1-9] [0-9]?"#;
         let now = Now::local();
         messages.push(json!({
             "role": "user",
-            "content": format!("[{}, {}]\n{text}", now.date(), now.time()),
+            "content": format!("[{}, {}]{order}\n{text}", now.date(), now.time()),
         }));
         let body = json!({
             "messages": messages,

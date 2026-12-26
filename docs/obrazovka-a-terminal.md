@@ -67,7 +67,7 @@ Do prohlížeče není potřeba žádný doplněk.
 - **„Spusť v terminálu testy projektu“** není doslovný příkaz, připraví ho Claude.
 - **„Co je v terminálu?“**, „co je to za chybu v terminálu?“ vysvětlí místní model.
 - **Každý příkaz čeká na svolení.** Uslyšíte, co se stane a kde. Příkaz od Clauda je
-  celý v oznámení Windows. Co může něco změnit, čeká na slovo „potvrzuji“.
+  celý v oznámení Windows. Co může něco změnit, čeká na slovo „souhlasím“.
 - Svolení platí pro jeden příkaz a jedno okno. Enter přijde, až když na prázdném řádku
   stojí přesně schválený příkaz, takže se nedostane do dotazu na heslo ani za rozepsaný text.
 - Claude vidí jen výstup svého příkazu, zbytek okna až po dalším svolení. Klíče a hesla,

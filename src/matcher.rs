@@ -14,7 +14,16 @@ const MARGIN: f64 = 0.08;
 const WORD_SIMILARITY: f64 = 0.70;
 
 pub(crate) const FILLER: &[&str] = &["luna", "luno", "si", "hej", "hei", "prosim", "te"];
-const NEGATION: &[&str] = &["ne", "nechci", "nedelej", "nic", "stop", "zrus"];
+const NEGATION: &[&str] = &[
+    "ne",
+    "nechci",
+    "nedelej",
+    "nic",
+    "stop",
+    "zrus",
+    "nesouhlasim",
+    "nesouhlasi",
+];
 const FORCE: &[&str] = &["znovu", "opet"];
 /// Jednopísmenné předložky a spojky nejsou označení věci.
 const ONE_LETTER_WORDS: &[&str] = &["a", "i", "k", "o", "s", "u", "v", "z"];

@@ -109,7 +109,7 @@ pub fn is_confirmation(text: &str) -> bool {
     !words.is_empty()
         // Přepis plete koncovky (potvrzuji/potvrzuje), „nepotvrzuji“ ale neprojde.
         && words.iter().all(|w| {
-            matches!(w.as_str(), "ano" | "luno")
+            matches!(w.as_str(), "ano" | "luno" | "souhlasim" | "souhlasi")
                 || w.starts_with("potvrz")
                 || w.starts_with("potvrd")
         })

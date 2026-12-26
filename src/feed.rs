@@ -67,6 +67,8 @@ pub struct Question {
     pub detail: Option<String>,
     /// Hlasem na ni nestačí „ano“.
     pub firm: bool,
+    /// Jde povolit i napříště.
+    pub can_last: bool,
 }
 
 /// Dlouhá práce, na které Luna právě dělá.
@@ -296,7 +298,7 @@ impl Feed {
         }
     }
 
-    pub fn ask(&self, text: &str, detail: Option<&str>, firm: bool) {
+    pub fn ask(&self, text: &str, detail: Option<&str>, can_last: bool, firm: bool) {
         let mut inner = self.lock();
         inner.questions += 1;
         inner.question = Some(Question {
@@ -304,6 +306,7 @@ impl Feed {
             text: text.into(),
             detail: detail.map(Into::into),
             firm,
+            can_last,
         });
     }
 

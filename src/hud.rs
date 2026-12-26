@@ -1,7 +1,8 @@
 //! Nenápadný ukazatel stavu v rohu obrazovky.
 //!
-//! Okno je průhledné, vždy nahoře, propouští kliknutí a nikdy nebere fokus.
-//! V klidu je vidět jen slabý kroužek, text se ukáže, až když se něco děje.
+//! Okno je průhledné, vždy nahoře a nikdy nebere fokus. V klidu je vidět jen srpek měsíce
+//! a kliknutí propouští. Text se ukáže, až když se něco děje, a kliknutí na něj otevře
+//! rozhovor. Přes celou obrazovku, třeba ve hře, propouští kliknutí vždycky.
 
 use std::{
     sync::{Arc, Mutex},
@@ -55,7 +56,7 @@ impl State {
             Self::Listening => "Poslouchám",
             Self::Working => "Přemýšlím",
             Self::Speaking => "Luna",
-            Self::Confirm => "Potvrďte: ano / ne",
+            Self::Confirm => "Řekněte: souhlasím / ne",
             Self::Done => "Hotovo",
             Self::Error => "Chyba",
         }
@@ -91,16 +92,41 @@ struct Shown {
 
 /// Bez okna (`Hud::off`) se volání jen ignorují.
 #[derive(Clone)]
-pub struct Hud(Arc<Mutex<Shown>>);
+pub struct Hud(Arc<Mutex<Shown>>, Click);
+
+/// Co se stane po kliknutí na bublinu.
+type Click = Arc<Mutex<Option<Box<dyn Fn() + Send>>>>;
+
+/// Dokdy bublina propouští kliknutí, protože jím právě míří Luna.
+static ASIDE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Luna bude klikat: bublina jí nesmí stát v cestě.
+pub fn step_aside() {
+    let now = Instant::now();
+    let before = ASIDE.lock().unwrap().replace(now + Duration::from_secs(2));
+    if before.is_some_and(|until| until > now) {
+        return;
+    }
+    // Okno si toho všimne při dalším překreslení.
+    std::thread::sleep(Duration::from_millis(120));
+}
 
 impl Hud {
     pub fn off() -> Self {
-        Self(Arc::new(Mutex::new(Shown {
-            state: State::Idle,
-            text: String::new(),
-            source: "",
-            since: Instant::now(),
-        })))
+        Self(
+            Arc::new(Mutex::new(Shown {
+                state: State::Idle,
+                text: String::new(),
+                source: "",
+                since: Instant::now(),
+            })),
+            Click::default(),
+        )
+    }
+
+    /// Co udělat, když uživatel klikne na bublinu.
+    pub fn on_click(&self, act: impl Fn() + Send + 'static) {
+        *self.1.lock().unwrap() = Some(Box::new(act));
     }
 
     pub fn start(store: Store) -> Self {
@@ -109,9 +135,9 @@ impl Hud {
         let _ = store;
         #[cfg(windows)]
         {
-            let shown = Arc::clone(&hud.0);
+            let (shown, click) = (Arc::clone(&hud.0), Arc::clone(&hud.1));
             std::thread::spawn(move || {
-                if let Err(e) = window::run(&shown, &store) {
+                if let Err(e) = window::run(&shown, &click, &store) {
                     crate::problem!("HUD: {e:#}");
                 }
             });
@@ -631,10 +657,10 @@ mod window {
         },
     };
 
-    use super::{HEIGHT, Shown, WIDTH, current, load_font, render};
+    use super::{ASIDE, Click, HEIGHT, Shown, State, WIDTH, current, load_font, render};
     use crate::settings::{Corner, Settings, Store};
 
-    pub fn run(shown: &Mutex<Shown>, store: &Store) -> Result<()> {
+    pub fn run(shown: &Mutex<Shown>, click: &Click, store: &Store) -> Result<()> {
         // SAFETY: okno vytváří, obsluhuje a používá jen toto vlákno.
         let (hwnd, dpi) = unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -643,6 +669,7 @@ mod window {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(DefWindowProcW),
                 hInstance: GetModuleHandleW(null()),
+                hCursor: LoadCursorW(null_mut(), IDC_HAND),
                 lpszClassName: class.as_ptr(),
                 ..std::mem::zeroed()
             };
@@ -677,6 +704,7 @@ mod window {
         let mut last: Option<(Shown, Settings)> = None;
         let mut placed = Instant::now() - Duration::from_secs(60);
         let mut at = POINT { x: 0, y: 0 };
+        let (mut catches, mut full) = (false, false);
         loop {
             // SAFETY: běžná smyčka zpráv vlastního okna.
             unsafe {
@@ -685,6 +713,11 @@ mod window {
                     if msg.message == WM_QUIT {
                         return Ok(());
                     }
+                    if msg.message == WM_LBUTTONUP
+                        && let Some(act) = &*click.lock().unwrap()
+                    {
+                        act();
+                    }
                     DispatchMessageW(&msg);
                 }
             }
@@ -692,6 +725,27 @@ mod window {
             let (what, settings) = &now;
             let scale = dpi * settings.hud_velikost;
             let changed = last.as_ref() != Some(&now);
+            if changed || placed.elapsed() > Duration::from_secs(2) {
+                full = crate::input::is_fullscreen();
+            }
+            let aside = ASIDE.lock().unwrap().is_some_and(|at| at > Instant::now());
+            // Prázdná místa kolem bubliny propouští kliknutí sám Windows.
+            let catch =
+                settings.hud && !aside && !matches!(what.state, State::Idle | State::Open) && !full;
+            if catch != catches {
+                catches = catch;
+                // SAFETY: platné okno tohoto vlákna, mění se jen jeho příznak.
+                unsafe {
+                    let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                    let through = WS_EX_TRANSPARENT as isize;
+                    let style = if catch {
+                        style & !through
+                    } else {
+                        style | through
+                    };
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style);
+                }
+            }
             // Hlavní panel nebo rozlišení se mohly změnit a jiné okno mohlo být výš.
             let moved = placed.elapsed() > Duration::from_secs(2)
                 || last.as_ref().is_some_and(|(_, s)| s != settings);
@@ -948,6 +1002,60 @@ mod tests {
         for (state, text) in &ALL[2..] {
             assert!(painted(*state, text) > 1500, "{state:?}");
         }
+    }
+
+    /// Ukáže bublinu na obrazovce a zkusí, kdy chytá kliknutí. Myší nehýbe.
+    #[test]
+    #[ignore]
+    #[cfg(windows)]
+    fn bubble_catches_clicks_only_with_text() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use windows_sys::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+
+        unsafe extern "system" fn mine(hwnd: HWND, found: LPARAM) -> i32 {
+            let (mut pid, mut class) = (0, [0_u16; 16]);
+            // SAFETY: funkce jen vyplní předané proměnné.
+            unsafe {
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                let long = GetClassNameW(hwnd, class.as_mut_ptr(), 16) as usize;
+                let name = String::from_utf16_lossy(&class[..long]);
+                if pid == std::process::id() && name == "LunaHud" {
+                    *(found as *mut isize) = hwnd as isize;
+                }
+            }
+            1
+        }
+        let wait = || std::thread::sleep(Duration::from_millis(500));
+        let hud = Hud::start(Store::in_memory());
+        let clicks = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&clicks);
+        hud.on_click(move || {
+            counted.fetch_add(1, Ordering::Relaxed);
+        });
+        wait();
+        let mut found = 0_isize;
+        // SAFETY: ukazatel platí po celou dobu volání.
+        unsafe { EnumWindows(Some(mine), (&raw mut found) as LPARAM) };
+        assert_ne!(found, 0);
+        // SAFETY: čte se jen příznak vlastního okna.
+        let through = || unsafe {
+            GetWindowLongPtrW(found as HWND, GWL_EXSTYLE) & WS_EX_TRANSPARENT as isize != 0
+        };
+        assert!(through());
+        hud.set(State::Speaking, "Zkouška kliknutí na bublinu.");
+        wait();
+        assert!(!through());
+        // SAFETY: zpráva jde jen vlastnímu oknu.
+        unsafe { PostMessageW(found as HWND, WM_LBUTTONUP, 0, 0) };
+        wait();
+        assert_eq!(clicks.load(Ordering::Relaxed), 1);
+        step_aside();
+        assert!(through());
+        std::thread::sleep(Duration::from_millis(2300));
+        assert!(!through());
+        hud.set(State::Idle, "");
+        wait();
+        assert!(through());
     }
 
     #[test]

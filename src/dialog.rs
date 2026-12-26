@@ -325,7 +325,17 @@ impl Dialog {
     }
 }
 
-const YES_WORDS: &[&str] = &["ano", "jo", "jasne", "ano ano", "jo jo", "urcite", "muzes"];
+const YES_WORDS: &[&str] = &[
+    "ano",
+    "jo",
+    "jasne",
+    "ano ano",
+    "jo jo",
+    "urcite",
+    "muzes",
+    "souhlasim",
+    "ano souhlasim",
+];
 const NO_WORDS: &[&str] = &["ne", "ne ne", "ne diki", "radsi ne"];
 const KEEP: &[&str] = &[
     "nech",

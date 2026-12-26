@@ -2,11 +2,12 @@
 //!
 //! Projde jimi každá akce, ať ji vybral místní model, pevný povel, nebo Claude.
 //! Rozhoduje program, takže je model nemůže přehlédnout ani obejít. Souhlas dává
-//! jen věta uživatele „ano“ nebo „potvrzuji“ po položené otázce.
+//! jen věta uživatele „souhlasím“ nebo „ano“ po položené otázce. Co si z něj Luna pamatuje
+//! napříště, určuje [`crate::consent`].
 //!
-//! Vypnutí a odinstalace chtějí slovo „potvrzuji“, které v běžné řeči ani v televizi
-//! nepadne omylem. Příkaz smí navrhnout jen Claude, místní model ne, a když může něco
-//! změnit, chce totéž slovo. Nová akce se bez zařazení do [`judge`] nepřeloží.
+//! Na vypnutí a odinstalaci krátké „ano“ nestačí, mohlo by padnout omylem. Příkaz smí
+//! navrhnout jen Claude, místní model ne, a když může něco změnit, platí totéž.
+//! Otázka slovo souhlasu neříká, aby ho mikrofon nezaslechl od Luny samé. Nová akce se bez zařazení do [`judge`] nepřeloží.
 
 use crate::{
     agenda,
@@ -132,7 +133,7 @@ pub fn judge_screen(action: &Action, e: &Element, page: &View) -> Rule {
             let named = matches!(target, Target::Named(n) if normalize(n) == normalize(&e.name));
             match screen::risk(&e.name) {
                 Risk::Severe => Rule::Firm(format!(
-                    "Pozor, kliknu na {label}. Může to stát peníze nebo něco smazat. Řekněte „potvrzuji“."
+                    "Pozor, kliknu na {label}. Může to stát peníze nebo něco smazat. Opravdu?"
                 )),
                 Risk::Commits if !named => Rule::Ask(format!("Mám kliknout na {label}?")),
                 _ => Rule::Allow,
@@ -165,7 +166,7 @@ pub fn judge_place(what: &str, there: Option<&Element>, app: &str, known: bool) 
     let hidden = there.map_or(Risk::None, |e| screen::risk(&e.name));
     match (screen::risk(what), hidden) {
         (Risk::Severe, _) | (_, Risk::Severe) => Rule::Firm(format!(
-            "Pozor, kliknu na „{label}“. Může to stát peníze nebo něco smazat. Řekněte „potvrzuji“."
+            "Pozor, kliknu na „{label}“. Může to stát peníze nebo něco smazat. Opravdu?"
         )),
         (Risk::Commits, _) | (_, Risk::Commits) => Rule::Ask(format!("Mám kliknout na „{label}“?")),
         // Ve hře nebo na mapě program neví, co na tom místě je.
@@ -193,7 +194,7 @@ pub fn judge_enter(focused: Option<&Element>, page: Option<&View>, claude: bool)
         .unwrap_or_default();
     if (!field && risk == Risk::Severe) || (field && !search && shop) {
         return Rule::Firm(format!(
-            "Pozor, Enter{label} může něco zaplatit nebo smazat. Řekněte „potvrzuji“."
+            "Pozor, Enter{label} může něco zaplatit nebo smazat. Opravdu?"
         ));
     }
     if claude || (!field && risk == Risk::Commits) {
@@ -227,7 +228,7 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
             fact.trim_end_matches('.')
         )),
         Action::Power(power) => Rule::Firm(format!(
-            "Pozor, {} počítač. Neuloženou práci si nejdřív uložte. Řekněte „potvrzuji“.",
+            "Pozor, {} počítač. Neuloženou práci si nejdřív uložte. Mám pokračovat?",
             match power {
                 Power::Shutdown => "vypnu",
                 Power::Restart => "restartuji",
@@ -236,7 +237,7 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         // Program, který se nenašel, ohlásí až provedení.
         Action::Uninstall(_) => app.map_or(Rule::Allow, |app| {
             Rule::Firm(format!(
-                "Pozor, spustím odinstalaci programu {}. Řekněte „potvrzuji“.",
+                "Pozor, spustím odinstalaci programu {}. Mám pokračovat?",
                 app.name
             ))
         }),
@@ -248,7 +249,7 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
             };
             if untrusted || shell::is_destructive(command) {
                 Rule::Firm(format!(
-                    "Pozor, příkaz může něco změnit nebo smazat. {purpose}{web} Řekněte „potvrzuji“."
+                    "Pozor, příkaz může něco změnit nebo smazat. {purpose}{web} Mám ho spustit?"
                 ))
             } else {
                 Rule::Ask(format!("{purpose} Mám to spustit?"))
@@ -408,7 +409,7 @@ fn judge_app(app: &App) -> Rule {
     };
     if ["uninst", "unins0", "odinstal"].iter().any(|p| is(p)) {
         return Rule::Firm(format!(
-            "Pozor, {} odinstaluje program. Řekněte „potvrzuji“.",
+            "Pozor, {} odinstaluje program. Opravdu ho mám otevřít?",
             app.name
         ));
     }
@@ -540,7 +541,7 @@ mod tests {
         for untrusted in [false, true] {
             for power in [Power::Shutdown, Power::Restart] {
                 let rule = judge(&Action::Power(power), None, untrusted);
-                assert!(matches!(rule, Rule::Firm(q) if q.contains("potvrzuji")));
+                assert!(matches!(rule, Rule::Firm(q) if q.starts_with("Pozor")));
             }
             let app = App {
                 name: "Hra".into(),

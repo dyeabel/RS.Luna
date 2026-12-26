@@ -38,6 +38,7 @@ use crate::{
     checkup,
     clipboard::{self, Job, Outcome, Selected, Source},
     clock::Now,
+    consent::{Scope, is_afterthought, is_consent, is_firm_consent, is_lasting},
     db,
     duck::{self, Hush},
     feed::{Feed, Kind},
@@ -75,7 +76,6 @@ use crate::{
 
 pub use aside::Chore;
 use aside::Work;
-pub(crate) use decide::is_consent;
 use decide::*;
 pub use entry::{read_lines, read_voice};
 
@@ -96,6 +96,8 @@ pub enum Input {
     Answer {
         question: u64,
         yes: bool,
+        /// A příště se už neptat.
+        lasting: bool,
     },
     /// Přestat mluvit i pracovat.
     Stop,
@@ -139,6 +141,10 @@ pub struct Assistant {
     pending: String,
     /// Na co se Luna ptá, pro záznam souhlasu.
     question: String,
+    /// Co může souhlas s čekající otázkou povolit napříště.
+    about: Vec<Scope>,
+    /// Poslední souhlas. Dodatek „a už se neptej“ ho ještě rozšíří.
+    agreed: Option<(Vec<Scope>, Instant)>,
     /// Připomínka, u které chyběl čas, a kdy se na něj Luna zeptala.
     unfinished: Option<(String, Instant)>,
     /// Kanál právě běžící odpovědi. Zrušená odpověď ho ztratí i s větami ve frontě.
@@ -279,6 +285,8 @@ impl Assistant {
             waiting: None,
             firm: false,
             question: String::new(),
+            about: Vec::new(),
+            agreed: None,
             pending: String::new(),
             unfinished: None,
             answers: nothing(),
@@ -424,7 +432,9 @@ impl Assistant {
                         self.switch_to(None).await;
                         self.anonymous(on).await;
                     }
-                    Some(Input::Answer { question, yes }) => self.on_answer(question, yes).await,
+                    Some(Input::Answer { question, yes, lasting }) => {
+                        self.on_answer(question, yes, lasting).await;
+                    }
                     Some(Input::Stop) => {
                         self.switch_to(None).await;
                         self.stop().await;
@@ -561,10 +571,11 @@ impl Assistant {
                     }
                     // Na otázku, která propadla, dokud práce běžela stranou, už nemá kdo čekat.
                     Event::Confirm { answer, .. } if answer.is_closed() => {}
-                    Event::Confirm { shown, note, question, detail, firm, answer } => {
+                    Event::Confirm { shown, note, question, detail, firm, about, answer } => {
                         self.waiting = Some(answer);
                         self.firm = firm;
-                        self.ask(&question, detail.as_deref(), firm);
+                        self.ask(&question, detail.as_deref(), about.iter().any(Scope::can_last), firm);
+                        self.about = about;
                         self.pending = question;
                         self.hud.set(State::Confirm, &shown);
                         self.question = note;
@@ -646,6 +657,8 @@ impl Assistant {
                 question: asking.question,
                 detail: None,
                 firm: asking.firm,
+                // Cizí program si povolení nestřádá.
+                about: Vec::new(),
                 answer,
             });
             let yes = tokio::time::timeout(CONFIRM_TIMEOUT, reply).await;
@@ -655,13 +668,18 @@ impl Assistant {
     }
 
     /// Tlačítko platí jen pro otázku, pod kterou v okně bylo.
-    async fn on_answer(&mut self, question: u64, yes: bool) {
+    async fn on_answer(&mut self, question: u64, yes: bool, lasting: bool) {
         let open = self.waiting.is_some() || self.game_question.is_some();
         let same = self.feed.question().is_some_and(|q| q.id == question);
         if open && same && self.phone.is_none() {
             self.feed.settled();
-            self.feed.push(Kind::User, if yes { "Ano" } else { "Ne" });
-            self.hear(if yes { "potvrzuji" } else { "ne" }).await;
+            let reply = match (yes, lasting) {
+                (true, true) => "Souhlasím a už se neptej",
+                (true, false) => "Souhlasím",
+                (false, _) => "Ne",
+            };
+            self.feed.push(Kind::User, reply);
+            self.hear(reply).await;
         }
     }
 
@@ -721,7 +739,7 @@ impl Assistant {
                     Some((id, _))
                         if id == question && open && self.phone.as_ref() == Some(&line) =>
                     {
-                        self.hear(if yes { "potvrzuji" } else { "ne" }).await;
+                        self.hear(if yes { "souhlasím" } else { "ne" }).await;
                     }
                     _ => line.say("Tahle otázka už neplatí."),
                 }
@@ -904,9 +922,9 @@ impl Assistant {
     fn settle(&self) {
         if self.waiting.is_some() {
             let options = if self.firm {
-                "potvrzuji / ne"
+                "souhlasím / ne"
             } else {
-                "ano / ne"
+                "souhlasím nebo ano / ne"
             };
             self.hud.set(State::Confirm, options);
         } else if let Some((name, _)) = &self.game_question {
@@ -983,6 +1001,7 @@ impl Assistant {
         }
         self.history.clear();
         self.forget_earlier();
+        self.tools.grants.end_talk();
         self.said.clear();
         self.seen = None;
         self.claude_asked = None;
@@ -1049,13 +1068,13 @@ impl Assistant {
         }
     }
 
-    fn ask(&self, question: &str, detail: Option<&str>, firm: bool) {
+    fn ask(&self, question: &str, detail: Option<&str>, can_last: bool, firm: bool) {
         println!("Luna: {question}");
         self.feed.answer(question, self.by_claude, false);
         match &self.phone {
             Some(phone) => phone.ask(question, detail, firm),
             None => {
-                self.feed.ask(question, detail, firm);
+                self.feed.ask(question, detail, can_last, firm);
                 self.speak_here(question);
             }
         }

@@ -375,9 +375,7 @@ pub fn consent(
         } else {
             ""
         };
-        question = format!(
-            "Pozor, příkaz může něco změnit nebo smazat.{web} {question} Řekněte „potvrzuji“."
-        );
+        question = format!("Pozor, příkaz může něco změnit nebo smazat.{web} {question}");
         return Rule::Firm(question);
     }
     Rule::Ask(question)

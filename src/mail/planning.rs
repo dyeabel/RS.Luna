@@ -233,7 +233,7 @@ pub async fn work(
     // Název mohl podstrčit odesílatel, proto má být slyšet, kdo jím je.
     let question = format!("Mail, odesílatel {}. {question}", letter.from);
     let note = "(zeptala jsem se, jestli mám z mailu něco zapsat)".to_string();
-    if !crate::steps::agreed(events, &question, note, false).await {
+    if !crate::steps::agreed(events, &question, note, false, Vec::new()).await {
         return vec![Event::Local(Local::Silence)];
     }
     let tools = Arc::clone(tools);

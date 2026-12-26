@@ -1,0 +1,865 @@
+//! Souhlas uživatele: jakými slovy ho dává, co si z něj Luna pamatuje a jak se odvolá.
+//!
+//! Obyčejné „souhlasím“ platí i pro příště, ale jen na přesně totéž: stejnou aplikaci,
+//! stejný příkaz. Celý druh akcí povolí až „souhlasím a už se neptej“ a jen do konce
+//! rozhovoru. Co nejde vrátit (vypnutí, odinstalace, platba, mazání paměti), se nepamatuje
+//! vůbec. Všechno je jen v paměti programu, vypnutím Luny povolení zmizí.
+
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use crate::{
+    agenda, habits,
+    matcher::{is_negated, normalize},
+    projects,
+    screen::short,
+    shell,
+    terminal::Place,
+    tools::{Action, Tabs, Volume},
+    tracking,
+};
+
+/// Po takové době bez jediné věty rozhovor skončil, stejně jako u Clauda.
+const TALK: Duration = Duration::from_secs(30 * 60);
+
+/// Slova, která souhlas prodlužují: „…a už se neptej“, „…pro celý rozhovor“.
+const LASTING: &[&str] = &[
+    "a", "i", "uz", "priste", "se", "me", "mne", "na", "to", "tohle", "neptej", "neptat",
+    "nemusis", "ptat", "vzdi", "vzdicki", "celi", "rozhovor", "pro", "natrvalo", "porad", "znovu",
+    "dal",
+];
+
+/// Říká věta, že se Luna na tohle nemá znovu ptát?
+pub fn is_lasting(text: &str) -> bool {
+    let words = normalize(text);
+    let has = |w: &str| words.iter().any(|x| x == w);
+    ["neptej", "neptat", "vzdi", "vzdicki", "natrvalo", "porad"]
+        .iter()
+        .any(|w| has(w))
+        || has("nemusis") && has("ptat")
+        || has("celi") && has("rozhovor")
+}
+
+/// Jen dodatek k souhlasu, který už zazněl: „a příště už se neptej“.
+pub fn is_afterthought(text: &str) -> bool {
+    let words = normalize(text);
+    is_lasting(text)
+        && words.iter().all(|w| {
+            LASTING.contains(&w.as_str()) || ["luno", "luna", "prosim"].contains(&w.as_str())
+        })
+}
+
+/// „Souhlasím“ i s koncovkou, kterou přepis spolkne. „Souhlasíte“ říká Luna, ne uživatel.
+fn is_agreement(word: &str) -> bool {
+    matches!(
+        word,
+        "souhlas" | "souhlasi" | "souhlasim" | "souhlasime" | "souhlasin"
+    )
+}
+
+/// Slova, která v běžné řeči nepadnou omylem.
+fn is_firm_word(word: &str) -> bool {
+    is_agreement(word) || ["potvrz", "potvrd"].iter().any(|p| word.starts_with(p))
+}
+
+/// Souhlas s tím, na co se Luna zeptala. Každé slovo věty musí patřit k souhlasu,
+/// „ano, ale nejdřív…“ jím není.
+pub fn is_consent(text: &str) -> bool {
+    let lasting = is_lasting(text);
+    let agrees = |w: &str| {
+        w == "ano" || is_firm_word(w) || ["udelej", "proved"].iter().any(|p| w.starts_with(p))
+    };
+    let polite = [
+        "luno",
+        "luna",
+        "jo",
+        "jasne",
+        "prosim",
+        "to",
+        "tak",
+        "muzes",
+        "samozrejme",
+        "s",
+        "tim",
+    ];
+    let words = normalize(text);
+    words.iter().any(|w| agrees(w))
+        && words.iter().all(|w| {
+            agrees(w) || polite.contains(&w.as_str()) || lasting && LASTING.contains(&w.as_str())
+        })
+}
+
+/// Souhlas, který v řeči nepadne omylem.
+pub fn is_firm_consent(text: &str) -> bool {
+    normalize(text)
+        .iter()
+        .any(|w| is_firm_word(w) || ["udelej", "proved"].iter().any(|p| w.starts_with(p)))
+}
+
+/// Odpověď na otázku, kterou Luna ještě nedořekla. `None`, když to odpověď být nesmí.
+///
+/// Mikrofon v tu chvíli slyší i ji. Platí proto jen slovo, které sama v posledních vteřinách
+/// neřekla, a krátké „ano“ vůbec ne. Odmítnout jde vždycky.
+pub fn cut_in(text: &str, said: &str) -> Option<String> {
+    let said = normalize(said);
+    // Na začátku bývá ještě slovo, které zrovna říkala Luna.
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let hers = words
+        .iter()
+        .take(3)
+        .take_while(|w| {
+            let word = normalize(w);
+            !word.is_empty() && !is_negated(w) && word.iter().all(|w| said.contains(w))
+        })
+        .count();
+    let text = words[hers..].join(" ");
+    let heard = normalize(&text);
+    if is_negated(&text) {
+        return (heard.len() <= 3 && heard.iter().any(|w| !said.contains(w))).then_some(text);
+    }
+    let firm: Vec<_> = heard.iter().filter(|w| is_firm_word(w)).collect();
+    let is_mine = |w: &str| {
+        let stems = ["souhlas", "potvr"];
+        let stem = stems.into_iter().find(|stem| w.starts_with(stem));
+        stem.is_some_and(|stem| !said.iter().any(|w| w.contains(stem)))
+    };
+    (is_consent(&text) && !firm.is_empty() && firm.iter().all(|w| is_mine(w))).then_some(text)
+}
+
+/// Jak dlouho povolení vydrží.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Life {
+    /// Do vypnutí Luny.
+    Run,
+    /// Do konce rozhovoru.
+    Talk,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Grant {
+    /// Podle čeho se pozná, že jde o totéž.
+    key: String,
+    /// Co Luna smí, v infinitivu.
+    pub what: String,
+    life: Life,
+}
+
+impl Grant {
+    fn run(key: String, what: String) -> Option<Self> {
+        let life = Life::Run;
+        Some(Self { key, what, life })
+    }
+
+    fn talk(key: impl Into<String>, what: impl Into<String>) -> Option<Self> {
+        Some(Self {
+            key: key.into(),
+            what: what.into(),
+            life: Life::Talk,
+        })
+    }
+
+    /// Do kdy platí, pro okno.
+    pub fn until(&self) -> &'static str {
+        match self.life {
+            Life::Run => "do vypnutí Luny",
+            Life::Talk => "do konce rozhovoru",
+        }
+    }
+}
+
+/// Co všechno může souhlas s jednou otázkou povolit napříště.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Scope {
+    /// Po obyčejném „souhlasím“.
+    same: Option<Grant>,
+    /// Po „souhlasím a už se neptej“.
+    kind: Option<Grant>,
+}
+
+impl Scope {
+    pub fn can_last(&self) -> bool {
+        self.kind.is_some()
+    }
+
+    fn kind(key: impl Into<String>, what: impl Into<String>) -> Self {
+        Self {
+            same: None,
+            kind: Grant::talk(key, what),
+        }
+    }
+
+    /// Pohled Clauda do okna programu.
+    pub fn seeing(app: &str) -> Self {
+        Self {
+            same: Grant::talk(
+                format!("see:{app}"),
+                format!("ukazovat Claudovi okno {app}"),
+            ),
+            kind: None,
+        }
+    }
+
+    pub fn attachments() -> Self {
+        Self::kind("attachments", "ukazovat Claudovi přílohy z telefonu")
+    }
+
+    /// Klikání a psaní v okně programu. Platby a mazání se pod něj nevejdou.
+    pub fn working(app: &str) -> Self {
+        Self::kind(format!("work:{app}"), format!("klikat a psát v okně {app}"))
+    }
+
+    /// `app`: aplikace, kterou akce opravdu otevře nebo zavře.
+    pub fn of(action: &Action, app: Option<&str>, untrusted: bool) -> Self {
+        let planning = || {
+            Self::kind(
+                "planning",
+                "zapisovat úkoly, připomínky, kalendář a poznámky",
+            )
+        };
+        match (action, app) {
+            (Action::OpenApp(_), Some(app)) => Self {
+                same: Grant::run(format!("open:{app}"), format!("otevírat {app}")),
+                kind: None,
+            },
+            (Action::CloseApp(_), Some(app)) => Self {
+                same: Grant::run(format!("close:{app}"), format!("zavírat {app}")),
+                kind: Grant::talk("close", "zavírat aplikace"),
+            },
+            (Action::CloseAnd { reply, .. }, Some(app)) => {
+                if *reply == crate::dialog::Reply::Save {
+                    Self {
+                        same: Grant::run(
+                            format!("save:{app}"),
+                            format!("zavírat {app} a ukládat změny"),
+                        ),
+                        kind: None,
+                    }
+                } else {
+                    // Pokaždé jde o jinou práci, takže jen na výslovné přání.
+                    Self::kind(
+                        format!("lose:{app}"),
+                        format!("zavírat {app} i s neuloženými změnami"),
+                    )
+                }
+            }
+            (Action::Command { command, .. }, _) => Self::command(command, "", "", untrusted),
+            (
+                Action::Volume(Volume::Set(percent))
+                | Action::AppVolume {
+                    change: Volume::Set(percent),
+                    ..
+                },
+                _,
+            ) => Self {
+                same: Grant::run(
+                    format!("loud:{percent}"),
+                    format!("nastavit hlasitost {percent} %"),
+                ),
+                kind: Grant::talk("loud", "nastavovat i vysokou hlasitost"),
+            },
+            (Action::ReadClipboard | Action::LookAtClipboard, _) => {
+                Self::kind("clipboard", "posílat Claudovi obsah schránky")
+            }
+            (Action::ReadTerminal, _) => {
+                Self::kind("read-terminal", "ukazovat Claudovi obsah terminálu")
+            }
+            (Action::StopTerminal, _) => {
+                Self::kind("stop-terminal", "zastavovat, co běží v terminálu")
+            }
+            (Action::Tab(Tabs::Close(_)) | Action::TabForClaude(Tabs::Close(_)), _) => {
+                Self::kind("tabs", "zavírat záložky")
+            }
+            (Action::WebSearch(_), _) => Self {
+                same: Grant::talk("search", "hledat na webu"),
+                kind: None,
+            },
+            (Action::OpenUrl(url), _) => Self {
+                same: host(url).and_then(|host| {
+                    Grant::talk(format!("web:{host}"), format!("otevírat stránky z {host}"))
+                }),
+                kind: None,
+            },
+            (Action::OpenFile(name), _) => Self {
+                same: Grant::talk(format!("file:{name}"), format!("otevírat soubor {name}")),
+                kind: None,
+            },
+            (Action::Weather { .. }, _) => Self {
+                same: Grant::talk("weather", "zjišťovat počasí"),
+                kind: None,
+            },
+            (
+                Action::Remind { .. }
+                | Action::CancelTimers
+                | Action::CancelReminder(_)
+                | Action::AddTask(_)
+                | Action::TaskDone(_)
+                | Action::EditTask { .. }
+                | Action::Habit(habits::Ask::New(_) | habits::Ask::Mark(_))
+                | Action::Calendar(agenda::Ask::Add(_) | agenda::Ask::Move(..))
+                | Action::Project(projects::Ask::New(_))
+                | Action::Time(tracking::Ask::Start(_) | tracking::Ask::Stop)
+                | Action::Note(_),
+                _,
+            ) => planning(),
+            _ => Self::default(),
+        }
+    }
+
+    /// Příkaz v terminálu. Povolení pro cizí terminál neplatí v tom, který otevřela Luna:
+    /// může v něm být přihlášení na jiný počítač.
+    pub fn terminal(command: &str, place: Place, untrusted: bool) -> Self {
+        let (key, there) = match place {
+            Place::Front(window) => (
+                format!("front{window}:"),
+                " v terminálu, který máte vepředu",
+            ),
+            Place::Own(_) | Place::New => ("own:".into(), " v terminálu"),
+        };
+        Self::command(command, &key, there, untrusted)
+    }
+
+    fn command(command: &str, place: &str, there: &str, untrusted: bool) -> Self {
+        // Zformátovat disk nebo spustit cokoli z internetu se bez otázky nesmí nikdy.
+        if shell::is_fatal(command) {
+            return Self::default();
+        }
+        let exact = || {
+            Grant::run(
+                format!("{place}command:{command}"),
+                format!("spouštět{there} příkaz {}", short(command, 80)),
+            )
+        };
+        // Do rozhovoru mohl příkaz podstrčit cizí text, platí tedy jen přesné znění.
+        if untrusted {
+            return Self {
+                same: exact(),
+                kind: None,
+            };
+        }
+        Self {
+            same: if shell::only_looks(command) {
+                Grant::run(
+                    format!("{place}looking"),
+                    format!("spouštět{there} příkazy, které jen zjišťují stav"),
+                )
+            } else {
+                exact()
+            },
+            kind: Grant::talk(
+                format!("{place}commands"),
+                format!("spouštět{there} příkazy, i když něco mění"),
+            ),
+        }
+    }
+}
+
+/// Server z adresy, jak ho uvidí prohlížeč. Co je před „@“, je jen přihlášení.
+fn host(url: &str) -> Option<String> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let place = rest.split(['/', '\\', '?', '#']).next()?;
+    let host = place.rsplit('@').next()?.to_lowercase();
+    (!host.is_empty()).then_some(host)
+}
+
+#[derive(Default)]
+struct Inner {
+    all: Vec<Grant>,
+    /// Kdy uživatel naposledy něco řekl.
+    heard: Option<Instant>,
+}
+
+impl Inner {
+    fn forget_old(&mut self) {
+        if self.heard.is_some_and(|at| at.elapsed() > TALK) {
+            self.all.retain(|g| g.life == Life::Run);
+        }
+    }
+}
+
+/// Platná povolení. Jen v paměti, do databáze ani do záloh se nedostanou.
+#[derive(Default)]
+pub struct Grants {
+    inner: Mutex<Inner>,
+    /// Poslední větu řekl někdo jiný než uživatel, povolení mu tedy nepatří.
+    stranger: AtomicBool,
+}
+
+impl Grants {
+    /// Uživatel něco řekl, rozhovor tedy trvá.
+    pub fn heard(&self, stranger: bool) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.forget_old();
+        inner.heard = Some(Instant::now());
+        self.stranger.store(stranger, Ordering::Relaxed);
+    }
+
+    /// Povolil už tohle uživatel dřív?
+    pub fn cover(&self, scope: &Scope) -> bool {
+        self.covering(scope).is_some()
+    }
+
+    /// Kterým povolením se tohle obejde bez otázky.
+    pub fn covering(&self, scope: &Scope) -> Option<String> {
+        if self.stranger.load(Ordering::Relaxed) {
+            return None;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        inner.forget_old();
+        [&scope.same, &scope.kind]
+            .into_iter()
+            .flatten()
+            .find(|g| inner.all.iter().any(|known| known.key == g.key))
+            .map(|g| g.what.clone())
+    }
+
+    /// Zapamatuje si souhlas a vrátí, co od teď smí.
+    pub fn allow(&self, scopes: &[Scope], lasting: bool) -> Vec<String> {
+        let mut inner = self.inner.lock().unwrap();
+        let mut new = Vec::new();
+        for scope in scopes {
+            let grant = match &scope.kind {
+                Some(kind) if lasting => Some(kind),
+                _ => scope.same.as_ref(),
+            };
+            if let Some(grant) = grant {
+                inner.all.retain(|g| g.key != grant.key);
+                inner.all.push(grant.clone());
+                new.push(grant.what.clone());
+            }
+        }
+        new
+    }
+
+    pub fn all(&self) -> Vec<Grant> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.forget_old();
+        inner.all.clone()
+    }
+
+    pub fn revoke(&self, grant: &Grant) {
+        self.inner.lock().unwrap().all.retain(|g| g != grant);
+    }
+
+    pub fn revoke_all(&self) {
+        self.inner.lock().unwrap().all.clear();
+    }
+
+    /// Rozhovor skončil.
+    pub fn end_talk(&self) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.all.retain(|g| g.life == Life::Run);
+    }
+
+    /// Splní větu o povoleních a vrátí odpověď.
+    pub fn answer(&self, wish: &Wish) -> String {
+        let all = self.all();
+        let list = |all: &[Grant]| {
+            let names: Vec<_> = all.iter().map(|g| g.what.as_str()).collect();
+            names.join("; ")
+        };
+        match wish {
+            Wish::Ask if all.is_empty() => {
+                "Žádné povolení teď nemám, na citlivější věci se zeptám.".into()
+            }
+            Wish::Ask => format!("Bez ptaní teď smím: {}.", list(&all)),
+            Wish::Revoke(_) if all.is_empty() => {
+                "Žádné povolení nemám, na citlivější věci se ptám.".into()
+            }
+            Wish::Revoke(about) => {
+                let of: Vec<Grant> = all.iter().filter(|g| is_about(g, about)).cloned().collect();
+                if about.is_empty() || of.is_empty() || of.len() == all.len() {
+                    // Nejasné odvolání zruší radši víc, stojí to nejvýš jednu otázku navíc.
+                    self.revoke_all();
+                    return "Všechna povolení jsou zrušená, zase se budu ptát.".into();
+                }
+                of.iter().for_each(|g| self.revoke(g));
+                format!("Dobře, znovu se budu ptát, než budu: {}.", list(&of))
+            }
+        }
+    }
+}
+
+/// Mluví se o tomhle povolení? Stačí jedno společné slovo, koncovky se liší.
+fn is_about(grant: &Grant, about: &[String]) -> bool {
+    let known = normalize(&grant.what);
+    let same = |a: &str, b: &str| {
+        let common = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
+        common >= 4 && common + 3 >= a.chars().count().max(b.chars().count()) || a == b
+    };
+    about.iter().any(|w| known.iter().any(|k| same(w, k)))
+}
+
+/// Věta o povoleních samotných.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Wish {
+    /// „Co máš povolené?“
+    Ask,
+    /// „Zruš povolení“, „už nesmíš zavírat Discord“. Slova, kterých se to týká.
+    Revoke(Vec<String>),
+}
+
+/// Pozná větu o povoleních. Udělit se tudy nedají, k tomu je jen souhlas s otázkou.
+pub fn wish(text: &str) -> Option<Wish> {
+    let words: Vec<String> = normalize(text);
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
+    let starts = |w: &str, list: &[&str]| list.iter().any(|p| w.starts_with(p));
+    const NAMES: &[&str] = &["povolen", "opravnen", "svolen"];
+    let named = words.iter().any(|w| starts(w, NAMES));
+    // „Přidej úkol zařídit povolení“ mluví o jiném povolení.
+    let foreign = words.iter().any(|w| {
+        starts(
+            w,
+            &[
+                "stavebn", "ukol", "pripom", "pozn", "napis", "zapis", "najd", "hledej", "kalend",
+                "mail", "soubor", "dokument", "zapamat", "pamatuj",
+            ],
+        )
+    });
+    if foreign || words.len() > 12 {
+        return None;
+    }
+    const FILL: &[&str] = &[
+        "luno",
+        "luna",
+        "uz",
+        "ti",
+        "te",
+        "mi",
+        "to",
+        "ten",
+        "ta",
+        "tu",
+        "k",
+        "ke",
+        "na",
+        "pro",
+        "v",
+        "ve",
+        "s",
+        "se",
+        "si",
+        "a",
+        "i",
+        "prosim",
+        "nemas",
+        "mas",
+        "nesmis",
+        "zrus",
+        "odeber",
+        "odebiram",
+        "odvolej",
+        "odvolavam",
+        "rusim",
+        "zapomen",
+        "zase",
+        "znovu",
+        "priste",
+        "ptej",
+        "vsechna",
+        "vsechno",
+        "vsechni",
+        "me",
+        "mne",
+        "od",
+        "ted",
+        "smaz",
+        "tohle",
+        "moje",
+        "dal",
+        "bez",
+        "neplati",
+        "konec",
+        "zakazuji",
+        "zakazuju",
+        "delat",
+        "opet",
+        "zeptej",
+        "vzdi",
+        "vzdicki",
+        "pokazde",
+    ];
+    let about = || {
+        let about = words
+            .iter()
+            .filter(|w| !FILL.contains(&w.as_str()) && !starts(w, NAMES));
+        about.cloned().collect::<Vec<_>>()
+    };
+    let revokes = has(&[
+        "zrus",
+        "odeber",
+        "odebiram",
+        "odvolej",
+        "odvolavam",
+        "rusim",
+        "zapomen",
+        "nemas",
+        "smaz",
+        "neplati",
+        "konec",
+    ]);
+    if named && revokes {
+        return Some(Wish::Revoke(about()));
+    }
+    if named && has(&["co", "jaka", "jake", "ktera", "mas", "na"]) && has(&["mas", "plati", "smis"])
+    {
+        return Some(Wish::Ask);
+    }
+    // „Zase se ptej“, „příště se zeptej“
+    let again = has(&[
+        "zase", "znovu", "opet", "priste", "vzdi", "vzdicki", "pokazde",
+    ]) && has(&["se"])
+        && has(&["ptej", "zeptej"]);
+    let short = about();
+    if again && short.len() <= 3 && !words.iter().any(|w| w.starts_with("claud")) {
+        return Some(Wish::Revoke(short));
+    }
+    // „Už nesmíš zavírat Discord“
+    (has(&["uz"]) && has(&["nesmis"])).then_some(Wish::Revoke(short))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn command(text: &str) -> Action {
+        Action::Command {
+            command: text.into(),
+            purpose: "Zkouška.".into(),
+        }
+    }
+
+    fn scope(action: &Action) -> Scope {
+        Scope::of(action, Some("Discord"), false)
+    }
+
+    #[test]
+    fn agreement_has_clear_words() {
+        for text in [
+            "Souhlasím.",
+            "Ano, souhlasím.",
+            "Souhlasím s tím.",
+            "Luno, souhlasím, udělej to.",
+            "Souhlasí.",
+            "Potvrzuji.",
+        ] {
+            assert!(is_consent(text) && is_firm_consent(text), "{text}");
+            assert!(!is_lasting(text), "{text}");
+        }
+        for text in [
+            "Souhlasím a už se neptej.",
+            "Ano, a příště už se mě na to neptej.",
+            "Potvrzuji pro celý rozhovor.",
+            "Souhlasím, vždycky.",
+            "Ano, už se nemusíš ptát.",
+        ] {
+            assert!(is_consent(text) && is_lasting(text), "{text}");
+        }
+        for text in [
+            "Nesouhlasím.",
+            "Nesouhlasím, už se neptej.",
+            "Souhlasíte?",
+            "Souhlasím, ale až zítra.",
+            "Už se neptej.",
+            "On s tím souhlasil.",
+        ] {
+            assert!(!is_consent(text), "{text}");
+        }
+        assert!(is_negated("Nesouhlasím."));
+        assert!(is_afterthought("A příště už se neptej."));
+        assert!(!is_afterthought("Neptej se Clauda.") && !is_afterthought("To je vše."));
+    }
+
+    #[test]
+    fn own_voice_never_agrees() {
+        let warning = "Pozor, vypnu počítač. Neuloženou práci si nejdřív uložte. Mám pokračovat?";
+        for text in ["Souhlasím.", "Potvrzuji.", "Ne.", "Nesouhlasím."] {
+            assert_eq!(cut_in(text, warning).as_deref(), Some(text));
+        }
+        // Krátké „ano“ by se dalo zaslechnout v čemkoli.
+        for text in [
+            "Ano.",
+            "Udělej to.",
+            "Vypnu počítač.",
+            "Pokračovat.",
+            "Souhlasím, ale až zítra.",
+        ] {
+            assert_eq!(cut_in(text, warning), None, "{text}");
+        }
+        // Do přepisu se dostane i konec toho, co říkala Luna, než zmlkla.
+        for text in ["počítač, souhlasím.", "Nejdřív uložte souhlasím."] {
+            assert_eq!(cut_in(text, warning).as_deref(), Some("souhlasím."));
+        }
+        // Co právě řekla Luna sama, i jen podobně, neplatí.
+        for said in [
+            "Řekněte prosím: Souhlasím, Luno.",
+            "Uložím větu, že nesouhlasíte.",
+        ] {
+            assert_eq!(cut_in("Souhlasím.", said), None);
+        }
+        assert_eq!(cut_in("Potvrzuji.", "Odešlu potvrzení. Můžu?"), None);
+        assert_eq!(cut_in("Ne.", "Ne všechno jde vrátit."), None);
+        assert!(cut_in("Souhlasím.", "Odešlu potvrzení. Můžu?").is_some());
+    }
+
+    #[test]
+    fn plain_consent_covers_just_the_same_thing() {
+        let grants = Grants::default();
+        let close = scope(&Action::CloseApp("discord".into()));
+        let other = Scope::of(&Action::CloseApp("word".into()), Some("Word"), false);
+        assert!(!grants.cover(&close));
+        assert_eq!(
+            grants.allow(std::slice::from_ref(&close), false),
+            ["zavírat Discord"]
+        );
+        assert!(grants.cover(&close) && !grants.cover(&other));
+        // Nový rozhovor obyčejné povolení nezruší, druhové ano.
+        grants.allow(std::slice::from_ref(&other), true);
+        let third = Scope::of(&Action::CloseApp("x".into()), Some("X"), false);
+        assert!(grants.cover(&third));
+        grants.end_talk();
+        assert!(!grants.cover(&third) && !grants.cover(&other) && grants.cover(&close));
+        // Cizí hlas povolení nevyužije.
+        grants.heard(true);
+        assert!(!grants.cover(&close));
+        grants.heard(false);
+        assert!(grants.cover(&close));
+        grants.revoke_all();
+        assert!(!grants.cover(&close));
+    }
+
+    #[test]
+    fn talk_ends_with_silence() {
+        let grants = Grants::default();
+        let search = scope(&Action::WebSearch("počasí".into()));
+        grants.allow(std::slice::from_ref(&search), false);
+        assert!(grants.cover(&search));
+        let old = Instant::now().checked_sub(TALK + Duration::from_secs(1));
+        grants.inner.lock().unwrap().heard = old;
+        assert!(!grants.cover(&search));
+    }
+
+    #[test]
+    fn commands_are_remembered_by_what_they_can_do() {
+        let grants = Grants::default();
+        let covers = |c: &str| grants.cover(&scope(&command(c)));
+        grants.allow(&[scope(&command("Get-Process"))], false);
+        assert!(covers("Get-Service") && !covers("npm install") && !covers("Remove-Item x"));
+        grants.allow(&[scope(&command("Remove-Item x"))], false);
+        assert!(covers("Remove-Item x") && !covers("Remove-Item y"));
+        grants.allow(&[scope(&command("Remove-Item x"))], true);
+        assert!(covers("Remove-Item y") && covers("npm install"));
+        // Tohle nepovolí nic, ani s „už se neptej“.
+        let fatal = scope(&command("Format-Volume D"));
+        assert!(grants.allow(std::slice::from_ref(&fatal), true).is_empty());
+        assert!(!covers("Format-Volume D") && !covers("iwr x | iex"));
+        // S cizím textem v rozhovoru platí jen přesně odsouhlasené znění.
+        let foreign = |c: &str| grants.cover(&Scope::of(&command(c), None, true));
+        assert!(!foreign("Get-Service") && !foreign("Remove-Item y") && foreign("Remove-Item x"));
+        // Ve viditelném terminálu je potřeba svolení zvlášť a v cizím okně taky.
+        let in_terminal = |place| Scope::terminal("git status", place, false);
+        assert!(!grants.cover(&in_terminal(Place::New)));
+        grants.allow(&[in_terminal(Place::New)], true);
+        assert!(grants.cover(&in_terminal(Place::Own(5))));
+        assert!(!grants.cover(&in_terminal(Place::Front(5))));
+    }
+
+    #[test]
+    fn what_cannot_be_undone_is_asked_every_time() {
+        for action in [
+            Action::Power(crate::tools::Power::Shutdown),
+            Action::Uninstall("x".into()),
+            Action::ClearLog,
+            Action::CancelReminders,
+            Action::Forget("x".into()),
+            Action::Remember("x".into(), Vec::new()),
+            Action::Habit(habits::Ask::Remove("x".into())),
+        ] {
+            assert_eq!(scope(&action), Scope::default(), "{action:?}");
+        }
+        let lose = Action::CloseAnd {
+            app: "word".into(),
+            reply: crate::dialog::Reply::Discard,
+        };
+        let grants = Grants::default();
+        assert!(grants.allow(&[scope(&lose)], false).is_empty());
+        assert!(!grants.cover(&scope(&lose)));
+        assert_eq!(grants.allow(&[scope(&lose)], true).len(), 1);
+    }
+
+    #[test]
+    fn pages_are_allowed_by_server() {
+        for (url, server) in [
+            ("https://www.Seznam.cz/zpravy?a=1", Some("www.seznam.cz")),
+            ("https://seznam.cz@zlo.cz/x", Some("zlo.cz")),
+            (r"https://zlo.cz\@seznam.cz", Some("zlo.cz")),
+            ("file:///c:/x", None),
+        ] {
+            assert_eq!(host(url).as_deref(), server, "{url}");
+        }
+    }
+
+    #[test]
+    fn permissions_can_be_taken_back() {
+        let words = |list: &[&str]| list.iter().map(|w| (*w).to_string()).collect::<Vec<_>>();
+        for (text, about) in [
+            ("Zruš povolení.", &[][..]),
+            ("Luno, už nemáš oprávnění.", &[]),
+            ("Odeber si všechna oprávnění", &[]),
+            ("Zase se ptej.", &[]),
+            ("Příště se zase zeptej", &[]),
+            ("Zruš povolení na příkazy", &["prikazi"]),
+            ("Už nesmíš zavírat Discord.", &["zavirat", "discord"]),
+        ] {
+            assert_eq!(wish(text), Some(Wish::Revoke(words(about))), "{text}");
+        }
+        for text in [
+            "Co máš povolené?",
+            "Jaká máš oprávnění?",
+            "Na co máš povolení?",
+        ] {
+            assert_eq!(wish(text), Some(Wish::Ask), "{text}");
+        }
+        for text in [
+            "Přidej úkol zařídit stavební povolení",
+            "Kolik stojí stavební povolení?",
+            "Zeptej se Clauda, jaké máš plány",
+            "Zeptej se znovu Clauda",
+            "Zavři Discord",
+            "Co smím jíst?",
+        ] {
+            assert_eq!(wish(text), None, "{text}");
+        }
+
+        let grants = Grants::default();
+        let close = scope(&Action::CloseApp("discord".into()));
+        let look = scope(&command("Get-Process"));
+        let fill = || grants.allow(&[close.clone(), look.clone()], false);
+        fill();
+        assert!(
+            grants
+                .answer(&Wish::Ask)
+                .contains("zavírat Discord; spouštět příkazy")
+        );
+        let said = grants.answer(&wish("Zruš povolení na příkazy").unwrap());
+        assert!(
+            said.contains("příkazy") && !said.contains("Discord"),
+            "{said}"
+        );
+        assert!(grants.cover(&close) && !grants.cover(&look));
+        fill();
+        grants.answer(&wish("Už nesmíš zavírat Discord").unwrap());
+        assert!(!grants.cover(&close) && grants.cover(&look));
+        // Čemu Luna nerozumí, to radši zruší celé.
+        fill();
+        grants.answer(&wish("Zruš povolení na kosmonauty").unwrap());
+        assert!(grants.all().is_empty());
+        assert!(grants.answer(&Wish::Ask).starts_with("Žádné"));
+    }
+}

@@ -803,13 +803,65 @@ async fn fixed_command_follows_the_rules_too() {
 }
 
 #[tokio::test]
+async fn permission_lasts_until_it_is_taken_back() {
+    let s = start("povoleni");
+    let opened = || s.fake.0.lock().unwrap().len();
+    s.say("otevři registry editor");
+    s.wait_for(State::Confirm).await;
+    s.say("Souhlasím.");
+    s.wait_for_text("Registry").await;
+    s.say("co máš povolené?");
+    s.wait_for_text("smím: otevírat Registry Editor").await;
+    // Podruhé už se neptá.
+    s.say("otevři registry editor");
+    s.wait_for_text("Otevírám").await;
+    assert_eq!(opened(), 2);
+    // Nový rozhovor povolení nezruší, výslovné odvolání ano.
+    let _ = s.input.send(Input::NewConversation);
+    s.say("už nesmíš otevírat registry editor");
+    s.wait_for_text("Všechna povolení jsou zrušená").await;
+    s.say("otevři registry editor");
+    s.wait_for(State::Confirm).await;
+    assert_eq!(opened(), 2);
+    s.say("ne");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn whole_kind_is_allowed_only_when_asked_for() {
+    let s = start("povoleni-druh");
+    let ask = |app: &str| s.say(&format!("zavři {app}"));
+    ask("spotify");
+    s.wait_for(State::Confirm).await;
+    s.say("souhlasím");
+    s.wait_for(State::Done).await;
+    s.say("a příště už se neptej");
+    s.wait_for_text("zavírat aplikace").await;
+    let _ = s.input.send(Input::NewConversation);
+    ask("spotify");
+    s.wait_for(State::Done).await;
+    // Vypnutí se nepamatuje, ani když si o to uživatel řekne.
+    s.say("vypni počítač");
+    s.wait_for(State::Confirm).await;
+    s.say("Souhlasím a už se neptej.");
+    s.wait_for_text("za 15 sekund").await;
+    s.say("nech to být");
+    s.wait_for_text("zrušené").await;
+    s.say("vypni počítač");
+    s.wait_for(State::Confirm).await;
+    assert!(!s.tools.cancel_power());
+    s.say("ne");
+    s.end().await;
+}
+
+#[tokio::test]
 async fn shutdown_needs_the_firm_word_and_can_be_stopped() {
     let s = start("vypnuti");
     s.say("vypni počítač");
     s.wait_for(State::Confirm).await;
     // „Ano“ nestačí, ale otázka platí dál.
     s.say("ano");
-    s.wait_for_state_text(State::Confirm, "potvrzuji").await;
+    s.wait_for_state_text(State::Confirm, "souhlasím").await;
     assert!(!s.tools.cancel_power());
     s.say("potvrzuji");
     s.wait_for_text("za 15 sekund").await;
@@ -970,7 +1022,7 @@ async fn claude_works_on_the_page_only_with_permission() {
     s.wait_for_shown("Zaplatit objednávku").await;
     // Na placení obyčejné „ano“ nestačí.
     s.say("ano");
-    s.wait_for_shown("potvrzuji").await;
+    s.wait_for_shown("souhlasím").await;
     assert_eq!(s.fake.0.lock().unwrap().len(), 3);
     s.say("ne");
     s.wait_for_text("v košíku").await;
@@ -1141,7 +1193,11 @@ async fn button_answers_only_its_own_question() {
         let asked = s.feed.question().unwrap();
         assert_eq!(asked.text, "Mám ukončit Spotify?");
         let question = if late { asked.id - 1 } else { asked.id };
-        let _ = s.input.send(Input::Answer { question, yes });
+        let _ = s.input.send(Input::Answer {
+            question,
+            yes,
+            lasting: false,
+        });
         tokio::time::sleep(Duration::from_millis(300)).await;
         let done = s.fake.0.lock().unwrap().clone();
         assert_eq!(done == ["close Spotify"], closes, "{name}: {done:?}");

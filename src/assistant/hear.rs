@@ -33,7 +33,7 @@ impl Assistant {
                  Jestli jste to vy, podržte {key} a řekněte to znovu."
             ),
             _ if asked => "Z krátkého slova vás po hlase nepoznám. \
-                           Řekněte prosím: Ano, Luno, prosím, udělej to."
+                           Řekněte prosím: Souhlasím, Luno, udělej to."
                 .to_string(),
             _ => "Z krátkého slova vás po hlase nepoznám. Řekněte to prosím celou větou.".into(),
         });
@@ -43,6 +43,8 @@ impl Assistant {
 
     pub(super) async fn hear(&mut self, text: &str) {
         let (spoken, started) = (self.spoken.take(), Instant::now());
+        let stranger = spoken.and_then(|s| s.whose) == Some(Whose::Other);
+        self.tools.grants.heard(stranger);
         if text.trim().is_empty() {
             return self.settle();
         }
@@ -87,20 +89,35 @@ impl Assistant {
             let yes = is_consent(text) || is_repeated(text, &self.pending);
             if yes && self.firm && !is_firm_consent(text) {
                 self.waiting = Some(answer);
-                self.speak("Na tohle potřebuji slovo potvrzuji.");
-                self.hud.set(State::Confirm, "řekněte „potvrzuji“");
+                self.speak("Na tohle potřebuji slovo souhlasím.");
+                self.hud.set(State::Confirm, "řekněte „souhlasím“");
                 return;
             }
             if yes || is_negated(text) {
                 self.games.forget_question();
+                let about = std::mem::take(&mut self.about);
+                let lasting = yes && is_lasting(text);
+                let allowed = match yes {
+                    true => self.tools.grants.allow(&about, lasting),
+                    false => Vec::new(),
+                };
                 self.hud.set(
                     State::Working,
-                    if yes {
-                        "Provádím"
-                    } else {
-                        "Dobře, nechám to být"
+                    &match yes {
+                        true if lasting && allowed.is_empty() => {
+                            "Provádím, na tohle se ale zeptám pokaždé".into()
+                        }
+                        true if lasting => format!("Provádím a neptám se: {}", allowed.join("; ")),
+                        true => "Provádím".to_string(),
+                        false => "Dobře, nechám to být".into(),
                     },
                 );
+                for what in &allowed {
+                    self.tools
+                        .db
+                        .record("souhlas", &format!("smím i příště: {what}"));
+                }
+                self.agreed = (yes && !lasting).then(|| (about, Instant::now()));
                 let what = if yes { "povoleno" } else { "nepovoleno" };
                 let record = format!("{what}: {}", self.question);
                 self.tools.db.record("souhlas", &record);
@@ -108,6 +125,17 @@ impl Assistant {
                 return;
             }
             // Jiná věta není souhlas, bere se jako nový požadavek.
+        }
+        if is_afterthought(text)
+            && matches!(spoken.and_then(|s| s.whose), None | Some(Whose::Owner))
+            && let Some((about, at)) = self.agreed.take()
+            && at.elapsed() < REPLY_WINDOW
+        {
+            let allowed = self.tools.grants.allow(&about, true);
+            return self.finish(&match allowed.is_empty() {
+                true => "Na tohle se zeptám pokaždé.".to_string(),
+                false => format!("Dobře, nebudu se ptát, když budu: {}.", allowed.join("; ")),
+            });
         }
         self.make_way().await;
         self.said.clear();
@@ -398,7 +426,7 @@ impl Assistant {
             }
             Reply::AlreadySet(text) => self.finish(&text),
             Reply::Confirm(name) => {
-                self.ask(&format!("{name}, opravdu?"), None, false);
+                self.ask(&format!("{name}, opravdu?"), None, false, false);
                 self.hud.set(State::Confirm, &name);
                 self.game_question = Some((name, Instant::now() + Reply::CONFIRM_WINDOW));
             }
@@ -449,6 +477,10 @@ impl Assistant {
             Local::LookBack => self.look_back_now(),
             Local::CheckUp => self.check_up(),
             Local::Week => self.week(),
+            Local::Permissions(wish) => {
+                let said = self.tools.grants.answer(&wish);
+                self.finish(&said);
+            }
             Local::Dictate { app, text } => {
                 self.start_dictation(app).await;
                 if let Some(text) = text.filter(|_| self.is_dictating()) {
@@ -589,16 +621,18 @@ impl Assistant {
             let rules = tokio::task::spawn_blocking(move || {
                 judged
                     .iter()
-                    .map(|a| judge.rule(a, false))
+                    .map(|a| judge.permitted(a, false))
                     .collect::<Vec<_>>()
             })
             .await?;
-            let firm = rules.iter().any(|r| matches!(r, Rule::Firm(_)));
+            let firm = rules.iter().any(|(r, _)| matches!(r, Rule::Firm(_)));
+            let mut about = Vec::new();
             let (mut questions, mut notes) = (Vec::new(), Vec::new());
-            for (action, rule) in actions.iter().zip(rules) {
+            for (action, (rule, scope)) in actions.iter().zip(rules) {
                 if let Rule::Ask(question) | Rule::Firm(question) = rule {
                     notes.push(action.consent_note(&question));
                     questions.push(question);
+                    about.push(scope);
                 }
             }
             if !questions.is_empty() {
@@ -612,6 +646,7 @@ impl Assistant {
                     question,
                     detail,
                     firm,
+                    about,
                     answer,
                 });
                 // Rizikovou akci provede, jen když uživatel po upozornění souhlasí.

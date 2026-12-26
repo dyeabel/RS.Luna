@@ -26,6 +26,7 @@ use crate::{
     clipboard::Selected,
     clock::{DAY, Now},
     closing::Closed,
+    consent::{Grants, Scope},
     day,
     db::Db,
     device::Device,
@@ -506,6 +507,8 @@ pub struct Tools {
     /// Jak dlouho uživatel čeká na odpověď.
     pub pace: Pace,
     pub undo: Undo,
+    /// Co uživatel povolil i napříště.
+    pub grants: Grants,
     pub focus: Focus,
     pub claude_code: crate::claude_code::ClaudeCode,
     /// Místní modely na hledání v záznamu a paměti podle významu.
@@ -558,6 +561,7 @@ impl Tools {
             backup: Backup::new(db.clone()),
             pace: Pace::open(db.clone())?,
             undo: Undo::default(),
+            grants: Grants::default(),
             focus: Focus::open(db.clone())?,
             claude_code: Default::default(),
             meaning: Default::default(),
@@ -806,23 +810,61 @@ impl Tools {
     }
 
     /// Co na akci říkají pravidla v [`policy`]. Posuzuje se aplikace, která se opravdu otevře.
+    /// Na dřívější souhlas se nedívá.
     ///
     /// `untrusted`: v rozhovoru už je text z webu, který mohl akci podstrčit.
     pub fn rule(&self, action: &Action, untrusted: bool) -> Rule {
+        self.weigh(action, untrusted).0
+    }
+
+    /// Totéž, ale co už uživatel povolil, na to se znovu neptá. Vrátí i to, co může souhlas
+    /// povolit napříště.
+    pub fn permitted(&self, action: &Action, untrusted: bool) -> (Rule, Scope) {
+        let (rule, scope) = self.weigh(action, untrusted);
+        self.pass(rule, scope)
+    }
+
+    /// Otázku, na kterou uživatel odpověděl už dřív, vynechá.
+    pub fn pass(&self, rule: Rule, scope: Scope) -> (Rule, Scope) {
+        if rule != Rule::Allow
+            && let Some(what) = self.grants.covering(&scope)
+        {
+            self.db
+                .record("souhlas", &format!("podle povolení: {what}"));
+            return (Rule::Allow, scope);
+        }
+        (rule, scope)
+    }
+
+    fn weigh(&self, action: &Action, untrusted: bool) -> (Rule, Scope) {
         if action.is_on_screen() {
-            return self.screen_rule(action);
+            let rule = self.screen_rule(action);
+            let scope = match (&rule, action) {
+                (Rule::Ask(_), Action::Tab(_) | Action::TabForClaude(_)) => {
+                    Scope::of(action, None, untrusted)
+                }
+                (Rule::Ask(_), _) => self
+                    .front_app()
+                    .map_or_else(|_| Scope::default(), |app| Scope::working(&app)),
+                // Platbu ani mazání žádné povolení nepokryje.
+                _ => Scope::default(),
+            };
+            return (rule, scope);
         }
         if *action == Action::Undo {
             // Zavřít znovu otevřenou aplikaci chce totéž svolení jako kterékoli zavření.
             let rules = self.undo.actions().into_iter();
             let mut rules = rules.map(|a| self.rule(&a, untrusted));
             let asks = rules.find(|r| *r != Rule::Allow);
-            return asks.unwrap_or(Rule::Allow);
+            return (asks.unwrap_or(Rule::Allow), Scope::default());
         }
         if let Action::Terminal { command, purpose } = action {
             let place = self.device.terminal();
             *self.terminal.lock().unwrap() = Some(place);
-            return terminal::consent(command, purpose.as_deref(), place, untrusted);
+            return (
+                terminal::consent(command, purpose.as_deref(), place, untrusted),
+                Scope::terminal(command, place, untrusted),
+            );
         }
         if *action == Action::StopTerminal {
             *self.terminal.lock().unwrap() = Some(self.device.terminal());
@@ -845,7 +887,13 @@ impl Tools {
             }
             _ => None,
         };
-        policy::judge(action, app.as_ref(), untrusted)
+        let rule = policy::judge(action, app.as_ref(), untrusted);
+        let scope = match (&rule, action) {
+            // Odinstalátor se otevírá jako každá jiná aplikace, ale vrátit nejde.
+            (Rule::Firm(_), Action::OpenApp(_)) => Scope::default(),
+            _ => Scope::of(action, app.as_ref().map(|a| a.name.as_str()), untrusted),
+        };
+        (rule, scope)
     }
 
     /// Aplikacím, které mají při soustředění mlčet, vypne nebo vrátí zvuk.

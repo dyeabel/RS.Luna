@@ -82,8 +82,8 @@ flowchart LR
     P --> F["Akce<br>a odpověď"]
 ```
 
-- **O tom, co se smí, rozhoduje program, ne model.** Rizikové věci čekají na vaše „ano“,
-  vypnutí počítače, platba nebo mazání až na slovo „potvrzuji“.
+- **O tom, co se smí, rozhoduje program, ne model.** Rizikové věci čekají na váš souhlas,
+  vypnutí počítače, platba nebo mazání až na slovo „souhlasím“.
 - **Zvuk počítač neopouští.** Claude dostane text a obsah okna uvidí, jen když mu to dovolíte.
 - **Útrata má strop.** Měsíční limit pro Clauda nastavíte v okně Luny, výchozí je 20 $.
 

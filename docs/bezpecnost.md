@@ -12,18 +12,18 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | Co | Pravidlo |
 |---|---|
 | běžné aplikace, zvuk, časovače, poznámky | provede hned |
-| editor registru, správa a čištění disku, služby, instalátory, vzdálená plocha, programy jako správce | upozorní, co hrozí, a čeká na „ano“ |
-| hlasitost nad 80 %, mazání z paměti, všech připomínek a záznamu | upozorní a čeká na „ano“ |
-| vypnutí, restart, odinstalace programu | upozorní a čeká na slovo **„potvrzuji“** nebo „udělej to“, „ano“ nestačí |
+| editor registru, správa a čištění disku, služby, instalátory, vzdálená plocha, programy jako správce | upozorní, co hrozí, a čeká na souhlas |
+| hlasitost nad 80 %, mazání z paměti, všech připomínek a záznamu | upozorní a čeká na souhlas |
+| vypnutí, restart, odinstalace programu | upozorní a čeká na **„souhlasím“**, krátké „ano“ nestačí |
 | dokumenty a složky | otevře jen známé typy dokumentů, obrázků a médií, program ani skript ne; mazat a přejmenovávat neumí |
 | text a obrázek ze schránky pro Clauda | zeptá se pokaždé |
 | fotka, soubor nebo text z telefonu pro Clauda | zeptá se pokaždé, pokud jste neřekli „zeptej se Clauda“ |
 | soubor z telefonu | na přání ho uloží do stažených se značkou „z internetu“ a otevře jen známé typy dokumentů |
 | pošta a kalendář z Protonu | jen čte, a jen místní model; Claude je nedostane, poslat ani smazat nejde nic |
 | obsah okna pro Clauda | zeptá se jednou za rozhovor a program; z prohlížeče jde i adresa a názvy všech záložek, otázka to řekne |
-| kliknutí na nákup, platbu, smazání | upozorní a čeká na slovo **„potvrzuji“** |
-| Enter na placení, nebo v poli na stránce, kde je tlačítko k placení | upozorní a čeká na slovo **„potvrzuji“**, ve vyhledávání ne |
-| místní model klikne podle snímku | ukáže místo myší a pokaždé se zeptá, u nákupu nebo mazání čeká na slovo **„potvrzuji“** |
+| kliknutí na nákup, platbu, smazání | upozorní a čeká na **„souhlasím“** |
+| Enter na placení, nebo v poli na stránce, kde je tlačítko k placení | upozorní a čeká na **„souhlasím“**, ve vyhledávání ne |
+| místní model klikne podle snímku | ukáže místo myší a pokaždé se zeptá, u nákupu nebo mazání čeká na **„souhlasím“** |
 | Claude klikne podle snímku na místo, které okno nepopisuje | zeptá se jednou za rozhovor a program |
 | kliknutí na odeslání, souhlas, přihlášení | Claude se zeptá; když tlačítko celým jménem řeknete vy, klikne hned |
 | psaní do stránky | Claude se zeptá, kromě hledání slov, která jste sám řekl |
@@ -31,14 +31,39 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | Claude mimo okno, které jste mu ukázal | neklikne, nenapíše ani nepřečte nic |
 | práce v okně, když sáhnete na myš nebo klávesnici | hned přestane |
 | klikání a volné psaní v příkazové řádce, správci hesel, nastavení Windows | neovládá vůbec |
-| příkaz v okně terminálu | řekne který a kde, čeká na „ano“, u měnícího na slovo **„potvrzuji“** |
+| příkaz v okně terminálu | řekne který a kde, čeká na souhlas, u měnícího na **„souhlasím“** |
 | obsah terminálu pro Clauda | zeptá se pokaždé |
-| zavření aplikace, i programu z Windows | zeptá se a čeká na „ano“ |
+| zavření aplikace, i programu z Windows | zeptá se a čeká na souhlas |
 | neuložené změny při zavírání | zeptá se, jestli je uložit, zahodit, nebo nechat okno otevřené |
-| ukončení natvrdo | upozorní, že se neuložené změny ztratí, a čeká na „ano“ |
-| příkaz PowerShellu, který jen čte | řekne, k čemu je, a čeká na „ano“ |
-| příkaz, který může něco změnit, nebo je v rozhovoru text z webu | upozorní a čeká na slovo **„potvrzuji“** |
+| ukončení natvrdo | upozorní, že se neuložené změny ztratí, a čeká na souhlas |
+| příkaz PowerShellu, který jen čte | řekne, k čemu je, a čeká na souhlas |
+| příkaz, který může něco změnit, nebo je v rozhovoru text z webu | upozorní a čeká na **„souhlasím“** |
 | zprávy | neumí |
+
+Souhlas dáte slovem **„souhlasím“**. „Ano“ stačí u lehčích věcí, „potvrzuji“ platí všude. Do
+upozornění můžete skočit a nečekat na konec: „souhlasím“ i „ne“ platí hned. Krátké „ano“ řečené
+přes Lunu neplatí, protože by ho mikrofon mohl zaslechnout od ní. Ztichne a počká, až to
+zopakujete. Slovo, které v posledních 20 vteřinách řekla sama, přes její řeč neplatí nikdy.
+
+## Co si Luna pamatuje
+
+| Řeknete | Co smí příště bez ptaní | Jak dlouho |
+|---|---|---|
+| „souhlasím“ | přesně totéž: zavřít tutéž aplikaci, spustit tentýž příkaz. Souhlas s příkazem, který jen zjišťuje stav, platí pro všechny takové | do vypnutí Luny; pohled do okna a věci z webu do konce rozhovoru |
+| „souhlasím a už se neptej“ | celý druh: zavírat aplikace, spouštět příkazy, klikat a psát v tom okně | do konce rozhovoru, tedy do nového nebo do půl hodiny ticha |
+
+- **Odvolání:** „zruš povolení“, „zase se ptej“ nebo „už nesmíš zavírat Discord“. Když Luna
+  nepozná, které myslíte, zruší všechna.
+- **Přehled:** „co máš povolené?“, nebo Nastavení → Povolení, kde jde každé odebrat.
+- **Pokaždé se zeptá** na vypnutí a restart, odinstalaci, kliknutí na platbu a mazání, smazání
+  záznamu, paměti, všech připomínek nebo návyku, na příkazy, které mažou celé složky, formátují
+  disk, mění registr nebo práva či něco stahují, na klikání podle snímku a na žádosti
+  z Claude Desktopu.
+- Když je v rozhovoru text z webu, platí u příkazů jen přesně to znění, které jste povolili.
+- Větě řečené hlasem, ve kterém Luna poznala někoho jiného, povolení nepomůže a zeptá se.
+- Co udělala podle dřívějšího povolení, je v záznamu. Povolení se nikam neukládají.
+
+## Podrobnosti
 
 - **Vypnutí** začne 15 s po potvrzení a cokoli řeknete, ho zastaví. Programy
   s neuloženou prací ho mohou zdržet, Luna je násilím neukončí.
@@ -81,7 +106,7 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
   hledaným slovem, nikdy vaši větu. Jde to vypnout
   a v anonymním režimu se neověřuje nic.
 - **Svolení dáváte jen vy**, hlasem, psaním nebo tlačítkem v okně. Bez poznávání hlasu ale Luna
-  vezme „ano“ od kohokoli v místnosti. I s ním je to pojistka proti omylu, ne zámek: krátké „ano“
+  vezme souhlas od kohokoli v místnosti. I s ním je to pojistka proti omylu, ne zámek: krátké „ano“
   přičte tomu, kdo mluvil před ním. Luna do svého okna
   klikat ani psát neumí, takže si nic neodsouhlasí sama.
 - **Jen s vaším svolením** dostane obsah okna, terminálu nebo schránky, přílohu z telefonu a výstup příkazu.

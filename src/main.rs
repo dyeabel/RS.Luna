@@ -884,6 +884,10 @@ fn assistant(args: Assist) -> Result<()> {
     });
     #[cfg(windows)]
     let talk_window = window.clone();
+    #[cfg(windows)]
+    let bubble_window = window.clone();
+    #[cfg(windows)]
+    hud.on_click(move || bubble_window.open(Tab::Talk));
     tray::start(window.clone());
     #[cfg(windows)]
     if args.okno || !(args.pockej || args.text) {

@@ -34,8 +34,10 @@ Věta mimo rozhovor se hned zahodí, nikam se neposílá ani neukládá.
 - **Do řeči jí skočit můžete.** Jakmile v rozhovoru promluvíte, zmlkne a poslouchá.
   „Počkej“ nebo „stop“ ji jen umlčí. Když nic nechcete a třeba zakašlete, větu dořekne.
   Se sluchátky to jde vždy. Hlasité reproduktory vás ale přehluší, pak ji přerušíte
-  klávesou. Do otázky, jestli smí něco udělat, jí bez oslovení skočit nejde.
-- Na otázku Luny stačí odpovědět bez oslovení (u potvrzení do 30 s).
+  klávesou. Do otázky, jestli smí něco udělat, skočíte slovem
+  „souhlasím“ nebo „ne“. Krátké „ano“ přes její řeč neplatí, řekněte ho, až ztichne.
+- Na otázku Luny stačí odpovědět bez oslovení (u potvrzení do 30 s). Souhlas si pamatuje, s „a už
+  se neptej“ i pro celý druh věcí: [Co si Luna pamatuje](bezpecnost.md#co-si-luna-pamatuje).
 - Poslech vypnete v nastavení nebo přes
   `poslouchat_osloveni = false`. Mikrofon se tím uvolní a zůstane klávesa.
 - Jméno zní nejlépe na začátku věty. „Hej Luno“ a jméno na konci fungují
@@ -59,13 +61,13 @@ Aby Luna uprostřed rozhovoru nereagovala na televizi nebo na někoho v místnos
 váš hlas. Potřebuje k tomu [malý model](instalace.md#poznání-hlasu). V **Nastavení → Poznat můj
 hlas** dejte **Začít** a přečtěte šest vět. Nadechnout se uprostřed věty nevadí. Pak platí:
 
-| Kdo mluví | „Luno, …“ | Bez oslovení | Souhlas („ano“, „potvrzuji“) |
+| Kdo mluví | „Luno, …“ | Bez oslovení | Souhlas („souhlasím“, „ano“) |
 |---|---|---|---|
 | vy | ano | ano | ano |
 | někdo jiný | ano | ne | ne, Luna to řekne |
 
 - **Krátké slovo** hlas neprozradí. „Ano“ proto Luna přičte tomu, kdo mluvil v předchozí delší
-  větě. Když neví, požádá o delší: „Ano, Luno, prosím, udělej to.“
+  větě. Když neví, požádá o delší: „Souhlasím, Luno, udělej to.“
 - **Klávesy, okna a telefonu** se to netýká, tam platí vše jako dřív. Držte klávesu i tehdy, když
   vás Luna kvůli nachlazení nepozná.
 - Zmlknout, skončit nebo něco neudělat smí Luně říct kdokoli.
@@ -109,7 +111,9 @@ Psaní funguje, i když Hex neběží. Povely pro obrazovku platí pro okno pod 
 
 ## Jak poznáte, že funguje
 
-V rohu obrazovky je malý ukazatel. Propouští kliknutí a nebere fokus.
+V rohu obrazovky je malý ukazatel. V klidu propouští kliknutí. **Kliknutím na bublinu s textem**
+otevřete běžící rozhovor v okně. Ve hře a jiném programu přes celou obrazovku propouští kliknutí
+vždycky.
 
 | Ukazatel | Vzhled | Stav |
 |---|---|---|
@@ -118,7 +122,7 @@ V rohu obrazovky je malý ukazatel. Propouští kliknutí a nebere fokus.
 | <img src="../assets/stav-posloucha.png" height="36" alt=""> | zelený srpek v prstenci, „Poslouchám“ | slyšela své jméno nebo držíte klávesu |
 | <img src="../assets/stav-premysli.png" height="36" alt=""> | srpek a točící se kruh, „Přemýšlím“ | přepis nebo čekání na odpověď, ukazuje, co slyšela |
 | <img src="../assets/stav-mluvi.png" height="36" alt=""> | modré sloupky, „Luna“ | mluví |
-| <img src="../assets/stav-potvrdit.png" height="36" alt=""> | oranžový srpek, „Potvrďte“ | čeká na „ano“ nebo „ne“, nejdéle 30 s |
+| <img src="../assets/stav-potvrdit.png" height="36" alt=""> | oranžový srpek, „Řekněte: souhlasím / ne“ | čeká na svolení, nejdéle 30 s |
 | <img src="../assets/stav-hotovo.png" height="36" alt=""> | zelená fajfka | hotovo |
 | <img src="../assets/stav-chyba.png" height="36" alt=""> | červený vykřičník | chyba s důvodem |
 
@@ -161,7 +165,7 @@ Anglickou větu Luna nepřekládá do češtiny a zpátky. Rozumí jí, odpoví 
 a hippo with glasses“ kreslí přímo podle anglických slov. Další česká věta je zase česky.
 
 - Krátká hlášení programu („Je 9:04.“, „Časovač na 10 minut běží.“) zůstávají česky.
-- Svolení se dává jen česky: „ano“, „ne“ nebo „potvrzuji“. Anglické „yes“ nic nespustí.
+- Svolení se dává jen česky: „souhlasím“, „ano“, „potvrzuji“ nebo „ne“. Anglické „yes“ nic nespustí.
 
 ## Povely
 

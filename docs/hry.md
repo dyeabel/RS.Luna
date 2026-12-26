@@ -67,7 +67,7 @@ Každý program smí mít jen jeden profil. Kontrola: `cargo run -- zkontroluj s
 | `klavesy` | Např. `G`, `F5`, `LCtrl+LShift+S`, `Num5`, `PageUp` |
 | `typ = "prepinac"` | Jedna klávesa zapíná i vypíná. Fráze patří do `zapnout` a `vypnout`. |
 | `zapnuto_na_zacatku` | Výchozí stav přepínače |
-| `potvrdit = true` | Provede se až po „ano“ nebo „potvrzuji“ |
+| `potvrdit = true` | Provede se až po „souhlasím“ nebo „ano“ |
 | `drzet_ms` | Délka stisku, výchozí 50 ms |
 
 - Názvy písmen znamenají **pozici na americké klávesnici**. Na české QWERTZ

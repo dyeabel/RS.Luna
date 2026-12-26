@@ -200,7 +200,7 @@ fn run_command(engine: &mut Engine, text: &str, mode: Mode) -> (State, String) {
         }
         Outcome::NeedsConfirmation { action } => {
             println!(
-                "? {}: opravdu? Řekněte „ano“ nebo „potvrzuji“ (8 s).",
+                "? {}: opravdu? Řekněte „souhlasím“ nebo „ano“ (8 s).",
                 label(action)
             );
             (State::Confirm, label(action))

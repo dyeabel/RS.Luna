@@ -7,33 +7,6 @@ use crate::{
     router::UNSURE,
 };
 
-/// Souhlas s tím, na co se Luna zeptala. Každé slovo věty musí patřit k souhlasu,
-/// „ano, ale nejdřív…“ jím není.
-pub(crate) fn is_consent(text: &str) -> bool {
-    let words = normalize(text);
-    let agrees = |w: &str| {
-        w == "ano"
-            || ["potvrz", "potvrd", "udelej", "proved"]
-                .iter()
-                .any(|p| w.starts_with(p))
-    };
-    let polite = [
-        "luno",
-        "luna",
-        "jo",
-        "jasne",
-        "prosim",
-        "to",
-        "tak",
-        "muzes",
-        "samozrejme",
-    ];
-    words.iter().any(|w| agrees(w))
-        && words
-            .iter()
-            .all(|w| agrees(w) || polite.contains(&w.as_str()))
-}
-
 /// „Zavři ho“ na otázku „Mám ukončit Discord?“ Jinde by totéž znamenalo „nech toho“.
 pub(super) fn is_repeated(text: &str, question: &str) -> bool {
     let words = normalize(text);
@@ -44,15 +17,6 @@ pub(super) fn is_repeated(text: &str, question: &str) -> bool {
         ["spust", "ho" | "ji" | "jej" | "to"] => about(&["mam spustit"]),
         _ => false,
     }
-}
-
-/// Souhlas, který v řeči nepadne omylem.
-pub(super) fn is_firm_consent(text: &str) -> bool {
-    normalize(text).iter().any(|w| {
-        ["potvr", "udelej", "proved"]
-            .iter()
-            .any(|p| w.starts_with(p))
-    })
 }
 
 /// Co ze záznamu se týká otázky na minulost, když to nejmenuje stejnými slovy.

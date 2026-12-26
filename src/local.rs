@@ -48,6 +48,8 @@ pub enum Local {
     Spending,
     /// Souhrn posledního týdne.
     Week,
+    /// Co smí Luna bez ptaní, nebo odvolání.
+    Permissions(crate::consent::Wish),
     /// Začít psát každou další větu tam, kde je kurzor.
     /// Okno, které uživatel jmenoval, a text, kterým v téže větě rovnou začal.
     Dictate {
@@ -281,6 +283,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     }
     if crate::undo::is_wanted(text) {
         return Some(Local::Do(Action::Undo));
+    }
+    if let Some(wish) = crate::consent::wish(text) {
+        return Some(Local::Permissions(wish));
     }
     if let Some(local) = anonymous(text, tools.db.is_anonymous()) {
         return Some(local);

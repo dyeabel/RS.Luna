@@ -9,6 +9,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::{
     brain::{CONFIRM_TIMEOUT, Event},
+    consent::Scope,
     guard,
     hands::{self, Hands},
     labels::{self, Label},
@@ -97,8 +98,9 @@ fn action(step: &Step, view: &View, asked: &str) -> Result<Action, &'static str>
 }
 
 /// Text opravdu řekl uživatel, nebo ho mohla podstrčit stránka? Kvůli tomu se ptá.
-fn rule(tools: &Tools, action: &Action, asked: &str) -> Rule {
-    match (action, tools.rule(action, false)) {
+fn rule(tools: &Tools, action: &Action, asked: &str) -> (Rule, Scope) {
+    let (judged, scope) = tools.permitted(action, false);
+    let rule = match (action, judged) {
         // Co se odesílá mimo hledání, to uživatel nejdřív uslyší.
         (Action::Write { text, submit, .. }, Rule::Ask(_))
             if screen::is_from_user(text, asked)
@@ -107,10 +109,12 @@ fn rule(tools: &Tools, action: &Action, asked: &str) -> Rule {
             Rule::Allow
         }
         (Action::Tab(Tabs::Close(_)), Rule::Allow) if !guard::is_closing(asked) => {
-            Rule::Ask("Mám zavřít záložku?".into())
+            let scope = Scope::of(action, None, false);
+            return tools.pass(Rule::Ask("Mám zavřít záložku?".into()), scope);
         }
         (_, rule) => rule,
-    }
+    };
+    (rule, scope)
 }
 
 /// Popis hotového kroku pro model.
@@ -137,6 +141,7 @@ pub(crate) async fn agreed(
     question: &str,
     note: String,
     firm: bool,
+    about: Vec<Scope>,
 ) -> bool {
     let (answer, reply) = oneshot::channel();
     let _ = events.send(Event::Confirm {
@@ -145,6 +150,7 @@ pub(crate) async fn agreed(
         note,
         detail: None,
         firm,
+        about,
         answer,
     });
     matches!(
@@ -269,7 +275,7 @@ async fn follow(
                     unreachable!()
                 };
                 hands.rest();
-                if !agreed(events, &question, "práce v okně".into(), firm).await {
+                if !agreed(events, &question, "práce v okně".into(), firm, Vec::new()).await {
                     return Ok(vec![Event::Local(Local::Silence)]);
                 }
             }
@@ -307,7 +313,7 @@ async fn type_here(
     if !screen::is_from_user(text, asked) {
         hands.rest();
         let question = format!("Mám napsat: {}?", screen::short(text, 200));
-        if !agreed(events, &question, "práce v okně".into(), false).await {
+        if !agreed(events, &question, "práce v okně".into(), false, Vec::new()).await {
             return Ok(Some("Dobře, nic nepíšu.".into()));
         }
     }
@@ -435,12 +441,12 @@ pub async fn work(
         let action = action(&step, &view, asked)?;
         let (judge, judged, said) = (Arc::clone(tools), action.clone(), asked.to_string());
         let rule = tokio::task::spawn_blocking(move || rule(&judge, &judged, &said)).await;
-        if let Rule::Ask(question) | Rule::Firm(question) =
-            rule.as_ref().map_err(|_| "krok se nepodařilo posoudit")?
-        {
+        let (rule, scope) = rule.map_err(|_| "krok se nepodařilo posoudit")?;
+        if let Rule::Ask(question) | Rule::Firm(question) = &rule {
             hands.rest();
             let note = action.consent_note(question);
-            if !agreed(events, question, note, matches!(rule, Ok(Rule::Firm(_)))).await {
+            let firm = matches!(rule, Rule::Firm(_));
+            if !agreed(events, question, note, firm, vec![scope]).await {
                 return Ok(vec![Event::Local(Local::Silence)]);
             }
         }
@@ -543,9 +549,9 @@ mod tests {
             submit: false,
         };
         let asked = "napiš na stránce do hledání pračku";
-        assert_eq!(rule(&tools, &write("pračku"), asked), Rule::Allow);
+        assert_eq!(rule(&tools, &write("pračku"), asked).0, Rule::Allow);
         assert!(matches!(
-            rule(&tools, &write("moje heslo je"), asked),
+            rule(&tools, &write("moje heslo je"), asked).0,
             Rule::Ask(_)
         ));
         // Mimo hledání se nic neodešle samo a na žádost až po svolení.
@@ -564,13 +570,13 @@ mod tests {
             submit: true,
         };
         assert_ne!(
-            rule(&tools, &sent, "napiš na stránce ahoj a odešli to"),
+            rule(&tools, &sent, "napiš na stránce ahoj a odešli to").0,
             Rule::Allow
         );
         // Záložka se jmenuje „Zaplatit objednávku“, tlačítko na stránce taky.
         let click = |n| Action::Click(Target::Mine(n));
-        assert_eq!(rule(&tools, &click(10), asked), Rule::Allow);
-        assert!(matches!(rule(&tools, &click(5), asked), Rule::Firm(_)));
+        assert_eq!(rule(&tools, &click(10), asked).0, Rule::Allow);
+        assert!(matches!(rule(&tools, &click(5), asked).0, Rule::Firm(_)));
     }
 
     #[tokio::test]
@@ -658,7 +664,7 @@ mod tests {
             false,
         )
         .await;
-        assert!(asked[0].contains("potvrzuji"));
+        assert!(asked[0].starts_with("Pozor"));
         assert_eq!(log.len(), 1, "{log:?}");
     }
 
@@ -812,7 +818,7 @@ mod tests {
         let done = work(&router, &tools, "klikni na pračky", &events).await;
         assert!(done.is_ok() && fake.0.lock().unwrap().len() == 1);
 
-        // Platbu bez „potvrzuji“ neudělá, ani když si ji model vybere sám.
+        // Platbu bez „souhlasím“ neudělá, ani když si ji model vybere sám.
         let pay = r#"{"krok":"klikni","cislo":5}"#;
         let router = Router::connected(Store::in_memory(), fake_model_with(vec!["0", pay]));
         let refuse = tokio::spawn(async move {

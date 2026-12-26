@@ -334,6 +334,8 @@ fn is_reserved(text: &str) -> bool {
             "luna",
             "potvrzuji",
             "potvrdit",
+            "souhlasim",
+            "nesouhlasim",
             "udelej",
             "proved",
             "to",

@@ -459,6 +459,7 @@ impl App {
 
     fn choices(&mut self, ui: &mut Ui) {
         self.guide(ui);
+        self.permissions(ui);
         let s = &mut self.draft;
         card(ui, icons::MIC, "Poslouchání", |ui| {
             toggle(
@@ -833,7 +834,37 @@ impl App {
         }
     }
 
-    /// Uloží změny, jakmile uživatel pustí myš a dopíše. Jinak převezme, co se změnilo jinde.
+    /// Co Luna smí bez ptaní. Povolení se dávají jen odpovědí na otázku, tady se dají vzít.
+    fn permissions(&mut self, ui: &mut Ui) {
+        let grants = &self.parts.tools.grants;
+        let all = grants.all();
+        card(ui, icons::SHIELD, "Povolení", |ui| {
+            if all.is_empty() {
+                let text = RichText::new(
+                    "Žádné. Co povolíte slovem „souhlasím“, si Luna pamatuje do vypnutí. Celý druh \
+                     akcí povolí „souhlasím a už se neptej“, a to do konce rozhovoru.",
+                );
+                ui.add(egui::Label::new(text.color(DIM)).wrap());
+                return;
+            }
+            for grant in &all {
+                row(
+                    ui,
+                    &crate::agenda::capital(&grant.what),
+                    grant.until(),
+                    |ui| {
+                        if ui.button("Odebrat").clicked() {
+                            grants.revoke(grant);
+                        }
+                    },
+                );
+            }
+            if ui.button("Zrušit všechna").clicked() {
+                grants.revoke_all();
+            }
+        });
+    }
+
     /// Cesta k průvodci. Otevře se zvlášť a změny z něj si Luna načte sama.
     fn guide(&mut self, ui: &mut Ui) {
         card(ui, icons::BULB, "Průvodce nastavením", |ui| {
@@ -854,6 +885,7 @@ impl App {
         });
     }
 
+    /// Uloží změny, jakmile uživatel pustí myš a dopíše. Jinak převezme, co se změnilo jinde.
     fn store(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.pointer.any_down()) || ctx.memory(|m| m.focused().is_some()) {
             return;
@@ -2230,8 +2262,16 @@ pub mod tests {
             "Mám spustit příkaz?",
             Some("Remove-Item $env:TEMP\\* -Recurse"),
             true,
+            true,
         );
         parts.hud.set(State::Confirm, "smazat dočasné soubory");
+        let close = crate::tools::Action::CloseApp("discord".into());
+        let scope = crate::consent::Scope::of(&close, Some("Discord"), false);
+        parts
+            .tools
+            .grants
+            .allow(std::slice::from_ref(&scope), false);
+        parts.tools.grants.allow(&[scope], true);
         parts
             .tools
             .memory

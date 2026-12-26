@@ -602,13 +602,18 @@ impl App {
                 }
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
-                    let yes = if question.firm { "Potvrzuji" } else { "Ano" };
-                    let agree = Button::new(RichText::new(yes).color(BACK)).fill(TEXT);
-                    for (button, yes) in [(agree, true), (Button::new("Ne"), false)] {
+                    let agree = Button::new(RichText::new("Souhlasím").color(BACK)).fill(TEXT);
+                    let mut buttons = vec![(agree, true, false)];
+                    if question.can_last {
+                        buttons.push((Button::new("Souhlasím a už se neptej"), true, true));
+                    }
+                    buttons.push((Button::new("Ne"), false, false));
+                    for (button, yes, lasting) in buttons {
                         if ui.add(button).clicked() {
                             self.parts.send(Input::Answer {
                                 question: question.id,
                                 yes,
+                                lasting,
                             });
                         }
                     }

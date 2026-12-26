@@ -229,7 +229,8 @@ impl Assistant {
                     return Ok(());
                 }
             };
-            if forced.is_none() {
+            let scope = Scope::attachments();
+            if forced.is_none() && !tools.grants.cover(&scope) {
                 let question = format!("Sama na to nestačím. Mám {what} ukázat Claudovi?");
                 let (answer, reply) = oneshot::channel();
                 let _ = events.send(Event::Confirm {
@@ -238,6 +239,7 @@ impl Assistant {
                     question,
                     detail: None,
                     firm: false,
+                    about: vec![scope],
                     answer,
                 });
                 if !matches!(

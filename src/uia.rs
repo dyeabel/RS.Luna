@@ -671,6 +671,7 @@ fn mouse(flags: u32, data: i32) -> INPUT {
 
 /// Je na tom místě opravdu dané okno, a ne jiné přes něj?
 pub fn belongs(window: isize, (x, y): (i32, i32)) -> bool {
+    crate::hud::step_aside();
     // SAFETY: funkce jen čtou, neplatné okno vrátí nulu.
     unsafe {
         let there = WindowFromPoint(Point { x, y });

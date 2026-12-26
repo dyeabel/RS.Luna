@@ -21,6 +21,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{
     attached::{self, Attached},
     clock::Now,
+    consent::Scope,
     guard,
     hands::Hands,
     local::Local,
@@ -154,8 +155,10 @@ pub enum Event {
         question: String,
         /// Přesné znění příkazu pro telefon, na kterém oznámení Windows vidět není.
         detail: Option<String>,
-        /// Nestačí „ano“, musí zaznít „potvrzuji“.
+        /// Nestačí „ano“, musí zaznít „souhlasím“.
         firm: bool,
+        /// Co může souhlas povolit i napříště. Prázdné = zeptá se pokaždé.
+        about: Vec<Scope>,
         answer: oneshot::Sender<bool>,
     },
 }
@@ -475,7 +478,7 @@ impl Brain {
     }
 
     /// Obsah okna odchází z počítače, uživatel to musí jednou za rozhovor povolit.
-    fn ask_to_see(&self, action: &Action) -> Result<Option<String>> {
+    fn ask_to_see(&self, action: &Action) -> Result<Option<(String, Scope)>> {
         if !action.is_on_screen() {
             return Ok(None);
         }
@@ -487,13 +490,18 @@ impl Brain {
         if !action.is_first_look() {
             bail!("vepředu je jiné okno, nejdřív ho přečti přes read_screen nebo look_at_screen");
         }
+        let scope = Scope::seeing(&app);
+        // K oknu, které uživatel v tomhle rozhovoru už povolil, se jde vrátit bez ptaní.
+        if self.tools.grants.cover(&scope) {
+            self.tools.show_to_claude(Some(app));
+            return Ok(None);
+        }
         let tabs = match crate::screen::is_browser(&app) {
             true => " i s adresou a názvy všech záložek",
             false => "",
         };
-        Ok(Some(format!(
-            "Kvůli tomu ukážu Claudovi obsah okna {app}{tabs}. Můžu?"
-        )))
+        let question = format!("Kvůli tomu ukážu Claudovi obsah okna {app}{tabs}. Můžu?");
+        Ok(Some((question, scope)))
     }
 
     /// Vedle výsledku pro Clauda vrátí i větu, kterou jde uživateli rovnou říct.
@@ -519,7 +527,7 @@ impl Brain {
         }
         let tools = Arc::clone(&self.tools);
         let (untrusted, judged) = (self.untrusted, action.clone());
-        let rule = tokio::task::spawn_blocking(move || tools.rule(&judged, untrusted)).await;
+        let rule = tokio::task::spawn_blocking(move || tools.permitted(&judged, untrusted)).await;
         let app = self.tools.front_app().ok();
         // Bez svolení k oknu se neptá ani na klávesu nebo kliknutí v něm.
         let see = match self.ask_to_see(&action) {
@@ -527,11 +535,11 @@ impl Brain {
             Err(e) => return (call.error_result(format!("{e:#}")), None),
         };
         let question = match rule {
-            Ok(Rule::Allow) => see.map(|q| (q, false)),
+            Ok((Rule::Allow, _)) => see.map(|(question, scope)| (question, false, scope)),
             // Hledá se to, co uživatel sám řekl. Slova podstrčená stránkou by jimi nebyla.
-            Ok(Rule::Ask(_)) if self.tools.is_plain_search(&action, asked) => None,
-            Ok(Rule::Ask(question)) => Some((question, false)),
-            Ok(Rule::Firm(question)) => Some((question, true)),
+            Ok((Rule::Ask(_), _)) if self.tools.is_plain_search(&action, asked) => None,
+            Ok((Rule::Ask(question), scope)) => Some((question, false, scope)),
+            Ok((Rule::Firm(question), scope)) => Some((question, true, scope)),
             Err(_) => return (call.error_result("nástroj selhal"), None),
         };
         let mut shown = None;
@@ -546,7 +554,7 @@ impl Brain {
                 crate::tray::notify(&format!("Příkaz ke schválení: {command}"));
             }
         }
-        if let Some((question, firm)) = question {
+        if let Some((question, firm, scope)) = question {
             hands.rest();
             let (answer, reply) = oneshot::channel();
             let _ = events.send(Event::Confirm {
@@ -555,6 +563,7 @@ impl Brain {
                 question,
                 detail: action.command().map(Into::into),
                 firm,
+                about: vec![scope],
                 answer,
             });
             match tokio::time::timeout(CONFIRM_TIMEOUT, reply).await {
@@ -796,7 +805,7 @@ mod tests {
             api.push_message_stream(BetaMessage::mock("Rozumím."));
             let (result, said) = ask(&mut brain, "smaž x", agrees).await;
             result.unwrap();
-            assert!(said[0].contains("Smažu x.") && said[0].contains("potvrzuji"));
+            assert!(said[0].contains("Pozor") && said[0].contains("Smažu x."));
             let ran = done(&fake) == [format!("shell {command}")];
             assert_eq!(ran, agrees);
             let sent = format!("{:?}", api.requests()[1].json());
@@ -820,7 +829,7 @@ mod tests {
         api.push_message_stream(call("power", json!({"action": "shutdown"})));
         api.push_message_stream(BetaMessage::mock("Dobře."));
         let (_, said) = ask(&mut brain, "vypni to", false).await;
-        assert!(said[0].contains("potvrzuji"), "{said:?}");
+        assert!(said[0].contains("Pozor, vypnu"), "{said:?}");
         assert!(!brain.tools.cancel_power());
         assert!(done(&fake).is_empty());
     }

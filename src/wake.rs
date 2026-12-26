@@ -54,6 +54,8 @@ const YIELD: Duration = Duration::from_secs(10);
 const TRANSCRIPT: Duration = Duration::from_secs(20);
 /// Po zvuku, ze kterého nic nebylo, Luna chvíli neustupuje. Jinak by ho umlčela hudba.
 const STUBBORN: Duration = Duration::from_secs(4);
+/// Jak dlouho Luna při otázce o svolení mlčí, když do ní někdo skočil něčím nejasným.
+const AGAIN: Duration = Duration::from_millis(2500);
 
 /// Krátké „ano“ hlas neprozradí. Tak dlouho platí, kdo mluvil v předchozí delší větě.
 const SAME_PERSON: Duration = Duration::from_secs(2 * 60);
@@ -608,6 +610,7 @@ fn wait_after(text: &str, wait: Duration) -> Duration {
     let is_done = text.trim_end().ends_with('?')
         || words.len() <= 2
         || words.len() <= 5 && crate::guard::is_question(text)
+        || crate::consent::is_consent(text)
         || !is_thought && crate::guard::is_plain_command(text);
     if is_done { Duration::ZERO } else { wait }
 }
@@ -682,6 +685,23 @@ fn is_own_voice(heard: &str, said: &str) -> bool {
     let (heard_words, said) = (normalize(heard), normalize(said));
     let known = heard_words.iter().filter(|w| said.contains(w)).count();
     known * 10 >= heard_words.len() * 6 && !is_goodbye(heard) && !is_hush(heard)
+}
+
+/// Co z věty řečené přes otázku o svolení platí. Souhlas musí být slovo, které Luna sama
+/// neřekla. Povel s oslovením a „dost“ projdou, ty nic nepovolí.
+fn reply_over(text: &str, said: &str) -> Option<String> {
+    let order = addressed(text);
+    let words = order.as_deref().unwrap_or(text);
+    if let Some(reply) = crate::consent::cut_in(words, said) {
+        return Some(match order {
+            Some(_) => format!("Luno, {reply}"),
+            None => reply,
+        });
+    }
+    let agrees = crate::consent::is_consent(words) || crate::consent::is_firm_consent(words);
+    let harmless = is_goodbye(words) || is_hush(words);
+    let is_order = order.as_ref().is_some_and(|o| !o.is_empty()) && !repeats_luna(text, said);
+    (!agrees && (harmless || is_order)).then(|| text.to_string())
 }
 
 /// Zopakoval mikrofon i s oslovením něco, co Luna právě řekla?
@@ -1180,6 +1200,8 @@ struct Listener<F, T> {
     /// Skočil uživatel Luně do řeči?
     barged: bool,
     was_speaking: bool,
+    /// Skočil jí někdo do otázky něčím, co neplatí? Dostane chvíli ticha, ať to zopakuje.
+    again: bool,
     /// Dokdy Luna zvukům neustupuje.
     stubborn: Option<Instant>,
     thought: Option<Thought>,
@@ -1215,6 +1237,7 @@ where
             echo: false,
             barged: false,
             was_speaking: false,
+            again: false,
             stubborn: None,
             thought: None,
             called: None,
@@ -1267,7 +1290,9 @@ where
             let loud = self
                 .overlap
                 .push(samples, stage.loudness(at), self.segments.floor());
-            if loud && done.is_none() && yields && !asking && self.ear.is_open() {
+            // Do upozornění jde skočit, i když rozhovor začal klávesou. Co smí odpovědět,
+            // hlídá `judge`.
+            if loud && done.is_none() && yields && (asking || self.ear.is_open()) {
                 self.segments.restart();
                 (self.early, self.tries) = (None, 0);
                 (self.echo, self.barged, self.since) = (false, true, at);
@@ -1321,13 +1346,16 @@ where
                     whose: None,
                 });
             }
-            if heard.is_none() && !echo {
+            let again = std::mem::take(&mut self.again);
+            if heard.is_none() && !echo && !again {
                 self.stubborn = Some(at + STUBBORN);
             }
             if heard.is_some_and(|said| !self.take(said, at)) {
                 return false;
             }
-            if self.thought.is_none() {
+            if again {
+                stage.hold(AGAIN);
+            } else if self.thought.is_none() {
                 stage.release();
             }
         }
@@ -1475,6 +1503,17 @@ where
         // Přečtená věta „Luno, zavři…“ z webu není povel a souhlas už vůbec ne.
         let said = self.ear.0.stage.said();
         let overheard = (echo || barged) && (echo && asking || repeats_luna(&text, &said));
+        let text = if barged && asking {
+            match reply_over(&text, &said) {
+                Some(reply) => reply,
+                None => {
+                    self.again = !is_own_voice(&text, &said);
+                    return None;
+                }
+            }
+        } else {
+            text
+        };
         if !overheard && let Some(rest) = addressed(&text) {
             self.talk.start(at);
             let whose = self.whose(speech).map(|w| self.ear.settle(w, at));
@@ -1493,7 +1532,7 @@ where
             let theirs = self.called.is_some() || begun == Some(Some(Whose::Other));
             let harmless = is_goodbye(&text) || is_hush(&text);
             // Na souhlas cizím hlasem Luna odpoví, že ho nebere.
-            let reply = asking && (crate::assistant::is_consent(&text) || is_negated(&text));
+            let reply = asking && (crate::consent::is_consent(&text) || is_negated(&text));
             if whose == Some(Whose::Other) && !(theirs || harmless || reply) {
                 self.talk = self.before;
                 if self.verbose {
@@ -2437,7 +2476,7 @@ mod tests {
 
     #[test]
     fn luna_does_not_interrupt_himself() {
-        let mut room = Room::new(&["Luno, jak se vaří guláš?", "osmahněte cibuli", "", "Ano."]);
+        let mut room = Room::new(&["Luno, jak se vaří guláš?", "osmahněte cibuli", ""]);
         room.sound(1.0, 0.0005);
         room.sound(1.0, 0.1);
         room.sound(1.0, 0.0005);
@@ -2452,16 +2491,75 @@ mod tests {
         // Zakašlání ho hned potom nezastaví.
         room.sound(0.6, 0.3);
         assert!(!room.ear.is_user_talking());
-        room.sound(6.0, 0.03);
-        room.sentences.lock().unwrap().retain(|s| *s == "Ano.");
+    }
 
-        // Do otázky o svolení skočit nejde, „ano“ by mohlo zaznít z reproduktorů.
-        room.now.asking = true;
-        room.luna_speaks("Mám to smazat? Řekněte ano, nebo ne.");
-        room.sound(1.0, 0.3);
-        assert!(!room.ear.is_user_talking());
+    /// Co se dostane k Luně, když do její otázky zazní věta s danou hlasitostí.
+    fn over_question(sentence: &'static str, level: f32, question: &str) -> Vec<String> {
+        let mut room = Room::new(&["Luno, zavři Word.", sentence]);
         room.sound(1.0, 0.0005);
-        assert!(room.heard().is_empty());
+        room.sound(1.0, 0.1);
+        room.sound(1.0, 0.0005);
+        room.heard();
+        (room.now.asking, room.now.expecting) = (true, true);
+        room.luna_speaks(question);
+        room.sound(5.0, 0.03);
+        room.sound(1.0, level);
+        room.sound(1.0, 0.0005);
+        room.heard()
+    }
+
+    #[test]
+    fn warning_can_be_cut_short_by_a_clear_word() {
+        let question = "Pozor, vypnu počítač. Neuloženou práci si uložte. Mám pokračovat?";
+        for (sentence, heard) in [
+            ("Souhlasím.", "dál: Souhlasím."),
+            ("Nesouhlasím.", "dál: Nesouhlasím."),
+            ("Ne.", "dál: Ne."),
+            (
+                "Souhlasím a už se neptej.",
+                "dál: Souhlasím a už se neptej.",
+            ),
+        ] {
+            assert_eq!(over_question(sentence, 0.2, question), ["ticho", heard]);
+        }
+        // Krátké „ano“, kus upozornění ani cizí věta nic nepovolí.
+        for sentence in [
+            "Ano.",
+            "Luno, ano.",
+            "vypnu počítač",
+            "Udělej to.",
+            "Tak jo, dobře.",
+        ] {
+            assert!(
+                over_question(sentence, 0.2, question).is_empty(),
+                "{sentence}"
+            );
+        }
+        // Tak hlasitě, jak se vrací Luna sama, nejde povolit nic.
+        assert!(over_question("Souhlasím.", 0.03, question).is_empty());
+        // A slovo, které zrovna řekla, neplatí ani nahlas.
+        let hers = "Řekněte prosím: Souhlasím, Luno, udělej to.";
+        assert!(over_question("Souhlasím.", 0.2, hers).is_empty());
+        assert!(over_question("Luno, souhlasím.", 0.2, hers).is_empty());
+    }
+
+    #[test]
+    fn unclear_reply_can_be_repeated_in_silence() {
+        let mut room = Room::new(&["Luno, zavři Word.", "Ano.", "Ano."]);
+        room.sound(1.0, 0.0005);
+        room.sound(1.0, 0.1);
+        room.sound(1.0, 0.0005);
+        room.heard();
+        (room.now.asking, room.now.expecting) = (true, true);
+        room.luna_speaks("Pozor, vypnu počítač. Mám pokračovat?");
+        room.sound(5.0, 0.03);
+        room.sound(1.0, 0.2);
+        room.sound(1.0, 0.0005);
+        // Nepovolilo nic, ale Luna zmlkla a čeká.
+        assert!(room.heard().is_empty() && room.stage.is_held());
+        room.sound(1.0, 0.2);
+        room.sound(1.0, 0.0005);
+        assert_eq!(room.heard(), ["ticho", "dál: Ano."]);
     }
 
     #[test]

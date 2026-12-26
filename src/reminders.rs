@@ -598,8 +598,8 @@ pub fn request(text: &str, last: Option<String>, now: Now) -> Option<Request> {
     };
     if found == Found::Unsupported {
         return ask(
-            "Tohle opakování u připomínek neumím, jen každý den, ve všední dny nebo jednou týdně. \
-             Kdy se mám ozvat?",
+            "Tohle opakování u připomínek neumím, jen každý den, ve všední dny nebo \
+             v určené dny v týdnu. Kdy se mám ozvat?",
         );
     }
     if at_home.is_some() {
@@ -861,6 +861,30 @@ mod tests {
         assert!(r.due(at("2026-12-25 13:01")).is_empty());
         let r = Reminders::open(db.clone()).unwrap();
         assert_eq!(r.spoken(now()), "Připomínky: každý den ve 12:00 léky.");
+    }
+
+    #[test]
+    fn reminder_repeats_on_several_days() {
+        let db = Db::in_memory(Store::in_memory());
+        let r = Reminders::open(db.clone()).unwrap();
+        let said = "připomeň mi každé pondělí a středu v osm vynést koš";
+        let Some(Request::Set {
+            at, text, repeat, ..
+        }) = request(said, None, now())
+        else {
+            panic!()
+        };
+        let said = r.add(at, &text, repeat, false, now()).unwrap();
+        assert!(said.contains("každé pondělí a středu v 8:00"), "{said}");
+        let monday = Now::parse("2026-12-28 08:00").unwrap();
+        assert_eq!(r.due(monday), ["Připomínka: vynést koš."]);
+        // Totéž po restartu.
+        let r = Reminders::open(db).unwrap();
+        assert_eq!(r.all()[0].kdy, "2026-12-30 08:00:00");
+        assert_eq!(
+            r.spoken(monday),
+            "Připomínky: každé pondělí a středu v 8:00 vynést koš."
+        );
     }
 
     #[test]

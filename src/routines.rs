@@ -351,6 +351,24 @@ mod tests {
     }
 
     #[test]
+    fn routine_repeats_on_several_days() {
+        let db = Db::in_memory(crate::settings::Store::in_memory());
+        let routines = Routines::open(db.clone()).unwrap();
+        let Some(Request::Add(plan)) = request("Každé pondělí a středu v osm otevři Teams", now())
+        else {
+            panic!()
+        };
+        assert_eq!(plan.sentence, "otevři Teams");
+        let said = routines.add(plan, now()).unwrap();
+        assert!(said.contains("každé pondělí a středu v 8:00"), "{said}");
+        let monday = Now::parse("2026-12-28 08:00").unwrap();
+        assert_eq!(routines.due(monday).as_deref(), Some("otevři Teams"));
+        // Totéž po restartu.
+        let routines = Routines::open(db).unwrap();
+        assert_eq!(routines.all()[0].kdy, "2026-12-30 08:00:00");
+    }
+
+    #[test]
     fn routine_runs_once_and_moves_to_the_next_day() {
         let routines = Routines::open(Db::in_memory(crate::settings::Store::in_memory())).unwrap();
         let start = now();

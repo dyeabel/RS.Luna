@@ -241,7 +241,9 @@ Kalendář je v počítači, v šifrované paměti Luny. Najdete ho i v okně na
 
 - **Zapsat:** „naplánuj schůzku s Janou zítra v půl třetí“, „porada v pondělí od devíti do
   jedenácti, dej to do kalendáře“, „dej do kalendáře dovolenou od 28. do 30. prosince“. Bez konce
-  trvá událost hodinu, bez hodiny celý den. Opakovat se může každý den, týden, měsíc i rok.
+  trvá událost hodinu, bez hodiny celý den. Opakovat se může každý den, týden, měsíc i rok nebo
+  ve více dnech v týdnu: „porada každé pondělí a středu v devět, dej to do kalendáře“. „Zubař za
+  týden v pátek v osm“ je pátek o týden později než ten nejbližší.
 - **Zeptat se:** „co mám zítra v plánu“, „jaké mám schůzky tento týden“, „kdy mám zubaře“, „mám
   v pátek volno?“ Volno hledá mezi osmou a šestou.
   K otázce na jiný den než dnešek přidá i připomínky.
@@ -486,6 +488,7 @@ Povel, který Luna provede sama v pravidelný čas:
 
 - „Každý všední den v osm mi řekni počasí a úkoly.“
 - „Každý den v sedm večer ztlum zvuk a otevři Spotify.“
+- „Každé pondělí a středu v devět otevři Teams.“
 - „Jaké mám rutiny?“, „zruš rutinu s počasím“, „zruš všechny rutiny“. Vypsané jsou i v okně na
   záložce **Přehled**.
 
@@ -496,8 +499,9 @@ devět ráno.
 
 ## Připomínky
 
-Rozumí dnům, datům i opakování: „v pátek ve tři“, „24. prosince v osm“, „každý
-pracovní den v sedm“, „každé pondělí ve tři“. Jiné opakování než denní, ve všední dny a týdenní
+Rozumí dnům, datům i opakování: „v pátek ve tři“, „24. prosince v osm“, „za týden v pátek
+v osm“ (o týden později než nejbližší pátek), „každý pracovní den v sedm“, „každé pondělí ve tři“,
+„každé pondělí a středu v osm“. Jiné opakování než denní, ve všední dny a v určené dny v týdnu
 neumí a řekne to. Když čas chybí, zeptá se. Čas počítá program, ne model.
 
 - Připomínky i časovače přežijí restart. Co mezitím prošlo, ohlásí Luna po

@@ -245,6 +245,13 @@ pub fn timing(text: &str, now: Now) -> (Timing, Vec<String>) {
                 dny: vec![(0, weekday)],
                 ..Rule::simple(Freq::Tydne)
             },
+            Repeat::Dny(days) => Rule {
+                dny: (0..7)
+                    .filter(|d| days & 1 << d != 0)
+                    .map(|d| (0, d))
+                    .collect(),
+                ..Rule::simple(Freq::Tydne)
+            },
         })
     };
     let timing = match found.found {
@@ -892,12 +899,13 @@ fn time_words(event: &Event, now: Now) -> String {
         said.trim_end_matches(" v 0:00").to_string()
     };
     let date = Now::from_stamp(event.zacatek);
-    at(match (rule.jak, rule.dny.len()) {
-        (Freq::Denne, _) => "každý den".into(),
-        (Freq::Tydne, 5) => "každý pracovní den".into(),
-        (Freq::Tydne, _) => weekly(Repeat::Tydne),
-        (Freq::Mesicne, _) => format!("každý měsíc {}.", date.day),
-        (Freq::Rocne, _) => format!("každý rok {}", date.day_and_month()),
+    at(match rule.jak {
+        Freq::Denne => "každý den".into(),
+        Freq::Tydne => weekly(Repeat::on_days(
+            rule.dny.iter().fold(0, |days, (_, d)| days | 1 << d),
+        )),
+        Freq::Mesicne => format!("každý měsíc {}.", date.day),
+        Freq::Rocne => format!("každý rok {}", date.day_and_month()),
     })
 }
 
@@ -1005,6 +1013,39 @@ mod tests {
         ] {
             assert_eq!(slot(text), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn event_repeats_on_several_days() {
+        let event = |text: &str| {
+            let (Timing::At(slot), rest) = timing(text, now()) else {
+                panic!("{text}")
+            };
+            slot.event(&rest.join(" "))
+        };
+        let meeting = event("porada každé pondělí a středu v devět");
+        assert_eq!(meeting.nazev, "porada");
+        assert_eq!(meeting.opakovat.as_ref().unwrap().dny, [(0, 1), (0, 3)]);
+        assert_eq!(time_words(&meeting, now()), "každé pondělí a středu v 9:00");
+
+        let work = event("porada každý pracovní den v devět");
+        assert_eq!(time_words(&work, now()), "každý pracovní den v 9:00");
+        let five = event("směna každé úterý, středu, čtvrtek, pátek a sobotu v devět");
+        assert_eq!(
+            time_words(&five, now()),
+            "každé úterý, středu, čtvrtek, pátek a sobotu v 9:00"
+        );
+        let all_day = event("úklid každé pondělí a neděli");
+        assert_eq!(time_words(&all_day, now()), "každé pondělí a neděli");
+
+        // V kalendáři je opravdu v obou dnech.
+        let agenda = agenda(&[("každé pondělí a středu v devět", "Porada")]);
+        let days: Vec<i64> = agenda
+            .on(today() + 1, today() + 14)
+            .iter()
+            .map(|i| i.start.div_euclid(DAY) - today())
+            .collect();
+        assert_eq!(days, [5, 7, 12, 14]);
     }
 
     fn agenda(name: &[(&str, &str)]) -> Agenda {

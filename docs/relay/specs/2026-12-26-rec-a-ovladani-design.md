@@ -312,6 +312,7 @@ Moje volby, uživatel je může změnit:
 
 - `stop: gate`
 - `limit-5h: 90`
+- `advisor: off`
 
 ## Map
 

@@ -730,7 +730,10 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
                 when.at = next(when.at, repeat);
             }
         } else if weekday && day == Some(today) && !said_today {
-            when.at += 7 * DAY;
+            // Výchozí devátá nezazněla, posun o týdny sám stačí.
+            if shift == 0 || s.timed {
+                when.at += 7 * DAY;
+            }
         } else if is_open {
             when.at += DAY;
         } else {
@@ -1156,6 +1159,20 @@ pub mod tests {
             ),
         ] {
             assert_eq!(at(text), expected, "„{text}“");
+        }
+    }
+
+    #[test]
+    fn default_hour_does_not_add_another_week() {
+        let friday = Now::parse("2026-12-25 10:00").unwrap();
+        for (text, expected) in [
+            ("za týden v pátek", "2027-01-01 09:00:00"),
+            ("v pátek za dva týdny", "2027-01-08 09:00:00"),
+            // Řečené ráno už dnes bylo.
+            ("za týden v pátek ráno", "2027-01-08 08:00:00"),
+            ("v pátek", "2027-01-01 09:00:00"),
+        ] {
+            assert_eq!(at_time(text, friday), expected, "„{text}“");
         }
     }
 

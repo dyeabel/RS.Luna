@@ -270,8 +270,13 @@ async fn local_command_does_not_need_the_model() {
 
 #[tokio::test]
 async fn only_a_spoken_yes_is_consent() {
-    for (reply, remaining) in [("ne", 1), ("ano", 0)] {
+    // Naučený přeslech „anko“ → „ano“ nesmí nic potvrdit.
+    for (reply, remaining) in [("ne", 1), ("anko", 1), ("ano", 0)] {
         let s = start("souhlas");
+        s.tools
+            .learned
+            .misheard(("anko".into(), "ano".into()))
+            .unwrap();
         let _ = s.tools.memory.remember("Pes je Rex", &[]);
         s.api.push_message_stream(forget());
         s.api

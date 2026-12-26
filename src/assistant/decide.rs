@@ -297,7 +297,8 @@ pub(super) fn learn_slip(tools: &Tools, talk: &Talk, text: &str, full: &str) {
     let Some((before, _)) = talk.history.last() else {
         return;
     };
-    if !tools.db.store().get().uceni || !misheard::is_correction(text) {
+    let store = tools.db.store();
+    if !store.get().uceni || store.is_anonymous() || !misheard::is_correction(text) {
         return;
     }
     if let Some((heard, meant)) = misheard::slip(before, text, full) {

@@ -154,7 +154,7 @@ si Luna vyžádá znovu. `nameti.tsv` je 90 přání, na kontrolní části se n
 | Správně přeložený námět | bez slovníku (48) | se slovníkem (48) | kontrola (42) |
 |---|---|---|---|
 | Gemma 4 12B | 37 | 48 | 40 |
-| Gemma 4 E4B | 23 | 47 | 38 |
+| Gemma 4 E4B | 23 | 48 | 38 |
 
 Hotový obrázek kontroluje Gemma 12B otázkou na anglický název. Na 13 obrázcích se správným
 i cizím názvem se mýlila dvakrát z 26 a obojí byl opravdu nepovedený obrázek (rorýs, halapartna).

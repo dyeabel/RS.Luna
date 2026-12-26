@@ -57,7 +57,15 @@ pub fn is_factual(text: &str) -> bool {
         "ja", "me", "mi", "mne", "muj", "moje", "moji", "mou", "mam", "jsem", "nas", "nase",
         "mame", "jsme", "ti", "tvuj", "tvoje", "umis", "jsi", "mas", "luno",
     ];
-    crate::guard::is_question(text)
+    // „Řekni mi, kolik váží hroch“ je otázka na hrocha, ne na uživatele.
+    let polite = [
+        "luno", "luna", "hele", "a", "prosim", "te", "rekni", "povez", "zjisti", "vis", "nevis",
+        "mi",
+    ];
+    let start = words.iter().position(|w| !polite.contains(&w.as_str()));
+    let words = &words[start.unwrap_or(0)..];
+    let question = crate::guard::is_question(text) || crate::guard::is_question(&words.join(" "));
+    question
         && (2..=20).contains(&words.len())
         && !words.iter().skip(1).any(|w| mine.contains(&w.as_str()))
 }
@@ -282,13 +290,20 @@ mod tests {
 
     #[test]
     fn personal_questions_stay_home() {
-        for text in ["kolik váží hroch", "Kdo postavil Karlův most?"] {
+        for text in [
+            "kolik váží hroch",
+            "Kdo postavil Karlův most?",
+            "Luno, řekni mi prosím, kolik váží hroch",
+            "Víš, kdo postavil Karlův most?",
+        ] {
             assert!(is_factual(text), "{text}");
         }
         for text in [
             "kdy mám schůzku",
             "Jak se jmenuje moje sestra?",
             "co umíš",
+            "Řekni mi vtip",
+            "řekni mi, kdy mám schůzku",
             "otevři Discord",
         ] {
             assert!(!is_factual(text), "{text}");

@@ -979,11 +979,12 @@ impl Router {
             return Prompt::plain(what);
         };
         // Celou větou, ať model ví, že jde o obrázek.
-        let bare = what.is_ascii();
         let accented = accented(what).await;
         let what = accented.as_deref().unwrap_or(what);
         const WISH: &str = "Nakresli obrázek ";
-        let mended = self.mend(port, &format!("{WISH}{what}"), slips, bare).await;
+        let mended = self
+            .mend(port, &format!("{WISH}{what}"), slips, accented.is_some())
+            .await;
         let what = mended.strip_prefix(WISH).unwrap_or(what);
         let before: String = history[history.len().saturating_sub(3)..]
             .iter()

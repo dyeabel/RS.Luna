@@ -47,8 +47,11 @@ impl Assistant {
             return self.settle();
         }
         self.tools.db.record("uživatel", text);
-        let slips = self.tools.learned.slips();
-        let fixed = crate::misheard::fixed(text, &slips);
+        // Souhlas musí zaznít doopravdy, naučený přeslech z něj ani do něj nic neudělá.
+        let fixed = match self.waiting {
+            Some(_) => None,
+            None => crate::misheard::fixed(text, &self.tools.learned.slips()),
+        };
         let text = fixed.as_deref().unwrap_or(text);
         self.look_back_at = Some(Instant::now() + QUIET);
         self.look_back_by.get_or_insert(Instant::now() + REGULARLY);

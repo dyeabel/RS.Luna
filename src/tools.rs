@@ -780,6 +780,15 @@ impl Tools {
         });
     }
 
+    /// Založená připomínka. Přidá se k těm, které zazněly v téže větě.
+    fn mention_new(&self, id: String) {
+        let mentioned = self.mentioned.lock().unwrap().take();
+        let same = mentioned.filter(|m| !m.heard && m.at.elapsed() < Mentioned::FRESH);
+        let mut ids = same.map_or_else(Vec::new, |m| m.ids);
+        ids.push(id);
+        self.mention(ids);
+    }
+
     /// Připomínky, o kterých byla právě řeč.
     pub fn mentioned_reminders(&self) -> Vec<String> {
         let mentioned = self.mentioned.lock().unwrap();

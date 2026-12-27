@@ -492,7 +492,7 @@ impl Tools {
                 let said = self
                     .reminders
                     .add(*at, text, *repeat, *home, Now::local())?;
-                self.mention(vec![Reminder::new(*at, text, *repeat, *home).id()]);
+                self.mention_new(Reminder::new(*at, text, *repeat, *home).id());
                 said
             }
             Action::AddTask(text) => {

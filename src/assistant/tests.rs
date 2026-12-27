@@ -3194,3 +3194,38 @@ async fn listed_reminders_are_forgotten_after_one_sentence() {
     assert_eq!(reminders_of(&s).len(), 2);
     s.end().await;
 }
+
+#[tokio::test]
+async fn all_reminders_of_one_sentence_are_mentioned() {
+    let s = start("dve-pripominky");
+    // Claude založí obě během jedné věty.
+    let create = || {
+        let day = Now::local().stamp().div_euclid(crate::clock::DAY) + 1;
+        for (hour, text) in [(8, "léky"), (9, "banka")] {
+            let remind = Action::Remind {
+                at: day * crate::clock::DAY + hour * 3600,
+                text: text.into(),
+                repeat: crate::when::Repeat::Jednou,
+                home: false,
+            };
+            s.tools.run_for("akce Clauda", &remind).unwrap();
+        }
+    };
+    create();
+    question_after(&s, "zruš ji", "Je jich víc").await;
+    s.say("všechny");
+    s.wait_for_text("Zrušeno").await;
+    assert!(reminders_of(&s).is_empty());
+    create();
+    s.say("zruš tu první");
+    s.wait_for_text("Zrušeno: zítra v 8:00 léky.").await;
+    // Další věta už zmiňuje jen svou připomínku.
+    s.say("připomeň mi zítra v deset kolo");
+    s.wait_for_text("Připomenu").await;
+    s.say("připomeň mi zítra v jedenáct vlak");
+    s.wait_for_text("v 11:00").await;
+    s.say("zruš ji");
+    s.wait_for_text("Zrušeno: zítra v 11:00 vlak.").await;
+    assert_eq!(reminders_of(&s), ["banka", "kolo"]);
+    s.end().await;
+}

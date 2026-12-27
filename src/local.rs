@@ -4818,6 +4818,7 @@ mod tests {
         for (said, question) in [
             ("odlož úkol na pátek", "Který úkol mám odložit?"),
             ("odlož úkol o týden", "Který úkol mám odložit?"),
+            ("odlož událost o hodinu", "Kterou událost mám odložit?"),
         ] {
             assert_eq!(
                 postponing(said),
@@ -4825,6 +4826,19 @@ mod tests {
                 "{said}"
             );
         }
+    }
+
+    #[test]
+    fn postponing_an_event_drops_the_word_event() {
+        use crate::agenda::Ask;
+        assert_eq!(
+            postponing("odlož událost porada o hodinu"),
+            Some(Local::Do(Action::Calendar(Ask::Shift(
+                "porada".into(),
+                3600,
+                None
+            ))))
+        );
     }
 
     #[test]

@@ -342,8 +342,16 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
                     None => words.push(w.raw[i]),
                 }
             }
-            words.extend([w.raw[at], &name]);
-            Action::Calendar(Ask::Shift(words.join(" ").trim().into(), by, day))
+            // „Schůzka“ bývá v názvu události, „událost“ ne.
+            if !w.at(at).starts_with("udalost") {
+                words.push(w.raw[at]);
+            }
+            words.push(&name);
+            let query = words.join(" ").trim().to_string();
+            if query.is_empty() {
+                return Some(Local::Say("Kterou událost mám odložit?".into()));
+            }
+            Action::Calendar(Ask::Shift(query, by, day))
         }
         (Kind::Reminder | Kind::Alarm | Kind::Routine, None) => {
             return ask("Ten čas už minul. Na kdy to má být?", without_time(&name));

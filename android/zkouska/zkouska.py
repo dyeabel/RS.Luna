@@ -1490,6 +1490,10 @@ def pozadi():
     pockej(lambda: v_liste("Už je po ní.") == 1, 10, "zpráva po připomínce")
     assert v_liste("léky") == 1, "připomínka je v liště dvakrát"
     print("OK připomínka zazní jednou")
+    # Ohlášení umlčelo svou zprávu, další stejná už je nová.
+    rekni("oznameni", text="Připomínka: léky.")
+    pockej(lambda: v_liste("léky") == 2, 10, "další stejná připomínka")
+    print("OK další stejná připomínka nezapadne")
 
     prani = rekni("otevri", co="budik", hodina=7, minuta=0, dny=[], text="budíček")
     odpoved = otevreno(prani)

@@ -106,7 +106,7 @@ class PozadiTest {
         assertNull(uzVPlanu(leky.text, TED, listOf(leky.copy(odlozena = true))))
 
         val ohlasene = listOf(Polozka(TED, "Připomínka: léky."), Polozka(TED, "Časovač na 10 minut skončil."))
-        fun zaznelo(text: String, zive: Boolean, za: Long) = uzZaznelo(text, zive, TED + za, ohlasene)
+        fun zaznelo(text: String, zive: Boolean, za: Long) = uzZaznelo(text, zive, TED + za, ohlasene) != null
         assertTrue(zaznelo("Připomínka: léky.", true, 3 * SEKUNDA))
         assertFalse(zaznelo("Připomínka: léky.", true, 24 * HODINA))
         assertFalse(zaznelo("Připomínka: léky.", true, 5 * MINUTA + SEKUNDA))
@@ -121,7 +121,7 @@ class PozadiTest {
     @Test
     fun ohlaseniStarsiNezDenUzNeumlci() {
         val ohlasene = listOf(Polozka(TED, "Připomínka: léky."), Polozka(TED, "Časovač na 10 minut skončil."))
-        fun zaznelo(text: String, zive: Boolean, za: Long) = uzZaznelo(text, zive, TED + za, ohlasene)
+        fun zaznelo(text: String, zive: Boolean, za: Long) = uzZaznelo(text, zive, TED + za, ohlasene) != null
         assertTrue(zaznelo("Časovač na 10 minut skončil.", false, 24 * HODINA - SEKUNDA))
         assertFalse(zaznelo("Časovač na 10 minut skončil.", false, 24 * HODINA))
         assertFalse(zaznelo("Časovač na 10 minut už dávno skončil.", true, 25 * HODINA))

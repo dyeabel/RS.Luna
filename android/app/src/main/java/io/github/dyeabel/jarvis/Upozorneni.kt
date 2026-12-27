@@ -102,7 +102,12 @@ class Upozorneni(private val kde: Context) {
     fun prislo(text: String, zive: Boolean) = synchronized(ZAMEK) {
         if (!volby.upozornovat && jePripominka(text)) return
         val ted = System.currentTimeMillis()
-        if (uzZaznelo(text, zive, ted, precti(volby.ohlasene))) return
+        val ohlasene = precti(volby.ohlasene)
+        uzZaznelo(text, zive, ted, ohlasene)?.let {
+            // Umlčí jen jednu zprávu. Další stejný časovač už je nový.
+            volby.ohlasene = zapis(ohlasene - it)
+            return
+        }
         val plan = plan()
         val planovana = uzVPlanu(text, ted, plan) ?: return ukaz(Polozka(ted, text))
         ukazAZapis(planovana)

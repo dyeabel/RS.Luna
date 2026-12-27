@@ -62,17 +62,17 @@ fun uzVPlanu(text: String, ted: Long, plan: List<Polozka>): Polozka? =
     plan.find { !it.odlozena && it.text == text && abs(it.kdy - ted) <= STEJNA_MS }
 
 /**
- * Ohlásil už telefon sám, co teď říká počítač? Zmeškané a opožděné zprávy se porovnávají
+ * Ohlášení, kterým už telefon sám řekl, co teď říká počítač. Zmeškané a opožděné zprávy se porovnávají
  * s celým posledním dnem, živá jen s posledními minutami, jinak by mlčela denní připomínka.
  */
-fun uzZaznelo(text: String, zive: Boolean, ted: Long, ohlasene: List<Polozka>): Boolean {
+fun uzZaznelo(text: String, zive: Boolean, ted: Long, ohlasene: List<Polozka>): Polozka? {
     val vcas = if (text.startsWith(ZMESKANA)) {
         Upozorneni.PRIPOMINKA + text.substringAfter(": ")
     } else {
         text.replaceFirst(" už dávno skončil.", " skončil.")
     }
     val pozde = !zive || vcas != text
-    return ohlasene.any { it.text == vcas && if (pozde) ted - it.kdy < DEN_MS else abs(ted - it.kdy) <= STEJNA_MS }
+    return ohlasene.find { it.text == vcas && if (pozde) ted - it.kdy < DEN_MS else abs(ted - it.kdy) <= STEJNA_MS }
 }
 
 /** Je zpráva připomínka nebo časovač, a ne třeba hlídané okno? */

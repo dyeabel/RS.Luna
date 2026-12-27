@@ -311,6 +311,9 @@ pub struct Entry {
     pub name: String,
     pub at: Option<i64>,
     pub repeats: Option<Repeat>,
+    /// `at` nese i hodinu. Termín úkolu, celodenní událost a poznámka ji nemají.
+    #[serde(default)]
+    pub clock: bool,
 }
 
 /// Pořadí od nuly, `Last` se počítá od konce.
@@ -609,7 +612,7 @@ impl Selection {
             (!self.repeating || e.repeats.is_some_and(|r| r != Repeat::Jednou))
                 && self
                     .part
-                    .is_none_or(|part| e.at.is_some_and(|at| is_in(part, at)))
+                    .is_none_or(|part| e.clock && e.at.is_some_and(|at| is_in(part, at)))
         };
         let fit: Vec<usize> = (0..entries.len()).filter(fits).collect();
         let Some(day) = self.day else {
@@ -758,6 +761,7 @@ mod tests {
             name: name.into(),
             at: Some(Now::parse(at).unwrap().stamp()),
             repeats: Some(repeat),
+            clock: true,
         }
     }
 
@@ -766,6 +770,7 @@ mod tests {
             name: name.to_string(),
             at: None,
             repeats: None,
+            clock: false,
         };
         names.iter().map(entry).collect()
     }

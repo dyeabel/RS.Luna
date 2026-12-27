@@ -254,6 +254,7 @@ impl Reminder {
             name: self.text.clone(),
             at: Some(at),
             repeats: Some(self.opakovat),
+            clock: !self.doma,
         }
     }
 

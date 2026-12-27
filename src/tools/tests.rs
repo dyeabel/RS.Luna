@@ -2433,6 +2433,16 @@ fn postponed_reminder_is_listed_on_its_day() {
 }
 
 #[test]
+fn part_of_day_needs_a_clock_time() {
+    let (tools, _) = fake_tools("nocni-ukol");
+    let now = Now::local();
+    tools.tasks.add_at("zaplatit daně zítra", now).unwrap();
+    order(&tools, "smaž noční úkol");
+    let left = names_of(&tools, wording::Kind::Task);
+    assert_eq!(left, ["zaplatit daně"]);
+}
+
+#[test]
 fn whole_name_comes_first() {
     use wording::Kind::{Reminder, Task};
     let tools = stock("cely-nazev");

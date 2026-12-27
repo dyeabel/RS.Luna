@@ -104,6 +104,7 @@ fn named(kind: Kind, name: String) -> Item {
             name,
             at: None,
             repeats: None,
+            clock: false,
         },
     }
 }
@@ -135,6 +136,7 @@ fn event(event: &agenda::Item, now: Now) -> Item {
     item.when = when;
     item.foreign = event.foreign;
     item.entry.at = Some(event.start);
+    item.entry.clock = !event.all_day;
     // shortcut: jak často se událost opakuje, výskyt neříká, viz `task`.
     item.entry.repeats = event.repeats.then_some(Repeat::Tydne);
     item
@@ -186,6 +188,7 @@ impl Tools {
                         at: Some(r.at()),
                         repeats: Some(r.opakovat),
                         name: r.veta,
+                        clock: true,
                     },
                 })
                 .collect()
@@ -223,6 +226,7 @@ impl Tools {
                         name: t.name(),
                         at: Some(t.ends),
                         repeats: None,
+                        clock: true,
                     },
                 })
                 .collect()
@@ -586,6 +590,7 @@ impl Tools {
             name: String::new(),
             at: None,
             repeats: None,
+            clock: false,
         };
         let entry = |i: &Option<Item>| i.as_ref().map_or(gone.clone(), |i| i.entry.clone());
         let entries: Vec<Entry> = base.iter().map(entry).collect();

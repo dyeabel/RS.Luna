@@ -1996,7 +1996,7 @@ fn places(text: &str, tools: &Tools) -> Option<Local> {
     ];
     if let Some(found) = after_verb(text, &search, &[]) {
         for place in [
-            "na webu ",
+            "na vebu ",
             "na internetu ",
             "na googlu ",
             "v googlu ",
@@ -2583,6 +2583,10 @@ mod tests {
             ),
             (
                 "Najdi na internetu levný psací stůl.",
+                "WebSearch(\"levný psací stůl\")".into(),
+            ),
+            (
+                "Najdi na webu levný psací stůl.",
                 "WebSearch(\"levný psací stůl\")".into(),
             ),
             ("Ztlum Spotify", "app: \"Spotify\", change: Mute".into()),

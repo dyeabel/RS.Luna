@@ -5164,6 +5164,8 @@ pub(crate) mod tests {
                 "počasí",
                 10 * 3600,
             ),
+            ("odlož připomínku zubař zítra na devět", "zubař", 9 * 3600),
+            ("přesuň rutinu počasí zítra na desátou", "počasí", 10 * 3600),
         ] {
             let found = postponing(said);
             let (which, to) = match &found {

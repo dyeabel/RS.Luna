@@ -235,11 +235,18 @@ fn destination(w: &Words, from: usize, alarm: bool, now: Now) -> Result<Destinat
     let prepositions = (from..count).filter(|i| w.is(*i, &["na", "do"]));
     // Konec hned za „na“ nebo „do“ ne, předložka by zůstala v názvu.
     let bare = (from..count).filter(|i| *i == from || !w.is(*i - 1, &["na", "do"]));
-    let found = prepositions.chain(bare).find_map(|i| {
-        time_of(&w.raw[i..], alarm, now).map(|to| Destination {
-            name: name(i..count),
+    let read = |i: usize| time_of(&w.raw[i..], alarm, now).map(|to| (i, to));
+    let found = prepositions.chain(bare).find_map(read).map(|(at, to)| {
+        // „Zítra na devět“ je jeden čas, ne „zítra“ v názvu a k němu hodina.
+        let whole = matches!(to, Some(Moved::Clock(_))).then(|| {
+            let mut starts = (from..at).filter(|j| *j == from || !w.is(*j - 1, &["na", "do"]));
+            starts.find_map(read)
+        });
+        let (at, to) = whole.flatten().unwrap_or((at, to));
+        Destination {
+            name: name(at..count),
             to,
-        })
+        }
     });
     // Nepřečtené datum začíná předložkou.
     found.ok_or_else(|| {

@@ -4762,6 +4762,9 @@ async fn converted_task_that_exists_starts_repeating() {
 async fn converted_task_keeps_project_and_priority() {
     let s = start("prevod-vlastnosti");
     s.tools.tasks.add("zalít kytky, důležité").unwrap();
+    // Tenhle se už opakuje stejně jako rutina, ta ho jen přestane přidávat.
+    s.tools.tasks.add("vyprat, každé pondělí").unwrap();
+    add_monday_routine(&s, "přidej úkol vyprat");
     add_monday_routine(&s, "přidej úkol vynést koš, projekt Luna");
     add_monday_routine(&s, "přidej úkol zalít kytky, důležité");
     add_monday_routine(&s, "přidej úkol umýt auto, důležité");
@@ -4781,6 +4784,7 @@ async fn converted_task_keeps_project_and_priority() {
         [
             ("umýt auto", None, Vysoka),
             ("vynést koš", Some("Luna"), Bezna),
+            ("vyprat", None, Bezna),
             ("zalít kytky", None, Vysoka),
         ]
     );

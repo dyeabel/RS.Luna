@@ -240,6 +240,8 @@ pub fn mend(text: &str) -> Option<String> {
     if let [stub, verb, ..] = &plain[..]
         && STUBS.contains(&stub.as_str())
         && (guard::is_command(verb) || verb == "kolik")
+        // „Je zapnutý bluetooth“ je otázka na stav, příčestí rozkaz není.
+        && !["nuti", "nuta", "nute"].iter().any(|end| verb.ends_with(end))
     {
         let rest = text.trim_start().split_once(char::is_whitespace)?.1;
         return Some(mend(rest).unwrap_or_else(|| rest.into()));
@@ -662,6 +664,7 @@ mod tests {
             "zesílil někdo zvuk",
             "slum",
             "je hodně hodin",
+            "je zapnutý bluetooth",
             "ji neznám",
             "nezapni zvuk",
             "nevypni zvuk",

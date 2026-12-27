@@ -4313,6 +4313,47 @@ mod tests {
     }
 
     #[test]
+    fn moved_occurrence_stays_in_its_series() {
+        let tools = crate::tools::tests::probe("presunuty-vyskyt");
+        let start = (Now::local().stamp().div_euclid(86400) + 1) * 86400 + 9 * 3600;
+        let series = crate::ics::Event {
+            uid: "s@x".into(),
+            nazev: "Porada".into(),
+            zacatek: start,
+            konec: start + 3600,
+            opakovat: Some(crate::ics::Rule {
+                jak: crate::ics::Freq::Tydne,
+                kazdych: 1,
+                krat: None,
+                do_kdy: None,
+                dny: Vec::new(),
+                dny_mesice: Vec::new(),
+            }),
+            // Nejbližší výskyt někdo přesunul o hodinu, přijde zvlášť a bez pravidla.
+            krome: vec![start],
+            ..Default::default()
+        };
+        let moved = crate::ics::Event {
+            zacatek: start + 3600,
+            konec: start + 7200,
+            opakovat: None,
+            krome: Vec::new(),
+            ..series.clone()
+        };
+        tools.agenda.set_foreign(vec![series, moved]).unwrap();
+        for text in [
+            "jaké mám pravidelné události",
+            "jaké mám zítra pravidelné události",
+        ] {
+            let Some(Local::Events { said, items }) = find(text, &tools) else {
+                panic!("{text}");
+            };
+            assert_eq!(said, "Pravidelné události: zítra v 10:00 Porada.", "{text}");
+            assert_eq!(items.len(), 1, "{text}");
+        }
+    }
+
+    #[test]
     fn repeating_events_are_listed() {
         let tools = crate::tools::tests::probe("pravidelne-udalosti");
         let start = (Now::local().stamp().div_euclid(86400) + 2) * 86400 + 9 * 3600;

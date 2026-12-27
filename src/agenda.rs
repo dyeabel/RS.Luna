@@ -417,6 +417,13 @@ impl Agenda {
         let foreign = self.foreign.lock().unwrap();
         // Co uživatel poslal do Protonu souborem, by jinak zaznělo dvakrát.
         let mine: Vec<&str> = own.iter().map(|e| e.uid.as_str()).collect();
+        // Přesunutý nebo upravený výskyt chodí zvlášť a bez pravidla, k opakované události
+        // ale patří.
+        let series: Vec<&str> = foreign
+            .iter()
+            .filter(|e| e.opakovat.is_some() && !e.uid.is_empty())
+            .map(|e| e.uid.as_str())
+            .collect();
         let foreign = foreign.iter().filter(|e| !mine.contains(&e.uid.as_str()));
         let all = own
             .iter()
@@ -424,6 +431,7 @@ impl Agenda {
             .chain(foreign.map(|e| (e, true)));
         let mut out: Vec<Item> = all
             .flat_map(|(e, foreign)| {
+                let repeats = e.opakovat.is_some() || series.contains(&e.uid.as_str());
                 let times = e.between(from, to).into_iter();
                 times.map(move |(start, end)| Item {
                     start,
@@ -433,7 +441,7 @@ impl Agenda {
                     place: e.misto.clone(),
                     foreign,
                     uid: e.uid.clone(),
-                    repeats: e.opakovat.is_some(),
+                    repeats,
                 })
             })
             .collect();

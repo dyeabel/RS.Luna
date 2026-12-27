@@ -1022,10 +1022,50 @@ fn only_action(local: Option<Local>) -> Option<Action> {
     }
 }
 
+/// Kolik slov zbude bez zdvořilosti na konci: „prosím tě“, „díky moc“, „Luno“. Do názvu ani
+/// do času nepatří. Poděkování bez čárky ale názvem být může: „napsat babičce díky“.
+fn before_courtesy(raw: &[&str]) -> usize {
+    const PARTICLES: &[&str] = &["te", "vas", "ti", "vam", "moc"];
+    const THANKS: &[&str] = &["diki", "dik", "dekuju", "dekuji"];
+    let plain: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
+    let is = |at: usize, any: &[&str]| any.contains(&plain[at].as_str());
+    let mut len = raw.len();
+    loop {
+        let mut at = len;
+        while at > 0 && is(at - 1, PARTICLES) {
+            at -= 1;
+        }
+        if at == 0 {
+            return len;
+        }
+        at -= 1;
+        if is(at, &["prosim", "luno", ""]) {
+            len = at;
+            continue;
+        }
+        if !is(at, THANKS) {
+            return len;
+        }
+        // „Moc díky“
+        while at > 0 && is(at - 1, &["moc"]) {
+            at -= 1;
+        }
+        let apart =
+            at == 0 || raw[at - 1].ends_with([',', '.', '!']) || is(at - 1, &["prosim", "luno"]);
+        if !apart {
+            return len;
+        }
+        len = at;
+    }
+}
+
 /// Založí druh, který věta jmenuje. Rutinu pozná [`routines::request`].
 fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
+    let mut raw: Vec<&str> = text.split_whitespace().collect();
+    raw.truncate(before_courtesy(&raw));
+    let text = raw.join(" ");
+    let text = text.trim_end_matches(',');
     let new = wording::creating(text).filter(|new| new.is_clear)?;
-    let raw: Vec<&str> = text.split_whitespace().collect();
     // Všechna slovesa přidání znamenají totéž, pravidla dál čekají „přidej“.
     let head = format!("přidej {}", raw[new.verb + 1..=new.kind_at].join(" "));
     let rest = tidy(&raw[new.kind_at + 1..]);
@@ -1484,13 +1524,8 @@ fn removal(text: &str, tools: &Tools, now: Now, is_chain: bool) -> Option<Local>
     }
     let mut raw: Vec<&str> = text.split_whitespace().collect();
     // Zdvořilost na konci do názvu nepatří: „smaž úkol mléko, prosím.“
-    while raw
-        .last()
-        .is_some_and(|w| ["prosim", "luno", ""].contains(&normalize(w).concat().as_str()))
-    {
-        raw.pop();
-    }
-    let which = tidy(&raw[from..]);
+    raw.truncate(before_courtesy(&raw));
+    let which = tidy(raw.get(from..).unwrap_or_default());
     let said: Vec<String> = which.split(' ').map(String::from).collect();
     let plain: Vec<String> = said.iter().map(|w| normalize(w).concat()).collect();
     if plain.iter().any(|w| w.starts_with("kalendar")) {
@@ -1534,7 +1569,7 @@ fn removal(text: &str, tools: &Tools, now: Now, is_chain: bool) -> Option<Local>
         return None;
     }
     // „Smaž úkol mléko a zesil“ jsou dva povely, „zavřít okno a zamknout“ je název.
-    let after = tidy(&raw[from + at + 1..]);
+    let after = tidy(raw.get(from + at + 1..).unwrap_or_default());
     if is_chain {
         let all = tools.items(kind, now);
         let named = all
@@ -3747,6 +3782,28 @@ pub(crate) mod tests {
                 assert_eq!(find(&said, &tools), wanted, "{said}");
             }
         }
+    }
+
+    #[test]
+    fn polite_ending_is_not_added_to_items() {
+        let (tools, _) = fake_tools("zdvorile-zakladani");
+        for (said, tail) in [
+            ("nastav časovač na deset minut", ", prosím"),
+            ("nastav budík na sedm a na osm", ", prosím"),
+            ("přidej úkoly mléko a chleba", ", díky"),
+            ("přidej úkoly mléko a chleba", ", prosím."),
+            ("přidej úkol koupit mléko", ", děkuju moc"),
+        ] {
+            let wanted = find(said, &tools);
+            assert!(wanted.is_some(), "{said}");
+            let polite = format!("{said}{tail}");
+            assert_eq!(find(&polite, &tools), wanted, "{polite}");
+        }
+        // Díky bez čárky patří do názvu.
+        assert_eq!(
+            find("přidej úkol napsat babičce díky", &tools),
+            Some(Local::Do(Action::AddTask("napsat babičce díky".into())))
+        );
     }
 
     #[test]

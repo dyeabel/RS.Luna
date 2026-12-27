@@ -2,8 +2,6 @@
 
 use std::sync::Arc;
 
-use tiny_skia::Pixmap;
-
 use super::*;
 use crate::sight::{self, Which};
 
@@ -99,14 +97,6 @@ pub(super) type Shared = (Line, Which, Instant);
 /// Jeden monitor, nebo jeho půlky, s popisky.
 type Pictures = Vec<(String, Arc<Vec<u8>>)>;
 
-/// Jednobarevný snímek dává zamčený počítač.
-fn is_blank(png: &[u8]) -> bool {
-    Pixmap::decode_png(png).map_or(true, |map| {
-        let pixels = map.pixels();
-        pixels.iter().all(|p| *p == pixels[0])
-    })
-}
-
 /// Vyfotí vybrané monitory. Co nejde, vrátí jako věty.
 fn capture(tools: &Tools, which: Which, halves: bool) -> (Pictures, Vec<String>) {
     let locked = || (Vec::new(), vec![LOCKED.to_string()]);
@@ -123,10 +113,10 @@ fn capture(tools: &Tools, which: Which, halves: bool) -> (Pictures, Vec<String>)
     };
     let places = sight::places(&monitors);
     let time = Now::local().time();
-    let (mut pictures, mut missing, mut blank) = (Pictures::new(), Vec::new(), 0);
+    let (mut pictures, mut missing) = (Pictures::new(), Vec::new());
     // shortcut: telefon si počká jen na 12 obrázků, u sedmi a víc monitorů v půlkách
     // první vypadnou. Až takový počítač bude, posílat po dávkách.
-    for &i in &picked {
+    for i in picked {
         let place = places[i];
         let (name, this) = match place {
             "" => ("Obrazovka".to_string(), "Obrazovku".to_string()),
@@ -141,12 +131,7 @@ fn capture(tools: &Tools, which: Which, halves: bool) -> (Pictures, Vec<String>)
             }
         };
         let shot = match tools.monitor_shot(monitors[i].area) {
-            Ok(shot) if !is_blank(&shot.picture.png) => shot,
-            Ok(_) => {
-                blank += 1;
-                missing.push(format!("{this} teď vyfotit nejde."));
-                continue;
-            }
+            Ok(shot) => shot,
             Err(e) => {
                 crate::problem!("snímek monitoru: {e:#}");
                 missing.push(format!("{this} teď vyfotit nejde."));
@@ -163,7 +148,8 @@ fn capture(tools: &Tools, which: Which, halves: bool) -> (Pictures, Vec<String>)
             pictures.push((what, Arc::new(shot.picture.png)));
         }
     }
-    if blank == picked.len() {
+    // Jednobarevný snímek zamčeného počítače odmítne už focení. Nejde-li žádný, je to nejspíš on.
+    if pictures.is_empty() {
         return locked();
     }
     (pictures, missing)

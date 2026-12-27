@@ -5001,8 +5001,6 @@ fn screens_setup(
     tokio::sync::broadcast::Receiver<Option<serde_json::Value>>,
 ) {
     two_screens(s);
-    // Bez „kliknutí“ je snímek zkušebního zařízení jednobarevný jako u zamčeného počítače.
-    s.fake.0.lock().unwrap().push("click at obsah".into());
     let on = |s: &mut crate::settings::Settings| s.telefon_snimky = true;
     s.tools.db.store().change(on).unwrap();
     let (line, events) = fake_phone("a");
@@ -5167,10 +5165,10 @@ async fn locked_screen_sends_nothing() {
     let locked = start("snimky-zamek");
     let (line, mut events) = screens_setup(&locked);
     locked.fake.1.lock().unwrap().app = "LockApp".into();
-    // Černý snímek, i když se program v popředí tváří jinak.
+    // Žádný monitor nejde vyfotit, i když se program v popředí tváří jinak.
     let black = start("snimky-cerne");
     let (second, mut seconds) = screens_setup(&black);
-    black.fake.0.lock().unwrap().clear();
+    black.fake.9.lock().unwrap().hidden = [0, 1920].into();
     for (s, line, events) in [(locked, line, &mut events), (black, second, &mut seconds)] {
         s.phone(&line, Order::Text("pošli mi screenshot".into()));
         loop {

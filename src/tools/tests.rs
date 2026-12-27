@@ -2960,3 +2960,24 @@ fn timers_with_a_shared_word_are_asked_about() {
     );
     assert_eq!(tools.timers.all().len(), 3);
 }
+
+#[test]
+fn a_place_past_the_end_is_not_a_name() {
+    let (tools, fake) = fake_tools("misto-za-koncem");
+    tools.timers.set(600, "vajíčka").unwrap();
+    let cancel = |which: &str| tools.run(&Action::CancelTimer(which.into())).unwrap();
+    assert_eq!(cancel("druhi"), "Tolik jich není, mám 1.");
+    assert_eq!(tools.timers.all().len(), 1);
+    // Časovač, jehož název jako pořadí jen vypadá, se zruší podle názvu.
+    tools.timers.set(600, "paté").unwrap();
+    assert_eq!(cancel("paté"), "Časovač paté je zrušený.");
+    tools
+        .watches
+        .start(&Object::Program("Spotify".into()), &fake, false)
+        .unwrap();
+    assert_eq!(
+        tools.run(&Action::CancelWatch("druhé".into())).unwrap(),
+        "Tolik jich není, mám 1."
+    );
+    assert_eq!(tools.watches.names().len(), 1);
+}

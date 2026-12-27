@@ -488,12 +488,16 @@ fn verb_forms(name: &str) -> Vec<String> {
 }
 
 /// Slova věty bez druhu, který jmenuje na začátku.
-/// „Druhý“ nebo „poslední“ jako místo v seznamu o `count` položkách.
+/// „Druhý“ nebo „poslední“ jako místo v seznamu o `count` položkách, i za jeho koncem.
 fn position_said(which: &str, count: usize) -> Option<usize> {
     match &normalize(which)[..] {
-        [word] => reminders::position(word, count).filter(|at| *at < count),
+        [word] => reminders::position(word, count),
         _ => None,
     }
+}
+
+fn not_that_many(count: usize) -> String {
+    format!("Tolik jich není, mám {count}.")
 }
 
 /// „vajíčka, nebo těsto“
@@ -586,9 +590,7 @@ impl Tools {
         if !said.order.is_empty() && said.names.is_empty() {
             if !found.missing.is_empty() {
                 let count = base.len();
-                picked
-                    .missing
-                    .push(format!("Tolik jich není, mám {count}."));
+                picked.missing.push(not_that_many(count));
             }
         } else {
             for name in found.missing {
@@ -963,13 +965,15 @@ impl Tools {
         }
         let names: Vec<&str> = all.iter().map(|i| i.entry.name.as_str()).collect();
         let exact = all.iter().position(|i| i.id == which);
-        let hits = match exact.or_else(|| position_said(which, all.len())) {
+        let place = position_said(which, all.len());
+        let hits = match exact.or(place.filter(|at| *at < all.len())) {
             Some(at) => vec![at],
             None if which.is_empty() => (0..all.len()).collect(),
             None => self.timers_called(which, now),
         };
         let at = match hits[..] {
             [at] => at,
+            [] if place.is_some() => return Ok(not_that_many(all.len())),
             [] => {
                 let running = names.join(", ");
                 return Ok(format!("Časovač na {which} neběží. Běží {running}."));
@@ -991,7 +995,8 @@ impl Tools {
             return Ok("Nic nehlídám.".into());
         }
         let wanted = normalize(which);
-        let hits: Vec<usize> = match position_said(which, all.len()) {
+        let place = position_said(which, all.len());
+        let hits: Vec<usize> = match place.filter(|at| *at < all.len()) {
             Some(at) => vec![at],
             None => (0..all.len())
                 .filter(|at| {
@@ -1007,6 +1012,7 @@ impl Tools {
                 self.watches.cancel_one(all[at])?;
                 Ok(format!("Dobře, {} už nehlídám.", all[at]))
             }
+            [] if place.is_some() => Ok(not_that_many(all.len())),
             [] => Ok(format!(
                 "{} nehlídám. Hlídám {}.",
                 agenda::capital(which),

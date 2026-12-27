@@ -601,12 +601,38 @@ fn which_monitor(words: &[String]) -> Option<Which> {
         || words
             .iter()
             .any(|w| w == "co" || starts(w, &["vidis", "kter"]));
-    if !asks || !(looks || words.iter().any(|w| w == "na")) {
+    if !asks {
         return None;
     }
     let at = words
         .iter()
         .position(|w| starts(w, &["obrazovk", "obrazovce", "monitor", "displej"]))?;
+    // Bez pobídky k podívání jde jen o „na tom druhém monitoru“: „na“ otevírá sousloví a obrazovka
+    // je v šestém pádě. „Co říkáš na druhý monitor“ ani „na připojení druhého monitoru“ pohled není.
+    let on = || {
+        let place = [
+            "obrazovce",
+            "obrazovkach",
+            "monitoru",
+            "monitorech",
+            "displeji",
+            "displejich",
+        ];
+        let pointing = [
+            "tom", "tomhle", "tomto", "te", "tehle", "teto", "tej", "ty", "tech", "mem", "me",
+            "mym", "moji", "mojem", "mych", "obou", "vsech",
+        ];
+        let na = words[..at].iter().rposition(|w| w == "na");
+        place.contains(&words[at].as_str())
+            && match na.map(|na| &words[na + 1..at]) {
+                Some([] | [_]) => true,
+                Some([first, _]) => pointing.contains(&first.as_str()),
+                _ => false,
+            }
+    };
+    if !looks && !on() {
+        return None;
+    }
     let before = at.checked_sub(1).map_or("", |i| words[i].as_str());
     let is = |parts: &[&str]| parts.iter().any(|p| before.starts_with(p));
     let which = match () {
@@ -1191,6 +1217,11 @@ mod tests {
             ("Co je na tom druhém monitoru?", Number(2)),
             ("Co je na ostatních monitorech?", Other),
             ("Co je na tomhle monitoru?", Front),
+            ("Co je na té druhé obrazovce?", Number(2)),
+            ("Co mám na mém levém monitoru?", Side("levá")),
+            ("Co je na obou těch monitorech?", All),
+            ("Popiš levý monitor.", Side("levá")),
+            ("Na druhém monitoru mi popiš tu tabulku.", Number(2)),
         ] {
             assert_eq!(wanted(text), Some(Source::Monitors(which)), "{text}");
         }
@@ -1203,6 +1234,10 @@ mod tests {
             "Který levný monitor bys doporučila na hraní?",
             "Který druh monitoru je na programování nejlepší?",
             "Co říkáš na druh monitoru IPS?",
+            "Co mi doporučíš na druhý monitor?",
+            "Co říkáš na levné monitory?",
+            "Co říkáš na druhou obrazovku?",
+            "Co je potřeba na připojení druhého monitoru?",
         ] {
             if let Some(Source::Monitors(which)) = wanted(text) {
                 taken.push(format!("{text} -> {which:?}"));

@@ -301,7 +301,7 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
         let postpones = match kind {
             Kind::Reminder | Kind::Alarm | Kind::Routine | Kind::Event => true,
             Kind::Task => !(end..w.raw.len()).any(files),
-            _ => unread.is_none(),
+            _ => false,
         };
         return match translates || !postpones {
             true => None,

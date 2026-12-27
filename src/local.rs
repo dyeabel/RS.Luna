@@ -4842,6 +4842,17 @@ mod tests {
     }
 
     #[test]
+    fn postponing_asks_only_about_what_can_be_postponed() {
+        for said in ["posuň poznámku dolů", "posuň projekt Luna"] {
+            let found = postponing(said);
+            assert!(
+                !matches!(found, Some(Local::AskWhen { .. })),
+                "{said}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
     fn postponing_later_and_earlier() {
         use crate::reminders::Moved;
         for (said, by) in [

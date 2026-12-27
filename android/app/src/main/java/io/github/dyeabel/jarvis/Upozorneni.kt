@@ -100,19 +100,21 @@ class Upozorneni(private val kde: Context) {
 
     /** Luna něco hlásí a aplikace není vidět. Co telefon ohlásil sám, podruhé nezazní. */
     fun prislo(text: String, zive: Boolean) = synchronized(ZAMEK) {
-        if (!volby.upozornovat && jePripominka(text)) return
+        if (uzOhlasil(text, zive) || !volby.upozornovat && jePripominka(text)) return
         val ted = System.currentTimeMillis()
-        val ohlasene = precti(volby.ohlasene)
-        uzZaznelo(text, zive, ted, ohlasene)?.let {
-            // Umlčí jen jednu zprávu. Další stejný časovač už je nový.
-            volby.ohlasene = zapis(ohlasene - it)
-            return
-        }
         val plan = plan()
         val planovana = uzVPlanu(text, ted, plan) ?: return ukaz(Polozka(ted, text))
         ukazAZapis(planovana)
         uloz(plan - planovana)
         naplanuj()
+    }
+
+    /** Ohlásil už telefon tuhle zprávu sám? Ohlášení platí jen pro jednu, další stejný časovač už je nový. */
+    fun uzOhlasil(text: String, zive: Boolean): Boolean = synchronized(ZAMEK) {
+        val ohlasene = precti(volby.ohlasene)
+        val ohlaseni = uzZaznelo(text, zive, System.currentTimeMillis(), ohlasene) ?: return false
+        volby.ohlasene = zapis(ohlasene - ohlaseni)
+        return true
     }
 
     /** Ohlásí, na co přišel čas, a nastaví budík na další. */

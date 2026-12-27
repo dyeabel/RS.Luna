@@ -1535,6 +1535,22 @@ def pozadi():
     assert len(re.findall(r"START u\d+ \{act=android\.intent\.action\.SET_ALARM", zapis)) == 1, "budík se nastavil znovu"
     print("OK přání čeká na ťuknutí a splní se jednou")
 
+    # Zprávu ukázalo okno. Ohlášení z telefonu tím skončilo a další stejnou už neumlčí.
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    pockej(lambda: spojeni_je(True), 15, "spojení před připomínkou")
+    naplanuj(6, "Připomínka: voda.")
+    pockej(lambda: v_liste("voda") == 1, 20, "připomínka před otevřením okna")
+    plan["polozky"] = []
+    ikonou()
+    pockej(lambda: spojeni_je(False) and v_liste("voda") == 0, 15, "okno po připomínce")
+    rekni("oznameni", text="Připomínka: voda.")
+    najdi("voda")
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    pockej(lambda: spojeni_je(True), 15, "spojení po okně")
+    rekni("oznameni", text="Připomínka: voda.")
+    pockej(lambda: v_liste("voda") == 1, 10, "stejná připomínka po té v okně")
+    print("OK zpráva v okně ukončí ohlášení")
+
     # O odložené počítač neví, takže její ohlášení nesmí umlčet nový stejný časovač.
     adb("shell", "am", "force-stop", BALIK)
     ted = int(adb("shell", "date", "+%s")) * 1000

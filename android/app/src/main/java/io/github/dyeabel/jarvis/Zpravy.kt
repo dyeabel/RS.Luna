@@ -212,7 +212,11 @@ object Zpravy {
                 vepredu = okno != null
                 ohlasSpojeni(true)
             }
-            if (okno != null) return okno.zprava(zprava, zive)
+            if (okno != null) {
+                // Zprávu ukáže okno, ohlášení z telefonu tím splnilo svůj úkol.
+                if (typ == "oznameni" && id > videno) upozorneni.uzOhlasil(zprava.optString("text"), zive)
+                return okno.zprava(zprava, zive)
+            }
             when (typ) {
                 "stav" -> if (!zive) upozorneni.uklidOtazku(otazka)
                 "otazka" -> otazka = id

@@ -59,6 +59,7 @@ nemění a naučená akce se na svolení ptá stejně jako každá jiná.
 | přezdívky aplikací | „když řeknu kompík, myslím Discord“ |
 | opravy | „ne, myslel jsem Discord“ hned po špatném povelu |
 | přeslechy | „ne, hrocha“ po „nakresli prochá“: příště pozná hrocha rovnou, když slova podobně znějí |
+| přeslechnutá jména | které jméno jste myslel, když ho přepis řeči napsal jinak („prochovi“ je „Zavolat Hrochovi“). Platí jen pro stejný druh věci, třeba úkoly; u aplikace se uloží jako přezdívka |
 | věty od Clauda | co Claude převedl na opakovatelné akce, příště jde bez něj; podobné věty slouží místnímu modelu jako příklady |
 | vědomosti | odpověď Clauda na neměnný fakt („kdo napsal…“) příště řekne sama; nic z webu, o čase ani o vás. Stejně tak odpověď ověřená ve Wikipedii |
 | kdy nevěřit místnímu modelu | „zeptej se Clauda“ po špatné odpovědi pošle stejnou otázku příště rovnou jemu |
@@ -77,6 +78,8 @@ počítač. Neběží ve hře a v anonymním režimu. Když je karta plná, zkus
 - **„Co ses naučil“** a **„co o mně víš“** to vypíše, „to si nepamatuj“ smaže
   poslední fakt z rozhovoru, „zapomeň povel …“ jeden povel, „zapomeň přeslech …“ jeden přeslech, „to jsem nechtěl“
   naposledy použitý a „zapomeň naučené povely“ všechny povely i vědomosti.
+- Přeslechnuté jméno zapomene „zapomeň přeslech prochovi“. U aplikací stejně smažete i přezdívku:
+  „zapomeň přeslech slek“. Říká se slovo, které Luna slyšela, ne správné jméno.
 - Hesla, čísla karet, zdraví, víru, politiku a výplatu si sama neukládá. Na
   výslovné „zapamatuj si“ ano.
 - Učení z rozhovorů vypnete v nastavení (`uceni`). Povely, které ho

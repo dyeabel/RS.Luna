@@ -91,6 +91,7 @@ pub mod setup;
 pub mod shelf;
 pub mod shell;
 pub mod sight;
+pub mod similar;
 pub mod speech;
 pub mod spelling;
 pub mod spending;

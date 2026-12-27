@@ -21,12 +21,14 @@ use crate::{
     local::command_words,
     matcher::{normalize, word_similarity},
     misheard::Slip,
+    similar::Kind,
     tools::{Action, MediaKey, Topic, Volume},
 };
 
 const LESSONS: &str = "naucene";
 const NICKNAMES: &str = "prezdivky";
 const SLIPS: &str = "preslechy";
+const NAME_SLIPS: &str = "preslechy_jmen";
 /// Starší přeslechy ustoupí novějším.
 const MAX_SLIPS: usize = 200;
 const MAX: usize = 400;
@@ -47,6 +49,14 @@ struct Lesson {
     vlastni: bool,
 }
 
+/// Jméno, které přepis řeči napsal jinak. Platí jen pro svůj druh věci.
+#[derive(Clone, Serialize, Deserialize)]
+struct NameSlip {
+    druh: Kind,
+    slyseno: String,
+    jmeno: String,
+}
+
 pub struct Learned {
     db: Db,
     lessons: Mutex<Vec<Lesson>>,
@@ -54,6 +64,7 @@ pub struct Learned {
     nicknames: Mutex<Vec<(String, String)>>,
     /// Slyšené slovo a co jím uživatel myslel, viz [`crate::misheard`].
     slips: Mutex<Vec<Slip>>,
+    name_slips: Mutex<Vec<NameSlip>>,
     last: Mutex<Option<(String, Instant)>>,
 }
 
@@ -78,7 +89,11 @@ fn stems(text: &str) -> BTreeSet<String> {
 
 impl Learned {
     pub fn open(db: Db) -> Result<Self> {
+        // Druh, který tahle verze nezná, nesmí shodit ostatní.
+        let name_slips = db.load::<Value>(NAME_SLIPS)?.into_iter();
+        let name_slips = name_slips.filter_map(|v| serde_json::from_value(v).ok());
         Ok(Self {
+            name_slips: Mutex::new(name_slips.collect()),
             lessons: Mutex::new(db.load(LESSONS)?),
             nicknames: Mutex::new(db.load(NICKNAMES)?),
             slips: Mutex::new(db.load(SLIPS)?),
@@ -242,14 +257,32 @@ impl Learned {
         Ok(())
     }
 
+    /// Zapomene přeslech ve větě, přeslechnuté jméno i přezdívku aplikace.
     pub fn forget_slip(&self, word: &str) -> Result<bool> {
+        let key = normalize(word).join(" ");
         let word = word.trim().to_lowercase();
-        let mut list = self.slips.lock().unwrap();
+        let slips = self.drop_from(SLIPS, &self.slips, |(heard, meant)| {
+            *heard == word || *meant == word
+        })?;
+        let names = self.drop_from(NAME_SLIPS, &self.name_slips, |s| s.slyseno == key)?;
+        let nicknames = self.drop_from(NICKNAMES, &self.nicknames, |(n, _)| *n == key)?;
+        Ok(slips || names || nicknames)
+    }
+
+    fn drop_from<T: Clone + Serialize>(
+        &self,
+        table: &str,
+        list: &Mutex<Vec<T>>,
+        gone: impl Fn(&T) -> bool,
+    ) -> Result<bool> {
+        let mut list = list.lock().unwrap();
         let mut rest = list.clone();
-        rest.retain(|(heard, meant)| *heard != word && *meant != word);
+        rest.retain(|item| !gone(item));
         let found = rest.len() < list.len();
-        self.db.save(SLIPS, &rest)?;
-        *list = rest;
+        if found {
+            self.db.save(table, &rest)?;
+            *list = rest;
+        }
         Ok(found)
     }
 
@@ -267,11 +300,47 @@ impl Learned {
         Some(list.iter().find(|(n, _)| same(n))?.1.clone())
     }
 
+    /// Zapamatuje si, které jméno uživatel myslel. U aplikace je to přezdívka.
+    pub fn heard_as(&self, kind: Kind, heard: &str, name: &str) -> Result<()> {
+        let slyseno = normalize(heard).join(" ");
+        if self.db.is_anonymous() || slyseno.is_empty() {
+            return Ok(());
+        }
+        if kind == Kind::App {
+            return self.nickname(heard, name);
+        }
+        let mut list = self.name_slips.lock().unwrap();
+        let mut changed = list.clone();
+        changed.retain(|s| s.druh != kind || s.slyseno != slyseno);
+        changed.push(NameSlip {
+            druh: kind,
+            slyseno,
+            jmeno: name.into(),
+        });
+        let old = changed.len().saturating_sub(MAX_SLIPS);
+        changed.drain(..old);
+        self.db.save(NAME_SLIPS, &changed)?;
+        *list = changed;
+        Ok(())
+    }
+
+    pub fn name_for(&self, kind: Kind, heard: &str) -> Option<String> {
+        if kind == Kind::App {
+            return self.real_name(heard);
+        }
+        let heard = normalize(heard).join(" ");
+        let list = self.name_slips.lock().unwrap();
+        let slip = list.iter().find(|s| s.druh == kind && s.slyseno == heard)?;
+        Some(slip.jmeno.clone())
+    }
+
     pub fn clear(&self) -> Result<()> {
         self.db.save::<Lesson>(LESSONS, &[])?;
         self.db.save::<(String, String)>(NICKNAMES, &[])?;
         self.db.save::<Slip>(SLIPS, &[])?;
+        self.db.save::<NameSlip>(NAME_SLIPS, &[])?;
         self.slips.lock().unwrap().clear();
+        self.name_slips.lock().unwrap().clear();
         self.lessons.lock().unwrap().clear();
         self.nicknames.lock().unwrap().clear();
         Ok(())
@@ -306,8 +375,16 @@ impl Learned {
                 .map(|(heard, meant)| format!("„{heard}“ je {meant}"))
                 .collect()
         };
+        let name_slips: Vec<_> = {
+            let list = self.name_slips.lock().unwrap();
+            let newest = list.iter().rev();
+            newest
+                .map(|s| format!("„{}“ je {}", s.slyseno, s.jmeno))
+                .collect()
+        };
         [
             list(slips, "Opravené přeslechy"),
+            list(name_slips, "Přeslechnutá jména"),
             list(named(true), "Povely od vás"),
             list(named(false), "Věty odkoukané od Clauda"),
             list(nicknames, "Přezdívky aplikací"),
@@ -560,6 +637,80 @@ mod tests {
         assert_eq!(l.find("Kdo postavil Karlštejn?"), Some(Known::AskClaude));
         l.clear().unwrap();
         assert!(l.overview().is_empty() && l.real_name("kompík").is_none());
+    }
+
+    #[test]
+    fn misheard_names_stay_with_their_kind() {
+        let (db, l) = learned();
+        l.heard_as(Kind::Task, "prochovi", "Zavolat Hrochovi")
+            .unwrap();
+        l.heard_as(Kind::App, "slek", "Slack").unwrap();
+        let l = Learned::open(db.clone()).unwrap();
+        assert_eq!(
+            l.name_for(Kind::Task, "Prochovi").as_deref(),
+            Some("Zavolat Hrochovi")
+        );
+        assert_eq!(l.name_for(Kind::Habit, "prochovi"), None);
+        assert!(l.slips().is_empty());
+        assert_eq!(l.real_name("slek").as_deref(), Some("Slack"));
+        assert_eq!(l.name_for(Kind::App, "slek").as_deref(), Some("Slack"));
+        let said = l.overview().join(" ");
+        assert!(
+            said.contains("Přeslechnutá jména") && said.contains("Zavolat Hrochovi"),
+            "{said}"
+        );
+
+        // Platí poslední oprava a jiný druh nechá být.
+        l.heard_as(Kind::Habit, "prochovi", "Procházka").unwrap();
+        l.heard_as(Kind::Task, "Prochovi", "Napsat Hrochovi")
+            .unwrap();
+        assert_eq!(
+            l.name_for(Kind::Task, "prochovi").as_deref(),
+            Some("Napsat Hrochovi")
+        );
+        assert_eq!(
+            l.name_for(Kind::Habit, "prochovi").as_deref(),
+            Some("Procházka")
+        );
+
+        db.store().set_anonymous(true);
+        l.heard_as(Kind::Task, "ucetny", "Zavolat účetní").unwrap();
+        l.heard_as(Kind::App, "diskort", "Discord").unwrap();
+        assert_eq!(l.name_for(Kind::Task, "ucetny"), None);
+        assert_eq!(l.real_name("diskort"), None);
+        db.store().set_anonymous(false);
+
+        l.clear().unwrap();
+        assert_eq!(l.name_for(Kind::Task, "prochovi"), None);
+        assert!(l.overview().is_empty());
+        let l = Learned::open(db).unwrap();
+        assert_eq!(l.name_for(Kind::Task, "prochovi"), None);
+    }
+
+    #[test]
+    fn old_misheard_names_make_room() {
+        let (_, l) = learned();
+        for i in 0..=MAX_SLIPS {
+            l.heard_as(Kind::Task, &format!("slovo {i}"), "Úkol")
+                .unwrap();
+        }
+        assert_eq!(l.name_for(Kind::Task, "slovo 0"), None);
+        assert!(l.name_for(Kind::Task, "slovo 1").is_some());
+    }
+
+    #[test]
+    fn unknown_kind_is_skipped() {
+        let (db, _) = learned();
+        let saved = [
+            json!({ "druh": "Hologram", "slyseno": "neco", "jmeno": "Něco" }),
+            json!({ "druh": "Task", "slyseno": "prochovi", "jmeno": "Zavolat Hrochovi" }),
+        ];
+        db.save("preslechy_jmen", &saved).unwrap();
+        let l = Learned::open(db).unwrap();
+        assert_eq!(
+            l.name_for(Kind::Task, "prochovi").as_deref(),
+            Some("Zavolat Hrochovi")
+        );
     }
 
     #[test]

@@ -2228,6 +2228,37 @@ mod tests {
     }
 
     #[test]
+    fn misheard_name_can_be_forgotten() {
+        use crate::similar::Kind;
+        let (tools, _) = fake_tools("preslech-jmena");
+        let learned = &tools.learned;
+        learned
+            .heard_as(Kind::Task, "prochovi", "Zavolat Hrochovi")
+            .unwrap();
+        learned.heard_as(Kind::App, "slek", "Slack").unwrap();
+        for (text, reply) in [
+            ("zapomeň přeslech Slack", "Přeslech „slack“ v paměti nemám."),
+            (
+                "zapomeň přeslech kedluben",
+                "Přeslech „kedluben“ v paměti nemám.",
+            ),
+        ] {
+            assert_eq!(find(text, &tools), Some(Local::Say(reply.into())));
+        }
+        assert_eq!(learned.real_name("slek").as_deref(), Some("Slack"));
+        assert!(learned.name_for(Kind::Task, "prochovi").is_some());
+
+        for (text, reply) in [
+            ("zapomeň přeslech prochovi", "Přeslech „prochovi“ je pryč."),
+            ("zapomeň přeslech slek", "Přeslech „slek“ je pryč."),
+        ] {
+            assert_eq!(find(text, &tools), Some(Local::Say(reply.into())));
+        }
+        assert_eq!(learned.name_for(Kind::Task, "prochovi"), None);
+        assert_eq!(learned.real_name("slek"), None);
+    }
+
+    #[test]
     fn dictation_starts_from_any_wording() {
         let (tools, _) = fake_tools("diktat");
         let start = |app: Option<&str>, text: Option<&str>| {

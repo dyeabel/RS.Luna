@@ -161,7 +161,7 @@ fn find_by_initials<'a>(apps: &'a [App], query: &str) -> Option<&'a App> {
 }
 
 /// Název, jak zní česky: „Teams“ → „tims“, „Discord“ → „diskord“
-fn sound(word: &str) -> String {
+pub(crate) fn sound(word: &str) -> String {
     let mut s = word.to_string();
     for (from, to) in [
         ("ph", "f"),
@@ -184,7 +184,7 @@ fn sound(word: &str) -> String {
 }
 
 /// Souhlásky, na kterých jméno stojí. Samohláska na začátku se počítá, ale je jedno která.
-fn skeleton(sound: &str) -> String {
+pub(crate) fn skeleton(sound: &str) -> String {
     let vowel = |c: char| "aeiou".contains(c);
     let mut out = String::new();
     for (i, c) in sound.chars().enumerate() {

@@ -289,7 +289,13 @@ fn moved(w: &Words, now: Now, calendar: impl FnOnce() -> Option<Local>) -> Optio
         .trim_matches(['„', '“', '"', ',', ':', ' '])
         .to_string();
     // Bez jména patří „odlož připomínku“ té poslední ohlášené, viz [`reminders::request`].
-    if name.is_empty() && matches!(kind, Kind::Reminder | Kind::Alarm) {
+    // Vybírat se dá i jen přívlastkem: „zítřejší“, „ranní“, „první“.
+    let picks = |i: usize| {
+        let said = wording::Selection::read(&[w.plain[i].clone()], now);
+        let (day, part) = said.timed();
+        day || part || !said.order.is_empty()
+    };
+    if name.is_empty() && matches!(kind, Kind::Reminder | Kind::Alarm) && !(1..at).any(picks) {
         return None;
     }
     let sentence = || tidy(&w.raw[..end]);
@@ -387,12 +393,14 @@ fn moved(w: &Words, now: Now, calendar: impl FnOnce() -> Option<Local>) -> Optio
         (Kind::Routine, Some(to)) => Action::MoveRoutine { which: name, to },
         (Kind::Reminder | Kind::Alarm, Some(to)) => {
             // „Zítřejší“ před druhem vybírá, „budík“ se hledá jako slovo.
-            let days = (1..at).filter_map(|i| reminders::day_named(w.at(i)));
-            let mut which: Vec<&str> = days.collect();
+            let chosen = (1..at).filter_map(|i| {
+                reminders::day_named(w.at(i)).or_else(|| picks(i).then(|| w.raw[i]))
+            });
+            let mut which: Vec<&str> = chosen.collect();
             which.extend((kind == Kind::Alarm).then_some("budík"));
             which.push(&name);
             Action::MoveReminder {
-                which: which.join(" "),
+                which: which.join(" ").trim().to_string(),
                 to,
             }
         }

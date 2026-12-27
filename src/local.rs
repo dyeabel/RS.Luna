@@ -3839,6 +3839,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn postponing_by_a_qualifier_moves_that_one() {
+        let tools = crate::tools::tests::probe("odlozeni-privlastkem");
+        for (said, wanted) in [
+            ("odlož zítřejší připomínku na pátek", "zitra"),
+            ("odlož zítřejší připomínku o hodinu", "zitra"),
+            ("odlož ranní budík na osm", "ranní budík"),
+        ] {
+            let found = find(said, &tools);
+            assert!(
+                matches!(
+                    &found,
+                    Some(Local::Do(Action::MoveReminder { which, .. })) if which == wanted
+                ),
+                "{said}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
     fn whole_sentence_rules_leave_the_rest() {
         let (tools, _) = fake_tools("cela-veta");
         let find = |t| find(t, &tools);

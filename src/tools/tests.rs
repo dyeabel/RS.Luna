@@ -2492,7 +2492,8 @@ fn later_occurrence_of_a_repeating_event_can_be_removed() {
         tools.agenda.ask(&ask, now).unwrap();
         let listed = tools.events(today + 1, today + 1, now);
         tools.note_listed(Event, &listed);
-        order(&tools, &text);
+        let answer = order(&tools, &text);
+        assert!(answer.contains("jen ten den"), "{text}: {answer}");
         let left = |day| tools.events(day, day, now).len();
         assert_eq!(
             (left(today), left(today + 1), left(today + 2)),

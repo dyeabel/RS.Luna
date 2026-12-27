@@ -948,7 +948,14 @@ impl Tools {
                 Deed::Done => self.finish_item(&there, now),
             };
             match result {
-                Ok(()) => done.push(name),
+                Ok(()) => {
+                    // Z řady mizí jen ten výskyt, ať to nezní, že je pryč celá.
+                    if there.kind == Kind::Event && there.entry.repeats.is_some() {
+                        let series = agenda::capital(&name);
+                        told.push(format!("{series} se opakuje, zrušila jsem jen ten den."));
+                    }
+                    done.push(name);
+                }
                 Err(e) => told.push(format!("{} nejde: {e:#}.", agenda::capital(&name))),
             }
         }

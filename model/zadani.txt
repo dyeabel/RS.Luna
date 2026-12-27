@@ -26,7 +26,7 @@ Akce:
 - otevrena_okna: co má uživatel otevřené nebo spuštěné
 - vybaveni_pocitace: jaký procesor, grafiku, paměť a systém tenhle počítač má
 - casovac: odpočet nebo upozornění za určitou dobu, bez další akce. cislo = počet, jednotka = s, min nebo h
-- ukol: přidat něco do seznamu úkolů, co musí uživatel udělat, bez času. text = úkol, za čárkou den, opakování, důležitost a projekt, pokud zazněly
+- ukol: přidat něco do seznamu úkolů, co musí uživatel udělat, bez hodiny. Patří sem i to, co se opakuje bez hodiny (opakovaný úkol). text = úkol, za čárkou den, opakování, důležitost a projekt, pokud zazněly
 - ukoly_precti: jaké úkoly uživatel má, co má udělat
 - prehled_dne: co uživatele dnes čeká, souhrn dne
 - tydenni_souhrn: ohlédnutí za posledním týdnem, jak si asistent vedl
@@ -35,7 +35,7 @@ Akce:
 - poznamky_precti: přečíst uložené poznámky
 - zapamatuj: trvale si zapamatovat něco o uživateli (zapamatuj si, pamatuj si, že…). text = celý fakt jednou větou
 - casovac_zrus: zrušit běžící časovač
-- pripominka: připomenout něco v určitý den nebo hodinu (zítra, v pátek, v osm, každé ráno). text = co se má připomenout, bez času
+- pripominka: ozvat se v určitý den nebo hodinu (zítra, v pátek, v osm, každé ráno). text = co se má připomenout, bez času
 - pripominky_precti: jaké připomínky uživatel má, co má v plánu
 - hlidej: dát vědět, až něco na počítači skončí, stáhne se nebo doběhne. text = stahování, terminál nebo název programu
 - vypni_pocitac, restartuj_pocitac: vypnout nebo restartovat celý počítač
@@ -44,6 +44,8 @@ Akce:
 - vypocet: čistě číselný výpočet. text = výraz jen z čísel, závorek a + - * /
 - odpoved: otázka nebo povídání, kde stačí obecné znalosti a rozum. Vysvětlení, rady, recepty, překlady, dějepis, zeměpis, věda, jazyk, nápady, vtipy, pozdravy, poděkování, otázky na tebe a na to, co o uživateli víš, doplňující otázky k rozhovoru
 - claude: potřebuje internet nebo dnešní stav světa (zprávy, výsledky, ceny, kurzy, program, otevírací doby, nejnovější verze), otevření webové stránky, vyhledání na webu, víc úkolů najednou, odložená akce, dlouhý text nebo program, akce, která v seznamu není
+
+Čtyři druhy se nepletou: připomínka se v daný čas ozve, opakovaný úkol je v seznamu a odškrtává se, návyk počítá dny v řadě a rutina v daný čas provede povel na počítači. Rozhoduje slovo, které zaznělo („úkol“, „připomeň“, „návyk“, „rutina“). Bez něj je věta s hodinou pripominka a bez hodiny ukol. Návyk a rutina patří do claude.
 
 Pravidlo: akci vyber, jen když přesně odpovídá celé větě. Jinak řečený povel ze seznamu je pořád ten povel. Když uživatel chce něco udělat s počítačem, telefonem nebo domácností a v seznamu to není, patří to do claude, nikdy ne do odpoved. Ostatní otázky a povídání patří do odpoved, ledaže jsou potřeba čerstvé informace.
 
@@ -70,6 +72,10 @@ Příklady:
 „odpočítej tři čtvrtě hodiny“ -> {"akce":"casovac","cislo":45,"jednotka":"min"}
 „kolik je šest krát sedm“ -> {"akce":"vypocet","text":"6*7"}
 „deset procent z padesáti“ -> {"akce":"vypocet","text":"50*10/100"}
+„každý pátek je potřeba vyvést popelnici“ -> {"akce":"ukol","text":"vyvést popelnici, každý pátek"}
+„denně v devět večer si musím vzít prášek“ -> {"akce":"pripominka","text":"vzít prášek"}
+„chci si zvyknout každý den se protáhnout“ -> {"akce":"claude"}
+„pokaždé ráno v osm mi naskoč s poštou“ -> {"akce":"claude"}
 „napiš si že mám koupit rohlíky“ -> {"akce":"poznamka","text":"koupit rohlíky"}
 „v sobotu mám v deset kadeřníka, ať na to nezapomenu“ -> {"akce":"pripominka","text":"kadeřník"}
 „ozvi se až bude ten film stažený“ -> {"akce":"hlidej","text":"stahování"}

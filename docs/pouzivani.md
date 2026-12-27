@@ -194,12 +194,12 @@ a hippo with glasses“ kreslí přímo podle anglických slov. Další česká 
 | pohled | „co vidíš?“, „co je to za chybu?“, „co je na tom obrázku?“ |
 | terminál | „spusť v terminálu git status“, „co je to za chybu v terminálu?“, „zastav to v terminálu“ |
 | den | „co mě dnes čeká“, „jaké bude počasí“, „kdo má zítra svátek“ |
-| úkoly | „přidej důležitý úkol zavolat účetní do pátku“, „jaké mám pracovní úkoly“, „odškrtni účetní“ |
+| úkoly | „přidej důležitý úkol zavolat účetní do pátku“, „přidej úkoly koupit chleba a zaplatit nájem“, „jaké mám pracovní úkoly“, „odškrtni účetní“, „smaž první úkol“ |
 | návyky | „přidej návyk běhat třikrát týdně“, „splnil jsem návyk běhat“, „jak jsem na tom s návyky“ |
 | projekty | „založ projekt Nový web do konce března“, „jak je na tom projekt Nový web“ |
 | měření času | „začni měřit čas na faktury“, „přestaň měřit“, „kolik času jsem dnes strávil na fakturách“ |
 | povaha | „buď vtipnější“, „mluv stručně“, „mluv normálně“, „oslovuj mě šéfe“ |
-| časovač | „kolik zbývá“, „zruš časovač“ |
+| časovač | „nastav časovač na vajíčka na pět minut“, „kolik zbývá“, „zruš časovač na vajíčka“ (víc běžících se bez jména zeptá který) |
 | stopky | „spusť stopky“, „kolik je na stopkách“, „zastav stopky“, „pokračuj ve stopkách“, „vynuluj stopky“ |
 | [budík v telefonu](telefon.md#budík-a-časovač-v-telefonu) | „nastav v telefonu budík na sedm“, „nastav v telefonu časovač na deset minut“, „ukaž budíky v telefonu“ |
 | hlídání | „řekni mi, až doběhne sestavení“, „co hlídáš?“, „přestaň hlídat“ |
@@ -241,8 +241,29 @@ PowerShellu.
 
 Všechno je pohromadě v okně na záložce **Plán** a jde to i říct.
 
+| Druh | Co dělá |
+|---|---|
+| připomínka | v daný čas se ozve |
+| opakovaný úkol | je v seznamu, po odškrtnutí se posune na další termín |
+| návyk | počítá dny nebo týdny v řadě |
+| rutina | v daný čas provede povel |
+
+- **Rozhoduje slovo, které řeknete** (úkol, návyk, připomeň, rutina). Bez něj je věta s hodinou
+  připomínka („každý den v osm vzít léky“), bez hodiny opakovaný úkol („každé pondělí vynést koš“)
+  a povel pro počítač rutina („každé ráno otevři Outlook“). Luna vždy řekne, co založila, třeba
+  „Opakovaný úkol: vynést koš, každé pondělí.“
+- **Nabídne upozornění.** Po „přidej úkol vynést koš každé pondělí v osm“ založí úkol a zeptá se
+  „Mám vás na to v 8:00 i upozornit?“.
+- **Víc položek najednou:** „přidej návyky cvičit a meditovat“, „založ projekty Dům a Auto“,
+  „smaž úkoly koupit mléko a zalít kytky“. Co Luna nenajde, vyjmenuje.
+- **Pořadí** platí podle posledního výpisu: „smaž první úkol“, „smaž poslední poznámku“,
+  „zruš první rutinu“.
+- **Jiný druh nezamlčí.** Na „smaž připomínku zalít kytky“ odpoví třeba
+  „Připomínku zalít kytky nemám, je to opakovaný úkol. Mám ho smazat?“
+
 - **Vlastnosti úkolu** řekněte rovnou ve větě nebo je napište za čárky: „poslat výkaz každý pátek,
-  důležité, kategorie práce, projekt Web“. Termín může být i „do středy“ nebo „do konce měsíce“.
+  důležité, kategorie práce, projekt Web“. Termín může být i do středy nebo do konce
+  měsíce: „přidej úkol poslat výkaz do středy“.
 - **Kategorii** (práce, osobní, domácnost, finance, zdraví, nákupy) pozná Luna sama. Když ji
   změníte, zařadí podle toho i další podobné úkoly.
 - **Barvy:** proužek vlevo je priorita (červená důležité, modrá běžné, šedá nespěchá), tečka je
@@ -252,8 +273,9 @@ Všechno je pohromadě v okně na záložce **Plán** a jde to i říct.
 - **Přílohy:** „přilož fakturu k úkolu účetní“, nebo klikněte na úkol a přetáhněte do okna soubor.
   Ukládá se jen odkaz, soubor zůstane, kde je.
 - **Opakovaný úkol** se po odškrtnutí posune na další termín. Umí proměnné `{datum}`, `{den}`,
-  `{týden}`, `{měsíc}`, `{minulý měsíc}`, `{rok}` a `{pořadí}`. Slova „za minulý měsíc“ se doplní
-  sama a „vynést koš střídavě Petr, Jana a Eva“ se střídá.
+  `{týden}`, `{měsíc}`, `{minulý měsíc}`, `{rok}` a `{pořadí}`. Po „přidej úkol poslat výkaz za minulý měsíc každý měsíc“
+  se měsíc doplní sám a po „přidej úkol vynést koš každé pondělí střídavě Petr, Jana a Eva“
+  se lidé střídají.
 - **Filtry:** „úkoly po termínu“, „důležité úkoly na dnes“, „úkoly k projektu Web“, „opakované
   úkoly s přílohou“.
 - **Návyky** počítají, kolik dnů nebo týdnů v řadě vydržíte, a dávají za to odznaky. Zapomenutý den
@@ -268,17 +290,18 @@ Kalendář je v počítači, v šifrované paměti Luny. Najdete ho i v okně na
 - **Zapsat:** „naplánuj schůzku s Janou zítra v půl třetí“, „porada v pondělí od devíti do
   jedenácti, dej to do kalendáře“, „dej do kalendáře dovolenou od 28. do 30. prosince“. Bez konce
   trvá událost hodinu, bez hodiny celý den. Opakovat se může každý den, týden, měsíc i rok nebo
-  ve více dnech v týdnu: „porada každé pondělí a středu v devět, dej to do kalendáře“. „Zubař za
-  týden v pátek v osm“ je pátek o týden později než ten nejbližší.
+  ve více dnech v týdnu: „porada každé pondělí a středu v devět, dej to do kalendáře“. Po „dej do kalendáře zubaře za týden v pátek v osm“ je to pátek
+  o týden později než ten nejbližší.
 - **Zeptat se:** „co mám zítra v plánu“, „jaké mám schůzky tento týden“, „kdy mám zubaře“, „mám
   v pátek volno?“ Volno hledá mezi osmou a šestou.
   K otázce na jiný den než dnešek přidá i připomínky.
-- **Změnit:** „přesuň schůzku s Petrem na pátek“, „zruš zubaře“. U opakované události zruší „zruš
+- **Změnit:** „přesuň schůzku s Petrem na pátek“, „zruš zubaře“, „zruš zítřejší schůzky“,
+  „odlož schůzku o hodinu“. U opakované události zruší „zruš
   poradu v pondělí“ jen ten den, bez dne celou řadu.
 - **Pohlídá kolize.** Když se nová nebo přesunutá schůzka kryje s jinou, řekne s kterou a kdy
   na ni máte ten den volno. U opakované prohlédne dva měsíce dopředu.
 - **Upozorní** čtvrt hodiny předem, dobu změníte v nastavení (`kalendar_predem`). Přidá úkoly
-  a poznámky, které k události patří: před „Schůzkou s Petrem“ všechno, kde je Petr.
+  a poznámky, které k události patří: před schůzkou s Petrem všechno, kde je Petr.
 - **V telefonu** jsou v Plánu vidět příští dva týdny. Událost tam přidáte, a když na ni ťuknete,
   upravíte nebo smažete. Události z Protonu měnit nejdou.
 - Co z kalendáře přečte, se nezapisuje do záznamu a Claude to nedostane. Když událost zapíšete
@@ -544,17 +567,23 @@ devět ráno.
 
 ## Připomínky
 
-Rozumí dnům, datům i opakování: „v pátek ve tři“, „24. prosince v osm“, „za týden v pátek
-v osm“ (o týden později než nejbližší pátek), „každý pracovní den v sedm“, „každé pondělí ve tři“,
-„každé pondělí a středu v osm“. Jiné opakování než denní, ve všední dny a v určené dny v týdnu
-neumí a řekne to. Když čas chybí, zeptá se. Čas počítá program, ne model.
+Rozumí dnům, datům i opakování: „připomeň mi v pátek ve tři zubaře“, „připomeň mi 24. prosince
+v osm dárky“, „připomeň mi za týden v pátek v osm fakturu“ (o týden později než nejbližší pátek),
+„připomeň mi každý pracovní den v sedm léky“, „připomeň mi každé pondělí a středu v osm cvičení“.
+Jiné opakování než denní, ve všední dny a v určené dny v týdnu neumí, řekne to a nabídne
+opakovaný úkol. Když čas chybí, zeptá se. Čas počítá program, ne model.
 
 - Připomínky i časovače přežijí restart. Co mezitím prošlo, ohlásí Luna po
   spuštění. **Vypnutý nebo uspaný počítač neprobudí.**
 - Ohlášená připomínka zůstane i v oznámeních Windows.
 - **Zrušit** ji jde podle času i podle textu: „zruš tu připomínku na zítra v osm“, „smaž páteční
-  připomínku“, „zruš připomínku na zubaře“, „zruš mi budík na sedm“. „V osm“ najde i osmou večer,
-  u budíku platí hodina přesně. Opakovaná se zruší celá, ne jen jeden den.
+  připomínku“, „zruš připomínku na zubaře“, „zruš mi budík na sedm“. Osm hodin najde i osmou večer, u budíku platí hodina přesně. Opakovaná se zruší celá, ne jen jeden den.
+- **Vypsat** jde i jen den nebo opakované: „jaké mám dnes připomínky“, „jaké mám pravidelné
+  připomínky“.
+- **Víc najednou a podle pořadí:** „smaž připomínky koš a léky“, „smaž první připomínku“. Před
+  „smaž všechny připomínky“ i „smaž rutiny“ se zeptá a řekne počet.
+- **Odložit:** „odlož připomínku zubař na pátek“ přesune tu původní. U opakované jen nejbližší
+  výskyt.
 - Když jich odpovídá víc, Luna je vyjmenuje i s časem, nejvýš čtyři nejbližší. Řekněte „druhou“,
   „poslední“, čas, slovo z textu, „všechny“ (jen ty vyjmenované) nebo „ne“. Vybranou zruší hned.
 - Hned po „jaké mám připomínky“ nebo po založení stačí „zruš ji“, „zruš tu druhou“ nebo „zruš tu
@@ -562,8 +591,8 @@ neumí a řekne to. Když čas chybí, zeptá se. Čas počítá program, ne mod
 - „Vrať to zpátky“ zrušené připomínky vrátí, i když jich bylo víc najednou.
 - „Připomeň mi, až přijdu domů, …“ se ozve po návratu. Potřebuje
   [spárovaný telefon](telefon.md#připomínky-v-telefonu).
-- Aby Luna po restartu běžela, zapněte v nastavení **„Spouštět po
-  přihlášení do Windows“**. Poběží bez okna, chyby zapisuje do `data/luna.log`.
+- Aby Luna po restartu běžela, zapněte v nastavení **Spouštět po
+  přihlášení do Windows**. Poběží bez okna, chyby zapisuje do `data/luna.log`.
 - Když Luna spadne, malý hlídač ji do pár vteřin spustí znovu a Luna vám to řekne. Důvod je
   v `data/pady.log`. Po třech pádech za deset minut to vzdá. Když ji ukončíte sami, zůstane vypnutá.
 

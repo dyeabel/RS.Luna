@@ -1266,6 +1266,78 @@ async fn meant(router: &Router, tools: &Tools, mut local: Local) -> Option<Local
 mod tests {
     use super::*;
     use crate::{habits, projects, tools::Volume, tools::tests::fake_tools, tracking};
+    use std::{collections::HashSet, path::Path};
+
+    /// Co s větou udělají pevná pravidla: povel, víc povelů spojených „ + “, nebo „-“.
+    pub(crate) async fn rules_say(text: &str, tools: &Arc<Tools>) -> String {
+        if let Some(found) = local::find(text, tools) {
+            return format!("{found:?}");
+        }
+        let Some(parts) = guard::split(text).or_else(|| local::both_apps(text, tools)) else {
+            return "-".into();
+        };
+        let router = Router::new(tools.db.store(), || false);
+        let done = all_parts(&router, tools, &parts, &Talk::default(), false).await;
+        match done.as_deref() {
+            Ok([Event::Local(Local::All(actions))]) => {
+                let actions: Vec<String> = actions.iter().map(|a| format!("{a:?}")).collect();
+                actions.join(" + ")
+            }
+            _ => "-".into(),
+        }
+    }
+
+    /// Věty z prověrky povelů (`mereni/pravidla.tsv`) a co s nimi pravidla mají udělat.
+    #[tokio::test]
+    async fn rules_match_the_audit() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |file: &str| {
+            std::fs::read_to_string(root.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"))
+        };
+        let set = read("mereni/pravidla.tsv");
+        let app = |name: &str| crate::apps::App {
+            name: name.into(),
+            id: name.into(),
+        };
+        let apps = ["Spotify", "Google Chrome", "Teams", "Word", "Excel"].map(app);
+        let tools = crate::tools::tests::probe("proverka-povelu");
+        let tools = Arc::new(Arc::into_inner(tools).unwrap().with_apps(apps.to_vec()));
+        let mut sentences = HashSet::new();
+        let mut wrong = Vec::new();
+        for line in set.lines() {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut cells = line.split('\t');
+            let text = cells.next().unwrap();
+            // „pohled“ na konci je jen značka pro zkoušku pohledu na obrazovku.
+            let wanted: Vec<&str> = cells.filter(|c| *c != "pohled").collect();
+            assert!(!wanted.is_empty(), "{text}: chybí očekávání");
+            sentences.insert(text);
+            let said = rules_say(text, &tools).await;
+            let fits = |w: &&str| match *w {
+                "-" => said == "-",
+                "vic" => said.contains(" + ") || said.starts_with("All(["),
+                _ => said.contains(*w),
+            };
+            if !wanted.iter().all(fits) {
+                wrong.push(format!("{text}\t{wanted:?}\t{said}"));
+            }
+        }
+        // Žádná vážná ani střední chyba z prověrky v sadě nechybí.
+        let audit = read("docs/relay/specs/2026-12-27-proverka-povelu.md");
+        let serious = audit.split("## HIGH").nth(1).unwrap();
+        let serious = serious.split("## Part A").next().unwrap();
+        for row in serious.lines().filter(|l| l.starts_with("| ")) {
+            let text = row.split(" | ").nth(1).unwrap_or_default();
+            // „(also …)“ a „(round 2)“ jsou poznámky ve sloupci s příčinou, ne ve větě.
+            if text != "sentence" && !sentences.contains(text) {
+                wrong.push(format!("{text}\tchybí v sadě"));
+            }
+        }
+        assert!(sentences.len() >= 556, "vět je jen {}", sentences.len());
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    }
 
     fn setup(name: &str) -> (Arc<Tools>, Router) {
         let (tools, _) = fake_tools(name);

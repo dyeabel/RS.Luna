@@ -4,6 +4,8 @@ mod aside;
 mod attached;
 mod choice;
 #[cfg(test)]
+pub(crate) use choice::is_reply;
+#[cfg(test)]
 mod clipboard_tests;
 mod decide;
 mod dictation;

@@ -2816,9 +2816,125 @@ fn close_and_reply(text: &str, parts: &[String], tools: &Tools) -> Option<Local>
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{dialog::Reply, tools::tests::fake_tools};
+
+    /// Příklady z návodu, které pravidla neznají a vyřídí je model.
+    pub(crate) const FOR_MODEL: &[&str] = &[
+        "zavři ho",
+        "otevři ten excel s rozpočtem",
+        "najdi na webu…",
+        "shrň mi text ve schránce",
+        "přepiš to slušněji",
+        "oprav, co jsem napsal",
+        "co jsme včera řešili",
+        "kdy jsem naposledy otevřel Spotify",
+        "napiš v Pythonu funkci, která…",
+        "co dělá main.rs v projektu Luna",
+        "navrhni aplikaci na výdaje",
+    ];
+
+    /// Věty z návodu, které neříká uživatel, ale Luna.
+    pub(crate) const ANSWERS: &[&str] = &[
+        "Opakovaný úkol: vynést koš, každé pondělí.",
+        "Mám vás na to v 8:00 i upozornit?",
+    ];
+
+    /// Pozná větu některé pevné pravidlo, ať už povel, nebo čtení pošty, obrazovky a podobně?
+    fn is_known(text: &str, tools: &Tools) -> bool {
+        let found = |part: &str| find(part, tools).is_some();
+        found(text)
+            || crate::terminal::said(text).is_some()
+            || crate::drawing::wanted(text).is_some()
+            || crate::sight::inside(text).is_some()
+            || crate::sight::wanted(text).is_some()
+            || crate::mail::wanted(text).is_some()
+            || crate::mail::planning::wanted(text, true).is_some()
+            || crate::library::wanted(text).is_some()
+            || crate::steps::is_for(text)
+            || crate::numbers::said(text).is_some()
+            || crate::on_phone::clock(text, false, Now::local()).is_some()
+            || crate::assistant::is_reply(text)
+            || crate::guard::split(text)
+                .or_else(|| both_apps(text, tools))
+                .is_some_and(|parts| {
+                    let mut thing = None;
+                    parts.iter().all(|part| {
+                        let part = with_thing(part, thing.as_deref());
+                        thing = part.as_deref().and_then(said_app).or(thing.take());
+                        part.is_some_and(|p| found(&p))
+                    })
+                })
+    }
+
+    /// Příklady v uvozovkách z tabulky povelů a z kapitol, které slibují povely.
+    fn manual_examples() -> Vec<String> {
+        const CHAPTERS: [&str; 5] = [
+            "## Povely",
+            "### Úkoly, návyky, projekty a čas",
+            "### Kalendář",
+            "## Rutiny",
+            "## Připomínky",
+        ];
+        let manual = include_str!("../docs/pouzivani.md").replace('\r', "");
+        let mut examples = Vec::new();
+        for chapter in CHAPTERS {
+            let start = manual.find(&format!("\n{chapter}\n")).expect(chapter);
+            let text = &manual[start + chapter.len() + 2..];
+            let text = &text[..text.find("\n#").unwrap_or(text.len())];
+            // Z úvodní kapitoly jen tabulka, pod ní jsou pravidla psaná souvisle.
+            let text = match chapter {
+                "## Povely" => text.split("\n\n**Víc povelů").next().unwrap(),
+                _ => text,
+            };
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            for quoted in text.split('„').skip(1) {
+                if let Some((example, _)) = quoted.split_once('“') {
+                    examples.push(example.to_string());
+                }
+            }
+        }
+        examples
+    }
+
+    /// Co návod slibuje říct, to pravidla poznají, nebo je to v jednom ze dvou seznamů.
+    #[test]
+    fn manual_promises_only_what_works() {
+        let tools = crate::tools::tests::probe("navod");
+        let apps = [
+            "Spotify",
+            "Google Chrome",
+            "Word",
+            "Excel",
+            "Skype",
+            "Teams",
+        ];
+        let apps = apps.map(|n| crate::apps::App {
+            name: n.into(),
+            id: n.into(),
+        });
+        let tools = std::sync::Arc::into_inner(tools).unwrap();
+        let tools = tools.with_apps(apps.to_vec());
+        // „Zruš tu druhou“ platí hned po tom, co připomínky zazněly.
+        tools.run(&Action::SpeakReminders).unwrap();
+        let examples = manual_examples();
+        let mut wrong = Vec::new();
+        for example in &examples {
+            let listed = [FOR_MODEL, ANSWERS].concat().contains(&example.as_str());
+            if !listed && !is_known(example, &tools) {
+                wrong.push(format!("neznámé: {example}"));
+            }
+        }
+        for listed in FOR_MODEL.iter().chain(ANSWERS) {
+            if !examples.iter().any(|e| e == listed) {
+                wrong.push(format!("v návodu už není: {listed}"));
+            } else if is_known(listed, &tools) {
+                wrong.push(format!("pravidla ho umí: {listed}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 
     #[test]
     fn every_long_command_is_known() {

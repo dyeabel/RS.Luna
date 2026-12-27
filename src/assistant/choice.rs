@@ -37,6 +37,18 @@ fn refuses(text: &str, rest: &[&str]) -> bool {
     guard::is_refusal(text) || refuses && rest.iter().all(|w| no.contains(w))
 }
 
+/// Pro zkoušku návodu: rozumí otázka „kterou připomínku?“ téhle odpovědi?
+#[cfg(test)]
+pub(crate) fn is_reply(text: &str) -> bool {
+    let name = |label: &str| Candidate {
+        label: label.into(),
+        value: label.into(),
+        place: String::new(),
+    };
+    let names = [name("zubař"), name("léky")];
+    !matches!(answer_reminder(text, &names, &[]), Answer::Other)
+}
+
 /// Co věta odpovídá na výběr z těchto jmen.
 pub(super) fn answer(text: &str, names: &[Candidate]) -> Answer {
     let words = normalize(text);

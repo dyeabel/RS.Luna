@@ -209,3 +209,18 @@ python mereni/upravy.py target/release/luna.exe <slozka-data>
 python mereni/fakta.py target/release/luna.exe <slozka-data>
 python mereni/navaznost.py target/release/luna.exe <slozka-data> mereni/opravy.tsv
 ```
+
+## Druhy, kalendář a provoz: výchozí čísla (27. 12. 2026)
+
+Změřeno sestavením z commitu `dd83780` (před opravou povelů) se sadami z dnešního stromu. S tímhle se
+porovnává konec části.
+
+| Sada | jak | výchozí |
+|---|---|---|
+| `povely-kalendar.tsv` | `cela-cesta.py` | 8 z 9, špatná akce 0 |
+| `povely-druhy.tsv` | `cela-cesta.py` | 12 z 23, špatná akce 5 |
+| `povely-provoz.tsv` | zkouška `speech_is_understood` | 17 z 19 |
+
+`povely-provoz.tsv` má tvar pro `speech_is_understood` (`LUNA_VETY`), skript `cela-cesta.py` ji neumí.
+`povely-druhy.tsv` jsou věty bez slova „úkol“ a „připomeň“, druh u nich rozhoduje model. `pravidla.tsv`
+se neměří: hlídá ji zkouška `rules_match_the_audit` s ostatními.

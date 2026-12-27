@@ -1,0 +1,595 @@
+# Věty z prověrky povelů (docs/relay/specs/2026-12-27-proverka-povelu.md) a co s nimi mají udělat pevná pravidla.
+# věta	co musí výsledek obsahovat	nepovinná druhá část; „-“ = pravidla mlčí, „vic“ = aspoň dvě akce
+přidej úkoly koupit chleba a zaplatit nájem	vic	AddTask("koupit chleba")
+přidej úkol koupit chleba a přidej úkol zavolat mámě	vic	AddTask("koupit chleba")
+přidej úkol koupit chleba na zítra v osm	Do(AddTask("koupit chleba na zítra v osm"))
+odlož úkol účetní na pátek	Do(EditTask { task: "účetní", change: "termín 
+odlož úkol účetní o týden	Do(EditTask { task: "účetní", change: "termín o 7 dní
+smaž úkol mléko a zesil	vic	EditTask { task: "mléko"
+přidej úkol koupit mléko a otevři Spotify	vic	AddTask("koupit mléko")
+přidej úkol dokončit zprávu do konce týdne	Do(AddTask("dokončit zprávu do konce týdne"))
+přidej úkol odevzdat výkaz do týdne	Do(AddTask("odevzdat výkaz do týdne"))
+přidej úkol vynést koš každé pondělí	Do(AddTask("vynést koš každé pondělí"))
+přidej úkol jít k zubaři zítra v osm	Do(AddTask("jít k zubaři zítra v osm"))
+odlož úkol mléko na zítra	Do(EditTask { task: "mléko", change: "termín 
+odlož úkol mléko	AskWhen { question: "Na kdy to mám odložit?", sentence: "odlož úkol mléko" }
+odlož rutinu na zítra	Do(MoveRoutine { which: "", to: Day(
+odlož připomínku zubař na pátek	Do(MoveReminder { which: "zubař", to: Day(
+odlož schůzku o hodinu	Do(Calendar(Shift("schůzku", 3600
+přidej schůzku s Janem zítra v deset a v pátek v devět	vic	nazev: "Schůzka s Janem"
+přidej do kalendáře zítra v devět poradu a otevři Teams	vic	nazev: "Porada"
+dej mi do kalendáře poradu během týdne	AskWhen { question: "Na kdy to má být?", sentence: "přidej do kalendáře Porada během týdne" }
+jaké mám pravidelné schůzky	Events { said: "Pravidelné schůzky nemáte."
+přidej návyk cvičit každý den	Do(Habit(New("cvičit každý den")))
+přidej návyk cvičit třikrát týdně	Do(Habit(New("cvičit třikrát týdně")))
+přidej návyky cvičit a meditovat	vic	Habit(New("cvičit"))
+přidej návyk číst a ztlum zvuk	vic	Habit(New("číst"))
+založ projekt Dům a otevři Spotify	vic	Project(New("Dům"))
+přidej rutinu každý den v osm řekni počasí	Routine(Add(	sentence: "řekni počasí"
+zruš druhou rutinu	Do(RemoveItems { kind: Routine, which: "druhou rutinu" })
+zruš pondělní rutinu	Do(RemoveItems { kind: Routine, which: "pondělní rutinu" })
+zruš ranní rutinu	Do(RemoveItems { kind: Routine, which: "ranní rutinu" })
+smaž první dvě rutiny	Do(RemoveItems { kind: Routine, which: "první dvě rutiny" })
+zruš časovač	Do(CancelTimer(""))
+nastav budík na sedm a na osm	vic	text: "budíček"
+nastav budík na sedm a vypni bluetooth	vic	text: "budíček"
+začni měřit čas na web a na faktury	Say("Měřit umím jen jednu věc najednou. Kterou?")
+začni měřit čas na web a otevři Teams	vic	Time(Start("web"))
+přestaň hlídat stahování	Do(CancelWatch("stahování"))
+zruš první hlídání	Do(CancelWatch("první"))
+nepamatuj si to	Say("V paměti o vás nic nemám.")
+nepamatuju si heslo k wifi	-
+přidej úkol najít heslo, nepamatuju si ho	Do(AddTask("najít heslo, nepamatuju si ho"))
+připomeň mi zítra v osm ověřit heslo, nepamatuju si ho	Do(Remind {	text: "ověřit heslo, nepamatuju si ho", repeat: Jednou
+zapomeň naučené povely zítra	-
+smaž záznam o tom co se dělo včera	-
+zavři dvě záložky	Offer {	Mám zavřít poslední dvě záložky?
+otevři fakturu z minulého týdne	-
+smaž všechny připomínky zítra	-
+smaž páteční připomínku	Do(CancelReminder("patecni"))
+připomeň mi zítra v osm mléko a ztlum zvuk	vic	text: "mléko"
+připomeň mi do týdne zaplatit nájem	AskWhen { question: "Na kdy to má být?", sentence: "připomeň mi do týdne zaplatit nájem" }
+připomeň mi na konci týdne zaplatit nájem	AskWhen { question: "Na kdy to má být?", sentence: "připomeň mi konci týdne zaplatit nájem" }
+jaké mám dnes připomínky	Do(ListReminders("jaké mám dnes připomínky"))
+smaž připomínky koš a léky	Do(RemoveItems { kind: Reminder, which: "připomínky koš a léky" })
+kolik je venku stupňů zítra	-
+ukaž mi úkoly z minulého týdne	-
+smaž úkol číslo dva	Do(RemoveItems { kind: Task, which: "úkol číslo dva" })
+odškrtni první úkol	Do(TaskDone("první úkol"))
+odškrtni mléko a kytky	Do(TaskDone("mléko a kytky"))
+odškrtni úkol zavolat účetní a koupit mléko	Do(TaskDone("úkol zavolat účetní a koupit mléko"))
+smaž úkol zubař	Do(EditTask { task: "zubař", change: "smazat" })
+odškrtni číst	Do(TaskDone("číst"))
+splnil jsem čtení	Do(TaskDone("čtení"))
+splnil jsem návyky číst a běhat	Do(Habit(Mark("číst a běhat")))
+smaž návyk zalít kytky	Do(Habit(Remove("zalít kytky")))
+zruš poradu a schůzku s Petrem	Do(RemoveItems { kind: Event, which: "poradu a schůzku s Petrem" })
+zruš zítřejší schůzky	Do(RemoveItems { kind: Event, which: "zítřejší schůzky" })
+zruš první schůzku	Do(RemoveItems { kind: Event, which: "první schůzku" })
+zruš poslední událost	Do(RemoveItems { kind: Event, which: "poslední událost" })
+zruš schůzku s Petrem a otevři Teams	vic	Remove("schůzku s Petrem"
+zruš první rutinu	Do(RemoveItems { kind: Routine, which: "první rutinu" })
+zruš rutinu číslo dva	Do(RemoveItems { kind: Routine, which: "rutinu číslo dva" })
+zruš rutiny s počasím a Teams	Do(RemoveItems { kind: Routine, which: "rutiny s počasím a Teams" })
+zruš rutinu zubař	Do(RemoveItems { kind: Routine, which: "rutinu zubař" })
+zapomeň povel jdeme pracovat	Say("Povel „jdeme pracovat“ neznám.")
+to jsem nechtěl	-
+smaž připomínku zalít kytky	Do(CancelReminder("zalit kitki"))
+smaž připomínku číst	Do(CancelReminder("cist"))
+smaž připomínku mámě a vynést koš	Do(RemoveItems { kind: Reminder, which: "připomínku mámě a vynést koš" })
+smaž připomínku 1	Do(RemoveItems { kind: Reminder, which: "připomínku 1" })
+smaž úkol vynést koš	Do(EditTask { task: "vynést koš", change: "smazat" })
+smaž připomínku vynést koš	Do(CancelReminder("vinest kos"))
+smaž všechny připomínky na zítra	-
+zruš všechny připomínky na zítra	-
+smaž všechny připomínky na zubaře	-
+zruš všechny připomínky kromě léků	-
+smaž všechny dnešní připomínky	Do(RemoveItems { kind: Reminder, which: "všechny dnešní připomínky" })
+smaž připomínky zítra	Do(CancelReminder("zitra"))
+zruš všechny časovače zítra	-
+smaž záznam z dneška	-
+smaž historii za dnešek	-
+zapomeň naučené povely o Wordu	-
+otevři Outlook do týdne	-
+najdi fotky z tohoto týdne	-
+pošli mi přehled týdne	Week
+otevři plán na konci týdne	-
+otevři přehled z minulého týdne	Week
+přidej úkol soustředit se hodinu	Do(AddTask("soustředit se hodinu"))
+přidej úkol pustit pračku	Do(AddTask("pustit pračku"))
+přidej úkol ztlumit telefon	Do(AddTask("ztlumit telefon"))
+přidej úkol zavřít Spotify	Do(AddTask("zavřít Spotify"))
+přidej úkol zastavit stopky	Do(AddTask("zastavit stopky"))
+přidej úkol zapnout ranní přehled	Do(AddTask("zapnout ranní přehled"))
+přidej úkol vyhodnotit rozhovor	Do(AddTask("vyhodnotit rozhovor"))
+zapiš úkol zálohovat data	Do(AddTask("zálohovat data"))
+přidej návyk vypnout počítač v deset	Do(Habit(New("vypnout počítač v deset")))
+přidej návyk poslouchat hudbu	Do(Habit(New("poslouchat hudbu")))
+přidej úkol sledovat stahování	Do(AddTask("sledovat stahování"))
+přidej úkol hlídat terminál	Do(AddTask("hlídat terminál"))
+přidej událost hlídání dětí zítra v deset	Do(Calendar(Add(	nazev: "Hlídání dětí"
+zruš schůzku o připomínkách	Do(Calendar(Remove("schůzku o připomínkách", None)))
+smaž úkol připomínka faktury	Do(EditTask { task: "připomínka faktury", change: "smazat" })
+smaž úkol s připomínkou	Do(EditTask { task: "s připomínkou", change: "smazat" })
+přidej úkol diktovat smlouvu	Do(AddTask("diktovat smlouvu"))
+přidej úkol pokračovat v telefonu	Do(AddTask("pokračovat v telefonu"))
+přidej úkol napsat do Clauda	Do(AddTask("napsat do Clauda"))
+přidej úkol zeptej se Clauda na daně	Do(AddTask("zeptej se Clauda na daně"))
+dokonči úkol mléko	-
+uzavři úkol mléko	-
+splň úkol mléko	-
+# tasks
+jaké mám úkoly	Do(SpeakTasks)
+vypiš úkoly	Do(SpeakTasks)
+vypiš mi seznam úkolů	Do(SpeakTasks)
+ukaž mi úkoly	Do(SpeakTasks)
+řekni mi úkoly	Do(SpeakTasks)
+přečti úkoly	Do(SpeakTasks)
+seznam úkolů	Do(SpeakTasks)
+jaké jsou moje úkoly	Do(SpeakTasks)
+jaké mám dnes úkoly	Do(ListTasks("jaké mám dnes úkoly"))
+jaké mám úkoly na zítra	Do(ListTasks("jaké mám úkoly na zítra"))
+jaké mám úkoly na tento týden	Do(ListTasks("jaké mám úkoly na tento týden"))
+jaké mám pravidelné úkoly	Do(ListTasks("jaké mám pravidelné úkoly"))
+jaké mám důležité úkoly	Do(ListTasks("jaké mám důležité úkoly"))
+jaké mám poslední úkoly	-
+jaké mám hotové úkoly	-
+přidej úkol koupit chleba	Do(AddTask("koupit chleba"))
+zapiš úkol koupit chleba	Do(AddTask("koupit chleba"))
+vytvoř úkol koupit chleba	Do(AddTask("koupit chleba"))
+založ úkol koupit chleba	Do(AddTask("koupit chleba"))
+dej mi do úkolů koupit chleba	Do(AddTask("koupit chleba"))
+nový úkol koupit chleba	Do(AddTask("koupit chleba"))
+úkol koupit chleba	-
+smaž úkol koupit mléko	Do(EditTask { task: "koupit mléko", change: "smazat" })
+zruš úkol koupit mléko	Do(EditTask { task: "koupit mléko", change: "smazat" })
+odstraň úkol koupit mléko	Do(EditTask { task: "koupit mléko", change: "smazat" })
+vymaž úkol koupit mléko	Do(EditTask { task: "koupit mléko", change: "smazat" })
+odeber úkol koupit mléko	Do(EditTask { task: "koupit mléko", change: "smazat" })
+smaž mi úkol koupit mléko	Do(EditTask { task: "koupit mléko", change: "smazat" })
+smaž úkoly koupit mléko a zalít kytky	Do(RemoveItems { kind: Task, which: "úkoly koupit mléko a zalít kytky" })
+smaž první úkol	Do(RemoveItems { kind: Task, which: "první úkol" })
+smaž druhý úkol	Do(RemoveItems { kind: Task, which: "druhý úkol" })
+smaž poslední úkol	Do(RemoveItems { kind: Task, which: "poslední úkol" })
+smaž všechny úkoly	-
+odškrtni koupit mléko	Do(TaskDone("koupit mléko"))
+splnil jsem úkol koupit mléko	Do(TaskDone("úkol koupit mléko"))
+hotovo koupit mléko	-
+posuň úkol účetní na zítra	Do(EditTask { task: "účetní", change: "termín 
+přesuň úkol účetní na pondělí	Do(EditTask { task: "účetní", change: "termín 
+změň termín úkolu účetní na pátek	-
+přejmenuj úkol mléko na máslo	-
+# habits
+jaké mám návyky	Do(Habit(List))
+vypiš návyky	Do(Habit(List))
+vypiš mi seznam návyků	Do(Habit(List))
+ukaž mi návyky	Do(Habit(List))
+řekni mi moje návyky	Do(Habit(List))
+přečti návyky	Do(Habit(List))
+seznam návyků	Do(Habit(List))
+jaké jsou moje návyky	Do(Habit(List))
+jaké mám dnes návyky	Do(Habit(List))
+jak jsem na tom s návyky	Do(Habit(List))
+přidej návyk cvičit	Do(Habit(New("cvičit")))
+vytvoř návyk cvičit	Do(Habit(New("cvičit")))
+založ návyk cvičit	Do(Habit(New("cvičit")))
+zapiš mi návyk cvičit	Do(Habit(New("cvičit")))
+začni sledovat návyk cvičit	Do(Habit(New("cvičit")))
+chci nový návyk cvičit	-
+splnil jsem návyk číst	Do(Habit(Mark("číst")))
+dneska jsem četl	-
+odškrtni návyk číst	Do(Habit(Mark("číst")))
+smaž návyk číst	Do(Habit(Remove("číst")))
+zruš návyk číst	Do(Habit(Remove("číst")))
+odstraň návyk číst	Do(Habit(Remove("číst")))
+vymaž návyk číst	Do(Habit(Remove("číst")))
+smaž první návyk	Do(RemoveItems { kind: Habit, which: "první návyk" })
+smaž všechny návyky	-
+# projects
+jaké mám projekty	Do(Project(List))
+vypiš projekty	Do(Project(List))
+vypiš mi seznam projektů	Do(Project(List))
+ukaž mi projekty	Do(Project(List))
+řekni mi projekty	Do(Project(List))
+seznam projektů	Do(Project(List))
+jaké jsou moje projekty	Do(Project(List))
+založ projekt Dům	Do(Project(New("Dům")))
+vytvoř projekt Dům	Do(Project(New("Dům")))
+přidej projekt Dům	Do(Project(New("Dům")))
+zapiš projekt Dům	Do(Project(New("Dům")))
+nový projekt Dům	Do(Project(New("Dům")))
+založ projekty Dům a Auto	vic	Project(New("Dům"))
+dokonči projekt Zahrada	Do(Project(Finish("Zahrada")))
+uzavři projekt Zahrada	Do(Project(Finish("Zahrada")))
+smaž projekt Zahrada	Do(Project(Remove("Zahrada")))
+zruš projekt Zahrada	Do(Project(Remove("Zahrada")))
+odstraň projekt Zahrada	Do(Project(Remove("Zahrada")))
+smaž první projekt	Do(RemoveItems { kind: Project, which: "první projekt" })
+jak je na tom projekt Zahrada	Do(Project(Status("Zahrada")))
+jak jsou na tom projekty	-
+co zbývá v projektu Zahrada	-
+# notes
+jaké mám poznámky	Do(SpeakNotes)
+přečti poznámky	Do(SpeakNotes)
+vypiš poznámky	Do(SpeakNotes)
+vypiš mi seznam poznámek	Do(SpeakNotes)
+ukaž mi poznámky	Do(SpeakNotes)
+řekni mi poznámky	Do(SpeakNotes)
+seznam poznámek	Do(SpeakNotes)
+jaké jsou moje poznámky	Do(SpeakNotes)
+přečti poslední poznámku	-
+přečti dnešní poznámky	-
+přidej poznámku koupit hřebíky	Do(Note("koupit hřebíky"))
+zapiš poznámku koupit hřebíky	Do(Note("koupit hřebíky"))
+udělej si poznámku koupit hřebíky	Do(Note("koupit hřebíky"))
+poznamenej si koupit hřebíky	-
+zapiš si koupit hřebíky	-
+hoď do poznámek koupit hřebíky	-
+dej mi do poznámek koupit hřebíky	Do(Note("koupit hřebíky"))
+vytvoř poznámku koupit hřebíky	Do(Note("koupit hřebíky"))
+poznámka koupit hřebíky	-
+zapiš si že každé pondělí vynáším koš	-
+udělej poznámku zruš připomínku	Do(Note("zruš připomínku"))
+smaž poznámku žárovky	Do(RemoveItems { kind: Note, which: "poznámku žárovky" })
+smaž poslední poznámku	Do(RemoveItems { kind: Note, which: "poslední poznámku" })
+smaž všechny poznámky	-
+odstraň první poznámku	Do(RemoveItems { kind: Note, which: "první poznámku" })
+# calendar
+co mám v kalendáři	Events {
+co mám dnes v kalendáři	Events {
+co mám zítra v kalendáři	Events {
+co mám v pondělí	-
+vypiš mi události	Events {
+ukaž mi kalendář	Events {
+jaké mám schůzky	Events {
+jaké mám schůzky zítra	Events {
+kdy mám poradu	Private {
+kdy mám zubaře	Private {
+co mě čeká příští týden	Events {
+přidej schůzku s Janem zítra v deset	Do(Calendar(Add(	nazev: "Schůzka s Janem"
+zapiš do kalendáře schůzku s Janem zítra v deset	Do(Calendar(Add(	nazev: "Schůzka s Janem"
+vytvoř událost oběd zítra v poledne	Do(Calendar(Add(	nazev: "Oběd"
+založ schůzku s Janem zítra v deset	Do(Calendar(Add(	nazev: "Schůzka s Janem"
+dej mi do kalendáře schůzku s Janem zítra v deset	Do(Calendar(Add(	nazev: "Schůzka s Janem"
+každé pondělí v devět porada	-
+přidej každé pondělí v devět poradu	-
+zruš schůzku s Petrem	Do(Calendar(Remove("schůzku s Petrem", None)))
+smaž schůzku s Petrem	Do(Calendar(Remove("schůzku s Petrem", None)))
+odstraň schůzku s Petrem	Do(Calendar(Remove("schůzku s Petrem", None)))
+vymaž poradu z kalendáře	Do(Calendar(Remove("poradu", None)))
+zruš zubaře	Do(Calendar(Remove("zubaře", None)))
+přesuň schůzku s Petrem na pátek	Do(Calendar(Move("schůzku s Petrem", Slot {
+odlož poradu na pátek	Do(Calendar(Move("poradu", Slot {
+# routines
+jaké mám rutiny	Routine(Speak)
+vypiš rutiny	Routine(Speak)
+vypiš mi seznam rutin	Routine(Speak)
+ukaž mi rutiny	Routine(Speak)
+seznam rutin	Routine(Speak)
+jaké jsou moje rutiny	Routine(Speak)
+jaké mám pravidelné povely	-
+co děláš pravidelně	-
+každý den v osm řekni počasí	Routine(Add(	sentence: "řekni počasí"
+nastav rutinu na každé ráno počasí	-
+každé ráno mi řekni počasí a úkoly	Routine(Add(	sentence: "řekni počasí a úkoly"
+řekni mi počasí každý den v osm	Routine(Add(	sentence: "řekni mi počasí"
+každý den v osm mi přečti úkoly	-
+každý den v osm mi ukaž kalendář	Routine(Add(	sentence: "ukaž kalendář"
+zruš rutinu počasí	Do(RemoveItems { kind: Routine, which: "rutinu počasí" })
+smaž rutinu otevři Teams	Do(RemoveItems { kind: Routine, which: "rutinu otevři Teams" })
+odstraň rutinu s počasím	Do(RemoveItems { kind: Routine, which: "rutinu s počasím" })
+vymaž rutinu s počasím	Do(RemoveItems { kind: Routine, which: "rutinu s počasím" })
+odeber rutinu s počasím	Do(RemoveItems { kind: Routine, which: "rutinu s počasím" })
+smaž rutiny	Do(CancelRoutines)
+přestaň mi říkat počasí každé ráno	-
+# timers
+nastav časovač na deset minut	Do(Timer { seconds: 600, label: "" })
+nastav timer na deset minut	Do(Timer { seconds: 600, label: "" })
+časovač na deset minut	-
+spusť časovač na deset minut	-
+dej mi časovač na deset minut	Do(Timer { seconds: 600, label: "" })
+odpočítej deset minut	-
+nastav časovač na vajíčka na pět minut	Do(Timer { seconds: 300, label: "vajíčka" })
+nastav dva časovače na pět a deset minut	-
+jaké mám časovače	Do(TimerStatus)
+vypiš časovače	Do(TimerStatus)
+ukaž mi časovače	Do(TimerStatus)
+kolik zbývá	Do(TimerStatus)
+kolik zbývá na časovači	Do(TimerStatus)
+kolik zbývá na vajíčka	-
+zruš časovač na vajíčka	Do(CancelTimer("vajíčka"))
+zruš časovač na těsto	Do(CancelTimer("těsto"))
+smaž časovač na vajíčka	Do(CancelTimer("vajíčka"))
+odstraň časovač	Do(CancelTimer(""))
+zruš první časovač	Do(CancelTimer("prvni"))
+zruš druhý časovač	Do(CancelTimer("druhi"))
+zruš poslední časovač	Do(CancelTimer("posledni"))
+zruš časovače vajíčka a těsto	-
+zastav časovač	-
+stopni časovač	-
+vypni časovač na vajíčka	Do(CancelTimer("vajíčka"))
+prodluž časovač o pět minut	-
+# alarms
+nastav budík na sedm	Do(Remind {	text: "budíček", repeat: Jednou
+vzbuď mě v sedm	Do(Remind {	text: "budíček", repeat: Jednou
+nastav budík na každý den v sedm	Do(Remind {	text: "budíček", repeat: Denne
+jaké mám budíky	Do(ListReminders("budíky"))
+vypiš budíky	Do(ListReminders("budíky"))
+ukaž mi budíky	Do(ListReminders("budíky"))
+zruš budík	Do(CancelReminder("budik"))
+zruš budík na sedm	Do(CancelReminder("budik na 7"))
+smaž budíky	-
+zruš všechny budíky	-
+vypni budík	-
+nastav v telefonu budík na sedm	-
+ukaž budíky v telefonu	-
+# stopwatch
+spusť stopky	Do(Stopwatch(Start))
+zapni stopky	Do(Stopwatch(Start))
+pusť stopky	Do(Stopwatch(Start))
+zastav stopky	Do(Stopwatch(Stop))
+stopni stopky	Do(Stopwatch(Stop))
+vypni stopky	Do(Stopwatch(Stop))
+zruš stopky	Do(Stopwatch(Reset))
+smaž stopky	-
+vynuluj stopky	Do(Stopwatch(Reset))
+resetuj stopky	-
+kolik je na stopkách	Do(Stopwatch(Show))
+jak dlouho běží stopky	-
+pokračuj ve stopkách	Do(Stopwatch(Resume))
+mezičas na stopkách	-
+# tracking
+začni měřit čas na web	Do(Time(Start("web")))
+měř čas na web	Do(Time(Start("web")))
+začínám pracovat na webu	Do(Time(Start("webu")))
+přestaň měřit	Do(Time(Stop))
+zastav měření	Do(Time(Stop))
+stopni měření času	-
+kolik času jsem strávil na fakturách	Do(Time(Report { co: Some("fakturách"), kdy: Tyden }))
+kolik času jsem strávil tento týden na fakturách	Do(Time(Report { co: Some("fakturách"), kdy: Tyden }))
+kolik času jsem strávil včera	-
+co teď měřím	-
+vypiš naměřený čas	-
+ukaž mi měření času	-
+smaž měření faktury	-
+zruš poslední měření	-
+# watches
+řekni mi až doběhne sestavení	Do(Watch(Terminal))
+dej vědět až se to stáhne	Do(Watch(Download))
+hlídej stahování	Do(Watch(Download))
+hlídej terminál	Do(Watch(Terminal))
+hlídej HandBrake	Say("HandBrake teď neběží, hlídat ho nemůžu.")
+upozorni mě až skončí Spotify	Do(Watch(Program("Spotify")))
+co hlídáš	Do(SpeakWatches)
+vypiš hlídání	Do(SpeakWatches)
+ukaž mi co hlídáš	Do(SpeakWatches)
+přestaň hlídat	Do(CancelWatch(""))
+zruš hlídání	Do(CancelWatch(""))
+smaž hlídání	-
+# memory
+co o mně víš	Do(SpeakFacts)
+co si o mně pamatuješ	Do(SpeakFacts)
+co víš o mém autě	-
+vypiš co o mně víš	-
+ukaž mi paměť	-
+co si pamatuješ	-
+zapamatuj si že mám rád kafe	-
+pamatuj si že mám rád kafe	-
+ulož si do paměti že mám rád kafe	-
+zapiš si o mně že mám rád kafe	-
+zapomeň to	-
+zapomeň že mám rád zelený čaj	-
+zapomeň na čaj	-
+zapomeň poslední věc	-
+zapomeň první věc	-
+zapomeň čaj a auto	-
+smaž z paměti čaj	-
+zapomeň všechno o mně	-
+# learned
+když řeknu jdeme pracovat otevři Word	-
+nauč se že jdeme pracovat znamená otevři Word	-
+co ses naučil	Do(SpeakLearned)
+vypiš naučené povely	-
+jaké máš moje povely	-
+ukaž mi naučené povely	-
+smaž povel jdeme pracovat	Say("Povel „jdeme pracovat“ neznám.")
+zruš povel jdeme pracovat	Say("Povel „jdeme pracovat“ neznám.")
+odstraň povel jdeme pracovat	-
+vymaž povel jdeme pracovat	-
+zapomeň naučený povel jdeme pracovat	-
+zapomeň naučené povely	Do(ForgetLearned)
+smaž naučené povely	-
+zapomeň první povel	-
+# clipboard
+co mám ve schránce	-
+přečti schránku	-
+ukaž historii schránky	-
+co jsem kopíroval	-
+vlož to předposlední ze schránky	-
+zkopíruj to	Do(Shortcut(Copy))
+vymaž schránku	-
+smaž historii schránky	-
+přečti mi schránku a ulož do poznámek	-
+# files
+najdi soubor faktura	-
+najdi fakturu	-
+otevři soubor faktura	-
+ukaž mi soubor faktura	-
+otevři poslední stažený soubor	Do(OpenFolder("Stažené soubory"))
+přejmenuj soubor faktura na faktura leden	Do(File(Rename { file: Said("faktura"), name: "faktura leden" }))
+přesuň soubor faktura do dokumentů	Do(File(Move { file: Said("faktura"), to: "dokumentů" }))
+přesuň fakturu a smlouvu do dokumentů	Do(File(Move { file: Said("fakturu a smlouvu"), to: "dokumentů" }))
+smaž soubor faktura	Do(File(Recycle { file: Said("faktura") }))
+smaž soubory faktura a smlouva	-
+zruš soubor faktura	-
+odstraň soubor faktura	-
+vymaž soubor faktura	-
+odeber soubor faktura	-
+dej fakturu do koše	Do(File(Recycle { file: Said("fakturu") }))
+smaž první soubor	-
+smaž fakturu	-
+zkopíruj soubor faktura do dokumentů	-
+otevři složku dokumenty	Do(OpenFolder("Dokumenty"))
+# apps
+otevři Spotify	Do(OpenApp("Spotify"))
+spusť Spotify	Do(OpenApp("Spotify"))
+pusť Spotify	Do(OpenApp("Spotify"))
+zapni Spotify	Do(OpenApp("Spotify"))
+zavři Spotify	Do(CloseApp("Spotify"))
+vypni Spotify	Do(CloseApp("Spotify"))
+ukonči Spotify	Do(CloseApp("Spotify"))
+otevři Word a Excel	vic
+otevři Word, Excel a Chrome	-
+zavři Word a Excel	vic
+otevři poslední aplikaci	-
+jaké mám otevřené aplikace	-
+vypiš otevřená okna	-
+ukaž mi otevřené programy	-
+přepni na Excel	Do(Window { app: Some("Excel"), place: Front })
+minimalizuj Word	Do(Window { app: Some("Word"), place: Minimized })
+maximalizuj Word	Do(Window { app: Some("Word"), place: Maximized })
+minimalizuj Word a Excel	vic
+dej Word doleva	Do(Window { app: Some("Word"), place: Left })
+zavři všechno	-
+zavři druhé okno	-
+odinstaluj Spotify	Do(Uninstall("spotifi"))
+smaž aplikaci Spotify	-
+# tabs
+otevři novou záložku	Do(Tab(New))
+zavři záložku	Do(Tab(Close(None)))
+zavři tuhle záložku	Do(Tab(Close(None)))
+zavři záložku s YouTube	Do(Tab(Close(Some(Named("YouTube")))))
+zavři poslední záložku	Do(Tab(Close(Some(Last))))
+zavři druhou záložku	Do(Tab(Close(Some(At(1)))))
+zavři všechny záložky	-
+zavři záložky YouTube a Gmail	-
+přepni na další záložku	Do(Tab(Go(Next)))
+přepni na první záložku	Do(Tab(Go(At(0))))
+obnov zavřenou záložku	Do(Tab(Reopen))
+jaké mám otevřené záložky	Do(Tab(List))
+vypiš záložky	-
+# volume_media
+zesil	Do(Volume(Up))
+zesil zvuk	Do(Volume(Up))
+ztlum	-
+ztlum hudbu	Do(Volume(Mute))
+zeslab o trochu	-
+dej hlasitost na třicet	-
+hlasitost na maximum	-
+jaká je hlasitost	-
+ztlum Spotify	Do(AppVolume { app: "Spotify", change: Mute })
+ztlum Spotify a Discord	-
+ztlum všechno kromě Spotify	-
+pusť hudbu	Do(Media(PlayPause))
+pusť moji oblíbenou hudbu	-
+pusť další	-
+další písnička	Do(Media(Next))
+předchozí skladba	Do(Media(Previous))
+zastav video	-
+pauza na pět minut	-
+co to hraje	-
+přepni zvuk na sluchátka	Do(Output("sluchátka"))
+# screen_bt
+ztmav obrazovku	Do(Brightness(Down))
+ztlum jas	-
+jas na sto	Do(Brightness(Set(100)))
+jaký je jas	-
+zesvětli druhý monitor	-
+zhasni monitor	-
+zamkni počítač	Do(Screen(Lock))
+uspi počítač	-
+vypni počítač za hodinu	-
+vypni počítač v deset	-
+restartuj počítač zítra	-
+udělej screenshot	Do(Screen(Screenshot))
+udělej screenshot druhého monitoru	-
+zapni bluetooth	Do(Bluetooth(true))
+vypni bluetooth	Do(Bluetooth(false))
+je zapnutý bluetooth	-
+připoj sluchátka	-
+zapni wifi	-
+vypni obrazovku	-
+# focus
+soustřeď se	-
+hodinu se soustředím	Do(Focus(
+neruš mě	Do(Focus(
+neruš mě do tří	Do(Focus(
+neruš mě zítra	-
+nerušit dvě hodiny	Do(Focus(
+chci se soustředit na fakturu	Do(Focus(
+konec soustředění	Do(EndFocus)
+zruš soustředění	Do(EndFocus)
+vypni soustředění	Do(EndFocus)
+jak dlouho se soustředím	Do(SpeakFocus)
+soustředím se každý den v devět	-
+# overview
+co mě dnes čeká	Do(Today)
+co mě čeká zítra	Events {
+co mě čeká tento týden	Events {
+přehled dne	Do(Today)
+přehled týdne	Week
+týdenní souhrn	Week
+měsíční souhrn	-
+ranní přehled	Do(Today)
+shrň mi zítřek	-
+co mám dnes v plánu	Do(Today)
+co mám zítra v plánu	Events {
+co mám v plánu	Do(SpeakReminders)
+co mám v plánu na víkend	Events {
+co mám za úkoly	Do(SpeakTasks)
+co mám za připomínky	Do(SpeakReminders)
+# mail
+mám nové maily	-
+vypiš maily	-
+vypiš mi nepřečtené maily	-
+přečti poslední mail	-
+přečti maily od Petra	-
+mám dnes nějaké maily	-
+smaž poslední mail	-
+odpověz na mail	-
+pošli mail Petrovi	-
+udělej z toho mailu úkol	-
+najdi mail s fakturou	-
+# history
+co jsme včera řešili	-
+co jsem říkal ráno	-
+kdy jsem naposledy otevřel Spotify	-
+co jsi dnes dělala	-
+vypiš historii	-
+ukaž mi historii	-
+smaž historii	Do(ClearLog)
+smaž dnešní historii	-
+smaž poslední konverzaci	-
+smaž záznam	Do(ClearLog)
+nová konverzace	NewConversation
+# phone
+spáruj telefon	PairPhone
+pokračuj v telefonu	-
+pošli to do telefonu	-
+zavolej mámě	-
+pošli zprávu Petrovi	-
+nastav v telefonu časovač na deset minut	-
+najdi můj telefon	-
+odpoj telefon	-
+pošli úkoly do telefonu	-
+připomeň mi v telefonu zítra v osm zubaře	Do(Remind {	text: "v telefonu zubaře", repeat: Jednou
+# order
+přidej úkol odložit schůzku	Do(AddTask("odložit schůzku"))
+přidej úkol nastavit budík	Do(AddTask("nastavit budík"))
+přidej úkol zavřít okno	Do(AddTask("zavřít okno"))
+přidej úkol vypnout počítač	Do(AddTask("vypnout počítač"))
+přidej úkol zapnout bluetooth	Do(AddTask("zapnout bluetooth"))
+přidej úkol zrušit předplatné	Do(AddTask("zrušit předplatné"))
+přidej úkol upozornit Petra	Do(AddTask("upozornit Petra"))
+přidej úkol nezapomenout na klíče	Do(AddTask("nezapomenout na klíče"))
+přidej úkol zkontrolovat kalendář	Do(AddTask("zkontrolovat kalendář"))
+přidej úkol zavolat účetní v pátek	Do(AddTask("zavolat účetní v pátek"))
+zapiš úkol schůzka s Petrem v pátek	Do(AddTask("schůzka s Petrem v pátek"))
+připomeň mi úkol koupit mléko	AskWhen { question: "Na kdy to má být?", sentence: "připomeň mi úkol koupit mléko" }
+odlož to o hodinu	-
+zruš úkol schůzka	Do(EditTask { task: "schůzka", change: "smazat" })
+smaž úkol budík	Do(EditTask { task: "budík", change: "smazat" })
+přidej návyk vstávat s budíkem	Do(Habit(New("vstávat s budíkem")))
+splnil jsem návyk cvičit v sedm	Do(Habit(Mark("cvičit v sedm")))
+přidej projekt Rekonstrukce do pátku	Do(Project(New("Rekonstrukce do pátku")))
+nastav úkolu mléko připomínku na zítra	-

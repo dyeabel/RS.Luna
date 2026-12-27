@@ -2394,7 +2394,7 @@ async fn last_window_change_decides() {
 /// Model by v okně, které zůstalo vepředu, našel třeba tlačítko „Vložit“.
 #[tokio::test]
 async fn shortcut_for_another_window_is_never_left_to_the_steps() {
-    let model = Some(r#"{"druh":"okno","krok":"klikni","cislo":1}"#);
+    let model = Some(r#"{"akce":"claude","druh":"okno","krok":"klikni","cislo":1}"#);
     for (i, text) in [
         "minimalizuj okno a vlož to",
         "zavři Spotify a vlož to",
@@ -2402,6 +2402,15 @@ async fn shortcut_for_another_window_is_never_left_to_the_steps() {
         "zavři Spotify a Chrome a vlož to",
         "přepni na Firefox a vlož to",
         "zavři Spotify a ukaž čísla",
+        // Okno beze jména pravidla zavřít ani přepnout neumějí.
+        "zavři okno a vlož to",
+        "zavři to okno a ukaž čísla",
+        "zavři to a vlož to",
+        "zavřete okno a vlož to",
+        "přepni okno a vlož to",
+        "přepněte na Firefox a vlož to",
+        "otevři okno a vlož to",
+        "minimalizujte okno a vlož to",
     ]
     .into_iter()
     .enumerate()

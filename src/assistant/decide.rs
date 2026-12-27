@@ -349,13 +349,20 @@ async fn is_beyond_steps(parts: &[String], tools: &Arc<Tools>) -> bool {
     let find = move || {
         let parts = parts.iter().filter(|p| !local::forgets(p));
         let parts = parts.flat_map(|p| local::both_apps(p, &tools).unwrap_or(vec![p.clone()]));
-        let actions = parts.filter_map(|p| match local::find(&p, &tools) {
-            Some(Local::Do(action)) => Some(action),
-            Some(_) => None,
-            // I aplikace, kterou Luna zná jen zdálky nebo vůbec.
-            None => local::nearly(&p, &tools),
-        });
-        let actions: Vec<Action> = actions.collect();
+        let mut other_window = false;
+        let mut actions: Vec<Action> = Vec::new();
+        for part in parts {
+            match local::find(&part, &tools) {
+                Some(Local::Do(action)) => actions.push(action),
+                Some(_) => {}
+                None => match local::nearly(&part, &tools) {
+                    // I aplikace, kterou Luna zná jen zdálky nebo vůbec.
+                    Some(action) => actions.push(action),
+                    // „Zavři okno“ pravidla neumějí, okno po něm ale vepředu nezůstane.
+                    None => other_window |= orders_window(&part),
+                },
+            }
+        }
         let has = |what: fn(&Action) -> bool| actions.iter().any(what);
         has(|a| {
             matches!(
@@ -363,10 +370,19 @@ async fn is_beyond_steps(parts: &[String], tools: &Arc<Tools>) -> bool {
                 Action::RightClick(_) | Action::Drag { .. } | Action::Keys(_)
             )
         }) || (has(|a| matches!(a, Action::Shortcut(_) | Action::ShowNumbers))
-            && has(changes_window))
+            && (other_window || has(changes_window)))
     };
     // Když to nejde zjistit, kroky se radši nepustí.
     tokio::task::spawn_blocking(find).await.unwrap_or(true)
+}
+
+/// Mluví část, které pravidla nerozumějí, o zavření, otevření, přepnutí nebo umístění okna?
+fn orders_window(part: &str) -> bool {
+    let verbs = [
+        "otevr", "spust", "prepn", "skoc", "minimal", "maximal", "roztah", "schov", "skri", "dej",
+        "hod", "posun", "presun", "prichit",
+    ];
+    guard::is_closing(part) || guard::has(part, &verbs)
 }
 
 /// Bude po téhle akci vepředu jiné okno, nebo aspoň jinde?

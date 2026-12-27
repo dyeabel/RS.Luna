@@ -1482,7 +1482,7 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
   - `wording::creates(text: &str) -> Option<(Kind, bool)>` (jaký druh věta zakládá a jestli víc položek)
   - `tools::Offer { pub question: String, pub yes: Vec<Action>, pub unfinished: Option<String> }` (`unfinished` = věta, kterou dokončí odpověď s časem), `Tools.offer: Mutex<Option<Offer>>` (nastaví ho jen provedení pro místního volajícího (`who == "akce"`), před každou větou uživatele se vymaže, vyzvedne `Assistant::report`)
   - `Local::Offer { said: String, offer: Offer }`
-  - `Assistant::offer(&mut self, offer: Offer)` (otázka přes `Event::Confirm` s prázdným `about`; po „ano“ `Event::Local(Local::All(yes))`, 30 s ticha = ne)
+  - `Assistant::offer(&mut self, offer: Offer)` (otázka přes `Event::Confirm` s prázdným `about`; po „ano“ `Event::Local(Local::All(yes))`, odpověď s časem dokončí `unfinished`, 30 s ticha = ne)
   - `tasks::reading::Said.hour: Option<(u8, u8)>`
 
 **Risk:** data

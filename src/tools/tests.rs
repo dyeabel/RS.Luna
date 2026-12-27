@@ -2443,6 +2443,22 @@ fn part_of_day_needs_a_clock_time() {
 }
 
 #[test]
+fn routine_is_cancelled_by_its_hour() {
+    use wording::Kind::Routine;
+    for listed in [false, true] {
+        let tools = stock(&format!("rutina-v-hodinu-{listed}"));
+        if listed {
+            let all = tools.items(Routine, Now::local());
+            tools.note_listed(Routine, &all);
+        }
+        order(&tools, "zruš rutinu v 2");
+        assert_eq!(names_of(&tools, Routine).len(), 2, "{listed}");
+        order(&tools, "zruš rutinu v devět");
+        assert_eq!(names_of(&tools, Routine), ["otevři Teams"], "{listed}");
+    }
+}
+
+#[test]
 fn whole_name_comes_first() {
     use wording::Kind::{Reminder, Task};
     let tools = stock("cely-nazev");

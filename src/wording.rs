@@ -438,6 +438,7 @@ impl Selection {
     pub fn read(words: &[String], now: Now) -> Self {
         let mut said = Self::default();
         let mut has_kind = false;
+        let mut routine = false;
         for piece in split_names(&words.join(" ")) {
             let raw: Vec<&str> = piece.split(' ').collect();
             let plain: Vec<String> = raw.iter().map(|w| normalize(w).join(" ")).collect();
@@ -448,8 +449,9 @@ impl Selection {
             let mut i = 0;
             while let Some(word) = plain.get(i) {
                 let next = plain.get(i + 1).and_then(|w| kind_of(w));
-                if let Some((_, many)) = kind_of(word).filter(|_| !has_kind) {
+                if let Some((kind, many)) = kind_of(word).filter(|_| !has_kind) {
                     has_kind = true;
+                    routine = kind == Kind::Routine;
                     said.many |= many;
                     said.whole.clear();
                     i += 1;
@@ -468,6 +470,13 @@ impl Selection {
                 } else if word.parse::<usize>().is_ok() && next.is_some_and(|(_, many)| many) {
                     // „Dva úkoly“ je počet, ne druhý úkol.
                     said.many = true;
+                } else if routine
+                    && word.parse::<usize>().is_ok()
+                    && i > 0
+                    && ["v", "ve", "na"].contains(&plain[i - 1].as_str())
+                {
+                    // „Rutinu v devět“ je čas, rutina se podle něj hledá.
+                    break;
                 } else if let Some((order, len)) = order(&plain[i..]) {
                     order_at.get_or_insert(i);
                     said.whole.extend_from_slice(&plain[i..i + len]);

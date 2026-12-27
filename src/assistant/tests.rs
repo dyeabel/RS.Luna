@@ -2296,6 +2296,115 @@ async fn page_commands_stay_after_a_switch_or_a_close() {
 }
 
 #[tokio::test]
+async fn saving_answers_the_closed_app_first() {
+    use crate::dialog::Question;
+    let s = start("uloz-to");
+    *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+    assert_eq!(done_after(&s, "ulož to", None).await, ["chord Ctrl+S"]);
+    s.fake.0.lock().unwrap().clear();
+    s.fake.4.lock().unwrap().push(Question::Save);
+    s.tools.run(&Action::CloseApp("Spotify".into())).unwrap();
+    s.say("ulož to");
+    s.wait_for_text("už neběží").await;
+    let done = s.fake.0.lock().unwrap().clone();
+    assert_eq!(done, ["close Spotify", "answer Save"]);
+    s.end().await;
+
+    let s = start("uloz-pri-zavreni");
+    *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+    claude_answers(&s);
+    assert!(
+        done_after(&s, "zavři vort a ulož to", None)
+            .await
+            .is_empty()
+    );
+    s.end().await;
+}
+
+#[tokio::test]
+async fn shortcuts_follow_only_a_known_window() {
+    for (i, (text, wanted)) in [
+        (
+            "otevři Chrome a vlož to",
+            &["app Google Chrome", SWITCHED, "chord Ctrl+V"][..],
+        ),
+        (
+            "přepni na Chrome a vlož to",
+            &[SWITCHED, SWITCHED, "chord Ctrl+V"],
+        ),
+        (
+            "klikni na Další a ulož to",
+            &["click Další", "chord Ctrl+S"],
+        ),
+        (
+            "označ všechno a zkopíruj to",
+            &["chord Ctrl+A", "chord Ctrl+C"],
+        ),
+        (
+            "maximalizuj okno a ulož to",
+            &["window None Maximized", "chord Ctrl+S"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let s = start(&format!("zkratka-po-{i}"));
+        *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+        assert_eq!(done_after(&s, text, None).await, wanted, "{text}");
+        assert!(s.api.requests().is_empty(), "{text}");
+        s.end().await;
+    }
+    go_to_claude(
+        "zkratka-naslepo",
+        &[
+            "otevři Chrome a stiskni control shift S",
+            "přepni na Chrome a stiskni control shift S",
+            "přepni na Chrome a klikni pravým na Další",
+            "přepni na Chrome a přetáhni Další na Další",
+            "otevři stažené soubory a vyber všechno",
+            "zavři Spotify a vlož to",
+            "minimalizuj okno a vlož to",
+            "stiskni windows E a vlož to",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn last_window_change_decides() {
+    let s = start("posledni-okno");
+    *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+    let text = "zavři Spotify, přepni na Chrome a vlož to";
+    let done = done_after(&s, text, Some("ano")).await;
+    assert_eq!(done, ["close Spotify", SWITCHED, SWITCHED, "chord Ctrl+V"]);
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+    go_to_claude(
+        "posledni-zavreni",
+        &[
+            "přepni na Chrome, zavři Spotify a vlož to",
+            "otevři Chrome, zavři Spotify a vlož to",
+            // Zvětšit jde i okno, které po zavření zbylo.
+            "zavři Spotify, maximalizuj okno a vlož to",
+        ],
+    )
+    .await;
+}
+
+/// Kroky v okně pravé tlačítko neumějí, klikly by levým.
+#[tokio::test]
+async fn right_click_is_never_left_to_the_steps() {
+    let model = Some(r#"{"krok":"klikni","cislo":1,"text":""}"#);
+    let s = start_with("pravym-ne-levym", model);
+    *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+    claude_answers(&s);
+    let text = "přepni na Chrome a klikni pravým na Další";
+    assert!(done_after(&s, text, None).await.is_empty());
+    assert_eq!(s.api.requests().len(), 1);
+    s.end().await;
+}
+
+#[tokio::test]
 async fn clicks_and_enter_wait_for_the_window() {
     go_to_claude(
         "klik-po-prepnuti",

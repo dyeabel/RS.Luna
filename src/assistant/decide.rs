@@ -5,7 +5,7 @@ use crate::{
     drawing::{Change, Drawn, Progress, Prompt},
     encyclopedia, english, misheard,
     router::UNSURE,
-    tools::{PageKey, Screen},
+    tools::{PageKey, Place, Screen},
 };
 
 /// „Zavři ho“ na otázku „Mám ukončit Discord?“ Jinde by totéž znamenalo „nech toho“.
@@ -179,7 +179,10 @@ pub(super) async fn decide(
     if let Some(parts) = parts.or_else(|| local::both_apps(text, tools)) {
         return match all_parts(router, tools, &parts, talk, mixed).await {
             // „Sjeď dolů a zmáčkni Další“ jsou dva kroky v jednom okně.
-            Err(_) if mixed || router.kind(text).await == Need::Okno => {
+            Err(_)
+                if !is_beyond_steps(&parts, tools)
+                    && (mixed || router.kind(text).await == Need::Okno) =>
+            {
                 let done = steps::work(router, tools, text, events).await?;
                 Ok(with_undone(done, &parts, tools))
             }
@@ -339,6 +342,19 @@ fn is_mixed(parts: &[String], tools: &Tools) -> bool {
     })
 }
 
+/// Je ve větě pravé tlačítko, přetažení nebo zkratka? Kroky v okně by místo nich klikly levým.
+fn is_beyond_steps(parts: &[String], tools: &Tools) -> bool {
+    parts.iter().any(|part| {
+        !local::forgets(part)
+            && matches!(
+                local::find(part, tools),
+                Some(Local::Do(
+                    Action::RightClick(_) | Action::Drag { .. } | Action::Keys(_)
+                ))
+            )
+    })
+}
+
 /// K odpovědi z kroků v okně přidá povely, které kroky udělat nemohly.
 fn with_undone(mut done: Vec<Event>, parts: &[String], tools: &Tools) -> Vec<Event> {
     let undone: Vec<&str> = parts
@@ -366,7 +382,7 @@ fn with_undone(mut done: Vec<Event>, parts: &[String], tools: &Tools) -> Vec<Eve
 ///
 /// Pravidla pro okno se posuzují předem, kdy je vepředu ještě to staré. Po změně okna proto
 /// smí jen to, na co se neptají v žádném okně. Čerstvě otevřené okno se navíc teprve načítá,
-/// takže jde jen umístit.
+/// takže jde jen umístit nebo v něm po čekání stisknout zkratku.
 pub(super) fn fits_after(before: &[Action], next: &Action) -> bool {
     let is_window = |a: &Action| matches!(a, Action::Window { .. });
     if !next.is_on_screen() && !is_window(next) {
@@ -388,9 +404,26 @@ pub(super) fn fits_after(before: &[Action], next: &Action) -> bool {
                 | Action::Power(_)
                 | Action::Screen(Screen::Lock)
                 | Action::Undo
+                | Action::Keys(_)
         )
     }) {
         return false;
+    }
+    if matches!(next, Action::Shortcut(_)) {
+        // Neptá se na nic a na okno se počká, stačí tedy vědět, které bude vepředu. To určuje
+        // poslední otevření, přepnutí nebo zavření.
+        let known = before.iter().rev().find_map(|a| match a {
+            Action::CloseApp(_)
+            | Action::CloseAnd { .. }
+            | Action::Screen(Screen::Desktop)
+            | Action::Window {
+                place: Place::Minimized,
+                ..
+            } => Some(false),
+            Action::OpenApp(_) | Action::Window { app: Some(_), .. } => Some(true),
+            _ => None,
+        });
+        return known.unwrap_or(true);
     }
     if has(|a| matches!(a, Action::OpenApp(_))) {
         return is_window(next);

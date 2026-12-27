@@ -129,12 +129,12 @@ impl Hands {
     /// Provede práci tak, že se po dotyku zastaví i uprostřed.
     pub fn hold<T>(&self) -> impl FnOnce(Box<dyn FnOnce() -> Result<T>>) -> Result<T> + use<T> {
         let state = Arc::clone(&self.state);
-        move |work| {
-            HELD.set(Some(state));
-            let done = may_touch().and_then(|()| work());
-            HELD.set(None);
-            done
-        }
+        move |work| held(state, work)
+    }
+
+    /// Totéž hned a na tomhle vlákně.
+    pub fn during<T>(&self, work: impl FnOnce() -> Result<T>) -> Result<T> {
+        held(Arc::clone(&self.state), work)
     }
 
     #[cfg(test)]
@@ -220,7 +220,14 @@ thread_local! {
     static HELD: RefCell<Option<Shared>> = const { RefCell::new(None) };
 }
 
-/// Smí se dál klikat a psát? Mimo [`Hands::hold`] vždycky.
+fn held<T>(state: Shared, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    let before = HELD.replace(Some(state));
+    let done = may_touch().and_then(|()| work());
+    HELD.set(before);
+    done
+}
+
+/// Smí se dál klikat a psát? Mimo [`Hands::hold`] a [`Hands::during`] vždycky.
 pub fn may_touch() -> Result<()> {
     let taken = HELD.with_borrow(|h| h.as_ref().is_some_and(|s| s.lock().unwrap().taken));
     ensure!(!taken, "uživatel si vzal myš nebo klávesnici");

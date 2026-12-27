@@ -176,11 +176,15 @@ pub fn never(action: &Action) -> Option<&'static str> {
         }
         A::Screen(crate::tools::Screen::Lock) => Some("počítač odemknete jen vy"),
         A::Screen(crate::tools::Screen::Screenshot) => Some("snímek už je uložený v obrázcích"),
-        A::Click(_) | A::ClickAt { .. } => Some("kliknutí vzít zpátky neumím"),
+        A::Click(_) | A::ClickAt { .. } | A::RightClick(_) => Some("kliknutí vzít zpátky neumím"),
         A::Write { .. } | A::WriteHere { .. } => {
             Some("napsaný text vrátíte v tom okně klávesami Ctrl+Z")
         }
-        A::PressKey(_) | A::KeyForClaude(_) => Some("stisk klávesy vzít zpátky neumím"),
+        A::PressKey(_) | A::KeyForClaude(_) | A::Keys(_) => {
+            Some("stisk klávesy vzít zpátky neumím")
+        }
+        A::Shortcut(_) => Some("změnu v okně vrátíte slovy „vrať to v okně“"),
+        A::Drag { .. } => Some("přetažení vzít zpátky neumím"),
         A::Tab(crate::tools::Tabs::List) => None,
         A::Tab(_) | A::TabForClaude(_) => Some("přepnutou záložku vrátit neumím"),
         A::Copy(_) => Some("co bylo ve schránce předtím, nevím"),

@@ -16,6 +16,27 @@ Do prohlížeče není potřeba žádný doplněk.
   zavřenou záložku“. Přepíná bez myši. Poslední záložku nezavře, zmizel by celý prohlížeč.
 - **Jeden pojmenovaný krok:** kliknout na něco, posunout, vrátit se o stránku, napsat text
   do pole nebo „napiš sem…“ tam, kde je kurzor, a přečíst stránku.
+- **Klávesové zkratky** v okně vepředu. Stisknou se hned, změnu vrátí „vrať to v okně“:
+
+  | Řeknete | Stiskne |
+  |---|---|
+  | „ulož to“, „ulož soubor“ | Ctrl+S |
+  | „kopíruj“, „zkopíruj to“ | Ctrl+C |
+  | „vlož to“, „vlož to sem“ | Ctrl+V |
+  | „vyjmi to“ | Ctrl+X |
+  | „označ všechno“, „vyber všechno“ | Ctrl+A |
+  | „hledej v okně“, „hledej na stránce“ | Ctrl+F |
+  | „vrať to v okně“ | Ctrl+Z; samotné „vrať to“ vrací, co udělala Luna |
+
+- **Jiná zkratka:** „stiskni control shift S“, „zmáčkni F5“, „stiskni windows E“. Na každou se
+  Luna zeptá. Samotné Delete nestiskne a Ctrl+Alt+Delete Windows programům nedovolí.
+- **Zkratka po jiném povelu:** „otevři Chrome a vlož to“ nebo „označ všechno a zkopíruj to“ jde
+  říct naráz. Po zavření nebo zmenšení okna ne, nebylo by jasné, kam se vloží. „Ulož to“ při
+  zavírání aplikace odpoví na její otázku.
+- **Pravé tlačítko:** „klikni pravým na Nový soubor“, samotné „klikni pravým“ tam, kde máte myš.
+- **Přetažení:** „přetáhni Obrázek na Koš“ v jednom okně, oba konce musí být vidět. Pokaždé se
+  zeptá. Když při něm sáhnete na myš, zruší ho, i když máte převzetí ovládání vypnuté. Mezi okny
+  přetahovat neumí.
 - **Práce v okně vlastními slovy:** „přepni na záložku s poštou“, „najdi v tomhle obchodě
   psací stůl“, „klikni na druhý výsledek“, „kolik stojí ta židle na stránce“. Kroky vybírá
   místní model, nejvýš sedm po sobě, a obsah okna počítač neopustí.

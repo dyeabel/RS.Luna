@@ -15,6 +15,7 @@ pub enum After {
     Unknown,
 }
 
+const PRIVATE: &str = "Hesla a platební údaje vyplňte prosím sám.";
 const CALM: Duration = Duration::from_millis(250);
 /// Kolik bodů se musí změnit. Blikající kurzor jich má pár desítek, rámeček výběru stovky.
 const VISIBLE: usize = 120;
@@ -219,37 +220,84 @@ impl Tools {
         policy::judge_place(what, there.as_ref(), &shot.app, *self.blind.lock().unwrap())
     }
 
+    /// Pohled, ke kterému cíl patří.
+    fn seen(&self, target: &Target) -> std::result::Result<View, String> {
+        let seen = match target {
+            Target::Named(_) | Target::Mine(_) => &self.view,
+            Target::Number(_) => &self.shown,
+        };
+        let view = seen.lock().unwrap().clone();
+        view.ok_or_else(|| "Nejdřív se musím podívat na obrazovku.".into())
+    }
+
     /// Prvek v posledním pohledu. Chyba je věta pro uživatele.
     pub(super) fn element(
         &self,
         target: &Target,
         field: bool,
     ) -> std::result::Result<(View, usize), String> {
-        let seen = match target {
-            Target::Named(_) | Target::Mine(_) => &self.view,
-            Target::Number(_) => &self.shown,
-        };
-        let Some(view) = seen.lock().unwrap().clone() else {
-            return Err("Nejdřív se musím podívat na obrazovku.".into());
-        };
-        let wanted = |k: Kind| k.is_target(field);
-        let index = match target {
-            Target::Number(n) | Target::Mine(n) => *n,
-            Target::Named(name) => match view.find(name, wanted) {
-                Found::One(index) => index,
-                Found::Several(names) => {
-                    return Err(format!(
-                        "Vidím jich víc: {}. Kterou myslíte?",
-                        names.join("; ")
-                    ));
-                }
-                Found::None => return Err(format!("„{name}“ na obrazovce nevidím.")),
-            },
-        };
-        match view.elements.get(index) {
-            Some(e) if wanted(e.kind) => Ok((view, index)),
-            _ => Err("Prvek s tímto číslem ve výpisu není.".into()),
+        let view = self.seen(target)?;
+        let index = index_in(&view, target, field)?;
+        Ok((view, index))
+    }
+
+    /// Oba konce přetažení v jednom pohledu. Chyba je věta pro uživatele.
+    pub(super) fn ends(
+        &self,
+        from: &Target,
+        to: &Target,
+    ) -> std::result::Result<(View, usize, usize), String> {
+        let view = self.seen(from)?;
+        let (from, to) = (index_in(&view, from, false)?, index_in(&view, to, false)?);
+        if from == to {
+            let name = screen::short(&view.elements[from].name, 60);
+            return Err(format!("Na obrazovce vidím jen jedno „{name}“."));
         }
+        Ok((view, from, to))
+    }
+
+    /// Smí Luna v okně vepředu mačkat klávesy a hýbat myší?
+    pub(super) fn check_hands(&self) -> Result<()> {
+        self.device.step_aside()?;
+        self.check_window(&self.device.front_app()?, false)?;
+        let focused = self.device.focused();
+        if focused.is_ok_and(|e| screen::is_private_field(&e)) {
+            bail!(Told(PRIVATE.into()));
+        }
+        Ok(())
+    }
+
+    /// Na tyhle prvky myš nesmí, ani když je uživatel jmenuje.
+    pub(super) fn check_element(&self, e: &Element) -> Result<()> {
+        ensure!(
+            !screen::is_vault(&e.name),
+            "správce hesel a peněženku otevírá jen uživatel"
+        );
+        if e.kind.is_target(true) && screen::is_private_field(e) {
+            bail!(Told(PRIVATE.into()));
+        }
+        Ok(())
+    }
+
+    /// Zapamatuje si okno, na které se Luna zeptá. `None`, když v něm nic nesmí, důvod řekne
+    /// až provedení.
+    fn ask_about_window(&self) -> Option<String> {
+        *self.asked.lock().unwrap() = None;
+        self.check_hands().ok()?;
+        let front = self.device.front_window().ok()?;
+        let app = front.1.clone();
+        *self.asked.lock().unwrap() = Some(front);
+        Some(app)
+    }
+
+    /// Je vepředu pořád okno, ke kterému uživatel svolil? Svolení platí jednou.
+    pub(super) fn check_asked(&self) -> Result<()> {
+        let asked = self.asked.lock().unwrap().take();
+        ensure!(
+            asked.is_some() && asked == self.device.front_window().ok(),
+            "vepředu je mezitím jiné okno"
+        );
+        Ok(())
     }
 
     /// Pravidla pro klikání a psaní. Rozhoduje, co je na obrazovce, ne co tvrdí model.
@@ -279,6 +327,26 @@ impl Tools {
                     )),
                     Err(_) => Rule::Allow,
                 };
+            }
+            Action::Shortcut(_) | Action::RightClick(None) => return Rule::Allow,
+            Action::RightClick(Some(_)) => {
+                // Nic nespustí, jen otevře nabídku. Provedení ale potřebuje čerstvý pohled.
+                let _ = self.look();
+                return Rule::Allow;
+            }
+            Action::Keys(chord) => {
+                let app = self.ask_about_window();
+                return app.map_or(Rule::Allow, |app| policy::judge_keys(chord, &app));
+            }
+            Action::Drag { from, to } => {
+                if self.ask_about_window().is_none() || self.look().is_err() {
+                    return Rule::Allow;
+                }
+                // Co se nenašlo, ohlásí až provedení.
+                return self.ends(from, to).map_or(Rule::Allow, |(view, from, to)| {
+                    let name = |i: usize| screen::short(&view.elements[i].name, 60);
+                    Rule::Ask(format!("Mám přetáhnout {} na {}?", name(from), name(to)))
+                });
             }
             Action::Click(target) => (target, false),
             Action::Write {
@@ -409,5 +477,27 @@ impl Tools {
             "vepředu je jiné okno, nejdřív ho přečti přes read_screen"
         );
         Ok(())
+    }
+}
+
+/// Kolikátý prvek pohledu to je. Chyba je věta pro uživatele.
+fn index_in(view: &View, target: &Target, field: bool) -> std::result::Result<usize, String> {
+    let wanted = |k: Kind| k.is_target(field);
+    let index = match target {
+        Target::Number(n) | Target::Mine(n) => *n,
+        Target::Named(name) => match view.find(name, wanted) {
+            Found::One(index) => index,
+            Found::Several(names) => {
+                return Err(format!(
+                    "Vidím jich víc: {}. Kterou myslíte?",
+                    names.join("; ")
+                ));
+            }
+            Found::None => return Err(format!("„{name}“ na obrazovce nevidím.")),
+        },
+    };
+    match view.elements.get(index) {
+        Some(e) if wanted(e.kind) => Ok(index),
+        _ => Err("Prvek s tímto číslem ve výpisu není.".into()),
     }
 }

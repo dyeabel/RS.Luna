@@ -262,6 +262,24 @@ impl Device for Fake {
     fn press_key(&self, key: PageKey) -> Result<()> {
         self.log(format!("key {key:?}"))
     }
+    fn chord(&self, chord: &Chord) -> Result<()> {
+        self.log(format!("chord {chord}"))
+    }
+    fn right_click(&self, target: Option<(&View, usize)>) -> Result<()> {
+        self.log(match target {
+            Some((view, index)) => format!("right click {}", view.elements[index].name),
+            None => "right click".into(),
+        })
+    }
+    fn drag(&self, view: &View, from: usize, to: usize) -> Result<()> {
+        let (from, to) = (&view.elements[from].name, &view.elements[to].name);
+        // Uživatel při tom sáhne na myš.
+        if to == crate::hands::TOUCHED {
+            crate::hands::touch();
+        }
+        crate::hands::may_touch()?;
+        self.log(format!("drag {from} na {to}"))
+    }
     fn find_file(&self, name: &str) -> Result<String> {
         Ok(format!(r"C:\doc\{name}.pdf"))
     }
@@ -900,4 +918,231 @@ fn event_brings_its_tasks_and_notes() {
     );
     assert_eq!(tools.related("Porada"), "");
     assert_eq!(tools.related("Oběd s Janou"), "");
+}
+
+/// Okno s danými prvky, na které jde kliknout.
+fn window(app: &str, names: &[&str]) -> View {
+    let element = |name: &&str| Element {
+        kind: Kind::Item,
+        name: (*name).into(),
+        visible: true,
+        enabled: true,
+        ..Element::default()
+    };
+    View {
+        window: 1,
+        app: app.into(),
+        elements: names.iter().map(element).collect(),
+        ..View::default()
+    }
+}
+
+fn target(name: &str) -> Target {
+    Target::Named(name.into())
+}
+
+fn drag(from: &str, to: &str) -> Action {
+    let (from, to) = (target(from), target(to));
+    Action::Drag { from, to }
+}
+
+fn keys(ctrl: bool, alt: bool, shift: bool, key: Pressed) -> Action {
+    Action::Keys(Chord {
+        ctrl,
+        alt,
+        shift,
+        win: false,
+        key,
+    })
+}
+
+fn save_as() -> Action {
+    keys(true, false, true, Pressed::Char('S'))
+}
+
+#[test]
+fn keys_and_drag_ask_every_time() {
+    let (tools, fake) = fake_tools("zkratky-svoleni");
+    *fake.1.lock().unwrap() = window("word", &["Obrázek 1", "Koš"]);
+    for action in [
+        Action::Shortcut(Shortcut::Save),
+        Action::Shortcut(Shortcut::Paste),
+        Action::RightClick(None),
+        Action::RightClick(Some(target("koš"))),
+    ] {
+        assert_eq!(tools.rule(&action, false), Rule::Allow, "{action:?}");
+    }
+    for danger in [
+        keys(false, true, false, Pressed::F(4)),
+        keys(false, false, true, Pressed::Delete),
+        keys(true, false, false, Pressed::Delete),
+    ] {
+        let rule = tools.rule(&danger, false);
+        assert!(matches!(rule, Rule::Firm(_)), "{danger:?}: {rule:?}");
+    }
+    // Ani povolené klikání v okně, ani „a už se neptej“ tu neplatí.
+    tools.grants.allow(&[Scope::working("word")], true);
+    for (action, question) in [
+        (save_as(), "Mám stisknout Ctrl+Shift+S v okně Word?"),
+        (
+            keys(false, false, false, Pressed::F(4)),
+            "Mám stisknout F4 v okně Word?",
+        ),
+        // Názvy jsou z obrazovky, ne z věty.
+        (drag("obrázek", "koš"), "Mám přetáhnout Obrázek 1 na Koš?"),
+    ] {
+        for _ in 0..2 {
+            let (rule, scope) = tools.permitted(&action, false);
+            assert_eq!(rule, Rule::Ask(question.into()));
+            assert!(!scope.can_last());
+            assert!(tools.grants.allow(&[scope], true).is_empty());
+        }
+    }
+    assert!(fake.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn keys_and_mouse_reach_the_window() {
+    let (tools, fake) = fake_tools("zkratky-provedeni");
+    *fake.1.lock().unwrap() = window("word", &["Nový soubor", "Obrázek", "Koš"]);
+    let run = |action: Action| {
+        tools.undo.begin();
+        tools.rule(&action, false);
+        tools.run(&action).unwrap()
+    };
+    for action in [
+        Action::Shortcut(Shortcut::Save),
+        save_as(),
+        Action::RightClick(None),
+        Action::RightClick(Some(target("nový soubor"))),
+        drag("obrázek", "koš"),
+    ] {
+        assert_eq!(run(action), "Hotovo.");
+    }
+    let done = [
+        "chord Ctrl+S",
+        "chord Ctrl+Shift+S",
+        "right click",
+        "right click Nový soubor",
+        "drag Obrázek na Koš",
+    ];
+    assert_eq!(*fake.0.lock().unwrap(), done);
+    // Přetažení vrátit nejde, co se dá, řekne Luna.
+    let undone = tools.run(&Action::Undo).unwrap();
+    assert_eq!(undone, "Tohle vrátit nejde, přetažení vzít zpátky neumím.");
+    // Co na obrazovce není, to se řekne.
+    for action in [
+        Action::RightClick(Some(target("tužka"))),
+        drag("tužka", "koš"),
+        drag("obrázek", "tužka"),
+    ] {
+        assert_eq!(tools.rule(&action, false), Rule::Allow);
+        assert_eq!(run(action), "„tužka“ na obrazovce nevidím.");
+    }
+    // Obojí ve stejném prvku přetáhnout nejde.
+    assert!(run(drag("koš", "koš")).contains("Koš"));
+    assert_eq!(*fake.0.lock().unwrap(), done);
+}
+
+fn all_four() -> [Action; 4] {
+    [
+        Action::Shortcut(Shortcut::Paste),
+        save_as(),
+        Action::RightClick(Some(target("koš"))),
+        drag("obrázek", "koš"),
+    ]
+}
+
+#[test]
+fn keys_and_mouse_stay_out_of_closed_windows() {
+    let (tools, fake) = fake_tools("zkratky-zakazane");
+    for app in ["windowsterminal", "keepass", "luna"] {
+        *fake.1.lock().unwrap() = window(app, &["Obrázek", "Koš"]);
+        for action in all_four().into_iter().chain([Action::RightClick(None)]) {
+            assert_eq!(tools.rule(&action, false), Rule::Allow, "{app}");
+            let problem = tools.run(&action).unwrap_err().to_string();
+            let wanted = format!("v okně {app} kvůli bezpečnosti nic neovládám");
+            assert_eq!(problem, wanted, "{action:?}");
+        }
+    }
+    // Kurzor je v poli s heslem.
+    *fake.1.lock().unwrap() = window("word", &["Obrázek", "Koš", "1Password"]);
+    let password = Element {
+        kind: Kind::Field,
+        name: "Heslo".into(),
+        secret: true,
+        enabled: true,
+        ..Element::default()
+    };
+    *fake.3.lock().unwrap() = Some(password.clone());
+    for action in all_four() {
+        tools.rule(&action, false);
+        let problem = tools.run(&action).unwrap_err();
+        let told = &problem.downcast_ref::<Told>().unwrap().0;
+        assert_eq!(told, "Hesla a platební údaje vyplňte prosím sám.");
+    }
+    // Ani pole s heslem, ani správce hesel v liště se myší neotevírá.
+    *fake.3.lock().unwrap() = None;
+    fake.1.lock().unwrap().elements.push(password);
+    for name in ["heslo", "1Password"] {
+        for action in [
+            Action::RightClick(Some(target(name))),
+            drag("obrázek", name),
+            drag(name, "koš"),
+        ] {
+            tools.rule(&action, false);
+            assert!(tools.run(&action).is_err(), "{action:?}");
+        }
+    }
+    assert!(fake.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn keys_go_only_to_the_window_from_the_question() {
+    let (tools, fake) = fake_tools("zkratky-jine-okno");
+    let show = |app: &str| *fake.1.lock().unwrap() = window(app, &["Obrázek", "Koš"]);
+    for action in [save_as(), drag("obrázek", "koš")] {
+        // Bez otázky nic.
+        show("word");
+        *tools.view.lock().unwrap() = Some(window("word", &["Obrázek", "Koš"]));
+        assert!(tools.run(&action).is_err());
+        assert!(matches!(tools.rule(&action, false), Rule::Ask(_)));
+        show("excel");
+        let problem = tools.run(&action).unwrap_err().to_string();
+        assert_eq!(problem, "vepředu je mezitím jiné okno");
+        // Svolení tím padlo, i kdyby se okno vrátilo.
+        show("word");
+        assert!(tools.run(&action).is_err());
+    }
+    assert!(fake.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn hand_on_the_mouse_stops_a_drag() {
+    let (tools, fake) = fake_tools("zkratky-ruka");
+    let off = |s: &mut Settings| s.prevzeti_ovladani = false;
+    tools.db.store().change(off).unwrap();
+    *fake.1.lock().unwrap() = window("word", &["Obrázek", crate::hands::TOUCHED]);
+    let action = drag("obrázek", crate::hands::TOUCHED);
+    assert!(matches!(tools.rule(&action, false), Rule::Ask(_)));
+    let problem = tools.run(&action).unwrap_err().to_string();
+    assert_eq!(problem, "uživatel si vzal myš nebo klávesnici");
+    assert!(fake.0.lock().unwrap().is_empty());
+    // Další práce už zastavená není.
+    assert!(crate::hands::may_touch().is_ok());
+}
+
+/// Oba konce přetažení mohou být přeslechnuté.
+#[test]
+fn both_ends_of_a_drag_are_found_by_sound() {
+    let (tools, fake) = fake_tools("zkratky-preslech");
+    *fake.1.lock().unwrap() = window("word", &["Fotografie", "Dokumenty"]);
+    // První konec vybere uživatel, druhý pak Luna odhadne sama.
+    let heard = vec![drag("potografie", "tokumenti")];
+    let choice = *tools.settle(heard, Vec::new()).unwrap_err();
+    let (actions, guesses) = choice.pick(0);
+    let (actions, guesses) = tools.settle(actions, guesses).unwrap();
+    assert_eq!(actions, [drag("Fotografie", "Dokumenty")]);
+    let slots: Vec<usize> = guesses.iter().map(|(_, guess)| guess.slot).collect();
+    assert_eq!(slots, [0, 1]);
 }

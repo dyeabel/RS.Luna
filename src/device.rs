@@ -12,7 +12,7 @@ use crate::{
     screen::{Element, View},
     sight::{Frame, Picture, Shot},
     terminal,
-    tools::{MediaKey, PageKey, Place, Power, Screen, Tabs, Volume},
+    tools::{Chord, MediaKey, PageKey, Place, Power, Screen, Tabs, Volume},
     undo::Spot,
     watch::Download,
 };
@@ -94,6 +94,11 @@ pub trait Device: Send + Sync {
     /// Najede myší na místo v okně, ale neklikne.
     fn point(&self, window: isize, at: (i32, i32)) -> Result<()>;
     fn press_key(&self, key: PageKey) -> Result<()>;
+    fn chord(&self, chord: &Chord) -> Result<()>;
+    /// Bez prvku tam, kde je myš, jen když je nad oknem vepředu.
+    fn right_click(&self, target: Option<(&View, usize)>) -> Result<()>;
+    /// Přetáhne jeden prvek pohledu na druhý.
+    fn drag(&self, view: &View, from: usize, to: usize) -> Result<()>;
     /// Prvek, který stisk klávesy dostane.
     fn focused(&self) -> Result<Element>;
     /// Cesta k dokumentu podle slov v názvu.
@@ -501,6 +506,18 @@ mod win {
             crate::uia::not_own()?;
             crate::window::press(keys);
             Ok(())
+        }
+
+        fn chord(&self, chord: &Chord) -> Result<()> {
+            crate::uia::chord(chord)
+        }
+
+        fn right_click(&self, target: Option<(&View, usize)>) -> Result<()> {
+            crate::uia::right_click(target)
+        }
+
+        fn drag(&self, view: &View, from: usize, to: usize) -> Result<()> {
+            crate::uia::drag(view, from, to)
         }
 
         fn find_file(&self, name: &str) -> Result<String> {

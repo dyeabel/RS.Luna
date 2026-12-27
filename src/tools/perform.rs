@@ -1,7 +1,7 @@
 //! Provedení akcí.
 
 use super::*;
-use crate::{db::Entry, recollect, reminders::Reminder, tasks::Filter};
+use crate::{db::Entry, hands::Hands, recollect, reminders::Reminder, tasks::Filter};
 
 impl Tools {
     /// Co se hledaného týká podle smyslu. Bez modelu na hledání nic.
@@ -158,6 +158,13 @@ impl Tools {
             Action::PressKey(key) | Action::KeyForClaude(key) => {
                 format!("Klávesa v okně: {key:?}.")
             }
+            Action::Shortcut(shortcut) => format!("Stisknuta zkratka {}.", shortcut.chord()),
+            Action::Keys(chord) => format!("Stisknuta zkratka {chord}."),
+            Action::RightClick(Some(Target::Named(name))) => {
+                format!("Kliknuto pravým tlačítkem na „{name}“.")
+            }
+            Action::RightClick(_) => "Kliknuto pravým tlačítkem.".into(),
+            Action::Drag { .. } => "Přetažení myší v okně.".into(),
             Action::Tab(Tabs::List) => "Přečten seznam záložek.".into(),
             Action::Tab(_) | Action::TabForClaude(_) => "Přepnuta nebo změněna záložka.".into(),
             Action::ReadClipboard => "Claude dostal text ze schránky.".into(),
@@ -404,6 +411,47 @@ impl Tools {
             Action::PressKey(key) => {
                 self.check_window(&self.device.front_app()?, false)?;
                 self.device.press_key(*key)?;
+                "Hotovo.".into()
+            }
+            Action::Shortcut(shortcut) => {
+                self.check_hands()?;
+                self.device.chord(&shortcut.chord())?;
+                "Hotovo.".into()
+            }
+            Action::Keys(chord) => {
+                self.check_hands()?;
+                self.check_asked()?;
+                self.device.chord(chord)?;
+                "Hotovo.".into()
+            }
+            Action::RightClick(target) => {
+                self.check_hands()?;
+                let found = match target.as_ref().map(|t| self.element(t, false)).transpose() {
+                    Ok(found) => found,
+                    Err(problem) => return Ok(problem),
+                };
+                if let Some((view, index)) = &found {
+                    self.check_view(view, false)?;
+                    self.check_element(&view.elements[*index])?;
+                }
+                self.device
+                    .right_click(found.as_ref().map(|(view, index)| (view, *index)))?;
+                "Hotovo.".into()
+            }
+            Action::Drag { from, to } => {
+                self.check_hands()?;
+                let (view, from, to) = match self.ends(from, to) {
+                    Ok(ends) => ends,
+                    Err(problem) => return Ok(problem),
+                };
+                self.check_asked()?;
+                self.check_view(&view, false)?;
+                self.check_element(&view.elements[from])?;
+                self.check_element(&view.elements[to])?;
+                // Napůl přetažená věc by skončila jinde, ruka na myši proto platí vždycky.
+                let hands = Hands::watch(true);
+                hands.arm();
+                hands.during(|| self.device.drag(&view, from, to))?;
                 "Hotovo.".into()
             }
             Action::KeyForClaude(key) => {

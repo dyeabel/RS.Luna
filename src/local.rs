@@ -2,6 +2,7 @@
 
 pub mod agenda;
 mod planning;
+mod window;
 
 use std::sync::Arc;
 
@@ -640,6 +641,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     }
     if any(&["zruš vypnutí", "zruš vypínání", "zruš restart"]) {
         return Some(Local::Say("Žádné vypnutí neběží.".into()));
+    }
+    if let Some(action) = window::find(text) {
+        return Some(Local::Do(action));
     }
     // Dřív než kalendář, „zruš připomínku na schůzku“ by jinak vzal on.
     if crate::guard::split(text).is_none()
@@ -1676,6 +1680,8 @@ const PRESS: [&str; 9] = [
 pub fn click_target(text: &str) -> Option<String> {
     let name = after_verb(text, &PRESS, &CLICK_SKIP)?;
     let hard = [
+        // Levým tlačítkem by se kliklo jinam.
+        "pravim",
         "ctrl",
         "alt",
         "shift",

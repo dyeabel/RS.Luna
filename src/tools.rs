@@ -166,6 +166,79 @@ pub enum PageKey {
     Reload,
 }
 
+/// Zkratka, na kterou se Luna neptá. Co v okně změní, jde vzít zpátky.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Shortcut {
+    Save,
+    Copy,
+    Paste,
+    Cut,
+    SelectAll,
+    Find,
+    /// Zpět v okně, ne [`Action::Undo`].
+    Back,
+}
+
+impl Shortcut {
+    pub fn chord(self) -> Chord {
+        let key = match self {
+            Self::Save => 'S',
+            Self::Copy => 'C',
+            Self::Paste => 'V',
+            Self::Cut => 'X',
+            Self::SelectAll => 'A',
+            Self::Find => 'F',
+            Self::Back => 'Z',
+        };
+        Chord {
+            ctrl: true,
+            alt: false,
+            shift: false,
+            win: false,
+            key: Pressed::Char(key),
+        }
+    }
+}
+
+/// Klávesa i s těmi, které se při ní drží.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Chord {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
+    pub key: Pressed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Pressed {
+    /// Velké písmeno bez háčku nebo číslice.
+    Char(char),
+    /// F1 až F12.
+    F(u8),
+    Delete,
+}
+
+impl std::fmt::Display for Chord {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        for (held, name) in [
+            (self.ctrl, "Ctrl+"),
+            (self.alt, "Alt+"),
+            (self.shift, "Shift+"),
+            (self.win, "Win+"),
+        ] {
+            if held {
+                f.write_str(name)?;
+            }
+        }
+        match self.key {
+            Pressed::Char(key) => write!(f, "{key}"),
+            Pressed::F(number) => write!(f, "F{number}"),
+            Pressed::Delete => f.write_str("Delete"),
+        }
+    }
+}
+
 /// Co se záložkami prohlížeče.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Tabs {
@@ -253,6 +326,16 @@ pub enum Action {
         submit: bool,
     },
     PressKey(PageKey),
+    Shortcut(Shortcut),
+    /// Jiná klávesová zkratka, na tu se Luna vždycky zeptá.
+    Keys(Chord),
+    /// Pravé tlačítko, bez cíle tam, kde je myš.
+    RightClick(Option<Target>),
+    /// Přetažení myší v jednom okně.
+    Drag {
+        from: Target,
+        to: Target,
+    },
     /// Klávesa od Clauda. Smí jen do okna, které mu uživatel ukázal, a vrátí mu nový výpis.
     KeyForClaude(PageKey),
     /// Záložky prohlížeče.
@@ -387,6 +470,10 @@ impl Action {
                 | Self::Click(_)
                 | Self::Write { .. }
                 | Self::PressKey(_)
+                | Self::Shortcut(_)
+                | Self::Keys(_)
+                | Self::RightClick(_)
+                | Self::Drag { .. }
                 | Self::KeyForClaude(_)
                 | Self::Look
                 | Self::ClickAt { .. }
@@ -573,6 +660,8 @@ pub struct Tools {
     picture: Mutex<Option<Picture>>,
     /// Terminál z poslední otázky na svolení. Do jiného příkaz nejde.
     terminal: Mutex<Option<terminal::Place>>,
+    /// Okno z poslední otázky na zkratku nebo přetažení. Do jiného nejdou.
+    asked: Mutex<Option<(isize, String)>>,
     /// Smí Claude v povoleném okně klikat i na místa, u kterých program neví, co jsou?
     blind: Mutex<bool>,
     /// Otázka zavírané aplikace, kdy zazněla a jestli od té doby nepřišla jiná věta.
@@ -622,6 +711,7 @@ impl Tools {
             shot: Mutex::default(),
             picture: Mutex::default(),
             terminal: Mutex::default(),
+            asked: Mutex::default(),
             blind: Mutex::default(),
         })
     }
@@ -932,6 +1022,8 @@ impl Tools {
                 (Rule::Ask(_), Action::Tab(_) | Action::TabForClaude(_)) => {
                     Scope::of(action, None, untrusted)
                 }
+                // Na co se ptá pokaždé, to povolení k práci v okně nepokryje.
+                (_, Action::Keys(_) | Action::Drag { .. }) => Scope::default(),
                 (Rule::Ask(_), _) => match self.front_app() {
                     Ok(app) if screen::is_browser(&app) => {
                         let view = self.device.view(false).ok();

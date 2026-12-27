@@ -877,6 +877,7 @@ impl Windows {
             Action::Window { app: None, .. }
             | Action::Tab(_)
             | Action::PressKey(_)
+            | Action::Shortcut(_)
             | Action::ReadAloud
             | Action::Write { .. } => self.front.clone(),
             _ => None,

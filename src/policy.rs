@@ -18,7 +18,7 @@ use crate::{
     projects,
     screen::{self, Element, Kind, Part, Risk, View},
     shell,
-    tools::{Action, Power, Target, Volume},
+    tools::{Action, Chord, Power, Pressed, Target, Volume},
     tracking,
 };
 
@@ -155,6 +155,22 @@ pub fn judge_screen(action: &Action, e: &Element, page: &View) -> Rule {
         )),
         _ => Rule::Allow,
     }
+}
+
+/// Zkratka, kterou Luna nezná. Co v okně `app` udělá, se předem neví.
+pub fn judge_keys(chord: &Chord, app: &str) -> Rule {
+    let app = agenda::capital(app);
+    if chord.key == Pressed::Delete {
+        return Rule::Firm(format!(
+            "Pozor, {chord} v okně {app} může něco smazat natrvalo. Opravdu?"
+        ));
+    }
+    if chord.alt && chord.key == Pressed::F(4) {
+        return Rule::Firm(format!(
+            "Pozor, {chord} zavře okno {app} a neuložená práce se může ztratit. Opravdu?"
+        ));
+    }
+    Rule::Ask(format!("Mám stisknout {chord} v okně {app}?"))
 }
 
 /// Kliknutí podle snímku. `what` je, co na tom místě vidí Claude, `there` co tam hlásí okno.
@@ -353,6 +369,10 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::Click(_)
         | Action::Write { .. }
         | Action::PressKey(_)
+        | Action::Shortcut(_)
+        | Action::Keys(_)
+        | Action::RightClick(_)
+        | Action::Drag { .. }
         | Action::KeyForClaude(_)
         | Action::Tab(_)
         | Action::TabForClaude(_)

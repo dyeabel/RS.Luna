@@ -195,6 +195,14 @@ const ORDERS: &[&str] = &[
     "zaskrtni",
     "stiskni",
     "zmackni",
+    "uloz",
+    "kopiruj",
+    "zkopiruj",
+    "vloz",
+    "vijmi",
+    "oznac",
+    "viber",
+    "pretahni",
 ];
 
 /// Rozkazy, za kterými je text nebo hledaný výraz. Co následuje, k nim patří až do konce věty.
@@ -240,6 +248,12 @@ pub fn is_writing(text: &str) -> bool {
     words.first().is_some_and(|w| is_form_of(WRITING, w))
 }
 
+fn closes(part: &str) -> bool {
+    let words = crate::local::command_words(part);
+    let verb = words.first();
+    verb.is_some_and(|w| is_form_of(&["zavri", "ukonci", "vipni"], w))
+}
+
 /// „Zesil a přepni na další“ rozdělí na jednotlivé povely, může jich být i víc, než kolik
 /// jich Luna naráz udělá. Když si jistý není, vrátí `None`.
 pub fn split(text: &str) -> Option<Vec<String>> {
@@ -267,7 +281,10 @@ pub fn split(text: &str) -> Option<Vec<String>> {
             // „Odškrtni koupit chleba a zavolat Petrovi“ je jeden úkol.
             false => order && before.iter().any(|w| is_order(w)),
         };
-        if !begins || !(joint || words[at - 1].ends_with(',')) {
+        // „Zavři Word a ulož to“ říká, co s neuloženou prací.
+        let saves = is(next + usize::from(pronoun), |w| is_form_of(&["uloz"], w))
+            && closes(&words[start..at].join(" "));
+        if !begins || saves || !(joint || words[at - 1].ends_with(',')) {
             at += 1;
             continue;
         }
@@ -727,6 +744,30 @@ mod tests {
             "vygůgli na webu zavřít okno a otevři ho",
         ] {
             assert_eq!(split(text), None, "{text}");
+        }
+    }
+
+    /// Uložit při zavírání je odpověď na otázku, ne Ctrl+S v okně, které zbude vepředu.
+    #[test]
+    fn saving_belongs_to_the_closing() {
+        for text in [
+            "zavři vort a ulož to",
+            "zavři Word, ulož to",
+            "Luno, ukonči Word a pak ulož změny",
+            "zavřete Word a uložte to",
+            "vypni Word a to ulož",
+        ] {
+            assert_eq!(split(text), None, "{text}");
+        }
+        for (text, wanted) in [
+            (
+                "zavři Word a ulož to a ztlum zvuk",
+                ["zavři Word a ulož to", "ztlum zvuk"],
+            ),
+            ("otevři Chrome a vlož to", ["otevři Chrome", "vlož to"]),
+            ("klikni na Další a ulož to", ["klikni na Další", "ulož to"]),
+        ] {
+            assert_eq!(split(text).unwrap_or_default(), wanted, "{text}");
         }
     }
 

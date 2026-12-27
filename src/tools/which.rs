@@ -189,7 +189,15 @@ impl Action {
             | Self::Write {
                 field: Some(Target::Named(name)),
                 ..
-            } => vec![(Sort::Element, name)],
+            }
+            | Self::RightClick(Some(Target::Named(name))) => vec![(Sort::Element, name)],
+            Self::Drag { from, to } => [from, to]
+                .into_iter()
+                .filter_map(|end| match end {
+                    Target::Named(name) => Some((Sort::Element, name)),
+                    _ => None,
+                })
+                .collect(),
             Self::Tab(Tabs::Go(Which::Named(name)) | Tabs::Close(Some(Which::Named(name)))) => {
                 vec![(Sort::Tab, name)]
             }
@@ -254,7 +262,15 @@ impl Action {
 impl Tools {
     /// Najde, co uživatel jménem v akci myslel. Nic tím neprovede.
     pub fn resolve(&self, action: &Action) -> Resolved {
+        self.resolve_rest(action, &[])
+    }
+
+    /// Totéž bez jmen, o kterých už je rozhodnuto.
+    fn resolve_rest(&self, action: &Action, decided: &[usize]) -> Resolved {
         for (slot, (kind, heard)) in action.names().into_iter().enumerate() {
+            if decided.contains(&slot) {
+                continue;
+            }
             let resolved = self.resolve_name(action, slot, kind, &heard);
             if resolved != Resolved::Same {
                 return resolved;
@@ -474,30 +490,35 @@ impl Tools {
             let (before, action) = (&actions[..at], &actions[at]);
             // Vepředu je ještě okno, které táž věta teprve vymění.
             let moved = action.is_on_screen() && before.iter().any(changes_window);
-            if moved || guesses.iter().any(|(i, _)| *i == at) {
+            if moved {
                 continue;
             }
-            match self.resolve(action) {
-                Resolved::Same | Resolved::Nothing => {}
-                Resolved::Guessed { action, guess } => {
-                    actions[at] = action;
-                    guesses.push((at, guess));
-                }
-                Resolved::Which {
-                    slot,
-                    kind,
-                    heard,
-                    names,
-                } => {
-                    return Err(Box::new(Choice {
-                        actions,
-                        guesses,
-                        at,
+            // Přetažení má jména dvě.
+            loop {
+                let decided = guesses.iter().filter(|(i, _)| *i == at);
+                let decided: Vec<usize> = decided.map(|(_, guess)| guess.slot).collect();
+                match self.resolve_rest(&actions[at], &decided) {
+                    Resolved::Same | Resolved::Nothing => break,
+                    Resolved::Guessed { action, guess } => {
+                        actions[at] = action;
+                        guesses.push((at, guess));
+                    }
+                    Resolved::Which {
                         slot,
                         kind,
                         heard,
                         names,
-                    }));
+                    } => {
+                        return Err(Box::new(Choice {
+                            actions,
+                            guesses,
+                            at,
+                            slot,
+                            kind,
+                            heard,
+                            names,
+                        }));
+                    }
                 }
             }
         }

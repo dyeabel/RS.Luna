@@ -36,14 +36,16 @@ use windows_sys::{
         UI::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
             Input::KeyboardAndMouse::{
-                INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
-                KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_WHEEL,
-                MOUSEINPUT, SendInput, VK_BACK, VK_CONTROL, VK_RETURN, VK_SHIFT,
+                INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+                KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+                MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT,
+                SendInput, VK_BACK, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_F1, VK_LWIN, VK_MENU,
+                VK_RETURN, VK_SHIFT,
             },
             WindowsAndMessaging::{
-                EnumChildWindows, GA_ROOTOWNER, GetAncestor, GetClassNameW, GetForegroundWindow,
-                GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindow, PostMessageW,
-                SetCursorPos, WM_CHAR, WindowFromPoint,
+                EnumChildWindows, GA_ROOTOWNER, GetAncestor, GetClassNameW, GetCursorPos,
+                GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+                IsWindow, PostMessageW, SetCursorPos, WM_CHAR, WindowFromPoint,
             },
         },
     },
@@ -54,7 +56,7 @@ use crate::{
     clipboard::Selected,
     closing::Shown,
     screen::{Element, Kind, Part, View, is_browser, is_vault, names_page},
-    tools::{Tabs, Which},
+    tools::{Chord, Pressed, Tabs, Which},
 };
 
 /// Víc prvků mimo obrazovku se z obří stránky nečte. Co je vidět, se čte vždycky.
@@ -638,6 +640,11 @@ pub fn settled() -> Result<View> {
 
 fn send(inputs: &[INPUT]) -> Result<()> {
     crate::hands::may_touch()?;
+    send_always(inputs)
+}
+
+/// I když si uživatel vzal ovládání. Jen na puštění toho, co Luna sama drží.
+fn send_always(inputs: &[INPUT]) -> Result<()> {
     // SAFETY: pole je platné po dobu volání a velikost prvku odpovídá.
     let sent = unsafe {
         SendInput(
@@ -680,8 +687,8 @@ pub fn belongs(window: isize, (x, y): (i32, i32)) -> bool {
     }
 }
 
-/// Klikne na prvek z pohledu. Najde ho znovu, stránka se mezitím mohla změnit.
-pub fn click(view: &View, index: usize) -> Result<()> {
+/// Najde prvek z pohledu znovu, stránka se mezitím mohla změnit. Jeho okno dá dopředu.
+fn find_again(view: &View, index: usize) -> Result<Raw> {
     let wanted = view.elements.get(index).context("takový prvek tu není")?;
     ensure!(app_of(view.window)? == view.app, "okno se mezitím změnilo");
     if crate::window::bring(view.window as _)? {
@@ -703,11 +710,13 @@ pub fn click(view: &View, index: usize) -> Result<()> {
     };
     let (found, element) = alike.swap_remove(order);
     ensure!(found.enabled, "ten prvek teď nejde použít");
-    if found.part == Part::Frame && found.kind == Kind::Tab {
-        return pick(&element);
-    }
+    Ok((found, element))
+}
+
+/// Kam na prvek kliknout. Co je mimo obrazovku, na ni posune.
+fn point_of((found, element): &Raw) -> Result<(i32, i32)> {
     // SAFETY: běžná COM volání nad živým prvkem.
-    let at = unsafe {
+    unsafe {
         if !found.visible
             && let Ok(scroll) = element
                 .GetCurrentPatternAs::<IUIAutomationScrollItemPattern>(UIA_ScrollItemPatternId)
@@ -717,20 +726,138 @@ pub fn click(view: &View, index: usize) -> Result<()> {
         }
         let mut point = POINT::default();
         match element.GetClickablePoint(&mut point) {
-            Ok(ok) if ok.as_bool() => (point.x, point.y),
+            Ok(ok) if ok.as_bool() => Ok((point.x, point.y)),
             _ => {
                 let area = element.CurrentBoundingRectangle()?;
-                (
+                Ok((
                     i32::midpoint(area.left, area.right),
                     i32::midpoint(area.top, area.bottom),
-                )
+                ))
             }
         }
-    };
-    press_mouse(view.window, at, false)
+    }
 }
 
-fn press_mouse(window: isize, at: (i32, i32), double: bool) -> Result<()> {
+const LEFT: [u32; 2] = [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP];
+const RIGHT: [u32; 2] = [MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP];
+
+/// Klikne na prvek z pohledu.
+pub fn click(view: &View, index: usize) -> Result<()> {
+    let found = find_again(view, index)?;
+    if found.0.part == Part::Frame && found.0.kind == Kind::Tab {
+        return pick(&found.1);
+    }
+    press_mouse(view.window, point_of(&found)?, LEFT, false)
+}
+
+/// Klikne pravým tlačítkem na prvek z pohledu, nebo tam, kde je myš.
+pub fn right_click(target: Option<(&View, usize)>) -> Result<()> {
+    if let Some((view, index)) = target {
+        let at = point_of(&find_again(view, index)?)?;
+        return press_mouse(view.window, at, RIGHT, false);
+    }
+    automation()?;
+    let (window, _) = front()?;
+    let mut at = Point { x: 0, y: 0 };
+    // SAFETY: funkce jen vyplní předanou strukturu.
+    ensure!(unsafe { GetCursorPos(&mut at) } != 0, "nevidím, kde je myš");
+    ensure!(belongs(window, (at.x, at.y)), "myš je nad jiným oknem");
+    press_mouse(window, (at.x, at.y), RIGHT, false)
+}
+
+/// Přetáhne jeden prvek na druhý. Levé tlačítko pustí, ať to dopadne jakkoli.
+pub fn drag(view: &View, from: usize, to: usize) -> Result<()> {
+    const STEPS: i32 = 25;
+    let (from, to) = (find_again(view, from)?, find_again(view, to)?);
+    // Posunutím k jednomu by druhý odjel.
+    ensure!(
+        from.0.visible && to.0.visible,
+        "oba konce přetažení musí být na obrazovce vidět"
+    );
+    let (from, to) = (point_of(&from)?, point_of(&to)?);
+    for at in [from, to] {
+        ensure!(belongs(view.window, at), "to místo zakrývá jiné okno");
+    }
+    let go = |(x, y): (i32, i32), pause: u64| {
+        crate::hands::may_touch()?;
+        // SAFETY: jen posune kurzor.
+        ensure!(unsafe { SetCursorPos(x, y) } != 0, "myš nejde posunout");
+        sleep(Duration::from_millis(pause));
+        Ok(())
+    };
+    go(from, 80)?;
+    send(&[mouse(LEFT[0], 0)])?;
+    let moved = (1..=STEPS)
+        .try_for_each(|i| {
+            let part = |a: i32, b: i32| a + (b - a) * i / STEPS;
+            go((part(from.0, to.0), part(from.1, to.1)), 20)
+        })
+        // Cíl se na příjem musí stihnout připravit.
+        .and_then(|()| go(to, 200));
+    if moved.is_err() {
+        // Bez zrušení by se věc pustila tam, kde zrovna je myš, třeba do cizí složky.
+        let _ = send_always(&[key(VK_ESCAPE, 0), key(VK_ESCAPE, KEYEVENTF_KEYUP)]);
+        sleep(Duration::from_millis(50));
+    }
+    let released = send_always(&[mouse(LEFT[1], 0)]);
+    moved.and(released)
+}
+
+fn key(code: u16, flags: u32) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: code,
+                wScan: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// Klávesy zkratky v pořadí, jak se mačkají.
+fn codes(chord: &Chord) -> Vec<u16> {
+    let held = [
+        (chord.ctrl, VK_CONTROL),
+        (chord.alt, VK_MENU),
+        (chord.shift, VK_SHIFT),
+        (chord.win, VK_LWIN),
+    ];
+    let mut codes: Vec<u16> = held.iter().filter(|(on, _)| *on).map(|(_, k)| *k).collect();
+    codes.push(match chord.key {
+        // Písmena a číslice mají ve Windows stejná čísla jako v ASCII.
+        Pressed::Char(c) => c.to_ascii_uppercase() as u16,
+        Pressed::F(number) => VK_F1 + u16::from(number) - 1,
+        Pressed::Delete => VK_DELETE,
+    });
+    codes
+}
+
+/// Stiskne zkratku v okně vepředu a všechny klávesy zase pustí, i když se stisk nepovede.
+pub fn chord(chord: &Chord) -> Result<()> {
+    front()?;
+    not_own()?;
+    let codes = codes(chord);
+    // Bez toho by se Delete při drženém Shiftu bral jako tečka na číselné klávesnici.
+    let extra = |code: u16| {
+        if code == VK_DELETE {
+            KEYEVENTF_EXTENDEDKEY
+        } else {
+            0
+        }
+    };
+    let down: Vec<INPUT> = codes.iter().map(|c| key(*c, extra(*c))).collect();
+    let up = codes.iter().rev();
+    let up: Vec<INPUT> = up.map(|c| key(*c, extra(*c) | KEYEVENTF_KEYUP)).collect();
+    let pressed = send(&down);
+    let released = send_always(&up);
+    pressed.and(released)
+}
+
+fn press_mouse(window: isize, at: (i32, i32), button: [u32; 2], double: bool) -> Result<()> {
     ensure!(belongs(window, at), "to místo zakrývá jiné okno");
     crate::hands::may_touch()?;
     // SAFETY: jen posune kurzor.
@@ -738,7 +865,7 @@ fn press_mouse(window: isize, at: (i32, i32), double: bool) -> Result<()> {
     // Stránky reagují i na najetí myší, třeba rozbalením nabídky.
     sleep(Duration::from_millis(80));
     for _ in 0..=u8::from(double) {
-        send(&[mouse(MOUSEEVENTF_LEFTDOWN, 0), mouse(MOUSEEVENTF_LEFTUP, 0)])?;
+        send(&button.map(|flags| mouse(flags, 0)))?;
         sleep(Duration::from_millis(60));
     }
     Ok(())
@@ -763,7 +890,7 @@ pub fn click_at(window: isize, at: (i32, i32), double: bool) -> Result<()> {
     if crate::window::bring(window as _)? {
         sleep(Duration::from_millis(250));
     }
-    press_mouse(window, at, double)
+    press_mouse(window, at, LEFT, double)
 }
 
 /// Pojmenovaný prvek na místě obrazovky, i když klik zachytí až jeho popisek nebo ikona.
@@ -1132,6 +1259,39 @@ pub fn scroll(steps: i32) -> Result<()> {
 mod tests {
     use super::*;
     use crate::screen::Found;
+
+    /// Čísla kláves podle dokumentace Windows. Nic se nemačká.
+    #[test]
+    fn chord_holds_its_keys_first() {
+        let chord = |ctrl, alt, shift, win, key| Chord {
+            ctrl,
+            alt,
+            shift,
+            win,
+            key,
+        };
+        for (chord, wanted) in [
+            (
+                chord(true, false, true, false, Pressed::Char('S')),
+                &[0x11, 0x10, 0x53][..],
+            ),
+            (
+                chord(false, true, false, false, Pressed::F(4)),
+                &[0x12, 0x73],
+            ),
+            (
+                chord(false, false, false, true, Pressed::Char('1')),
+                &[0x5B, 0x31],
+            ),
+            (
+                chord(false, false, true, false, Pressed::Delete),
+                &[0x10, 0x2E],
+            ),
+            (chord(false, false, false, false, Pressed::F(12)), &[0x7B]),
+        ] {
+            assert_eq!(codes(&chord), wanted, "{chord}");
+        }
+    }
 
     #[test]
     #[ignore = "čte karty otevřeného prohlížeče, vypíše jen počty"]

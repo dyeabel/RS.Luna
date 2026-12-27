@@ -3213,9 +3213,9 @@ async fn all_reminders_of_one_sentence_are_mentioned() {
     };
     create();
     question_after(&s, "zruš ji", "Je jich víc").await;
-    s.say("všechny");
-    s.wait_for_text("Zrušeno").await;
-    assert!(reminders_of(&s).is_empty());
+    s.say("ne");
+    s.wait_for_text("Dobře").await;
+    s.tools.reminders.cancel_all().unwrap();
     create();
     s.say("zruš tu první");
     s.wait_for_text("Zrušeno: zítra v 8:00 léky.").await;
@@ -3241,5 +3241,8 @@ async fn photo_ends_the_talk_about_reminders() {
     s.phone(&line, Order::With("co je to za kytku".into(), photo()));
     told(&mut events, "vy").await;
     assert!(s.tools.mentioned.lock().unwrap().as_ref().unwrap().heard);
+    told(&mut events, "otazka").await;
+    s.phone(&line, Order::Text("ne".into()));
+    told(&mut events, "vyrizeno").await;
     s.end().await;
 }

@@ -275,7 +275,7 @@ impl Device for Fake {
         let (from, to) = (&view.elements[from].name, &view.elements[to].name);
         // Uživatel při tom sáhne na myš.
         if to == crate::hands::TOUCHED {
-            crate::hands::touch();
+            crate::hands::slide();
         }
         crate::hands::may_touch()?;
         self.log(format!("drag {from} na {to}"))

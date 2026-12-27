@@ -450,7 +450,7 @@ impl Tools {
                 self.check_element(&view.elements[to])?;
                 // Napůl přetažená věc by skončila jinde, ruka na myši proto platí vždycky.
                 let hands = Hands::watch(true);
-                hands.arm();
+                hands.arm_after_leaving();
                 hands.during(|| self.device.drag(&view, from, to))?;
                 "Hotovo.".into()
             }

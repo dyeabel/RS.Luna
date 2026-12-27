@@ -767,7 +767,6 @@ pub fn right_click(target: Option<(&View, usize)>) -> Result<()> {
 
 /// Přetáhne jeden prvek na druhý. Levé tlačítko pustí, ať to dopadne jakkoli.
 pub fn drag(view: &View, from: usize, to: usize) -> Result<()> {
-    const STEPS: i32 = 25;
     let (from, to) = (find_again(view, from)?, find_again(view, to)?);
     // Posunutím k jednomu by druhý odjel.
     ensure!(
@@ -778,28 +777,46 @@ pub fn drag(view: &View, from: usize, to: usize) -> Result<()> {
     for at in [from, to] {
         ensure!(belongs(view.window, at), "to místo zakrývá jiné okno");
     }
-    let go = |(x, y): (i32, i32), pause: u64| {
-        crate::hands::may_touch()?;
+    let place = |(x, y): (i32, i32)| {
         // SAFETY: jen posune kurzor.
         ensure!(unsafe { SetCursorPos(x, y) } != 0, "myš nejde posunout");
+        Ok(())
+    };
+    carry(from, to, place, send_always)
+}
+
+/// Samotné přetažení. `place` posune kurzor, `push` pošle vstup.
+fn carry(
+    from: (i32, i32),
+    to: (i32, i32),
+    place: impl Fn((i32, i32)) -> Result<()>,
+    push: impl Fn(&[INPUT]) -> Result<()>,
+) -> Result<()> {
+    const STEPS: i32 = 25;
+    let go = |at: (i32, i32), pause: u64| {
+        crate::hands::may_touch()?;
+        place(at)?;
         sleep(Duration::from_millis(pause));
         Ok(())
     };
     go(from, 80)?;
-    send(&[mouse(LEFT[0], 0)])?;
+    crate::hands::may_touch()?;
+    push(&[mouse(LEFT[0], 0)])?;
     let moved = (1..=STEPS)
         .try_for_each(|i| {
             let part = |a: i32, b: i32| a + (b - a) * i / STEPS;
             go((part(from.0, to.0), part(from.1, to.1)), 20)
         })
         // Cíl se na příjem musí stihnout připravit.
-        .and_then(|()| go(to, 200));
+        .and_then(|()| go(to, 200))
+        // Ruka mohla myší pohnout i při tom čekání, a drcnutí se jako ruka nepočítá.
+        .and_then(|()| go(to, 0));
     if moved.is_err() {
         // Bez zrušení by se věc pustila tam, kde zrovna je myš, třeba do cizí složky.
-        let _ = send_always(&[key(VK_ESCAPE, 0), key(VK_ESCAPE, KEYEVENTF_KEYUP)]);
+        let _ = push(&[key(VK_ESCAPE, 0), key(VK_ESCAPE, KEYEVENTF_KEYUP)]);
         sleep(Duration::from_millis(50));
     }
-    let released = send_always(&[mouse(LEFT[1], 0)]);
+    let released = push(&[mouse(LEFT[1], 0)]);
     moved.and(released)
 }
 
@@ -1259,6 +1276,52 @@ pub fn scroll(steps: i32) -> Result<()> {
 mod tests {
     use super::*;
     use crate::screen::Found;
+
+    /// Ruka na myši přetažení zruší dřív, než se tlačítko pustí. Myší se nehýbe.
+    #[test]
+    fn hand_cancels_a_drag_until_the_release() {
+        use std::cell::{Cell, RefCell};
+        // Uživatel pohne myší, když je kurzor po `touched`. posunutí.
+        let drag = |touched: usize| {
+            let (moves, sent) = (Cell::new(0), RefCell::new(Vec::new()));
+            let last = Cell::new((0, 0));
+            let place = |at| {
+                last.set(at);
+                moves.set(moves.get() + 1);
+                if moves.get() == touched {
+                    crate::hands::slide();
+                }
+                Ok(())
+            };
+            let push = |inputs: &[INPUT]| {
+                sent.borrow_mut().extend(inputs.iter().map(|i| {
+                    // SAFETY: platná je ta část, kterou určuje druh vstupu.
+                    unsafe {
+                        match i.r#type {
+                            INPUT_MOUSE => ("mouse", i.Anonymous.mi.dwFlags),
+                            _ => ("key", u32::from(i.Anonymous.ki.wVk)),
+                        }
+                    }
+                }));
+                Ok(())
+            };
+            let hands = crate::hands::Hands::watch(true);
+            hands.arm_after_leaving();
+            let done = hands.during(|| carry((0, 0), (250, 500), place, push));
+            (done.is_ok(), sent.into_inner(), last.get())
+        };
+        let (down, up) = (("mouse", 2), ("mouse", 4));
+        let escape = ("key", 0x1B);
+        assert_eq!(drag(0), (true, vec![down, up], (250, 500)));
+        // Než se věc chytí, není co rušit.
+        assert_eq!(drag(1), (false, vec![], (0, 0)));
+        // Uprostřed cesty a při posledním čekání nad cílem.
+        for touched in [10, 27] {
+            let (done, sent, _) = drag(touched);
+            assert!(!done, "{touched}");
+            assert_eq!(sent, [down, escape, escape, up], "{touched}");
+        }
+    }
 
     /// Čísla kláves podle dokumentace Windows. Nic se nemačká.
     #[test]

@@ -116,6 +116,12 @@ impl Hands {
             .get_or_insert_with(Instant::now);
     }
 
+    /// Nechá ruku z myši nejdřív odejít. Potom se počítá každý pohyb, i ten hned na začátku.
+    pub fn arm_after_leaving(&self) {
+        self.arm();
+        std::thread::sleep(LEAVING);
+    }
+
     /// Luna čeká na svolení a uživatel si může dělat, co chce.
     pub fn rest(&self) {
         let mut state = self.state.lock().unwrap();
@@ -241,6 +247,13 @@ pub const TOUCHED: &str = "Sáhnutí na myš";
 #[cfg(test)]
 pub fn touch() {
     HELD.with_borrow(|h| h.as_ref().unwrap().lock().unwrap().taken = true);
+}
+
+/// Uživatel myší jen pohne, bez stisku.
+#[cfg(test)]
+pub fn slide() {
+    let see = |s: &Shared| s.lock().unwrap().see(Touch::Move(ENOUGH), Instant::now());
+    HELD.with_borrow(|h| see(h.as_ref().unwrap()));
 }
 
 #[cfg(windows)]

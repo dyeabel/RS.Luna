@@ -84,13 +84,14 @@ fn is_time_unit(token: &str) -> bool {
 
 /// Končí věta tím, kam až stránku posunout? „Sjeď až dolů“ ano, „až nahoru přijde Petr“
 /// a „až po filmu“ jsou odklad.
-fn is_page_end(rest: &[&str]) -> bool {
-    matches!(
-        rest,
-        ["dolu" | "nahoru"]
-            | ["uplne", "dolu" | "nahoru"]
-            | ["na", "konec" | "spodek" | "zacatek" | "vrch", "stranki"]
-    )
+fn is_page_end(rest: &[String]) -> bool {
+    const PLACE: &[&str] = &[
+        "uplne", "uplni", "dolu", "nahoru", "na", "konec", "spodek", "zacatek", "vrch", "stranki",
+    ];
+    rest.iter().all(|w| PLACE.contains(&w.as_str()))
+        && rest
+            .last()
+            .is_some_and(|w| matches!(w.as_str(), "dolu" | "nahoru" | "stranki"))
 }
 
 /// Má větu dostat rovnou Claude?
@@ -123,8 +124,10 @@ pub fn is_risky(text: &str) -> bool {
         && words
             .iter()
             .any(|w| is_told(w) && !TIMER_VERBS.iter().any(|t| w.starts_with(t)));
-    let conditional = words.iter().enumerate().any(|(i, w)| match *w {
-        "az" => !is_page_end(&words[i + 1..]),
+    // Bez „prosím“ a „teď“ na konci, stejně jako v pravidlech posunu.
+    let bare = crate::local::command_words(text);
+    let conditional = bare.iter().enumerate().any(|(i, w)| match w.as_str() {
+        "az" => !is_page_end(&bare[i + 1..]),
         w => matches!(w, "kdiz" | "jestli" | "pokud"),
     });
     joined || delayed || (conditional && words.iter().any(|w| is_told(w)))
@@ -681,6 +684,14 @@ mod tests {
                 &["jdi až úplně nahoru", "ztlum zvuk"],
             ),
             (
+                "sjeď až úplně na konec stránky a ztlum zvuk",
+                &["sjeď až úplně na konec stránky", "ztlum zvuk"],
+            ),
+            (
+                "sjeď až dolů prosím a ztlum zvuk",
+                &["sjeď až dolů prosím", "ztlum zvuk"],
+            ),
+            (
                 "Otevřete Word, klikněte na Další a přečtěte stránku",
                 &["Otevřete Word", "klikněte na Další", "přečtěte stránku"],
             ),
@@ -768,6 +779,8 @@ mod tests {
             "až to dohraje, zamkni počítač",
             "zamkni počítač až po filmu",
             "zamkni počítač, až nahoru přijde Petr",
+            "zamkni počítač až na konec filmu",
+            "vypni zvuk až na konec, prosím",
             "až to dohraje, sjeď až dolů",
         ] {
             assert!(is_risky(text), "{text}");
@@ -791,6 +804,8 @@ mod tests {
             "tahle písnička se mi nelíbí dej jinou",
             "sjeď až dolů",
             "posuň až nahoru",
+            "sjeď až dolů na konec stránky",
+            "sjeď až na úplný konec stránky, prosím",
         ] {
             assert!(!is_risky(text), "{text}");
         }

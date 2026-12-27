@@ -1778,6 +1778,11 @@ async fn window_step_next_to_another_command() {
             "jdi až na konec stránky a ztlum zvuk",
             &["key Bottom", "volume Mute"],
         ),
+        (
+            "az-uplne-na-konec",
+            "sjeď až úplně na konec stránky prosím a ztlum zvuk",
+            &["key Bottom", "volume Mute"],
+        ),
     ] {
         let s = start(name);
         *s.fake.1.lock().unwrap() = chrome_page(&["Další", "Košík"]);

@@ -264,6 +264,7 @@ fn moved(w: &Words, now: Now, calendar: impl FnOnce() -> Option<Local>) -> Optio
         let word = w.plain[i].clone();
         wording::is_small(&word)
             || wording::is_repeating(&word)
+            || kind == Kind::Task && word == "termin"
             || wording::Selection::read(&[word], now).names.is_empty()
     };
     if !(1..at).all(selects) {

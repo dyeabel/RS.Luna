@@ -5057,6 +5057,7 @@ pub(crate) mod tests {
             "odlož úkol účetní na pátek",
             "odlož úkol účetní o týden",
             "odlož úkol mléko na zítra",
+            "odlož termín úkolu účetní na pátek",
         ] {
             assert!(
                 matches!(done(said), Action::EditTask { .. }),

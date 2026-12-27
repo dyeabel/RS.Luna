@@ -1066,7 +1066,11 @@ fn timer(text: &str, rest: &str, now: Now) -> Option<Local> {
     let words: Vec<&str> = rest.split_whitespace().collect();
     let plain: Vec<String> = words.iter().map(|w| normalize(w).concat()).collect();
     let leads = |i: usize| ["na", "za"].contains(&plain[i].as_str());
-    (0..words.len()).find_map(|at| {
+    let counts = |w: &&str| when::number(&normalize(w)).is_some() || crate::guard::is_duration(w);
+    // Doba začíná hned, nebo za „na“. Před ní smí být jen název: z „dvě a půl hodiny“
+    // by jinak zbylo půl hodiny a z „pět a na deset minut“ jen deset.
+    let starts = |at: &usize| *at == 0 || leads(*at) && !words[..*at].iter().any(counts);
+    (0..words.len()).filter(starts).find_map(|at| {
         let from = at + usize::from(leads(at));
         let length = format!("za {}", words.get(from..)?.join(" "));
         let found = when::details(&length, now, false);
@@ -3928,6 +3932,11 @@ mod tests {
             ("dej mi timer na deset minut na vajíčka", 600, "vajíčka"),
             ("nastav časovač na vajíčka na deset minut", 600, "vajíčka"),
             ("nastav minutku na hodinu a půl", 5400, ""),
+            (
+                "nastav časovač na vajíčka a maso na deset minut",
+                600,
+                "vajíčka a maso",
+            ),
         ] {
             let label = label.into();
             let wanted = Some(Local::Do(Action::Timer { seconds, label }));
@@ -3939,6 +3948,16 @@ mod tests {
             "nastav časovač na hodinu a čtvrt",
             "nastav časovač v telefonu na deset minut",
             "nastav časovače na pět a deset minut",
+            "nastav časovač na 5 minut a na 10 minut",
+            "nastav časovač na pět a na deset minut",
+            // Čas přečtený až od prostředka je jiný, než zazněl.
+            "nastav časovač na dvě a půl hodiny",
+            "nastav časovač na 2 a půl hodiny",
+            "nastav minutku na pět a půl minuty",
+            "dej mi timer na tři a půl hodiny na maso",
+            "nastav časovač na 1,5 hodiny",
+            "nastav časovač na půl druhé hodiny",
+            "nastav časovač na sto dvacet minut",
         ] {
             assert_eq!(find(text, &tools), None, "{text}");
         }

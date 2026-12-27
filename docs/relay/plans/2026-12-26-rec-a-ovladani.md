@@ -31,6 +31,12 @@
 - Uživatel mívá spuštěnou vlastní Lunu: nezastavovat ji, sestavovat jen s `--target-dir E:/Jarvis/target`. Ukončovat jen programy, které agent sám spustil. Nenahrávat mikrofon, nečíst přihlašovací údaje, neměnit `data/nastaveni.toml`.
 - Na konci každého úkolu projde `cargo clippy --all-targets --target-dir E:/Jarvis/target` bez varování a `cargo fmt --check` bez výstupu.
 - Zprávy commitů česky, bez zmínky o AI. Po každém úkolu přibude řádek do „Deníku“ na konci `.local/PROGRESS.md` (soubor je mimo git).
+- Část 4 mění i aplikaci v telefonu (`android/`, balíček `io.github.dyeabel.jarvis`, minSdk 30, targetSdk 36, Kotlin). Ani tam nepřibude závislost. Zkoušky v JVM nemají `org.json` ani třídy Androidu, takže zkoušené funkce berou jen čísla, texty a seznamy. Lint má varování jako chyby.
+- Žádný úkol aplikaci nepodepisuje, nevydává, nic nenahrává a nesahá na běžící Lunu uživatele. `android/podepis.ps1` se nespouští.
+- Kotlin se sestavuje příkazem `powershell -NoProfile -File Z:/RS.Jarvis/.local/telefon/sestav.ps1 -Ukoly "testDebugUnitTest lintDebug assembleDebug"`, výstup vždy do souboru, ne do roury. Poslední sestavení v Task 22 a Task 23 má navíc `assembleRelease` a proměnnou prostředí `LUNA_ZMENSIT=1`, takže se přeloží i zmenšená ostrá verze (nepodepsaná) a do emulátoru jde zmenšená ladicí; zmenšený kód už jednou padal tam, kde ladicí ne. Skript končí kódem 0 i po chybě, úspěch je jen poslední řádek `konec 0`; ten patří do zprávy o úkolu. Pak se ukončí jen procesy java, jejichž `~/.gradle/daemon/*/daemon-PID.out.log` obsahuje `currentDir=Z:\RS.Jarvis`.
+- `cargo`, gradle a emulátor nikdy neběží současně. `android/zkouska/zkouska.py` se smí pustit jen proti emulátoru, který si agent sám spustil (AVD `jarvis`, port 5580, postup v `.local/PROGRESS.md` na řádcích 166–168), a jen po skončení gradle. Když emulátor nejde spustit, úkol tím nekončí, do zprávy se napíše, že zkouška neběžela.
+- Dosavadní zkoušky projdou beze změny očekávání i v části 4. Jediná nová výjimka je `same_names_are_not_offered` v `src/tools/which.rs` (Task 21).
+- Nové nastavení v počítači není. Přepínač z Task 23 je jen v telefonu (`Volby`).
 
 ## Review Focus
 
@@ -39,6 +45,11 @@
 3. Luna se zeptá „Myslel jste X?“ u počítače a „ano“ přijde z telefonu: nic se neprovede. Zkouška `name_question_stays_where_it_was_asked` (Task 5).
 4. Během diktování jsou vidět čísla a zazní „sedm“: klikne se, nenapíše se to. Po zmizení štítků se „sedm“ zase píše. Zkouška `number_wins_over_dictation_only_while_shown` (Task 9).
 5. Soubor se mezi otázkou a „ano“ přesune nebo na cíli vznikne jiný: nic se nepřepíše a Luna to řekne. Zkouška `file_changed_before_the_answer` (Task 12).
+6. „Zruš připomínku v osm“ a připomínka je ve 20:00, nebo jsou v 8:00 i ve 20:00: jediná se zruší, u dvou se Luna zeptá a neruší nic. Zkouška `hour_without_part_of_day_fits_both_halves` (Task 21).
+7. Připomínka mezi otázkou „Kterou mám zrušit?“ a odpovědí zazní nebo se posune na další den: nezruší se jiná místo ní. Zkouška `reminder_gone_before_the_answer` (Task 21).
+8. „Zruš tu druhou“ až po jiné větě nebo za tři minuty: nezruší nic, ani když tu větu vyřídil telefon nebo přechod jinam. Zkouška `listed_reminders_are_forgotten_after_one_sentence` (Task 21).
+9. Telefon budík nepotvrdí, potvrdí ho pozdě, nebo ohlásí chybu: Luna nikdy neřekne, že je nastavený. Zkouška `phone_alarm_is_claimed_only_after_the_phone_did_it` (Task 22).
+10. Uživatel odejde z aplikace a hned se vrátí: žádná zpráva se neukáže dvakrát. Připomínka na pozadí zazní jednou, i když ji nejdřív ohlásí budík telefonu a zpráva od počítače přijde až po něm. Zkoušky `zpravaSeUkazeJednou` a `pripominkaZazniJednou` (Task 23).
 
 ## Dependencies
 
@@ -48,6 +59,9 @@
 - Task 9 ← Task 1 (uses `when::number`), Task 3 (uses `guard::ORDERS`, `fits_after`), Task 6 (uses `tuning::LONG`), Task 7 (uses `Action::RightClick`, `Action::Drag`), Task 8 (uses `numbers::pick`, `hud::show_numbers`)
 - Task 10 ← Task 1 (uses `when::number`), Task 3 (uses `Told`, `guard::ORDERS`, `Fake.8`), Task 4 (uses `similar::near`), Task 5 (uses `similar::Kind`, `Tools::resolve`)
 - Task 12 ← Task 3 (uses `Told`, `guard::ORDERS`), Task 4 (uses `similar::near`, `Learned::name_for`), Task 5 (uses `Tools::resolve`), Task 10 (uses `Fake.9`, za kterým vznikne `Fake.10`), Task 11 (uses `files::*`)
+- Task 21 ← Task 1 (uses `when::details`, `Repeat::Dny`), Task 5 (uses `Choice`, `Candidate`, `Tools::resolve`, `Answer`)
+- Task 22 ← Task 1 (uses `when::find`, `Repeat::Dny`), Task 21 (uses `cancel_reminder`, `Reminders::matching` pro „zruš budík“, které bez slova „telefon“ dál patří připomínkám)
+- Task 23 ← Task 22 (uses `Line::order`, `Opened`, trasa `/otevreno`, `Otevirani.proved`)
 
 ## Coverage
 
@@ -106,6 +120,41 @@ Povinnosti
 39. `docs/pouzivani.md`, `docs/obrazovka-a-terminal.md`, `docs/bezpecnost.md` → v úkolu, jehož chování popisují
 40. Každá věta z tabulek má zkoušku, i ta se starým chováním → Task 2, Task 7, Task 9, Task 10, Task 12
 41. Zkoušky, clippy, fmt a měření nevyjdou hůř, měří se všechny sady `mereni/povely*.tsv` včetně `povely-prosinec.tsv` (28/28) → každý úkol, měření Task 6, Task 9, Task 12
+Část 4
+
+A. Zrušení připomínky
+
+42. A1 slovesa, zdvořilá a ukazovací slova, den mezi slovesem a „připomínku“, „zruš budík (na sedm)“ → Task 21
+43. A2 čas vybírá podle času, ostatní slova podle textu → Task 21
+44. A3 jediná shoda hned, s časem, opakovaná celá → Task 21
+45. A4 otázka s nejvýš čtyřmi a všechny druhy odpovědí → Task 21
+46. A5 „zruš ji“, „zruš tu druhou“, „zruš tu zítřejší“ hned po výčtu nebo založení → Task 21
+47. A6 žádná shoda a nejvýš čtyři nejbližší → Task 21
+48. A7 návrat, „zruš všechny“, nástroj Clauda se stejným hledáním → Task 21
+49. A8 plán v telefonu hned, odložená se stejným textem → Task 21, na pozadí Task 23
+50. A9 první padající zkoušky → Task 21
+
+B. Budík, časovač a stopky
+
+51. B1 budík v hodinách telefonu, nejbližší výskyt nebo dny v týdnu, vzdálenější den jako připomínka → Task 22
+52. B2 časovač v telefonu, jen když je telefon řečený → Task 22
+53. B3 „zruš/ukaž budíky v telefonu“ otevře seznam budíků → Task 22
+54. B4 stopky Luny, jedny, přes restart → Task 22
+55. B5 bez potvrzení z telefonu se nic netvrdí, starší aplikace, chyba zazní → Task 22
+56. B6 anonymní režim a záznam → Task 22
+57. B7 bez vydání, emulátor ne souběžně s gradle → Global Constraints části 4, Task 22
+
+C. Telefon na pozadí
+
+58. C1 přepínač, výchozí vypnuto, vysvětlení → Task 23
+59. C2 služba v popředí, trvalé oznámení, „Vypnout“, vlastní kanál → Task 23
+60. C3 odpověď, oznámení a otázka jako oznámení, soukromí na zamčené obrazovce, připomínka jednou → Task 23
+61. C4 přání na pozadí jako oznámení na 10 minut, Luna netvrdí, že je hotovo → Task 23
+62. C5 jedno spojení na jednom místě, čekání na síť, prodleva → Task 23
+63. C6 mikrofon na pozadí ne → Task 23
+64. C7 typ `connectedDevice`, oprávnění, rozjezd po restartu a aktualizaci, selhání neshodí aplikaci → Task 23
+65. C8 odpojení službu ukončí, výjimka ze spoření jen odkazem → Task 23
+66. C9 zkoušky v JVM, část `pozadi`, dokumentace → Task 23
 
 ## KNOWN-ISSUES
 
@@ -129,6 +178,23 @@ Povinnosti
 - Riziko: otázka „Myslel jste X?“ předběhne místní model, který dnes některá jména pozná podle smyslu. Hranici hlídá zkouška v Task 4 a měření v Task 6.
 - Všechny úkoly mají přes 40 řádků: seznam souborů, mapa kódu a věty z návrhu zaberou většinu. Rozdělit by je šlo jen kvůli délce, ve stejných souborech.
 - Plán má přes 800 řádků, víc než dvojnásobek návrhu (357). Kód v něm není, jen podpisy, názvy zkoušek a očekávané hodnoty.
+- Android neřekne, jestli budík v Hodinách opravdu vznikl, jen že si přání nějaká aplikace převzala. „Budík v telefonu je nastavený“ znamená právě tohle.
+- Přerušená věta (uživatel promluví během čekání na telefon) může nechat budík nastavený, aniž to Luna řekne.
+- Dva povely v jedné větě s budíkem v telefonu („nastav v telefonu budík na sedm a ztlum zvuk“) se neprovedou jako dva. Věta jde dál jako dnes.
+- „Zruš časovač v telefonu“ Luna neumí, řekne to a poradí časovač zrušit v Hodinách.
+- Budík založený s vlastním textem („nastav budík na sedm vstávat“) „zruš budík“ nenajde, protože se neukládá, že šlo o budík. Luna přitom vyjmenuje, co má.
+- Odložená připomínka v telefonu zmizí, jen když se v plánu zruší poslední budoucí se stejným textem. Jednorázovou, kterou už počítač nezná, jde zrušit jen v telefonu.
+- V anonymním režimu se plán do telefonu neposílá (dnešní chování), zrušená připomínka v něm tedy zůstane do jeho konce.
+- V hlubokém spánku telefonu mohou zprávy na pozadí přijít se zpožděním, dokud uživatel aplikaci nevyjme ze spoření baterie.
+- Nová aplikace na pozadí se starším počítačem: ten o pozadí neví a dál řekne „Otevírám to v telefonu.“, i když v telefonu čeká jen oznámení. Zmizí to s aktualizací Luny v počítači.
+- Čekající přání drží jen paměť aplikace. Když ji systém mezitím ukončí, ťuknutí řekne, že přání už neplatí, a uživatel ho musí říct znovu.
+- Obchod Play chce u služby v popředí typu `connectedDevice` vysvětlení v Play Console a může kvůli ní vydání zdržet. Stav po Task 22 jde vydat bez ní.
+- Chování skutečných hodin (Google, Samsung) a výdrž baterie nikdo neověřil, zkusí se až na telefonu uživatele.
+- Zkoušky v Kotlinu nejsou ve `Verify`: skript pro sestavení končí vždy kódem 0, je mimo git a démon gradle drží rouru otevřenou. Pouští se jako samostatný krok a výsledek jde do zprávy.
+- Mapa kódu platí k 38bead0. Po úkolech 7–12 se řádky posunou, hlavně v `src/local.rs`, `src/tools.rs` a `src/assistant/hear.rs`.
+- Při psaní části 4 ani při zapracování kontroly neběžely zkoušky, clippy, gradle, `plan-check` ani emulátor.
+- Úkoly 21, 22 a 23 mají přes 40 řádků, většinu zabere seznam souborů, mapa a věty ze zadání.
+- Část 4 má víc než dvojnásobek řádků návrhu (85). Kód v ní není.
 
 ---
 
@@ -921,3 +987,341 @@ Vzhled z návrhu: tmavý zaoblený štítek se světlým číslem v barvách bub
 - [ ] **Step 9: Spusť celé zkoušky** `cargo test --target-dir E:/Jarvis/target`, clippy a fmt – vše bez chyby, zkoušek je víc než 564 a vynechaných 44 plus nové `#[ignore]`.
 - [ ] **Step 10: Závěrečné měření.** `sh .local/klid.sh`, `sh .local/mer.sh` → povely aspoň 80/80, kontrola 38/39, nove 52/55; pak v `sh` z kořene repozitáře `. .local/env.sh; LUNA_DATA=$S/data LUNA_VETY=mereni/povely-prosinec.tsv cargo test --lib speech_is_understood -- --ignored --nocapture` → „CELKEM napsané 28/28“; `python mereni/kroky.py` s programem a kopií dat z `.local/env.sh` nevyjde hůř než před částí 1. Do `.local/PROGRESS.md` zapiš výsledek a seznam, co zkusí uživatel: jas, zvuk, Bluetooth, klávesy, přetažení, čísla v živém okně, doladění hlasem.
 - [ ] **Step 11: Commit** `Přejmenování, přesun a koš hlasem`
+
+## Part 4: Připomínky a telefon
+
+### Task 21: Zrušení připomínky podle času, textu a výběru
+
+**Files:**
+- Modify: `src/reminders.rs`
+- Modify: `src/when.rs`
+- Modify: `src/local.rs`
+- Modify: `src/tools.rs`
+- Modify: `src/tools/perform.rs`
+- Modify: `src/tools/which.rs`
+- Modify: `src/assistant.rs`
+- Modify: `src/assistant/hear.rs`
+- Modify: `src/assistant/handover.rs`
+- Modify: `src/assistant/choice.rs`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Upozorneni.kt`
+- Modify: `docs/pouzivani.md`
+- Modify: `docs/telefon.md`
+- Test: `src/reminders.rs`
+- Test: `src/when.rs`
+- Test: `src/local.rs`
+- Test: `src/tools/which.rs`
+- Test: `src/assistant/choice.rs`
+- Test: `src/assistant/tests.rs`
+- Test: `android/app/src/test/java/io/github/dyeabel/jarvis/PozvankaTest.kt`
+
+**Interfaces:**
+- Consumes: `when::details(text: &str, now: Now, alarm: bool) -> Details { found, day: Option<i64>, timed, rest }`, `when::next`, `when::describe`; `Candidate { label, value, place }`, `Choice { actions, guesses, at, slot, kind, heard, names }`, `Resolved::Which`, `answer(text, &[Candidate]) -> Answer` (Task 5)
+- Produces: `Details` má navíc `clock: Option<(u32, u32)>` (hodina a minuta, jak zazněly, před přepočtem na odpoledne) a `part: Option<Part>`, `Part` je `pub` a `PartialEq`; `Reminder::id(&self) -> String` = `"{kdy} {text}"`; `reminders::is_id(text: &str) -> bool` (prvních 19 znaků projde `Now::parse`); `Reminders::matching(&self, query: &str, now: Now) -> Vec<Reminder>` (podle času, stejné `id` jednou); `Reminders::narrow(&self, text: &str, ids: &[String], now: Now) -> Vec<usize>`; `Reminders::label(&self, id: &str, now: Now) -> Option<String>` = „{kdy slovy} {text}“; `Choice::offered(&self) -> &[Candidate]` (u připomínek první čtyři, jinak všechny); `Choice::pick_all(self) -> (Vec<Action>, Vec<(usize, Guess)>)`, stejný tvar jako `pick`; `Answer::All`; `answer_reminder(text: &str, names: &[Candidate], fits: &[usize]) -> Answer`; `Mentioned { ids: Vec<String>, at: Instant, heard: bool }`, `Tools.mentioned: Mutex<Option<Mentioned>>` (`ids` v pořadí, jak zazněla) a `Tools::next_sentence(&self)`. `Action::CancelReminder(String)` a `Reminders::cancel(&self, query: &str, now: Now) -> Result<String>` mají stejný tvar jako dnes.
+
+**Risk:** data
+**Layer:** pripominky
+**Verify:** ["cargo","test","--lib","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/when.rs:details`, `src/assistant/choice.rs:answer`, `src/tools/which.rs:Choice`
+**Map:**
+- `src/reminders.rs:25-74` – `Reminder` (`kdy` je „2026-12-24 08:00:00“), `at`, `when(now)` už u opakované říká „každý den v 8:00“, `homecoming` pro připomínky po příchodu domů
+- `src/reminders.rs:219-256` – `upcoming` a `on`: vzor, jak projít výskyty opakované připomínky přes `when::next`
+- `src/reminders.rs:272-340` – `spoken` vyjmenuje prvních pět; `cancel`: dnešní pravidlo pro slova (`word_similarity` nebo stejné první čtyři znaky) a dnešní znění
+- `src/reminders.rs:462-637` – `request`; prázdný budík dostane text „budíček“ (588–590), „zruš budík…“ dnes vrací `None`
+- `src/reminders.rs:896-933` – dosavadní zkoušky rušení, zůstávají
+- `src/when.rs:313-360` – `find` a `Details`; `timed` nerozliší hodinu od části dne
+- `src/when.rs:620-664` – slova dnů (přídavná jména mezi nimi nejsou), část dne, hodina a místo, kde se zapisuje `s.day` a `s.timed`
+- `src/when.rs:670-760` – výsledek: „dnes v osm“ v deset dopoledne je `Found::Past`, protože den je řečený
+- `src/when.rs:763-849` – `Part`, `part_of_day` a `clock`: „na 8“ je čas jen s `alarm = true`, „8:05“ jen v původním zápisu
+- `src/local.rs:423-438` – „zruš všechny připomínky“, stojí dřív a zůstává
+- `src/local.rs:617-678` – `SpeakReminders`, kalendář a `reminders::request`
+- `src/local.rs:843-957` – konec `find`, `kept_words` (slovo a pořadí v původní větě), `after_verb`, dnešní `cancel_reminder`
+- `src/local/agenda.rs:279-291` – kalendář bere „zruš/smaž/odeber X“, jen když X v kalendáři je nebo padne slovo kalendář či schůzka
+- `src/tools/which.rs:66-128` – `Choice::question`, `pick` (vybrané jméno zapíše jako odhad, a `act_on` se pak ptá podruhé), `is_slip`
+- `src/tools/which.rs:227-310` – `resolve_name`: prázdné jméno a samé stejné názvy dnes vrací `Same`; výběr podle zvuku nabízí texty, ne `id`
+- `src/tools/which.rs:394-441` – `guess_rule` a `settle`: `guesses` ukazují na akce pořadím
+- `src/tools/which.rs:653-674` – `same_names_are_not_offered`, výjimka z dosavadních zkoušek
+- `src/assistant/choice.rs:21-123` – `answer` („jedna“ je „první“, zná jen první dvě), `ask_which`, `chosen`, `choose`
+- `src/assistant/hear.rs:47-173` – `hear`: mnoho vět skončí dřív, než dojde na `local::find` (výběr, souhlas, odpověď oknu, telefon, práce)
+- `src/assistant/hear.rs:398-432` – `think_ahead` volá `local::find` také, jen čte
+- `src/assistant/hear.rs:634-660` – `act_on`: odhadnutou akci pozná podle pořadí v `guesses`
+- `src/assistant/handover.rs:88-96` – `moves_talk` vyřídí větu bez `hear`
+- `src/assistant.rs:614-632` – `switch_to`; `forget_conversation` od řádku 1020
+- `src/tools/perform.rs:486-493` – `Remind`
+- `src/tools/perform.rs:616-622` – čtení a rušení připomínek
+- `src/tools/calls.rs:603-606` – nástroj Clauda volá totéž `CancelReminder`, nemění se
+- `src/assistant/tests.rs:1319-1336` – vzor zkoušky celé věty s připomínkami
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Upozorneni.kt:47-56` – `novyPlan`, čistá funkce; dnes odloženou nechá vždy
+- `android/app/src/test/java/io/github/dyeabel/jarvis/PozvankaTest.kt:57-77` – její zkoušky
+**Reach:** nástroj Clauda `cancel_reminder`, `Sort::Reminder` v otázce „Myslel jste X?“, `think_ahead`, návrat (`undo`), plán v telefonu, dělení vět přes `guard::split`
+**Not doing:** zrušení jednoho dne z opakované; „zruš to“ po založení (dnes to řeší model podle rozhovoru); nová zpráva pro telefon; popis nástroje v `calls.rs`
+
+**Steps:**
+- seznam připomínek a slova → zkoušky `details`, `matching` a `cancel` → červené → `when.rs`, `reminders.rs`
+- věty → zkoušky pravidla → červené → `local.rs`
+- víc shod → zkoušky výběru a celých vět → červené → `which.rs`, `choice.rs`, `hear.rs`
+- plán telefonu → zkouška v JVM → `novyPlan`, dokumentace, commit
+
+- [ ] **Step 1: Padající zkoušky v `when.rs` a `reminders.rs`** (čas zkoušek je středa 23. 12. 2026 10:00):
+  - `details_keep_the_spoken_time` (`when.rs`): „v osm“ → `clock` 8:00 bez `part`; „v osm ráno“ → obojí; „ráno“ → jen `part`; „dnes v osm“ → `found` je dál `Past`, ale `day` je dnešek a `clock` 8:00.
+  - `reminder_is_found_by_its_time`: „zítra v 8:00 zavolat mámě“, „zítra v 10:00 zubař“, „v pátek v 9:00 zubař“. Dotazy „zitra“ → první dvě, „zitra v osm“ → první, „zavolat mame na zitra v osm“ → první, „zitrejsi“ → první dvě, „zubare v patek“ → třetí, „patecni“ → třetí, „zubar“ → druhá a třetí, „v jedenact“ → nic, „8:00“ → první.
+  - `hour_without_part_of_day_fits_both_halves`: jediná ve 20:00 a „v osm“ → najde se; v 8:00 i ve 20:00 a „v osm“ → obě, „v osm vecer“ → jen večerní, „v osm rano“ → jen ranní, „vecer“ → všechny od 17:00, „rano“ → všechny před 10:00.
+  - `passed_hour_today_still_finds_the_reminder`: dnes ve 20:00 a dotaz „dnesni v osm“ v 10:00 → najde se; dnes v 17:00 a „dnes odpoledne“ v 16:00 → najde se; dnes ve 21:00 a „dnes vecer“ ve 20:00 → najde se.
+  - `whole_repeated_reminder_is_cancelled`: denní v 8:00 „vzít léky“, „na zitra“ → „Zrušeno: každý den v 8:00 vzít léky.“ a seznam je prázdný.
+  - `alarm_is_cancelled_by_name`: budíček v 7:00 a připomínka v 19:00: „budik“ → jen budíček, „budik na sedm“ → jen budíček, „budik na osm“ → nic; budíček v 19:00 se na „budik na sedm“ nenajde (u budíku hodina platí přesně).
+  - `missing_reminder_names_the_nearest`: pět připomínek, dotaz „kadernik“ → chyba začíná „Takovou připomínku nemám. Mám: “, vyjmenuje čtyři nejbližší s časem a nezruší nic; prázdný seznam dál „Žádné připomínky nemáte.“
+  - `known_id_never_falls_back_to_words`: `id`, které v seznamu už není, nenajde nic, i když jiná připomínka má stejný text. Dvě se stejným časem i textem mají jedno `id` a zruší se obě.
+- [ ] **Step 2: Padající zkouška `reminders_are_cancelled_however_it_is_said` v `local.rs`**: „zruš mi připomínku“ → `CancelReminder("")`; „zruš tu připomínku na zítra“, „zruš prosím zítřejší připomínku“, „smaž mi tu připomínku na zítra v osm“, „vymaž moji připomínku na zubaře“, „odeber tuhle připomínku“, „odstraň připomínku na 8:05“, „zruš budík“, „zruš mi budík na sedm“ → vždy `CancelReminder` s tím, co zbylo (den před slovem „připomínku“ se přidá na začátek, „budík“ v dotazu zůstane). Jinak dopadne: „nezruš připomínku“ a „zruš budík v telefonu“ → žádný `CancelReminder`, „zruš všechny připomínky“ → `CancelReminders`, „zruš schůzku se zubařem“ → jako dnes. Dosavadní „zruš připomínku na zubaře“ → `"zubare"` platí.
+- [ ] **Step 3: Padající zkoušky výběru.**
+  - `which.rs`: dvě „zubař“ v různý čas a prázdný nebo nejasný dotaz → `Which` podle času s popiskem „zítra v 10:00 zubař“ a `value` = `id`; stejný čas i text se nabídne jednou; `same_names_are_not_offered` dostane tohle nové očekávání. Otázka pro 2–4: „Je jich víc: zítra v 10:00 zubař; v pátek v 9:00 zubař. Kterou mám zrušit?“, pro pět a víc „Je jich víc, nejbližší jsou: …; …; …; …. Kterou mám zrušit?“ (znění dne podle `when::describe`).
+  - `which.rs`, `all_listed_keep_the_other_guesses`: věta s rušením připomínky a za ním odhadnutým `CloseApp`, `pick_all` nad třemi připomínkami → čtyři akce a odhad ukazuje na `CloseApp` na novém místě.
+  - `choice.rs`, `answer_reminder` se čtyřmi: „první“, „tu druhou“, „třetí“, „zruš tu čtvrtou“, „poslední“ → `Pick`; „všechny“, „všechno“, „zruš všechny“, u dvou i „obě“ → `All`; jediné `fits` → `Pick`, víc → `Again`; samotný čas bez shody → `Again`; „ne“, „žádnou“ → `No`; „ano“ → `Again`; „zruš všechny připomínky“, „kolik je hodin“ → `Other`.
+- [ ] **Step 4: Padající zkoušky celých vět v `assistant/tests.rs`.**
+  - `reminder_is_chosen_and_cancelled_at_once`: dvě „zubař“, „zruš připomínku na zubaře“ → otázka s oběma časy, „druhou“ → „Zrušeno: …“ bez další otázky, první zůstane; „vrať to zpátky“ vrátí druhou. Totéž s odpovědí časem a slovem. „všechny“ zruší jen vyjmenované (z pěti čtyři) a jeden návrat vrátí všechny čtyři. „ne“ → „Dobře, nechám to být.“ a nic se nezruší.
+  - `reminder_guessed_by_sound_is_asked_about_as_before`: jediná „Zavolat Hrochovi“, „zruš připomínku prochovi“ → „Mám zrušit připomínku Zavolat Hrochovi?“, „ano“ ji zruší; výběr z jediného jména s hodnotou, která není `id`, a „ano“ → `Pick(0)` jako dnes.
+  - `reminder_gone_before_the_answer`: mezi otázkou a „první“ se první připomínka ze seznamu odebere → „Takovou připomínku nemám…“ a ostatní zůstanou.
+  - `listed_reminders_are_forgotten_after_one_sentence`: po „jaké mám připomínky“ „zruš tu druhou“ zruší druhou vyjmenovanou; po založení „zruš ji“ zruší založenou; „zruš tu zítřejší“ zruší jedinou zítřejší; „zruš ji“ po výčtu dvou se zeptá. Nic se nezruší, když mezi tím zazní „kolik je hodin“, „otevři v telefonu mapy“ nebo „pokračuj v telefonu“, ani se záznamem starším než 2 minuty.
+- [ ] **Step 5: Spusť** `cargo test --lib --target-dir E:/Jarvis/target remind` – padá na překladu.
+- [ ] **Step 6: Implementuj hledání.** `matching` zkouší v tomto pořadí a skončí u prvního neprázdného výsledku: `is_id` (jen přesná shoda, dál se nejde); jediné přesné celé znění; čas a zbylá slova; všechna slova jako text dnešním pravidlem.
+  - Čas čte jen `when::details(query, now, true)`. Před ním se přídavná jména (dnešní, zítřejší, pozítřejší, pondělní až nedělní, bez diakritiky a ve všech pádech podle začátku slova) nahradí slovem, které `when` zná. Slova „na“, „v“, „ve“, „o“ ve zbytku nic neznamenají.
+  - Vybírá se podle toho, co zaznělo: `day`, `clock` a `part`. Z `found` se bere jen opakování („každé pondělí“ vybere jen stejné `opakovat`), takže už minulá hodina dneška (`Found::Past`) hledání nezruší. Bez dne, hodiny, části dne i opakování se podle času nehledá.
+  - Den = připomínka má v ten den výskyt (opakovaná přes `when::next`, domácí podle svého dne). Hodina = stejná minuta dne; s hodinou do 12 i o 12 hodin jinak, u „budík“ přesně. Část dne: ráno do 10, dopoledne 8–12, poledne 11–13, odpoledne 12–18, večer od 17, noc a půlnoc od 21 nebo do 5. S hodinou i částí dne platí ta z obou hodin, která do té části patří. V noci do 5 se bere i následující den.
+  - „Budík“ v dotazu nechá jen připomínky s textem „budíček“ a dál se jako slovo nehledá.
+  - `cancel` ruší, když je shoda jediná; víc → chyba „Je jich víc, řekněte kterou: …“ s časy, nejvýš čtyři. `narrow` pustí stejné hledání jen přes předaná `id`.
+- [ ] **Step 7: Implementuj pravidlo.** `cancel_reminder` bere `kept_words`: sloveso zruš, smaž, vymaž, odeber, odstraň (i tvar na -te), pak jen „tu“, „tuhle“, „tuto“, „moji“, „moje“, „ty“ a den, pak „připomínku“, „připomínky“ nebo „budík“. Záporná věta, otázka a věta se slovem „telefon“ u budíku → `None`. Slovo s dvojtečkou se do dotazu dá, jak bylo řečené, ostatní bez diakritiky; úvodní „na“ se vynechá jako dnes. Ověř, že `agenda` tyhle věty nebere dřív.
+- [ ] **Step 8: Implementuj výběr.** `resolve_name` má pro `Sort::Reminder` vlastní větev před „bez jména“: jediná → `Same`, víc → `Which` se všemi podle času, žádná a dotaz bez času → dnešní hledání podle zvuku včetně jeho otázky, žádná s časem → `Same` (odpoví `cancel`).
+  - Nové znění otázky, `answer_reminder`, `narrow`, `offered` po čtyřech a „všechny“ platí, jen když jsou hodnoty nabídky `id` (`is_id`). Výběr podle zvuku nabízí texty a jde dál přes dnešní `question`, `answer` a `pick`.
+  - `Choice::pick` u připomínky, jejíž `value` je `id`, odhad nezapíše, takže se Luna neptá podruhé a nic se neučí. `pick_all` dá jeden `CancelReminder` na každou nabídnutou, posune pořadí odhadů za ní a `act_on` vše provede jako jednu vratnou větu.
+- [ ] **Step 9: Implementuj „zruš ji“.** `SpeakReminders` zapíše do `mentioned` vyjmenovaná `id` (nejvýš pět), `Remind` založené, vždy s `heard: false`. `next_sentence` záznam s `heard: true` smaže a jinému `heard` nastaví, takže platí právě pro jednu další větu; volá ho `hear` hned po kontrole prázdného textu a `moves_talk`, když větu převezme. Pravidlo v `find` záznam jen čte, a to u vět „zruš/smaž ji“, „zruš tu první…pátou/poslední“ a „zruš tu <den nebo čas>“: jediná → `CancelReminder(id)`, víc → `CancelReminder` s řečeným dnem nebo prázdný (zeptá se). Zápis starší než 2 minuty neplatí. Smažou ho i `switch_to` při změně místa a `forget_conversation`; `think_ahead` ho nemění.
+- [ ] **Step 10: Telefon.** Padající zkouška `zrusenaPripominkaZahodiIOdlozenou` v `PozvankaTest.kt`: ve starém plánu je budoucí „Připomínka: léky.“ a odložená se stejným textem, v novém takový text není → odložená zmizí; když v novém plánu text zůstal, když ve starém budoucí nebyl a když text nezačíná „Připomínka: “, odložená zůstane. Pak `novyPlan` se stejnou hlavičkou.
+- [ ] **Step 11: Dokumentace.** `docs/pouzivani.md`: připomínky (526–541) a oprava jednou větou (402–419) s větami ze Steps 2 a 4. `docs/telefon.md`: u připomínek (188–209) co se stane s odloženou.
+- [ ] **Step 12: Spusť celé zkoušky, clippy a fmt**, pak gradle podle Global Constraints – vše bez chyby, poslední řádek `konec 0`.
+- [ ] **Step 13: Commit** `Připomínku jde zrušit podle času, výběrem i hned po výčtu`
+
+### Task 22: Budík a časovač v telefonu, stopky Luny
+
+**Files:**
+- Create: `src/stopwatch.rs`
+- Modify: `src/lib.rs`
+- Modify: `src/on_phone.rs`
+- Modify: `src/phone.rs`
+- Modify: `src/reminders.rs`
+- Modify: `src/assistant/attached.rs`
+- Modify: `src/assistant/hear.rs`
+- Modify: `src/local.rs`
+- Modify: `src/timers.rs`
+- Modify: `src/tools.rs`
+- Modify: `src/tools/perform.rs`
+- Modify: `src/tools/undoing.rs`
+- Modify: `src/undo.rs`
+- Modify: `src/policy.rs`
+- Modify: `src/guard.rs`
+- Modify: `android/app/src/main/AndroidManifest.xml`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Otevirani.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Spojeni.kt`
+- Modify: `android/zkouska/zkouska.py`
+- Modify: `docs/pouzivani.md`
+- Modify: `docs/telefon.md`
+- Modify: `docs/bezpecnost.md`
+- Test: `src/stopwatch.rs`
+- Test: `src/on_phone.rs`
+- Test: `src/phone.rs`
+- Test: `src/assistant/tests.rs`
+- Test: `src/tools/tests.rs`
+- Test: `android/app/src/test/java/io/github/dyeabel/jarvis/PrilohyTest.kt`
+
+**Interfaces:**
+- Consumes: `reminders::request(text, last, now) -> Option<Request>`, `when::find(text, now, alarm)`, `Repeat::{Jednou, Denne, Pracovni, Tydne, Dny}` (Task 1); „zruš budík“ bez telefonu = `CancelReminder(query)` a `Reminders::matching(query, now)` (Task 21); `Local::AskWhen { question, sentence }`; `undo::Change<T>`
+- Produces: `Open::{Alarm { hour: u8, minute: u8, days: u8, label: String }, Timer { seconds: u32 }, Alarms}` (`days` bit 0 = neděle … bit 6 = sobota jako `Repeat::Dny`, 0 = jednou); `on_phone::ClockWish { Open(Open), Later { at: i64, label: String }, AskWhen { question: &'static str }, TooLong, NoCancel }`; `on_phone::clock(text: &str, from_phone: bool, now: Now) -> Option<ClockWish>`; `reminders::is_alarm(text: &str) -> bool` (dnešní slova budík, budíček, vzbuď, probuď z `request`); `Line::sets_alarms(&self) -> bool`; `Line::order(&self, what: &Open) -> Option<oneshot::Receiver<Opened>>`; `phone::Opened { Done, Failed(String) }`; trasa `POST /otevreno` s tělem `{"id":N,"stav":"hotovo"|"chyba","text":""}` → 202; `stopwatch::Ask { Start, Show, Stop, Resume, Reset }`, `stopwatch::Run { since: Option<i64>, before: i64, anonymous: bool }`, `stopwatch::Stopwatch` s `open(db: Db) -> Result<Self>`, `ask(&self, ask: Ask, now: i64) -> Result<String>`, `all(&self) -> Vec<Run>`, `put_back(&self, change: &Change<Run>) -> Result<bool>`; `stopwatch::request(text: &str) -> Option<Ask>`; `Action::Stopwatch(stopwatch::Ask)`; `Step::Stopwatch(Change<stopwatch::Run>)`; `pub(crate) fn spoken(seconds: u32) -> String` v `timers.rs`; v Kotlinu `platnyBudik(hodina: Int, minuta: Int, dny: List<Int>): Boolean`, `platnyCasovac(sekund: Int): Boolean`
+
+**Risk:** data
+**Layer:** budik
+**Verify:** ["cargo","test","--lib","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/on_phone.rs:Open`, `src/timers.rs:Timer`, `src/phone.rs:stop_work`
+**Map:**
+- `src/on_phone.rs:15-50` – `Open`, `message`, `said`
+- `src/on_phone.rs:79-106` – `place` a `is_named`
+- `src/on_phone.rs:114-248` – `find`; „ukaž/spusť X v telefonu“ do čtyř slov dnes znamená aplikaci X, takže nová funkce musí jít před ním a „stopk“ se odtud musí vracet jako `None`
+- `src/on_phone.rs:343-403` – `usual_orders_are_left_alone` nad všemi `mereni/povely*`
+- `src/assistant/attached.rs:55-85` – `open_on_phone`: dnes řekne „Otevírám…“ před odesláním, u odkazů, aplikací a hudby to zůstane
+- `src/assistant/hear.rs:74-86` – dokončení nedořečené věty; hledá čas s `alarm = false`, takže „na sedm“ dnes zahodí
+- `src/assistant/hear.rs:153-173` – pořadí: telefon před pravidly
+- `src/assistant/hear.rs:466-578` – `perform`, `AskWhen` a `week`: práce mimo `hear`, která skončí přes `Event::Local(Local::Say)`
+- `src/assistant/handover.rs:105-117` – `phones.nearest()`, `is_connected()` a věta, když žádný telefon není spárovaný
+- `src/phone.rs:88-97` – hlavičky
+- `src/phone.rs:136-250` – `Wire`, `Line::new`, `shows_pictures`, `open`
+- `src/phone.rs:912-937` – trasy
+- `src/phone.rs:1134-1161` – `Paired` čte `X-Umi`
+- `src/phone.rs:1310-1321` – vzor jednoduché trasy
+- `src/phone.rs:1495-1600` – `fake_phone` a zkouška hlavičky
+- `src/phone.rs:1719-1745` – seznam tras, které chtějí spárovaný telefon
+- `src/reminders.rs:462-637` – `request`: rozpozná „nastav budík na sedm“, „vzbuď mě v šest třicet“, vrátí `Set` nebo `AskWhen`; `is_alarm` je uvnitř (465)
+- `src/timers.rs:1-205` – celý soubor je vzor pro stopky: tabulka, `anonymous` s `#[serde(skip)]`, `put_back`, `spoken`
+- `src/db.rs:570-591` – `load`, `save`
+- `src/clock.rs:45-60` – `utc()`
+- `src/tools.rs:273-375` – `Action`
+- `src/tools.rs:465-607` – `is_repeatable`, pole a `new`
+- `src/tools/perform.rs:478-480` – časovače
+- `src/tools/undoing.rs:14-62` – `Before` a `noticed`: přibudou stopky
+- `src/tools/undoing.rs:155-246` – `back`; `Never` zní „Tohle vrátit nejde, {proč}.“
+- `src/undo.rs:75-255` – `Step` a úplný výčet v `never`
+- `src/policy.rs:343-394` – povolené akce
+- `src/guard.rs:138-197` – `ORDERS` zná „zastav“ a „spust“, ne „vinuluj“
+- `src/local.rs:423-430` – povely časovačů, vedle nich stopky
+- `src/assistant/tests.rs:648-677` – `phone_opens_what_was_asked_there`, vzor zkoušky s `fake_phone`
+- `src/tools/tests.rs:719-760` – `last_change_goes_back`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Otevirani.kt:34-46` – `proved`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Otevirani.kt:104-111` – `spust`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt:253-254` – „otevri“ jen živě
+- `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt:350-364` – `posli`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Spojeni.kt:118-154` – hlavička `X-Umi: obrazky`
+- `android/app/src/test/java/io/github/dyeabel/jarvis/PrilohyTest.kt:26-40` – zkoušky otevírání
+- `android/zkouska/zkouska.py:115-192` – falešný server
+- `android/zkouska/zkouska.py:1016-1033` – část `otevirani`
+**Reach:** `on_phone::wanted` při `opens_here`, dělení vět, `think_ahead`, návrat, záznam, anonymní režim, seznam tras se spárováním, starší aplikace bez nové schopnosti, dokončení věty u dnešního budíku Luny
+**Not doing:** zrušení budíku nebo časovače cizí aplikací; mezičasy na stopkách; stopky v Hodinách; potvrzování odkazů, aplikací a hudby; vydání aplikace
+
+**Steps:**
+- věta → zkoušky `clock` a `stopwatch::request` → červené → `on_phone.rs`, `stopwatch.rs`
+- přání a potvrzení → zkoušky trasy a celé věty → červené → `phone.rs`, `attached.rs`, `hear.rs`
+- zpráva v telefonu → zkoušky v JVM → `Otevirani.kt`, `MainActivity.kt`
+- vše zelené → dokumentace, gradle, emulátor, commit
+
+- [ ] **Step 1: Padající zkouška `phone_clock_is_understood` v `on_phone.rs`** (středa 23. 12. 2026 10:00):
+  - „nastav v telefonu budík na sedm“, „vzbuď mě v telefonu v šest třicet“, „nastav budík v mobilu na osm večer“ → `Open(Alarm)` 7:00, 6:30, 20:00, `days` 0, `label` „budíček“; „nastav v telefonu budík na sedm každý pracovní den“ → pondělí až pátek, „každé pondělí a středu“ → dva bity, „každý den“ → 127.
+  - Bez slova telefon: z telefonu stejně, z počítače `None`. „Nastav budík na počítači na sedm“ → `None` i z telefonu. „Připomeň mi v sedm léky“ → vždy `None`.
+  - „vzbuď mě v telefonu v pátek v sedm“ → `Later` (víc než 24 hodin); „zítra v sedm“ → `Alarm`. „Nastav v telefonu budík“ → `AskWhen` s otázkou „Na kdy to má být?“.
+  - „nastav v telefonu časovač na deset minut“ → `Timer { seconds: 600 }`, z telefonu bez slova telefon `None`; „na dvacet pět hodin“ → `TooLong`.
+  - „zruš budík v telefonu“, „ukaž budíky v telefonu“ → `Open(Alarms)`; „zruš budík“ bez slova telefon → `None` i z telefonu (rozhodne Step 7); „zruš časovač v telefonu“ → `NoCancel`; „spusť stopky v telefonu“, „ukaž stopky v telefonu“ → `None` zde i v `wanted`. `usual_orders_are_left_alone` projde i pro `clock` s `from_phone = false`.
+- [ ] **Step 2: Padající zkoušky v `stopwatch.rs`.** `requests_are_understood`: „spusť stopky“, „zapni stopky“ → `Start`; „kolik je na stopkách“, „ukaž stopky“ → `Show`; „zastav stopky“, „stopni stopky“ → `Stop`; „pokračuj ve stopkách“, „pusť stopky dál“ → `Resume`; „vynuluj stopky“ → `Reset`; vše i s „v telefonu“, „prosím“; „koupit stopky“, „nezastavuj stopky“ → `None`. `time_is_added_up`: start, 90 s, zastavit, 60 s, pokračovat, 30 s → 2 minuty. `stopwatch_survives_restart`: nové otevření stejné databáze běží dál. `nothing_is_kept_in_anonymous_mode`: v anonymním režimu se do tabulky nezapíše nic, stopky ale do vypnutí běží.
+- [ ] **Step 3: Padající zkoušky telefonu.** `phone.rs`, `opened_is_told_only_to_the_same_phone`: `order` pošle `{"typ":"otevri","co":"budik","hodina":7,"minuta":0,"dny":[],"text":"budíček","id":N}` (`dny` čísluje neděli 1 až sobotu 7, časovač `{"co":"casovac","sekund":600}`, seznam `{"co":"budiky"}`), `/otevreno` s `N` potvrdí, jiné číslo ani jiný telefon ne; nespárovaný dostane 401. `X-Umi: obrazky,budik` → `sets_alarms()`, jen `obrazky` ne.
+- [ ] **Step 4: Padající zkoušky v `assistant/tests.rs`.** `phone_alarm_is_claimed_only_after_the_phone_did_it`: před potvrzením není v rozhovoru „nastavený“.
+  - Po `hotovo` zazní „Budík v telefonu je nastavený na 7:00.“, u opakovaného „Budík v telefonu je nastavený: každý pracovní den v 7:00.“ (den podle `when::describe`), u časovače „Časovač v telefonu běží, zazní za 10 minut.“, u seznamu „Otevřela jsem budíky v telefonu, zrušit se musí tam.“
+  - Po `chyba` s textem „V telefonu nejsou hodiny, které to umí“ zazní ten text a „Budík jsem nenastavila.“, u časovače „Časovač jsem nenastavila.“, u seznamu jen ten text.
+  - Bez odpovědi do 5 s „Telefon mi to nepotvrdil. Podívejte se do něj, jestli je budík nastavený.“ (u časovače „jestli časovač běží“, u seznamu jen první věta) a pozdní `hotovo` už nic neřekne.
+  - Telefon bez připojení → „Telefon není připojený, budík jsem nenastavila. Otevřete v něm Lunu a řekněte mi to znovu.“, u časovače „časovač jsem nenastavila“; u počítače bez spárovaného telefonu „Žádný telefon zatím neznám. Řekněte „spáruj telefon“ a ukážu vám kód.“ a za tím „Budík jsem nenastavila.“ nebo „Časovač jsem nenastavila.“; starší aplikace → „Tohle umí až novější verze aplikace v telefonu. Budík jsem nenastavila.“, bez slova telefon z ní vznikne dnešní připomínka.
+  - `Later` → připomínka „budíček“ a věta „Budík v telefonu umím jen na nejbližší den, proto vám to připomenu sama.“
+  - `alarm_without_time_is_completed_by_the_hour`: „nastav v telefonu budík“ → „Na kdy to má být?“, „na sedm“ → přání `budik` na 7:00; u počítače „nastav budík“ a „na sedm“ → dnešní připomínka „budíček“ v 7:00; „připomeň mi koupit mléko“ a „na sedm“ jako dnes.
+  - `alarm_set_in_the_phone_is_cancelled_there`: z telefonu „zruš budík“ bez připomínky „budíček“ → přání `budiky` a „Otevřela jsem budíky v telefonu, zrušit se musí tam.“; s připomínkou „budíček“ se zruší ona; „zruš budík na sedm“ a budíček jen v osm → `budiky`; od počítače a ze starší aplikace dál „Takovou připomínku nemám…“ podle Task 21.
+- [ ] **Step 5: Spusť** `cargo test --lib --target-dir E:/Jarvis/target phone` – padá na překladu.
+- [ ] **Step 6: Implementuj `clock`.** Vyřízne místo stejně jako `find`, budík předá `reminders::request` a z výsledku vezme hodinu a opakování, časovač čte `when::find` se „za“ místo „na“ (1 s až 24 h). Jednorázový platí do 24 hodin od teď. `guard::split(text).is_some()` a zápor → `None`. `AskWhen` pokračuje otázkou z `request` („Na kdy to má být?“, „Ten čas už minul. Na kdy to má být?“) s větou „nastav v telefonu budík“. Dokončení v `hear` volá `when::find` s `alarm = reminders::is_alarm(&sentence)` nedořečené věty. `TooLong` → „Časovač v telefonu umím nejvýš na 24 hodin.“, `NoCancel` → „Časovač v telefonu zrušit neumím, zrušte ho v Hodinách.“
+- [ ] **Step 7: Implementuj potvrzení.** `Wire` drží čekající přání podle čísla; `order` vrátí `None` bez spojení. `open_on_phone` nejdřív zkusí `clock`; telefon je ten, ze kterého věta přišla, u počítače `phones.nearest()`. Věta z telefonu, který `sets_alarms()`, a ze které pravidlo udělá `CancelReminder` s „budik“ v dotazu, otevře seznam budíků (`Open::Alarms`), když `matching` nic nenajde; jinak platí pravidlo. Na odpověď čeká v samostatné práci podle vzoru `week`, ne v `hear`. `Step::Never("budík v telefonu zrušíte v Hodinách")`, u časovače „časovač v telefonu zrušíte v Hodinách“, se zapíše jen po `Done`. Do záznamu jde jen řečená věta a odpověď.
+- [ ] **Step 8: Implementuj stopky.** `src/tracking.rs` se nehodí (jen minuty, bez pauzy), `src/timers.rs` je vzor. Tabulka „stopky“ má nejvýš jeden `Run`: `since` je začátek běhu v UTC nebo nic, `before` dosud naměřené sekundy, `anonymous` s `#[serde(skip)]`. Věty: „Stopky běží.“, „Stopky už běží, je na nich {čas}.“, „Na stopkách máte {čas}.“, „Zastavila jsem stopky, máte na nich {čas}.“, „Stopky zase běží.“, „Stopky jsou vynulované.“, „Stopky neběží.“ `Start` po zastavení začíná od nuly, `Reset` i zastaví. `policy` Allow, `Show` je opakovatelná, ostatní jdou vrátit (`last_change_goes_back`). „Zastav stopky“ nesmí skončit u hudby ani u časovače. „Vynuluj“ patří do `ORDERS`, aby šla věta „vynuluj stopky a ztlum zvuk“ rozdělit.
+- [ ] **Step 9: Implementuj telefon.** Zkouška v JVM: `platnyBudik` bere 0–23, 0–59 a dny 1–7, `platnyCasovac` 1–86400, jinak ne. `proved` přidá „budik“ (`ACTION_SET_ALARM`, `EXTRA_HOUR`, `EXTRA_MINUTES`, `EXTRA_DAYS`, `EXTRA_MESSAGE`, `EXTRA_SKIP_UI`), „casovac“ (`ACTION_SET_TIMER`, `EXTRA_LENGTH`, `EXTRA_SKIP_UI`), „budiky“ (`ACTION_SHOW_ALARMS`); neplatná čísla → „Tenhle čas nastavit neumím“, bez hodin → „V telefonu nejsou hodiny, které to umí“. Manifest: `com.android.alarm.permission.SET_ALARM`. Zpráva s `id` se po provedení odpoví na `/otevreno`; zpráva bez `id` jako dnes. `Spojeni` posílá `X-Umi: obrazky,budik`.
+- [ ] **Step 10: Zkouška v emulátoru a dokumentace.** `zkouska.py`, část `otevirani`: „budik“, „casovac“ a „budiky“ s číslem → na server přijde `/otevreno` se stejným číslem a se stavem `hotovo`, nebo `chyba`, když AVD hodiny nemá. `docs/pouzivani.md` tabulka povelů (196–200): stopky a budík. `docs/telefon.md` „Co telefon umí“ a „Otevírání v telefonu“: věty, nejbližší den, zrušení v Hodinách, nutně otevřená aplikace. `docs/bezpecnost.md` (119–126): nové oprávnění a k čemu je.
+- [ ] **Step 11: Spusť celé zkoušky, clippy a fmt**, pak gradle s `LUNA_ZMENSIT=1` a úkoly `testDebugUnitTest lintDebug assembleDebug assembleRelease` (`konec 0`), pak podle možnosti emulátor s částí `otevirani` na zmenšené aplikaci.
+- [ ] **Step 12: Commit** `Budík a časovač v telefonu a stopky`
+
+### Task 23: Telefon připojený i na pozadí
+
+**Files:**
+- Create: `android/app/src/main/java/io/github/dyeabel/jarvis/Zpravy.kt`
+- Create: `android/app/src/main/java/io/github/dyeabel/jarvis/Pozadi.kt`
+- Create: `android/app/src/test/java/io/github/dyeabel/jarvis/PozadiTest.kt`
+- Modify: `android/app/src/main/AndroidManifest.xml`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Spojeni.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Otevirani.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Upozorneni.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Volby.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/NastaveniActivity.kt`
+- Modify: `android/zkouska/zkouska.py`
+- Modify: `src/phone.rs`
+- Modify: `src/assistant/attached.rs`
+- Modify: `src/assistant/handover.rs`
+- Modify: `docs/telefon.md`
+- Modify: `docs/bezpecnost.md`
+- Modify: `docs/vydani-telefonu.md`
+- Test: `src/phone.rs`
+- Test: `src/assistant/tests.rs`
+
+**Interfaces:**
+- Consumes: `Line::order(&Open) -> Option<oneshot::Receiver<Opened>>`, `Opened::{Done, Failed(String)}`, `POST /otevreno`, `Otevirani.proved(zprava): String?` (Task 22)
+- Produces: hlavička `X-Pozadi: ano` jen u `/zpravy`; `Line::is_open(&self) -> bool` (připojený a aplikace je vidět); `Opened::Waiting` pro `"stav":"ceka"`.
+- V Kotlinu objekt `Zpravy` s `pripoj(kde: Context, okno: Okno)`, `odpoj()`, `konec()`, `naPozadi(kde: Context)`; `interface Okno { fun pripojeno(pres: Spojeni); fun zprava(zprava: JSONObject, zive: Boolean); fun nejde(chyba: IOException) }` (chyba je i `Odmitnuto`, podle `stav` 401 a text); `fun klavesa(kde: Context, ktera: String): String?` v `Otevirani.kt` mimo třídu; `Upozorneni.prislo(text: String, zive: Boolean)`; `Volby.pozadi: Boolean` (výchozí `false`), `Volby.videno: Long`, `Volby.ohlasene: String` (zápis jako `plan`).
+- Čisté funkce v `Pozadi.kt`: `coUkazat(typ: String, id: Long, videno: Long, dal: Boolean, zive: Boolean): Ukaz` s `enum class Ukaz { NIC, ODPOVED, PRIPSAT, OZNAMENI, OTAZKA, ZRUSIT_OTAZKU, PRANI }`, `prodleva(pokus: Int, vepredu: Boolean): Long`, `platiPrani(vzniklo: Long, ted: Long): Boolean`, `zustane(kanal: String, vzniklo: Long, ted: Long): Boolean`, `uzVPlanu(text: String, ted: Long, plan: List<Polozka>): Polozka?`, `uzZaznelo(text: String, zive: Boolean, ted: Long, ohlasene: List<Polozka>): Boolean`, `otazkaZmizela(ukazana: Long?, dosla: Long?): Boolean`, `class Prani<T>` s `pridej(co: T, ted: Long): Int` a `vezmi(cislo: Int, ted: Long): T?`
+
+**Risk:** data
+**Layer:** pozadi
+**Verify:** ["cargo","test","--lib","--target-dir","E:/Jarvis/target"]
+**Exists already?** `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt:Sledovani`, `src/phone.rs:follow`
+**Map:**
+- `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt:110-164` – `onCreate` až `onDestroy`; `onStart` volá `uklid`, `onStop` dnes spojení zavře a ukončí hovor i hlas
+- `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt:168-228` – `Sledovani`: vlákno, `zive` od prvního „stav“, `pripojeno` (`zapisVenku`, `odlozOtazku`, `posliFrontu`), 401 → `odebran`, jiné odmítnutí → text, `IOException` → „hledám“, pokus každé 2 s
+- `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt:230-314` – `prijmi`: všechny druhy zpráv a `naposledy`; „plan“ dnes zpracuje jen okno
+- `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt:592-632` – párování, `odebran`, `prejdiNa`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt:1093-1105` – `prevezmi`: záměr z posledních aplikací se nebere, použitý se smaže
+- `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt:1326-1369` – `zapisVenku` a `vepredu`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Spojeni.kt:118-154` – hlavičky
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Spojeni.kt:268-284` – `zpravy(od, pripojeno, zprava)`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Otevirani.kt:35-112` – třída drží `Activity`; `klavesa` (92) potřebuje jen `Context`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Upozorneni.kt:47-113` – `novyPlan` (`naZive = false` nechá, co mělo zaznít a nezaznělo), `prijmi`, `ohlas` (po ohlášení položku zahodí a pamatuje si jen čas), `odloz`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Upozorneni.kt:144-219` – `sit`, `uklid` (`cancelAll`), `odpoj`, `zaklad` (otevírací záměr s `requestCode` 0, další stejný by nesl stará data)
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Upozorneni.kt:244-274` – `Budik`: start telefonu, aktualizace, tlačítko v oznámení; `Dohled` bere plán s `naZive = false`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Volby.kt:50-72` – vzor vlastností
+- `android/app/src/main/java/io/github/dyeabel/jarvis/NastaveniActivity.kt:144-283` – `pripominky`, `odpojit`, `prepinac`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Vzhled.kt:139-167` – `povolUpozorneni`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Domov.kt:70-93` – vzor sledování sítě
+- `android/app/src/main/AndroidManifest.xml:1-127` – oprávnění, `Budik`, `Dohled`; `MainActivity` je `exported` a `singleTask`
+- `android/zkouska/zkouska.py:81-192` – `rekni`, falešný server a `/zpravy`
+- `android/zkouska/zkouska.py:510-633` – oznámení a část `pripominky`
+- `android/zkouska/zkouska.py:1403-1431` – `domu` a `CASTI`
+- `src/phone.rs:136-190` – `Wire`, `is_connected`
+- `src/phone.rs:246-250` – `open`
+- `src/phone.rs:340-347` – `settled`: „vyrizeno“ jde jen živě, zmeškané se neopakuje
+- `src/phone.rs:363-400` – `follow`: zmeškané (až 50 zpráv), plán, otázka, práce, stav, vždy v tomhle pořadí
+- `src/phone.rs:575-580` – `nearest`
+- `src/phone.rs:1223-1246` – `messages`
+- `src/reminders.rs:180-236` – `due`: text „Připomínka: X.“, opožděný „Zmeškaná připomínka, …: X.“; `upcoming` už právě znějící neposílá
+- `src/timers.rs:24-33` – text časovače, opožděný má navíc „už dávno“
+- `src/assistant/handover.rs:105-117` – „Pokračujeme v telefonu.“ podle `is_connected`
+- `src/assistant/idle.rs:118-157` – plán jde do telefonu dřív než oznámení o téže připomínce; oznámení jdou všem telefonům
+**Reach:** `prejdiNa`, `odebran`, `Upozorneni.odpoj`, `HistorieActivity` a `PlanActivity` (mají vlastní krátká volání, `/zpravy` neotvírají), `Dohled` (dál stahuje plán), starší počítač bez `/otevreno` a bez čísla přání, starší aplikace bez hlavičky
+**Not doing:** odpověď z oznámení nebo zamčené obrazovky, mikrofon a hlas na pozadí, zámek procesoru, typ `dataSync`, vydání aplikace
+
+**Steps:**
+- hlavička na `/zpravy` → zkoušky v Rustu → červené → `phone.rs`, `attached.rs`, `handover.rs`
+- příchozí zpráva → zkoušky v JVM → červené → čisté funkce v `Pozadi.kt`
+- jedno spojení → `Zpravy.kt`, `MainActivity.kt` → služba a přepínač
+- vše zelené → emulátor, dokumentace, commit
+
+- [ ] **Step 1: Padající zkoušky v Rustu.** `phone_in_the_background_is_not_open` v `phone.rs`: `/zpravy` s `X-Pozadi: ano` → `is_connected()` ano, `is_open()` ne; nové `/zpravy` bez ní → `is_open()` ano; jiná trasa (`/plan`) na tom nic nemění; `nearest()` dá přednost otevřenému, pak připojenému, pak tomu, který se ozval naposledy. `wish_waiting_in_the_phone_is_not_done` v `assistant/tests.rs`: na budík přijde `{"stav":"ceka"}` → „V telefonu čeká oznámení, budík se nastaví, až na něj ťuknete.“ (u časovače „časovač se spustí, až na něj ťuknete“), slovo „nastavený“ nezazní a návrat se nezapíše; odkaz při `is_open() == false` jde přes `order` a řekne „V telefonu čeká oznámení, otevřete to ťuknutím.“, chyba řekne její text; při otevřené aplikaci zůstane dnešní „Otevírám to v telefonu.“; přechod do telefonu na pozadí řekne „Rozhovor čeká v telefonu, stačí v něm otevřít Lunu.“
+- [ ] **Step 2: Padající zkoušky v `PozadiTest.kt`.**
+  - `coZeZpravyBudeOznameni` (vše živě): „jarvis“ → `ODPOVED`, s `dal` → `PRIPSAT`; „oznameni“ → `OZNAMENI`; „otazka“ → `OTAZKA`; „vyrizeno“ → `ZRUSIT_OTAZKU`; „otevri“ → `PRANI`; „vy“, „stav“, „prace“, „plan“, „rozhovor“, „obrazek“ → `NIC`. Neživé „otevri“ → `NIC`.
+  - `zpravaSeUkazeJednou`: `id` menší nebo rovné `videno` u „jarvis“ a „oznameni“ → `NIC`.
+  - `staryRozhovorPoZapnutiNepipa`: `videno` 0 a neživá zpráva „jarvis“ nebo „oznameni“ → `NIC`, živá se ukáže; s `videno` větším než 0 se ukáže i neživá novější.
+  - `prodlevaRoste`: v popředí vždy 2 000 ms; na pozadí 5, 10, 30, 60, 120, 300 s a pak pořád 300 s.
+  - `praniPlatiDesetMinut`: 9:59 ano, 10:00 ne, čas z budoucnosti ne.
+  - `praniPrezijeOtevreniAplikace`: `zustane` pro kanál `spojeni` vždy ano, `prani` do 10 minut ano a pak ne, `zpravy` a `pripominky` ne.
+  - `praniSeProvedeJednou`: `vezmi` vrátí přání poprvé, podruhé, po 10 minutách a pro neznámé číslo nic; čísla dvou přání se liší a nová `Prani` nezačíná od stejného čísla jako ta před minutou.
+  - `pripominkaZazniJednou`: `uzVPlanu` najde položku stejného textu do 5 minut od teď, jinou ne. `uzZaznelo`: budík telefonu ohlásil „Připomínka: léky.“ a zpráva se stejným textem přijde 3 s po něm → ano; živá za 24 hodin (denní) → ne; neživá se stejným textem → ano; „Zmeškaná připomínka, dnes v 8:00: léky.“ → ano; „Časovač na 10 minut už dávno skončil.“ po „Časovač na 10 minut skončil.“ → ano; co neohlásil → ne.
+  - `zodpovezenaOtazkaZmizi`: ukázaná otázka 5 a po novém spojení žádná nebo jiná → ano; stejná → ne; žádná ukázaná → ne.
+- [ ] **Step 3: Spusť** `cargo test --lib --target-dir E:/Jarvis/target phone` – padá na překladu; po něm gradle s `testDebugUnitTest` skončí chybou překladu.
+- [ ] **Step 4: Implementuj stranu počítače.** `messages` zapíše hlavičku do `Wire`; `Paired` ji nečte. `handover` a rozhodnutí v `open_on_phone` používají `is_open`. Bez otevřené aplikace jdou odkaz, aplikace i hudba stejnou cestou s potvrzením jako budík.
+- [ ] **Step 5: Implementuj jediné spojení.** `Zpravy` je jediné místo, které volá `Spojeni.zpravy`: jedno vlákno a číslo spojení, zprávy nahrazeného spojení se zahodí.
+  - `onStart` okno připojí, `onStop` odpojí; se zapnutým režimem se spojení nahradí novým s hlavičkou `X-Pozadi: ano` od posledního čísla (`Volby.videno`), s vypnutým skončí jako dnes. Okno po připojení dostane zmeškané od svého `naposledy`. `vepredu` je pravda jen s připojeným oknem a po prvním „stav“.
+  - Chování okna (`zive`, 401, text odmítnutí, „hledám“, fronta, adresy mimo domov) se nemění, přijde mu přes `Okno` na hlavním vlákně.
+  - `Volby.videno` se zvedá z každé zprávy s vyšším `id`, i když ji ukázalo okno; po spárování a v `odpoj` je 0.
+  - „Plan“ na pozadí bere `Zpravy`: `Upozorneni.prijmi` s `naZive = false`, takže co mělo zaznít a nezaznělo, telefon ohlásí sám, a s `cekaDoma` i `Domov.over`. S oknem to zůstane na okně a `naZive = true`.
+  - Pokus o spojení na pozadí čeká podle `prodleva`, bez sítě na `NetworkCallback`, který počítadlo vynuluje; žádný trvalý zámek procesoru.
+- [ ] **Step 6: Implementuj službu.** `Pozadi : Service`, `foregroundServiceType="connectedDevice"`, `exported="false"`, `START_STICKY`; oprávnění `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `CHANGE_NETWORK_STATE`. Trvalé oznámení v kanálu `spojeni` „Spojení na pozadí“ (`IMPORTANCE_LOW`, bez zvuku): „Luna je připojená“ nebo „Hledám Lunu“, tlačítko „Vypnout“ jde přes `Budik`, vypne `Volby.pozadi` i službu. Spouští se z viditelné aplikace, z přepínače a z `Budik` po startu telefonu a po aktualizaci (tenhle typ to smí), jen když je režim zapnutý a telefon spárovaný. Každé selhání startu (`ForegroundServiceStartNotAllowedException`, `SecurityException`) se zachytí, režim zůstane zapnutý a zkusí se při dalším otevření aplikace. `Upozorneni.odpoj` a 401 službu ukončí a přepínač vypnou.
+- [ ] **Step 7: Implementuj oznámení na pozadí.** Kanál `zpravy` „Zprávy od Luny“, `VISIBILITY_PRIVATE` s veřejnou podobou „Luna: nová zpráva“. Ťuknutí jen otevře aplikaci, nic se nečte nahlas.
+  - Odpověď má jedno oznámení, další ho nahradí, `PRIPSAT` přidá text.
+  - Otázka má své oznámení s `setOnlyAlertOnce`, takže stejná po novém spojení znovu nepípne. `ZRUSIT_OTAZKU` ho zruší, a zruší se i při prvním „stav“ nového spojení, když `otazkaZmizela` (byla zodpovězená, když telefon nebyl ve spojení).
+  - `ohlas` zapíše do `Volby.ohlasene` text a čas toho, co opravdu ukázal jako oznámení (odložené ne), starší než 24 hodin smaže. „Oznameni“ jde přes `Upozorneni.prislo`, celé pod `ZAMEK`: `uzZaznelo` → nic; `uzVPlanu` → ohlásí se hned, zapíše a z plánu zmizí; jinak se ukáže. Živé se porovnává do 5 minut, neživé a opožděné znění („Zmeškaná připomínka, …“, „už dávno“) proti celému seznamu.
+  - Připomínky a časovače respektují `upozornovat`.
+  - `uklid` maže podle `zustane`: trvalé oznámení a platná přání nechá. Přání zmizí až ťuknutím, po 10 minutách nebo v `odpoj`, který maže vše.
+- [ ] **Step 8: Implementuj přání.** Vlastní kanál `prani` „Co čeká na ťuknutí“, `VISIBILITY_PRIVATE` jako zprávy. Text je „Ťuknutím nastavíte budík na 7:00“, „Ťuknutím spustíte časovač“, „Ťuknutím ukážete budíky“, „Ťuknutím otevřete odkaz“, „Ťuknutím otevřete {aplikace}“ nebo „Ťuknutím pustíte hudbu“, s `setTimeoutAfter` 10 minut.
+  - Číslo přání dává telefon sám (`Prani`, první podle času v sekundách, další o jedna víc), takže platí i přání bez `id` ze staršího počítače nebo z chvíle, kdy se aplikace právě zavírala. Na `/otevreno` se posílá jen u zprávy s `id`: `ceka`, bez povolených oznámení `chyba` s textem „Oznámení Luny jsou v telefonu vypnutá“; chyba odeslání se na pozadí přejde.
+  - Záměr nese jen číslo, protože `MainActivity` jde otevřít i zvenku, a totéž číslo je `requestCode` s `FLAG_UPDATE_CURRENT`. `onCreate` i `onNewIntent` přání vyzvednou přes `vezmi`, takže podruhé doručený záměr nic neudělá, a provedou přes `Otevirani.proved`. Neznámé nebo staré číslo neudělá nic a okno řekne „Tohle přání už neplatí, řekněte mi to znovu“; u záměru z posledních aplikací ani to.
+  - „Klavesa“ se na pozadí provede hned přes `klavesa(kde: Context, …)` a pošle `hotovo`; ostatní cesty zůstanou na `Activity`.
+- [ ] **Step 9: Implementuj nastavení.** Přepínač „Zůstat připojená na pozadí“, výchozí vypnuto, popis „Odpovědi a otázky přijdou jako oznámení, i když Lunu nemáte otevřenou. Spotřebuje víc baterie.“ Zapnutí požádá o povolení oznámení. Pod zapnutým přepínačem odkaz „Spoření baterie“ → `ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`; aplikace si o výjimku sama neřekne.
+- [ ] **Step 10: Emulátor a dokumentace.** `zkouska.py`, nová část `pozadi` v `CASTI` i v úvodním popisu:
+  - zapnout přepínač, odejít domů, server má jedno otevřené `/zpravy` s `X-Pozadi: ano`; odpověď přijde jako jedno oznámení; nový plán bez připomínky ji v telefonu zruší;
+  - připomínka na za chvíli: ohlásí ji telefon, pak přijde stejné „oznameni“ → pořád jedno oznámení;
+  - přání „budik“ → `/otevreno` s `ceka`; aplikace otevřená ikonou → oznámení přání zůstane, zpráva je v rozhovoru jednou a jediné spojení je bez hlavičky; ťuknutí na přání ho provede jednou;
+  - otázka, výpadek spojení, nové spojení bez ní → její oznámení zmizí;
+  - „Vypnout“ spojení ukončí a přepínač je vypnutý. Části `pripominky` a `otevirani` projdou beze změny.
+  - `docs/telefon.md`: Nastavení, Připomínky, Otevírání, Bezpečnost. `docs/bezpecnost.md` (119–126): co běží na pozadí, co ukáže zamčená obrazovka, že mikrofon ne. `docs/vydani-telefonu.md`: vysvětlení služby `connectedDevice` pro Play Console.
+- [ ] **Step 11: Spusť celé zkoušky, clippy a fmt**, pak gradle s `LUNA_ZMENSIT=1` a úkoly `testDebugUnitTest lintDebug assembleDebug assembleRelease` (`konec 0`), pak podle možnosti emulátor s částmi `pozadi pripominky otevirani` na zmenšené aplikaci.
+- [ ] **Step 12: Commit** `Telefon může zůstat připojený i na pozadí`

@@ -30,6 +30,8 @@ pub struct Element {
     pub part: Part,
     /// Střed na obrazovce v bodech.
     pub at: (i32, i32),
+    /// Levý horní roh na obrazovce v bodech.
+    pub corner: (i32, i32),
 }
 
 /// Kam prvek patří. V jiných programech než v prohlížeči je všechno `Page`.

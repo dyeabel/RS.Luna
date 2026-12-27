@@ -5,7 +5,10 @@
 //! rozhovor. Přes celou obrazovku, třeba ve hře, propouští kliknutí vždycky.
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -17,6 +20,7 @@ use tiny_skia::{
 
 use crate::{
     icons::crescent,
+    numbers::Tag,
     settings::{Settings, Store},
 };
 
@@ -569,7 +573,7 @@ pub fn show_code(modules: Vec<bool>, size: usize, open: impl Fn() -> bool + Send
     let image = code_card(&modules, size, load_font().as_ref());
     #[cfg(windows)]
     std::thread::spawn(move || {
-        if let Err(e) = window::show(&image, open) {
+        if let Err(e) = window::show("Luna: spárovat telefon", &image, None, false, open) {
             crate::problem!("QR kód: {e:#}");
         }
     });
@@ -630,16 +634,103 @@ fn code_card(modules: &[bool], size: usize, font: Option<&FontVec>) -> Pixmap {
     map
 }
 
+/// Štítky s čísly v jednom obrázku a kam na obrazovce patří jeho levý horní roh.
+pub fn numbers_card(tags: &[Tag], scale: f32, font: &FontVec) -> Option<(Pixmap, (i32, i32))> {
+    // Číslice je vysoká asi 0,7 velikosti písma, na obrazovce musí mít aspoň 12 bodů.
+    let size = 19.0 * scale;
+    let zero = font.glyph_id('0').with_scale(PxScale::from(size * 1.33));
+    let zero = font.outline_glyph(zero)?.px_bounds();
+    let high = (zero.height() + 8.0 * scale).ceil() as i32;
+    let mut labels: Vec<(String, Label)> = Vec::new();
+    for tag in tags {
+        let text = tag.number.to_string();
+        let wide = (width(font, &text, size) + 12.0 * scale).ceil() as i32;
+        // Sudá šířka, aby dva kroky vpravo daly přesně jeden štítek.
+        let wide = wide + wide % 2;
+        let place = (0..)
+            .map(|n| Label {
+                x: tag.at.0 + n % 8 * (wide / 2),
+                y: tag.at.1 + n / 8 * high,
+                wide,
+                high,
+            })
+            .find(|at| !labels.iter().any(|(_, other)| at.covers(other)))?;
+        labels.push((text, place));
+    }
+    let left = labels.iter().map(|(_, l)| l.x).min()?;
+    let top = labels.iter().map(|(_, l)| l.y).min()?;
+    let right = labels.iter().map(|(_, l)| l.x + l.wide).max()?;
+    let bottom = labels.iter().map(|(_, l)| l.y + l.high).max()?;
+    let mut map = Pixmap::new((right - left) as u32, (bottom - top) as u32)?;
+    let ink = (235, 240, 246);
+    let (mut back, mut edge) = (Paint::default(), Paint::default());
+    back.set_color(Color::from_rgba8(10, 15, 24, 205));
+    edge.set_color(Color::from_rgba8(ink.0, ink.1, ink.2, 170));
+    let line = Stroke {
+        width: scale,
+        ..Stroke::default()
+    };
+    for (text, label) in &labels {
+        let (x, y) = ((label.x - left) as f32, (label.y - top) as f32);
+        let (w, h) = (label.wide as f32, label.high as f32);
+        let half = scale / 2.0;
+        let shape = rounded(x + half, y + half, w - scale, h - scale, 6.0 * scale);
+        let still = Transform::identity();
+        map.fill_path(&shape, &back, FillRule::Winding, still, None);
+        map.stroke_path(&shape, &edge, &line, still, None);
+        let text_x = x + (w - width(font, text, size)) / 2.0;
+        let base = y + (h - zero.min.y - zero.max.y) / 2.0;
+        draw_text(&mut map, font, text, text_x, base, size, 1.0, ink, 255);
+    }
+    Some((map, (left, top)))
+}
+
+/// Místo štítku na obrazovce.
+struct Label {
+    x: i32,
+    y: i32,
+    wide: i32,
+    high: i32,
+}
+
+impl Label {
+    fn covers(&self, other: &Self) -> bool {
+        self.x < other.x + other.wide
+            && other.x < self.x + self.wide
+            && self.y < other.y + other.high
+            && other.y < self.y + self.high
+    }
+}
+
+/// Ukáže čísla u prvků okna, dokud platí `open` a okno je vepředu. Potom `open` zhasne.
+pub fn show_numbers(window: isize, tags: Vec<Tag>, open: Arc<AtomicBool>) {
+    #[cfg(windows)]
+    std::thread::spawn(move || {
+        if let Err(e) = window::numbers(window, tags, &open) {
+            crate::problem!("čísla na obrazovce: {e:#}");
+        }
+        open.store(false, Ordering::Relaxed);
+    });
+    #[cfg(not(windows))]
+    {
+        drop((window, tags));
+        open.store(false, Ordering::Relaxed);
+    }
+}
+
 #[cfg(windows)]
 mod window {
     use std::{
         ptr::{null, null_mut},
-        sync::Mutex,
+        sync::{
+            Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
         thread::sleep,
         time::{Duration, Instant},
     };
 
-    use anyhow::{Result, bail};
+    use anyhow::{Context, Result, bail, ensure};
     use windows_sys::Win32::{
         Foundation::{HWND, POINT, RECT, SIZE},
         Graphics::Gdi::{
@@ -650,15 +741,20 @@ mod window {
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::{
-                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem,
+                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForSystem, GetDpiForWindow,
                 SetThreadDpiAwarenessContext,
             },
             WindowsAndMessaging::*,
         },
     };
 
-    use super::{ASIDE, Click, HEIGHT, Shown, State, WIDTH, current, load_font, render};
-    use crate::settings::{Corner, Settings, Store};
+    use super::{
+        ASIDE, Click, HEIGHT, Shown, State, WIDTH, current, load_font, numbers_card, render,
+    };
+    use crate::{
+        numbers::Tag,
+        settings::{Corner, Settings, Store},
+    };
 
     pub fn run(shown: &Mutex<Shown>, click: &Click, store: &Store) -> Result<()> {
         // SAFETY: okno vytváří, obsluhuje a používá jen toto vlákno.
@@ -787,13 +883,44 @@ mod window {
         }
     }
 
-    /// Okno s obrázkem uprostřed obrazovky. Na snímcích obrazovky vidět není.
-    pub fn show(image: &tiny_skia::Pixmap, open: impl Fn() -> bool) -> Result<()> {
+    pub fn numbers(window: isize, mut tags: Vec<Tag>, open: &AtomicBool) -> Result<()> {
+        // SAFETY: mění jen nastavení tohoto vlákna, neplatné okno vrátí nulu.
+        let dpi = unsafe {
+            SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            GetDpiForWindow(window as _)
+        };
+        ensure!(dpi != 0, "okno zmizelo");
+        // Prvek posunutý zčásti mimo okno má roh nad ním, štítek patří na jeho viditelný kus.
+        let area = crate::sight::area_of(window)?;
+        for Tag { at: (x, y), .. } in &mut tags {
+            *x = (*x).min(area.right).max(area.left);
+            *y = (*y).min(area.bottom).max(area.top);
+        }
+        let font = load_font().context("chybí písmo")?;
+        let Some((image, at)) = numbers_card(&tags, dpi as f32 / 96.0, &font) else {
+            return Ok(());
+        };
+        // SAFETY: jen čte, které okno je vepředu.
+        let front = || unsafe { GetForegroundWindow() } as isize == window;
+        show("Luna: čísla", &image, Some(at), true, || {
+            open.load(Ordering::Relaxed) && front()
+        })
+    }
+
+    /// Okno s obrázkem na daném místě, jinak uprostřed obrazovky. Na snímcích obrazovky vidět
+    /// není. Zavře ho kliknutí, a když myš propouští (`through`), jen konec `open`.
+    pub fn show(
+        title: &str,
+        image: &tiny_skia::Pixmap,
+        at: Option<(i32, i32)>,
+        through: bool,
+        open: impl Fn() -> bool,
+    ) -> Result<()> {
         // SAFETY: okno vytváří, obsluhuje a ruší jen toto vlákno.
         unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let class: Vec<u16> = "LunaKod\0".encode_utf16().collect();
-            let title: Vec<u16> = "Luna: spárovat telefon\0".encode_utf16().collect();
+            let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(DefWindowProcW),
                 hInstance: GetModuleHandleW(null()),
@@ -803,7 +930,11 @@ mod window {
             };
             RegisterClassW(&wc);
             let hwnd = CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                WS_EX_LAYERED
+                    | WS_EX_TOPMOST
+                    | WS_EX_NOACTIVATE
+                    | WS_EX_TOOLWINDOW
+                    | if through { WS_EX_TRANSPARENT } else { 0 },
                 class.as_ptr(),
                 title.as_ptr(),
                 WS_POPUP,
@@ -820,11 +951,13 @@ mod window {
                 bail!("okno nejde vytvořit: {}", std::io::Error::last_os_error());
             }
             SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-            let at = POINT {
-                x: (GetSystemMetrics(SM_CXSCREEN) - image.width() as i32) / 2,
-                y: (GetSystemMetrics(SM_CYSCREEN) - image.height() as i32) / 2,
-            };
-            let painted = paint(hwnd, image, at);
+            let (x, y) = at.unwrap_or_else(|| {
+                (
+                    (GetSystemMetrics(SM_CXSCREEN) - image.width() as i32) / 2,
+                    (GetSystemMetrics(SM_CYSCREEN) - image.height() as i32) / 2,
+                )
+            });
+            let painted = paint(hwnd, image, POINT { x, y });
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             let mut clicked = false;
             while painted.is_ok() && open() && !clicked {
@@ -1101,11 +1234,95 @@ mod tests {
     }
 
     #[test]
+    fn labels_can_be_read() {
+        let font = load_font().unwrap();
+        let tag = |number, at| Tag {
+            number,
+            element: 0,
+            at,
+        };
+        let solid = |map: &Pixmap| map.pixels().iter().filter(|p| p.alpha() > 100).count();
+        for scale in [1.0, 1.5] {
+            let card = |tags: &[Tag]| numbers_card(tags, scale, &font);
+            assert!(card(&[]).is_none());
+            for number in [1, 8, 10, 99] {
+                let (map, at) = card(&[tag(number, (-40, -25))]).unwrap();
+                assert_eq!(at, (-40, -25));
+                let (w, h) = (map.width(), map.height());
+                // Světlý okraj se do výšky číslic nepočítá.
+                let edge = (3.0 * scale) as u32;
+                let bright =
+                    |y: &u32| (edge..w - edge).any(|x| map.pixel(x, *y).unwrap().red() > 120);
+                let rows: Vec<u32> = (edge..h - edge).filter(bright).collect();
+                let tall = rows[rows.len() - 1] - rows[0] + 1;
+                assert!(tall as f32 >= 12.0 * scale, "{number} {scale}: {tall}");
+                // Číslo se do štítku vejde celé a kolem něj je tmavé pozadí.
+                assert!(rows[0] > edge && rows[rows.len() - 1] < h - edge - 1);
+                for x in [edge, w - edge - 1] {
+                    let back = map.pixel(x, h / 2).unwrap();
+                    assert!(back.alpha() >= 204 && back.red() < 60, "{back:?}");
+                }
+            }
+
+            // Stejný roh, skoro stejný roh i celý chumel zůstanou vedle sebe.
+            let same = [tag(9, (-40, -25)), tag(10, (-40, -25))];
+            let close = [tag(9, (-40, -25)), tag(10, (-33, -20))];
+            let crowd: Vec<Tag> = (1..=40).map(|n| tag(n, (7, 7))).collect();
+            for tags in [&same[..], &close, &crowd] {
+                let alone: usize = tags.iter().map(|t| solid(&card(&[*t]).unwrap().0)).sum();
+                assert_eq!(solid(&card(tags).unwrap().0), alone, "{tags:?}");
+            }
+            let (one, _) = card(&same[1..]).unwrap();
+            let (both, _) = card(&same).unwrap();
+            assert!(both.width() <= 2 * one.width() && both.height() <= 2 * one.height());
+
+            // Mezi vzdálenými štítky není nic a roh je nejmenší v každém směru zvlášť.
+            let (map, at) = card(&[tag(1, (200, -90)), tag(2, (-60, 150))]).unwrap();
+            assert_eq!(at, (-60, -90));
+            assert_eq!(map.pixel(0, 0).unwrap().alpha(), 0);
+            assert_eq!(map.pixel(130, 120).unwrap().alpha(), 0);
+            assert!(map.pixel(260 + 4, 10).unwrap().alpha() >= 204);
+            assert!(map.pixel(4, 240 + 10).unwrap().alpha() >= 204);
+        }
+    }
+
+    #[test]
     fn pictures_for_readme() {
         let Ok(folder) = std::env::var("LUNA_OBRAZKY") else {
             return;
         };
         let font = load_font();
+        // Štítky na světlém i tmavém okně, dole dva se stejným rohem.
+        let mut sheet = Pixmap::new(400, 160).unwrap();
+        sheet.fill(Color::WHITE);
+        let mut dark = Paint::default();
+        dark.set_color(Color::from_rgba8(18, 18, 20, 255));
+        let half = Rect::from_xywh(200.0, 0.0, 200.0, 160.0).unwrap();
+        sheet.fill_rect(half, &dark, Transform::identity(), None);
+        let places = [
+            (20, 15),
+            (90, 15),
+            (185, 15),
+            (290, 15),
+            (20, 90),
+            (20, 90),
+            (290, 90),
+        ];
+        let tags: Vec<Tag> = places
+            .into_iter()
+            .zip([1, 8, 12, 27, 46, 47, 99])
+            .map(|(at, number)| Tag {
+                number,
+                element: 0,
+                at,
+            })
+            .collect();
+        let (card, (x, y)) = numbers_card(&tags, 1.5, font.as_ref().unwrap()).unwrap();
+        let plain = PixmapPaint::default();
+        sheet.draw_pixmap(x, y, card.as_ref(), &plain, Transform::identity(), None);
+        sheet
+            .save_png(std::path::Path::new(&folder).join("cisla.png"))
+            .unwrap();
         let left = with(|s| s.hud_umisteni = crate::settings::Corner::VlevoDole);
         for (name, state, text) in [
             ("ceka", State::Idle, ""),

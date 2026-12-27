@@ -248,6 +248,7 @@ fn describe(e: &IUIAutomationElement, part: Part) -> Option<(Element, RECT)> {
                 i32::midpoint(area.left, area.right),
                 i32::midpoint(area.top, area.bottom),
             ),
+            corner: (area.left, area.top),
         };
         Some((element, area))
     }
@@ -931,6 +932,7 @@ pub fn element_at(window: isize, (x, y): (i32, i32)) -> Result<Element> {
                     visible: true,
                     enabled: e.CurrentIsEnabled().is_ok_and(|p| p.as_bool()),
                     at: (x, y),
+                    corner: (x, y),
                     ..Element::default()
                 });
             }

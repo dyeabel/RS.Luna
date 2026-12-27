@@ -67,6 +67,7 @@ pub mod misheard;
 pub mod mixed;
 pub mod morning;
 pub mod notes;
+pub mod numbers;
 pub mod on_phone;
 pub mod pace;
 #[cfg(windows)]

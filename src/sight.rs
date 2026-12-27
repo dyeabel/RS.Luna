@@ -468,7 +468,7 @@ pub fn question(text: &str) -> String {
 }
 
 #[cfg(windows)]
-pub use win::{clipboard, decode, shot};
+pub use win::{area_of, clipboard, decode, shot};
 
 #[cfg(windows)]
 mod win {
@@ -559,7 +559,7 @@ mod win {
     }
 
     /// Viditelná část okna bez neviditelných okrajů.
-    fn area_of(window: isize) -> Result<RECT> {
+    pub fn area_of(window: isize) -> Result<RECT> {
         // SAFETY: výstupy mají správnou velikost, neplatné okno funkce odmítnou.
         unsafe {
             let mut area: RECT = std::mem::zeroed();

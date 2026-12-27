@@ -160,7 +160,7 @@ pub fn planned(tools: &Tools, now: Now) -> String {
     out
 }
 
-fn count(n: usize, one: &str, few: &str, many: &str) -> String {
+pub(crate) fn count(n: usize, one: &str, few: &str, many: &str) -> String {
     let word = match n {
         1 => one,
         2..=4 => few,

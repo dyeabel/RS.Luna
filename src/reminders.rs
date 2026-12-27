@@ -295,7 +295,7 @@ impl Asked {
 }
 
 /// Patří minuta dne do téhle jeho části? Se slyšenou hodinou je ráno i „v deset ráno“.
-fn covers(part: Part, minute: u32, with_clock: bool) -> bool {
+pub(crate) fn covers(part: Part, minute: u32, with_clock: bool) -> bool {
     let between = |from: u32, to: u32| (from * 60..=to * 60).contains(&minute);
     match part {
         Part::Morning => minute < if with_clock { 12 } else { 10 } * 60,

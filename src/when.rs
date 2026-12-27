@@ -233,6 +233,23 @@ impl Scan<'_> {
     }
 }
 
+/// Je slovo „týdně“, a ne „týdne“? Bez diakritiky rozhodne slovo před ním.
+pub(crate) fn is_weekly(raw: &str, before: &str) -> bool {
+    let raw = raw.to_lowercase();
+    if normalize(&raw) != ["tidne"] {
+        return false;
+    }
+    // „Každého týdne“ se opakuje, i když je to „týdne“.
+    if raw.contains('ě') || before.starts_with("kazd") {
+        return true;
+    }
+    !raw.contains('ý')
+        && ![
+            "do", "konce", "konci", "behem", "minuleho", "tohoto", "pristiho", "celeho", "z", "v",
+        ]
+        .contains(&before)
+}
+
 /// Číslo na začátku slov z [`normalize`] a kolik slov zabralo: „40“, „ctiricet“, „dvacet 1“.
 pub fn number(words: &[String]) -> Option<(u32, usize)> {
     let word = |i: usize| words.get(i).map_or("", String::as_str);
@@ -481,7 +498,9 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
                     s.mark_with_lead(i, end);
                 }
             }
-        } else if every && s.at(j) == "tiden" || s.at(i) == "tidne" {
+        } else if every && s.at(j) == "tiden"
+            || s.at(i) == "tidne" && is_weekly(s.raw(i), if i == 0 { "" } else { &s.tokens[i - 1] })
+        {
             repeat = Repeat::Tydne;
             s.mark(i, j + usize::from(every));
         } else if every && s.at(j) == "noc" {
@@ -1328,6 +1347,28 @@ pub mod tests {
         // Den řečený datem nebo slovem „dnes“ se neposouvá.
         for text in ["v pátek 25. prosince ve tři", "dnes ve tři"] {
             assert_eq!(find(text, friday, false).0, Found::Past, "{text}");
+        }
+    }
+
+    #[test]
+    fn week_is_not_weekly() {
+        for (text, weekly) in [
+            ("do konce týdne", false),
+            ("do konce tydne", false),
+            ("během týdne", false),
+            ("z minulého týdne", false),
+            ("na konci tydne", false),
+            ("z tohoto týdne", false),
+            ("do tydne", false),
+            ("týdne", false),
+            ("třikrát týdně", true),
+            ("jednou tydne", true),
+            ("týdně", true),
+            ("každého týdne", true),
+        ] {
+            let repeats =
+                matches!(find(text, now(), false).0, Found::At(w) if w.repeat == Repeat::Tydne);
+            assert_eq!(repeats, weekly, "„{text}“");
         }
     }
 

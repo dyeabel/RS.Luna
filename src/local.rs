@@ -12,7 +12,7 @@ use crate::terminal::Said;
 use crate::{
     clock::Now,
     dialog, focus,
-    matcher::{is_negated, normalize, says},
+    matcher::{is_negated, normalize, says, says_whole},
     reminders::{self, Request},
     routines,
     settings::Style,
@@ -313,6 +313,8 @@ fn is_forget_order(words: &[String]) -> bool {
 
 fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     let any = |phrases: &[&str]| phrases.iter().any(|p| says(text, p));
+    // Co maže všechno, potřebuje slyšet každé slovo.
+    let whole = |phrases: &[&str]| phrases.iter().any(|p| says_whole(text, p));
     let volume = |v| Some(Local::Do(Action::Volume(v)));
     let media = |k| Some(Local::Do(Action::Media(k)));
 
@@ -438,18 +440,19 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Do(Action::SpeakHandoffs));
     }
-    if any(&[
+    if whole(&[
         "zruš časovač",
         "zruš časovače",
         "zruš všechny časovače",
         "vypni časovač",
+        "vypni časovače",
     ]) {
         return Some(Local::Do(Action::CancelTimers));
     }
     if let Some(ask) = crate::stopwatch::request(text) {
         return Some(Local::Do(Action::Stopwatch(ask)));
     }
-    if any(&[
+    if whole(&[
         "zruš všechny připomínky",
         "smaž všechny připomínky",
         "zruš připomínky",
@@ -604,13 +607,17 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
             Local::Say(format!("Přeslech „{word}“ v paměti nemám."))
         });
     }
-    if any(&["zapomeň naučené povely", "zapomeň co ses naučil"]) {
+    if whole(&[
+        "zapomeň naučené povely",
+        "zapomeň co ses naučil",
+        "zapomeň co ses naučila",
+    ]) {
         return Some(Local::Do(Action::ForgetLearned));
     }
     if any(REGRETS) && tools.learned.has_fresh() {
         return Some(Local::Do(Action::Regret));
     }
-    if any(&[
+    if whole(&[
         "smaž záznam",
         "vymaž záznam",
         "smaž historii",
@@ -2928,6 +2935,109 @@ mod tests {
             find("připomeň mi koupit mléko"),
             Some(Local::AskWhen { .. })
         ));
+    }
+
+    #[test]
+    fn week_sentences_make_no_routine() {
+        let (tools, _) = fake_tools("tyden-neni-tydne");
+        // Středa 23. prosince 2026
+        let now = Now::parse("2026-12-23 10:00").unwrap();
+        for (said, text, due) in [
+            (
+                "přidej úkol dokončit zprávu do konce týdne",
+                "dokončit zprávu",
+                "2026-12-27",
+            ),
+            (
+                "přidej úkol odevzdat výkaz do týdne",
+                "odevzdat výkaz",
+                "2026-12-30",
+            ),
+            (
+                "přidej úkol odevzdat výkaz do tydne",
+                "odevzdat výkaz",
+                "2026-12-30",
+            ),
+        ] {
+            let Some(Local::Do(Action::AddTask(task))) = find(said, &tools) else {
+                panic!("{said}: {:?}", find(said, &tools));
+            };
+            let task = crate::tasks::read(&task, now);
+            let due = Now::parse(&format!("{due} 00:00")).unwrap().stamp() / crate::clock::DAY;
+            assert_eq!((task.text.as_str(), task.due), (text, Some(due)), "{said}");
+            assert_eq!(task.every, None, "{said}");
+        }
+        for text in [
+            "otevři fakturu z minulého týdne",
+            "ukaž mi úkoly z minulého týdne",
+            "otevři Outlook do týdne",
+        ] {
+            let found = find(text, &tools);
+            assert!(
+                !matches!(found, Some(Local::Routine(_))),
+                "{text}: {found:?}"
+            );
+        }
+        for text in [
+            "připomeň mi do týdne zaplatit nájem",
+            "připomeň mi na konci týdne zaplatit nájem",
+            "dej mi do kalendáře poradu během týdne",
+        ] {
+            let found = find(text, &tools);
+            assert!(
+                matches!(found, Some(Local::AskWhen { .. })),
+                "{text}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn phrases_with_filler_words_work() {
+        let (tools, _) = fake_tools("vata-ve-frazi");
+        for (text, wanted) in [
+            ("co si o mně pamatuješ", Action::SpeakFacts),
+            ("nech si ty vtipy", Action::SetStyle(Style::Strucny)),
+        ] {
+            assert_eq!(find(text, &tools), Some(Local::Do(wanted)), "{text}");
+        }
+        assert_eq!(
+            find("co tě zdržuje", &tools),
+            find("jak rychle odpovídáš", &tools)
+        );
+        assert!(find("co tě zdržuje", &tools).is_some());
+    }
+
+    #[test]
+    fn deleting_everything_needs_exact_words() {
+        let (tools, _) = fake_tools("mazani-presne");
+        let bulk = [
+            Action::CancelReminders,
+            Action::CancelTimers,
+            Action::ForgetLearned,
+            Action::ClearLog,
+        ];
+        let is_bulk = |found: &Option<Local>| match found {
+            Some(Local::Do(action)) => bulk.contains(action),
+            _ => false,
+        };
+        for text in [
+            "smaž všechny připomínky zítra",
+            "smaž připomínku",
+            "zapomeň naučené povely zítra",
+            "smaž záznam o tom co se dělo včera",
+        ] {
+            let found = find(text, &tools);
+            assert!(!is_bulk(&found), "{text}: {found:?}");
+        }
+        for text in [
+            "tak smaž všechny připomínky",
+            "vypni časovače",
+            "zapomeň, co ses naučila",
+            "vymaž prosím historii",
+        ] {
+            let found = find(text, &tools);
+            assert!(is_bulk(&found), "{text}: {found:?}");
+        }
     }
 
     #[test]

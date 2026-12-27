@@ -9,6 +9,7 @@ use crate::{
     clock::{DAY, Now},
     matcher::normalize,
     when::{self, Found},
+    wording,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
@@ -448,6 +449,7 @@ fn date_of(words: &str, now: Now) -> Option<i64> {
     match rest[..] {
         [] => return None,
         ["konce", "tidne"] => return Some(day + (7 - i64::from(now.weekday)) % 7),
+        ["tidne"] if until => return Some(day + 7),
         ["konce", "mesice"] => {
             let month = u32::from(now.month);
             return Some(Now::days(year, month, Now::days_in(year, month)));
@@ -520,8 +522,12 @@ enum Time {
     Repeating(Every, i64, bool),
 }
 
-fn time(segment: &str, now: Now) -> Option<Time> {
+/// `before` je slovo před úsekem, podle něj se pozná „konce tydne“ bez diakritiky.
+fn time(segment: &str, before: &str, now: Now) -> Option<Time> {
     let words = normalize(segment);
+    if words == ["tidne"] && !when::is_weekly(segment, &normalize(before).concat()) {
+        return None;
+    }
     if let Some((e, first)) = every(&words, now) {
         // „Každý pátek“ den říká, „každý druhý týden“ ne.
         let named = words.len() > 1 && date_of(&words[1..].join(" "), now).is_some();
@@ -559,7 +565,7 @@ impl Said {
             self.category = Some(c);
         } else if let Some(name) = project(plain) {
             self.project = Some(name);
-        } else if let Some(t) = time(plain, now) {
+        } else if let Some(t) = time(plain, "", now) {
             self.set_time(t);
         } else {
             return false;
@@ -578,7 +584,7 @@ impl Said {
                 let tail = raw[cut..].join(" ");
                 // Den bez předložky bývá jméno: „přečíst knihu Pátek“.
                 let bare = len == 1 && is_weekday(&normalize(&tail).concat());
-                if !bare && let Some(t) = time(&tail, now) {
+                if !bare && let Some(t) = time(&tail, &raw[cut - 1], now) {
                     self.set_time(t);
                     found = Some(raw[..cut].join(" "));
                     break;
@@ -595,7 +601,7 @@ impl Said {
                     break;
                 }
                 let head = raw[..len].join(" ");
-                if let Some(t) = time(&head, now) {
+                if let Some(t) = time(&head, "", now) {
                     self.set_time(t);
                     found = Some(raw[len..].join(" "));
                     break;
@@ -641,11 +647,12 @@ pub fn with_date(text: &str, heard: &str, now: Now) -> String {
         .map(|w| w.trim_matches([',', '.', '!', '?']))
         .collect();
     for len in (1..=words.len().min(5)).rev() {
-        for part in words.windows(len) {
+        for (i, part) in words.windows(len).enumerate() {
             let part = part.join(" ");
+            let before = if i == 0 { "" } else { words[i - 1] };
             // Samotný „pátek“ může být jméno.
             let bare = len == 1 && is_weekday(&normalize(&part).concat());
-            if !bare && time(&part, now).is_some() {
+            if !bare && time(&part, before, now).is_some() {
                 return format!("{text}, {part}");
             }
         }
@@ -789,9 +796,7 @@ impl Filter {
                     words.next();
                     filter.files = true;
                 }
-                _ if w.starts_with("opakovan") || w.starts_with("opakujic") => {
-                    filter.repeating = true;
-                }
+                _ if wording::is_repeating(w) => filter.repeating = true,
                 _ if w.starts_with("priorit") => {}
                 _ if priority(w).is_some() && w != "s" => filter.priority = priority(w),
                 _ if Category::named(w).is_some() => filter.category = Category::named(w),
@@ -896,6 +901,23 @@ mod tests {
         let low = read("protřídit fotky, nespěchá, osobní", now());
         assert_eq!(low.priority, Some(Priority::Nizka));
         assert_eq!(low.category, Some(Category::Osobni));
+    }
+
+    #[test]
+    fn last_week_is_not_weekly() {
+        for (text, every) in [
+            ("projít poznámky z minulého týdne", false),
+            ("projít poznámky z minuleho tydne", false),
+            ("uklidit garáž týdně", true),
+            ("uklidit garaz tydne", true),
+        ] {
+            assert_eq!(read(text, now()).every.is_some(), every, "{text}");
+            assert_eq!(
+                with_date("projít", text, now()) != "projít",
+                every,
+                "{text}"
+            );
+        }
     }
 
     #[test]
@@ -1016,6 +1038,7 @@ mod tests {
             Some("Nový web")
         );
         assert!(read("opakované úkoly s přílohou").files);
+        assert!(read("pravidelné úkoly").repeating);
         assert!(read("jaké mám úkoly").is_empty());
         assert_eq!(Filter::read("jaké úkoly mi dal Petr"), None);
     }

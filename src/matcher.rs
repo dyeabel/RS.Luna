@@ -14,6 +14,10 @@ const MARGIN: f64 = 0.08;
 const WORD_SIMILARITY: f64 = 0.70;
 
 pub(crate) const FILLER: &[&str] = &["luna", "luno", "si", "hej", "hei", "prosim", "te"];
+/// Slova, která na významu povelu nic nemění. „Dnes“ mezi ně nepatří.
+const HARMLESS: &[&str] = &[
+    "a", "uz", "jeste", "teda", "tak", "hned", "ted", "honem", "mi",
+];
 const NEGATION: &[&str] = &[
     "ne",
     "nechci",
@@ -183,8 +187,13 @@ fn same_without_spaces(heard: &[String], phrase: &[String]) -> bool {
 }
 
 fn score(heard: &[String], phrase: &[String]) -> f64 {
+    compare(heard, phrase).0
+}
+
+/// Podobnost a slova, která ve frázi nejsou.
+fn compare<'a>(heard: &'a [String], phrase: &[String]) -> (f64, Vec<&'a str>) {
     if same_without_spaces(heard, phrase) {
-        return 0.95;
+        return (0.95, Vec::new());
     }
     let weight = |t: &String| t.chars().count().max(3) as f64;
     let mut used = vec![false; heard.len()];
@@ -203,32 +212,64 @@ fn score(heard: &[String], phrase: &[String]) -> f64 {
                 used[i] = true;
                 matched += s * (weight(p) + weight(&heard[i]));
             }
-            _ if is_label(p) => return 0.0,
+            _ if is_label(p) => return (0.0, Vec::new()),
             _ => incomplete = true,
         }
     }
     // „zapni senzor 2“ nesmí spustit „zapni senzor“.
-    let stray_label = heard
+    let left: Vec<&str> = heard
         .iter()
         .zip(&used)
-        .any(|(h, used)| !used && is_label(h) && !ONE_LETTER_WORDS.contains(&h.as_str()));
-    if stray_label {
-        return 0.0;
+        .filter(|(_, used)| !**used)
+        .map(|(h, _)| h.as_str())
+        .collect();
+    if left
+        .iter()
+        .any(|h| is_label(h) && !ONE_LETTER_WORDS.contains(h))
+    {
+        return (0.0, left);
     }
     let score = matched / heard.iter().chain(phrase).map(weight).sum::<f64>();
-    if incomplete {
+    let score = if incomplete {
         score.min(ACCEPT - 0.01)
     } else {
         score
-    }
+    };
+    (score, left)
 }
 
-/// Odpovídá věta dost přesně frázi? Pro pevné povely mimo herní profil.
+/// Odpovídá věta dost přesně frázi? Pro pevné povely mimo herní profil. Slovo navíc
+/// („zítra“, „Petra“) z ní dělá jinou větu, projde jen neškodné.
 pub fn says(text: &str, phrase: &str) -> bool {
-    let mut heard = normalize(text);
-    heard.retain(|t| !FILLER.contains(&t.as_str()));
-    let phrase = normalize(phrase);
-    heard == phrase || (!is_negated(text) && score(&heard, &phrase) >= 0.88)
+    let words = |text: &str| {
+        let mut words = normalize(text);
+        words.retain(|t| !FILLER.contains(&t.as_str()));
+        words
+    };
+    let (heard, phrase) = (words(text), words(phrase));
+    if heard == phrase {
+        return true;
+    }
+    let (score, left) = compare(&heard, &phrase);
+    !is_negated(text) && score >= 0.88 && left.into_iter().all(is_harmless)
+}
+
+/// Zazněla celá fráze a kromě ní jen neškodná slova? Pro povely, které mažou.
+///
+/// Slova musí sedět přesně, „smaž připomínku“ není „smaž připomínky“.
+pub fn says_whole(text: &str, phrase: &str) -> bool {
+    let words = |text: &str| {
+        let mut words = normalize(text);
+        words.retain(|t| !is_harmless(t));
+        words.sort_unstable();
+        words
+    };
+    words(text) == words(phrase)
+}
+
+/// Slovo, které na významu povelu nic nemění.
+pub(crate) fn is_harmless(word: &str) -> bool {
+    FILLER.contains(&word) || HARMLESS.contains(&word)
 }
 
 pub fn is_negated(text: &str) -> bool {
@@ -491,6 +532,61 @@ mod tests {
             find(&profile(), "Zapnij znowu senzor X."),
             Match::Found { force: true, .. }
         ));
+    }
+
+    #[test]
+    fn leftover_word_is_another_sentence() {
+        for (text, phrase, same) in [
+            ("jaké mám připomínky dnes", "jaké mám připomínky", false),
+            (
+                "kolik je venku stupňů zítra",
+                "kolik je venku stupňů",
+                false,
+            ),
+            ("restartuj počítač dnes", "restartuj počítač", false),
+            ("restartuj prosím počítač", "restartuj počítač", true),
+            ("tak přečti připomínky", "přečti připomínky", true),
+            ("a jaké mám připomínky", "jaké mám připomínky", true),
+            ("co tě zdržuje", "co tě zdržuje", true),
+        ] {
+            assert_eq!(says(text, phrase), same, "„{text}“");
+        }
+    }
+
+    #[test]
+    fn destructive_phrase_needs_every_word() {
+        for (text, phrase, same) in [
+            (
+                "smaž všechny připomínky zítra",
+                "smaž všechny připomínky",
+                false,
+            ),
+            (
+                "smaž všechny připomínky Petra",
+                "smaž všechny připomínky",
+                false,
+            ),
+            ("smaž připomínku", "smaž připomínky", false),
+            (
+                "zapomeň naučené povely zítra",
+                "zapomeň naučené povely",
+                false,
+            ),
+            (
+                "smaž záznam o tom co se dělo včera",
+                "smaž záznam o tom co se dělo",
+                false,
+            ),
+            (
+                "tak smaž všechny připomínky",
+                "smaž všechny připomínky",
+                true,
+            ),
+            ("Zruš teď prosím připomínky!", "zruš připomínky", true),
+            ("všechny připomínky smaž", "smaž všechny připomínky", true),
+        ] {
+            assert_eq!(says_whole(text, phrase), same, "„{text}“");
+        }
     }
 
     #[test]

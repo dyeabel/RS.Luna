@@ -1701,8 +1701,12 @@ fn cancel_timer(text: &str, tools: &Tools) -> Option<Action> {
         }
         _ => String::new(),
     };
-    // Bez „na“ je to název, jen když takový časovač běží.
-    let known = named || which.is_empty() || !tools.timers_called(&which, Now::local()).is_empty();
+    // Bez „na“ je to název, jen když takový časovač běží. „Na vajíčka a těsto“ jsou dva
+    // časovače, i to je jeden název, jen když takový běží.
+    let joined = after.iter().any(|(w, _)| w == "a");
+    let known = which.is_empty()
+        || named && !joined
+        || !tools.timers_called(&which, Now::local()).is_empty();
     known.then_some(Action::CancelTimer(which))
 }
 
@@ -3460,6 +3464,25 @@ mod tests {
             matches!(&found, Some(Local::Offer { offer, .. })
                 if offer.question == "Mám zavřít poslední dvě záložky?" && offer.yes.len() == 2),
             "{found:?}"
+        );
+    }
+
+    #[test]
+    fn two_timers_in_one_sentence_are_not_one_name() {
+        let (tools, _) = fake_tools("dva-v-jedne-vete");
+        tools.timers.set(600, "vajíčka").unwrap();
+        tools.timers.set(900, "těsto").unwrap();
+        let text = "zruš časovač na vajíčka a těsto";
+        let found = find(text, &tools);
+        assert!(
+            !matches!(found, Some(Local::Do(Action::CancelTimer(_)))),
+            "{found:?}"
+        );
+        // Takhle pojmenovaný časovač se ale zruší.
+        tools.timers.set(600, "vajíčka a těsto").unwrap();
+        assert_eq!(
+            find(text, &tools),
+            Some(Local::Do(Action::CancelTimer("vajíčka a těsto".into())))
         );
     }
 

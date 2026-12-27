@@ -379,11 +379,12 @@ fn find(text: &str, here: bool) -> Option<Open> {
         .collect();
     let mut words: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
     let about = |start: &str| words.iter().any(|w| w.starts_with(start));
-    // Stopky má Luna, ne telefon. Časovač s dobou patří do [`clock`].
+    // Stopky má Luna, ne telefon. Časovač s dobou patří do [`clock`], na YouTube je to video.
+    let served = (0..words.len()).any(|i| service(&words[i..]).is_some());
     if words.len() > 14
         || is_negated(text)
         || about("stopk")
-        || about("casovac") && guard::is_duration(text)
+        || about("casovac") && !served && guard::is_duration(text)
     {
         return None;
     }
@@ -569,6 +570,10 @@ mod tests {
             (
                 "pusť na telefonu na YouTube Kabát",
                 play("Kabát", Some("YouTube")),
+            ),
+            (
+                "pusť na YouTube v telefonu časovač na deset minut",
+                play("časovač na deset minut", Some("YouTube")),
             ),
             ("pusť v telefonu hudbu", play("", None)),
             ("pusť v telefonu Spotify", app("Spotify")),
@@ -775,6 +780,11 @@ mod tests {
             ("nastav v telefonu časovač na hodinu čtvrt", None, None),
             (
                 "nastav v telefonu časovač na hodinu bez pěti minut",
+                None,
+                None,
+            ),
+            (
+                "pusť na YouTube v telefonu časovač na deset minut",
                 None,
                 None,
             ),

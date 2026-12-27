@@ -220,7 +220,9 @@ impl Routines {
 
     /// Rutiny, které mají všechna slova dotazu ve větě nebo v čase.
     pub fn hits(&self, query: &str, now: Now) -> Vec<Routine> {
-        let wanted = normalize(query);
+        // „S počasím“: předložka ve větě rutiny není.
+        let mut wanted = normalize(query);
+        wanted.retain(|w| !crate::wording::is_small(w));
         let mut all = self.all();
         all.retain(|r| {
             let has = normalize(&format!(

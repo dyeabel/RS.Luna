@@ -2349,6 +2349,13 @@ fn postponed_home_reminder_from_the_past_waits() {
 }
 
 #[test]
+fn routine_is_found_despite_small_words() {
+    let tools = stock("rutina-s-pocasim");
+    let found = tools.routines.only("s počasím", Now::local()).unwrap();
+    assert_eq!(found.veta, "řekni počasí");
+}
+
+#[test]
 fn whole_name_comes_first() {
     use wording::Kind::{Reminder, Task};
     let tools = stock("cely-nazev");

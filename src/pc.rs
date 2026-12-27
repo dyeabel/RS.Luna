@@ -226,7 +226,8 @@ pub struct Load {
     pub by_program: Vec<(String, f32, u64)>,
 }
 
-/// Dva vzorky sysinfo, trvá to zlomek vteřiny.
+/// Vytížení procesu se počítá mezi dvěma vzorky a první vzorek nového procesu základ teprve
+/// zakládá, proto jsou tři. Trvá to zlomek vteřiny.
 pub fn load() -> Result<Load> {
     let what = ProcessRefreshKind::nothing().with_cpu().with_memory();
     let mut system = System::new_with_specifics(
@@ -234,8 +235,10 @@ pub fn load() -> Result<Load> {
             .with_cpu(CpuRefreshKind::nothing().with_usage())
             .with_memory(MemoryRefreshKind::nothing().with_ram()),
     )?;
-    system.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
-    std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+    for _ in 0..2 {
+        system.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
+        std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+    }
     system.refresh_cpu_usage();
     system.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
     // Procesu se počítají jádra, celý počítač je sto procent.
@@ -299,6 +302,31 @@ pub fn windows_spoken() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_program_is_seen() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let exe = std::env::current_exe().unwrap();
+        let own = crate::closing::program_name(&exe.file_stem().unwrap().to_string_lossy());
+        let cores = std::thread::available_parallelism().unwrap().get() as f32;
+        let stop = AtomicBool::new(false);
+        let load = std::thread::scope(|s| {
+            for _ in 0..2 {
+                s.spawn(|| {
+                    while !stop.load(Ordering::Relaxed) {
+                        std::hint::spin_loop();
+                    }
+                });
+            }
+            let load = load();
+            stop.store(true, Ordering::Relaxed);
+            load
+        })
+        .unwrap();
+        let programs = load.by_program.iter().filter(|(name, ..)| *name == own);
+        let share: f32 = programs.map(|(_, cpu, _)| cpu).sum();
+        assert!(share > 50.0 / cores, "{share}");
+    }
 
     #[test]
     fn this_computer_is_described() {

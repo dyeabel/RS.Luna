@@ -4804,3 +4804,23 @@ async fn routine_with_another_rhythm_stays() {
     assert_ne!(left[0].at().div_euclid(crate::clock::DAY) % 7, due % 7);
     s.end().await;
 }
+
+#[tokio::test]
+async fn routine_for_a_differently_frequent_habit_stays() {
+    let s = start("prevod-navyk-je");
+    let habit = crate::habits::Ask::New("cvičit".into());
+    s.tools.habits.ask(&habit, Now::local()).unwrap();
+    add_monday_routine(&s, "přidej návyk cvičit");
+    add_monday_routine(&s, "přidej úkol vynést koš");
+    s.wait_for(State::Confirm).await;
+    s.say("ano");
+    s.wait_for_text(
+        "Hodinu úkol nemá. Nepovedlo se „přidej návyk cvičit“: návyk „cvičit“ už máte každý den.",
+    )
+    .await;
+    let left = s.tools.routines.all();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].veta, "přidej návyk cvičit");
+    assert_eq!(s.tools.habits.all()[0].tydne, 7);
+    s.end().await;
+}

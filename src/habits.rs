@@ -148,7 +148,7 @@ impl Habit {
 }
 
 /// „Běhat třikrát týdně“ na název a počet.
-fn often(text: &str) -> (String, u8) {
+pub(crate) fn often(text: &str) -> (String, u8) {
     let raw: Vec<&str> = text.split_whitespace().collect();
     let words: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
     let ends = |tail: &[&str]| {

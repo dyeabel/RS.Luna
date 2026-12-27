@@ -214,15 +214,12 @@ impl Tools {
         let (mut done, mut problems) = (Vec::new(), Vec::new());
         let (mut tasks, mut habits) = (false, false);
         for (routine, actions) in found {
+            let is_habit = |a: &Action| matches!(a, Action::Habit(_));
             let converted = actions
                 .iter()
                 .map(|action| match action {
-                    Action::AddTask(text) => {
-                        tasks = true;
-                        self.repeating_task(text, &routine, now)
-                    }
+                    Action::AddTask(text) => self.repeating_task(text, &routine, now),
                     Action::Habit(habits::Ask::New(text)) => {
-                        habits = true;
                         self.habit_instead(text, routine.opakovat, now)
                     }
                     _ => bail!("tohle převést neumím"),
@@ -231,7 +228,11 @@ impl Tools {
                 // Rutina mizí, až když je místo ní všechno založené.
                 .and_then(|said| self.routines.remove(&routine.id()).map(|()| said));
             match converted {
-                Ok(said) => done.extend(said),
+                Ok(said) => {
+                    done.extend(said);
+                    habits |= actions.iter().any(is_habit);
+                    tasks |= !actions.iter().all(is_habit);
+                }
                 Err(e) => problems.push(format!("„{}“: {e:#}", routine.veta)),
             }
         }
@@ -305,12 +306,21 @@ impl Tools {
             Repeat::Pracovni if !said => " pětkrát týdně",
             _ => "",
         };
-        let before = self.habits.all();
-        self.habits
-            .ask(&habits::Ask::New(format!("{text}{often}")), now)?;
-        let added = self.habits.all().into_iter().find(|h| !before.contains(h));
-        let name = added.map_or_else(|| text.into(), |h| h.nazev);
-        Ok(format!("návyk {name}"))
+        let wanted = format!("{text}{often}");
+        let (name, times) = habits::often(&wanted);
+        self.habits.ask(&habits::Ask::New(wanted), now)?;
+        let name = normalize(&name);
+        let all = self.habits.all();
+        let habit = all.iter().find(|h| normalize(&h.nazev) == name);
+        let habit = habit.context("návyk se nepodařilo založit")?;
+        // Návyk, který už tu byl jinak častý, rutinu nenahradí.
+        ensure!(
+            habit.tydne == times,
+            "návyk „{}“ už máte {}",
+            habit.nazev,
+            habit.how_often()
+        );
+        Ok(format!("návyk {}", habit.nazev))
     }
 
     /// Zapamatuje si výpis, ze kterého zazní prvních `count` položek.

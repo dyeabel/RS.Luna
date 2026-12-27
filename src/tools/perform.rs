@@ -263,6 +263,24 @@ impl Tools {
                 .find(|t| names.contains(&normalize(&t.text)))
         };
         let existing = find();
+        // Úkol, který se opakuje jinak, rutinu nenahradí a ta proto zůstane.
+        let said = crate::tasks::read(text, now);
+        let want = crate::tasks::read(&format!("-, {every}"), now);
+        let (repeats, day) = existing.as_ref().map_or((said.every, said.due), |t| {
+            (t.opakovani, t.poprve.or(t.termin))
+        });
+        // Den v týdnu v opakování není, ten drží termín.
+        let same = |r: crate::tasks::Every| {
+            let weekday = || day.zip(want.due).is_some_and(|(a, b)| (a - b) % 7 == 0);
+            Some(r) == want.every && (r.jednotka != crate::tasks::Unit::Tyden || weekday())
+        };
+        ensure!(
+            repeats.is_none_or(same),
+            "úkol „{}“ se už opakuje jinak",
+            existing
+                .as_ref()
+                .map_or(said.text, crate::tasks::Task::title)
+        );
         if existing.is_none() {
             self.tasks.add_at(&sentence, now)?;
             self.know_project(text)?;

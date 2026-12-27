@@ -4787,3 +4787,20 @@ async fn converted_task_keeps_project_and_priority() {
     assert_eq!(s.tools.projects.all()[0].nazev, "Luna");
     s.end().await;
 }
+
+#[tokio::test]
+async fn routine_with_another_rhythm_stays() {
+    let s = start("prevod-dva-dny");
+    add_weekly_routine(&s, "přidej úkol zalít kytky", 1);
+    add_weekly_routine(&s, "přidej úkol zalít kytky", 4);
+    s.wait_for(State::Confirm).await;
+    s.say("ano");
+    s.wait_for_text("úkol „zalít kytky“ se už opakuje jinak")
+        .await;
+    assert_eq!(tasks_of(&s), ["zalít kytky"]);
+    let left = s.tools.routines.all();
+    assert_eq!(left.len(), 1);
+    let due = s.tools.tasks.all()[0].termin.unwrap();
+    assert_ne!(left[0].at().div_euclid(crate::clock::DAY) % 7, due % 7);
+    s.end().await;
+}

@@ -339,6 +339,8 @@ pub struct Selection {
     pub order: Vec<Order>,
     /// Názvy, jak zazněly.
     pub names: Vec<String>,
+    /// Totéž i s přívlastkem dne a části dne před nimi.
+    full: Vec<String>,
     day: Option<Day>,
     part: Option<Part>,
     /// Všechna slova za druhem. „Večerní běh“ může být celý název.
@@ -439,6 +441,7 @@ impl Selection {
             let mut found = Vec::new();
             // Kde začalo pořadí. Když za ním stojí název, patří k němu: „první pomoc“.
             let mut order_at = None;
+            let mut adjective_at = None;
             let mut i = 0;
             while let Some(word) = plain.get(i) {
                 let next = plain.get(i + 1).and_then(|w| kind_of(w));
@@ -455,8 +458,10 @@ impl Selection {
                     said.repeating = true;
                 } else if let Some(day) = day_named(word) {
                     said.day = Some(Day::named(day, now));
+                    adjective_at.get_or_insert(i);
                 } else if let Some(part) = part_named(word) {
                     said.part = Some(part);
+                    adjective_at.get_or_insert(i);
                 } else if word.parse::<usize>().is_ok() && next.is_some_and(|(_, many)| many) {
                     // „Dva úkoly“ je počet, ne druhý úkol.
                     said.many = true;
@@ -479,7 +484,10 @@ impl Selection {
             said.whole.extend_from_slice(&plain[i..]);
             let end = plain.iter().rposition(|w| !is_harmless(w));
             let from = order_at.unwrap_or(i);
-            said.names.push(raw[from..=end.unwrap_or(i)].join(" "));
+            let end = end.unwrap_or(i);
+            said.names.push(raw[from..=end].join(" "));
+            let with = adjective_at.map_or(from, |at| from.min(at));
+            said.full.push(raw[with..=end].join(" "));
         }
         said.many |= said.order.len() > 1;
         said
@@ -522,7 +530,25 @@ impl Selection {
             found.picked.push(only);
             return found;
         }
-        let fit = self.fitting(entries, now);
+        // „O páteční poradě“: když i s přívlastkem sedí na právě jeden název, patří k němu.
+        let own: Vec<Option<usize>> = (self.full.iter().zip(&self.names))
+            .map(|(full, name)| {
+                let wanted = content(&normalize(full));
+                let covered = |i: &usize| tasks::covers(&wanted, &normalize(&entries[*i].name));
+                let mut hits = (0..entries.len()).filter(covered);
+                let first = hits.next().filter(|_| full != name);
+                first.filter(|_| hits.next().is_none())
+            })
+            .collect();
+        let fit = match own.iter().any(Option::is_some) {
+            true => Self {
+                day: None,
+                part: None,
+                ..self.clone()
+            }
+            .fitting(entries, now),
+            false => self.fitting(entries, now),
+        };
         if self.order.is_empty() && self.names.is_empty() {
             found.picked = fit;
             return found;
@@ -542,6 +568,11 @@ impl Selection {
         }
         let mut names = &self.names[..];
         while !names.is_empty() {
+            if let Some(only) = own.get(self.names.len() - names.len()).copied().flatten() {
+                found.picked.push(only);
+                names = &names[1..];
+                continue;
+            }
             // „Mléko a rohlíky“ je nejdřív jeden název, až pak dva.
             let joined = (2..=names.len()).rev().find_map(|n| {
                 match matching(&names[..n].join(" a "), &fit, entries, false)[..] {
@@ -951,6 +982,34 @@ mod tests {
             ],
         );
         check(&named(&["koš", "koš"]), &[("koš", " |  | koš")]);
+    }
+
+    #[test]
+    fn adjective_of_a_name_is_not_a_filter() {
+        let habits = named(&["ranní rozcvička", "meditace"]);
+        check(
+            &habits,
+            &[(
+                "návyky ranní rozcvička a meditace",
+                "ranní rozcvička, meditace |  | ",
+            )],
+        );
+        let meetings = named(&["páteční porada v zasedačce", "nákup"]);
+        check(
+            &meetings,
+            &[(
+                "poznámku o páteční poradě",
+                "páteční porada v zasedačce |  | ",
+            )],
+        );
+        let notes = vec![
+            entry("domluvit noční směnu", "2026-12-26 12:00", Repeat::Jednou),
+            entry("směna autem", "2026-12-26 23:00", Repeat::Jednou),
+        ];
+        check(
+            &notes,
+            &[("poznámku o noční směně", "domluvit noční směnu |  | ")],
+        );
     }
 
     #[test]

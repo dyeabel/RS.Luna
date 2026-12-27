@@ -5129,14 +5129,15 @@ async fn screens_are_refused_when_off() {
 
 #[tokio::test]
 async fn show_me_stays_a_description_until_a_picture_can_go() {
-    let s = start("snimky-popis");
+    let s = start_with("snimky-popis", Some("{}"));
     two_screens(&s);
     let ask = || Order::Text("ukaž mi, co je na monitorech".into());
     // Vypnutá volba.
     let (line, mut events) = fake_phone("a");
     line.set_shows_pictures();
     s.phone(&line, ask());
-    assert_ne!(told(&mut events, "jarvis").await["text"], SCREENS_OFF);
+    let said = told_text(&mut events).await;
+    assert!(said.starts_with("Na levé obrazovce"), "{said}");
     let shots = monitor_shots(&s);
     assert!(!shots.is_empty(), "obrazovky se nepopisovaly");
     assert!(shots.iter().all(|l| l.contains("everything: false")));
@@ -5146,8 +5147,8 @@ async fn show_me_stays_a_description_until_a_picture_can_go() {
     s.tools.db.store().change(on).unwrap();
     let (old, mut olds) = fake_phone("b");
     s.phone(&old, ask());
-    let said = told(&mut olds, "jarvis").await;
-    assert_ne!(said["text"], "Tahle verze aplikace obrázky neukáže.");
+    let said = told_text(&mut olds).await;
+    assert!(said.starts_with("Na levé obrazovce"), "{said}");
     s.end().await;
 }
 

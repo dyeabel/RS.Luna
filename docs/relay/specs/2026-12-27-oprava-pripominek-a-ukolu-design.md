@@ -186,6 +186,26 @@ nespustí a krátká hlášení jsou česky (`docs/pouzivani.md`, Celá věta an
     každý povel z návodu má obě podoby. Návod dostane u povelů sloupec „Anglicky“.
 11. Přepis řeči: Hex anglické věty psané hlasem F5 přepsal správně (`mereni/README.md`), skutečný hlas se neměřil.
 
+Prověrka 27. 12. 2026: `docs/relay/specs/2026-12-27-proverka-anglictiny.md`. Z 257 anglických vět pravidla vyřídí 46,
+3 špatně, 208 jde na model (13 z nich tam jde i česky). Druhy bez jediné anglické věty: čas, úkoly, návyky, projekty,
+poznámky, rutiny, stopky, hlídání, měření času, schránka, diktování, přehledy, historie, nastavení a další. Z ní plyne:
+
+12. **Česká věta se nesmí číst jako anglická.** „Připomeň mi zítra, že by 10 lístků stačilo“ dnes nastaví deset hodin,
+    protože „by 10“ bere jako anglické „by ten“ (`src/english.rs:588`). Anglický čas se hledá jen v anglické větě nebo
+    za anglickým povelem. Totéž „lok vody“, „kil mouky“, „svíce na stole“, „klik na dveřích“, „start závodu je zítra“:
+    slovo podobné anglickému povelu je povel jen na začátku a s předmětem, který k němu patří.
+13. **Zdvořilost nevadí:** please, can you, could you, for me, a, an, my se vynechají, kde nejsou součástí obsahu.
+    „Could you not close Spotify“ je zápor.
+14. **Číslovky a jednotky anglicky** („at seven“, „for ten minutes“, „first two“) platí všude, kde české.
+15. **Anglické pojistky:** každé nové sloveso v `src/mixed.rs` musí být i v `english::VERBS`, hlídá to zkouška. Doplní se
+    „shutdown“ jedním slovem, „later“, „before“, „in a minute“ a smíšené věty („vypni počítač in five minutes“).
+    Hromadné mazání anglicky se ptá stejně jako česky.
+16. **Oprava tří špatných:** „close the YouTube tab“ zavře jmenovanou kartu, ne současnou, „click on Přihlásit“ klikne na
+    „Přihlásit“, „cancel the meeting with Petr“ najde událost.
+17. **Mimo `mixed.rs`** jsou jen česky i umístění na telefon („on my phone“), čísla obrazovek, úpravy při diktování
+    („new line“, „delete that“, „stop dictation“), konec kreslení a „what are you working on“. Platí pro ně totéž.
+18. Odpovědi v dialozích („save it“, „don't save“, „overwrite“) a výběr z nabídky fungují i anglicky podle bodu 5.
+
 ## Kde to je
 
 - `src/local.rs:623-631` – pevný seznam vět pro výpis, `src/local.rs:437-443` – pro hromadné zrušení

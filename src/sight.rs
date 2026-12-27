@@ -818,12 +818,24 @@ mod win {
         Ok(monitors)
     }
 
+    /// Aplikaci z Microsoft Store hlásí seznam oken jako její rám, o soukromí rozhoduje vnitřek.
+    /// Nezjistí-li se, zůstane rám, a ten se nefotí.
+    pub(super) fn program(listed: String, inside: impl FnOnce() -> Result<String>) -> String {
+        if listed != "applicationframehost" {
+            return listed;
+        }
+        inside().unwrap_or(listed)
+    }
+
     /// Okna na ploše s programem a místem, minimalizovaná ne.
     fn windows_shown() -> Vec<(isize, String, RECT)> {
         crate::closing::on_taskbar()
             .into_iter()
             .filter(|w| !w.minimized)
-            .filter_map(|w| Some((w.window, w.app, area_of(w.window).ok()?)))
+            .filter_map(|w| {
+                let app = program(w.app, || crate::uia::app_of(w.window));
+                Some((w.window, app, area_of(w.window).ok()?))
+            })
             .collect()
     }
 
@@ -1244,6 +1256,36 @@ mod tests {
             }
         }
         assert_eq!(taken, Vec::<String>::new());
+    }
+
+    #[test]
+    fn store_app_is_known_by_what_is_inside_its_frame() {
+        let shown = |listed: &str, inside: Option<&str>| {
+            let inside = || {
+                inside
+                    .map(String::from)
+                    .ok_or_else(|| anyhow::anyhow!("nevím"))
+            };
+            let app = win::program(listed.into(), inside);
+            let closed = crate::screen::check_app(&app, false).is_err();
+            (app, closed)
+        };
+        let frame = "applicationframehost";
+        // Kalkulačka ze Store focení nebrání, Nastavení a neurčená aplikace dál ano.
+        assert_eq!(
+            shown(frame, Some("calculatorapp")),
+            ("calculatorapp".into(), false)
+        );
+        assert_eq!(
+            shown(frame, Some("systemsettings")),
+            ("systemsettings".into(), true)
+        );
+        assert_eq!(shown(frame, None), (frame.into(), true));
+        // Ostatní okna zůstávají, jak je hlásí seznam.
+        assert_eq!(
+            shown("bitwarden", Some("chrome")),
+            ("bitwarden".into(), true)
+        );
     }
 
     #[test]

@@ -2773,6 +2773,30 @@ fn hour_alone_keeps_the_day_of_the_reminder() {
 }
 
 #[test]
+fn moved_reminder_stays_in_the_listing() {
+    let (tools, _) = fake_tools("odlozena-ve-vypisu");
+    for (days, text) in [(1, "zubař"), (2, "koš")] {
+        let at = minute_in(days);
+        tools
+            .reminders
+            .add(at, text, Repeat::Jednou, false, Now::local())
+            .unwrap();
+    }
+    tools.read_reminders("připomínky", Now::local());
+    tools
+        .run(&Action::MoveReminder {
+            which: "zubař".into(),
+            to: crate::reminders::Moved::At(minute_in(3)),
+        })
+        .unwrap();
+    let mut listed = tools.mentioned_reminders();
+    let mut all: Vec<String> = tools.reminders.all().iter().map(|r| r.id()).collect();
+    listed.sort();
+    all.sort();
+    assert_eq!(listed, all);
+}
+
+#[test]
 fn postponed_event_keeps_its_length() {
     let (tools, _) = fake_tools("odlozena-porada");
     let start = minute_in(2);

@@ -4600,4 +4600,45 @@ mod tests {
         ));
         assert_eq!(find("odlož to o deset minut", &tools), None);
     }
+
+    /// Co pravidla z věty udělají.
+    fn postponing(said: &str) -> Option<Local> {
+        find(said, &crate::tools::tests::probe("odlozeni-vety"))
+    }
+
+    #[test]
+    fn postponing_until_a_day_keeps_do_out_of_the_name() {
+        use crate::reminders::Moved;
+        for said in [
+            "odlož úkol účetní do pátku",
+            "odlož úkol účetní do pondělí",
+            "posuň úkol účetní do pondělí",
+            "přesuň úkol účetní do pátku",
+            "odlož úkol účetní do konce týdne",
+        ] {
+            let found = postponing(said);
+            assert!(
+                matches!(
+                    &found,
+                    Some(Local::Do(Action::EditTask { task, change }))
+                        if task == "účetní" && change.starts_with("termín ")
+                ),
+                "{said}: {found:?}"
+            );
+        }
+        for said in [
+            "odlož připomínku zubař do pondělí",
+            "odlož připomínku zubař do pátku",
+        ] {
+            let found = postponing(said);
+            assert!(
+                matches!(
+                    &found,
+                    Some(Local::Do(Action::MoveReminder { which, to: Moved::Day(_) }))
+                        if which == "zubař"
+                ),
+                "{said}: {found:?}"
+            );
+        }
+    }
 }

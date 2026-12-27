@@ -260,6 +260,16 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
             "Pozor, z paměti to smažu natrvalo: {}. Opravdu to mám zapomenout?",
             fact.trim_end_matches('.')
         )),
+        // Mazání z paměti mohl podstrčit text z webu.
+        Action::ForgetHeard => ask_if(
+            untrusted,
+            "Mám zapomenout, co jsem si z rozhovoru zapamatovala naposledy?".into(),
+        ),
+        Action::ForgetCommand(phrase) => {
+            ask_if(untrusted, format!("Mám zapomenout povel „{phrase}“?"))
+        }
+        Action::ForgetSlip(word) => ask_if(untrusted, format!("Mám zapomenout přeslech „{word}“?")),
+        Action::Regret => ask_if(untrusted, "Mám zapomenout naposledy použitý povel?".into()),
         Action::Power(power) => Rule::Firm(format!(
             "Pozor, {} počítač. Neuloženou práci si nejdřív uložte. Mám pokračovat?",
             match power {

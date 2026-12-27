@@ -1027,6 +1027,35 @@ async fn stopwatch_is_not_music_nor_a_timer() {
 }
 
 #[tokio::test]
+async fn speculative_sentence_forgets_once() {
+    let s = start("domysleni-zapomina");
+    for fact in ["Pracuje v Brně", "Má rád kávu", "Jezdí na kole"] {
+        assert!(s.tools.memory.remember_from_talk(fact).unwrap());
+    }
+    let shown = vec![Action::Screen(crate::tools::Screen::Desktop)];
+    assert!(s.tools.learned.teach("jdeme pracovat", shown).unwrap());
+    let text = "to si nepamatuj";
+    let _ = s.input.send(Input::Voice(Voice::KeyDown));
+    let _ = s.input.send(Input::Voice(Voice::Likely(text.into())));
+    let _ = s.input.send(Input::Voice(Voice::Text(text.into())));
+    s.wait_for_text("Zapomenuto: Jezdí na kole.").await;
+    assert_eq!(
+        s.tools.memory.facts().unwrap(),
+        ["Pracuje v Brně", "Má rád kávu"]
+    );
+    s.say("zapomeň povel jdeme pracovat");
+    s.wait_for_text("Povel „jdeme pracovat“ je pryč.").await;
+    let shown = vec![Action::Screen(crate::tools::Screen::Desktop)];
+    assert!(s.tools.learned.teach("jdeme pracovat", shown).unwrap());
+    s.say("to jsem nechtěl");
+    s.wait_for_text("Omlouvám se. Příště to tak dělat nebudu.")
+        .await;
+    assert!(!s.tools.learned.knows("jdeme pracovat"));
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
 async fn another_request_replaces_an_unanswered_question() {
     let s = start("jiny-dotaz");
     s.tools.memory.remember("Pes je Rex", &[]).unwrap();
@@ -2087,7 +2116,7 @@ fn only_named_actions_fit_after_a_change() {
     }
 }
 
-/// Mazání z paměti dělá už samo hledání povelu, v delší větě se nesmí spustit.
+/// Mazání povelu se v delší větě nesmí spustit.
 #[tokio::test]
 async fn learned_command_survives_a_longer_sentence() {
     let s = start("smazat-povel-ve-vete");

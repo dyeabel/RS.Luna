@@ -620,6 +620,31 @@ impl Tools {
                 self.memory.forget(fact)?;
                 "Zapomenuto.".into()
             }
+            Action::ForgetHeard => match self.memory.forget_last_from_talk()? {
+                Some(fact) => format!("Zapomenuto: {}.", fact.trim_end_matches('.')),
+                None => "Nic takového si nepamatuji.".into(),
+            },
+            Action::ForgetCommand(phrase) => {
+                if self.learned.forget(phrase)? {
+                    format!("Povel „{phrase}“ je pryč.")
+                } else {
+                    format!("Povel „{phrase}“ neznám.")
+                }
+            }
+            Action::ForgetSlip(word) => {
+                if self.learned.forget_slip(word)? {
+                    format!("Přeslech „{word}“ je pryč.")
+                } else {
+                    format!("Přeslech „{word}“ v paměti nemám.")
+                }
+            }
+            Action::Regret => {
+                if self.learned.forget_last()? {
+                    "Omlouvám se. Příště to tak dělat nebudu.".into()
+                } else {
+                    "Nevím, co z toho bych se měla odnaučit.".into()
+                }
+            }
             Action::Timer { seconds, label } => self.timers.set(*seconds, label)?,
             Action::CancelTimers => self.timers.cancel(),
             Action::TimerStatus => self.timers.remaining(),

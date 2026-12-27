@@ -108,6 +108,10 @@ pub enum Step {
     /// Nový fakt v paměti, nebo naopak smazaný.
     Learned(String),
     Forgotten(String),
+    /// Smazaný fakt z rozhovoru.
+    ForgottenHeard(String),
+    /// Smazané přání o chování, to také pochází z rozhovoru.
+    ForgottenWish(String),
     Note(String),
     /// Vlastní povel, který uživatel naučil.
     Command(String),
@@ -209,6 +213,7 @@ pub fn never(action: &Action) -> Option<&'static str> {
         A::Uninstall(_) => Some("odinstalovaný program se musí nainstalovat znovu"),
         A::ClearLog => Some("smazaný záznam je pryč"),
         A::ForgetLearned => Some("naučené povely jsou smazané"),
+        A::ForgetCommand(_) | A::ForgetSlip(_) | A::Regret => Some("povel mě prosím naučte znovu"),
         A::Watch(_) => Some("hlídání zrušíte slovy „zruš hlídání“"),
         A::CancelWatches => Some("o hlídání si prosím řekněte znovu"),
         A::Power(_) => Some("počítač už se vypíná"),
@@ -229,6 +234,7 @@ pub fn never(action: &Action) -> Option<&'static str> {
         | A::Media(_)
         | A::Remember(..)
         | A::Forget(_)
+        | A::ForgetHeard
         | A::Timer { .. }
         | A::CancelTimers
         | A::Stopwatch(_)

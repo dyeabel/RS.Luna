@@ -415,6 +415,14 @@ pub enum Action {
     /// Fakt a znění jiných faktů, se kterými souvisí.
     Remember(String, Vec<String>),
     Forget(String),
+    /// „To si nepamatuj“: poslední fakt z rozhovoru.
+    ForgetHeard,
+    /// Naučený povel podle věty.
+    ForgetCommand(String),
+    /// Přeslech, přeslechnuté jméno nebo přezdívka podle slova.
+    ForgetSlip(String),
+    /// „To jsem nechtěl“: naposledy použitá naučená věta.
+    Regret,
     Timer {
         seconds: u32,
         label: String,

@@ -262,8 +262,8 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
 const REGRETS: &[&str] = &["to jsem nechtěl", "to jsem nechtěla", "to bylo špatně"];
 const FORGET_THAT: &[&str] = &["to o mně zapomeň", "tohle o mně zapomeň"];
 
-/// Co na přepis řeknou pevná pravidla při doladění na hlas. Věty, u kterých už samo hledání
-/// maže z paměti, odmítne [`crate::tuning`] podle slov. Zkomolené poznají jen pravidla sama.
+/// Co na přepis řeknou pevná pravidla při doladění na hlas. Povely, které mažou z paměti,
+/// odmítne [`crate::tuning`] podle slov. Zkomolené poznají jen pravidla sama.
 pub fn rules(tools: Arc<Tools>) -> crate::tuning::Rules {
     Arc::new(move |heard, wanted| {
         // Hledání zkouší i překlad.
@@ -294,6 +294,21 @@ fn clock_later(text: &str, now: Now) -> Option<String> {
         .flat_map(|w| normalize(w))
         .all(|w| known.contains(&w.as_str()));
     clear.then(|| format!("Bude {}.", Now::from_stamp(when.at).time()))
+}
+
+/// „To si nepamatuj“: ve větě není nic jiného. „Nepamatuju si heslo“ příkaz není.
+fn is_forget_order(words: &[String]) -> bool {
+    let rest: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| !["si", "uz", "prosim", "radsi", "luno", "luna"].contains(w))
+        .collect();
+    let order = |w: &&str| ["nepamatuj", "nepamatujte"].contains(w);
+    let thing = |w: &&str| ["to", "tohle", "toto"].contains(w);
+    match rest.as_slice() {
+        [a, b] => (order(a) && thing(b)) || (thing(a) && order(b)),
+        _ => false,
+    }
 }
 
 fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
@@ -557,10 +572,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         return Some(Local::Do(Action::SpeakFacts));
     }
     let words = normalize(text);
-    if words.iter().any(|w| w.starts_with("nepamatu")) || (words.len() <= 5 && any(FORGET_THAT)) {
-        if let Ok(Some(fact)) = tools.memory.forget_last_from_talk() {
-            let fact = fact.trim_end_matches('.');
-            return Some(Local::Say(format!("Zapomenuto: {fact}.")));
+    if is_forget_order(&words) || (words.len() <= 5 && any(FORGET_THAT)) {
+        if tools.memory.from_talks().is_ok_and(|f| !f.is_empty()) {
+            return Some(Local::Do(Action::ForgetHeard));
         }
         // Co uživatel nadiktoval sám, se maže až po dotazu.
         return Some(match tools.memory.facts().ok().and_then(|mut f| f.pop()) {
@@ -573,32 +587,28 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
             .strip_prefix("povel ")
             .or_else(|| phrase.strip_prefix("vetu "))
     {
-        let done = tools.learned.forget(phrase).unwrap_or(false);
-        return Some(Local::Say(if done {
-            format!("Povel „{phrase}“ je pryč.")
+        return Some(if tools.learned.knows(phrase) {
+            Local::Do(Action::ForgetCommand(phrase.into()))
         } else {
-            format!("Povel „{phrase}“ neznám.")
-        }));
+            Local::Say(format!("Povel „{phrase}“ neznám."))
+        });
     }
     if let Some(word) = after_verb(text, &["zapomen", "smaz", "zrus"], &["muj", "ten"])
         && let Some(word) = word
             .strip_prefix("přeslech ")
             .or_else(|| word.strip_prefix("preslech "))
     {
-        let done = tools.learned.forget_slip(word).unwrap_or(false);
-        return Some(Local::Say(if done {
-            format!("Přeslech „{word}“ je pryč.")
+        return Some(if tools.learned.has_slip(word) {
+            Local::Do(Action::ForgetSlip(word.into()))
         } else {
-            format!("Přeslech „{word}“ v paměti nemám.")
-        }));
+            Local::Say(format!("Přeslech „{word}“ v paměti nemám."))
+        });
     }
     if any(&["zapomeň naučené povely", "zapomeň co ses naučil"]) {
         return Some(Local::Do(Action::ForgetLearned));
     }
-    if any(REGRETS) && tools.learned.forget_last().unwrap_or(false) {
-        return Some(Local::Say(
-            "Omlouvám se. Příště to tak dělat nebudu.".into(),
-        ));
+    if any(REGRETS) && tools.learned.has_fresh() {
+        return Some(Local::Do(Action::Regret));
     }
     if any(&[
         "smaž záznam",
@@ -1254,18 +1264,6 @@ pub fn with_thing(part: &str, thing: Option<&str>) -> Option<String> {
         said.remove(*window);
     }
     Some(said.join(" "))
-}
-
-/// Věta, při které už hledání povelu něco smaže z paměti: „smaž povel …“, „zruš přeslech …“
-pub fn forgets(text: &str) -> bool {
-    after_verb(
-        text,
-        &["zapomen", "smaz", "zrus"],
-        &["muj", "naucenou", "ten"],
-    )
-    .is_some_and(|rest| {
-        ["povel", "vetu", "preslech"].contains(&rest.split(' ').next().unwrap_or_default())
-    })
 }
 
 /// „Zapni anonymní režim“, „nic si neukládej“, „konec anonymního režimu“
@@ -2488,6 +2486,81 @@ mod tests {
     }
 
     #[test]
+    fn finding_changes_nothing() {
+        use crate::similar::Kind;
+        let (tools, _) = fake_tools("hledani-nemaze");
+        for fact in ["Pracuje v Brně", "Má rád kávu"] {
+            assert!(tools.memory.remember_from_talk(fact).unwrap());
+        }
+        let shown = vec![Action::Screen(Screen::Desktop)];
+        assert!(tools.learned.teach("jdeme pracovat", shown).unwrap());
+        tools.learned.heard_as(Kind::App, "slek", "Slack").unwrap();
+        let state = || {
+            (
+                tools.memory.facts().unwrap(),
+                tools.learned.overview(),
+                tools.learned.slips(),
+                tools.learned.real_name("slek"),
+            )
+        };
+        let before = state();
+        for text in [
+            "nepamatuj si to",
+            "to si nepamatuj",
+            "zapomeň povel jdeme pracovat",
+            "to jsem nechtěl",
+            "nepamatuju si heslo k wifi",
+            "zapomeň naučené povely",
+            "zapomeň přeslech slek",
+        ] {
+            let first = find(text, &tools);
+            assert_eq!(find(text, &tools), first, "{text}");
+            assert_eq!(state(), before, "{text}");
+        }
+    }
+
+    #[test]
+    fn only_an_order_forgets() {
+        let (tools, _) = fake_tools("jen-prikaz");
+        assert!(tools.memory.remember_from_talk("Pracuje v Brně").unwrap());
+        let deletes = |found: &Option<Local>| {
+            matches!(
+                found,
+                Some(Local::Do(Action::ForgetHeard | Action::Forget(_)))
+            )
+        };
+        for text in [
+            "nepamatuju si heslo k wifi",
+            "nepamatuješ si kdy mám dovolenou",
+            "to si nepamatuju",
+            "nepamatuj",
+        ] {
+            let found = find(text, &tools);
+            assert!(!deletes(&found), "{text}: {found:?}");
+        }
+        let task = find("přidej úkol najít heslo, nepamatuju si ho", &tools);
+        assert!(
+            matches!(task, Some(Local::Do(Action::AddTask(_)))),
+            "{task:?}"
+        );
+        let text = "připomeň mi zítra v osm ověřit heslo, nepamatuju si ho";
+        let reminder = find(text, &tools);
+        assert!(
+            matches!(reminder, Some(Local::Do(Action::Remind { .. }))),
+            "{reminder:?}"
+        );
+        for text in [
+            "to si nepamatuj",
+            "tohle si nepamatuj",
+            "nepamatuj si to",
+            "Nepamatuj si tohle, prosím.",
+        ] {
+            let forget = Some(Local::Do(Action::ForgetHeard));
+            assert_eq!(find(text, &tools), forget, "{text}");
+        }
+    }
+
+    #[test]
     fn misheard_name_can_be_forgotten() {
         use crate::similar::Kind;
         let (tools, _) = fake_tools("preslech-jmena");
@@ -2508,11 +2581,15 @@ mod tests {
         assert_eq!(learned.real_name("slek").as_deref(), Some("Slack"));
         assert!(learned.name_for(Kind::Task, "prochovi").is_some());
 
-        for (text, reply) in [
-            ("zapomeň přeslech prochovi", "Přeslech „prochovi“ je pryč."),
-            ("zapomeň přeslech slek", "Přeslech „slek“ je pryč."),
+        for (word, reply) in [
+            ("prochovi", "Přeslech „prochovi“ je pryč."),
+            ("slek", "Přeslech „slek“ je pryč."),
         ] {
-            assert_eq!(find(text, &tools), Some(Local::Say(reply.into())));
+            let action = Action::ForgetSlip(word.into());
+            let text = format!("zapomeň přeslech {word}");
+            assert_eq!(find(&text, &tools), Some(Local::Do(action.clone())));
+            assert!(learned.has_slip(word), "{word}");
+            assert_eq!(tools.run(&action).unwrap(), reply);
         }
         assert_eq!(learned.name_for(Kind::Task, "prochovi"), None);
         assert_eq!(learned.real_name("slek"), None);

@@ -451,6 +451,84 @@ pub fn fake_tools(name: &str) -> (Tools, Fake) {
     (tools, fake)
 }
 
+/// Zkušební data plánu. „Teď“ je neděle 27. 12. 2026 v poledne.
+pub(crate) fn probe(name: &str) -> Arc<Tools> {
+    let (tools, _) = fake_tools(name);
+    let at = |text: &str| Now::parse(text).unwrap();
+    let now = at("2026-12-27 12:00");
+    for task in [
+        "zalít kytky každý den",
+        "zavolat účetní v pátek",
+        "koupit mléko",
+    ] {
+        tools.tasks.add_at(task, now).unwrap();
+    }
+    for (when, text, repeat) in [
+        ("2026-12-27 20:00", "vzít léky", Repeat::Denne),
+        ("2026-12-28 08:00", "zavolat mámě", Repeat::Jednou),
+        ("2026-12-28 08:00", "vynést koš", Repeat::Tydne),
+        ("2026-12-28 10:00", "zubař", Repeat::Jednou),
+    ] {
+        let when = at(when).stamp();
+        tools.reminders.add(when, text, repeat, false, now).unwrap();
+    }
+    for habit in ["číst", "běhat"] {
+        let ask = crate::habits::Ask::New(habit.into());
+        tools.habits.ask(&ask, now).unwrap();
+    }
+    for (when, sentence, repeat) in [
+        ("2026-12-28 09:00", "řekni počasí", Repeat::Denne),
+        ("2026-12-28 09:00", "otevři Teams", Repeat::Tydne),
+    ] {
+        let plan = crate::routines::Plan {
+            at: at(when).stamp(),
+            repeat,
+            sentence: sentence.into(),
+        };
+        tools.routines.add(plan, now).unwrap();
+    }
+    for (name, from) in [
+        ("Porada", "2026-12-28 09:00"),
+        ("Zubař", "2026-12-28 10:00"),
+        ("Schůzka s Petrem", "2026-12-28 14:00"),
+    ] {
+        let zacatek = at(from).stamp();
+        let event = crate::ics::Event {
+            nazev: name.into(),
+            zacatek,
+            konec: zacatek + 3600,
+            ..Default::default()
+        };
+        let ask = crate::agenda::Ask::Add(event);
+        tools.agenda.ask(&ask, now).unwrap();
+    }
+    Arc::new(tools)
+}
+
+#[test]
+fn forgotten_fact_comes_back() {
+    let tools = probe("zapomenuty-fakt");
+    let run = |action: Action| {
+        if action != Action::Undo {
+            tools.undo.begin();
+        }
+        tools.run(&action).unwrap()
+    };
+    assert_eq!(run(Action::ForgetHeard), "Nic takového si nepamatuji.");
+    assert!(tools.memory.remember_from_talk("Pracuje v Brně").unwrap());
+    assert_eq!(run(Action::ForgetHeard), "Zapomenuto: Pracuje v Brně.");
+    assert!(tools.memory.facts().unwrap().is_empty());
+    run(Action::Undo);
+    assert_eq!(tools.memory.from_talks().unwrap(), ["Pracuje v Brně"]);
+
+    // Přání o chování se vrátí jako přání, jinak by přestalo platit pro každou odpověď.
+    let wish = "Uživatel chce, aby Luna odpovídala stručně.";
+    assert!(tools.memory.remember_wish(wish).unwrap());
+    run(Action::ForgetHeard);
+    run(Action::Undo);
+    assert_eq!(tools.memory.wishes().unwrap(), [wish]);
+}
+
 #[test]
 fn closing_asks_about_unsaved_work() {
     let (tools, fake) = fake_tools("neulozene");

@@ -202,6 +202,14 @@ impl Learned {
             .collect()
     }
 
+    /// Je co vzít zpátky slovy „to jsem nechtěl“? Jen čte.
+    pub fn has_fresh(&self) -> bool {
+        let last = self.last.lock().unwrap().clone();
+        last.is_some_and(|(veta, at)| {
+            at.elapsed() < REGRET && self.lessons.lock().unwrap().iter().any(|l| l.veta == veta)
+        })
+    }
+
     /// „To jsem nechtěl“: zapomene naposledy použitou větu.
     pub fn forget_last(&self) -> Result<bool> {
         match self.last.lock().unwrap().take() {
@@ -255,6 +263,28 @@ impl Learned {
         self.db.save(SLIPS, &changed)?;
         *list = changed;
         Ok(())
+    }
+
+    /// Má [`Self::forget_slip`] co zapomenout? Jen čte.
+    pub fn has_slip(&self, word: &str) -> bool {
+        let key = normalize(word).join(" ");
+        let word = word.trim().to_lowercase();
+        let slips = self.slips.lock().unwrap();
+        slips
+            .iter()
+            .any(|(heard, meant)| *heard == word || *meant == word)
+            || self
+                .name_slips
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|s| s.slyseno == key)
+            || self
+                .nicknames
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(n, _)| *n == key)
     }
 
     /// Zapomene přeslech ve větě, přeslechnuté jméno i přezdívku aplikace.

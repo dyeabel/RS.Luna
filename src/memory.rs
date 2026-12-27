@@ -116,12 +116,18 @@ impl Memory {
         if words.is_empty() || known {
             return Ok(false);
         }
+        self.restore_from_talk(fact)?;
+        Ok(true)
+    }
+
+    /// Uloží fakt mezi ty z rozhovorů bez ohledu na to, co už paměť ví.
+    pub fn restore_from_talk(&self, fact: &str) -> Result<()> {
         self.remember(fact, &[])?;
         let fact = fact.split_whitespace().collect::<Vec<_>>().join(" ");
         self.0
             .lock()
             .execute("UPDATE facts SET talk = 1 WHERE text = ?1", [fact])?;
-        Ok(true)
+        Ok(())
     }
 
     /// Uloží přání, jak se má Luna chovat. Novější přání nahradí starší o téže věci.

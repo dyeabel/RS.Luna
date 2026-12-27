@@ -123,6 +123,14 @@ impl Tools {
                 (!known).then_some(Step::Learned(fact))
             }
             Action::Forget(fact) => Some(Step::Forgotten(fact.trim().into())),
+            Action::ForgetHeard => {
+                let fact = self.memory.from_talks().ok()?.pop()?;
+                Some(if self.memory.wishes().ok()?.contains(&fact) {
+                    Step::ForgottenWish(fact)
+                } else {
+                    Step::ForgottenHeard(fact)
+                })
+            }
             Action::Note(text) => Some(Step::Note(text.clone())),
             Action::SetCity(_) => Some(Step::Setting(Box::new(|s| s.mesto = old.mesto))),
             Action::SetMorning(_) => Some(Step::Setting(Box::new(move |s| {
@@ -273,6 +281,14 @@ impl Tools {
             }
             Step::Forgotten(fact) => {
                 self.memory.remember(&fact, &[])?;
+                "Už si to zase pamatuji.".into()
+            }
+            Step::ForgottenHeard(fact) => {
+                self.memory.restore_from_talk(&fact)?;
+                "Už si to zase pamatuji.".into()
+            }
+            Step::ForgottenWish(fact) => {
+                self.memory.remember_wish(&fact)?;
                 "Už si to zase pamatuji.".into()
             }
             Step::Note(text) => {

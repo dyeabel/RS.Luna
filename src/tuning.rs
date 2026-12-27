@@ -66,7 +66,7 @@ pub const LONG: &[&str] = &[
 pub type Rules = Arc<dyn Fn(&str, &str) -> Option<bool> + Send + Sync>;
 
 /// Začátky slov, se kterými se přepis povelem z [`LONG`] nestane a pravidla ho ani neuvidí:
-/// hledání by podle něj mazalo z paměti. Zavírání a souhlas se neučí nikdy.
+/// naučený přeslech by z běžné věty udělal povel, který maže. Zavírání a souhlas se neučí nikdy.
 const NEVER: &[&str] = &[
     "zapomen", "nepamat", "smaz", "vimaz", "zrus", "nechte", "spatne", "zavri", "vipn", "ukonc",
     "zabij", "odinstal", "restart", "souhlas",

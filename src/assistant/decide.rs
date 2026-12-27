@@ -336,10 +336,9 @@ fn is_step(action: &Action) -> bool {
 
 /// Je ve větě o okně i povel, který kroky v okně neumějí?
 fn is_mixed(parts: &[String], tools: &Tools) -> bool {
-    parts.iter().any(|part| {
-        !local::forgets(part)
-            && matches!(local::find(part, tools), Some(Local::Do(action)) if !is_step(&action))
-    })
+    parts.iter().any(
+        |part| matches!(local::find(part, tools), Some(Local::Do(action)) if !is_step(&action)),
+    )
 }
 
 /// Je ve větě něco, co kroky v okně nesmějí ani zkusit? Místo pravého tlačítka, přetažení
@@ -348,8 +347,9 @@ fn is_mixed(parts: &[String], tools: &Tools) -> bool {
 async fn is_beyond_steps(parts: &[String], tools: &Arc<Tools>) -> bool {
     let (tools, parts) = (Arc::clone(tools), parts.to_vec());
     let find = move || {
-        let parts = parts.iter().filter(|p| !local::forgets(p));
-        let parts = parts.flat_map(|p| local::both_apps(p, &tools).unwrap_or(vec![p.clone()]));
+        let parts = parts
+            .iter()
+            .flat_map(|p| local::both_apps(p, &tools).unwrap_or(vec![p.clone()]));
         let mut other_window = false;
         let mut actions: Vec<Action> = Vec::new();
         for part in parts {
@@ -410,12 +410,9 @@ fn replaces_window(action: &Action) -> bool {
 fn with_undone(mut done: Vec<Event>, parts: &[String], tools: &Tools) -> Vec<Event> {
     let undone: Vec<&str> = parts
         .iter()
-        .filter(|part| {
-            local::forgets(part)
-                || match local::find(part, tools) {
-                    Some(Local::Do(action)) => !is_step(&action),
-                    other => other.is_some(),
-                }
+        .filter(|part| match local::find(part, tools) {
+            Some(Local::Do(action)) => !is_step(&action),
+            other => other.is_some(),
         })
         .map(|part| part.trim_end_matches(['.', '!', '?']))
         .collect();
@@ -527,10 +524,6 @@ pub(super) async fn all_parts(
 ) -> Result<Vec<Event>, &'static str> {
     const MOST: usize = 5;
     const SEVERAL: &str = "víc úkolů najednou";
-    // Takovou část by provedlo už samotné hledání.
-    if parts.iter().any(|p| local::forgets(p)) {
-        return Err(SEVERAL);
-    }
     let parts: Vec<String> = parts
         .iter()
         .flat_map(|p| local::both_apps(p, tools).unwrap_or_else(|| vec![p.clone()]))
@@ -576,6 +569,10 @@ pub(super) async fn all_parts(
         let Local::Do(action) = local else {
             return Err(SEVERAL);
         };
+        // Povel a přeslech se z delší věty nemažou, mohla je myslet jinak.
+        if matches!(action, Action::ForgetCommand(_) | Action::ForgetSlip(_)) {
+            return Err(SEVERAL);
+        }
         if !fits_after(&actions, &action) {
             return Err(SEVERAL);
         }

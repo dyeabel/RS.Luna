@@ -6,19 +6,19 @@
 
 **Architecture:** Rozpoznání věty jen čte, změny dělá provedení akce. Slovesa, druhy a výběr položek má jeden společný modul `wording.rs`, anglická věta se převede na český povel v `mixed.rs` a jde stejnými pravidly. Každá nová schopnost má vlastní modul s jádrem bez okna a bez sítě (`mcp.rs`, `plan.rs`, `chart.rs`, `diagram.rs`, `form.rs`), které rozhoduje pevnými pravidly: Claude a místní model jen navrhují obsah, o souhlasu, ověření a výpočtech rozhoduje program. Úkol na více kroků běží mimo běžný rozhovor s vlastní kopií `Brain`, aby šel pozastavit, zastavit a vrátit naráz. Věty programu mají obě řeči vedle sebe v makru `say!` (`reply.rs`), řeč rozhovoru nese úloha tokio a položky, které se ozvou samy, si ji pamatují.
 
-**Tech Stack:** Rust 2024 (crate `luna` 0.2.0, po části 5 0.2.1), tokio, eframe/egui 0.38, tiny-skia 0.12, ab_glyph 0.2, calamine 0.40, rusqlite (SQLCipher), anthropic 0.5 (`MockHttpClient`), windows-sys 0.61, sysinfo. Žádná nová závislost.
+**Tech Stack:** Rust 2024 (crate `luna` 0.2.0, po části 6 0.2.1), tokio, eframe/egui 0.38, tiny-skia 0.12, ab_glyph 0.2, calamine 0.40, rusqlite (SQLCipher), anthropic 0.5 (`MockHttpClient`), windows-sys 0.61, sysinfo. Žádná nová závislost.
 
-**Spec:** `docs/relay/specs/2026-12-27-nastroje-kroky-grafy-design.md` (části 1 až 4), `docs/relay/specs/2026-12-27-oprava-pripominek-a-ukolu-design.md` (část 5). Podklady části 5: `docs/relay/specs/2026-12-27-proverka-povelu.md` a `docs/relay/specs/2026-12-27-proverka-anglictiny.md`.
+**Spec:** `docs/relay/specs/2026-12-27-nastroje-kroky-grafy-design.md` (části 1 až 4), `docs/relay/specs/2026-12-27-oprava-pripominek-a-ukolu-design.md` (části 5 a 6). Podklady částí 5 a 6: `docs/relay/specs/2026-12-27-proverka-povelu.md` a `docs/relay/specs/2026-12-27-proverka-anglictiny.md`.
 
 **Run:** stop: gate · limit-5h: 90 · advisor: off
 
-**Pořadí běhu:** část 5, 1, 2, 3, 4. Nejdřív úlohy 16 až 33, pak 35 až 45 a 34, nakonec 1 až 15. Čísla úloh se nemění.
+**Pořadí běhu:** část 5, 6, 1, 2, 3, 4. Nejdřív úlohy 16 až 33, pak 35 až 45 a 34, nakonec 1 až 15. Čísla úloh se nemění.
 
 **Proč víc než 12 úloh:** návrhy mají pět samostatně použitelných částí a každá sahá do jiné vrstvy (pravidla, jádro, Claude, rozhovor, okno), sloučené úlohy by nešlo zkontrolovat odděleně.
 
 ## Global Constraints
 
-- Pořadí běhu: část 5, 1, 2, 3, 4. Žádná úloha z části 5 nečeká na úlohy 1 až 15.
+- Pořadí běhu: část 5, 6, 1, 2, 3, 4. Žádná úloha z částí 5 a 6 nečeká na úlohy 1 až 15.
 - „Žádná nová závislost.“ Smí přibýt jen `features` u `windows` a `windows-sys`.
 - „Zkoušky nesahají na živý počítač, cizí server v nich hraje malý zkušební program.“ Zařízení zastupuje `fake_tools`, Clauda `MockHttpClient`, místní model `fake_model_with`. Test, který potřebuje živý počítač, je `#[ignore]` a pouští se jen s vědomím uživatele.
 - „Uživatelova Luna se nezastavuje, sestavuje se do `E:/Jarvis/target`.“ Ukončovat jen programy, které agent sám spustil.
@@ -2056,6 +2056,10 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 - [ ] **Step 4: Update docs** `docs/telefon.md`: kapitola „Snímky obrazovek“ (zapnutí, věty, půlky, co zůstane v telefonu). `docs/bezpecnost.md`: volba je vypnutá, komu snímek jde a že se neukládá.
 - [ ] **Step 5: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde.
 - [ ] **Step 6: Commit** „Snímky obrazovek do telefonu“
+
+## Part 6: Angličtina
+
+Tahle část běží hned po části 5 a před částí 1. Mezi nimi vznikne průběžná instalace (připraví ji řídicí relace, ne úloha). Zkušební data jsou stejná jako v části 5.
 
 ### Task 30: Anglické pojistky a svolení
 

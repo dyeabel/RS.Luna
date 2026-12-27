@@ -5119,6 +5119,8 @@ async fn screens_are_refused_when_off() {
     line.set_shows_pictures();
     s.phone(&line, Order::Text("pošli mi screenshot".into()));
     assert_eq!(told(&mut events, "jarvis").await["text"], SCREENS_OFF);
+    s.phone(&line, Order::Text("zašlete mi screenshot".into()));
+    assert_eq!(told(&mut events, "jarvis").await["text"], SCREENS_OFF);
     s.phone(
         &line,
         Order::Text("zapni snímky obrazovek do telefonu".into()),
@@ -5130,7 +5132,7 @@ async fn screens_are_refused_when_off() {
     let on = |s: &mut crate::settings::Settings| s.telefon_snimky = true;
     s.tools.db.store().change(on).unwrap();
     let (old, mut olds) = fake_phone("b");
-    s.phone(&old, Order::Text("pošli mi screenshot".into()));
+    s.phone(&old, Order::Text("zašlete mi screenshot".into()));
     assert_eq!(
         told(&mut olds, "jarvis").await["text"],
         "Tahle verze aplikace obrázky neukáže."

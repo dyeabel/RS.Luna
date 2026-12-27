@@ -44,6 +44,10 @@ fn starts(word: &str, parts: &[&str]) -> bool {
     parts.iter().any(|p| word.starts_with(p))
 }
 
+fn has(words: &[String], any: &[&str]) -> bool {
+    words.iter().any(|w| any.contains(&w.as_str()))
+}
+
 /// Které obrazovky chce věta poslat do telefonu. „Udělej screenshot“ jen ukládá.
 pub fn wanted(text: &str) -> Option<Which> {
     let words = normalize(text);
@@ -65,13 +69,12 @@ pub fn wanted(text: &str) -> Option<Which> {
     if !words.iter().enumerate().all(known) {
         return None;
     }
-    let has = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
-    let asks = has(&["co"]);
+    let asks = has(&words, &["co"]);
     let na = words[..at].iter().rposition(|w| w == "na");
     // „Pošli to na ten druhý monitor“ monitorem jen určuje, kam.
     let to_screen = !asks && na.is_some_and(|na| !words[na..at].iter().any(|w| starts(w, PHONE)));
-    let sent = has(SEND) && !to_screen;
-    let shown = has(SHOW) && asks && na.is_some();
+    let sent = has(&words, SEND) && !to_screen;
+    let shown = has(&words, SHOW) && asks && na.is_some();
     if !sent && !shown {
         return None;
     }
@@ -82,13 +85,14 @@ pub fn wanted(text: &str) -> Option<Which> {
 pub fn finer(text: &str) -> bool {
     const MORE: &[&str] = &["podrobnej", "detailnej"];
     let words = normalize(text);
-    let has = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
     let known = |w: &String| {
         let lists = [SEND, SHOW, PHONE, SMALL];
         lists.iter().any(|l| l.contains(&w.as_str()))
             || [MORE, SCREEN, SHOT].iter().any(|parts| starts(w, parts))
     };
-    words.iter().any(|w| starts(w, MORE)) && (has(SEND) || has(SHOW)) && words.iter().all(known)
+    words.iter().any(|w| starts(w, MORE))
+        && (has(&words, SEND) || has(&words, SHOW))
+        && words.iter().all(known)
 }
 
 /// Komu se snímky posílaly, které obrazovky a kdy.
@@ -172,7 +176,7 @@ impl Assistant {
         // „Ukaž mi, co je na monitorech“ je dál popis obrazovek, dokud snímek poslat nejde.
         let can_go = self.store.get().telefon_snimky
             && self.phone.as_ref().is_some_and(Line::shows_pictures);
-        if !can_go && !guard::has(text, &["posli", "poslete", "zasli"]) {
+        if !can_go && !has(&normalize(text), SEND) {
             return false;
         }
         self.asked = text.to_string();

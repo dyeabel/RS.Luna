@@ -138,13 +138,7 @@ pub(super) fn postpone(text: &str, tools: &Tools, now: Now) -> Option<Local> {
     if w.plain.len() > 40 {
         return None;
     }
-    let local = moved(&w, now)?;
-    // Datum události, kterému odložení nerozumí, ještě zkusí kalendář.
-    let event = (1..=3).find_map(|i| wording::kind_of(w.at(i)));
-    let calendar = matches!(local, Local::AskWhen { .. })
-        && event.is_some_and(|(kind, _)| kind == Kind::Event);
-    let calendar = calendar.then(|| super::agenda::agenda(text, tools, now));
-    Some(calendar.flatten().unwrap_or(local))
+    moved(&w, now, || super::agenda::agenda(text, tools, now))
 }
 
 /// Kam se odkládá a která slova za druhem to neřeknou, tedy název.
@@ -215,7 +209,8 @@ fn length_of(words: &[&str], now: Now) -> Option<i64> {
     }
 }
 
-fn destination(w: &Words, from: usize, alarm: bool, now: Now) -> Option<Destination> {
+/// `Err` je slovo, od kterého čas použít nejde; k názvu nepatří ani ono, ani zbytek.
+fn destination(w: &Words, from: usize, alarm: bool, now: Now) -> Result<Destination, usize> {
     let count = w.raw.len();
     let name = |skip: std::ops::Range<usize>| (from..count).filter(|i| !skip.contains(i)).collect();
     // „Za dva dny“ je čas od teď, ne délka, o kterou posunout.
@@ -228,7 +223,12 @@ fn destination(w: &Words, from: usize, alarm: bool, now: Now) -> Option<Destinat
                     "driv" | "drive" => (-by, end + 1),
                     _ => (by, end),
                 };
-                return Some(Destination {
+                // „O dva dny v deset“ neříká, na kdy, a hodina do názvu nepatří.
+                let after = when::details(&w.raw[end..].join(" "), now, false);
+                if after.clock.is_some() || after.part.is_some() {
+                    return Err(i);
+                }
+                return Ok(Destination {
                     name: name(i..end),
                     to: Some(Moved::By(by)),
                 });
@@ -239,15 +239,22 @@ fn destination(w: &Words, from: usize, alarm: bool, now: Now) -> Option<Destinat
     let prepositions = (from..count).filter(|i| w.is(*i, &["na", "do"]));
     // Konec hned za „na“ nebo „do“ ne, předložka by zůstala v názvu.
     let bare = (from..count).filter(|i| *i == from || !w.is(*i - 1, &["na", "do"]));
-    prepositions.chain(bare).find_map(|i| {
+    let found = prepositions.chain(bare).find_map(|i| {
         time_of(&w.raw[i..], alarm, now).map(|to| Destination {
             name: name(i..count),
             to,
         })
+    });
+    // Nepřečtené datum začíná předložkou.
+    found.ok_or_else(|| {
+        let mut back = (from..count).rev();
+        back.find(|i| w.is(*i, &["na", "do", "o", "za"]))
+            .unwrap_or(count)
     })
 }
 
-fn moved(w: &Words, now: Now) -> Option<Local> {
+/// `calendar` zkusí datum události, kterému odložení nerozumí.
+fn moved(w: &Words, now: Now, calendar: impl FnOnce() -> Option<Local>) -> Option<Local> {
     const VERBS: &[&str] = &[
         "odloz", "odlozte", "presun", "presunte", "posun", "posunte", "preloz", "prelozte",
     ];
@@ -267,14 +274,11 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
         return None;
     }
     let found = destination(w, at + 1, kind == Kind::Alarm, now);
-    // Nepřečtené datum začíná předložkou; k názvu nepatří a odpověď se připojí místo něj.
-    let unread = (at + 1..w.raw.len())
-        .rev()
-        .find(|i| found.is_none() && w.is(*i, &["na", "do", "o", "za"]));
-    let end = unread.unwrap_or(w.raw.len());
+    // Nepoužitelný čas k názvu nepatří a odpověď se připojí místo něj.
+    let end = found.as_ref().err().copied().unwrap_or(w.raw.len());
     let words = match &found {
-        Some(found) => found.name.clone(),
-        None => (at + 1..end).collect(),
+        Ok(found) => found.name.clone(),
+        Err(end) => (at + 1..*end).collect(),
     };
     let words: Vec<&str> = words.iter().map(|i| w.raw[*i]).collect();
     let name = tidy(&words)
@@ -288,7 +292,7 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
     let ask = |question, sentence| Some(Local::AskWhen { question, sentence });
     // Odpověď se připojí za větu bez času, který v ní nešel použít.
     let without_time = |name: &str| format!("{} {name}", tidy(&w.raw[..=at])).trim().to_string();
-    let Some(Destination { to, .. }) = found else {
+    let Ok(Destination { to, .. }) = found else {
         // „Přelož připomínku do angličtiny“ není odložení.
         let translates = w.is(0, &["preloz", "prelozte"]);
         // „Přesuň úkol do projektu“ nebo „do práce“ není o čase.
@@ -303,10 +307,14 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
             Kind::Task => !(end..w.raw.len()).any(files),
             _ => false,
         };
-        return match translates || !postpones {
-            true => None,
-            false => ask("Na kdy to mám odložit?", sentence()),
-        };
+        if translates || !postpones {
+            return None;
+        }
+        // Délku s hodinou („o den v deset“) kalendář nezkouší, zapsal by z ní jiný čas.
+        let calendar = (kind == Kind::Event && !w.is(end, &["o"])).then(calendar);
+        return calendar
+            .flatten()
+            .or_else(|| ask("Na kdy to mám odložit?", sentence()));
     };
     let action = match (kind, to) {
         (Kind::Task, _) if name.is_empty() => {
@@ -471,7 +479,7 @@ fn change_task(w: &Words) -> Option<Action> {
         });
     }
     // „Odlož úkol účetní na pátek“
-    if let Some(Local::Do(action @ Action::EditTask { .. })) = moved(w, Now::local()) {
+    if let Some(Local::Do(action @ Action::EditTask { .. })) = moved(w, Now::local(), || None) {
         return Some(action);
     }
     if w.is(0, &["prirad", "zarad", "pridej"]) && w.is(1, &["ukol"]) {

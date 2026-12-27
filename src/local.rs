@@ -4799,18 +4799,34 @@ mod tests {
                 change: format!("termín {}. {}. {}", day.day, day.month, day.year)
             }))
         );
-        // Délka s hodinou není délka, o kolik posunout.
-        let found = postponing("odlož připomínku zubař o dva dny v deset");
-        assert!(
-            matches!(
-                found,
-                Some(Local::Do(Action::MoveReminder {
-                    to: Moved::By(172800),
-                    ..
-                }))
+        // Délka s hodinou neříká, na kdy: zeptá se a hodina v názvu nezůstane.
+        for (said, sentence) in [
+            (
+                "odlož připomínku zubař o dva dny v deset",
+                "odlož připomínku zubař",
             ),
-            "{found:?}"
-        );
+            (
+                "odlož připomínku zubař o den na desátou",
+                "odlož připomínku zubař",
+            ),
+            (
+                "odlož připomínku zubař o týden večer",
+                "odlož připomínku zubař",
+            ),
+            ("odlož rutinu počasí o týden večer", "odlož rutinu počasí"),
+            ("odlož úkol účetní o den v deset", "odlož úkol účetní"),
+            ("odlož schůzku o dva dny v deset", "odlož schůzku"),
+            ("přesuň schůzku o den na desátou", "přesuň schůzku"),
+        ] {
+            assert_eq!(
+                postponing(said),
+                Some(Local::AskWhen {
+                    question: "Na kdy to mám odložit?",
+                    sentence: sentence.into()
+                }),
+                "{said}"
+            );
+        }
     }
 
     #[test]

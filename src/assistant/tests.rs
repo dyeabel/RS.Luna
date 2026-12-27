@@ -2715,6 +2715,25 @@ async fn closing_for_later_is_not_offered_now() {
     go_to_claude("zavrit-pozdeji", &later).await;
 }
 
+/// Oprava po výběru patří původní větě, ne slovu „druhé“.
+#[tokio::test]
+async fn correction_after_a_choice_belongs_to_the_sentence() {
+    let s = start("vyber-oprava");
+    add_tasks(&s, &["Faktura leden", "Faktura únor"]);
+    question_after(&s, "odškrtni fakturu", "Myslel jste").await;
+    // Po nejasné odpovědi se Luna zeptá znovu.
+    s.say("ano");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    s.say("druhé");
+    s.wait_for_text("Hotovo").await;
+    s.say("ne, myslel jsem otevři Spotify");
+    s.wait_for_text("Otevírám Spotify").await;
+    assert_eq!(s.tools.learned.own("druhé"), None);
+    let open = vec![Action::OpenApp("Spotify".into())];
+    assert_eq!(s.tools.learned.own("odškrtni fakturu"), Some(open));
+    s.end().await;
+}
+
 #[tokio::test]
 async fn confirmed_mishearing_is_remembered() {
     let s = start("vyber-preslech");

@@ -77,6 +77,7 @@ impl Assistant {
     /// Zeptá se, které jméno uživatel myslel. Zatím se nic neprovede.
     pub(super) fn ask_which(&mut self, choice: Box<Choice>) {
         let question = choice.question();
+        let asked = self.asked.clone();
         match choice.kind {
             // Popisky z okna do záznamu nepatří.
             Sort::Tab | Sort::Element => {
@@ -86,27 +87,28 @@ impl Assistant {
             }
             _ => self.finish(&question),
         }
-        self.choice = Some((choice, Instant::now() + CONFIRM_TIMEOUT));
+        self.choice = Some((choice, Instant::now() + CONFIRM_TIMEOUT, asked));
     }
 
     /// Čeká Luna, až uživatel vybere jméno?
     pub(super) fn is_choosing(&self) -> bool {
         self.choice
             .as_ref()
-            .is_some_and(|(_, until)| Instant::now() < *until)
+            .is_some_and(|(_, until, _)| Instant::now() < *until)
     }
 
-    /// Odpověď na čekající výběr. Jiná věta i uplynulý čas ho zruší.
-    pub(super) fn chosen(&mut self, text: &str) -> Option<(Answer, Box<Choice>)> {
+    /// Odpověď na čekající výběr a věta, které se týká. Jiná věta i uplynulý čas ho zruší.
+    pub(super) fn chosen(&mut self, text: &str) -> Option<(Answer, Box<Choice>, String)> {
         let valid = self.is_choosing() && self.waiting.is_none();
-        let (choice, _) = self.choice.take().filter(|_| valid)?;
+        let (choice, _, asked) = self.choice.take().filter(|_| valid)?;
         let answer = answer(text, &choice.names);
-        (answer != Answer::Other).then_some((answer, choice))
+        (answer != Answer::Other).then_some((answer, choice, asked))
     }
 
-    pub(super) fn choose(&mut self, text: &str, answer: Answer, choice: Box<Choice>) {
+    /// `asked`: původní věta. Patří jí i pozdější oprava, ne slovu „druhé“.
+    pub(super) fn choose(&mut self, answer: Answer, choice: Box<Choice>, asked: String) {
         self.hud.source("místně");
-        self.asked = text.into();
+        self.asked = asked;
         match answer {
             Answer::Pick(at) => {
                 let (actions, guesses) = choice.pick(at);

@@ -71,9 +71,9 @@ impl Assistant {
         if self.tools.cancel_power() {
             return self.finish("Vypínání je zrušené.");
         }
-        if let Some((answer, choice)) = chosen {
+        if let Some((answer, choice, asked)) = chosen {
             self.start_anew(spoken, started).await;
-            return self.choose(text, answer, choice);
+            return self.choose(answer, choice, asked);
         }
         let completed = self
             .unfinished

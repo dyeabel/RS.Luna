@@ -213,7 +213,7 @@ pub struct Assistant {
     /// Herní povel, který čeká na „ano“, a do kdy.
     game_question: Option<(String, Instant)>,
     /// Povel, u kterého uživatel vybírá jméno, a do kdy.
-    choice: Option<(Box<Choice>, Instant)>,
+    choice: Option<(Box<Choice>, Instant, String)>,
     /// Spárované telefony, dostávají i připomínky.
     pub phones: Phones,
     /// Kterým Hexem se přepisuje řeč. Jen pro kontrolu, jestli běží.
@@ -945,7 +945,7 @@ impl Assistant {
             self.hud.set(State::Confirm, options);
         } else if let Some((name, _)) = &self.game_question {
             self.hud.set(State::Confirm, name);
-        } else if let Some((choice, _)) = self.choice.as_ref().filter(|_| self.is_choosing()) {
+        } else if let Some((choice, ..)) = self.choice.as_ref().filter(|_| self.is_choosing()) {
             self.hud.set(State::Done, &choice.question());
         } else {
             self.hud.set(State::Idle, "");

@@ -4271,6 +4271,25 @@ mod tests {
         for text in ["Seznam Zprávy: hlavní události", "v poznámkách", "poznám"] {
             assert_eq!(find(text, &tools), None, "{text}");
         }
+        // Příští týden není den, jinak by zazněly i dnešní.
+        for text in [
+            "jaké mám připomínky na příští týden",
+            "vypiš mi budíky na příští týden",
+            "jaké mám úkoly příští týden",
+        ] {
+            assert_eq!(find(text, &tools), None, "{text}");
+        }
+        // Kalendář delší dobu umí.
+        for text in [
+            "jaké mám schůzky příští týden",
+            "vypiš mi schůzky na příští týden",
+        ] {
+            let found = find(text, &tools);
+            assert!(
+                matches!(found, Some(Local::Events { .. })),
+                "{text}: {found:?}"
+            );
+        }
         // Co výpis není, zůstane, čím bylo.
         for text in [
             "řekni mi připomínky v osm",

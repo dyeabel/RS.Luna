@@ -373,9 +373,13 @@ pub(crate) fn day_asked(text: &str, now: Now) -> Option<(Option<i64>, Vec<String
         None => w.to_string(),
     };
     let words: Vec<String> = text.split_whitespace().map(named).collect();
-    let found = when::details(&words.join(" "), now, false);
+    let joined = words.join(" ");
+    let found = when::details(&joined, now, false);
     let is_day = match found.found {
-        when::Found::Nothing => true,
+        // „Příští týden“ není den. Kdyby tu prošel, z věty by se ztratil a četlo by se všechno.
+        when::Found::Nothing => {
+            found.day.is_some() || found.rest.len() == joined.split_whitespace().count()
+        }
         when::Found::At(at) => at.repeat == Repeat::Jednou && found.day.is_some(),
         _ => false,
     };

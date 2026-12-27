@@ -137,7 +137,8 @@ Opravuje se příčina, ne jednotlivá věta. Každá věta HIGH a MEDIUM z prov
 5. **„Týdne“ není „týdně“.** Opakování se pozná podle původního slova s diakritikou. Přepis bez diakritiky rozhodnou
    slova před ním: „do“, „do konce“, „během“, „z minulého“, „na konci“ opakování nejsou.
 6. **„Odlož“ patří tomu, co je jmenované:** úkol, schůzka, rutina, připomínka. Odložení připomínky přesune původní,
-   nezaloží druhou. Bez jména dál platí poslední připomínka.
+   nezaloží druhou. Bez jména dál platí poslední připomínka. U opakované připomínky a u rutiny se přesune jen nejbližší
+   výskyt, řada pak běží dál ve svůj čas. V původní čas se odložený výskyt neozve.
 7. **Pevné věty nesmějí přejít slovo, které nese význam.** Zbývající slovo (den, jméno, „pravidelné“) znamená, že to
    není ta věta. U hromadného mazání a mazání záznamu musí sedět celá věta. Tři uvedené věty, které dnes nesednou nikdy
    („co si o mně pamatuješ“, „co tě zdržuje“, „nech si ty vtipy“), začnou platit.

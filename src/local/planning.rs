@@ -195,10 +195,10 @@ fn time_in(words: &[&str], alarm: bool, now: Now) -> Option<Option<Moved>> {
     })
 }
 
-/// „o hodinu“, „za dva týdny“
+/// „o hodinu“, „o dva týdny“. S hodinou („o den v deset“) to délka není.
 fn length_of(words: &[&str], now: Now) -> Option<i64> {
     let found = when::details(&format!("za {}", words.join(" ")), now, false);
-    if !found.rest.is_empty() {
+    if !found.rest.is_empty() || found.clock.is_some() || found.part.is_some() {
         return None;
     }
     match found.found {
@@ -210,7 +210,8 @@ fn length_of(words: &[&str], now: Now) -> Option<i64> {
 fn destination(w: &Words, from: usize, alarm: bool, now: Now) -> Option<Destination> {
     let count = w.raw.len();
     let name = |skip: std::ops::Range<usize>| (from..count).filter(|i| !skip.contains(i)).collect();
-    for i in (from..count).rev().filter(|i| w.is(*i, &["o", "za"])) {
+    // „Za dva dny“ je čas od teď, ne délka, o kterou posunout.
+    for i in (from..count).rev().filter(|i| w.is(*i, &["o"])) {
         for end in (i + 2..=count.min(i + 5)).rev() {
             if let Some(by) = length_of(&w.raw[i + 1..end], now) {
                 // „O hodinu později“, „o den dřív“

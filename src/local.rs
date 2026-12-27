@@ -4769,6 +4769,51 @@ mod tests {
     }
 
     #[test]
+    fn postponing_for_a_time_from_now() {
+        use crate::agenda::Ask;
+        use crate::reminders::Moved;
+        let today = Now::local().stamp().div_euclid(86400);
+        for (said, days) in [
+            ("odlož připomínku zubař za dva dny v deset", 2),
+            ("odlož připomínku zubař za týden v deset", 7),
+        ] {
+            assert_eq!(
+                postponing(said),
+                Some(Local::Do(Action::MoveReminder {
+                    which: "zubař".into(),
+                    to: Moved::At((today + days) * 86400 + 10 * 3600)
+                })),
+                "{said}"
+            );
+        }
+        let found = postponing("přesuň schůzku za týden v deset");
+        assert!(
+            matches!(found, Some(Local::Do(Action::Calendar(Ask::Move(..))))),
+            "{found:?}"
+        );
+        let day = Now::from_stamp((today + 7) * 86400);
+        assert_eq!(
+            postponing("odlož úkol účetní za týden"),
+            Some(Local::Do(Action::EditTask {
+                task: "účetní".into(),
+                change: format!("termín {}. {}. {}", day.day, day.month, day.year)
+            }))
+        );
+        // Délka s hodinou není délka, o kolik posunout.
+        let found = postponing("odlož připomínku zubař o dva dny v deset");
+        assert!(
+            matches!(
+                found,
+                Some(Local::Do(Action::MoveReminder {
+                    to: Moved::By(172800),
+                    ..
+                }))
+            ),
+            "{found:?}"
+        );
+    }
+
+    #[test]
     fn postponing_later_and_earlier() {
         use crate::reminders::Moved;
         for (said, by) in [

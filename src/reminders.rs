@@ -84,9 +84,14 @@ impl Reminder {
         }
     }
 
-    /// Podle čeho ji akce najde přesně, i když se jich víc jmenuje stejně.
+    /// Podle čeho ji akce najde přesně, i když se jich víc jmenuje stejně. Opakovaná a domácí
+    /// má navíc řádek, aby nesplynula s jednorázovou. V textu konec řádku být nemůže.
     pub fn id(&self) -> String {
-        format!("{} {}", self.kdy, self.text)
+        let id = format!("{} {}", self.kdy, self.text);
+        match (self.opakovat, self.doma) {
+            (Repeat::Jednou, false) => id,
+            (repeat, home) => format!("{id}\n{repeat:?} {home}"),
+        }
     }
 
     /// „zítra v 8:00 zavolat mámě“
@@ -1350,6 +1355,30 @@ mod tests {
         assert_eq!(r.matching(&ids[1], now()).len(), 1);
         r.cancel(&ids[1], now()).unwrap();
         assert!(r.all().is_empty());
+    }
+
+    #[test]
+    fn same_time_and_text_with_another_repeat_stay_apart() {
+        let r = list(&[
+            ("2026-12-24 08:00", "léky", Repeat::Denne),
+            ("2026-12-24 08:00", "léky", Repeat::Jednou),
+        ]);
+        let home = Now::parse("2026-12-24 00:00").unwrap().stamp();
+        r.add(home, "koš", Repeat::Jednou, true, now()).unwrap();
+        r.add(home, "koš", Repeat::Jednou, false, now()).unwrap();
+        assert_eq!(hits(&r, "leky na zitra", now()).len(), 2);
+        assert_eq!(hits(&r, "kos", now()).len(), 2);
+        assert!(r.cancel("leky na zitra", now()).is_err());
+        let once = Reminder::new(home + 8 * 3600, "léky", Repeat::Jednou, false).id();
+        r.cancel(&once, now()).unwrap();
+        assert_eq!(
+            r.cancel("leky", now()).unwrap(),
+            "Zrušeno: každý den v 8:00 léky."
+        );
+        let at_home = Reminder::new(home, "koš", Repeat::Jednou, true).id();
+        assert!(is_id(&at_home));
+        r.cancel(&at_home, now()).unwrap();
+        assert!(!r.waits_for_home() && r.all().len() == 1);
     }
 
     #[test]

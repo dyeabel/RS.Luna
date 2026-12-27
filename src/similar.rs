@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    apps::{skeleton, sound},
+    apps::{same_by_sound, says_enough, sound},
     matcher::{is_label, normalize, word_similarity},
 };
 
@@ -41,13 +41,13 @@ pub fn near(kind: Kind, said: &str, names: &[String]) -> Near {
         return Near::None;
     }
     let names: Vec<Vec<String>> = names.iter().map(|n| normalize(n)).collect();
-    // „Skříň“ není klávesnice na obrazovce, ale úkol se smí říct jedním slovem.
+    // Úkol se smí říct i jedním slovem.
     let whole = matches!(kind, Kind::App | Kind::Program | Kind::Tab | Kind::Element);
     let hits = |score: fn(&[String], &[String]) -> Option<f64>| -> Vec<usize> {
         let mut hits: Vec<(usize, f64)> = names
             .iter()
             .enumerate()
-            .filter(|(_, name)| !whole || said.len() * 2 >= name.len())
+            .filter(|(_, name)| !whole || says_enough(&said, name))
             .filter_map(|(i, name)| Some((i, score(&said, name)?)))
             .collect();
         hits.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -70,10 +70,7 @@ fn strong(said: &[String], name: &[String]) -> Option<f64> {
         if same > 0.0 {
             return Some(same);
         }
-        let bones = skeleton(&sound(a));
-        let alike = sound_similarity(a, b);
-        (bones.chars().count() >= 3 && bones == skeleton(&sound(b)) && alike >= 0.55)
-            .then_some(alike)
+        same_by_sound(a, b).filter(|_| !is_other_label(a, b))
     })
 }
 
@@ -86,8 +83,12 @@ fn weak(said: &[String], name: &[String]) -> Option<f64> {
 }
 
 /// Jiné číslo je jiná věc, i když zní podobně.
+fn is_other_label(a: &str, b: &str) -> bool {
+    a != b && (is_label(a) || is_label(b))
+}
+
 fn sound_similarity(a: &str, b: &str) -> f64 {
-    if a != b && (is_label(a) || is_label(b)) {
+    if is_other_label(a, b) {
         return 0.0;
     }
     strsim::normalized_levenshtein(&sound(a), &sound(b))

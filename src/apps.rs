@@ -202,7 +202,7 @@ pub(crate) fn sound(word: &str) -> String {
 }
 
 /// Souhlásky, na kterých jméno stojí. Samohláska na začátku se počítá, ale je jedno která.
-pub(crate) fn skeleton(sound: &str) -> String {
+fn skeleton(sound: &str) -> String {
     let vowel = |c: char| "aeiou".contains(c);
     let mut out = String::new();
     for (i, c) in sound.chars().enumerate() {
@@ -215,24 +215,29 @@ pub(crate) fn skeleton(sound: &str) -> String {
     out
 }
 
+/// Jak moc zní dvě slova stejně. `None`, když je to jiné slovo.
+pub(crate) fn same_by_sound(a: &str, b: &str) -> Option<f64> {
+    let (a, b) = (sound(a), sound(b));
+    let bones = skeleton(&a);
+    let alike = strsim::normalized_levenshtein(&a, &b);
+    (bones.chars().count() >= 3 && bones == skeleton(&b) && alike >= 0.55).then_some(alike)
+}
+
+/// Zaznělo ze jména dost slov? „Skříň“ není klávesnice na obrazovce (On-Screen Keyboard).
+pub(crate) fn says_enough(said: &[String], name: &[String]) -> bool {
+    said.len() * 2 >= name.len()
+}
+
 /// Jméno, které přepis řeči napsal česky: „slek“, „týmsy“. Musí být jediné.
 fn find_by_sound<'a>(apps: &'a [App], query: &str) -> Option<&'a App> {
     let said = normalize(query);
-    let same = |a: &str, b: &str| {
-        let (a, b) = (sound(a), sound(b));
-        let bones = skeleton(&a);
-        bones.chars().count() >= 3
-            && bones == skeleton(&b)
-            && strsim::normalized_levenshtein(&a, &b) >= 0.55
-    };
     let mut hits = apps.iter().filter(|app| {
         let name = normalize(&app.name);
         !said.is_empty()
-            // „Skříň“ není klávesnice na obrazovce (On-Screen Keyboard).
-            && said.len() * 2 >= name.len()
+            && says_enough(&said, &name)
             && said
                 .iter()
-                .all(|w| name.iter().any(|n| w == n || same(w, n)))
+                .all(|w| name.iter().any(|n| w == n || same_by_sound(w, n).is_some()))
     });
     hits.next().filter(|_| hits.next().is_none())
 }

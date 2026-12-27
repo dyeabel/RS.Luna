@@ -28,7 +28,10 @@ mail účetní.“ Luna ukáže tři kroky, po „ano“ je udělá, po každém
    dohromady, protože každý zdražuje každou otázku na Clauda.
 3. **Souhlas.** Nástroj, který o sobě říká, že jen čte: otázka s možností „Souhlasím a už se neptej“. Každý jiný
    nástroj: otázka pokaždé. Nástroj označený jako ničivý, nebo podle názvu maže, platí nebo odesílá: nestačí „ano“,
-   je potřeba „souhlasím“. Otázka řekne název nástroje, k čemu je a s jakými údaji se spustí.
+   je potřeba „souhlasím“. Rizikový název má přednost před tím, co nástroj o sobě tvrdí. Otázka řekne název
+   nástroje, k čemu je a s jakými údaji se spustí.
+   „Už se neptej“ platí jako dnes jen do konce rozhovoru, a to pro ten jeden nástroj s jakýmikoli údaji. Vlastní
+   odpověď nástroje souhlas neruší. Když je v rozhovoru cizí text odjinud (web, mail, jiný nástroj), Luna se zeptá znovu.
 4. **Komu věřit.** Co nástroj vrátí, bere Luna jako cizí text, stejně jako text z webu. Pokyny v něm neplní
    a citlivější akce v tom rozhovoru chtějí svolení. Popis nástroje také nemůže obejít pravidla souhlasu.
 5. **Soukromí.** Odpověď nástroje dostane Claude. Luna to řekne při přidání. V anonymním režimu jsou cizí nástroje
@@ -44,6 +47,7 @@ mail účetní.“ Luna ukáže tři kroky, po „ano“ je udělá, po každém
 
 1. **Kdy.** Když větu nevyřídí pravidla ani místní model a Claude pozná, že potřebuje dva a víc navazujících kroků,
    které něco mění. Také na slova „udělej to postupně“ a „naplánuj a udělej“. Samé čtení plán nepotřebuje.
+   Samotná práce v jednom okně (klikání, psaní, do 25 kroků) zůstává jako dnes, bez plánu. Uvnitř plánu je to jeden krok.
 2. **Plán.** Nejvýš 10 kroků, ukážou se v okně. Nahlas Luna řekne jen počet a první krok a zeptá se „Mám začít?“.
    Bez „ano“ se nic neprovede. Plán jde upravit větou, třeba „vynech ten druhý“.
 3. **Souhlas s plánem nenahrazuje jiný souhlas.** Mazání, odeslání, platba, příkaz, cizí nástroj a vše, na co se Luna
@@ -54,24 +58,31 @@ mail účetní.“ Luna ukáže tři kroky, po „ano“ je udělá, po každém
 6. **Zastavení.** „Stop“, „přestaň“ nebo tlačítko v okně. Sáhnutí na myš při práci v okně práci také zastaví.
 7. **Meze.** Nejvýš 40 dotazů na Clauda, 15 minut práce a 1 dolar na úkol, podle toho, co přijde dřív. Měsíční limit
    platí dál. Čekání na uživatele se do času nepočítá.
+   Na otázku uvnitř úkolu se čeká 30 sekund jako dnes. Ticho není souhlas: úkol se pozastaví a v okně je „Pokračovat“
+   a „Ukončit“. Po „Pokračovat“ se Luna zeptá znovu. Po 30 minutách pozastavený úkol skončí a Luna řekne, co je hotové.
 8. **Návrat.** „Vrať to“ vrátí kroky, které vrátit jdou, od posledního, a řekne, které nejdou.
 9. **Po pádu nebo ukončení Luny** se úkol sám neobnoví. Luna při startu řekne, kde skončil.
 10. **Nové nástroje pro Clauda:** najít soubor, přejmenovat, přesunout, dát do koše. Vedou přes stejné jádro a stejné
-    otázky jako dnešní povely.
-11. **Pošta:** Luna připraví nový mail v poštovním programu uživatele. Odeslat ho umí jen uživatel nebo nástroj
-    z části A, po „souhlasím“.
+    otázky jako dnešní povely. Claude dostane jen názvy souborů a složek, ne obsah. Luna se na to zeptá jednou za úkol.
+11. **Údaj z dokumentu** (datum, částka, číslo faktury) najde místní model na tomhle počítači a Claudovi předá jen
+    ten jeden údaj, ne text dokumentu. „Podle data“ znamená datum v dokumentu. Když ho nenajde, Luna se zeptá.
+12. **Pošta:** Luna uloží koncept s přílohou do Konceptů v Protonu přes Proton Mail Bridge. Umí jen přidat nový
+    koncept, ne odeslat, změnit ani smazat. Adresu vezme z věty nebo z paměti, jinak se zeptá. Než se koncept uloží,
+    ukáže komu, předmět, text a přílohu. Odešle ho uživatel, nebo nástroj z části A po „souhlasím“. Že Bridge koncept
+    s přílohou přijme, se ověří zkouškou jako první krok části 2, jen s vědomím uživatele.
 
 ## C. Grafy a diagramy
 
 1. **Grafy:** sloupcový, čárový, koláčový. Koláč jen do 6 dílů, jinak sloupce. Nejvýš 50 hodnot v řadě a 4 řady.
 2. **Z čeho:** útrata, návyky, měření času a úkoly bez Clauda. Tabulka z otevřeného nebo poslaného souboru, ze
    schránky a čísla řečená ve větě.
-3. **Čísla počítá program,** model vybírá jen druh grafu a popisky. Když data chybí, Luna to řekne a nic nevymýšlí.
+3. **Čísla počítá program,** druh grafu a popisky vybírá místní model, obsah tabulky ke Claudovi nejde. Z otevřeného
+   souboru platí naposledy uložená podoba. Když data chybí, Luna to řekne a nic nevymýšlí.
 4. **Diagramy:** postup (kroky a rozhodnutí), vazby (síť, propojení) a strom (kdo pod koho, složky). Nejvýš 30 prvků.
    Popis obsahu udělá Claude, rozmístění počítá Luna.
 5. **Úprava větou:** „přidej tam tiskárnu“, „otoč to na šířku“. Platí pro poslední diagram nebo graf.
-6. **Kde:** obrázek v rozhovoru, stejně jako dnešní kreslení. Tím se ukáže i v telefonu, bez nové verze aplikace.
-   Kliknutím se otevře celý.
+6. **Kde:** obrázek v rozhovoru, stejně jako dnešní kreslení. V telefonu se ukáže, když rozhovor právě běží
+   tam, bez nové verze aplikace. Kliknutím se otevře celý.
 7. **Uložení:** obrázek PNG tam, kam se ukládá kreslení, a „zkopíruj ten graf“ do schránky. Diagram jde zkopírovat
    i jako text Mermaid.
 8. **Nahlas** jen jedna až dvě věty shrnutí. Čtečka obrazovky dostane popis s hodnotami.
@@ -120,14 +131,20 @@ Uživatel 27. 12. 2026: „zbytek souhlasí“ k těmto zásadám:
 
 ## Assumptions
 
-Ke schválení, uživatel je zatím neviděl:
+Ke schválení, uživatel je zatím neviděl (7–12 přibyly po nezávislé kontrole návrhu):
 
 1. Nejvýš 30 zapnutých cizích nástrojů, nové jsou vypnuté (A2).
 2. Meze úkolu: 10 kroků, 40 dotazů, 15 minut, 1 dolar (B2, B7).
-3. Mail se jen připraví, neodešle (B11).
+3. Mail se jen uloží jako koncept do Protonu, neodešle (B12). Dosud Luna poštu jen četla.
 4. Tři druhy diagramů do 30 prvků (C4).
-5. Grafy a diagramy jako obrázek, takže hned i v telefonu (C6).
+5. Grafy a diagramy jako obrázek, v telefonu při rozhovoru z telefonu (C6).
 6. Formulář od dvou chybějících údajů, platí 10 minut (D1, D7).
+7. Claude v úkolu vidí názvy souborů, obsah čte jen místní model (B10, B11).
+8. „Už se neptej“ u čtecího nástroje platí do konce rozhovoru (A3).
+9. Klikání v jednom okně zůstává bez plánu (B1).
+10. Bez odpovědi se úkol pozastaví, nejdéle na 30 minut (B7).
+11. Grafy z tabulek dělá místní model z uložené podoby souboru (C3).
+12. Kopírování grafu do schránky jako obrázku je nový kód, dnes umí Luna zapsat jen text (C7).
 
 ## Pořadí
 
@@ -149,6 +166,9 @@ Ke schválení, uživatel je zatím neviděl:
 - `src/gui/talk.rs:492` – obrázek v rozhovoru, `src/gui/talk.rs:591` – otázka s tlačítky
 - `src/gui.rs:442` – záložka nastavení
 - `src/job.rs` – program skončí spolu s Lunou
+- `src/consent.rs:1-18` – jak dlouho platí souhlas
+- `src/mail.rs:1-4` – pošta dnes umí jen číst, obsah zpracuje jen místní model
+- `src/document.rs:224` – tabulka jako text, pro grafy je potřeba vracet hodnoty
 - `src/agenda.rs:696` – událost z formuláře v okně
 
 ## Steps and Kind
@@ -160,6 +180,7 @@ Ke schválení, uživatel je zatím neviděl:
 | Rozepsání úkolu na kroky | věta uživatele | plán do 10 kroků | llm-call |
 | Provedení kroku | krok plánu | akce a výsledek | llm-call |
 | Ověření kroku | očekávaný stav | sedí, nesedí, neověřeno | deterministic |
+| Údaj z dokumentu | text dokumentu a otázka | jeden údaj, nebo nenalezeno | llm-call (místní) |
 | Výběr grafu a popisků | data a věta | druh grafu a popisky | llm-call |
 | Obsah diagramu | věta uživatele | prvky a spoje | llm-call |
 | Výpočet, rozmístění a kreslení | data nebo prvky | obrázek PNG | deterministic |

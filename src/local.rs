@@ -4814,6 +4814,20 @@ mod tests {
     }
 
     #[test]
+    fn postponing_without_a_name_asks_which() {
+        for (said, question) in [
+            ("odlož úkol na pátek", "Který úkol mám odložit?"),
+            ("odlož úkol o týden", "Který úkol mám odložit?"),
+        ] {
+            assert_eq!(
+                postponing(said),
+                Some(Local::Say(question.into())),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
     fn postponing_later_and_earlier() {
         use crate::reminders::Moved;
         for (said, by) in [

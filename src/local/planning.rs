@@ -273,7 +273,7 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
         .trim_matches(['„', '“', '"', ',', ':', ' '])
         .to_string();
     // Bez jména patří „odlož připomínku“ té poslední ohlášené, viz [`reminders::request`].
-    if name.is_empty() && kind != Kind::Routine && kind != Kind::Event {
+    if name.is_empty() && matches!(kind, Kind::Reminder | Kind::Alarm) {
         return None;
     }
     let sentence = || tidy(&w.raw[..end]);
@@ -301,6 +301,9 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
         };
     };
     let action = match (kind, to) {
+        (Kind::Task, _) if name.is_empty() => {
+            return Some(Local::Say("Který úkol mám odložit?".into()));
+        }
         (Kind::Task, Some(Moved::Day(day))) => {
             let day = Now::from_stamp(day);
             Action::EditTask {

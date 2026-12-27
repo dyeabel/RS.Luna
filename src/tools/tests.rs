@@ -2909,7 +2909,8 @@ fn postponing_an_event_of_a_said_day_takes_that_day() {
         let ask = crate::agenda::Ask::Add(event);
         tools.agenda.ask(&ask, Now::local()).unwrap();
     };
-    let (first, second) = (minute_in(1), minute_in(2));
+    // Pevné hodiny, ať žádná událost nepřeteče přes půlnoc.
+    let (first, second) = (tomorrow(10), tomorrow(10) + DAY);
     add("Schůzka s Janem", first);
     add("Porada", second);
     let shift = |day: i64| {

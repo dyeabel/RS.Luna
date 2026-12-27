@@ -3820,6 +3820,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn postponing_a_task_to_an_hour_reminds_then() {
+        let tools = crate::tools::tests::probe("odlozeni-ukolu-na-hodinu");
+        let tomorrow = (Now::local().stamp().div_euclid(86400) + 1) * 86400;
+        for (said, hour, day) in [
+            ("odlož úkol účetní na devět", 9, None),
+            ("odlož úkol účetní na zítra na sedm", 7, Some(tomorrow)),
+        ] {
+            let found = find(said, &tools);
+            let Some(Local::Do(Action::Remind { at, text, .. })) = found else {
+                panic!("{said}: {found:?}");
+            };
+            assert_eq!(text, "úkol účetní", "{said}");
+            assert_eq!(at.rem_euclid(86400), hour * 3600, "{said}");
+            assert!(at > Now::local().stamp(), "{said}");
+            assert!(day.is_none_or(|day| at == day + hour * 3600), "{said}");
+        }
+    }
+
+    #[test]
     fn whole_sentence_rules_leave_the_rest() {
         let (tools, _) = fake_tools("cela-veta");
         let find = |t| find(t, &tools);

@@ -320,9 +320,25 @@ fn moved(w: &Words, now: Now, calendar: impl FnOnce() -> Option<Local>) -> Optio
             .flatten()
             .or_else(|| ask("Na kdy to mám odložit?", sentence()));
     };
+    // Úkol hodinu nemá, v tu hodinu se tedy připomene.
+    let remind = |at| Action::Remind {
+        at,
+        text: format!("úkol {name}"),
+        repeat: when::Repeat::Jednou,
+        home: false,
+    };
     let action = match (kind, to) {
         (Kind::Task, _) if name.is_empty() => {
             return Some(Local::Say("Který úkol mám odložit?".into()));
+        }
+        (Kind::Task, Some(Moved::At(at))) => remind(at),
+        (Kind::Task, Some(Moved::Clock(clock))) => {
+            let today = now.stamp().div_euclid(DAY) * DAY + clock;
+            remind(if today > now.stamp() {
+                today
+            } else {
+                today + DAY
+            })
         }
         (Kind::Task, Some(Moved::Day(day))) => {
             let day = Now::from_stamp(day);

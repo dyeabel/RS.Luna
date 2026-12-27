@@ -119,7 +119,11 @@ impl Choice {
                 false => "Je jich víc",
             };
             let names: Vec<String> = offered.iter().map(name).collect();
-            return format!("{lead}: {}. Kterou mám zrušit?", names.join("; "));
+            let verb = match self.actions[self.at] {
+                Action::MoveReminder { .. } => "odložit",
+                _ => "zrušit",
+            };
+            return format!("{lead}: {}. Kterou mám {verb}?", names.join("; "));
         }
         match &self.names[..] {
             [] => String::new(),
@@ -896,6 +900,21 @@ mod tests {
 
     fn listed(tools: &Tools, actions: Vec<Action>) -> Box<Choice> {
         tools.settle(actions, Vec::new()).unwrap_err()
+    }
+
+    #[test]
+    fn postponing_asks_which_one_to_postpone() {
+        let (tools, _) = fake_tools("otazka-odlozeni");
+        remind(&tools, 1, 10, "zubař");
+        remind(&tools, 2, 9, "zubař");
+        let postpone = vec![Action::MoveReminder {
+            which: "zubař".into(),
+            to: crate::reminders::Moved::By(3600),
+        }];
+        assert_eq!(
+            listed(&tools, postpone).question(),
+            "Je jich víc: zítra v 10:00 zubař; pozítří v 9:00 zubař. Kterou mám odložit?"
+        );
     }
 
     #[test]

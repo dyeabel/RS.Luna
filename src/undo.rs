@@ -15,6 +15,7 @@ use crate::{
     matcher::normalize,
     settings::Settings,
     tools::{Action, Volume},
+    windows_settings::Level,
 };
 
 /// Kolik posledních povelů jde vrátit a jak dlouho.
@@ -81,6 +82,13 @@ pub enum Step {
         percent: u8,
         muted: bool,
     },
+    /// Výstup, do kterého zvuk šel.
+    Output {
+        id: String,
+        name: String,
+    },
+    /// Jas každého monitoru.
+    Brightness(Vec<Level>),
     Window(Spot),
     Tasks(Change<crate::tasks::Task>),
     Habits(Change<crate::habits::Habit>),
@@ -206,6 +214,9 @@ pub fn never(action: &Action) -> Option<&'static str> {
         | A::AnswerDialog(_)
         | A::Volume(_)
         | A::AppVolume { .. }
+        | A::Output(_)
+        | A::Brightness(_)
+        | A::Bluetooth(_)
         | A::Window { .. }
         | A::Screen(crate::tools::Screen::Desktop)
         | A::Media(_)

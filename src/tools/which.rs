@@ -8,6 +8,7 @@ use crate::{
     screen::is_vault,
     similar::{self, Near},
     tasks::{self, Hit, covers, pick},
+    windows_settings,
 };
 use similar::Kind as Sort;
 
@@ -162,6 +163,8 @@ fn is_slip(kind: Sort, heard: &str, name: &Candidate) -> bool {
             };
             apps::find_sure(&[app], heard).is_none()
         }
+        // „Sluchátka“ jsou druh, ne přeslechnuté „Headphones“.
+        Sort::Output if windows_settings::form(heard).is_some() => false,
         _ => !covers(&normalize(heard), &normalize(&name.value)),
     }
 }
@@ -209,6 +212,7 @@ impl Action {
                 vec![(Sort::Project, name)]
             }
             Self::CancelReminder(name) => vec![(Sort::Reminder, name)],
+            Self::Output(name) => vec![(Sort::Output, name)],
             _ => Vec::new(),
         }
     }
@@ -458,6 +462,11 @@ impl Tools {
             Sort::Task => named(self.tasks.all().iter().map(|t| t.title()).collect()),
             Sort::Habit => named(self.habits.all().into_iter().map(|h| h.nazev).collect()),
             Sort::Project => named(self.projects.all().into_iter().map(|p| p.nazev).collect()),
+            Sort::Output => {
+                let outputs = self.device.outputs().ok()?;
+                let hit = windows_settings::pick(heard, &outputs);
+                Some((outputs.into_iter().map(|o| o.name).collect(), hit))
+            }
             Sort::Reminder => named(self.reminders.all().into_iter().map(|r| r.text).collect()),
         }
     }

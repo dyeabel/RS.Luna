@@ -123,3 +123,4 @@ pub mod week;
 pub mod when;
 #[cfg(windows)]
 pub mod window;
+pub mod windows_settings;

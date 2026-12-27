@@ -239,6 +239,12 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
                 "Pozor, hlasitost {percent} procent může poškodit sluch. Opravdu ji mám nastavit?"
             ),
         ),
+        // Může tím přijít o myš i klávesnici, takže pokaždé.
+        Action::Bluetooth(false) => Rule::Ask(
+            "Pozor, vypnu Bluetooth. Odpojí se sluchátka, myš i klávesnice, které přes něj jdou. \
+             Mám pokračovat?"
+                .into(),
+        ),
         Action::Forget(fact) => Rule::Ask(format!(
             "Pozor, z paměti to smažu natrvalo: {}. Opravdu to mám zapomenout?",
             fact.trim_end_matches('.')
@@ -358,6 +364,9 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         Action::Note(text) => ask_if(untrusted, format!("Mám si poznamenat: {text}?")),
         Action::Volume(Volume::Up | Volume::Down | Volume::Mute | Volume::Unmute)
         | Action::AppVolume { .. }
+        | Action::Output(_)
+        | Action::Brightness(_)
+        | Action::Bluetooth(true)
         | Action::Window { .. }
         | Action::Screen(_)
         | Action::OpenFolder(_)

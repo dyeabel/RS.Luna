@@ -1,7 +1,19 @@
 //! Provedení akcí.
 
 use super::*;
-use crate::{db::Entry, hands::Hands, recollect, reminders::Reminder, tasks::Filter};
+use crate::{
+    db::Entry,
+    hands::Hands,
+    recollect,
+    reminders::Reminder,
+    tasks::{Filter, Hit},
+    windows_settings::{self, Form, Level},
+};
+
+/// Tmavší obrazovka by nešla přečíst.
+const DARKEST: u8 = 10;
+/// O kolik procent se jas změní na „zesvětli“ a „ztmav“.
+const BRIGHTER: u8 = 10;
 
 impl Tools {
     /// Co se hledaného týká podle smyslu. Bez modelu na hledání nic.
@@ -200,6 +212,64 @@ impl Tools {
         Ok(done)
     }
 
+    fn switch_output(&self, said: &str) -> Result<String> {
+        let outputs = self.device.outputs()?;
+        let at = match windows_settings::pick(said, &outputs) {
+            Hit::One(at) => at,
+            // Stejně pojmenované se rozlišit nedají, na jiné se zeptala už [`Tools::resolve`].
+            Hit::Many(all) => all[0],
+            Hit::None => {
+                let what = match windows_settings::form(said) {
+                    Some(Form::Headphones) => "Sluchátka".into(),
+                    Some(Form::Speakers) => "Reproduktory".into(),
+                    _ => format!("Výstup {said}"),
+                };
+                bail!(Told(format!("{what} mezi připojenými výstupy nevidím.")));
+            }
+        };
+        if let Err(e) = self.device.set_output(&outputs[at].id) {
+            crate::problem!("přepnutí zvuku: {e:#}");
+            self.device.open_sound_settings()?;
+            bail!(Told(
+                "Přepnout to nešlo, otevřela jsem nastavení zvuku.".into()
+            ));
+        }
+        Ok(format!("Zvuk jde do {}.", outputs[at].name))
+    }
+
+    fn change_brightness(&self, change: Brightness) -> Result<String> {
+        let before = self.device.brightness()?;
+        if before.is_empty() {
+            bail!(Told("Tenhle monitor jas po kabelu změnit nedovolí.".into()));
+        }
+        let wanted = |now: u8| match change {
+            Brightness::Set(percent) => percent,
+            Brightness::Up => now.saturating_add(BRIGHTER),
+            Brightness::Down => now.saturating_sub(BRIGHTER),
+        };
+        let after: Vec<Level> = before
+            .iter()
+            .map(|level| Level {
+                percent: wanted(level.percent).clamp(DARKEST, 100),
+                ..*level
+            })
+            .collect();
+        if let Err(e) = self.device.set_brightness(&after) {
+            // Některý z monitorů se změnit mohl a krok zpátky se po chybě nezapíše.
+            let _ = self.device.set_brightness(&before);
+            return Err(e);
+        }
+        let mut percents: Vec<String> = after.iter().map(|l| l.percent.to_string()).collect();
+        percents.dedup();
+        let too_dark = before.iter().any(|l| wanted(l.percent) < DARKEST);
+        if too_dark && after.iter().all(|l| l.percent == DARKEST) {
+            return Ok(format!(
+                "Nastavila jsem {DARKEST} procent, tmavší obrazovka by nebyla vidět."
+            ));
+        }
+        Ok(format!("Jas je {} procent.", percents.join(" a ")))
+    }
+
     pub(crate) fn perform(&self, action: &Action) -> Result<String> {
         Ok(match action {
             Action::Remember(..)
@@ -283,6 +353,19 @@ impl Tools {
                     (_, Volume::Mute) => format!("{name} je ztlumený."),
                     (_, Volume::Unmute) => format!("{name} zase hraje."),
                     (Some(percent), _) => format!("{name} má hlasitost {percent} procent."),
+                }
+            }
+            Action::Output(said) => self.switch_output(said)?,
+            Action::Brightness(change) => self.change_brightness(*change)?,
+            Action::Bluetooth(on) => {
+                let state = if *on { "zapnutý" } else { "vypnutý" };
+                match self.device.bluetooth()? {
+                    None => bail!(Told("Tenhle počítač Bluetooth nemá.".into())),
+                    Some(was) if was == *on => format!("Bluetooth už je {state}."),
+                    Some(_) => {
+                        self.device.set_bluetooth(*on)?;
+                        format!("Bluetooth je {state}.")
+                    }
                 }
             }
             Action::Window { app, place } => {

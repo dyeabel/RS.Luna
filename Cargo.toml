@@ -43,6 +43,7 @@ cpal = "0.18.2"
 eframe = { version = "0.38.1", default-features = false, features = ["glow", "accesskit", "clipboard"] }
 windows = { version = "0.101", features = [
     "Data_Pdf",
+    "Devices_Radios",
     "Foundation",
     "Foundation_Collections",
     "Graphics_Imaging",
@@ -63,8 +64,10 @@ windows = { version = "0.101", features = [
     "Win32_UI_Accessibility",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
+    "Win32_UI_Shell_PropertiesSystem",
 ] }
 windows-sys = { version = "0.61", features = [
+    "Win32_Devices_Display",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

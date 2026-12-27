@@ -77,6 +77,15 @@ pub enum Volume {
     Set(u8),
 }
 
+/// Jas všech monitorů.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Brightness {
+    /// V procentech.
+    Set(u8),
+    Up,
+    Down,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaKey {
@@ -291,6 +300,10 @@ pub enum Action {
         app: String,
         change: Volume,
     },
+    /// Přepnout zvuk na výstup podle druhu nebo slov ve jménu.
+    Output(String),
+    Brightness(Brightness),
+    Bluetooth(bool),
     /// Okno aplikace, nebo to v popředí.
     Window {
         app: Option<String>,
@@ -1092,6 +1105,12 @@ impl Tools {
         }
         if *action == Action::StopTerminal {
             *self.terminal.lock().unwrap() = Some(self.device.terminal());
+        }
+        // Co není nebo už je vypnuté, na to se ptát netřeba.
+        if *action == Action::Bluetooth(false)
+            && matches!(self.device.bluetooth(), Ok(None | Some(false)))
+        {
+            return (Rule::Allow, Scope::default());
         }
         let app = match action {
             Action::OpenApp(name) => self.find_app(name).ok().cloned(),

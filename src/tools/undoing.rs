@@ -84,6 +84,17 @@ impl Tools {
             Action::AppVolume { app, .. } => {
                 sound(Some(self.closable(app).unwrap_or_else(|| app.clone())))
             }
+            Action::Output(_) => {
+                let id = self.device.output().ok()?;
+                let mut outputs = self.device.outputs().ok()?.into_iter();
+                let name = outputs.find(|o| o.id == id)?.name;
+                Some(Step::Output { id, name })
+            }
+            Action::Brightness(_) => self.device.brightness().ok().map(Step::Brightness),
+            Action::Bluetooth(on) => {
+                let was = self.device.bluetooth().ok()??;
+                (was != *on).then_some(Step::Do(Action::Bluetooth(was)))
+            }
             Action::Window { app, .. } => {
                 let name = app
                     .as_ref()
@@ -186,6 +197,14 @@ impl Tools {
                 let whose = app.map_or("Hlasitost".into(), |a| format!("{a}: hlasitost"));
                 let quiet = if muted { " a zvuk je vypnutý" } else { "" };
                 format!("{whose} je zpátky na {percent} procentech{quiet}.")
+            }
+            Step::Output { id, name } => {
+                self.device.set_output(&id)?;
+                format!("Zvuk jde zpátky do {name}.")
+            }
+            Step::Brightness(levels) => {
+                self.device.set_brightness(&levels)?;
+                "Jas je zpátky, jak byl.".into()
             }
             Step::Window(spot) => {
                 self.device.put_back(&spot)?;

@@ -183,6 +183,10 @@ a hippo with glasses“ kreslí přímo podle anglických slov. Další česká 
 | co je na obrazovce | „klikni na Přihlásit“, „posuň dolů“, „napiš do vyhledávání levný stůl“, „přečti mi tuhle stránku“ |
 | [čísla u prvků okna](obrazovka-a-terminal.md#čísla-u-prvků) | „ukaž čísla“, pak „sedm“ nebo „přetáhni tři na Koš“, „schovej čísla“ |
 | hlasitost jedné aplikace | „ztlum Spotify“, „zesil Chrome“ |
+| výstup zvuku | „přepni zvuk na sluchátka“, „zvuk do reproduktorů“, „přepni zvuk na Arctis“ |
+| jas monitoru | „jas na 40 procent“, „nastav jas na čtyřicet“ (nejméně 10 procent, monitor to musí po kabelu dovolit) |
+| jas o kousek | „zesvětli obrazovku“, „zvyš jas“, „ztmav obrazovku“, „sniž jas“ |
+| Bluetooth | „zapni bluetooth“, „vypni bluetooth“ (před vypnutím se zeptá) |
 | soukromí | „zapni anonymní režim“, „teď si nic neukládej“, „konec anonymního režimu“ |
 | počítač | „stav systému“, „kolik mám místa na disku“, „co mám otevřené“, „co mám za počítač“ |
 | text | „shrň mi text ve schránce“, „přepiš to slušněji“, „oprav, co jsem napsal“, „budu diktovat“ |
@@ -301,7 +305,7 @@ na STARTTLS.
 Vrátí poslední povel, dalším „vrať to“ jdete o krok dál. Luna si pamatuje deset povelů
 z poslední hodiny, jen do vypnutí nebo nové konverzace.
 
-- **Vrátí** hlasitost, posunuté okno, zavřenou aplikaci (znovu ji otevře), otevřenou aplikaci,
+- **Vrátí** hlasitost, výstup zvuku, jas, Bluetooth, posunuté okno, zavřenou aplikaci (znovu ji otevře), otevřenou aplikaci,
   úkol, návyk, projekt, událost v kalendáři, měření času, připomínku, časovač, rutinu, poznámku, zapamatovanou věc, naučený povel a změnu města,
   povahy nebo oslovení.
 - **Nevrátí** třeba kliknutí, napsaný text, příkaz v terminálu nebo smazaný záznam. Řekne to

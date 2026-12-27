@@ -2,6 +2,7 @@
 
 pub mod agenda;
 mod planning;
+pub mod settings;
 pub mod window;
 
 use std::sync::Arc;
@@ -642,7 +643,8 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if any(&["zruš vypnutí", "zruš vypínání", "zruš restart"]) {
         return Some(Local::Say("Žádné vypnutí neběží.".into()));
     }
-    if let Some(action) = window::find(text) {
+    // Dřív než aplikace, „vypni bluetooth“ by jinak hledalo program.
+    if let Some(action) = window::find(text).or_else(|| settings::find(text)) {
         return Some(Local::Do(action));
     }
     // Dřív než kalendář, „zruš připomínku na schůzku“ by jinak vzal on.

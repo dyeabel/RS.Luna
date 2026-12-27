@@ -18,6 +18,7 @@ use crate::{
     tools::{Chord, MediaKey, PageKey, Place, Power, Screen, Tabs, Volume},
     undo::Spot,
     watch::Download,
+    windows_settings::{Level, Output},
 };
 
 pub trait Device: Send + Sync {
@@ -48,6 +49,18 @@ pub trait Device: Send + Sync {
     fn mute(&self, app: &str, on: bool) -> Result<Option<bool>>;
     /// Hlasitost v procentech a jestli je zvuk vypnutý, případně jen u jedné aplikace.
     fn sound(&self, app: Option<&str>) -> Result<Option<(u8, bool)>>;
+    /// Připojené výstupy zvuku.
+    fn outputs(&self) -> Result<Vec<Output>>;
+    /// ID výstupu, do kterého zvuk jde.
+    fn output(&self) -> Result<String>;
+    fn set_output(&self, id: &str) -> Result<()>;
+    /// Jas monitorů, které ho dovolí číst po kabelu.
+    fn brightness(&self) -> Result<Vec<Level>>;
+    fn set_brightness(&self, levels: &[Level]) -> Result<()>;
+    /// Je Bluetooth zapnutý? `None`, když ho počítač nemá.
+    fn bluetooth(&self) -> Result<Option<bool>>;
+    fn set_bluetooth(&self, on: bool) -> Result<()>;
+    fn open_sound_settings(&self) -> Result<()>;
     /// Kde je okno a co je vepředu. Bez jména to vepředu.
     fn spot(&self, app: Option<&str>) -> Option<Spot>;
     fn put_back(&self, spot: &Spot) -> Result<()>;
@@ -366,6 +379,38 @@ mod win {
                 }
             }
             Ok(None)
+        }
+
+        fn outputs(&self) -> Result<Vec<Output>> {
+            crate::windows_settings::outputs()
+        }
+
+        fn output(&self) -> Result<String> {
+            crate::windows_settings::output()
+        }
+
+        fn set_output(&self, id: &str) -> Result<()> {
+            crate::windows_settings::set_output(id)
+        }
+
+        fn brightness(&self) -> Result<Vec<Level>> {
+            crate::windows_settings::brightness()
+        }
+
+        fn set_brightness(&self, levels: &[Level]) -> Result<()> {
+            crate::windows_settings::set_brightness(levels)
+        }
+
+        fn bluetooth(&self) -> Result<Option<bool>> {
+            crate::windows_settings::bluetooth()
+        }
+
+        fn set_bluetooth(&self, on: bool) -> Result<()> {
+            crate::windows_settings::set_bluetooth(on)
+        }
+
+        fn open_sound_settings(&self) -> Result<()> {
+            shell_open("ms-settings:sound", "")
         }
 
         fn spot(&self, app: Option<&str>) -> Option<Spot> {

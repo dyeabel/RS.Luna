@@ -14,6 +14,7 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | běžné aplikace, zvuk, časovače, poznámky | provede hned |
 | editor registru, správa a čištění disku, služby, instalátory, vzdálená plocha, programy jako správce | upozorní, co hrozí, a čeká na souhlas |
 | hlasitost nad 80 %, mazání z paměti, všech připomínek a záznamu | upozorní a čeká na souhlas |
+| vypnutí Bluetooth | upozorní, že se odpojí sluchátka, myš i klávesnice, a pokaždé čeká na souhlas |
 | vypnutí, restart, odinstalace programu | upozorní a čeká na **„souhlasím“**, krátké „ano“ nestačí |
 | dokumenty a složky | otevře jen známé typy dokumentů, obrázků a médií, program ani skript ne; mazat a přejmenovávat neumí |
 | text a obrázek ze schránky pro Clauda | zeptá se |
@@ -60,7 +61,7 @@ zopakujete. Slovo, které v posledních 20 vteřinách řekla sama, přes její 
 - **Odvolání:** „zruš povolení“, „zase se ptej“ nebo „už nesmíš zavírat Discord“,
   i místo odpovědi na otázku. Když Luna nepozná, které myslíte, zruší všechna.
 - **Přehled:** „co máš povolené?“, nebo Nastavení → Povolení, kde jde každé odebrat.
-- **Pokaždé se zeptá** na vypnutí a restart, odinstalaci, kliknutí na platbu a mazání, smazání
+- **Pokaždé se zeptá** na vypnutí a restart, vypnutí Bluetooth, odinstalaci, kliknutí na platbu a mazání, smazání
   záznamu, paměti, všech připomínek nebo návyku, na příkazy, které mažou celé složky, formátují
   disk, mění registr, práva, účty nebo ochranu počítače, stahují soubory či instalují
   a odinstalují programy, na klávesové zkratky kromě běžných (uložit, kopírovat, vložit a podobně),

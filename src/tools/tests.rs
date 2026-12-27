@@ -3,7 +3,15 @@ use std::sync::{Arc, Mutex, atomic::AtomicBool};
 use serde_json::json;
 
 use super::*;
-use crate::{day::Weather, screen::Element, settings::Settings, undo::Spot, watch::Download};
+use crate::{
+    day::Weather,
+    screen::Element,
+    settings::Settings,
+    undo::Spot,
+    watch::Download,
+    windows_settings::{Form, Level, Output, allowed},
+};
+use windows::Devices::Radios::RadioAccessStatus;
 
 #[derive(Clone, Default)]
 pub struct Fake(
@@ -22,7 +30,22 @@ pub struct Fake(
     pub Arc<Mutex<Option<Selected>>>,
     /// Kolikrát se okno ještě nenajde.
     pub Arc<Mutex<usize>>,
+    /// Výstupy zvuku, monitory a Bluetooth.
+    pub Arc<Mutex<Panel>>,
 );
+
+#[derive(Default)]
+pub struct Panel {
+    pub outputs: Vec<Output>,
+    /// Vybraný výstup.
+    pub output: String,
+    pub levels: Vec<Level>,
+    pub bluetooth: Option<bool>,
+    /// Přepnutí zvuku selže, jas se jednou změní jen na prvním monitoru.
+    pub stuck: bool,
+    /// Windows přepnutí Bluetooth odmítnou.
+    pub refused: bool,
+}
 
 impl Fake {
     fn log(&self, what: String) -> Result<()> {
@@ -110,6 +133,48 @@ impl Device for Fake {
     }
     fn sound(&self, app: Option<&str>) -> Result<Option<(u8, bool)>> {
         Ok(Some((if app.is_some() { 60 } else { 70 }, false)))
+    }
+    fn outputs(&self) -> Result<Vec<Output>> {
+        Ok(self.9.lock().unwrap().outputs.clone())
+    }
+    fn output(&self) -> Result<String> {
+        Ok(self.9.lock().unwrap().output.clone())
+    }
+    fn set_output(&self, id: &str) -> Result<()> {
+        let mut panel = self.9.lock().unwrap();
+        ensure!(!panel.stuck, "výstup se nepřepnul");
+        panel.output = id.into();
+        self.log(format!("output {id}"))
+    }
+    fn brightness(&self) -> Result<Vec<Level>> {
+        Ok(self.9.lock().unwrap().levels.clone())
+    }
+    fn set_brightness(&self, levels: &[Level]) -> Result<()> {
+        let mut panel = self.9.lock().unwrap();
+        if std::mem::take(&mut panel.stuck) {
+            panel.levels[0] = levels[0];
+            bail!("monitor změnu jasu nepřijal");
+        }
+        panel.levels = levels.to_vec();
+        for level in levels {
+            self.log(format!("brightness {}={}", level.monitor, level.percent))?;
+        }
+        Ok(())
+    }
+    fn bluetooth(&self) -> Result<Option<bool>> {
+        Ok(self.9.lock().unwrap().bluetooth)
+    }
+    fn set_bluetooth(&self, on: bool) -> Result<()> {
+        let mut panel = self.9.lock().unwrap();
+        allowed(match panel.refused {
+            true => RadioAccessStatus::DeniedByUser,
+            false => RadioAccessStatus::Allowed,
+        })?;
+        panel.bluetooth = Some(on);
+        self.log(format!("bluetooth {on}"))
+    }
+    fn open_sound_settings(&self) -> Result<()> {
+        self.log("sound settings".into())
     }
     fn spot(&self, _: Option<&str>) -> Option<Spot> {
         Some(Spot {
@@ -829,6 +894,214 @@ fn last_change_goes_back() {
     run(Action::OpenUrl("https://a.cz".into()));
     assert!(run(Action::Undo).0.starts_with("Tohle vrátit nejde"));
     assert_eq!(tools.notes.last(5).unwrap().len(), 1);
+}
+
+fn output(id: &str, name: &str, form: Form) -> Output {
+    Output {
+        id: id.into(),
+        name: name.into(),
+        form,
+    }
+}
+
+const SPEAKERS: &str = "Speakers (Realtek(R) Audio)";
+const HEADPHONES: &str = "Headphones (3- Arctis Nova 7)";
+
+fn levels(percents: &[u8]) -> Vec<Level> {
+    let all = percents.iter().enumerate();
+    all.map(|(monitor, &percent)| Level { monitor, percent })
+        .collect()
+}
+
+/// Provede akci jako novou větu. Vrátí, co Luna řekla, a co se na počítači stalo.
+fn told_and_done(tools: &Tools, fake: &Fake, action: Action) -> (String, Vec<String>) {
+    if action != Action::Undo {
+        tools.undo.begin();
+    }
+    let said = match tools.run(&action) {
+        Ok(said) => said,
+        Err(e) => e.downcast_ref::<Told>().unwrap().0.clone(),
+    };
+    (said, std::mem::take(&mut *fake.0.lock().unwrap()))
+}
+
+#[test]
+fn sound_output_settings() {
+    let (tools, fake) = fake_tools("nastaveni-vystup");
+    let to = |name: &str| Action::Output(name.into());
+    let run = |action| told_and_done(&tools, &fake, action);
+    let connect = |outputs: &[Output]| fake.9.lock().unwrap().outputs = outputs.to_vec();
+    let speakers = output("a", SPEAKERS, Form::Speakers);
+    connect(&[speakers.clone(), output("b", HEADPHONES, Form::Headphones)]);
+    fake.9.lock().unwrap().output = "a".into();
+
+    assert_eq!(tools.resolve(&to("sluchátka")), Resolved::Same);
+    let (said, done) = run(to("sluchátka"));
+    assert_eq!(said, format!("Zvuk jde do {HEADPHONES}."));
+    assert_eq!(done, ["output b"]);
+    assert_eq!(run(Action::Undo).1, ["output a"]);
+    assert_eq!(run(to("Arctis")).1, ["output b"]);
+    assert_eq!(run(to("reproduktory")).1, ["output a"]);
+    assert_eq!(run(to(HEADPHONES)).1, ["output b"]);
+    // Jméno zkomolené přepisem řeči: blízké najde hned, slabou podobu nabídne v otázce.
+    assert_eq!(run(to("arktys")).1, ["output b"]);
+    let Resolved::Which { names, .. } = tools.resolve(&to("harktis")) else {
+        panic!("{:?}", tools.resolve(&to("harktis")));
+    };
+    assert_eq!(names[0].value, HEADPHONES);
+    assert_eq!(tools.resolve(&to("Jabra")), Resolved::Nothing);
+
+    let (said, done) = run(to("Jabra"));
+    assert_eq!(said, "Výstup Jabra mezi připojenými výstupy nevidím.");
+    assert!(done.is_empty());
+    connect(std::slice::from_ref(&speakers));
+    assert_eq!(
+        run(to("sluchátka")).0,
+        "Sluchátka mezi připojenými výstupy nevidím."
+    );
+    connect(&[output("c", "LG ULTRAGEAR", Form::Other)]);
+    assert_eq!(
+        run(to("reproduktory")).0,
+        "Reproduktory mezi připojenými výstupy nevidím."
+    );
+
+    // Druh prozradí i jméno, když ho Windows neuvedou.
+    let two = [
+        speakers,
+        output("b", HEADPHONES, Form::Headphones),
+        output("d", "Headset (Jabra)", Form::Other),
+    ];
+    connect(&two);
+    let Resolved::Which { names, .. } = tools.resolve(&to("sluchátka")) else {
+        panic!("dvoje sluchátka");
+    };
+    let names: Vec<_> = names.into_iter().map(|n| n.value).collect();
+    assert_eq!(names, [HEADPHONES, "Headset (Jabra)"]);
+    assert_eq!(run(to("sluchátka Jabra")).1, ["output d"]);
+}
+
+#[test]
+fn failed_output_opens_the_sound_settings() {
+    let (tools, fake) = fake_tools("nastaveni-vystup-chyba");
+    {
+        let mut panel = fake.9.lock().unwrap();
+        panel.outputs = vec![
+            output("a", SPEAKERS, Form::Speakers),
+            output("b", HEADPHONES, Form::Headphones),
+        ];
+        panel.output = "a".into();
+        panel.stuck = true;
+    }
+    let (said, done) = told_and_done(&tools, &fake, Action::Output("sluchátka".into()));
+    assert_eq!(said, "Přepnout to nešlo, otevřela jsem nastavení zvuku.");
+    assert_eq!(done, ["sound settings"]);
+    let (said, done) = told_and_done(&tools, &fake, Action::Undo);
+    assert!(said.contains("není co vracet") && done.is_empty(), "{said}");
+}
+
+#[test]
+fn brightness_settings() {
+    let (tools, fake) = fake_tools("nastaveni-jas");
+    let floor = "Nastavila jsem 10 procent, tmavší obrazovka by nebyla vidět.";
+    for (before, change, after, wanted) in [
+        (
+            &[70, 20][..],
+            Brightness::Set(40),
+            &[40, 40][..],
+            "Jas je 40 procent.",
+        ),
+        (&[70], Brightness::Set(100), &[100], "Jas je 100 procent."),
+        (&[50], Brightness::Up, &[60], "Jas je 60 procent."),
+        (&[95], Brightness::Up, &[100], "Jas je 100 procent."),
+        (&[50], Brightness::Down, &[40], "Jas je 40 procent."),
+        (&[50], Brightness::Set(5), &[10], floor),
+        (&[12], Brightness::Down, &[10], floor),
+        (&[20], Brightness::Down, &[10], "Jas je 10 procent."),
+        (
+            &[50, 12],
+            Brightness::Down,
+            &[40, 10],
+            "Jas je 40 a 10 procent.",
+        ),
+    ] {
+        fake.9.lock().unwrap().levels = levels(before);
+        let (said, _) = told_and_done(&tools, &fake, Action::Brightness(change));
+        assert_eq!(said, wanted, "{before:?} {change:?}");
+        assert_eq!(fake.9.lock().unwrap().levels, levels(after), "{before:?}");
+        told_and_done(&tools, &fake, Action::Undo);
+        assert_eq!(fake.9.lock().unwrap().levels, levels(before), "{change:?}");
+    }
+    // Když se změní jen některý monitor, vrátí se i ten.
+    fake.9.lock().unwrap().levels = levels(&[70, 20]);
+    fake.9.lock().unwrap().stuck = true;
+    assert!(tools.run(&Action::Brightness(Brightness::Set(40))).is_err());
+    assert_eq!(fake.9.lock().unwrap().levels, levels(&[70, 20]));
+    fake.0.lock().unwrap().clear();
+
+    fake.9.lock().unwrap().levels.clear();
+    let (said, done) = told_and_done(&tools, &fake, Action::Brightness(Brightness::Up));
+    assert_eq!(said, "Tenhle monitor jas po kabelu změnit nedovolí.");
+    assert!(done.is_empty());
+}
+
+#[test]
+fn bluetooth_settings() {
+    let (tools, fake) = fake_tools("nastaveni-bluetooth");
+    let run = |action| told_and_done(&tools, &fake, action);
+    let rule = |action| tools.permitted(&action, false);
+    let have = |on| fake.9.lock().unwrap().bluetooth = on;
+    let (on, off) = (Action::Bluetooth(true), Action::Bluetooth(false));
+    let question = "Pozor, vypnu Bluetooth. Odpojí se sluchátka, myš i klávesnice, které přes \
+                    něj jdou. Mám pokračovat?";
+    let asks = (Rule::Ask(question.into()), Scope::default());
+
+    // Bez zařízení se není na co ptát.
+    assert_eq!(rule(off.clone()).0, Rule::Allow);
+    for action in [&on, &off] {
+        let (said, done) = run(action.clone());
+        assert_eq!(said, "Tenhle počítač Bluetooth nemá.");
+        assert!(done.is_empty());
+    }
+
+    have(Some(false));
+    assert_eq!(rule(on.clone()).0, Rule::Allow);
+    // Vypnuté už nic neodpojí.
+    assert_eq!(rule(off.clone()).0, Rule::Allow);
+    assert_eq!(run(on.clone()).1, ["bluetooth true"]);
+    assert_eq!(rule(off.clone()), asks);
+    // Vrácení, které by ho vyplo, se ptá stejně.
+    assert_eq!(rule(Action::Undo), asks);
+    assert_eq!(run(Action::Undo).1, ["bluetooth false"]);
+
+    have(Some(true));
+    assert_eq!(run(off).1, ["bluetooth false"]);
+    assert_eq!(rule(Action::Undo).0, Rule::Allow);
+    assert_eq!(run(Action::Undo).1, ["bluetooth true"]);
+
+    let (said, done) = run(on);
+    assert_eq!(said, "Bluetooth už je zapnutý.");
+    assert!(done.is_empty());
+    let (said, done) = run(Action::Undo);
+    assert!(said.contains("není co vracet") && done.is_empty(), "{said}");
+}
+
+#[test]
+fn refused_bluetooth_settings_leave_nothing_to_undo() {
+    let (tools, fake) = fake_tools("nastaveni-bluetooth-odmitnuto");
+    {
+        let mut panel = fake.9.lock().unwrap();
+        panel.bluetooth = Some(true);
+        panel.refused = true;
+    }
+    let (said, done) = told_and_done(&tools, &fake, Action::Bluetooth(false));
+    assert_eq!(
+        said,
+        "Windows přepnout Bluetooth nedovolily, nic jsem nezměnila."
+    );
+    assert!(done.is_empty());
+    fake.9.lock().unwrap().refused = false;
+    let (said, done) = told_and_done(&tools, &fake, Action::Undo);
+    assert!(said.contains("není co vracet") && done.is_empty(), "{said}");
 }
 
 /// Krok, který vrátit nejde, nezdrží ostatní a řekne se.

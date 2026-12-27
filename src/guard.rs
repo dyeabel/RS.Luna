@@ -205,6 +205,10 @@ const ORDERS: &[&str] = &[
     "viber",
     "pretahni",
     "ocisluj",
+    "zvis",
+    "sniz",
+    "zesvetli",
+    "ztmav",
 ];
 
 /// Rozkazy, za kterými je text nebo hledaný výraz. Co následuje, k nim patří až do konce věty.
@@ -231,7 +235,7 @@ const WRITING: &[&str] = &[
 ];
 
 /// Je slovo z `list`, nebo jeho tvar na -te? „Otevři“ → „otevřete“, „ztlum“ → „ztlumte“.
-fn is_form_of(list: &[&str], word: &str) -> bool {
+pub fn is_form_of(list: &[&str], word: &str) -> bool {
     let has = |w: &str| list.contains(&w);
     has(word)
         || word.strip_suffix("te").is_some_and(has)
@@ -254,6 +258,13 @@ fn closes(part: &str) -> bool {
     let words = crate::local::command_words(part);
     let verb = words.first();
     verb.is_some_and(|w| is_form_of(&["zavri", "ukonci", "vipni"], w))
+}
+
+/// „Zvuk do sluchátek“ a „jas na 40 procent“ jsou povely i bez slovesa.
+fn is_verbless(part: &str) -> bool {
+    let words = crate::local::command_words(part);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    matches!(words[..], ["zvuk", "do", ..] | ["jas", "na", ..])
 }
 
 /// „Zesil a přepni na další“ rozdělí na jednotlivé povely, může jich být i víc, než kolik
@@ -286,7 +297,11 @@ pub fn split(text: &str) -> Option<Vec<String>> {
         let begins = match before.iter().any(|w| is_verb(w)) {
             true => order || (joint && (then || is(next, is_verb))),
             // „Odškrtni koupit chleba a zavolat Petrovi“ je jeden úkol.
-            false => order && before.iter().any(|w| is_order(w)),
+            false => {
+                order
+                    && (before.iter().any(|w| is_order(w))
+                        || is_verbless(&words[start..at].join(" ")))
+            }
         };
         // „Zavři Word a ulož to“ říká, co s neuloženou prací.
         let saves = is(next + usize::from(pronoun), |w| is_form_of(&["uloz"], w))
@@ -754,6 +769,41 @@ mod tests {
         ] {
             assert_eq!(split(text), None, "{text}");
         }
+    }
+
+    /// Pravidla pro zvuk a jas by jinak druhý povel spolkla.
+    #[test]
+    fn settings_leave_the_second_command() {
+        for (text, wanted) in [
+            (
+                "přepni zvuk na sluchátka a zesvětli obrazovku",
+                ["přepni zvuk na sluchátka", "zesvětli obrazovku"],
+            ),
+            (
+                "otevři Chrome a zesvětli obrazovku",
+                ["otevři Chrome", "zesvětli obrazovku"],
+            ),
+            (
+                "ztmav obrazovku a ztlum zvuk",
+                ["ztmav obrazovku", "ztlum zvuk"],
+            ),
+            (
+                "zvuk do sluchátek a zesvětli obrazovku",
+                ["zvuk do sluchátek", "zesvětli obrazovku"],
+            ),
+            (
+                "Luno, zvuk do sluchátek a sniž jas",
+                ["Luno, zvuk do sluchátek", "sniž jas"],
+            ),
+            (
+                "jas na 40 procent a ztlum zvuk",
+                ["jas na 40 procent", "ztlum zvuk"],
+            ),
+        ] {
+            assert_eq!(split(text).unwrap_or_default(), wanted, "{text}");
+            assert_eq!(crate::local::settings::find(text), None, "{text}");
+        }
+        assert_eq!(split("Zvuk je slabý a zesil ho"), None);
     }
 
     /// Uložit při zavírání je odpověď na otázku, ne Ctrl+S v okně, které zbude vepředu.

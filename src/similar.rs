@@ -23,6 +23,8 @@ pub enum Kind {
     Habit,
     Project,
     Reminder,
+    /// Výstup zvuku.
+    Output,
 }
 
 /// Pořadí ve jménech, která se řečenému podobají.

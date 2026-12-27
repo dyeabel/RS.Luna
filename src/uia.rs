@@ -44,8 +44,9 @@ use windows_sys::{
             },
             WindowsAndMessaging::{
                 EnumChildWindows, GA_ROOTOWNER, GetAncestor, GetClassNameW, GetCursorPos,
-                GetForegroundWindow, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-                IsWindow, PostMessageW, SetCursorPos, WM_CHAR, WindowFromPoint,
+                GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextW,
+                GetWindowThreadProcessId, IsWindow, PostMessageW, SM_SWAPBUTTON, SetCursorPos,
+                WM_CHAR, WindowFromPoint,
             },
         },
     },
@@ -739,8 +740,27 @@ fn point_of((found, element): &Raw) -> Result<(i32, i32)> {
     }
 }
 
-const LEFT: [u32; 2] = [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP];
-const RIGHT: [u32; 2] = [MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP];
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Button {
+    Left,
+    Right,
+}
+
+impl Button {
+    /// Stisk a puštění podle toho, jestli má uživatel tlačítka myši ve Windows prohozená.
+    fn now(self) -> [u32; 2] {
+        // SAFETY: funkce jen čte nastavení.
+        self.flags(unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0)
+    }
+
+    /// Windows prohodí i poslaný vstup, prohozené se proto posílá opačné tlačítko.
+    fn flags(self, swapped: bool) -> [u32; 2] {
+        match (self == Self::Left) != swapped {
+            true => [MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP],
+            false => [MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP],
+        }
+    }
+}
 
 /// Klikne na prvek z pohledu.
 pub fn click(view: &View, index: usize) -> Result<()> {
@@ -748,14 +768,14 @@ pub fn click(view: &View, index: usize) -> Result<()> {
     if found.0.part == Part::Frame && found.0.kind == Kind::Tab {
         return pick(&found.1);
     }
-    press_mouse(view.window, point_of(&found)?, LEFT, false)
+    press_mouse(view.window, point_of(&found)?, Button::Left, false)
 }
 
 /// Klikne pravým tlačítkem na prvek z pohledu, nebo tam, kde je myš.
 pub fn right_click(target: Option<(&View, usize)>) -> Result<()> {
     if let Some((view, index)) = target {
         let at = point_of(&find_again(view, index)?)?;
-        return press_mouse(view.window, at, RIGHT, false);
+        return press_mouse(view.window, at, Button::Right, false);
     }
     automation()?;
     let (window, _) = front()?;
@@ -763,7 +783,7 @@ pub fn right_click(target: Option<(&View, usize)>) -> Result<()> {
     // SAFETY: funkce jen vyplní předanou strukturu.
     ensure!(unsafe { GetCursorPos(&mut at) } != 0, "nevidím, kde je myš");
     ensure!(belongs(window, (at.x, at.y)), "myš je nad jiným oknem");
-    press_mouse(window, (at.x, at.y), RIGHT, false)
+    press_mouse(window, (at.x, at.y), Button::Right, false)
 }
 
 /// Přetáhne jeden prvek na druhý. Levé tlačítko pustí, ať to dopadne jakkoli.
@@ -783,13 +803,14 @@ pub fn drag(view: &View, from: usize, to: usize) -> Result<()> {
         ensure!(unsafe { SetCursorPos(x, y) } != 0, "myš nejde posunout");
         Ok(())
     };
-    carry(from, to, place, send_always)
+    carry(from, to, Button::Left.now(), place, send_always)
 }
 
 /// Samotné přetažení. `place` posune kurzor, `push` pošle vstup.
 fn carry(
     from: (i32, i32),
     to: (i32, i32),
+    [down, up]: [u32; 2],
     place: impl Fn((i32, i32)) -> Result<()>,
     push: impl Fn(&[INPUT]) -> Result<()>,
 ) -> Result<()> {
@@ -802,7 +823,7 @@ fn carry(
     };
     go(from, 80)?;
     crate::hands::may_touch()?;
-    push(&[mouse(LEFT[0], 0)])?;
+    push(&[mouse(down, 0)])?;
     let moved = (1..=STEPS)
         .try_for_each(|i| {
             let part = |a: i32, b: i32| a + (b - a) * i / STEPS;
@@ -817,7 +838,7 @@ fn carry(
         let _ = push(&[key(VK_ESCAPE, 0), key(VK_ESCAPE, KEYEVENTF_KEYUP)]);
         sleep(Duration::from_millis(50));
     }
-    let released = push(&[mouse(LEFT[1], 0)]);
+    let released = push(&[mouse(up, 0)]);
     moved.and(released)
 }
 
@@ -875,7 +896,7 @@ pub fn chord(chord: &Chord) -> Result<()> {
     pressed.and(released)
 }
 
-fn press_mouse(window: isize, at: (i32, i32), button: [u32; 2], double: bool) -> Result<()> {
+fn press_mouse(window: isize, at: (i32, i32), button: Button, double: bool) -> Result<()> {
     ensure!(belongs(window, at), "to místo zakrývá jiné okno");
     crate::hands::may_touch()?;
     // SAFETY: jen posune kurzor.
@@ -883,7 +904,7 @@ fn press_mouse(window: isize, at: (i32, i32), button: [u32; 2], double: bool) ->
     // Stránky reagují i na najetí myší, třeba rozbalením nabídky.
     sleep(Duration::from_millis(80));
     for _ in 0..=u8::from(double) {
-        send(&button.map(|flags| mouse(flags, 0)))?;
+        send(&button.now().map(|flags| mouse(flags, 0)))?;
         sleep(Duration::from_millis(60));
     }
     Ok(())
@@ -908,7 +929,7 @@ pub fn click_at(window: isize, at: (i32, i32), double: bool) -> Result<()> {
     if crate::window::bring(window as _)? {
         sleep(Duration::from_millis(250));
     }
-    press_mouse(window, at, LEFT, double)
+    press_mouse(window, at, Button::Left, double)
 }
 
 /// Pojmenovaný prvek na místě obrazovky, i když klik zachytí až jeho popisek nebo ikona.
@@ -1309,7 +1330,7 @@ mod tests {
             };
             let hands = crate::hands::Hands::watch(true);
             hands.arm_after_leaving();
-            let done = hands.during(|| carry((0, 0), (250, 500), place, push));
+            let done = hands.during(|| carry((0, 0), (250, 500), [2, 4], place, push));
             (done.is_ok(), sent.into_inner(), last.get())
         };
         let (down, up) = (("mouse", 2), ("mouse", 4));
@@ -1323,6 +1344,16 @@ mod tests {
             assert!(!done, "{touched}");
             assert_eq!(sent, [down, escape, escape, up], "{touched}");
         }
+    }
+
+    /// Levák má tlačítka ve Windows prohozená, „pravým“ mu nesmí nic stisknout.
+    #[test]
+    fn swapped_buttons_are_sent_the_other_way() {
+        let (left, right) = ([2, 4], [8, 16]);
+        assert_eq!(Button::Left.flags(false), left);
+        assert_eq!(Button::Right.flags(false), right);
+        assert_eq!(Button::Left.flags(true), right);
+        assert_eq!(Button::Right.flags(true), left);
     }
 
     /// Čísla kláves podle dokumentace Windows. Nic se nemačká.

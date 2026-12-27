@@ -450,15 +450,18 @@ pub fn request(text: &str, now: Now) -> Option<Request> {
 fn named_watch(words: &[(&str, String)]) -> String {
     const COMMAND: &[&str] = &["zrus", "prestan", "ukonci", "vipni", "hlida", "nehlid"];
     const SMALL: &[&str] = &[
-        "uz", "to", "ten", "ta", "tu", "toho", "tom", "tim", "tohle", "na", "v", "ve", "se", "si",
-        "mi", "me", "prosim", "luno", "luna", "dobre", "tak", "dal",
+        "to", "ten", "ta", "tu", "toho", "tom", "tim", "tohle", "na", "v", "ve", "se", "me", "dal",
     ];
     if words.iter().any(|(_, w)| crate::wording::is_all(w)) {
         return String::new();
     }
     let rest: Vec<&str> = words
         .iter()
-        .filter(|(_, w)| !COMMAND.iter().any(|c| w.starts_with(c)) && !SMALL.contains(&w.as_str()))
+        .filter(|(_, w)| {
+            !COMMAND.iter().any(|c| w.starts_with(c))
+                && !SMALL.contains(&w.as_str())
+                && !crate::matcher::is_courtesy(w)
+        })
         .map(|(word, _)| word.trim_matches(|c: char| !c.is_alphanumeric()))
         .collect();
     rest.join(" ")
@@ -631,6 +634,9 @@ mod tests {
             ("Co hlídáš?", Some(Request::Speak)),
             ("Zruš hlídání.", Some(Request::Cancel)),
             ("Už to nehlídej.", Some(Request::Cancel)),
+            ("Zruš hlídání prosím tě.", Some(Request::Cancel)),
+            ("Můžeš zrušit hlídání?", Some(Request::Cancel)),
+            ("Zruš moje hlídání, díky moc.", Some(Request::Cancel)),
             ("Až se to stáhne, vypni počítač.", Some(Request::Then)),
             // Čas patří připomínkám, zbytek jinam.
             ("Řekni mi, až bude pět hodin.", None),

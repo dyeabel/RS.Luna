@@ -272,6 +272,16 @@ pub(crate) fn is_harmless(word: &str) -> bool {
     FILLER.contains(&word) || HARMLESS.contains(&word)
 }
 
+/// Zdvořilost a vata kolem povelu, ze které se nesmí stát název: „prosím tě“, „díky moc“.
+pub(crate) fn is_courtesy(word: &str) -> bool {
+    const POLITE: &[&str] = &[
+        "dobre", "dobra", "hele", "no", "jo", "ano", "ok", "muzes", "muzete", "umis", "umite",
+        "dokazes", "mohl", "mohla", "bis", "znovu", "opet", "zase", "jednou", "moje", "muj", "ti",
+        "diki", "dekuju", "dekuji", "moc",
+    ];
+    is_harmless(word) || POLITE.contains(&word)
+}
+
 pub fn is_negated(text: &str) -> bool {
     normalize(text)
         .iter()

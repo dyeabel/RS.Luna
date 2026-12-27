@@ -342,6 +342,8 @@ struct Item {
     reminds: bool,
     /// Název sám začal rozkazem, další rozkaz tedy patří k němu: „úkol vypni troubu a zavři okna“.
     has_order: bool,
+    /// Věc se zakládá a zatím zazněl jen druh, název teprve přijde.
+    unnamed: bool,
 }
 
 fn item(part: &str) -> Option<Item> {
@@ -390,8 +392,18 @@ fn item(part: &str) -> Option<Item> {
         (matches!(verb, Some(Verb::Add | Verb::Remove)) || is_form_of(VERBS, &words[at]))
             && rest.iter().any(is_kind)
     };
+    let adds = wording::verb_of(&words[at..]) == Some(Verb::Add)
+        || is_form_of(WRITING, verb)
+        || is_form_of(&["pridat", "naplanuj"], verb);
+    let says_no_name = |w: &String| {
+        is_kind(w)
+            || wording::is_small(w)
+            || wording::is_repeating(w)
+            || ["si", "do", "k", "mezi", "novou", "novi", "nove"].contains(&w.as_str())
+    };
     is_item.then(|| Item {
         reminds,
+        unnamed: adds && !reminds && rest.iter().all(says_no_name),
         has_order: part
             .split_whitespace()
             .skip_while(|w| normalize(w).concat() != *verb)
@@ -448,7 +460,7 @@ pub fn split(text: &str) -> Option<Vec<String>> {
         let begins = match &item {
             Some(item) => {
                 let told = words.get(next + usize::from(pronoun)..).unwrap_or_default();
-                (joint || !item.reminds)
+                (joint || !item.reminds && !item.unnamed)
                     && !item.has_order
                     && starts_with_order(told.iter().map(String::as_str))
             }
@@ -984,6 +996,10 @@ mod tests {
         for text in [
             // Bez času se teprve zeptá kdy.
             "připomeň mi koupit mléko a ztlum zvuk",
+            // Věc ještě nemá název, je jím to, co následuje za čárkou.
+            "zapiš do poznámek, zavři Teams",
+            "zapiš si poznámku, vypni počítač",
+            "přidej úkol, zkontroluj pneumatiky",
             // Druh věci je až v textu, který se má napsat.
             "napiš sem že úkol je hotový a vypni zvuk",
             "zapiš si, že mám v pátek schůzku a zavolej Petrovi",

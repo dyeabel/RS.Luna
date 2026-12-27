@@ -174,6 +174,11 @@ impl Typing {
         }
         self.state.lock().unwrap().taken
     }
+
+    #[cfg(test)]
+    pub fn touch(&self) {
+        self.state.lock().unwrap().taken = true;
+    }
 }
 
 /// Windows mají na celý program jediného posluchače, nový nahradí předchozího.

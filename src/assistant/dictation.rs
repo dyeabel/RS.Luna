@@ -633,7 +633,7 @@ mod dictation_tests {
     #[test]
     fn user_edit_blocks_changes() {
         let mut d = Typed::new("zasah", &["V pondělí přijdu."]);
-        d.dictation.touched = true;
+        d.dictation.typing.as_ref().unwrap().touch();
         for text in [
             "Smaž to.",
             "Smaž poslední slovo.",

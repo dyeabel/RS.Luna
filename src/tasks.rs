@@ -3,7 +3,8 @@
 mod reading;
 
 pub use reading::{
-    Category, Due, Every, Filter, Priority, Said, Unit, is_property, read, today, with_date,
+    Category, Due, Every, Filter, Priority, Said, Unit, has_more_days, is_property, read, today,
+    with_date,
 };
 
 use anyhow::{Result, bail, ensure};

@@ -686,6 +686,12 @@ pub fn read(text: &str, now: Now) -> Said {
     said
 }
 
+/// „Každé pondělí a středu“: úkol se umí opakovat jen v jeden den v týdnu.
+pub fn has_more_days(text: &str, now: Now) -> bool {
+    let found = when::find(text, now, false).0;
+    matches!(found, Found::At(w) if matches!(w.repeat, when::Repeat::Dny(_)))
+}
+
 /// Je úsek jen vlastnost? Samotný „nákup“ ne, tak se může úkol i jmenovat.
 pub fn is_property(segment: &str, now: Now) -> bool {
     Said::default().property(segment, now)

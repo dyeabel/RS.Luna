@@ -15,6 +15,7 @@ use crate::{
     db::Db,
     guard,
     matcher::{is_negated, normalize, word_similarity},
+    tasks::has_more_days,
     undo::Change,
     when::{self, Found, Repeat, When},
     wording::{self, Kind},
@@ -201,6 +202,10 @@ pub fn request(text: &str, now: Now) -> Option<Request> {
             let sentence = words.join(" ");
             let sentence = sentence.trim_end_matches(['.', '!', ' ']);
             plan(&format!("{sentence} {}", new.lead.join(" ")), now)
+        }
+        // „Každé pondělí a středu přidej úkol…“ úkol sám neumí.
+        Some(new) if new.kind == Kind::Task && new.is_clear && has_more_days(text, now) => {
+            plan(text, now)
         }
         // „Každé pondělí přidej úkol…“ zakládá úkol, ne rutinu.
         Some(_) => None,

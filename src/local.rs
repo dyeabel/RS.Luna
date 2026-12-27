@@ -1006,6 +1006,8 @@ fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
             Some(on_reminder(request, &text, now))
         }
         Kind::Timer if !ahead && !new.many => timer(text, &rest, now),
+        // Založí ho rutina, viz [`routines::request`].
+        Kind::Task if crate::tasks::has_more_days(text, now) => None,
         Kind::Task | Kind::Habit | Kind::Project if is_change(raw[new.verb], &rest) => None,
         Kind::Note | Kind::Task | Kind::Habit | Kind::Project if !is_later && !rest.is_empty() => {
             // „Mléko a chleba, nákupy“: za hotovým výčtem je i samotné slovo kategorie.
@@ -3796,6 +3798,29 @@ mod tests {
             find("každý den v osm mi připomeň vzít léky", &tools),
             Some(Local::Do(Action::Remind { text, .. })) if text == "vzít léky"
         ));
+        // Úkol se umí opakovat jen v jeden den v týdnu, ve víc dnech ho zakládá rutina.
+        for (text, sentence) in [
+            (
+                "každé pondělí a středu přidej úkol vynést koš",
+                "přidej úkol vynést koš",
+            ),
+            (
+                "přidej úkol vynést koš každé pondělí a středu",
+                "přidej úkol vynést koš",
+            ),
+            (
+                "přidej úkoly mléko a chleba každé pondělí a středu",
+                "přidej úkoly mléko a chleba",
+            ),
+        ] {
+            let found = find(text, &tools);
+            let Some(Local::Routine(routines::Request::Add(plan))) = found else {
+                panic!("{text}: {found:?}");
+            };
+            assert_eq!(plan.sentence, sentence, "{text}");
+            let days = crate::when::Repeat::Dny(0b1010);
+            assert_eq!(plan.repeat, days, "{text}");
+        }
         let rent = task("přidej úkol zaplatit nájem každý měsíc", &tools);
         assert_eq!(rent.text, "zaplatit nájem");
         assert!(rent.every.is_some());

@@ -2682,6 +2682,8 @@ async fn unclear_name_is_asked_about() {
     s.say("druhé");
     s.wait_for_text("Hotovo").await;
     assert_eq!(tasks_of(&s), [format!("Faktura {left}")]);
+    let kind = crate::similar::Kind::Task;
+    assert_eq!(s.tools.learned.name_for(kind, "fakturu"), None);
 
     // „Fakturu“ přeslech není, příště se zeptá znovu. „Ano“ na dvě jména nestačí.
     s.tools.tasks.add("Faktura březen").unwrap();

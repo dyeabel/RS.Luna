@@ -4,6 +4,7 @@
 
 mod planning;
 mod talk;
+mod toolbox;
 pub mod wizard;
 
 use std::{
@@ -306,6 +307,11 @@ struct App {
     /// Má ještě Luna nabídnout spouštění po přihlášení?
     offers: bool,
     proton: ProtonDraft,
+    tools: toolbox::ToolDraft,
+    /// Proč z vyplněných polí nejde přidat cizí program.
+    tools_refused: Option<String>,
+    /// Cizí program, u kterého se čeká na druhé kliknutí.
+    removing: Option<String>,
     plan: planning::Plan,
     /// Co dostal Claude a kdy se to počítalo.
     handed: Option<(Instant, Option<handoffs::Overview>)>,
@@ -336,6 +342,9 @@ impl App {
             told_hidden: false,
             offers,
             proton: ProtonDraft::default(),
+            tools: toolbox::ToolDraft::default(),
+            tools_refused: None,
+            removing: None,
             handed: None,
         }
     }
@@ -460,6 +469,7 @@ impl App {
     fn choices(&mut self, ui: &mut Ui) {
         self.guide(ui);
         self.permissions(ui);
+        self.toolbox(ui);
         let s = &mut self.draft;
         card(ui, icons::MIC, "Poslouchání", |ui| {
             toggle(

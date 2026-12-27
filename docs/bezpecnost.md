@@ -44,6 +44,9 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | klikání, zkratky a volné psaní v příkazové řádce, správci hesel, nastavení Windows | neovládá vůbec |
 | příkaz v okně terminálu | řekne který a kde, čeká na souhlas, u měnícího na **„souhlasím“** |
 | obsah terminálu pro Clauda | zeptá se |
+| [cizí nástroj](pouzivani.md#cizí-nástroje), o kterém jeho program říká, že jen čte | Claude se zeptá, „souhlasím“ platí pro tentýž nástroj; když je v rozhovoru text odjinud, zeptá se pokaždé |
+| jiný cizí nástroj | řekne, s jakými údaji se spustí, a pokaždé se zeptá |
+| cizí nástroj, který podle názvu maže, platí nebo odesílá, nebo o něm jeho program říká, že něco ničí | upozorní a pokaždé čeká na **„souhlasím“** |
 | zavření aplikace, i programu z Windows | zeptá se a čeká na souhlas |
 | neuložené změny při zavírání | zeptá se, jestli je uložit, zahodit, nebo nechat okno otevřené |
 | ukončení natvrdo | upozorní, že se neuložené změny ztratí, a čeká na souhlas |
@@ -104,6 +107,12 @@ zopakujete. Slovo, které v posledních 20 vteřinách řekla sama, přes její 
   nejdéle dvě minuty. Přesné znění je v oznámení Windows a v záznamu. Příkazu,
   kterému nerozumíte, řekněte „ne“.
 
+- **Cizí nástroje** jsou programy, které přidáte v nastavení. Běží s vašimi právy, takže mohou číst
+  i měnit všechno co vy, a na to, co dělají uvnitř, Luna nevidí. Přidávejte jen ty, kterým věříte.
+  Příkaz i klíče k nim drží Luna v šifrované databázi, ne v `data/nastaveni.toml`, a v otázce,
+  chybách ani v okně neukáže klíče z části `env`. Že nástroj jen čte, říká jeho program, ověřit to
+  Luna neumí. V anonymním režimu jsou cizí nástroje vypnuté a běžící programy skončí.
+
 Jiná odpověď nebo 30 s ticha akci zruší. Nebezpečné tlačítko se pozná podle nápisu, takže
 nenápadně pojmenované může projít bez otázky. U nákupů a formulářů proto sledujte, co se
 děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj může projít taky.
@@ -120,6 +129,8 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
   hry v popředí, pokud má profil.
 - **Claude dostane, když si o to řekne,** poznámky, připomínky, části záznamu, vybavení
   počítače a názvy otevřených programů (titulky oken ne).
+- **Claude dostane od cizích nástrojů** s každou otázkou názvy a popisy těch zapnutých a po vašem
+  souhlasu to, co nástroj vrátí. Vypnuté nástroje nevidí.
 - **Na „co se děje na počítači“** popíše obrazovky jen místní model. Snímky ani titulky oken počítač
   neopustí, Claude nedostane nic a do záznamu se zapíše jen, že Luna odpověděla.
 - **Wikipedie dostane** název článku, ve kterém Luna ověřuje odpověď, nejvýš s jedním

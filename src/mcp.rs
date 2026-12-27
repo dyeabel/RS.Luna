@@ -360,7 +360,7 @@ pub(crate) fn shorten(mut text: String, max: usize, end: &str) -> String {
 }
 
 /// Cizí text na jeden řádek, ze kterého se nedá vyskočit z uvozovek.
-fn one_line(text: &str, max: usize) -> String {
+pub(crate) fn one_line(text: &str, max: usize) -> String {
     let text: String = text
         .chars()
         .map(|c| match c {

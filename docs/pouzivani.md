@@ -633,6 +633,40 @@ a oznámí je program a další povely zase bere místní model.
 
 - **„Co šlo přes Clauda“** řekne, kolikrát za týden pomáhal a proč.
 
+## Cizí nástroje
+
+Claude může přes Lunu používat i programy jiných autorů, které mluví protokolem MCP, třeba na
+soubory, databázi nebo firemní systém. Zvládne jen programy, které běží na tomhle počítači, službu
+na internetu ne.
+
+1. Otevřete **Nastavení › Nástroje**. Program poběží s vašimi právy, přidávejte jen ten, kterému
+   věříte.
+2. Vyplňte název a příkaz a klikněte na **Přidat**. Na soubory ve složce s dokumenty je to s
+   [Node.js](https://nodejs.org) třeba:
+
+   ```
+   npx -y @modelcontextprotocol/server-filesystem C:\Dokumenty
+   ```
+
+   Cestu s mezerou dejte do uvozovek. Když máte program nastavený v Claude Desktop, rozbalte
+   **Vložit nastavení z Claude Desktop** a vložte celý text s `mcpServers`. Klíče patří do části
+   `env`, tam je Luna umí skrýt.
+3. Luna program zkusí spustit, nejdéle minutu, a vypíše jeho nástroje. Všechny jsou vypnuté,
+   zapněte jen ty, které chcete. Jde jich zapnout nejvýš 30 a každý zdražuje každou otázku na
+   Clauda.
+
+Potom se ptejte normálně: „zeptej se Clauda, co mám ve složce Dokumenty“. Před použitím nástroje se
+Luna zeptá, u mazání, placení a odesílání chce vždycky **„souhlasím“**. Kdy přesně, je
+v [bezpečnosti](bezpecnost.md#na-co-se-luna-zeptá).
+
+- **Když se nástroj změní**, třeba po aktualizaci programu, sám se vypne. Přečtěte si, co teď dělá,
+  a zapněte ho znovu.
+- „Claude ho nepřijme“ u nástroje znamená, že své údaje popisuje způsobem, který Claude neumí.
+  Zapnout nejde.
+- Program se spustí, až když je potřeba, a po deseti minutách bez práce skončí.
+- Upravit přidaný program nejde. Odeberte ho a přidejte znovu.
+- V anonymním režimu jsou cizí nástroje vypnuté.
+
 ## Propojení s Claude Desktop
 
 **Claude vidí na vaše úkoly.** Claude Desktop pak umí třeba „podívej se na moje úkoly a navrhni,

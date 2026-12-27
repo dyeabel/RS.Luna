@@ -82,6 +82,17 @@ fn is_time_unit(token: &str) -> bool {
     .any(|u| token.starts_with(u))
 }
 
+/// Končí věta tím, kam až stránku posunout? „Sjeď až dolů“ ano, „až nahoru přijde Petr“
+/// a „až po filmu“ jsou odklad.
+fn is_page_end(rest: &[&str]) -> bool {
+    matches!(
+        rest,
+        ["dolu" | "nahoru"]
+            | ["uplne", "dolu" | "nahoru"]
+            | ["na", "konec" | "spodek" | "zacatek" | "vrch", "stranki"]
+    )
+}
+
 /// Má větu dostat rovnou Claude?
 pub fn is_risky(text: &str) -> bool {
     if english::is_risky(text) {
@@ -112,9 +123,10 @@ pub fn is_risky(text: &str) -> bool {
         && words
             .iter()
             .any(|w| is_told(w) && !TIMER_VERBS.iter().any(|t| w.starts_with(t)));
-    let conditional = words
-        .iter()
-        .any(|w| matches!(*w, "az" | "kdiz" | "jestli" | "pokud"));
+    let conditional = words.iter().enumerate().any(|(i, w)| match *w {
+        "az" => !is_page_end(&words[i + 1..]),
+        w => matches!(w, "kdiz" | "jestli" | "pokud"),
+    });
     joined || delayed || (conditional && words.iter().any(|w| is_told(w)))
 }
 
@@ -659,6 +671,15 @@ mod tests {
                 &["Klikni na Další", "ztlum zvuk"],
             ),
             ("ztlum zvuk a sjeď dolů", &["ztlum zvuk", "sjeď dolů"]),
+            // „Až na konec“ říká kam, ne kdy.
+            (
+                "sjeď až na konec stránky a ztlum zvuk",
+                &["sjeď až na konec stránky", "ztlum zvuk"],
+            ),
+            (
+                "jdi až úplně nahoru, ztlum zvuk",
+                &["jdi až úplně nahoru", "ztlum zvuk"],
+            ),
             (
                 "Otevřete Word, klikněte na Další a přečtěte stránku",
                 &["Otevřete Word", "klikněte na Další", "přečtěte stránku"],
@@ -679,6 +700,8 @@ mod tests {
             "za hodinu zamkni počítač, ztlum zvuk",
             "za deset minut minimalizuj okno a pak vypni zvuk",
             "když se to stáhne, zamkni počítač a ztlum zvuk",
+            "zamkni počítač až po filmu a ztlum zvuk",
+            "zamkni počítač až na konec filmu a ztlum zvuk",
             "napiš do poznámek koupit mléko a zavolat Petrovi",
             "Luno, napiš do poznámek koupit mléko a zavolat Petrovi",
             "zapiš koupit mléko, otevři okno a zavolej Petrovi",
@@ -742,6 +765,10 @@ mod tests {
             "za deset minut vypni hudbu",
             "za hodinu zamkni počítač",
             "až to dohraje vypni zvuk",
+            "až to dohraje, zamkni počítač",
+            "zamkni počítač až po filmu",
+            "zamkni počítač, až nahoru přijde Petr",
+            "až to dohraje, sjeď až dolů",
         ] {
             assert!(is_risky(text), "{text}");
         }
@@ -762,6 +789,8 @@ mod tests {
             "otevři netflix",
             "něco mi pusť",
             "tahle písnička se mi nelíbí dej jinou",
+            "sjeď až dolů",
+            "posuň až nahoru",
         ] {
             assert!(!is_risky(text), "{text}");
         }

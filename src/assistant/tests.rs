@@ -1768,6 +1768,16 @@ async fn window_step_next_to_another_command() {
             "sjeď dolů, klikni na Další a ztlum zvuk",
             &["key Down", "click Další", "volume Mute"],
         ),
+        (
+            "az-na-konec",
+            "sjeď až na konec stránky a ztlum zvuk",
+            &["key Bottom", "volume Mute"],
+        ),
+        (
+            "jdi-az-na-konec",
+            "jdi až na konec stránky a ztlum zvuk",
+            &["key Bottom", "volume Mute"],
+        ),
     ] {
         let s = start(name);
         *s.fake.1.lock().unwrap() = chrome_page(&["Další", "Košík"]);

@@ -132,7 +132,16 @@ impl Open {
         format!("{}.{undone}", why.trim().trim_end_matches('.'))
     }
 
-    /// Telefon nemá Lunu otevřenou.
+    /// Aplikace je v telefonu na pozadí a přání v ní čeká na ťuknutí.
+    pub fn waiting(&self) -> &'static str {
+        match self {
+            Self::Alarm { .. } => "V telefonu čeká oznámení, budík se nastaví, až na něj ťuknete.",
+            Self::Timer { .. } => "V telefonu čeká oznámení, časovač se spustí, až na něj ťuknete.",
+            _ => "V telefonu čeká oznámení, otevřete to ťuknutím.",
+        }
+    }
+
+    /// Telefon není ve spojení.
     pub fn unreachable(&self) -> String {
         let undone = match self {
             Self::Alarm { .. } => ", budík jsem nenastavila",

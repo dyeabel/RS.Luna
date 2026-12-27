@@ -95,6 +95,8 @@ const TUNNEL: &str = "x-tunel";
 const OPENS_HERE: &str = "x-otevirat";
 /// Co telefon umí navíc. Starší aplikace hlavičku neposílá.
 const CAN: &str = "x-umi";
+/// Aplikace drží spojení, i když není vidět. Posílá se jen se zprávami.
+const BACKGROUND: &str = "x-pozadi";
 /// Kolik obrázků počká, až si je telefon stáhne.
 const PICTURES: usize = 12;
 
@@ -123,6 +125,8 @@ pub enum Order {
 #[derive(Debug, PartialEq)]
 pub enum Opened {
     Done,
+    /// Aplikace je na pozadí, přání v telefonu čeká na ťuknutí.
+    Waiting,
     /// Důvod slovy telefonu.
     Failed(String),
 }
@@ -151,6 +155,8 @@ struct Wire {
     state: Mutex<Value>,
     question: Mutex<Option<Asked>>,
     plan: Mutex<Option<Value>>,
+    /// Poslední spojení se zprávami drží aplikace, která není vidět.
+    background: AtomicBool,
     opens_here: AtomicBool,
     shows_pictures: AtomicBool,
     sets_alarms: AtomicBool,
@@ -183,6 +189,7 @@ impl Line {
             state: Mutex::new(state_message(State::Idle, "")),
             question: Mutex::default(),
             plan: Mutex::default(),
+            background: AtomicBool::new(false),
             opens_here: AtomicBool::new(false),
             shows_pictures: AtomicBool::new(false),
             sets_alarms: AtomicBool::new(false),
@@ -199,9 +206,19 @@ impl Line {
         self.0.opens_here.store(true, Ordering::Relaxed);
     }
 
-    /// Má telefon Lunu právě otevřenou?
+    /// Je telefon ve spojení, třeba i s aplikací na pozadí?
     pub fn is_connected(&self) -> bool {
         self.0.events.receiver_count() > 0
+    }
+
+    /// Má telefon Lunu právě otevřenou?
+    pub fn is_open(&self) -> bool {
+        self.is_connected() && !self.0.background.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub fn set_background(&self, background: bool) {
+        self.0.background.store(background, Ordering::Relaxed);
     }
 
     pub fn set_here(&self, here: bool) {
@@ -617,10 +634,14 @@ impl Phones {
         able.map(|l| l.picture(what, data)).count() > 0
     }
 
-    /// Telefon, do kterého má rozhovor přejít: ten s otevřenou aplikací, jinak poslední použitý.
+    /// Telefon, do kterého má rozhovor přejít: ten s otevřenou aplikací, pak připojený na
+    /// pozadí, jinak poslední použitý.
     pub fn nearest(&self) -> Option<Line> {
         let lines = self.list().into_iter().map(|(id, _)| self.line(&id));
-        lines.max_by_key(|l| (l.is_connected(), *l.0.heard_at.lock().unwrap()))
+        lines.max_by_key(|l| {
+            let heard_at = *l.0.heard_at.lock().unwrap();
+            (l.is_open(), l.is_connected(), heard_at)
+        })
     }
 
     #[cfg(test)]
@@ -1273,7 +1294,10 @@ async fn messages(
     Paired(line): Paired,
     Shared(server): Shared<Server>,
     Query(after): Query<After>,
+    asked: HeaderMap,
 ) -> Response {
+    let background = asked.get(BACKGROUND).is_some_and(|v| v == "ano");
+    line.0.background.store(background, Ordering::Relaxed);
     let s = server.store.get();
     let mut headers = HeaderMap::new();
     for (name, on, address) in [
@@ -1373,6 +1397,7 @@ async fn stop_work(
 #[serde(rename_all = "lowercase")]
 enum How {
     Hotovo,
+    Ceka,
     Chyba,
 }
 
@@ -1387,6 +1412,7 @@ struct Told {
 async fn opened(Paired(line): Paired, Json(told): Json<Told>) -> StatusCode {
     let how = match told.stav {
         How::Hotovo => Opened::Done,
+        How::Ceka => Opened::Waiting,
         // Důvod zazní nahlas.
         How::Chyba => Opened::Failed(told.text.chars().take(LONGEST_REASON).collect()),
     };
@@ -2011,12 +2037,80 @@ pub mod tests {
         assert_eq!(send(&mine, told(id, "chyba", "nejde")).await, 202);
         assert_eq!(failed.await.unwrap(), Opened::Failed("nejde".into()));
 
+        let waits = line.order(&alarm).unwrap();
+        let id = events.recv().await.unwrap().unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(send(&mine, told(id, "ceka", "")).await, 202);
+        assert_eq!(waits.await.unwrap(), Opened::Waiting);
+
         for (can, sets, shows) in [("obrazky,budik", true, true), ("obrazky", false, true)] {
             let key = format!("{mine}\r\nX-Umi: {can}");
             assert_eq!(send(&key, told(0, "hotovo", "")).await, 202);
             assert_eq!((line.sets_alarms(), line.shows_pictures()), (sets, shows));
         }
         tasks.iter().for_each(JoinHandle::abort);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn phone_in_the_background_is_not_open() {
+        let dir = std::env::temp_dir().join(format!("luna-pozadi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let phones = Phones::open(&dir).unwrap();
+        let pair = |name: &str| {
+            let code = phones.start_pairing().unwrap();
+            phones.pair(&code, name).unwrap().unwrap().0
+        };
+        let (key, other) = (pair("Můj"), pair("Jiný"));
+        let (server, _received) = bare_server(phones.clone(), "telefon-pozadi");
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let _running = Serving(server.serve(listener, false).unwrap());
+        let (cert, _) = identity(&dir.join("telefon")).unwrap();
+        // Spojení se zprávami trvá, dokud ho někdo nezavře.
+        let listen = |key: &str, headers: &str| {
+            let (key, cert) = (format!("{key}{headers}"), cert.clone());
+            tokio::spawn(async move { request(port, &cert, &key, "GET /zpravy?od=0", "").await })
+        };
+        let until = async |what: &str, is: &dyn Fn() -> bool| {
+            for _ in 0..200 {
+                if is() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("nestalo se: {what}");
+        };
+        let line = phones.by_key(&key).unwrap();
+        assert!(!line.is_connected() && !line.is_open());
+
+        let hidden = listen(&key, "\r\nX-Pozadi: ano");
+        until("spojení na pozadí", &|| line.is_connected()).await;
+        assert!(!line.is_open());
+        let shown = listen(&key, "");
+        until("otevřená aplikace", &|| line.is_open()).await;
+        hidden.abort();
+        shown.abort();
+        until("odpojení", &|| !line.is_connected()).await;
+        assert!(!line.is_open());
+
+        let _hidden = listen(&key, "\r\nX-Pozadi: ano");
+        until("zpátky na pozadí", &|| line.is_connected()).await;
+        call(port, &cert, &key, "GET /plan", "").await;
+        assert!(!line.is_open(), "jiná trasa o viditelnosti nerozhoduje");
+
+        // Poslední se ozval druhý telefon, připojený má ale přednost a otevřený ještě větší.
+        call(port, &cert, &other, "GET /plan", "").await;
+        assert!(phones.nearest() == Some(line.clone()));
+        let second = phones.by_key(&other).unwrap();
+        let shown = listen(&other, "");
+        until("druhý otevřený", &|| second.is_open()).await;
+        call(port, &cert, &key, "GET /plan", "").await;
+        assert!(phones.nearest() == Some(second.clone()));
+        shown.abort();
+        until("druhý odpojený", &|| !second.is_connected()).await;
+        assert!(phones.nearest() == Some(line));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

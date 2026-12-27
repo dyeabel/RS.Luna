@@ -82,6 +82,11 @@ impl Assistant {
             return true;
         };
         self.router.count(false);
+        // Na pozadí Android otevřít nic nedovolí, jak to dopadlo, řekne telefon.
+        if !phone.is_open() {
+            self.order_from(&phone, open);
+            return true;
+        }
         // Telefon hned přepne jinam a další zprávy by si přečetl až po návratu.
         self.finish(&open.said());
         self.tools.undo.begin();
@@ -165,12 +170,16 @@ impl Assistant {
         Ok(line)
     }
 
-    /// Pošle přání do telefonu a řekne, jak to dopadlo, až to telefon potvrdí.
+    /// Přání pro Hodiny v telefonu.
     fn order_on_phone(&mut self, open: Open) {
-        let line = match self.clock_phone(&open) {
-            Ok(line) => line,
-            Err(why) => return self.finish(&why),
-        };
+        match self.clock_phone(&open) {
+            Ok(line) => self.order_from(&line, open),
+            Err(why) => self.finish(&why),
+        }
+    }
+
+    /// Pošle přání do telefonu a řekne, jak to dopadlo, až to telefon potvrdí.
+    fn order_from(&mut self, line: &Line, open: Open) {
         let Some(opened) = line.order(&open) else {
             return self.finish(&open.unreachable());
         };
@@ -187,6 +196,7 @@ impl Assistant {
                     tools.undo.push(Step::Never(open.never()));
                     open.said()
                 }
+                Ok(Ok(Opened::Waiting)) => open.waiting().into(),
                 Ok(Ok(Opened::Failed(why))) => open.refused(&why),
                 Ok(Err(_)) | Err(_) => open.unsure(),
             };

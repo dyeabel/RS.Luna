@@ -746,6 +746,67 @@ async fn phone_alarm_is_claimed_only_after_the_phone_did_it() {
     s.end().await;
 }
 
+/// Aplikace na pozadí nic otevřít nesmí, přání v ní čeká na ťuknutí.
+#[tokio::test]
+async fn wish_waiting_in_the_phone_is_not_done() {
+    let s = start("prani-ceka");
+    let (line, mut events) = alarm_phone("a");
+    let say = |text: &str| s.phone(&line, Order::Text(text.into()));
+    line.set_background(true);
+    let waits = "V telefonu čeká oznámení, otevřete to ťuknutím.";
+    for (text, what, said) in [
+        (
+            "nastav budík na sedm",
+            "budik",
+            "V telefonu čeká oznámení, budík se nastaví, až na něj ťuknete.",
+        ),
+        (
+            "nastav v telefonu časovač na deset minut",
+            "casovac",
+            "V telefonu čeká oznámení, časovač se spustí, až na něj ťuknete.",
+        ),
+        ("otevři v telefonu seznam.cz", "odkaz", waits),
+        ("otevři v telefonu Mapy", "aplikace", waits),
+        ("pusť v telefonu Queen na Spotify", "hudba", waits),
+    ] {
+        say(text);
+        let wish = told(&mut events, "otevri").await;
+        assert_eq!(wish["co"], what, "{text}");
+        line.opened(id_of(&wish), Opened::Waiting);
+        assert_eq!(told_text(&mut events).await, said, "{text}");
+        say("vrať to zpátky");
+        let undone = told_text(&mut events).await;
+        assert!(undone.contains("není co vracet"), "{text}: {undone}");
+    }
+    say("otevři v telefonu seznam.cz");
+    let wish = told(&mut events, "otevri").await;
+    let off = "Oznámení Luny jsou v telefonu vypnutá";
+    line.opened(id_of(&wish), Opened::Failed(off.into()));
+    assert_eq!(told_text(&mut events).await, format!("{off}."));
+
+    line.set_background(false);
+    say("otevři v telefonu seznam.cz");
+    assert_eq!(told_text(&mut events).await, "Otevírám to v telefonu.");
+    assert!(told(&mut events, "otevri").await["id"].is_null());
+    s.end().await;
+}
+
+/// Do telefonu na pozadí rozhovor přejde, ale uživatel ho v něm musí otevřít.
+#[tokio::test]
+async fn talk_waits_in_a_phone_in_the_background() {
+    let s = start("prechod-pozadi");
+    let (line, mut events) = fake_phone("a");
+    s.phones.add(&line);
+    line.set_background(true);
+    s.say("kolikátého je dnes");
+    s.wait_for_text("Dnes je").await;
+    s.say("pokračuj v telefonu");
+    told(&mut events, "rozhovor").await;
+    s.wait_for_text("Rozhovor čeká v telefonu, stačí v něm otevřít Lunu")
+        .await;
+    s.end().await;
+}
+
 #[tokio::test]
 async fn only_a_confirmed_alarm_is_remembered_for_undo() {
     let s = start("budik-zpet");

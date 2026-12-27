@@ -109,8 +109,8 @@ impl Assistant {
                         "Žádný telefon zatím neznám. Řekněte „spáruj telefon“ a ukážu vám kód.",
                     );
                 };
-                // Bez otevřené aplikace se telefon o ničem nedozví, rozhovor v něm počká.
-                let told = if line.is_connected() {
+                // Bez otevřené aplikace není rozhovor vidět, v telefonu počká.
+                let told = if line.is_open() {
                     "Pokračujeme v telefonu."
                 } else {
                     "Rozhovor čeká v telefonu, stačí v něm otevřít Lunu."
@@ -187,7 +187,9 @@ impl Assistant {
                 } else {
                     "u počítače"
                 };
-                self.hud.set(State::Done, &format!("Pokračujeme {place}"));
+                // Ukazatel nesmí tvrdit nic jiného než hlas.
+                let shown = told.map_or_else(|| format!("Pokračujeme {place}"), str::to_string);
+                self.hud.set(State::Done, shown.trim_end_matches('.'));
             }
         }
     }

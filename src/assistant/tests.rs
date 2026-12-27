@@ -2735,6 +2735,37 @@ async fn correction_after_a_choice_belongs_to_the_sentence() {
 }
 
 #[tokio::test]
+async fn pronoun_with_a_window_volume_or_page() {
+    let left = "window Some(\"Google Chrome\") Left";
+    let wide = "window Some(\"Google Chrome\") Maximized";
+    for (i, (text, wanted)) in [
+        (
+            "otevři Chrome a dej to okno doleva",
+            ["app Google Chrome", SWITCHED, left],
+        ),
+        (
+            "přepni na Chrome a maximalizuj to okno",
+            [SWITCHED, SWITCHED, wide],
+        ),
+        (
+            "přepni na Chrome a sjeď to dolů",
+            [SWITCHED, SWITCHED, "key Down"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let s = start(&format!("to-okno-{i}"));
+        assert_eq!(done_after(&s, text, None).await, wanted, "{text}");
+        s.end().await;
+    }
+    let s = start("to-hlasiteji");
+    let done = done_after(&s, "přepni na Chrome a dej to hlasitěji", None).await;
+    assert_eq!(done, [SWITCHED, "volume Up"]);
+    s.end().await;
+}
+
+#[tokio::test]
 async fn confirmed_mishearing_is_remembered() {
     let s = start("vyber-preslech");
     add_tasks(&s, &["Zavolat Hrochovi"]);

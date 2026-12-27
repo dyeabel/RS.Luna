@@ -1112,8 +1112,31 @@ pub fn with_thing(part: &str, thing: Option<&str>) -> Option<String> {
         let closes = has(&["zavr", "zavir", "ukonc", "vipn", "zabij"]);
         return (is_to && !closes).then(|| part.to_string());
     };
+    // „Dej to hlasitěji“ a „sjeď to dolů“ nemluví o aplikaci.
+    let other = [
+        "hlasiteji",
+        "tiseji",
+        "potiseji",
+        "nahlas",
+        "potichu",
+        "dolu",
+        "nahoru",
+        "niz",
+        "nize",
+        "vis",
+        "vise",
+        "dal",
+    ];
+    if is_to && rest.iter().any(|(w, _)| other.contains(&w.as_str())) {
+        return same();
+    }
     let mut said: Vec<&str> = part.split_whitespace().collect();
     said[*at] = thing;
+    // „To okno“ je aplikace celé.
+    let window = rest.iter().find(|(w, i)| *i == at + 1 && w == "okno");
+    if let Some((_, window)) = window.filter(|_| is_to) {
+        said.remove(*window);
+    }
     Some(said.join(" "))
 }
 
@@ -2574,6 +2597,21 @@ mod tests {
                 Some("zavři Google Chrome a ulož to"),
             ),
             ("ulož to", chrome, Some("ulož to")),
+            (
+                "dej to okno doleva",
+                chrome,
+                Some("dej Google Chrome doleva"),
+            ),
+            (
+                "maximalizuj to okno",
+                chrome,
+                Some("maximalizuj Google Chrome"),
+            ),
+            ("zavři to okno", None, None),
+            // Hlasitost ani posouvání stránky „to“ aplikací nedělají.
+            ("dej to hlasitěji", chrome, Some("dej to hlasitěji")),
+            ("dej to trochu tišeji", chrome, Some("dej to trochu tišeji")),
+            ("sjeď to dolů", chrome, Some("sjeď to dolů")),
             ("dej ho doleva", None, None),
             ("zavři to", None, None),
             ("vypni to", None, None),

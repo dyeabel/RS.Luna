@@ -686,6 +686,10 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     // Pravidla, která berou zbytek věty jako jméno, by druhý povel spolkla.
     let parts = crate::guard::split(text);
     let is_chain = parts.as_deref().is_some_and(crate::guard::is_chain);
+    // Dřív než zakládání úkolu, „převeď rutiny na úkoly“ nic nového nezakládá.
+    if !is_chain && converts_routines(text) {
+        return Some(Local::Do(Action::ConvertRoutines));
+    }
     // Pořadí, přívlastek nebo víc jmen. Dřív než pravidla, která berou jedno jméno.
     if let Some(local) = removal(text, tools, Now::local(), is_chain) {
         return Some(local);
@@ -963,6 +967,17 @@ fn on_reminder(request: Request, text: &str, now: Now) -> Local {
             as_task(question, &sentence, text, now).unwrap_or(Local::AskWhen { question, sentence })
         }
     }
+}
+
+/// „Převeď rutiny na úkoly“
+fn converts_routines(text: &str) -> bool {
+    let words = normalize(text);
+    let has = |starts: &[&str]| {
+        words
+            .iter()
+            .any(|w| starts.iter().any(|s| w.starts_with(s)))
+    };
+    words.len() <= 8 && has(&["preved"]) && has(&["rutin"]) && has(&["ukol", "navyk"])
 }
 
 /// „Připomeň mi každý měsíc zaplatit nájem“: připomínka tohle opakování neumí, úkol ano.

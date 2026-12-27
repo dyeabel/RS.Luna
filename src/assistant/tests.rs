@@ -4673,3 +4673,82 @@ async fn two_tabs_are_not_the_second() {
     assert_eq!(found, Some(crate::local::Local::Do(second)));
     s.end().await;
 }
+
+/// Rutina na pondělí v 9:00, jak ji dřív založila Luna.
+fn add_monday_routine(s: &Setup, sentence: &str) {
+    let mut at = tomorrow_at(9);
+    while crate::clock::Now::from_stamp(at).weekday != 1 {
+        at += crate::clock::DAY;
+    }
+    let plan = crate::routines::Plan {
+        at,
+        repeat: crate::when::Repeat::Tydne,
+        sentence: sentence.into(),
+    };
+    s.tools.routines.add(plan, Now::local()).unwrap();
+}
+
+#[tokio::test]
+async fn conversion_is_offered_once() {
+    let one = "Mám 1 rutinu, která měla být opakovaný úkol. Mám to převést?";
+    for (name, reply) in [("prevod-ne", "ne"), ("prevod-ticho", "ticho")] {
+        let s = start(name);
+        add_monday_routine(&s, "přidej úkol vynést koš");
+        s.wait_for_state_text(State::Confirm, one).await;
+        s.say(reply);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert_ne!(s.hud.state(), State::Confirm, "{reply}");
+        assert_eq!(s.tools.routines.all().len(), 1, "{reply}");
+        assert_eq!(s.tools.tasks.count(), 0, "{reply}");
+        s.say("převeď rutiny na úkoly");
+        s.wait_for_text("Převedeno: vynést koš, každé pondělí.")
+            .await;
+        assert!(s.tools.routines.all().is_empty(), "{reply}");
+        s.end().await;
+    }
+    let s = start("prevod-tri");
+    add_monday_routine(&s, "přidej úkol vynést koš");
+    add_monday_routine(&s, "přidej úkol zalít kytky");
+    add_monday_routine(&s, "přidej návyk cvičit");
+    s.wait_for_state_text(
+        State::Confirm,
+        "Mám 3 rutiny, které měly být úkoly nebo návyky. Mám je převést?",
+    )
+    .await;
+    s.end().await;
+}
+
+#[tokio::test]
+async fn conversion_can_be_taken_back() {
+    let s = start("prevod-vratit");
+    add_monday_routine(&s, "přidej úkol vynést koš");
+    let before = s.tools.routines.all();
+    s.wait_for(State::Confirm).await;
+    s.say("ano");
+    s.wait_for_text("Převedeno: vynést koš, každé pondělí. Hodinu úkol nemá.")
+        .await;
+    assert!(s.tools.routines.all().is_empty());
+    assert_eq!(tasks_of(&s), ["vynést koš"]);
+    s.say("vrať to");
+    s.wait_for_text("zpátky").await;
+    assert_eq!(s.tools.routines.all(), before);
+    assert_eq!(s.tools.tasks.count(), 0);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn converted_task_that_exists_starts_repeating() {
+    let s = start("prevod-uz-je");
+    add_tasks(&s, &["vynést koš"]);
+    add_monday_routine(&s, "přidej úkol vynést koš");
+    add_monday_routine(&s, "přidej návyk cvičit");
+    s.wait_for(State::Confirm).await;
+    s.say("ano");
+    s.wait_for_text("Hodinu úkol ani návyk nemá.").await;
+    assert!(s.tools.routines.all().is_empty());
+    assert_eq!(tasks_of(&s), ["vynést koš"]);
+    assert!(s.tools.tasks.all()[0].opakovani.is_some());
+    assert_eq!(s.tools.habits.all()[0].nazev, "cvičit");
+    assert_eq!(s.tools.habits.all()[0].tydne, 1);
+    s.end().await;
+}

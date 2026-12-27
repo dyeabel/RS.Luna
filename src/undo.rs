@@ -249,6 +249,7 @@ pub fn never(action: &Action) -> Option<&'static str> {
         | A::CancelTimers
         | A::CancelTimer(_)
         | A::CancelRoutines
+        | A::ConvertRoutines
         | A::RemoveItems { .. }
         | A::Batch(_)
         | A::CancelRoutine(_)

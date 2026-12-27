@@ -105,6 +105,7 @@ impl Assistant {
             self.run_routine().await;
             self.watch_dictation();
             self.greet();
+            self.offer_conversion();
             self.alert();
             if self.tools.watches.is_due()
                 && self.watching.as_ref().is_none_or(JoinHandle::is_finished)

@@ -334,6 +334,7 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         Action::ForgetLearned => {
             Rule::Ask("Pozor, zapomenu všechno, co jsem se naučila. Opravdu?".into())
         }
+        Action::ConvertRoutines => ask_if(untrusted, "Mám rutiny převést?".into()),
         Action::CancelRoutine(_) => ask_if(untrusted, "Mám zrušit rutinu?".into()),
         Action::Project(projects::Ask::Remove(name)) => {
             ask_if(untrusted, format!("Mám smazat projekt {name}?"))

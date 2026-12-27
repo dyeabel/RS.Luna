@@ -153,6 +153,22 @@ impl Routines {
         self.list.lock().unwrap().clone()
     }
 
+    /// Pořadí v [`Self::all`] u rutin, které měly být opakovaný úkol nebo návyk. Jednorázový
+    /// povel je odklad a víc dní v týdnu úkol neumí, ty se rutinou zakládají schválně.
+    pub fn misplaced(&self) -> Vec<usize> {
+        let list = self.list.lock().unwrap();
+        let repeats = |r: &Routine| !matches!(r.opakovat, Repeat::Jednou | Repeat::Dny(_));
+        let creates = |r: &Routine| {
+            matches!(
+                wording::creates(&r.veta),
+                Some((Kind::Task | Kind::Habit, _))
+            )
+        };
+        (0..list.len())
+            .filter(|i| repeats(&list[*i]) && creates(&list[*i]))
+            .collect()
+    }
+
     /// Vrátí dřívější změnu. Odložení, které mezitím proběhlo nebo jehož původní čas nastal,
     /// se nevrací vůbec a výsledek je `false`.
     pub fn put_back(&self, change: &Change<Routine>, now: Now) -> Result<bool> {
@@ -434,6 +450,38 @@ mod tests {
         ] {
             assert_eq!(said(text), "nic", "{text}");
         }
+    }
+
+    #[test]
+    fn misplaced_routines_are_found() {
+        let routines = Routines::open(Db::in_memory(crate::settings::Store::in_memory())).unwrap();
+        let add = |sentence: &str, repeat| {
+            let plan = Plan {
+                at: now().stamp() + 3600,
+                repeat,
+                sentence: sentence.into(),
+            };
+            routines.add(plan, now()).unwrap();
+        };
+        for sentence in [
+            "přidej úkol vynést koš",
+            "přidej návyk cvičit",
+            "řekni počasí",
+            "otevři Teams",
+            "řekni úkoly",
+        ] {
+            add(sentence, Repeat::Tydne);
+        }
+        // Jednorázový povel je odklad a víc dní v týdnu úkol neumí, obojí je rutina schválně.
+        add("přidej úkol jednou", Repeat::Jednou);
+        add("přidej úkol dvakrát", Repeat::Dny(0b1010));
+        let all = routines.all();
+        let found: Vec<&str> = routines
+            .misplaced()
+            .into_iter()
+            .map(|i| all[i].veta.as_str())
+            .collect();
+        assert_eq!(found, ["přidej úkol vynést koš", "přidej návyk cvičit"]);
     }
 
     #[test]

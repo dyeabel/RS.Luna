@@ -67,7 +67,7 @@ use crate::{
     spending::Spending,
     steps,
     terminal::{self, Said},
-    tools::{Action, Choice, NOT_SAVED, Resolved, Target, Tools},
+    tools::{Action, Choice, NOT_SAVED, Offer, Resolved, Target, Tools},
     undo::{Change, Step},
     voiceprint::Whose,
     wake::{self, Ear, Situation},
@@ -861,6 +861,53 @@ impl Assistant {
             self.asked.clear();
             self.act(vec![Action::Morning]);
         }
+    }
+
+    /// Jednou se zeptá, jestli převést rutiny, které měly být úkoly nebo návyky.
+    fn offer_conversion(&mut self) {
+        let answering = self.expects_until.is_some_and(|t| t > Instant::now());
+        if self.quiet
+            || self.phone.is_some()
+            || self.store.is_anonymous()
+            || self.tools.focus.is_on()
+            || answering
+            || self.is_quiet()
+            || self.tools.routines.misplaced().is_empty()
+        {
+            return;
+        }
+        const ASKED: &str = "prevod_rutin";
+        if !matches!(self.tools.db.load::<bool>(ASKED), Ok(asked) if asked.is_empty()) {
+            return;
+        }
+        let found = self.tools.conversions();
+        let question = match found.as_slice() {
+            [] => return,
+            [(_, actions)] => {
+                let what = match actions.first() {
+                    Some(Action::Habit(_)) => "návyk",
+                    _ => "opakovaný úkol",
+                };
+                format!("Mám 1 rutinu, která měla být {what}. Mám to převést?")
+            }
+            many => format!(
+                "Mám {}, které měly být úkoly nebo návyky. Mám je převést?",
+                crate::wording::Kind::Routine.count(many.len())
+            ),
+        };
+        // Bez zápisu by se ptala po každém spuštění.
+        if let Err(e) = self.tools.db.save(ASKED, &[true]) {
+            crate::problem!("převod rutin: {e:#}");
+            return;
+        }
+        self.correcting = None;
+        self.asked.clear();
+        self.by_claude = false;
+        self.offer(Offer {
+            question,
+            yes: vec![Action::ConvertRoutines],
+            unfinished: None,
+        });
     }
 
     /// Klávesa je dole: Luna ztichne a poslouchá. Čekající otázka platí dál.

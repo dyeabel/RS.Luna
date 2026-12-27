@@ -517,6 +517,8 @@ pub enum Action {
     CancelReminder(String),
     CancelReminders,
     CancelRoutines,
+    /// Rutiny, které měly být opakovaný úkol nebo návyk, na ně převede.
+    ConvertRoutines,
     /// Odloží připomínku nebo budík, kterou slova myslí.
     MoveReminder {
         which: String,

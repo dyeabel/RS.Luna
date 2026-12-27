@@ -3,9 +3,13 @@
 use super::*;
 use crate::{
     db::Entry,
+    habits,
     hands::Hands,
+    local::Local,
+    matcher::normalize,
     recollect,
     reminders::Reminder,
+    routines::Routine,
     tasks::{Every, Filter, Hit, Unit},
     windows_settings::{self, Form, Level},
     wording::Kind,
@@ -176,6 +180,116 @@ impl Tools {
             yes: vec![remind],
             unfinished: None,
         });
+    }
+
+    /// Rutiny, které jde převést, a to, co místo nich vznikne. Věta s dalším povelem
+    /// zůstane rutinou, jinak by se ten povel ztratil.
+    pub(crate) fn conversions(&self) -> Vec<(Routine, Vec<Action>)> {
+        let all = self.routines.all();
+        let creates =
+            |a: &Action| matches!(a, Action::AddTask(_) | Action::Habit(habits::Ask::New(_)));
+        self.routines
+            .misplaced()
+            .into_iter()
+            .filter_map(|i| {
+                let routine = all.get(i)?;
+                let actions = match crate::local::find(&routine.veta, self)? {
+                    Local::Do(action) => vec![action],
+                    Local::All(actions) => actions,
+                    _ => return None,
+                };
+                actions
+                    .iter()
+                    .all(creates)
+                    .then(|| (routine.clone(), actions))
+            })
+            .collect()
+    }
+
+    fn convert_routines(&self, now: Now) -> Result<String> {
+        let found = self.conversions();
+        if found.is_empty() {
+            return Ok("Žádnou rutinu, která by měla být úkolem nebo návykem, nemám.".into());
+        }
+        let (mut done, mut problems) = (Vec::new(), Vec::new());
+        let (mut tasks, mut habits) = (false, false);
+        for (routine, actions) in found {
+            let converted = actions
+                .iter()
+                .map(|action| match action {
+                    Action::AddTask(text) => {
+                        tasks = true;
+                        self.repeating_task(text, &routine, now)
+                    }
+                    Action::Habit(habits::Ask::New(text)) => {
+                        habits = true;
+                        self.habit_instead(text, routine.opakovat, now)
+                    }
+                    _ => bail!("tohle převést neumím"),
+                })
+                .collect::<Result<Vec<_>>>()
+                // Rutina mizí, až když je místo ní všechno založené.
+                .and_then(|said| self.routines.remove(&routine.id()).map(|()| said));
+            match converted {
+                Ok(said) => done.extend(said),
+                Err(e) => problems.push(format!("„{}“: {e:#}", routine.veta)),
+            }
+        }
+        ensure!(!done.is_empty(), "{}", problems.join("; "));
+        let without = match (tasks, habits) {
+            (true, false) => "Hodinu úkol nemá.",
+            (false, _) => "Hodinu návyk nemá.",
+            (true, true) => "Hodinu úkol ani návyk nemá.",
+        };
+        let mut said = format!("Převedeno: {}. {without}", done.join("; "));
+        if !problems.is_empty() {
+            said += &format!(" Nepovedlo se {}.", problems.join("; "));
+        }
+        Ok(said)
+    }
+
+    /// Úkol s opakováním rutiny. Stejný úkol, který rutina už přidala, se opakovat začne.
+    fn repeating_task(&self, text: &str, routine: &Routine, now: Now) -> Result<String> {
+        // „každé pondělí v 9:00“ bez hodiny
+        let when = crate::when::describe(routine.at(), routine.opakovat, now);
+        let every = when.rsplitn(3, ' ').nth(2).context("rutina nemá den")?;
+        let sentence = format!("{text} {every}");
+        let wanted = normalize(&crate::tasks::read(&sentence, now).text);
+        let find = || {
+            let all = self.tasks.all();
+            all.into_iter().find(|t| normalize(&t.text) == wanted)
+        };
+        match find() {
+            Some(task) if task.opakovani.is_none() => {
+                self.tasks.edit_id(task.od, every, now)?;
+            }
+            Some(_) => {}
+            None => {
+                self.tasks.add_at(&sentence, now)?;
+            }
+        }
+        let task = find().context("úkol se nepodařilo založit")?;
+        Ok(format!("{}, {every}", task.title()))
+    }
+
+    /// Návyk tak častý jako rutina, pokud to věta neřekla sama.
+    fn habit_instead(&self, text: &str, repeat: Repeat, now: Now) -> Result<String> {
+        let text = text.trim_end_matches(['.', '!']);
+        let words = normalize(text);
+        let said = words
+            .last()
+            .is_some_and(|w| ["tidne", "denne", "den"].contains(&w.as_str()));
+        let often = match repeat {
+            Repeat::Tydne if !said => " jednou týdně",
+            Repeat::Pracovni if !said => " pětkrát týdně",
+            _ => "",
+        };
+        let before = self.habits.all();
+        self.habits
+            .ask(&habits::Ask::New(format!("{text}{often}")), now)?;
+        let added = self.habits.all().into_iter().find(|h| !before.contains(h));
+        let name = added.map_or_else(|| text.into(), |h| h.nazev);
+        Ok(format!("návyk {name}"))
     }
 
     /// Zapamatuje si výpis, ze kterého zazní prvních `count` položek.
@@ -376,6 +490,7 @@ impl Tools {
             )
             | Action::MoveReminder { .. }
             | Action::MoveRoutine { .. }
+            | Action::ConvertRoutines
             | Action::SetAddress(_)
             | Action::SetCity(_)
                 if self.db.is_anonymous() =>
@@ -902,6 +1017,7 @@ impl Tools {
                 .unwrap_or_else(|e| e.to_string()),
             Action::CancelReminders => self.reminders.cancel_all()?,
             Action::CancelRoutines => self.routines.cancel_all()?,
+            Action::ConvertRoutines => self.convert_routines(Now::local())?,
             Action::MoveReminder { which, to } => self
                 .move_reminder(which, *to, Now::local())
                 .unwrap_or_else(|e| e.to_string()),

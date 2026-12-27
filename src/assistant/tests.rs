@@ -3229,3 +3229,17 @@ async fn all_reminders_of_one_sentence_are_mentioned() {
     assert_eq!(reminders_of(&s), ["banka", "kolo"]);
     s.end().await;
 }
+
+#[tokio::test]
+async fn photo_ends_the_talk_about_reminders() {
+    let s = start("pripominky-a-fotka");
+    add_reminders(&s, &[(1, 10, "zubař")]);
+    let (line, mut events) = fake_phone("a");
+    s.phone(&line, Order::Text("jaké mám připomínky".into()));
+    told(&mut events, "vy").await;
+    told(&mut events, "jarvis").await;
+    s.phone(&line, Order::With("co je to za kytku".into(), photo()));
+    told(&mut events, "vy").await;
+    assert!(s.tools.mentioned.lock().unwrap().as_ref().unwrap().heard);
+    s.end().await;
+}

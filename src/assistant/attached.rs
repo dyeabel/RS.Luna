@@ -115,6 +115,7 @@ impl Assistant {
 
     /// Věta s přílohou. Odpovídá místní model, Claude jen po svolení.
     pub(super) async fn hear_with(&mut self, text: String, mut attached: Attached) {
+        self.tools.next_sentence();
         let what = attached.name();
         if !self.store.is_anonymous() {
             println!("Telefon: {text} (+ {what})");

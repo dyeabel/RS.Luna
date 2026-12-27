@@ -2525,3 +2525,68 @@ fn said_habit_wins_over_a_task_of_a_similar_name() {
         assert_eq!(tools.tasks.count(), 1, "{said}: {answer}");
     }
 }
+
+/// Hodinová událost, případně opakovaná každý den.
+fn add_event(tools: &Tools, name: &str, start: i64, daily: bool, now: Now) {
+    let event = crate::ics::Event {
+        nazev: name.into(),
+        zacatek: start,
+        konec: start + 3600,
+        opakovat: daily.then(|| crate::ics::Rule {
+            jak: crate::ics::Freq::Denne,
+            kazdych: 1,
+            krat: None,
+            do_kdy: None,
+            dny: Vec::new(),
+            dny_mesice: Vec::new(),
+        }),
+        ..Default::default()
+    };
+    let ask = crate::agenda::Ask::Add(event);
+    tools.agenda.ask(&ask, now).unwrap();
+}
+
+/// Denní událost a jednorázová schůzka zítra: přívlastek dne neřekne, kterou z nich.
+#[test]
+fn day_adjective_picks_every_event_of_that_day() {
+    let today = Now::local().stamp().div_euclid(DAY);
+    let weekday = [
+        "nedělní",
+        "pondělní",
+        "úterní",
+        "středeční",
+        "čtvrteční",
+        "páteční",
+        "sobotní",
+    ][usize::from(Now::from_stamp((today + 1) * DAY).weekday)];
+    for (i, text) in [
+        format!("zruš {weekday} schůzku"),
+        "zruš zítřejší schůzku".to_string(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (tools, _) = fake_tools(&format!("den-udalosti-{i}"));
+        add_event(&tools, "Standup", tomorrow(9), true, Now::local());
+        add_event(&tools, "Schůzka s Petrem", tomorrow(14), false, Now::local());
+        assert_eq!(order(&tools, &text), "Smažu schůzky, celkem 2. Můžu?");
+        assert_eq!(tools.events(today + 1, today + 1, Now::local()).len(), 2);
+    }
+}
+
+/// V pátek po poradě je „páteční porada“ ta za týden.
+#[test]
+fn day_adjective_reaches_the_next_week_of_a_series() {
+    let (tools, _) = fake_tools("pristi-patek");
+    let before = Now::parse("2026-12-25 08:00").unwrap();
+    add_event(&tools, "Porada", at_day("2026-12-25 09:00"), true, before);
+    let which = Action::RemoveItems {
+        kind: wording::Kind::Event,
+        which: "páteční událost".into(),
+    };
+    let chosen = tools.chosen(&which, Now::parse("2026-12-25 12:00").unwrap());
+    let Some(Action::Batch(batch)) = &chosen else {
+        panic!("{chosen:?}");
+    };
+    assert_eq!(batch.items.len(), 1, "{batch:?}");
+}

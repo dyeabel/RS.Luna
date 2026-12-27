@@ -519,7 +519,22 @@ impl Tools {
         };
         let entry = |i: &Option<Item>| i.as_ref().map_or(gone.clone(), |i| i.entry.clone());
         let entries: Vec<Entry> = base.iter().map(entry).collect();
-        let found = said.of(&entries, now);
+        let mut found = said.of(&entries, now);
+        // Jak často se událost opakuje, nevíme, tak „páteční“ nedá řadě přednost před jednorázovou.
+        // Když v nejbližší takový den nic není, platí dál pravidlo o týdenních.
+        if kind == Kind::Event && said.timed().0 && !said.repeating {
+            let once: Vec<Entry> = entries
+                .iter()
+                .map(|e| Entry {
+                    repeats: None,
+                    ..e.clone()
+                })
+                .collect();
+            let same_day = said.of(&once, now);
+            if !same_day.picked.is_empty() {
+                found = same_day;
+            }
+        }
         let mut picked = Picked {
             from_list: listed.is_some(),
             ..Picked::default()

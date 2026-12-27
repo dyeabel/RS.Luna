@@ -345,11 +345,14 @@ fn timer(words: &[String], now: Now) -> Option<ClockWish> {
     let (Found::At(when), rest) = when::find(&length, now, false) else {
         return None;
     };
-    // „Na hodinu a čtvrt“ nebo „za hodinu nastav…“: přečetl se jen kus a časovač v Hodinách už
-    // Luna nezruší.
+    // „Na hodinu a čtvrt“, „na hodinu dvacet“ nebo „za hodinu nastav…“: přečetl se jen kus
+    // a časovač v Hodinách už Luna nezruší.
     let partly = rest.iter().any(|w| {
+        let number = when::number(std::slice::from_ref(w)).is_some()
+            || w.starts_with(|c: char| c.is_ascii_digit())
+            || w.ends_with("desat");
         let w = w.as_str();
-        w == "a" || w != "na" && lead.contains(&w) || w.starts_with(|c: char| c.is_ascii_digit())
+        number || w == "a" || w != "na" && lead.contains(&w) || guard::is_duration(w)
     });
     if !guard::is_duration(&length) || partly {
         return None;
@@ -766,6 +769,15 @@ mod tests {
                 None,
             ),
             ("nastav v telefonu časovač na hodinu 30", None, None),
+            ("nastav v telefonu časovač na hodinu dvacet", None, None),
+            ("nastav v telefonu časovač na minutu třicet", None, None),
+            ("nastav v telefonu časovač na hodinu devadesát", None, None),
+            ("nastav v telefonu časovač na hodinu čtvrt", None, None),
+            (
+                "nastav v telefonu časovač na hodinu bez pěti minut",
+                None,
+                None,
+            ),
             (
                 "za hodinu nastav v telefonu časovač na deset minut",
                 None,

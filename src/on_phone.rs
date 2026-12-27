@@ -335,13 +335,19 @@ fn timer(words: &[String], now: Now) -> Option<ClockWish> {
         "nastav", "nastavte", "nastavit", "zapni", "zapnout", "spust", "spustit", "pust", "dej",
         "udelej", "na", "za",
     ];
-    let length: Vec<&str> = words
+    let orders = |w: &str| w != "na" && lead.contains(&w);
+    let words: Vec<&str> = words
         .iter()
         .map(String::as_str)
         .filter(|w| !w.starts_with("casovac"))
-        .skip_while(|w| lead.contains(w) || POLITE.contains(w))
         .collect();
-    let length = format!("za {}", length.join(" "));
+    let start = words
+        .iter()
+        .take_while(|w| lead.contains(w) || POLITE.contains(w))
+        .count();
+    // „Na deset minut nastav…“ má povel až za dobou. Po „za“ nebo prvním povelu je to jiný povel.
+    let ordered = words[..start].iter().any(|w| orders(w));
+    let length = format!("za {}", words[start..].join(" "));
     let (Found::At(when), rest) = when::find(&length, now, false) else {
         return None;
     };
@@ -352,7 +358,7 @@ fn timer(words: &[String], now: Now) -> Option<ClockWish> {
             || w.starts_with(|c: char| c.is_ascii_digit())
             || w.ends_with("desat");
         let w = w.as_str();
-        number || w == "a" || w != "na" && lead.contains(&w) || guard::is_duration(w)
+        number || ["a", "za"].contains(&w) || ordered && orders(w) || guard::is_duration(w)
     });
     if !guard::is_duration(&length) || partly {
         return None;
@@ -793,6 +799,29 @@ mod tests {
                 None,
                 None,
             ),
+            ("za hodinu nastav v telefonu časovač", None, None),
+            (
+                "nastav v telefonu časovač na deset minut pusť hudbu",
+                None,
+                None,
+            ),
+            // Povel může stát i za dobou.
+            (
+                "na deset minut nastav v telefonu časovač",
+                timer(600),
+                timer(600),
+            ),
+            (
+                "v telefonu mi na pět minut spusť časovač",
+                timer(300),
+                timer(300),
+            ),
+            (
+                "časovač na deset minut v telefonu prosím nastav",
+                timer(600),
+                timer(600),
+            ),
+            ("na hodinu dvacet nastav v telefonu časovač", None, None),
             (
                 "nastav v telefonu časovač na deset minut na vajíčka",
                 timer(600),

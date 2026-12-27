@@ -90,6 +90,30 @@ Dnes jsou to tři oddělené odpovědi: `stav_pocitace` řekne jen procesor, pam
 11. Dnes i `Frame::Screen` fotí jen monitor s oknem v popředí (`src/sight.rs:514-583`), další monitory Luna nevidí.
     „Co je na celé obrazovce“ dál znamená jen ten jeden.
 
+### Snímky obrazovek do telefonu
+
+Přání uživatele 27. 12. 2026: „pokud se ptát z telefonu, bylo by fajn mít i možnost nechat si poslat screenshoty
+z každého monitoru“.
+
+1. **Věty z telefonu:** „pošli mi snímky obrazovek“, „pošli mi screenshot“, „ukaž mi, co je na monitorech“, „pošli mi
+   druhou obrazovku“. Bez určení přijdou všechny monitory, každý jako samostatný obrázek s popiskem „Levá obrazovka,
+   14:32“.
+2. **Po „co se děje na počítači“ z telefonu** Luna odpoví slovy a zeptá se „Mám poslat i snímky?“. Sama je nepošle.
+3. **Zapnutí:** volba „Posílat snímky obrazovky do telefonu“ v nastavení na počítači, výchozí vypnuto. Zapnout ji jde
+   jen u počítače, z telefonu ne. Když je vypnutá, Luna v telefonu řekne, kde se zapíná.
+4. **Kam jde:** jen do spárovaného telefonu, který si o snímek řekl, a stejným šifrovaným spojením jako dnešní obrázky.
+   Ne do ostatních telefonů, ne ke Claudovi ani do místního modelu.
+5. **Ukládání:** snímky se nezapisují do historie rozhovorů ani na disk počítače, jsou jen v paměti a zmizí s koncem
+   Luny. V telefonu zůstanou, dokud je drží jeho mezipaměť obrázků. Do záznamu se napíše jen, že se poslaly a kolik.
+6. **Je to vidět:** ukazatel na počítači při odeslání ukáže „Snímek obrazovky odešel do telefonu“.
+7. **Čitelnost:** snímek jde do telefonu v plném rozlišení. Aplikace ho při zobrazení zmenší na 1600 bodů
+   (`Obrazky.kt`, `NEJDELSI_OBRAZEK`), po uložení do galerie je v plné kvalitě. Na „pošli to podrobněji“ přijde monitor
+   rozdělený na levou a pravou půlku, drobný text tak jde přečíst i přímo v rozhovoru.
+8. **Když to nejde:** zamčený počítač nebo vypnutý monitor Luna ohlásí a prázdný obrázek nepošle.
+9. **Bez nové verze telefonu:** aplikace obrázky už ukázat, přiblížit a uložit umí (`src/phone.rs:257`, zpráva
+   `obrazek`).
+10. Věta „udělej screenshot“ řečená u počítače dál jen uloží snímek na počítači.
+
 ## F. Ostatní povely
 
 Uživatel 27. 12. 2026: „podle podobné klíče by to chtělo revidovat i ostatní příkazy“. Prověrka všech druhů povelů a

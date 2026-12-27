@@ -1259,3 +1259,109 @@ async fn meant(router: &Router, tools: &Tools, mut local: Local) -> Option<Local
     *name = app;
     Some(local)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{habits, projects, tools::Volume, tools::tests::fake_tools, tracking};
+
+    fn setup(name: &str) -> (Arc<Tools>, Router) {
+        let (tools, _) = fake_tools(name);
+        let app = |name: &str| crate::apps::App {
+            name: name.into(),
+            id: name.into(),
+        };
+        let tools = Arc::new(tools.with_apps(vec![app("Spotify"), app("Teams")]));
+        // Model neběží, takže co by potřebovalo jeho odpověď, skončí chybou.
+        let router = Router::new(tools.db.store(), || false);
+        (tools, router)
+    }
+
+    #[tokio::test]
+    async fn both_commands_are_done() {
+        let (tools, router) = setup("oba-povely");
+        let task = |name: &str| Action::AddTask(name.into());
+        let open = |name: &str| Action::OpenApp(name.into());
+        let mute = || Action::Volume(Volume::Mute);
+        let done = async |text: &str| {
+            let parts = guard::split(text).unwrap_or_default();
+            let done = all_parts(&router, &tools, &parts, &Talk::default(), false).await;
+            match done.as_deref() {
+                Ok([Event::Local(Local::All(actions))]) => actions.clone(),
+                _ => panic!("{text}: {parts:?}"),
+            }
+        };
+        for (text, wanted) in [
+            (
+                "přidej úkol koupit chleba a přidej úkol zavolat mámě",
+                [task("koupit chleba"), task("zavolat mámě")],
+            ),
+            (
+                "smaž úkol mléko a zesil",
+                [
+                    Action::EditTask {
+                        task: "mléko".into(),
+                        change: "smazat".into(),
+                    },
+                    Action::Volume(Volume::Up),
+                ],
+            ),
+            (
+                "přidej úkol koupit mléko a otevři Spotify",
+                [task("koupit mléko"), open("Spotify")],
+            ),
+            (
+                "přidej návyk číst a ztlum zvuk",
+                [Action::Habit(habits::Ask::New("číst".into())), mute()],
+            ),
+            (
+                "založ projekt Dům a otevři Spotify",
+                [
+                    Action::Project(projects::Ask::New("Dům".into())),
+                    open("Spotify"),
+                ],
+            ),
+            (
+                "začni měřit čas na web a otevři Teams",
+                [
+                    Action::Time(tracking::Ask::Start("web".into())),
+                    open("Teams"),
+                ],
+            ),
+        ] {
+            assert_eq!(done(text).await, wanted, "{text}");
+        }
+        // Čas závisí na dnešku, proto jen to ostatní.
+        let two = async |text: &str| -> [Action; 2] { done(text).await.try_into().unwrap() };
+        let [event, second] = two("přidej do kalendáře zítra v devět poradu a otevři Teams").await;
+        assert!(
+            format!("{event:?}").contains("nazev: \"Porada\""),
+            "{event:?}"
+        );
+        assert_eq!(second, open("Teams"));
+        let [gone, second] = two("zruš schůzku s Petrem a otevři Teams").await;
+        let removes = r#"Calendar(Remove("schůzku s Petrem", None))"#;
+        assert_eq!(format!("{gone:?}"), removes);
+        assert_eq!(second, open("Teams"));
+        let [alarm, second] = two("nastav budík na sedm a vypni bluetooth").await;
+        assert!(matches!(&alarm, Action::Remind { text, .. } if text == "budíček"));
+        assert_eq!(
+            Some(Local::Do(second)),
+            local::find("vypni bluetooth", &tools)
+        );
+        let [reminder, second] = two("připomeň mi zítra v osm mléko a ztlum zvuk").await;
+        assert!(matches!(&reminder, Action::Remind { text, .. } if text == "mléko"));
+        assert_eq!(second, mute());
+    }
+
+    #[tokio::test]
+    async fn unknown_second_command_stops_both() {
+        let (tools, router) = setup("neznamy-druhy-povel");
+        let text = "přidej úkol koupit mléko a vyluxuj obývák";
+        assert_eq!(by_rules(text, &tools), None);
+        let (events, _shown) = mpsc::unbounded_channel();
+        let done = decide(&router, &tools, text, &Talk::default(), &events).await;
+        assert!(done.is_err(), "větu má dostat celou Claude");
+        assert_eq!(tools.tasks.count(), 0);
+    }
+}

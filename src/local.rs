@@ -665,16 +665,23 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if let Some(action) = window::find(text).or_else(|| settings::find(text)) {
         return Some(Local::Do(action));
     }
+    // Pravidla, která berou zbytek věty jako jméno, by druhý povel spolkla.
+    let parts = crate::guard::split(text);
+    let is_chain = parts.as_deref().is_some_and(crate::guard::is_chain);
     // Dřív než kalendář, „zruš připomínku na schůzku“ by jinak vzal on.
-    if crate::guard::split(text).is_none()
+    if parts.is_none()
         && let Some(local) = cancel_reminder(text).or_else(|| cancel_mentioned(text, tools))
     {
         return Some(local);
     }
-    if let Some(local) = agenda::agenda(text, tools, Now::local()) {
+    if !is_chain && let Some(local) = agenda::agenda(text, tools, Now::local()) {
         return Some(local);
     }
-    match reminders::request(text, tools.reminders.last(), Now::local()) {
+    let reminder = match is_chain {
+        true => None,
+        false => reminders::request(text, tools.reminders.last(), Now::local()),
+    };
+    match reminder {
         // „Dej mi vědět za deset minut“ je časovač, jde u něj zjistit, kolik zbývá.
         Some(Request::Set {
             at,
@@ -709,7 +716,10 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         }
         None => {}
     }
-    if let Some(request) = routines::request(text, Now::local()) {
+    // Nová rutina smí mít povelů víc: „každý den v osm ztlum zvuk a otevři Spotify“.
+    if let Some(request) = routines::request(text, Now::local())
+        .filter(|request| !is_chain || matches!(request, routines::Request::Add(_)))
+    {
         return Some(Local::Routine(request));
     }
     if any(&["kolik zbývá", "kolik zbývá času", "kolik zbývá na časovači"]) {
@@ -817,11 +827,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
             Err(e) => format!("Nejde to zjistit: {e:#}"),
         }));
     }
-    if let Some(local) = planning::planning(text) {
+    if !is_chain && let Some(local) = planning::planning(text) {
         return Some(local);
     }
-    // Pravidla, která berou zbytek věty jako jméno, by druhý povel spolkla.
-    let parts = crate::guard::split(text);
     if parts.is_none()
         && let Some(local) = errands(text)
     {
@@ -2788,6 +2796,84 @@ mod tests {
             find(&format!("odškrtni {task}")),
             Some(Local::Do(Action::TaskDone(task.into())))
         );
+    }
+
+    #[test]
+    fn second_command_is_not_a_name() {
+        let (tools, _) = fake_tools("druhy-povel");
+        for text in [
+            "přidej úkol koupit chleba a přidej úkol zavolat mámě",
+            "smaž úkol mléko a zesil",
+            "přidej úkol koupit mléko a otevři Spotify",
+            "přidej do kalendáře zítra v devět poradu a otevři Teams",
+            "přidej návyk číst a ztlum zvuk",
+            "založ projekt Dům a otevři Spotify",
+            "nastav budík na sedm a vypni bluetooth",
+            "začni měřit čas na web a otevři Teams",
+            "zruš schůzku s Petrem a otevři Teams",
+            "připomeň mi zítra v osm mléko a ztlum zvuk",
+            "smaž rutinu s počasím a zesil",
+            // Infinitiv ještě patří k názvu, rozkaz za ním už ne.
+            "přidej úkol koupit mléko a zavolat mámě a ztlum zvuk",
+        ] {
+            assert_eq!(find(text, &tools), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn name_with_an_and_stays_whole() {
+        let (tools, _) = fake_tools("nazev-s-a");
+        for (text, name) in [
+            ("přidej úkol koupit chleba a mléko", "koupit chleba a mléko"),
+            ("přidej úkol zavolat mámě a tátovi", "zavolat mámě a tátovi"),
+            (
+                "přidej úkol koupit chleba a zavolat Petrovi",
+                "koupit chleba a zavolat Petrovi",
+            ),
+            // Podstatná jména, která bez háčků a čárek znějí jako rozkaz.
+            (
+                "přidej úkol koupit barvu a nápis na dveře",
+                "koupit barvu a nápis na dveře",
+            ),
+            (
+                "přidej úkol připravit přihlášku a výběr fotek",
+                "připravit přihlášku a výběr fotek",
+            ),
+            // Název začal rozkazem, další rozkaz tedy patří k němu.
+            (
+                "přidej úkol vypni troubu a zavři okna",
+                "vypni troubu a zavři okna",
+            ),
+        ] {
+            let wanted = Some(Local::Do(Action::AddTask(name.into())));
+            assert_eq!(find(text, &tools), wanted, "{text}");
+        }
+        let project = crate::projects::Ask::New("Dům a zahrada".into());
+        assert_eq!(
+            find("založ projekt Dům a zahrada", &tools),
+            Some(Local::Do(Action::Project(project)))
+        );
+        for (text, what) in [
+            (
+                "připomeň mi zítra v osm vzít klíče a deštník",
+                "vzít klíče a deštník",
+            ),
+            ("připomeň mi zítra v osm, vypni troubu", "vypni troubu"),
+            ("upozorni mě zítra v osm, vypni troubu", "vypni troubu"),
+        ] {
+            assert_eq!(reminder(text, &tools).2, what, "{text}");
+        }
+    }
+
+    /// Rutina smí mít povelů víc, čas platí pro všechny.
+    #[test]
+    fn routine_keeps_all_its_commands() {
+        let (tools, _) = fake_tools("rutina-vic-povelu");
+        let found = find("každý den v osm ztlum zvuk a otevři Spotify", &tools);
+        let Some(Local::Routine(routines::Request::Add(plan))) = found else {
+            panic!("{found:?}");
+        };
+        assert_eq!(plan.sentence, "ztlum zvuk a otevři Spotify");
     }
 
     #[test]

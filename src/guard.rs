@@ -4,7 +4,13 @@
 //! pozná program a předá je Claudovi. Zbytečné předání stojí haléře, špatně
 //! provedený povel vadí víc.
 
-use crate::{english, matcher::normalize};
+use crate::{
+    clock::Now,
+    english,
+    matcher::normalize,
+    when,
+    wording::{self, Verb},
+};
 
 /// Začátky slovesných tvarů, kterými se dávají povely (bez diakritiky, y → i).
 const VERBS: &[&str] = &[
@@ -108,6 +114,18 @@ pub fn acts_now(text: &str) -> bool {
 
 /// Má větu dostat rovnou Claude?
 pub fn is_risky(text: &str) -> bool {
+    let words = normalize(text);
+    // „zesil a přepni na další“
+    let joined = words.iter().enumerate().any(|(i, w)| {
+        matches!(w.as_str(), "a" | "pak" | "potom" | "nasledne")
+            && words[..i].iter().any(|w| is_verb(w))
+            && words[i + 1..].iter().any(|w| is_verb(w))
+    });
+    joined || is_put_off(text)
+}
+
+/// Zápor, odklad nebo podmínka
+fn is_put_off(text: &str) -> bool {
     if english::is_risky(text) {
         return true;
     }
@@ -120,12 +138,6 @@ pub fn is_risky(text: &str) -> bool {
     if checked.iter().any(|w| is_negative(w)) {
         return true;
     }
-    // „zesil a přepni na další“
-    let joined = words.iter().enumerate().any(|(i, w)| {
-        matches!(*w, "a" | "pak" | "potom" | "nasledne")
-            && words[..i].iter().any(|w| is_verb(w))
-            && words[i + 1..].iter().any(|w| is_verb(w))
-    });
     // „za hodinu ztiš zvuk“, „až to dohraje, vypni zvuk“, „za hodinu zamkni počítač“
     let is_told = |w: &str| is_verb(w) || is_order(w);
     let after_a_while = words
@@ -142,7 +154,7 @@ pub fn is_risky(text: &str) -> bool {
         "az" => !is_page_end(&bare[i + 1..]),
         w => matches!(w, "kdiz" | "jestli" | "pokud"),
     });
-    joined || delayed || (conditional && words.iter().any(|w| is_told(w)))
+    delayed || (conditional && words.iter().any(|w| is_told(w)))
 }
 
 /// Celé tvary rozkazu, před kterými se věta dělí. Začátky slov jako [`VERBS`] by chytily
@@ -294,6 +306,99 @@ fn is_verbless_next(rest: &str) -> bool {
     }
 }
 
+/// Je slovo, jak zaznělo, rozkaz? Na rozdíl od [`is_order`] i takový, který Luna neumí
+/// („vyluxuj“), a ne podstatné jméno, které tak vypadá jen bez háčků a čárek („výběr“).
+fn is_imperative(said: &str) -> bool {
+    const NOUNS: &[&str] = &["výběr", "nápis", "zápis", "hod", "posun", "přesun"];
+    let lower = said.to_lowercase();
+    let lower = lower.trim_matches(|c: char| !c.is_alphanumeric());
+    let word = normalize(said).concat();
+    // „Můj“ a „hnůj“ rozkaz nejsou.
+    if NOUNS.contains(&lower) || lower.ends_with("ůj") || word == "napsat" {
+        return false;
+    }
+    let ends = |end: &str| word.strip_suffix("te").unwrap_or(&word).ends_with(end);
+    is_order(&word)
+        || is_form_of(WRITING, &word)
+        || is_form_of(&["posli", "rekni"], &word)
+        || ends("uj") && !["muj", "tvuj", "svuj"].contains(&word.as_str())
+        || ends("ej") && is_verb(&word)
+}
+
+/// Část věty, která něco zakládá, mění nebo ruší. Všechno za slovesem si bere jako název,
+/// dokud nezazní další rozkaz.
+struct Item {
+    /// Připomínka: „připomeň mi v osm, vypni troubu“. Za čárkou je teprve její text.
+    reminds: bool,
+    /// Název sám začal rozkazem, další rozkaz tedy patří k němu: „úkol vypni troubu a zavři okna“.
+    has_order: bool,
+}
+
+fn item(part: &str) -> Option<Item> {
+    const VERBS: &[&str] = &["pridat", "naplanuj", "odloz"];
+    let reminding = |w: &str| {
+        ["pripomen", "upozorn", "vzbud", "probud"]
+            .iter()
+            .any(|s| w.starts_with(s))
+    };
+    let measuring = |w: &str| is_form_of(&["zacni", "mer"], w);
+    let words = crate::local::command_words(part);
+    // „Zítra v osm mi připomeň…“ má před slovesem čas.
+    let at = match wording::verb_of(&words) {
+        Some(_) => 0,
+        None => words.iter().position(|w| {
+            is_verb(w)
+                || is_order(w)
+                || is_form_of(WRITING, w)
+                || is_form_of(VERBS, w)
+                || reminding(w)
+                || measuring(w)
+        })?,
+    };
+    let (verb, rest) = words[at..].split_first()?;
+    let has = |word: &str| rest.iter().any(|w| w == word);
+    let is_kind = |w: &String| wording::kind_of(w).is_some() || w.starts_with("kalendar");
+    let reminds = reminding(verb) || is_form_of(&["dej"], verb) && has("vedet");
+    let is_item = if reminds {
+        when::find(part, Now::local(), false).0 != when::Found::Nothing
+    } else if measuring(verb) {
+        has("merit") || has("cas")
+    } else if is_form_of(
+        &["napis", "vepis", "zapis", "poznamenej", "zaznamenej"],
+        verb,
+    ) {
+        // Dál ve větě je druh věci součást textu: „zapiš si, že mám schůzku“.
+        let small = |w: &&String| {
+            matches!(
+                w.as_str(),
+                "si" | "do" | "na" | "k" | "novou" | "novi" | "nove"
+            )
+        };
+        rest.iter().find(|w| !small(w)).is_some_and(is_kind)
+    } else {
+        let verb = wording::verb_of(&words[at..]);
+        (matches!(verb, Some(Verb::Add | Verb::Remove)) || is_form_of(VERBS, &words[at]))
+            && rest.iter().any(is_kind)
+    };
+    is_item.then(|| Item {
+        reminds,
+        has_order: part
+            .split_whitespace()
+            .skip_while(|w| normalize(w).concat() != *verb)
+            .skip(1)
+            .any(is_imperative),
+    })
+}
+
+/// Jsou to opravdu samostatné povely, a ne název s „a“? Každá další část začíná rozkazem,
+/// „zavolat Petrovi“ patří k úkolu před ní.
+pub fn is_chain(parts: &[String]) -> bool {
+    let is_told = |part: &String| {
+        part.split_whitespace().next().is_some_and(is_imperative) || is_verbless_next(part)
+    };
+    parts.len() > 1 && parts[1..].iter().all(is_told)
+}
+
 /// „Zesil a přepni na další“ rozdělí na jednotlivé povely, může jich být i víc, než kolik
 /// jich Luna naráz udělá. Když si jistý není, vrátí `None`.
 pub fn split(text: &str) -> Option<Vec<String>> {
@@ -315,6 +420,10 @@ pub fn split(text: &str) -> Option<Vec<String>> {
         let joint = is(at, |w| {
             matches!(w, "a" | "pak" | "potom" | "nasledne" | "and")
         });
+        if !joint && !words[at - 1].ends_with(',') {
+            at += 1;
+            continue;
+        }
         let then = joint && is(at + 1, is_then);
         let next = at + usize::from(joint) + usize::from(then);
         let pronoun =
@@ -325,24 +434,28 @@ pub fn split(text: &str) -> Option<Vec<String>> {
                 .get(next..)
                 .is_some_and(|w| is_verbless_next(&w.join(" ")));
         let before = &plain[start..at];
-        let begins = match before.iter().any(|w| is_verb(w)) {
-            true => order || (joint && (then || is(next, is_verb))),
-            // „Odškrtni koupit chleba a zavolat Petrovi“ je jeden úkol.
-            false => {
-                order
-                    && (before.iter().any(|w| is_order(w))
-                        || is_verbless(&words[start..at].join(" ")))
+        let part = words[start..at].join(" ");
+        let item = item(&part);
+        let begins = match &item {
+            Some(item) => {
+                let told = words.get(next + usize::from(pronoun));
+                (joint || !item.reminds)
+                    && !item.has_order
+                    && told.is_some_and(|w| is_imperative(w))
             }
+            None if before.iter().any(|w| is_verb(w)) => {
+                order || (joint && (then || is(next, is_verb)))
+            }
+            // „Odškrtni koupit chleba a zavolat Petrovi“ je jeden úkol.
+            None => order && (before.iter().any(|w| is_order(w)) || is_verbless(&part)),
         };
         // „Zavři Word a ulož to“ říká, co s neuloženou prací.
-        let saves = is(next + usize::from(pronoun), |w| is_form_of(&["uloz"], w))
-            && closes(&words[start..at].join(" "));
-        if !begins || saves || !(joint || words[at - 1].ends_with(',')) {
+        let saves = is(next + usize::from(pronoun), |w| is_form_of(&["uloz"], w)) && closes(&part);
+        if !begins || saves {
             at += 1;
             continue;
         }
-        let part = words[start..at].join(" ");
-        if is_writing(&part) {
+        if item.is_none() && is_writing(&part) {
             break;
         }
         parts.push(part);
@@ -364,7 +477,12 @@ pub fn split(text: &str) -> Option<Vec<String>> {
         part.truncate(part.trim_end_matches(',').len());
     }
     // Odklad nebo podmínka v kterékoli části už je na Clauda.
-    (!parts.iter().any(|p| is_risky(p) || p.is_empty())).then_some(parts)
+    let is_unclear = |p: &String| match item(p) {
+        // „Koupit mléko a zavolat mámě“ je název, ne dva povely.
+        Some(_) => is_put_off(p),
+        None => is_risky(p),
+    };
+    (!parts.iter().any(|p| p.is_empty() || is_unclear(p))).then_some(parts)
 }
 
 /// „Ne, zavři poslední dvě záložky“ → „zavři poslední dvě záložky“. Odmítá se to předchozí,
@@ -808,6 +926,60 @@ mod tests {
         ] {
             assert_eq!(split(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn item_leaves_the_second_command() {
+        for (text, wanted) in [
+            (
+                "připomeň mi zítra v osm mléko a ztlum zvuk",
+                &["připomeň mi zítra v osm mléko", "ztlum zvuk"][..],
+            ),
+            (
+                "Luno, začni měřit čas na web a otevři Teams",
+                &["Luno, začni měřit čas na web", "otevři Teams"],
+            ),
+            (
+                "napiš do poznámek koupit mléko a otevři Spotify",
+                &["napiš do poznámek koupit mléko", "otevři Spotify"],
+            ),
+            (
+                "přidej úkol koupit mléko a zavolat mámě a ztlum zvuk",
+                &["přidej úkol koupit mléko a zavolat mámě", "ztlum zvuk"],
+            ),
+            (
+                "přidej úkol koupit mléko a napiš Petrovi",
+                &["přidej úkol koupit mléko", "napiš Petrovi"],
+            ),
+            (
+                "přidej úkol koupit mléko a vyluxuj obývák",
+                &["přidej úkol koupit mléko", "vyluxuj obývák"],
+            ),
+        ] {
+            let parts = split(text).unwrap_or_default();
+            assert_eq!(parts, wanted, "{text}");
+            assert!(is_chain(&parts), "{text}");
+        }
+        for text in [
+            // Bez času se teprve zeptá kdy.
+            "připomeň mi koupit mléko a ztlum zvuk",
+            // Druh věci je až v textu, který se má napsat.
+            "napiš sem že úkol je hotový a vypni zvuk",
+            "zapiš si, že mám v pátek schůzku a zavolej Petrovi",
+            "přidej úkol umýt můj a tvůj hrnek",
+            "přidej úkol koupit hlínu a hnůj",
+            "přidej úkol upravit kontrast a jas na 40 procent",
+        ] {
+            assert_eq!(split(text), None, "{text}");
+        }
+        let parts = |parts: &[&str]| parts.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert!(!is_chain(&parts(&["ztlum zvuk"])));
+        assert!(!is_chain(&parts(&["zesil", "zavolat Petrovi"])));
+        assert!(!is_chain(&parts(&[
+            "zesil",
+            "ztlum zvuk",
+            "zavolat Petrovi"
+        ])));
     }
 
     /// Pravidla pro zvuk a jas by jinak druhý povel spolkla.

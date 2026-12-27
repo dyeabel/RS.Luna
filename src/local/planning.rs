@@ -5,6 +5,7 @@ use crate::{
     habits, projects,
     tasks::{self, Category, Filter},
     tracking::{self, Range},
+    wording,
 };
 
 /// Věta po slovech: jak zazněla a jak se porovnává. Vycpávka na začátku je pryč.
@@ -35,6 +36,19 @@ impl<'a> Words<'a> {
         {
             raw.pop();
             plain.pop();
+        }
+        Self { raw, plain }
+    }
+
+    /// „Odlož opakovaný úkol účetní“ → „odlož úkol účetní“
+    fn without_repeating(&self) -> Self {
+        let (mut raw, mut plain) = (self.raw.clone(), self.plain.clone());
+        if let Some(at) = (0..2).find(|i| wording::is_repeating(self.at(*i))) {
+            let to = at + 1 + usize::from(self.is(at + 1, &["se"]));
+            if self.at(to).starts_with("ukol") {
+                raw.drain(at..to);
+                plain.drain(at..to);
+            }
         }
         Self { raw, plain }
     }
@@ -96,6 +110,15 @@ pub(super) fn planning(text: &str) -> Option<Local> {
         .or_else(|| project(&w))
         .or_else(|| time(&w))
         .or_else(|| task(&w))?;
+    // „Na web a na faktury“, ale „Dům a zahrada“ je jeden název.
+    if let Action::Time(tracking::Ask::Start(what)) = &action
+        && let [_, others @ ..] = &wording::split_names(what)[..]
+        && others.iter().any(|w| w.starts_with("na "))
+    {
+        return Some(Local::Say(
+            "Měřit umím jen jednu věc najednou. Kterou?".into(),
+        ));
+    }
     // „Nepřidávej úkol“; název „nezapomenout na…“ ale vadit nesmí.
     let refuses = w
         .plain
@@ -104,13 +127,28 @@ pub(super) fn planning(text: &str) -> Option<Local> {
     (!refuses).then_some(Local::Do(action))
 }
 
+/// Změna nebo smazání úkolu, který věta jmenuje hned za slovesem.
+pub(super) fn change(text: &str) -> Option<Local> {
+    let w = Words::new(text);
+    if w.plain.len() > 40 {
+        return None;
+    }
+    change_task(&w).map(Local::Do)
+}
+
 fn task(w: &Words) -> Option<Action> {
     if w.is(0, ADD) {
         let mut at = w.skip(1, &["si", "me", "novi", "mezi", "do", "mi", "jeste"]);
         // „Přidej důležitý pracovní úkol …“
         let mut extra = String::new();
+        let mut repeats = false;
         while !w.is(at, TASK) {
             let word = w.at(at);
+            if wording::is_repeating(word) {
+                repeats = true;
+                at += 1 + usize::from(w.is(at + 1, &["se"]));
+                continue;
+            }
             if let Some(c) = Category::named(word) {
                 extra += &format!(", kategorie {}", c.name());
             } else if ["dulezit", "urgentn", "nalehav"]
@@ -124,8 +162,21 @@ fn task(w: &Words) -> Option<Action> {
             at += 1;
         }
         let text = w.rest(at + 1)?;
+        let now = Now::local();
+        // „Dej mi úkoly na zítra“ chce výpis. „Pravidelný úkol“, u kterého nezaznělo, jak
+        // často, by se zapsal jako jednorázový.
+        if tasks::Said::default().property(&text, now)
+            || repeats && tasks::read(&text, now).every.is_none()
+        {
+            return None;
+        }
         return Some(Action::AddTask(text + &extra));
     }
+    change_task(w).or_else(|| list_tasks(w))
+}
+
+fn change_task(w: &Words) -> Option<Action> {
+    let w = &w.without_repeating();
     // „Připoj k úkolu účetní soubor faktura“, „přilož fakturu k úkolu účetní“
     if w.is(0, &["pripoj", "priloz", "pripni"]) {
         let at = w.find(1, &["ukolu"])?;
@@ -175,6 +226,10 @@ fn task(w: &Words) -> Option<Action> {
     // „Odlož úkol účetní na pátek“
     if w.is(0, &["odloz", "presun", "posun"]) && w.is(1, &["ukol"]) {
         let said = tasks::read(&w.rest(2)?, Now::local());
+        // Úkol hodinu nemá, s ní se bude připomínat.
+        if said.hour.is_some() {
+            return None;
+        }
         let day = Now::from_stamp(said.due? * crate::clock::DAY);
         return Some(Action::EditTask {
             task: said.text,
@@ -203,6 +258,10 @@ fn task(w: &Words) -> Option<Action> {
             change: change.into(),
         });
     }
+    None
+}
+
+fn list_tasks(w: &Words) -> Option<Action> {
     let asks = w.is(
         0,
         &[
@@ -273,44 +332,46 @@ fn habit(w: &Words) -> Option<Action> {
 fn project(w: &Words) -> Option<Action> {
     let at = w.find(0, &["projekt", "projekti", "projektech", "projektu"])?;
     let name = || w.rest(at + 1);
-    let ask =
-        if w.is(0, &["zaloz", "vitvor", "pridej", "novi"]) && at <= 2 && w.is(at, &["projekt"]) {
-            projects::Ask::New(name()?)
-        } else if w.is(0, &["dokonci", "uzavri", "ukonci"]) && at == 1 {
-            projects::Ask::Finish(name()?)
-        } else if w.is(0, &["projekt"]) && w.is(w.plain.len() - 1, &["hotovi", "dokonceni"]) {
-            let end = w.plain.len() - 1;
-            projects::Ask::Finish(w.text(1, w.find(1, &["je"]).unwrap_or(end))?)
-        } else if w.is(0, &["jak", "stav", "ukaz"]) && at + 1 < w.plain.len() {
-            // „Jak je na tom projekt Luna“, „jak pokračuje projekt Luna“
-            let known = [
-                "je",
-                "na",
-                "tom",
-                "to",
-                "s",
-                "pokracuje",
-                "vipada",
-                "mi",
-                "se",
-                "dari",
-            ];
-            if (1..at).any(|i| !w.is(i, &known)) {
-                return None;
-            }
-            projects::Ask::Status(name()?)
-        } else if w.is(
-            0,
-            &[
-                "jake", "ukaz", "precti", "moje", "projekti", "seznam", "prehled", "co",
-            ],
-        ) && at + 1 == w.plain.len()
-            && at <= 3
-        {
-            projects::Ask::List
-        } else {
+    let ask = if w.is(0, &["zaloz", "vitvor", "pridej", "novi"])
+        && at <= 2
+        && w.is(at, &["projekt", "projekti"])
+    {
+        projects::Ask::New(name()?)
+    } else if w.is(0, &["dokonci", "uzavri", "ukonci"]) && at == 1 {
+        projects::Ask::Finish(name()?)
+    } else if w.is(0, &["projekt"]) && w.is(w.plain.len() - 1, &["hotovi", "dokonceni"]) {
+        let end = w.plain.len() - 1;
+        projects::Ask::Finish(w.text(1, w.find(1, &["je"]).unwrap_or(end))?)
+    } else if w.is(0, &["jak", "stav", "ukaz"]) && at + 1 < w.plain.len() {
+        // „Jak je na tom projekt Luna“, „jak pokračuje projekt Luna“
+        let known = [
+            "je",
+            "na",
+            "tom",
+            "to",
+            "s",
+            "pokracuje",
+            "vipada",
+            "mi",
+            "se",
+            "dari",
+        ];
+        if (1..at).any(|i| !w.is(i, &known)) {
             return None;
-        };
+        }
+        projects::Ask::Status(name()?)
+    } else if w.is(
+        0,
+        &[
+            "jake", "ukaz", "precti", "moje", "projekti", "seznam", "prehled", "co",
+        ],
+    ) && at + 1 == w.plain.len()
+        && at <= 3
+    {
+        projects::Ask::List
+    } else {
+        return None;
+    };
     Some(Action::Project(ask))
 }
 

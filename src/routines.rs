@@ -17,6 +17,7 @@ use crate::{
     matcher::{is_negated, normalize, word_similarity},
     undo::Change,
     when::{self, Found, Repeat, When},
+    wording::{self, Kind},
 };
 
 const TABLE: &str = "rutiny";
@@ -193,7 +194,18 @@ pub enum Request {
 
 /// Pozná rutinu i povely o rutinách.
 pub fn request(text: &str, now: Now) -> Option<Request> {
-    manage(text).or_else(|| plan(text, now))
+    match wording::creating(text) {
+        // „Přidej rutinu každý den v osm řekni počasí“ není výpis rutin.
+        Some(new) if new.kind == Kind::Routine => {
+            let words: Vec<&str> = text.split_whitespace().skip(new.kind_at + 1).collect();
+            let sentence = words.join(" ");
+            let sentence = sentence.trim_end_matches(['.', '!', ' ']);
+            plan(&format!("{sentence} {}", new.lead.join(" ")), now)
+        }
+        // „Každé pondělí přidej úkol…“ zakládá úkol, ne rutinu.
+        Some(_) => None,
+        None => manage(text).or_else(|| plan(text, now)),
+    }
 }
 
 /// „Jaké mám rutiny“, „zruš rutinu s počasím“, „zruš všechny rutiny“

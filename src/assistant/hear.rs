@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::*;
 use crate::{
     numbers::{self, End},
-    tools::{Guess, NUMBERS_FOR, Place, Screen, Told},
+    tools::{Guess, NUMBERS_FOR, Offer, Place, Screen, Told},
 };
 
 /// Co se z odpovědi s kódem uživatele dozví běžný model.
@@ -110,7 +110,9 @@ impl Assistant {
             None => self.corrected(text),
         };
         let text = corrected.as_deref().unwrap_or(text);
+        // Dokončená věta je nový povel, i kdyby v ní bylo „ne“. Otázku zahodí [`make_way`].
         if corrected.is_none()
+            && completed.is_none()
             && let Some(answer) = self.waiting.take()
         {
             let yes = is_consent(text) || is_repeated(text, &self.pending);
@@ -204,7 +206,7 @@ impl Assistant {
         let follows = learned::refers_back(text) && self.router.is_enabled();
         let fresh = !self.history.is_empty() && self.last_exchange.elapsed() < FORGET_HISTORY;
         let (local, fallback) = match local {
-            Some(Local::AskWhen { .. }) if follows && fresh => (None, local),
+            Some(Local::AskWhen { .. } | Local::Offer { .. }) if follows && fresh => (None, local),
             local => (local, None),
         };
         self.tools.notice_app(text);
@@ -577,6 +579,10 @@ impl Assistant {
                 self.announce_as(&said, note);
             }
             Local::AskWhen { question, sentence } => self.ask_when(question, sentence),
+            Local::Offer { said, offer } => {
+                self.finish(&said);
+                self.offer(offer);
+            }
             Local::Teach { .. } if self.store.is_anonymous() => self.finish(NOT_SAVED),
             Local::Teach { phrase, actions } => {
                 let named = format!("„{phrase}“");
@@ -604,6 +610,36 @@ impl Assistant {
         // Podle otazníku se poslouchá i po domluvení.
         self.said = question.into();
         self.finish(question);
+    }
+
+    /// Zeptá se, jestli má udělat i něco navíc. Bez „ano“ se nestane nic.
+    pub(super) fn offer(&mut self, offer: Offer) {
+        let Offer {
+            question,
+            yes,
+            unfinished,
+        } = offer;
+        self.unfinished = unfinished.map(|sentence| (sentence, Instant::now()));
+        self.said.clear();
+        let (events, answers) = mpsc::unbounded_channel();
+        self.answers = answers;
+        self.turn = Some(tokio::spawn(async move {
+            let (answer, reply) = oneshot::channel();
+            let _ = events.send(Event::Confirm {
+                shown: question.clone(),
+                note: question.clone(),
+                question,
+                detail: None,
+                firm: false,
+                // Příště se nabídne zas.
+                about: Vec::new(),
+                answer,
+            });
+            if tokio::time::timeout(CONFIRM_TIMEOUT, reply).await == Ok(Ok(true)) {
+                let _ = events.send(Event::Local(Local::All(yes)));
+            }
+            Ok(())
+        }));
     }
 
     /// „Týdenní souhrn“: čísla spočítá program, témata shrne místní model.
@@ -694,6 +730,7 @@ impl Assistant {
     /// `guesses`: jména, která už uživatel vybral, a u které akce.
     pub(super) fn act_on(&mut self, actions: Vec<Action>, guesses: Vec<(usize, Guess)>) {
         let lesson = self.correcting.take();
+        self.tools.forget_offer();
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
         self.said.clear();
@@ -888,7 +925,13 @@ impl Assistant {
             None if done.private => {
                 self.announce_as(&done.said, "(pracovala jsem v okně uživatele)".into());
             }
-            None => self.announce(&done.said),
+            None => {
+                self.announce(&done.said);
+                let offer = self.tools.offer.lock().unwrap().take();
+                if let Some(offer) = offer {
+                    self.offer(offer);
+                }
+            }
             Some(problem) => {
                 self.fail(&problem);
                 match done.told {

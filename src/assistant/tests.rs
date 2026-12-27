@@ -4221,3 +4221,137 @@ async fn sound_output_and_another_command() {
     }
     s.end().await;
 }
+
+const OFFER: &str = "Mám vás na to v 8:00 i upozornit?";
+
+fn reminders_told(s: &Setup) -> Vec<String> {
+    let all = s.tools.reminders.all();
+    all.iter().map(|r| format!("{r:?}")).collect()
+}
+
+#[tokio::test]
+async fn task_with_an_hour_offers_a_reminder() {
+    let s = start("nabidka-pripominky");
+    s.say("přidej úkol vynést koš každé pondělí v osm");
+    s.wait_for_state_text(State::Confirm, OFFER).await;
+    assert_eq!(tasks_of(&s), ["vynést koš"]);
+    assert!(reminders_told(&s).is_empty());
+    s.say("ano");
+    s.wait_for_text("každé pondělí v 8:00: vynést koš").await;
+    assert_eq!(reminders_told(&s).len(), 1);
+    s.say("vrať to");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(reminders_told(&s).is_empty());
+    assert_eq!(tasks_of(&s), ["vynést koš"]);
+
+    // Připomínka každý měsíc nejde, stejný úkol se nepřidal: není co nabízet.
+    for (text, answer) in [
+        ("přidej úkol zaplatit nájem každý měsíc v osm", "nájem"),
+        ("přidej úkol vynést koš každé pondělí v osm", "už máte"),
+        ("přidej úkol zavolat v osm", "zavolat v osm"),
+    ] {
+        s.say(text);
+        s.wait_for_text(answer).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(s.hud.state(), State::Done, "{text}");
+    }
+    assert!(s.api.requests().is_empty());
+
+    let (line, mut events) = fake_phone("a");
+    s.phone(
+        &line,
+        Order::Text("přidej úkol zalít kytky zítra v osm".into()),
+    );
+    assert_eq!(told(&mut events, "otazka").await["text"], OFFER);
+    s.phone(&line, Order::Text("ano".into()));
+    told(&mut events, "jarvis").await;
+    assert_eq!(reminders_told(&s).len(), 1);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn offer_without_answer_changes_nothing() {
+    let s = start("nabidka-bez-odpovedi");
+    let mut count = 0;
+    for reply in ["ne", "vypni zvuk", ""] {
+        count += 1;
+        s.say(&format!("přidej úkol číslo {count} zítra v osm"));
+        s.wait_for_state_text(State::Confirm, OFFER).await;
+        match reply {
+            "" => {
+                tokio::time::pause();
+                tokio::time::advance(Duration::from_secs(31)).await;
+                tokio::time::resume();
+            }
+            _ => s.say(reply),
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_ne!(s.hud.state(), State::Confirm, "{reply}");
+        // Pozdní „ano“ už nic nepřidá.
+        s.api.push_message_stream(BetaMessage::mock("Prosím?"));
+        s.say("ano");
+        s.wait_for_text("Prosím?").await;
+        assert_eq!(tasks_of(&s).len(), count, "{reply}");
+        assert!(reminders_told(&s).is_empty(), "{reply}");
+    }
+    s.end().await;
+}
+
+#[tokio::test]
+async fn offer_belongs_to_the_local_command() {
+    let s = start("nabidka-cizi");
+    for (i, who) in ["akce Clauda", "Claude Desktop", "krok plánu"]
+        .iter()
+        .enumerate()
+    {
+        let add = Action::AddTask(format!("úkol {i} zítra v osm"));
+        s.tools.run_for(who, &add).unwrap();
+        assert!(s.tools.offer.lock().unwrap().is_none(), "{who}");
+        s.say("vypni zvuk");
+        s.wait_for_text("Zvuk je vypnutý").await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(s.hud.state(), State::Done, "{who}");
+    }
+    // Ani nabídka, kterou si nikdo nevyzvedl, nepatří k další větě.
+    let add = Action::AddTask("umýt auto zítra v osm".into());
+    s.tools.run(&add).unwrap();
+    assert!(s.tools.offer.lock().unwrap().is_some());
+    s.say("vypni zvuk");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.hud.state(), State::Done);
+    assert!(s.tools.offer.lock().unwrap().is_none());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn unsupported_repeat_offers_a_task() {
+    const SAID: &str = "Tohle opakování u připomínek neumím, jen každý den, ve všední dny \
+                        nebo v určené dny v týdnu.";
+    const QUESTION: &str = "Mám z toho udělat opakovaný úkol? Nebo řekněte, kdy se mám ozvat.";
+    for (reply, tasks, reminders) in [("ano", 1, 0), ("zítra v osm", 0, 1), ("ne", 0, 0)] {
+        let s = start("opakovani-jako-ukol");
+        s.say("připomeň mi každý měsíc zaplatit nájem");
+        s.wait_for_state_text(State::Confirm, QUESTION).await;
+        assert!(is_told(&s, SAID) && !is_told(&s, "Kdy se mám ozvat?"));
+        s.say(reply);
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(tasks_of(&s).len(), tasks, "{reply}");
+        assert_eq!(reminders_told(&s).len(), reminders, "{reply}");
+        if reply == "ano" {
+            assert!(is_told(&s, "Opakovaný úkol: zaplatit nájem"));
+        }
+        if reminders == 1 {
+            assert!(is_told(&s, "zítra v 8:00: zaplatit nájem"));
+        }
+        assert!(s.api.requests().is_empty(), "{reply}");
+        s.end().await;
+    }
+    // „Nezapomenout“ v textu připomínky není odmítnutí.
+    let s = start("opakovani-nezapomenout");
+    s.say("připomeň mi každý měsíc že ne vždy platí sleva");
+    s.wait_for_state_text(State::Confirm, QUESTION).await;
+    s.say("zítra v osm");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(reminders_told(&s).len(), 1);
+    s.end().await;
+}

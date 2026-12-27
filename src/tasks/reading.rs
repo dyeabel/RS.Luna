@@ -273,6 +273,8 @@ pub struct Said {
     /// Den od roku 1970.
     pub due: Option<i64>,
     pub every: Option<Every>,
+    /// Hodina, která zazněla spolu se dnem nebo opakováním. V názvu už není.
+    pub hour: Option<(u8, u8)>,
     /// Zazněl konkrétní den, ne jen „každý měsíc“.
     pub dated: bool,
     pub project: Option<String>,
@@ -536,6 +538,37 @@ fn time(segment: &str, before: &str, now: Now) -> Option<Time> {
     date_of(segment, now).map(Time::Day)
 }
 
+/// Hodina, které patří všechna slova: „v osm“, „ráno v půl osmé“.
+fn clock(words: &str, now: Now) -> Option<(u8, u8)> {
+    let said = when::details(words, now, false);
+    if said.clock.is_none() || !said.rest.is_empty() || said.day.is_some() {
+        return None;
+    }
+    // Se dnem je „ve dvě“ odpoledne, bez něj by rozhodla nejbližší taková hodina.
+    match when::find(&format!("zítra {words}"), now, false).0 {
+        Found::At(w) if w.repeat == when::Repeat::Jednou => {
+            let at = Now::from_stamp(w.at);
+            Some((at.hour as u8, at.minute as u8))
+        }
+        _ => None,
+    }
+}
+
+/// Den nebo opakování i s hodinou: „každé pondělí v osm“, „zítra v osm“.
+fn time_with_clock(segment: &str, before: &str, now: Now) -> Option<(Time, (u8, u8))> {
+    let words: Vec<&str> = segment.split_whitespace().collect();
+    // Hodina stojí před dnem, nebo za ním.
+    (1..words.len()).find_map(|cut| {
+        let (first, second) = (words[..cut].join(" "), words[cut..].join(" "));
+        let day_first = || Some((time(&first, before, now)?, clock(&second, now)?));
+        let clock_first = || {
+            let hour = clock(&first, now)?;
+            Some((time(&second, words[cut - 1], now)?, hour))
+        };
+        day_first().or_else(clock_first)
+    })
+}
+
 impl Said {
     fn set_time(&mut self, time: Time) {
         match time {
@@ -573,19 +606,37 @@ impl Said {
         true
     }
 
+    /// Vezme si termín nebo opakování i s hodinou. Samotnou hodinu jen k tomu, co už zaznělo,
+    /// jinak zůstane v názvu: „zavolat v osm“.
+    fn take_time(&mut self, segment: &str, before: &str, now: Now) -> bool {
+        if let Some(t) = time(segment, before, now) {
+            self.set_time(t);
+        } else if let Some((t, hour)) = time_with_clock(segment, before, now) {
+            self.set_time(t);
+            self.hour = Some(hour);
+        } else if (self.dated || self.every.is_some())
+            && self.hour.is_none()
+            && let Some(hour) = clock(segment, now)
+        {
+            self.hour = Some(hour);
+        } else {
+            return false;
+        }
+        true
+    }
+
     /// Termín, opakování a projekt na začátku nebo na konci věty.
     fn strip_ends(&mut self, now: Now) {
         for _ in 0..4 {
             let raw: Vec<String> = self.text.split_whitespace().map(String::from).collect();
-            let most = raw.len().saturating_sub(1).min(6);
+            let most = raw.len().saturating_sub(1).min(8);
             let mut found = None;
             for len in (1..=most).rev() {
                 let cut = raw.len() - len;
                 let tail = raw[cut..].join(" ");
                 // Den bez předložky bývá jméno: „přečíst knihu Pátek“.
                 let bare = len == 1 && is_weekday(&normalize(&tail).concat());
-                if !bare && let Some(t) = time(&tail, &raw[cut - 1], now) {
-                    self.set_time(t);
+                if !bare && self.take_time(&tail, &raw[cut - 1], now) {
                     found = Some(raw[..cut].join(" "));
                     break;
                 }
@@ -601,8 +652,7 @@ impl Said {
                     break;
                 }
                 let head = raw[..len].join(" ");
-                if let Some(t) = time(&head, "", now) {
-                    self.set_time(t);
+                if self.take_time(&head, "", now) {
                     found = Some(raw[len..].join(" "));
                     break;
                 }
@@ -623,7 +673,7 @@ pub fn read(text: &str, now: Now) -> Said {
     for (i, segment) in text.split(", ").enumerate() {
         // „Koupit víno, červené“ o prioritě nemluví.
         let detail = is_bare_color(segment);
-        if i == 0 || detail || !said.property(segment, now) {
+        if i == 0 || detail || !(said.property(segment, now) || said.take_time(segment, "", now)) {
             kept.push(segment.trim());
         }
     }

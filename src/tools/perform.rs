@@ -6,7 +6,7 @@ use crate::{
     hands::Hands,
     recollect,
     reminders::Reminder,
-    tasks::{Filter, Hit},
+    tasks::{Every, Filter, Hit, Unit},
     windows_settings::{self, Form, Level},
 };
 
@@ -54,6 +54,7 @@ impl Tools {
             self.undo.begin();
         }
         let before = self.before(action);
+        let tasks = self.tasks.count();
         let result = if action.takes_control() {
             self.touching(|| self.perform(action))
         } else {
@@ -62,6 +63,13 @@ impl Tools {
         // Vrácení se nezapisuje, jinak by se dalším „vrať to“ jen provedlo znovu.
         if result.is_ok() && *action != Action::Undo {
             self.noticed(before);
+        }
+        // Cizímu volajícímu by na otázku neměl kdo odpovědět.
+        if let Action::AddTask(text) = action
+            && who == "akce"
+            && self.tasks.count() > tasks
+        {
+            self.offer_reminder(text, Now::local());
         }
         if anonymous {
             return result;
@@ -110,6 +118,55 @@ impl Tools {
                 .record(who, &format!("Nepovedlo se {action:?}: {e:#}")),
         }
         result
+    }
+
+    /// K právě přidanému úkolu, u kterého zazněla hodina, nabídne připomínku.
+    fn offer_reminder(&self, text: &str, now: Now) {
+        let said = crate::tasks::read(text, now);
+        let (Some((hour, minute)), Some(due), Some(task)) =
+            (said.hour, said.due, self.tasks.all().pop())
+        else {
+            return;
+        };
+        let repeat = match said.every {
+            None => Repeat::Jednou,
+            Some(Every { po: 1, jednotka }) => match jednotka {
+                Unit::Den => Repeat::Denne,
+                Unit::Pracovni => Repeat::Pracovni,
+                Unit::Tyden => Repeat::Tydne,
+                Unit::Mesic | Unit::Rok => return,
+            },
+            Some(_) => return,
+        };
+        let mut at = due * DAY + i64::from(hour) * 3600 + i64::from(minute) * 60;
+        while at <= now.stamp() {
+            if repeat == Repeat::Jednou {
+                return;
+            }
+            at = crate::when::next(at, repeat);
+        }
+        let remind = Action::Remind {
+            at,
+            text: task.title(),
+            repeat,
+            home: false,
+        };
+        let mut offer = self.offer.lock().unwrap();
+        // Víc úkolů z jedné věty má jednu otázku.
+        if let Some(offer) = offer.as_mut() {
+            offer.yes.push(remind);
+            offer.question = "Mám vás na to i upozornit?".into();
+            return;
+        }
+        let v = match hour {
+            2..=4 | 12..=14 | 20..=23 => "ve",
+            _ => "v",
+        };
+        *offer = Some(Offer {
+            question: format!("Mám vás na to {v} {hour}:{minute:02} i upozornit?"),
+            yes: vec![remind],
+            unfinished: None,
+        });
     }
 
     pub(super) fn today(&self, now: Now) -> String {

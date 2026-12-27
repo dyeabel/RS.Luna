@@ -9,7 +9,7 @@ use crate::{
     reminders::{covers, day_named, position},
     tasks,
     week::count,
-    when::{Part, Repeat},
+    when::{self, Part, Repeat},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +136,165 @@ impl Kind {
 pub fn is_repeating(word: &str) -> bool {
     let stems = ["pravideln", "opakovan", "opakujic"];
     stems.iter().any(|stem| word.starts_with(stem))
+}
+
+/// Věta, která něco zakládá, po částech. Místa jsou pořadí slov ve větě.
+pub(crate) struct Creating {
+    pub verb: usize,
+    pub kind_at: usize,
+    pub kind: Kind,
+    /// Víc položek: „úkoly“, ale ne „do úkolů“.
+    pub many: bool,
+    /// Zná Luna všechna slova mezi slovesem a druhem? „Přidej mléko do úkolů“ ne.
+    pub is_clear: bool,
+    /// Čas před slovesem: „každé pondělí přidej úkol…“
+    pub lead: Vec<String>,
+}
+
+/// Jaký druh věta zakládá a jestli víc položek.
+pub fn creates(text: &str) -> Option<(Kind, bool)> {
+    creating(text).map(|c| (c.kind, c.many))
+}
+
+pub(crate) fn creating(text: &str) -> Option<Creating> {
+    // „Termín úkolu“ a „nastav úkolu termín“ úkol nezakládají, „do úkolu“ ano.
+    const OTHER_CASE: &[&str] = &[
+        "ukolu", "naviku", "projektu", "budiku", "casovacu", "timeru",
+    ];
+    // „Poznámkový blok“
+    const ADJECTIVES: &[&str] = &["poznamkov", "projektov", "ukolov", "rutinn"];
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    let words: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
+    let is_new = |w: &str| ["novi", "nova", "nove", "novou"].contains(&w);
+    let verb = (0..words.len())
+        .find(|i| is_new(&words[*i]) || verb_of(&words[*i..]) == Some(Verb::Add))?;
+    let before = when::details(&raw[..verb].join(" "), Now::local(), false).rest;
+    let polite = |w: &String| {
+        let word = normalize(w).concat();
+        is_small(&word) || ["luno", "luna", "hej", "hele", "tak", "a"].contains(&word.as_str())
+    };
+    if !before.iter().all(polite) {
+        return None;
+    }
+    let mut left = before.iter().peekable();
+    let mut lead: Vec<String> = Vec::new();
+    for word in &raw[..verb] {
+        match left.next_if(|w| w == word) {
+            Some(_) => {}
+            None => lead.push(word.trim_end_matches(',').into()),
+        }
+    }
+    let known = |w: &String| {
+        is_small(w)
+            || is_new(w)
+            || is_repeating(w)
+            || tasks::Category::named(w).is_some()
+            || [
+                "do", "mezi", "mi", "si", "se", "jeste", "dalsi", "jeden", "jednu", "jedna",
+            ]
+            .contains(&w.as_str())
+            || ["dulezit", "urgentn", "nalehav"]
+                .iter()
+                .any(|s| w.starts_with(s))
+    };
+    for at in verb + 1..words.len().min(verb + 4) {
+        let word = &words[at];
+        let inside = ["do", "mezi"].contains(&words[at - 1].as_str());
+        let is_clear = words[verb + 1..at].iter().all(known);
+        let (kind, many) = match kind_of(word) {
+            _ if word.starts_with("kalendar") && inside => (Kind::Event, false),
+            Some((kind, many))
+                if (inside || !OTHER_CASE.contains(&word.as_str()))
+                    && !ADJECTIVES.iter().any(|a| word.starts_with(a)) =>
+            {
+                (kind, many && !inside)
+            }
+            _ => continue,
+        };
+        return (is_clear || inside).then_some(Creating {
+            verb,
+            kind_at: at,
+            kind,
+            many,
+            is_clear,
+            lead,
+        });
+    }
+    None
+}
+
+/// Infinitiv podle konce slova. Podstatná jména na -t pozná jen podle seznamu.
+pub fn is_infinitive(word: &str) -> bool {
+    const NOUNS: &[&str] = &[
+        "pet",
+        "sest",
+        "devet",
+        "deset",
+        "dvacet",
+        "tricet",
+        "byt",
+        "let",
+        "ucet",
+        "list",
+        "test",
+        "most",
+        "host",
+        "cast",
+        "tiket",
+        "ticket",
+        "internet",
+        "kabat",
+        "format",
+        "salat",
+        "automat",
+        "certifikat",
+        "limit",
+        "kredit",
+        "audit",
+        "svet",
+        "kvet",
+        "minut",
+        "chat",
+    ];
+    let lower = word.to_lowercase();
+    let lower = lower.trim_matches(|c: char| !c.is_alphanumeric());
+    let word = normalize(word).concat();
+    let ends = |all: &[&str]| all.iter().any(|end| word.ends_with(end));
+    if lower == "být" {
+        return true;
+    }
+    ends(&["ct", "rici", "moci", "peci"])
+        || word.len() > 2
+            && ends(&["at", "et", "it", "ut", "st", "zt"])
+            && !NOUNS.contains(&word.as_str())
+            // „Radost“, „turist“
+            && !lower.ends_with("ost")
+}
+
+/// Víc položek v jedné větě. Když je v ní víc infinitivů, dělí se jen před nimi: „koupit
+/// chleba a mléko a zaplatit nájem“ jsou dvě.
+pub fn split_items(text: &str) -> Vec<String> {
+    let names = split_names(text);
+    let starts = |name: &String| name.split(' ').next().is_some_and(is_infinitive);
+    if names.iter().filter(|n| starts(n)).count() < 2 {
+        return names;
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut items: Vec<Vec<&str>> = vec![Vec::new()];
+    for (i, word) in words.iter().enumerate() {
+        if i > 0 && is_infinitive(word) && (words[i - 1] == "a" || words[i - 1].ends_with(',')) {
+            items.push(Vec::new());
+        }
+        items.last_mut().unwrap().push(word);
+    }
+    let last = items.len() - 1;
+    let items = items.into_iter().enumerate().map(|(i, mut item)| {
+        if i < last && item.last() == Some(&"a") {
+            item.pop();
+        }
+        item.join(" ").trim_end_matches([',', '.', ' ']).to_string()
+    });
+    items.filter(|item| !item.is_empty()).collect()
 }
 
 /// Položka seznamu, ze kterého se vybírá.

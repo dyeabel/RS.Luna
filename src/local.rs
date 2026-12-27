@@ -17,10 +17,11 @@ use crate::{
     routines,
     settings::Style,
     tools::{
-        Action, MediaKey, PageKey, Place, Power, Resolved, Screen, Tabs, Target, Tools, Topic,
-        Volume, Which,
+        Action, MediaKey, Offer, PageKey, Place, Power, Resolved, Screen, Tabs, Target, Tools,
+        Topic, Volume, Which,
     },
-    watch,
+    watch, when,
+    wording::{self, Kind},
 };
 
 #[derive(Debug, PartialEq)]
@@ -73,6 +74,11 @@ pub enum Local {
     AskWhen {
         question: &'static str,
         sentence: String,
+    },
+    /// Co věta chtěla, nejde, ale jde něco podobného.
+    Offer {
+        said: String,
+        offer: Offer,
     },
 }
 
@@ -674,53 +680,34 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     {
         return Some(local);
     }
-    if !is_chain && let Some(local) = agenda::agenda(text, tools, Now::local()) {
+    // Dřív než připomínky a rutiny, „přidej úkol X každé pondělí“ by jinak vzaly ony.
+    if !is_chain
+        && let Some(local) = create(text, tools, Now::local()).or_else(|| planning::change(text))
+    {
+        return Some(local);
+    }
+    let is_other = wording::creates(text).is_some_and(|(kind, _)| kind != Kind::Event);
+    if !is_chain
+        && !is_other
+        && let Some(local) = agenda::agenda(text, tools, Now::local())
+    {
         return Some(local);
     }
     let reminder = match is_chain {
         true => None,
         false => reminders::request(text, tools.reminders.last(), Now::local()),
     };
-    match reminder {
-        // „Dej mi vědět za deset minut“ je časovač, jde u něj zjistit, kolik zbývá.
-        Some(Request::Set {
-            at,
-            text: what,
-            home: false,
-            ..
-        }) if what.is_empty()
-            && crate::guard::is_duration(text)
-            && at - Now::local().stamp() <= 86_400 =>
-        {
-            let seconds = (at - Now::local().stamp()).max(1);
-            return Some(Local::Do(Action::Timer {
-                seconds: seconds as u32,
-                label: what,
-            }));
-        }
-        Some(Request::Set {
-            at,
-            text,
-            repeat,
-            home,
-        }) => {
-            return Some(Local::Do(Action::Remind {
-                at,
-                text,
-                repeat,
-                home,
-            }));
-        }
-        Some(Request::AskWhen { question, sentence }) => {
-            return Some(Local::AskWhen { question, sentence });
-        }
-        None => {}
+    if let Some(request) = reminder {
+        return Some(on_reminder(request, text, Now::local()));
     }
     // Nová rutina smí mít povelů víc: „každý den v osm ztlum zvuk a otevři Spotify“.
     if let Some(request) = routines::request(text, Now::local())
         .filter(|request| !is_chain || matches!(request, routines::Request::Add(_)))
     {
         return Some(Local::Routine(request));
+    }
+    if !is_chain && let Some(local) = guessed(text, tools, Now::local()) {
+        return Some(local);
     }
     if any(&["kolik zbývá", "kolik zbývá času", "kolik zbývá na časovači"]) {
         return Some(Local::Do(Action::TimerStatus));
@@ -894,6 +881,350 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         .or_else(|| open_app(text, &named))
         .or_else(|| close_app(text, &named, tools))
         .or_else(|| files::find(text).map(Local::Do))
+}
+
+/// Co udělat s žádostí o připomenutí.
+fn on_reminder(request: Request, text: &str, now: Now) -> Local {
+    match request {
+        // „Dej mi vědět za deset minut“ je časovač, jde u něj zjistit, kolik zbývá.
+        Request::Set {
+            at,
+            text: what,
+            home: false,
+            ..
+        } if what.is_empty() && crate::guard::is_duration(text) && at - now.stamp() <= 86_400 => {
+            Local::Do(Action::Timer {
+                seconds: (at - now.stamp()).max(1) as u32,
+                label: what,
+            })
+        }
+        Request::Set {
+            at,
+            text,
+            repeat,
+            home,
+        } => Local::Do(Action::Remind {
+            at,
+            text,
+            repeat,
+            home,
+        }),
+        Request::AskWhen { question, sentence } => {
+            as_task(question, &sentence, text, now).unwrap_or(Local::AskWhen { question, sentence })
+        }
+    }
+}
+
+/// „Připomeň mi každý měsíc zaplatit nájem“: připomínka tohle opakování neumí, úkol ano.
+fn as_task(question: &str, sentence: &str, text: &str, now: Now) -> Option<Local> {
+    let said = question.strip_suffix(" Kdy se mám ozvat?")?;
+    let what = sentence.strip_prefix("připomeň mi ")?;
+    let task = crate::tasks::with_date(what, text, now);
+    let read = crate::tasks::read(&task, now);
+    (!what.trim().is_empty() && read.every.is_some()).then(|| Local::Offer {
+        said: said.into(),
+        offer: Offer {
+            question: "Mám z toho udělat opakovaný úkol? Nebo řekněte, kdy se mám ozvat.".into(),
+            yes: vec![Action::AddTask(task)],
+            unfinished: Some(sentence.into()),
+        },
+    })
+}
+
+/// Jedna akce, nebo víc najednou.
+fn all(mut actions: Vec<Action>) -> Option<Local> {
+    match actions.len() {
+        0 => None,
+        1 => actions.pop().map(Local::Do),
+        _ => Some(Local::All(actions)),
+    }
+}
+
+fn only_action(local: Option<Local>) -> Option<Action> {
+    match local? {
+        Local::Do(action) => Some(action),
+        _ => None,
+    }
+}
+
+/// Založí druh, který věta jmenuje. Rutinu pozná [`routines::request`].
+fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
+    let new = wording::creating(text).filter(|new| new.is_clear)?;
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    // Všechna slovesa přidání znamenají totéž, pravidla dál čekají „přidej“.
+    let head = format!("přidej {}", raw[new.verb + 1..=new.kind_at].join(" "));
+    let rest = tidy(&raw[new.kind_at + 1..]);
+    let lead = new.lead.join(" ");
+    let ahead = !lead.is_empty();
+    // Čas, který zazněl před slovesem, patří za název.
+    let with_lead = |sentence: String, joint: &str| match ahead {
+        true => format!("{sentence}{joint}{lead}"),
+        false => sentence,
+    };
+    // „Za hodinu přidej úkol“ je odklad.
+    let is_later = ahead && crate::guard::is_duration(&lead);
+    match new.kind {
+        Kind::Event => {
+            several_events(&head, &with_lead(rest.clone(), " "), &new, now).or_else(|| {
+                agenda::agenda(with_lead(format!("{head} {rest}"), " ").trim(), tools, now)
+            })
+        }
+        Kind::Reminder | Kind::Alarm => {
+            let rest = with_lead(rest, " ");
+            let start = match new.kind {
+                Kind::Alarm => "nastav budík",
+                _ => "přidej připomínku",
+            };
+            let many = new.many || new.kind == Kind::Alarm;
+            if many && let Some(local) = several_reminders(start, &rest, now) {
+                return Some(local);
+            }
+            let read = |text: &str| reminders::request(text, tools.reminders.last(), now);
+            if let Some(request) = read(text) {
+                return Some(on_reminder(request, text, now));
+            }
+            // „Pravidelná“ bez opakování by zazněla jen jednou.
+            let repeats = raw[new.verb..new.kind_at].iter().any(|w| {
+                let word = normalize(w).concat();
+                wording::is_repeating(&word)
+            });
+            let once = |r: &Request| matches!(r, Request::Set { repeat, .. } if *repeat == when::Repeat::Jednou);
+            let text = format!("{start} {rest}");
+            let request = read(&text).filter(|r| !rest.is_empty() && !(repeats && once(r)))?;
+            Some(on_reminder(request, &text, now))
+        }
+        Kind::Timer if !ahead && !new.many => timer(text, &rest, now),
+        Kind::Note | Kind::Task | Kind::Habit | Kind::Project if !is_later && !rest.is_empty() => {
+            let mut items = match new.many {
+                true => wording::split_items(&rest),
+                false => vec![rest],
+            };
+            // „Přidej úkoly z té schůzky“ je nejdřív musí vymyslet.
+            let source = |item: &String| item.starts_with("z ") || item.starts_with("ze ");
+            if new.many && items.first().is_some_and(source) {
+                return None;
+            }
+            // „Mléko a chleba, důležité“ platí pro oba.
+            let mut shared = String::new();
+            if new.kind == Kind::Task && items.len() > 1 {
+                items.retain(|item| {
+                    let is_shared = crate::tasks::Said::default().property(item, now);
+                    if is_shared {
+                        shared += &format!(", {item}");
+                    }
+                    !is_shared
+                });
+            }
+            let joint = match new.kind {
+                Kind::Task => ", ",
+                _ => " ",
+            };
+            let action = |item: &String| match new.kind {
+                Kind::Note => note(&with_lead(item.clone(), joint)),
+                _ => {
+                    let sentence = format!("{head} {item}{shared}");
+                    only_action(planning::planning(&with_lead(sentence, joint)))
+                }
+            };
+            all(items.iter().map(action).collect::<Option<_>>()?)
+        }
+        _ => None,
+    }
+}
+
+/// „Že koupit žárovky“ → „koupit žárovky“
+fn note(text: &str) -> Option<Action> {
+    let small = |w: &&str| ["ze", ""].contains(&normalize(w).concat().as_str());
+    let words: Vec<&str> = text.split_whitespace().skip_while(small).collect();
+    (!words.is_empty()).then(|| Action::Note(words.join(" ")))
+}
+
+/// „Na deset minut na vajíčka“ → 600 vteřin a „vajíčka“. `text` je celá věta.
+fn timer(text: &str, rest: &str, now: Now) -> Option<Local> {
+    if crate::on_phone::is_named(text) {
+        return None;
+    }
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let plain: Vec<String> = words.iter().map(|w| normalize(w).concat()).collect();
+    let leads = |i: usize| ["na", "za"].contains(&plain[i].as_str());
+    (0..words.len()).find_map(|at| {
+        let from = at + usize::from(leads(at));
+        let length = format!("za {}", words.get(from..)?.join(" "));
+        let found = when::details(&length, now, false);
+        let when::Found::At(when) = found.found else {
+            return None;
+        };
+        // Doba musí začínat hned za „na“, jinak „za“ zbude.
+        let is_later = found.rest.first().is_some_and(|w| w == "za");
+        if found.day.is_some() || !crate::guard::is_duration(&length) || is_later {
+            return None;
+        }
+        // „Na hodinu a čtvrt“: přečetl se jen kus.
+        let partly = found.rest.iter().any(|w| {
+            let word = normalize(w);
+            word.first().is_some_and(|w| w == "a")
+                || when::number(&word).is_some()
+                || crate::guard::is_duration(w)
+        });
+        if partly {
+            return None;
+        }
+        let label = words[..at].iter().copied();
+        let label = label.chain(found.rest.iter().map(String::as_str));
+        let small =
+            |w: &&str| ["na", "pro", "s", "za", "k"].contains(&normalize(w).concat().as_str());
+        let label: Vec<&str> = label.skip_while(small).collect();
+        Some(Local::Do(Action::Timer {
+            seconds: u32::try_from(when.at - now.stamp()).ok()?,
+            label: tidy(&label),
+        }))
+    })
+}
+
+/// Kolik budíků nebo událostí smí založit jedna věta.
+const MOST_TIMES: usize = 5;
+
+fn too_many() -> Option<Local> {
+    let said = format!("Najednou jich založím nejvýš {MOST_TIMES}.");
+    Some(Local::Say(said))
+}
+
+/// Den nebo opakování v kusu věty, bez hodiny: „v pátek“, „každý den“. A kde končí.
+fn day_in(piece: &str, now: Now) -> Option<(String, usize)> {
+    let words: Vec<&str> = piece.split_whitespace().collect();
+    (1..=words.len().min(5)).rev().find_map(|len| {
+        (0..=words.len() - len).find_map(|from| {
+            let said = words[from..from + len].join(" ");
+            let found = when::details(&said, now, false);
+            let repeats = match &found.found {
+                when::Found::At(w) => w.repeat != when::Repeat::Jednou,
+                when::Found::Unsupported => true,
+                _ => false,
+            };
+            let is_day = !found.timed && found.rest.is_empty() && (found.day.is_some() || repeats);
+            is_day.then_some((said, from + len))
+        })
+    })
+}
+
+/// Časy z výčtu. Kus bez dne ho má od předchozího, první kusy i ze samého konce věty.
+fn times(rest: &str, now: Now) -> Vec<String> {
+    let mut pieces = wording::split_names(rest);
+    let days: Vec<_> = pieces.iter().map(|p| day_in(p, now)).collect();
+    let mut day = match (days.first(), days.last(), pieces.last()) {
+        (Some(None), Some(Some((day, end))), Some(last))
+            if *end == last.split_whitespace().count() =>
+        {
+            Some(day.clone())
+        }
+        _ => None,
+    };
+    for (piece, own) in pieces.iter_mut().zip(days) {
+        match (own, &day) {
+            (Some((own, _)), _) => day = Some(own),
+            (None, Some(day)) => *piece += &format!(" {day}"),
+            (None, None) => {}
+        }
+    }
+    pieces
+}
+
+/// „Nastav budík na sedm a na osm“. `None`, když věta nemá víc časů.
+fn several_reminders(start: &str, rest: &str, now: Now) -> Option<Local> {
+    let pieces = times(rest, now);
+    let is_alarm = reminders::is_alarm(start);
+    let timed = |piece: &String| when::details(piece, now, is_alarm).clock.is_some();
+    if pieces.len() < 2 || !pieces.iter().all(timed) {
+        return None;
+    }
+    if pieces.len() > MOST_TIMES {
+        return too_many();
+    }
+    let mut actions = Vec::new();
+    for piece in &pieces {
+        let text = format!("{start} {piece}");
+        match on_reminder(reminders::request(&text, None, now)?, &text, now) {
+            Local::Do(action) => actions.push(action),
+            // Jeden čas už minul nebo ho nejde opakovat. Bez něj se nezaloží ani ostatní.
+            other => return Some(other),
+        }
+    }
+    all(actions)
+}
+
+/// „Schůzku s Janem zítra v deset a v pátek v devět“
+fn several_events(head: &str, rest: &str, new: &wording::Creating, now: Now) -> Option<Local> {
+    let pieces = times(rest, now);
+    let [first, others @ ..] = &pieces[..] else {
+        return None;
+    };
+    let timing = |piece: &String| crate::agenda::timing(piece, now);
+    let is_at = |piece: &String| matches!(timing(piece).0, crate::agenda::Timing::At(_));
+    if others.is_empty() || !pieces.iter().all(is_at) {
+        return None;
+    }
+    let one = match head.contains("sch") {
+        true => "přidej schůzku",
+        false => "přidej událost",
+    };
+    let head = if new.many { one } else { head };
+    // Další časy téže události, nebo další události.
+    let same = others.iter().all(|piece| timing(piece).1.is_empty());
+    if !same && !new.many {
+        return None;
+    }
+    if pieces.len() > MOST_TIMES {
+        return too_many();
+    }
+    let name = match same {
+        true => timing(first).1.join(" "),
+        false => String::new(),
+    };
+    let event = |(i, piece): (usize, &String)| {
+        let name = if i == 0 { "" } else { &name };
+        only_action(agenda::new_event(&format!("{head} {name} {piece}"), now))
+    };
+    all(pieces
+        .iter()
+        .enumerate()
+        .map(event)
+        .collect::<Option<_>>()?)
+}
+
+/// Opakování a infinitiv bez slovesa a druhu: „každý den v osm vzít léky“ se připomene,
+/// „každé pondělí vynést koš“ hodinu nemá a je to úkol.
+fn guessed(text: &str, tools: &Tools, now: Now) -> Option<Local> {
+    const STATEMENT: &[&str] = &["je", "jsou", "neni", "by", "bych"];
+    if crate::guard::is_question(text) || is_negated(text) {
+        return None;
+    }
+    let polite = |w: &&str| {
+        ["luno", "luna", "hej", "prosim", "a", "tak"].contains(&normalize(w).concat().as_str())
+    };
+    let words: Vec<&str> = text.split_whitespace().skip_while(polite).collect();
+    let text = tidy(&words);
+    let found = when::details(&text, now, false);
+    let mut rest = found.rest.iter();
+    // „Třikrát týdně“ umí jen návyk.
+    let is_other = |w: &String| {
+        let word = normalize(w).concat();
+        STATEMENT.contains(&word.as_str()) || word.ends_with("krat")
+    };
+    if !wording::is_infinitive(rest.next()?) || rest.any(is_other) {
+        return None;
+    }
+    match found.found {
+        when::Found::At(w) if w.repeat == when::Repeat::Jednou => return None,
+        when::Found::At(_) if found.timed => {
+            let text = format!("připomeň mi {text}");
+            let request = reminders::request(&text, tools.reminders.last(), now)?;
+            return Some(on_reminder(request, &text, now));
+        }
+        when::Found::At(_) | when::Found::Unsupported => {}
+        _ => return None,
+    }
+    let is_repeated = crate::tasks::read(&text, now).every.is_some();
+    is_repeated.then_some(Local::Do(Action::AddTask(text)))
 }
 
 /// Slova povelu bez zdvořilostí a vaty: „dobře, tak mi ho prosím otevři znovu“.
@@ -3289,5 +3620,360 @@ mod tests {
             find("zruš všechny připomínky", &tools),
             Some(Local::Do(Action::CancelReminders))
         );
+    }
+
+    fn is_routine(found: &Option<Local>) -> bool {
+        matches!(found, Some(Local::Routine(_)))
+    }
+
+    /// Co věta udělá. `None` u všeho, co žádnou akci hned neprovede.
+    fn actions(text: &str, tools: &Tools) -> Option<Vec<Action>> {
+        match find(text, tools)? {
+            Local::Do(action) => Some(vec![action]),
+            Local::All(actions) => Some(actions),
+            _ => None,
+        }
+    }
+
+    fn task(text: &str, tools: &Tools) -> crate::tasks::Said {
+        match find(text, tools) {
+            Some(Local::Do(Action::AddTask(task))) => crate::tasks::read(&task, Now::local()),
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn named_kind_decides() {
+        let (tools, _) = fake_tools("jmenovany-druh");
+        for (text, name) in [
+            ("přidej úkol vynést koš každé pondělí", "vynést koš"),
+            ("každé pondělí přidej úkol vynést koš", "vynést koš"),
+            ("Luno, každé pondělí přidej úkol vynést koš.", "vynést koš"),
+            (
+                "přidej pravidelný úkol zalít kytky každý den",
+                "zalít kytky",
+            ),
+            (
+                "vytvoř opakovaný úkol vynést koš každé pondělí",
+                "vynést koš",
+            ),
+            (
+                "přidej opakující se úkol vynést koš každé pondělí",
+                "vynést koš",
+            ),
+            ("každý druhý týden přidej úkol vynést koš", "vynést koš"),
+            // Druh dál ve větě patří k názvu.
+            (
+                "přidej úkol připravit schůzku a budík každé pondělí",
+                "připravit schůzku a budík",
+            ),
+        ] {
+            let task = task(text, &tools);
+            assert_eq!(task.text, name, "{text}");
+            assert!(task.every.is_some(), "{text}");
+        }
+        for (text, name) in [
+            ("přidej návyk cvičit každý den", "cvičit každý den"),
+            ("každý den přidej návyk cvičit", "cvičit každý den"),
+            ("přidej návyk běhat třikrát týdně", "běhat třikrát týdně"),
+        ] {
+            let wanted = Action::Habit(crate::habits::Ask::New(name.into()));
+            assert_eq!(find(text, &tools), Some(Local::Do(wanted)), "{text}");
+        }
+        // Bez opakování by z „pravidelného“ byl jednorázový. „Seznam úkolů“ úkol není.
+        for text in [
+            "přidej pravidelný úkol zalít kytky",
+            "udělej seznam připomínek",
+            "vytvoř tabulku úkolů",
+            "dej mi poznámkový blok doleva",
+            "dej mi úkoly na zítra",
+            "udělej mi poznámky z toho textu",
+        ] {
+            assert_eq!(find(text, &tools), None, "{text}");
+        }
+        assert!(matches!(
+            find("přidej připomínku na schůzku zítra v osm", &tools),
+            Some(Local::Do(Action::Remind { .. }))
+        ));
+    }
+
+    #[test]
+    fn kind_is_guessed_from_the_hour() {
+        let (tools, _) = fake_tools("druh-podle-hodiny");
+        let found = find("každý den v osm vzít léky", &tools);
+        assert!(
+            matches!(
+                &found,
+                Some(Local::Do(Action::Remind { at, text, repeat: crate::when::Repeat::Denne, .. }))
+                    if text == "vzít léky" && at.rem_euclid(86400) == 8 * 3600
+            ),
+            "{found:?}"
+        );
+        assert_eq!(task("každé pondělí vynést koš", &tools).text, "vynést koš");
+        assert_eq!(task("vynést koš každé pondělí", &tools).text, "vynést koš");
+        let monthly = task("každý měsíc zaplatit nájem", &tools);
+        assert_eq!(monthly.text, "zaplatit nájem");
+        assert!(monthly.every.is_some());
+        for text in [
+            "každé pondělí je porada",
+            "každý den jíst ovoce je zdravé",
+            "každý den v osm účet",
+            "vynést koš",
+            // Kolikrát týdně umí jen návyk.
+            "běhat třikrát týdně",
+            "proč každý den vynést koš?",
+        ] {
+            let found = actions(text, &tools);
+            assert_eq!(found, None, "{text}");
+        }
+    }
+
+    #[test]
+    fn kinds_stay_what_they_were() {
+        let (tools, _) = fake_tools("druhy-jako-drive");
+        for text in [
+            "každé ráno otevři Outlook",
+            "každý všední den v osm mi řekni počasí a úkoly",
+        ] {
+            assert!(is_routine(&find(text, &tools)), "{text}");
+        }
+        assert!(matches!(
+            find("každý den v osm mi připomeň vzít léky", &tools),
+            Some(Local::Do(Action::Remind { text, .. })) if text == "vzít léky"
+        ));
+        let rent = task("přidej úkol zaplatit nájem každý měsíc", &tools);
+        assert_eq!(rent.text, "zaplatit nájem");
+        assert!(rent.every.is_some());
+    }
+
+    #[test]
+    fn several_items_are_several() {
+        let (tools, _) = fake_tools("vic-polozek");
+        let tasks = |names: &[&str]| -> Option<Vec<Action>> {
+            Some(
+                names
+                    .iter()
+                    .map(|n| Action::AddTask(n.to_string()))
+                    .collect(),
+            )
+        };
+        for (text, names) in [
+            (
+                "přidej úkoly koupit chleba a zaplatit nájem",
+                &["koupit chleba", "zaplatit nájem"][..],
+            ),
+            (
+                "přidej úkoly koupit chleba a mléko a zaplatit nájem",
+                &["koupit chleba a mléko", "zaplatit nájem"],
+            ),
+            (
+                "přidej úkoly chleba, mléko a máslo",
+                &["chleba", "mléko", "máslo"],
+            ),
+            (
+                "přidej úkol koupit chleba a mléko",
+                &["koupit chleba a mléko"],
+            ),
+            (
+                "přidej do úkolů koupit chleba a mléko",
+                &["koupit chleba a mléko"],
+            ),
+        ] {
+            assert_eq!(actions(text, &tools), tasks(names), "{text}");
+        }
+        let shared = actions("přidej úkoly mléko a chleba, důležité", &tools).unwrap();
+        assert_eq!(shared.len(), 2);
+        for action in shared {
+            let Action::AddTask(text) = action else {
+                panic!("{action:?}")
+            };
+            let said = crate::tasks::read(&text, Now::local());
+            assert_eq!(
+                said.priority,
+                Some(crate::tasks::Priority::Vysoka),
+                "{text}"
+            );
+        }
+        let habit = |name: &str| Action::Habit(crate::habits::Ask::New(name.into()));
+        assert_eq!(
+            actions("přidej návyky cvičit a meditovat", &tools),
+            Some(vec![habit("cvičit"), habit("meditovat")])
+        );
+
+        let hours = |text: &str| -> Vec<(i64, i64)> {
+            let today = Now::local().stamp().div_euclid(86400);
+            let found = actions(text, &tools).unwrap_or_default();
+            found
+                .iter()
+                .map(|action| match action {
+                    Action::Remind { at, text, .. } => {
+                        assert_eq!(text, "budíček");
+                        (at.div_euclid(86400) - today, at.rem_euclid(86400) / 3600)
+                    }
+                    other => panic!("{text}: {other:?}"),
+                })
+                .collect()
+        };
+        let both = hours("nastav budík na sedm a na osm");
+        assert_eq!(both.iter().map(|b| b.1).collect::<Vec<_>>(), [7, 8]);
+        for text in [
+            "nastav budík zítra na sedm a na osm",
+            "nastav budík na sedm a na osm zítra",
+            "zítra nastav budík na sedm a na osm",
+        ] {
+            assert_eq!(hours(text), [(1, 7), (1, 8)], "{text}");
+        }
+        assert_eq!(hours("nastav budík na sedm").len(), 1);
+        assert!(matches!(
+            find("nastav budík na 5, na 6, na 7, na 8, na 9 a na 10", &tools),
+            Some(Local::Say(_))
+        ));
+
+        for text in [
+            "přidej schůzku s Janem zítra v deset a v pátek v devět",
+            "přidej schůzky s Janem zítra v deset a s Petrem v pátek v devět",
+        ] {
+            let found = actions(text, &tools).unwrap_or_default();
+            let events: Vec<_> = found
+                .iter()
+                .map(|action| match action {
+                    Action::Calendar(crate::agenda::Ask::Add(e)) => {
+                        (e.nazev.as_str(), e.zacatek.rem_euclid(86400) / 3600)
+                    }
+                    other => panic!("{text}: {other:?}"),
+                })
+                .collect();
+            let second = match text.contains("Petrem") {
+                true => "Schůzka s Petrem",
+                false => "Schůzka s Janem",
+            };
+            assert_eq!(events, [("Schůzka s Janem", 10), (second, 9)], "{text}");
+        }
+        let one = actions("přidej schůzku s Janem a Petrem zítra v deset", &tools);
+        assert_eq!(one.map(|a| a.len()), Some(1));
+
+        assert_eq!(
+            find("začni měřit čas na web a na faktury", &tools),
+            Some(Local::Say(
+                "Měřit umím jen jednu věc najednou. Kterou?".into()
+            ))
+        );
+        assert!(matches!(
+            find("začni měřit čas na Dům a zahrada", &tools),
+            Some(Local::Do(Action::Time(_)))
+        ));
+    }
+
+    #[test]
+    fn routine_is_added_not_listed() {
+        let (tools, _) = fake_tools("nova-rutina");
+        for text in [
+            "přidej rutinu každý den v osm řekni počasí",
+            "každý den v osm přidej rutinu řekni počasí",
+        ] {
+            let found = find(text, &tools);
+            let Some(Local::Routine(routines::Request::Add(plan))) = found else {
+                panic!("{text}: {found:?}");
+            };
+            assert_eq!(plan.sentence, "řekni počasí", "{text}");
+        }
+        assert_eq!(
+            find("řekni mi rutiny", &tools),
+            Some(Local::Routine(routines::Request::Speak))
+        );
+    }
+
+    #[test]
+    fn timers_and_notes_have_rules() {
+        let (tools, _) = fake_tools("casovac-poznamka");
+        for (text, seconds, label) in [
+            ("nastav časovač na deset minut", 600, ""),
+            ("dej mi timer na deset minut na vajíčka", 600, "vajíčka"),
+            ("nastav časovač na vajíčka na deset minut", 600, "vajíčka"),
+            ("nastav minutku na hodinu a půl", 5400, ""),
+        ] {
+            let label = label.into();
+            let wanted = Some(Local::Do(Action::Timer { seconds, label }));
+            assert_eq!(find(text, &tools), wanted, "{text}");
+        }
+        for text in [
+            "nastav časovač",
+            "nastav časovač na dva dny",
+            "nastav časovač na hodinu a čtvrt",
+            "nastav časovač v telefonu na deset minut",
+            "nastav časovače na pět a deset minut",
+        ] {
+            assert_eq!(find(text, &tools), None, "{text}");
+        }
+        for text in [
+            "zapiš poznámku koupit žárovky",
+            "nová poznámka koupit žárovky",
+            "zapiš si poznámku, že koupit žárovky.",
+            "zapiš do poznámek koupit žárovky",
+        ] {
+            let wanted = Some(Local::Do(Action::Note("koupit žárovky".into())));
+            assert_eq!(find(text, &tools), wanted, "{text}");
+        }
+        for text in ["zapiš si koupit žárovky", "vytvoř poznámku"] {
+            assert_eq!(find(text, &tools), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn add_words_are_the_same() {
+        let (tools, _) = fake_tools("slovesa-pridani");
+        for (one, new, rest) in [
+            ("úkol", "nový úkol", "vynést koš každé pondělí"),
+            ("návyk", "nový návyk", "cvičit každý den"),
+            ("projekt", "nový projekt", "Dům"),
+            ("poznámku", "nová poznámka", "koupit žárovky"),
+            ("schůzku", "nová schůzka", "s Janem zítra v deset"),
+            ("událost", "nová událost", "oběd s Janou zítra ve dvě"),
+            ("rutinu", "nová rutina", "každý den v osm řekni počasí"),
+            ("připomínku", "nová připomínka", "zítra v osm zavolat mámě"),
+            ("připomínku", "novou připomínku", "zítra v osm zavolat mámě"),
+        ] {
+            let wanted = find(&format!("přidej {one} {rest}"), &tools);
+            assert!(
+                matches!(
+                    wanted,
+                    Some(Local::Do(_) | Local::Routine(routines::Request::Add(_)))
+                ),
+                "{one}: {wanted:?}"
+            );
+            for verb in ["zapiš", "vytvoř", "založ", "nastav", "udělej", "zapište"] {
+                let text = format!("{verb} {one} {rest}");
+                assert_eq!(find(&text, &tools), wanted, "{text}");
+            }
+            let text = format!("{new} {rest}");
+            assert_eq!(find(&text, &tools), wanted, "{text}");
+        }
+    }
+
+    #[test]
+    fn repeating_task_can_be_changed() {
+        let (tools, _) = fake_tools("zmena-opakovaneho");
+        for (said, plain) in [
+            (
+                "nastav pravidelnému úkolu účetní termín na pátek",
+                "nastav úkolu účetní termín na pátek",
+            ),
+            (
+                "odlož opakovaný úkol účetní na pátek",
+                "odlož úkol účetní na pátek",
+            ),
+            (
+                "přiřaď opakující se úkol účetní do projektu Dům",
+                "přiřaď úkol účetní do projektu Dům",
+            ),
+            ("smaž pravidelný úkol účetní", "smaž úkol účetní"),
+        ] {
+            let wanted = find(plain, &tools);
+            assert!(
+                matches!(&wanted, Some(Local::Do(Action::EditTask { task, .. })) if task == "účetní"),
+                "{plain}: {wanted:?}"
+            );
+            assert_eq!(find(said, &tools), wanted, "{said}");
+        }
     }
 }

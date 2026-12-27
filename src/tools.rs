@@ -682,6 +682,15 @@ const CLIPBOARD_MAX: usize = 40_000;
 const NO_CITY: &str = "Nevím, pro které město. Řekněte třeba „moje město je Brno“. \
      Název pak posílám jen předpovědi počasí Open-Meteo.";
 
+/// Otázka, kterou Luna položí po provedeném povelu, a co udělá po „ano“.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Offer {
+    pub question: String,
+    pub yes: Vec<Action>,
+    /// Věta, kterou místo „ano“ dokončí odpověď s časem.
+    pub unfinished: Option<String>,
+}
+
 /// Připomínky, které právě zazněly, kvůli „zruš ji“ a „zruš tu druhou“.
 pub struct Mentioned {
     /// V pořadí, jak zazněly.
@@ -742,6 +751,8 @@ pub struct Tools {
     power: Mutex<Option<(Instant, Power)>>,
     last_app: Mutex<Option<(String, Instant)>>,
     pub mentioned: Mutex<Option<Mentioned>>,
+    /// Nabídka k akci, kterou právě provedl místní povel. Vyzvedne ji `Assistant::report`.
+    pub offer: Mutex<Option<Offer>>,
     /// Aplikace, které v poslední větě našel jen zvuk nebo model: plný název a jak zazněl.
     guesses: Mutex<HashMap<String, String>>,
     /// Mění se, kdykoli Luna sama sáhne do okna.
@@ -803,6 +814,7 @@ impl Tools {
             power: Mutex::default(),
             last_app: Mutex::default(),
             mentioned: Mutex::default(),
+            offer: Mutex::default(),
             guesses: Mutex::default(),
             touches: AtomicU64::default(),
             view: Mutex::default(),
@@ -963,11 +975,16 @@ impl Tools {
 
     /// Začíná další věta uživatele. Co zaznělo před tou minulou, už neplatí.
     pub fn next_sentence(&self) {
+        self.forget_offer();
         let mut mentioned = self.mentioned.lock().unwrap();
         *mentioned = mentioned.take().filter(|m| !m.heard);
         if let Some(mentioned) = mentioned.as_mut() {
             mentioned.heard = true;
         }
+    }
+
+    pub fn forget_offer(&self) {
+        *self.offer.lock().unwrap() = None;
     }
 
     fn mention(&self, ids: Vec<String>) {

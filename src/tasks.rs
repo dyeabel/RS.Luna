@@ -143,6 +143,17 @@ impl Task {
     }
 }
 
+/// „Každé pondělí“ podle dne od roku 1970.
+fn every_weekday(day: i64) -> String {
+    let at = Now::from_stamp(day * DAY);
+    let every = match at.weekday {
+        0 | 3 | 6 => "každou",
+        1 | 2 => "každé",
+        _ => "každý",
+    };
+    format!("{every} {}", at.weekday_4())
+}
+
 /// Splněný úkol.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Done {
@@ -241,10 +252,25 @@ impl Tasks {
                 projekt: said.project,
                 prilohy: Vec::new(),
             };
-            let mut answer = format!("Přidávám úkol: {}", task.spoken(today(now)));
-            if let Some(every) = task.opakovani {
-                answer += &format!(", {}", every.name());
-            }
+            let mut answer = match task.opakovani {
+                None => format!("Přidávám úkol: {}", task.spoken(today(now))),
+                Some(every) => {
+                    let weekly = every.po <= 1 && every.jednotka == Unit::Tyden && said.dated;
+                    let daily =
+                        every.po <= 1 && matches!(every.jednotka, Unit::Den | Unit::Pracovni);
+                    let often = match task.termin.filter(|_| weekly) {
+                        Some(day) => every_weekday(day),
+                        None => every.name(),
+                    };
+                    // Kdy to bude poprvé, z „každého pondělí“ a „každého dne“ plyne.
+                    let shown = Task {
+                        termin: task.termin.filter(|_| !weekly && !(daily && !said.dated)),
+                        text: task.title(),
+                        ..task.clone()
+                    };
+                    format!("Opakovaný úkol: {}, {often}", shown.spoken(today(now)))
+                }
+            };
             if let Some(project) = &task.projekt {
                 answer += &format!(", projekt {project}");
             }
@@ -672,5 +698,89 @@ mod tests {
                 .priority
                 .is_some()
         );
+    }
+
+    #[test]
+    fn kind_and_repeat_are_said() {
+        let tasks = Tasks::open(Db::in_memory(Store::in_memory())).unwrap();
+        let add = |text| tasks.add_at(text, now()).unwrap();
+        for (text, said) in [
+            (
+                "vynést koš každé pondělí",
+                "Opakovaný úkol: vynést koš, každé pondělí.",
+            ),
+            (
+                "zametat každou středu",
+                "Opakovaný úkol: zametat, každou středu.",
+            ),
+            ("číst každý den", "Opakovaný úkol: číst, každý den."),
+            (
+                "splátka každého patnáctého",
+                "Opakovaný úkol: splátka, 15. ledna, každý měsíc.",
+            ),
+        ] {
+            assert!(add(text).starts_with(said), "{text}");
+        }
+        assert!(add("volat Petrovi").starts_with("Přidávám úkol: volat Petrovi."));
+
+        let day = |text: &str| Some(today(Now::parse(&format!("{text} 00:00")).unwrap()));
+        let (monday, tomorrow) = (day("2026-12-28"), day("2026-12-24"));
+        for (text, name, due, hour) in [
+            (
+                "vynést koš každé pondělí v osm",
+                "vynést koš",
+                monday,
+                (8, 0),
+            ),
+            (
+                "každé pondělí v osm vynést koš",
+                "vynést koš",
+                monday,
+                (8, 0),
+            ),
+            (
+                "vynést koš, každé pondělí v osm",
+                "vynést koš",
+                monday,
+                (8, 0),
+            ),
+            (
+                "vynést koš v osm každé pondělí",
+                "vynést koš",
+                monday,
+                (8, 0),
+            ),
+            (
+                "koupit chleba na zítra v osm",
+                "koupit chleba",
+                tomorrow,
+                (8, 0),
+            ),
+            ("jít k zubaři zítra v osm", "jít k zubaři", tomorrow, (8, 0)),
+            (
+                "zítra jít k zubaři v půl třetí",
+                "jít k zubaři",
+                tomorrow,
+                (14, 30),
+            ),
+            (
+                "jít k zubaři zítra ve dvě ráno",
+                "jít k zubaři",
+                tomorrow,
+                (2, 0),
+            ),
+        ] {
+            let said = read(text, now());
+            assert_eq!(said.text, name, "{text}");
+            assert_eq!((said.due, said.hour), (due, Some(hour)), "{text}");
+        }
+        for text in ["zavolat v osm", "opravit byt v 5. patře"] {
+            let said = read(text, now());
+            assert_eq!(
+                (said.text.as_str(), said.hour, said.due),
+                (text, None, None)
+            );
+        }
+        assert_eq!(read("uvařit večer polévku zítra", now()).hour, None);
     }
 }

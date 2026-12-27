@@ -2569,7 +2569,13 @@ fn day_adjective_picks_every_event_of_that_day() {
     {
         let (tools, _) = fake_tools(&format!("den-udalosti-{i}"));
         add_event(&tools, "Standup", tomorrow(9), true, Now::local());
-        add_event(&tools, "Schůzka s Petrem", tomorrow(14), false, Now::local());
+        add_event(
+            &tools,
+            "Schůzka s Petrem",
+            tomorrow(14),
+            false,
+            Now::local(),
+        );
         assert_eq!(order(&tools, &text), "Smažu schůzky, celkem 2. Můžu?");
         assert_eq!(tools.events(today + 1, today + 1, Now::local()).len(), 2);
     }

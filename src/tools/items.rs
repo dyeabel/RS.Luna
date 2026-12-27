@@ -729,8 +729,7 @@ impl Tools {
             return Some(all);
         }
         // S návykem zmizí i historie splněných dnů.
-        (kind == Kind::Habit)
-            .then(|| format!("Smažu návyky {} i s historií. Můžu?", joined(items)))
+        (kind == Kind::Habit).then(|| format!("Smažu návyky {} i s historií. Můžu?", joined(items)))
     }
 
     /// Odškrtnutí, na které nestačí jeden úkol nebo návyk. `None` nechá akci, jak je.

@@ -87,7 +87,8 @@ pub fn pick(view: &View) -> (Vec<Tag>, bool) {
             e.visible
                 && e.enabled
                 && !matches!(e.kind, Kind::Text | Kind::Image | Kind::Slider)
-                && !is_private_field(e)
+                && !e.secret
+                && !(e.kind.is_target(true) && is_private_field(e))
                 && !is_vault(&e.name)
         })
         .map(|(element, e)| (element, e.corner))
@@ -142,6 +143,11 @@ mod tests {
         let named = |kind| element(kind, "Další", (10, 10));
         for kind in [Button, Link, Field, Check, Choice, Item, Tab] {
             assert_eq!(pick(&view(vec![named(kind)])).0.len(), 1, "{kind:?}");
+        }
+        // Účet, karta a kód jsou tajné jen v poli.
+        for (kind, name) in [(Link, "Můj účet"), (Button, "Nová karta"), (Tab, "Code")] {
+            let seen = view(vec![element(kind, name, (10, 10))]);
+            assert_eq!(pick(&seen).0.len(), 1, "{name}");
         }
         let mut hidden = named(Button);
         hidden.visible = false;

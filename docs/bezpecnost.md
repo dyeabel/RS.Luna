@@ -125,6 +125,11 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
   Bez [zapnutí](telefon.md) Luna žádná spojení nepřijímá.
 - **Budík a časovač v telefonu** nastaví aplikace, jen když si o ně řeknete. Má k tomu oprávnění
   Androidu „nastavit budík“ (`SET_ALARM`). Vaše budíky číst ani rušit neumí, jen otevře jejich seznam.
+- **Na pozadí** drží aplikace v telefonu spojení, jen když to zapnete, a je to vidět v trvalém
+  oznámení. Mikrofon na pozadí nezapne. Odpověď na otázku přijme jen otevřená aplikace a odkaz,
+  aplikaci, hudbu, budík i časovač jen po ťuknutí na oznámení. Na zamčené obrazovce, která citlivý
+  obsah skrývá, je u zpráv a přání jen „Luna: nová zpráva“. Text připomínek se tam řídí
+  nastavením telefonu.
 - **„Až přijdu domů“ se obejde bez polohy.** Telefon jen pozná, že je v domácí síti.
 - **Hlídané okno nebo terminál** čte jen tento počítač a nic z něj neukládá. Diktát ani
   přepisovaný text se do záznamu nedostanou.

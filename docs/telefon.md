@@ -121,7 +121,8 @@ Rozhovor je jeden, jen se přesune jinam. Řekněte **„pokračuj v telefonu“
 na počítači*) a v okně u rozhovoru pod třemi tečkami.
 
 - Přejde i odpověď, kterou Luna zrovna vymýšlí, a dlouhá práce, třeba kreslení.
-- Telefon se o přechodu dozví, jen když máte Lunu otevřenou. Jinak tam rozhovor počká.
+- Telefon se o přechodu dozví, jen když máte Lunu otevřenou. Jinak tam rozhovor počká, i když
+  zůstává [připojená na pozadí](#připojená-i-na-pozadí).
 - S víc telefony přejde do toho, který je otevřený, jinak do naposledy použitého.
 - Otázka na svolení nepřejde. Povel je potřeba říct znovu.
 
@@ -177,6 +178,7 @@ samo: příloha počká nad psaním, dokud neřeknete, nenapíšete nebo neťukn
 
 Když v nastavení zapnete **Otevírat odkazy a hudbu tady**, „v telefonu“ u odkazů a hudby říkat
 nemusíte a na počítači je otevře „na počítači“. Funguje to jen z telefonu a s otevřenou aplikací.
+[Na pozadí](#připojená-i-na-pozadí) místo otevření přijde oznámení, na které ťuknete.
 Jestli hudební aplikace začne hrát hned, nebo jen ukáže hledání, záleží na ní. Když ji v telefonu
 nemáte, otevře se web služby.
 
@@ -192,7 +194,8 @@ Z telefonu stačí u budíku „nastav budík na sedm“. U počítače se bez s
 v počítači a s nimi se nastaví v telefonu, který má Lunu zrovna otevřenou. Časovač bez nich běží
 v Luně i z telefonu.
 
-- **Aplikace musí být při nastavení otevřená.** Že je budík nastavený, řekne Luna, až to telefon
+- **Aplikace musí být při nastavení otevřená**, nebo [připojená na pozadí](#připojená-i-na-pozadí).
+  Tam se budík nastaví, až ťuknete na oznámení. Že je budík nastavený, řekne Luna, až to telefon
   potvrdí. Když se do pěti sekund neozve, řekne, ať se do něj podíváte.
 - **Jednorázový budík umí jen na příštích 24 hodin.** Na vzdálenější den vám ho Luna připomene
   sama jako jiné připomínky.
@@ -206,6 +209,25 @@ V nastavení aplikace si přidejte **tlačítko na plochu** (kolečko s mikrofon
 Ťuknutí otevře Lunu a rovnou začne [rozhovor](#plynulý-rozhovor). Zamčený
 telefon je potřeba nejdřív odemknout.
 
+### Připojená i na pozadí
+
+V nastavení aplikace zapněte **Zůstat připojená na pozadí**. Výchozí je vypnuto, protože to
+spotřebuje víc baterie. Luna pak zůstane ve spojení, i když ji nemáte otevřenou:
+
+- **Odpovědi a otázky přijdou jako oznámení.** Ťuknutí jen otevře aplikaci, nahlas se nic nečte.
+  Na otázku na svolení odpovíte až v ní.
+- **Odkaz, aplikace, hudba, budík a časovač počkají na ťuknutí**, nejvýš deset minut. Android
+  aplikaci na pozadí nic otevřít nedovolí. Přehrávání se zastaví i spustí hned.
+- **Změnu připomínek** zadanou u počítače ví telefon hned, ne až do čtvrt hodiny.
+- V liště je pořád tiché oznámení **Luna je připojená** nebo **Hledám Lunu**. Tlačítkem **Vypnout**
+  režim vypnete.
+- Po restartu telefonu a po aktualizaci se spojí sama. Když jí to systém nedovolí, zkusí to,
+  až aplikaci otevřete.
+- Když počítač neodpovídá, zkouší to čím dál méně často, nejvýš po pěti minutách, a hned, jak se
+  změní síť.
+- Při dlouhém klidu telefon spojení uspí. Když mají zprávy chodit hned, najděte Lunu pod
+  **Spoření baterie** a výjimku jí povolte.
+
 ### Připomínky v telefonu
 
 Luna pošle telefonu plán předem a budík si pak nastaví sám telefon. Přežije i jeho restart.
@@ -214,7 +236,7 @@ Luna pošle telefonu plán předem a budík si pak nastaví sám telefon. Přež
   povolení se můžou o pár minut opozdit.
 - Co zadáte z telefonu, ví hned. Změnu zadanou u počítače zjistí při otevření aplikace, jinak
   doma na Wi‑Fi asi do čtvrt hodiny. **Kratší časovač nastavený u počítače** proto se zavřenou
-  aplikací nemusí stihnout.
+  aplikací nemusí stihnout. [Na pozadí](#připojená-i-na-pozadí) se telefon dozví všechno hned.
 - Opakované připomínky zná týden dopředu.
 - V otevřené aplikaci je Luna přečte nahlas.
 - **Odložit o 10 minut** v oznámení ji ohlásí znovu, i bez spojení s počítačem. Odložená zazní
@@ -240,7 +262,8 @@ Otevřete ho z nabídky vlevo nahoře. Změny platí hned a zůstávají jen v t
 - **Hlas:** plynulý rozhovor, čtení odpovědí nahlas a rychlost řeči. Víc odpovědí se přečte
   po sobě. Umlčíte je tím, že začnete mluvit nebo něco pošlete, případně reproduktorem nahoře.
 - **Připomínky:** ohlašování se zavřenou aplikací, potřebná povolení a nejbližší připomínka.
-- **Telefon:** vibrace, otevírání odkazů a hudby v telefonu a displej, který nezhasne, dokud je Luna otevřená.
+- **Telefon:** vibrace, otevírání odkazů a hudby v telefonu, [spojení na pozadí](#připojená-i-na-pozadí)
+  a displej, který nezhasne, dokud je Luna otevřená.
 - **Počítač:** smazání rozhovoru z telefonu a odpojení. Co si Luna pamatuje v počítači, tím
   nezmizí.
 
@@ -257,6 +280,9 @@ Otevřete ho z nabídky vlevo nahoře. Změny platí hned a zůstávají jen v t
 - Fotky a soubory jdou jen do počítače, v záznamu z nich zůstane poznámka „(+ fotku)“. Z fotky
   se předem odstraní poloha a další údaje. Pokyny napsané uvnitř příloh Luna neplní.
 - Odkaz smí vést jen na internet, ne do domácí sítě. Telefon otevírá jen webové adresy.
+- Na pozadí aplikace drží spojení, jen když to zapnete, a mikrofon při tom nepoužívá. Zamčená
+  obrazovka, která citlivý obsah skrývá, ukáže u zpráv jen „Luna: nová zpráva“. Odpovědět na otázku
+  z ní nejde.
 - Certifikát a seznam telefonů jsou ve složce `data/telefon`.
 
 ## Instalace aplikace

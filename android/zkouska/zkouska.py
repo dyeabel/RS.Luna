@@ -2,7 +2,7 @@
 
 Potřebuje běžící emulátor, `adb` a `openssl`. Snímky uloží do složky z prvního argumentu,
 druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, fronta, vety,
-mluvit, hovor, pripominky, restart, odebrani, prilohy, kresleni, otevirani, format.
+mluvit, hovor, pripominky, pozadi, restart, odebrani, prilohy, kresleni, otevirani, format.
 """
 import atexit
 import contextlib
@@ -14,6 +14,7 @@ import os
 import pathlib
 import queue
 import re
+import select
 import shutil
 import socket
 import ssl
@@ -46,6 +47,10 @@ obrazky = {}
 # Co se má připomenout po příchodu domů.
 doma = []
 otevrene = set()
+# Otázka, která čeká na odpověď, přijde po každém připojení znovu.
+ceka = []
+# Právě otevřená spojení se zprávami: jestli je drží aplikace na pozadí.
+poslouchaji = []
 plati, neumi_prilohy, neumi_ukoly, neumi_historii = True, False, False, False
 # Dřívější rozhovory: název, skupina, čas a zprávy.
 historie = {}
@@ -178,17 +183,23 @@ class Luna(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")
         self.end_headers()
-        dalsi = 0
-        self.posli([z for z in zpravy if z["id"] > od and z["typ"] in ("vy", "jarvis", "obrazek", "rozhovor")] + [plan, {"typ": "stav", "stav": "klid", "text": ""}])
-        dalsi = len(zpravy)
-        while plati:
-            with zmena:
-                zmena.wait(5)
-                nove, dalsi = zpravy[dalsi:], len(zpravy)
-            try:
+        spojeni = [self.headers["X-Pozadi"] == "ano"]
+        poslouchaji.append(spojeni)
+        try:
+            self.posli([z for z in zpravy if z["id"] > od and z["typ"] in ("vy", "jarvis", "obrazek", "rozhovor")] + [plan, *ceka, {"typ": "stav", "stav": "klid", "text": ""}])
+            dalsi = len(zpravy)
+            while plati:
+                with zmena:
+                    zmena.wait(5)
+                    nove, dalsi = zpravy[dalsi:], len(zpravy)
+                # Zavřené spojení se pozná hned, ne až s další zprávou.
+                if select.select([self.connection], [], [], 0)[0] and not self.connection.recv(1):
+                    break
                 self.posli(nove)
-            except OSError:
-                break  # Aplikace odešla na pozadí a spojení zavřela.
+        except OSError:
+            pass  # Aplikace spojení zavřela.
+        finally:
+            poslouchaji[:] = [s for s in poslouchaji if s is not spojeni]
         self.close_connection = True
 
     def ukaz_historii(self):
@@ -1416,6 +1427,142 @@ def cekani():
     print("OK o staré zprávě rozhodne uživatel")
 
 
+def v_liste(text):
+    """Kolik oznámení v liště má tenhle text."""
+    return sum(text in kus for kus in oznameni().split("NotificationRecord(")[1:])
+
+
+def spojeni_je(pozadi):
+    """Jediné otevřené spojení se zprávami drží okno, nebo aplikace na pozadí."""
+    return [s[0] for s in poslouchaji] == [pozadi]
+
+
+def otevreno(id):
+    while (odpoved := json.loads(dostal("/otevreno")))["id"] != id:
+        assert odpoved["id"] < id, (id, odpoved)
+    return odpoved
+
+
+def ikonou():
+    """Vrátí se do běžící aplikace jako ťuknutím na ikonu."""
+    adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-n", f"{BALIK}/.MainActivity")
+
+
+def pozadi():
+    """Zapnutý režim drží jediné spojení i bez okna a všechno ukáže v oznámeních."""
+    global server
+    ceka.clear()
+    sparuj()
+    adb("shell", "pm", "grant", BALIK, "android.permission.POST_NOTIFICATIONS")
+    adb("shell", "appops", "set", BALIK, "SCHEDULE_EXACT_ALARM", "allow")
+    rekni("jarvis", text="Stará odpověď.")
+    najdi("Stará odpověď")
+    nabidka("Nastavení")
+    najdi("Vzhled")
+    posun(1400)
+    tukni("Zůstat připojená na pozadí")
+    najdi("Spoření baterie")
+    snimek("50-pozadi")
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    pockej(lambda: spojeni_je(True), 15, "jediné spojení na pozadí")
+    pockej(lambda: "Luna je připojená" in oznameni(), 15, "trvalé oznámení")
+    assert v_liste("Stará odpověď") == 0, "starý rozhovor se ukázal znovu"
+    rekni("jarvis", text="Je 10:15.")
+    pockej(lambda: v_liste("Je 10:15.") == 1, 10, "odpověď jako oznámení")
+    rekni("jarvis", text="A prší.", dal=True, novy=0)
+    pockej(lambda: v_liste("Je 10:15. A prší.") == 1, 10, "pokračování odpovědi")
+    print("OK odpověď na pozadí")
+
+    naplanuj(3600, "Připomínka: zubař.")
+    pockej(lambda: "zubař" in ulozeno()["plan"], 10, "nový plán na pozadí")
+    plan["polozky"] = []
+    with zmena:
+        zpravy.append({"id": 0, **plan, "polozky": []})
+        zmena.notify_all()
+    pockej(lambda: "zubař" not in ulozeno()["plan"], 10, "zrušená připomínka")
+    print("OK nový plán na pozadí")
+
+    # Ohlásí ji telefon a hned po něm i počítač.
+    naplanuj(6, "Připomínka: léky.")
+    pockej(lambda: "léky" in oznameni(), 20, "připomínka na pozadí")
+    rekni("oznameni", text="Připomínka: léky.")
+    rekni("jarvis", text="Už je po ní.")
+    pockej(lambda: v_liste("Už je po ní.") == 1, 10, "zpráva po připomínce")
+    assert v_liste("léky") == 1, "připomínka je v liště dvakrát"
+    print("OK připomínka zazní jednou")
+
+    prani = rekni("otevri", co="budik", hodina=7, minuta=0, dny=[], text="budíček")
+    odpoved = otevreno(prani)
+    assert odpoved["stav"] == "ceka", odpoved
+    pockej(lambda: v_liste("Ťuknutím nastavíte budík na 7:00") == 1, 10, "oznámení s přáním")
+    assert BALIK not in vepredu()
+    ikonou()
+    pockej(lambda: spojeni_je(False), 15, "jediné spojení drží okno")
+    najdi("Připojeno")
+    assert sum("Už je po ní." in u.get("text", "") for u in okno()) == 1, "zpráva je v rozhovoru víckrát"
+    assert v_liste("Ťuknutím nastavíte budík") == 1, "přání po otevření zmizelo"
+    pockej(lambda: v_liste("Už je po ní.") == 0 and v_liste("léky") == 0, 5, "úklid oznámení")
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    pockej(lambda: spojeni_je(True), 15, "zpátky na pozadí")
+    adb("logcat", "-c")
+    adb("shell", "cmd", "statusbar", "expand-notifications")
+    time.sleep(1.5)
+    snimek("51-prani")
+    tukni("Ťuknutím nastavíte budík")
+    pockej(lambda: v_liste("Ťuknutím nastavíte budík") == 0, 10, "přání po ťuknutí zmizí")
+    time.sleep(3)
+    snimek("52-prani-splnene")
+    zapis = adb("logcat", "-d", "-b", "events", "-b", "main", "-b", "system").decode("utf8", "replace")
+    kolik = len(re.findall(r"START u\d+ \{act=android\.intent\.action\.SET_ALARM", zapis))
+    assert kolik == 1, f"budík se nastavil {kolik}×"
+    # Z přehledu spuštěných aplikací se přání nesmí provést znovu.
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    ikonou()
+    najdi("Připojeno")
+    zapis = adb("logcat", "-d", "-b", "events", "-b", "main", "-b", "system").decode("utf8", "replace")
+    assert len(re.findall(r"START u\d+ \{act=android\.intent\.action\.SET_ALARM", zapis)) == 1, "budík se nastavil znovu"
+    print("OK přání čeká na ťuknutí a splní se jednou")
+
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    pockej(lambda: spojeni_je(True), 15, "spojení na pozadí")
+    id = rekni("otazka", text="Mám to smazat?", detail=None, pevne=False)
+    ceka[:] = [{"typ": "otazka", "id": id, "text": "Mám to smazat?", "detail": None, "pevne": False}]
+    pockej(lambda: v_liste("Mám to smazat?") == 1, 10, "otázka jako oznámení")
+    zavri()
+    pockej(lambda: "Hledám Lunu" in oznameni(), 15, "výpadek v trvalém oznámení")
+    server = otevri(PORT)
+    pockej(lambda: spojeni_je(True), 30, "nové spojení po výpadku")
+    time.sleep(1)
+    assert v_liste("Mám to smazat?") == 1, "nezodpovězená otázka zmizela"
+    zavri()
+    ceka.clear()
+    server = otevri(PORT)
+    pockej(lambda: spojeni_je(True), 30, "druhé nové spojení")
+    pockej(lambda: v_liste("Mám to smazat?") == 0, 10, "zodpovězená otázka zmizí")
+    print("OK otázka na pozadí")
+
+    adb("shell", "cmd", "statusbar", "expand-notifications")
+    time.sleep(1.5)
+    snimek("53-trvale")
+    # Tichá oznámení jsou v liště sbalená, tlačítko se ukáže až po rozbalení.
+    if not any(u.get("text", "") == "Vypnout" for u in okno()):
+        a, b, c, d = map(int, re.findall(r"\d+", najdi("Luna je připojená").get("bounds")))
+        adb("shell", "input", "swipe", str((a + c) // 2), str((b + d) // 2), str((a + c) // 2), str((b + d) // 2 + 500), "400")
+        time.sleep(1)
+    tukni("Vypnout")
+    adb("shell", "cmd", "statusbar", "collapse")
+    pockej(lambda: not poslouchaji, 15, "konec spojení")
+    pockej(lambda: v_liste("Luna je připojená") == 0, 10, "konec trvalého oznámení")
+    assert ulozeno()["pozadi"] == "false"
+    ikonou()
+    nabidka("Nastavení")
+    najdi("Vzhled")
+    posun(1400)
+    najdi("Zůstat připojená na pozadí")
+    assert not any("Spoření baterie" in u.get("text", "") for u in okno()), "přepínač zůstal zapnutý"
+    print("OK vypnutí z oznámení")
+
+
 def domu():
     """Na příchod domů telefon upozorní, až když byl předtím na jiné síti."""
     sparuj()
@@ -1444,7 +1591,7 @@ def domu():
     print("OK příchod domů")
 
 
-CASTI = {"venku": mimo_domov, "cekani": cekani, "domu": domu, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vypadek": vypadek, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "prilohy": prilohy, "kresleni": kresleni, "otevirani": otevirani, "format": format, "plan": planovani, "historie": drivejsi, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
+CASTI = {"venku": mimo_domov, "cekani": cekani, "domu": domu, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vypadek": vypadek, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "pozadi": pozadi, "prilohy": prilohy, "kresleni": kresleni, "otevirani": otevirani, "format": format, "plan": planovani, "historie": drivejsi, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

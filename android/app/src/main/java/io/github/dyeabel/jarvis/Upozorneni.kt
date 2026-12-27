@@ -17,6 +17,7 @@ import android.content.Intent
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
+import android.os.Bundle
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDateTime
@@ -92,9 +93,21 @@ class Upozorneni(private val kde: Context) {
     }
 
     /** Uživatel přišel domů. V otevřené aplikaci to řekne Luna sama. */
-    fun prisel(pripominky: List<String>) {
-        if (!volby.upozornovat || MainActivity.vepredu) return
-        pripominky.forEach { ukaz(Polozka(System.currentTimeMillis(), it)) }
+    fun prisel(pripominky: List<String>) = synchronized(ZAMEK) {
+        if (!volby.upozornovat || Zpravy.vepredu) return
+        pripominky.forEach { ukazAZapis(Polozka(System.currentTimeMillis(), it)) }
+    }
+
+    /** Luna něco hlásí a aplikace není vidět. Co telefon ohlásil sám, podruhé nezazní. */
+    fun prislo(text: String, zive: Boolean) = synchronized(ZAMEK) {
+        if (!volby.upozornovat && jePripominka(text)) return
+        val ted = System.currentTimeMillis()
+        if (uzZaznelo(text, zive, ted, precti(volby.ohlasene))) return
+        val plan = plan()
+        val planovana = uzVPlanu(text, ted, plan) ?: return ukaz(Polozka(ted, text))
+        ukazAZapis(planovana)
+        uloz(plan - planovana)
+        naplanuj()
     }
 
     /** Ohlásí, na co přišel čas, a nastaví budík na další. */
@@ -104,7 +117,7 @@ class Upozorneni(private val kde: Context) {
             volby.hotovoDo = ted.last().kdy
             uloz(potom)
             // V otevřené aplikaci je řekne Luna sama, o odložených ale neví.
-            if (volby.upozornovat) ted.filter { it.odlozena || !MainActivity.vepredu }.forEach(::ukaz)
+            if (volby.upozornovat) ted.filter { it.odlozena || !Zpravy.vepredu }.forEach(::ukazAZapis)
         }
         naplanuj()
     }
@@ -171,23 +184,102 @@ class Upozorneni(private val kde: Context) {
     /** Zpráva už je moc stará na to, aby odešla sama. */
     @SuppressLint("MissingPermission") // Bez povolení systém oznámení jen zahodí.
     fun neodeslano(popis: String) {
-        if (MainActivity.vepredu) return
+        if (Zpravy.vepredu) return
         val text = "„$popis“ čeká už dlouho. Otevřete Lunu a rozhodněte, jestli to ještě platí."
         oznameni.notify(FRONTA, zaklad("Zpráva zatím neodešla", text).build())
     }
 
-    /** Aplikace je otevřená, oznámení už nejsou potřeba. */
-    fun uklid() = oznameni.cancelAll()
+    /** Aplikace je otevřená, oznámení už nejsou potřeba. Zůstane jen, co [zustane]. */
+    fun uklid() {
+        rozepsana = ""
+        val ted = System.currentTimeMillis()
+        oznameni.activeNotifications
+            .filterNot { zustane(it.notification.channelId, it.postTime, ted) }
+            .forEach { oznameni.cancel(it.tag, it.id) }
+    }
+
+    /** Trvalé oznámení služby [Pozadi]. */
+    fun trvale(pripojeno: Boolean): Notification {
+        val vypnout = Intent(kde, Budik::class.java).setAction(VYPNOUT)
+        val zamer = PendingIntent.getBroadcast(kde, 0, vypnout, PendingIntent.FLAG_IMMUTABLE)
+        return zaklad(if (pripojeno) "Luna je připojená" else "Hledám Lunu", "", SPOJENI)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setShowWhen(false)
+            .addAction(Notification.Action.Builder(null, "Vypnout", zamer).build())
+            .build()
+    }
+
+    /** Odpověď má jedno oznámení. Další ho nahradí, nebo se za [oddelovac] připíše. */
+    fun odpoved(text: String, oddelovac: String? = null) {
+        rozepsana = if (oddelovac == null) text else (rozepsana + oddelovac + text).trim()
+        posli(ODPOVED, 0, soukrome("Luna", rozepsana, ZPRAVY).setOnlyAlertOnce(oddelovac != null))
+    }
+
+    fun otazka(id: Long, text: String) {
+        // Stejná po novém spojení nepípne, jiná ano.
+        if (ukazanaOtazka() != id) oznameni.cancel(OTAZKA, 0)
+        val otazka = soukrome("Luna se ptá", text, ZPRAVY).setOnlyAlertOnce(true)
+        posli(OTAZKA, 0, otazka.addExtras(Bundle().apply { putLong(OTAZKA, id) }))
+    }
+
+    /** Otázka zmizí, když už čeká jen [dosla] nebo žádná. */
+    fun uklidOtazku(dosla: Long?) {
+        if (otazkaZmizela(ukazanaOtazka(), dosla)) oznameni.cancel(OTAZKA, 0)
+    }
+
+    /** Pamatuje si ji systém, takže se pozná i po pádu aplikace. */
+    private fun ukazanaOtazka(): Long? =
+        oznameni.activeNotifications.find { it.tag == OTAZKA }?.notification?.extras?.getLong(OTAZKA)
+
+    /** Uvidí uživatel přání, na které má ťuknout? */
+    val praniPovolena: Boolean
+        get() {
+            zalozKanal(PRANI)
+            return povolena && oznameni.getNotificationChannel(PRANI)?.importance != NotificationManager.IMPORTANCE_NONE
+        }
+
+    fun prani(cislo: Int, popis: String) {
+        val otevrit = PendingIntent.getActivity(
+            kde,
+            cislo,
+            Intent(kde, MainActivity::class.java).putExtra(PRANI, cislo),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        posli(PRANI, cislo, soukrome("Luna", popis, PRANI).setContentIntent(otevrit).setTimeoutAfter(PRANI_PLATI_MS))
+    }
+
+    /** Na zamčené obrazovce, která obsah skrývá, řekne jen, že něco přišlo. */
+    private fun soukrome(titul: String, text: String, kanal: String) = zaklad(titul, text, kanal)
+        .setVisibility(Notification.VISIBILITY_PRIVATE)
+        .setPublicVersion(zaklad("Luna: nová zpráva", "", kanal).build())
+
+    @SuppressLint("MissingPermission") // Bez povolení systém oznámení jen zahodí.
+    private fun posli(znacka: String, cislo: Int, co: Notification.Builder) = oznameni.notify(znacka, cislo, co.build())
 
     /** Telefon už k Luně nepatří. */
     fun odpoj() = synchronized(ZAMEK) {
         Pocitac.zapomen(volby.pamet)
+        Zpravy.konec()
+        Pozadi.vypni(kde)
+        volby.videno = 0
+        volby.ohlasene = "[]"
+        rozepsana = ""
         Fronta(kde).smaz()
         volby.cekaDoma = false
         uloz(emptyList())
         naplanuj()
         sleduj()
-        uklid()
+        oznameni.cancelAll()
+    }
+
+    /** Ohlásí připomínku a na den si ji zapamatuje, protože ji může říct i počítač. */
+    private fun ukazAZapis(co: Polozka) {
+        ukaz(co)
+        if (!povolena) return
+        val ted = System.currentTimeMillis()
+        val den = precti(volby.ohlasene).filter { ted - it.kdy < DEN_MS }
+        volby.ohlasene = zapis(den + Polozka(ted, co.text))
     }
 
     @SuppressLint("MissingPermission") // Bez povolení systém oznámení jen zahodí.
@@ -208,12 +300,20 @@ class Upozorneni(private val kde: Context) {
         oznameni.notify(co.hashCode(), hlaseni)
     }
 
-    private fun zaklad(titul: String, text: String): Notification.Builder {
-        oznameni.createNotificationChannel(
-            NotificationChannel(KANAL, "Připomínky a časovače", NotificationManager.IMPORTANCE_HIGH),
-        )
+    private fun zalozKanal(kanal: String) {
+        val (jmeno, dulezitost) = when (kanal) {
+            SPOJENI -> "Spojení na pozadí" to NotificationManager.IMPORTANCE_LOW
+            ZPRAVY -> "Zprávy od Luny" to NotificationManager.IMPORTANCE_DEFAULT
+            PRANI -> "Co čeká na ťuknutí" to NotificationManager.IMPORTANCE_HIGH
+            else -> "Připomínky a časovače" to NotificationManager.IMPORTANCE_HIGH
+        }
+        oznameni.createNotificationChannel(NotificationChannel(kanal, jmeno, dulezitost))
+    }
+
+    private fun zaklad(titul: String, text: String, kanal: String = PRIPOMINKY): Notification.Builder {
+        zalozKanal(kanal)
         val otevrit = Intent(kde, MainActivity::class.java)
-        return Notification.Builder(kde, KANAL)
+        return Notification.Builder(kde, kanal)
             .setSmallIcon(R.drawable.upozorneni)
             .setContentTitle(titul)
             .setContentText(text)
@@ -223,21 +323,42 @@ class Upozorneni(private val kde: Context) {
             .setContentIntent(PendingIntent.getActivity(kde, 0, otevrit, PendingIntent.FLAG_IMMUTABLE))
     }
 
-    private fun plan(): List<Polozka> {
-        val ulozeny = JSONArray(volby.plan)
+    private fun plan() = precti(volby.plan)
+
+    private fun uloz(plan: List<Polozka>) {
+        volby.plan = zapis(plan)
+    }
+
+    private fun precti(zapis: String): List<Polozka> {
+        val ulozeny = JSONArray(zapis)
         return (0 until ulozeny.length()).map(ulozeny::getJSONObject)
             .map { Polozka(it.getLong("kdy"), it.getString("text"), it.optBoolean("odlozena")) }
     }
 
-    private fun uloz(plan: List<Polozka>) {
-        val zapis = plan.map { JSONObject().put("kdy", it.kdy).put("text", it.text).put("odlozena", it.odlozena) }
-        volby.plan = JSONArray(zapis).toString()
-    }
+    private fun zapis(polozky: List<Polozka>) = JSONArray(
+        polozky.map { JSONObject().put("kdy", it.kdy).put("text", it.text).put("odlozena", it.odlozena) },
+    ).toString()
 
     companion object {
         const val PRIPOMINKA = "Připomínka: "
         const val ODLOZIT = "odlozit"
-        private const val KANAL = "pripominky"
+        const val VYPNOUT = "vypnout"
+
+        // Kanály oznámení. U přání je to i značka v liště a v záměru.
+        const val SPOJENI = "spojeni"
+        const val PRANI = "prani"
+        private const val PRIPOMINKY = "pripominky"
+        private const val ZPRAVY = "zpravy"
+
+        private const val ODPOVED = "odpoved"
+        private const val OTAZKA = "otazka"
+        private const val DEN_MS = 24 * 60 * 60_000L
+
+        /** Číslo trvalého oznámení. */
+        const val TRVALE = 3
+
+        /** Odpověď, která je v oznámení a může pokračovat. */
+        private var rozepsana = ""
         private const val PRACE = 1
         const val FRONTA = 2
         const val NA_WIFI = 3
@@ -250,8 +371,10 @@ class Upozorneni(private val kde: Context) {
 @SuppressLint("UnsafeProtectedBroadcastReceiver") // Zvenku ho zavolat nejde a dělá vždy totéž.
 class Budik : BroadcastReceiver() {
     override fun onReceive(kde: Context, zprava: Intent) = Upozorneni(kde).run {
-        if (zprava.action == Upozorneni.ODLOZIT) {
-            odloz(zprava.getStringExtra("text").orEmpty(), zprava.getIntExtra("cislo", 0))
+        when (zprava.action) {
+            Upozorneni.ODLOZIT -> odloz(zprava.getStringExtra("text").orEmpty(), zprava.getIntExtra("cislo", 0))
+            Upozorneni.VYPNOUT -> Pozadi.vypni(kde)
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> Pozadi.spust(kde)
         }
         ohlas()
         sleduj()

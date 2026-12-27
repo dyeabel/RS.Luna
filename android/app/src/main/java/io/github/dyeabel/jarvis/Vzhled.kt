@@ -154,7 +154,7 @@ abstract class Obrazovka : Activity() {
         otevri(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
 
     /** Spravovaný telefon nemusí každou obrazovku nastavení mít. */
-    private fun otevri(co: Intent) {
+    protected fun otevri(co: Intent) {
         try {
             startActivity(co)
         } catch (_: ActivityNotFoundException) {

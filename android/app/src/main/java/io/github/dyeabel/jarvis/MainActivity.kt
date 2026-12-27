@@ -15,7 +15,6 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.SystemClock
 import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextUtils
@@ -37,6 +36,7 @@ import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -44,7 +44,6 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
 import java.text.DateFormat
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
@@ -64,7 +63,7 @@ private const val VYBRAT_SOUBOR = 13
 
 private class Otazka(val id: Long, val text: String, val detail: String?, val pevna: Boolean)
 
-class MainActivity : SRozhovorem() {
+class MainActivity : SRozhovorem(), Okno {
     private val prace = Executors.newSingleThreadExecutor()
     private val mluvi = Executors.newSingleThreadExecutor()
     private val prehravac = Prehravac { volby.rychlost }
@@ -72,7 +71,9 @@ class MainActivity : SRozhovorem() {
     private val fronta by lazy { Fronta(this) }
 
     private var spojeni: Spojeni? = null
-    private var sledovani: Sledovani? = null
+
+    /** Mezi onStart a onStop. */
+    private var viditelna = false
     private var nahravka: Nahravka? = null
     private var poznaKonec = false
 
@@ -83,7 +84,10 @@ class MainActivity : SRozhovorem() {
     /** Kolik zpráv se ještě chystá nahlas. */
     private var chystaSe = 0
     private var otazka: Otazka? = null
-    private var naposledy = 0L
+
+    @Volatile
+    override var naposledy = 0L
+        private set
 
     // Podle tohohle jde obrazovka kdykoli nakreslit znovu, třeba v jiných barvách.
     private val zaznam = mutableListOf<Zprava>()
@@ -137,7 +141,9 @@ class MainActivity : SRozhovorem() {
             upozorneni.sleduj()
             ukazFrontu()
         }
+        viditelna = true
         sleduj()
+        Pozadi.spust(this)
     }
 
     override fun onResume() {
@@ -150,8 +156,8 @@ class MainActivity : SRozhovorem() {
     }
 
     override fun onStop() {
-        sledovani?.konec()
-        sledovani = null
+        viditelna = false
+        Zpravy.odpoj(applicationContext, this)
         ukonciHovor()
         ticho()
         super.onStop()
@@ -168,71 +174,27 @@ class MainActivity : SRozhovorem() {
     private fun spojeniS(pocitac: Pocitac) = Spojeni(pocitac) { volby.otviratTady }
 
     private fun sleduj() {
-        if (sledovani == null) sledovani = spojeni?.let { Sledovani(it) }
+        if (viditelna && spojeni != null) Zpravy.pripoj(applicationContext, this)
     }
 
-    /** Drží spojení se zprávami, dokud je aplikace vidět. */
-    private inner class Sledovani(private val pres: Spojeni) {
-        @Volatile
-        private var bezi = true
-
-        @Volatile
-        private var otevrene: HttpURLConnection? = null
-
-        init {
-            thread(name = "zpravy") {
-                while (bezi) {
-                    // Do prvního stavu chodí, co telefon zmeškal. To už se nahlas neříká.
-                    var zive = false
-                    try {
-                        pres.zpravy(naposledy, ::pripojeno) { zprava ->
-                            val nahlas = zive
-                            if (zprava.optString("typ") == "stav") zive = true
-                            naHlavnim { prijmi(zprava, nahlas) }
-                        }
-                    } catch (e: Odmitnuto) {
-                        if (e.stav == 401) return@thread naHlavnim { odebran() }
-                        naHlavnim { ukazStav(e.message.orEmpty(), Ton.CHYBA) }
-                    } catch (_: IOException) {
-                        naHlavnim { hledam() }
-                    }
-                    if (bezi) {
-                        vepredu = false
-                        SystemClock.sleep(2_000)
-                    }
-                }
-            }
-        }
-
-        private fun pripojeno(spojeni: HttpURLConnection) {
-            otevrene = spojeni
-            // Uživatel mohl odejít, zatímco se připojovalo. Tehdy ještě nebylo co zavřít.
-            if (!bezi) return spojeni.disconnect()
-            naHlavnim {
-                zapisVenku(pres.venku, pres.tunel)
-                odlozOtazku()
-                posliFrontu()
-            }
-        }
-
-        private fun naHlavnim(co: () -> Unit) {
-            hlavni.post { if (bezi) co() }
-        }
-
-        fun konec() {
-            bezi = false
-            vepredu = false
-            // Zavření spojení čeká na síť, na hlavní vlákno nepatří.
-            thread { otevrene?.disconnect() }
-        }
+    override fun pripojeno(pres: Spojeni) {
+        // Zná i adresy mimo domov, které počítač řekl až teď.
+        spojeni = pres
+        odlozOtazku()
+        posliFrontu()
     }
 
-    private fun prijmi(zprava: JSONObject, nahlas: Boolean) {
+    override fun nejde(chyba: IOException) = when {
+        chyba !is Odmitnuto -> hledam()
+        chyba.stav == 401 -> odebran()
+        else -> ukazStav(chyba.message.orEmpty(), Ton.CHYBA)
+    }
+
+    override fun zprava(zprava: JSONObject, zive: Boolean) {
         val id = zprava.optLong("id")
         val text = zprava.optString("text")
         when (zprava.optString("typ")) {
             "stav" -> {
-                vepredu = true
                 pracuje = zprava.optString("stav") == "pracuji"
                 if (zprava.optString("stav") in listOf("hotovo", "chyba")) hovor?.odezva()
                 when (zprava.optString("stav")) {
@@ -251,7 +213,7 @@ class MainActivity : SRozhovorem() {
                 nabidniUpozorneni()
             }
             // Staré přání by po návratu do aplikace jen překvapilo.
-            "otevri" -> if (nahlas) {
+            "otevri" -> if (zive) {
                 val duvod = otevirani.proved(zprava)
                 duvod?.let { ukazStav(it, Ton.CHYBA) }
                 // Na přání s číslem Luna čeká, bez odpovědi by netvrdila, že je budík nastavený.
@@ -269,7 +231,7 @@ class MainActivity : SRozhovorem() {
             }
             "obrazek" -> if (id > naposledy) {
                 naposledy = id
-                pridej(Zprava(id, "obrazek", text, obrazek = zprava.optLong("obrazek")), nahlas)
+                pridej(Zprava(id, "obrazek", text, obrazek = zprava.optLong("obrazek")), zive)
             }
             "rozhovor" -> if (id > naposledy) {
                 naposledy = id
@@ -288,7 +250,7 @@ class MainActivity : SRozhovorem() {
                 otazka = Otazka(id, text, detail, zprava.optBoolean("pevne")).also(::ukazOtazku)
                 zavibruj(karta)
                 // Než na otázku dojde řada, může ji uživatel vyřídit.
-                if (nahlas) rekni(id) { otazka?.id == id }
+                if (zive) rekni(id) { otazka?.id == id }
             }
             "vy", "jarvis", "oznameni" -> if (id > naposledy) {
                 naposledy = id
@@ -307,12 +269,12 @@ class MainActivity : SRozhovorem() {
                 } else {
                     val nova = Zprava(id, typ, text, zprava.optString("vlozeno"), fotek, soubory, nahledy, zprava.optString("kdo"))
                     kus?.let { nova.kusy += it }
-                    pridej(nova, nahlas)
+                    pridej(nova, zive)
                 }
-                if (typ == "jarvis" && nahlas) rekni(id)
+                if (typ == "jarvis" && zive) rekni(id)
                 if (typ == "oznameni") {
                     zavibruj(rozhovor)
-                    if (nahlas) {
+                    if (zive) {
                         cinkni()
                         rekni(id)
                     }
@@ -448,7 +410,7 @@ class MainActivity : SRozhovorem() {
             vet = zvuk.vet
             veta++
             hlavni.post {
-                if (umlceno == prehravac.umlceno && sledovani != null) prehravac.prehraj(zvuk.wav, plati)
+                if (umlceno == prehravac.umlceno && viditelna && spojeni != null) prehravac.prehraj(zvuk.wav, plati)
             }
         }
     }
@@ -609,6 +571,7 @@ class MainActivity : SRozhovorem() {
                     it.uloz(volby.pamet)
                     upozorneni.sleduj(znovu = true)
                     volby.smazanoDo = 0
+                    volby.videno = 0
                     prejdiNa(spojeniS(it))
                 }.onFailure {
                     val proc = if (it is Odmitnuto) it.message.orEmpty() else {
@@ -627,8 +590,7 @@ class MainActivity : SRozhovorem() {
     }
 
     private fun prejdiNa(nove: Spojeni?) {
-        sledovani?.konec()
-        sledovani = null
+        if (nove == null) Zpravy.konec()
         spojeni = nove
         otazka = null
         naposledy = 0
@@ -1097,9 +1059,21 @@ class MainActivity : SRozhovorem() {
         }
     }
 
+    /** Uživatel ťukl na oznámení s přáním. Stav nahoře by za chvíli přepsalo „Připojeno“. */
+    private fun splnPrani(cislo: Int) {
+        val prani = Zpravy.vezmiPrani(cislo)
+        val duvod = if (prani == null) "Tohle přání už neplatí, řekněte mi to znovu" else otevirani.proved(prani)
+        duvod?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+    }
+
     /** Text, fotky nebo soubory z tlačítka „Sdílet“ v jiné aplikaci. Čekají, co s nimi uživatel bude chtít. */
     private fun prevezmi(co: Intent) {
         if (co.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (co.hasExtra(Upozorneni.PRANI)) {
+            val cislo = co.getIntExtra(Upozorneni.PRANI, 0)
+            co.removeExtra(Upozorneni.PRANI)
+            return splnPrani(cislo)
+        }
         val soubory = when (co.action) {
             Intent.ACTION_SEND -> listOfNotNull(adresaSouboru(co))
             Intent.ACTION_SEND_MULTIPLE -> adresySouboru(co)
@@ -1330,14 +1304,6 @@ class MainActivity : SRozhovorem() {
         posli("/odpovez", JSONObject().put("id", id).put("ano", ano))
     }
 
-    /** Počítač řekl, na jakých adresách je mimo domov. */
-    private fun zapisVenku(venku: String, tunel: String) {
-        val pocitac = Pocitac.nacti(volby.pamet) ?: return
-        if (pocitac.venku == venku && pocitac.tunel == tunel) return
-        pocitac.copy(venku = venku, tunel = tunel).uloz(volby.pamet)
-        upozorneni.sleduj(znovu = true)
-    }
-
     private fun odlozOtazku() {
         otazka = null
         karta.visibility = View.GONE
@@ -1371,11 +1337,6 @@ class MainActivity : SRozhovorem() {
     }
 
     companion object {
-        /** Je rozhovor na obrazovce a ve spojení? Připomínku pak řekne Luna, ne oznámení. */
-        @Volatile
-        var vepredu = false
-            private set
-
         /** Aplikaci otevřela dlaždice nebo widget, má rovnou poslouchat. */
         var mluvitHned = false
     }

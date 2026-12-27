@@ -3,6 +3,7 @@ package io.github.dyeabel.jarvis
 import android.app.Activity
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ResolveInfo
 import android.media.AudioManager
@@ -42,6 +43,19 @@ fun platnyCasovac(sekund: Int): Boolean = sekund in 1..86_400
 private const val BEZ_HODIN = "V telefonu nejsou hodiny, které to umí"
 private const val SPATNY_CAS = "Tenhle čas nastavit neumím"
 
+/** Tlačítko přehrávače. Okno k němu není potřeba, jde i na pozadí. Vrátí, proč to nejde, nebo nic. */
+fun klavesa(kde: Context, ktera: String): String? {
+    val kod = when (ktera) {
+        "play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
+        "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+        else -> return "Tohle umí až novější verze aplikace"
+    }
+    val zvuk = kde.getSystemService(AudioManager::class.java)
+    listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { zvuk.dispatchMediaKeyEvent(KeyEvent(it, kod)) }
+    return null
+}
+
 /** Otevírá odkazy a aplikace, o které si uživatel u Luny řekl. */
 class Otevirani(private val kde: Activity) {
     /** Vrátí, proč to nejde, nebo nic. */
@@ -51,7 +65,7 @@ class Otevirani(private val kde: Activity) {
             "odkaz" -> odkaz(text)
             "aplikace" -> aplikace(text)
             "hudba" -> hudba(text, zprava.takeUnless { it.isNull("aplikace") }?.optString("aplikace"))
-            "klavesa" -> klavesa(text)
+            "klavesa" -> klavesa(kde, text)
             "budik" -> budik(zprava, text)
             "casovac" -> casovac(zprava.optInt("sekund"))
             "budiky" -> spust(Intent(AlarmClock.ACTION_SHOW_ALARMS), BEZ_HODIN)
@@ -101,18 +115,6 @@ class Otevirani(private val kde: Activity) {
     private fun hledejNaWebu(sluzba: String, co: String): String? {
         val (uvod, hledani) = NA_WEBU[sluzba] ?: return "Aplikaci $sluzba v telefonu nevidím"
         return odkaz(if (co.isEmpty()) uvod else hledani + Uri.encode(co))
-    }
-
-    private fun klavesa(ktera: String): String? {
-        val kod = when (ktera) {
-            "play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
-            "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
-            "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-            else -> return "Tohle umí až novější verze aplikace"
-        }
-        val zvuk = kde.getSystemService(AudioManager::class.java)
-        listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { zvuk.dispatchMediaKeyEvent(KeyEvent(it, kod)) }
-        return null
     }
 
     /** Budík si pak drží Hodiny v telefonu, zrušit jde jen v nich. */

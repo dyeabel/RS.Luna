@@ -3,11 +3,13 @@ package io.github.dyeabel.jarvis
 import android.app.StatusBarManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -31,7 +33,7 @@ const val NASTAVENI_NAPOSLEDY = "naposledy"
 /** Nastavení aplikace. Každá změna platí hned. */
 class NastaveniActivity : Obrazovka() {
     private var posuvnik: ScrollView? = null
-    private var povoleno: Pair<Boolean, Boolean>? = null
+    private var povoleno: List<Boolean>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,7 +58,8 @@ class NastaveniActivity : Obrazovka() {
         }
     }
 
-    private fun stavPovoleni() = upozorneni.povolena to upozorneni.presna
+    /** Spojení na pozadí jde vypnout i tlačítkem v oznámení. */
+    private fun stavPovoleni() = listOf(upozorneni.povolena, upozorneni.presna, volby.pozadi)
 
     override fun ukaz() {
         val kde = posuvnik?.scrollY ?: 0
@@ -213,6 +216,24 @@ class NastaveniActivity : Obrazovka() {
             "I bez slov „v telefonu“. Na počítači je pak otevře „na počítači“.",
             volby.otviratTady,
         ) { volby.otviratTady = it }
+        prepinac(
+            "Zůstat připojená na pozadí",
+            "Odpovědi a otázky přijdou jako oznámení, i když Lunu nemáte otevřenou. Spotřebuje víc baterie.",
+            volby.pozadi,
+        ) {
+            volby.pozadi = it
+            if (it) Pozadi.spust(context) else Pozadi.vypni(context)
+            if (it && !upozorneni.povolena) povolUpozorneni()
+            ukaz()
+        }
+        if (volby.pozadi) {
+            addView(
+                tlacitko("Spoření baterie", barvy.linka) {
+                    otevri(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                },
+                sirka(10),
+            )
+        }
         prepinac("Nezhasínat displej", "Dokud je Luna otevřená. Víc vybíjí baterii.", volby.nezhasinat) { volby.nezhasinat = it }
     }
 

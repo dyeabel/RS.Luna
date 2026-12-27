@@ -34,6 +34,16 @@ class Volby(kde: Context) {
         get() = pamet.getBoolean("otviratTady", false)
         set(v) = pamet.edit().putBoolean("otviratTady", v).apply()
 
+    /** Držet spojení s Lunou, i když aplikace není vidět. Stojí to baterii, zapíná to uživatel. */
+    var pozadi: Boolean
+        get() = pamet.getBoolean("pozadi", false)
+        set(v) = pamet.edit().putBoolean("pozadi", v).apply()
+
+    /** Číslo poslední zprávy, kterou telefon dostal, ať ji ukázalo okno, nebo oznámení. */
+    var videno: Long
+        get() = pamet.getLong("videno", 0)
+        set(v) = pamet.edit().putLong("videno", v).apply()
+
     var motiv: Motiv
         get() = vyber(pamet.getString("motiv", null), Motiv.TMAVY)
         set(v) = pamet.edit().putString("motiv", v.name).apply()
@@ -70,6 +80,11 @@ class Volby(kde: Context) {
     var hotovoDo: Long
         get() = pamet.getLong("hotovoDo", 0)
         set(v) = pamet.edit().putLong("hotovoDo", v).apply()
+
+    /** Co a kdy telefon ohlásil sám, zápis jako [plan]. */
+    var ohlasene: String
+        get() = pamet.getString("ohlasene", null) ?: "[]"
+        set(v) = pamet.edit().putString("ohlasene", v).apply()
 
     /** Čeká nějaká připomínka na příchod domů? */
     var cekaDoma: Boolean

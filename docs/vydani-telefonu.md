@@ -46,6 +46,19 @@ nefunguje, stahuje ji Obchod Play, který tam není.
 Před prvním nahráním si rozmyslete jméno balíčku `io.github.dyeabel.jarvis`
 ([build.gradle.kts](../android/app/build.gradle.kts)). Později už změnit nejde.
 
+## Služba na popředí
+
+Aplikace má službu typu `connectedDevice` (oprávnění `FOREGROUND_SERVICE_CONNECTED_DEVICE`). Play
+Console se na ni zeptá v *Obsah aplikace → Oprávnění pro služby na popředí*. Vysvětlení k vložení:
+
+> Aplikace je ovladač k programu Luna v počítači uživatele. Služba drží šifrované síťové spojení
+> s tímto spárovaným počítačem, aby odpovědi, otázky a připomínky přišly jako oznámení, i když
+> aplikace není otevřená. Zapíná ji uživatel přepínačem „Zůstat připojená na pozadí“, výchozí
+> je vypnutá. Po celou dobu je vidět trvalé oznámení s tlačítkem „Vypnout“. Mikrofon ani polohu
+> služba nepoužívá.
+
+K tomu Google chce krátké video: zapnutí přepínače, odchod z aplikace a příchod odpovědi jako oznámení.
+
 ## Další verze
 
 Spusťte znovu `podepis.ps1` a nahrajte nový soubor. Číslo verze je počet commitů, takže po
@@ -67,7 +80,7 @@ interní test, vystavte někde veřejně tento text (repozitář je soukromý, o
 > podržením tlačítka nebo v rozhovoru, který ťuknutím začnete, a fotky nebo soubory, které k němu sami přidáte, posílá šifrovaně jen do
 > počítače, se kterým jste ji spárovali. Autorovi
 > ani nikomu dalšímu nic neposílá, neobsahuje reklamy ani měření. V telefonu je uložená
-> adresa počítače, přístupový klíč, nastavení a naplánované připomínky. Obrázky, které vám Luna
+> adresa počítače, přístupový klíč, nastavení a naplánované i za poslední den ohlášené připomínky. Obrázky, které vám Luna
 > nakreslila, jsou v ní do příštího spuštění, do galerie se dostanou, jen když je uložíte. Spojení a připomínky
 > smažete volbou Odpojit, všechno odinstalací. Co počítač
 > předává dál, určuje nastavení Luny v něm.

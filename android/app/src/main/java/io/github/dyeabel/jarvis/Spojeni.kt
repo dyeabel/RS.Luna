@@ -121,6 +121,7 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
         typ: String = "application/json",
         cekat: Int = 60_000,
         jenDoma: Boolean = false,
+        pozadi: Boolean = false,
     ): HttpURLConnection {
         val kudy = if (jenDoma) domaci else listOf(funguje) + (mista - funguje)
         val (misto, spojeni) = pripoj(kudy) {
@@ -133,6 +134,7 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
                 useCaches = false
                 if (pocitac.klic.isNotEmpty()) setRequestProperty("Authorization", "Bearer ${pocitac.klic}")
                 setRequestProperty("X-Umi", "obrazky,budik")
+                if (pozadi) setRequestProperty("X-Pozadi", "ano")
                 if (otviratTady()) setRequestProperty("X-Otevirat", "telefon")
                 if (telo != null) {
                     requestMethod = "POST"
@@ -264,11 +266,14 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
 
     private fun data(spojeni: HttpURLConnection) = spojeni.inputStream.use { it.readBytes() }
 
-    /** Čte zprávy, dokud se spojení nepřeruší. Luna se ozve aspoň každých 15 sekund. */
-    fun zpravy(od: Long, pripojeno: (HttpURLConnection) -> Unit, zprava: (JSONObject) -> Unit) {
+    /**
+     * Čte zprávy, dokud se spojení nepřeruší. Luna se ozve aspoň každých 15 sekund. Z [pozadi]
+     * telefon nic otevřít nesmí, počítač to musí vědět.
+     */
+    fun zpravy(od: Long, pozadi: Boolean, pripojeno: (HttpURLConnection) -> Unit, zprava: (JSONObject) -> Unit) {
         // Po návratu domů se jde zase přímo, ne oklikou přes internet.
         funguje = doma
-        val spojeni = zavolej("/zpravy?od=$od", cekat = 40_000)
+        val spojeni = zavolej("/zpravy?od=$od", cekat = 40_000, pozadi = pozadi)
         // Starší Luna hlavičku neposílá, pak zůstane, co telefon ví.
         spojeni.getHeaderField("X-Venku")?.takeIf(Pozvanka::jeVenku)?.let { venku = it }
         spojeni.getHeaderField("X-Tunel")?.takeIf(Pozvanka::jeTunel)?.let { tunel = it }

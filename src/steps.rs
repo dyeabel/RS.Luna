@@ -382,6 +382,9 @@ pub async fn work(
     if !router.is_enabled() {
         return Err("potřebuje vidět obrazovku");
     }
+    if local::window::is_right_button(asked) {
+        return Err("kroky v okně umějí jen levé tlačítko");
+    }
     router.wake();
     let mut view = match look(names_browser(asked), false).await {
         Ok(Ok(view)) => view,

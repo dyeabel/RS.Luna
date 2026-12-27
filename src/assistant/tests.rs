@@ -2402,6 +2402,22 @@ async fn right_click_is_never_left_to_the_steps() {
     assert!(done_after(&s, text, None).await.is_empty());
     assert_eq!(s.api.requests().len(), 1);
     s.end().await;
+    // Slovosled, který pravidla neznají.
+    for (i, text) in [
+        "klikni na Další pravým tlačítkem nahoře",
+        "na Další klikni pravým",
+        "použij pravé tlačítko a klikni na Další",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let s = start_with(&format!("pravym-jinak-{i}"), model);
+        *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+        claude_answers(&s);
+        assert!(done_after(&s, text, None).await.is_empty(), "{text}");
+        assert_eq!(s.api.requests().len(), 1, "{text}");
+        s.end().await;
+    }
 }
 
 #[tokio::test]

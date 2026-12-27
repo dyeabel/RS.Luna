@@ -114,21 +114,37 @@ fn function_key(number: &str) -> Option<Pressed> {
     (1..=12).contains(&number).then_some(Pressed::F(number))
 }
 
-/// „Klikni pravým“, „klikni pravým tlačítkem na Koš“, „klikni na Koš pravým“
+/// Mluví věta o pravém tlačítku myši? Kroky v okně umějí jen levé.
+pub fn is_right_button(text: &str) -> bool {
+    let words = command_words(text);
+    // „Klikni pravou myší“ ano, „klikni na pravé místo“ ne.
+    let button =
+        |w: &str| w.starts_with("tlacit") || w.starts_with("klik") || ["mis", "misi"].contains(&w);
+    words.iter().any(|w| w == "pravim")
+        || words
+            .windows(2)
+            .any(|w| w[0].starts_with("prav") && button(&w[1]))
+}
+
+/// „Klikni pravým“, „klikni pravým tlačítkem na Koš“, „klikni na Koš pravým“,
+/// „pravým klikněte na Koš“
 fn right_click(text: &str) -> Option<Action> {
     let words = kept_words(text);
     let is = |at: usize, all: &[&str]| words.get(at).is_some_and(|(w, _)| all.contains(&&**w));
+    // I „klikněte“.
+    let presses = |at: usize| {
+        let polite = words.get(at).and_then(|(w, _)| w.strip_suffix("ete"));
+        is(at, &PRESS) || polite.is_some_and(|w| PRESS.contains(&&*format!("{w}i")))
+    };
     let at = words.iter().position(|(w, _)| w == "pravim")?;
-    if !is(0, &PRESS) {
-        return None;
-    }
     let tool = ["tlacitkem", "misi"];
-    let after = (at + 1..words.len()).find(|i| !is(*i, &tool));
-    let (from, to) = match (at, after) {
-        (1, None) => return Some(Action::RightClick(None)),
-        (1, Some(after)) => (after, words.len()),
-        (_, None) => (1, at),
-        (_, Some(_)) => return None,
+    let end = words.len();
+    let after = (at + 1..end).find(|i| !is(*i, &tool)).unwrap_or(end);
+    let (from, to) = match at {
+        0 if presses(after) => (after + 1, end),
+        1 if presses(0) => (after, end),
+        _ if presses(0) && after == end => (1, at),
+        _ => return None,
     };
     let from = (from..to).find(|i| !is(*i, &CLICK_SKIP) && !is(*i, &["sem", "tadi"]));
     let name = from.map(|from| said(text, &words[from..to]));
@@ -227,6 +243,11 @@ mod tests {
             ("klikni na Koš pravým tlačítkem", Some("Koš")),
             // Kliknout místo toho levým by bylo něco jiného.
             ("klikni pravým na první výsledek", Some("první výsledek")),
+            ("pravým tlačítkem klikni na Další", Some("Další")),
+            ("Pravým klikni na Nový soubor.", Some("Nový soubor")),
+            ("pravým tlačítkem myši klikni", None),
+            ("klikněte pravým na Další", Some("Další")),
+            ("pravým tlačítkem klepněte na Koš", Some("Koš")),
         ] {
             let wanted = Some(Action::RightClick(wanted.map(named)));
             assert_eq!(all(text), wanted, "{text}");
@@ -241,6 +262,26 @@ mod tests {
         ] {
             let (from, to) = (named(from), named(to));
             assert_eq!(all(text), Some(Action::Drag { from, to }), "{text}");
+        }
+    }
+
+    #[test]
+    fn right_button_is_told_from_the_right_side() {
+        for text in [
+            "klikni na Další pravým tlačítkem nahoře",
+            "klikni pravou myší na Další",
+            "použij pravé tlačítko na Další",
+            "udělej pravý klik na Koš",
+        ] {
+            assert!(is_right_button(text), "{text}");
+        }
+        for text in [
+            "klikni na Další",
+            "klikni na pravý panel",
+            "klikni na pravé místo",
+            "klikni vpravo na tlačítko Další",
+        ] {
+            assert!(!is_right_button(text), "{text}");
         }
     }
 
@@ -292,6 +333,14 @@ mod tests {
             (
                 "klikni pravým na Koš a ulož to",
                 ["klikni pravým na Koš", "ulož to"],
+            ),
+            (
+                "pravým tlačítkem klikni na Koš a ulož to",
+                ["pravým tlačítkem klikni na Koš", "ulož to"],
+            ),
+            (
+                "klikněte pravým na Koš a ulož to",
+                ["klikněte pravým na Koš", "ulož to"],
             ),
             (
                 "označ všechno a zkopíruj to",

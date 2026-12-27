@@ -2,7 +2,7 @@
 
 pub mod agenda;
 mod planning;
-mod window;
+pub mod window;
 
 use std::sync::Arc;
 

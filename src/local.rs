@@ -961,9 +961,13 @@ fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
         true => format!("{sentence}{joint}{lead}"),
         false => sentence,
     };
-    // „Dej mi připomínky na pátek“ chce výpis.
-    let asks = new.many && normalize(raw[new.verb]).concat().starts_with("dej");
-    if asks && matches!(new.kind, Kind::Reminder | Kind::Note) {
+    // „Dej mi připomínky na pátek“ a „dej mi úkoly na dnes“ chtějí výpis.
+    let is_list = match new.kind {
+        Kind::Reminder | Kind::Note => true,
+        Kind::Alarm => false,
+        _ => rest.is_empty() || crate::tasks::is_property(&rest, now),
+    };
+    if new.asks && is_list {
         return None;
     }
     // „Za hodinu přidej úkol“ je odklad.
@@ -3796,6 +3800,26 @@ mod tests {
             "každý všední den v osm mi řekni počasí a úkoly",
         ] {
             assert!(is_routine(&find(text, &tools)), "{text}");
+        }
+        // „Dej mi úkoly“ chce výpis, nic nezakládá.
+        for (text, sentence) in [
+            ("každý den v osm dej mi úkoly", "dej mi úkoly"),
+            ("dej mi úkoly každý den v osm", "dej mi úkoly"),
+            ("každý den v osm dej mi úkoly na dnes", "dej mi úkoly"),
+            ("každý den v osm dejte mi návyky", "dejte mi návyky"),
+            ("každý den v osm dej mi projekty", "dej mi projekty"),
+            ("každý den v osm dej mi události", "dej mi události"),
+            (
+                "každý den v osm dej mi poznámky o schůzce",
+                "dej mi poznámky o schůzce",
+            ),
+        ] {
+            let found = find(text, &tools);
+            let Some(Local::Routine(routines::Request::Add(plan))) = found else {
+                panic!("{text}: {found:?}");
+            };
+            assert_eq!(plan.sentence, sentence, "{text}");
+            assert_eq!(plan.repeat, crate::when::Repeat::Denne, "{text}");
         }
         assert!(matches!(
             find("každý den v osm mi připomeň vzít léky", &tools),

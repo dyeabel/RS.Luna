@@ -207,9 +207,9 @@ pub fn request(text: &str, now: Now) -> Option<Request> {
         Some(new) if new.kind == Kind::Task && new.is_clear && has_more_days(text, now) => {
             plan(text, now)
         }
-        // „Každé pondělí přidej úkol…“ zakládá úkol, ne rutinu.
-        Some(_) => None,
-        None => manage(text).or_else(|| plan(text, now)),
+        // „Každé pondělí přidej úkol…“ zakládá úkol, ne rutinu. „Dej mi úkoly“ je výpis.
+        Some(new) if !new.asks => None,
+        _ => manage(text).or_else(|| plan(text, now)),
     }
 }
 

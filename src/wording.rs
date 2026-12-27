@@ -145,6 +145,8 @@ pub(crate) struct Creating {
     pub kind: Kind,
     /// Víc položek: „úkoly“, ale ne „do úkolů“.
     pub many: bool,
+    /// „Dej mi úkoly“ chce nejspíš výpis.
+    pub asks: bool,
     /// Zná Luna všechna slova mezi slovesem a druhem? „Přidej mléko do úkolů“ ne.
     pub is_clear: bool,
     /// Čas před slovesem: „každé pondělí přidej úkol…“
@@ -216,6 +218,7 @@ pub(crate) fn creating(text: &str) -> Option<Creating> {
             kind_at: at,
             kind,
             many,
+            asks: many && words[verb].starts_with("dej"),
             is_clear,
             lead,
         });

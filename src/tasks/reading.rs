@@ -694,7 +694,8 @@ pub fn has_more_days(text: &str, now: Now) -> bool {
 
 /// Je úsek jen vlastnost? Samotný „nákup“ ne, tak se může úkol i jmenovat.
 pub fn is_property(segment: &str, now: Now) -> bool {
-    Said::default().property(segment, now)
+    let mut said = Said::default();
+    (said.property(segment, now) || said.take_time(segment, "", now))
         && Category::named(&normalize(segment).concat()).is_none()
 }
 

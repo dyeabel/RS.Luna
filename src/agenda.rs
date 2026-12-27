@@ -851,8 +851,15 @@ impl Agenda {
         let mut planned = self.planned.lock().unwrap();
         *planned = all
             .filter(|i| !i.all_day && i.start - ahead > from)
-            .map(|i| (i.start - ahead, warning(&i, ahead / 60) + &more(i.title())))
-            .filter(|w| w.0 > now.stamp() || planned.contains(w))
+            .filter_map(|i| {
+                let (at, text) = (i.start - ahead, warning(&i, ahead / 60));
+                if at > now.stamp() {
+                    return Some((at, text + &more(i.title())));
+                }
+                // Úkoly a poznámky se mezitím mohly změnit, v plánu zůstane původní znění.
+                let old = planned.iter().find(|w| w.0 == at && w.1.starts_with(&text));
+                old.cloned()
+            })
             .collect();
         planned.clone()
     }
@@ -1252,6 +1259,10 @@ mod tests {
         assert_eq!(plan(299), warning);
         assert_eq!(plan(300), warning);
         assert_eq!(plan(419), warning);
+        // Poznámka zapsaná až po čase upozornění ho z plánu nevyhodí.
+        let at = Now::from_stamp(now().stamp() + 360);
+        let noted = agenda.upcoming(15 * 60, at, 7, |_| " Máte k tomu poznámku.".into());
+        assert_eq!(noted, warning);
         assert!(plan(420).is_empty());
         // Událost zapsaná až po čase upozornění v telefonu hned nezazvoní.
         let late = Agenda::open(agenda.db.clone()).unwrap();

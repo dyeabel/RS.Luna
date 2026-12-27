@@ -20,6 +20,9 @@ pub struct Item {
     pub entry: Entry,
     /// Jak ji Luna řekne.
     pub said: String,
+    /// Kdy nastane, jak to zazní. Prázdné, když to druh neříká.
+    #[serde(default)]
+    pub when: String,
 }
 
 /// Výpis, který zazněl naposledy.
@@ -92,6 +95,7 @@ fn named(kind: Kind, name: String) -> Item {
         kind,
         id: name.clone(),
         said: name.clone(),
+        when: String::new(),
         entry: Entry {
             name,
             at: None,
@@ -124,6 +128,7 @@ fn event(event: &agenda::Item, now: Now) -> Item {
     };
     item.id = format!("{} {}", event.uid, event.start);
     item.said = format!("{when} {}", event.title());
+    item.when = when;
     item.entry.at = Some(event.start);
     // shortcut: jak často se událost opakuje, výskyt neříká, viz `task`.
     item.entry.repeats = event.repeats.then_some(Repeat::Tydne);
@@ -141,6 +146,7 @@ impl Tools {
                         kind,
                         id: r.id(),
                         entry: r.entry(now),
+                        when: r.when(now),
                         // Že je to budíček, z výpisu budíků plyne.
                         said: match kind {
                             Kind::Alarm => r.when(now),
@@ -168,6 +174,7 @@ impl Tools {
                     kind,
                     id: r.id(),
                     said: r.said(now),
+                    when: when::describe(r.at(), r.opakovat, now),
                     entry: Entry {
                         at: Some(r.at()),
                         repeats: Some(r.opakovat),
@@ -203,6 +210,7 @@ impl Tools {
                     kind,
                     id: t.id(),
                     said: t.said(now),
+                    when: String::new(),
                     entry: Entry {
                         name: t.name(),
                         at: Some(t.ends),
@@ -391,7 +399,7 @@ impl Words {
 }
 
 /// „První připomínka je zavolat mámě, zítra v 8:00. Mám ji smazat?“
-fn ordinal_question(deed: Deed, order: Order, item: &Item, now: Now) -> String {
+fn ordinal_question(deed: Deed, order: Order, item: &Item) -> String {
     const ORDINALS: [(&str, &str); 5] = [
         ("První", "První"),
         ("Druhý", "Druhá"),
@@ -407,12 +415,9 @@ fn ordinal_question(deed: Deed, order: Order, item: &Item, now: Now) -> String {
             None => format!("{}.", at + 1),
         },
     };
-    let when = match (item.kind, item.entry.at) {
-        (Kind::Reminder | Kind::Alarm | Kind::Routine | Kind::Event, Some(at)) => {
-            let repeat = item.entry.repeats.unwrap_or_default();
-            format!(", {}", when::describe(at, repeat, now))
-        }
-        _ => String::new(),
+    let when = match item.when.as_str() {
+        "" => String::new(),
+        when => format!(", {when}"),
     };
     let verb = match deed {
         Deed::Remove => "smazat",
@@ -675,7 +680,7 @@ impl Tools {
             };
             missing.push(format!("{such} {} nemám.", kind.accusative()));
         }
-        let ask = self.batch_question(kind, which, &said, &items, from_list, now);
+        let ask = self.batch_question(kind, which, &said, &items, from_list);
         Action::Batch(Batch {
             deed: Deed::Remove,
             items,
@@ -734,7 +739,6 @@ impl Tools {
         said: &Selection,
         items: &[Item],
         from_list: bool,
-        now: Now,
     ) -> Option<String> {
         let first = items.first()?;
         let schuzky =
@@ -746,7 +750,7 @@ impl Tools {
             && !from_list
         {
             return Some(match items.len() {
-                1 => ordinal_question(Deed::Remove, *order, first, now),
+                1 => ordinal_question(Deed::Remove, *order, first),
                 _ => all,
             });
         }
@@ -813,7 +817,7 @@ impl Tools {
             // Co uživatel neslyšel, se bez otázky neodškrtne.
             let ask = match (&items[..], said.order.first()) {
                 _ if from_list => None,
-                ([item], Some(order)) => Some(ordinal_question(Deed::Done, *order, item, now)),
+                ([item], Some(order)) => Some(ordinal_question(Deed::Done, *order, item)),
                 ([], _) => None,
                 _ => Some(format!("Mám odškrtnout {}?", joined(&items))),
             };

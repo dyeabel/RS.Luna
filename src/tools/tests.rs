@@ -2368,6 +2368,32 @@ fn unclear_name_is_not_looked_for_elsewhere() {
 }
 
 #[test]
+fn ordinal_question_says_the_right_time() {
+    let (tools, _) = fake_tools("cas-v-otazce");
+    let now = Now::local();
+    tools
+        .reminders
+        .add(now.stamp(), "vynést koš", Repeat::Jednou, true, now)
+        .unwrap();
+    let said = order(&tools, "smaž první připomínku");
+    assert!(said.contains("až přijdete domů"), "{said}");
+    let event = crate::ics::Event {
+        nazev: "Dovolená".into(),
+        zacatek: tomorrow(0),
+        konec: tomorrow(0) + DAY,
+        cely_den: true,
+        ..Default::default()
+    };
+    let ask = crate::agenda::Ask::Add(event);
+    tools.agenda.ask(&ask, now).unwrap();
+    let said = order(&tools, "zruš první událost");
+    assert!(
+        said.contains("Dovolená") && !said.contains("0:00"),
+        "{said}"
+    );
+}
+
+#[test]
 fn whole_name_comes_first() {
     use wording::Kind::{Reminder, Task};
     let tools = stock("cely-nazev");

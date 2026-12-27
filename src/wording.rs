@@ -586,11 +586,21 @@ impl Selection {
                 continue;
             }
             // „Mléko a rohlíky“ je nejdřív jeden název, až pak dva.
+            let is_named = |name: &String, i: usize| {
+                content(&normalize(&entries[i].name)) == content(&normalize(name))
+            };
             let joined = (2..=names.len()).rev().find_map(|n| {
-                match matching(&names[..n].join(" a "), &fit, entries, false)[..] {
-                    [only] => Some((n, only)),
-                    _ => None,
-                }
+                let joined = names[..n].join(" a ");
+                let [only] = matching(&joined, &fit, entries, false)[..] else {
+                    return None;
+                };
+                // Jen část spojeného názvu nevyhraje, když každé jméno sedí samo přesně.
+                let each = || {
+                    names[..n]
+                        .iter()
+                        .all(|name| fit.iter().any(|i| is_named(name, *i)))
+                };
+                (is_named(&joined, only) || !each()).then_some((n, only))
             });
             if let Some((n, only)) = joined {
                 found.picked.push(only);
@@ -996,6 +1006,10 @@ mod tests {
             ],
         );
         check(&named(&["koš", "koš"]), &[("koš", " |  | koš")]);
+        check(
+            &named(&["mléko", "chleba", "chleba s mlékem"]),
+            &[("mléko a chleba", "mléko, chleba |  | ")],
+        );
     }
 
     #[test]

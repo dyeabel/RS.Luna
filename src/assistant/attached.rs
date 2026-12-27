@@ -212,6 +212,7 @@ impl Assistant {
         };
         let ready = self.phone_sets_alarms() && self.phone.as_ref().is_some_and(Line::is_connected);
         if !ready
+            || on_phone::without_place(text).1 == Some(false)
             || !query.contains("budik")
             || !self
                 .tools

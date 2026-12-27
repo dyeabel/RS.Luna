@@ -1010,6 +1010,9 @@ fn cancel_reminder(text: &str) -> Option<Local> {
     {
         return None;
     }
+    if alarm && let (bare, Some(false)) = crate::on_phone::without_place(text) {
+        return cancel_reminder(&bare);
+    }
     let mut about = &rest[lead + 1..];
     if let [(first, _), more @ ..] = about
         && first == "na"
@@ -2904,6 +2907,10 @@ mod tests {
             ("Zrušte páteční připomínku na zubaře.", "patecni zubare"),
             ("zruš budík", "budik"),
             ("zruš mi budík na sedm", "budik na 7"),
+            ("zruš budík v počítači", "budik"),
+            ("zruš budík na počítači na sedm", "budik na 7"),
+            // U připomínky může být počítač to, o čem je.
+            ("zruš připomínku na počítač", "pocitac"),
             ("zruš připomínky na zítra", "zitra"),
             // Schůzka je tu v textu připomínky, kalendář se neptá.
             ("zruš připomínku na schůzku", "schuzku"),

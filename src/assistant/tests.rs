@@ -995,6 +995,14 @@ async fn alarm_set_in_the_phone_is_cancelled_there() {
     s.phone(&line, Order::Text("zruš budík".into()));
     assert!(told_text(&mut events).await.contains("Zrušeno"));
     assert!(reminders.all().is_empty());
+
+    // Budík v počítači se v telefonu nehledá, ani když v počítači žádný není.
+    s.phone(&line, Order::Text("zruš budík v počítači".into()));
+    assert!(told_text(&mut events).await.contains("Žádné připomínky"));
+    reminders.add(eight, "budíček", once, false, now).unwrap();
+    s.phone(&line, Order::Text("zruš budík v počítači".into()));
+    assert!(told_text(&mut events).await.contains("Zrušeno"));
+    assert!(reminders.all().is_empty());
     s.end().await;
 }
 

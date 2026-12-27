@@ -4700,7 +4700,8 @@ async fn conversion_is_offered_once() {
         add_monday_routine(&s, "přidej úkol vynést koš");
         s.wait_for_state_text(State::Confirm, one).await;
         s.say(reply);
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        // Na otázku se přijde nejvýš jednou za sekundu, po dvou by tu už byla znovu.
+        tokio::time::sleep(Duration::from_millis(2200)).await;
         assert_ne!(s.hud.state(), State::Confirm, "{reply}");
         assert_eq!(s.tools.routines.all().len(), 1, "{reply}");
         assert_eq!(s.tools.tasks.count(), 0, "{reply}");

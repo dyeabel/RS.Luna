@@ -4789,6 +4789,10 @@ pub(crate) mod tests {
             "nastav úkol účetní termín na pátek",
             "nastav úkol účetní na vysokou prioritu",
             "nastav projekt Web jako hotový",
+            // Bez toho, jak často, se nezaloží nic a starší úkol se nepřesune.
+            "přidej opakovaný úkol zalít kytky do projektu Dům",
+            // Den uprostřed věty rutinu nezakládá, ale starší úkol se taky nepřesune.
+            "přidej úkol každé pondělí a středu zalít kytky do projektu Dům",
         ] {
             assert_eq!(find(text, &tools), None, "{text}");
         }

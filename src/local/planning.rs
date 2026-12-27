@@ -478,7 +478,7 @@ fn change_task(w: &Words) -> Option<Action> {
     if let Some(Local::Do(action @ Action::EditTask { .. })) = moved(w, Now::local(), || None) {
         return Some(action);
     }
-    if w.is(0, &["prirad", "zarad", "pridej"]) && w.is(1, &["ukol"]) {
+    if w.is(0, &["prirad", "zarad"]) && w.is(1, &["ukol"]) {
         let at = w.find(3, &["projektu", "kategorie"])?;
         return Some(Action::EditTask {
             task: w.text(2, at - 1)?,

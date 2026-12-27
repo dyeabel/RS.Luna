@@ -82,6 +82,13 @@ Dnes jsou to tři oddělené odpovědi: `stav_pocitace` řekne jen procesor, pam
 7. **Když to nejde:** bez místního modelu, u zamčeného počítače nebo hry přes celou obrazovku Luna řekne programy a stav
    a dodá, že obrazovku teď popsat neumí. Nikdy si obsah nevymýšlí.
 8. **Rychlost:** programy a stav řekne hned, popis obrazovky doplní, až ho model má.
+9. **Víc obrazovek** („nebo obrazovkách“, uživatel 27. 12. 2026): vyfotí a popíše každý připojený monitor zvlášť, ne
+   jeden slepený snímek. Začne tím, kde je okno v popředí, ostatní nazve podle polohy: „na levé obrazovce“, „na pravé“,
+   „na horní“. Na každý další jedna věta, prázdnou plochu jen zmíní. Nejvýš čtyři monitory.
+10. **Dotaz na jednu z nich:** „co je na druhé obrazovce“, „co mám na levém monitoru“, „co se děje na obrazovkách“
+    i „na obou monitorech“. U dvou monitorů je „druhá“ ta bez okna v popředí. Neexistující monitor Luna ohlásí.
+11. Dnes i `Frame::Screen` fotí jen monitor s oknem v popředí (`src/sight.rs:514-583`), další monitory Luna nevidí.
+    „Co je na celé obrazovce“ dál znamená jen ten jeden.
 
 ## F. Ostatní povely
 

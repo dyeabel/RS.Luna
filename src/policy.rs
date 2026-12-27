@@ -422,6 +422,7 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::Bluetooth(true)
         | Action::Window { .. }
         | Action::Screen(_)
+        | Action::SendScreens { .. }
         | Action::OpenFolder(_)
         | Action::ReadScreen
         | Action::Look

@@ -175,6 +175,7 @@ impl Assistant {
         }
         let text = guard::after_no(text).unwrap_or(text);
         if self.picture_to_phone(text)
+            || self.screens_to_phone(text)
             || self.open_on_phone(text)
             || self.stops_aside(text)
             || self.tells_works(text)
@@ -594,7 +595,10 @@ impl Assistant {
             }
             Local::AskWhen { question, sentence } => self.ask_when(question, sentence),
             Local::Offer { said, offer } => {
-                self.finish(&said);
+                // Nabídka po přehledu přichází bez vlastní věty.
+                if !said.is_empty() {
+                    self.finish(&said);
+                }
                 self.offer(offer);
             }
             Local::Teach { .. } if self.store.is_anonymous() => self.finish(NOT_SAVED),
@@ -697,8 +701,10 @@ impl Assistant {
         let luna = self.own_work();
         let (tools, router) = (Arc::clone(&self.tools), self.router.clone());
         let asked = self.asked.clone();
+        let offer = self.store.get().telefon_snimky
+            && self.phone.as_ref().is_some_and(Line::shows_pictures);
         self.turn = Some(tokio::spawn(async move {
-            decide::on_doing(&router, &tools, &asked, luna, &events).await
+            decide::on_doing(&router, &tools, &asked, luna, offer, &events).await
         }));
     }
 
@@ -749,6 +755,10 @@ impl Assistant {
     }
 
     pub(super) fn act(&mut self, actions: Vec<Action>) {
+        // Telefon zná jen rozhovor, `Tools::run` snímky poslat neumí.
+        if let [Action::SendScreens { which, halves }] = actions[..] {
+            return self.send_screens(which, halves);
+        }
         self.act_on(actions, Vec::new());
     }
 

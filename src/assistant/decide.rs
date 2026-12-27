@@ -1067,6 +1067,7 @@ pub(super) async fn on_doing(
     tools: &Arc<Tools>,
     asked: &str,
     luna: Option<String>,
+    offer_screens: bool,
     events: &mpsc::UnboundedSender<Event>,
 ) -> anyhow::Result<()> {
     const UNSEEN: &str = "Obrazovku teď popsat neumím.";
@@ -1095,6 +1096,19 @@ pub(super) async fn on_doing(
     let said = seen.unwrap_or_else(|| UNSEEN.into());
     let note = "(popsala jsem, co se děje na počítači)".into();
     let _ = events.send(Event::Local(Local::Private { said, note }));
+    if offer_screens && !hidden {
+        let yes = vec![Action::SendScreens {
+            which: sight::Which::All,
+            halves: false,
+        }];
+        let offer = crate::tools::Offer {
+            question: "Mám poslat i snímky?".into(),
+            yes,
+            unfinished: None,
+        };
+        let said = String::new();
+        let _ = events.send(Event::Local(Local::Offer { said, offer }));
+    }
     Ok(())
 }
 

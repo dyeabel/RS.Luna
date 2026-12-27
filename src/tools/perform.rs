@@ -494,6 +494,8 @@ impl Tools {
 
     pub(crate) fn perform(&self, action: &Action) -> Result<String> {
         Ok(match action {
+            // Telefon zná jen rozhovor, ten je posílá sám.
+            Action::SendScreens { .. } => bail!(SCREENS_FROM_PHONE),
             Action::Remember(..)
             | Action::Note(_)
             | Action::Remind { .. }

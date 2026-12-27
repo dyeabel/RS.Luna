@@ -1277,6 +1277,12 @@ impl App {
                         self.report(self.parts.store.change(|s| s.telefon_mimo_domov = away));
                     }
                     self.tunnel(ui, &s);
+                    let mut screens = s.telefon_snimky;
+                    let hint = "Na snímku je všechno, co je na monitoru, i hesla a terminál. \
+                                Telefon si obrázek podrží do dalšího spuštění aplikace.";
+                    if toggle(ui, &mut screens, "Posílat snímky obrazovky do telefonu", hint) {
+                        self.report(self.parts.store.change(|s| s.telefon_snimky = screens));
+                    }
                     for (id, name) in self.parts.phone.phones.list() {
                         row(ui, &name, "", |ui| {
                             if ui.button("Odebrat").clicked() {

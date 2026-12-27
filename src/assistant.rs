@@ -14,6 +14,7 @@ mod handover;
 mod hear;
 mod idle;
 mod recap;
+mod screens;
 #[cfg(test)]
 mod tests;
 mod trial;
@@ -228,6 +229,8 @@ pub struct Assistant {
     pub show_window: Option<Box<dyn Fn() + Send>>,
     /// Poslední fotky z telefonu, aby se na ně šlo ptát dál.
     seen: Option<(Attached, Instant)>,
+    /// Naposledy vyžádané snímky obrazovek, pro „pošli to podrobněji“.
+    shared_screens: Option<(sight::Which, Instant)>,
     /// Telefon, ze kterého přišel poslední povel. Odpověď a otázky patří jen jemu.
     phone: Option<Line>,
     /// Kdy uživatel pustil klávesu a kdy domluvil větu, která se teď předává.
@@ -341,6 +344,7 @@ impl Assistant {
             show_code: None,
             show_window: None,
             seen: None,
+            shared_screens: None,
             phone: None,
             released: None,
             spoken: None,
@@ -568,6 +572,11 @@ impl Assistant {
                         if let Some(phone) = &self.phone {
                             phone.picture(&what, &png);
                         }
+                    }
+                    Event::Screens { line, pictures, missing } => {
+                        self.turn = None;
+                        self.chore = None;
+                        self.deliver_screens(&line, pictures, missing);
                     }
                     Event::Which(choice) => {
                         self.turn = None;

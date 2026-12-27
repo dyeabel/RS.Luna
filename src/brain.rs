@@ -150,6 +150,12 @@ pub enum Event {
         png: std::sync::Arc<Vec<u8>>,
         path: Option<String>,
     },
+    /// Snímky obrazovek pro telefon `line`. `missing`: věty o tom, co vyfotit nešlo.
+    Screens {
+        line: crate::phone::Line,
+        pictures: Vec<(String, std::sync::Arc<Vec<u8>>)>,
+        missing: Vec<String>,
+    },
     /// Které jméno uživatel myslel? Zatím se nic neprovedlo.
     Which(Box<Choice>),
     /// Místní akce doběhly.

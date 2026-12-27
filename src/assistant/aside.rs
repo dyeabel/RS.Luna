@@ -15,7 +15,12 @@ const RECENT: Duration = Duration::from_secs(40);
 /// Jak dlouho Claude přemýšlí, než je z toho práce, kterou další věta nezahodí.
 const LONG_THOUGHT: Duration = Duration::from_secs(8);
 
-fn plural(count: u64, one: &'static str, few: &'static str, many: &'static str) -> &'static str {
+pub(super) fn plural(
+    count: u64,
+    one: &'static str,
+    few: &'static str,
+    many: &'static str,
+) -> &'static str {
     match count {
         1 => one,
         2..=4 => few,

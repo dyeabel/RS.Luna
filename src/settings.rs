@@ -165,6 +165,7 @@ pub struct Settings {
     pub telefon_adresa: Ipv4Addr,
     pub telefon_mimo_domov: bool,
     pub telefon_tunel: bool,
+    pub telefon_snimky: bool,
     pub poznat_hlas: bool,
     pub poznat_hlas_model: String,
     pub pst_sirsi: bool,
@@ -240,6 +241,7 @@ impl Default for Settings {
             telefon_adresa: Ipv4Addr::UNSPECIFIED,
             telefon_mimo_domov: false,
             telefon_tunel: false,
+            telefon_snimky: false,
             poznat_hlas: false,
             poznat_hlas_model: String::new(),
             pst_sirsi: false,
@@ -469,6 +471,8 @@ telefon_adresa = {}
 telefon_mimo_domov = {}
 # Pustit telefon k Luně i z internetu bez VPN, přes Tailscale Funnel. Párovat jde i tak jen doma
 telefon_tunel = {}
+# Posílat snímky obrazovky do telefonu, když si o ně řekne
+telefon_snimky = {}
 
 # Bez oslovení reagovat jen na váš hlas a od cizího nebrat souhlas. Hlas Luně ukážete v okně, záložka Nastavení
 poznat_hlas = {}
@@ -542,6 +546,7 @@ pst_sirsi = {}
             text(&self.telefon_adresa.to_string()),
             self.telefon_mimo_domov,
             self.telefon_tunel,
+            self.telefon_snimky,
             self.poznat_hlas,
             text(&self.poznat_hlas_model),
             self.pst_sirsi,
@@ -699,6 +704,17 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
         s.hlas_slozka.clear();
         assert_eq!(s.voice_dir(), PathBuf::new());
+    }
+
+    #[test]
+    fn screens_to_the_phone_are_off() {
+        assert!(!Settings::default().telefon_snimky);
+        assert!(!Settings::parse("telefon = true").unwrap().telefon_snimky);
+        let on = Settings {
+            telefon_snimky: true,
+            ..Settings::default()
+        };
+        assert!(Settings::parse(&on.to_toml()).unwrap().telefon_snimky);
     }
 
     #[test]

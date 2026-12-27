@@ -135,6 +135,24 @@ zůstane ve stažených souborech. V telefonu je jen do příštího spuštění
 Dokud Luna kreslí nebo dělá něco dlouhého, je nad mikrofonem řádek s průběhem a křížkem na zastavení.
 Telefon vidí jen práce, o které si sám řekl.
 
+### Snímky obrazovek
+
+Je to **vypnuté**. Zapnete to jen u počítače, v Nastavení v kartě **Telefon** volbou **Posílat
+snímky obrazovky do telefonu**. Potom do telefonu řekněte:
+
+- „Pošli mi snímky obrazovek“, „pošli mi screenshot“ nebo „ukaž mi, co je na monitorech“: přijde
+  každý monitor zvlášť v plném rozlišení, s popiskem a časem.
+- „Pošli mi druhou obrazovku“, „pošli mi levý monitor“: přijde jen ten jeden.
+- Do deseti minut „pošli to podrobněji“: tytéž monitory přijdou po levé a pravé půlce, ať je
+  drobné písmo čitelné.
+
+Po „co se děje na počítači“ se Luna sama zeptá, jestli má poslat i snímky.
+
+Na snímku je všechno, co na monitoru je, i hesla a terminál. Snímek dostane jen telefon, který si
+o něj řekl, v počítači se neukládá a v záznamu zůstane jen jejich počet. V telefonu je do příštího
+spuštění aplikace, když si ho sami neuložíte. Zamčený počítač se nevyfotí. Věta „udělej
+screenshot“ dál jen uloží snímek v počítači.
+
 ### Plynulý rozhovor
 
 Na mikrofon jen **ťukněte** a mluvte. Konec věty Luna pozná podle dvou vteřin ticha, odpoví a hned

@@ -4985,3 +4985,203 @@ async fn phone_asks_what_goes_on_there_and_hears_lunas_own_work() {
     assert!(text.ends_with("Já právě hlídám časovač."), "{text}");
     s.end().await;
 }
+
+/// Dva monitory s nějakým obsahem, zapnutá volba a telefon, který umí obrázky.
+fn screens_setup(
+    s: &Setup,
+) -> (
+    Line,
+    tokio::sync::broadcast::Receiver<Option<serde_json::Value>>,
+) {
+    two_screens(s);
+    // Bez „kliknutí“ je snímek zkušebního zařízení jednobarevný jako u zamčeného počítače.
+    s.fake.0.lock().unwrap().push("click at obsah".into());
+    let on = |s: &mut crate::settings::Settings| s.telefon_snimky = true;
+    s.tools.db.store().change(on).unwrap();
+    let (line, events) = fake_phone("a");
+    line.set_shows_pictures();
+    (line, events)
+}
+
+const SCREENS_OFF: &str = "Snímky do telefonu jsou vypnuté. Zapnete je u počítače v Nastavení, \
+                           v kartě Telefon.";
+const SCREENS_LOCKED: &str = "Obrazovku teď vyfotit nejde, počítač je nejspíš zamčený.";
+
+/// Popisek bez času, ten musí být na konci jako „14:32“.
+fn untimed(picture: &serde_json::Value) -> String {
+    let text = picture["text"].as_str().unwrap();
+    let (what, time) = text.rsplit_once(", ").unwrap();
+    let (hour, minute) = time.split_once(':').unwrap();
+    assert!(hour.parse::<u8>().is_ok() && minute.len() == 2, "{text}");
+    what.into()
+}
+
+fn monitor_shots(s: &Setup) -> Vec<String> {
+    let log = s.fake.0.lock().unwrap();
+    let shots = log.iter().filter(|l| l.starts_with("shot Monitor"));
+    shots.cloned().collect()
+}
+
+#[tokio::test]
+async fn screens_reach_the_phone() {
+    let s = start("snimky-do-telefonu");
+    let (line, mut events) = screens_setup(&s);
+    s.phone(&line, Order::Text("pošli mi snímky obrazovek".into()));
+    assert_eq!(
+        untimed(&told(&mut events, "obrazek").await),
+        "Levá obrazovka"
+    );
+    assert_eq!(
+        untimed(&told(&mut events, "obrazek").await),
+        "Pravá obrazovka"
+    );
+    s.wait_for_text("Snímek obrazovky odešel do telefonu").await;
+    let shots = monitor_shots(&s);
+    assert_eq!(shots.len(), 2, "{shots:?}");
+    assert!(shots.iter().all(|l| l.contains("sharp: true")), "{shots:?}");
+    let log = s.tools.db.search("", None, 20).unwrap();
+    let luna: Vec<_> = log.iter().filter(|e| e.kind == "Luna").collect();
+    assert_eq!(luna.len(), 1, "{luna:?}");
+    assert_eq!(luna[0].text, "Poslala jsem do telefonu 2 snímky obrazovky.");
+
+    s.phone(&line, Order::Text("pošli to podrobněji".into()));
+    for expected in [
+        "Levá obrazovka, levá půlka",
+        "Levá obrazovka, pravá půlka",
+        "Pravá obrazovka, levá půlka",
+        "Pravá obrazovka, pravá půlka",
+    ] {
+        assert_eq!(untimed(&told(&mut events, "obrazek").await), expected);
+    }
+    // Na disk ani do historie nic.
+    let log = s.tools.db.search("", None, 20).unwrap();
+    assert!(log.iter().all(|e| e.kind != history::PICTURE), "{log:?}");
+    let fake = s.fake.0.lock().unwrap().clone();
+    assert!(fake.iter().all(|l| !l.starts_with("save")), "{fake:?}");
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn only_the_asking_phone_gets_the_screens() {
+    let s = start("snimky-jen-tazateli");
+    let (line, mut events) = screens_setup(&s);
+    let (other, mut others) = fake_phone("b");
+    other.set_shows_pictures();
+    s.phone(&line, Order::Text("pošli mi druhou obrazovku".into()));
+    assert_eq!(
+        untimed(&told(&mut events, "obrazek").await),
+        "Pravá obrazovka"
+    );
+
+    // Rozhovor se přesune hned po žádosti.
+    s.phone(&line, Order::Text("pošli mi screenshot".into()));
+    s.phone(&other, Order::Text("kolik je hodin".into()));
+    told(&mut others, "jarvis").await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    while let Ok(message) = others.try_recv() {
+        assert_ne!(message.unwrap()["typ"], "obrazek");
+    }
+
+    s.say("pošli mi snímky obrazovek");
+    s.wait_for_text("Snímky posílám jen na přání z telefonu.")
+        .await;
+    s.end().await;
+}
+
+#[tokio::test]
+async fn screens_are_refused_when_off() {
+    let s = start("snimky-vypnute");
+    two_screens(&s);
+    let (line, mut events) = fake_phone("a");
+    line.set_shows_pictures();
+    s.phone(&line, Order::Text("pošli mi screenshot".into()));
+    assert_eq!(told(&mut events, "jarvis").await["text"], SCREENS_OFF);
+    s.phone(
+        &line,
+        Order::Text("zapni snímky obrazovek do telefonu".into()),
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!s.tools.db.store().get().telefon_snimky);
+    assert!(monitor_shots(&s).is_empty());
+
+    let on = |s: &mut crate::settings::Settings| s.telefon_snimky = true;
+    s.tools.db.store().change(on).unwrap();
+    let (old, mut olds) = fake_phone("b");
+    s.phone(&old, Order::Text("pošli mi screenshot".into()));
+    assert_eq!(
+        told(&mut olds, "jarvis").await["text"],
+        "Tahle verze aplikace obrázky neukáže."
+    );
+    assert!(monitor_shots(&s).is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn overview_offers_the_screens() {
+    let s = start("snimky-nabidka");
+    let (line, mut events) = screens_setup(&s);
+    let ask = || Order::Text("co se děje na počítači".into());
+    s.phone(&line, ask());
+    let question = told(&mut events, "otazka").await;
+    assert_eq!(question["text"], "Mám poslat i snímky?");
+    assert!(monitor_shots(&s).iter().all(|l| !l.contains("sharp: true")));
+    s.phone(&line, Order::Text("ne".into()));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    while let Ok(message) = events.try_recv() {
+        assert_ne!(message.unwrap()["typ"], "obrazek");
+    }
+
+    s.phone(&line, ask());
+    told(&mut events, "otazka").await;
+    s.phone(&line, Order::Text("ano".into()));
+    assert_eq!(
+        untimed(&told(&mut events, "obrazek").await),
+        "Levá obrazovka"
+    );
+
+    let off = |s: &mut crate::settings::Settings| s.telefon_snimky = false;
+    s.tools.db.store().change(off).unwrap();
+    s.phone(&line, ask());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    while let Ok(message) = events.try_recv() {
+        assert_ne!(message.unwrap()["typ"], "otazka");
+    }
+    s.end().await;
+}
+
+#[tokio::test]
+async fn locked_screen_sends_nothing() {
+    let locked = start("snimky-zamek");
+    let (line, mut events) = screens_setup(&locked);
+    locked.fake.1.lock().unwrap().app = "LockApp".into();
+    // Černý snímek, i když se program v popředí tváří jinak.
+    let black = start("snimky-cerne");
+    let (second, mut seconds) = screens_setup(&black);
+    black.fake.0.lock().unwrap().clear();
+    for (s, line, events) in [(locked, line, &mut events), (black, second, &mut seconds)] {
+        s.phone(&line, Order::Text("pošli mi screenshot".into()));
+        loop {
+            let message = events.recv().await.unwrap().unwrap();
+            assert_ne!(message["typ"], "obrazek");
+            if message["typ"] == "jarvis" {
+                assert_eq!(message["text"], SCREENS_LOCKED);
+                break;
+            }
+        }
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn screenshot_at_the_computer_is_only_saved() {
+    let s = start("snimky-u-pocitace");
+    let (_line, mut events) = screens_setup(&s);
+    s.say("udělej screenshot");
+    s.wait_for(State::Done).await;
+    assert!(monitor_shots(&s).is_empty());
+    while let Ok(message) = events.try_recv() {
+        assert_ne!(message.unwrap()["typ"], "obrazek");
+    }
+    s.end().await;
+}

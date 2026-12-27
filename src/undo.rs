@@ -234,6 +234,7 @@ pub fn never(action: &Action) -> Option<&'static str> {
         | A::CloseApp(_)
         | A::CloseAnd { .. }
         | A::AnswerDialog(_)
+        | A::SendScreens { .. }
         | A::Volume(_)
         | A::AppVolume { .. }
         | A::Output(_)

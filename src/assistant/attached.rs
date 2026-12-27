@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Jak dlouho se jde ptát dál na poslední přílohu.
-const REMEMBERED: Duration = Duration::from_secs(10 * 60);
+pub(super) const REMEMBERED: Duration = Duration::from_secs(10 * 60);
 /// Jak dlouho se čeká, až telefon přání potvrdí.
 const CONFIRMED_IN: Duration = Duration::from_secs(5);
 

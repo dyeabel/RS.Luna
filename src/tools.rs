@@ -357,6 +357,12 @@ pub enum Action {
     },
     /// Odpověď uživatele na otázku, na kterou zavírání narazilo.
     AnswerDialog(Reply),
+    /// Snímky obrazovek do telefonu, který si o ně řekl. Provádí je rozhovor a neukládá se.
+    #[serde(skip)]
+    SendScreens {
+        which: crate::sight::Which,
+        halves: bool,
+    },
     OpenUrl(String),
     Volume(Volume),
     AppVolume {
@@ -729,6 +735,9 @@ impl Action {
 pub const NOT_SAVED: &str =
     "V anonymním režimu si nic neukládám. Nejdřív řekněte konec anonymního režimu.";
 
+/// Snímky obrazovek dostane jen telefon, který si o ně řekl.
+pub const SCREENS_FROM_PHONE: &str = "Snímky posílám jen na přání z telefonu.";
+
 /// Delší text by Claudovi jen prodražil dotaz.
 const CLIPBOARD_MAX: usize = 40_000;
 const NO_CITY: &str = "Nevím, pro které město. Řekněte třeba „moje město je Brno“. \
@@ -835,6 +844,18 @@ pub struct Tools {
 }
 
 impl Tools {
+    /// Zamčený počítač nic k vyfocení nemá.
+    pub fn is_locked(&self) -> bool {
+        let front = self.device.front_app();
+        front.map_or(true, |app| app.eq_ignore_ascii_case("lockapp"))
+    }
+
+    /// Celý monitor v plném rozlišení, pro telefon.
+    pub fn monitor_shot(&self, area: crate::sight::Area) -> Result<crate::sight::Shot> {
+        let frame = crate::sight::Frame::Monitor { area, sharp: true };
+        self.device.shot(frame)
+    }
+
     pub fn new(device: Box<dyn Device>, notes: Notes, db: Db) -> Result<Self> {
         Ok(Self {
             device,

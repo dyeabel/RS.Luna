@@ -6,19 +6,19 @@
 
 **Architecture:** Rozpoznání věty jen čte, změny dělá provedení akce. Slovesa, druhy a výběr položek má jeden společný modul `wording.rs`, anglická věta se převede na český povel v `mixed.rs` a jde stejnými pravidly. Každá nová schopnost má vlastní modul s jádrem bez okna a bez sítě (`mcp.rs`, `plan.rs`, `chart.rs`, `diagram.rs`, `form.rs`), které rozhoduje pevnými pravidly: Claude a místní model jen navrhují obsah, o souhlasu, ověření a výpočtech rozhoduje program. Úkol na více kroků běží mimo běžný rozhovor s vlastní kopií `Brain`, aby šel pozastavit, zastavit a vrátit naráz. Věty programu mají obě řeči vedle sebe v makru `say!` (`reply.rs`), řeč rozhovoru nese úloha tokio a položky, které se ozvou samy, si ji pamatují.
 
-**Tech Stack:** Rust 2024 (crate `luna` 0.2.0, po části 6 0.2.1), tokio, eframe/egui 0.38, tiny-skia 0.12, ab_glyph 0.2, calamine 0.40, rusqlite (SQLCipher), anthropic 0.5 (`MockHttpClient`), windows-sys 0.61, sysinfo. Žádná nová závislost.
+**Tech Stack:** Rust 2024 (crate `luna` 0.2.0, po části 6, která běží poslední, 0.2.1), tokio, eframe/egui 0.38, tiny-skia 0.12, ab_glyph 0.2, calamine 0.40, rusqlite (SQLCipher), anthropic 0.5 (`MockHttpClient`), windows-sys 0.61, sysinfo. Žádná nová závislost.
 
 **Spec:** `docs/relay/specs/2026-12-27-nastroje-kroky-grafy-design.md` (části 1 až 4), `docs/relay/specs/2026-12-27-oprava-pripominek-a-ukolu-design.md` (části 5 a 6). Podklady částí 5 a 6: `docs/relay/specs/2026-12-27-proverka-povelu.md` a `docs/relay/specs/2026-12-27-proverka-anglictiny.md`.
 
 **Run:** stop: gate · limit-5h: 90 · advisor: off
 
-**Pořadí běhu:** část 5, 6, 1, 2, 3, 4. Nejdřív úlohy 16 až 33, pak 35 až 45 a 34, nakonec 1 až 15. Čísla úloh se nemění.
+**Pořadí běhu:** část 5, 1, 2, 3, 4, 6. Nejdřív úlohy 16 až 29, pak 1 až 15, nakonec angličtina 30 až 33, 35 až 45 a 34. Čísla úloh se nemění. Rozhodl uživatel 27. 12. 2026: „angličtinu nech nakonec, upřednostni funkčnosti“.
 
 **Proč víc než 12 úloh:** návrhy mají pět samostatně použitelných částí a každá sahá do jiné vrstvy (pravidla, jádro, Claude, rozhovor, okno), sloučené úlohy by nešlo zkontrolovat odděleně.
 
 ## Global Constraints
 
-- Pořadí běhu: část 5, 6, 1, 2, 3, 4. Žádná úloha z částí 5 a 6 nečeká na úlohy 1 až 15.
+- Pořadí běhu: část 5, 1, 2, 3, 4, 6. Úlohy 1 až 29 píšou věty jen česky a `reply.rs` ani `say!` nepoužívají, vzniknou až v části 6.
 - „Žádná nová závislost.“ Smí přibýt jen `features` u `windows` a `windows-sys`.
 - „Zkoušky nesahají na živý počítač, cizí server v nich hraje malý zkušební program.“ Zařízení zastupuje `fake_tools`, Clauda `MockHttpClient`, místní model `fake_model_with`. Test, který potřebuje živý počítač, je `#[ignore]` a pouští se jen s vědomím uživatele.
 - „Uživatelova Luna se nezastavuje, sestavuje se do `E:/Jarvis/target`.“ Ukončovat jen programy, které agent sám spustil.
@@ -28,7 +28,7 @@
 - Klíče, hesla, obsah tabulek, dokumentů a odpovědí nástrojů nejdou do `nastaveni.toml`, logu ani záznamu. Přihlašovací údaje uživatele agent nečte a `data/nastaveni.toml` nemění.
 - V anonymním režimu se nic neukládá a cizí nástroje jsou vypnuté.
 - `local::find` nic nemění. Co mění data, je `Action` a provádí ji `Tools::run`.
-- Od úlohy 35 má každá věta, kterou Luna řekne nebo ukáže v rozhovoru, obě řeči: `say!(česky, anglicky)` nebo konstanta `Text`. Platí i pro věty, které úlohy 1 až 15 uvádějí jen česky, anglické znění doplní implementátor podle smyslu. Hlídá to `every_reply_has_english`. Kde vzniká odpověď, používá se `reply::spawn` a `reply::spawn_blocking` místo holých, každá jiná úloha nebo vlákno nese značku `// bez odpovědi: <důvod>`. Hlídá to `replies_keep_their_language_across_tasks` v celém `src`. Česky zůstává okno, nastavení, log a texty pro Clauda a místní model.
+- Od úlohy 35 má každá věta, kterou Luna řekne nebo ukáže v rozhovoru, obě řeči: `say!(česky, anglicky)` nebo konstanta `Text`. Platí i pro věty a soubory z úloh 1 až 29: do `LEFT` je dá úloha 35 a co z nich úlohy 37 až 44 nepřevedou, převede úloha 45, anglické znění podle smyslu. Hlídá to `every_reply_has_english`. Kde vzniká odpověď, používá se `reply::spawn` a `reply::spawn_blocking` místo holých, každá jiná úloha nebo vlákno nese značku `// bez odpovědi: <důvod>`. Hlídá to `replies_keep_their_language_across_tasks` v celém `src`. Česky zůstává okno, nastavení, log a texty pro Clauda a místní model.
 - Soubory s CRLF zůstanou CRLF: `README.md`, `src/gui.rs`, `src/gui/wizard.rs`, `src/setup/download.rs`, `src/setup/place.rs`, `src/speech.rs`, `docs/instalace.md`.
 - Dosavadní testy projdou beze změny očekávání, kromě `mail.rs:only_reading_can_be_asked_for` (úloha 4) a `local.rs:misheard_name_can_be_forgotten` (úloha 16). Spadne-li jiný, opravuje se pravidlo, ne očekávání.
 - Po každé úloze: `cargo clippy --all-targets --target-dir E:/Jarvis/target` bez varování, `cargo fmt --check` bez výstupu, commit s českou zprávou bez zmínky o AI a řádek do „Deníku“ na konci `.local/PROGRESS.md` (soubor je mimo git).
@@ -55,19 +55,19 @@
 
 ## Dependencies
 
-- Task 1 ← Task 45 (uses `say!`, `Text`, `reply::spawn`; totéž platí pro všechny úlohy 1 až 15)
+- Task 1 ← Task 29 (pořadí běhu)
 - Task 2 ← Task 1 (uses `Foreign`, `Tool`, `Reply`)
 - Task 3 ← Task 1 (uses `Foreign::add_later`, `switch`, `remove`, `Server.zkraceno`, `Foreign::put`), Task 2 (cizí nástroje už mají souhlas)
-- Task 4 ← Task 45 (uses `say!`)
+- Task 4: none
 - Task 5 ← Task 4 (uses `mail::Draft`)
 - Task 6 ← Task 16 (`undo.rs`, `perform.rs`), Task 22 (uses `Action::Batch`)
 - Task 7 ← Task 2 (uses `Brain::sources`), Task 4 (uses `save_draft`, `DRAFTS_VERIFIED`), Task 5 (uses `FileCall`), Task 6 (uses `Plan`, `Gate`, `Budget`, `Tools::run_in_plan`), Task 16 (`decide.rs`), Task 19 (dělení věty v `guard.rs`)
 - Task 8 ← Task 7 (uses `Event::{Planned, Ask}`, `run_plan`), Task 2 (uses `Brain::{add_sources, is_untrusted}`), Task 20 (uses `Offer`, `Assistant::offer`), Task 25 (tik vedle `greet`)
 - Task 9 ← Task 4 (uses `DRAFTS_VERIFIED`), Task 8 (uses `feed::Plan`, `Input::Plan`)
-- Task 10 ← Task 45 (uses `say!`)
+- Task 10: none
 - Task 11 ← Task 10 (uses `Chart`), Task 21 (výpis návyků), Task 28 (`hear.rs`, `decide.rs`), Task 29 (`Event::Screens` vedle `Event::Picture`)
 - Task 12 ← Task 11 (uses `Tools::figure`, `Event::Picture.about`, `figures::is_other_kind`), Task 2 (uses `Brain::sources`)
-- Task 13 ← Task 45 (uses `say!`)
+- Task 13: none
 - Task 14 ← Task 13 (uses `Form`), Task 2 (nástroj bez údajů), Task 7 (úkol bez údajů, `ask_user`), Task 8 (uses `errand.rs`), Task 17 (`wording.rs`), Task 20 (zakládání v `planning.rs`, `local/agenda.rs`, `reminders.rs`)
 - Task 15 ← Task 14 (uses `feed.form`, `Input::Form`)
 - Task 16: none
@@ -84,7 +84,7 @@
 - Task 27: none
 - Task 28 ← Task 27 (uses `Device::monitors`, `Which`)
 - Task 29 ← Task 20 (uses `Offer`), Task 27 (uses `Which`, `Shot::halves`), Task 28 (uses `Local::Doing`)
-- Task 30 ← Task 18 (uses `english::waits`)
+- Task 30 ← Task 15 (angličtina běží až po nových funkcích), Task 18 (uses `english::waits`)
 - Task 31 ← Task 17, Task 19 až 25 (společná pravidla), Task 26 (uses `rules_say`), Task 30 (pojistky)
 - Task 32 ← Task 28 (uses `doing::wanted`), Task 31 (uses `mixed::templates`, `english::number`)
 - Task 33 ← Task 27, Task 28, Task 29 (uses `doing::wanted`, `screens::wanted`), Task 31 (uses `mixed::templates`, `english::number`)
@@ -2059,7 +2059,7 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 
 ## Part 6: Angličtina
 
-Tahle část běží hned po části 5 a před částí 1. Mezi nimi vznikne průběžná instalace (připraví ji řídicí relace, ne úloha). Zkušební data jsou stejná jako v části 5.
+Tahle část běží poslední, po části 4. Zkušební data jsou stejná jako v části 5. Čísla řádků v mapách posunuly předchozí části, hledat podle jména.
 
 ### Task 30: Anglické pojistky a svolení
 

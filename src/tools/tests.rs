@@ -2794,6 +2794,10 @@ fn moved_reminder_stays_in_the_listing() {
     listed.sort();
     all.sort();
     assert_eq!(listed, all);
+    // „Smaž druhou“ čte poslední výpis, ne jen zmíněné.
+    let mut last = tools.listed(None).unwrap().ids;
+    last.sort();
+    assert_eq!(last, all);
 }
 
 #[test]

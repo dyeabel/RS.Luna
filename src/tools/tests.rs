@@ -2506,6 +2506,11 @@ fn later_occurrence_of_a_repeating_event_can_be_removed() {
 fn said_habit_wins_over_a_task_of_a_similar_name() {
     for (i, (habit, task, said)) in [
         ("číst knihu", "číst smlouvu", "splnil jsem návyk číst"),
+        (
+            "domácí úkoly",
+            "zkontrolovat domácí úkoly",
+            "splnil jsem návyk domácí úkoly",
+        ),
     ]
     .into_iter()
     .enumerate()

@@ -713,9 +713,13 @@ impl Tools {
         };
         let words: Vec<String> = text.split_whitespace().map(String::from).collect();
         let said = Selection::read(&words, now);
+        // Slovo z názvu druh neurčuje: návyk „domácí úkoly“.
+        let named: Vec<String> = said.names.iter().flat_map(|n| normalize(n)).collect();
         let explicit = words
             .iter()
-            .filter_map(|w| wording::kind_of(&normalize(w).concat()))
+            .map(|w| normalize(w).concat())
+            .filter(|w| !named.contains(w))
+            .filter_map(|w| wording::kind_of(&w))
             .map(|(kind, _)| kind)
             .find(|kind| matches!(kind, Kind::Task | Kind::Habit));
         // Celý název má přednost, ať je v něm „a“ nebo pořadí.

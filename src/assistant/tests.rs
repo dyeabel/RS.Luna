@@ -2185,6 +2185,11 @@ async fn window_step_next_to_another_command() {
             "klikni na Další, klikni na Košík a ztlum zvuk.",
             "Hotovo. Neudělala jsem: ztlum zvuk.",
         ),
+        (
+            "kroky-a-ukoly",
+            "klikni na Další, klikni na Košík a přidej úkoly koupit chleba a zaplatit nájem",
+            "Hotovo. Neudělala jsem: přidej úkoly koupit chleba a zaplatit nájem.",
+        ),
         ("jen-kroky", "sjeď dolů a zmáčkni Další", "Hotovo."),
         (
             "jen-zalozky",

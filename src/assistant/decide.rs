@@ -339,9 +339,12 @@ fn is_step(action: &Action) -> bool {
 
 /// Je ve větě o okně i povel, který kroky v okně neumějí?
 fn is_mixed(parts: &[String], tools: &Tools) -> bool {
-    parts.iter().any(
-        |part| matches!(local::find(part, tools), Some(Local::Do(action)) if !is_step(&action)),
-    )
+    parts.iter().any(|part| match local::find(part, tools) {
+        Some(Local::Do(action)) => !is_step(&action),
+        // „Přidej úkoly chleba a nájem“ je víc akcí naráz.
+        Some(Local::All(actions)) => !actions.iter().all(is_step),
+        _ => false,
+    })
 }
 
 /// Je ve větě něco, co kroky v okně nesmějí ani zkusit? Místo pravého tlačítka, přetažení

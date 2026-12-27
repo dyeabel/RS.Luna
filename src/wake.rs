@@ -22,7 +22,7 @@ use crate::{
     settings::{Settings, Store},
     speech::Stage,
     supertonic::wav,
-    tuning::{Mine, Tuning},
+    tuning::{Mine, Rules, Tuning},
     voiceprint::{self, Model, Owner, Print, Reading, Whose},
 };
 
@@ -188,9 +188,9 @@ impl Ear {
     }
 
     /// Začne doladění na hlas uživatele. Dokud běží, Luna na nic jiného neslyší.
-    pub fn tune(&self) {
+    pub fn tune(&self, rules: Rules) {
         let mine = self.0.mine.lock().unwrap().clone();
-        *self.0.tuning.lock().unwrap() = Some(Tuning::new(mine, Instant::now()));
+        *self.0.tuning.lock().unwrap() = Some(Tuning::new(mine, Instant::now(), rules));
     }
 
     pub fn tuning(&self) -> Option<Tuning> {
@@ -2298,7 +2298,7 @@ mod tests {
     #[test]
     fn tuning_takes_everything_for_itself() {
         let mut room = Room::new(&["Vuno.", "Luno, vypni počítač.", "Vuno, kolik je hodin?"]);
-        room.ear.tune();
+        room.ear.tune(Arc::new(|_, _| None));
         room.sound(1.0, 0.0005);
         for _ in 0..2 {
             room.sound(0.6, 0.1);
@@ -2371,7 +2371,7 @@ mod tests {
         }
         for file in named("doladeni-") {
             let ear = Ear::default();
-            ear.tune();
+            ear.tune(Arc::new(|_, _| None));
             play(file, &ear, &mut |_| panic!("doladění nesmí nic spustit"));
             let mut tuning = ear.tuning().unwrap();
             println!("{}", file.display());

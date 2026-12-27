@@ -5,6 +5,7 @@
 
 use std::{
     collections::BTreeMap,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -41,6 +42,48 @@ const STEPS: &[(&str, usize)] = &[
     ("To je všechno", 1),
     ("Pšt", 3),
 ];
+/// Celé povely na konci doladění, každý jednou. Jiné znění pevná pravidla nemusí znát.
+pub const LONG: &[&str] = &[
+    "Posuň dolů",
+    "Posuň nahoru",
+    "Další záložka",
+    "Předchozí záložka",
+    "O stránku zpět",
+    "Obnov stránku",
+    "Ukaž plochu",
+    "Minimalizuj okno",
+    "Udělej snímek obrazovky",
+    "Otevři stažené soubory",
+    "Přečti úkoly",
+    "Přečti poznámky",
+    "Budu diktovat",
+];
+
+/// Co pevná pravidla říkají na (slyšené, chtěné): `None` větu neznají, `Some(true)` je to
+/// týž povel, `Some(false)` jiný.
+pub type Rules = Arc<dyn Fn(&str, &str) -> Option<bool> + Send + Sync>;
+
+/// Začátky slov, se kterými se přepis povelem z [`LONG`] nestane a pravidla ho ani neuvidí:
+/// hledání by podle něj mazalo z paměti. Zavírání a souhlas se neučí nikdy.
+const NEVER: &[&str] = &[
+    "zapomen", "nepamat", "smaz", "vimaz", "zrus", "nechte", "spatne", "zavri", "vipn", "ukonc",
+    "zabij", "odinstal", "restart", "souhlas",
+];
+
+fn is_forbidden(text: &str) -> bool {
+    normalize(text)
+        .iter()
+        .any(|w| w == "ano" || NEVER.iter().any(|n| w.starts_with(n)))
+}
+
+/// Všechno, co má uživatel říct, a kolikrát.
+fn steps() -> impl Iterator<Item = (&'static str, usize)> {
+    STEPS
+        .iter()
+        .copied()
+        .chain(LONG.iter().map(|say| (*say, 1)))
+}
+
 /// Po takové době bez jediného slova doladění skončí samo.
 const LIMIT: Duration = Duration::from_secs(60);
 /// Slova, která jménu nebo konci rozhovoru zní podobně, ale znamenají něco jiného.
@@ -133,7 +176,7 @@ impl Mine {
             words: s
                 .muj_hlas
                 .iter()
-                .filter(|(_, meant)| STEPS.iter().any(|(say, _)| say == meant))
+                .filter(|(_, meant)| steps().any(|(say, _)| say == meant.as_str()))
                 .map(|(heard, meant)| (heard.clone(), meant.clone()))
                 .collect(),
             wide_hiss: s.pst_sirsi,
@@ -172,7 +215,7 @@ impl Mine {
         // „Luno, slun zvuk“
         if let Some(rest) = addressed(&text).filter(|r| !r.is_empty())
             && let Some(meant) = self.words.get(&key(&rest))
-            && COMMANDS.contains(&meant.as_str())
+            && (COMMANDS.contains(&meant.as_str()) || LONG.contains(&meant.as_str()))
         {
             return format!("{NAME}, {meant}");
         }
@@ -209,21 +252,23 @@ pub struct Tuning {
     skipped: usize,
     active: Instant,
     stopped: bool,
+    rules: Rules,
 }
 
 impl Tuning {
-    pub fn new(mine: Mine, now: Instant) -> Self {
+    pub fn new(mine: Mine, now: Instant, rules: Rules) -> Self {
         Self {
             results: Vec::new(),
             mine,
             skipped: 0,
             active: now,
             stopped: false,
+            rules,
         }
     }
 
     pub fn total() -> usize {
-        STEPS.iter().map(|s| s.1).sum()
+        steps().map(|s| s.1).sum()
     }
 
     /// Kolikáté slovo je na řadě, od nuly.
@@ -236,10 +281,9 @@ impl Tuning {
         if self.stopped {
             return None;
         }
-        let mut all = STEPS
-            .iter()
-            .flat_map(|(say, n)| std::iter::repeat_n(*say, *n));
-        all.nth(self.at())
+        steps()
+            .flat_map(|(say, n)| std::iter::repeat_n(say, n))
+            .nth(self.at())
     }
 
     /// Jak dlouho už nic nezaznělo.
@@ -288,18 +332,40 @@ impl Tuning {
         let is_name = [NAME, "Luna", "Hej Luno"].contains(&wanted);
         let sentence = wanted.ends_with('?');
         let command = COMMANDS.contains(&wanted);
+        let long = LONG.contains(&wanted);
         let written = crate::mixed::to_czech(&text).unwrap_or_else(|| text.clone());
         let known = match addressed(&text) {
             Some(rest) if sentence => !rest.is_empty(),
             Some(rest) if is_name => rest.is_empty(),
-            _ if command => normalize(&written) == normalize(wanted),
+            _ if command || long => normalize(&written) == normalize(wanted),
             _ => !is_name && !sentence && is_goodbye(&text),
         };
         if known {
             return Heard::Known;
         }
-        let (heard, target) = (key(&text), key(wanted));
+        if long {
+            if is_forbidden(&text) || is_forbidden(&written) {
+                return Heard::Missed(text);
+            }
+            match (self.rules)(&text, wanted) {
+                Some(true) => return Heard::Known,
+                Some(false) => return Heard::Missed(text),
+                None => {}
+            }
+        }
+        // „Luno, posuň tolů“ se učí bez oslovení, to si pozná `fix` samo.
+        let said = addressed(&text)
+            .filter(|rest| long && !rest.is_empty())
+            .unwrap_or_else(|| text.clone());
+        let (heard, target) = (key(&said), key(wanted));
         let length = heard.chars().count();
+        // Nejdelší přepis: kolik písmen a kolik slov.
+        let (letters, words) = if long {
+            let words = wanted.split_whitespace().count();
+            (target.chars().count() + 3, words + 1)
+        } else {
+            (if command { 16 } else { 12 }, 3)
+        };
         let far = |word: &str| strsim::osa_distance(&heard, word);
         // Oslovení se hledá ve všem, co v místnosti zazní, musí tedy být podobnější.
         let is_close = if is_name {
@@ -309,11 +375,10 @@ impl Tuning {
             far(&target) <= (target.chars().count() + 1) / 3
         };
         let is_ordinary = ORDINARY.iter().any(|w| fold(w) == heard)
-            || crate::guard::is_command(&text)
+            || !long && crate::guard::is_command(&text)
             || crate::guard::is_question(&text);
-        let fits = is_close
-            && (3..=if command { 16 } else { 12 }).contains(&length)
-            && text.split_whitespace().count() <= 3;
+        let fits =
+            is_close && (3..=letters).contains(&length) && said.split_whitespace().count() <= words;
         // Celá věta se učit nedá a přepis se dvěma významy by škodil.
         let meant = if is_name { NAME } else { wanted };
         let taken = self.mine.words.get(&heard).is_some_and(|m| m != meant);
@@ -335,9 +400,116 @@ mod tests {
         tuning.results.last().unwrap().1.clone()
     }
 
+    fn no_rules() -> Rules {
+        Arc::new(|_, _| None)
+    }
+
+    /// Doladění, ve kterém je na řadě `word`.
+    fn tuning_at(word: &str, rules: Rules) -> Tuning {
+        let mut t = Tuning::new(Mine::default(), Instant::now(), rules);
+        while t.wanted().unwrap() != word {
+            t.skip();
+        }
+        t
+    }
+
+    #[test]
+    fn whole_commands_are_learned() {
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = Arc::clone(&asked);
+        // Pravidla znají jen posun nahoru.
+        let rules: Rules = Arc::new(move |heard, wanted| {
+            log.lock().unwrap().push(heard.to_string());
+            (normalize(heard) == ["posun", "nahoru"]).then(|| wanted == "Posuň nahoru")
+        });
+        let at = |word| tuning_at(word, Arc::clone(&rules));
+
+        let mut t = at("Posuň dolů");
+        assert_eq!(
+            say(&mut t, "Posuň tolů."),
+            Heard::Learned("Posuň tolů.".into())
+        );
+        assert_eq!(
+            say(&mut t, "Luno, posuň nahoru."),
+            Heard::Missed("Luno, posuň nahoru.".into())
+        );
+        t.skip();
+        t.stop();
+        let mine = t.learned().unwrap();
+        for (heard, meant) in [
+            ("posuň tolů", "Posuň dolů"),
+            ("Luno, posuň tolů", "Luno, Posuň dolů"),
+            ("posuň tolů a zavři okno", "posuň tolů a zavři okno"),
+        ] {
+            assert_eq!(mine.fix(heard.into()), meant);
+        }
+        let store = crate::settings::Store::in_memory();
+        store.change(|s| mine.clone().save(s)).unwrap();
+        assert_eq!(Mine::of(&store.get()), mine);
+
+        // Delší než jednotlivá slova, ale pořád jen podobná věta.
+        let long = "Otevři stažené sobory.";
+        let mut t = at("Otevři stažené soubory");
+        assert_eq!(say(&mut t, long), Heard::Learned(long.into()));
+        for (wanted, heard, right) in [
+            ("Posuň dolů", "Posuň dolů.", Heard::Known),
+            ("Posuň nahoru", "Posuň nahoru!", Heard::Known),
+            (
+                "Posuň dolů",
+                "Posuň nahoru.",
+                Heard::Missed("Posuň nahoru.".into()),
+            ),
+            (
+                "Obnov stránku",
+                "Co je stránka?",
+                Heard::Missed("Co je stránka?".into()),
+            ),
+            (
+                "Posuň dolů",
+                "Po suň to lu.",
+                Heard::Missed("Po suň to lu.".into()),
+            ),
+            ("Posuň dolů", "", Heard::Missed(String::new())),
+        ] {
+            assert_eq!(say(&mut at(wanted), heard), right, "{wanted}: {heard}");
+        }
+
+        // Oslovení k povelu nepatří, jinak by ho oprava spolkla.
+        let mut t = at("Udělej snímek obrazovky");
+        let said = "Luno, udělej snímek obrasovky.";
+        assert_eq!(say(&mut t, said), Heard::Learned(said.into()));
+        t.stop();
+        let mine = t.learned().unwrap();
+        assert_eq!(mine.fix(said.into()), "Luno, Udělej snímek obrazovky");
+
+        // Přepis, který už znamená něco jiného, zůstane, jak je.
+        let mut t = at("Posuň dolů");
+        assert!(matches!(say(&mut t, "Posuň aolu."), Heard::Learned(_)));
+        assert!(matches!(say(&mut t, "Posuň aolu."), Heard::Missed(_)));
+
+        // Na větu, která maže, zavírá nebo souhlasí, se pravidel nesmí ani zeptat.
+        asked.lock().unwrap().clear();
+        for (wanted, heard) in [
+            ("Obnov stránku", "Zavři stránku."),
+            ("Obnov stránku", "Smaž stránku."),
+            ("Posuň dolů", "Ano."),
+            ("Posuň dolů", "Ano, posuň dolu."),
+            ("Posuň dolů", "Souhlasím."),
+            ("Udělej snímek obrazovky", "Zruš snímek obrazovky."),
+            ("Udělej snímek obrazovky", "Kancelnie ten timer."),
+        ] {
+            let heard = Heard::Missed(heard.into());
+            let Heard::Missed(text) = &heard else {
+                unreachable!()
+            };
+            assert_eq!(say(&mut at(wanted), text), heard, "{wanted}");
+        }
+        assert_eq!(*asked.lock().unwrap(), Vec::<String>::new());
+    }
+
     #[test]
     fn garbled_words_are_learned() {
-        let mut t = Tuning::new(Mine::default(), Instant::now());
+        let mut t = Tuning::new(Mine::default(), Instant::now(), no_rules());
         assert_eq!(t.wanted(), Some("Luno"));
         assert_eq!(say(&mut t, "Pluno."), Heard::Known);
         assert_eq!(say(&mut t, "Vuno."), Heard::Learned("Vuno.".into()));
@@ -386,14 +558,14 @@ mod tests {
     #[test]
     fn tuning_ends() {
         let start = Instant::now();
-        let mut t = Tuning::new(Mine::default(), start);
+        let mut t = Tuning::new(Mine::default(), start, no_rules());
         t.expire(start + Duration::from_secs(30));
         assert!(t.wanted().is_some());
         for _ in 0..Tuning::total() {
             t.skip();
         }
         assert_eq!((t.wanted(), t.learned()), (None, Some(Mine::default())));
-        let mut t = Tuning::new(Mine::default(), start);
+        let mut t = Tuning::new(Mine::default(), start, no_rules());
         t.expire(start + Duration::from_secs(70));
         assert_eq!(t.wanted(), None);
     }

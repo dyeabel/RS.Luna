@@ -48,9 +48,9 @@ Věta mimo rozhovor se hned zahodí, nikam se neposílá ani neukládá.
 ### Doladění na váš hlas
 
 Když vám Luna nerozumí jméno nebo „stačí“, otevřete **Nastavení → Doladit na můj hlas** a dejte
-**Začít**. Asi minutu opakujete slova, která vidíte. Luna u každého ukáže, co slyšela, a co přepis
-zkomolil, to si zapamatuje. Mezitím na nic jiného nereaguje. Slovo jde přeskočit a po minutě ticha
-doladění skončí samo.
+**Začít**. Asi dvě minuty opakujete slova, která vidíte, a nakonec běžné povely jako „posuň dolů“
+nebo „přečti úkoly“. Luna u každého ukáže, co slyšela, a co přepis zkomolil, to si zapamatuje.
+Mezitím na nic jiného nereaguje. Slovo jde přeskočit a po minutě ticha doladění skončí samo.
 
 Naučená slova jsou vypsaná pod tlačítkem a každé jde zapomenout. Obyčejná slova („ano“, „lano“,
 „vlna“) se nenaučí. V anonymním režimu doladění nejde spustit.

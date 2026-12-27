@@ -3,6 +3,8 @@
 pub mod agenda;
 mod planning;
 
+use std::sync::Arc;
+
 use crate::terminal::Said;
 use crate::{
     clock::Now,
@@ -251,6 +253,23 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         // „Close Spotify at ten“ nesmí zavřít hned. Připomínka a časovač s odkladem počítají.
         let czech = crate::mixed::to_czech(text).filter(|_| !crate::english::is_risky(text))?;
         find_czech(&czech, tools)
+    })
+}
+
+const REGRETS: &[&str] = &["to jsem nechtěl", "to jsem nechtěla", "to bylo špatně"];
+const FORGET_THAT: &[&str] = &["to o mně zapomeň", "tohle o mně zapomeň"];
+
+/// Co na přepis řeknou pevná pravidla při doladění na hlas. Věty, u kterých už samo hledání
+/// maže z paměti, odmítne [`crate::tuning`] podle slov. Zkomolené poznají jen pravidla sama.
+pub fn rules(tools: Arc<Tools>) -> crate::tuning::Rules {
+    Arc::new(move |heard, wanted| {
+        // Hledání zkouší i překlad.
+        let czech = crate::mixed::to_czech(heard).unwrap_or_default();
+        let is_said = |p: &&str| says(heard, p) || says(&czech, p);
+        if REGRETS.iter().chain(FORGET_THAT).any(is_said) {
+            return Some(false);
+        }
+        Some(find(heard, &tools)? == find(wanted, &tools)?)
     })
 }
 
@@ -532,9 +551,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         return Some(Local::Do(Action::SpeakFacts));
     }
     let words = normalize(text);
-    if words.iter().any(|w| w.starts_with("nepamatu"))
-        || (words.len() <= 5 && any(&["to o mně zapomeň", "tohle o mně zapomeň"]))
-    {
+    if words.iter().any(|w| w.starts_with("nepamatu")) || (words.len() <= 5 && any(FORGET_THAT)) {
         if let Ok(Some(fact)) = tools.memory.forget_last_from_talk() {
             let fact = fact.trim_end_matches('.');
             return Some(Local::Say(format!("Zapomenuto: {fact}.")));
@@ -572,9 +589,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if any(&["zapomeň naučené povely", "zapomeň co ses naučil"]) {
         return Some(Local::Do(Action::ForgetLearned));
     }
-    if any(&["to jsem nechtěl", "to jsem nechtěla", "to bylo špatně"])
-        && tools.learned.forget_last().unwrap_or(false)
-    {
+    if any(REGRETS) && tools.learned.forget_last().unwrap_or(false) {
         return Some(Local::Say(
             "Omlouvám se. Příště to tak dělat nebudu.".into(),
         ));
@@ -1980,6 +1995,31 @@ fn close_and_reply(text: &str, parts: &[String], tools: &Tools) -> Option<Local>
 mod tests {
     use super::*;
     use crate::{dialog::Reply, tools::tests::fake_tools};
+
+    #[test]
+    fn every_long_command_is_known() {
+        let (tools, _) = fake_tools("cele-povely");
+        for text in crate::tuning::LONG {
+            assert!(find(text, &tools).is_some(), "{text}");
+        }
+    }
+
+    #[test]
+    fn rules_compare_commands_and_forget_nothing() {
+        let (tools, _) = fake_tools("pravidla-doladeni");
+        let shown = vec![Action::Screen(Screen::Desktop)];
+        assert!(tools.learned.learn("pusť vlak", shown).unwrap());
+        let tools = Arc::new(tools);
+        let rules = rules(Arc::clone(&tools));
+        assert_eq!(rules("Posuň dolů.", "Posuň dolů"), Some(true));
+        assert_eq!(rules("Posuň nahoru.", "Posuň dolů"), Some(false));
+        assert_eq!(rules("Posuň tolů.", "Posuň dolů"), None);
+        // Zkomolená výtka by jinak smazala naposledy naučený povel.
+        for text in ["To jsem nehtěl.", "To bylo spatmě."] {
+            assert_eq!(rules(text, "Posuň dolů"), Some(false), "{text}");
+        }
+        assert!(tools.learned.forget_last().unwrap());
+    }
 
     #[test]
     fn tabs_are_switched_by_voice() {

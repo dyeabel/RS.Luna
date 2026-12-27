@@ -1589,7 +1589,7 @@ fn tuning(ui: &mut Ui, parts: &Parts, s: &Settings) {
                 ""
             };
             let hint = if blocked.is_empty() {
-                "Asi minutu budete opakovat jméno a slova na konec rozhovoru. Zvuk se neuloží, jen to, jak ho Hex přepsal."
+                "Asi dvě minuty budete opakovat jméno, slova na konec rozhovoru a nakonec běžné povely. Zvuk se neuloží, jen to, jak ho Hex přepsal."
             } else {
                 blocked
             };
@@ -1597,7 +1597,7 @@ fn tuning(ui: &mut Ui, parts: &Parts, s: &Settings) {
                 let start = Button::new("Začít");
                 if ui.add_enabled(blocked.is_empty(), start).clicked() {
                     ear.stop_reading();
-                    ear.tune();
+                    ear.tune(crate::local::rules(Arc::clone(&parts.tools)));
                 }
             });
             if mine.is_empty() {
@@ -2363,7 +2363,9 @@ pub mod tests {
                 mysleni,
             });
         }
-        parts.ear.tune();
+        parts
+            .ear
+            .tune(crate::local::rules(Arc::clone(&parts.tools)));
         parts.ear.change_tuning(|t| {
             for text in ["Luno.", "Vuno.", "Vlna."] {
                 t.hear(&[], 16000, Some(text.into()), Instant::now());

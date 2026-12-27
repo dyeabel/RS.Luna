@@ -253,10 +253,15 @@ pub fn matching(files: &[File], said: &str) -> Vec<usize> {
 
 /// Slova, která složku pojmenují, bez „do složky“ na začátku.
 fn folder_words(said: &str) -> Vec<String> {
-    let skip = |w: &String| {
-        ["do", "na", "v", "s", "moje", "mich"].contains(&w.as_str()) || w.starts_with("sloz")
-    };
-    normalize(said).into_iter().skip_while(skip).collect()
+    // Celá slova, začátek „slož“ mají i „Složenky“.
+    const SKIP: &[&str] = &[
+        "do", "na", "v", "s", "moje", "mich", "slozka", "slozki", "slozce", "slozku", "slozkou",
+        "slozek",
+    ];
+    normalize(said)
+        .into_iter()
+        .skip_while(|w| SKIP.contains(&w.as_str()))
+        .collect()
 }
 
 /// Kam se má soubor přesunout: jedna ze složek, nebo podsložka přímo v ní.
@@ -892,6 +897,29 @@ mod tests {
             "do složky",
             "",
         ] {
+            assert_eq!(target(&places, said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn folder_may_start_like_the_word_folder() {
+        let trial = Trial::new("slozenky");
+        let places = trial.places(&[("Stažené soubory", "down"), ("Dokumenty", "doc")]);
+        for folder in ["down/2025", "doc/Složenky", "doc/Složenky 2025"] {
+            trial.folder(folder);
+        }
+        for (said, name) in [
+            ("do složky složenky", "Složenky"),
+            ("do složky složenky 2025", "Složenky 2025"),
+        ] {
+            let wanted = place(
+                &format!("Dokumenty, {name}"),
+                trial.0.join("doc").join(name),
+            );
+            assert_eq!(target(&places, said), Some(wanted), "{said}");
+        }
+        // Radši nic než cizí složka „2025“.
+        for said in ["do složenek 2025", "do složky", "ve složce", "do složek"] {
             assert_eq!(target(&places, said), None, "{said}");
         }
     }

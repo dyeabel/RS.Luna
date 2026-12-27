@@ -206,7 +206,8 @@ fn length_of(words: &[&str], now: Now) -> Option<i64> {
 }
 
 /// `Err` je slovo, od kterého čas použít nejde; k názvu nepatří ani ono, ani zbytek.
-fn destination(w: &Words, from: usize, alarm: bool, now: Now) -> Result<Destination, usize> {
+fn destination(w: &Words, from: usize, kind: Kind, now: Now) -> Result<Destination, usize> {
+    let alarm = kind == Kind::Alarm;
     let count = w.raw.len();
     let name = |skip: std::ops::Range<usize>| (from..count).filter(|i| !skip.contains(i)).collect();
     // „Za dva dny“ je čas od teď, ne délka, o kterou posunout.
@@ -237,8 +238,11 @@ fn destination(w: &Words, from: usize, alarm: bool, now: Now) -> Result<Destinat
     let bare = (from..count).filter(|i| *i == from || !w.is(*i - 1, &["na", "do"]));
     let read = |i: usize| time_of(&w.raw[i..], alarm, now).map(|to| (i, to));
     let found = prepositions.chain(bare).find_map(read).map(|(at, to)| {
-        // „Zítra na devět“ je jeden čas, ne „zítra“ v názvu a k němu hodina.
-        let whole = matches!(to, Some(Moved::Clock(_))).then(|| {
+        // „Zítra na devět“ je jeden čas, ne „zítra“ v názvu a k němu hodina. Beze jména ale den
+        // vybírá, kterou věc posunout; úkol se podle něj nevybírá.
+        let named =
+            || kind == Kind::Task || reminders::names_something(&w.raw[from..at].join(" "), now);
+        let whole = (matches!(to, Some(Moved::Clock(_))) && named()).then(|| {
             let mut starts = (from..at).filter(|j| *j == from || !w.is(*j - 1, &["na", "do"]));
             starts.find_map(read)
         });
@@ -277,7 +281,7 @@ fn moved(w: &Words, now: Now, calendar: impl FnOnce() -> Option<Local>) -> Optio
     if !(1..at).all(selects) {
         return None;
     }
-    let found = destination(w, at + 1, kind == Kind::Alarm, now);
+    let found = destination(w, at + 1, kind, now);
     // Nepoužitelný čas k názvu nepatří a odpověď se připojí místo něj.
     let end = found.as_ref().err().copied().unwrap_or(w.raw.len());
     let words = match &found {

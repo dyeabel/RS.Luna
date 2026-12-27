@@ -369,6 +369,12 @@ fn content<'a>(words: impl Iterator<Item = &'a str>) -> Vec<String> {
     words
 }
 
+/// Zbude v dotazu po dni, hodině a části dne něco, co se hledá v textu?
+pub(crate) fn names_something(query: &str, now: Now) -> bool {
+    let words = Asked::read(query, now).words;
+    words.iter().any(|w| !crate::wording::is_small(w))
+}
+
 impl Asked {
     fn read(query: &str, now: Now) -> Self {
         // Pravidlo úvodní „na“ vynechává, „8“ je ale čas jen s ním.

@@ -5243,6 +5243,40 @@ pub(crate) mod tests {
         );
     }
 
+    /// Beze jména vybírá den, jinak by vedle budíku vznikl druhý.
+    #[test]
+    fn postponing_without_a_name_keeps_the_day_to_pick_by() {
+        use crate::reminders::Moved;
+        for (said, wanted, clock) in [
+            ("odlož budík zítra na devět", "budík zítra", 9),
+            ("odlož budík v pondělí na osm", "budík v pondělí", 8),
+            (
+                "odlož budík příští pondělí na osm",
+                "budík příští pondělí",
+                8,
+            ),
+            ("odlož připomínku v pátek na devět", "v pátek", 9),
+            ("přesuň rutinu v pondělí na osm", "v pondělí", 8),
+        ] {
+            let found = postponing(said);
+            let (which, to) = match &found {
+                Some(Local::Do(Action::MoveReminder { which, to }))
+                | Some(Local::Do(Action::MoveRoutine { which, to })) => (which, to),
+                _ => panic!("{said}: {found:?}"),
+            };
+            assert_eq!(
+                (&**which, *to),
+                (wanted, Moved::Clock(clock * 3600)),
+                "{said}"
+            );
+        }
+        // U úkolu den nevybírá.
+        assert_eq!(
+            postponing("odlož úkol zítra na devět"),
+            Some(Local::Say("Který úkol mám odložit?".into()))
+        );
+    }
+
     #[test]
     fn postponing_asks_when_the_date_is_not_understood() {
         use crate::agenda::Ask;

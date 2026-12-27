@@ -3063,3 +3063,134 @@ async fn names_from_the_window_stay_out_of_the_record() {
     assert!(log.is_empty(), "{}", log.len());
     s.end().await;
 }
+
+/// Za kolik dní, v kolik hodin a co.
+fn add_reminders(s: &Setup, items: &[(i64, i64, &str)]) {
+    let now = Now::local();
+    for (days, hour, text) in items {
+        let day = now.stamp().div_euclid(crate::clock::DAY) + days;
+        let at = day * crate::clock::DAY + hour * 3600;
+        let once = crate::when::Repeat::Jednou;
+        s.tools.reminders.add(at, text, once, false, now).unwrap();
+    }
+}
+
+fn reminders_of(s: &Setup) -> Vec<String> {
+    let all = s.tools.reminders.all().into_iter();
+    all.map(|r| r.text).collect()
+}
+
+#[tokio::test]
+async fn reminder_is_chosen_and_cancelled_at_once() {
+    let s = start("vyber-pripominky");
+    let both = "Je jich víc: zítra v 10:00 zubař levý; pozítří v 9:00 zubař pravý. \
+                Kterou mám zrušit?";
+    add_reminders(&s, &[(1, 10, "zubař levý"), (2, 9, "zubař pravý")]);
+    for reply in ["druhou", "pozítří", "pravý"] {
+        assert_eq!(
+            question_after(&s, "zruš připomínku na zubaře", "víc").await,
+            both
+        );
+        s.say(reply);
+        s.wait_for_text("Zrušeno: pozítří v 9:00 zubař pravý.")
+            .await;
+        assert_eq!(reminders_of(&s), ["zubař levý"], "{reply}");
+        s.say("vrať to zpátky");
+        s.wait_for_text("jsou zpátky").await;
+        assert_eq!(reminders_of(&s), ["zubař levý", "zubař pravý"], "{reply}");
+    }
+    question_after(&s, "zruš připomínku na zubaře", "víc").await;
+    s.say("ne");
+    s.wait_for_text("Dobře, nechám to být.").await;
+    assert_eq!(reminders_of(&s).len(), 2);
+
+    let more = [(3, 9, "zubař c"), (3, 10, "zubař d"), (3, 11, "zubař e")];
+    add_reminders(&s, &more);
+    question_after(&s, "zruš připomínku na zubaře", "nejbližší jsou").await;
+    s.say("všechny");
+    s.wait_for_text("Zrušeno").await;
+    assert_eq!(reminders_of(&s), ["zubař e"]);
+    s.say("vrať to zpátky");
+    s.wait_for_text("jsou zpátky").await;
+    assert_eq!(reminders_of(&s).len(), 5);
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn reminder_guessed_by_sound_is_asked_about_as_before() {
+    let s = start("pripominka-podle-zvuku");
+    add_reminders(&s, &[(1, 10, "Zavolat Hrochovi")]);
+    s.say("zruš připomínku prochovi");
+    s.wait_for_shown("Mám zrušit připomínku Zavolat Hrochovi?")
+        .await;
+    assert_eq!(reminders_of(&s).len(), 1);
+    s.say("ano");
+    s.wait_for_text("Zrušeno").await;
+    assert!(reminders_of(&s).is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn reminder_gone_before_the_answer() {
+    let s = start("pripominka-zmizela");
+    add_reminders(&s, &[(1, 10, "zubař"), (2, 9, "zubař")]);
+    question_after(&s, "zruš připomínku na zubaře", "víc").await;
+    let first = s.tools.reminders.all()[0].id();
+    s.tools.reminders.cancel(&first, Now::local()).unwrap();
+    s.say("první");
+    s.wait_for_text("Takovou připomínku nemám").await;
+    assert_eq!(reminders_of(&s).len(), 1);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn listed_reminders_are_forgotten_after_one_sentence() {
+    let s = start("zrus-ji");
+    let two = [(1, 10, "zubař"), (2, 9, "banka")];
+    let list = || async {
+        s.say("jaké mám připomínky");
+        s.wait_for_text("Připomínky:").await;
+    };
+    add_reminders(&s, &two);
+    list().await;
+    s.say("zruš tu druhou");
+    s.wait_for_text("Zrušeno: pozítří v 9:00 banka.").await;
+    add_reminders(&s, &two[1..]);
+    list().await;
+    s.say("zruš tu zítřejší");
+    s.wait_for_text("Zrušeno: zítra v 10:00 zubař.").await;
+    s.say("připomeň mi zítra v osm léky");
+    s.wait_for_text("Připomenu").await;
+    s.say("zruš ji");
+    s.wait_for_text("Zrušeno: zítra v 8:00 léky.").await;
+    assert_eq!(reminders_of(&s), ["banka"]);
+    add_reminders(&s, &two[..1]);
+    list().await;
+    question_after(&s, "zruš ji", "Je jich víc").await;
+    s.say("ne");
+    s.wait_for_text("Dobře").await;
+
+    // Jiná věta mezi tím a starý výčet.
+    for between in [
+        "kolik je hodin",
+        "otevři v telefonu mapy",
+        "pokračuj v telefonu",
+    ] {
+        list().await;
+        s.say(between);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        s.say("zruš tu první");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(reminders_of(&s).len(), 2, "{between}");
+    }
+    list().await;
+    let old = Instant::now()
+        .checked_sub(Duration::from_secs(121))
+        .unwrap();
+    s.tools.mentioned.lock().unwrap().as_mut().unwrap().at = old;
+    s.say("zruš tu první");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(reminders_of(&s).len(), 2);
+    s.end().await;
+}

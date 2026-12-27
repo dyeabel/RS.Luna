@@ -638,6 +638,12 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if any(&["zruš vypnutí", "zruš vypínání", "zruš restart"]) {
         return Some(Local::Say("Žádné vypnutí neběží.".into()));
     }
+    // Dřív než kalendář, „zruš připomínku na schůzku“ by jinak vzal on.
+    if crate::guard::split(text).is_none()
+        && let Some(local) = cancel_reminder(text).or_else(|| cancel_mentioned(text, tools))
+    {
+        return Some(local);
+    }
     if let Some(local) = agenda::agenda(text, tools, Now::local()) {
         return Some(local);
     }
@@ -844,8 +850,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         return close_and_reply(text, &parts, tools);
     }
     let named = |name: &str| named_app(text, name, tools);
-    cancel_reminder(text)
-        .or_else(|| tab(text))
+    tab(text)
         .or_else(|| uninstall(text))
         .or_else(|| on_screen(text, tools))
         .or_else(|| places(text, tools))
@@ -948,12 +953,103 @@ fn after_verb(text: &str, verbs: &[&str], skip: &[&str]) -> Option<String> {
     Some(rest[skipped..].join(" "))
 }
 
-/// „Zruš připomínku na zubaře“
+/// Slova pro hledání připomínky. „8:05“ zůstane, jak zaznělo, jinak by to nebyl čas.
+fn reminder_query(text: &str, words: &[(String, usize)]) -> Vec<String> {
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    let mut query = Vec::new();
+    for (n, (word, at)) in words.iter().enumerate() {
+        let said = raw[*at].trim_matches(|c: char| !c.is_alphanumeric());
+        if !said.contains(':') {
+            query.push(word.clone());
+        } else if n == 0 || words[n - 1].1 != *at {
+            query.push(said.into());
+        }
+    }
+    query
+}
+
+/// „Zruš zítřejší připomínku na zubaře“, „smaž mi budík na sedm“
 fn cancel_reminder(text: &str) -> Option<Local> {
-    let rest = after_verb(text, &["zrus", "smaz", "vimaz"], &[])?;
-    let what = rest.strip_prefix("pripominku")?.trim();
-    let what = what.strip_prefix("na ").unwrap_or(what);
-    Some(Local::Do(Action::CancelReminder(what.into())))
+    let words = kept_words(text);
+    let ((verb, _), rest) = words.split_first()?;
+    let has = |starts: &[&str]| {
+        rest.iter()
+            .any(|(w, _)| starts.iter().any(|s| w.starts_with(s)))
+    };
+    let negated = rest
+        .iter()
+        .any(|(w, _)| ["ne", "nechci", "nedelej"].contains(&w.as_str()));
+    if !reminders::CANCEL.contains(&verb.as_str())
+        || negated
+        || crate::guard::is_question(text)
+        || has(&["kalendar"])
+    {
+        return None;
+    }
+    let is_day = |w: &str| reminders::day_named(w).is_some();
+    let lead = rest
+        .iter()
+        .take_while(|(w, _)| {
+            ["tu", "tuhle", "tuto", "moji", "moje", "ti"].contains(&w.as_str()) || is_day(w)
+        })
+        .count();
+    let (what, _) = rest.get(lead)?;
+    let alarm = what == "budik";
+    if !alarm && !["pripominku", "pripominki"].contains(&what.as_str())
+        // Budík v hodinách telefonu není připomínka.
+        || alarm && has(&["telefon", "mobil"])
+    {
+        return None;
+    }
+    let mut about = &rest[lead + 1..];
+    if let [(first, _), more @ ..] = about
+        && first == "na"
+        && !alarm
+    {
+        about = more;
+    }
+    let days = rest[..lead].iter().filter(|(w, _)| is_day(w));
+    let mut query: Vec<String> = days.map(|(w, _)| w.clone()).collect();
+    query.extend(alarm.then(|| what.clone()));
+    query.extend(reminder_query(text, about));
+    Some(Local::Do(Action::CancelReminder(query.join(" "))))
+}
+
+/// „Zruš ji“, „zruš tu druhou“ nebo „smaž tu zítřejší“ hned po tom, co připomínky zazněly
+fn cancel_mentioned(text: &str, tools: &Tools) -> Option<Local> {
+    let ids = tools.mentioned_reminders();
+    let words = kept_words(text);
+    let ((verb, _), rest) = words.split_first()?;
+    if ids.is_empty()
+        || !["zrus", "zruste", "smaz", "smazte"].contains(&verb.as_str())
+        || crate::guard::is_question(text)
+    {
+        return None;
+    }
+    let (lead, rest) = rest.split_first()?;
+    let cancel = |query: String| Some(Local::Do(Action::CancelReminder(query)));
+    match (lead.0.as_str(), rest) {
+        // Víc připomínek najde i prázdný dotaz a Luna se zeptá.
+        ("ji", []) if ids.iter().all(|id| *id == ids[0]) => cancel(ids[0].clone()),
+        ("ji", []) => cancel(String::new()),
+        ("tu", [_, ..]) => {
+            if let [(word, _)] = rest
+                && let Some(at) = reminders::position(word, ids.len())
+            {
+                return cancel(ids.get(at)?.clone());
+            }
+            let query = reminder_query(text, rest).join(" ");
+            let now = Now::local();
+            if !reminders::is_time(&query, now) {
+                return None;
+            }
+            match tools.reminders.narrow(&query, &ids, now)[..] {
+                [only] => cancel(ids[only].clone()),
+                _ => cancel(query),
+            }
+        }
+        _ => None,
+    }
 }
 
 /// „Odinstaluj Spotify“
@@ -2748,5 +2844,45 @@ mod tests {
         ] {
             assert_eq!(find(text, &tools), None, "„{text}“");
         }
+    }
+
+    #[test]
+    fn reminders_are_cancelled_however_it_is_said() {
+        let (tools, _) = fake_tools("zruseni-pripominky");
+        for (text, query) in [
+            ("zruš mi připomínku", ""),
+            ("zruš tu připomínku na zítra", "zitra"),
+            ("zruš prosím zítřejší připomínku", "zitrejsi"),
+            ("smaž mi tu připomínku na zítra v osm", "zitra v 8"),
+            ("vymaž moji připomínku na zubaře", "zubare"),
+            ("odeber tuhle připomínku", ""),
+            ("odstraň připomínku na 8:05", "8:05"),
+            ("Zrušte páteční připomínku na zubaře.", "patecni zubare"),
+            ("zruš budík", "budik"),
+            ("zruš mi budík na sedm", "budik na 7"),
+            ("zruš připomínky na zítra", "zitra"),
+            // Schůzka je tu v textu připomínky, kalendář se neptá.
+            ("zruš připomínku na schůzku", "schuzku"),
+        ] {
+            let wanted = Some(Local::Do(Action::CancelReminder(query.into())));
+            assert_eq!(find(text, &tools), wanted, "{text}");
+        }
+        for text in [
+            "nezruš připomínku",
+            "zruš budík v telefonu",
+            "zruš připomínku?",
+            "zruš připomínku a zesil",
+            "zruš schůzku se zubařem",
+            "zruš ji",
+            "zruš tu druhou",
+        ] {
+            let found = find(text, &tools);
+            let cancels = matches!(found, Some(Local::Do(Action::CancelReminder(_))));
+            assert!(!cancels, "{text}: {found:?}");
+        }
+        assert_eq!(
+            find("zruš všechny připomínky", &tools),
+            Some(Local::Do(Action::CancelReminders))
+        );
     }
 }

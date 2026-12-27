@@ -105,6 +105,8 @@ struct Scan<'a> {
     day: Option<i64>,
     /// Zazněla hodina nebo část dne?
     timed: bool,
+    clock: Option<(u32, u32)>,
+    part: Option<Part>,
 }
 
 impl Scan<'_> {
@@ -322,6 +324,9 @@ pub struct Details {
     pub day: Option<i64>,
     /// Zazněla hodina nebo část dne?
     pub timed: bool,
+    /// Hodina a minuta, jak zazněly, ještě bez přepočtu na odpoledne.
+    pub clock: Option<(u32, u32)>,
+    pub part: Option<Part>,
     /// Slova, která k času nepatří.
     pub rest: Vec<String>,
 }
@@ -345,6 +350,8 @@ pub fn details(text: &str, now: Now, alarm: bool) -> Details {
         used,
         day: None,
         timed: false,
+        clock: None,
+        part: None,
     };
     let found = search(&mut s, now, alarm);
     let rest = (0..s.words.len())
@@ -355,6 +362,8 @@ pub fn details(text: &str, now: Now, alarm: bool) -> Details {
         found,
         day: s.day,
         timed: s.timed,
+        clock: s.clock,
+        part: s.part,
         rest,
     }
 }
@@ -662,6 +671,7 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
         shift = 0;
     }
     (s.day, s.timed) = (day.map(|d| d + shift), clock.is_some() || part.is_some());
+    (s.clock, s.part) = (clock, part);
     let explicit = day.filter(|d| *d != today);
     let on = |day: i64, hour: u32, minute: u32| {
         day * DAY + i64::from(hour) * 3600 + i64::from(minute) * 60
@@ -760,8 +770,8 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
     Found::At(when)
 }
 
-#[derive(Clone, Copy)]
-enum Part {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Part {
     Morning,
     Forenoon,
     Noon,
@@ -1353,5 +1363,20 @@ pub mod tests {
             say("2026-12-28 08:00", Repeat::Tydne),
             "každé pondělí v 8:00"
         );
+    }
+
+    #[test]
+    fn details_keep_the_spoken_time() {
+        let said = |text: &str| {
+            let all = details(text, now(), false);
+            (all.clock, all.part)
+        };
+        assert_eq!(said("v osm"), (Some((8, 0)), None));
+        assert_eq!(said("v osm ráno"), (Some((8, 0)), Some(Part::Morning)));
+        assert_eq!(said("ráno"), (None, Some(Part::Morning)));
+        let late = details("dnes v osm", Now::parse("2026-12-23 21:00").unwrap(), false);
+        assert_eq!(late.found, Found::Past);
+        assert_eq!(late.day, Some(now().stamp().div_euclid(DAY)));
+        assert_eq!(late.clock, Some((8, 0)));
     }
 }

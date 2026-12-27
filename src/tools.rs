@@ -504,6 +504,19 @@ const CLIPBOARD_MAX: usize = 40_000;
 const NO_CITY: &str = "Nevím, pro které město. Řekněte třeba „moje město je Brno“. \
      Název pak posílám jen předpovědi počasí Open-Meteo.";
 
+/// Připomínky, které právě zazněly, kvůli „zruš ji“ a „zruš tu druhou“.
+pub struct Mentioned {
+    /// V pořadí, jak zazněly.
+    pub ids: Vec<String>,
+    pub at: Instant,
+    /// Přišla už další věta? Pro tu platí, pro žádnou po ní.
+    pub heard: bool,
+}
+
+impl Mentioned {
+    const FRESH: Duration = Duration::from_secs(2 * 60);
+}
+
 pub struct Tools {
     device: Box<dyn Device>,
     pub memory: Memory,
@@ -539,6 +552,7 @@ pub struct Tools {
     /// Potvrzené vypnutí, které ještě jde zrušit.
     power: Mutex<Option<(Instant, Power)>>,
     last_app: Mutex<Option<(String, Instant)>>,
+    pub mentioned: Mutex<Option<Mentioned>>,
     /// Aplikace, které v poslední větě našel jen zvuk nebo model: plný název a jak zazněl.
     guesses: Mutex<HashMap<String, String>>,
     /// Mění se, kdykoli Luna sama sáhne do okna.
@@ -593,6 +607,7 @@ impl Tools {
             programs: Mutex::default(),
             power: Mutex::default(),
             last_app: Mutex::default(),
+            mentioned: Mutex::default(),
             guesses: Mutex::default(),
             touches: AtomicU64::default(),
             view: Mutex::default(),
@@ -746,6 +761,36 @@ impl Tools {
         last.as_ref()
             .filter(|(_, at)| at.elapsed() < TOPIC)
             .map(|(name, _)| name.clone())
+    }
+
+    /// Začíná další věta uživatele. Co zaznělo před tou minulou, už neplatí.
+    pub fn next_sentence(&self) {
+        let mut mentioned = self.mentioned.lock().unwrap();
+        *mentioned = mentioned.take().filter(|m| !m.heard);
+        if let Some(mentioned) = mentioned.as_mut() {
+            mentioned.heard = true;
+        }
+    }
+
+    fn mention(&self, ids: Vec<String>) {
+        *self.mentioned.lock().unwrap() = Some(Mentioned {
+            ids,
+            at: Instant::now(),
+            heard: false,
+        });
+    }
+
+    /// Připomínky, o kterých byla právě řeč.
+    pub fn mentioned_reminders(&self) -> Vec<String> {
+        let mentioned = self.mentioned.lock().unwrap();
+        let fresh = mentioned
+            .as_ref()
+            .filter(|m| m.at.elapsed() < Mentioned::FRESH);
+        fresh.map(|m| m.ids.clone()).unwrap_or_default()
+    }
+
+    pub fn forget_mentioned(&self) {
+        *self.mentioned.lock().unwrap() = None;
     }
 
     pub fn forget_last_app(&self) {

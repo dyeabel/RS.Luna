@@ -414,6 +414,8 @@ použije jedinou věc, která zní skoro stejně. Jinak se zeptá:
 - „Myslel jste Zavolat Hrochovi?“ Stačí „ano“ nebo „ne“.
 - „Myslel jste Faktura leden, nebo Faktura únor?“ Řekněte „první“, „druhé“ nebo jméno, i takové,
   které v otázce nezaznělo. Samotné „ano“ tu nestačí.
+- „Je jich víc: zítra v 10:00 zubař; v pátek 25. prosince v 9:00 zubař. Kterou mám zrušit?“
+  U připomínek stačí i čas nebo „všechny“, viz [Připomínky](#připomínky).
 
 Na odpověď čeká 30 vteřin, do té doby neudělá nic. Jiná věta otázku zruší a vyřídí se. Přeslech,
 který potvrdíte, si zapamatuje, v anonymním režimu ne.
@@ -533,6 +535,14 @@ neumí a řekne to. Když čas chybí, zeptá se. Čas počítá program, ne mod
 - Připomínky i časovače přežijí restart. Co mezitím prošlo, ohlásí Luna po
   spuštění. **Vypnutý nebo uspaný počítač neprobudí.**
 - Ohlášená připomínka zůstane i v oznámeních Windows.
+- **Zrušit** ji jde podle času i podle textu: „zruš tu připomínku na zítra v osm“, „smaž páteční
+  připomínku“, „zruš připomínku na zubaře“, „zruš mi budík na sedm“. „V osm“ najde i osmou večer,
+  u budíku platí hodina přesně. Opakovaná se zruší celá, ne jen jeden den.
+- Když jich odpovídá víc, Luna je vyjmenuje i s časem, nejvýš čtyři nejbližší. Řekněte „druhou“,
+  „poslední“, čas, slovo z textu, „všechny“ (jen ty vyjmenované) nebo „ne“. Vybranou zruší hned.
+- Hned po „jaké mám připomínky“ nebo po založení stačí „zruš ji“, „zruš tu druhou“ nebo „zruš tu
+  zítřejší“. Platí to jen pro další větu a nejdéle dvě minuty.
+- „Vrať to zpátky“ zrušené připomínky vrátí, i když jich bylo víc najednou.
 - „Připomeň mi, až přijdu domů, …“ se ozve po návratu. Potřebuje
   [spárovaný telefon](telefon.md#připomínky-v-telefonu).
 - Aby Luna po restartu běžela, zapněte v nastavení **„Spouštět po

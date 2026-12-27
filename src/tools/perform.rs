@@ -1,7 +1,7 @@
 //! Provedení akcí.
 
 use super::*;
-use crate::{db::Entry, recollect, tasks::Filter};
+use crate::{db::Entry, recollect, reminders::Reminder, tasks::Filter};
 
 impl Tools {
     /// Co se hledaného týká podle smyslu. Bez modelu na hledání nic.
@@ -488,9 +488,13 @@ impl Tools {
                 text,
                 repeat,
                 home,
-            } => self
-                .reminders
-                .add(*at, text, *repeat, *home, Now::local())?,
+            } => {
+                let said = self
+                    .reminders
+                    .add(*at, text, *repeat, *home, Now::local())?;
+                self.mention(vec![Reminder::new(*at, text, *repeat, *home).id()]);
+                said
+            }
             Action::AddTask(text) => {
                 let answer = self.tasks.add(text)?;
                 self.know_project(text)?;
@@ -613,7 +617,10 @@ impl Tools {
             }
             Action::SpeakWatches => self.watches.spoken(),
             Action::CancelWatches => self.watches.cancel(),
-            Action::SpeakReminders => self.reminders.spoken(Now::local()),
+            Action::SpeakReminders => {
+                self.mention(self.reminders.spoken_ids());
+                self.reminders.spoken(Now::local())
+            }
             // „Je jich víc“ není porucha, uživatel to má slyšet.
             Action::CancelReminder(text) => self
                 .reminders

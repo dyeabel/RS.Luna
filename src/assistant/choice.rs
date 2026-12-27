@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::{
+    reminders,
     similar::Kind as Sort,
     tasks::{Hit, pick},
     tools::{Candidate, Choice},
@@ -10,6 +11,8 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Answer {
     Pick(usize),
+    /// Všechno, co v otázce zaznělo.
+    All,
     No,
     /// Odpověď to je, ale neříká, které jméno.
     Again,
@@ -17,18 +20,13 @@ pub(super) enum Answer {
     Other,
 }
 
-/// Co věta odpovídá na výběr z těchto jmen.
-pub(super) fn answer(text: &str, names: &[Candidate]) -> Answer {
-    let words = normalize(text);
-    let polite = [
-        "luno", "luna", "prosim", "ten", "ta", "to", "toho", "tu", "tim", "ano", "myslim",
-        "myslel", "jsem", "spis",
-    ];
-    let rest: Vec<&str> = words
-        .iter()
-        .map(String::as_str)
-        .filter(|w| !polite.contains(w))
-        .collect();
+const POLITE: [&str; 14] = [
+    "luno", "luna", "prosim", "ten", "ta", "to", "toho", "tu", "tim", "ano", "myslim", "myslel",
+    "jsem", "spis",
+];
+
+/// Odmítá věta celý výběr? `rest` je bez [`POLITE`].
+fn refuses(text: &str, rest: &[&str]) -> bool {
     let no = [
         "ne", "nic", "nechci", "zadni", "zadne", "zadnou", "zadna", "ani", "1", "jedno", "jeden",
         "jednu", "nech", "bit", "dekuji",
@@ -36,7 +34,18 @@ pub(super) fn answer(text: &str, names: &[Candidate]) -> Answer {
     let refuses = rest.iter().any(|w| {
         ["ne", "nic", "nechci", "nech"].contains(w) || w.starts_with("zadn") || *w == "ani"
     });
-    if guard::is_refusal(text) || refuses && rest.iter().all(|w| no.contains(w)) {
+    guard::is_refusal(text) || refuses && rest.iter().all(|w| no.contains(w))
+}
+
+/// Co věta odpovídá na výběr z těchto jmen.
+pub(super) fn answer(text: &str, names: &[Candidate]) -> Answer {
+    let words = normalize(text);
+    let rest: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| !POLITE.contains(w))
+        .collect();
+    if refuses(text, &rest) {
         return Answer::No;
     }
     // „Ne, myslel jsem…“ opravuje celou větu.
@@ -73,6 +82,73 @@ pub(super) fn answer(text: &str, names: &[Candidate]) -> Answer {
     }
 }
 
+/// Odpověď bez zdvořilostí a „zruš“, slova zůstanou, jak zazněla. Druhá hodnota: řekl
+/// uživatel i „připomínku“, takže to může být celý nový povel?
+fn reminder_words(text: &str) -> (Vec<&str>, bool) {
+    let plain = |raw: &str| normalize(raw).concat();
+    let mut words: Vec<&str> = text.split_whitespace().collect();
+    words.retain(|raw| !["", "mi", "tuhle", "tuto"].contains(&plain(raw).as_str()));
+    words.retain(|raw| !POLITE.contains(&plain(raw).as_str()));
+    let verb = words
+        .first()
+        .is_some_and(|w| reminders::CANCEL.contains(&plain(w).as_str()));
+    words.drain(..usize::from(verb));
+    let named = words.first().is_some_and(|w| plain(w) == "pripominku");
+    words.drain(..usize::from(named));
+    (words, named)
+}
+
+/// Co věta odpovídá na výběr z připomínek. `names` jsou ty, které zazněly, a `fits` pořadí
+/// těch, na které sedí čas nebo slova odpovědi.
+pub(super) fn answer_reminder(text: &str, names: &[Candidate], fits: &[usize]) -> Answer {
+    let (words, named) = reminder_words(text);
+    let query = words.join(" ");
+    let plain = normalize(&query);
+    let rest: Vec<&str> = plain.iter().map(String::as_str).collect();
+    if refuses(text, &rest) {
+        return Answer::No;
+    }
+    // „Zruš“ je tu souhlas, za zápor ho má jen `is_negated`.
+    if is_negated(&query) || guard::is_question(text) {
+        return Answer::Other;
+    }
+    if is_consent(text) {
+        return Answer::Again;
+    }
+    let order = match rest[..] {
+        ["vsechni" | "vsechno"] => return Answer::All,
+        ["obe" | "oba"] => {
+            return match names.len() {
+                2 => Answer::All,
+                _ => Answer::Again,
+            };
+        }
+        [w] | [w, "moznost"] => match w.parse::<usize>() {
+            Ok(n @ 1..=5) => Some(n - 1),
+            _ => reminders::position(w, names.len()),
+        },
+        _ => None,
+    };
+    match (order, fits) {
+        (Some(at), _) if at < names.len() => Answer::Pick(at),
+        (Some(_), _) => Answer::Again,
+        (None, [only]) => Answer::Pick(*only),
+        (None, []) if named || !reminders::is_time(&query, Now::local()) => Answer::Other,
+        (None, _) => Answer::Again,
+    }
+}
+
+/// Co věta odpovídá na čekající výběr.
+fn answer_to(text: &str, choice: &Choice, tools: &Tools) -> Answer {
+    if !choice.is_of_reminders() {
+        return answer(text, &choice.names);
+    }
+    let ids: Vec<String> = choice.names.iter().map(|n| n.value.clone()).collect();
+    let query = reminder_words(text).0.join(" ");
+    let fits = tools.reminders.narrow(&query, &ids, Now::local());
+    answer_reminder(text, choice.offered(), &fits)
+}
+
 impl Assistant {
     /// Zeptá se, které jméno uživatel myslel. Zatím se nic neprovede.
     pub(super) fn ask_which(&mut self, choice: Box<Choice>) {
@@ -101,7 +177,7 @@ impl Assistant {
     pub(super) fn chosen(&mut self, text: &str) -> Option<(Answer, Box<Choice>, String)> {
         let valid = self.is_choosing() && self.waiting.is_none();
         let (choice, _, asked) = self.choice.take().filter(|_| valid)?;
-        let answer = answer(text, &choice.names);
+        let answer = answer_to(text, &choice, &self.tools);
         (answer != Answer::Other).then_some((answer, choice, asked))
     }
 
@@ -111,10 +187,16 @@ impl Assistant {
         self.asked = asked;
         match answer {
             Answer::Pick(at) => {
+                let before = choice.guesses.len();
                 let (actions, guesses) = choice.pick(at);
-                if let Some((_, guess)) = guesses.last() {
+                // Dřívější odhady téže věty uživatel nepotvrdil.
+                if let Some((_, guess)) = guesses[before..].last() {
                     self.tools.learn_name(guess);
                 }
+                self.act_on(actions, guesses);
+            }
+            Answer::All => {
+                let (actions, guesses) = choice.pick_all();
                 self.act_on(actions, guesses);
             }
             Answer::Again => self.ask_which(choice),
@@ -183,5 +265,70 @@ mod tests {
         ] {
             assert_eq!(answer(text, &three), wanted, "{text}");
         }
+    }
+
+    #[test]
+    fn reminder_is_answered_by_order_time_or_all() {
+        let names = |count: usize| -> Vec<Candidate> {
+            let name = |i| Candidate {
+                label: format!("zítra v {i}:00 zubař"),
+                value: format!("2026-12-24 1{i}:00:00 zubař"),
+                place: String::new(),
+            };
+            (0..count).map(name).collect()
+        };
+        let four = names(4);
+        for (text, wanted) in [
+            ("první", Answer::Pick(0)),
+            ("tu druhou", Answer::Pick(1)),
+            ("třetí", Answer::Pick(2)),
+            ("zruš tu čtvrtou", Answer::Pick(3)),
+            ("poslední", Answer::Pick(3)),
+            ("pátou", Answer::Again),
+            ("všechny", Answer::All),
+            ("všechno", Answer::All),
+            ("zruš všechny", Answer::All),
+            ("obě", Answer::Again),
+            ("v jedenáct", Answer::Again),
+            ("zítra", Answer::Again),
+            ("ano", Answer::Again),
+            ("ne", Answer::No),
+            ("žádnou", Answer::No),
+            ("ne, tu druhou", Answer::Other),
+            ("zruš všechny připomínky", Answer::Other),
+            ("všechny kromě první", Answer::Other),
+            ("zruš připomínku na jedenáct", Answer::Other),
+            ("kolik je hodin", Answer::Other),
+        ] {
+            assert_eq!(answer_reminder(text, &four, &[]), wanted, "{text}");
+        }
+        assert_eq!(answer_reminder("obě", &names(2), &[]), Answer::All);
+        assert_eq!(answer_reminder("zubaře", &four, &[2]), Answer::Pick(2));
+        assert_eq!(answer_reminder("zubaře", &four, &[1, 2]), Answer::Again);
+        assert_eq!(
+            answer_reminder("kolik je hodin", &four, &[2]),
+            Answer::Other
+        );
+    }
+
+    /// Výběr z jediného jména podle zvuku nabízí text, ne připomínku.
+    #[test]
+    fn name_that_is_not_an_id_takes_yes() {
+        let (tools, _) = crate::tools::tests::fake_tools("vyber-textu-pripominky");
+        let choice = Choice {
+            actions: vec![Action::CancelReminder("prochovi".into())],
+            guesses: Vec::new(),
+            at: 0,
+            slot: 0,
+            kind: Sort::Reminder,
+            heard: "prochovi".into(),
+            names: vec![Candidate {
+                label: "Zavolat Hrochovi".into(),
+                value: "Zavolat Hrochovi".into(),
+                place: String::new(),
+            }],
+        };
+        assert_eq!(choice.question(), "Myslel jste Zavolat Hrochovi?");
+        assert_eq!(answer_to("ano", &choice, &tools), Answer::Pick(0));
     }
 }

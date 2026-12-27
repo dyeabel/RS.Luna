@@ -625,6 +625,7 @@ impl Assistant {
         self.choice = None;
         self.games.forget_question();
         self.tools.forget_dialog();
+        self.tools.forget_mentioned();
         self.unfinished = None;
         self.expects_until = None;
         self.claude_asked = None;
@@ -1031,6 +1032,7 @@ impl Assistant {
         self.unfinished = None;
         self.choice = None;
         self.correcting = None;
+        self.tools.forget_mentioned();
     }
 
     /// V anonymním režimu se nic nezapisuje ani neučí. S jeho koncem zmizí i rozhovor

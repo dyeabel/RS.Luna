@@ -77,6 +77,28 @@ class PozvankaTest {
     }
 
     @Test
+    fun zrusenaPripominkaZahodiIOdlozenou() {
+        val text = "Připomínka: léky."
+        val odlozena = Polozka(500, text, odlozena = true)
+        val zitra = Polozka(900, text)
+        val jina = Polozka(300, "Připomínka: zubař.")
+        for (naZive in listOf(true, false)) {
+            fun plan(nove: List<Polozka>, stare: List<Polozka>) = novyPlan(nove, stare, 0, 200, naZive)
+            assertEquals(listOf(jina), plan(listOf(jina), listOf(odlozena, zitra)))
+            // Připomínka platí dál, jen se posunula.
+            val posunuta = zitra.copy(kdy = 950)
+            assertEquals(listOf(odlozena, posunuta), plan(listOf(posunuta), listOf(odlozena, zitra)))
+            // Jednorázová po ohlášení v plánu není a o zrušení to nic neříká.
+            assertEquals(listOf(jina, odlozena), plan(listOf(jina), listOf(odlozena)))
+            // Časovač se stejným názvem může prostě doběhnout.
+            val casovac = Polozka(500, "Čaj je hotový.", odlozena = true)
+            assertEquals(listOf(casovac), plan(emptyList(), listOf(casovac, casovac.copy(kdy = 900, odlozena = false))))
+        }
+        // Odložená, která už měla zaznít, zmizí taky.
+        assertEquals(emptyList<Polozka>(), novyPlan(emptyList(), listOf(odlozena.copy(kdy = 150), zitra), 0, 200, false))
+    }
+
+    @Test
     fun konecVetyPoznaPodleTicha() {
         fun stav(vararg useky: Pair<Int, Float>) = Odmlka().also { odmlka ->
             useky.forEach { (kolik, hlasitost) -> repeat(kolik) { odmlka.kus(hlasitost) } }

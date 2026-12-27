@@ -49,9 +49,14 @@ fun kdyJe(zapis: String, zona: ZoneId): Long? = try {
  *
  * Co telefon do [hotovoDo] ohlásil, se nevrátí, i kdyby se hodiny počítače opozdily. Naopak co
  * už mělo zaznít a nezaznělo, zůstane, pokud to [naZive] neohlásí sama Luna.
+ *
+ * Odložená připomínka zůstane, dokud ji uživatel nezruší. Zrušení se pozná podle toho, že ještě
+ * nezazněla a z plánu přesto zmizela.
  */
 fun novyPlan(nove: List<Polozka>, stare: List<Polozka>, hotovoDo: Long, ted: Long, naZive: Boolean): List<Polozka> {
-    val dluh = stare.filter { it.odlozena || (!naZive && it.kdy <= ted) }
+    fun jeZrusena(p: Polozka) = p.odlozena && p.text.startsWith("Připomínka: ") &&
+        stare.any { !it.odlozena && it.kdy > ted && it.text == p.text } && nove.none { it.text == p.text }
+    val dluh = stare.filter { !jeZrusena(it) && (it.odlozena || (!naZive && it.kdy <= ted)) }
     return (nove.filter { it.kdy > hotovoDo } + dluh).distinct().sortedBy { it.kdy }
 }
 

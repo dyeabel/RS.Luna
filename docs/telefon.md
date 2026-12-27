@@ -198,6 +198,9 @@ Luna pošle telefonu plán předem a budík si pak nastaví sám telefon. Přež
 - V otevřené aplikaci je Luna přečte nahlas.
 - **Odložit o 10 minut** v oznámení ji ohlásí znovu, i bez spojení s počítačem. Odložená zazní
   jen v telefonu.
+- Když připomínku zrušíte dřív, než měla znovu zaznít, zmizí z telefonu s novým plánem i její
+  odložené oznámení. Jednorázová, která už zazněla, v plánu není, a tak její odložené oznámení
+  zazní vždycky.
 
 **„Připomeň mi, až přijdu domů, že mám zalít kytky“** se ozve po návratu, hned jak se telefon
 připojí k domácí síti. „Až přijdu zítra domů“ počká na zítřek.

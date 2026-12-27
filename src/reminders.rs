@@ -9,16 +9,18 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    clock::Now,
+    clock::{DAY, Now},
     db::Db,
     matcher::{normalize, word_similarity},
     undo::Change,
-    when::{self, Found, Repeat, When},
+    when::{self, Found, Part, Repeat, When},
 };
 
 const TABLE: &str = "pripominky";
 const MAX: usize = 100;
 const MAX_LENGTH: usize = 300;
+/// Kolik jich Luna přečte najednou.
+const SPOKEN: usize = 5;
 /// Později už se připomínka ohlásí jako zmeškaná.
 const LATE: i64 = 3 * 60;
 
@@ -55,7 +57,7 @@ impl Reminder {
 
 /// „až přijdete domů“, „zítra, až přijdete domů“
 fn homecoming(from: i64, repeat: Repeat, now: Now) -> String {
-    let day = |at: i64| at.div_euclid(crate::clock::DAY);
+    let day = |at: i64| at.div_euclid(DAY);
     if repeat == Repeat::Jednou && day(from) <= day(now.stamp()) {
         return "až přijdete domů".into();
     }
@@ -71,6 +73,273 @@ impl Reminder {
             text => text,
         }
     }
+
+    pub fn new(at: i64, text: &str, repeat: Repeat, home: bool) -> Self {
+        let at = if home { at.div_euclid(DAY) * DAY } else { at };
+        Self {
+            kdy: Now::from_stamp(at).written(),
+            text: text.split_whitespace().collect::<Vec<_>>().join(" "),
+            opakovat: repeat,
+            doma: home,
+        }
+    }
+
+    /// Podle čeho ji akce najde přesně, i když se jich víc jmenuje stejně.
+    pub fn id(&self) -> String {
+        format!("{} {}", self.kdy, self.text)
+    }
+
+    /// „zítra v 8:00 zavolat mámě“
+    fn label(&self, now: Now) -> String {
+        format!("{} {}", self.when(now), self.text)
+            .trim_end()
+            .into()
+    }
+
+    fn is_alarm(&self) -> bool {
+        normalize(&self.text) == ["budicek"]
+    }
+
+    /// Ozve se v ten den?
+    fn falls_on(&self, day: i64) -> bool {
+        let mut at = self.at();
+        while at.div_euclid(DAY) < day && self.opakovat != Repeat::Jednou {
+            at = when::next(at, self.opakovat);
+        }
+        at.div_euclid(DAY) == day
+    }
+
+    /// Jsou v ní všechna tahle slova?
+    fn has_words(&self, wanted: &[String]) -> bool {
+        let text = normalize(&self.text);
+        // Kratší začátek stačí, ať projde „zubaře“ i „zubař“.
+        wanted.iter().all(|w| {
+            text.iter().any(|t| {
+                word_similarity(w, t) > 0.0
+                    || (w.len() >= 4 && t.len() >= 4 && w.get(..4) == t.get(..4))
+            })
+        })
+    }
+}
+
+/// Slovesa, kterými se připomínka ruší, jak je vrátí [`normalize`].
+pub const CANCEL: [&str; 10] = [
+    "zrus",
+    "zruste",
+    "smaz",
+    "smazte",
+    "vimaz",
+    "vimazte",
+    "odeber",
+    "odeberte",
+    "odstran",
+    "odstrante",
+];
+
+/// Je to [`Reminder::id`], a ne slova uživatele?
+pub fn is_id(text: &str) -> bool {
+    text.get(..19).is_some_and(|at| Now::parse(at).is_ok())
+}
+
+/// Den, který znamená přídavné jméno: „zítřejší“ → „zitra“.
+pub fn day_named(word: &str) -> Option<&'static str> {
+    const DAYS: [(&str, &str); 12] = [
+        ("dnesn", "dnes"),
+        ("zitrejs", "zitra"),
+        ("zejtrejs", "zitra"),
+        ("pozitrejs", "pozitri"),
+        ("pozejtrejs", "pozitri"),
+        ("pondeln", "pondeli"),
+        ("utern", "uteri"),
+        ("stredecn", "stredu"),
+        ("ctvrtecn", "ctvrtek"),
+        ("patecn", "patek"),
+        ("sobotn", "sobotu"),
+        ("nedeln", "nedeli"),
+    ];
+    let known = DAYS.iter().find(|(stem, _)| word.starts_with(stem));
+    known.map(|(_, day)| *day)
+}
+
+/// Kolikátou z `count` věcí slovo znamená: „druhou“ je 1, „poslední“ ta na konci.
+pub fn position(word: &str, count: usize) -> Option<usize> {
+    if word.starts_with("posledni") {
+        return count.checked_sub(1);
+    }
+    let ends =
+        |stem: &str, ends: &[&str]| word.strip_prefix(stem).is_some_and(|e| ends.contains(&e));
+    let soft = ["", "ho", "mu", "m"];
+    let hard = ["i", "a", "e", "ou", "eho", "em", "im", "ej"];
+    [
+        ends("prvni", &soft),
+        ends("druh", &hard),
+        ends("treti", &soft),
+        ends("ctvrt", &hard),
+        ends("pat", &hard),
+    ]
+    .iter()
+    .position(|is| *is)
+}
+
+/// Co dotaz říká o čase připomínky a která slova k času nepatří.
+struct Asked {
+    day: Option<i64>,
+    clock: Option<(u32, u32)>,
+    part: Option<Part>,
+    repeat: Repeat,
+    alarm: bool,
+    words: Vec<String>,
+}
+
+fn is_alarm_word(word: &str) -> bool {
+    word.starts_with("budik") || word.starts_with("budic")
+}
+
+/// Slova dotazu, která se hledají v textu připomínky.
+fn content<'a>(words: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut words: Vec<String> = words.flat_map(normalize).collect();
+    words.retain(|w| !["na", "v", "ve", "o"].contains(&w.as_str()) && !is_alarm_word(w));
+    words
+}
+
+impl Asked {
+    fn read(query: &str, now: Now) -> Self {
+        // Pravidlo úvodní „na“ vynechává, „8“ je ale čas jen s ním.
+        let mut said = vec!["na"];
+        let mut alarm = false;
+        for raw in query.split_whitespace() {
+            let plain = normalize(raw).concat();
+            if is_alarm_word(&plain) {
+                alarm = true;
+                continue;
+            }
+            match day_named(&plain) {
+                Some(day) => {
+                    // Den v týdnu se pozná jen za předložkou, „příští páteční“ ji nesmí mít.
+                    let next = said
+                        .last()
+                        .is_some_and(|w| normalize(w).concat().starts_with("prist"));
+                    said.extend((!next).then_some("v"));
+                    said.push(day);
+                }
+                None => said.push(raw),
+            }
+        }
+        let all = when::details(&said.join(" "), now, true);
+        Self {
+            day: all.day,
+            clock: all.clock,
+            part: all.part,
+            // Hodina, která už dnes minula, hledání nevadí, proto se čas z `found` nebere.
+            repeat: match all.found {
+                Found::At(when) => when.repeat,
+                _ => Repeat::Jednou,
+            },
+            alarm,
+            words: content(all.rest.iter().map(String::as_str)),
+        }
+    }
+
+    fn is_timed(&self) -> bool {
+        self.day.is_some()
+            || self.clock.is_some()
+            || self.part.is_some()
+            || self.repeat != Repeat::Jednou
+    }
+
+    fn fits(&self, r: &Reminder) -> bool {
+        // Po příchodu domů se ozve kdykoli, hodinu nemá.
+        if r.doma && (self.clock.is_some() || self.part.is_some()) {
+            return false;
+        }
+        let minute = (r.at().rem_euclid(DAY) / 60) as u32;
+        if let Some((h, m)) = self.clock {
+            // „V osm“ může být i večer. U budíku platí hodina přesně, dokud nezazní část dne.
+            let both = (1..=12).contains(&h) && (!self.alarm || self.part.is_some());
+            let later = (h + 12) % 24;
+            if minute != h * 60 + m && !(both && minute == later * 60 + m) {
+                return false;
+            }
+        }
+        if self
+            .part
+            .is_some_and(|p| !covers(p, minute, self.clock.is_some()))
+        {
+            return false;
+        }
+        if self.repeat != Repeat::Jednou {
+            let weekday = |day: i64| day.rem_euclid(7);
+            let same_day = |day| weekday(day) == weekday(r.at().div_euclid(DAY));
+            return r.opakovat == self.repeat
+                && (self.repeat != Repeat::Tydne || self.day.is_none_or(same_day));
+        }
+        let night = matches!(self.part, Some(Part::Night | Part::Midnight)) && minute <= 5 * 60;
+        self.day
+            .is_none_or(|day| r.falls_on(day) || night && r.falls_on(day + 1))
+    }
+}
+
+/// Patří minuta dne do téhle jeho části? Se slyšenou hodinou je ráno i „v deset ráno“.
+fn covers(part: Part, minute: u32, with_clock: bool) -> bool {
+    let between = |from: u32, to: u32| (from * 60..=to * 60).contains(&minute);
+    match part {
+        Part::Morning => minute < if with_clock { 12 } else { 10 } * 60,
+        Part::Forenoon => between(8, 12),
+        Part::Noon => between(11, 13),
+        Part::Afternoon => between(12, 18),
+        Part::Evening => minute >= 17 * 60,
+        Part::Night | Part::Midnight => minute >= 21 * 60 || minute <= 5 * 60,
+    }
+}
+
+/// Zazněl v dotazu čas?
+pub fn is_timed(query: &str, now: Now) -> bool {
+    Asked::read(query, now).is_timed()
+}
+
+/// Zazněl v dotazu čas a nic jiného?
+pub fn is_time(query: &str, now: Now) -> bool {
+    let asked = Asked::read(query, now);
+    asked.is_timed() && asked.words.is_empty()
+}
+
+/// Připomínky, které dotaz může myslet, podle času. Platí první způsob, který něco najde.
+fn search(list: &[Reminder], query: &str, now: Now) -> Vec<Reminder> {
+    let mut all: Vec<Reminder> = Vec::new();
+    for r in list {
+        if !all.iter().any(|known| known.id() == r.id()) {
+            all.push(r.clone());
+        }
+    }
+    if is_id(query) {
+        all.retain(|r| r.id() == query);
+        return all;
+    }
+    let only = |fits: &dyn Fn(&Reminder) -> bool| -> Vec<Reminder> {
+        all.iter().filter(|r| fits(r)).cloned().collect()
+    };
+    // Celé znění má přednost před připomínkou, která ho jen obsahuje.
+    let wanted = normalize(query);
+    let exact = only(&|r| !wanted.is_empty() && normalize(&r.text) == wanted);
+    if exact.len() == 1 {
+        return exact;
+    }
+    let asked = Asked::read(query, now);
+    let named = |r: &Reminder| !asked.alarm || r.is_alarm();
+    if asked.is_timed() {
+        let hits = only(&|r| named(r) && asked.fits(r) && r.has_words(&asked.words));
+        if !hits.is_empty() {
+            return hits;
+        }
+    }
+    let words = content(query.split_whitespace());
+    only(&|r| named(r) && r.has_words(&words))
+}
+
+/// Nejvýš čtyři připomínky i s časem za sebou.
+fn listed(all: &[Reminder], now: Now) -> String {
+    let labels: Vec<String> = all.iter().take(4).map(|r| r.label(now)).collect();
+    labels.join("; ")
 }
 
 pub struct Reminders {
@@ -98,38 +367,24 @@ impl Reminders {
 
     /// S `home` se ohlásí až po příchodu domů, nejdřív ale v den `at`.
     pub fn add(&self, at: i64, text: &str, repeat: Repeat, home: bool, now: Now) -> Result<String> {
-        let at = if home {
-            at.div_euclid(crate::clock::DAY) * crate::clock::DAY
-        } else {
-            at
-        };
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let new = Reminder::new(at, text, repeat, home);
         ensure!(home || at > now.stamp(), "ten čas už minul");
         ensure!(
-            text.chars().count() <= MAX_LENGTH,
+            new.text.chars().count() <= MAX_LENGTH,
             "příliš dlouhé, nejvýš {MAX_LENGTH} znaků"
         );
         let mut list = self.list.lock().unwrap();
         ensure!(list.len() < MAX, "připomínek je už příliš mnoho");
         let mut next = list.clone();
-        next.push(Reminder {
-            kdy: Now::from_stamp(at).written(),
-            text: text.clone(),
-            opakovat: repeat,
-            doma: home,
-        });
+        next.push(new.clone());
         next.sort_by_key(Reminder::at);
         self.db.save(TABLE, &next)?;
         *list = next;
-        let when = if home {
-            homecoming(at, repeat, now)
-        } else {
-            when::describe(at, repeat, now)
-        };
-        let mut said = if text.is_empty() {
+        let when = new.when(now);
+        let mut said = if new.text.is_empty() {
             format!("Připomenu se {when}.")
         } else {
-            format!("Připomenu {when}: {text}.")
+            format!("Připomenu {when}: {}.", new.text)
         };
         if home && !self.has_phone.load(Ordering::Relaxed) {
             said += " Poznám to ale jen podle telefonu a žádný spárovaný není.";
@@ -217,7 +472,7 @@ impl Reminders {
 
     /// Kdy se co ohlásí. Opakované připomínky rozepíše na `days` dní dopředu.
     pub fn upcoming(&self, now: Now, days: i64) -> Vec<(i64, String)> {
-        let end = now.stamp() + days * crate::clock::DAY;
+        let end = now.stamp() + days * DAY;
         let mut all = Vec::new();
         for r in self.list.lock().unwrap().iter().filter(|r| !r.doma) {
             let mut at = r.at();
@@ -237,7 +492,7 @@ impl Reminders {
 
     /// Co zazní od dne `from` do dne `to`, seřazené podle času.
     pub fn on(&self, from: i64, to: i64) -> Vec<(i64, String)> {
-        let day = crate::clock::DAY;
+        let day = DAY;
         let mut all = Vec::new();
         for r in self.list.lock().unwrap().iter().filter(|r| !r.doma) {
             let mut at = r.at();
@@ -261,10 +516,10 @@ impl Reminders {
 
     /// Co připadá na dnešek, s hodinou.
     pub fn today(&self, now: Now) -> Vec<String> {
-        let day = now.stamp().div_euclid(crate::clock::DAY);
+        let day = now.stamp().div_euclid(DAY);
         let list = self.list.lock().unwrap();
         list.iter()
-            .filter(|r| !r.doma && r.at().div_euclid(crate::clock::DAY) == day)
+            .filter(|r| !r.doma && r.at().div_euclid(DAY) == day)
             .map(|r| format!("v {} {}", Now::from_stamp(r.at()).time(), r.text))
             .collect()
     }
@@ -274,68 +529,61 @@ impl Reminders {
         if list.is_empty() {
             return "Žádné připomínky nemáte.".into();
         }
-        let items: Vec<_> = list
-            .iter()
-            .take(5)
-            .map(|r| {
-                let when = r.when(now);
-                if r.text.is_empty() {
-                    when
-                } else {
-                    format!("{when} {}", r.text)
-                }
-            })
-            .collect();
-        let more = match list.len().saturating_sub(5) {
+        let items: Vec<_> = list.iter().take(SPOKEN).map(|r| r.label(now)).collect();
+        let more = match list.len().saturating_sub(SPOKEN) {
             0 => String::new(),
             n => format!(" A ještě další: {n}."),
         };
         format!("Připomínky: {}.{more}", items.join("; "))
     }
 
-    /// Zruší připomínku podle slov z jejího textu. Bez slov jen když je jediná.
+    /// Které z nich [`Self::spoken`] vyjmenuje, ve stejném pořadí.
+    pub fn spoken_ids(&self) -> Vec<String> {
+        let list = self.list.lock().unwrap();
+        list.iter().take(SPOKEN).map(Reminder::id).collect()
+    }
+
+    /// Připomínky, které dotaz může myslet: podle [`Reminder::id`], času i slov z textu.
+    /// Bez dotazu všechny.
+    pub fn matching(&self, query: &str, now: Now) -> Vec<Reminder> {
+        search(&self.list.lock().unwrap(), query, now)
+    }
+
+    /// Totéž jen mezi nabídnutými. Vrátí jejich pořadí v `ids`.
+    pub fn narrow(&self, text: &str, ids: &[String], now: Now) -> Vec<usize> {
+        if normalize(text).is_empty() {
+            return Vec::new();
+        }
+        let mut offered = self.all();
+        offered.retain(|r| ids.contains(&r.id()));
+        let hits = search(&offered, text, now).into_iter();
+        hits.filter_map(|r| ids.iter().position(|id| *id == r.id()))
+            .collect()
+    }
+
+    /// „zítra v 8:00 zavolat mámě“
+    pub fn label(&self, id: &str, now: Now) -> Option<String> {
+        let list = self.list.lock().unwrap();
+        list.iter().find(|r| r.id() == id).map(|r| r.label(now))
+    }
+
+    /// Zruší připomínku, kterou dotaz myslí, viz [`Self::matching`]. Jen když je jediná.
     pub fn cancel(&self, query: &str, now: Now) -> Result<String> {
         let mut list = self.list.lock().unwrap();
         ensure!(!list.is_empty(), "Žádné připomínky nemáte.");
-        let wanted = normalize(query);
-        let mut hits: Vec<usize> = list
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| {
-                let text = normalize(&r.text);
-                // Kratší začátek stačí, ať projde „zubaře“ i „zubař“.
-                wanted.iter().all(|w| {
-                    text.iter().any(|t| {
-                        word_similarity(w, t) > 0.0
-                            || (w.len() >= 4 && t.len() >= 4 && w.get(..4) == t.get(..4))
-                    })
-                })
-            })
-            .map(|(i, _)| i)
-            .collect();
-        // Celé znění má přednost před připomínkou, která ho jen obsahuje.
-        let is_exact = |i: &usize| normalize(&list[*i].text) == wanted;
-        if hits.iter().filter(|i| is_exact(i)).count() == 1 {
-            hits.retain(is_exact);
-        }
-        match hits.as_slice() {
-            [] => anyhow::bail!("Připomínku „{query}“ nemám."),
+        match search(&list, query, now).as_slice() {
+            [] => anyhow::bail!("Takovou připomínku nemám. Mám: {}.", listed(&list, now)),
             [one] => {
                 let mut next = list.clone();
-                let gone = next.remove(*one);
+                next.retain(|r| r.id() != one.id());
                 self.db.save(TABLE, &next)?;
                 *list = next;
-                let when = gone.when(now);
-                Ok(format!("Zrušeno: {when} {}.", gone.text).replace(" .", "."))
+                Ok(format!(
+                    "Zrušeno: {}.",
+                    one.label(now).trim_end_matches('.')
+                ))
             }
-            many => {
-                let texts: Vec<_> = many
-                    .iter()
-                    .take(4)
-                    .map(|i| list[*i].text.as_str())
-                    .collect();
-                anyhow::bail!("Je jich víc, řekněte kterou: {}.", texts.join("; "))
-            }
+            many => anyhow::bail!("Je jich víc, řekněte kterou: {}.", listed(many, now)),
         }
     }
 
@@ -718,7 +966,7 @@ mod tests {
         let reminders = Reminders::open(Db::in_memory(Store::in_memory())).unwrap();
         let now = now();
         let add = |days: i64, text: &str, repeat| {
-            let at = now.stamp() + days * crate::clock::DAY;
+            let at = now.stamp() + days * DAY;
             reminders.add(at, text, repeat, true, now).unwrap()
         };
         assert!(add(0, "koš", Repeat::Jednou).contains("žádný spárovaný není"));
@@ -735,7 +983,7 @@ mod tests {
         assert_eq!(said, ["Připomínka: koš.", "Připomínka: vitamíny."]);
         assert_eq!(reminders.due(now), said);
         assert!(reminders.due(now).is_empty() && reminders.came_home(now).unwrap().is_empty());
-        let tomorrow = Now::from_stamp(now.stamp() + crate::clock::DAY);
+        let tomorrow = Now::from_stamp(now.stamp() + DAY);
         assert_eq!(reminders.came_home(tomorrow).unwrap().len(), 2);
         assert_eq!(reminders.due(tomorrow).len(), 2);
         assert!(
@@ -757,7 +1005,7 @@ mod tests {
                 .unwrap();
         };
         add(3600, "léky.", Repeat::Denne);
-        add(30 * crate::clock::DAY, "", Repeat::Jednou);
+        add(30 * DAY, "", Repeat::Jednou);
         let upcoming = reminders.upcoming(now(), 7);
         assert_eq!(upcoming.len(), 8);
         assert_eq!(upcoming[0], (start + 3600, "Připomínka: léky.".into()));
@@ -929,5 +1177,195 @@ mod tests {
         assert!(r.put_back(&change, Now::from_stamp(at + 300)).unwrap());
         let back: Vec<_> = r.all().iter().map(|r| (r.at(), r.text.clone())).collect();
         assert_eq!(back, [(at + 86_400, "léky".to_string())]);
+    }
+
+    fn list(items: &[(&str, &str, Repeat)]) -> Reminders {
+        let r = Reminders::open(Db::in_memory(Store::in_memory())).unwrap();
+        let long_ago = Now::parse("2026-12-01 00:00").unwrap();
+        for (at, text, repeat) in items {
+            let at = Now::parse(at).unwrap().stamp();
+            r.add(at, text, *repeat, false, long_ago).unwrap();
+        }
+        r
+    }
+
+    fn once<'a>(items: &[(&'a str, &'a str)]) -> Reminders {
+        let items: Vec<_> = items
+            .iter()
+            .map(|(a, t)| (*a, *t, Repeat::Jednou))
+            .collect();
+        list(&items)
+    }
+
+    /// Časy nalezených připomínek bez roku a vteřin.
+    fn hits(r: &Reminders, query: &str, now: Now) -> Vec<String> {
+        let found = r.matching(query, now).into_iter();
+        found.map(|r| r.kdy[5..16].to_string()).collect()
+    }
+
+    #[test]
+    fn reminder_is_found_by_its_time() {
+        let r = once(&[
+            ("2026-12-24 08:00", "zavolat mámě"),
+            ("2026-12-24 10:00", "zubař"),
+            ("2026-12-25 09:00", "zubař"),
+        ]);
+        let (mum, dentist, friday) = ("12-24 08:00", "12-24 10:00", "12-25 09:00");
+        for (query, expected) in [
+            ("zitra", vec![mum, dentist]),
+            ("zitra v osm", vec![mum]),
+            ("zavolat mame na zitra v osm", vec![mum]),
+            ("zitrejsi", vec![mum, dentist]),
+            ("zubare v patek", vec![friday]),
+            ("patecni", vec![friday]),
+            ("zubar", vec![dentist, friday]),
+            ("v jedenact", vec![]),
+            ("8:00", vec![mum]),
+            // Pravidlo úvodní „na“ vynechá.
+            ("8", vec![mum]),
+            ("", vec![mum, dentist, friday]),
+        ] {
+            assert_eq!(hits(&r, query, now()), expected, "{query}");
+        }
+        assert!(r.cancel("zubar", now()).is_err());
+        assert_eq!(
+            r.cancel("zubare v patek", now()).unwrap(),
+            "Zrušeno: pozítří v 9:00 zubař."
+        );
+        // Číslo v textu není čas.
+        let r = once(&[("2026-12-24 10:00", "koupit 8 rohlíků")]);
+        assert_eq!(hits(&r, "8 rohliku", now()).len(), 1);
+    }
+
+    #[test]
+    fn hour_without_part_of_day_fits_both_halves() {
+        let r = once(&[("2026-12-24 20:00", "léky")]);
+        assert_eq!(hits(&r, "v osm", now()), ["12-24 20:00"]);
+        let r = once(&[
+            ("2026-12-24 08:00", "léky"),
+            ("2026-12-24 12:00", "oběd"),
+            ("2026-12-24 20:00", "léky"),
+        ]);
+        let (morning, noon, evening) = ("12-24 08:00", "12-24 12:00", "12-24 20:00");
+        for (query, expected) in [
+            ("v osm", vec![morning, evening]),
+            ("v osm vecer", vec![evening]),
+            ("v osm rano", vec![morning]),
+            ("vecer", vec![evening]),
+            ("rano", vec![morning]),
+            ("v poledne", vec![noon]),
+        ] {
+            assert_eq!(hits(&r, query, now()), expected, "{query}");
+        }
+    }
+
+    #[test]
+    fn night_belongs_to_the_day_before() {
+        let r = once(&[
+            ("2026-12-25 02:00", "krmení"),
+            ("2026-12-25 14:00", "krmení"),
+        ]);
+        assert_eq!(hits(&r, "zitra v noci", now()), ["12-25 02:00"]);
+        assert_eq!(hits(&r, "zitra", now()).len(), 0);
+    }
+
+    #[test]
+    fn passed_hour_today_still_finds_the_reminder() {
+        for (at, query, time) in [
+            ("2026-12-23 20:00", "dnesni v osm", "2026-12-23 10:00"),
+            ("2026-12-23 17:00", "dnes odpoledne", "2026-12-23 16:00"),
+            ("2026-12-23 21:00", "dnes vecer", "2026-12-23 20:00"),
+        ] {
+            let r = once(&[(at, "léky")]);
+            let time = Now::parse(time).unwrap();
+            assert_eq!(hits(&r, query, time).len(), 1, "{query}");
+        }
+    }
+
+    #[test]
+    fn whole_repeated_reminder_is_cancelled() {
+        let r = list(&[("2026-12-23 08:00", "vzít léky", Repeat::Denne)]);
+        assert_eq!(
+            r.cancel("na zitra", now()).unwrap(),
+            "Zrušeno: každý den v 8:00 vzít léky."
+        );
+        assert!(r.all().is_empty());
+        // „Každé pondělí“ není jiný den ani jednorázová.
+        let r = list(&[
+            ("2026-12-28 08:00", "koš", Repeat::Tydne),
+            ("2026-12-28 09:00", "porada", Repeat::Jednou),
+            ("2026-12-29 08:00", "popelnice", Repeat::Tydne),
+        ]);
+        assert_eq!(hits(&r, "kazde pondeli", now()), ["12-28 08:00"]);
+        assert_eq!(hits(&r, "kazdou stredu", now()).len(), 0);
+    }
+
+    #[test]
+    fn alarm_is_cancelled_by_name() {
+        let r = once(&[
+            ("2026-12-24 07:00", "budíček"),
+            ("2026-12-24 19:00", "večeře"),
+        ]);
+        assert_eq!(hits(&r, "budik", now()), ["12-24 07:00"]);
+        assert_eq!(hits(&r, "budik na sedm", now()), ["12-24 07:00"]);
+        assert_eq!(hits(&r, "budik na osm", now()).len(), 0);
+        let r = once(&[("2026-12-24 19:00", "budíček")]);
+        assert_eq!(hits(&r, "budik na sedm", now()).len(), 0);
+        assert_eq!(hits(&r, "budik na sedm vecer", now()).len(), 1);
+    }
+
+    #[test]
+    fn missing_reminder_names_the_nearest() {
+        let r = once(&[
+            ("2026-12-24 08:00", "jedna"),
+            ("2026-12-24 09:00", "dva"),
+            ("2026-12-24 10:00", "tři"),
+            ("2026-12-24 11:00", "čtyři"),
+            ("2026-12-24 12:00", "zubař"),
+        ]);
+        assert_eq!(
+            r.cancel("kadernik", now()).unwrap_err().to_string(),
+            "Takovou připomínku nemám. Mám: zítra v 8:00 jedna; zítra v 9:00 dva; \
+             zítra v 10:00 tři; zítra v 11:00 čtyři."
+        );
+        assert_eq!(r.all().len(), 5);
+        let empty = once(&[]).cancel("kadernik", now()).unwrap_err();
+        assert_eq!(empty.to_string(), "Žádné připomínky nemáte.");
+    }
+
+    #[test]
+    fn known_id_never_falls_back_to_words() {
+        let r = once(&[
+            ("2026-12-24 08:00", "zubař"),
+            ("2026-12-25 08:00", "zubař"),
+            ("2026-12-25 08:00", "zubař"),
+        ]);
+        let ids: Vec<String> = r.all().iter().map(Reminder::id).collect();
+        assert_eq!(ids[0], "2026-12-24 08:00:00 zubař");
+        assert!(is_id(&ids[0]) && !is_id("zubař") && !is_id("8:05"));
+        assert_eq!(r.label(&ids[0], now()).unwrap(), "zítra v 8:00 zubař");
+        r.cancel(&ids[0], now()).unwrap();
+        assert!(r.cancel(&ids[0], now()).is_err());
+        assert_eq!(r.label(&ids[0], now()), None);
+        assert_eq!(r.matching(&ids[1], now()).len(), 1);
+        r.cancel(&ids[1], now()).unwrap();
+        assert!(r.all().is_empty());
+    }
+
+    #[test]
+    fn only_offered_reminders_are_narrowed() {
+        let r = once(&[
+            ("2026-12-24 08:00", "zubař"),
+            ("2026-12-24 09:00", "léky"),
+            ("2026-12-25 08:00", "zubař"),
+        ]);
+        let all = r.all();
+        let ids = [all[0].id(), all[2].id()];
+        assert_eq!(r.narrow("v patek", &ids, now()), [1]);
+        assert_eq!(r.narrow("zitra", &ids, now()), [0]);
+        assert_eq!(r.narrow("zubar", &ids, now()), [0, 1]);
+        for text in ["leky", ""] {
+            assert!(r.narrow(text, &ids, now()).is_empty(), "{text}");
+        }
     }
 }

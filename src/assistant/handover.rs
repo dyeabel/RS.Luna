@@ -91,6 +91,7 @@ impl Assistant {
         let Some(place) = wanted(text) else {
             return false;
         };
+        self.tools.next_sentence();
         self.said_to_move(place).await;
         true
     }

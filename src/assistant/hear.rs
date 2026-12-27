@@ -51,6 +51,7 @@ impl Assistant {
         if text.trim().is_empty() {
             return self.settle();
         }
+        self.tools.next_sentence();
         self.tools.db.record("uživatel", text);
         // Souhlas musí zaznít doopravdy, naučený přeslech z něj ani do něj nic neudělá.
         let chosen = self.chosen(text);

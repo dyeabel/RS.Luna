@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     habits,
     matcher::normalize,
-    projects,
+    projects, reminders,
     screen::is_vault,
     similar::{self, Near},
     tasks::{self, Hit, covers, pick},
@@ -77,8 +77,30 @@ pub struct Choice {
 }
 
 impl Choice {
+    /// Vybírá se z připomínek samotných? Podle zvuku se nabízejí jen jejich texty.
+    pub fn is_of_reminders(&self) -> bool {
+        self.kind == Sort::Reminder && self.names.iter().all(|n| reminders::is_id(&n.value))
+    }
+
+    /// Co z výběru zazní v otázce.
+    pub fn offered(&self) -> &[Candidate] {
+        match self.is_of_reminders() {
+            true => &self.names[..self.names.len().min(4)],
+            false => &self.names,
+        }
+    }
+
     pub fn question(&self) -> String {
         let name = |c: &Candidate| c.label.trim_end_matches(['.', '?', '!']).to_string();
+        if self.is_of_reminders() {
+            let offered = self.offered();
+            let lead = match offered.len() < self.names.len() {
+                true => "Je jich víc, nejbližší jsou",
+                false => "Je jich víc",
+            };
+            let names: Vec<String> = offered.iter().map(name).collect();
+            return format!("{lead}: {}. Kterou mám zrušit?", names.join("; "));
+        }
         match &self.names[..] {
             [] => String::new(),
             [only] => format!("Myslel jste {}?", name(only)),
@@ -97,6 +119,10 @@ impl Choice {
             for (slot, (kind, heard)) in action.names().into_iter().enumerate() {
                 if kind == self.kind && heard == self.heard {
                     *action = action.renamed(slot, to);
+                    // Připomínka vybraná ze seznamu není odhad, podruhé se na ni neptá.
+                    if kind == Sort::Reminder && reminders::is_id(&to.value) {
+                        continue;
+                    }
                     let name = to.value.clone();
                     let guess = Guess {
                         slot,
@@ -108,6 +134,19 @@ impl Choice {
                 }
             }
         }
+        (self.actions, self.guesses)
+    }
+
+    /// Povel se vším, co v otázce zaznělo: pro každé jméno jedna akce.
+    #[allow(clippy::type_complexity)] // stejný tvar jako `pick`
+    pub fn pick_all(mut self) -> (Vec<Action>, Vec<(usize, Guess)>) {
+        let action = &self.actions[self.at];
+        let offered = self.offered().iter();
+        let all: Vec<Action> = offered.map(|to| action.renamed(self.slot, to)).collect();
+        for (at, _) in self.guesses.iter_mut().filter(|(at, _)| *at > self.at) {
+            *at += all.len() - 1;
+        }
+        self.actions.splice(self.at..=self.at, all);
         (self.actions, self.guesses)
     }
 }
@@ -225,7 +264,32 @@ impl Tools {
     }
 
     fn resolve_name(&self, action: &Action, slot: usize, kind: Sort, heard: &str) -> Resolved {
-        // „Zruš připomínku“ bez jména.
+        if kind == Sort::Reminder {
+            let now = Now::local();
+            let hits = self.reminders.matching(heard, now);
+            match hits.len() {
+                // Proč na ten čas nic není, řekne zrušení samo.
+                0 if !reminders::is_id(heard) && !reminders::is_timed(heard, now) => {}
+                0 | 1 => return Resolved::Same,
+                _ => {
+                    let names = hits.iter().filter_map(|r| {
+                        let value = r.id();
+                        let label = self.reminders.label(&value, now)?;
+                        Some(Candidate {
+                            label: screen::short(&label, 100),
+                            value,
+                            place: String::new(),
+                        })
+                    });
+                    return Resolved::Which {
+                        slot,
+                        kind,
+                        heard: heard.into(),
+                        names: names.collect(),
+                    };
+                }
+            }
+        }
         if normalize(heard).is_empty() {
             return Resolved::Same;
         }
@@ -648,29 +712,92 @@ mod tests {
         assert_eq!(found(&tools, &click("peněženky")), ["="]);
     }
 
-    /// Mezi stejnými jmény vybrat nejde, důvod řekne provedení.
+    /// Stejná připomínka se nabídne jednou, stejně nazvané v jiný čas zvlášť.
     #[test]
     fn same_names_are_not_offered() {
-        use crate::when::Repeat;
         let (tools, _) = fake_tools("vyber-stejnych-jmen");
-        let add = |text: &str| {
-            let (now, day) = (Now::local(), Repeat::Denne);
-            let added = tools
-                .reminders
-                .add(now.stamp() + DAY, text, day, false, now);
-            added.unwrap();
+        remind(&tools, 1, 10, "zubař");
+        remind(&tools, 1, 10, "zubař");
+        let cancel = |text: &str| Action::CancelReminder(text.into());
+        assert_eq!(found(&tools, &cancel("zubare")), ["="]);
+        remind(&tools, 2, 9, "zubař");
+        let ids: Vec<String> = tools.reminders.all().iter().map(|r| r.id()).collect();
+        for query in ["zubare", ""] {
+            let Resolved::Which { names, .. } = tools.resolve(&cancel(query)) else {
+                panic!("{query}");
+            };
+            let values: Vec<_> = names.iter().map(|n| n.value.clone()).collect();
+            assert_eq!(values, [ids[0].clone(), ids[2].clone()], "{query}");
+            let labels: Vec<_> = names.iter().map(|n| n.label.as_str()).collect();
+            assert_eq!(labels, ["zítra v 10:00 zubař", "pozítří v 9:00 zubař"]);
+        }
+        // Čas, na který nic není, zvuk nehledá.
+        assert_eq!(found(&tools, &cancel("zitra v 11")), ["="]);
+        assert_eq!(found(&tools, &cancel(&ids[2])), ["="]);
+    }
+
+    fn remind(tools: &Tools, days: i64, hour: i64, text: &str) {
+        let now = Now::local();
+        let at = (now.stamp().div_euclid(DAY) + days) * DAY + hour * 3600;
+        let once = crate::when::Repeat::Jednou;
+        tools.reminders.add(at, text, once, false, now).unwrap();
+    }
+
+    fn listed(tools: &Tools, actions: Vec<Action>) -> Box<Choice> {
+        tools.settle(actions, Vec::new()).unwrap_err()
+    }
+
+    #[test]
+    fn listed_reminders_are_read_with_their_times() {
+        let (tools, _) = fake_tools("otazka-pripominky");
+        remind(&tools, 1, 10, "zubař");
+        remind(&tools, 2, 9, "zubař.");
+        let cancel = vec![Action::CancelReminder(String::new())];
+        assert_eq!(
+            listed(&tools, cancel.clone()).question(),
+            "Je jich víc: zítra v 10:00 zubař; pozítří v 9:00 zubař. Kterou mám zrušit?"
+        );
+        for hour in 10..13 {
+            remind(&tools, 2, hour, "zubař");
+        }
+        let choice = listed(&tools, cancel);
+        assert_eq!(
+            choice.question(),
+            "Je jich víc, nejbližší jsou: zítra v 10:00 zubař; pozítří v 9:00 zubař; \
+             pozítří v 10:00 zubař; pozítří v 11:00 zubař. Kterou mám zrušit?"
+        );
+        assert_eq!((choice.names.len(), choice.offered().len()), (5, 4));
+        // Vybraná je jistá, žádný odhad z ní není.
+        let (actions, guesses) = choice.pick(4);
+        assert_eq!(actions.len(), 1);
+        assert!(guesses.is_empty());
+        assert_eq!(
+            tools.settle(actions.clone(), guesses),
+            Ok((actions, vec![]))
+        );
+    }
+
+    #[test]
+    fn all_listed_keep_the_other_guesses() {
+        let (tools, _) = fake_tools("vsechny-pripominky");
+        for hour in 9..12 {
+            remind(&tools, 1, hour, "zubař");
+        }
+        let actions = vec![Action::CancelReminder("zubare".into()), close("Spotify")];
+        let mut choice = listed(&tools, actions);
+        let guess = Guess {
+            slot: 0,
+            kind: Sort::App,
+            heard: "spatyfaj".into(),
+            name: "Spotify".into(),
         };
-        add("vzít léky");
-        add("Vzít léky.");
-        let cancel = Action::CancelReminder("léky".into());
-        assert_eq!(found(&tools, &cancel), ["="]);
-        // Stejné znění se mezi ostatními nabídne jednou.
-        add("vzít léky");
-        add("koupit léky");
-        let offered = found(&tools, &cancel);
-        let same = offered.iter().filter(|n| *n == "vzít léky").count();
-        assert_eq!(same, 1, "{offered:?}");
-        assert!(offered.contains(&"koupit léky".to_string()));
+        choice.guesses.push((1, guess.clone()));
+        let (actions, guesses) = choice.pick_all();
+        let ids = tools.reminders.all().into_iter();
+        let mut wanted: Vec<_> = ids.map(|r| Action::CancelReminder(r.id())).collect();
+        wanted.push(close("Spotify"));
+        assert_eq!(actions, wanted);
+        assert_eq!(guesses, [(3, guess)]);
     }
 
     #[test]

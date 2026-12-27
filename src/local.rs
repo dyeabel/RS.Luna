@@ -953,15 +953,21 @@ fn after_verb(text: &str, verbs: &[&str], skip: &[&str]) -> Option<String> {
     Some(rest[skipped..].join(" "))
 }
 
-/// Slova pro hledání připomínky. „8:05“ zůstane, jak zaznělo, jinak by to nebyl čas.
+/// Slova pro hledání připomínky. „8:05“ a „24. 12.“ zůstanou, jak zazněly, jinak by to
+/// nebyl čas a datum.
 fn reminder_query(text: &str, words: &[(String, usize)]) -> Vec<String> {
     let raw: Vec<&str> = text.split_whitespace().collect();
     let mut query = Vec::new();
     for (n, (word, at)) in words.iter().enumerate() {
-        let said = raw[*at].trim_matches(|c: char| !c.is_alphanumeric());
-        if !said.contains(':') {
+        let mut said = raw[*at].trim_matches(|c: char| !c.is_alphanumeric() && c != '.');
+        let dotted = said.contains('.') && said.starts_with(|c: char| c.is_ascii_digit());
+        if said.contains(':') {
+            said = said.trim_end_matches('.');
+        } else if !dotted {
             query.push(word.clone());
-        } else if n == 0 || words[n - 1].1 != *at {
+            continue;
+        }
+        if n == 0 || words[n - 1].1 != *at {
             query.push(said.into());
         }
     }
@@ -2843,6 +2849,41 @@ mod tests {
             "jak odinstaluju hru",
         ] {
             assert_eq!(find(text, &tools), None, "„{text}“");
+        }
+    }
+
+    #[test]
+    fn numeric_date_of_a_reminder_is_not_an_hour() {
+        let (tools, _) = fake_tools("pripominka-na-datum");
+        let now = Now::parse("2026-12-23 10:00").unwrap();
+        for (at, text) in [
+            ("2026-12-24 09:00", "kapr"),
+            ("2026-12-29 12:10", "banka"),
+            ("2026-12-30 08:10", "léky"),
+            ("2026-12-31 07:10", "budíček"),
+            ("2027-10-12 09:00", "revize"),
+        ] {
+            let at = Now::parse(at).unwrap().stamp();
+            let once = crate::when::Repeat::Jednou;
+            tools.reminders.add(at, text, once, false, now).unwrap();
+        }
+        for (said, wanted) in [
+            ("zruš připomínku na 24. 12.", "kapr"),
+            ("Zruš připomínku na 24.12.", "kapr"),
+            ("zruš připomínku na 24. 12. v devět", "kapr"),
+            ("zruš připomínku na 12. 10.", "revize"),
+            ("zruš připomínku na 12.10", "banka"),
+            ("Zruš připomínku na 9.", "kapr, revize"),
+            // Tečka za hodinou na konci věty z ní datum nedělá.
+            ("Zruš připomínku v 8.10.", "léky"),
+            ("Zruš budík na 7.10.", "budíček"),
+        ] {
+            let Some(Local::Do(Action::CancelReminder(query))) = find(said, &tools) else {
+                panic!("{said}");
+            };
+            let found = tools.reminders.matching(&query, now).into_iter();
+            let found: Vec<String> = found.map(|r| r.text).collect();
+            assert_eq!(found.join(", "), wanted, "{said}: {query}");
         }
     }
 

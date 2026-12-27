@@ -227,7 +227,17 @@ impl Asked {
                     said.extend((!next).then_some("v"));
                     said.push(day);
                 }
-                None => said.push(raw),
+                None => {
+                    // „V 8.10.“ na konci věty je hodina, „na 24.12.“ datum.
+                    let bare = raw.trim_end_matches('.');
+                    let lead = said.last().map(|w| normalize(w).concat());
+                    let hour = alarm || lead.is_some_and(|w| ["v", "ve", "o"].contains(&&*w));
+                    said.push(if hour && bare.contains('.') {
+                        bare
+                    } else {
+                        raw
+                    });
+                }
             }
         }
         let all = when::details(&said.join(" "), now, true);

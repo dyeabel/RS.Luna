@@ -10,7 +10,7 @@ use crate::{
     matcher::normalize,
     tasks::Category,
     when,
-    wording::{self, Verb},
+    wording::{self, Kind, Verb},
 };
 
 /// Začátky slovesných tvarů, kterými se dávají povely (bez diakritiky, y → i).
@@ -409,6 +409,11 @@ fn item(part: &str) -> Option<Item> {
             || crate::tasks::is_property(w, Now::local())
             || Category::named(w).is_some() && before_kind(w)
     };
+    // Budík, časovač a událost (i „do kalendáře“) název nepotřebují.
+    let needs_name = || {
+        let kind = rest.iter().find_map(|w| wording::kind_of(w));
+        kind.is_some_and(|(k, _)| !matches!(k, Kind::Alarm | Kind::Timer | Kind::Event))
+    };
     // Datum a hodina o více slovech se přečtou jen vcelku.
     let unnamed = || {
         let left = when::details(&rest.join(" "), Now::local(), false).rest;
@@ -416,7 +421,7 @@ fn item(part: &str) -> Option<Item> {
     };
     is_item.then(|| Item {
         reminds,
-        unnamed: adds && !reminds && unnamed(),
+        unnamed: adds && !reminds && needs_name() && unnamed(),
         has_order: part
             .split_whitespace()
             .skip_while(|w| normalize(w).concat() != *verb)
@@ -1001,6 +1006,19 @@ mod tests {
             (
                 "přidej úkol nákup, zavolej mámě",
                 &["přidej úkol nákup", "zavolej mámě"],
+            ),
+            // Budík, schůzka ani událost název nepotřebují.
+            (
+                "nastav budík zítra v sedm, vypni počítač",
+                &["nastav budík zítra v sedm", "vypni počítač"],
+            ),
+            (
+                "přidej schůzku zítra v deset, pusť hudbu",
+                &["přidej schůzku zítra v deset", "pusť hudbu"],
+            ),
+            (
+                "přidej do kalendáře zítra v deset, pusť hudbu",
+                &["přidej do kalendáře zítra v deset", "pusť hudbu"],
             ),
             (
                 "přidej úkol koupit mléko a potom mi pusť hudbu",

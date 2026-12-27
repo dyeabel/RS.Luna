@@ -21,9 +21,11 @@ design: impeccable chybí
 | 3 | task-10 | Výstup zvuku, jas a Bluetooth | data | todo |  |  |  |
 | 3 | task-11 | Přejmenování, přesun a koš bez přepsání | data | todo |  |  |  |
 | 3 | task-12 | Povely pro soubory | data | todo |  |  |  |
-| 4 | task-21 | Zrušení připomínky podle času, textu a výběru | data | todo |  |  |  |
-| 4 | task-22 | Budík a časovač v telefonu, stopky Luny | data | todo |  |  |  |
-| 4 | task-23 | Telefon připojený i na pozadí | data | todo |  |  |  |
+| 4 | task-21 | Zrušení připomínky podle času, textu a výběru | data | done | 6 | reviewer: pass, adversary: pass | 39 min |
+| 4 | task-22 | Budík a časovač v telefonu, stopky Luny | data | done | 2 | reviewer: pass, adversary: pass | 32 min |
+| 4 | task-23 | Telefon připojený i na pozadí | data | done | 6 | reviewer: pass, adversary: pass | 65 min |
+| 4 | task-24 | Fix part 4 | data | done | 7 | reviewer: pass | 48 min |
+| 4 | review | Whole-part review | | done | | .relay/runs/2026-12-26-rec-a-ovladani/reviews/review-part-4-bug-hunter-c1.json |  |
 Ruling: Běh ve větvi 2026-12-26-rec-a-ovladani v hlavní složce, bez git worktree — Zkoušky a měření potřebují .local (mimo git), ve worktree by chyběla; nikdo jiný ve složce nepracuje — Po dobu běhu je hlavní složka na jiné větvi než main
 Ruling: Po každé dokončené části (1, 2, 3) zastavit: state.mjs pause --reason gate, říct uživateli výsledek a počkat na jeho pokyn — Uživatel schválil plán s větou „Po každé části se zastavím a řeknu vám výsledek“, i když stop: gate by jinak pokračoval sám — Běh čeká na odpověď mezi částmi
 Ruling: Před každým cargo v Bash: '. .local/env.sh; export S CARGO_TARGET_DIR=E:/Jarvis/target'. Běžící Luna uživatele se nezastavuje. Commity bez zmínky o AI. Ladění a měření modelů neběží souběžně s překladem. — Na Z: je málo místa a zkoušky berou cesty z env.sh — Překlad by zaplnil Z: nebo by měření vyšlo zkresleně
@@ -36,6 +38,7 @@ Ruling: Telefon budík potvrzuje novou trasou POST /otevreno, Luna čeká nejvý
 Ruling: Stopky mají vlastní src/stopwatch.rs; start po zastavení začíná od nuly, „pokračuj“ navazuje — tracking.rs umí jen minuty a nemá pauzu — Malý soubor navíc
 Ruling: Na pozadí zkouší telefon spojení po 5 až 300 s; když službu nejde spustit, přepínač zůstane zapnutý a zkusí se to při otevření aplikace; odpojení nebo 401 přepínač vypne — Návrh C5 a C8 určují jen směr — Po výpadku se telefon na pozadí může ozvat až o 5 minut později
 Ruling: Část 4 po kontrole: „zruš budík“ z telefonu bez odpovídající připomínky otevře seznam budíků; odpověď „na sedm“ na otázku „Na kdy“ platí u budíku všude; ťuknutí na přání starší než 10 minut řekne, že neplatí — Nálezy M7, M8, M5 kontroly plánu, bez nich by se věta ztratila beze slova — Drobné, jde změnit v pravidlech
+Ruling: Zápis ohlášení po shodě s plánem telefonu zůstává podle kroku 7 zadání, oprava (ukaz místo ukazAZapis) jde do backlogu — Nález je LOW a zadání zápis výslovně chce — Druhá stejná zpráva do 24 hodin, kterou telefon nemá v plánu, může v telefonu zapadnout
 
 Stops after: the next owner gate
 <!-- ledger:end -->

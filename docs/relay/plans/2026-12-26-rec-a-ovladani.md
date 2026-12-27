@@ -658,6 +658,7 @@ C. Telefon na pozadí
 - `src/hands.rs:60-142` – `watch(on)`, `arm`, `hold` (chce `'static`), `may_touch`, `TOUCHED`; `on` bývá nastavení `prevzeti_ovladani`
 - `src/screen.rs:545-700` – `is_private_field`, `check_app` (terminál, správce hesel, Luna → „v okně {app} kvůli bezpečnosti nic neovládám“)
 - `src/assistant/hear.rs:76-80` – odpověď na zavírané okno má přednost před povely
+**Carry-over (Task 3):** `Tools::await_window` má v kódu navíc `stopped`: `await_window(&self, name: &str, stopped: &AtomicBool) -> Result<()>`, aby ticho zastavilo i čekání na okno.
 **Reach:** každý `match` přes `Action` (`policy`, `undo`, `perform`), `Fake`, `names`/`renamed`, `fits_after`, `weigh`
 **Not doing:** Ctrl+Alt+Delete (Windows ho programu nedovolí), samotné Delete, dvojklik, přetažení mezi okny
 
@@ -959,6 +960,7 @@ Vzhled z návrhu: tmavý zaoblený štítek se světlým číslem v barvách bub
 - `mereni/povely-okna.tsv:20-20` – „přejmenuj ten soubor na faktura“ čeká předání Claudovi, tak to zůstane
 - `src/assistant/tests.rs:16-140` – `Setup`, `phone(line, order)` pro otázku v telefonu
 - `src/assistant/understanding.rs:62-106` – `speech_is_understood`, měření sady `povely-prosinec.tsv`
+**Carry-over (Task 5):** `Candidate.place` je v kódu zatím vždy prázdné a otázka ho neříká; u souborů ho vyplň a otázka ho řekne.
 **Reach:** výčty přes `Action` a `Step`, `Fake`, `names`/`renamed`, `all_parts`, `split`, `weigh` a provedení nad stejným `file_plan`, `is_private` (název souboru smí do záznamu jako u otevření), telefon
 **Not doing:** „ten soubor“ bez názvu; nástroj pro Clauda; složky a programy; výběr z více přesných shod při otevírání (otevře se nejnovější jako dnes)
 

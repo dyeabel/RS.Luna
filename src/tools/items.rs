@@ -487,7 +487,6 @@ fn verb_forms(name: &str) -> Vec<String> {
     all
 }
 
-/// Slova věty bez druhu, který jmenuje na začátku.
 /// „Druhý“ nebo „poslední“ jako místo v seznamu o `count` položkách, i za jeho koncem.
 fn position_said(which: &str, count: usize) -> Option<usize> {
     match &normalize(which)[..] {
@@ -508,6 +507,7 @@ fn either(names: &[&str]) -> String {
     }
 }
 
+/// Slova věty bez druhu, který jmenuje na začátku.
 fn without_kind(name: &str) -> &str {
     match name.split_once(' ') {
         Some((first, rest)) if wording::kind_of(&normalize(first).concat()).is_some() => rest,

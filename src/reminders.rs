@@ -574,10 +574,8 @@ impl Reminders {
             }
             said.push(format!("Připomínka: {}.", r.what()));
             if r.opakovat != Repeat::Jednou {
-                let mut again = Reminder {
-                    odlozeno: None,
-                    ..r.clone()
-                };
+                // Odložený výskyt, který teprve přijde, v řadě zůstane.
+                let mut again = r.clone();
                 pass(&mut again.kdy, &mut again.odlozeno, r.opakovat, now);
                 next.push(again);
             }
@@ -1699,6 +1697,20 @@ mod tests {
         assert!(!r.put_back(&change, stamp("2026-12-28 08:10")).unwrap());
         assert_eq!(r.all(), after);
         assert_eq!(r.due(stamp("2026-12-29 09:00")).len(), 1);
+    }
+
+    #[test]
+    fn coming_home_keeps_a_postponement_still_ahead() {
+        let r = Reminders::open(Db::in_memory(Store::in_memory())).unwrap();
+        // Pondělí a čtvrtek, pondělní výskyt odložený na pátek.
+        let monday = stamp("2026-12-28 00:00").stamp();
+        let both = Repeat::on_days(0b001_0010);
+        r.add(monday, "vynést koš", both, true, now()).unwrap();
+        let id = r.all()[0].id();
+        let friday = Moved::Day(stamp("2027-01-01 00:00").stamp());
+        r.postpone(&id, friday, now()).unwrap();
+        assert_eq!(r.came_home(stamp("2026-12-31 18:00")).unwrap().len(), 1);
+        assert_eq!(r.came_home(stamp("2027-01-01 18:00")).unwrap().len(), 1);
     }
 
     #[test]

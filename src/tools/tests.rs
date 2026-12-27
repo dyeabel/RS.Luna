@@ -546,6 +546,22 @@ pub(crate) fn probe(name: &str) -> Arc<Tools> {
     Arc::new(tools)
 }
 
+/// Zubař z [`probe`] mine, věty o něm se ale poznávají podle skutečných hodin.
+pub(crate) fn add_coming_dentist(tools: &Tools) {
+    let now = Now::local();
+    let zacatek = now.stamp() + 7 * DAY;
+    let event = crate::ics::Event {
+        nazev: "Zubař".into(),
+        zacatek,
+        konec: zacatek + 3600,
+        ..Default::default()
+    };
+    tools
+        .agenda
+        .ask(&crate::agenda::Ask::Add(event), now)
+        .unwrap();
+}
+
 /// Čas zkušebních dat v [`probe`].
 fn probe_now() -> Now {
     Now::parse("2026-12-27 12:00").unwrap()
@@ -2284,6 +2300,24 @@ fn several_are_removed_and_missing_named() {
         order(&tools, "smaž připomínky koš a rohlíky"),
         "Smazáno: vynést koš. Rohlíky jsem mezi připomínkami nenašla."
     );
+}
+
+#[test]
+fn reminder_offer_drops_an_unasked_removal() {
+    let (tools, _) = fake_tools("nabidka-neslouci");
+    let now = Now::local();
+    tools
+        .reminders
+        .add(tomorrow(8), "koš", Repeat::Jednou, false, now)
+        .unwrap();
+    tools.tasks.add_at("koš", now).unwrap();
+    tools.run(&Action::CancelReminder("koš".into())).unwrap();
+    assert!(tools.offer.lock().unwrap().is_some());
+    let add = Action::AddTask("zavolat mámě zítra v osm".into());
+    tools.run(&add).unwrap();
+    let offer = tools.offer.lock().unwrap().take().unwrap();
+    let remind = |a: &Action| matches!(a, Action::Remind { .. });
+    assert!(offer.yes.iter().all(remind), "{offer:?}");
 }
 
 #[test]

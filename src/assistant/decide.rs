@@ -1559,6 +1559,7 @@ mod tests {
         };
         let apps = ["Spotify", "Google Chrome", "Teams", "Word", "Excel"].map(app);
         let tools = crate::tools::tests::probe("proverka-povelu");
+        crate::tools::tests::add_coming_dentist(&tools);
         let tools = Arc::new(Arc::into_inner(tools).unwrap().with_apps(apps.to_vec()));
         let mut sentences = HashSet::new();
         let mut wrong = Vec::new();

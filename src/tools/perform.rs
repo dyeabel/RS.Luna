@@ -166,7 +166,10 @@ impl Tools {
         };
         let mut offer = self.offer.lock().unwrap();
         // Víc úkolů z jedné věty má jednu otázku.
-        if let Some(offer) = offer.as_mut() {
+        // Jiná nabídka se nepřibírá, na její akci by „ano“ padlo bez otázky.
+        if let Some(offer) = offer.as_mut()
+            && offer.yes.iter().all(|a| matches!(a, Action::Remind { .. }))
+        {
             offer.yes.push(remind);
             offer.question = "Mám vás na to i upozornit?".into();
             return;

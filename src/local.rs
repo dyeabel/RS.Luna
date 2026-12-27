@@ -2907,6 +2907,7 @@ pub(crate) mod tests {
     #[test]
     fn manual_promises_only_what_works() {
         let tools = crate::tools::tests::probe("navod");
+        crate::tools::tests::add_coming_dentist(&tools);
         let apps = [
             "Spotify",
             "Google Chrome",

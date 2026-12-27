@@ -284,7 +284,7 @@ Všechno je pohromadě v okně na záložce **Plán** a jde to i říct.
   Ukládá se jen odkaz, soubor zůstane, kde je.
 - **Opakovaný úkol** se po odškrtnutí posune na další termín. Umí proměnné `{datum}`, `{den}`,
   `{týden}`, `{měsíc}`, `{minulý měsíc}`, `{rok}` a `{pořadí}`. Po „přidej úkol poslat výkaz za minulý měsíc každý měsíc“
-  se měsíc doplní sám a po „přidej úkol vynést koš každé pondělí střídavě Petr, Jana a Eva“
+  se měsíc doplní sám a po „přidej úkol každé pondělí vynést koš střídavě Petr, Jana a Eva“
   se lidé střídají.
 - **Filtry:** „úkoly po termínu“, „důležité úkoly na dnes“, „úkoly k projektu Web“, „opakované
   úkoly s přílohou“.

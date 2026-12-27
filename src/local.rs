@@ -3867,6 +3867,16 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn rotation_example_in_the_manual_repeats() {
+        let (tools, _) = fake_tools("strida-z-navodu");
+        let examples = manual_examples();
+        let example = examples.iter().find(|e| e.contains("střídavě"));
+        let example = example.expect("návod o střídání mluví");
+        let said = task(example, &tools);
+        assert!(said.every.is_some(), "{example}: {}", said.text);
+    }
+
+    #[test]
     fn whole_sentence_rules_leave_the_rest() {
         let (tools, _) = fake_tools("cela-veta");
         let find = |t| find(t, &tools);

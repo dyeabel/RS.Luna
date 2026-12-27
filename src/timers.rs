@@ -141,7 +141,7 @@ impl Timers {
 }
 
 /// Doba ve 4. pádě: „2 hodiny a 5 minut“.
-fn spoken(seconds: u32) -> String {
+pub(crate) fn spoken(seconds: u32) -> String {
     let part = |n: u32, one: &str, few: &str, many: &str| match n {
         0 => None,
         1 => Some(format!("1 {one}")),

@@ -123,6 +123,8 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
   všechno stejným odmítnutím a jedna síť nezabere všechna spojení. Kdyby ale měla Luna
   v téhle části chybu, dosáhl by na ni kdokoli. Bezpečnější je VPN, nejbezpečnější nechat obojí vypnuté.
   Bez [zapnutí](telefon.md) Luna žádná spojení nepřijímá.
+- **Budík a časovač v telefonu** nastaví aplikace, jen když si o ně řeknete. Má k tomu oprávnění
+  Androidu „nastavit budík“ (`SET_ALARM`). Vaše budíky číst ani rušit neumí, jen otevře jejich seznam.
 - **„Až přijdu domů“ se obejde bez polohy.** Telefon jen pozná, že je v domácí síti.
 - **Hlídané okno nebo terminál** čte jen tento počítač a nic z něj neukládá. Diktát ani
   přepisovaný text se do záznamu nedostanou.

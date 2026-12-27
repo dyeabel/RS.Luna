@@ -40,7 +40,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::{broadcast, mpsc},
+    sync::{broadcast, mpsc, oneshot},
     task::JoinHandle,
 };
 use tokio_rustls::{
@@ -83,6 +83,8 @@ const KEPT: usize = 50;
 /// Dvě minuty zvuku, 16 kHz a 16 bitů.
 const LONGEST_RECORDING: usize = 4 * 1024 * 1024;
 const LONGEST_TEXT: usize = 2000;
+/// Proč telefon něco neudělal.
+const LONGEST_REASON: usize = 200;
 /// Soubory mají v telefonu nejvýš 20 MB, zapsané jako text o třetinu víc.
 const LARGEST_ATTACHMENT: usize = 32 * 1024 * 1024;
 /// Hlavička s adresou počítače ve vlastní VPN uživatele.
@@ -117,6 +119,14 @@ pub enum Order {
     ToComputer,
 }
 
+/// Jak dopadlo, co měl telefon udělat.
+#[derive(Debug, PartialEq)]
+pub enum Opened {
+    Done,
+    /// Důvod slovy telefonu.
+    Failed(String),
+}
+
 /// Čísla zpráv rostou i přes restart Luny, telefon podle nich pozná, co už má.
 fn next_id() -> u64 {
     static LAST: LazyLock<AtomicU64> = LazyLock::new(|| {
@@ -143,6 +153,9 @@ struct Wire {
     plan: Mutex<Option<Value>>,
     opens_here: AtomicBool,
     shows_pictures: AtomicBool,
+    sets_alarms: AtomicBool,
+    /// Přání, na jejichž potvrzení se čeká, podle čísla zprávy.
+    wishes: Mutex<HashMap<u64, oneshot::Sender<Opened>>>,
     pictures: Mutex<VecDeque<(u64, Arc<Vec<u8>>)>>,
     works: Mutex<Value>,
     /// Vede se teď rozhovor odsud?
@@ -172,6 +185,8 @@ impl Line {
             plan: Mutex::default(),
             opens_here: AtomicBool::new(false),
             shows_pictures: AtomicBool::new(false),
+            sets_alarms: AtomicBool::new(false),
+            wishes: Mutex::default(),
             pictures: Mutex::default(),
             works: Mutex::new(works_message(&[])),
             here: AtomicBool::new(false),
@@ -211,6 +226,16 @@ impl Line {
         self.0.shows_pictures.load(Ordering::Relaxed)
     }
 
+    #[cfg(test)]
+    pub fn set_sets_alarms(&self) {
+        self.0.sets_alarms.store(true, Ordering::Relaxed);
+    }
+
+    /// Umí aplikace v telefonu nastavit budík a časovač a potvrdit to?
+    pub fn sets_alarms(&self) -> bool {
+        self.0.sets_alarms.load(Ordering::Relaxed)
+    }
+
     /// Obrázek do rozhovoru. Zpráva nese jen jeho číslo, data si telefon stáhne zvlášť.
     pub fn picture(&self, what: &str, data: &Arc<Vec<u8>>) {
         let number = next_id();
@@ -247,6 +272,27 @@ impl Line {
     /// nečekal. `false`, když zrovna připojený není.
     pub fn open(&self, what: &Open) -> bool {
         self.0.events.send(Some(what.message())).is_ok()
+    }
+
+    /// Jako [`Self::open`], ale telefon odpoví, jak to dopadlo. Nic, když připojený není.
+    pub fn order(&self, what: &Open) -> Option<oneshot::Receiver<Opened>> {
+        let id = next_id();
+        let mut message = what.message();
+        message["id"] = id.into();
+        let (answer, opened) = oneshot::channel();
+        let mut wishes = self.0.wishes.lock().unwrap();
+        // Na co se už nečeká, to nemá kdo potvrdit.
+        wishes.retain(|_, w| !w.is_closed());
+        self.0.events.send(Some(message)).ok()?;
+        wishes.insert(id, answer);
+        Some(opened)
+    }
+
+    /// Telefon odpověděl na přání z [`Self::order`]. Neznámé nebo propadlé číslo nic nedělá.
+    pub fn opened(&self, id: u64, how: Opened) {
+        if let Some(answer) = self.0.wishes.lock().unwrap().remove(&id) {
+            let _ = answer.send(how);
+        }
     }
 
     /// Připomínky a časovače, které má telefon ohlásit, i když zrovna nebude ve spojení.
@@ -925,6 +971,7 @@ impl Server {
             .route("/odpovez", post(answer))
             .route("/ticho", post(quiet))
             .route("/zastav", post(stop_work))
+            .route("/otevreno", post(opened))
             .route("/obrazek/{id}", get(picture))
             .route("/zvuk/{id}", get(sound))
             .route("/zvuk/{id}/{part}", get(sentence))
@@ -1154,8 +1201,10 @@ impl FromRequestParts<Server> for Paired {
             .is_some_and(|v| v == "telefon");
         line.0.opens_here.store(here, Ordering::Relaxed);
         let can = parts.headers.get(CAN).and_then(|v| v.to_str().ok());
-        let pictures = can.is_some_and(|c| c.split(',').any(|c| c.trim() == "obrazky"));
+        let can = |what| can.is_some_and(|c| c.split(',').any(|c| c.trim() == what));
+        let (pictures, alarms) = (can("obrazky"), can("budik"));
         line.0.shows_pictures.store(pictures, Ordering::Relaxed);
+        line.0.sets_alarms.store(alarms, Ordering::Relaxed);
         Ok(Self(line))
     }
 }
@@ -1318,6 +1367,31 @@ async fn stop_work(
     Json(work): Json<StopWork>,
 ) -> StatusCode {
     server.send(line, Order::StopWork(work.id))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum How {
+    Hotovo,
+    Chyba,
+}
+
+#[derive(Deserialize)]
+struct Told {
+    id: u64,
+    stav: How,
+    #[serde(default)]
+    text: String,
+}
+
+async fn opened(Paired(line): Paired, Json(told): Json<Told>) -> StatusCode {
+    let how = match told.stav {
+        How::Hotovo => Opened::Done,
+        // Důvod zazní nahlas.
+        How::Chyba => Opened::Failed(told.text.chars().take(LONGEST_REASON).collect()),
+    };
+    line.opened(told.id, how);
+    StatusCode::ACCEPTED
 }
 
 /// Nakreslený obrázek. Nový dostane jen telefon, který si o něj řekl, číslo události patří
@@ -1739,6 +1813,7 @@ pub mod tests {
             "/sparovat",
             "/ukoly",
             "/historie",
+            "/otevreno",
         ] {
             let (status, _) = call(port, &cert, "x", &format!("POST {path}"), hello).await;
             assert!([401, 422].contains(&status), "{path}: {status}");
@@ -1877,6 +1952,70 @@ pub mod tests {
         store.change(|s| s.telefon = true).unwrap();
         phones.remove(&phones.list()[0].0).unwrap();
         assert_eq!(call(port, &cert, key, "POST /rekni", hello).await.0, 401);
+        tasks.iter().for_each(JoinHandle::abort);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn opened_is_told_only_to_the_same_phone() {
+        let dir = std::env::temp_dir().join(format!("luna-otevreno-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let phones = Phones::open(&dir).unwrap();
+        let pair = |name: &str| {
+            let code = phones.start_pairing().unwrap();
+            phones.pair(&code, name).unwrap().unwrap().0
+        };
+        let (mine, other) = (pair("Můj"), pair("Jiný"));
+        let (server, _received) = bare_server(phones.clone(), "telefon-otevreno");
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let tasks = server.serve(listener, false).unwrap();
+        let (cert, _) = identity(&dir.join("telefon")).unwrap();
+        let line = phones.by_key(&mine).unwrap();
+        let alarm = Open::Alarm {
+            hour: 7,
+            minute: 0,
+            days: 0,
+            label: "budíček".into(),
+        };
+        assert!(line.order(&alarm).is_none(), "bez spojení není komu");
+
+        let mut events = line.0.events.subscribe();
+        let mut done = line.order(&alarm).unwrap();
+        let sent = events.recv().await.unwrap().unwrap();
+        let id = sent["id"].as_u64().unwrap();
+        assert_eq!(
+            sent,
+            json!({ "typ": "otevri", "co": "budik", "hodina": 7, "minuta": 0, "dny": [],
+                    "text": "budíček", "id": id })
+        );
+        let told = |id: u64, how: &str, why: &str| {
+            json!({ "id": id, "stav": how, "text": why }).to_string()
+        };
+        let send = |key: &str, body: String| {
+            let (key, cert) = (key.to_string(), cert.clone());
+            async move { call(port, &cert, &key, "POST /otevreno", &body).await.0 }
+        };
+        assert_eq!(send("cizí", told(id, "hotovo", "")).await, 401);
+        assert_eq!(send(&mine, told(id + 1, "hotovo", "")).await, 202);
+        assert_eq!(send(&other, told(id, "hotovo", "")).await, 202);
+        assert_eq!(send(&mine, told(id, "možná", "")).await, 422);
+        assert!(done.try_recv().is_err(), "potvrdilo to něco cizího");
+        assert_eq!(send(&mine, told(id, "hotovo", "")).await, 202);
+        assert_eq!(done.await.unwrap(), Opened::Done);
+
+        let failed = line.order(&alarm).unwrap();
+        let id = events.recv().await.unwrap().unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(send(&mine, told(id, "chyba", "nejde")).await, 202);
+        assert_eq!(failed.await.unwrap(), Opened::Failed("nejde".into()));
+
+        for (can, sets, shows) in [("obrazky,budik", true, true), ("obrazky", false, true)] {
+            let key = format!("{mine}\r\nX-Umi: {can}");
+            assert_eq!(send(&key, told(0, "hotovo", "")).await, 202);
+            assert_eq!((line.sets_alarms(), line.shows_pictures()), (sets, shows));
+        }
         tasks.iter().for_each(JoinHandle::abort);
         std::fs::remove_dir_all(&dir).unwrap();
     }

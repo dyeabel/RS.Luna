@@ -79,8 +79,9 @@ impl Assistant {
         let completed = self
             .unfinished
             .take()
-            .filter(|(_, at)| {
-                let known = when::find(text, Now::local(), false).0;
+            .filter(|(sentence, at)| {
+                let alarm = crate::reminders::is_alarm(sentence);
+                let known = when::find(text, Now::local(), alarm).0;
                 at.elapsed() < REPLY_WINDOW && known != when::Found::Nothing
             })
             .map(|(sentence, _)| format!("{sentence} {text}"));
@@ -172,6 +173,9 @@ impl Assistant {
             None if lesson => None,
             None => local::find(text, &self.tools),
         };
+        if self.alarms_on_phone(text, local.as_ref()) {
+            return;
+        }
         // Čemu se na obrazovce nic nepodobá, to najde podle smyslu místní model.
         let local = match local {
             Some(Local::Do(click @ Action::Click(Target::Named(_))))
@@ -415,6 +419,7 @@ impl Assistant {
         let text = guard::after_no(text).unwrap_or(text);
         if self.tools.learned.own(text).is_some()
             || local::find(text, &self.tools).is_some()
+            || crate::on_phone::clock(text, false, Now::local()).is_some()
             || db::is_recall(text)
         {
             return self.router.forget_ahead();
@@ -519,13 +524,7 @@ impl Assistant {
                 self.tools.db.record("Luna", &note);
                 self.announce_as(&said, note);
             }
-            Local::AskWhen { question, sentence } => {
-                self.unfinished = Some((sentence, Instant::now()));
-                self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
-                // Podle otazníku se poslouchá i po domluvení.
-                self.said = question.into();
-                self.finish(question);
-            }
+            Local::AskWhen { question, sentence } => self.ask_when(question, sentence),
             Local::Teach { .. } if self.store.is_anonymous() => self.finish(NOT_SAVED),
             Local::Teach { phrase, actions } => {
                 let named = format!("„{phrase}“");
@@ -544,6 +543,15 @@ impl Assistant {
             Local::Do(action) => self.act(vec![action]),
             Local::All(actions) => self.act(actions),
         }
+    }
+
+    /// Zeptá se na čas. Odpověď se připojí za `sentence`.
+    pub(super) fn ask_when(&mut self, question: &str, sentence: String) {
+        self.unfinished = Some((sentence, Instant::now()));
+        self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
+        // Podle otazníku se poslouchá i po domluvení.
+        self.said = question.into();
+        self.finish(question);
     }
 
     /// „Týdenní souhrn“: čísla spočítá program, témata shrne místní model.

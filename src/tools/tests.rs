@@ -764,6 +764,20 @@ fn last_change_goes_back() {
     run(Action::Undo);
     assert!(tools.timers.remaining().contains("zbývá"));
 
+    use crate::stopwatch::Ask;
+    run(Action::Stopwatch(Ask::Start));
+    run(Action::Stopwatch(Ask::Stop));
+    let (said, _) = run(Action::Undo);
+    assert_eq!(said, "Stopky jsou zpátky, jak byly.");
+    assert!(tools.stopwatch.all()[0].since.is_some());
+    run(Action::Stopwatch(Ask::Reset));
+    run(Action::Undo);
+    assert_eq!(tools.stopwatch.all().len(), 1);
+    // Samotný dotaz není co vracet, vrátí se až spuštění.
+    run(Action::Stopwatch(Ask::Show));
+    run(Action::Undo);
+    assert!(tools.stopwatch.all().is_empty());
+
     let at = Now::local().stamp() + 3600;
     let remind = Action::Remind {
         at,

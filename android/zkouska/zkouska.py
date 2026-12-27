@@ -1022,6 +1022,22 @@ def otevirani():
     najdi("v telefonu nevidím")
     assert BALIK in vepredu()
     rekni("otevri", co="klavesa", text="play_pause")
+    # Na přání s číslem telefon odpoví, jak to dopadlo. Tady má číslo každé, i ta předchozí.
+    for zprava in ({"co": "budik", "hodina": 7, "minuta": 0, "dny": [], "text": "budíček"},
+                   {"co": "budik", "hodina": 6, "minuta": 30, "dny": [2, 3, 4, 5, 6], "text": "budíček"},
+                   {"co": "casovac", "sekund": 600}, {"co": "budiky"},
+                   {"co": "budik", "hodina": 25, "minuta": 0, "dny": [], "text": "budíček"}):
+        id = rekni("otevri", **zprava)
+        while (odpoved := json.loads(dostal("/otevreno")))["id"] != id:
+            assert odpoved["id"] < id, (id, odpoved)
+        if zprava.get("hodina") == 25:
+            assert odpoved["stav"] == "chyba" and "nastavit neumím" in odpoved["text"], odpoved
+        else:
+            assert odpoved["stav"] == "hotovo" or "nejsou hodiny" in odpoved["text"], odpoved
+        print("OK", zprava, "→", odpoved["stav"], odpoved["text"], vepredu().split()[-2][:80])
+        snimek(f"13-{zprava['co']}")
+        spust()
+        najdi("Připojeno")
     for zprava in ({"co": "aplikace", "text": "settings"}, {"co": "odkaz", "text": "https://example.com/"},
                    {"co": "hudba", "text": "Queen", "aplikace": "Spotify"}, {"co": "hudba", "text": "Queen", "aplikace": None}):
         rekni("otevri", **zprava)

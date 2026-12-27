@@ -32,6 +32,17 @@ class PrilohyTest {
     }
 
     @Test
+    fun budikBereJenSkutecnyCas() {
+        listOf(Triple(0, 0, emptyList()), Triple(23, 59, listOf(1, 7))).forEach { (h, m, dny) -> assertTrue("$h:$m $dny", platnyBudik(h, m, dny)) }
+        listOf(
+            Triple(24, 0, emptyList()), Triple(-1, 0, emptyList()), Triple(7, 60, emptyList()), Triple(7, -1, emptyList()),
+            Triple(7, 0, listOf(0)), Triple(7, 0, listOf(2, 8)),
+        ).forEach { (h, m, dny) -> assertFalse("$h:$m $dny", platnyBudik(h, m, dny)) }
+        listOf(1, 600, 86_400).forEach { assertTrue("$it", platnyCasovac(it)) }
+        listOf(0, -5, 86_401).forEach { assertFalse("$it", platnyCasovac(it)) }
+    }
+
+    @Test
     fun souborSePopise() {
         listOf(1 to "1 kB", 2048 to "2 kB", 20 * 1024 * 1024 to "20,0 MB", 1_600_000 to "1,5 MB").forEach { (kolik, popis) ->
             assertEquals(popis, velikost(kolik))

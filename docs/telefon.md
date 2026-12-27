@@ -89,7 +89,8 @@ ozve první, takže mimo domov nečeká, až ta domácí selže.
 - Rozumí stejným povelům jako u počítače a vykonají se na počítači.
 - Dlouhou odpověď čte po větách, takže začne mluvit hned a nečeká, až se namluví celá.
 - Pošlete jí [fotku, soubor, text nebo odkaz](#fotky-soubory-text-a-odkazy).
-- Umí [otevřít odkaz, aplikaci nebo hudbu v telefonu](#otevírání-v-telefonu).
+- Umí [otevřít odkaz, aplikaci nebo hudbu v telefonu](#otevírání-v-telefonu) a nastavit v něm
+  [budík a časovač](#budík-a-časovač-v-telefonu).
 - Tlačítko vlevo nahoře otevře nabídku s [dřívějšími rozhovory](#dřívější-rozhovory), plánem a nastavením.
 - V **Plánu** jde úkoly odškrtnout nebo připsat i s termínem
   („zavolat účetní do pátku“), u návyků označit dnešek a zastavit měření času. V kalendáři
@@ -178,6 +179,26 @@ Když v nastavení zapnete **Otevírat odkazy a hudbu tady**, „v telefonu“ u
 nemusíte a na počítači je otevře „na počítači“. Funguje to jen z telefonu a s otevřenou aplikací.
 Jestli hudební aplikace začne hrát hned, nebo jen ukáže hledání, záleží na ní. Když ji v telefonu
 nemáte, otevře se web služby.
+
+### Budík a časovač v telefonu
+
+Nastaví se přímo v Hodinách telefonu, takže zazní, i když je Luna i počítač vypnutý:
+
+- „nastav v telefonu budík na sedm“, „vzbuď mě v telefonu v šest třicet“
+- „nastav v telefonu budík na sedm každý pracovní den“
+- „nastav v telefonu časovač na deset minut“, nejvýš na 24 hodin
+
+Z telefonu stačí u budíku „nastav budík na sedm“. U počítače se bez slov „v telefonu“ ozve budík
+v počítači a s nimi se nastaví v telefonu, který má Lunu zrovna otevřenou. Časovač bez nich běží
+v Luně i z telefonu.
+
+- **Aplikace musí být při nastavení otevřená.** Že je budík nastavený, řekne Luna, až to telefon
+  potvrdí. Když se do pěti sekund neozve, řekne, ať se do něj podíváte.
+- **Jednorázový budík umí jen na příštích 24 hodin.** Na vzdálenější den vám ho Luna připomene
+  sama jako jiné připomínky.
+- **Zrušit se musí v Hodinách**, cizí aplikaci to Android nedovolí. „Zruš budík v telefonu“ nebo
+  „ukaž budíky v telefonu“ jejich seznam otevře. Časovač zrušíte tam také.
+- Stopky má Luna vlastní, i když si o ně řeknete z telefonu.
 
 ### Mluvit jedním ťuknutím
 

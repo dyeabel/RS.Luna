@@ -194,6 +194,8 @@ a hippo with glasses“ kreslí přímo podle anglických slov. Další česká 
 | měření času | „začni měřit čas na faktury“, „přestaň měřit“, „kolik času jsem dnes strávil na fakturách“ |
 | povaha | „buď vtipnější“, „mluv stručně“, „mluv normálně“, „oslovuj mě šéfe“ |
 | časovač | „kolik zbývá“, „zruš časovač“ |
+| stopky | „spusť stopky“, „kolik je na stopkách“, „zastav stopky“, „pokračuj ve stopkách“, „vynuluj stopky“ |
+| [budík v telefonu](telefon.md#budík-a-časovač-v-telefonu) | „nastav v telefonu budík na sedm“, „nastav v telefonu časovač na deset minut“, „ukaž budíky v telefonu“ |
 | hlídání | „řekni mi, až doběhne sestavení“, „co hlídáš?“, „přestaň hlídat“ |
 | kalendář | „přidej do kalendáře schůzku s Petrem v úterý ve dvě“, „co mám příští týden v kalendáři“, „mám v pátek volno?“, „přesuň poradu na středu“ |
 | pošta z Protonu | „mám nové maily?“, „přišlo mi něco důležitého?“, „shrň mi mail od Petra“ |

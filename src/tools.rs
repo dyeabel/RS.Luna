@@ -54,6 +54,7 @@ use crate::{
     settings::Style,
     shell,
     sight::{Frame, Inside, Picture, Shot, Source},
+    stopwatch::Stopwatch,
     tasks::Tasks,
     terminal,
     timers::Timers,
@@ -276,6 +277,7 @@ pub enum Action {
     },
     CancelTimers,
     TimerStatus,
+    Stopwatch(crate::stopwatch::Ask),
     Note(String),
     /// Přečte poslední poznámky nahlas.
     SpeakNotes,
@@ -490,6 +492,7 @@ impl Action {
                 | Self::Today
                 | Self::TimerStatus
                 | Self::CancelTimers
+                | Self::Stopwatch(crate::stopwatch::Ask::Show)
                 | Self::Power(_)
         )
     }
@@ -522,6 +525,7 @@ pub struct Tools {
     pub memory: Memory,
     pub notes: Notes,
     pub timers: Timers,
+    pub stopwatch: Stopwatch,
     pub reminders: Reminders,
     pub routines: Routines,
     pub tasks: Tasks,
@@ -582,6 +586,7 @@ impl Tools {
             memory: Memory::new(db.clone())?,
             notes,
             timers: Timers::open(db.clone())?,
+            stopwatch: Stopwatch::open(db.clone())?,
             reminders: Reminders::open(db.clone())?,
             routines: Routines::open(db.clone())?,
             tasks: Tasks::open(db.clone())?,

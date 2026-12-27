@@ -428,6 +428,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Do(Action::CancelTimers));
     }
+    if let Some(ask) = crate::stopwatch::request(text) {
+        return Some(Local::Do(Action::Stopwatch(ask)));
+    }
     if any(&[
         "zruš všechny připomínky",
         "smaž všechny připomínky",

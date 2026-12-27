@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.ResolveInfo
 import android.media.AudioManager
 import android.net.Uri
+import android.provider.AlarmClock
 import android.provider.MediaStore
 import android.view.KeyEvent
 import org.json.JSONObject
@@ -31,6 +32,16 @@ fun <T> vyberAplikaci(jmeno: String, vsechny: List<Pair<String, T>>): T? {
         ?.second
 }
 
+/** Dny čísluje Android od neděle: 1 až 7. Žádný den znamená jednou. */
+fun platnyBudik(hodina: Int, minuta: Int, dny: List<Int>): Boolean =
+    hodina in 0..23 && minuta in 0..59 && dny.all { it in 1..7 }
+
+/** Nejvýš den, víc neumí ani Luna. */
+fun platnyCasovac(sekund: Int): Boolean = sekund in 1..86_400
+
+private const val BEZ_HODIN = "V telefonu nejsou hodiny, které to umí"
+private const val SPATNY_CAS = "Tenhle čas nastavit neumím"
+
 /** Otevírá odkazy a aplikace, o které si uživatel u Luny řekl. */
 class Otevirani(private val kde: Activity) {
     /** Vrátí, proč to nejde, nebo nic. */
@@ -41,6 +52,9 @@ class Otevirani(private val kde: Activity) {
             "aplikace" -> aplikace(text)
             "hudba" -> hudba(text, zprava.takeUnless { it.isNull("aplikace") }?.optString("aplikace"))
             "klavesa" -> klavesa(text)
+            "budik" -> budik(zprava, text)
+            "casovac" -> casovac(zprava.optInt("sekund"))
+            "budiky" -> spust(Intent(AlarmClock.ACTION_SHOW_ALARMS), BEZ_HODIN)
             else -> "Tohle umí až novější verze aplikace"
         }
     }
@@ -99,6 +113,29 @@ class Otevirani(private val kde: Activity) {
         val zvuk = kde.getSystemService(AudioManager::class.java)
         listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { zvuk.dispatchMediaKeyEvent(KeyEvent(it, kod)) }
         return null
+    }
+
+    /** Budík si pak drží Hodiny v telefonu, zrušit jde jen v nich. */
+    private fun budik(zprava: JSONObject, popis: String): String? {
+        val hodina = zprava.optInt("hodina", -1)
+        val minuta = zprava.optInt("minuta", -1)
+        val dny = zprava.optJSONArray("dny").let { vse -> List(vse?.length() ?: 0) { vse!!.optInt(it) } }
+        if (!platnyBudik(hodina, minuta, dny)) return SPATNY_CAS
+        val budik = Intent(AlarmClock.ACTION_SET_ALARM)
+            .putExtra(AlarmClock.EXTRA_HOUR, hodina)
+            .putExtra(AlarmClock.EXTRA_MINUTES, minuta)
+            .putExtra(AlarmClock.EXTRA_MESSAGE, popis)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+        if (dny.isNotEmpty()) budik.putIntegerArrayListExtra(AlarmClock.EXTRA_DAYS, ArrayList(dny))
+        return spust(budik, BEZ_HODIN)
+    }
+
+    private fun casovac(sekund: Int): String? {
+        if (!platnyCasovac(sekund)) return SPATNY_CAS
+        val casovac = Intent(AlarmClock.ACTION_SET_TIMER)
+            .putExtra(AlarmClock.EXTRA_LENGTH, sekund)
+            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+        return spust(casovac, BEZ_HODIN)
     }
 
     private fun spust(co: Intent, jinak: String): String? = try {

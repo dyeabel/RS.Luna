@@ -33,6 +33,8 @@ pub enum Chore {
     Code,
     Week,
     Claude,
+    /// Čeká se, až telefon potvrdí budík nebo časovač.
+    Phone,
 }
 
 impl Chore {
@@ -50,6 +52,7 @@ impl Chore {
             Self::Code => &["program", "kod", "claud"],
             Self::Week => &["souhrn", "tidenni"],
             Self::Claude => &["claud", "otazk", "nepremisl", "premisl"],
+            Self::Phone => &[],
         }
     }
 }
@@ -141,6 +144,10 @@ fn is_stop(text: &str, chore: Chore, about: bool) -> bool {
     let ends = starts(&["zrus", "zastav", "prestan", "ukonc", "prerus"])
         || is(&["nech", "nechte", "stopni"])
         || starts(&refuses);
+    // Přání už telefon má, zastavit by šlo jen čekání.
+    if chore == Chore::Phone {
+        return false;
+    }
     let named = starts(chore.words());
     let it = about && words.len() <= 4 && is(&["to", "ho", "tohle", "toho", "vsechno"]);
     ends && (named || it)

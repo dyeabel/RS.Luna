@@ -5,6 +5,7 @@ use crate::{
     habits::Habit,
     projects::Project,
     reminders::Reminder,
+    stopwatch::Run,
     tasks::Task,
     timers::Timer,
     tracking::Span,
@@ -21,6 +22,7 @@ pub(super) struct Before {
     time: Vec<Span>,
     reminders: Vec<Reminder>,
     timers: Vec<Timer>,
+    stopwatch: Vec<Run>,
 }
 
 impl Tools {
@@ -34,6 +36,7 @@ impl Tools {
             time: self.tracking.all(),
             reminders: self.reminders.all(),
             timers: self.timers.all(),
+            stopwatch: self.stopwatch.all(),
         }
     }
 
@@ -45,6 +48,7 @@ impl Tools {
         let tasks = Change::between(&before.tasks, &self.tasks.all());
         let reminders = Change::between(&before.reminders, &self.reminders.all());
         let timers = Change::between(&before.timers, &self.timers.all());
+        let stopwatch = Change::between(&before.stopwatch, &self.stopwatch.all());
         let habits = Change::between(&before.habits, &self.habits.all());
         let agenda = Change::between(&before.agenda, &self.agenda.all());
         let projects = Change::between(&before.projects, &self.projects.all());
@@ -54,6 +58,7 @@ impl Tools {
             .into_iter()
             .chain(reminders.map(Step::Reminders))
             .chain(timers.map(Step::Timers))
+            .chain(stopwatch.map(Step::Stopwatch))
             .chain(habits.map(Step::Habits))
             .chain(agenda.map(Step::Agenda))
             .chain(projects.map(Step::Projects))
@@ -214,6 +219,10 @@ impl Tools {
                 self.timers.put_back(&change),
                 "Časovače jsou zpátky, jak byly.",
             ),
+            Step::Stopwatch(change) => {
+                self.stopwatch.put_back(&change)?;
+                "Stopky jsou zpátky, jak byly.".into()
+            }
             Step::Routines(change) => {
                 self.routines.put_back(&change)?;
                 "Rutiny jsou zpátky, jak byly.".into()

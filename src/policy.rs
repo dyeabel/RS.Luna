@@ -360,6 +360,7 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::SystemStatus
         | Action::Timer { .. }
         | Action::TimerStatus
+        | Action::Stopwatch(_)
         | Action::SpeakReminders
         | Action::SpeakTasks
         | Action::ListTasks(_)

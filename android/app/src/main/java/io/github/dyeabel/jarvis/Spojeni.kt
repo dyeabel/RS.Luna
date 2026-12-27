@@ -132,7 +132,7 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
                 readTimeout = cekat
                 useCaches = false
                 if (pocitac.klic.isNotEmpty()) setRequestProperty("Authorization", "Bearer ${pocitac.klic}")
-                setRequestProperty("X-Umi", "obrazky")
+                setRequestProperty("X-Umi", "obrazky,budik")
                 if (otviratTady()) setRequestProperty("X-Otevirat", "telefon")
                 if (telo != null) {
                     requestMethod = "POST"

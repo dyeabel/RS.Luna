@@ -719,21 +719,30 @@ pub fn home_from(rest: &str, now: Now) -> (i64, Repeat) {
     }
 }
 
+/// Slovo, které v žádosti znamená budík, podstatné jméno i sloveso.
+fn wakes(word: &str) -> bool {
+    is_alarm_word(word) || word.starts_with("vzbud") || word.starts_with("probud")
+}
+
+/// Mluví věta o budíku? „V šest“ je u něj ráno a „na sedm“ hodina.
+pub fn is_alarm(text: &str) -> bool {
+    normalize(text).iter().any(|w| wakes(w))
+}
+
 /// Pozná žádost o připomenutí („připomeň mi zítra v osm zavolat mámě“).
 ///
 /// `last` je naposledy ohlášená připomínka pro „odlož to“.
 pub fn request(text: &str, last: Option<String>, now: Now) -> Option<Request> {
     let words = normalize(text);
     let starts = |w: &str, parts: &[&str]| parts.iter().any(|p| w.starts_with(p));
-    let is_alarm = |w: &str| starts(w, &["budik", "budic", "vzbud", "probud"]);
     let postpone = words.iter().any(|w| starts(w, &["odloz"]));
     let is_trigger = |i: usize| {
         let w = words[i].as_str();
         starts(w, &["pripomen", "pripominku", "upozorn", "odloz"])
-            || is_alarm(w)
+            || wakes(w)
             || (starts(w, &["vedet"]) && words[..i].iter().any(|w| w == "dej" || w == "dejte"))
     };
-    let alarm = words.iter().any(|w| is_alarm(w));
+    let alarm = words.iter().any(|w| wakes(w));
     if !(0..words.len()).any(is_trigger)
         || words.iter().any(|w| {
             w == "nechci"
@@ -821,9 +830,9 @@ pub fn request(text: &str, last: Option<String>, now: Now) -> Option<Request> {
             .contains(&w.as_str())
         })
         .count();
-    let has_trigger = plain[..lead].iter().any(|w| {
-        starts(w, &["pripomen", "pripominku", "upozorn", "odloz", "vedet"]) || is_alarm(w)
-    });
+    let has_trigger = plain[..lead]
+        .iter()
+        .any(|w| starts(w, &["pripomen", "pripominku", "upozorn", "odloz", "vedet"]) || wakes(w));
     if !has_trigger {
         return None;
     }

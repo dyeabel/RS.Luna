@@ -89,6 +89,7 @@ pub enum Step {
     Time(Change<crate::tracking::Span>),
     Reminders(Change<crate::reminders::Reminder>),
     Timers(Change<crate::timers::Timer>),
+    Stopwatch(Change<crate::stopwatch::Run>),
     Routines(Change<crate::routines::Routine>),
     Setting(Box<dyn FnOnce(&mut Settings) + Send>),
     /// Nový fakt v paměti, nebo naopak smazaný.
@@ -208,6 +209,7 @@ pub fn never(action: &Action) -> Option<&'static str> {
         | A::Forget(_)
         | A::Timer { .. }
         | A::CancelTimers
+        | A::Stopwatch(_)
         | A::Note(_)
         | A::AddTask(_)
         | A::TaskDone(_)

@@ -1,10 +1,17 @@
 //! Fotky, soubory, texty a odkazy z telefonu a povely, které mají něco otevřít v něm.
 
 use super::*;
-use crate::{attached::Wish, on_phone};
+use crate::{
+    attached::Wish,
+    on_phone::{self, ClockWish, Open},
+    phone::Opened,
+    when::Repeat,
+};
 
 /// Jak dlouho se jde ptát dál na poslední přílohu.
 const REMEMBERED: Duration = Duration::from_secs(10 * 60);
+/// Jak dlouho se čeká, až telefon přání potvrdí.
+const CONFIRMED_IN: Duration = Duration::from_secs(5);
 
 impl Assistant {
     /// Příloha, na kterou se věta ptá, i když ji tentokrát nemá u sebe.
@@ -54,6 +61,9 @@ impl Assistant {
 
     /// Otevře v telefonu, co v něm uživatel otevřít chtěl.
     pub(super) fn open_on_phone(&mut self, text: &str) -> bool {
+        if self.clock_on_phone(text) {
+            return true;
+        }
         let here = self.phone.as_ref().is_some_and(Line::opens_here);
         let Some(open) = on_phone::wanted(text, here) else {
             return false;
@@ -81,6 +91,130 @@ impl Assistant {
         if !phone.open(&open) {
             self.fail("telefon není připojený");
         }
+        true
+    }
+
+    /// Umí telefon, ze kterého věta přišla, nastavit budík?
+    fn phone_sets_alarms(&self) -> bool {
+        self.phone.as_ref().is_some_and(Line::sets_alarms)
+    }
+
+    /// Budík a časovač v Hodinách telefonu.
+    fn clock_on_phone(&mut self, text: &str) -> bool {
+        let Some(wish) = on_phone::clock(text, self.phone_sets_alarms(), Now::local()) else {
+            return false;
+        };
+        self.asked = text.to_string();
+        self.hud.source("místně");
+        self.router.count(false);
+        match wish {
+            ClockWish::Open(open) => self.order_on_phone(open),
+            ClockWish::TooLong => self.finish("Časovač v telefonu umím nejvýš na 24 hodin."),
+            ClockWish::NoCancel => {
+                self.finish("Časovač v telefonu zrušit neumím, zrušte ho v Hodinách.");
+            }
+            ClockWish::Later { .. } if self.store.is_anonymous() => self.finish(NOT_SAVED),
+            ClockWish::Later { at, label } => {
+                self.tools.undo.begin();
+                let done = self.tools.run(&Action::Remind {
+                    at,
+                    text: label,
+                    repeat: Repeat::Jednou,
+                    home: false,
+                });
+                self.finish(&match done {
+                    Ok(said) => format!(
+                        "Budík v telefonu umím jen na nejbližší den, \
+                         proto vám to připomenu sama. {said}"
+                    ),
+                    Err(e) => format!("Nejde to: {e:#}."),
+                });
+            }
+            ClockWish::AskWhen { question } => {
+                // Na hodinu se ptá, jen když ji bude kam nastavit.
+                let alarm = Open::Alarm {
+                    hour: 0,
+                    minute: 0,
+                    days: 0,
+                    label: String::new(),
+                };
+                match self.clock_phone(&alarm) {
+                    Ok(_) => self.ask_when(question, "nastav v telefonu budík".into()),
+                    Err(why) => self.finish(&why),
+                }
+            }
+        }
+        true
+    }
+
+    /// Telefon, který má přání splnit: ten, ze kterého zaznělo, u počítače nejbližší. Jinak
+    /// proč to nejde.
+    fn clock_phone(&self, open: &Open) -> Result<Line, String> {
+        let Some(line) = self.phone.clone().or_else(|| self.phones.nearest()) else {
+            let unknown = "Žádný telefon zatím neznám. Řekněte „spáruj telefon“ a ukážu vám kód.";
+            return Err(open.refused(unknown));
+        };
+        // Co aplikace umí, se ví, až když se ozve.
+        if !line.is_connected() {
+            return Err(open.unreachable());
+        }
+        if !line.sets_alarms() {
+            let old = "Tohle umí až novější verze aplikace v telefonu.";
+            return Err(open.refused(old));
+        }
+        Ok(line)
+    }
+
+    /// Pošle přání do telefonu a řekne, jak to dopadlo, až to telefon potvrdí.
+    fn order_on_phone(&mut self, open: Open) {
+        let line = match self.clock_phone(&open) {
+            Ok(line) => line,
+            Err(why) => return self.finish(&why),
+        };
+        let Some(opened) = line.order(&open) else {
+            return self.finish(&open.unreachable());
+        };
+        let (events, answers) = mpsc::unbounded_channel();
+        self.answers = answers;
+        self.said.clear();
+        self.hud.set(State::Working, "Čekám na telefon");
+        self.chore = Some(Work::new(Chore::Phone, "Čekám na telefon"));
+        let tools = Arc::clone(&self.tools);
+        self.turn = Some(tokio::spawn(async move {
+            let said = match tokio::time::timeout(CONFIRMED_IN, opened).await {
+                Ok(Ok(Opened::Done)) => {
+                    tools.undo.begin();
+                    tools.undo.push(Step::Never(open.never()));
+                    open.said()
+                }
+                Ok(Ok(Opened::Failed(why))) => open.refused(&why),
+                Ok(Err(_)) | Err(_) => open.unsure(),
+            };
+            let _ = events.send(Event::Local(Local::Say(said)));
+            Ok(())
+        }));
+    }
+
+    /// „Zruš budík“ z telefonu, když Luna žádný takový nemá: nejspíš je v Hodinách.
+    pub(super) fn alarms_on_phone(&mut self, text: &str, local: Option<&Local>) -> bool {
+        let Some(Local::Do(Action::CancelReminder(query))) = local else {
+            return false;
+        };
+        let ready = self.phone_sets_alarms() && self.phone.as_ref().is_some_and(Line::is_connected);
+        if !ready
+            || !query.contains("budik")
+            || !self
+                .tools
+                .reminders
+                .matching(query, Now::local())
+                .is_empty()
+        {
+            return false;
+        }
+        self.asked = text.to_string();
+        self.hud.source("místně");
+        self.router.count(false);
+        self.order_on_phone(Open::Alarms);
         true
     }
 

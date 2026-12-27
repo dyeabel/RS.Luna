@@ -97,6 +97,7 @@ pub mod spelling;
 pub mod spending;
 pub mod spoken;
 pub mod steps;
+pub mod stopwatch;
 pub mod supertonic;
 pub mod tasks;
 pub mod terminal;

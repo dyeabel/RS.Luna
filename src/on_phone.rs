@@ -6,10 +6,15 @@
 use serde_json::{Value, json};
 
 use crate::{
+    clock::{DAY, Now},
+    guard,
     local::web_page,
     matcher::{is_negated, normalize},
     places::search_url,
+    reminders::{self, Request},
+    timers::spoken,
     tools::MediaKey,
+    when::{self, Found, Repeat},
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -23,6 +28,36 @@ pub enum Open {
         app: Option<&'static str>,
     },
     Key(MediaKey),
+    /// Budík v Hodinách telefonu. Bit 0 je neděle jako v [`Repeat::Dny`], nula znamená jednou.
+    Alarm {
+        hour: u8,
+        minute: u8,
+        days: u8,
+        label: String,
+    },
+    Timer {
+        seconds: u32,
+    },
+    /// Seznam budíků.
+    Alarms,
+}
+
+/// Co věta chce od Hodin v telefonu.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClockWish {
+    Open(Open),
+    /// Hodiny znají jen nejbližší den, vzdálenější připomene Luna. Čas viz [`Now::stamp`].
+    Later {
+        at: i64,
+        label: String,
+    },
+    AskWhen {
+        question: &'static str,
+    },
+    /// Časovač na víc než den.
+    TooLong,
+    /// Zrušit časovač cizí aplikaci nejde.
+    NoCancel,
 }
 
 impl Open {
@@ -34,10 +69,30 @@ impl Open {
                 json!({ "typ": "otevri", "co": "hudba", "text": what, "aplikace": app })
             }
             Self::Key(key) => json!({ "typ": "otevri", "co": "klavesa", "text": key }),
+            Self::Alarm {
+                hour,
+                minute,
+                days,
+                label,
+            } => {
+                // Android čísluje dny od neděle, a to od jedné.
+                let days: Vec<u8> = (0..7)
+                    .filter(|d| days & 1 << d != 0)
+                    .map(|d| d + 1)
+                    .collect();
+                json!({
+                    "typ": "otevri", "co": "budik", "hodina": hour, "minuta": minute,
+                    "dny": days, "text": label,
+                })
+            }
+            Self::Timer { seconds } => {
+                json!({ "typ": "otevri", "co": "casovac", "sekund": seconds })
+            }
+            Self::Alarms => json!({ "typ": "otevri", "co": "budiky" }),
         }
     }
 
-    /// Co na to Luna řekne.
+    /// Co na to Luna řekne. U budíku, časovače a seznamu až po potvrzení z telefonu.
     pub fn said(&self) -> String {
         match self {
             Self::Link(_) => "Otevírám to v telefonu.".into(),
@@ -45,9 +100,70 @@ impl Open {
             Self::Play { what, .. } if what.is_empty() => "Pouštím hudbu v telefonu.".into(),
             Self::Play { what, .. } => format!("Pouštím v telefonu {what}."),
             Self::Key(_) => "Dobře.".into(),
+            Self::Alarm {
+                hour, minute, days, ..
+            } => {
+                // 4. ledna 1970 byla neděle. Den rozhoduje jen u jediného dne v týdnu.
+                let day = 3 + i64::from(days.trailing_zeros() % 8);
+                let at = day * DAY + i64::from(*hour) * 3600 + i64::from(*minute) * 60;
+                let at = Now::from_stamp(at);
+                match days {
+                    0 => format!("Budík v telefonu je nastavený na {}.", at.time()),
+                    _ => {
+                        let when = when::describe(at.stamp(), Repeat::on_days(*days), at);
+                        format!("Budík v telefonu je nastavený: {when}.")
+                    }
+                }
+            }
+            Self::Timer { seconds } => {
+                format!("Časovač v telefonu běží, zazní za {}.", spoken(*seconds))
+            }
+            Self::Alarms => "Otevřela jsem budíky v telefonu, zrušit se musí tam.".into(),
+        }
+    }
+
+    /// Proč se to v telefonu nestalo, i s tím, co kvůli tomu není nastavené.
+    pub fn refused(&self, why: &str) -> String {
+        let undone = match self {
+            Self::Alarm { .. } => " Budík jsem nenastavila.",
+            Self::Timer { .. } => " Časovač jsem nenastavila.",
+            _ => "",
+        };
+        format!("{}.{undone}", why.trim().trim_end_matches('.'))
+    }
+
+    /// Telefon nemá Lunu otevřenou.
+    pub fn unreachable(&self) -> String {
+        let undone = match self {
+            Self::Alarm { .. } => ", budík jsem nenastavila",
+            Self::Timer { .. } => ", časovač jsem nenastavila",
+            _ => "",
+        };
+        format!("Telefon není připojený{undone}. Otevřete v něm Lunu a řekněte mi to znovu.")
+    }
+
+    /// Telefon včas neodpověděl.
+    pub fn unsure(&self) -> String {
+        let look = match self {
+            Self::Alarm { .. } => " Podívejte se do něj, jestli je budík nastavený.",
+            Self::Timer { .. } => " Podívejte se do něj, jestli časovač běží.",
+            _ => "",
+        };
+        format!("Telefon mi to nepotvrdil.{look}")
+    }
+
+    /// Proč to nejde vzít zpátky.
+    pub fn never(&self) -> &'static str {
+        match self {
+            Self::Alarm { .. } => "budík v telefonu zrušíte v Hodinách",
+            Self::Timer { .. } => "časovač v telefonu zrušíte v Hodinách",
+            _ => "co se otevřelo v telefonu, zavřete tam",
         }
     }
 }
+
+/// Zdvořilosti, kterými povel smí začínat.
+const POLITE: &[&str] = &["luno", "luna", "prosim", "mi", "tedi", "muzes", "tak", "a"];
 
 /// Služby s hudbou a videem: začátky slov po [`normalize`], delší jména první.
 const SERVICES: &[(&[&str], &str)] = &[
@@ -105,6 +221,133 @@ pub fn is_named(text: &str) -> bool {
     place(&words).is_some_and(|(.., phone)| phone)
 }
 
+/// Věta bez místa a jestli je tím místem telefon. `Some(false)` = počítač.
+pub(crate) fn without_place(text: &str) -> (String, Option<bool>) {
+    let mut raw: Vec<&str> = text.split_whitespace().collect();
+    let words: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
+    let named = place(&words);
+    if let Some((from, to, _)) = named {
+        raw.drain(from..to);
+    }
+    (raw.join(" "), named.map(|(.., phone)| phone))
+}
+
+/// Budík nebo časovač, který má být v Hodinách telefonu. `from_phone`: věta přišla z telefonu,
+/// který to umí, takže u budíku „v telefonu“ říkat nemusí.
+pub fn clock(text: &str, from_phone: bool, now: Now) -> Option<ClockWish> {
+    read_clock(text, from_phone, now).or_else(|| {
+        let czech = crate::mixed::to_czech(text).filter(|_| !crate::english::is_risky(text))?;
+        read_clock(&czech, from_phone, now)
+    })
+}
+
+fn read_clock(text: &str, from_phone: bool, now: Now) -> Option<ClockWish> {
+    let (rest, place) = without_place(text);
+    let named = place == Some(true);
+    if place == Some(false) || !named && !from_phone || guard::split(text).is_some() {
+        return None;
+    }
+    let words = normalize(&rest);
+    let has = |starts: &[&str]| {
+        words
+            .iter()
+            .any(|w| starts.iter().any(|s| w.starts_with(s)))
+    };
+    let denied = words
+        .iter()
+        .any(|w| ["ne", "nechci", "nedelej"].contains(&w.as_str()));
+    // Připomínku ohlásí Luna, i když se v ní mluví o budíku.
+    if denied || has(&["pripom", "upozorn"]) {
+        return None;
+    }
+    let mut order = words
+        .iter()
+        .map(String::as_str)
+        .skip_while(|w| POLITE.contains(w));
+    let verb = order.next()?;
+    let filler = [
+        "mi", "prosim", "si", "ten", "ti", "muj", "moje", "vsechni", "me",
+    ];
+    let object = order.find(|w| !filler.contains(w)).unwrap_or_default();
+    let cancels = reminders::CANCEL.contains(&verb) || ["vipni", "vipnete"].contains(&verb);
+    if cancels || ["ukaz", "ukazte", "zobraz", "otevri", "otevrete"].contains(&verb) {
+        return match object {
+            _ if !named => None,
+            o if o.starts_with("budik") => Some(ClockWish::Open(Open::Alarms)),
+            o if o.starts_with("casovac") && cancels => Some(ClockWish::NoCancel),
+            _ => None,
+        };
+    }
+    if named && has(&["casovac"]) {
+        return timer(&words, now);
+    }
+    if !reminders::is_alarm(&rest) {
+        return None;
+    }
+    let (at, label, repeat) = match reminders::request(&rest, None, now)? {
+        Request::Set {
+            at,
+            text,
+            repeat,
+            home: false,
+        } => (at, text, repeat),
+        Request::Set { .. } => return None,
+        Request::AskWhen { question, .. } => return Some(ClockWish::AskWhen { question }),
+    };
+    // Hodiny neznají sekundy. „Za půl minuty“ by zaokrouhlené dolů zaznělo až zítra.
+    let minute = (at + 59).div_euclid(60) * 60;
+    if repeat == Repeat::Jednou && minute - now.stamp() > DAY {
+        return Some(ClockWish::Later { at, label });
+    }
+    let t = Now::from_stamp(minute);
+    let days = match repeat {
+        Repeat::Jednou => 0,
+        Repeat::Denne => 0b111_1111,
+        Repeat::Pracovni => 0b011_1110,
+        Repeat::Tydne => 1 << t.weekday,
+        Repeat::Dny(days) => days,
+    };
+    // „Od ledna každý den“ Hodiny neumějí, začaly by hned. To připomene Luna.
+    let sooner = (1..=7).any(|n| {
+        let earlier = minute - n * DAY;
+        earlier > now.stamp() && days & 1 << Now::from_stamp(earlier).weekday != 0
+    });
+    (!sooner).then_some(ClockWish::Open(Open::Alarm {
+        hour: t.hour as u8,
+        minute: t.minute as u8,
+        days,
+        label,
+    }))
+}
+
+/// „Nastav časovač na hodinu a půl“
+fn timer(words: &[String], now: Now) -> Option<ClockWish> {
+    let lead = [
+        "nastav", "nastavte", "nastavit", "zapni", "zapnout", "spust", "spustit", "pust", "dej",
+        "udelej", "na", "za",
+    ];
+    let length: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| !w.starts_with("casovac"))
+        .skip_while(|w| lead.contains(w) || POLITE.contains(w))
+        .collect();
+    let length = format!("za {}", length.join(" "));
+    let (Found::At(when), rest) = when::find(&length, now, false) else {
+        return None;
+    };
+    // Zbylé „za“ znamená, že věta dobou nezačíná a mluví o něčem jiném.
+    if !guard::is_duration(&length) || rest.first() == Some(&"za".to_string()) {
+        return None;
+    }
+    match when.at - now.stamp() {
+        seconds @ 1..=DAY => Some(ClockWish::Open(Open::Timer {
+            seconds: seconds as u32,
+        })),
+        _ => Some(ClockWish::TooLong),
+    }
+}
+
 /// Co má věta otevřít v telefonu. `here`: uživatel chce odkazy a hudbu v telefonu, i když
 /// místo neřekne.
 pub fn wanted(text: &str, here: bool) -> Option<Open> {
@@ -118,7 +361,8 @@ fn find(text: &str, here: bool) -> Option<Open> {
         .filter(|w| !w.is_empty())
         .collect();
     let mut words: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
-    if words.len() > 14 || is_negated(text) {
+    // Stopky má Luna, ne telefon.
+    if words.len() > 14 || is_negated(text) || words.iter().any(|w| w.starts_with("stopk")) {
         return None;
     }
     let named = place(&words);
@@ -132,10 +376,9 @@ fn find(text: &str, here: bool) -> Option<Open> {
         None => {}
     }
     let named = named.is_some();
-    let polite = ["luno", "luna", "prosim", "mi", "tedi", "muzes", "tak", "a"];
     let start = words
         .iter()
-        .take_while(|w| polite.contains(&w.as_str()))
+        .take_while(|w| POLITE.contains(&w.as_str()))
         .count();
     let verb = words.get(start)?.as_str();
     let is = |verbs: &[&str]| verbs.contains(&verb);
@@ -266,6 +509,7 @@ fn find(text: &str, here: bool) -> Option<Open> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::when::tests::now;
 
     fn play(what: &str, app: Option<&'static str>) -> Option<Open> {
         let what = what.into();
@@ -351,6 +595,7 @@ mod tests {
             for line in std::fs::read_to_string(file.path()).unwrap().lines() {
                 let text = line.split('\t').next().unwrap();
                 assert_eq!(wanted(text, false), None, "{name}: {text}");
+                assert_eq!(clock(text, false, now()), None, "{name}: {text}");
                 // I s hudbou v telefonu zůstávají programy a nastavení na počítači.
                 if let Some(open) = wanted(text, true) {
                     println!("{text} → {open:?}");
@@ -384,6 +629,221 @@ mod tests {
             ("najdi soubor smlouva", None),
         ] {
             assert_eq!(wanted(text, true), open, "{text}");
+        }
+    }
+
+    #[test]
+    fn phone_clock_is_understood() {
+        let alarm = |hour, minute, days| {
+            let label = "budíček".into();
+            Some(ClockWish::Open(Open::Alarm {
+                hour,
+                minute,
+                days,
+                label,
+            }))
+        };
+        let timer = |seconds| Some(ClockWish::Open(Open::Timer { seconds }));
+        let alarms = || Some(ClockWish::Open(Open::Alarms));
+        let ask = |question| Some(ClockWish::AskWhen { question });
+        let later = |at: &str| {
+            let at = Now::parse(at).unwrap().stamp();
+            let label = "budíček".into();
+            Some(ClockWish::Later { at, label })
+        };
+        // Věta, co znamená od počítače a co z telefonu.
+        for (text, computer, phone) in [
+            (
+                "nastav v telefonu budík na sedm",
+                alarm(7, 0, 0),
+                alarm(7, 0, 0),
+            ),
+            (
+                "Luno, vzbuď mě v telefonu v šest třicet.",
+                alarm(6, 30, 0),
+                alarm(6, 30, 0),
+            ),
+            (
+                "nastav budík v mobilu na osm večer",
+                alarm(20, 0, 0),
+                alarm(20, 0, 0),
+            ),
+            (
+                "nastav v telefonu budík na sedm každý pracovní den",
+                alarm(7, 0, 0b011_1110),
+                alarm(7, 0, 0b011_1110),
+            ),
+            (
+                "nastav v telefonu budík na sedm každé pondělí a středu",
+                alarm(7, 0, 0b000_1010),
+                alarm(7, 0, 0b000_1010),
+            ),
+            (
+                "nastav v telefonu budík na sedm každou neděli",
+                alarm(7, 0, 1),
+                alarm(7, 0, 1),
+            ),
+            (
+                "nastav v telefonu budík každý den na sedm",
+                alarm(7, 0, 127),
+                alarm(7, 0, 127),
+            ),
+            ("nastav budík na sedm", None, alarm(7, 0, 0)),
+            ("vzbuď mě v šest třicet", None, alarm(6, 30, 0)),
+            ("nastav budík na počítači na sedm", None, None),
+            ("připomeň mi v sedm léky", None, None),
+            ("připomeň mi v telefonu v sedm léky", None, None),
+            (
+                "vzbuď mě v telefonu v pátek v sedm",
+                later("2026-12-25 07:00"),
+                later("2026-12-25 07:00"),
+            ),
+            (
+                "vzbuď mě v telefonu 25. 12. v sedm",
+                later("2026-12-25 07:00"),
+                later("2026-12-25 07:00"),
+            ),
+            (
+                "vzbuď mě v telefonu zítra v sedm",
+                alarm(7, 0, 0),
+                alarm(7, 0, 0),
+            ),
+            (
+                "nastav v telefonu budík",
+                ask("Na kdy to má být?"),
+                ask("Na kdy to má být?"),
+            ),
+            (
+                "vzbuď mě v telefonu dnes v sedm",
+                ask("Ten čas už minul. Na kdy to má být?"),
+                ask("Ten čas už minul. Na kdy to má být?"),
+            ),
+            (
+                "nastav v telefonu časovač na deset minut",
+                timer(600),
+                timer(600),
+            ),
+            (
+                "Spusť mi časovač na hodinu a půl v telefonu",
+                timer(5400),
+                timer(5400),
+            ),
+            (
+                "nastav v telefonu časovač na 24 hodin",
+                timer(86_400),
+                timer(86_400),
+            ),
+            (
+                "nastav v telefonu časovač na dvacet pět hodin",
+                Some(ClockWish::TooLong),
+                Some(ClockWish::TooLong),
+            ),
+            ("nastav časovač na deset minut", None, None),
+            ("kolik zbývá na časovači v telefonu", None, None),
+            ("zruš budík v telefonu", alarms(), alarms()),
+            ("ukaž mi budíky v telefonu", alarms(), alarms()),
+            ("zruš budík", None, None),
+            (
+                "zruš časovač v telefonu",
+                Some(ClockWish::NoCancel),
+                Some(ClockWish::NoCancel),
+            ),
+            ("zruš časovač", None, None),
+            ("spusť stopky v telefonu", None, None),
+            ("ukaž stopky v telefonu", None, None),
+            ("nenastavuj v telefonu budík na sedm", None, None),
+            ("ukaž mi v telefonu, jak nastavit budík", None, None),
+            ("nastav v telefonu budík na sedm a ztlum zvuk", None, None),
+            // Od 4. ledna: Hodiny by začaly hned zítra.
+            (
+                "nastav v telefonu budík od 4. ledna každý den na sedm",
+                None,
+                None,
+            ),
+        ] {
+            assert_eq!(clock(text, false, now()), computer, "{text}");
+            assert_eq!(clock(text, true, now()), phone, "{text}");
+        }
+        for text in ["spusť stopky v telefonu", "ukaž stopky v telefonu"] {
+            assert_eq!(wanted(text, false), None, "{text}");
+        }
+        assert_eq!(wanted("pusť stopky", true), None);
+    }
+
+    /// Hodiny znají jen hodinu a minutu. Zaokrouhlený dolů by zazněl až zítra.
+    #[test]
+    fn alarm_in_a_while_does_not_slip_to_tomorrow() {
+        let at = |text: &str| clock(text, true, Now::parse("2026-12-23 10:00:45").unwrap());
+        let alarm = |hour, minute| {
+            Some(ClockWish::Open(Open::Alarm {
+                hour,
+                minute,
+                days: 0,
+                label: "budíček".into(),
+            }))
+        };
+        assert_eq!(at("vzbuď mě za deset sekund"), alarm(10, 1));
+        assert_eq!(at("vzbuď mě za dvacet minut"), alarm(10, 21));
+        assert!(matches!(
+            at("vzbuď mě za 24 hodin"),
+            Some(ClockWish::Later { .. })
+        ));
+    }
+
+    #[test]
+    fn clock_message_counts_days_from_sunday() {
+        let alarm = Open::Alarm {
+            hour: 6,
+            minute: 5,
+            days: 0b100_0001,
+            label: "vlak".into(),
+        };
+        assert_eq!(
+            alarm.message(),
+            json!({ "typ": "otevri", "co": "budik", "hodina": 6, "minuta": 5, "dny": [1, 7], "text": "vlak" })
+        );
+        assert_eq!(
+            alarm.said(),
+            "Budík v telefonu je nastavený: každou sobotu a neděli v 6:05."
+        );
+        assert_eq!(
+            Open::Timer { seconds: 600 }.message(),
+            json!({ "typ": "otevri", "co": "casovac", "sekund": 600 })
+        );
+        assert_eq!(
+            Open::Alarms.message(),
+            json!({ "typ": "otevri", "co": "budiky" })
+        );
+    }
+
+    #[test]
+    fn unconfirmed_wish_is_not_claimed() {
+        let alarm = Open::Alarm {
+            hour: 7,
+            minute: 0,
+            days: 0,
+            label: String::new(),
+        };
+        let timer = Open::Timer { seconds: 600 };
+        for (open, unsure, away) in [
+            (
+                &alarm,
+                "Telefon mi to nepotvrdil. Podívejte se do něj, jestli je budík nastavený.",
+                "Telefon není připojený, budík jsem nenastavila. Otevřete v něm Lunu a řekněte mi to znovu.",
+            ),
+            (
+                &timer,
+                "Telefon mi to nepotvrdil. Podívejte se do něj, jestli časovač běží.",
+                "Telefon není připojený, časovač jsem nenastavila. Otevřete v něm Lunu a řekněte mi to znovu.",
+            ),
+            (
+                &Open::Alarms,
+                "Telefon mi to nepotvrdil.",
+                "Telefon není připojený. Otevřete v něm Lunu a řekněte mi to znovu.",
+            ),
+        ] {
+            assert_eq!(open.unsure(), unsure);
+            assert_eq!(open.unreachable(), away);
         }
     }
 

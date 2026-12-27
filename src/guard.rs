@@ -153,6 +153,7 @@ const ORDERS: &[&str] = &[
     "pust",
     "zastav",
     "pozastav",
+    "vinuluj",
     "prehraj",
     "preskoc",
     "nastav",

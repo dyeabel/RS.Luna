@@ -478,6 +478,7 @@ impl Tools {
             Action::Timer { seconds, label } => self.timers.set(*seconds, label)?,
             Action::CancelTimers => self.timers.cancel(),
             Action::TimerStatus => self.timers.remaining(),
+            Action::Stopwatch(ask) => self.stopwatch.ask(*ask, crate::clock::utc())?,
             Action::Note(text) => {
                 self.notes.add(text)?;
                 format!("Poznamenáno: {}.", text.trim_end_matches('.'))

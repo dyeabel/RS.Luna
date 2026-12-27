@@ -5,7 +5,7 @@ use anthropic::{
 use serde_json::json;
 
 use super::*;
-use crate::phone::tests::fake_phone;
+use crate::phone::{Opened, tests::fake_phone};
 use crate::router::tests::slow_talker;
 use crate::{
     games::tests::{Log, fake_games},
@@ -673,6 +673,286 @@ async fn phone_opens_what_was_asked_there() {
     s.phone(&line, Order::Text("pusť Google Chrome".into()));
     told(&mut events, "jarvis").await;
     assert_eq!(s.fake.0.lock().unwrap().len(), 1);
+    s.end().await;
+}
+
+type Events = tokio::sync::broadcast::Receiver<Option<serde_json::Value>>;
+
+/// Telefon s aplikací, která umí budík.
+fn alarm_phone(name: &str) -> (Line, Events) {
+    let (line, events) = fake_phone(name);
+    line.set_sets_alarms();
+    (line, events)
+}
+
+fn id_of(wish: &serde_json::Value) -> u64 {
+    wish["id"].as_u64().unwrap()
+}
+
+async fn told_text(events: &mut Events) -> String {
+    told(events, "jarvis").await["text"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+async fn phone_alarm_is_claimed_only_after_the_phone_did_it() {
+    let s = start("budik-potvrzeni");
+    let (line, mut events) = alarm_phone("a");
+    let no_clock = "V telefonu nejsou hodiny, které to umí";
+    for (text, what, done, failed) in [
+        (
+            "nastav budík na sedm",
+            "budik",
+            "Budík v telefonu je nastavený na 7:00.",
+            "V telefonu nejsou hodiny, které to umí. Budík jsem nenastavila.",
+        ),
+        (
+            "nastav v telefonu budík na sedm každý pracovní den",
+            "budik",
+            "Budík v telefonu je nastavený: každý pracovní den v 7:00.",
+            "V telefonu nejsou hodiny, které to umí. Budík jsem nenastavila.",
+        ),
+        (
+            "nastav v telefonu časovač na deset minut",
+            "casovac",
+            "Časovač v telefonu běží, zazní za 10 minut.",
+            "V telefonu nejsou hodiny, které to umí. Časovač jsem nenastavila.",
+        ),
+        (
+            "ukaž budíky v telefonu",
+            "budiky",
+            "Otevřela jsem budíky v telefonu, zrušit se musí tam.",
+            "V telefonu nejsou hodiny, které to umí.",
+        ),
+    ] {
+        for (how, said) in [
+            (Opened::Failed(no_clock.into()), failed),
+            (Opened::Done, done),
+        ] {
+            s.phone(&line, Order::Text(text.into()));
+            let wish = told(&mut events, "otevri").await;
+            assert_eq!(wish["co"], what, "{text}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            while let Ok(message) = events.try_recv() {
+                assert_ne!(message.unwrap()["typ"], "jarvis", "{text}");
+            }
+            line.opened(id_of(&wish), how);
+            assert_eq!(told_text(&mut events).await, said, "{text}");
+        }
+    }
+    assert!(s.tools.reminders.all().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn only_a_confirmed_alarm_is_remembered_for_undo() {
+    let s = start("budik-zpet");
+    let (line, mut events) = alarm_phone("a");
+    let say = |text: &str| s.phone(&line, Order::Text(text.into()));
+    say("nastav budík na sedm");
+    let wish = told(&mut events, "otevri").await;
+    line.opened(id_of(&wish), Opened::Failed("Nejde to".into()));
+    told_text(&mut events).await;
+    say("vrať to zpátky");
+    assert!(told_text(&mut events).await.contains("není co vracet"));
+    for (text, why) in [
+        (
+            "nastav budík na sedm",
+            "budík v telefonu zrušíte v Hodinách",
+        ),
+        (
+            "nastav v telefonu časovač na deset minut",
+            "časovač v telefonu zrušíte v Hodinách",
+        ),
+    ] {
+        say(text);
+        let wish = told(&mut events, "otevri").await;
+        line.opened(id_of(&wish), Opened::Done);
+        told_text(&mut events).await;
+        say("vrať to zpátky");
+        let said = told_text(&mut events).await;
+        assert_eq!(said, format!("Tohle vrátit nejde, {why}."));
+    }
+    s.end().await;
+}
+
+#[tokio::test]
+async fn silent_phone_claims_nothing() {
+    let s = start("budik-ticho");
+    let (line, mut events) = alarm_phone("a");
+    s.phone(&line, Order::Text("nastav budík na sedm".into()));
+    let wish = told(&mut events, "otevri").await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(
+        told_text(&mut events).await,
+        "Telefon mi to nepotvrdil. Podívejte se do něj, jestli je budík nastavený."
+    );
+    line.opened(id_of(&wish), Opened::Done);
+    s.phone(&line, Order::Text("vrať to zpátky".into()));
+    assert!(told_text(&mut events).await.contains("není co vracet"));
+    s.end().await;
+}
+
+/// Věta řečená během čekání potvrzení nezahodí a přání se nepošle podruhé.
+#[tokio::test]
+async fn confirmation_survives_another_sentence() {
+    let s = start("budik-mezitim");
+    let (line, mut events) = alarm_phone("a");
+    s.phone(&line, Order::Text("nastav budík na sedm".into()));
+    let wish = told(&mut events, "otevri").await;
+    s.phone(&line, Order::Text("kolik je hodin".into()));
+    assert!(told_text(&mut events).await.starts_with("Je "));
+    s.phone(&line, Order::Text("zruš to".into()));
+    line.opened(id_of(&wish), Opened::Done);
+    let mut said = Vec::new();
+    while !said.iter().any(|t: &String| t.contains("nastavený")) {
+        said.push(told_text(&mut events).await);
+    }
+    assert!(!said.iter().any(|t| t.contains("zrušila")), "{said:?}");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn alarm_without_a_ready_phone_is_refused() {
+    let s = start("budik-nejde");
+    let unknown = "Žádný telefon zatím neznám. Řekněte „spáruj telefon“ a ukážu vám kód.";
+    s.say("nastav v telefonu budík na sedm");
+    s.wait_for_text(&format!("{unknown} Budík jsem nenastavila."))
+        .await;
+    s.say("nastav v telefonu časovač na deset minut");
+    s.wait_for_text(&format!("{unknown} Časovač jsem nenastavila."))
+        .await;
+
+    let (line, events) = alarm_phone("a");
+    s.phones.add(&line);
+    drop(events);
+    s.phone(&line, Order::Text("nastav budík na sedm".into()));
+    s.wait_for_text(
+        "Telefon není připojený, budík jsem nenastavila. \
+         Otevřete v něm Lunu a řekněte mi to znovu.",
+    )
+    .await;
+
+    // Starší aplikace o budíku neví, bez slova telefon ho Luna ohlásí sama.
+    let (old, mut events) = fake_phone("b");
+    s.phone(&old, Order::Text("nastav v telefonu budík na sedm".into()));
+    assert_eq!(
+        told_text(&mut events).await,
+        "Tohle umí až novější verze aplikace v telefonu. Budík jsem nenastavila."
+    );
+    assert!(s.tools.reminders.all().is_empty());
+    s.phone(&old, Order::Text("nastav budík na sedm".into()));
+    told_text(&mut events).await;
+    assert_eq!(s.tools.reminders.all()[0].text, "budíček");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn computer_sets_the_alarm_in_the_nearest_phone() {
+    let s = start("budik-pocitac");
+    let (line, mut events) = alarm_phone("a");
+    s.phones.add(&line);
+    s.say("nastav v telefonu budík na sedm");
+    let wish = told(&mut events, "otevri").await;
+    line.opened(id_of(&wish), Opened::Done);
+    s.wait_for_text("Budík v telefonu je nastavený na 7:00.")
+        .await;
+    // Vzdálenější den Hodiny neumějí.
+    s.say("vzbuď mě v telefonu za tři dny v sedm");
+    s.wait_for_text("Budík v telefonu umím jen na nejbližší den, proto vám to připomenu sama.")
+        .await;
+    assert_eq!(s.tools.reminders.all()[0].text, "budíček");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn alarm_without_time_is_completed_by_the_hour() {
+    let s = start("budik-na-kdy");
+    let (line, mut events) = alarm_phone("a");
+    s.phone(&line, Order::Text("nastav v telefonu budík".into()));
+    assert_eq!(told_text(&mut events).await, "Na kdy to má být?");
+    s.phone(&line, Order::Text("na sedm".into()));
+    let wish = told(&mut events, "otevri").await;
+    assert_eq!((&wish["co"], &wish["hodina"]), (&"budik".into(), &7.into()));
+    line.opened(id_of(&wish), Opened::Done);
+    told_text(&mut events).await;
+
+    s.say("nastav budík");
+    s.wait_for_text("Na kdy to má být?").await;
+    s.say("na sedm");
+    s.wait_for_text("budíček").await;
+    let all = s.tools.reminders.all();
+    let label = s.tools.reminders.label(&all[0].id(), Now::local()).unwrap();
+    assert!(label.contains("v 7:00"), "{label}");
+
+    // U připomínky může být „na sedm“ cokoli, počítá se s ním jako dřív.
+    s.api.push_message_stream(BetaMessage::mock("Nerozumím."));
+    s.say("připomeň mi koupit mléko");
+    s.wait_for_text("Na kdy to má být?").await;
+    s.say("na sedm");
+    s.wait_for_text("Nerozumím.").await;
+    assert_eq!(s.tools.reminders.all().len(), 1);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn alarm_set_in_the_phone_is_cancelled_there() {
+    let s = start("budik-zrusit");
+    let (line, mut events) = alarm_phone("a");
+    let (old, mut old_events) = fake_phone("b");
+    let in_phone = "Otevřela jsem budíky v telefonu, zrušit se musí tam.";
+    s.phone(&line, Order::Text("zruš budík".into()));
+    let wish = told(&mut events, "otevri").await;
+    assert_eq!(wish["co"], "budiky");
+    line.opened(id_of(&wish), Opened::Done);
+    assert_eq!(told_text(&mut events).await, in_phone);
+
+    let now = Now::local();
+    let eight = (now.stamp().div_euclid(86_400) + 1) * 86_400 + 8 * 3600;
+    let once = when::Repeat::Jednou;
+    let reminders = &s.tools.reminders;
+    reminders.add(eight, "budíček", once, false, now).unwrap();
+    s.phone(&line, Order::Text("zruš budík na sedm".into()));
+    let wish = told(&mut events, "otevri").await;
+    assert_eq!(wish["co"], "budiky");
+    line.opened(id_of(&wish), Opened::Done);
+    assert_eq!(told_text(&mut events).await, in_phone);
+
+    // Počítač a starší aplikace budíky v telefonu neotevřou.
+    s.say("zruš budík na sedm");
+    s.wait_for_shown("Takovou připomínku nemám").await;
+    s.phone(&old, Order::Text("zruš budík na sedm".into()));
+    assert!(
+        told_text(&mut old_events)
+            .await
+            .contains("Takovou připomínku nemám")
+    );
+    assert_eq!(reminders.all().len(), 1);
+
+    s.phone(&line, Order::Text("zruš budík".into()));
+    assert!(told_text(&mut events).await.contains("Zrušeno"));
+    assert!(reminders.all().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn stopwatch_is_not_music_nor_a_timer() {
+    let s = start("stopky");
+    s.say("spusť stopky");
+    s.wait_for_text("Stopky běží.").await;
+    s.say("zastav stopky");
+    s.wait_for_text("Zastavila jsem stopky, máte na nich").await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.say("vynuluj stopky a ztlum zvuk");
+    s.wait_for_text("Stopky jsou vynulované.").await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["volume Mute"]);
+    // Z telefonu jsou to pořád stopky Luny, i s hudbou v telefonu.
+    let (line, mut events) = alarm_phone("a");
+    line.set_opens_here();
+    s.phone(&line, Order::Text("pusť stopky v telefonu".into()));
+    assert_eq!(told_text(&mut events).await, "Stopky běží.");
     s.end().await;
 }
 

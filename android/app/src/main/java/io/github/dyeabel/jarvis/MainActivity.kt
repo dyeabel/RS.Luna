@@ -251,7 +251,15 @@ class MainActivity : SRozhovorem() {
                 nabidniUpozorneni()
             }
             // Staré přání by po návratu do aplikace jen překvapilo.
-            "otevri" -> if (nahlas) otevirani.proved(zprava)?.let { ukazStav(it, Ton.CHYBA) }
+            "otevri" -> if (nahlas) {
+                val duvod = otevirani.proved(zprava)
+                duvod?.let { ukazStav(it, Ton.CHYBA) }
+                // Na přání s číslem Luna čeká, bez odpovědi by netvrdila, že je budík nastavený.
+                if (id != 0L) {
+                    val stav = if (duvod == null) "hotovo" else "chyba"
+                    posli("/otevreno", JSONObject().put("id", id).put("stav", stav).put("text", duvod.orEmpty()))
+                }
+            }
             "prace" -> {
                 val vse = zprava.optJSONArray("prace")
                 bezi = List(vse?.length() ?: 0) { i ->

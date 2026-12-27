@@ -180,8 +180,16 @@ nespustí a krátká hlášení jsou česky (`docs/pouzivani.md`, Celá věta an
 7. **Smíšené věty** („smaž ten reminder na zubaře“, „add úkol koupit mléko“) fungují dál a rozšíří se o nová slova.
 8. **Česká věta nesmí dopadnout hůř.** Slovo, které je v obou řečech („list“, „most“, „plan“, „pole“), samo češtinu
    nezmění. Dosavadní české i anglické sady nesmějí vyjít hůř.
-9. **Odpovědi:** otázky před provedením a hlášení výsledku zůstanou česky jako dnes, v anglickém rozhovoru odpovídá
-   anglicky jen model. Úplně anglická hlášení nejsou v téhle části, uživatel o nich rozhodne u schválení plánu.
+9. **Odpovědi anglicky:** po anglickém povelu jsou anglicky i otázky před provedením a hlášení výsledku, nahlas i
+   v okně („The ten minute timer is running.“). Rozhodl uživatel 27. 12. 2026: „Ano, i hlášení“.
+   - Řeč odpovědi se řídí poslední větou uživatele. Smíšená věta s českým obsahem povelu dostane odpověď česky.
+     Odpověď na otázku („yes“, „ano“) řeč nemění, otázka i výsledek zůstanou v řeči povelu.
+   - Hlášení, která přijdou sama (připomínka, konec časovače, hlídání, rutina), mluví řečí, ve které vznikla.
+   - Názvy, texty připomínek a jména souborů se nepřekládají. Čísla, časy a data se anglicky i čtou.
+   - Věty píše program, model je nepřekládá. Chybějící anglický text je chyba, kterou najde zkouška, ne tichý návrat
+     k češtině.
+   - Rozpoznání souhlasu a pojistky na řeči hlášení nezávisejí. Česká hlášení se nezmění ani o slovo.
+   - Okno, nastavení, log a návody zůstávají česky.
 10. **Zkouška:** dvojice český a anglický povel se stejným očekávaným výsledkem, uložené v `mereni/`. Zkouška hlídá, že
     každý povel z návodu má obě podoby. Návod dostane u povelů sloupec „Anglicky“.
 11. Přepis řeči: Hex anglické věty psané hlasem F5 přepsal správně (`mereni/README.md`), skutečný hlas se neměřil.

@@ -673,6 +673,14 @@ impl Tools {
             }
             return picked;
         }
+        // „Počasí a zprávy“ je nejdřív jedna rutina, až pak dvě.
+        if names.len() > 1
+            && let [one] = &self.routines.hits(&names.join(" a "), now)[..]
+        {
+            let id = one.id();
+            picked.items = all.into_iter().filter(|i| i.id == id).collect();
+            return picked;
+        }
         for name in names {
             let hits = self.routines.hits(name, now);
             match &hits[..] {

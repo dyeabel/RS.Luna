@@ -2641,3 +2641,25 @@ fn project_is_removed_and_comes_back() {
         assert_eq!(tools.projects.all(), before, "{text}");
     }
 }
+
+#[test]
+fn routine_named_with_and_is_found_whole() {
+    let (tools, _) = fake_tools("rutina-s-a");
+    let now = Now::local();
+    for (hour, sentence) in [
+        (8, "řekni počasí a zprávy"),
+        (9, "řekni počasí"),
+        (10, "pusť zprávy"),
+    ] {
+        let plan = crate::routines::Plan {
+            at: tomorrow(hour),
+            repeat: Repeat::Denne,
+            sentence: sentence.into(),
+        };
+        tools.routines.add(plan, now).unwrap();
+    }
+    let answer = order(&tools, "zruš rutinu počasí a zprávy");
+    let mut left = names_of(&tools, wording::Kind::Routine);
+    left.sort();
+    assert_eq!(left, ["pusť zprávy", "řekni počasí"], "{answer}");
+}

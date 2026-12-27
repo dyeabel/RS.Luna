@@ -352,7 +352,6 @@ class Upozorneni(private val kde: Context) {
 
         private const val ODPOVED = "odpoved"
         private const val OTAZKA = "otazka"
-        private const val DEN_MS = 24 * 60 * 60_000L
 
         /** Číslo trvalého oznámení. */
         const val TRVALE = 3

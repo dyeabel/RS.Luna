@@ -16,6 +16,9 @@ const val PRANI_PLATI_MS = 10 * MINUTA_MS
 /** O kolik se smí rozejít hodiny telefonu a počítače, aby šlo pořád o stejnou připomínku. */
 private const val STEJNA_MS = 5 * MINUTA_MS
 
+/** Jak dlouho platí, co telefon ohlásil. Starší už s novou zprávou nesouvisí. */
+const val DEN_MS = 24 * 60 * MINUTA_MS
+
 /** Po kolika vteřinách se na pozadí zkouší spojení. Dál už pořád po té poslední. */
 private val PRODLEVY = listOf(5L, 10L, 30L, 60L, 120L, 300L)
 
@@ -60,7 +63,7 @@ fun uzVPlanu(text: String, ted: Long, plan: List<Polozka>): Polozka? =
 
 /**
  * Ohlásil už telefon sám, co teď říká počítač? Zmeškané a opožděné zprávy se porovnávají
- * s celým seznamem, živá jen s posledními minutami, jinak by mlčela denní připomínka.
+ * s celým posledním dnem, živá jen s posledními minutami, jinak by mlčela denní připomínka.
  */
 fun uzZaznelo(text: String, zive: Boolean, ted: Long, ohlasene: List<Polozka>): Boolean {
     val vcas = if (text.startsWith(ZMESKANA)) {
@@ -69,7 +72,7 @@ fun uzZaznelo(text: String, zive: Boolean, ted: Long, ohlasene: List<Polozka>): 
         text.replaceFirst(" už dávno skončil.", " skončil.")
     }
     val pozde = !zive || vcas != text
-    return ohlasene.any { it.text == vcas && (pozde || abs(ted - it.kdy) <= STEJNA_MS) }
+    return ohlasene.any { it.text == vcas && if (pozde) ted - it.kdy < DEN_MS else abs(ted - it.kdy) <= STEJNA_MS }
 }
 
 /** Je zpráva připomínka nebo časovač, a ne třeba hlídané okno? */

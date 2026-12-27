@@ -119,6 +119,16 @@ class PozadiTest {
     }
 
     @Test
+    fun ohlaseniStarsiNezDenUzNeumlci() {
+        val ohlasene = listOf(Polozka(TED, "Připomínka: léky."), Polozka(TED, "Časovač na 10 minut skončil."))
+        fun zaznelo(text: String, zive: Boolean, za: Long) = uzZaznelo(text, zive, TED + za, ohlasene)
+        assertTrue(zaznelo("Časovač na 10 minut skončil.", false, 24 * HODINA - SEKUNDA))
+        assertFalse(zaznelo("Časovač na 10 minut skončil.", false, 24 * HODINA))
+        assertFalse(zaznelo("Časovač na 10 minut už dávno skončil.", true, 25 * HODINA))
+        assertFalse(zaznelo("Zmeškaná připomínka, dnes v 8:00: léky.", true, 25 * HODINA))
+    }
+
+    @Test
     fun zodpovezenaOtazkaZmizi() {
         assertTrue(otazkaZmizela(ukazana = 5, dosla = null))
         assertTrue(otazkaZmizela(ukazana = 5, dosla = 6))

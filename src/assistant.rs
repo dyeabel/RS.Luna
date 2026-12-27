@@ -656,6 +656,7 @@ impl Assistant {
 
     /// Kam patří odpovědi.
     fn place(&mut self, phone: Option<Line>) {
+        self.shared_screens = None;
         if let Some(left) = std::mem::replace(&mut self.phone, phone) {
             left.settled();
             left.state(State::Idle, "", "");

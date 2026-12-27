@@ -5192,10 +5192,17 @@ async fn finer_screens_follow_only_their_own_request() {
     let (other, mut others) = fake_phone("b");
     other.set_shows_pictures();
     let finer = || Order::Text("pošli mi to podrobněji".into());
+    let note = Attached {
+        text: "poznámka".into(),
+        ..Attached::default()
+    };
     let between = [
         (&other, finer()),
         (&line, Order::Text("kolik je hodin".into())),
         (&line, Order::NewTalk),
+        (&line, Order::With("dej to do schránky".into(), note)),
+        // Rozhovor odejde k počítači a s další větou se vrátí.
+        (&line, Order::ToComputer),
     ];
     for (from, order) in between {
         s.phone(&line, Order::Text("pošli mi druhou obrazovku".into()));

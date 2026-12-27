@@ -2459,6 +2459,24 @@ fn routine_is_cancelled_by_its_hour() {
 }
 
 #[test]
+fn exact_name_beats_a_partial_one_when_ticking() {
+    let (tools, _) = fake_tools("presny-navyk");
+    let now = Now::local();
+    tools.tasks.add_at("číst smlouvu od banky", now).unwrap();
+    for habit in ["číst", "běhat", "cvičit"] {
+        let ask = crate::habits::Ask::New(habit.into());
+        tools.habits.ask(&ask, now).unwrap();
+    }
+    tools.tasks.add_at("cvičit", now).unwrap();
+    let said = order(&tools, "odškrtni číst a běhat a cvičit");
+    assert!(said.contains("Cvičit je úkol i návyk"), "{said}");
+    let mut left = names_of(&tools, wording::Kind::Task);
+    left.sort();
+    assert_eq!(left, ["cvičit", "číst smlouvu od banky"], "{said}");
+    assert_eq!(tools.habits.waiting(now), ["cvičit"], "{said}");
+}
+
+#[test]
 fn whole_name_comes_first() {
     use wording::Kind::{Reminder, Task};
     let tools = stock("cely-nazev");

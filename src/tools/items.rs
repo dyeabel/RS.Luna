@@ -867,36 +867,51 @@ impl Tools {
         // Kdo řekl „návyk“, o úkolu nemluvil.
         let habit_said = own == Kind::Habit && explicit.is_none();
         if !exact && said.names.len() > 1 {
+            // Zásahy všech druhů a jestli sedí celým názvem, ten má přednost před částí.
             let find = |name: &str| {
-                kinds.iter().find_map(|kind| {
-                    let (all, hit) = self.named_like(*kind, name, now);
-                    match hit {
-                        Hit::One(i) => Some(all[i].clone()),
-                        _ => None,
-                    }
-                })
+                let one = |kind: &Kind| match self.named_like(*kind, name, now) {
+                    (all, Hit::One(i)) => Some(all[i].clone()),
+                    _ => None,
+                };
+                let mut hits: Vec<Item> = kinds.iter().filter_map(one).collect();
+                if habit_said && hits.iter().any(|i| i.kind == Kind::Habit) {
+                    hits.retain(|i| i.kind == Kind::Habit);
+                }
+                let is_exact = |i: &Item| normalize(&i.entry.name) == normalize(name);
+                let exact = hits.iter().any(is_exact);
+                if exact {
+                    hits.retain(is_exact);
+                }
+                (hits, exact)
             };
             let (mut items, mut missing) = (Vec::<Item>::new(), Vec::new());
+            let mut unclear = false;
             let mut names = &said.names[..];
             while !names.is_empty() {
                 // „Mléko a chleba“ je nejdřív jeden název, až pak dva, viz `Selection::of`.
-                let joined = (2..=names.len())
-                    .rev()
-                    .find_map(|n| find(&names[..n].join(" a ")).map(|item| (n, Some(item))));
-                let (taken, found) = joined.unwrap_or_else(|| (1, find(&names[0])));
-                match found {
+                let joined = (2..=names.len()).rev().find_map(|n| {
+                    let (hits, exact) = find(&names[..n].join(" a "));
+                    let each = || names[..n].iter().all(|one| find(one).1);
+                    (!hits.is_empty() && (exact || !each())).then_some((n, hits))
+                });
+                let (taken, mut found) = joined.unwrap_or_else(|| (1, find(&names[0]).0));
+                let name = agenda::capital(&names[..taken].join(" a "));
+                match found.pop() {
+                    None => {
+                        let among = self::words(kinds[0]).among;
+                        missing.push(format!("{name} jsem mezi {among} nenašla."));
+                    }
+                    Some(_) if !found.is_empty() => {
+                        unclear = true;
+                        missing.push(format!("{name} je úkol i návyk."));
+                    }
                     // Stejná věc podruhé se neodškrtne, opakovaný úkol by přeskočil termín.
                     Some(item) if items.iter().any(|i| i.kind == item.kind && i.id == item.id) => {}
                     Some(item) => items.push(item),
-                    None => missing.push(format!(
-                        "{} jsem mezi {} nenašla.",
-                        agenda::capital(&names[0]),
-                        self::words(kinds[0]).among
-                    )),
                 }
                 names = &names[taken..];
             }
-            if items.is_empty() {
+            if items.is_empty() && !unclear {
                 return explicit.and_then(|_| without());
             }
             let ask = habit_said.then(|| habit_is_task(&items)).flatten();

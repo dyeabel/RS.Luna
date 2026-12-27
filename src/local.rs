@@ -969,7 +969,7 @@ fn on_reminder(request: Request, text: &str, now: Now) -> Local {
     }
 }
 
-/// „Převeď rutiny na úkoly“
+/// „Převeď rutiny na úkoly“. Jen rozkaz, otázka, zápor ani připomínka nic nepřevedou.
 fn converts_routines(text: &str) -> bool {
     let words = normalize(text);
     let has = |starts: &[&str]| {
@@ -977,7 +977,12 @@ fn converts_routines(text: &str) -> bool {
             .iter()
             .any(|w| starts.iter().any(|s| w.starts_with(s)))
     };
-    words.len() <= 8 && has(&["preved"]) && has(&["rutin"]) && has(&["ukol", "navyk"])
+    words.len() <= 8
+        && words.iter().any(|w| w == "preved" || w == "prevedte")
+        && !is_negated(text)
+        && has(&["rutin"])
+        // Po `normalize` je „návyk“ „navik“.
+        && has(&["ukol", "navik"])
 }
 
 /// „Připomeň mi každý měsíc zaplatit nájem“: připomínka tohle opakování neumí, úkol ano.
@@ -3231,6 +3236,26 @@ mod tests {
         ] {
             let forget = Some(Local::Do(Action::ForgetHeard));
             assert_eq!(find(text, &tools), forget, "{text}");
+        }
+    }
+
+    #[test]
+    fn only_an_order_converts_routines() {
+        let (tools, _) = fake_tools("prevod-povel");
+        let convert = Some(Local::Do(Action::ConvertRoutines));
+        for text in [
+            "převeď rutiny na úkoly",
+            "Převeďte prosím rutiny na návyky.",
+        ] {
+            assert_eq!(find(text, &tools), convert, "{text}");
+        }
+        for text in [
+            "nechci, abys převedla rutiny na úkoly",
+            "proč jsi převedla rutiny na úkoly?",
+            "připomeň mi ať převedu rutiny na úkoly",
+            "nechci, převeď rutiny na úkoly",
+        ] {
+            assert_ne!(find(text, &tools), convert, "{text}");
         }
     }
 

@@ -343,20 +343,20 @@ impl Tuning {
         if known {
             return Heard::Known;
         }
+        // „Luno, posuň tolů“ se učí bez oslovení, to si pozná `fix` samo.
+        let said = addressed(&text)
+            .filter(|rest| long && !rest.is_empty())
+            .unwrap_or_else(|| text.clone());
         if long {
             if is_forbidden(&text) || is_forbidden(&written) {
                 return Heard::Missed(text);
             }
-            match (self.rules)(&text, wanted) {
+            match (self.rules)(&said, wanted) {
                 Some(true) => return Heard::Known,
                 Some(false) => return Heard::Missed(text),
                 None => {}
             }
         }
-        // „Luno, posuň tolů“ se učí bez oslovení, to si pozná `fix` samo.
-        let said = addressed(&text)
-            .filter(|rest| long && !rest.is_empty())
-            .unwrap_or_else(|| text.clone());
         let (heard, target) = (key(&said), key(wanted));
         let length = heard.chars().count();
         // Nejdelší přepis: kolik písmen a kolik slov.
@@ -429,10 +429,8 @@ mod tests {
             say(&mut t, "Posuň tolů."),
             Heard::Learned("Posuň tolů.".into())
         );
-        assert_eq!(
-            say(&mut t, "Luno, posuň nahoru."),
-            Heard::Missed("Luno, posuň nahoru.".into())
-        );
+        // Na řadě už je „Posuň nahoru“, pravidla ho dostanou bez oslovení.
+        assert_eq!(say(&mut t, "Luno, posuň nahoru."), Heard::Known);
         t.skip();
         t.stop();
         let mine = t.learned().unwrap();

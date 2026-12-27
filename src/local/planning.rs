@@ -165,7 +165,7 @@ fn task(w: &Words) -> Option<Action> {
         let now = Now::local();
         // „Dej mi úkoly na zítra“ chce výpis. „Pravidelný úkol“, u kterého nezaznělo, jak
         // často, by se zapsal jako jednorázový.
-        if tasks::is_property(&text, now)
+        if tasks::is_property(&text, now) && !w.is(at + 1, &["projekt"])
             || tasks::has_more_days(&text, now)
             || repeats && tasks::read(&text, now).every.is_none()
         {
@@ -336,6 +336,8 @@ fn project(w: &Words) -> Option<Action> {
     let ask = if w.is(0, &["zaloz", "vitvor", "pridej", "novi"])
         && at <= 2
         && w.is(at, &["projekt", "projekti"])
+        // „Přidej úkol projekt Luna dokončit“
+        && !w.is(at - 1, TASK)
     {
         projects::Ask::New(name()?)
     } else if w.is(0, &["dokonci", "uzavri", "ukonci"]) && at == 1 {

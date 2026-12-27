@@ -312,16 +312,10 @@ fn priority(segment: &str) -> Option<Priority> {
         "dulezit", "urgent", "nalehav", "visok", "nejvis", "spech", "cerven",
     ]) {
         Some(Priority::Vysoka)
-    } else if is(&[
-        "nizk",
-        "nejniz",
-        "nedulezit",
-        "nespech",
-        "seda",
-        "sedi",
-        "sede",
-        "sedou",
-    ]) {
+    } else if is(&["nizk", "nejniz", "nedulezit", "nespech"])
+        // Celé slovo, „sedačka“ barva není.
+        || ["seda", "sedi", "sede", "sedou"].contains(&word)
+    {
         Some(Priority::Nizka)
     } else if is(&["bezn", "normaln", "stredn", "obicejn"]) {
         Some(Priority::Bezna)

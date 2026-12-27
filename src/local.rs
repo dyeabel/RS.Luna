@@ -3887,6 +3887,20 @@ mod tests {
             ),
             // Slovo, které je i kategorie, je název. Kategorie jen za hotovým výčtem.
             ("přidej úkol nákup", &["nákup"]),
+            // „Sedačka“ není šedá priorita a „projekt Luna dokončit“ není nový projekt.
+            ("přidej úkol sedačka", &["sedačka"]),
+            (
+                "přidej úkoly koupit stůl a sedačku",
+                &["koupit stůl", "sedačku"],
+            ),
+            (
+                "přidej úkoly chleba a mléko, sedačku",
+                &["chleba", "mléko", "sedačku"],
+            ),
+            (
+                "přidej úkol projekt Luna dokončit",
+                &["projekt Luna dokončit"],
+            ),
             ("přidej úkoly nákup a vynést koš", &["nákup", "vynést koš"]),
             (
                 "přidej úkoly nákup, finance a úklid",

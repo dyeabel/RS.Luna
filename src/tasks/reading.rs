@@ -686,6 +686,12 @@ pub fn read(text: &str, now: Now) -> Said {
     said
 }
 
+/// Je úsek jen vlastnost? Samotný „nákup“ ne, tak se může úkol i jmenovat.
+pub fn is_property(segment: &str, now: Now) -> bool {
+    Said::default().property(segment, now)
+        && Category::named(&normalize(segment).concat()).is_none()
+}
+
 /// Doplní termín, který ve větě `heard` zazněl a model ho z úkolu vypustil.
 pub fn with_date(text: &str, heard: &str, now: Now) -> String {
     let said = read(text, now);

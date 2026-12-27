@@ -1007,6 +1007,11 @@ fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
         }
         Kind::Timer if !ahead && !new.many => timer(text, &rest, now),
         Kind::Note | Kind::Task | Kind::Habit | Kind::Project if !is_later && !rest.is_empty() => {
+            // „Mléko a chleba, nákupy“: za hotovým výčtem je i samotné slovo kategorie.
+            let last = rest
+                .rsplit_once(", ")
+                .filter(|(list, _)| list.contains(" a "))
+                .map(|(_, last)| last.to_string());
             let mut items = match new.many {
                 true => wording::split_items(&rest),
                 false => vec![rest],
@@ -1020,7 +1025,9 @@ fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
             let mut shared = String::new();
             if new.kind == Kind::Task && items.len() > 1 {
                 items.retain(|item| {
-                    let is_shared = crate::tasks::Said::default().property(item, now);
+                    let is_shared = crate::tasks::is_property(item, now)
+                        || last.as_ref() == Some(item)
+                            && crate::tasks::Said::default().property(item, now);
                     if is_shared {
                         shared += &format!(", {item}");
                     }
@@ -3796,6 +3803,17 @@ mod tests {
             (
                 "přidej do úkolů koupit chleba a mléko",
                 &["koupit chleba a mléko"],
+            ),
+            // Slovo, které je i kategorie, je název. Kategorie jen za hotovým výčtem.
+            ("přidej úkol nákup", &["nákup"]),
+            ("přidej úkoly nákup a vynést koš", &["nákup", "vynést koš"]),
+            (
+                "přidej úkoly nákup, finance a úklid",
+                &["nákup", "finance", "úklid"],
+            ),
+            (
+                "přidej úkoly mléko a chleba, nákupy",
+                &["mléko, nákupy", "chleba, nákupy"],
             ),
         ] {
             assert_eq!(actions(text, &tools), tasks(names), "{text}");

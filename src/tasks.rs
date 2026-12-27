@@ -2,7 +2,9 @@
 
 mod reading;
 
-pub use reading::{Category, Due, Every, Filter, Priority, Said, Unit, read, today, with_date};
+pub use reading::{
+    Category, Due, Every, Filter, Priority, Said, Unit, is_property, read, today, with_date,
+};
 
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};

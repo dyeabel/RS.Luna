@@ -165,9 +165,7 @@ fn task(w: &Words) -> Option<Action> {
         let now = Now::local();
         // „Dej mi úkoly na zítra“ chce výpis. „Pravidelný úkol“, u kterého nezaznělo, jak
         // často, by se zapsal jako jednorázový.
-        if tasks::Said::default().property(&text, now)
-            || repeats && tasks::read(&text, now).every.is_none()
-        {
+        if tasks::is_property(&text, now) || repeats && tasks::read(&text, now).every.is_none() {
             return None;
         }
         return Some(Action::AddTask(text + &extra));

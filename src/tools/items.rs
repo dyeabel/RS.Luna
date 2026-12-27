@@ -979,7 +979,17 @@ impl Tools {
                 return Ok(format!("Časovač na {which} neběží. Běží {running}."));
             }
             _ => {
-                let among: Vec<&str> = hits.iter().map(|at| names[*at]).collect();
+                // Stejně pojmenované rozliší zbývající čas.
+                let among: Vec<&str> = hits
+                    .iter()
+                    .map(|at| {
+                        let twins = hits.iter().filter(|o| names[**o] == names[*at]).count();
+                        match twins {
+                            1 => names[*at],
+                            _ => all[*at].said.as_str(),
+                        }
+                    })
+                    .collect();
                 return Ok(format!("Který časovač mám zrušit, {}?", either(&among)));
             }
         };
@@ -1008,7 +1018,8 @@ impl Tools {
                 .collect(),
         };
         match hits[..] {
-            [at] => {
+            // Stejná hlídání od sebe nerozeznat, tak skončí jedno z nich.
+            [at, ref more @ ..] if more.iter().all(|m| all[*m] == all[at]) => {
                 self.watches.cancel_one(all[at])?;
                 Ok(format!("Dobře, {} už nehlídám.", all[at]))
             }

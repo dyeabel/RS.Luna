@@ -2981,3 +2981,24 @@ fn a_place_past_the_end_is_not_a_name() {
     );
     assert_eq!(tools.watches.names().len(), 1);
 }
+
+#[test]
+fn twins_can_be_told_apart() {
+    let (tools, fake) = fake_tools("dvojnici");
+    for _ in 0..2 {
+        let program = Object::Program("Spotify".into());
+        tools.watches.start(&program, &fake, false).unwrap();
+    }
+    assert_eq!(
+        tools.run(&Action::CancelWatch("Spotify".into())).unwrap(),
+        "Dobře, program Spotify už nehlídám."
+    );
+    assert_eq!(tools.watches.names(), ["program Spotify"]);
+    for (seconds, label) in [(600, "vajíčka"), (900, "vajíčka"), (300, "těsto")] {
+        tools.timers.set(seconds, label).unwrap();
+    }
+    let asked = tools.run(&Action::CancelTimer(String::new())).unwrap();
+    assert_eq!(asked.matches("vajíčka, zbývá ").count(), 2, "{asked}");
+    assert!(asked.ends_with(", nebo těsto?"), "{asked}");
+    assert_eq!(tools.timers.all().len(), 3);
+}

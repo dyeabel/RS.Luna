@@ -1006,6 +1006,7 @@ fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
             Some(on_reminder(request, &text, now))
         }
         Kind::Timer if !ahead && !new.many => timer(text, &rest, now),
+        Kind::Task | Kind::Habit | Kind::Project if is_change(raw[new.verb], &rest) => None,
         Kind::Note | Kind::Task | Kind::Habit | Kind::Project if !is_later && !rest.is_empty() => {
             // „Mléko a chleba, nákupy“: za hotovým výčtem je i samotné slovo kategorie.
             let last = rest
@@ -1049,6 +1050,30 @@ fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
         }
         _ => None,
     }
+}
+
+/// „Nastav úkol účetní jako hotový“ mění, co už je. Vlastnost nového úkolu je až za čárkou.
+fn is_change(verb: &str, rest: &str) -> bool {
+    const CUES: &[&str] = &[
+        "jako",
+        "termin",
+        "priorita",
+        "prioritu",
+        "kategorie",
+        "kategorii",
+        "opakovani",
+        "hotovi",
+        "hotova",
+        "hotove",
+        "hotovo",
+    ];
+    let verb = normalize(verb).concat();
+    let name = rest.split(", ").next().unwrap_or_default();
+    ["nastav", "udelej"].iter().any(|v| verb.starts_with(v))
+        && normalize(name).iter().any(|w| {
+            let states = ["splnen", "dokoncen", "dulezit"];
+            CUES.contains(&w.as_str()) || states.iter().any(|s| w.starts_with(s))
+        })
 }
 
 /// „Že koupit žárovky“ → „koupit žárovky“
@@ -4003,6 +4028,30 @@ mod tests {
             }
             let text = format!("{new} {rest}");
             assert_eq!(find(&text, &tools), wanted, "{text}");
+        }
+    }
+
+    #[test]
+    fn change_adds_nothing() {
+        let (tools, _) = fake_tools("nastav-jako-hotovy");
+        for text in [
+            "nastav úkol účetní jako hotový",
+            "udělej úkol účetní jako hotový",
+            "Nastavte úkol účetní jako splněný.",
+            "nastav úkol účetní na hotovo",
+            "nastav úkol účetní termín na pátek",
+            "nastav úkol účetní na vysokou prioritu",
+            "nastav projekt Web jako hotový",
+        ] {
+            assert_eq!(find(text, &tools), None, "{text}");
+        }
+        for name in [
+            "vynést koš, termín pátek",
+            "vybrat hotovost",
+            "dokončit výkaz",
+        ] {
+            let wanted = Some(Local::Do(Action::AddTask(name.into())));
+            assert_eq!(find(&format!("nastav úkol {name}"), &tools), wanted);
         }
     }
 

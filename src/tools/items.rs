@@ -946,6 +946,15 @@ impl Tools {
         }))
     }
 
+    /// Pořadí časovačů, na které sedí název.
+    pub(crate) fn timers_called(&self, name: &str, now: Now) -> Vec<usize> {
+        match self.named_like(Kind::Timer, name, now).1 {
+            Hit::None => Vec::new(),
+            Hit::One(at) => vec![at],
+            Hit::Many(all) => all,
+        }
+    }
+
     /// Zruší jeden časovač: podle id, pořadí nebo názvu, bez určení ten jediný.
     pub(super) fn cancel_timer(&self, which: &str, now: Now) -> Result<String> {
         let all = self.items(Kind::Timer, now);
@@ -953,22 +962,22 @@ impl Tools {
             return Ok("Žádný časovač neběží.".into());
         }
         let names: Vec<&str> = all.iter().map(|i| i.entry.name.as_str()).collect();
-        let at = match which {
-            "" => (all.len() == 1).then_some(0),
-            _ => all
-                .iter()
-                .position(|i| i.id == which)
-                .or_else(|| position_said(which, all.len()))
-                .or_else(|| match self.named_like(Kind::Timer, which, now).1 {
-                    Hit::One(at) => Some(at),
-                    _ => None,
-                }),
+        let exact = all.iter().position(|i| i.id == which);
+        let hits = match exact.or_else(|| position_said(which, all.len())) {
+            Some(at) => vec![at],
+            None if which.is_empty() => (0..all.len()).collect(),
+            None => self.timers_called(which, now),
         };
-        let Some(at) = at else {
-            return Ok(match which {
-                "" => format!("Který časovač mám zrušit, {}?", either(&names)),
-                _ => format!("Časovač na {which} neběží. Běží {}.", names.join(", ")),
-            });
+        let at = match hits[..] {
+            [at] => at,
+            [] => {
+                let running = names.join(", ");
+                return Ok(format!("Časovač na {which} neběží. Běží {running}."));
+            }
+            _ => {
+                let among: Vec<&str> = hits.iter().map(|at| names[*at]).collect();
+                return Ok(format!("Který časovač mám zrušit, {}?", either(&among)));
+            }
         };
         self.timers.cancel_one(&all[at].id)?;
         Ok(format!("Časovač {} je zrušený.", names[at]))

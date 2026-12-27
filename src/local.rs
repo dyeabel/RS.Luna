@@ -12,7 +12,7 @@ use crate::terminal::Said;
 use crate::{
     clock::Now,
     dialog, focus,
-    matcher::{is_negated, normalize, says, says_whole},
+    matcher::{is_courtesy, is_negated, normalize, says, says_whole},
     reminders::{self, Request},
     routines,
     settings::Style,
@@ -468,7 +468,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Do(Action::SpeakHandoffs));
     }
-    if let Some(action) = cancel_timer(text) {
+    if let Some(action) = cancel_timer(text, tools) {
         return Some(Local::Do(action));
     }
     if let Some(ask) = crate::stopwatch::request(text) {
@@ -1638,7 +1638,7 @@ fn cancel_mentioned(text: &str, tools: &Tools) -> Option<Local> {
 }
 
 /// „Zruš časovač na těsto“, „vypni všechny časovače“
-fn cancel_timer(text: &str) -> Option<Action> {
+fn cancel_timer(text: &str, tools: &Tools) -> Option<Action> {
     let words = kept_words(text);
     let ((verb, _), rest) = words.split_first()?;
     if !(reminders::CANCEL.contains(&verb.as_str()) || verb == "vipni")
@@ -1653,7 +1653,7 @@ fn cancel_timer(text: &str) -> Option<Action> {
     let lead = rest
         .iter()
         .take_while(|(w, _)| {
-            ["ten", "tu", "ty", "muj", "moje", "moji", "uz"].contains(&w.as_str())
+            ["ten", "tu", "ti", "muj", "moje", "moji", "uz"].contains(&w.as_str())
                 || wording::is_all(w)
                 || is_order(w)
         })
@@ -1665,10 +1665,23 @@ fn cancel_timer(text: &str) -> Option<Action> {
     let order = rest[..lead].iter().find(|(w, _)| is_order(w));
     let all = rest[..lead].iter().any(|(w, _)| wording::is_all(w));
     let mut after = &rest[lead + 1..];
+    // Vedlejší věta k názvu nepatří: „…časovač, co běží“. Schovává-li název, větu neznáme.
+    const CLAUSE: [&str; 6] = ["co", "kteri", "ktera", "kterej", "protoze", "kdiz"];
+    if let Some(at) = after.iter().position(|(w, _)| CLAUSE.contains(&w.as_str())) {
+        if after[at..].iter().any(|(w, _)| w == "na" || w == "pro") {
+            return None;
+        }
+        after = &after[..at];
+    }
+    let polite = |w: &(String, usize)| is_courtesy(&w.0);
+    after = &after[after.iter().take_while(|w| polite(w)).count()..];
+    after = &after[..after.len() - after.iter().rev().take_while(|w| polite(w)).count()];
+    let mut named = false;
     if let [(first, _), more @ ..] = after
-        && first == "na"
+        && (first == "na" || first == "pro")
     {
-        after = more;
+        after = &more[more.iter().take_while(|w| polite(w)).count()..];
+        named = true;
     }
     // Časovač v telefonu se ruší v jeho Hodinách.
     let on_phone = |w: &str| w.starts_with("telefon") || w.starts_with("mobil");
@@ -1681,11 +1694,16 @@ fn cancel_timer(text: &str) -> Option<Action> {
     if all || many {
         return after.is_empty().then_some(Action::CancelTimers);
     }
-    let which = match after.len() {
-        0 => String::new(),
-        n => original(text, n, false),
+    let which = match (after.first(), after.last()) {
+        (Some(&(_, from)), Some(&(_, to))) => {
+            let raw: Vec<&str> = text.split_whitespace().collect();
+            tidy(&raw[from..=to])
+        }
+        _ => String::new(),
     };
-    Some(Action::CancelTimer(which))
+    // Bez „na“ je to název, jen když takový časovač běží.
+    let known = named || which.is_empty() || !tools.timers_called(&which, Now::local()).is_empty();
+    known.then_some(Action::CancelTimer(which))
 }
 
 /// „Odinstaluj Spotify“
@@ -3432,6 +3450,40 @@ mod tests {
                 Some(Local::Offer { .. } | Local::All(_) | Local::Do(Action::Tab(_)))
             );
             assert!(!closes, "{text}: {found:?}");
+        }
+    }
+
+    #[test]
+    fn courtesy_is_not_a_timer_name() {
+        let (tools, _) = fake_tools("zdvorily-casovac");
+        tools.timers.set(600, "vajíčka").unwrap();
+        for (text, which) in [
+            ("vypni časovač, díky", ""),
+            ("zruš ten časovač co běží", ""),
+            ("zruš časovač pro vajíčka", "vajíčka"),
+            ("zruš časovač na vajíčka, díky moc", "vajíčka"),
+            ("zruš časovač vajíčka", "vajíčka"),
+        ] {
+            assert_eq!(
+                find(text, &tools),
+                Some(Local::Do(Action::CancelTimer(which.into()))),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            find("zruš ty časovače", &tools),
+            Some(Local::Do(Action::CancelTimers))
+        );
+        // Co názvem není, se jako název nebere.
+        for text in [
+            "zruš časovač, už ho nepotřebuju",
+            "zruš časovač co je na těsto",
+        ] {
+            let found = find(text, &tools);
+            assert!(
+                !matches!(found, Some(Local::Do(Action::CancelTimer(_)))),
+                "{text}: {found:?}"
+            );
         }
     }
 

@@ -12,7 +12,7 @@
 
 **Run:** stop: gate · limit-5h: 90 · advisor: off
 
-**Pořadí běhu:** část 5, 1, 2, 3, 4. Nejdřív úlohy 16 až 33, pak 35 až 39 a 34, nakonec 1 až 15. Čísla úloh se nemění.
+**Pořadí běhu:** část 5, 1, 2, 3, 4. Nejdřív úlohy 16 až 33, pak 35 až 45 a 34, nakonec 1 až 15. Čísla úloh se nemění.
 
 **Proč víc než 12 úloh:** návrhy mají pět samostatně použitelných částí a každá sahá do jiné vrstvy (pravidla, jádro, Claude, rozhovor, okno), sloučené úlohy by nešlo zkontrolovat odděleně.
 
@@ -28,7 +28,7 @@
 - Klíče, hesla, obsah tabulek, dokumentů a odpovědí nástrojů nejdou do `nastaveni.toml`, logu ani záznamu. Přihlašovací údaje uživatele agent nečte a `data/nastaveni.toml` nemění.
 - V anonymním režimu se nic neukládá a cizí nástroje jsou vypnuté.
 - `local::find` nic nemění. Co mění data, je `Action` a provádí ji `Tools::run`.
-- Od úlohy 35 má každá věta, kterou Luna řekne nebo ukáže v rozhovoru, obě řeči: `say!(česky, anglicky)` nebo konstanta `Text`. Platí i pro věty, které úlohy 1 až 15 uvádějí jen česky, anglické znění doplní implementátor podle smyslu. Hlídá to `every_reply_has_english`. Kde vzniká odpověď, používá se `reply::spawn` místo `tokio::spawn`. Česky zůstává okno, nastavení, log a texty pro Clauda a místní model.
+- Od úlohy 35 má každá věta, kterou Luna řekne nebo ukáže v rozhovoru, obě řeči: `say!(česky, anglicky)` nebo konstanta `Text`. Platí i pro věty, které úlohy 1 až 15 uvádějí jen česky, anglické znění doplní implementátor podle smyslu. Hlídá to `every_reply_has_english`. Kde vzniká odpověď, používá se `reply::spawn` a `reply::spawn_blocking` místo holých, každá jiná úloha nebo vlákno nese značku `// bez odpovědi: <důvod>`. Hlídá to `replies_keep_their_language_across_tasks` v celém `src`. Česky zůstává okno, nastavení, log a texty pro Clauda a místní model.
 - Soubory s CRLF zůstanou CRLF: `README.md`, `src/gui.rs`, `src/gui/wizard.rs`, `src/setup/download.rs`, `src/setup/place.rs`, `src/speech.rs`, `docs/instalace.md`.
 - Dosavadní testy projdou beze změny očekávání, kromě `mail.rs:only_reading_can_be_asked_for` (úloha 4) a `local.rs:misheard_name_can_be_forgotten` (úloha 16). Spadne-li jiný, opravuje se pravidlo, ne očekávání.
 - Po každé úloze: `cargo clippy --all-targets --target-dir E:/Jarvis/target` bez varování, `cargo fmt --check` bez výstupu, commit s českou zprávou bez zmínky o AI a řádek do „Deníku“ na konci `.local/PROGRESS.md` (soubor je mimo git).
@@ -50,24 +50,24 @@
 9. Na nabídku „Mám vás na to i upozornit?“ nikdo neodpoví → nic se nepřidá ani nesmaže (úloha 20, `offer_without_answer_changes_nothing`).
 10. Během focení se rozhovor přesune na jiný telefon → snímky dostane jen ten, který si o ně řekl (úloha 29, `only_the_asking_phone_gets_the_screens`).
 11. „Yes“ zazní mimo otázku, z cizího hlasu nebo u otázky, kde nestačí „ano“ → nic se neprovede (úloha 30, `english_yes_outside_a_question_runs_nothing`, `firm_question_needs_i_agree`, `english_consent_needs_the_voice_of_the_user`).
-12. Anglický povel s českým jménem („delete the reminder koš“) → odpověď je anglicky a celou ji přečte anglický hlas (úloha 36, `english_sentence_with_a_czech_name_stays_english`).
+12. Anglický povel s českým jménem („delete the reminder koš“, „delete the reminders koš and léky“) → odpověď je anglicky a celou ji přečte anglický hlas. České sloveso nebo druh („delete připomínku koš“) znamená odpověď česky (úloha 35, `language_follows_the_sentence`, a úloha 36, `english_sentence_with_a_czech_name_stays_english`).
 13. Opakovaná připomínka se odloží a Luna se restartuje → ozve se jednou v novém čase, v původním ne a řada běží dál (úloha 23, `postponed_once_survives_a_restart`).
 
 ## Dependencies
 
-- Task 1 ← Task 39 (uses `say!`, `Text`, `reply::spawn`; totéž platí pro všechny úlohy 1 až 15)
+- Task 1 ← Task 45 (uses `say!`, `Text`, `reply::spawn`; totéž platí pro všechny úlohy 1 až 15)
 - Task 2 ← Task 1 (uses `Foreign`, `Tool`, `Reply`)
 - Task 3 ← Task 1 (uses `Foreign::add_later`, `switch`, `remove`, `Server.zkraceno`, `Foreign::put`), Task 2 (cizí nástroje už mají souhlas)
-- Task 4 ← Task 39 (uses `say!`)
+- Task 4 ← Task 45 (uses `say!`)
 - Task 5 ← Task 4 (uses `mail::Draft`)
 - Task 6 ← Task 16 (`undo.rs`, `perform.rs`), Task 22 (uses `Action::Batch`)
 - Task 7 ← Task 2 (uses `Brain::sources`), Task 4 (uses `save_draft`, `DRAFTS_VERIFIED`), Task 5 (uses `FileCall`), Task 6 (uses `Plan`, `Gate`, `Budget`, `Tools::run_in_plan`), Task 16 (`decide.rs`), Task 19 (dělení věty v `guard.rs`)
 - Task 8 ← Task 7 (uses `Event::{Planned, Ask}`, `run_plan`), Task 2 (uses `Brain::{add_sources, is_untrusted}`), Task 20 (uses `Offer`, `Assistant::offer`), Task 25 (tik vedle `greet`)
 - Task 9 ← Task 4 (uses `DRAFTS_VERIFIED`), Task 8 (uses `feed::Plan`, `Input::Plan`)
-- Task 10 ← Task 39 (uses `say!`)
+- Task 10 ← Task 45 (uses `say!`)
 - Task 11 ← Task 10 (uses `Chart`), Task 21 (výpis návyků), Task 28 (`hear.rs`, `decide.rs`), Task 29 (`Event::Screens` vedle `Event::Picture`)
 - Task 12 ← Task 11 (uses `Tools::figure`, `Event::Picture.about`, `figures::is_other_kind`), Task 2 (uses `Brain::sources`)
-- Task 13 ← Task 39 (uses `say!`)
+- Task 13 ← Task 45 (uses `say!`)
 - Task 14 ← Task 13 (uses `Form`), Task 2 (nástroj bez údajů), Task 7 (úkol bez údajů, `ask_user`), Task 8 (uses `errand.rs`), Task 17 (`wording.rs`), Task 20 (zakládání v `planning.rs`, `local/agenda.rs`, `reminders.rs`)
 - Task 15 ← Task 14 (uses `feed.form`, `Input::Form`)
 - Task 16: none
@@ -88,12 +88,18 @@
 - Task 31 ← Task 17, Task 19 až 25 (společná pravidla), Task 26 (uses `rules_say`), Task 30 (pojistky)
 - Task 32 ← Task 28 (uses `doing::wanted`), Task 31 (uses `mixed::templates`, `english::number`)
 - Task 33 ← Task 27, Task 28, Task 29 (uses `doing::wanted`, `screens::wanted`), Task 31 (uses `mixed::templates`, `english::number`)
-- Task 34 ← Task 26, Task 31, Task 32, Task 33, Task 39
-- Task 35 ← Task 18, Task 30 (uses `mixed::english_verbs`), Task 31 (uses `templates::find`)
+- Task 34 ← Task 26, Task 31, Task 32, Task 33, Task 39 (uses `english_answers`), Task 45
+- Task 35 ← Task 17 (uses `wording::{is, kind_of}`), Task 18, Task 30 (uses `mixed::english_verbs`), Task 31 (uses `templates::find`)
 - Task 36 ← Task 20, Task 23, Task 24, Task 28, Task 29, Task 35 (uses `reply`)
 - Task 37 ← Task 16 až 25 (jejich věty), Task 36
-- Task 38 ← Task 27, Task 28, Task 36
-- Task 39 ← Task 32, Task 33, Task 37, Task 38
+- Task 38 ← Task 16 až 25 (jejich věty), Task 37 (pravidla překladu, uses `czech_left`)
+- Task 39 ← Task 16 až 25 (jejich věty), Task 26 (uses `rules_say`), Task 31 (uses `mereni/dvojice.tsv`), Task 37 (uses `czech_left`), Task 38
+- Task 40 ← Task 24 (`Tools::counted`), Task 36, Task 37 (pravidla překladu), Task 39 (uses `english_answers`)
+- Task 41 ← Task 28 (`doing.rs`), Task 37 (pravidla překladu), Task 39 (uses `english_answers`), Task 40
+- Task 42 ← Task 27, Task 28, Task 32, Task 37 (pravidla překladu), Task 39 (uses `english_answers`), Task 40, Task 41
+- Task 43 ← Task 29 (`assistant/screens.rs`), Task 33 (diktování anglicky), Task 37 (pravidla překladu), Task 42
+- Task 44 ← Task 33, Task 37 (pravidla překladu), Task 41, Task 43
+- Task 45 ← Task 32, Task 33, Task 37 (pravidla překladu), Task 39 (uses `english_answers`), Task 40 až 44
 
 ## Coverage
 
@@ -215,7 +221,7 @@
 116. Oprava G6 pojistky anglicky → Task 30
 117. Oprava G7 smíšené věty → Task 18, Task 31
 118. Oprava G8 česká věta nedopadne hůř → Task 18, Task 31, měření Task 34
-119. Oprava G9 „Ano, i hlášení“: po anglickém povelu i otázky a hlášení anglicky, nahlas i v okně → Task 35 až 39, návod Task 34
+119. Oprava G9 „Ano, i hlášení“: po anglickém povelu i otázky a hlášení anglicky, nahlas i v okně → Task 35 až 45, návod Task 34
 120. Oprava G10 dvojice v `mereni/`, zkouška návodu, sloupec „Anglicky“ → Task 31 (soubor), Task 34
 121. Oprava G11 skutečný hlas se neměřil → KNOWN-ISSUES, Task 34 (zápis do `mereni/README.md`)
 122. Oprava G12 česká věta se nečte jako anglická → Task 18
@@ -260,11 +266,12 @@
 - Anglicky se převádějí jen věty, které odpovídají vzorům a slovům z úloh 31 až 33. Jiná formulace jde na model jako dnes. Skutečný anglický hlas se neměřil.
 - Schopnosti z částí 1 až 4 (cizí nástroje, plán, grafy, formuláře) mají pevná pravidla jen česky. Anglickou větu o nich dostane model nebo Claude. Zadání mluví o povelech, které Luna umí teď.
 - Sada z prověrky zkouší jen pevná pravidla. Místní model, Claude a přepis řeči se měří zvlášť.
-- Úloha delší než 40 řádků: všechny kromě 10 a 25. Nesou přesné věty, meze, podpisy a mapu kódu, které implementátor jinak nezjistí. Úlohy 17 až 24 sahají do stejných souborů, rozdělené jsou proto, aby šlo jednu vrátit bez ostatních.
+- Úloha delší než 40 neprázdných řádků: všechny kromě 3, 9, 10, 15, 19, 25, 26, 34 a 37 až 41. Nesou přesné věty, meze, podpisy a mapu kódu, které implementátor jinak nezjistí. Úlohy 17 až 24 sahají do stejných souborů, rozdělené jsou proto, aby šlo jednu vrátit bez ostatních. Úlohy 37 až 45 dělí stovky vět podle souborů, aby šly zkontrolovat po částech.
 - Plán je delší než dvojnásobek návrhů. Pět částí má vlastní pravidla souhlasu a každá úloha musí být srozumitelná sama.
 - Předpoklad, který návrh neřeší: verze 0.2.1. V zadání není, vychází z opravné části (úloha 34).
 - Anglické hlášení se neověřilo poslechem. Když neuronový hlas neběží a Windows nemají anglický hlas, přečte anglickou větu český.
-- Co Luna řekne sama od sebe bez předchozího povelu (baterie, disk, dlouhé sezení, ranní přehled), zůstává česky. Tlačítka, okno a popisky na ukazateli také.
+- Co Luna řekne sama od sebe bez předchozího povelu (baterie, disk, dlouhé sezení, ranní přehled, události z kalendáře, konec soustředění), zůstává česky. Tlačítka, okno a popisky na ukazateli také.
+- Prověrka po anglickém povelu přečte důvod chyby kalendáře z Protonu česky, protože ho bere ze stavu, který ukazuje okno (úlohy 44 a 45).
 - Další odložení téže opakované položky posune už odložený výskyt, druhý vedle něj nevznikne (úloha 23).
 - Z dokumentu se čte nejvýš 5 úseků po 8000 znacích, u delšího Luna řekne, že ho nepřečetla celý (úloha 5).
 
@@ -1706,7 +1713,7 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 - `src/routines.rs:29-133` – `Routine`, `due` (nejvýš 30 minut pozdě), `put_back`, `spoken`
 - `src/local/planning.rs:176-183` – změna úkolu; `src/local/agenda.rs:292-299` – přesun události
 - `src/agenda.rs:36-60` – `Ask`, provedení je na 483; `src/tasks.rs:419-460` – `edit`
-- `src/tools/undoing.rs:17-60` – `before`
+- `src/tools/undoing.rs:17-60` – `before`; `src/undo.rs:61-70` – `undone` odebere přidanou položku jen při shodě; věta o uplynulém čase je v `src/tools/undoing.rs:180-187`
 - `docs/relay/specs/2026-12-27-proverka-povelu.md:186-188` – co dnes „odlož“ udělá
 **Reach:** každé `match` přes `Action` a `agenda::Ask`; plán připomínek pro telefon (`upcoming`); přehled dne
 **Not doing:** posun celé opakované řady, víc odložených výskytů jedné položky najednou
@@ -1720,11 +1727,14 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
   - `src/reminders.rs` `only_the_nearest_occurrence_moves`: „vynést koš“ (pondělí 8:00) na úterý 9:00 → v pondělí v 8:00 ticho, v úterý v 9:00 se ozve jednou, další pondělí v 8:00 zase; hlášení „Jen jednou připomenu v úterý v 9:00: vynést koš. Pak zase každé pondělí v 8:00.“; druhé odložení přesune jen odložený výskyt; `upcoming`, `on` a `today` ukazují oba časy.
   - `src/routines.rs` `postponed_routine_runs_once`: „řekni počasí“ (denně 9:00) na zítra 10:00 → zítra v 9:00 nic, v 10:00 jednou, pozítří v 9:00; hlášení „Jen jednou provedu zítra v 10:00: řekni počasí. Pak zase každý den v 9:00.“; „vrať to“ vrátí 9:00.
   - `src/reminders.rs` a `src/routines.rs` `postponed_once_survives_a_restart`: po novém otevření téže databáze platí totéž; záznam bez pole `odlozeno` se načte.
+  - `src/tools/tests.rs` `undo_after_the_postponed_ring_adds_nothing`: „vynést koš“ odložený na úterý 9:00 zazní, „vrať to“ pak řekne „Vrátit už to nejde, čas mezitím uplynul.“ a řada je v seznamu jednou; u rutiny totéž.
+  - `src/reminders.rs` `coming_home_drops_the_postponement`: opakovaná připomínka „až přijdu domů“ s `odlozeno` → po `came_home` nemá `odlozeno` ohlášená kopie ani další výskyt.
   - `src/tools/tests.rs` `postponed_event_keeps_its_length`: hodinová porada posunutá o hodinu trvá dál hodinu.
 - [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib postponing_belongs` → připomínka „úkol účetní“.
 - [ ] **Step 3: Implement**
   - Jmenovaný druh do 3 slov za „odlož“, „posuň“, „přesuň“ nebo „přelož“ rozhodne dřív než připomínky. `Day` nechá původní hodinu. Víc shod se vybírá jako při mazání.
   - U opakované se `kdy` posune přes `when::next` na další řádný výskyt a nový čas jde do `odlozeno`; když už `odlozeno` je, mění se jen ono. Po ohlášení se vymaže. Dva stejné časy zazní jednou. Připomínce „až přijdu domů“ se posune jen den.
+  - „Vrať to“ po zaznění odloženého výskytu nic nevrací: `Change::undone` pozná přidanou položku jen podle shody a po vymazání `odlozeno` by starou řadu vložil vedle ní. `came_home` `odlozeno` do kopií nepřenáší.
   - Řazení bere bližší z obou časů. Změněné `id` se přepíše i v `Tools.listed`, aby „smaž druhou“ platilo dál.
 - [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde.
 - [ ] **Step 5: Commit** „Odložení posune původní úkol, schůzku, připomínku i rutinu“
@@ -2096,7 +2106,7 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 - `docs/relay/specs/2026-12-27-proverka-anglictiny.md:278-366` – věty pro pojistky s dnešním výsledkem, odpovědi jsou na 273-276
 - `docs/pouzivani.md:168` – věta „Anglické „yes“ nic nespustí.“
 **Reach:** všechna volání `is_consent` a `is_negated`, která čtou odpověď na otázku (`hear.rs`, `choice.rs`, `wake.rs`), potvrzení ve hře, telefon (jde stejným `hear`)
-**Not doing:** anglická hlášení a otázky (úlohy 35 až 39), slovo „ano“ rozpoznané modelem, nová slovesa povelů (úlohy 31 a 32)
+**Not doing:** anglická hlášení a otázky (úlohy 35 až 45), slovo „ano“ rozpoznané modelem, nová slovesa povelů (úlohy 31 a 32)
 
 **Steps:**
 - odpověď na položenou otázku → anglické ano, pevné ano, nebo ne → stejný účinek jako česky
@@ -2322,27 +2332,28 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 - Test: `src/spoken.rs`
 
 **Interfaces:**
-- Consumes: `english::{is_english, is_czech}`, `mixed::english_verbs()`, `mixed::templates::find(text) -> Option<String>`
+- Consumes: `english::{is_english, is_czech}`, `wording::{is, kind_of}` (česká slovesa a druhy), `mixed::english_verbs()`, `mixed::templates::find(text) -> Option<String>`
 - Produces (v `crate::reply`):
   - `enum Lang { Cs, En }` (výchozí `Cs`, serde); `current() -> Lang` (mimo rozhovor `Cs`), `set(lang: Lang)`, `within<R>(lang: Lang, work: impl FnOnce() -> R) -> R`, `async scope<F: Future>(lang: Lang, work: F) -> F::Output`, `spawn(future) -> JoinHandle`, `spawn_blocking(work) -> JoinHandle` (obě nesou současnou řeč)
   - `language(text: &str) -> Lang`
   - makro `say!("česky {x}", "English {x}") -> String`; `struct Text(pub &'static str, pub &'static str)`, `Text::now(&self) -> &'static str`; `count(n: usize, one: &str, many: &str) -> String`
   - `spoken::in_english_words(text: &str) -> String`
-  - testovací seznamy `LEFT` (soubory, které ještě čekají na převod) a `CZECH_ONLY` (soubor a důvod)
+  - testovací seznamy `LEFT` (soubory, které ještě čekají na převod) a `CZECH_ONLY` (soubor a důvod); značka `// jen česky: <důvod>`
 
 **Risk:** logic
 **Layer:** hlaseni
 **Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
 **Exists already?** `src/english.rs:{is_english, is_czech}`, `src/spoken.rs:in_words`
 **Map:**
-- `src/english.rs:149-181` – `is_english`, `is_czech`
+- `src/english.rs:149-181` – `is_english`, `is_czech`; `is_czech` platí pro každé slovo s háčkem nebo čárkou, tedy i pro „koš“
+- `src/mixed.rs:41-187` – anglická slovesa a zdvořilosti před povelem
 - `src/when.rs:889-938` – `describe(at, repeat, now)`
 - `src/clock.rs:205-233` – den, datum a čas slovy; `src/timers.rs:144` – `spoken(seconds)`
 - `src/week.rs:163` – `count`; `src/spending.rs:209` – `decimal`
 - `src/spoken.rs:1-189` – proč hlas potřebuje čísla slovy; `in_words`
 - `src/supertonic.rs:145-172` – značka řeči pro hlas
 **Reach:** české výstupy zůstanou znak po znaku stejné, dosavadní testy se nemění
-**Not doing:** kdy se řeč přepne (úloha 36), převod ostatních vět (úlohy 37 až 39), překlad modelem
+**Not doing:** kdy se řeč přepne (úloha 36), převod ostatních vět (úlohy 37 až 45), překlad modelem
 
 **Steps:**
 - řeč úlohy a dvojice textů → `say!` → jedna věta
@@ -2350,14 +2361,15 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 
 - [ ] **Step 1: Write the failing test**
   - `czech_is_the_default`: `say!("Smazáno: {x}.", "Deleted: {x}.")` mimo `scope` česky, uvnitř `scope(En, ..)` anglicky; přes `spawn` a `spawn_blocking` řeč zůstane, vedlejší úloha má svou.
-  - `language_follows_the_sentence`: „delete the reminder koš“, „cancel the meeting with Petr“, „what time is it“ → `En`; „smaž připomínku koš“, „delete the reminders koš and léky“, „delete připomínku koš“, „zavři Spotify“, „ok“ → `Cs`.
+  - `language_follows_the_sentence`: „delete the reminder koš“, „delete the reminders koš and léky“, „could you please delete the reminder koš“, „cancel the meeting with Petr“, „cancel the timer“, „what time is it“ → `En`; „smaž připomínku koš“, „smaž ten reminder“, „delete připomínku koš“, „delete rutinu počasí“, „zavři Spotify“, „ok“ → `Cs`.
   - `src/when.rs` `times_are_described_in_english`: „tomorrow at 8:00“, „every Monday at 8:00“, „every weekday at 9:00“; délka „10 minutes“, „1 hour“; `count(1, "reminder", "reminders")` = „1 reminder“.
   - `src/spoken.rs` `english_numbers_are_words`: „22:45“ → „twenty two forty five“, „7 °C“ → „seven degrees Celsius“, „30 %“ → „thirty percent“, „10 minutes“ → „ten minutes“.
-  - `every_reply_has_english`: projde `src/**/*.rs` bez testů a vypíše všechny textové literály s českou diakritikou nebo s velkým písmenem na začátku a `.`, `?`, `!` na konci, které nejsou v `say!` ani v `Text(..)`. Výjimky: `crate::problem!`, `crate::note!`, `println!`, řádek s `// jen česky: <důvod>`, soubory v `CZECH_ONLY` a zatím v `LEFT`. Soubor v `LEFT`, který už nic nepřevedeného nemá, test shodí také.
+  - `every_reply_has_english`: projde `src/**/*.rs` bez testů a vypíše všechny textové literály s českou diakritikou nebo s velkým písmenem na začátku a `.`, `?`, `!` na konci, které nejsou v `say!` ani v `Text(..)`. Výjimky: `crate::problem!`, `crate::note!`, `println!`, řádek s `// jen česky: <důvod>`, soubory v `CZECH_ONLY` a zatím v `LEFT`. Značka `// jen česky: <důvod>` na řádku před `const`, `static`, `fn` nebo `match` vyjme celou tu položku. Soubor v `LEFT`, který už nic nepřevedeného nemá, test shodí také.
 - [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib reply::` → chybí modul.
 - [ ] **Step 3: Implement**
-  - Řeč drží `tokio::task_local!` s `Cell<Lang>`. `language`: `En`, když věta není česká a je anglická, začíná anglickým povelem za zdvořilostí, nebo ji pozná `templates::find`; jinak `Cs`.
-  - `CZECH_ONLY`: `gui*`, `setup*`, `settings`, `autostart`, `tray`, `watchdog`, `main`, `hud`, `alerts`, `morning`, zadání modelů a popisy nástrojů pro Clauda. `LEFT` začíná vším ostatním kromě souborů téhle úlohy.
+  - Řeč drží `tokio::task_local!` s `Cell<Lang>`. `language`: české sloveso nebo druh („delete připomínku koš“, „delete rutinu počasí“, „smaž ten reminder“) znamená `Cs` a rozhoduje první; slovo, které zná i angličtina (`timer`), se za český druh nepočítá. Jinak `En`, když věta není česká a je anglická, nebo po zdvořilosti začíná anglickým povelem a hned za ním je anglický člen, druh nebo slovo bez diakritiky, nebo ji pozná `templates::find`. České jméno položky řeč nemění. Všechno ostatní je `Cs`.
+  - `CZECH_ONLY`: `gui*`, `setup*`, `settings`, `autostart`, `tray`, `watchdog`, `main`, `hud`, `alerts`, `morning`, zadání modelů a popisy nástrojů pro Clauda, navíc slova k rozpoznání: `spoken`, `mixed`, `mixed/templates`, `english`, `spelling`, `misheard`, `wake`, `tuning`, `tools/calls`. `wording` v něm není, skládá věty (`Kind::count`, úloha 39), jeho slova dostanou značku u položky.
+  - `LEFT` obsahuje jen soubory, ve kterých zkouška něco našla. Patří tam i `timers.rs`, `week.rs` a `spending.rs`, tahle úloha v nich převádí jen délku, počet a desetinné číslo.
 - [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde.
 - [ ] **Step 5: Commit** „Věty Luny mohou mít vedle češtiny i angličtinu“
 
@@ -2383,9 +2395,34 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 - Modify: `src/routines.rs`
 - Modify: `src/timers.rs`
 - Modify: `src/watch.rs`
+- Modify: `src/assistant/dictation.rs`
+- Modify: `src/attached.rs`
+- Modify: `src/checkup.rs`
+- Modify: `src/assistant/aside.rs`
+- Modify: `src/assistant/entry.rs`
+- Modify: `src/assistant/recap.rs`
+- Modify: `src/duck.rs`
+- Modify: `src/files.rs`
+- Modify: `src/games.rs`
+- Modify: `src/gui.rs`
+- Modify: `src/gui/wizard.rs`
+- Modify: `src/hands.rs`
+- Modify: `src/hud.rs`
+- Modify: `src/main.rs`
+- Modify: `src/phone/past.rs`
+- Modify: `src/phone/planning.rs`
+- Modify: `src/proton.rs`
+- Modify: `src/setup.rs`
+- Modify: `src/setup/download.rs`
+- Modify: `src/setup/place.rs`
+- Modify: `src/shell.rs`
+- Modify: `src/tools/perform.rs`
+- Modify: `src/tray.rs`
+- Modify: `src/tunnel.rs`
 - Test: `src/assistant/tests.rs`
 - Test: `src/speech.rs`
 - Test: `src/reminders.rs`
+- Test: `src/reply.rs`
 
 **Interfaces:**
 - Consumes: `reply::{Lang, current, set, within, scope, spawn, spawn_blocking, language}`, `say!`, `spoken::in_english_words`, `Reminder.odlozeno` z úlohy 23
@@ -2403,12 +2440,16 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 - `src/assistant.rs:349-614` – smyčka `run`; `Event::Sentence` (model) a `Event::Confirm` (program) jsou v ní; mluvení je na 1073-1156
 - `src/assistant/attached.rs:262-349` – `hear_with`
 - `src/assistant/idle.rs:120-160` – ohlášení, plán pro telefon; rutina se vyslechne na 232-253
+- `src/assistant/idle.rs:86-124` – co tik spouští sám: `look_back`, `proton.tick`, `greet`, `alert`, `upcoming`; `look_back` (314-361) mluví, jen když si o něj uživatel řekl (`look_back_asked`)
+- `src/assistant.rs:816-866` – `alert` a `greet`; `greet` volá `act`, jeho výsledek přijde smyčkou až později
+- `src/assistant/dictation.rs:181-260` – `spawn_blocking`, ve kterém `write` skládá větu (`Done::Told`, 333-335)
+- `src/attached.rs:162` a `src/checkup.rs:94` – chyby dokumentu a Hexu vznikají ve `spawn_blocking`
 - `src/speech.rs:132-149` – `Job`, `record`; volba řeči 252-331, `say` 429, hlas Windows 532-573
 - `src/phone.rs:353-394` – zprávy do telefonu; zvuk podle čísla zprávy 1547-1588, plán připomínek 618
 - `src/tools.rs:817-924` – `due`, `upcoming`
 - `src/reminders.rs:27-37`, `src/routines.rs:29-35`, `src/timers.rs:13-33`, `src/watch.rs:97-104` – uložené podoby
-**Reach:** každé `tokio::spawn` a `spawn_blocking` na cestě odpovědi; aplikace v telefonu se nemění
-**Not doing:** převod vět (úlohy 37 až 39), řeč okna, změna aplikace v telefonu
+**Reach:** každé `tokio::spawn`, `spawn_blocking`, `thread::spawn` a `thread::scope` v `src`; soubory z Files od `aside.rs` dál dostanou většinou jen značku; aplikace v telefonu se nemění
+**Not doing:** převod ostatních vět (úlohy 37 až 45), anglicky tu budou jen věty, které čtou zkoušky téhle úlohy: ohlášení připomínky, časovače, hlídání a rutiny a smazání všech připomínek; řeč okna, změna aplikace v telefonu
 
 **Steps:**
 - nová žádost → `language` → řeč celé odpovědi i otázky → správný hlas na počítači i v telefonu
@@ -2420,16 +2461,19 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
   - `src/assistant/tests.rs` `reminder_speaks_the_language_it_was_made_in`: připomínka, časovač, hlídání a rutina založené anglicky se ozvou anglicky, i když poslední věta byla česká, a naopak; „The ten minute timer is running.“ je potvrzení anglicky založeného časovače.
   - `src/reminders.rs` `old_records_are_czech`: připomínka, rutina a časovač uložené bez `jazyk` se načtou jako `Cs`; anglická přežije nové otevření databáze.
   - `src/assistant/tests.rs` `phone_reads_in_the_same_language`: anglická odpověď i ohlášení přečtené do telefonu mají `En`.
-  - `src/reply.rs` `replies_keep_their_language_across_tasks`: v souborech téhle úlohy není holé `tokio::spawn` ani `spawn_blocking` bez značky `// bez odpovědi: <důvod>`.
+  - `src/assistant/tests.rs` `own_notices_stay_czech_after_english`: po anglickém povelu zazní upozornění na baterii, ranní přehled, událost z kalendáře i konec soustředění česky a s řečí `Cs`; anglicky založená připomínka ohlášená ve stejném tiku zůstane `En`.
+  - `src/reply.rs` `replies_keep_their_language_across_tasks`: v celém `src/**/*.rs` mimo testy není holé `tokio::spawn`, `spawn_blocking`, `thread::spawn` ani `thread::scope` bez značky `// bez odpovědi: <důvod>`.
 - [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib answer_keeps_the_language` → otázka je česky.
 - [ ] **Step 3: Implement**
   - Smyčka `run` běží v `scope(Cs, ..)`. `set(language(text))` jen u nové žádosti v `hear` a `hear_with`. Ohlášení běží v `within(řeč položky, ..)`. Rutina se vyslechne s vynucenou řečí ze záznamu, protože uložený povel může být česky i u anglicky založené.
+  - Co Luna řekne sama, je `Cs`: `alert`, `tools.due`, `upcoming` a `proton.tick` běží v `reply::within(Cs, ..)`, `look_back` ve `scope(Cs, ..)`; položka s vlastní řečí ji přebije. Události z kalendáře a konec soustředění jsou `Cs`. `greet` je nová žádost a zavolá `set(Cs)`, protože výsledek `act` ohlásí smyčka až později. Výsledek vyhodnocení rozhovorů, o které si uživatel řekl, se ohlásí řečí toho povelu.
+  - Úloha nebo vlákno, které skládá větu, běží přes `reply::spawn` nebo `reply::spawn_blocking`, v obyčejném vlákně přes `within` s předanou řečí. Ostatní dostanou značku.
   - Věty programu jdou přes `say_in` se současnou řečí, jen `Event::Sentence` od modelu bez ní. Když Windows anglický hlas nemají, čte český jako dnes.
   - O ničem se nerozhoduje podle znění hlášení. Porovnání jako `said == "Hotovo."` ve `steps.rs` nahradit výsledkem.
 - [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde, české testy beze změny.
 - [ ] **Step 5: Commit** „Luna odpovídá řečí povelu a připomínky si svou řeč pamatují“
 
-### Task 37: Anglické věty o úkolech, připomínkách, kalendáři a poznámkách
+### Task 37: Anglické věty o připomínkách, rutinách, časovačích a přehledu dne
 
 **Files:**
 - Modify: `src/reply.rs`
@@ -2438,16 +2482,81 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 - Modify: `src/timers.rs`
 - Modify: `src/stopwatch.rs`
 - Modify: `src/watch.rs`
+- Modify: `src/focus.rs`
+- Modify: `src/tracking.rs`
+- Modify: `src/day.rs`
+- Modify: `src/week.rs`
+- Test: `src/reply.rs`
+
+**Interfaces:**
+- Consumes: `say!`, `reply::{Text, count, within, Lang}`, `LEFT`, `english::is_czech`
+- Produces: pravidla překladu v kroku 3, drží se jich i úlohy 38 až 45; v `pub(crate) mod tests` v `src/reply.rs` `pub(crate) fn czech_left(said: &str, names: &[&str]) -> bool` (po vynechání názvů položek platí `english::is_czech`)
+
+**Risk:** data
+**Layer:** hlaseni
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/reply.rs:say!`
+**Map:**
+- `src/reminders.rs:528-630` a `src/routines.rs:67-223` – hlášení a výpisy
+- `src/timers.rs:25-144`, `src/stopwatch.rs:62-111` a `src/watch.rs:87-234` – časovače, stopky a hlídání
+- `src/focus.rs:81-163` a `src/tracking.rs:36-253` – soustředění a měření času
+- `src/day.rs:14-215` a `src/week.rs:30-171` – svátky, počasí a souhrn týdne
+**Reach:** věty uložené do databáze (název, text) se nepřevádějí; stejné funkce čte telefon a záložka Plán, ty zůstávají v `Cs`
+**Not doing:** úkoly, návyky, projekty, poznámky a kalendář (úloha 38), věty pravidel a výběru (úloha 39), počítač a soubory (úlohy 40 až 42), rozhovor a pošta (úlohy 43 až 45)
+
+**Steps:**
+- česká věta v kódu → `say!` se stejnými údaji → soubor zmizí z `LEFT`
+
+- [ ] **Step 1: Write the failing test** soubory z Files, které jsou v `LEFT`, z něj odebrat, `every_reply_has_english` vypíše jejich věty. K tomu `src/reply.rs` `time_items_answer_in_english`: v `within(En, ..)` nad daty v paměti nemá přidání, výpis, prázdný výpis a zrušení připomínky, rutiny, časovače, stopek, hlídání, soustředění a měření času ani počasí a souhrn týdne české slovo mimo názvy (`czech_left`); prázdný výpis připomínek je „You have no reminders.“
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib every_reply_has_english` → vypíše věty těchto souborů.
+- [ ] **Step 3: Implement** společná pravidla překladu pro úlohy 37 až 45:
+  - Anglické znění je věcně stejné, krátké, bez zdrobnělin; názvy, texty a jména souborů beze změny; číslo a tvar přes `count`. Varovná slova zůstanou („Pozor“ = „Careful“). České literály se jen přesunou, neupravují.
+  - Konstanta s větou se změní na `Text` a čte se přes `.now()`. Slova k rozpoznání, texty pro modely a údaje, podle kterých program hledá v databázi, zůstanou česky se značkou `// jen česky: <důvod>`.
+  - Otázka ani anglicky neříká slovo souhlasu, aby ho mikrofon nezaslechl od Luny: žádné „yes“, „agree“ ani „confirm“. Jedinou výjimkou je věta, která si slovo „I agree“ výslovně žádá (`hear.rs`, úloha 43), stejně jako česká. `cut_in` ho od Luny samé nebere.
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde, očekávání českých testů beze změny.
+- [ ] **Step 5: Commit** „Připomínky, rutiny a časovače odpovídají i anglicky“
+
+### Task 38: Anglické věty o úkolech, návycích, projektech, poznámkách a kalendáři
+
+**Files:**
+- Modify: `src/reply.rs`
 - Modify: `src/tasks.rs`
 - Modify: `src/tasks/reading.rs`
 - Modify: `src/habits.rs`
 - Modify: `src/projects.rs`
 - Modify: `src/notes.rs`
 - Modify: `src/agenda.rs`
-- Modify: `src/tracking.rs`
-- Modify: `src/focus.rs`
-- Modify: `src/day.rs`
-- Modify: `src/week.rs`
+- Test: `src/reply.rs`
+
+**Interfaces:**
+- Consumes: `say!`, `reply::{Text, count, within, Lang}`, `LEFT`, `czech_left`
+- Produces: none
+
+**Risk:** data
+**Layer:** hlaseni
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/reply.rs:say!`
+**Map:**
+- `src/tasks.rs:162-330` – tvary počtu, přidání, výpis; splnění, změna a příloha jsou na 355-508
+- `src/tasks/reading.rs:26-278` – názvy důležitosti, druhu a opakování, které hlášení čte
+- `src/habits.rs:214-333`, `src/projects.rs:58-254` a `src/notes.rs:70-81` – návyky, projekty a poznámky
+- `src/agenda.rs:376-560` – `Ask` a jeho odpovědi
+**Reach:** věty uložené do databáze (název, text) se nepřevádějí; stejné funkce čte telefon a záložka Plán, ty zůstávají v `Cs`; slova, podle kterých `tasks/reading.rs` úkol čte, dostanou značku
+**Not doing:** věty pravidel, výběru a vracení (úloha 39), otázky před provedením (úloha 40), „Poznamenáno“ a uložení kalendáře do souboru v `tools/perform.rs` (úloha 41)
+
+**Steps:**
+- česká věta v kódu → `say!` se stejnými údaji → soubor zmizí z `LEFT`
+
+- [ ] **Step 1: Write the failing test** soubory z Files, které jsou v `LEFT`, z něj odebrat, `every_reply_has_english` vypíše jejich věty. K tomu `src/reply.rs` `plans_answer_in_english`: v `within(En, ..)` nad daty v paměti „buy milk“ → „Task added: buy milk.“; přidání, výpis, prázdný výpis, splnění a smazání úkolu, návyku a projektu, výpis poznámek a dotaz, přesun a zrušení události nemají české slovo mimo názvy (`czech_left`).
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib every_reply_has_english` → vypíše věty těchto souborů.
+- [ ] **Step 3: Implement** podle pravidel překladu v úloze 37 (Step 3).
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde, očekávání českých testů beze změny.
+- [ ] **Step 5: Commit** „Úkoly, návyky, projekty a kalendář odpovídají i anglicky“
+
+### Task 39: Anglické věty pravidel, výběru a vracení
+
+**Files:**
+- Modify: `src/reply.rs`
 - Modify: `src/wording.rs`
 - Modify: `src/undo.rs`
 - Modify: `src/local.rs`
@@ -2463,50 +2572,115 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 - Test: `src/assistant/decide.rs`
 
 **Interfaces:**
-- Consumes: `say!`, `reply::{Text, count, scope, Lang}`, `LEFT`, `rules_say`, `probe`
-- Produces: `Kind::count` a `Kind::accusative` i anglicky; `english_answers(rows: &[(String, String)]) -> Vec<String>` v testech `src/assistant/decide.rs` jako `pub(crate)` (anglické věty, na které přišla česká otázka nebo výsledek)
+- Consumes: `say!`, `reply::{Text, count, scope, Lang}`, `LEFT`, `czech_left`, `rules_say`, `probe`
+- Produces: `Kind::count` a `Kind::accusative` i anglicky; `english_answers(rows: &[(String, String)]) -> Vec<String>` v testech `src/assistant/decide.rs` jako `pub(crate)` (anglické věty, na které přišla česká otázka nebo výsledek; řádky `model` a `pohled` vynechá)
 
 **Risk:** data
 **Layer:** hlaseni
 **Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
 **Exists already?** `src/reply.rs:say!`
 **Map:**
-- `src/reminders.rs:528-630` a `src/routines.rs:67-223` – hlášení a výpisy
-- `src/tasks.rs:162-330` – tvary počtu, přidání, výpis
-- `src/agenda.rs:376-560` – `Ask` a jeho odpovědi
 - `src/local.rs:367-632` – věty pravidel; `src/local.rs:1515-1663` – záložky
 - `src/tools/which.rs:19-172` a `src/tools/which.rs:275-620` – otázky „který“
 - `src/tools/undoing.rs:70-262` – věty o vrácení; `src/undo.rs:184-281` – důvody, proč vrátit nejde
-**Reach:** věty uložené do databáze (název, text) se nepřevádějí; stejné funkce čte telefon a záložka Plán, ty zůstávají v `Cs`
-**Not doing:** počítač a soubory (úloha 38), rozhovor a pošta (úloha 39)
+**Reach:** `Kind::count` a `Kind::accusative` čtou výpisy a otázky v `tools/items.rs`, `tools/which.rs` a `tools.rs`; slova k rozpoznání v `local.rs` a `wording.rs` dostanou značku
+**Not doing:** otázky s počtem a svolení (úloha 40), hlášení o provedení v `tools/perform.rs` (úloha 41), rozhovor a pošta (úlohy 43 až 45)
 
 **Steps:**
 - česká věta v kódu → `say!` se stejnými údaji → soubor zmizí z `LEFT`
 
-- [ ] **Step 1: Write the failing test** soubory z Files odebrat z `LEFT`, `every_reply_has_english` je vypíše. K tomu `src/assistant/decide.rs` `lists_answer_in_english`: řádky `mereni/dvojice.tsv` z prověrky 123-193, 212-222 a 229-231 provedené v `scope(En, ..)` nad `probe` mají otázku i výsledek bez českého slova mimo názvy položek; „add a task buy milk“ → „Task added: buy milk.“; „delete all reminders“ → „Careful, I will delete all reminders, 4 in total. Really?“
+- [ ] **Step 1: Write the failing test** soubory z Files, které jsou v `LEFT`, z něj odebrat, `every_reply_has_english` vypíše jejich věty. K tomu `src/assistant/decide.rs` `lists_answer_in_english`: řádky `mereni/dvojice.tsv` z prověrky 123-193 a 229-231 provedené v `scope(En, ..)` nad `probe` mají otázku i výsledek bez českého slova mimo názvy položek; „add a task buy milk“ → „Task added: buy milk.“ Řádky, jejichž větu skládá až soubor pozdější úlohy, přidá ona: 163, 172 a 193 (otázka s počtem) úloha 40, 146, 147 a 212-222 (`tools/perform.rs`) úloha 41.
 - [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib every_reply_has_english` → vypíše věty těchto souborů.
-- [ ] **Step 3: Implement** anglické znění věcně stejné, krátké, bez zdrobnělin; názvy, texty a jména souborů beze změny; číslo a tvar přes `count`. Varovná slova zůstanou („Pozor“ = „Careful“). České literály se jen přesunou, neupravují.
+- [ ] **Step 3: Implement** podle pravidel překladu v úloze 37 (Step 3).
 - [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde, očekávání českých testů beze změny.
-- [ ] **Step 5: Commit** „Úkoly, připomínky a kalendář odpovídají i anglicky“
+- [ ] **Step 5: Commit** „Výběr, vracení a věty pravidel i anglicky“
 
-### Task 38: Anglické otázky před provedením a hlášení o počítači
+### Task 40: Anglické otázky před provedením a svolení
 
 **Files:**
 - Modify: `src/reply.rs`
 - Modify: `src/policy.rs`
 - Modify: `src/consent.rs`
 - Modify: `src/tools.rs`
+- Modify: `src/dialog.rs`
+- Modify: `src/closing.rs`
+- Test: `src/policy.rs`
+- Test: `src/assistant/decide.rs`
+
+**Interfaces:**
+- Consumes: `say!`, `reply::{Text, scope, Lang}`, `LEFT`, `english_answers`, `czech_left`
+- Produces: `NOT_SAVED`, `NO_CITY` jako `Text`
+
+**Risk:** data
+**Layer:** hlaseni
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/policy.rs:Rule`, `src/reply.rs:Text`
+**Map:**
+- `src/policy.rs:122-466` – všechny otázky; přísnost určuje `Rule`, ne text
+- `src/consent.rs:314-660` – popis povolení a odpověď na ně
+- `src/tools.rs:587-674` – `consent_note`, `NOT_SAVED`, `NO_CITY`; `permitted` je na 1090, otázka s počtem v `counted` (úloha 24)
+- `src/dialog.rs:265-430` – otázky aplikací při zavírání, `src/closing.rs:207-260` – okna
+**Reach:** `Grants` porovnává klíč rozsahu, ne popis; povolení dané po anglické otázce platí i po české; `NOT_SAVED` čtou `assistant/attached.rs`, `assistant/hear.rs`, `assistant/idle.rs`, `tools/perform.rs` a testy, `NO_CITY` `tools/perform.rs`
+**Not doing:** cizí text (hlášky programů, názvy tlačítek), chyby jen pro log, hlášení o provedení (úlohy 41 a 42)
+
+**Steps:**
+- otázka nebo hlášení → `say!` → stejná přísnost v obou řečech
+
+- [ ] **Step 1: Write the failing test** soubory z Files, které jsou v `LEFT`, z něj odebrat, `every_reply_has_english` vypíše jejich věty. K tomu:
+  - `src/policy.rs` `questions_are_as_strict_in_english`: pro akce z testů v `policy.rs` dá `judge` v `Cs` i `En` stejný druh `Rule` a `En` text bez českého slova mimo názvy.
+  - `src/assistant/decide.rs` `permission_is_shared_between_languages`: „I agree and don't ask again“ platí i pro stejnou akci řečenou česky.
+  - `src/assistant/decide.rs` `lists_answer_in_english` rozšířit o řádky 163, 172 a 193; „delete all reminders“ → „Careful, I will delete all reminders, 4 in total. Really?“
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib questions_are_as_strict` → anglický text chybí; `every_reply_has_english` vypíše věty těchto souborů.
+- [ ] **Step 3: Implement** podle pravidel překladu v úloze 37 (Step 3). Text otázky na přísnost nemá vliv, tu dál určuje jen `Rule`.
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde.
+- [ ] **Step 5: Commit** „Otázky před provedením a svolení i anglicky“
+
+### Task 41: Anglická hlášení o provedení, souborech a aplikacích
+
+**Files:**
+- Modify: `src/reply.rs`
 - Modify: `src/tools/perform.rs`
 - Modify: `src/tools/filing.rs`
 - Modify: `src/tools/look.rs`
-- Modify: `src/dialog.rs`
 - Modify: `src/files.rs`
 - Modify: `src/places.rs`
 - Modify: `src/apps.rs`
-- Modify: `src/closing.rs`
 - Modify: `src/pc.rs`
 - Modify: `src/device.rs`
 - Modify: `src/doing.rs`
+- Test: `src/assistant/decide.rs`
+
+**Interfaces:**
+- Consumes: `say!`, `reply::{Text, scope, Lang}`, `LEFT`, `english_answers`
+- Produces: `look::PRIVATE` jako `Text`
+
+**Risk:** data
+**Layer:** hlaseni
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/reply.rs:{say!, Text}`
+**Map:**
+- `src/tools/perform.rs:45-937` – hlášení o provedení; zápis nezdaru do záznamu je na 95-110, ranní přehled na 113-160
+- `src/tools/filing.rs:53-163` a `src/files.rs:101-480` – soubory a důvody, proč to nejde
+- `src/tools/look.rs:19-596` – pohled na okno; `PRIVATE` je na 19
+- `src/places.rs:9-219`, `src/apps.rs:24-277`, `src/pc.rs:167-224` a `src/device.rs:204-289` – složky, aplikace a počítač
+**Reach:** `reflection.rs` pozná nezdar podle začátku záznamu „Nepovedlo se“, ten zůstane česky se značkou; `own_notices_stay_czech_after_english` (úloha 36) platí i po překladu ranního přehledu
+**Not doing:** cizí text (hlášky programů), chyby jen pro log, terminál a práce v okně (úloha 42), počítání oblíbených aplikací z anglických záznamů (úloha 45)
+
+**Steps:**
+- hlášení o provedení → `say!` se stejnými údaji → soubor zmizí z `LEFT`
+
+- [ ] **Step 1: Write the failing test** soubory z Files, které jsou v `LEFT`, z něj odebrat, `every_reply_has_english` vypíše jejich věty. K tomu:
+  - `src/assistant/decide.rs` `actions_answer_in_english`: řádky prověrky 13-28 a 89-116 v `mereni/dvojice.tsv` v `scope(En, ..)` nad náhradním počítačem → otázka i výsledek anglicky.
+  - `src/assistant/decide.rs` `lists_answer_in_english` rozšířit o řádky 146, 147 a 212-222.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib every_reply_has_english` → vypíše věty těchto souborů.
+- [ ] **Step 3: Implement** podle pravidel překladu v úloze 37 (Step 3).
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde.
+- [ ] **Step 5: Commit** „Hlášení o provedení, souborech a aplikacích i anglicky“
+
+### Task 42: Anglická hlášení o oknech, terminálu a práci v okně
+
+**Files:**
+- Modify: `src/reply.rs`
 - Modify: `src/terminal.rs`
 - Modify: `src/shell.rs`
 - Modify: `src/screen.rs`
@@ -2523,40 +2697,35 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 - Modify: `src/games.rs`
 - Modify: `src/game.rs`
 - Modify: `src/engine.rs`
-- Test: `src/policy.rs`
 - Test: `src/assistant/decide.rs`
 
 **Interfaces:**
 - Consumes: `say!`, `reply::{Text, scope, Lang}`, `LEFT`, `english_answers`
-- Produces: `NOT_SAVED`, `NO_CITY`, `hands::YOURS`, `look::PRIVATE`, `steps::{FAILED, LOST, BROKEN}` jako `Text`; `brain::TAKEN` zůstává česky, je pro Clauda
+- Produces: `hands::YOURS`, `steps::{FAILED, LOST, BROKEN}` jako `Text`; `brain::TAKEN` zůstává česky, je pro Clauda
 
 **Risk:** data
 **Layer:** hlaseni
 **Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
-**Exists already?** `src/policy.rs:Rule`, `src/reply.rs:Text`
+**Exists already?** `src/reply.rs:{say!, Text}`
 **Map:**
-- `src/policy.rs:122-466` – všechny otázky; přísnost určuje `Rule`, ne text
-- `src/consent.rs:314-660` – popis povolení a odpověď na ně
-- `src/tools.rs:587-674` – `consent_note`, `NOT_SAVED`, `NO_CITY`; `permitted` je na 1090
-- `src/tools/perform.rs:45-937` – hlášení o provedení
-- `src/dialog.rs:265-430` – otázky aplikací při zavírání, `src/closing.rs:207-260` – okna
-- `src/steps.rs:330-468` – hlášení práce v okně
-**Reach:** `Grants` porovnává klíč rozsahu, ne popis; povolení dané po anglické otázce platí i po české
+- `src/steps.rs:330-468` – hlášení práce v okně; konstanty jsou na 27 a 178-179
+- `src/terminal.rs:365-606` a `src/shell.rs:21-395` – terminál a příkazy
+- `src/screen.rs:61-85` – `Kind::name`, skládá ho i otázka `judge_screen` v `policy.rs`
+- `src/uia.rs:137-1292`, `src/window.rs:65-209` a `src/windows_settings.rs:189-365` – okna, záložky a nastavení Windows
+- `src/pace.rs:185-246`, `src/games.rs:163-259` a `src/spending.rs:209` – rychlost, hry a útrata
+**Reach:** o konci kroků rozhoduje výsledek z úlohy 36, ne začátek `FAILED`; když jde `LOST` nebo `BROKEN` do záznamu jako důvod předání Claudovi, zapíše se české znění
 **Not doing:** cizí text (hlášky programů, názvy tlačítek), chyby jen pro log
 
 **Steps:**
-- otázka nebo hlášení → `say!` → stejná přísnost v obou řečech
+- hlášení o okně nebo terminálu → `say!` se stejnými údaji → soubor zmizí z `LEFT`
 
-- [ ] **Step 1: Write the failing test** soubory z Files odebrat z `LEFT`. K tomu:
-  - `src/policy.rs` `questions_are_as_strict_in_english`: pro akce z testů v `policy.rs` dá `judge` v `Cs` i `En` stejný druh `Rule` a `En` text bez českého slova mimo názvy.
-  - `src/assistant/decide.rs` `computer_answers_in_english`: řádky prověrky 7-122 v `mereni/dvojice.tsv` v `scope(En, ..)` nad náhradním počítačem → otázka i výsledek anglicky.
-  - `src/assistant/decide.rs` `permission_is_shared_between_languages`: „I agree and don't ask again“ platí i pro stejnou akci řečenou česky.
-- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib questions_are_as_strict` → anglický text chybí.
-- [ ] **Step 3: Implement** jako v úloze 37. Otázka ani anglicky neříká slovo souhlasu, aby ho mikrofon nezaslechl od Luny: žádné „yes“, „agree“ ani „confirm“.
+- [ ] **Step 1: Write the failing test** soubory z Files, které jsou v `LEFT`, z něj odebrat, `every_reply_has_english` vypíše jejich věty. K tomu `src/assistant/decide.rs` `computer_answers_in_english`: řádky prověrky 7-122 v `mereni/dvojice.tsv` v `scope(En, ..)` nad náhradním počítačem → otázka i výsledek anglicky.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib every_reply_has_english` → vypíše věty těchto souborů.
+- [ ] **Step 3: Implement** podle pravidel překladu v úloze 37 (Step 3).
 - [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde.
-- [ ] **Step 5: Commit** „Otázky před provedením a hlášení o počítači i anglicky“
+- [ ] **Step 5: Commit** „Hlášení o oknech, terminálu a práci v okně i anglicky“
 
-### Task 39: Anglické věty rozhovoru, pošty, telefonu a všeho ostatního
+### Task 43: Anglické věty rozhovoru a poslední obrázek jako údaj
 
 **Files:**
 - Modify: `src/reply.rs`
@@ -2572,17 +2741,91 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 - Modify: `src/assistant/recap.rs`
 - Modify: `src/assistant/screens.rs`
 - Modify: `src/assistant/trial.rs`
-- Modify: `src/attached.rs`
-- Modify: `src/brain.rs`
-- Modify: `src/router.rs`
+- Test: `src/assistant/tests.rs`
+
+**Interfaces:**
+- Consumes: `say!`, `reply::{Text, scope, Lang}`, `LEFT`
+- Produces: `dictation::{CHANGED, NOTHING}` jako `Text`; údaj o tom, že poslední odpověď ohlásila obrázek, vedle textu odpovědi v historii
+
+**Risk:** data
+**Layer:** hlaseni
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/english.rs:ORDER` (modelům říká, ať na anglickou větu odpoví anglicky), `src/drawing.rs:Drawn`
+**Map:**
+- `src/assistant.rs:817-1156` – upozornění, uvítání, mluvení a chyby
+- `src/assistant/hear.rs:113-156` – „Na tohle potřebuji slovo souhlasím.“; hlášení je na 882-900
+- `src/assistant/attached.rs:250-349` – věty k příloze
+- `src/assistant/attached.rs:32` a `src/assistant/decide.rs:821` – poznávají obrázek podle slova „obrázek“ v odpovědi, nahradit údajem o posledním obrázku
+- `src/drawing.rs:325-350` – `may_change`; `src/context.rs:1-165` – souvislosti z předchozích vět
+- `src/assistant/dictation.rs:12-13` – `CHANGED`, `NOTHING`; hlášení diktování jsou na 170-215
+- `src/assistant/trial.rs:170-475` – vedení zkoušky hlasem
+**Reach:** historie rozhovoru se předává i odložené práci (`aside.rs`) a na telefon (`handover.rs`), údaj o obrázku jde s ní
+**Not doing:** odpovědi modelů (řídí je `ORDER`), zadání modelů, okno a nastavení, pošta, telefon a chyby Clauda (úloha 44)
+
+**Steps:**
+- věta rozhovoru → `say!` → soubor zmizí z `LEFT`
+- ohlášený obrázek → údaj v historii → „make it red“ upraví obrázek
+
+- [ ] **Step 1: Write the failing test** soubory z Files, které jsou v `LEFT`, z něj odebrat, `every_reply_has_english` vypíše jejich věty. K tomu v `src/assistant/tests.rs`:
+  - `picture_is_remembered_not_read_from_the_answer`: „make it red“ po anglicky ohlášeném obrázku upraví obrázek stejně jako česky.
+  - `dictation_answers_in_english`: „take dictation“ → anglické hlášení; „delete that“ bez napsaného textu → anglické znění `NOTHING`, i když vzniká ve `spawn_blocking`.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib picture_is_remembered` → po anglické odpovědi se obrázek neupraví; `every_reply_has_english` vypíše věty těchto souborů.
+- [ ] **Step 3: Implement** podle pravidel překladu v úloze 37 (Step 3).
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde.
+- [ ] **Step 5: Commit** „Rozhovor a diktování i anglicky, obrázek se nepozná podle slova“
+
+### Task 44: Anglické věty pošty, telefonu, dokumentů a Clauda
+
+**Files:**
+- Modify: `src/reply.rs`
 - Modify: `src/mail.rs`
 - Modify: `src/mail/planning.rs`
 - Modify: `src/proton.rs`
 - Modify: `src/phone.rs`
 - Modify: `src/on_phone.rs`
-- Modify: `src/drawing.rs`
 - Modify: `src/library.rs`
+- Modify: `src/attached.rs`
+- Modify: `src/document.rs`
+- Modify: `src/drawing.rs`
 - Modify: `src/encyclopedia.rs`
+- Modify: `src/claude_code.rs`
+- Modify: `src/desktop.rs`
+- Modify: `src/dev.rs`
+- Modify: `src/brain.rs`
+- Modify: `src/router.rs`
+- Test: `src/assistant/tests.rs`
+
+**Interfaces:**
+- Consumes: `say!`, `reply::{Text, scope, Lang}`, `LEFT`
+- Produces: `mail::NOT_CONNECTED` jako `Text`
+
+**Risk:** data
+**Layer:** hlaseni
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/english.rs:ORDER` (modelům říká, ať na anglickou větu odpoví anglicky)
+**Map:**
+- `src/brain.rs:416-425` a `src/brain.rs:660-684` – limit a chyby Clauda
+- `src/router.rs:1580-1605` – důvody, proč místní model neodpověděl
+- `src/mail.rs:36-37` – `NOT_CONNECTED`; `src/mail/planning.rs:111-249` – odpovědi o poště
+- `src/proton.rs:172-210` – stav pošty a kalendáře pro okno, předpona „Nejde to: “ je na 180 a 204
+- `src/on_phone.rs:98-505` a `src/phone.rs:1210-1573` – věty o telefonu a chyby pro aplikaci
+- `src/library.rs:118-397`, `src/document.rs:77-251` a `src/attached.rs:150-245` – dokumenty a přílohy
+**Reach:** `checkup.rs:308` odřezává z kalendářového stavu předponu „Nejde to: “; důvody ve `Verdict::Claude` počítá a porovnává `handoffs.rs`
+**Not doing:** odpovědi modelů (řídí je `ORDER`), zadání modelů, okno a nastavení, vyslovení důvodů předání (úloha 45)
+
+**Steps:**
+- česká věta v kódu → `say!` se stejnými údaji → soubor zmizí z `LEFT`
+
+- [ ] **Step 1: Write the failing test** soubory z Files, které jsou v `LEFT`, z něj odebrat, `every_reply_has_english` vypíše jejich věty. K tomu `src/assistant/tests.rs` `errors_are_english_too`: vyčerpaný limit, chybějící místní model, nepřipojená pošta a nenalezený soubor po anglickém povelu anglicky.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib errors_are_english_too` → chyba je česky; `every_reply_has_english` vypíše věty těchto souborů.
+- [ ] **Step 3: Implement** podle pravidel překladu v úloze 37 (Step 3). Stav v `proton.rs` zůstává česky (`// jen česky: okno`), důvody ve `Verdict::Claude`, `brain::TAKEN`, zadání modelů a popisy nástrojů také.
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde.
+- [ ] **Step 5: Commit** „Pošta, telefon, dokumenty a chyby Clauda i anglicky“
+
+### Task 45: Zbylé anglické věty a celý rozhovor anglicky
+
+**Files:**
+- Modify: `src/reply.rs`
 - Modify: `src/checkup.rs`
 - Modify: `src/db.rs`
 - Modify: `src/memory.rs`
@@ -2591,42 +2834,58 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 - Modify: `src/history.rs`
 - Modify: `src/handoffs.rs`
 - Modify: `src/backup.rs`
-- Modify: `src/claude_code.rs`
-- Modify: `src/desktop.rs`
-- Modify: `src/dev.rs`
-- Modify: `src/document.rs`
+- Modify: `src/reflection.rs`
+- Modify: `src/recollect.rs`
+- Modify: `src/voiceprint.rs`
+- Modify: `src/speech.rs`
+- Modify: `src/supertonic.rs`
+- Modify: `src/hex.rs`
+- Modify: `src/tunnel.rs`
+- Modify: `src/profile.rs`
+- Modify: `src/vault.rs`
+- Modify: `src/input.rs`
+- Modify: `src/keys.rs`
+- Modify: `src/markdown.rs`
+- Modify: `src/context.rs`
+- Modify: `src/dictionary.rs`
+- Modify: `src/translating.rs`
+- Modify: `src/phone/past.rs`
+- Modify: `src/phone/planning.rs`
 - Test: `src/reply.rs`
+- Test: `src/db.rs`
+- Test: `src/reflection.rs`
 - Test: `src/assistant/tests.rs`
 
 **Interfaces:**
 - Consumes: `say!`, `reply::{Text, scope, Lang}`, `LEFT`, `english_answers`
-- Produces: prázdný `LEFT`; `mail::NOT_CONNECTED`, `dictation::{CHANGED, NOTHING}`, `db::NOTHING`, `checkup::QUIET` jako `Text`
+- Produces: prázdný `LEFT`; `db::NOTHING`, `checkup::QUIET` jako `Text`
 
 **Risk:** data
 **Layer:** hlaseni
 **Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
-**Exists already?** `src/english.rs:ORDER` (modelům říká, ať na anglickou větu odpoví anglicky)
+**Exists already?** `src/reply.rs:{say!, Text}`
 **Map:**
-- `src/assistant.rs:817-1156` – upozornění, uvítání, mluvení a chyby
-- `src/assistant/hear.rs:113-156` – „Na tohle potřebuji slovo souhlasím.“; hlášení je na 882-900
-- `src/assistant/attached.rs:250-349` – věty k příloze
-- `src/brain.rs:416-425` a `src/brain.rs:660-684` – limit a chyby Clauda
-- `src/assistant/attached.rs:32` a `src/assistant/decide.rs:821` – poznávají obrázek podle slova „obrázek“ v odpovědi, nahradit údajem o posledním obrázku
-- `src/drawing.rs:325-350` – `may_change`; `src/context.rs:1-165` – souvislosti z předchozích vět
-- `src/assistant/trial.rs:170-475` – vedení zkoušky hlasem
-**Reach:** každý soubor, který v `LEFT` ještě zbývá, i když tu není jmenovaný
+- `src/db.rs:477-488` – `favourite_apps` hledá záznamy „Otevírám …“; `NOTHING` je na 40, vyřazuje se na 399
+- `src/reflection.rs:275-285` – nezdar pozná podle „nevidim, nerozum, neznam, neumim“ v odpovědi Luny
+- `src/checkup.rs:19-316` – `QUIET` a nálezy prověrky; stav kalendáře z `proton.rs` je na 305-316
+- `src/handoffs.rs:97-166` – rady pro okno a `spoken`, které čte důvody předání nahlas
+- `src/history.rs:23-425`, `src/backup.rs:128-310`, `src/learned.rs:362-390` a `src/memory.rs:76-217` – historie, zálohy a paměť
+- `src/markdown.rs:318-319` – „Kód vidíte v rozhovoru.“
+**Reach:** každý soubor, který v `LEFT` ještě zbývá, i když tu není jmenovaný; `checkup::QUIET` čte `assistant/idle.rs`, důvod předání ukazuje i `Event::AskingClaude` a poznámka v `assistant/decide.rs:996`
 **Not doing:** odpovědi modelů (řídí je `ORDER`), zadání modelů, okno a nastavení
 
 **Steps:**
 - zbylé věty → `say!` → prázdný `LEFT` → celá cesta anglicky
+- anglický záznam → stejné počty a poučení jako z českého
 
-- [ ] **Step 1: Write the failing test** `LEFT` vyprázdnit. K tomu v `src/assistant/tests.rs`:
-  - `whole_talk_is_english`: přes celé `hear` „add a task take out the trash every Monday at eight“ → anglické hlášení i nabídka „Should I also remind you at 8:00?“, po „yes“ anglický výsledek; odinstalace a „yes“ → „For this I need the words “I agree”.“; „undo that“ anglicky.
-  - `errors_are_english_too`: vyčerpaný limit, chybějící místní model, nepřipojená pošta a nenalezený soubor po anglickém povelu anglicky.
-  - `picture_is_remembered_not_read_from_the_answer`: „make it red“ po anglicky ohlášeném obrázku upraví obrázek stejně jako česky.
-  - `every_pair_answers_in_english`: `english_answers` nad celým `mereni/dvojice.tsv` je prázdné, řádky `model` a `pohled` se vynechají.
+- [ ] **Step 1: Write the failing test** `LEFT` vyprázdnit. K tomu:
+  - `src/assistant/tests.rs` `whole_talk_is_english`: přes celé `hear` „add a task take out the trash every Monday at eight“ → anglické hlášení i nabídka „Should I also remind you at 8:00?“, po „yes“ anglický výsledek; odinstalace a „yes“ → „For this I need the words “I agree”.“; „undo that“ anglicky.
+  - `src/assistant/tests.rs` `every_pair_answers_in_english`: `english_answers` nad celým `mereni/dvojice.tsv` je prázdné, řádky `model` a `pohled` se vynechají.
+  - `src/db.rs` a `src/reflection.rs` `english_history_counts_the_same`: „Otevírám Spotify.“ a „Opening Spotify.“ jsou ve `favourite_apps` jedna aplikace s počtem 2; anglické odmítnutí Luny („I don't understand that.“) je nezdar stejně jako české; dřívější odpověď `NOTHING` se v historii nevrátí v žádné řeči.
 - [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib every_reply_has_english` → vypíše zbylé soubory.
-- [ ] **Step 3: Implement** jako v úloze 37. Pravidlo o slovech souhlasu z úlohy 38 má jedinou výjimku: věta, která si slovo „I agree“ výslovně žádá, stejně jako česká. `cut_in` ho od Luny samé nebere.
+- [ ] **Step 3: Implement** podle pravidel překladu v úloze 37 (Step 3).
+  - `favourite_apps` pozná i „Opening “ a jméno vrátí bez předpony, stejnou aplikaci z obou řečí sečte; `reflection.rs` hledá i anglická odmítnutí; `db.rs:399` vyřazuje obě znění `NOTHING`.
+  - Důvod předání Claudovi je v záznamu česky, přeloží se až při vyslovení a ukázání v rozhovoru.
 - [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde, `LEFT` je prázdný.
 - [ ] **Step 5: Commit** „Po anglickém povelu mluví Luna anglicky celá“
 

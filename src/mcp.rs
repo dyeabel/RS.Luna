@@ -359,27 +359,67 @@ fn one_line(text: &str, max: usize) -> String {
     shorten(words.join(" "), max, "…")
 }
 
-/// Údaje pro nástroj jako „klíč: hodnota“.
-fn data(input: &Value) -> Vec<String> {
-    let text = |value: &Value| match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    };
-    match input {
-        Value::Null => Vec::new(),
-        Value::Object(all) => all
-            .iter()
-            .map(|(key, value)| format!("{key}: {}", text(value)))
-            .collect(),
-        other => vec![text(other)],
+/// Údaje pro nástroj po jednom, vnořené pod klíčem „a.b“.
+fn pairs(path: &str, value: &Value, all: &mut Vec<(String, String)>) {
+    match value {
+        Value::Object(map) if path.is_empty() || !map.is_empty() => {
+            for (key, value) in map {
+                let under = match path {
+                    "" => key.clone(),
+                    _ => format!("{path}.{key}"),
+                };
+                pairs(&under, value, all);
+            }
+        }
+        Value::Null if path.is_empty() => {}
+        Value::String(text) => all.push((path.into(), text.clone())),
+        other => all.push((path.into(), other.to_string())),
     }
+}
+
+/// „klíč: hodnota“ do nejvýš `max` znaků. Zkracují se jen nejdelší hodnoty, ať dlouhý text
+/// neschová třeba příjemce, který je až za ním.
+fn data(
+    input: &Value,
+    clean: impl Fn(&str) -> String,
+    between: &str,
+    max: usize,
+    end: &str,
+) -> String {
+    let mut all = Vec::new();
+    pairs("", input, &mut all);
+    for (key, value) in &mut all {
+        if !key.is_empty() {
+            *key = format!("{}: ", one_line(key, LONGEST_NAME));
+        }
+        *value = clean(value);
+    }
+    let taken: usize = all
+        .iter()
+        .map(|(key, _)| key.chars().count() + between.len())
+        .sum();
+    let mut room = max.saturating_sub(taken);
+    // Od nejkratší: co se vejde do rovného dílu, zůstane celé a zbytek připadne delším.
+    let mut values: Vec<&mut String> = all.iter_mut().map(|(_, value)| value).collect();
+    values.sort_by_key(|value| value.chars().count());
+    let mut left = values.len();
+    for value in values {
+        let share = room / left;
+        if value.chars().count() > share {
+            let kept = share.saturating_sub(end.chars().count());
+            *value = shorten(std::mem::take(value), kept, end);
+        }
+        room = room.saturating_sub(value.chars().count());
+        left -= 1;
+    }
+    let all: Vec<String> = all.into_iter().map(|(key, value)| key + &value).collect();
+    shorten(all.join(between), max, end)
 }
 
 /// Všechny údaje, se kterými se nástroj spustí, k otázce.
 pub fn detail(input: &Value) -> Option<String> {
-    let all = data(input).join("\n");
-    let all = all.chars().filter(|&c| c == '\n' || !hidden(c)).collect();
-    Some(shorten(all, SHOWN_DATA, "… (zkráceno)")).filter(|all: &String| !all.is_empty())
+    let clean = |text: &str| text.chars().filter(|&c| c == '\n' || !hidden(c)).collect();
+    Some(data(input, clean, "\n", SHOWN_DATA, "… (zkráceno)")).filter(|all| !all.is_empty())
 }
 
 /// „Nástroj x z programu y.“ Do záznamu nic dalšího nejde.
@@ -407,7 +447,8 @@ pub fn judge(offer: &Offer, input: &Value, mixed: bool) -> (Rule, Scope) {
     if !purpose.is_empty() {
         question += &format!(" Slouží k tomuhle: „{purpose}“.");
     }
-    let data = one_line(&data(input).join(", "), ASKED_DATA);
+    let clean = |text: &str| one_line(text, usize::MAX);
+    let data = data(input, clean, ", ", ASKED_DATA, "…");
     question += &match data.is_empty() {
         true => " Žádné údaje nedostane.".into(),
         false => format!(" Spustí se s údaji: {data}."),
@@ -1236,6 +1277,26 @@ pub(crate) mod tests {
         ));
         assert!(question.ends_with("…“. Žádné údaje nedostane."));
         assert!(question.chars().count() < 350, "{question}");
+    }
+
+    #[test]
+    fn long_value_hides_no_other() {
+        let offer = listed_tool("send_mail", "", json!({}));
+        let text = "a".repeat(5000);
+        for input in [
+            json!({"body": text, "to": "petr@example.com"}),
+            json!({"message": {"body": text, "to": "petr@example.com"}}),
+        ] {
+            let (Rule::Firm(question), _) = judge(&offer, &input, false) else {
+                panic!("čekala se pevná otázka");
+            };
+            assert!(question.contains("to: petr@example.com"), "{question}");
+            assert!(question.chars().count() < 350, "{question}");
+            let shown = detail(&input).unwrap();
+            assert!(shown.contains("to: petr@example.com"), "{shown}");
+            assert!(shown.contains("a… (zkráceno)"), "{shown}");
+            assert!(shown.chars().count() <= 4000, "{shown}");
+        }
     }
 
     fn offer(foreign: &Foreign, tool: &str) -> Offer {

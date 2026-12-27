@@ -1019,9 +1019,9 @@ fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
                 true => wording::split_items(&rest),
                 false => vec![rest],
             };
-            // „Přidej úkoly z té schůzky“ je nejdřív musí vymyslet.
+            // „Udělej mi poznámku z toho textu“ ji nejdřív musí vymyslet.
             let source = |item: &String| item.starts_with("z ") || item.starts_with("ze ");
-            if new.many && items.first().is_some_and(source) {
+            if items.first().is_some_and(source) {
                 return None;
             }
             // „Mléko a chleba, důležité“ platí pro oba.
@@ -3738,6 +3738,9 @@ mod tests {
             "dej mi poznámkový blok doleva",
             "dej mi úkoly na zítra",
             "udělej mi poznámky z toho textu",
+            "udělej mi poznámku z toho textu",
+            "udělej mi úkol z té schůzky",
+            "Udělejte mi úkol ze včerejší schůzky.",
             // „Dej mi připomínky“ chce výpis, prázdná připomínka by se založila sama.
             "dej mi připomínky na pátek",
             "Dejte mi připomínky na zítra v osm.",

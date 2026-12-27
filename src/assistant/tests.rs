@@ -4824,3 +4824,15 @@ async fn routine_for_a_differently_frequent_habit_stays() {
     assert_eq!(s.tools.habits.all()[0].tydne, 7);
     s.end().await;
 }
+
+#[tokio::test]
+async fn converted_habit_keeps_its_frequency() {
+    let s = start("prevod-navyk-za-tyden");
+    add_monday_routine(&s, "přidej návyk běhat dvakrát za týden");
+    s.wait_for(State::Confirm).await;
+    s.say("ano");
+    s.wait_for_text("Převedeno:").await;
+    let habits = s.tools.habits.all();
+    assert_eq!((habits[0].nazev.as_str(), habits[0].tydne), ("běhat", 2));
+    s.end().await;
+}

@@ -300,7 +300,7 @@ impl Tools {
         let words = normalize(text);
         let said = words
             .last()
-            .is_some_and(|w| ["tidne", "denne", "den"].contains(&w.as_str()));
+            .is_some_and(|w| ["tidne", "tiden", "denne", "den"].contains(&w.as_str()));
         let often = match repeat {
             Repeat::Tydne if !said => " jednou týdně",
             Repeat::Pracovni if !said => " pětkrát týdně",

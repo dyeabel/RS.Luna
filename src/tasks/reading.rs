@@ -809,6 +809,8 @@ pub struct Filter {
     pub category: Option<Category>,
     pub priority: Option<Priority>,
     pub due: Option<Due>,
+    /// Jen úkoly na tenhle den od roku 1970.
+    pub day: Option<i64>,
     pub project: Option<String>,
     pub files: bool,
     pub repeating: bool,
@@ -833,7 +835,20 @@ impl Filter {
                 cut -= 1;
             }
         }
-        let joined = normalize(&raw[..cut].join(" "));
+        let mut said = raw[..cut].join(" ");
+        let now = Now::local();
+        // Dnešek má vlastní výběr i s tím, co je po termínu.
+        if let Some((Some(day), rest)) = wording::day_asked(&said, now)
+            && day != today(now)
+        {
+            // „Do pátku“ jsou i dřívější.
+            if rest.iter().any(|w| w == "do") {
+                return None;
+            }
+            filter.day = Some(day);
+            said = rest.join(" ");
+        }
+        let joined = normalize(&said);
         let mut words = joined.iter().map(String::as_str).peekable();
         while let Some(w) = words.next() {
             let next = words.peek().copied().unwrap_or_default();

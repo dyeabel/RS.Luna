@@ -3745,6 +3745,33 @@ async fn listed_reminders_are_forgotten_after_one_sentence() {
 }
 
 #[tokio::test]
+async fn new_conversation_forgets_the_last_list() {
+    use crate::wording::Kind;
+    let s = start("posledni-vypis");
+    add_reminders(&s, &[(1, 10, "zubař")]);
+    let plan = crate::routines::Plan {
+        at: Now::local().stamp() + 7200,
+        repeat: crate::when::Repeat::Denne,
+        sentence: "řekni počasí".into(),
+    };
+    s.tools.routines.add(plan, Now::local()).unwrap();
+    s.say("jaké mám připomínky");
+    s.wait_for_text("Připomínky:").await;
+    assert_eq!(s.tools.listed(None).unwrap().kind, Kind::Reminder);
+    s.say("vypiš mi rutiny");
+    s.wait_for_text("Každý den v").await;
+    let listed = s.tools.listed(Some(Kind::Routine)).unwrap();
+    assert_eq!(listed.ids.len(), 1);
+    s.say("ukaž události");
+    s.wait_for_text("v kalendáři nic nemáte").await;
+    assert_eq!(s.tools.listed(None).unwrap().kind, Kind::Event);
+    s.say("nová konverzace");
+    s.wait_for_text("Začínáme znovu").await;
+    assert_eq!(s.tools.listed(None), None);
+    s.end().await;
+}
+
+#[tokio::test]
 async fn all_reminders_of_one_sentence_are_mentioned() {
     let s = start("dve-pripominky");
     // Claude založí obě během jedné věty.

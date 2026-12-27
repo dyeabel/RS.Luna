@@ -351,12 +351,35 @@ pub struct Found {
 }
 
 /// Slova před názvem, která nic nevybírají.
-fn is_small(word: &str) -> bool {
+pub(crate) fn is_small(word: &str) -> bool {
     const SMALL: &[&str] = &[
         "na", "v", "ve", "s", "se", "o", "za", "k", "z", "ze", "ten", "ta", "to", "tu", "ti",
         "tuhle", "tihle", "moje", "moji", "muj", "me", "jen",
     ];
     is_harmless(word) || SMALL.contains(&word)
+}
+
+/// „Všechny“
+pub(crate) fn is_all(word: &str) -> bool {
+    ["vsechni", "vsechna", "vsechno", "vsech", "vse"].contains(&word)
+}
+
+/// Den, na který se věta ptá, i jako „zítřejší“, a slova, která k němu nepatří. `None`, když
+/// je v ní hodina, odklad nebo opakování.
+pub(crate) fn day_asked(text: &str, now: Now) -> Option<(Option<i64>, Vec<String>)> {
+    // Holý „pátek“ by mohl být jméno.
+    let named = |w: &str| match day_named(&normalize(w).concat()) {
+        Some(day) => format!("v {day}"),
+        None => w.to_string(),
+    };
+    let words: Vec<String> = text.split_whitespace().map(named).collect();
+    let found = when::details(&words.join(" "), now, false);
+    let is_day = match found.found {
+        when::Found::Nothing => true,
+        when::Found::At(at) => at.repeat == Repeat::Jednou && found.day.is_some(),
+        _ => false,
+    };
+    (is_day && !found.timed).then_some((found.day, found.rest))
 }
 
 fn part_named(word: &str) -> Option<Part> {
@@ -417,7 +440,7 @@ impl Selection {
                     i += 1;
                     continue;
                 }
-                if ["vsechni", "vsechna", "vsechno", "vsech", "vse"].contains(&word.as_str()) {
+                if is_all(word) {
                     (said.all, said.many) = (true, true);
                 } else if is_repeating(word) {
                     said.repeating = true;

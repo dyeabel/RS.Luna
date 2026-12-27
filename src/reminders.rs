@@ -14,13 +14,14 @@ use crate::{
     matcher::{normalize, word_similarity},
     undo::Change,
     when::{self, Found, Part, Repeat, When},
+    wording::Entry,
 };
 
 const TABLE: &str = "pripominky";
 const MAX: usize = 100;
 const MAX_LENGTH: usize = 300;
 /// Kolik jich Luna přečte najednou.
-const SPOKEN: usize = 5;
+pub(crate) const SPOKEN: usize = 5;
 /// Později už se připomínka ohlásí jako zmeškaná.
 const LATE: i64 = 3 * 60;
 
@@ -46,7 +47,7 @@ impl Reminder {
         !self.doma && self.at() <= now.stamp()
     }
 
-    fn when(&self, now: Now) -> String {
+    pub(crate) fn when(&self, now: Now) -> String {
         if self.doma {
             homecoming(self.at(), self.opakovat, now)
         } else {
@@ -95,23 +96,33 @@ impl Reminder {
     }
 
     /// „zítra v 8:00 zavolat mámě“
-    fn label(&self, now: Now) -> String {
+    pub(crate) fn label(&self, now: Now) -> String {
         format!("{} {}", self.when(now), self.text)
             .trim_end()
             .into()
     }
 
-    fn is_alarm(&self) -> bool {
+    pub(crate) fn is_alarm(&self) -> bool {
         normalize(&self.text) == ["budicek"]
     }
 
     /// Ozve se v ten den?
     fn falls_on(&self, day: i64) -> bool {
-        let mut at = self.at();
-        while at.div_euclid(DAY) < day && self.opakovat != Repeat::Jednou {
-            at = when::next(at, self.opakovat);
+        falls_on(self.at(), self.opakovat, day)
+    }
+
+    /// Čím se vybírá ze seznamu.
+    pub(crate) fn entry(&self, now: Now) -> Entry {
+        // Která čeká na příchod domů od dřívějška, platí ještě dnes.
+        let at = match self.doma && self.opakovat == Repeat::Jednou {
+            true => self.at().max(now.stamp().div_euclid(DAY) * DAY),
+            false => self.at(),
+        };
+        Entry {
+            name: self.text.clone(),
+            at: Some(at),
+            repeats: Some(self.opakovat),
         }
-        at.div_euclid(DAY) == day
     }
 
     /// Jsou v ní všechna tahle slova?
@@ -125,6 +136,24 @@ impl Reminder {
             })
         })
     }
+}
+
+/// Připadne to na ten den, když to poprvé je v čase `at`?
+pub(crate) fn falls_on(mut at: i64, repeat: Repeat, day: i64) -> bool {
+    while at.div_euclid(DAY) < day && repeat != Repeat::Jednou {
+        at = when::next(at, repeat);
+    }
+    at.div_euclid(DAY) == day
+}
+
+/// „Připomínky: zítra v 8:00 zavolat mámě. A ještě další: 2.“
+pub(crate) fn enumerate(title: &str, mut said: Vec<String>) -> String {
+    let more = match said.len().saturating_sub(SPOKEN) {
+        0 => String::new(),
+        n => format!(" A ještě další: {n}."),
+    };
+    said.truncate(SPOKEN);
+    format!("{title}: {}.{more}", said.join("; "))
 }
 
 /// Slovesa, kterými se připomínka ruší, jak je vrátí [`normalize`].
@@ -544,18 +573,7 @@ impl Reminders {
         if list.is_empty() {
             return "Žádné připomínky nemáte.".into();
         }
-        let items: Vec<_> = list.iter().take(SPOKEN).map(|r| r.label(now)).collect();
-        let more = match list.len().saturating_sub(SPOKEN) {
-            0 => String::new(),
-            n => format!(" A ještě další: {n}."),
-        };
-        format!("Připomínky: {}.{more}", items.join("; "))
-    }
-
-    /// Které z nich [`Self::spoken`] vyjmenuje, ve stejném pořadí.
-    pub fn spoken_ids(&self) -> Vec<String> {
-        let list = self.list.lock().unwrap();
-        list.iter().take(SPOKEN).map(Reminder::id).collect()
+        enumerate("Připomínky", list.iter().map(|r| r.label(now)).collect())
     }
 
     /// Připomínky, které dotaz může myslet: podle [`Reminder::id`], času i slov z textu.

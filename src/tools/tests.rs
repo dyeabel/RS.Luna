@@ -16,7 +16,9 @@ use crate::{
     settings::Settings,
     undo::Spot,
     watch::Download,
+    when::Repeat,
     windows_settings::{Form, Level, Output, allowed},
+    wording,
 };
 use windows::Devices::Radios::RadioAccessStatus;
 
@@ -503,6 +505,184 @@ pub(crate) fn probe(name: &str) -> Arc<Tools> {
         tools.agenda.ask(&ask, now).unwrap();
     }
     Arc::new(tools)
+}
+
+/// Čas zkušebních dat v [`probe`].
+fn probe_now() -> Now {
+    Now::parse("2026-12-27 12:00").unwrap()
+}
+
+#[test]
+fn only_the_asked_reminders_are_read() {
+    let tools = probe("vypis-pripominek");
+    let read = |text: &str| tools.read_reminders(text, probe_now());
+    assert_eq!(
+        read("připomínky na zítra"),
+        "Připomínky: každý den ve 20:00 vzít léky; zítra v 8:00 zavolat mámě; \
+         každé pondělí v 8:00 vynést koš; zítra v 10:00 zubař."
+    );
+    assert_eq!(
+        read("jaké mám dnešní připomínky"),
+        "Připomínky: každý den ve 20:00 vzít léky."
+    );
+    let regular = read("jaké mám pravidelné připomínky");
+    let two = "Připomínky: každý den ve 20:00 vzít léky; každé pondělí v 8:00 vynést koš.";
+    assert!(regular.starts_with(two), "{regular}");
+    assert_eq!(
+        read("jaké mám pravidelné připomínky na pátek"),
+        "Připomínky: každý den ve 20:00 vzít léky."
+    );
+    // „Zruš tu druhou“ platí pro to, co opravdu zaznělo.
+    read("připomínky na zítra");
+    assert_eq!(tools.mentioned_reminders().len(), 4);
+
+    tools.reminders.cancel("léky", probe_now()).unwrap();
+    assert_eq!(
+        read("připomínky na pátek"),
+        "Na pátek žádnou připomínku nemáte."
+    );
+    assert_eq!(read("budíky na zítra"), "Na zítra žádný budík nemáte.");
+    assert_eq!(read("budíky"), "Žádné budíky nemáte.");
+    let seven = at_day("2026-12-28 07:00");
+    let add = |text| {
+        let repeat = Repeat::Pracovni;
+        tools.reminders.add(seven, text, repeat, false, probe_now())
+    };
+    add("budíček").unwrap();
+    assert_eq!(
+        read("budíky na zítra"),
+        "Budíky: každý pracovní den v 7:00."
+    );
+}
+
+fn at_day(text: &str) -> i64 {
+    Now::parse(text).unwrap().stamp()
+}
+
+/// Připomínka na příchod domů čeká od včerejška, dnes tedy ještě platí.
+#[test]
+fn homecoming_reminder_belongs_to_today() {
+    let (tools, _) = fake_tools("vypis-domu");
+    let earlier = Now::parse("2026-12-26 12:00").unwrap();
+    let at = earlier.stamp();
+    let add = |text| tools.reminders.add(at, text, Repeat::Jednou, true, earlier);
+    add("vynést koš").unwrap();
+    let read = |text: &str| tools.read_reminders(text, probe_now());
+    assert_eq!(
+        read("připomínky na dnes"),
+        "Připomínky: až přijdete domů vynést koš."
+    );
+    assert!(read("připomínky na zítra").contains("žádnou"));
+}
+
+#[test]
+fn other_kinds_are_not_hidden() {
+    let tools = probe("krome-toho");
+    let read = || tools.run(&Action::SpeakReminders).unwrap();
+    let said = read();
+    let end = " Kromě toho máte 1 opakovaný úkol a 2 rutiny.";
+    assert!(said.ends_with(end), "{said}");
+    tools.routines.cancel_all().unwrap();
+    let task = "vynést koš každé pondělí";
+    tools.tasks.add_at(task, probe_now()).unwrap();
+    assert!(read().ends_with(" Kromě toho máte 2 opakované úkoly."));
+
+    let (tools, _) = fake_tools("nic-krome");
+    assert_eq!(tools.besides(probe_now()), None);
+    let said = tools.run(&Action::SpeakReminders).unwrap();
+    assert_eq!(said, "Žádné připomínky nemáte.");
+}
+
+#[test]
+fn last_list_is_remembered() {
+    let tools = probe("posledni-vypis");
+    let new = crate::projects::Ask::New("Zahrada".into());
+    tools.run(&Action::Project(new)).unwrap();
+    for note in ["jedna", "dva", "tři", "čtyři"] {
+        tools.run(&Action::Note(note.into())).unwrap();
+    }
+    for i in 0..7 {
+        tools.tasks.add_at(&format!("věc{i}"), probe_now()).unwrap();
+    }
+    for (seconds, label) in [(900, "vajíčka"), (600, "čaj")] {
+        let label = label.into();
+        tools.run(&Action::Timer { seconds, label }).unwrap();
+    }
+    assert_eq!(tools.listed(None), None);
+    for (action, kind, count) in [
+        (Action::SpeakReminders, wording::Kind::Reminder, 4),
+        (Action::SpeakTasks, wording::Kind::Task, 6),
+        (
+            Action::ListTasks("pravidelné úkoly".into()),
+            wording::Kind::Task,
+            1,
+        ),
+        (
+            Action::Habit(crate::habits::Ask::List),
+            wording::Kind::Habit,
+            2,
+        ),
+        (
+            Action::Project(crate::projects::Ask::List),
+            wording::Kind::Project,
+            1,
+        ),
+        (Action::SpeakNotes, wording::Kind::Note, 3),
+        (Action::TimerStatus, wording::Kind::Timer, 2),
+        (Action::SpeakWatches, wording::Kind::Watch, 0),
+    ] {
+        let said = tools.run(&action).unwrap();
+        let listed = tools.listed(None).unwrap();
+        assert_eq!((listed.kind, listed.ids.len()), (kind, count), "{said}");
+        let all = tools.items(kind, Now::local());
+        let name = |id: &String| all.iter().find(|i| i.id == *id).unwrap().entry.name.clone();
+        let places: Vec<usize> = listed
+            .ids
+            .iter()
+            .map(|id| said.find(&name(id)).expect(&said))
+            .collect();
+        assert!(places.is_sorted(), "{said}");
+    }
+    assert_eq!(tools.listed(Some(wording::Kind::Task)), None);
+    assert!(tools.listed(Some(wording::Kind::Watch)).is_some());
+    tools.forget_listed();
+    assert_eq!(tools.listed(None), None);
+}
+
+#[test]
+fn items_say_when_they_are() {
+    let tools = probe("polozky");
+    let names = |kind| {
+        let items = tools.items(kind, probe_now()).into_iter();
+        items
+            .map(|i| {
+                (
+                    i.entry.name,
+                    i.entry.repeats.is_some_and(|r| r != Repeat::Jednou),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let one = |name: &str, repeats| (name.to_string(), repeats);
+    assert_eq!(
+        names(wording::Kind::Task),
+        [
+            one("zalít kytky", true),
+            one("zavolat účetní", false),
+            one("koupit mléko", false)
+        ]
+    );
+    assert_eq!(
+        names(wording::Kind::Event),
+        [
+            one("Porada", false),
+            one("Zubař", false),
+            one("Schůzka s Petrem", false)
+        ]
+    );
+    let routine = &tools.items(wording::Kind::Routine, probe_now())[0];
+    assert_eq!(routine.said, "každý den v 9:00: řekni počasí");
+    assert_eq!(routine.id, "2026-12-28 09:00:00 řekni počasí Denne");
 }
 
 #[test]

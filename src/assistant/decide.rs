@@ -59,6 +59,7 @@ pub(super) fn by_rules(full: &str, tools: &Tools) -> Option<Local> {
                 | Local::AskWhen { .. }
                 | Local::Offer { .. }
                 | Local::Private { .. }
+                | Local::Events { .. }
         )
     })
 }
@@ -419,7 +420,7 @@ fn with_undone(mut done: Vec<Event>, parts: &[String], tools: &Tools) -> Vec<Eve
         .collect();
     if !undone.is_empty() {
         for event in &mut done {
-            if let Event::Local(Local::Private { said, .. }) = event {
+            if let Event::Local(Local::Private { said, .. } | Local::Events { said, .. }) = event {
                 *said = format!("{said} Neudělala jsem: {}.", undone.join("; "));
             }
         }

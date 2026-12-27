@@ -214,12 +214,16 @@ impl Watches {
         std::mem::take(&mut self.done.lock().unwrap())
     }
 
-    pub fn spoken(&self) -> String {
+    pub fn names(&self) -> Vec<String> {
         let list = self.list.lock().unwrap();
-        if list.is_empty() {
+        list.iter().map(|w| w.what.name()).collect()
+    }
+
+    pub fn spoken(&self) -> String {
+        let names = self.names();
+        if names.is_empty() {
             return "Nic nehlídám.".into();
         }
-        let names: Vec<_> = list.iter().map(|w| w.what.name()).collect();
         format!("Hlídám {}.", names.join(", "))
     }
 

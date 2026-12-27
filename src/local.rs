@@ -17,8 +17,8 @@ use crate::{
     routines,
     settings::Style,
     tools::{
-        Action, MediaKey, Offer, PageKey, Place, Power, Resolved, Screen, Tabs, Target, Tools,
-        Topic, Volume, Which,
+        Action, Item, Listing, MediaKey, Offer, PageKey, Place, Power, Resolved, Screen, Tabs,
+        Target, Tools, Topic, Volume, Which,
     },
     watch, when,
     wording::{self, Kind},
@@ -32,6 +32,12 @@ pub enum Local {
     Private {
         said: String,
         note: String,
+    },
+    /// Přečtené události. Nakládá se s nimi jako s [`Local::Private`] a zapamatuje se jejich
+    /// pořadí.
+    Events {
+        said: String,
+        items: Vec<Item>,
     },
     Do(Action),
     /// Víc akcí za sebou. Svolení se dává ke všem najednou.
@@ -643,15 +649,11 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Do(Action::BackUp));
     }
-    if any(&[
-        "jaké mám připomínky",
-        "přečti připomínky",
-        "přečti mi připomínky",
-        "připomínky",
-        "co mám v plánu",
-        "co mám naplánováno",
-    ]) {
+    if any(&["co mám v plánu", "co mám naplánováno"]) {
         return Some(Local::Do(Action::SpeakReminders));
+    }
+    if let Some(local) = listing(text, tools, Now::local()) {
+        return Some(local);
     }
     if any(&[
         "vypni počítač",
@@ -822,9 +824,6 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     {
         return Some(local);
     }
-    if any(&["přečti poznámky", "přečti mi poznámky", "jaké mám poznámky"]) {
-        return Some(Local::Do(Action::SpeakNotes));
-    }
     if let Some(said) = clock_later(text, Now::local()) {
         return Some(Local::Say(said));
     }
@@ -881,6 +880,32 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         .or_else(|| open_app(text, &named))
         .or_else(|| close_app(text, &named, tools))
         .or_else(|| files::find(text).map(Local::Do))
+}
+
+/// Výpis čehokoli, co Luna eviduje: „ukaž připomínky“, „seznam úkolů na zítra“.
+fn listing(text: &str, tools: &Tools, now: Now) -> Option<Local> {
+    let asked = Listing::read(text, now)?;
+    let is_bare = asked.day.is_none() && !asked.repeating;
+    let sentence = text.trim().trim_end_matches(['.', '!', '?']).to_string();
+    Some(match asked.kind {
+        Kind::Event => return agenda::list(&asked, text, tools, now),
+        Kind::Reminder if is_bare => Local::Do(Action::SpeakReminders),
+        Kind::Alarm if is_bare => Local::Do(Action::ListReminders("budíky".into())),
+        Kind::Reminder | Kind::Alarm => Local::Do(Action::ListReminders(sentence)),
+        Kind::Task if is_bare => Local::Do(Action::SpeakTasks),
+        Kind::Task => {
+            crate::tasks::Filter::read(&sentence)?;
+            Local::Do(Action::ListTasks(sentence))
+        }
+        // Návyky a rutiny jsou pravidelné všechny.
+        Kind::Habit if asked.day.is_none() => Local::Do(Action::Habit(crate::habits::Ask::List)),
+        Kind::Routine if asked.day.is_none() => Local::Routine(routines::Request::Speak),
+        Kind::Project if is_bare => Local::Do(Action::Project(crate::projects::Ask::List)),
+        Kind::Note if is_bare => Local::Do(Action::SpeakNotes),
+        Kind::Timer if is_bare => Local::Do(Action::TimerStatus),
+        Kind::Watch if is_bare => Local::Do(Action::SpeakWatches),
+        _ => return None,
+    })
 }
 
 /// Co udělat s žádostí o připomenutí.
@@ -4146,5 +4171,156 @@ mod tests {
             );
             assert_eq!(find(said, &tools), wanted, "{said}");
         }
+    }
+
+    /// Věty, kterými se dá říct o výpis.
+    fn asking(many: &str, genitive: &str) -> [String; 8] {
+        [
+            format!("vypiš mi {many}"),
+            format!("ukaž {many}"),
+            format!("Řekni mi {many}."),
+            format!("přečti všechny {many}"),
+            format!("seznam {genitive}"),
+            format!("vypiš mi seznam {genitive}"),
+            format!("Jaké mám {many}?"),
+            format!("jaké jsou moje {many}"),
+        ]
+    }
+
+    #[test]
+    fn every_kind_is_listed_the_same() {
+        let tools = crate::tools::tests::probe("vypis-druhu");
+        let on = |action| Some(Local::Do(action));
+        for (many, genitive, wanted) in [
+            ("připomínky", "připomínek", on(Action::SpeakReminders)),
+            ("úkoly", "úkolů", on(Action::SpeakTasks)),
+            (
+                "návyky",
+                "návyků",
+                on(Action::Habit(crate::habits::Ask::List)),
+            ),
+            (
+                "projekty",
+                "projektů",
+                on(Action::Project(crate::projects::Ask::List)),
+            ),
+            ("poznámky", "poznámek", on(Action::SpeakNotes)),
+            (
+                "rutiny",
+                "rutin",
+                Some(Local::Routine(routines::Request::Speak)),
+            ),
+            ("časovače", "časovačů", on(Action::TimerStatus)),
+            (
+                "budíky",
+                "budíků",
+                on(Action::ListReminders("budíky".into())),
+            ),
+        ] {
+            for text in asking(many, genitive) {
+                assert_eq!(find(&text, &tools), wanted, "{text}");
+            }
+        }
+        for (many, genitive) in [("události", "událostí"), ("schůzky", "schůzek")] {
+            for text in asking(many, genitive) {
+                let found = find(&text, &tools);
+                assert!(
+                    matches!(found, Some(Local::Events { .. })),
+                    "{text}: {found:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn day_and_repeat_are_kept() {
+        let tools = crate::tools::tests::probe("vypis-dne");
+        for text in [
+            "jaké mám dnes připomínky",
+            "připomínky na zítra",
+            "ukaž páteční připomínky",
+            "jaké mám pravidelné připomínky",
+            "vypiš mi budíky na zítra",
+        ] {
+            let wanted = Some(Local::Do(Action::ListReminders(text.into())));
+            assert_eq!(find(text, &tools), wanted, "{text}");
+        }
+        for text in ["jaké mám pravidelné úkoly", "vypiš mi úkoly na zítra"] {
+            let wanted = Some(Local::Do(Action::ListTasks(text.into())));
+            assert_eq!(find(text, &tools), wanted, "{text}");
+        }
+        let said = |text: &str| match find(text, &tools) {
+            Some(Local::Events { said, .. }) => said,
+            other => panic!("{text}: {other:?}"),
+        };
+        assert_eq!(
+            said("jaké mám pravidelné schůzky"),
+            "Pravidelné schůzky nemáte."
+        );
+        // Delší dobu než den čte kalendář.
+        for text in [
+            "jaké mám schůzky tento týden",
+            "vypiš mi schůzky na tento týden",
+        ] {
+            let found = find(text, &tools);
+            assert!(
+                matches!(found, Some(Local::Events { .. })),
+                "{text}: {found:?}"
+            );
+        }
+        for text in ["Seznam Zprávy: hlavní události", "v poznámkách", "poznám"] {
+            assert_eq!(find(text, &tools), None, "{text}");
+        }
+        // Co výpis není, zůstane, čím bylo.
+        for text in [
+            "řekni mi připomínky v osm",
+            "vypiš mi připomínky a počasí",
+            "ukaž připomínky a úkoly",
+            "každý den v osm mi řekni připomínky",
+            "nečti připomínky",
+            "to jsou moje připomínky",
+            "k připomínkám",
+            "v připomínkách",
+        ] {
+            let found = find(text, &tools);
+            assert!(
+                !matches!(
+                    found,
+                    Some(Local::Do(Action::SpeakReminders | Action::ListReminders(_)))
+                ),
+                "{text}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeating_events_are_listed() {
+        let tools = crate::tools::tests::probe("pravidelne-udalosti");
+        let start = (Now::local().stamp().div_euclid(86400) + 2) * 86400 + 9 * 3600;
+        let event = crate::ics::Event {
+            nazev: "Angličtina".into(),
+            zacatek: start,
+            konec: start + 3600,
+            opakovat: Some(crate::ics::Rule {
+                jak: crate::ics::Freq::Tydne,
+                kazdych: 1,
+                krat: None,
+                do_kdy: None,
+                dny: Vec::new(),
+                dny_mesice: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        let ask = crate::agenda::Ask::Add(event);
+        tools.agenda.ask(&ask, Now::local()).unwrap();
+        let listed = |text: &str| match find(text, &tools) {
+            Some(Local::Events { said, items }) => (said, items),
+            other => panic!("{text}: {other:?}"),
+        };
+        let (said, items) = listed("jaké mám pravidelné události");
+        assert_eq!(said, "Pravidelné události: pozítří v 9:00 Angličtina.");
+        assert_eq!(items.len(), 1);
+        let (said, _) = listed("jaké mám zítra pravidelné události");
+        assert_eq!(said, "Na zítra žádnou pravidelnou událost nemáte.");
     }
 }

@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     agenda::{Ask, Timing, day_words, timing},
     clock::DAY,
+    tools::nothing_on,
 };
 
 /// Slova, kterými lidé události říkají. Úkol ani připomínka to nejsou.
@@ -182,7 +183,43 @@ fn days(text: &str, now: Now) -> (i64, i64) {
 /// Přečte kalendář pro dny z věty, i když ji poznal až model.
 pub fn read_days(text: &str, tools: &Tools, now: Now) -> Option<Local> {
     let (from, to) = days(text, now);
+    Some(read_range(from, to, tools, now))
+}
+
+/// Výpis událostí jednoho dne nebo jen těch opakovaných.
+pub(super) fn list(asked: &Listing, text: &str, tools: &Tools, now: Now) -> Option<Local> {
+    if !asked.repeating {
+        return match asked.day {
+            Some(day) => Some(read_range(day, day, tools, now)),
+            None => read_days(text, tools, now),
+        };
+    }
+    let mut items = match asked.day {
+        Some(day) => tools.events(day, day, now),
+        None => tools.items(Kind::Event, now),
+    };
+    items.retain(|item| item.entry.repeats.is_some());
+    let (many, one) = match plain(text).iter().any(|w| w.starts_with("schuz")) {
+        true => ("schůzky", "schůzku"),
+        false => ("události", "událost"),
+    };
+    let said = match asked.day {
+        _ if !items.is_empty() => {
+            let said = items.iter().map(|i| i.said.clone()).collect();
+            reminders::enumerate(&format!("Pravidelné {many}"), said)
+        }
+        Some(day) => nothing_on(day, &format!("žádnou pravidelnou {one}"), now),
+        None => format!("Pravidelné {many} nemáte."),
+    };
+    items.truncate(reminders::SPOKEN);
+    Some(Local::Events { said, items })
+}
+
+fn read_range(from: i64, to: i64, tools: &Tools, now: Now) -> Local {
     let mut said = tools.agenda.spoken(from, to, now);
+    let mut items = tools.events(from, to, now);
+    // Víc jich `Agenda::spoken` nevyjmenuje.
+    items.truncate(12);
     let reminders = tools.reminders.on(from, to);
     let reminders: Vec<String> = reminders
         .into_iter()
@@ -199,7 +236,7 @@ pub fn read_days(text: &str, tools: &Tools, now: Now) -> Option<Local> {
     if !reminders.is_empty() {
         said += &format!(" Připomínky: {}.", reminders.join("; "));
     }
-    read(said)
+    Local::Events { said, items }
 }
 
 /// Ptá se věta na jiný den než dnešek a ne přímo na připomínky?
@@ -337,14 +374,14 @@ pub(super) fn agenda(text: &str, tools: &Tools, now: Now) -> Option<Local> {
         return read(format!("V kalendáři „{}“ nevidím.", tidy(&name)));
     }
     let asks = [
-        "co", "jake", "jaki", "jaka", "mam", "mame", "precti", "ukaz", "kolik", "je",
+        "co", "jake", "jaki", "jaka", "mam", "mame", "precti", "ukaz", "kolik", "je", "vipis",
     ]
     .contains(&first);
+    let is_order = ["precti", "ukaz", "vipis"].contains(&first);
     let plans = said(&["v planu", "na programu", "za program"]);
     let other = is_about_other_day(text, now);
     // Dnešek má vlastní přehled i s počasím a úkoly.
-    if asks
-        && (calendar || event && (said(&["mam", "mame"]) || ["precti", "ukaz"].contains(&first)))
+    if asks && (calendar || event && (said(&["mam", "mame"]) || is_order))
         || first == "co" && other && (plans || said(&["me ceka", "nas ceka"]))
     {
         return read_days(text, tools, now);
@@ -361,7 +398,7 @@ mod tests {
     fn said(text: &str, tools: &Tools) -> String {
         match agenda(text, tools, now()) {
             None => "nic".into(),
-            Some(Local::Private { said, .. }) => said,
+            Some(Local::Private { said, .. } | Local::Events { said, .. }) => said,
             Some(Local::AskWhen { question, sentence }) => format!("{question} [{sentence}]"),
             Some(Local::Do(Action::Calendar(ask))) => match ask {
                 Ask::Add(e) => format!(
@@ -474,7 +511,7 @@ mod tests {
         add(1, "zubař", Repeat::Jednou);
         add(2, "léky", Repeat::Denne);
         let said = |text: &str| match read_days(text, &tools, now()).unwrap() {
-            Local::Private { said, .. } => said,
+            Local::Events { said, .. } => said,
             other => panic!("{other:?}"),
         };
         let tomorrow = said("co mám zítra");

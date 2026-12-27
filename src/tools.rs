@@ -2,6 +2,9 @@
 
 mod calls;
 mod filing;
+mod items;
+pub use items::{Item, Listed};
+pub(crate) use items::{Listing, nothing_on};
 mod look;
 pub use look::{After, NUMBERS_FOR};
 mod perform;
@@ -486,6 +489,8 @@ pub enum Action {
         home: bool,
     },
     SpeakReminders,
+    /// Připomínky nebo budíky podle věty s dnem nebo opakováním: „připomínky na zítra“.
+    ListReminders(String),
     CancelReminder(String),
     CancelReminders,
     Power(Power),
@@ -658,6 +663,7 @@ impl Action {
                 | Self::Computer(_)
                 | Self::SpeakNotes
                 | Self::SpeakReminders
+                | Self::ListReminders(_)
                 | Self::SpeakTasks
                 | Self::ListTasks(_)
                 | Self::Habit(crate::habits::Ask::List)
@@ -751,6 +757,8 @@ pub struct Tools {
     power: Mutex<Option<(Instant, Power)>>,
     last_app: Mutex<Option<(String, Instant)>>,
     pub mentioned: Mutex<Option<Mentioned>>,
+    /// Poslední výpis, kvůli „smaž druhý“.
+    listed: Mutex<Option<Listed>>,
     /// Nabídka k akci, kterou právě provedl místní povel. Vyzvedne ji `Assistant::report`.
     pub offer: Mutex<Option<Offer>>,
     /// Aplikace, které v poslední větě našel jen zvuk nebo model: plný název a jak zazněl.
@@ -814,6 +822,7 @@ impl Tools {
             power: Mutex::default(),
             last_app: Mutex::default(),
             mentioned: Mutex::default(),
+            listed: Mutex::default(),
             offer: Mutex::default(),
             guesses: Mutex::default(),
             touches: AtomicU64::default(),

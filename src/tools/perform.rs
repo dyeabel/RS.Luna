@@ -8,12 +8,15 @@ use crate::{
     reminders::Reminder,
     tasks::{Every, Filter, Hit, Unit},
     windows_settings::{self, Form, Level},
+    wording::Kind,
 };
 
 /// Tmavší obrazovka by nešla přečíst.
 const DARKEST: u8 = 10;
 /// O kolik procent se jas změní na „zesvětli“ a „ztmav“.
 const BRIGHTER: u8 = 10;
+/// Kolik úkolů a projektů jejich výpis vyjmenuje.
+const SPOKEN: usize = 6;
 
 impl Tools {
     /// Co se hledaného týká podle smyslu. Bez modelu na hledání nic.
@@ -167,6 +170,12 @@ impl Tools {
             yes: vec![remind],
             unfinished: None,
         });
+    }
+
+    /// Zapamatuje si výpis, ze kterého zazní prvních `count` položek.
+    fn note_first(&self, kind: Kind, count: usize) {
+        let all = self.items(kind, Now::local());
+        self.note_listed(kind, &all[..all.len().min(count)]);
     }
 
     pub(super) fn today(&self, now: Now) -> String {
@@ -704,13 +713,20 @@ impl Tools {
             }
             Action::Timer { seconds, label } => self.timers.set(*seconds, label)?,
             Action::CancelTimers => self.timers.cancel(),
-            Action::TimerStatus => self.timers.remaining(),
+            Action::TimerStatus => {
+                self.note_first(Kind::Timer, usize::MAX);
+                self.timers.remaining()
+            }
             Action::Stopwatch(ask) => self.stopwatch.ask(*ask, crate::clock::utc())?,
             Action::Note(text) => {
                 self.notes.add(text)?;
                 format!("Poznamenáno: {}.", text.trim_end_matches('.'))
             }
-            Action::SpeakNotes => self.notes.spoken()?,
+            Action::SpeakNotes => {
+                let all = self.items(Kind::Note, Now::local());
+                self.note_listed(Kind::Note, &all[all.len().saturating_sub(3)..]);
+                self.notes.spoken()?
+            }
             Action::Remind {
                 at,
                 text,
@@ -729,12 +745,17 @@ impl Tools {
                 answer
             }
             Action::TaskDone(text) => self.tasks.done(text)?,
-            Action::SpeakTasks => self.tasks.spoken(),
+            Action::SpeakTasks => {
+                self.note_first(Kind::Task, SPOKEN);
+                self.tasks.spoken()
+            }
             Action::ListTasks(words) => {
                 let filter = Filter::read(words).unwrap_or_else(|| Filter {
                     words: words.clone(),
                     ..Filter::default()
                 });
+                let all = self.tasks_only(&filter, Now::local());
+                self.note_listed(Kind::Task, &all[..all.len().min(SPOKEN)]);
                 self.tasks.spoken_only(&filter, Now::local())
             }
             Action::EditTask { task, change } => {
@@ -746,7 +767,12 @@ impl Tools {
                 let path = self.device.find_file(file)?;
                 self.tasks.attach(task, &path)?
             }
-            Action::Habit(ask) => self.habits.ask(ask, Now::local())?,
+            Action::Habit(ask) => {
+                if *ask == crate::habits::Ask::List {
+                    self.note_first(Kind::Habit, usize::MAX);
+                }
+                self.habits.ask(ask, Now::local())?
+            }
             Action::Calendar(crate::agenda::Ask::Export) => {
                 let Some(file) = self.agenda.file(crate::clock::utc()) else {
                     return Ok("Vlastní události v kalendáři žádné nemáte.".into());
@@ -759,6 +785,9 @@ impl Tools {
             }
             Action::Calendar(ask) => self.agenda.ask(ask, Now::local())?,
             Action::Project(ask) => {
+                if *ask == crate::projects::Ask::List {
+                    self.note_first(Kind::Project, SPOKEN);
+                }
                 self.projects
                     .ask(ask, &self.tasks, &self.tracking, Now::local())?
             }
@@ -843,12 +872,13 @@ impl Tools {
                 let hidden = self.db.is_anonymous();
                 self.watches.start(&object, self.device.as_ref(), hidden)?
             }
-            Action::SpeakWatches => self.watches.spoken(),
-            Action::CancelWatches => self.watches.cancel(),
-            Action::SpeakReminders => {
-                self.mention(self.reminders.spoken_ids());
-                self.reminders.spoken(Now::local())
+            Action::SpeakWatches => {
+                self.note_first(Kind::Watch, usize::MAX);
+                self.watches.spoken()
             }
+            Action::CancelWatches => self.watches.cancel(),
+            Action::SpeakReminders => self.read_reminders("", Now::local()),
+            Action::ListReminders(words) => self.read_reminders(words, Now::local()),
             // „Je jich víc“ není porucha, uživatel to má slyšet.
             Action::CancelReminder(text) => self
                 .reminders

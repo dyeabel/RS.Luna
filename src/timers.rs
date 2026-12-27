@@ -13,15 +13,32 @@ const LONGEST: u32 = 24 * 3600;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Timer {
     /// Místní čas v sekundách, viz [`Now::stamp`].
-    ends: i64,
-    seconds: u32,
-    label: String,
+    pub(crate) ends: i64,
+    pub(crate) seconds: u32,
+    pub(crate) label: String,
     /// Z anonymního režimu, takže jen v paměti.
     #[serde(skip)]
     anonymous: bool,
 }
 
 impl Timer {
+    /// „vajíčka“, bez názvu „10 minut“
+    pub(crate) fn name(&self) -> String {
+        match self.label.trim_end_matches(['.', '!', '?']) {
+            "" => spoken(self.seconds),
+            label => label.into(),
+        }
+    }
+
+    /// „vajíčka, zbývá 5 minut“
+    pub(crate) fn said(&self, now: Now) -> String {
+        format!("{}, zbývá {}", self.name(), spoken(self.left(now)))
+    }
+
+    fn left(&self, now: Now) -> u32 {
+        (self.ends - now.stamp()).max(0) as u32
+    }
+
     fn announced(&self, late: bool) -> String {
         let what = match self.label.trim_end_matches(['.', '!', '?']) {
             "" => String::new(),
@@ -129,12 +146,13 @@ impl Timers {
     }
 
     pub fn remaining(&self) -> String {
-        let timers = self.list.lock().unwrap();
-        match timers.iter().map(|t| t.ends).min() {
-            None => "Žádný časovač neběží.".into(),
-            Some(ends) => {
-                let left = (ends - Now::local().stamp()).max(0) as u32;
-                format!("Do konce časovače zbývá {}.", spoken(left))
+        let (timers, now) = (self.list.lock().unwrap(), Now::local());
+        match &timers[..] {
+            [] => "Žádný časovač neběží.".into(),
+            [one] => format!("Do konce časovače zbývá {}.", spoken(one.left(now))),
+            all => {
+                let all: Vec<_> = all.iter().map(|t| t.said(now)).collect();
+                format!("Časovače: {}.", all.join("; "))
             }
         }
     }

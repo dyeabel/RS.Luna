@@ -417,6 +417,7 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::TimerStatus
         | Action::Stopwatch(_)
         | Action::SpeakReminders
+        | Action::ListReminders(_)
         | Action::SpeakTasks
         | Action::ListTasks(_)
         | Action::Habit(habits::Ask::List)

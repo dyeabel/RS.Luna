@@ -31,14 +31,20 @@ const LATE: i64 = 30 * 60;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Routine {
     /// Kdy je na řadě, „2026-12-24 08:00:00“, místní čas
-    kdy: String,
-    veta: String,
-    opakovat: Repeat,
+    pub(crate) kdy: String,
+    pub(crate) veta: String,
+    pub(crate) opakovat: Repeat,
 }
 
 impl Routine {
-    fn at(&self) -> i64 {
+    pub(crate) fn at(&self) -> i64 {
         Now::parse(&self.kdy).map_or(0, Now::stamp)
+    }
+
+    /// „každý den v 8:00: řekni počasí“
+    pub(crate) fn said(&self, now: Now) -> String {
+        let when = when::describe(self.at(), self.opakovat, now);
+        format!("{when}: {}", self.veta)
     }
 }
 
@@ -126,10 +132,7 @@ impl Routines {
         }
         let lines: Vec<String> = list
             .iter()
-            .map(|r| {
-                let when = when::describe(r.at(), r.opakovat, now);
-                format!("{}: {}.", capital(&when), r.veta)
-            })
+            .map(|r| format!("{}.", capital(&r.said(now))))
             .collect();
         lines.join("\n")
     }

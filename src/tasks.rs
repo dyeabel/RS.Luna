@@ -99,7 +99,7 @@ impl Task {
         }
     }
 
-    fn spoken(&self, today: i64) -> String {
+    pub(crate) fn spoken(&self, today: i64) -> String {
         let mut out = self.title();
         if self.priorita == Priority::Vysoka {
             out += ", důležité";
@@ -130,8 +130,17 @@ impl Task {
             Some(Due::Late) => self.is_late(today),
             Some(Due::Never) => self.termin.is_none(),
         };
+        // Opakovaný úkol patří i do dnů po svém termínu.
+        let is_on = |day: i64| {
+            self.termin.is_some_and(|due| {
+                let first = self.poprve.unwrap_or(due);
+                let again = |every: Every| due < day && every.next(first, day - 1) == day;
+                due == day || self.opakovani.is_some_and(again)
+            })
+        };
         let words = normalize(&filter.words);
-        due && filter.category.is_none_or(|c| c == self.kategorie)
+        due && filter.day.is_none_or(is_on)
+            && filter.category.is_none_or(|c| c == self.kategorie)
             && filter.priority.is_none_or(|p| p == self.priorita)
             && filter.project.as_ref().is_none_or(|p| self.is_in(p))
             && (!filter.files || !self.prilohy.is_empty())
@@ -785,5 +794,30 @@ mod tests {
             );
         }
         assert_eq!(read("uvařit večer polévku zítra", now()).hour, None);
+    }
+
+    #[test]
+    fn tasks_of_one_day_are_listed() {
+        let (tools, _) = crate::tools::tests::fake_tools("ukoly-dne");
+        let now = Now::local();
+        let add = |text: &str| tools.tasks.add_at(text, now).unwrap();
+        add("zalít kytky každý den");
+        add("umýt auto zítra");
+        add("poslat balík dnes");
+        let titles = |text: &str| {
+            let filter = Filter::read(text).unwrap();
+            let list = tools.tasks.filtered(&filter, now).into_iter();
+            list.map(|t| t.title()).collect::<Vec<_>>()
+        };
+        for text in ["jaké mám úkoly na zítra", "vypiš mi zítřejší úkoly"] {
+            let found = titles(text);
+            assert!(found.contains(&"umýt auto".into()), "{text}: {found:?}");
+            // Denní úkol do dne patří.
+            assert!(found.contains(&"zalít kytky".into()), "{text}: {found:?}");
+            assert_eq!(found.len(), 2, "{text}: {found:?}");
+        }
+        assert!(titles("úkoly na dnes").contains(&"poslat balík".into()));
+        // „Do pátku“ jsou i dřívější, to výběr podle dne neumí.
+        assert_eq!(Filter::read("úkoly do pátku"), None);
     }
 }

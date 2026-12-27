@@ -543,7 +543,11 @@ impl Assistant {
                     routines::Request::Add(plan) => routines.add(plan, now),
                     routines::Request::Cancel(which) => routines.cancel(&which, now),
                     routines::Request::CancelAll => routines.cancel_all(),
-                    routines::Request::Speak => Ok(routines.spoken(now)),
+                    routines::Request::Speak => {
+                        let kind = crate::wording::Kind::Routine;
+                        self.tools.note_listed(kind, &self.tools.items(kind, now));
+                        Ok(routines.spoken(now))
+                    }
                 };
                 if let Some(change) = Change::between(&before, &routines.all()) {
                     self.tools.undo.begin();
@@ -574,6 +578,12 @@ impl Assistant {
                 self.finish(&spent);
             }
             Local::Say(answer) => self.finish(&answer),
+            Local::Events { said, items } => {
+                self.tools.note_listed(crate::wording::Kind::Event, &items);
+                let note = "(přečetla jsem kalendář)".to_string();
+                self.tools.db.record("Luna", &note);
+                self.announce_as(&said, note);
+            }
             Local::Private { said, note } => {
                 self.tools.db.record("Luna", &note);
                 self.announce_as(&said, note);

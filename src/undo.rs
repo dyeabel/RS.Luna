@@ -275,6 +275,7 @@ pub fn never(action: &Action) -> Option<&'static str> {
         | A::Morning
         | A::SpeakWatches
         | A::SpeakReminders
+        | A::ListReminders(_)
         | A::ReadTerminal
         | A::SearchLog { .. }
         | A::SearchMemory(_)

@@ -680,7 +680,10 @@ impl Tools {
             .find(|kind| matches!(kind, Kind::Task | Kind::Habit));
         // Celý název má přednost, ať je v něm „a“ nebo pořadí.
         let whole = without_kind(text);
-        let (all, hit) = self.named_like(explicit.unwrap_or(own), whole, now);
+        let target = explicit.unwrap_or(own);
+        // Slovo „úkol“ do jména nepatří, i když se jméno teprve dohledá.
+        let without = || (text != whole).then(|| one(target, whole.to_string()));
+        let (all, hit) = self.named_like(target, whole, now);
         let exact = matches!(hit, Hit::One(i) if normalize(&all[i].entry.name) == normalize(whole));
         if exact && explicit.is_none() && own == Kind::Habit {
             return None;
@@ -738,12 +741,15 @@ impl Tools {
                 }
                 names = &names[taken..];
             }
-            return (!items.is_empty()).then(|| done(items, missing, None));
+            if items.is_empty() {
+                return explicit.and_then(|_| without());
+            }
+            return Some(done(items, missing, None));
         }
         let name = match &said.names[..] {
             _ if exact => whole,
             [name] => name,
-            _ => return None,
+            _ => return explicit.and_then(|_| without()),
         };
         let mut hits = Vec::new();
         for kind in kinds {
@@ -751,7 +757,7 @@ impl Tools {
             match hit {
                 Hit::One(i) => hits.push((kind, all[i].entry.name.clone())),
                 // Na kterou z nich, se zeptá jejich druh.
-                Hit::Many(_) if kind == own => return None,
+                Hit::Many(_) if kind == target => return explicit.and_then(|_| without()),
                 _ => {}
             }
         }
@@ -766,7 +772,7 @@ impl Tools {
                 let which = "Je to úkol i návyk. Který myslíte?".to_string();
                 Some(done(Vec::new(), vec![which], None))
             }
-            _ => (text != whole).then(|| one(own, whole.to_string())),
+            _ => without(),
         }
     }
 

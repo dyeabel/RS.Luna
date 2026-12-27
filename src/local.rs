@@ -1992,7 +1992,7 @@ fn errands(text: &str) -> Option<Local> {
         text,
         &["odskrtni", "odskrtnout", "splneno", "splnil", "splnila"],
         &["jsem", "uz", "si"],
-    ) && !rest.is_empty()
+    ) && !["", "ukol"].contains(&rest.as_str())
     {
         return Some(Local::Do(Action::TaskDone(original(
             text,

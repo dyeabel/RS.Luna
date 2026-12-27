@@ -608,8 +608,15 @@ impl Tools {
                 continue;
             }
             if let Some(chosen) = self.chosen(&actions[at], Now::local()) {
+                // U jednoho úkolu nebo návyku se jméno teprve dohledá, ostatní je rozhodnuté.
+                let named = matches!(
+                    chosen,
+                    Action::TaskDone(_) | Action::Habit(habits::Ask::Mark(_))
+                );
                 actions[at] = chosen;
-                continue;
+                if !named {
+                    continue;
+                }
             }
             // Přetažení má jména dvě.
             loop {

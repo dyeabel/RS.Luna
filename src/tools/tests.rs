@@ -2396,3 +2396,33 @@ fn item_named_twice_is_ticked_once() {
     order(&tools, "odškrtni mléko a chleba");
     assert_eq!(names_of(&tools, wording::Kind::Task), ["koupit mléko"]);
 }
+
+#[test]
+fn kind_word_does_not_hide_the_name_from_the_search() {
+    for (i, (tasks, name)) in [
+        (vec!["zavolat účetní", "zaplatit účetní"], "účetní"),
+        (vec!["zavolat účetní"], "hučetní"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (tools, _) = fake_tools(&format!("druh-jmeno-{i}"));
+        for task in tasks {
+            tools.tasks.add_at(task, Now::local()).unwrap();
+        }
+        let settled = |text: &str| {
+            let Some(crate::local::Local::Do(action)) = crate::local::find(text, &tools) else {
+                panic!("{text}");
+            };
+            tools.settle(vec![action], Vec::new())
+        };
+        let plain = settled(&format!("odškrtni {name}"));
+        let with_kind = settled(&format!("odškrtni úkol {name}"));
+        assert_eq!(with_kind, plain, "{name}");
+    }
+
+    let (tools, _) = fake_tools("holy-druh");
+    let found = crate::local::find("odškrtni úkol", &tools);
+    let ticks = matches!(found, Some(crate::local::Local::Do(Action::TaskDone(_))));
+    assert!(!ticks, "{found:?}");
+}

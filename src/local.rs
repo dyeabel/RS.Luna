@@ -2230,6 +2230,15 @@ fn tab(text: &str) -> Option<Local> {
         && let Some(many) = many
         && (has(&["posledni"]) || plural)
     {
+        // „První dvě“ ani „druhé dvě“ poslední dvě nejsou a jiné zavřít neumí.
+        let other = words[..at].iter().any(|w| {
+            w.parse::<usize>().is_err()
+                && !w.starts_with("posledni")
+                && (ordinal(w).is_some() || w.starts_with("predposledni"))
+        });
+        if other {
+            return None;
+        }
         let one = Action::Tab(Tabs::Close(Some(Which::Last)));
         if has(&["posledni"]) {
             return Some(Local::All(vec![one; many]));
@@ -3406,6 +3415,24 @@ mod tests {
             tools.run(&action).unwrap();
         }
         assert_eq!(tools.routines.all().len(), 1);
+    }
+
+    #[test]
+    fn numbered_tabs_are_not_the_last() {
+        let (tools, _) = fake_tools("prvni-dve-zalozky");
+        for text in [
+            "zavři první dvě záložky",
+            "zavři druhé dvě záložky",
+            "zavři prvních pět záložek",
+            "zavři předposlední dvě záložky",
+        ] {
+            let found = find(text, &tools);
+            let closes = matches!(
+                found,
+                Some(Local::Offer { .. } | Local::All(_) | Local::Do(Action::Tab(_)))
+            );
+            assert!(!closes, "{text}: {found:?}");
+        }
     }
 
     #[test]

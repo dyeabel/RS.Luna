@@ -116,8 +116,46 @@ z každého monitoru“.
 
 ## F. Ostatní povely
 
-Uživatel 27. 12. 2026: „podle podobné klíče by to chtělo revidovat i ostatní příkazy“. Prověrka všech druhů povelů a
-příkladů z návodu běží, její nálezy se doplní sem.
+Uživatel 27. 12. 2026: „podle podobné klíče by to chtělo revidovat i ostatní příkazy“. Prověrka 556 vět ve všech
+druzích povelů a v příkladech z návodu: `docs/relay/specs/2026-12-27-proverka-povelu.md`. Nálezy: 54 vět udělá něco
+jiného nebo část tiše vynechá (HIGH), 26 zbytečně odmítne (MEDIUM), 241 pravidla neznají a jdou na model (LOW).
+Místní model, Claude a přepis řeči se nezkoušely.
+
+Opravuje se příčina, ne jednotlivá věta. Každá věta HIGH a MEDIUM z prověrky je zkouška, která před opravou padá.
+
+1. **Ztráta dat, první úkol ze všech.** Slovo začínající „nepamatu“ kdekoli ve větě smaže poslední zapamatovaný fakt
+   (`src/local.rs:560`), i „nepamatuju si heslo k wifi“ nebo „přidej úkol najít heslo, nepamatuju si ho“. Mazat smí jen
+   příkaz Luně („to si nepamatuj“, „tohle si nepamatuj“). Smazání jde vrátit přes „vrať to“.
+2. **Rozpoznání věty nic nemění.** `local::find` dnes sám maže fakta, naučené povely a lekce a u hlasu se volá dvakrát
+   (`src/assistant/hear.rs:473` a pak `hear`), takže „to si nepamatuj“ smaže dva fakty. Změny patří do provedení.
+3. **Dva povely ve větě** se rozdělí dřív, než si větu vezme kalendář, připomínky, úkoly nebo měření: „přidej úkol
+   koupit mléko a otevři Spotify“. Platí dnešní pravidlo pro víc povelů: všechny, nebo žádný. Název, ve kterém za „a“
+   povel není („koupit chleba a mléko“), zůstává celý.
+4. **Víc položek stejného druhu** („přidej úkoly X a Y“, „budík na sedm a na osm“, „smaž úkoly X a Y“, „odškrtni X
+   a Y“) jsou položky zvlášť. Množné číslo rozhoduje pro víc položek, u jednotného zůstává název celý. Co se nenajde,
+   Luna vyjmenuje. Nikdy tiše neprovede jen část.
+5. **„Týdne“ není „týdně“.** Opakování se pozná podle původního slova s diakritikou. Přepis bez diakritiky rozhodnou
+   slova před ním: „do“, „do konce“, „během“, „z minulého“, „na konci“ opakování nejsou.
+6. **„Odlož“ patří tomu, co je jmenované:** úkol, schůzka, rutina, připomínka. Odložení připomínky přesune původní,
+   nezaloží druhou. Bez jména dál platí poslední připomínka.
+7. **Pevné věty nesmějí přejít slovo, které nese význam.** Zbývající slovo (den, jméno, „pravidelné“) znamená, že to
+   není ta věta. U hromadného mazání a mazání záznamu musí sedět celá věta. Tři uvedené věty, které dnes nesednou nikdy
+   („co si o mně pamatuješ“, „co tě zdržuje“, „nech si ty vtipy“), začnou platit.
+8. **Hromadné mazání se vždy zeptá a řekne počet:** rutiny, naučené povely, záznam, časovače, hlídání, připomínky.
+   „Zruš časovač“ a „přestaň hlídat stahování“ při více běžících zruší jen jmenovaný, jinak se Luna zeptá který.
+9. **Výběr** pořadím („první“, „druhou“, „číslo dva“, „poslední“) a přívlastkem („pondělní“, „ranní“, „zítřejší“) platí
+   u všech seznamů stejně jako u připomínek (část B7). Přívlastek, který nesedí, není shoda, ani když je položka jediná.
+   „Zavři dvě záložky“ zavře dvě, po otázce.
+10. **Jiný druh se nezamlčí** ani jinde: „smaž návyk X“, který je úkol, odpoví jako část B4. „Odškrtni“ a „splnil jsem“
+    hledají v úkolech i návycích. Při shodě v obou se Luna zeptá.
+11. **Úkol s dnem a hodinou** („koupit chleba na zítra v osm“) dostane termín a nabídku připomínky (část A3).
+12. **„Přidej rutinu každý den v osm řekni počasí“** rutinu založí, nevypíše.
+13. **Stejná slova všude.** Mazání: smaž, zruš, odstraň, odeber, vymaž. Přidání: přidej, zapiš, vytvoř, založ, dej mi.
+    Výpis: vypiš, ukaž, řekni, přečti, seznam, jaké mám. Platí pro úkoly, návyky, projekty, poznámky, události, rutiny,
+    připomínky, časovače a budíky. Časovač a poznámky dostanou i pravidla pro založení. Ostatní věty LOW zůstávají na
+    modelu.
+14. **Hlídání do budoucna.** Věty z prověrky zůstanou jako sada v `mereni/` a jako zkouška, která běží s ostatními.
+    Příklady z `docs/pouzivani.md` se zkoušejí proti pravidlům, aby návod nesliboval, co nefunguje.
 
 ## Kde to je
 

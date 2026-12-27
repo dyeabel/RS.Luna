@@ -259,7 +259,12 @@ fn closes(part: &str) -> bool {
 /// jich Luna naráz udělá. Když si jistý není, vrátí `None`.
 pub fn split(text: &str) -> Option<Vec<String>> {
     let mut words: Vec<String> = text.split_whitespace().map(Into::into).collect();
-    let plain: Vec<String> = words.iter().map(|w| normalize(w).concat()).collect();
+    let plain = |w: &String| match w.to_lowercase().contains("viber") {
+        // Aplikace Viber by se po převodu pletla s rozkazem „vyber“.
+        true => String::new(),
+        false => normalize(w).concat(),
+    };
+    let plain: Vec<String> = words.iter().map(plain).collect();
     if plain.iter().any(|w| is_negative(w)) {
         return None;
     }
@@ -779,9 +784,14 @@ mod tests {
         for text in [
             "otevři mapu Evropy, menší formát",
             "najdi na webu Rusko, volby",
+            // Aplikace zní po převodu stejně jako rozkaz „vyber“.
+            "otevři Chrome a Viber",
+            "zavři Spotify a „Viber“",
         ] {
             assert_eq!(split(text), None, "{text}");
         }
+        let parts = split("otevři Viber a vyber všechno").unwrap_or_default();
+        assert_eq!(parts, ["otevři Viber", "vyber všechno"]);
     }
 
     #[test]

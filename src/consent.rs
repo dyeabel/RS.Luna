@@ -208,6 +208,14 @@ impl Scope {
         Self::kind("attachments", "ukazovat Claudovi přílohy z telefonu")
     }
 
+    /// Čtecí nástroj cizího programu. Jen na výslovné přání a do konce rozhovoru.
+    pub fn foreign(server: &str, tool: &str) -> Self {
+        Self::kind(
+            format!("mcp:{server}:{tool}"),
+            format!("používat nástroj {tool} z programu {server}"),
+        )
+    }
+
     /// Klikání a psaní v okně programu. Platby a mazání se pod něj nevejdou.
     pub fn working(app: &str) -> Self {
         Self::kind(format!("work:{app}"), format!("klikat a psát v okně {app}"))

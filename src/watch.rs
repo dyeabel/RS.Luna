@@ -446,13 +446,19 @@ pub fn request(text: &str, now: Now) -> Option<Request> {
     (has(ORDERS) && matches!(object, Object::Download | Object::Terminal)).then_some(Request::Then)
 }
 
+/// „Všechno“, u hlídání i „nic“: „už nic nehlídej“.
+pub(crate) fn is_every(word: &str) -> bool {
+    crate::wording::is_all(word) || word == "nic"
+}
+
 /// Co kromě povelu ve větě o rušení hlídání zbylo, tedy které hlídání. „Všechno“ je všechno.
 fn named_watch(words: &[(&str, String)]) -> String {
     const COMMAND: &[&str] = &["zrus", "prestan", "ukonci", "vipni", "hlida", "nehlid"];
     const SMALL: &[&str] = &[
         "to", "ten", "ta", "tu", "toho", "tom", "tim", "tohle", "na", "v", "ve", "se", "me", "dal",
+        "s", "z", "k", "o", "u",
     ];
-    if words.iter().any(|(_, w)| crate::wording::is_all(w)) {
+    if words.iter().any(|(_, w)| is_every(w)) {
         return String::new();
     }
     let rest: Vec<&str> = words
@@ -634,6 +640,9 @@ mod tests {
             ("Co hlídáš?", Some(Request::Speak)),
             ("Zruš hlídání.", Some(Request::Cancel)),
             ("Už to nehlídej.", Some(Request::Cancel)),
+            ("Už nic nehlídej.", Some(Request::Cancel)),
+            ("Nehlídej nic.", Some(Request::Cancel)),
+            ("Přestaň s tím hlídáním.", Some(Request::Cancel)),
             ("Zruš hlídání prosím tě.", Some(Request::Cancel)),
             ("Zruš hlídání prosím vás.", Some(Request::Cancel)),
             ("Zruš hlídání, děkuju vám.", Some(Request::Cancel)),

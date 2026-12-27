@@ -409,7 +409,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         Some(watch::Request::Speak) => return Some(Local::Do(Action::SpeakWatches)),
         Some(watch::Request::Cancel) => {
             // „Zruš hlídání“ je to jediné, „všechno“ se ptá s počtem.
-            let all = normalize(text).iter().any(|w| wording::is_all(w));
+            let all = normalize(text).iter().any(|w| watch::is_every(w));
             return Some(Local::Do(match all {
                 true => Action::CancelWatches,
                 false => Action::CancelWatch(String::new()),
@@ -3854,6 +3854,15 @@ pub(crate) mod tests {
                 ),
                 "{said}: {found:?}"
             );
+        }
+    }
+
+    #[test]
+    fn nothing_ends_every_watch() {
+        let (tools, _) = fake_tools("nic-nehlidej");
+        for text in ["Už nic nehlídej.", "Nehlídej nic."] {
+            let all = Some(Local::Do(Action::CancelWatches));
+            assert_eq!(find(text, &tools), all, "{text}");
         }
     }
 

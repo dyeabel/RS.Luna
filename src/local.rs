@@ -4758,6 +4758,17 @@ mod tests {
     }
 
     #[test]
+    fn postponing_to_the_past_asks_without_that_date() {
+        assert_eq!(
+            postponing("odlož připomínku zubař na dnes v 0:01"),
+            Some(Local::AskWhen {
+                question: "Ten čas už minul. Na kdy to má být?",
+                sentence: "odlož připomínku zubař".into()
+            })
+        );
+    }
+
+    #[test]
     fn postponing_later_and_earlier() {
         use crate::reminders::Moved;
         for (said, by) in [

@@ -276,12 +276,9 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
         return None;
     }
     let sentence = || tidy(&w.raw[..end]);
-    let ask = |question| {
-        Some(Local::AskWhen {
-            question,
-            sentence: sentence(),
-        })
-    };
+    let ask = |question, sentence| Some(Local::AskWhen { question, sentence });
+    // Odpověď se připojí za větu bez času, který v ní nešel použít.
+    let without_time = |name: &str| format!("{} {name}", tidy(&w.raw[..=at])).trim().to_string();
     let Some(Destination { to, .. }) = found else {
         // „Přelož připomínku do angličtiny“ není odložení.
         let translates = w.is(0, &["preloz", "prelozte"]);
@@ -299,7 +296,7 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
         };
         return match translates || !postpones {
             true => None,
-            false => ask("Na kdy to mám odložit?"),
+            false => ask("Na kdy to mám odložit?", sentence()),
         };
     };
     let action = match (kind, to) {
@@ -320,11 +317,7 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
         }
         // Připomínka za hodinu by byla pravý opak toho, co zaznělo.
         (Kind::Task, Some(Moved::By(by))) if by < 0 => {
-            // Odpověď se připojí za větu bez té délky.
-            return Some(Local::AskWhen {
-                question: "Na kdy to mám odložit?",
-                sentence: format!("{} {name}", tidy(&w.raw[..=at])),
-            });
+            return ask("Na kdy to mám odložit?", without_time(&name));
         }
         // Na den nebo hodinu událost přesouvá kalendář.
         (Kind::Event, Some(Moved::By(by))) => {
@@ -341,7 +334,7 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
             Action::Calendar(Ask::Shift(words.join(" ").trim().into(), by, day))
         }
         (Kind::Reminder | Kind::Alarm | Kind::Routine, None) => {
-            return ask("Ten čas už minul. Na kdy to má být?");
+            return ask("Ten čas už minul. Na kdy to má být?", without_time(&name));
         }
         (Kind::Routine, Some(to)) => Action::MoveRoutine { which: name, to },
         (Kind::Reminder | Kind::Alarm, Some(to)) => {

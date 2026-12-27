@@ -250,8 +250,13 @@ pub fn says(text: &str, phrase: &str) -> bool {
     if heard == phrase {
         return true;
     }
+    // Zdvořilost a oslovení povel nemění, „znovu“ nebo „dnes“ ano.
+    const POLITE: &[&str] = &[
+        "diki", "dik", "dekuju", "dekuji", "vas", "vam", "moc", "dobre", "no", "hele",
+    ];
+    let tolerated = |w: &str| is_harmless(w) || POLITE.contains(&w);
     let (score, left) = compare(&heard, &phrase);
-    !is_negated(text) && score >= 0.88 && left.into_iter().all(is_harmless)
+    !is_negated(text) && score >= 0.88 && left.into_iter().all(tolerated)
 }
 
 /// Zazněla celá fráze a kromě ní jen neškodná slova? Pro povely, které mažou.
@@ -558,6 +563,10 @@ mod tests {
             ("tak přečti připomínky", "přečti připomínky", true),
             ("a jaké mám připomínky", "jaké mám připomínky", true),
             ("co tě zdržuje", "co tě zdržuje", true),
+            ("restartuj počítač díky", "restartuj počítač", true),
+            ("restartuj počítač prosím vás", "restartuj počítač", true),
+            ("co mám otevřené prosím vás", "co mám otevřené", true),
+            ("no co mám otevřené", "co mám otevřené", true),
         ] {
             assert_eq!(says(text, phrase), same, "„{text}“");
         }

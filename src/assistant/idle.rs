@@ -61,6 +61,7 @@ impl Assistant {
         // Na otázku z telefonu mikrofon u počítače nečeká, řeč v místnosti by ji zrušila.
         let expecting = self.waiting.is_some()
             || self.game_question.is_some()
+            || self.is_choosing()
             || self.expects_until.is_some_and(|t| t > Instant::now());
         let asking = self.waiting.is_some() || self.game_question.is_some();
         self.ear.update(Situation {
@@ -230,6 +231,7 @@ impl Assistant {
         let busy = self.turn.is_some()
             || self.waiting.is_some()
             || self.game_question.is_some()
+            || self.is_choosing()
             || self.is_dictating()
             || self.hud.state() == State::Listening
             // Každá věta vypínání ruší, rutina to udělat nesmí.

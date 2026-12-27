@@ -408,6 +408,16 @@ znovu. Na rizikové věci se i po opravě zeptá.
 Když slyšela slovo, které opravdu podobně zní, zapamatuje si to a příště ho pozná sama. Přeslechy
 ukáže na záložce **Paměť** a „zapomeň přeslech hrocha“ jeden smaže.
 
+Když si není jistá jménem aplikace, úkolu, návyku, projektu, připomínky, záložky nebo tlačítka,
+použije jedinou věc, která zní skoro stejně. Jinak se zeptá:
+
+- „Myslel jste Zavolat Hrochovi?“ Stačí „ano“ nebo „ne“.
+- „Myslel jste Faktura leden, nebo Faktura únor?“ Řekněte „první“, „druhé“ nebo jméno, i takové,
+  které v otázce nezaznělo. Samotné „ano“ tu nestačí.
+
+Na odpověď čeká 30 vteřin, do té doby neudělá nic. Jiná věta otázku zruší a vyřídí se. Přeslech,
+který potvrdíte, si zapamatuje, v anonymním režimu ne.
+
 ## Fakta z Wikipedie
 
 „Kolik váží hroch?“, „kdy zemřel Karel Čapek?“ Na otázky s konkrétní odpovědí Luna najde článek

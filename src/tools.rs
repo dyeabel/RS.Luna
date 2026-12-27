@@ -7,8 +7,11 @@ mod perform;
 #[cfg(test)]
 pub mod tests;
 mod undoing;
+mod which;
+pub use which::{Candidate, Choice, Guess, Resolved};
 
 use std::{
+    collections::HashMap,
     sync::{
         Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -536,6 +539,8 @@ pub struct Tools {
     /// Potvrzené vypnutí, které ještě jde zrušit.
     power: Mutex<Option<(Instant, Power)>>,
     last_app: Mutex<Option<(String, Instant)>>,
+    /// Aplikace, které v poslední větě našel jen zvuk nebo model: plný název a jak zazněl.
+    guesses: Mutex<HashMap<String, String>>,
     /// Mění se, kdykoli Luna sama sáhne do okna.
     touches: AtomicU64,
     /// Pohled na okno, podle kterého se posoudil a provede povel uživatele.
@@ -588,6 +593,7 @@ impl Tools {
             programs: Mutex::default(),
             power: Mutex::default(),
             last_app: Mutex::default(),
+            guesses: Mutex::default(),
             touches: AtomicU64::default(),
             view: Mutex::default(),
             shown: Mutex::default(),

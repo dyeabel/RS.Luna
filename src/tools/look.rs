@@ -232,8 +232,7 @@ impl Tools {
         let Some(view) = seen.lock().unwrap().clone() else {
             return Err("Nejdřív se musím podívat na obrazovku.".into());
         };
-        let wanted =
-            |k: Kind| k != Kind::Text && (!field || matches!(k, Kind::Field | Kind::Choice));
+        let wanted = |k: Kind| k.is_target(field);
         let index = match target {
             Target::Number(n) | Target::Mine(n) => *n,
             Target::Named(name) => match view.find(name, wanted) {
@@ -332,12 +331,6 @@ impl Tools {
             _ => None,
         })
         .context("záložka s tímto číslem ve výpisu není")
-    }
-
-    /// Je na obrazovce právě jeden prvek, který uživatel mohl myslet? Když se okno přečíst
-    /// nedá, je to `true` a důvod ohlásí až kliknutí.
-    pub fn can_click(&self, name: &str) -> bool {
-        self.look().is_err() || self.element(&Target::Named(name.into()), false).is_ok()
     }
 
     /// Pohled pro místní model. `settle` počká, až se okno po akci ustálí.

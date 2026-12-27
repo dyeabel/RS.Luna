@@ -129,6 +129,7 @@ impl Assistant {
         self.game_question = None;
         self.expects_until = None;
         self.unfinished = None;
+        self.choice = None;
         self.correcting = None;
         self.claude_asked = None;
         if self.waiting.is_some() {

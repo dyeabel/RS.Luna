@@ -30,7 +30,7 @@ use crate::{
     settings::Store,
     sight,
     spending::{Meter, Spending},
-    tools::{Action, FINISH, Tools, definitions},
+    tools::{Action, Choice, FINISH, Tools, definitions},
 };
 
 const MAX_STEPS: usize = 8;
@@ -145,6 +145,8 @@ pub enum Event {
         png: std::sync::Arc<Vec<u8>>,
         path: Option<String>,
     },
+    /// Které jméno uživatel myslel? Zatím se nic neprovedlo.
+    Which(Box<Choice>),
     /// Místní akce doběhly.
     Finished(Outcome),
     /// Větu nemá kdo vyřídit.

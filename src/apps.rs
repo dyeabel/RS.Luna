@@ -112,6 +112,28 @@ pub fn english(name: &str) -> Option<&'static str> {
 }
 
 pub fn find<'a>(apps: &'a [App], query: &str) -> Result<&'a App> {
+    find_exactly(apps, query).or_else(|e| {
+        find_by_sound(apps, query)
+            .or_else(|| find_garbled(apps, query))
+            .or_else(|| find(apps, &without_kind(query)?).ok())
+            .ok_or(e)
+    })
+}
+
+/// Totéž bez odhadu podle zvuku a zkomoleného zápisu.
+pub fn find_sure<'a>(apps: &'a [App], query: &str) -> Option<&'a App> {
+    find_exactly(apps, query)
+        .ok()
+        .or_else(|| find_sure(apps, &without_kind(query)?))
+}
+
+/// Všechny aplikace, které mají řečená slova v názvu. Nejkratší název první.
+pub fn find_all<'a>(apps: &'a [App], query: &str) -> Vec<&'a App> {
+    let hits = named(apps, &normalize(query));
+    hits.into_iter().map(|(_, app)| app).collect()
+}
+
+fn find_exactly<'a>(apps: &'a [App], query: &str) -> Result<&'a App> {
     // „Notepad plus plus“: znaky se při porovnávání slov ztrácejí.
     let signs = query.trim().to_lowercase().replace(" plus plus", "++");
     if signs.contains('+')
@@ -119,16 +141,12 @@ pub fn find<'a>(apps: &'a [App], query: &str) -> Result<&'a App> {
     {
         return Ok(app);
     }
-    match find_named(apps, query) {
-        Ok(app) => Ok(app),
-        Err(e) => english(query)
+    find_named(apps, query).or_else(|e| {
+        english(query)
             .and_then(|name| find_named(apps, name).ok())
             .or_else(|| find_by_initials(apps, query))
-            .or_else(|| find_by_sound(apps, query))
-            .or_else(|| find_garbled(apps, query))
-            .or_else(|| find(apps, &without_kind(query)?).ok())
-            .ok_or(e),
-    }
+            .ok_or(e)
+    })
 }
 
 /// „VS Code“ i přepisové „VSK“ jsou Visual Studio Code.
@@ -241,21 +259,10 @@ fn find_named<'a>(apps: &'a [App], query: &str) -> Result<&'a App> {
     if wanted.is_empty() {
         bail!("chybí název aplikace");
     }
-    let mut hits: Vec<(usize, &App)> = Vec::new();
-    for app in apps {
-        let name = normalize(&app.name);
-        if name == wanted {
-            return Ok(app);
-        }
-        let all_words = wanted
-            .iter()
-            .all(|w| name.iter().any(|n| word_similarity(w, n) > 0.0));
-        if all_words || (wanted.len() > 1 && wanted.concat() == name.concat()) {
-            hits.push((name.len(), app));
-        }
+    if let Some(app) = apps.iter().find(|a| normalize(&a.name) == wanted) {
+        return Ok(app);
     }
-    hits.sort_by_key(|(words, _)| *words);
-    match hits.as_slice() {
+    match named(apps, &wanted).as_slice() {
         [] => bail!("aplikaci „{query}“ v nabídce Start nevidím"),
         [(_, app)] => Ok(app),
         // „chrome“ je spíš Google Chrome než Chrome Remote Desktop Host
@@ -265,6 +272,25 @@ fn find_named<'a>(apps: &'a [App], query: &str) -> Result<&'a App> {
             bail!("víc možností: {}", names.join(", "))
         }
     }
+}
+
+/// Aplikace se všemi hledanými slovy v názvu a kolik má název slov, od nejkratšího.
+fn named<'a>(apps: &'a [App], wanted: &[String]) -> Vec<(usize, &'a App)> {
+    let mut hits: Vec<(usize, &App)> = Vec::new();
+    if wanted.is_empty() {
+        return hits;
+    }
+    for app in apps {
+        let name = normalize(&app.name);
+        let all_words = wanted
+            .iter()
+            .all(|w| name.iter().any(|n| word_similarity(w, n) > 0.0));
+        if all_words || (wanted.len() > 1 && wanted.concat() == name.concat()) {
+            hits.push((name.len(), app));
+        }
+    }
+    hits.sort_by_key(|(words, _)| *words);
+    hits
 }
 
 #[cfg(test)]
@@ -373,6 +399,25 @@ mod tests {
             assert_eq!(find(&apps, query).unwrap().name, name, "{query}");
         }
         assert!(find(&apps, "správce hesel").is_err());
+    }
+
+    #[test]
+    fn guess_by_sound_is_not_sure() {
+        let apps = apps();
+        for (query, sure, found) in [
+            ("chrome", Some("Google Chrome"), "Google Chrome"),
+            ("aplikaci Spotify", Some("Spotify"), "Spotify"),
+            ("VS Code", Some("Visual Studio Code"), "Visual Studio Code"),
+            ("spatyfaj", None, "Spotify"),
+            ("aplikaci spatyfaj", None, "Spotify"),
+            ("kalkulcka", Some("Kalkulačka"), "Kalkulačka"),
+        ] {
+            let named = find_sure(&apps, query).map(|a| a.name.as_str());
+            assert_eq!(named, sure, "{query}");
+            assert_eq!(find(&apps, query).unwrap().name, found, "{query}");
+        }
+        let all = |query| find_all(&apps, query).len();
+        assert_eq!([all("visual studio"), all("chrome"), all("")], [2, 2, 0]);
     }
 
     #[test]

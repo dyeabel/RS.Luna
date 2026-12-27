@@ -34,6 +34,8 @@ pub trait Device: Send + Sync {
     /// Spustí odinstalátor, ten se dál ptá sám.
     fn launch(&self, file: &str, args: &str) -> Result<()>;
     fn is_running(&self, name: &str) -> bool;
+    /// Programy s otevřeným oknem.
+    fn open_apps(&self) -> Vec<String>;
     /// Přepne na okno nebo ho přesune. Bez jména to v popředí.
     fn arrange(&self, app: Option<&str>, place: Place) -> Result<()>;
     fn screen(&self, what: Screen) -> Result<()>;
@@ -521,6 +523,10 @@ mod win {
 
         fn is_running(&self, name: &str) -> bool {
             crate::closing::is_running(name)
+        }
+
+        fn open_apps(&self) -> Vec<String> {
+            crate::closing::open_programs()
         }
 
         fn close_app(&self, name: &str) -> Result<Closed> {

@@ -26,7 +26,7 @@ const LATE: i64 = 3 * 60;
 pub struct Reminder {
     /// „2026-12-24 08:00:00“, místní čas
     kdy: String,
-    text: String,
+    pub text: String,
     #[serde(default)]
     opakovat: Repeat,
     /// Ohlásí se, až uživatel přijde domů, nejdřív ale v den `kdy`.
@@ -298,7 +298,7 @@ impl Reminders {
         let mut list = self.list.lock().unwrap();
         ensure!(!list.is_empty(), "Žádné připomínky nemáte.");
         let wanted = normalize(query);
-        let hits: Vec<usize> = list
+        let mut hits: Vec<usize> = list
             .iter()
             .enumerate()
             .filter(|(_, r)| {
@@ -313,6 +313,11 @@ impl Reminders {
             })
             .map(|(i, _)| i)
             .collect();
+        // Celé znění má přednost před připomínkou, která ho jen obsahuje.
+        let is_exact = |i: &usize| normalize(&list[*i].text) == wanted;
+        if hits.iter().filter(|i| is_exact(i)).count() == 1 {
+            hits.retain(is_exact);
+        }
         match hits.as_slice() {
             [] => anyhow::bail!("Připomínku „{query}“ nemám."),
             [one] => {
@@ -901,7 +906,13 @@ mod tests {
             r.cancel("zubař", now()).unwrap(),
             "Zrušeno: zítra v 10:00 objednat zubaře."
         );
-        assert!(r.cancel("", now()).unwrap().contains("mámě"));
+        // Celé znění není nejasné, i když ho obsahuje i jiná připomínka.
+        let longer = "zavolat mámě a tátovi";
+        r.add(tomorrow, longer, Repeat::Jednou, false, now())
+            .unwrap();
+        assert!(r.cancel("mámě", now()).is_err());
+        r.cancel("zavolat mámě", now()).unwrap();
+        assert!(r.cancel("", now()).unwrap().contains("tátovi"));
         assert_eq!(r.spoken(now()), "Žádné připomínky nemáte.");
     }
 

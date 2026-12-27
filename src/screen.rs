@@ -57,6 +57,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Dá se na to kliknout, u `field` do toho psát?
+    pub fn is_target(self, field: bool) -> bool {
+        self != Self::Text && (!field || matches!(self, Self::Field | Self::Choice))
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Button => "tlačítko",
@@ -102,9 +107,24 @@ const ALOUD: usize = 700;
 impl View {
     /// Najde prvek podle toho, jak ho uživatel nazval.
     pub fn find(&self, said: &str, wanted: impl Fn(Kind) -> bool) -> Found {
+        match self.alike(said, wanted)[..] {
+            [] => Found::None,
+            [one] => Found::One(one),
+            ref more => Found::Several(
+                more.iter()
+                    .take(3)
+                    .map(|i| short(&self.elements[*i].name, 60))
+                    .collect(),
+            ),
+        }
+    }
+
+    /// Prvky, které uživatel mohl myslet, nejlepší první. Víc jich je, jen když se jmenují
+    /// různě a žádný nesedí líp.
+    pub fn alike(&self, said: &str, wanted: impl Fn(Kind) -> bool) -> Vec<usize> {
         let said = normalize(said);
         if said.is_empty() {
-            return Found::None;
+            return Vec::new();
         }
         let mut hits: Vec<(f64, usize, Vec<String>)> = self
             .elements
@@ -132,23 +152,15 @@ impl View {
         }
         hits.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         let Some((best, first, name)) = hits.first() else {
-            return Found::None;
+            return Vec::new();
         };
         let mut others: Vec<&(f64, usize, Vec<String>)> = hits
             .iter()
             .filter(|(score, _, n)| best - score < 0.1 && n != name)
             .collect();
         others.dedup_by(|a, b| a.2 == b.2);
-        if others.is_empty() {
-            return Found::One(*first);
-        }
-        let names = [*first].into_iter().chain(others.iter().map(|o| o.1));
-        Found::Several(
-            names
-                .take(3)
-                .map(|i| short(&self.elements[i].name, 60))
-                .collect(),
-        )
+        let others = others.into_iter().map(|o| o.1);
+        [*first].into_iter().chain(others).collect()
     }
 
     /// Adresní řádek prohlížeče: číslo ve výpisu a co v něm je.

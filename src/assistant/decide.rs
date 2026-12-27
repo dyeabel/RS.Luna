@@ -170,6 +170,12 @@ pub(super) async fn decide(
     if let Some((phrase, rest)) = lesson {
         return teach(router, tools, talk, phrase, &rest).await;
     }
+    // „Zavři diskont a ulož to“ je jedno zavření, i když aplikaci zná Luna jen zdálky.
+    if parts.is_some()
+        && let Some(close) = by_similar_name(tools, text).await
+    {
+        return Ok(vec![Event::Local(Local::Do(close))]);
+    }
     if let Some(parts) = parts.or_else(|| local::both_apps(text, tools)) {
         return match all_parts(router, tools, &parts, talk, mixed).await {
             // „Sjeď dolů a zmáčkni Další“ jsou dva kroky v jednom okně.
@@ -189,6 +195,9 @@ pub(super) async fn decide(
         Some(Known::Do(actions)) => return Ok(vec![Event::Local(Local::All(actions))]),
         Some(Known::AskClaude) => return Err("minule jsem se v tom spletla"),
         None => {}
+    }
+    if let Some(action) = by_similar_name(tools, text).await {
+        return Ok(vec![Event::Local(Local::Do(action))]);
     }
     // Směs dostane model česky, a tam by se anglický zápor nebo odklad už nepoznal.
     if heard != said && english::is_risky(said) && !guard::is_question(said) {
@@ -297,6 +306,17 @@ pub(super) fn learn_slip(tools: &Tools, talk: &Talk, text: &str, full: &str) {
             crate::problem!("{e:#}");
         }
     }
+}
+
+/// Povel se jménem, které pravidla neznají, ale něčemu se podobá. Čemu, vyřeší až provedení,
+/// případně se zeptá.
+async fn by_similar_name(tools: &Arc<Tools>, text: &str) -> Option<Action> {
+    let (tools, text) = (Arc::clone(tools), text.to_string());
+    let find = move || {
+        let action = local::nearly(&text, &tools)?;
+        (tools.resolve(&action) != Resolved::Nothing).then_some(action)
+    };
+    tokio::task::spawn_blocking(find).await.ok().flatten()
 }
 
 /// Umí tuhle akci i [`steps::work`]?
@@ -426,7 +446,7 @@ fn app_of(action: &Action) -> Option<&str> {
 ///
 /// `mixed`: věta mluví o okně. Část, kterou neznají pravidla, pak model nehádá, udělají ji
 /// kroky v okně.
-async fn all_parts(
+pub(super) async fn all_parts(
     router: &Router,
     tools: &Arc<Tools>,
     parts: &[String],
@@ -448,16 +468,27 @@ async fn all_parts(
     }
     let mut actions: Vec<Action> = Vec::new();
     for (i, part) in parts.iter().enumerate() {
+        // „Otevři stažené soubory a dej to doleva“ už nemluví o dřívější aplikaci.
+        let mut latest = actions.iter().rev().take_while(|a| !opens_unnamed(a));
+        let thing = latest.find_map(app_of);
+        let said = part;
         let part = match i {
             0 => part.clone(),
-            _ => {
-                // „Otevři stažené soubory a dej to doleva“ už nemluví o dřívější aplikaci.
-                let mut latest = actions.iter().rev().take_while(|a| !opens_unnamed(a));
-                let thing = latest.find_map(app_of);
-                local::with_thing(part, thing).ok_or(SEVERAL)?
-            }
+            _ => local::with_thing(part, thing).ok_or(SEVERAL)?,
         };
-        let mut local = match local::find(&part, tools) {
+        // „Přepni na spatyfaj a zavři ho“: ani „ho“ neznamená, že si je Luna aplikací jistá.
+        let guess = thing.filter(|_| part != *said);
+        let guess = guess.and_then(|app| Some((tools.heard_app(app)?, app)));
+        let found = local::find(&part, tools);
+        if let Some((heard, app)) = guess {
+            tools.note_guess(&heard, app);
+        }
+        let similar = match found {
+            Some(_) => None,
+            None => by_similar_name(tools, &part).await,
+        };
+        let is_similar = similar.is_some();
+        let mut local = match found.or(similar.map(Local::Do)) {
             Some(local) => local,
             None if mixed => return Err(SEVERAL),
             None => match router.decide(&part, talk).await {
@@ -465,7 +496,7 @@ async fn all_parts(
                 _ => return Err(SEVERAL),
             },
         };
-        if !is_doable(&local, Arc::clone(tools)).await {
+        if !is_similar && !is_doable(&local, Arc::clone(tools)).await {
             local = meant(router, tools, local)
                 .await
                 .ok_or("aplikaci v nabídce Start nevidím")?;
@@ -476,10 +507,10 @@ async fn all_parts(
         if !fits_after(&actions, &action) {
             return Err(SEVERAL);
         }
-        if let Action::Click(Target::Named(name)) = &action {
-            let (device, name) = (Arc::clone(tools), name.clone());
-            let seen = tokio::task::spawn_blocking(move || device.can_click(&name)).await;
-            if !seen.unwrap_or(false) {
+        if let Action::Click(Target::Named(_)) = &action {
+            let (device, click) = (Arc::clone(tools), action.clone());
+            let found = tokio::task::spawn_blocking(move || device.resolve(&click)).await;
+            if matches!(found, Err(_) | Ok(Resolved::Nothing)) {
                 return Err(SEVERAL);
             }
         }
@@ -1149,6 +1180,8 @@ async fn meant(router: &Router, tools: &Tools, mut local: Local) -> Option<Local
         ) => name,
         _ => return None,
     };
-    *name = router.which_app(name, &tools.app_names()).await?;
+    let app = router.which_app(name, &tools.app_names()).await?;
+    tools.note_guess(name, &app);
+    *name = app;
     Some(local)
 }

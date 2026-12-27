@@ -270,6 +270,7 @@ impl Assistant {
         self.turn.is_none()
             && self.waiting.is_none()
             && self.game_question.is_none()
+            && !self.is_choosing()
             && !self.is_dictating()
             && !self.ear.is_user_talking()
             && self.expects_until.is_none_or(|t| t < Instant::now())

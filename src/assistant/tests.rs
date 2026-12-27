@@ -2649,3 +2649,316 @@ async fn trial_goes_through_sentences_and_reports() {
     s.wait_for_text("Je ").await;
     s.end().await;
 }
+
+/// Řekne větu a počká na otázku. Vrátí její celé znění.
+async fn question_after(s: &Setup, text: &str, question: &str) -> String {
+    s.say(text);
+    s.wait_for_shown(question).await;
+    s.hud.text()
+}
+
+fn tasks_of(s: &Setup) -> Vec<String> {
+    s.tools.tasks.all().iter().map(|t| t.title()).collect()
+}
+
+fn add_tasks(s: &Setup, texts: &[&str]) {
+    for text in texts {
+        s.tools.tasks.add(text).unwrap();
+    }
+    assert_eq!(tasks_of(s), texts);
+}
+
+#[tokio::test]
+async fn unclear_name_is_asked_about() {
+    let s = start("vyber-dve-faktury");
+    add_tasks(&s, &["Faktura leden", "Faktura únor"]);
+    let asked = question_after(&s, "odškrtni fakturu", "Myslel jste").await;
+    let both = [
+        ("Myslel jste Faktura leden, nebo Faktura únor?", "leden"),
+        ("Myslel jste Faktura únor, nebo Faktura leden?", "únor"),
+    ];
+    let left = both.iter().find(|(q, _)| *q == asked).expect(&asked).1;
+    assert_eq!(s.tools.tasks.count(), 2);
+    s.say("druhé");
+    s.wait_for_text("Hotovo").await;
+    assert_eq!(tasks_of(&s), [format!("Faktura {left}")]);
+
+    // „Fakturu“ přeslech není, příště se zeptá znovu. „Ano“ na dvě jména nestačí.
+    s.tools.tasks.add("Faktura březen").unwrap();
+    let asked = question_after(&s, "odškrtni fakturu", "Myslel jste").await;
+    s.say("ano");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.hud.text(), asked);
+    assert_eq!(s.tools.tasks.count(), 2);
+    s.say("ne");
+    s.wait_for_text("Dobře, nechám to být.").await;
+    s.say("druhé");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.tools.tasks.count(), 2);
+
+    // Jiná věta otázku zruší a vyřídí se.
+    question_after(&s, "odškrtni fakturu", "Myslel jste").await;
+    s.say("ztlum zvuk");
+    s.wait_for_text("vypnutý").await;
+    s.say("první");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.tools.tasks.count(), 2);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn confirmed_mishearing_is_remembered() {
+    let s = start("vyber-preslech");
+    add_tasks(&s, &["Zavolat Hrochovi"]);
+    let asked = question_after(&s, "odškrtni prochovi", "Myslel jste").await;
+    assert_eq!(asked, "Myslel jste Zavolat Hrochovi?");
+    s.say("ano");
+    s.wait_for_text("Hotovo: Zavolat Hrochovi").await;
+    add_tasks(&s, &["Zavolat Hrochovi"]);
+    s.say("ztlum zvuk");
+    s.wait_for_text("vypnutý").await;
+    s.say("odškrtni prochovi");
+    s.wait_for_text("Hotovo: Zavolat Hrochovi").await;
+    assert!(tasks_of(&s).is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn guessed_task_is_deleted_after_one_question() {
+    let s = start("smazat-odhad");
+    add_tasks(&s, &["Napsat na Slack"]);
+    s.say("smaž úkol slek");
+    s.wait_for(State::Confirm).await;
+    assert_eq!(s.hud.text(), "Mám smazat úkol Napsat na Slack?");
+    assert_eq!(s.tools.tasks.count(), 1);
+    s.say("ano");
+    s.wait_for_text("je smazaný").await;
+    assert_eq!(s.tools.tasks.count(), 0);
+    let kind = crate::similar::Kind::Task;
+    let known = s.tools.learned.name_for(kind, "slek");
+    assert_eq!(known.as_deref(), Some("Napsat na Slack"));
+
+    add_tasks(&s, &["Napsat na Slack"]);
+    s.say("smaž úkol napsat na Slack");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_ne!(s.hud.state(), State::Confirm);
+    assert_eq!(s.tools.tasks.count(), 0);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn chosen_task_is_deleted_only_after_another_yes() {
+    let s = start("smazat-vyber");
+    add_tasks(&s, &["Faktura leden", "Faktura únor"]);
+    question_after(&s, "smaž úkol fakturu", "Myslel jste").await;
+    s.say("první");
+    s.wait_for(State::Confirm).await;
+    let asked = s.hud.text();
+    assert!(asked.starts_with("Mám smazat úkol Faktura"), "{asked}");
+    s.say("ne");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.tools.tasks.count(), 2);
+    s.end().await;
+}
+
+/// Jméno, které Luna jen odhadla podle zvuku, nezavře ani po dřívějším „a už se neptej“.
+#[tokio::test]
+async fn guessed_app_is_never_closed_silently() {
+    let s = start("zavrit-odhad");
+    s.say("zavři Spotify");
+    s.wait_for(State::Confirm).await;
+    s.say("souhlasím a už se neptej");
+    s.wait_for_text("už neběží").await;
+    s.fake.0.lock().unwrap().clear();
+
+    s.say("zavři spatyfaj");
+    s.wait_for(State::Confirm).await;
+    assert_eq!(s.hud.text(), "Mám ukončit Spotify?");
+    s.say("ne");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    let closed = done_after(&s, "zavři Spotify", None).await;
+    assert_eq!(closed, ["close Spotify"]);
+
+    // Ani jako „ho“ v delší větě, kde ji předtím jen odhadla.
+    s.fake.0.lock().unwrap().clear();
+    s.say("přepni na spatyfaj a zavři ho");
+    s.wait_for(State::Confirm).await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.say("ne");
+    s.end().await;
+
+    let s = start("zavrit-odhad-ulozit");
+    *s.fake.4.lock().unwrap() = vec![crate::dialog::Question::Save];
+    let done = done_after(&s, "zavři spatyfaj a ulož to", Some("ano")).await;
+    assert_eq!(done, ["close Spotify", "answer Save"]);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn unknown_app_is_closed_with_its_reply() {
+    let s = start("zavrit-slabe");
+    *s.fake.4.lock().unwrap() = vec![crate::dialog::Question::Save];
+    // „Spokifaj“ pravidla neznají, podobá se jen zdálky.
+    let done = done_after(&s, "zavři spokisaj a ulož to", Some("ano")).await;
+    assert_eq!(done, ["close Spotify", "answer Save"]);
+    s.end().await;
+}
+
+/// Asistent bez hlavní smyčky a bez Clauda.
+fn alone(name: &str) -> (Assistant, Fake) {
+    let (tools, fake) = fake_tools(name);
+    let store = tools.db.store();
+    let (games, ..) = fake_games(name, store.clone());
+    let assistant = Assistant::new(
+        Arc::new(tools),
+        None,
+        None,
+        Hud::off(),
+        store.clone(),
+        Spending::in_memory(),
+        Router::new(store, || false),
+        games,
+    );
+    (assistant, fake)
+}
+
+#[tokio::test]
+async fn late_yes_does_nothing() {
+    for (name, late) in [("vyber-vcas", false), ("vyber-pozde", true)] {
+        let (mut a, _) = alone(name);
+        a.tools.tasks.add("Zavolat Hrochovi").unwrap();
+        a.hear("odškrtni prochovi").await;
+        let Some(Event::Which(choice)) = a.answers.recv().await else {
+            panic!("chybí otázka");
+        };
+        a.ask_which(choice);
+        assert!(a.is_choosing());
+        if late {
+            a.choice.as_mut().unwrap().1 = Instant::now() - Duration::from_millis(1);
+            assert!(!a.is_choosing());
+        }
+        a.hear("ano").await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), a.answers.recv()).await;
+        assert_eq!(a.tools.tasks.count(), usize::from(late), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn name_question_stays_where_it_was_asked() {
+    let (line, mut events) = fake_phone("a");
+    let s = start("vyber-pocitac");
+    add_tasks(&s, &["Zavolat Hrochovi"]);
+    question_after(&s, "odškrtni prochovi", "Myslel jste").await;
+    s.phone(&line, Order::Text("ano".into()));
+    told(&mut events, "vy").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    s.say("ano");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.tools.tasks.count(), 1);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn choice_is_not_dictated() {
+    let s = start("vyber-diktovani");
+    add_tasks(&s, &["Faktura leden", "Faktura únor"]);
+    s.say("Budu diktovat.");
+    s.wait_for_shown("Diktujte").await;
+    let dictate = |text: &str| {
+        let _ = s.input.send(Input::Voice(Voice::KeyDown));
+        let _ = s.input.send(Input::Voice(Voice::More(text.into())));
+    };
+    question_after(&s, "Luno, odškrtni fakturu", "Myslel jste").await;
+    dictate("druhé");
+    s.wait_for_text("Hotovo").await;
+    assert_eq!(s.tools.tasks.count(), 1);
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    dictate("Dobrý den.");
+    s.wait_for_shown("Dobrý den.").await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["dictate 0 Dobrý den."]);
+}
+
+#[tokio::test]
+async fn unknown_name_in_a_longer_sentence() {
+    let (tools, _) = fake_tools("nezname-jmeno");
+    let app = |name: &str| crate::apps::App {
+        name: name.into(),
+        id: name.into(),
+    };
+    let tools = Arc::new(tools.with_apps(vec![app("Discord"), app("Spotify")]));
+    let router = Router::new(tools.db.store(), || false);
+    let parts = async |parts: &[&str]| {
+        let parts: Vec<String> = parts.iter().map(ToString::to_string).collect();
+        all_parts(&router, &tools, &parts, &Talk::default(), false).await
+    };
+    let done = parts(&["otevři diskont", "ztlum zvuk"]).await.unwrap();
+    let [Event::Local(local)] = &done[..] else {
+        panic!("čekal jsem jednu akci");
+    };
+    let mute = Action::Volume(crate::tools::Volume::Mute);
+    let wanted = vec![Action::OpenApp("diskont".into()), mute];
+    assert_eq!(*local, Local::All(wanted));
+    assert!(parts(&["otevři ponorku", "ztlum zvuk"]).await.is_err());
+}
+
+#[tokio::test]
+async fn similar_app_is_offered_instead_of_the_model() {
+    let s = start("podobna-aplikace");
+    let asked = question_after(&s, "otevři spokisaj", "Myslel jste").await;
+    assert_eq!(asked, "Myslel jste Spotify?");
+    s.say("ano");
+    s.wait_for_text("Otevírám Spotify").await;
+    assert!(s.api.requests().is_empty());
+    s.fake.0.lock().unwrap().clear();
+    s.end().await;
+    go_to_claude("nepodobna-aplikace", &["otevři něco, co není"]).await;
+}
+
+#[tokio::test]
+async fn guessed_button_is_not_named() {
+    let s = start("klik-odhad");
+    let page = |name: &str| {
+        *s.fake.1.lock().unwrap() = crate::screen::View {
+            app: "editor".into(),
+            ..chrome_page(&[name])
+        };
+    };
+    let take = || std::mem::take(&mut *s.fake.0.lock().unwrap());
+    page("Vypnout");
+    assert_eq!(
+        done_after(&s, "klikni na vypnout", None).await,
+        ["click Vypnout"]
+    );
+    take();
+    // Ani povolení pro celé okno odhad nepokryje.
+    s.tools.grants.allow(&[Scope::working("editor")], true);
+    for (reply, done) in [("ne", &[][..]), ("ano", &["click Vypnout"])] {
+        s.say("klikni na fypnout");
+        s.wait_for(State::Confirm).await;
+        assert_eq!(s.hud.text(), "Mám kliknout na „Vypnout“?");
+        assert!(s.fake.0.lock().unwrap().is_empty());
+        s.say(reply);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(take(), done, "{reply}");
+    }
+    page("Novinky");
+    s.say("klikni na navanka");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(take(), ["click Novinky"]);
+    s.end().await;
+}
+
+/// Popisky z okna se zeptat smí, do záznamu ale nepatří.
+#[tokio::test]
+async fn names_from_the_window_stay_out_of_the_record() {
+    let s = start("vyber-v-okne");
+    *s.fake.1.lock().unwrap() = crate::screen::sample();
+    question_after(&s, "klikni na pračky", "Vidím jich víc").await;
+    s.say("druhou");
+    s.wait_for_text("Hotovo").await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["click Pračky předem plněné"]);
+    let log = s.tools.db.search("sušičky", None, 10).unwrap();
+    assert!(log.is_empty(), "{}", log.len());
+    s.end().await;
+}

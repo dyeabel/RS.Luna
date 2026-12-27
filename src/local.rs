@@ -12,7 +12,8 @@ use crate::{
     routines,
     settings::Style,
     tools::{
-        Action, MediaKey, PageKey, Place, Power, Screen, Tabs, Target, Tools, Topic, Volume, Which,
+        Action, MediaKey, PageKey, Place, Power, Resolved, Screen, Tabs, Target, Tools, Topic,
+        Volume, Which,
     },
     watch,
 };
@@ -827,14 +828,16 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if let Some(parts) = parts {
         return close_and_reply(text, &parts, tools);
     }
+    let named = |name: &str| named_app(text, name, tools);
     cancel_reminder(text)
         .or_else(|| tab(text))
         .or_else(|| uninstall(text))
         .or_else(|| on_screen(text, tools))
         .or_else(|| places(text, tools))
-        .or_else(|| arrange(text, tools))
-        .or_else(|| open_app(text, tools))
-        .or_else(|| close_app(text, tools))
+        .or_else(|| app_volume(text, &named))
+        .or_else(|| arrange(text, &named, tools))
+        .or_else(|| open_app(text, &named))
+        .or_else(|| close_app(text, &named, tools))
 }
 
 /// Slova povelu bez zdvořilostí a vaty: „dobře, tak mi ho prosím otevři znovu“.
@@ -959,17 +962,77 @@ const CLOSE: [&str; 7] = [
 ];
 const APP_WORDS: &[&str] = &["aplikaci", "program", "ten", "tu", "okno"];
 
-/// Aplikace podle jména, nebo ta, o které byla řeč: „otevři ho“.
-fn named_app(name: &str, tools: &Tools) -> Option<String> {
+/// Co z řečeného jména udělá název aplikace.
+type Named<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// Aplikace podle jména ve větě, nebo ta, o které byla řeč: „otevři ho“.
+fn named_app(text: &str, name: &str, tools: &Tools) -> Option<String> {
     if ["ho", "ji", "jej"].contains(&name) {
-        return tools.last_app();
+        return known_app(tools);
     }
-    let words = name.split_whitespace().count();
+    tools.app_said(&said_name(text, name)?)
+}
+
+/// Aplikace, o které byla řeč. Tu uživatel nijak nejmenoval, takže odhad to není.
+fn known_app(tools: &Tools) -> Option<String> {
+    let app = tools.last_app()?;
+    tools.app_said(&app);
+    Some(app)
+}
+
+/// Jméno, jak ve větě zaznělo. `name` je bez diakritiky, viz [`command_words`]. `None`, když
+/// to jméno aplikace být nemůže.
+fn said_name(text: &str, name: &str) -> Option<String> {
+    let words: Vec<&str> = name.split_whitespace().collect();
     // „Pusť to“ není aplikace Microsoft To Do.
-    if !(1..=4).contains(&words) || ["to", "tohle", "neco"].contains(&name) {
+    if !(1..=4).contains(&words.len()) || ["to", "tohle", "neco", "ho", "ji", "jej"].contains(&name)
+    {
         return None;
     }
-    Some(tools.find_app(name).ok()?.name.clone())
+    let is_part = |raw: &&str| {
+        let plain = normalize(raw);
+        !plain.is_empty() && plain.iter().all(|w| words.contains(&w.as_str()))
+    };
+    let raw: Vec<&str> = text.split_whitespace().filter(is_part).collect();
+    let said = tidy(&raw);
+    // Slovo, které je ve větě víckrát, by se do jména připletlo.
+    Some(match normalize(&said) == words {
+        true => said,
+        false => name.into(),
+    })
+}
+
+/// Povel pro aplikaci nebo záložku, jejíž jméno pravidla neznají. Nese ho, jak zaznělo, a co
+/// se mu podobá, řekne až [`Tools::resolve`].
+pub fn nearly(text: &str, tools: &Tools) -> Option<Action> {
+    if crate::guard::is_question(text) {
+        return None;
+    }
+    let named = |name: &str| said_name(text, name);
+    let local = app_volume(text, &named)
+        .or_else(|| arrange(text, &named, tools))
+        .or_else(|| open_app(text, &named))
+        .or_else(|| close_app(text, &named, tools))?;
+    let Local::Do(action) = local else {
+        return None;
+    };
+    // „Zavři Word a ulož to“ je jeden povel, jinak by se druhý nebo odklad ztratil.
+    let joined = crate::guard::is_risky(text) || crate::guard::split(text).is_some();
+    if joined && !matches!(action, Action::CloseAnd { .. }) {
+        return None;
+    }
+    let Action::Window {
+        app: Some(name),
+        place: Place::Front,
+    } = &action
+    else {
+        return Some(action);
+    };
+    // „Přepni na jutub“ může být i záložka.
+    let page = Action::Tab(Tabs::Go(Which::Named(name.clone())));
+    let is_page =
+        tools.resolve(&action) == Resolved::Nothing && tools.resolve(&page) != Resolved::Nothing;
+    Some(if is_page { page } else { action })
 }
 
 /// Jméno, které uživatel řekl za „otevři“ nebo „zavři“, ať už aplikace existuje, nebo ne.
@@ -980,12 +1043,12 @@ pub fn said_app(text: &str) -> Option<String> {
 }
 
 /// „Otevři Spotify“. Když aplikaci s jistotou nenajde, nechá větu na modelu.
-fn open_app(text: &str, tools: &Tools) -> Option<Local> {
+fn open_app(text: &str, named: Named) -> Option<Local> {
     let name = after_verb(text, &OPEN, APP_WORDS)?;
     if is_negated(text) {
         return None;
     }
-    Some(Local::Do(Action::OpenApp(named_app(&name, tools)?)))
+    Some(Local::Do(Action::OpenApp(named(&name)?)))
 }
 
 /// „Otevři Word a Excel“ jsou dva povely, když obě aplikace existují.
@@ -1666,7 +1729,7 @@ fn on_screen(text: &str, tools: &Tools) -> Option<Local> {
 }
 
 /// „Přepni na Word“, „minimalizuj okno“, „dej Discord doleva“
-fn arrange(text: &str, tools: &Tools) -> Option<Local> {
+fn arrange(text: &str, named: Named, tools: &Tools) -> Option<Local> {
     if is_negated(text) {
         return None;
     }
@@ -1676,7 +1739,7 @@ fn arrange(text: &str, tools: &Tools) -> Option<Local> {
     let window = |name: &str, place| {
         let app = match name.trim() {
             "" | "okno" | "to" => None,
-            name => match named_app(name, tools) {
+            name => match named(name) {
                 Some(app) => Some(app),
                 // „Přepni na YouTube“: aplikace to není, ale záložka ano.
                 None if place == Place::Front && tools.has_tab(name) => {
@@ -1755,7 +1818,7 @@ pub(crate) fn web_page(text: &str) -> Option<String> {
         .then(|| format!("https://{}.{end}", parts.join(".")))
 }
 
-/// „Otevři stažené soubory“, „najdi na webu levný stůl“, „ztlum Spotify“
+/// „Otevři stažené soubory“, „najdi na webu levný stůl“
 fn places(text: &str, tools: &Tools) -> Option<Local> {
     if is_negated(text) {
         return None;
@@ -1769,7 +1832,7 @@ fn places(text: &str, tools: &Tools) -> Option<Local> {
         return Some(Local::Do(Action::OpenFolder(title.into())));
     }
     if let Some(url) = web_page(text)
-        && open_app(text, tools).is_none()
+        && open_app(text, &|name| named_app(text, name, tools)).is_none()
     {
         return Some(Local::Do(Action::OpenUrl(url)));
     }
@@ -1802,9 +1865,17 @@ fn places(text: &str, tools: &Tools) -> Option<Local> {
             }
         }
     }
+    None
+}
+
+/// „Ztlum Spotify“
+fn app_volume(text: &str, named: Named) -> Option<Local> {
+    if is_negated(text) {
+        return None;
+    }
     let change = |verbs: &[&str], change| {
         let name = after_verb(text, verbs, &["zvuk", "v", "ve", "u", "aplikaci", "hudbu"])?;
-        let app = named_app(&name, tools)?;
+        let app = named(&name)?;
         Some(Local::Do(Action::AppVolume { app, change }))
     };
     change(&["ztlum", "umlc", "ztlumit"], Volume::Mute)
@@ -1869,7 +1940,7 @@ fn loudness(text: &str) -> Option<Volume> {
 }
 
 /// „Zavři Discord“
-fn close_app(text: &str, tools: &Tools) -> Option<Local> {
+fn close_app(text: &str, named: Named, tools: &Tools) -> Option<Local> {
     let name = after_verb(text, &CLOSE, APP_WORDS)?;
     let (name, reply) = dialog::split_reply(&name);
     // Tohle jsou jiné povely než zavření stejně pojmenované aplikace.
@@ -1888,9 +1959,9 @@ fn close_app(text: &str, tools: &Tools) -> Option<Local> {
     }
     // „Zavři to“ hned po otevření aplikace.
     let name = if name == "to" {
-        tools.last_app()?
+        known_app(tools)?
     } else {
-        named_app(&name, tools)?
+        named(&name)?
     };
     Some(Local::Do(Action::close(name, reply)))
 }
@@ -1900,7 +1971,7 @@ fn close_and_reply(text: &str, parts: &[String], tools: &Tools) -> Option<Local>
     let [_, second] = parts else { return None };
     let (name, reply) = dialog::split_reply(&format!("x a {}", normalize(second).join(" ")));
     (name == "x" && reply.is_some())
-        .then(|| close_app(text, tools))
+        .then(|| close_app(text, &|name| named_app(text, name, tools), tools))
         .flatten()
         .filter(|l| matches!(l, Local::Do(Action::CloseAnd { .. })))
 }

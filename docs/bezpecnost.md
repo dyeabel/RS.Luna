@@ -26,6 +26,7 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | místní model klikne podle snímku | ukáže místo myší a pokaždé se zeptá, u nákupu nebo mazání čeká na **„souhlasím“** |
 | Claude klikne podle snímku na místo, které okno nepopisuje | zeptá se jednou za rozhovor a program |
 | kliknutí na odeslání, souhlas, přihlášení | Claude se zeptá; když tlačítko celým jménem řeknete vy, klikne hned |
+| jméno jen odhadnuté podle zvuku („zavři spatyfaj“) | u mazání, zavírání, vypínání a odesílání se zeptá vždy, i po „a už se neptej“ |
 | psaní do stránky | Claude se zeptá, kromě hledání slov, která jste sám řekl |
 | hesla, karty, čísla účtů, kódy z SMS | nečte a nevyplňuje, pozná je podle názvu pole i podle obsahu |
 | Claude mimo okno, které jste mu ukázal | neklikne, nenapíše ani nepřečte nic |

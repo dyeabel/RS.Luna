@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
-use crate::tools::{Place, Screen, Told};
+use crate::tools::{Guess, Place, Screen, Told};
 
 /// Co se z odpovědi s kódem uživatele dozví běžný model.
 const PRIVATE_ANSWER: &str = "(radila jsem s kódem)";
@@ -52,10 +52,12 @@ impl Assistant {
             return self.settle();
         }
         self.tools.db.record("uživatel", text);
+        self.tools.forget_guesses();
         // Souhlas musí zaznít doopravdy, naučený přeslech z něj ani do něj nic neudělá.
-        let fixed = match self.waiting {
-            Some(_) => None,
-            None => crate::misheard::fixed(text, &self.tools.learned.slips()),
+        let chosen = self.chosen(text);
+        let fixed = match self.waiting.is_some() || chosen.is_some() {
+            true => None,
+            false => crate::misheard::fixed(text, &self.tools.learned.slips()),
         };
         let text = fixed.as_deref().unwrap_or(text);
         self.look_back_at = Some(Instant::now() + QUIET);
@@ -65,6 +67,10 @@ impl Assistant {
         // Cokoli řečeného během odpočtu vypnutí zastaví.
         if self.tools.cancel_power() {
             return self.finish("Vypínání je zrušené.");
+        }
+        if let Some((answer, choice)) = chosen {
+            self.start_anew(spoken, started).await;
+            return self.choose(text, answer, choice);
         }
         let completed = self
             .unfinished
@@ -141,16 +147,7 @@ impl Assistant {
                 false => format!("Dobře, nebudu se ptát, když budu: {}.", allowed.join("; ")),
             });
         }
-        self.make_way().await;
-        self.said.clear();
-        self.asked.clear();
-        self.by_claude = false;
-        self.by_claude_code = false;
-        self.router.forget_use();
-        if let Some(speaker) = &self.speaker {
-            speaker.stop();
-        }
-        self.running = Some(Running::new(spoken, started));
+        self.start_anew(spoken, started).await;
 
         if let Some(reply) = reply {
             self.asked = text.to_string();
@@ -171,13 +168,14 @@ impl Assistant {
             None if lesson => None,
             None => local::find(text, &self.tools),
         };
-        // Co se na obrazovce doslova tak nejmenuje, najde podle smyslu místní model.
+        // Čemu se na obrazovce nic nepodobá, to najde podle smyslu místní model.
         let local = match local {
-            Some(Local::Do(Action::Click(Target::Named(name)))) if self.router.is_enabled() => {
-                let (tools, said) = (Arc::clone(&self.tools), name.clone());
-                let seen = tokio::task::spawn_blocking(move || tools.can_click(&said)).await;
-                seen.unwrap_or(true)
-                    .then_some(Local::Do(Action::Click(Target::Named(name))))
+            Some(Local::Do(click @ Action::Click(Target::Named(_))))
+                if self.router.is_enabled() =>
+            {
+                let (tools, wanted) = (Arc::clone(&self.tools), click.clone());
+                let found = tokio::task::spawn_blocking(move || tools.resolve(&wanted)).await;
+                (!matches!(found, Ok(Resolved::Nothing))).then_some(Local::Do(click))
             }
             local => local,
         };
@@ -344,6 +342,20 @@ impl Assistant {
         }));
     }
 
+    /// Uvolní místo nové větě.
+    async fn start_anew(&mut self, spoken: Option<Spoken>, started: Instant) {
+        self.make_way().await;
+        self.said.clear();
+        self.asked.clear();
+        self.by_claude = false;
+        self.by_claude_code = false;
+        self.router.forget_use();
+        if let Some(speaker) = &self.speaker {
+            speaker.stop();
+        }
+        self.running = Some(Running::new(spoken, started));
+    }
+
     /// Co má místní model o větě a rozhovoru vědět.
     fn talk(&self, text: &str) -> Talk {
         let coding = &self.history[self.history.len().saturating_sub(2)..];
@@ -383,6 +395,7 @@ impl Assistant {
     pub(super) fn think_ahead(&mut self, text: &str) {
         let answers = self.waiting.is_some()
             || self.game_question.is_some()
+            || self.is_choosing()
             || self
                 .claude_asked
                 .is_some_and(|at| at.elapsed() < REPLY_WINDOW)
@@ -607,36 +620,60 @@ impl Assistant {
         }
     }
 
+    pub(super) fn act(&mut self, actions: Vec<Action>) {
+        self.act_on(actions, Vec::new());
+    }
+
     /// Provede akce, na rizikové se nejdřív jednou zeptá. Běží vedle hlavní smyčky, takže
     /// ani pomalý internet nebo zamrzlé okno nezdrží klávesu, časovač a „ticho“.
-    pub(super) fn act(&mut self, actions: Vec<Action>) {
-        if let Some(asked) = self.correcting.take()
-            && !learned::refers_back(&asked)
-            && let Ok(true) = self.tools.learned.teach(&asked, actions.clone())
-        {
-            crate::note!("Naučila jsem se: {asked}");
-        }
+    ///
+    /// `guesses`: jména, která už uživatel vybral, a u které akce.
+    pub(super) fn act_on(&mut self, actions: Vec<Action>, guesses: Vec<(usize, Guess)>) {
+        let lesson = self.correcting.take();
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
         self.said.clear();
         let tools = Arc::clone(&self.tools);
         self.turn = Some(tokio::spawn(async move {
-            let (judge, judged) = (Arc::clone(&tools), actions.clone());
-            let rules = tokio::task::spawn_blocking(move || {
-                judged
-                    .iter()
-                    .map(|a| judge.permitted(a, false))
-                    .collect::<Vec<_>>()
+            let judge = Arc::clone(&tools);
+            let judged = tokio::task::spawn_blocking(move || {
+                let (actions, guesses) = judge.settle(actions, guesses)?;
+                let rule = |(at, action): (usize, &Action)| {
+                    // Dřívější souhlas platil věci, kterou uživatel jmenoval, ne odhadu.
+                    match guesses.iter().any(|(i, _)| *i == at) {
+                        true => (judge.guess_rule(action), Scope::default()),
+                        false => judge.permitted(action, false),
+                    }
+                };
+                let rules: Vec<_> = actions.iter().enumerate().map(rule).collect();
+                Ok((actions, guesses, rules))
             })
             .await?;
+            let (actions, guesses, rules) = match judged {
+                Ok(judged) => judged,
+                Err(choice) => {
+                    let _ = events.send(Event::Which(choice));
+                    return Ok(());
+                }
+            };
+            // Odhad by se s opravenou větou naučil jako jistota.
+            if let Some(asked) = lesson.filter(|_| guesses.is_empty())
+                && !learned::refers_back(&asked)
+                && let Ok(true) = tools.learned.teach(&asked, actions.clone())
+            {
+                crate::note!("Naučila jsem se: {asked}");
+            }
             let firm = rules.iter().any(|(r, _)| matches!(r, Rule::Firm(_)));
             let mut about = Vec::new();
             let (mut questions, mut notes) = (Vec::new(), Vec::new());
-            for (action, (rule, scope)) in actions.iter().zip(rules) {
+            let mut confirmed = Vec::new();
+            for (at, (action, (rule, scope))) in actions.iter().zip(rules).enumerate() {
                 if let Rule::Ask(question) | Rule::Firm(question) = rule {
                     notes.push(action.consent_note(&question));
                     questions.push(question);
                     about.push(scope);
+                    let named = guesses.iter().filter(|(i, _)| *i == at);
+                    confirmed.extend(named.map(|(_, guess)| guess));
                 }
             }
             if !questions.is_empty() {
@@ -659,6 +696,9 @@ impl Assistant {
                     Ok(Ok(true))
                 ) {
                     return Ok(());
+                }
+                for guess in confirmed {
+                    tools.learn_name(guess);
                 }
             }
             let private = actions.iter().any(|a| tools.is_private(a));

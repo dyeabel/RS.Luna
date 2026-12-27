@@ -78,6 +78,9 @@ impl Device for Fake {
     fn is_running(&self, name: &str) -> bool {
         name == "Spotify"
     }
+    fn open_apps(&self) -> Vec<String> {
+        vec!["Spotify".into()]
+    }
     fn arrange(&self, app: Option<&str>, place: Place) -> Result<()> {
         let mut misses = self.8.lock().unwrap();
         if *misses > 0 {

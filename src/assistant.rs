@@ -2,6 +2,7 @@
 
 mod aside;
 mod attached;
+mod choice;
 #[cfg(test)]
 mod clipboard_tests;
 mod decide;
@@ -66,7 +67,7 @@ use crate::{
     spending::Spending,
     steps,
     terminal::{self, Said},
-    tools::{Action, NOT_SAVED, Target, Tools},
+    tools::{Action, Choice, NOT_SAVED, Resolved, Target, Tools},
     undo::{Change, Step},
     voiceprint::Whose,
     wake::{self, Ear, Situation},
@@ -211,6 +212,8 @@ pub struct Assistant {
     wait: Duration,
     /// Herní povel, který čeká na „ano“, a do kdy.
     game_question: Option<(String, Instant)>,
+    /// Povel, u kterého uživatel vybírá jméno, a do kdy.
+    choice: Option<(Box<Choice>, Instant)>,
     /// Spárované telefony, dostávají i připomínky.
     pub phones: Phones,
     /// Kterým Hexem se přepisuje řeč. Jen pro kontrolu, jestli běží.
@@ -329,6 +332,7 @@ impl Assistant {
             patience: 0,
             wait: Duration::ZERO,
             game_question: None,
+            choice: None,
             phones: Phones::default(),
             hex: None,
             quiet: false,
@@ -378,7 +382,9 @@ impl Assistant {
                         });
                         self.spoken = by_key.or(by_ear);
                         // „Luno, …“ zůstává povelem, odpověď na otázku odpovědí.
-                        let asked = self.waiting.is_some() || self.game_question.is_some();
+                        let asked = self.waiting.is_some()
+                            || self.game_question.is_some()
+                            || self.is_choosing();
                         // S drženou klávesou se diktuje taky, jen bez „Luno“ na začátku.
                         let follows = follows
                             || by_key.is_some() && wake::addressed(&text).is_none();
@@ -553,6 +559,11 @@ impl Assistant {
                             phone.picture(&what, &png);
                         }
                     }
+                    Event::Which(choice) => {
+                        self.turn = None;
+                        self.chore = None;
+                        self.ask_which(choice);
+                    }
                     Event::Finished(outcome) => {
                         self.turn = None;
                         self.chore = None;
@@ -611,6 +622,7 @@ impl Assistant {
         }
         self.make_way().await;
         self.game_question = None;
+        self.choice = None;
         self.games.forget_question();
         self.tools.forget_dialog();
         self.unfinished = None;
@@ -636,6 +648,7 @@ impl Assistant {
         let busy = self.turn.is_some()
             || self.waiting.is_some()
             || self.game_question.is_some()
+            || self.is_choosing()
             || self.is_dictating()
             || self.ear.is_user_talking();
         if busy {
@@ -693,6 +706,7 @@ impl Assistant {
             return;
         }
         self.cancel_turn().await;
+        self.choice = None;
         self.dictation = None;
         self.tools.cancel_power();
         self.hud.set(State::Idle, "");
@@ -770,6 +784,7 @@ impl Assistant {
             Order::Stop => {
                 if self.phone.as_ref() == Some(&line) {
                     self.cancel_turn().await;
+                    self.choice = None;
                     self.tools.cancel_power();
                     self.hud.set(State::Idle, "");
                 }
@@ -819,6 +834,7 @@ impl Assistant {
         self.turn.is_some()
             || self.waiting.is_some()
             || self.game_question.is_some()
+            || self.is_choosing()
             || self.is_dictating()
             || self.ear.is_open()
             || self.hud.state() != State::Idle
@@ -929,6 +945,8 @@ impl Assistant {
             self.hud.set(State::Confirm, options);
         } else if let Some((name, _)) = &self.game_question {
             self.hud.set(State::Confirm, name);
+        } else if let Some((choice, _)) = self.choice.as_ref().filter(|_| self.is_choosing()) {
+            self.hud.set(State::Done, &choice.question());
         } else {
             self.hud.set(State::Idle, "");
         }
@@ -1011,6 +1029,7 @@ impl Assistant {
         self.seen = None;
         self.claude_asked = None;
         self.unfinished = None;
+        self.choice = None;
         self.correcting = None;
     }
 

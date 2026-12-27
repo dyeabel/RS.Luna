@@ -157,6 +157,35 @@ Opravuje se příčina, ne jednotlivá věta. Každá věta HIGH a MEDIUM z prov
 14. **Hlídání do budoucna.** Věty z prověrky zůstanou jako sada v `mereni/` a jako zkouška, která běží s ostatními.
     Příklady z `docs/pouzivani.md` se zkoušejí proti pravidlům, aby návod nesliboval, co nefunguje.
 
+## G. Všechny povely česky i anglicky
+
+Přání uživatele 27. 12. 2026: „všechny příkazy které teď Luna umí, bych chtěl aby uměla dvojjazyčně cz a EN“.
+
+Dnes: anglická slovesa převádí na česká `src/mixed.rs` (asi 30 sloves a 14 obratů), chybí v něm třeba delete, remove,
+add, create, list, show, read, move, rename, mark. Anglický čas umí `src/english.rs`. Zbytek jde na model. „Yes“ nic
+nespustí a krátká hlášení jsou česky (`docs/pouzivani.md`, Celá věta anglicky).
+
+1. **Rozsah:** každý povel z tabulky a příkladů v `docs/pouzivani.md`, `docs/obrazovka-a-terminal.md` a `docs/telefon.md`,
+   který Luna vyřídí pravidly, má i anglickou podobu se stejným výsledkem. Platí i pro nové věty z částí A, B, E a F.
+2. **Jedna pravidla pro obě řeči.** Anglický povel vede na stejnou akci stejnou cestou jako český, neopisují se zvlášť.
+   Výběr pořadím, víc položek, dny a „X a Y“ fungují stejně („delete the first two reminders“).
+3. **Obsah se nepřekládá.** Název úkolu, text připomínky, zpráva, hledání, jméno souboru a aplikace zůstanou, jak zazněly.
+4. **Rozdělení druhů** je stejné: task = úkol, reminder = připomínka, habit = návyk, routine = rutina, note = poznámka,
+   event nebo meeting = událost, timer = časovač, alarm = budík, stopwatch = stopky.
+5. **Svolení anglicky.** Jen jako odpověď na položenou otázku: „yes“, „sure“ a „go ahead“ = „ano“, „I agree“ a „I confirm“
+   = „souhlasím“, „no“ a „cancel“ = „ne“. Kde dnes nestačí „ano“, nestačí ani „yes“. Mimo otázku nic nespustí. Je to
+   změna dřívějšího rozhodnutí v návodu, bez ní by anglický povel nešel dokončit.
+6. **Pojistky platí stejně:** zápor („don't close“), odklad, podmínka, mazání a platba se poznají i anglicky dřív, než
+   se cokoli provede.
+7. **Smíšené věty** („smaž ten reminder na zubaře“, „add úkol koupit mléko“) fungují dál a rozšíří se o nová slova.
+8. **Česká věta nesmí dopadnout hůř.** Slovo, které je v obou řečech („list“, „most“, „plan“, „pole“), samo češtinu
+   nezmění. Dosavadní české i anglické sady nesmějí vyjít hůř.
+9. **Odpovědi:** otázky před provedením a hlášení výsledku zůstanou česky jako dnes, v anglickém rozhovoru odpovídá
+   anglicky jen model. Úplně anglická hlášení nejsou v téhle části, uživatel o nich rozhodne u schválení plánu.
+10. **Zkouška:** dvojice český a anglický povel se stejným očekávaným výsledkem, uložené v `mereni/`. Zkouška hlídá, že
+    každý povel z návodu má obě podoby. Návod dostane u povelů sloupec „Anglicky“.
+11. Přepis řeči: Hex anglické věty psané hlasem F5 přepsal správně (`mereni/README.md`), skutečný hlas se neměřil.
+
 ## Kde to je
 
 - `src/local.rs:623-631` – pevný seznam vět pro výpis, `src/local.rs:437-443` – pro hromadné zrušení

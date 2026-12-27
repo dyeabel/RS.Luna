@@ -2394,6 +2394,25 @@ fn ordinal_question_says_the_right_time() {
 }
 
 #[test]
+fn proton_event_is_not_offered_for_removal() {
+    let (tools, _) = fake_tools("cizi-udalost");
+    let zacatek = tomorrow(14);
+    let event = crate::ics::Event {
+        uid: "cizi".into(),
+        nazev: "Zubař".into(),
+        zacatek,
+        konec: zacatek + 3600,
+        ..Default::default()
+    };
+    tools.agenda.set_foreign(vec![event]).unwrap();
+    let said = order(&tools, "zruš první událost");
+    assert!(said.contains("Protonu"), "{said}");
+    assert!(!said.contains("Mám"), "{said}");
+    let said = order(&tools, "smaž úkol zubař");
+    assert!(!said.contains("Mám ji smazat"), "{said}");
+}
+
+#[test]
 fn whole_name_comes_first() {
     use wording::Kind::{Reminder, Task};
     let tools = stock("cely-nazev");

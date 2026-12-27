@@ -23,6 +23,9 @@ pub struct Item {
     /// Kdy nastane, jak to zazní. Prázdné, když to druh neříká.
     #[serde(default)]
     pub when: String,
+    /// Z Protonu, Luna ji jen čte.
+    #[serde(default)]
+    pub foreign: bool,
 }
 
 /// Výpis, který zazněl naposledy.
@@ -96,6 +99,7 @@ fn named(kind: Kind, name: String) -> Item {
         id: name.clone(),
         said: name.clone(),
         when: String::new(),
+        foreign: false,
         entry: Entry {
             name,
             at: None,
@@ -129,6 +133,7 @@ fn event(event: &agenda::Item, now: Now) -> Item {
     item.id = format!("{} {}", event.uid, event.start);
     item.said = format!("{when} {}", event.title());
     item.when = when;
+    item.foreign = event.foreign;
     item.entry.at = Some(event.start);
     // shortcut: jak často se událost opakuje, výskyt neříká, viz `task`.
     item.entry.repeats = event.repeats.then_some(Repeat::Tydne);
@@ -147,6 +152,7 @@ impl Tools {
                         id: r.id(),
                         entry: r.entry(now),
                         when: r.when(now),
+                        foreign: false,
                         // Že je to budíček, z výpisu budíků plyne.
                         said: match kind {
                             Kind::Alarm => r.when(now),
@@ -175,6 +181,7 @@ impl Tools {
                     id: r.id(),
                     said: r.said(now),
                     when: when::describe(r.at(), r.opakovat, now),
+                    foreign: false,
                     entry: Entry {
                         at: Some(r.at()),
                         repeats: Some(r.opakovat),
@@ -211,6 +218,7 @@ impl Tools {
                     id: t.id(),
                     said: t.said(now),
                     when: String::new(),
+                    foreign: false,
                     entry: Entry {
                         name: t.name(),
                         at: Some(t.ends),
@@ -638,11 +646,20 @@ impl Tools {
             _ => self.picked(kind, &said, now),
         };
         let Picked {
-            items,
+            mut items,
             mut missing,
             from_list,
-            here,
+            mut here,
         } = picked;
+        items.retain(|item| {
+            if item.foreign {
+                here = true;
+                let name = &item.entry.name;
+                let proton = "je v kalendáři Protonu, změníte ji prosím tam";
+                missing.push(format!("„{name}“ {proton}."));
+            }
+            !item.foreign
+        });
         if items.is_empty()
             && plain
             && !here
@@ -939,7 +956,7 @@ impl Tools {
             .filter_map(|kind| {
                 let (all, hit) = self.named_like(kind, name, now);
                 match hit {
-                    Hit::One(i) => Some(all[i].clone()),
+                    Hit::One(i) if !all[i].foreign => Some(all[i].clone()),
                     _ => None,
                 }
             })
@@ -1161,7 +1178,7 @@ impl Tools {
             .filter(|kind| *kind != gone.kind)
             .find_map(|kind| {
                 let mut all = self.items(kind, now).into_iter();
-                all.find(|i| normalize(&i.entry.name) == name)
+                all.find(|i| !i.foreign && normalize(&i.entry.name) == name)
             });
         let Some(same) = same else { return };
         let other = words(same.kind);

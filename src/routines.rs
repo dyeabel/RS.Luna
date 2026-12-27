@@ -153,23 +153,20 @@ impl Routines {
         self.list.lock().unwrap().clone()
     }
 
-    /// Vrátí dřívější změnu. Čas, který mezitím minul, se posune na příště. Odložení, které
-    /// mezitím proběhlo, se nevrací vůbec a výsledek je `false`.
+    /// Vrátí dřívější změnu. Odložení, které mezitím proběhlo nebo jehož původní čas nastal,
+    /// se nevrací vůbec a výsledek je `false`.
     pub fn put_back(&self, change: &Change<Routine>, now: Now) -> Result<bool> {
         let mut list = self.list.lock().unwrap();
         let same = |a: &Routine, b: &Routine| a.veta == b.veta && a.opakovat == b.opakovat;
-        let moved = |old: &Routine| change.added().iter().any(|new| same(old, new));
-        let lost = change
-            .added()
-            .iter()
-            .any(|new| !list.contains(new) && change.removed().any(|old| same(old, new)));
+        let lost = change.added().iter().any(|new| {
+            change
+                .removed()
+                .any(|old| same(old, new) && (!list.contains(new) || old.next_at() <= now.stamp()))
+        });
         if lost {
             return Ok(false);
         }
-        let mut next = change.undone(&list);
-        for r in next.iter_mut().filter(|r| change.is_removed(r) && moved(r)) {
-            pass(&mut r.kdy, &mut r.odlozeno, r.opakovat, now);
-        }
+        let next = change.undone(&list);
         self.save(&mut list, next)?;
         Ok(true)
     }
@@ -537,6 +534,30 @@ mod tests {
         assert_eq!(due("2026-12-24 10:00").as_deref(), Some("řekni počasí"));
         assert_eq!(due("2026-12-24 10:01"), None);
         assert_eq!(due("2026-12-25 09:00").as_deref(), Some("řekni počasí"));
+    }
+
+    #[test]
+    fn undo_between_the_old_and_the_new_time_keeps_the_postponement() {
+        let routines = Routines::open(Db::in_memory(crate::settings::Store::in_memory())).unwrap();
+        let plan = Plan {
+            at: stamp("2026-12-24 09:00").stamp(),
+            repeat: Repeat::Denne,
+            sentence: "řekni počasí".into(),
+        };
+        routines.add(plan, now()).unwrap();
+        let before = routines.all();
+        let ten = Moved::At(stamp("2026-12-24 10:00").stamp());
+        routines.postpone(&before[0].id(), ten, now()).unwrap();
+        let after = routines.all();
+        let change = Change::between(&before, &after).unwrap();
+        assert!(
+            !routines
+                .put_back(&change, stamp("2026-12-24 09:10"))
+                .unwrap()
+        );
+        assert_eq!(routines.all(), after);
+        let due = routines.due(stamp("2026-12-24 10:00"));
+        assert_eq!(due.as_deref(), Some("řekni počasí"));
     }
 
     #[test]

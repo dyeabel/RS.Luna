@@ -785,21 +785,21 @@ impl Reminders {
     }
 
     /// Vrátí dřívější změnu. Opakovaná, na kterou mezitím přišel čas, zazní až příště,
-    /// jednorázová se už nevrátí. Odložení, které mezitím zaznělo, se nevrací vůbec.
+    /// jednorázová se už nevrátí. Odložení, které mezitím zaznělo nebo jehož původní čas
+    /// nastal, se nevrací vůbec.
     /// `false`, když se nevrátilo nic.
     pub fn put_back(&self, change: &Change<Reminder>, now: Now) -> Result<bool> {
         let past = |r: &Reminder| change.is_removed(r) && r.is_due(now);
         let mut list = self.list.lock().unwrap();
         // Posunutá: stejná věc zmizela i přibyla. Nová podoba už v seznamu není, takže
-        // zazněla, nebo by vrácením jednorázové do minulosti zmizela úplně.
+        // zazněla, nebo by vrácením do minulosti odložené připomenutí zmizelo.
         let same = |a: &Reminder, b: &Reminder| {
             a.text == b.text && a.opakovat == b.opakovat && a.doma == b.doma
         };
         let lost = change.added().iter().any(|new| {
-            change.removed().any(|old| {
-                same(old, new)
-                    && (!list.contains(new) || old.opakovat == Repeat::Jednou && old.is_due(now))
-            })
+            change
+                .removed()
+                .any(|old| same(old, new) && (!list.contains(new) || old.is_due(now)))
         });
         if lost {
             return Ok(false);
@@ -1679,6 +1679,23 @@ mod tests {
         let old: Reminder =
             serde_json::from_str(r#"{"kdy":"2026-12-28 08:00:00","text":"koš"}"#).unwrap();
         assert_eq!(old.odlozeno, None);
+    }
+
+    #[test]
+    fn undo_between_the_old_and_the_new_time_keeps_the_postponement() {
+        let r = Reminders::open(Db::in_memory(Store::in_memory())).unwrap();
+        let monday = stamp("2026-12-28 08:00").stamp();
+        r.add(monday, "vynést koš", Repeat::Tydne, false, now())
+            .unwrap();
+        let before = r.all();
+        let tuesday = Moved::At(stamp("2026-12-29 09:00").stamp());
+        r.postpone(&before[0].id(), tuesday, stamp("2026-12-28 07:30"))
+            .unwrap();
+        let after = r.all();
+        let change = Change::between(&before, &after).unwrap();
+        assert!(!r.put_back(&change, stamp("2026-12-28 08:10")).unwrap());
+        assert_eq!(r.all(), after);
+        assert_eq!(r.due(stamp("2026-12-29 09:00")).len(), 1);
     }
 
     #[test]

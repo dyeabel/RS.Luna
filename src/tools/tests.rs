@@ -2608,3 +2608,34 @@ fn several_ticked_by_position_without_a_list_are_asked() {
         assert_eq!(names_of(&tools, wording::Kind::Task), names, "{text}");
     }
 }
+
+#[test]
+fn project_is_removed_and_comes_back() {
+    for (i, (finished, text)) in [
+        (false, "smaž projekt Dům"),
+        (false, "smaž projekty Dům a Web"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (tools, _) = fake_tools(&format!("projekt-pryc-{i}"));
+        let now = Now::local();
+        for name in ["Dům", "Web"] {
+            let new = crate::projects::Ask::New(name.into());
+            tools.run(&Action::Project(new)).unwrap();
+        }
+        tools.tasks.add_at("opravit dům", now).unwrap();
+        if finished {
+            let done = crate::projects::Ask::Finish("Dům".into());
+            tools.run(&Action::Project(done)).unwrap();
+        }
+        let before = tools.projects.all();
+        let answer = order(&tools, text);
+        let left = tools.projects.all();
+        assert!(!left.iter().any(|p| p.nazev == "Dům"), "{text}: {answer}");
+        assert_eq!(tools.tasks.count(), 1, "{text}");
+        tools.undo.begin();
+        tools.run(&Action::Undo).unwrap();
+        assert_eq!(tools.projects.all(), before, "{text}");
+    }
+}

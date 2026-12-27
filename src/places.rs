@@ -136,19 +136,23 @@ pub fn save(folder: &std::path::Path, name: &str, data: &[u8]) -> Result<std::pa
 /// Složka stažených souborů, i když si ji uživatel přesunul.
 #[cfg(windows)]
 pub fn downloads_folder() -> Result<std::path::PathBuf> {
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Downloads)
+        .context("složku stažených souborů nevidím")
+}
+
+/// Složka, kterou Windows znají podle čísla, tam, kam si ji uživatel přesunul.
+#[cfg(windows)]
+pub(crate) fn known_folder(id: &windows_sys::core::GUID) -> Result<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
 
-    use windows_sys::Win32::{
-        System::Com::CoTaskMemFree,
-        UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath},
-    };
+    use windows_sys::Win32::{System::Com::CoTaskMemFree, UI::Shell::SHGetKnownFolderPath};
     let mut path = std::ptr::null_mut();
     // SAFETY: funkce vrátí řetězec ukončený nulou, který se potom uvolní.
     unsafe {
-        let code = SHGetKnownFolderPath(&FOLDERID_Downloads, 0, std::ptr::null_mut(), &mut path);
+        let code = SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut path);
         if code < 0 {
             CoTaskMemFree(path.cast());
-            bail!("složku stažených souborů nevidím");
+            bail!("Windows složku neznají ({code:#x})");
         }
         let length = (0..).take_while(|i| *path.add(*i) != 0).count();
         let folder = std::ffi::OsString::from_wide(std::slice::from_raw_parts(path, length));

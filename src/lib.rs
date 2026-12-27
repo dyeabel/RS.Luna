@@ -37,6 +37,8 @@ pub mod encyclopedia;
 pub mod engine;
 pub mod english;
 pub mod feed;
+#[cfg(windows)]
+pub mod files;
 pub mod focus;
 pub mod games;
 pub mod guard;

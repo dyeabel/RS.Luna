@@ -134,7 +134,12 @@ impl Tools {
         let area = monitor.area;
         // Na širokém monitoru by po zmenšení drobné písmo zaniklo, jde proto po půlkách.
         let sharp = area.right - area.left > 2 * (area.bottom - area.top);
-        let shot = self.device.shot(Frame::Monitor { area, sharp })?;
+        let frame = Frame::Monitor {
+            area,
+            sharp,
+            everything: false,
+        };
+        let shot = self.device.shot(frame)?;
         let pictures = if sharp {
             let halves = shot.halves().into_iter();
             halves

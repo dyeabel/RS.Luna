@@ -4969,6 +4969,13 @@ async fn two_monitors_two_sentences() {
         s.hud.text(),
         "Na levé obrazovce: Máte otevřený editor.\nNa pravé obrazovce: Běží tam pošta."
     );
+    // Místnímu modelu se soukromé okno nefotí.
+    let shots = monitor_shots(&s);
+    assert!(!shots.is_empty());
+    assert!(
+        shots.iter().all(|l| l.contains("everything: false")),
+        "{shots:?}"
+    );
     s.end().await;
 }
 
@@ -5039,6 +5046,11 @@ async fn screens_reach_the_phone() {
     let shots = monitor_shots(&s);
     assert_eq!(shots.len(), 2, "{shots:?}");
     assert!(shots.iter().all(|l| l.contains("sharp: true")), "{shots:?}");
+    // Na vyžádaném snímku je i terminál a správce hesel.
+    assert!(
+        shots.iter().all(|l| l.contains("everything: true")),
+        "{shots:?}"
+    );
     let log = s.tools.db.search("", None, 20).unwrap();
     let luna: Vec<_> = log.iter().filter(|e| e.kind == "Luna").collect();
     assert_eq!(luna.len(), 1, "{luna:?}");

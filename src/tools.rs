@@ -852,7 +852,11 @@ impl Tools {
 
     /// Celý monitor v plném rozlišení, pro telefon.
     pub fn monitor_shot(&self, area: crate::sight::Area) -> Result<crate::sight::Shot> {
-        let frame = crate::sight::Frame::Monitor { area, sharp: true };
+        let frame = crate::sight::Frame::Monitor {
+            area,
+            sharp: true,
+            everything: true,
+        };
         self.device.shot(frame)
     }
 

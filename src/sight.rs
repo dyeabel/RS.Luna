@@ -232,10 +232,12 @@ pub enum Frame {
     Sharp,
     /// Jen to, co smí vidět Claude: z prohlížeče stránka a nikdy jiné okno přes ni.
     ForClaude,
-    /// Jeden celý monitor, `sharp` bez zmenšení.
+    /// Jeden celý monitor, `sharp` bez zmenšení. `everything` fotí i terminál a správce hesel,
+    /// jen na snímek, který si uživatel vyžádal do telefonu. Model ho tak nedostane.
     Monitor {
         area: Area,
         sharp: bool,
+        everything: bool,
     },
 }
 
@@ -723,8 +725,16 @@ mod win {
         if frame == Frame::Screen {
             return shoot(monitor_of(window)?, window, app, LONGEST);
         }
-        if let Frame::Monitor { area, sharp } = frame {
-            ensure!(!shows_private(area), "na obrazovce je soukromé okno");
+        if let Frame::Monitor {
+            area,
+            sharp,
+            everything,
+        } = frame
+        {
+            ensure!(
+                everything || !shows_private(area),
+                "na obrazovce je soukromé okno"
+            );
             let area = RECT {
                 left: area.left,
                 top: area.top,

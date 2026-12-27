@@ -403,6 +403,29 @@ fn ordinal_question(deed: Deed, order: Order, item: &Item, now: Now) -> String {
     )
 }
 
+/// Druh položky, jak ho Luna řekne.
+fn noun(item: &Item) -> &'static str {
+    let repeats = item.entry.repeats.is_some_and(|r| r != Repeat::Jednou);
+    match item.kind {
+        Kind::Task if repeats => "opakovaný úkol",
+        kind => words(kind).one,
+    }
+}
+
+/// „Splnil jsem návyk“, ale je to úkol: jiný druh se nezamlčí a napřed se zeptá.
+fn habit_is_task(items: &[Item]) -> Option<String> {
+    let task = items.iter().find(|i| i.kind == Kind::Task)?;
+    let ask = match items {
+        [_] => "Mám ho odškrtnout?".to_string(),
+        _ => {
+            let names: Vec<&str> = items.iter().map(|i| i.entry.name.as_str()).collect();
+            format!("Mám odškrtnout {}?", names.join(" a "))
+        }
+    };
+    let name = &task.entry.name;
+    Some(format!("Návyk {name} nemám, je to {}. {ask}", noun(task)))
+}
+
 /// Vybrané položky a věty o tom, co vybrat nešlo.
 #[derive(Default)]
 struct Picked {
@@ -694,10 +717,11 @@ impl Tools {
             _ => vec![Kind::Task, Kind::Habit],
         };
         if !exact && !said.order.is_empty() {
+            // Po „návyk“ se pořadí nebere z úkolů, i když zazněly naposledy.
             let listed = self.listed(None).map(|l| l.kind);
-            let kind = explicit
-                .or(listed.filter(|k| matches!(k, Kind::Task | Kind::Habit)))
-                .unwrap_or(own);
+            let listed =
+                listed.filter(|k| own == Kind::Task && matches!(k, Kind::Task | Kind::Habit));
+            let kind = explicit.or(listed).unwrap_or(own);
             let Picked {
                 items,
                 missing,
@@ -711,6 +735,8 @@ impl Tools {
             };
             return Some(done(items, missing, ask));
         }
+        // Kdo řekl „návyk“, o úkolu nemluvil.
+        let habit_said = own == Kind::Habit && explicit.is_none();
         if !exact && said.names.len() > 1 {
             let find = |name: &str| {
                 kinds.iter().find_map(|kind| {
@@ -744,7 +770,8 @@ impl Tools {
             if items.is_empty() {
                 return explicit.and_then(|_| without());
             }
-            return Some(done(items, missing, None));
+            let ask = habit_said.then(|| habit_is_task(&items)).flatten();
+            return Some(done(items, missing, ask));
         }
         let name = match &said.names[..] {
             _ if exact => whole,
@@ -755,17 +782,22 @@ impl Tools {
         for kind in kinds {
             let (all, hit) = self.named_like(kind, name, now);
             match hit {
-                Hit::One(i) => hits.push((kind, all[i].entry.name.clone())),
+                Hit::One(i) => hits.push(all[i].clone()),
                 // Na kterou z nich, se zeptá jejich druh.
                 Hit::Many(_) if kind == target => return explicit.and_then(|_| without()),
                 _ => {}
             }
         }
         match &hits[..] {
-            [(kind, found)] => {
-                let action = one(*kind, found.clone());
+            [item] if habit_said && item.kind == Kind::Task => {
+                let items = vec![item.clone()];
+                let ask = habit_is_task(&items);
+                Some(done(items, Vec::new(), ask))
+            }
+            [item] => {
+                let action = one(item.kind, item.entry.name.clone());
                 // Co by akce našla sama, nechá se s jejími slovy.
-                let same = *kind == own && text == name && verb_forms(name).len() == 1;
+                let same = item.kind == own && text == name && verb_forms(name).len() == 1;
                 (!same).then_some(action)
             }
             [_, _] => {
@@ -820,17 +852,12 @@ impl Tools {
                 }
             })
             .next()?;
-        let found = words(item.kind);
-        let repeats = item.entry.repeats.is_some_and(|r| r != Repeat::Jednou);
-        let noun = match item.kind {
-            Kind::Task if repeats => "opakovaný úkol",
-            _ => found.one,
-        };
         let ask = format!(
-            "{} {} nemám, je to {noun}. Mám {} smazat?",
+            "{} {} nemám, je to {}. Mám {} smazat?",
             agenda::capital(own.accusative()),
             item.entry.name,
-            found.it()
+            noun(&item),
+            words(item.kind).it()
         );
         Some(Action::Batch(Batch {
             deed: Deed::Remove,

@@ -2426,3 +2426,26 @@ fn kind_word_does_not_hide_the_name_from_the_search() {
     let ticks = matches!(found, Some(crate::local::Local::Do(Action::TaskDone(_))));
     assert!(!ticks, "{found:?}");
 }
+
+#[test]
+fn habit_that_is_a_task_is_asked_first() {
+    use wording::Kind::Task;
+    let tools = stock("navyk-je-ukol");
+    let before = tools.items(Task, Now::local());
+    assert_eq!(
+        order(&tools, "splnil jsem návyk zalít kytky"),
+        "Návyk zalít kytky nemám, je to opakovaný úkol. Mám ho odškrtnout?"
+    );
+    assert_eq!(
+        order(&tools, "splnil jsem návyky číst a zalít kytky"),
+        "Návyk zalít kytky nemám, je to opakovaný úkol. Mám odškrtnout číst a zalít kytky?"
+    );
+    // Po výpisu úkolů je „první návyk“ pořád návyk.
+    tools.note_listed(Task, &before);
+    assert_eq!(
+        order(&tools, "splnil jsem návyk první"),
+        "První návyk je číst. Mám ho odškrtnout?"
+    );
+    assert_eq!(tools.items(Task, Now::local()), before);
+    assert_eq!(tools.habits.waiting(Now::local()).len(), 2);
+}

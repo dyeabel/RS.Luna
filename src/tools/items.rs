@@ -201,7 +201,7 @@ impl Tools {
                 let all = self.timers.all().into_iter();
                 all.map(|t| Item {
                     kind,
-                    id: format!("{} {} {}", t.ends, t.seconds, t.label),
+                    id: t.id(),
                     said: t.said(now),
                     entry: Entry {
                         name: t.name(),
@@ -488,6 +488,22 @@ fn verb_forms(name: &str) -> Vec<String> {
 }
 
 /// Slova věty bez druhu, který jmenuje na začátku.
+/// „Druhý“ nebo „poslední“ jako místo v seznamu o `count` položkách.
+fn position_said(which: &str, count: usize) -> Option<usize> {
+    match &normalize(which)[..] {
+        [word] => reminders::position(word, count).filter(|at| *at < count),
+        _ => None,
+    }
+}
+
+/// „vajíčka, nebo těsto“
+fn either(names: &[&str]) -> String {
+    match names {
+        [first @ .., last] if !first.is_empty() => format!("{}, nebo {last}", first.join(", ")),
+        _ => names.join(", "),
+    }
+}
+
 fn without_kind(name: &str) -> &str {
     match name.split_once(' ') {
         Some((first, rest)) if wording::kind_of(&normalize(first).concat()).is_some() => rest,
@@ -928,6 +944,67 @@ impl Tools {
             ask: Some(ask),
             agreed: false,
         }))
+    }
+
+    /// Zruší jeden časovač: podle id, pořadí nebo názvu, bez určení ten jediný.
+    pub(super) fn cancel_timer(&self, which: &str, now: Now) -> Result<String> {
+        let all = self.items(Kind::Timer, now);
+        if all.is_empty() {
+            return Ok("Žádný časovač neběží.".into());
+        }
+        let names: Vec<&str> = all.iter().map(|i| i.entry.name.as_str()).collect();
+        let at = match which {
+            "" => (all.len() == 1).then_some(0),
+            _ => all
+                .iter()
+                .position(|i| i.id == which)
+                .or_else(|| position_said(which, all.len()))
+                .or_else(|| match self.named_like(Kind::Timer, which, now).1 {
+                    Hit::One(at) => Some(at),
+                    _ => None,
+                }),
+        };
+        let Some(at) = at else {
+            return Ok(match which {
+                "" => format!("Který časovač mám zrušit, {}?", either(&names)),
+                _ => format!("Časovač na {which} neběží. Běží {}.", names.join(", ")),
+            });
+        };
+        self.timers.cancel_one(&all[at].id)?;
+        Ok(format!("Časovač {} je zrušený.", names[at]))
+    }
+
+    /// Totéž pro hlídání.
+    pub(super) fn cancel_watch(&self, which: &str) -> Result<String> {
+        let names = self.watches.names();
+        let all: Vec<&str> = names.iter().map(String::as_str).collect();
+        if all.is_empty() {
+            return Ok("Nic nehlídám.".into());
+        }
+        let wanted = normalize(which);
+        let hits: Vec<usize> = match position_said(which, all.len()) {
+            Some(at) => vec![at],
+            None => (0..all.len())
+                .filter(|at| {
+                    let name = normalize(all[*at]);
+                    wanted
+                        .iter()
+                        .all(|w| name.iter().any(|n| crate::matcher::same_word(w, n)))
+                })
+                .collect(),
+        };
+        match hits[..] {
+            [at] => {
+                self.watches.cancel_one(all[at])?;
+                Ok(format!("Dobře, {} už nehlídám.", all[at]))
+            }
+            [] => Ok(format!(
+                "{} nehlídám. Hlídám {}.",
+                agenda::capital(which),
+                all.join(", ")
+            )),
+            _ => Ok(format!("Které hlídání mám zrušit, {}?", either(&all))),
+        }
     }
 
     /// Provede dávku. Položky hledá znovu, mezi otázkou a souhlasem mohly zmizet.

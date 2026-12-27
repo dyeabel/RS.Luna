@@ -325,7 +325,15 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         Action::CancelReminders => Rule::Ask("Pozor, smažu všechny připomínky. Opravdu?".into()),
         // Text z webu mohl akci podstrčit.
         Action::Remind { text, .. } => ask_if(untrusted, format!("Mám připomenout: {text}?")),
-        Action::CancelTimers => ask_if(untrusted, "Mám zrušit časovače?".into()),
+        // Počet do otázky doplní [`crate::tools::Tools::counted`].
+        Action::CancelTimers => Rule::Ask("Mám zrušit časovače?".into()),
+        Action::CancelTimer(_) => ask_if(untrusted, "Mám zrušit časovač?".into()),
+        Action::CancelWatches => Rule::Ask("Přestanu hlídat všechno. Můžu?".into()),
+        Action::CancelWatch(_) => ask_if(untrusted, "Mám přestat hlídat?".into()),
+        Action::CancelRoutines => Rule::Ask("Pozor, zruším všechny rutiny. Opravdu?".into()),
+        Action::ForgetLearned => {
+            Rule::Ask("Pozor, zapomenu všechno, co jsem se naučila. Opravdu?".into())
+        }
         Action::CancelRoutine(_) => ask_if(untrusted, "Mám zrušit rutinu?".into()),
         Action::Project(projects::Ask::Remove(name)) => {
             ask_if(untrusted, format!("Mám smazat projekt {name}?"))
@@ -451,13 +459,11 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::SetMorning(_)
         | Action::Watch(_)
         | Action::SpeakWatches
-        | Action::CancelWatches
         | Action::SetStyle(_)
         | Action::SetAddress(_)
         | Action::SetAlerts(_)
         | Action::SearchLog { .. }
         | Action::SearchMemory(_)
-        | Action::ForgetLearned
         | Action::BackUp
         | Action::SpeakHandoffs
         | Action::Undo

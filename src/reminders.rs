@@ -819,6 +819,9 @@ impl Reminders {
 
     pub fn cancel_all(&self) -> Result<String> {
         let mut list = self.list.lock().unwrap();
+        if list.is_empty() {
+            return Ok("Žádné připomínky nemáte.".into());
+        }
         self.db.save::<Reminder>(TABLE, &[])?;
         list.clear();
         Ok("Všechny připomínky jsou zrušené.".into())

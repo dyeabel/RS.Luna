@@ -2871,3 +2871,60 @@ fn postponed_task_moves_its_deadline() {
         .unwrap();
     assert_eq!(tools.tasks.all()[0].termin, Some(was + 5));
 }
+
+#[test]
+fn one_timer_of_two() {
+    let (tools, _) = fake_tools("jeden-casovac");
+    let names = || -> Vec<String> { tools.timers.all().iter().map(|t| t.name()).collect() };
+    let cancel = |which: &str| tools.run(&Action::CancelTimer(which.into())).unwrap();
+    let set = || {
+        tools.timers.set(600, "vajíčka").unwrap();
+        tools.timers.set(900, "těsto").unwrap();
+    };
+    assert_eq!(cancel(""), "Žádný časovač neběží.");
+    set();
+    assert_eq!(cancel(""), "Který časovač mám zrušit, vajíčka, nebo těsto?");
+    assert_eq!(names().len(), 2);
+    let said = crate::local::find("zruš časovač na těsto", &tools);
+    assert_eq!(
+        said,
+        Some(crate::local::Local::Do(Action::CancelTimer("těsto".into())))
+    );
+    cancel("těsto");
+    assert_eq!(names(), ["vajíčka"]);
+    cancel("");
+    assert!(names().is_empty());
+    set();
+    cancel("druhý");
+    assert_eq!(names(), ["vajíčka"]);
+    tools.timers.set(600, "").unwrap();
+    cancel("10 minut");
+    assert_eq!(names(), ["vajíčka"]);
+}
+
+#[test]
+fn only_the_named_watch_ends() {
+    let (tools, fake) = fake_tools("jedno-hlidani");
+    let run = |said: &str| {
+        let Some(crate::local::Local::Do(action)) = crate::local::find(said, &tools) else {
+            panic!("{said}");
+        };
+        tools.run(&action).unwrap()
+    };
+    let watch = |object| tools.watches.start(&object, &fake, false).unwrap();
+    *fake.6.lock().unwrap() = Some("kompiluji".into());
+    watch(Object::Terminal);
+    assert_eq!(
+        run("přestaň hlídat stahování"),
+        "Stahování nehlídám. Hlídám příkaz v terminálu."
+    );
+    watch(Object::Program("Spotify".into()));
+    assert_eq!(
+        run("zruš hlídání"),
+        "Které hlídání mám zrušit, příkaz v terminálu, nebo program Spotify?"
+    );
+    run("zruš první hlídání");
+    assert_eq!(tools.watches.names(), ["program Spotify"]);
+    run("přestaň hlídat Spotify");
+    assert!(tools.watches.names().is_empty());
+}

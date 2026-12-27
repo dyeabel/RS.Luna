@@ -727,6 +727,7 @@ impl Tools {
             }
             Action::Timer { seconds, label } => self.timers.set(*seconds, label)?,
             Action::CancelTimers => self.timers.cancel(),
+            Action::CancelTimer(which) => self.cancel_timer(which, Now::local())?,
             Action::TimerStatus => {
                 self.note_first(Kind::Timer, usize::MAX);
                 self.timers.remaining()
@@ -891,6 +892,7 @@ impl Tools {
                 self.watches.spoken()
             }
             Action::CancelWatches => self.watches.cancel(),
+            Action::CancelWatch(which) => self.cancel_watch(which)?,
             Action::SpeakReminders => self.read_reminders("", Now::local()),
             Action::ListReminders(words) => self.read_reminders(words, Now::local()),
             // „Je jich víc“ není porucha, uživatel to má slyšet.
@@ -899,6 +901,7 @@ impl Tools {
                 .cancel(text, Now::local())
                 .unwrap_or_else(|e| e.to_string()),
             Action::CancelReminders => self.reminders.cancel_all()?,
+            Action::CancelRoutines => self.routines.cancel_all()?,
             Action::MoveReminder { which, to } => self
                 .move_reminder(which, *to, Now::local())
                 .unwrap_or_else(|e| e.to_string()),

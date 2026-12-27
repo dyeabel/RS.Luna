@@ -364,6 +364,14 @@ impl Learned {
         Some(slip.jmeno.clone())
     }
 
+    /// Kolik toho [`Self::clear`] zapomene.
+    pub fn count(&self) -> usize {
+        self.lessons.lock().unwrap().len()
+            + self.nicknames.lock().unwrap().len()
+            + self.slips.lock().unwrap().len()
+            + self.name_slips.lock().unwrap().len()
+    }
+
     pub fn clear(&self) -> Result<()> {
         self.db.save::<Lesson>(LESSONS, &[])?;
         self.db.save::<(String, String)>(NICKNAMES, &[])?;

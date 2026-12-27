@@ -225,7 +225,7 @@ pub fn never(action: &Action) -> Option<&'static str> {
         A::ForgetLearned => Some("naučené povely jsou smazané"),
         A::ForgetCommand(_) | A::ForgetSlip(_) | A::Regret => Some("povel mě prosím naučte znovu"),
         A::Watch(_) => Some("hlídání zrušíte slovy „zruš hlídání“"),
-        A::CancelWatches => Some("o hlídání si prosím řekněte znovu"),
+        A::CancelWatches | A::CancelWatch(_) => Some("o hlídání si prosím řekněte znovu"),
         A::Power(_) => Some("počítač už se vypíná"),
         A::EndFocus => Some("odložená oznámení už zazněla, řekněte si o soustředění znovu"),
         A::BackUp => Some("záloha je hotová a nic nemění"),
@@ -247,6 +247,8 @@ pub fn never(action: &Action) -> Option<&'static str> {
         | A::ForgetHeard
         | A::Timer { .. }
         | A::CancelTimers
+        | A::CancelTimer(_)
+        | A::CancelRoutines
         | A::RemoveItems { .. }
         | A::Batch(_)
         | A::CancelRoutine(_)

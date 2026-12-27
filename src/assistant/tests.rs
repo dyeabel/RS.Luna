@@ -4538,3 +4538,138 @@ async fn ticking_searches_tasks_and_habits() {
     assert_eq!(s.tools.tasks.count(), 0);
     s.end().await;
 }
+
+#[tokio::test]
+async fn bulk_delete_says_how_many() {
+    let now = Now::local();
+    let s = start("hromadne-s-poctem");
+    // Při nule se neptá.
+    s.say("zruš všechny připomínky");
+    s.wait_for_text("Žádné připomínky nemáte.").await;
+    for text in ["jedna", "dvě", "tři", "čtyři"] {
+        let at = now.stamp() + 3600;
+        let repeat = crate::when::Repeat::Jednou;
+        s.tools.reminders.add(at, text, repeat, false, now).unwrap();
+    }
+    for sentence in ["ztlum zvuk", "zesil"] {
+        let plan = routines::Plan {
+            at: now.stamp() + 3600,
+            repeat: crate::when::Repeat::Denne,
+            sentence: sentence.into(),
+        };
+        s.tools.routines.add(plan, now).unwrap();
+    }
+    let action = vec![Action::Volume(crate::tools::Volume::Up)];
+    assert!(s.tools.learned.teach("kafe", action).unwrap());
+    for label in ["vajíčka", "těsto"] {
+        s.tools.timers.set(600, label).unwrap();
+    }
+    let watch = |name: &str| {
+        let object = crate::watch::Object::Program(name.into());
+        s.tools.watches.start(&object, &s.fake, false).unwrap();
+    };
+    watch("Spotify");
+    watch("Spotify");
+    for (said, question) in [
+        (
+            "zruš všechny připomínky",
+            "Pozor, smažu všechny připomínky, celkem 4. Opravdu?",
+        ),
+        (
+            "zruš všechny rutiny",
+            "Pozor, zruším všechny rutiny, celkem 2. Opravdu?",
+        ),
+        (
+            "zapomeň naučené povely",
+            "Pozor, zapomenu všechno, co jsem se naučila, povelů celkem 1. Opravdu?",
+        ),
+        (
+            "zruš všechny časovače",
+            "Zruším všechny časovače, celkem 2. Můžu?",
+        ),
+        (
+            "přestaň hlídat všechno",
+            "Přestanu hlídat všechno, celkem 2. Můžu?",
+        ),
+    ] {
+        s.say(said);
+        s.wait_for_shown(question).await;
+        assert_eq!(s.hud.text(), question);
+        s.say("ne");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    assert_eq!(s.tools.reminders.all().len(), 4);
+    assert_eq!(s.tools.routines.all().len(), 2);
+    assert_eq!(s.tools.learned.count(), 1);
+    assert_eq!(s.tools.timers.all().len(), 2);
+    assert_eq!(s.tools.watches.names().len(), 2);
+
+    // I jediný časovač a hlídání se u „všechny“ ptá.
+    s.tools.timers.cancel();
+    s.tools.watches.cancel();
+    s.tools.timers.set(600, "").unwrap();
+    watch("Spotify");
+    for (said, question) in [
+        (
+            "zruš všechny časovače",
+            "Zruším všechny časovače, celkem 1. Můžu?",
+        ),
+        (
+            "přestaň hlídat všechno",
+            "Přestanu hlídat všechno, celkem 1. Můžu?",
+        ),
+    ] {
+        s.say(said);
+        s.wait_for_shown(question).await;
+        s.say("ano");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+    assert!(s.tools.timers.all().is_empty());
+    assert!(s.tools.watches.names().is_empty());
+    s.end().await;
+
+    // Do počtu patří i věta, kterou o smazání žádá.
+    let s = start("smazat-zaznam-s-poctem");
+    s.tools.db.record("akce", "první");
+    s.tools.db.record("akce", "druhý");
+    s.say("smaž záznam");
+    s.wait_for(State::Confirm).await;
+    assert_eq!(
+        s.hud.text(),
+        "Pozor, smažu celý záznam, zápisů celkem 3. Opravdu?"
+    );
+    s.say("ne");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(s.tools.db.log_count().unwrap() >= 3);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn two_tabs_are_not_the_second() {
+    let closed = |s: &Setup| {
+        let done = s.fake.0.lock().unwrap();
+        done.iter().filter(|d| d.starts_with("tab Close")).count()
+    };
+    let s = start("dve-zalozky");
+    s.front.lock().unwrap().push("chrome.exe".into());
+    s.say("zavři dvě záložky");
+    s.wait_for(State::Confirm).await;
+    assert_eq!(s.hud.text(), "Mám zavřít poslední dvě záložky?");
+    assert_eq!(closed(&s), 0);
+    s.say("ano");
+    for _ in 0..200 {
+        if closed(&s) == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(closed(&s), 2);
+    s.end().await;
+
+    let s = start("druha-zalozka");
+    s.front.lock().unwrap().push("chrome.exe".into());
+    let found = crate::local::find("zavři druhou záložku", &s.tools);
+    let second = Action::Tab(crate::tools::Tabs::Close(Some(crate::tools::Which::At(1))));
+    assert_eq!(found, Some(crate::local::Local::Do(second)));
+    s.end().await;
+}

@@ -2,7 +2,7 @@
 
 use std::sync::Mutex;
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::{clock::Now, db::Db, undo::Change};
@@ -28,6 +28,11 @@ impl Timer {
             "" => spoken(self.seconds),
             label => label.into(),
         }
+    }
+
+    /// Skládá se z uložených polí, viz [`crate::tools::Item::id`].
+    pub(crate) fn id(&self) -> String {
+        format!("{} {} {}", self.ends, self.seconds, self.label)
     }
 
     /// „vajíčka, zbývá 5 minut“
@@ -129,6 +134,15 @@ impl Timers {
         self.store(&next);
         *timers = next;
         changed
+    }
+
+    /// Zruší jeden podle [`Timer::id`].
+    pub fn cancel_one(&self, id: &str) -> Result<()> {
+        let mut timers = self.list.lock().unwrap();
+        let at = timers.iter().position(|t| t.id() == id);
+        timers.remove(at.context("takový časovač neběží")?);
+        self.store(&timers);
+        Ok(())
     }
 
     pub fn cancel(&self) -> String {

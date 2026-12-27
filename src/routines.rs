@@ -228,7 +228,11 @@ impl Routines {
     }
 
     pub fn cancel_all(&self) -> Result<String> {
-        self.save(&mut self.list.lock().unwrap(), Vec::new())?;
+        let mut list = self.list.lock().unwrap();
+        if list.is_empty() {
+            return Ok("Žádné rutiny nemáte.".into());
+        }
+        self.save(&mut list, Vec::new())?;
         Ok("Všechny rutiny jsou zrušené.".into())
     }
 }

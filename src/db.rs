@@ -598,6 +598,13 @@ impl Db {
         Ok(())
     }
 
+    /// Kolik zápisů má záznam.
+    pub fn log_count(&self) -> Result<usize> {
+        let db = self.db.lock().unwrap();
+        let count: i64 = db.query_row("SELECT count(*) FROM events", [], |r| r.get(0))?;
+        Ok(count as usize)
+    }
+
     /// Smaže záznam. Připomínky a časovače nechá být.
     pub fn clear(&self) -> Result<()> {
         let db = self.db.lock().unwrap();

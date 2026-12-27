@@ -311,7 +311,6 @@ impl Scope {
             },
             (
                 Action::Remind { .. }
-                | Action::CancelTimers
                 | Action::CancelReminder(_)
                 | Action::AddTask(_)
                 | Action::TaskDone(_)

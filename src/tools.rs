@@ -450,6 +450,8 @@ pub enum Action {
         label: String,
     },
     CancelTimers,
+    /// Jeden časovač: slova, kterými ho uživatel myslel, nebo [`Item::id`]. Prázdné = ten jediný.
+    CancelTimer(String),
     TimerStatus,
     Stopwatch(crate::stopwatch::Ask),
     Note(String),
@@ -494,6 +496,8 @@ pub enum Action {
     Watch(Object),
     SpeakWatches,
     CancelWatches,
+    /// Jedno hlídání podle slov, prázdné = to jediné.
+    CancelWatch(String),
     SetStyle(Style),
     /// Prázdné = bez oslovení.
     SetAddress(String),
@@ -512,6 +516,7 @@ pub enum Action {
     ListReminders(String),
     CancelReminder(String),
     CancelReminders,
+    CancelRoutines,
     /// Odloží připomínku nebo budík, kterou slova myslí.
     MoveReminder {
         which: String,
@@ -711,6 +716,7 @@ impl Action {
                 | Self::Today
                 | Self::TimerStatus
                 | Self::CancelTimers
+                | Self::CancelTimer(_)
                 | Self::Stopwatch(crate::stopwatch::Ask::Show)
                 | Self::Power(_)
         )
@@ -1193,8 +1199,61 @@ impl Tools {
     /// Totéž, ale co už uživatel povolil, na to se znovu neptá. Vrátí i to, co může souhlas
     /// povolit napříště.
     pub fn permitted(&self, action: &Action, untrusted: bool) -> (Rule, Scope) {
-        let (rule, scope) = self.weigh(action, untrusted);
+        let (mut rule, scope) = self.weigh(action, untrusted);
+        // Hromadné mazání se ptá s počtem, a když není co mazat, neptá se vůbec.
+        match self.counted(action) {
+            Some(question) => rule = Rule::Ask(question),
+            // Záznam se maže, i když je prázdný, zbýt mohl ve starších zálohách.
+            None if matches!(
+                action,
+                Action::CancelReminders
+                    | Action::CancelRoutines
+                    | Action::ForgetLearned
+                    | Action::CancelTimers
+                    | Action::CancelWatches
+            ) =>
+            {
+                rule = Rule::Allow
+            }
+            None => {}
+        }
         self.pass(rule, scope)
+    }
+
+    /// Otázka s počtem u hromadného mazání. `None` u jiné akce a když není co mazat.
+    pub fn counted(&self, action: &Action) -> Option<String> {
+        let (count, question) = match action {
+            Action::CancelReminders => (
+                self.reminders.all().len(),
+                "Pozor, smažu všechny připomínky, celkem {}. Opravdu?",
+            ),
+            Action::CancelRoutines => (
+                self.routines.all().len(),
+                "Pozor, zruším všechny rutiny, celkem {}. Opravdu?",
+            ),
+            Action::ForgetLearned => {
+                // Nespočítané vědomosti nesmí zmizet bez otázky.
+                let known = self.knowledge.count().map_or(1, |n| n.max(0) as usize);
+                (
+                    self.learned.count() + known,
+                    "Pozor, zapomenu všechno, co jsem se naučila, povelů celkem {}. Opravdu?",
+                )
+            }
+            Action::ClearLog => (
+                self.db.log_count().unwrap_or(0),
+                "Pozor, smažu celý záznam, zápisů celkem {}. Opravdu?",
+            ),
+            Action::CancelTimers => (
+                self.timers.all().len(),
+                "Zruším všechny časovače, celkem {}. Můžu?",
+            ),
+            Action::CancelWatches => (
+                self.watches.names().len(),
+                "Přestanu hlídat všechno, celkem {}. Můžu?",
+            ),
+            _ => return None,
+        };
+        (count > 0).then(|| question.replace("{}", &count.to_string()))
     }
 
     /// Otázku, na kterou uživatel odpověděl už dřív, vynechá.

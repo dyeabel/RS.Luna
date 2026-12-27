@@ -13,7 +13,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -46,7 +46,10 @@ pub enum Object {
 pub enum Request {
     Start(Object),
     Speak,
+    /// Holé „zruš hlídání“ nebo „přestaň hlídat všechno“.
     Cancel,
+    /// Jmenované: „přestaň hlídat stahování“, „zruš první hlídání“.
+    CancelOne(String),
     /// „Až se to stáhne, vypni počítač.“ To Luna bez uživatele neudělá.
     Then,
 }
@@ -141,7 +144,7 @@ impl Watches {
             }
             Object::Program(name) => {
                 if !device.is_running(name) {
-                    return Ok(format!("{name} teď neběží."));
+                    return Ok(not_running(name));
                 }
                 (What::Program(name.clone()), "Ozvu se, až skončí.")
             }
@@ -227,6 +230,14 @@ impl Watches {
         format!("Hlídám {}.", names.join(", "))
     }
 
+    /// Skončí jedno hlídání podle názvu z [`Self::names`].
+    pub fn cancel_one(&self, id: &str) -> Result<()> {
+        let mut list = self.list.lock().unwrap();
+        let at = list.iter().position(|w| w.what.name() == id);
+        list.remove(at.context("to nehlídám")?);
+        Ok(())
+    }
+
     pub fn cancel(&self) -> String {
         let mut list = self.list.lock().unwrap();
         if list.is_empty() {
@@ -235,6 +246,10 @@ impl Watches {
         list.clear();
         "Dobře, už nic nehlídám.".into()
     }
+}
+
+pub(crate) fn not_running(name: &str) -> String {
+    format!("{name} teď neběží, hlídat ho nemůžu.")
 }
 
 fn downloading(device: &dyn Device) -> Result<Option<What>> {
@@ -390,7 +405,11 @@ pub fn request(text: &str, now: Now) -> Option<Request> {
         }
         let stop = has(&["zrus", "prestan", "ukonci", "vipni"]) && has(&["hlida"]);
         if stop || has(&["nehlidej"]) {
-            return Some(Request::Cancel);
+            let which = named_watch(&words);
+            return Some(match which.is_empty() {
+                true => Request::Cancel,
+                false => Request::CancelOne(which),
+            });
         }
     }
     if is_negated(text) || words.len() > 20 {
@@ -425,6 +444,24 @@ pub fn request(text: &str, now: Now) -> Option<Request> {
         return Some(Request::Start(object));
     }
     (has(ORDERS) && matches!(object, Object::Download | Object::Terminal)).then_some(Request::Then)
+}
+
+/// Co kromě povelu ve větě o rušení hlídání zbylo, tedy které hlídání. „Všechno“ je všechno.
+fn named_watch(words: &[(&str, String)]) -> String {
+    const COMMAND: &[&str] = &["zrus", "prestan", "ukonci", "vipni", "hlida", "nehlid"];
+    const SMALL: &[&str] = &[
+        "uz", "to", "ten", "ta", "tu", "toho", "tom", "tim", "tohle", "na", "v", "ve", "se", "si",
+        "mi", "me", "prosim", "luno", "luna", "dobre", "tak", "dal",
+    ];
+    if words.iter().any(|(_, w)| crate::wording::is_all(w)) {
+        return String::new();
+    }
+    let rest: Vec<&str> = words
+        .iter()
+        .filter(|(_, w)| !COMMAND.iter().any(|c| w.starts_with(c)) && !SMALL.contains(&w.as_str()))
+        .map(|(word, _)| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .collect();
+    rest.join(" ")
 }
 
 /// Co chce uživatel hlídat podle místního modelu. Bez „až“ nebo „hlídej“ se splete snadno.

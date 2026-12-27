@@ -396,10 +396,26 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     match watch::request(text, Now::local()) {
         // „Až skončí platnost pasu“ žádný program není.
         Some(watch::Request::Start(watch::Object::Program(name)))
-            if tools.closable(&name).is_none() => {}
+            if tools.closable(&name).is_none() =>
+        {
+            // Jméno programu poznáme podle velkého písmene, „platnost pasu“ program není.
+            if name.starts_with(char::is_uppercase) {
+                return Some(Local::Say(watch::not_running(&name)));
+            }
+        }
         Some(watch::Request::Start(object)) => return Some(Local::Do(Action::Watch(object))),
         Some(watch::Request::Speak) => return Some(Local::Do(Action::SpeakWatches)),
-        Some(watch::Request::Cancel) => return Some(Local::Do(Action::CancelWatches)),
+        Some(watch::Request::Cancel) => {
+            // „Zruš hlídání“ je to jediné, „všechno“ se ptá s počtem.
+            let all = normalize(text).iter().any(|w| wording::is_all(w));
+            return Some(Local::Do(match all {
+                true => Action::CancelWatches,
+                false => Action::CancelWatch(String::new()),
+            }));
+        }
+        Some(watch::Request::CancelOne(which)) => {
+            return Some(Local::Do(Action::CancelWatch(which)));
+        }
         Some(watch::Request::Then) => {
             return Some(Local::Say(
                 "Nic odloženého sama neprovedu, ale ozvat se umím. Řekněte třeba: \
@@ -452,14 +468,8 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Do(Action::SpeakHandoffs));
     }
-    if whole(&[
-        "zruš časovač",
-        "zruš časovače",
-        "zruš všechny časovače",
-        "vypni časovač",
-        "vypni časovače",
-    ]) {
-        return Some(Local::Do(Action::CancelTimers));
+    if let Some(action) = cancel_timer(text) {
+        return Some(Local::Do(action));
     }
     if let Some(ask) = crate::stopwatch::request(text) {
         return Some(Local::Do(Action::Stopwatch(ask)));
@@ -719,6 +729,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
                 kind: Kind::Routine,
                 which: format!("rutinu {which}").trim_end().into(),
             }),
+            routines::Request::CancelAll => Local::Do(Action::CancelRoutines),
             request => Local::Routine(request),
         });
     }
@@ -1626,6 +1637,57 @@ fn cancel_mentioned(text: &str, tools: &Tools) -> Option<Local> {
     }
 }
 
+/// „Zruš časovač na těsto“, „vypni všechny časovače“
+fn cancel_timer(text: &str) -> Option<Action> {
+    let words = kept_words(text);
+    let ((verb, _), rest) = words.split_first()?;
+    if !(reminders::CANCEL.contains(&verb.as_str()) || verb == "vipni")
+        || crate::guard::is_question(text)
+        || crate::guard::split(text)
+            .as_deref()
+            .is_some_and(crate::guard::is_chain)
+    {
+        return None;
+    }
+    let is_order = |w: &str| w.starts_with("posledni") || reminders::position(w, 9).is_some();
+    let lead = rest
+        .iter()
+        .take_while(|(w, _)| {
+            ["ten", "tu", "ty", "muj", "moje", "moji", "uz"].contains(&w.as_str())
+                || wording::is_all(w)
+                || is_order(w)
+        })
+        .count();
+    let (what, _) = rest.get(lead)?;
+    let (Kind::Timer, many) = wording::kind_of(what)? else {
+        return None;
+    };
+    let order = rest[..lead].iter().find(|(w, _)| is_order(w));
+    let all = rest[..lead].iter().any(|(w, _)| wording::is_all(w));
+    let mut after = &rest[lead + 1..];
+    if let [(first, _), more @ ..] = after
+        && first == "na"
+    {
+        after = more;
+    }
+    // Časovač v telefonu se ruší v jeho Hodinách.
+    let on_phone = |w: &str| w.starts_with("telefon") || w.starts_with("mobil");
+    if after.len() > 4 || after.iter().any(|(w, _)| on_phone(w)) {
+        return None;
+    }
+    if let Some((order, _)) = order {
+        return after.is_empty().then(|| Action::CancelTimer(order.clone()));
+    }
+    if all || many {
+        return after.is_empty().then_some(Action::CancelTimers);
+    }
+    let which = match after.len() {
+        0 => String::new(),
+        n => original(text, n, false),
+    };
+    Some(Action::CancelTimer(which))
+}
+
 /// „Odinstaluj Spotify“
 fn uninstall(text: &str) -> Option<Local> {
     let name = after_verb(
@@ -2156,21 +2218,41 @@ fn tab(text: &str) -> Option<Local> {
                 .then(|| Which::Named(original(text, named, true)))
         });
     let closes = ["zavri", "zavrit", "zrus", "vipni"].contains(&first);
-    // „Zavři poslední dvě záložky“
+    // „Zavři poslední dvě záložky“. Číslovka přijde jako číslice, stejně jako „2.“, od
+    // pořadí ji pozná množné číslo záložek.
     let many = words[..at].iter().find_map(|w| match w.as_str() {
-        "dve" => Some(2),
-        "tri" => Some(3),
-        "ctiri" => Some(4),
         "pet" => Some(5),
         w => w.parse::<usize>().ok().filter(|n| (2..=9).contains(n)),
     });
+    let plural = ["zalozki", "zalozek", "karti", "karet", "tabi"].contains(&words[at].as_str());
     if closes
         && after.is_empty()
-        && has(&["posledni"])
         && let Some(many) = many
+        && (has(&["posledni"]) || plural)
     {
         let one = Action::Tab(Tabs::Close(Some(Which::Last)));
-        return Some(Local::All(vec![one; many]));
+        if has(&["posledni"]) {
+            return Some(Local::All(vec![one; many]));
+        }
+        // Které dvě, uživatel neřekl, tak se Luna nejdřív zeptá.
+        let spoken = match many {
+            2 => "dvě záložky",
+            3 => "tři záložky",
+            4 => "čtyři záložky",
+            _ => "záložek",
+        };
+        let question = match many {
+            2..=4 => format!("Mám zavřít poslední {spoken}?"),
+            n => format!("Mám zavřít posledních {n} {spoken}?"),
+        };
+        return Some(Local::Offer {
+            said: String::new(),
+            offer: Offer {
+                question,
+                yes: vec![one; many],
+                unfinished: None,
+            },
+        });
     }
     // „Zavři všechny záložky kromě téhle“ je na víc kroků.
     if has(&["vsechn", "ostatn", "krome", "obe"]) || after.contains(&"a") {
@@ -3283,6 +3365,69 @@ mod tests {
     }
 
     #[test]
+    fn bulk_needs_the_whole_sentence() {
+        let (tools, _) = fake_tools("hromadne-cela-veta");
+        for text in [
+            "smaž všechny připomínky zítra",
+            "zapomeň naučené povely Petra",
+            "smaž záznam o tom co se dělo včera",
+            "smaž první dvě rutiny",
+            "zruš všechny časovače zítra",
+        ] {
+            let found = find(text, &tools);
+            let bulk = matches!(
+                found,
+                Some(Local::Do(
+                    Action::CancelReminders
+                        | Action::CancelRoutines
+                        | Action::ForgetLearned
+                        | Action::ClearLog
+                        | Action::CancelTimers
+                ))
+            );
+            assert!(!bulk, "{text}: {found:?}");
+        }
+        assert_eq!(
+            find("zruš všechny rutiny", &tools),
+            Some(Local::Do(Action::CancelRoutines))
+        );
+        for sentence in ["ztlum zvuk", "zesil", "otevři Spotify"] {
+            let plan = crate::routines::Plan {
+                at: Now::local().stamp() + 3600,
+                repeat: crate::when::Repeat::Denne,
+                sentence: sentence.into(),
+            };
+            tools.routines.add(plan, Now::local()).unwrap();
+        }
+        let Some(Local::Do(action)) = find("smaž první dvě rutiny", &tools) else {
+            panic!("není to akce");
+        };
+        for action in tools.settle(vec![action], Vec::new()).unwrap().0 {
+            tools.run(&action).unwrap();
+        }
+        assert_eq!(tools.routines.all().len(), 1);
+    }
+
+    #[test]
+    fn watched_program_must_run() {
+        let (tools, _) = fake_tools("hlidany-program");
+        let said = "HandBrake teď neběží, hlídat ho nemůžu.";
+        assert_eq!(
+            find("upozorni mě, až skončí HandBrake", &tools),
+            Some(Local::Say(said.into()))
+        );
+        // Nainstalovaný, ale vypnutý program ohlásí provedení.
+        let Some(Local::Do(action)) = find("upozorni mě, až skončí Google Chrome", &tools)
+        else {
+            panic!("není to akce");
+        };
+        assert_eq!(
+            tools.run(&action).unwrap(),
+            "Google Chrome teď neběží, hlídat ho nemůžu."
+        );
+    }
+
+    #[test]
     fn delete_words_are_the_same() {
         let (tools, _) = fake_tools("slova-mazani");
         for what in [
@@ -3294,6 +3439,9 @@ mod tests {
             "rutinu s počasím",
             "připomínku na zubaře",
             "budík na sedm",
+            "časovač na těsto",
+            "časovač",
+            "všechny časovače",
         ] {
             let wanted = find(&format!("smaž {what}"), &tools);
             assert!(matches!(wanted, Some(Local::Do(_))), "{what}: {wanted:?}");

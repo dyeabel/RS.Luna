@@ -961,6 +961,11 @@ fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
         true => format!("{sentence}{joint}{lead}"),
         false => sentence,
     };
+    // „Dej mi připomínky na pátek“ chce výpis.
+    let asks = new.many && normalize(raw[new.verb]).concat().starts_with("dej");
+    if asks && matches!(new.kind, Kind::Reminder | Kind::Note) {
+        return None;
+    }
     // „Za hodinu přidej úkol“ je odklad.
     let is_later = ahead && crate::guard::is_duration(&lead);
     match new.kind {
@@ -990,7 +995,14 @@ fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
             });
             let once = |r: &Request| matches!(r, Request::Set { repeat, .. } if *repeat == when::Repeat::Jednou);
             let text = format!("{start} {rest}");
-            let request = read(&text).filter(|r| !rest.is_empty() && !(repeats && once(r)))?;
+            // „Přidej připomínky na pátek“ neříká, co připomenout.
+            let is_empty = |r: &Request| match r {
+                Request::Set { text, .. } => text.is_empty(),
+                Request::AskWhen { sentence, .. } => sentence.trim() == "připomeň mi",
+            };
+            let request = read(&text).filter(|r| {
+                !rest.is_empty() && !(repeats && once(r)) && !(new.many && is_empty(r))
+            })?;
             Some(on_reminder(request, &text, now))
         }
         Kind::Timer if !ahead && !new.many => timer(text, &rest, now),
@@ -3688,6 +3700,13 @@ mod tests {
             "dej mi poznámkový blok doleva",
             "dej mi úkoly na zítra",
             "udělej mi poznámky z toho textu",
+            // „Dej mi připomínky“ chce výpis, prázdná připomínka by se založila sama.
+            "dej mi připomínky na pátek",
+            "Dejte mi připomínky na zítra v osm.",
+            "dej mi připomínky na dnes",
+            "dej mi připomínky na zubaře",
+            "dej mi poznámky o schůzce",
+            "přidej připomínky na pátek",
         ] {
             assert_eq!(find(text, &tools), None, "{text}");
         }

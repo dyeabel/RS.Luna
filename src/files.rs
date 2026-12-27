@@ -12,6 +12,7 @@ use std::{
         io::AsRawHandle,
     },
     path::{Path, PathBuf},
+    ptr::null_mut,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU32, Ordering},
@@ -37,7 +38,8 @@ use windows::{
 };
 use windows_sys::Win32::{
     Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_HIDDEN, GetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_HIDDEN, GetDiskFreeSpaceExW,
+        GetFileInformationByHandle, GetVolumeNameForVolumeMountPointW, GetVolumePathNameW,
         MOVEFILE_COPY_ALLOWED, MOVEFILE_WRITE_THROUGH, MoveFileExW,
     },
     UI::Shell::{
@@ -47,6 +49,7 @@ use windows_sys::Win32::{
 };
 
 use crate::{
+    autostart,
     matcher::{normalize, same_word},
     places, tasks,
 };
@@ -423,9 +426,45 @@ fn settle(before: Identity, from: &Path, to: &Path) -> Result<(), Trouble> {
     Err(Trouble::Busy)
 }
 
-/// Dá soubor do koše. Kde koš není, nechá ho být.
+/// Vejde se soubor do koše svého disku? Větší Windows smažou natrvalo a hlídači to neřeknou.
+fn fits_bin(file: &Path) -> Result<bool, Trouble> {
+    let size = fs::metadata(file)?.len();
+    let path = wide(file)?;
+    let (mut root, mut volume) = (vec![0u16; path.len() + 1], [0u16; 64]);
+    let mut disk = 0;
+    // SAFETY: vstupy jsou ukončené nulou a zapíše se nejvýš délka polí.
+    let known = unsafe {
+        GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), root.len() as u32) != 0
+            && GetVolumeNameForVolumeMountPointW(root.as_ptr(), volume.as_mut_ptr(), 64) != 0
+            && GetDiskFreeSpaceExW(root.as_ptr(), null_mut(), &mut disk, null_mut()) != 0
+    };
+    // Síťový disk svazkem Windows není a koš nemá.
+    let volume = String::from_utf16_lossy(&volume);
+    let id = volume
+        .trim_end_matches('\0')
+        .strip_prefix(r"\\?\Volume")
+        .map(|id| id.trim_end_matches('\\'));
+    let Some(id) = id.filter(|_| known) else {
+        return Ok(false);
+    };
+    let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{id}");
+    let limit = autostart::read_number(&key, "MaxCapacity");
+    let off = autostart::read_number(&key, "NukeOnDelete");
+    Ok(bin_holds(size, limit, off, disk))
+}
+
+/// `limit` je velikost koše v MB. Bez ní Windows disku daly výchozí, nejmíň jeho dvacetinu.
+fn bin_holds(size: u64, limit: Option<u32>, off: Option<u32>, disk: u64) -> bool {
+    let limit = limit.map_or(disk / 20, |mb| u64::from(mb) << 20);
+    off.unwrap_or(0) == 0 && size < limit
+}
+
+/// Dá soubor do koše. Kde koš není nebo je malý, nechá ho být.
 pub fn recycle(places: &[Place], file: &Path) -> Result<Recycled, Trouble> {
     let from = check(places, file)?;
+    if !fits_bin(&from)? {
+        return Err(Trouble::NoBin);
+    }
     let seen = Arc::new(Mutex::new(Seen::default()));
     let done = {
         let (path, seen) = (HSTRING::from(from.as_os_str()), seen.clone());
@@ -1170,6 +1209,48 @@ mod tests {
         assert_eq!(text(&file), "doc/luna zkouška koše.txt");
         assert!(!gone.bin.exists() && !note.exists());
         assert_eq!(restore(&gone), Err(Trouble::Gone));
+    }
+
+    /// Co se do koše nevejde, smažou Windows natrvalo a hlídači přitom hlásí koš.
+    #[test]
+    fn file_too_big_for_the_bin_stays() {
+        let trial = Trial::new("velky");
+        let places = trial.places(&[("Videa", "vid")]);
+        let file = trial.file("vid/film.mkv", 0);
+        let sparse = std::process::Command::new("fsutil")
+            .args(["sparse", "setflag"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(sparse.status.success(), "{sparse:?}");
+        // Řídký soubor na disku místo nezabere, a větší koš žádný disk nemá.
+        let disk = OpenOptions::new().write(true).open(&file).unwrap();
+        disk.set_len(8 << 40).unwrap();
+        drop(disk);
+        assert_eq!(recycle(&places, &file), Err(Trouble::NoBin));
+        assert!(file.exists());
+    }
+
+    #[test]
+    fn bin_holds_only_what_fits() {
+        const MB: u64 = 1 << 20;
+        for (size, limit, off, disk, holds) in [
+            (0, Some(100), Some(0), 1000 * MB, true),
+            (99 * MB, Some(100), Some(0), 1000 * MB, true),
+            (100 * MB, Some(100), Some(0), 1000 * MB, false),
+            (5000 * MB, Some(100), Some(0), 1000 * MB, false),
+            // Koš je pro tenhle disk vypnutý.
+            (1, Some(100), Some(1), 1000 * MB, false),
+            // Windows koš disku ještě nenastavily, sami mu dají aspoň dvacetinu.
+            (49 * MB, None, None, 1000 * MB, true),
+            (50 * MB, None, None, 1000 * MB, false),
+        ] {
+            assert_eq!(
+                bin_holds(size, limit, off, disk),
+                holds,
+                "{size} {limit:?} {off:?}"
+            );
+        }
     }
 
     /// Windows by soubor smazaly natrvalo (síťový disk, vypnutý koš): hlídač to zastaví.

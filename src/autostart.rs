@@ -7,8 +7,8 @@ use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, GetLastError},
     System::{
         Registry::{
-            HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW,
-            RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
+            HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+            RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
         },
         Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE},
     },
@@ -66,6 +66,25 @@ pub fn read(key: &str, name: &str) -> Option<String> {
     };
     let length = (bytes as usize / 2).saturating_sub(1);
     (code == 0).then(|| String::from_utf16_lossy(&text[..length]))
+}
+
+/// Číslo z registru přihlášeného uživatele.
+pub fn read_number(key: &str, name: &str) -> Option<u32> {
+    let mut number = 0u32;
+    let mut bytes = 4;
+    // SAFETY: názvy jsou ukončené nulou a zapíšou se nejvýš čtyři bajty.
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            RRF_RT_REG_DWORD,
+            null_mut(),
+            (&raw mut number).cast(),
+            &mut bytes,
+        )
+    };
+    (code == 0).then_some(number)
 }
 
 pub fn write_number(key: &str, name: &str, number: u32) -> Result<()> {

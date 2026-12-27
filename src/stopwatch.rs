@@ -63,7 +63,6 @@ impl Stopwatch {
         let mut list = self.list.lock().unwrap();
         let time = |run: &Run| spoken(u32::try_from(run.total(now)).unwrap_or(u32::MAX));
         let run = list.first();
-        let anonymous = self.db.is_anonymous();
         let (next, said) = match (ask, run) {
             (Ask::Start | Ask::Resume, Some(run)) if run.since.is_some() => {
                 // „Je na nich“ chce 1. pád, liší se jen u jedničky.
@@ -77,7 +76,7 @@ impl Stopwatch {
                 let run = Run {
                     since: Some(now),
                     before: 0,
-                    anonymous,
+                    anonymous: self.db.is_anonymous(),
                 };
                 (Some(run), "Stopky běží.".into())
             }
@@ -87,7 +86,7 @@ impl Stopwatch {
                 let run = Run {
                     since: None,
                     before: run.total(now),
-                    anonymous: run.anonymous || anonymous,
+                    anonymous: run.anonymous,
                 };
                 (Some(run), said)
             }
@@ -95,7 +94,7 @@ impl Stopwatch {
                 let run = Run {
                     since: Some(now),
                     before: run.before,
-                    anonymous: run.anonymous || anonymous,
+                    anonymous: run.anonymous,
                 };
                 (Some(run), "Stopky zase běží.".into())
             }
@@ -242,5 +241,31 @@ mod tests {
         store.set_anonymous(true);
         s.ask(Ask::Stop, 260).unwrap();
         assert!(stopwatch(&db).all()[0].since.is_some());
+    }
+
+    #[test]
+    fn change_in_anonymous_mode_does_not_lose_a_normal_run() {
+        // Zastavené v anonymním režimu a puštěné po něm, potom naopak.
+        for (inside, after, total) in [
+            (Ask::Stop, Ask::Resume, "1 minutu"),
+            (Ask::Resume, Ask::Stop, "3 minuty"),
+        ] {
+            let store = Store::in_memory();
+            let db = Db::in_memory(store.clone());
+            let s = stopwatch(&db);
+            s.ask(Ask::Start, 100).unwrap();
+            if inside == Ask::Resume {
+                s.ask(Ask::Stop, 160).unwrap();
+            }
+            store.set_anonymous(true);
+            s.ask(inside, 160).unwrap();
+            store.set_anonymous(false);
+            s.ask(after, 280).unwrap();
+            assert_eq!(
+                stopwatch(&db).ask(Ask::Show, 280).unwrap(),
+                format!("Na stopkách máte {total}."),
+                "{inside:?}"
+            );
+        }
     }
 }

@@ -2371,3 +2371,28 @@ fn several_come_back_at_once() {
         assert_eq!(names_of(&tools, kind), before, "{text}");
     }
 }
+
+#[test]
+fn item_named_twice_is_ticked_once() {
+    for (i, (task, said)) in [
+        ("vynést koš i sklo každý den", "odškrtni koš a sklo"),
+        ("vynést koš a sklo každý den", "odškrtni koš a sklo"),
+        ("koupit mléko a chleba", "odškrtni mléko a chleba"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (tools, _) = fake_tools(&format!("dvakrat-{i}"));
+        tools.tasks.add_at(task, Now::local()).unwrap();
+        let title = names_of(&tools, wording::Kind::Task).remove(0);
+        assert_eq!(order(&tools, said), format!("Hotovo: {title}."), "{task}");
+    }
+
+    // Spojený název má přednost před jeho částmi.
+    let (tools, _) = fake_tools("spojeny-nazev");
+    for task in ["koupit mléko a chleba", "koupit mléko"] {
+        tools.tasks.add_at(task, Now::local()).unwrap();
+    }
+    order(&tools, "odškrtni mléko a chleba");
+    assert_eq!(names_of(&tools, wording::Kind::Task), ["koupit mléko"]);
+}

@@ -709,23 +709,34 @@ impl Tools {
             return Some(done(items, missing, ask));
         }
         if !exact && said.names.len() > 1 {
-            let (mut items, mut missing) = (Vec::new(), Vec::new());
-            for name in &said.names {
-                let found = kinds.iter().find_map(|kind| {
+            let find = |name: &str| {
+                kinds.iter().find_map(|kind| {
                     let (all, hit) = self.named_like(*kind, name, now);
                     match hit {
                         Hit::One(i) => Some(all[i].clone()),
                         _ => None,
                     }
-                });
+                })
+            };
+            let (mut items, mut missing) = (Vec::<Item>::new(), Vec::new());
+            let mut names = &said.names[..];
+            while !names.is_empty() {
+                // „Mléko a chleba“ je nejdřív jeden název, až pak dva, viz `Selection::of`.
+                let joined = (2..=names.len())
+                    .rev()
+                    .find_map(|n| find(&names[..n].join(" a ")).map(|item| (n, Some(item))));
+                let (taken, found) = joined.unwrap_or_else(|| (1, find(&names[0])));
                 match found {
+                    // Stejná věc podruhé se neodškrtne, opakovaný úkol by přeskočil termín.
+                    Some(item) if items.iter().any(|i| i.kind == item.kind && i.id == item.id) => {}
                     Some(item) => items.push(item),
                     None => missing.push(format!(
                         "{} jsem mezi {} nenašla.",
-                        agenda::capital(name),
+                        agenda::capital(&names[0]),
                         self::words(kinds[0]).among
                     )),
                 }
+                names = &names[taken..];
             }
             return (!items.is_empty()).then(|| done(items, missing, None));
         }

@@ -203,6 +203,7 @@ const ORDERS: &[&str] = &[
     "oznac",
     "viber",
     "pretahni",
+    "ocisluj",
 ];
 
 /// Rozkazy, za kterými je text nebo hledaný výraz. Co následuje, k nim patří až do konce věty.
@@ -667,6 +668,8 @@ mod tests {
                 "maximalizuj okno a ztlum zvuk",
                 &["maximalizuj okno", "ztlum zvuk"],
             ),
+            ("ztlum zvuk a očísluj to", &["ztlum zvuk", "očísluj to"]),
+            ("ztlum zvuk, očísluj to", &["ztlum zvuk", "očísluj to"]),
             (
                 "obnov stránku a ztlum zvuk",
                 &["obnov stránku", "ztlum zvuk"],

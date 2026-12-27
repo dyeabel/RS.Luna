@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::AtomicBool};
 
 use serde_json::json;
 
@@ -279,6 +279,9 @@ impl Device for Fake {
         }
         crate::hands::may_touch()?;
         self.log(format!("drag {from} na {to}"))
+    }
+    fn show_numbers(&self, _: &View, tags: &[Tag], _: Arc<AtomicBool>) -> Result<()> {
+        self.log(format!("numbers {}", tags.len()))
     }
     fn find_file(&self, name: &str) -> Result<String> {
         Ok(format!(r"C:\doc\{name}.pdf"))
@@ -1145,4 +1148,106 @@ fn both_ends_of_a_drag_are_found_by_sound() {
     assert_eq!(actions, [drag("Fotografie", "Dokumenty")]);
     let slots: Vec<usize> = guesses.iter().map(|(_, guess)| guess.slot).collect();
     assert_eq!(slots, [0, 1]);
+}
+
+/// Čas na výběr čísla uplynul.
+pub fn expire_numbers(tools: &Tools) {
+    let mut numbered = tools.numbered.lock().unwrap();
+    numbered.as_mut().unwrap().until = Instant::now();
+}
+
+#[test]
+fn number_clicks_what_it_was_shown_at() {
+    let (tools, fake) = fake_tools("cisla-klik");
+    *fake.1.lock().unwrap() = window("chrome", &["Koupit", "Odeslat", "Nápověda"]);
+    let said = tools.run(&Action::ShowNumbers).unwrap();
+    assert_eq!(said, "Řekněte číslo.");
+    assert!(tools.numbers_shown());
+    let known = [0, 1, 3, 4].map(|n| tools.has_number(n));
+    assert_eq!(known, [false, true, true, false]);
+    // Na stránce mezitím něco přibylo a místní model se na ni podíval.
+    let moved = window("chrome", &["Reklama", "Koupit", "Odeslat", "Nápověda"]);
+    *fake.1.lock().unwrap() = moved;
+    tools.look_for_local(false).unwrap();
+    let click = |n| Action::Click(Target::Shown(n));
+    assert!(matches!(tools.rule(&click(1), false), Rule::Firm(_)));
+    let ask = Rule::Ask("Mám kliknout na „Odeslat“?".into());
+    assert_eq!(tools.rule(&click(2), false), ask);
+    assert_eq!(tools.rule(&click(3), false), Rule::Allow);
+    // Schované štítky výběr nezruší, kliká se až po nich.
+    tools.hide_numbers();
+    assert!(!tools.numbers_shown());
+    assert_eq!(tools.run(&click(3)).unwrap(), "Hotovo.");
+    let right = Action::RightClick(Some(Target::Shown(1)));
+    assert_eq!(tools.rule(&right, false), Rule::Allow);
+    assert_eq!(tools.run(&right).unwrap(), "Hotovo.");
+    let done = ["numbers 3", "click Nápověda", "right click Koupit"];
+    assert_eq!(*fake.0.lock().unwrap(), done);
+    fake.1.lock().unwrap().app = "word".into();
+    for action in [click(3), right] {
+        let problem = tools.run(&action).unwrap_err().to_string();
+        assert_eq!(problem, "vepředu je mezitím jiné okno");
+    }
+    assert_eq!(*fake.0.lock().unwrap(), done);
+}
+
+#[test]
+fn drag_by_number_looks_where_the_numbers_were() {
+    let (tools, fake) = fake_tools("cisla-pretazeni");
+    let (third, bin) = (Target::Shown(3), target("koš"));
+    for (from, to, question, done) in [
+        (
+            third.clone(),
+            bin.clone(),
+            "Mám přetáhnout Fotka na Koš?",
+            "drag Fotka na Koš",
+        ),
+        (
+            bin,
+            third.clone(),
+            "Mám přetáhnout Koš na Fotka?",
+            "drag Koš na Fotka",
+        ),
+        (
+            third,
+            Target::Shown(1),
+            "Mám přetáhnout Fotka na Obrázek?",
+            "drag Fotka na Obrázek",
+        ),
+    ] {
+        *fake.1.lock().unwrap() = window("word", &["Obrázek", "Šipka", "Fotka", "Koš"]);
+        tools.run(&Action::ShowNumbers).unwrap();
+        // Jméno se hledá v okně, jak bylo s čísly, ne v tom dnešním.
+        *fake.1.lock().unwrap() = window("word", &["Koš na papír", "Košík"]);
+        let action = Action::Drag { from, to };
+        let (actions, guesses) = tools.settle(vec![action.clone()], Vec::new()).unwrap();
+        assert!(actions == [action.clone()] && guesses.is_empty());
+        assert_eq!(tools.rule(&action, false), Rule::Ask(question.into()));
+        assert_eq!(tools.run(&action).unwrap(), "Hotovo.");
+        assert_eq!(fake.0.lock().unwrap().last().unwrap(), done);
+    }
+}
+
+#[test]
+fn numbers_need_a_window_with_something_to_pick() {
+    let (tools, fake) = fake_tools("cisla-okna");
+    let show = || tools.run(&Action::ShowNumbers);
+    *fake.1.lock().unwrap() = window("word", &[]);
+    assert_eq!(show().unwrap(), "V tomhle okně žádná tlačítka nevidím.");
+    assert!(!tools.numbers_shown());
+    for app in ["windowsterminal", "keepass"] {
+        *fake.1.lock().unwrap() = window(app, &["Další"]);
+        let problem = show().unwrap_err().to_string();
+        let wanted = format!("v okně {app} kvůli bezpečnosti nic neovládám");
+        assert_eq!(problem, wanted);
+        assert!(!tools.numbers_shown());
+    }
+    assert!(fake.0.lock().unwrap().is_empty());
+    *fake.1.lock().unwrap() = window("word", &["Další"; 120]);
+    assert_eq!(show().unwrap(), "Očíslovala jsem prvních 99.");
+    assert_eq!(*fake.0.lock().unwrap(), ["numbers 99"]);
+    assert!(tools.has_number(99) && !tools.has_number(100));
+    // Vracet není co.
+    let undone = tools.run(&Action::Undo).unwrap();
+    assert!(!undone.contains("nejde"), "{undone}");
 }

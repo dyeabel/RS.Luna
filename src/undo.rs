@@ -233,6 +233,8 @@ pub fn never(action: &Action) -> Option<&'static str> {
         | A::CancelReminder(_)
         | A::CancelReminders => None,
         A::ReadScreen
+        | A::ShowNumbers
+        | A::HideNumbers
         | A::Look
         | A::LookAtClipboard
         | A::ReadClipboard

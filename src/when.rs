@@ -261,12 +261,15 @@ fn read_number(t: &str, second: &str) -> Option<(u32, usize)> {
     if small > 0 {
         return Some((small, 1));
     }
-    const TENS: [(&str, u32); 5] = [
+    const TENS: [(&str, u32); 8] = [
         ("dvacet", 20),
         ("tricet", 30),
         ("ctiricet", 40),
         ("padesat", 50),
         ("sedesat", 60),
+        ("sedmdesat", 70),
+        ("osmdesat", 80),
+        ("devadesat", 90),
     ];
     let (name, tens) = TENS.iter().find(|(name, _)| t.ends_with(name))?;
     if t == *name {

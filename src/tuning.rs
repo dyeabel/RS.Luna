@@ -57,6 +57,8 @@ pub const LONG: &[&str] = &[
     "Přečti úkoly",
     "Přečti poznámky",
     "Budu diktovat",
+    "Ukaž čísla",
+    "Schovej čísla",
 ];
 
 /// Co pevná pravidla říkají na (slyšené, chtěné): `None` větu neznají, `Some(true)` je to

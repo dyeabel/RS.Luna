@@ -61,6 +61,30 @@ Do prohlížeče není potřeba žádný doplněk.
 - **Ve hrách** podle snímku kliká jen Claude.
 - **Neumí:** okna spuštěná jako správce.
 
+## Čísla u prvků
+
+Když nevíte, jak se tlačítko jmenuje, řekněte „ukaž čísla“, „zobraz čísla“ nebo „očísluj to“.
+Každý prvek okna vepředu, na který jde kliknout, dostane štítek s číslem.
+
+| Řeknete | Co se stane |
+|---|---|
+| „sedm“, „číslo sedm“, „klikni na sedm“ | klikne na prvek číslo 7 |
+| „klikni pravým na sedm“ | klikne na něj pravým tlačítkem |
+| „přetáhni tři na sedm“ | přetáhne prvek 3 na prvek 7, předtím se zeptá |
+| „přetáhni tři na Koš“, „přetáhni Obrázek na číslo sedm“ | jeden konec číslem, druhý jménem |
+| „schovej čísla“ | štítky zmizí |
+
+- **Štítky zmizí** po výběru, po jakékoli jiné větě (ta se splní jako obvykle), po přepnutí na
+  jiné okno a samy po 15 s. Do té doby Luna poslouchá i bez oslovení. Když řeknete číslo, které
+  tam není, řekne to a štítky nechá.
+- **Když diktujete**, číslo vybírá, jen dokud jsou štítky vidět. Potom se zase píše.
+- **Svolení platí stejně** jako u kliknutí jménem. Na odeslání se zeptá, číslo samo neříká,
+  na co klikáte.
+- **Číslo nedostane** text, obrázek, posuvník, prvek, který není vidět nebo je vypnutý, pole na
+  heslo a platební kartu ani správce hesel. Štítků je nejvýš 99.
+- **Neukáže je** v terminálu, ve správci hesel, ve hře s profilem ani na povel z telefonu.
+- „Otevři Chrome a ukaž čísla“ naráz nejde, okno se teprve načítá. „Ztlum zvuk a očísluj to“ ano.
+
 ## Pohled na obrazovku a obrázky
 
 - **„Co vidíš?“**, „co je to za chybu?“, „kolik to stojí na téhle stránce?“ vyfotí okno

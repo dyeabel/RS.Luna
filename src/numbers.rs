@@ -1,6 +1,11 @@
 //! Čísla u prvků okna: co jde použít, dostane štítek a stačí říct jeho číslo.
 
-use crate::screen::{Kind, View, is_private_field, is_vault};
+use crate::{
+    local,
+    screen::{Kind, View, is_private_field, is_vault},
+    tools::{Action, Target},
+    when,
+};
 
 /// Trojciferná čísla by zakrývala okno a hůř se říkají.
 const MOST: usize = 99;
@@ -15,6 +20,58 @@ pub struct Tag {
     pub element: usize,
     /// Levý horní roh prvku v bodech obrazovky.
     pub at: (i32, i32),
+}
+
+/// Konec přetažení, jak ho uživatel řekl.
+#[derive(Debug, Clone, PartialEq)]
+pub enum End {
+    Number(usize),
+    Name(String),
+}
+
+/// Co věta znamená, když jsou čísla vidět.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Said {
+    Click(usize),
+    RightClick(usize),
+    /// Aspoň jeden konec je číslo.
+    Drag(End, End),
+    Hide,
+}
+
+/// „Sedm“, „klikni pravým na sedm“, „přetáhni tři na Koš“. Platí jen celá věta, „sedm minut“
+/// číslo štítku není.
+pub fn said(text: &str) -> Option<Said> {
+    match local::window::find(text) {
+        Some(Action::HideNumbers) => Some(Said::Hide),
+        Some(Action::RightClick(Some(Target::Named(name)))) => number(&name).map(Said::RightClick),
+        Some(Action::Drag {
+            from: Target::Named(from),
+            to: Target::Named(to),
+        }) => {
+            let end = |name: String| number(&name).map_or(End::Name(name), End::Number);
+            match (end(from), end(to)) {
+                (End::Name(_), End::Name(_)) => None,
+                (from, to) => Some(Said::Drag(from, to)),
+            }
+        }
+        Some(_) => None,
+        None => {
+            let target = local::click_target(text);
+            number(target.as_deref().unwrap_or(text)).map(Said::Click)
+        }
+    }
+}
+
+/// „Sedm“, „číslo dvacet jedna“
+fn number(text: &str) -> Option<usize> {
+    let words = local::command_words(text);
+    let words = match &words[..] {
+        [first, rest @ ..] if first == "cislo" => rest,
+        all => all,
+    };
+    let (number, used) = when::number(words)?;
+    (used == words.len()).then_some(number as usize)
 }
 
 /// Štítky v pořadí čtení a jestli se na všechny prvky nedostalo.
@@ -151,5 +208,49 @@ mod tests {
         let (tags, more) = pick(&many(99));
         assert_eq!((tags.len(), more), (99, false));
         assert_eq!(pick(&view(Vec::new())), (Vec::new(), false));
+    }
+
+    #[test]
+    fn spoken_numbers_pick_a_label() {
+        use End::{Name, Number};
+        let name = |n: &str| Name(n.into());
+        for (text, wanted) in [
+            ("sedm", Said::Click(7)),
+            ("Sedm.", Said::Click(7)),
+            ("číslo sedm", Said::Click(7)),
+            ("klikni na sedm", Said::Click(7)),
+            ("klikni na číslo 7", Said::Click(7)),
+            ("čtyřicet", Said::Click(40)),
+            ("dvacet jedna", Said::Click(21)),
+            ("klikni na dvacet jedna", Said::Click(21)),
+            ("sedmdesát", Said::Click(70)),
+            ("osmdesát pět", Said::Click(85)),
+            ("devadesát devět", Said::Click(99)),
+            ("klikni pravým na sedm", Said::RightClick(7)),
+            ("přetáhni tři na sedm", Said::Drag(Number(3), Number(7))),
+            ("přetáhni tři na Koš", Said::Drag(Number(3), name("Koš"))),
+            (
+                "přetáhni Obrázek na číslo sedm",
+                Said::Drag(name("Obrázek"), Number(7)),
+            ),
+            ("schovej čísla", Said::Hide),
+        ] {
+            assert_eq!(said(text), Some(wanted), "{text}");
+        }
+        for text in [
+            "přetáhni Obrázek na Koš",
+            "sedm minut",
+            "nastav hlasitost na sedm",
+            "v sedm",
+            "klikni na 7 dní",
+            "klikni na Další",
+            "klikni pravým",
+            "klikni na sedm a ztlum zvuk",
+            "číslo",
+            "ukaž čísla",
+            "ne",
+        ] {
+            assert_eq!(said(text), None, "{text}");
+        }
     }
 }

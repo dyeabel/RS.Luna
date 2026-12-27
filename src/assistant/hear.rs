@@ -3,7 +3,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
-use crate::tools::{Guess, Place, Screen, Told};
+use crate::{
+    numbers::{self, End},
+    tools::{Guess, NUMBERS_FOR, Place, Screen, Told},
+};
 
 /// Co se z odpovědi s kódem uživatele dozví běžný model.
 const PRIVATE_ANSWER: &str = "(radila jsem s kódem)";
@@ -59,7 +62,9 @@ impl Assistant {
         if chosen.is_none() {
             self.tools.forget_guesses();
         }
-        let fixed = match self.waiting.is_some() || chosen.is_some() {
+        let number = self.number_said(text);
+        let certain = self.waiting.is_some() || chosen.is_some() || number.is_some();
+        let fixed = match certain {
             true => None,
             false => crate::misheard::fixed(text, &self.tools.learned.slips()),
         };
@@ -67,11 +72,19 @@ impl Assistant {
         self.look_back_at = Some(Instant::now() + QUIET);
         self.look_back_by.get_or_insert(Instant::now() + REGULARLY);
         self.game_question = None;
-        self.expects_until = None;
+        let expected = self.expects_until.take();
         // Cokoli řečeného během odpočtu vypnutí zastaví.
         if self.tools.cancel_power() {
             return self.finish("Vypínání je zrušené.");
         }
+        if let Some(said) = number {
+            self.start_anew(spoken, started).await;
+            self.correcting = None;
+            self.router.count(false);
+            self.asked = text.to_string();
+            return self.pick_number(said, expected).await;
+        }
+        self.tools.hide_numbers();
         if let Some((answer, choice, asked)) = chosen {
             self.start_anew(spoken, started).await;
             return self.choose(answer, choice, asked);
@@ -348,6 +361,45 @@ impl Assistant {
             let _ = events.send(refusal);
             Ok(())
         }));
+    }
+
+    /// Výběr štítku, dokud jsou čísla vidět.
+    pub(super) fn number_said(&self, text: &str) -> Option<numbers::Said> {
+        let shown = self.tools.numbers_shown();
+        shown.then(|| numbers::said(text)).flatten()
+    }
+
+    /// Provede, co uživatel vybral číslem. `expected`: dokdy se na číslo čekalo.
+    async fn pick_number(&mut self, said: numbers::Said, expected: Option<Instant>) {
+        let target = |end| match end {
+            End::Number(n) => Target::Shown(n),
+            End::Name(name) => Target::Named(name),
+        };
+        let action = match said {
+            numbers::Said::Click(n) => Action::Click(Target::Shown(n)),
+            numbers::Said::RightClick(n) => Action::RightClick(Some(Target::Shown(n))),
+            numbers::Said::Drag(from, to) => Action::Drag {
+                from: target(from),
+                to: target(to),
+            },
+            numbers::Said::Hide => Action::HideNumbers,
+        };
+        let targets = match &action {
+            Action::Click(target) | Action::RightClick(Some(target)) => vec![target],
+            Action::Drag { from, to } => vec![from, to],
+            _ => Vec::new(),
+        };
+        let missing = targets.into_iter().find_map(|target| match target {
+            Target::Shown(n) if !self.tools.has_number(*n) => Some(*n),
+            _ => None,
+        });
+        if let Some(n) = missing {
+            self.expects_until = expected;
+            return self.finish(&format!("Číslo {n} tu není."));
+        }
+        // Před kliknutím i před otázkou, okno má být vidět celé.
+        self.tools.hide_numbers();
+        self.perform(Local::Do(action)).await;
     }
 
     /// Uvolní místo nové větě.
@@ -646,6 +698,11 @@ impl Assistant {
         self.answers = answers;
         self.said.clear();
         let tools = Arc::clone(&self.tools);
+        let no_numbers = match self.phone.is_some() {
+            _ if !actions.contains(&Action::ShowNumbers) => None,
+            true => Some("Čísla ukážu jen u počítače."),
+            false => self.games.playing().map(|_| "Ve hře čísla neukazuji."),
+        };
         self.turn = Some(tokio::spawn(async move {
             let judge = Arc::clone(&tools);
             let judged = tokio::task::spawn_blocking(move || {
@@ -729,7 +786,11 @@ impl Assistant {
                         break;
                     }
                     let since = Instant::now();
-                    match ready.and_then(|()| tools.run(action)) {
+                    let run = || match no_numbers {
+                        Some(why) if *action == Action::ShowNumbers => Ok(why.into()),
+                        _ => tools.run(action),
+                    };
+                    match ready.and_then(|()| run()) {
                         Ok(answer) => said.push(answer),
                         // Další akce by mohly na nepovedené stavět.
                         Err(e) => {
@@ -819,6 +880,9 @@ impl Assistant {
 
     /// Oznámí výsledek akcí. Zápis udělaly už nástroje.
     pub(super) fn report(&mut self, done: brain::Outcome) {
+        if self.tools.numbers_shown() {
+            self.expects_until = Some(Instant::now() + NUMBERS_FOR);
+        }
         match done.problem {
             // Obsah okna uživatel Claudovi ukázat nedovolil.
             None if done.private => {

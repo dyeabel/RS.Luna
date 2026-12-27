@@ -388,7 +388,10 @@ impl Assistant {
                         // S drženou klávesou se diktuje taky, jen bez „Luno“ na začátku.
                         let follows = follows
                             || by_key.is_some() && wake::addressed(&text).is_none();
-                        if follows && self.is_dictating() && !asked {
+                        // Dokud jsou čísla vidět, „sedm“ vybírá, i když se diktuje.
+                        let picks = self.number_said(&text).is_some();
+                        if follows && self.is_dictating() && !asked && !picks {
+                            self.tools.hide_numbers();
                             self.dictate(&text).await;
                             continue;
                         }
@@ -583,6 +586,7 @@ impl Assistant {
                     // Na otázku, která propadla, dokud práce běžela stranou, už nemá kdo čekat.
                     Event::Confirm { answer, .. } if answer.is_closed() => {}
                     Event::Confirm { shown, note, question, detail, firm, about, answer } => {
+                        self.tools.hide_numbers();
                         self.waiting = Some(answer);
                         self.firm = firm;
                         self.ask(&question, detail.as_deref(), about.iter().any(Scope::can_last), firm);
@@ -615,6 +619,7 @@ impl Assistant {
         if self.phone == phone {
             return;
         }
+        self.tools.hide_numbers();
         self.dictation = None;
         if self.waiting.is_some() {
             let missed = format!("bez odpovědi: {}", self.question);
@@ -707,6 +712,7 @@ impl Assistant {
             return;
         }
         self.cancel_turn().await;
+        self.tools.hide_numbers();
         self.choice = None;
         self.dictation = None;
         self.tools.cancel_power();

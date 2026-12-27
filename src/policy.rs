@@ -373,6 +373,8 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::Keys(_)
         | Action::RightClick(_)
         | Action::Drag { .. }
+        | Action::ShowNumbers
+        | Action::HideNumbers
         | Action::KeyForClaude(_)
         | Action::Tab(_)
         | Action::TabForClaude(_)

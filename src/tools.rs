@@ -2,7 +2,7 @@
 
 mod calls;
 mod look;
-pub use look::After;
+pub use look::{After, NUMBERS_FOR};
 mod perform;
 #[cfg(test)]
 pub mod tests;
@@ -13,7 +13,7 @@ pub use which::{Candidate, Choice, Guess, Resolved};
 use std::{
     collections::HashMap,
     sync::{
-        Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -44,6 +44,7 @@ use crate::{
     memory::Memory,
     morning::Morning,
     notes::Notes,
+    numbers::Tag,
     pace::Pace,
     pc, places,
     policy::{self, Rule},
@@ -147,6 +148,8 @@ pub enum Target {
     Number(usize),
     /// Z posledního výpisu, který dostal místní model.
     Mine(usize),
+    /// Číslo na štítku, viz [`Action::ShowNumbers`].
+    Shown(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -336,6 +339,9 @@ pub enum Action {
         from: Target,
         to: Target,
     },
+    /// Ukázat čísla u prvků okna vepředu.
+    ShowNumbers,
+    HideNumbers,
     /// Klávesa od Clauda. Smí jen do okna, které mu uživatel ukázal, a vrátí mu nový výpis.
     KeyForClaude(PageKey),
     /// Záložky prohlížeče.
@@ -474,6 +480,8 @@ impl Action {
                 | Self::Keys(_)
                 | Self::RightClick(_)
                 | Self::Drag { .. }
+                | Self::ShowNumbers
+                | Self::HideNumbers
                 | Self::KeyForClaude(_)
                 | Self::Look
                 | Self::ClickAt { .. }
@@ -487,7 +495,24 @@ impl Action {
     pub fn takes_control(&self) -> bool {
         matches!(self, Self::OpenUrl(_))
             || self.is_on_screen()
-                && !matches!(self, Self::ReadScreen | Self::ReadAloud | Self::Look)
+                && !matches!(
+                    self,
+                    Self::ReadScreen
+                        | Self::ReadAloud
+                        | Self::Look
+                        | Self::ShowNumbers
+                        | Self::HideNumbers
+                )
+    }
+
+    /// Míří na prvek číslem ze štítku?
+    pub fn is_by_number(&self) -> bool {
+        let shown = |target: &Target| matches!(target, Target::Shown(_));
+        match self {
+            Self::Click(target) | Self::RightClick(Some(target)) => shown(target),
+            Self::Drag { from, to } => shown(from) || shown(to),
+            _ => false,
+        }
     }
 
     /// Smí se tím Claude poprvé podívat do okna?
@@ -607,6 +632,16 @@ impl Mentioned {
     const FRESH: Duration = Duration::from_secs(2 * 60);
 }
 
+/// Okno s čísly u prvků.
+struct Numbered {
+    /// Zůstane i po schování štítků, vybrané číslo se provádí až po něm.
+    view: View,
+    tags: Vec<Tag>,
+    /// Zhasne i samo, když se okno přepne.
+    open: Arc<AtomicBool>,
+    until: Instant,
+}
+
 pub struct Tools {
     device: Box<dyn Device>,
     pub memory: Memory,
@@ -662,6 +697,7 @@ pub struct Tools {
     terminal: Mutex<Option<terminal::Place>>,
     /// Okno z poslední otázky na zkratku nebo přetažení. Do jiného nejdou.
     asked: Mutex<Option<(isize, String)>>,
+    numbered: Mutex<Option<Numbered>>,
     /// Smí Claude v povoleném okně klikat i na místa, u kterých program neví, co jsou?
     blind: Mutex<bool>,
     /// Otázka zavírané aplikace, kdy zazněla a jestli od té doby nepřišla jiná věta.
@@ -712,6 +748,7 @@ impl Tools {
             picture: Mutex::default(),
             terminal: Mutex::default(),
             asked: Mutex::default(),
+            numbered: Mutex::default(),
             blind: Mutex::default(),
         })
     }

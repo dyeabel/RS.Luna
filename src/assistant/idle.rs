@@ -4,6 +4,8 @@ use super::*;
 
 impl Assistant {
     pub(super) async fn tick(&mut self) {
+        // Po čase štítky zmizí samy.
+        self.tools.numbers_shown();
         if self
             .waiting
             .as_ref()

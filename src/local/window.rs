@@ -1,4 +1,5 @@
-//! Klávesové zkratky, pravé tlačítko a přetažení: „ulož to“, „klikni pravým na Koš“.
+//! Klávesové zkratky, pravé tlačítko, přetažení a čísla u prvků: „ulož to“, „klikni pravým
+//! na Koš“, „ukaž čísla“.
 
 use super::{CLICK_SKIP, PRESS, command_words, kept_words, tidy};
 use crate::{
@@ -40,6 +41,11 @@ pub fn find(text: &str) -> Option<Action> {
         return None;
     }
     let said = command_words(text).join(" ");
+    match said.as_str() {
+        "ukaz cisla" | "zobraz cisla" | "ocisluj to" => return Some(Action::ShowNumbers),
+        "schovej cisla" => return Some(Action::HideNumbers),
+        _ => {}
+    }
     let named = SHORTCUTS.iter().find(|(_, all)| all.contains(&&*said));
     named
         .map(|(shortcut, _)| Action::Shortcut(*shortcut))
@@ -262,6 +268,23 @@ mod tests {
         ] {
             let (from, to) = (named(from), named(to));
             assert_eq!(all(text), Some(Action::Drag { from, to }), "{text}");
+        }
+    }
+
+    #[test]
+    fn numbers_are_shown_and_hidden() {
+        let (tools, _) = fake_tools("cisla-vety");
+        for (text, wanted) in [
+            ("ukaž čísla", Action::ShowNumbers),
+            ("Zobraz čísla.", Action::ShowNumbers),
+            ("očísluj to", Action::ShowNumbers),
+            ("schovej čísla", Action::HideNumbers),
+        ] {
+            assert_eq!(find(text), Some(wanted.clone()), "{text}");
+            assert_eq!(local::find(text, &tools), Some(Local::Do(wanted)), "{text}");
+        }
+        for text in ["neukazuj čísla", "ukaž čísla a ztlum zvuk"] {
+            assert_eq!(find(text), None, "{text}");
         }
     }
 

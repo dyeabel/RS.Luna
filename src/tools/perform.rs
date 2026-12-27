@@ -165,6 +165,8 @@ impl Tools {
             }
             Action::RightClick(_) => "Kliknuto pravým tlačítkem.".into(),
             Action::Drag { .. } => "Přetažení myší v okně.".into(),
+            Action::ShowNumbers => "Ukázána čísla u prvků okna.".into(),
+            Action::HideNumbers => "Čísla u prvků okna schována.".into(),
             Action::Tab(Tabs::List) => "Přečten seznam záložek.".into(),
             Action::Tab(_) | Action::TabForClaude(_) => "Přepnuta nebo změněna záložka.".into(),
             Action::ReadClipboard => "Claude dostal text ze schránky.".into(),
@@ -452,6 +454,11 @@ impl Tools {
                 let hands = Hands::watch(true);
                 hands.arm_after_leaving();
                 hands.during(|| self.device.drag(&view, from, to))?;
+                "Hotovo.".into()
+            }
+            Action::ShowNumbers => self.show_numbers()?,
+            Action::HideNumbers => {
+                self.hide_numbers();
                 "Hotovo.".into()
             }
             Action::KeyForClaude(key) => {

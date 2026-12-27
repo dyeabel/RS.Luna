@@ -436,7 +436,7 @@ impl Tools {
                 Some((names, Hit::None))
             }
             Sort::Element => {
-                let view = self.look().ok()?;
+                let view = self.look_for(action).ok()?;
                 screen::check_app(&view.app, false).ok()?;
                 let field = matches!(action, Action::Write { .. });
                 let wanted = |k: Kind| k.is_target(field);

@@ -1,5 +1,7 @@
 //! Zásahy do počítače. Trait je tu proto, aby testy nic doopravdy neotevíraly.
 
+use std::sync::{Arc, atomic::AtomicBool};
+
 use anyhow::Result;
 
 use crate::{
@@ -9,6 +11,7 @@ use crate::{
     day::Weather,
     dialog::{Dialog, Reply},
     labels::Label,
+    numbers::Tag,
     screen::{Element, View},
     sight::{Frame, Picture, Shot},
     terminal,
@@ -99,6 +102,8 @@ pub trait Device: Send + Sync {
     fn right_click(&self, target: Option<(&View, usize)>) -> Result<()>;
     /// Přetáhne jeden prvek pohledu na druhý.
     fn drag(&self, view: &View, from: usize, to: usize) -> Result<()>;
+    /// Ukáže čísla u prvků pohledu, dokud platí `open`.
+    fn show_numbers(&self, view: &View, tags: &[Tag], open: Arc<AtomicBool>) -> Result<()>;
     /// Prvek, který stisk klávesy dostane.
     fn focused(&self) -> Result<Element>;
     /// Cesta k dokumentu podle slov v názvu.
@@ -518,6 +523,11 @@ mod win {
 
         fn drag(&self, view: &View, from: usize, to: usize) -> Result<()> {
             crate::uia::drag(view, from, to)
+        }
+
+        fn show_numbers(&self, view: &View, tags: &[Tag], open: Arc<AtomicBool>) -> Result<()> {
+            crate::hud::show_numbers(view.window, tags.to_vec(), open);
+            Ok(())
         }
 
         fn find_file(&self, name: &str) -> Result<String> {

@@ -3720,3 +3720,206 @@ async fn photo_ends_the_talk_about_reminders() {
     told(&mut events, "vyrizeno").await;
     s.end().await;
 }
+
+/// Ukáže čísla u `count` tlačítek, sedmé se jmenuje „Prvek 7“.
+async fn show_numbers(s: &Setup, count: usize) {
+    let names: Vec<String> = (1..=count).map(|n| format!("Prvek {n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    *s.fake.1.lock().unwrap() = chrome_page(&names);
+    s.say("Luno, ukaž čísla");
+    s.wait_for_text("Řekněte číslo.").await;
+    assert!(s.tools.numbers_shown());
+}
+
+#[tokio::test]
+async fn spoken_number_clicks_and_labels_go_away() {
+    let s = start("cisla-klik");
+    show_numbers(&s, 8).await;
+    s.say("sedm");
+    s.wait_for_text("Hotovo").await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["numbers 8", "click Prvek 7"]);
+    assert!(!s.tools.numbers_shown());
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+
+    let s = start("cisla-po-povelu");
+    *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+    let done = done_after(&s, "ztlum zvuk a očísluj to", None).await;
+    assert_eq!(done, ["volume Mute", "numbers 1"]);
+    s.end().await;
+    go_to_claude(
+        "cisla-po-okne",
+        &[
+            "otevři Chrome a ukaž čísla",
+            "přepni na Chrome a očísluj to",
+            "zavři Spotify a ukaž čísla",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn labels_are_gone_before_the_question() {
+    let s = start("cisla-otazka");
+    *s.fake.1.lock().unwrap() = chrome_page(&["Odeslat"]);
+    s.say("ukaž čísla");
+    s.wait_for_text("Řekněte číslo.").await;
+    s.say("číslo jedna");
+    s.wait_for_state_text(State::Confirm, "Mám kliknout na „Odeslat“?")
+        .await;
+    assert!(!s.tools.numbers_shown());
+    assert_eq!(*s.fake.0.lock().unwrap(), ["numbers 1"]);
+    s.say("ano");
+    s.wait_for_text("Hotovo").await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["numbers 1", "click Odeslat"]);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn unknown_number_keeps_the_labels() {
+    let s = start("cisla-neznama");
+    show_numbers(&s, 3).await;
+    let told = || {
+        let all = s.feed.entries();
+        let missing = all.iter().filter(|e| e.text == "Číslo 40 tu není.");
+        missing.count()
+    };
+    for (i, text) in ["číslo čtyřicet", "přetáhni čtyřicet na Koš"]
+        .into_iter()
+        .enumerate()
+    {
+        s.say(text);
+        for _ in 0..200 {
+            if told() > i {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(told(), i + 1, "{text}");
+        assert!(s.tools.numbers_shown(), "{text}");
+    }
+    // Jiná věta je schová a splní se.
+    s.say("kolik je hodin");
+    s.wait_for_text("Je ").await;
+    assert!(!s.tools.numbers_shown());
+    assert_eq!(*s.fake.0.lock().unwrap(), ["numbers 3"]);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn number_without_labels_is_an_ordinary_sentence() {
+    for (i, end) in ["", "čas", "schovej čísla", "stop"].into_iter().enumerate() {
+        let s = start(&format!("cisla-pryc-{i}"));
+        if !end.is_empty() {
+            show_numbers(&s, 8).await;
+        }
+        match end {
+            "" => {}
+            "čas" => crate::tools::tests::expire_numbers(&s.tools),
+            "stop" => {
+                let _ = s.input.send(Input::Stop);
+                s.wait_for(State::Idle).await;
+            }
+            text => {
+                s.say(text);
+                s.wait_for_text("Hotovo").await;
+            }
+        }
+        assert!(!s.tools.numbers_shown(), "{end}");
+        claude_answers(&s);
+        s.say("sedm");
+        s.wait_for_text("Odpovídá Claude.").await;
+        assert_eq!(s.api.requests().len(), 1, "{end}");
+        let clicked = |l: &String| l.starts_with("click");
+        assert!(!s.fake.0.lock().unwrap().iter().any(clicked), "{end}");
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn numbers_are_only_for_the_computer_outside_games() {
+    let s = start("cisla-telefon");
+    show_numbers(&s, 2).await;
+    let (line, mut events) = fake_phone("a");
+    s.phone(&line, Order::Text("ukaž čísla".into()));
+    let answer = told(&mut events, "jarvis").await;
+    assert_eq!(answer["text"], "Čísla ukážu jen u počítače.");
+    assert!(!s.tools.numbers_shown());
+    // Zbytek věty se splní.
+    s.phone(&line, Order::Text("ztlum zvuk a očísluj to".into()));
+    let answer = told(&mut events, "jarvis").await;
+    let wanted = "Zvuk je vypnutý. Čísla ukážu jen u počítače.";
+    assert_eq!(answer["text"], wanted);
+    assert_eq!(*s.fake.0.lock().unwrap(), ["numbers 2", "volume Mute"]);
+    s.end().await;
+
+    let s = start("cisla-hra");
+    s.front.lock().unwrap().push("hra.exe".into());
+    s.say("ukaž čísla");
+    s.wait_for_text("Ve hře čísla neukazuji.").await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn number_wins_over_dictation_only_while_shown() {
+    let s = start("cisla-diktovani");
+    s.say("Budu diktovat.");
+    s.wait_for_shown("Diktujte").await;
+    let dictate = |text: &str| {
+        let _ = s.input.send(Input::Voice(Voice::KeyDown));
+        let _ = s.input.send(Input::Voice(Voice::More(text.into())));
+    };
+    show_numbers(&s, 8).await;
+    dictate("sedm");
+    s.wait_for_text("Hotovo").await;
+    dictate("Sedm.");
+    s.wait_for_shown("Sedm.").await;
+    // Jiná věta se napíše a štítky schová.
+    show_numbers(&s, 8).await;
+    dictate("Dobrý den.");
+    s.wait_for_shown("Dobrý den.").await;
+    assert!(!s.tools.numbers_shown());
+    let done = s.fake.0.lock().unwrap().clone();
+    let wanted = [
+        "numbers 8",
+        "click Prvek 7",
+        "dictate 0 Sedm.",
+        "numbers 8",
+        "dictate 0  Dobrý den.",
+    ];
+    assert_eq!(done, wanted);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn number_is_awaited_without_the_name() {
+    let (tools, fake) = fake_tools("cisla-poslech");
+    let store = tools.db.store();
+    let (games, ..) = fake_games("cisla-poslech", store.clone());
+    let mut a = Assistant::new(
+        Arc::new(tools),
+        None,
+        None,
+        Hud::off(),
+        store.clone(),
+        Spending::in_memory(),
+        Router::new(store, || false),
+        games,
+    );
+    *fake.1.lock().unwrap() = chrome_page(&["Další"]);
+    let said = a.tools.run(&Action::ShowNumbers).unwrap();
+    a.report(brain::Outcome {
+        said,
+        problem: None,
+        told: None,
+        private: true,
+    });
+    let left = a.expects_until.unwrap() - Instant::now();
+    assert!(left > Duration::from_secs(14), "{left:?}");
+    // Po chybném čísle se poslouchá dál, po jiné větě ne.
+    a.hear("čtyřicet").await;
+    assert!(a.expects_until.is_some() && a.tools.numbers_shown());
+    a.hear("kolik je hodin").await;
+    assert!(a.expects_until.is_none());
+}

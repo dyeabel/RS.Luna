@@ -181,6 +181,7 @@ a hippo with glasses“ kreslí přímo podle anglických slov. Další česká 
 | složky a soubory | „otevři stažené soubory“, „otevři ten excel s rozpočtem“ |
 | web a obrazovka | „otevři seznam.cz“, „najdi na webu…“, „udělej snímek obrazovky“, „zamkni počítač“ |
 | co je na obrazovce | „klikni na Přihlásit“, „posuň dolů“, „napiš do vyhledávání levný stůl“, „přečti mi tuhle stránku“ |
+| [čísla u prvků okna](obrazovka-a-terminal.md#čísla-u-prvků) | „ukaž čísla“, pak „sedm“ nebo „přetáhni tři na Koš“, „schovej čísla“ |
 | hlasitost jedné aplikace | „ztlum Spotify“, „zesil Chrome“ |
 | soukromí | „zapni anonymní režim“, „teď si nic neukládej“, „konec anonymního režimu“ |
 | počítač | „stav systému“, „kolik mám místa na disku“, „co mám otevřené“, „co mám za počítač“ |

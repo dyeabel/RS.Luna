@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     labels::{self, Label},
     matcher::normalize,
+    numbers,
     screen::Element,
 };
 
@@ -17,6 +18,8 @@ pub enum After {
 
 const PRIVATE: &str = "Hesla a platební údaje vyplňte prosím sám.";
 const CALM: Duration = Duration::from_millis(250);
+/// Jak dlouho čísla u prvků čekají na výběr.
+pub const NUMBERS_FOR: Duration = Duration::from_secs(15);
 /// Kolik bodů se musí změnit. Blikající kurzor jich má pár desítek, rámeček výběru stovky.
 const VISIBLE: usize = 120;
 
@@ -220,13 +223,79 @@ impl Tools {
         policy::judge_place(what, there.as_ref(), &shot.app, *self.blind.lock().unwrap())
     }
 
+    /// Ukáže čísla u prvků okna vepředu a vrátí, co k tomu říct.
+    pub(super) fn show_numbers(&self) -> Result<String> {
+        self.hide_numbers();
+        let view = self.look()?;
+        self.check_window(&view.app, false)?;
+        let (tags, more) = numbers::pick(&view);
+        if tags.is_empty() {
+            return Ok("V tomhle okně žádná tlačítka nevidím.".into());
+        }
+        let open = Arc::new(AtomicBool::new(true));
+        self.device.show_numbers(&view, &tags, Arc::clone(&open))?;
+        *self.numbered.lock().unwrap() = Some(Numbered {
+            view,
+            tags,
+            open,
+            until: Instant::now() + NUMBERS_FOR,
+        });
+        Ok(match more {
+            true => "Očíslovala jsem prvních 99.",
+            false => "Řekněte číslo.",
+        }
+        .into())
+    }
+
+    /// Jsou čísla u prvků vidět? Když jejich čas uplynul, schová je.
+    pub fn numbers_shown(&self) -> bool {
+        self.numbered.lock().unwrap().as_ref().is_some_and(|n| {
+            if n.until <= Instant::now() {
+                n.open.store(false, Ordering::Relaxed);
+            }
+            n.open.load(Ordering::Relaxed)
+        })
+    }
+
+    /// Schová štítky. Číslo, které už uživatel řekl, platí dál.
+    pub fn hide_numbers(&self) {
+        if let Some(numbered) = &*self.numbered.lock().unwrap() {
+            numbered.open.store(false, Ordering::Relaxed);
+        }
+    }
+
+    pub fn has_number(&self, n: usize) -> bool {
+        self.numbered_element(n).is_some()
+    }
+
+    /// Kolikátý prvek pohledu má štítek s tímto číslem.
+    fn numbered_element(&self, n: usize) -> Option<usize> {
+        let numbered = self.numbered.lock().unwrap();
+        let tag = numbered.as_ref()?.tags.iter().find(|t| t.number == n)?;
+        Some(tag.element)
+    }
+
+    /// Pohled, ve kterém se hledají jména z akce: ten s čísly, když je v ní i číslo, jinak
+    /// čerstvý.
+    pub(super) fn look_for(&self, action: &Action) -> Result<View> {
+        if !action.is_by_number() {
+            return self.look();
+        }
+        let numbered = self.numbered.lock().unwrap();
+        let numbered = numbered.as_ref().context("čísla už nejsou vidět")?;
+        Ok(numbered.view.clone())
+    }
+
     /// Pohled, ke kterému cíl patří.
     fn seen(&self, target: &Target) -> std::result::Result<View, String> {
-        let seen = match target {
-            Target::Named(_) | Target::Mine(_) => &self.view,
-            Target::Number(_) => &self.shown,
+        let view = match target {
+            Target::Named(_) | Target::Mine(_) => self.view.lock().unwrap().clone(),
+            Target::Number(_) => self.shown.lock().unwrap().clone(),
+            Target::Shown(_) => {
+                let numbered = self.numbered.lock().unwrap();
+                numbered.as_ref().map(|n| n.view.clone())
+            }
         };
-        let view = seen.lock().unwrap().clone();
         view.ok_or_else(|| "Nejdřív se musím podívat na obrazovku.".into())
     }
 
@@ -237,7 +306,7 @@ impl Tools {
         field: bool,
     ) -> std::result::Result<(View, usize), String> {
         let view = self.seen(target)?;
-        let index = index_in(&view, target, field)?;
+        let index = self.index_in(&view, target, field)?;
         Ok((view, index))
     }
 
@@ -247,8 +316,10 @@ impl Tools {
         from: &Target,
         to: &Target,
     ) -> std::result::Result<(View, usize, usize), String> {
-        let view = self.seen(from)?;
-        let (from, to) = (index_in(&view, from, false)?, index_in(&view, to, false)?);
+        let numbered = matches!(to, Target::Shown(_));
+        let view = self.seen(if numbered { to } else { from })?;
+        let from = self.index_in(&view, from, false)?;
+        let to = self.index_in(&view, to, false)?;
         if from == to {
             let name = screen::short(&view.elements[from].name, 60);
             return Err(format!("Na obrazovce vidím jen jedno „{name}“."));
@@ -329,9 +400,11 @@ impl Tools {
                 };
             }
             Action::Shortcut(_) | Action::RightClick(None) => return Rule::Allow,
+            // Jen se dívá a kreslí přes okno.
+            Action::ShowNumbers | Action::HideNumbers => return Rule::Allow,
             Action::RightClick(Some(_)) => {
                 // Nic nespustí, jen otevře nabídku. Provedení ale potřebuje čerstvý pohled.
-                let _ = self.look();
+                let _ = self.look_for(action);
                 return Rule::Allow;
             }
             Action::Keys(chord) => {
@@ -339,7 +412,7 @@ impl Tools {
                 return app.map_or(Rule::Allow, |app| policy::judge_keys(chord, &app));
             }
             Action::Drag { from, to } => {
-                if self.ask_about_window().is_none() || self.look().is_err() {
+                if self.ask_about_window().is_none() || self.look_for(action).is_err() {
                     return Rule::Allow;
                 }
                 // Co se nenašlo, ohlásí až provedení.
@@ -478,26 +551,34 @@ impl Tools {
         );
         Ok(())
     }
-}
 
-/// Kolikátý prvek pohledu to je. Chyba je věta pro uživatele.
-fn index_in(view: &View, target: &Target, field: bool) -> std::result::Result<usize, String> {
-    let wanted = |k: Kind| k.is_target(field);
-    let index = match target {
-        Target::Number(n) | Target::Mine(n) => *n,
-        Target::Named(name) => match view.find(name, wanted) {
-            Found::One(index) => index,
-            Found::Several(names) => {
-                return Err(format!(
-                    "Vidím jich víc: {}. Kterou myslíte?",
-                    names.join("; ")
-                ));
-            }
-            Found::None => return Err(format!("„{name}“ na obrazovce nevidím.")),
-        },
-    };
-    match view.elements.get(index) {
-        Some(e) if wanted(e.kind) => Ok(index),
-        _ => Err("Prvek s tímto číslem ve výpisu není.".into()),
+    /// Kolikátý prvek pohledu to je. Chyba je věta pro uživatele.
+    fn index_in(
+        &self,
+        view: &View,
+        target: &Target,
+        field: bool,
+    ) -> std::result::Result<usize, String> {
+        let wanted = |k: Kind| k.is_target(field);
+        let index = match target {
+            Target::Number(n) | Target::Mine(n) => *n,
+            Target::Shown(n) => self
+                .numbered_element(*n)
+                .ok_or_else(|| format!("Číslo {n} tu není."))?,
+            Target::Named(name) => match view.find(name, wanted) {
+                Found::One(index) => index,
+                Found::Several(names) => {
+                    return Err(format!(
+                        "Vidím jich víc: {}. Kterou myslíte?",
+                        names.join("; ")
+                    ));
+                }
+                Found::None => return Err(format!("„{name}“ na obrazovce nevidím.")),
+            },
+        };
+        match view.elements.get(index) {
+            Some(e) if wanted(e.kind) => Ok(index),
+            _ => Err("Prvek s tímto číslem ve výpisu není.".into()),
+        }
     }
 }

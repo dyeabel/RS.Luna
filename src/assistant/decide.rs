@@ -180,7 +180,7 @@ pub(super) async fn decide(
         return match all_parts(router, tools, &parts, talk, mixed).await {
             // „Sjeď dolů a zmáčkni Další“ jsou dva kroky v jednom okně.
             Err(_)
-                if !is_beyond_steps(&parts, tools)
+                if !is_beyond_steps(&parts, tools).await
                     && (mixed || router.kind(text).await == Need::Okno) =>
             {
                 let done = steps::work(router, tools, text, events).await?;
@@ -342,17 +342,45 @@ fn is_mixed(parts: &[String], tools: &Tools) -> bool {
     })
 }
 
-/// Je ve větě pravé tlačítko, přetažení nebo zkratka? Kroky v okně by místo nich klikly levým.
-fn is_beyond_steps(parts: &[String], tools: &Tools) -> bool {
-    parts.iter().any(|part| {
-        !local::forgets(part)
-            && matches!(
-                local::find(part, tools),
-                Some(Local::Do(
-                    Action::RightClick(_) | Action::Drag { .. } | Action::Keys(_)
-                ))
+/// Je ve větě něco, co kroky v okně nesmějí ani zkusit? Místo pravého tlačítka, přetažení
+/// a zkratky by klikly levým. Vložení nebo čísla by po změně okna patřily jinému oknu.
+async fn is_beyond_steps(parts: &[String], tools: &Arc<Tools>) -> bool {
+    let (tools, parts) = (Arc::clone(tools), parts.to_vec());
+    let find = move || {
+        let parts = parts.iter().filter(|p| !local::forgets(p));
+        let parts = parts.flat_map(|p| local::both_apps(p, &tools).unwrap_or(vec![p.clone()]));
+        let actions = parts.filter_map(|p| match local::find(&p, &tools) {
+            Some(Local::Do(action)) => Some(action),
+            Some(_) => None,
+            // I aplikace, kterou Luna zná jen zdálky nebo vůbec.
+            None => local::nearly(&p, &tools),
+        });
+        let actions: Vec<Action> = actions.collect();
+        let has = |what: fn(&Action) -> bool| actions.iter().any(what);
+        has(|a| {
+            matches!(
+                a,
+                Action::RightClick(_) | Action::Drag { .. } | Action::Keys(_)
             )
-    })
+        }) || (has(|a| matches!(a, Action::Shortcut(_) | Action::ShowNumbers))
+            && has(changes_window))
+    };
+    // Když to nejde zjistit, kroky se radši nepustí.
+    tokio::task::spawn_blocking(find).await.unwrap_or(true)
+}
+
+/// Bude po téhle akci vepředu jiné okno, nebo aspoň jinde?
+fn changes_window(action: &Action) -> bool {
+    opens_unnamed(action)
+        || matches!(
+            action,
+            Action::OpenApp(_)
+                | Action::CloseApp(_)
+                | Action::CloseAnd { .. }
+                | Action::Window { .. }
+                | Action::Terminal { .. }
+                | Action::Screen(Screen::Desktop)
+        )
 }
 
 /// K odpovědi z kroků v okně přidá povely, které kroky udělat nemohly.

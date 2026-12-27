@@ -2391,6 +2391,30 @@ async fn last_window_change_decides() {
     .await;
 }
 
+/// Model by v okně, které zůstalo vepředu, našel třeba tlačítko „Vložit“.
+#[tokio::test]
+async fn shortcut_for_another_window_is_never_left_to_the_steps() {
+    let model = Some(r#"{"druh":"okno","krok":"klikni","cislo":1}"#);
+    for (i, text) in [
+        "minimalizuj okno a vlož to",
+        "zavři Spotify a vlož to",
+        "zavři spatyfaj a vlož to",
+        "zavři Spotify a Chrome a vlož to",
+        "přepni na Firefox a vlož to",
+        "zavři Spotify a ukaž čísla",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let s = start_with(&format!("zkratka-kroky-{i}"), model);
+        *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+        claude_answers(&s);
+        assert!(done_after(&s, text, None).await.is_empty(), "{text}");
+        assert_eq!(s.api.requests().len(), 1, "{text}");
+        s.end().await;
+    }
+}
+
 /// Kroky v okně pravé tlačítko neumějí, klikly by levým.
 #[tokio::test]
 async fn right_click_is_never_left_to_the_steps() {
@@ -2407,6 +2431,8 @@ async fn right_click_is_never_left_to_the_steps() {
         "klikni na Další pravým tlačítkem nahoře",
         "na Další klikni pravým",
         "použij pravé tlačítko a klikni na Další",
+        "klikni pravou na Další",
+        "klikni na Další pravou",
     ]
     .into_iter()
     .enumerate()
@@ -2431,8 +2457,6 @@ async fn clicks_and_enter_wait_for_the_window() {
             "přepni na Chrome a napiš sem ahoj a odešli",
             "zavři Spotify a klikni na Další",
             "zavři Spotify a stiskni enter",
-        "klikni pravou na Další",
-        "klikni na Další pravou",
             "obnov stránku a zmáčkni Další",
         ],
     )

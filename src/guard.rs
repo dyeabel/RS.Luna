@@ -8,6 +8,7 @@ use crate::{
     clock::Now,
     english,
     matcher::normalize,
+    tasks::Category,
     when,
     wording::{self, Verb},
 };
@@ -395,15 +396,27 @@ fn item(part: &str) -> Option<Item> {
     let adds = wording::verb_of(&words[at..]) == Some(Verb::Add)
         || is_form_of(WRITING, verb)
         || is_form_of(&["pridat", "naplanuj"], verb);
+    // „Pracovní úkol“ název nemá, v „úkol nákup“ je kategorie názvem.
+    let before_kind = |w: &String| rest.iter().take_while(|r| !is_kind(r)).any(|r| r == w);
+    // Ani den, hodina a priorita název nejsou.
     let says_no_name = |w: &String| {
         is_kind(w)
             || wording::is_small(w)
             || wording::is_repeating(w)
             || ["si", "do", "k", "mezi", "novou", "novi", "nove"].contains(&w.as_str())
+            || w.starts_with("priorit")
+            || crate::reminders::day_named(w).is_some()
+            || crate::tasks::is_property(w, Now::local())
+            || Category::named(w).is_some() && before_kind(w)
+    };
+    // Datum a hodina o více slovech se přečtou jen vcelku.
+    let unnamed = || {
+        let left = when::details(&rest.join(" "), Now::local(), false).rest;
+        left.iter().all(says_no_name)
     };
     is_item.then(|| Item {
         reminds,
-        unnamed: adds && !reminds && rest.iter().all(says_no_name),
+        unnamed: adds && !reminds && unnamed(),
         has_order: part
             .split_whitespace()
             .skip_while(|w| normalize(w).concat() != *verb)
@@ -984,6 +997,11 @@ mod tests {
                 "přidej úkol koupit mléko a prosím ztlum zvuk",
                 &["přidej úkol koupit mléko", "prosím ztlum zvuk"],
             ),
+            // „Nákup“ je kategorie, ale za druhem je to název.
+            (
+                "přidej úkol nákup, zavolej mámě",
+                &["přidej úkol nákup", "zavolej mámě"],
+            ),
             (
                 "přidej úkol koupit mléko a potom mi pusť hudbu",
                 &["přidej úkol koupit mléko", "mi pusť hudbu"],
@@ -1000,6 +1018,13 @@ mod tests {
             "zapiš do poznámek, zavři Teams",
             "zapiš si poznámku, vypni počítač",
             "přidej úkol, zkontroluj pneumatiky",
+            // Den ani priorita název nejsou.
+            "přidej úkol na zítra, zkontroluj pneumatiky",
+            "přidej úkol na zítra v osm, zkontroluj pneumatiky",
+            "přidej důležitý úkol, zavolej mámě",
+            "přidej úkol s vysokou prioritou, zavolej mámě",
+            "přidej důležitý pracovní úkol, zavolej mámě",
+            "přidej zítřejší úkol, zavolej mámě",
             // Druh věci je až v textu, který se má napsat.
             "napiš sem že úkol je hotový a vypni zvuk",
             "zapiš si, že mám v pátek schůzku a zavolej Petrovi",

@@ -118,6 +118,8 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
   hry v popředí, pokud má profil.
 - **Claude dostane, když si o to řekne,** poznámky, připomínky, části záznamu, vybavení
   počítače a názvy otevřených programů (titulky oken ne).
+- **Na „co se děje na počítači“** popíše obrazovky jen místní model. Snímky ani titulky oken počítač
+  neopustí, Claude nedostane nic a do záznamu se zapíše jen, že Luna odpověděla.
 - **Wikipedie dostane** název článku, ve kterém Luna ověřuje odpověď, nejvýš s jedním
   hledaným slovem, nikdy vaši větu. Jde to vypnout
   a v anonymním režimu se neověřuje nic.

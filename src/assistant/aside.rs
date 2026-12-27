@@ -38,6 +38,20 @@ pub enum Chore {
 }
 
 impl Chore {
+    /// „Já právě kreslím obrázek.“
+    fn doing(self) -> &'static str {
+        match self {
+            Self::Drawing => "kreslím obrázek",
+            Self::Documents => "hledám v dokumentech",
+            Self::Text => "pracuji s textem",
+            Self::Mail => "dívám se do pošty",
+            Self::Code => "řeším programování",
+            Self::Week => "chystám týdenní souhrn",
+            Self::Claude => "přemýšlím s Claudem",
+            Self::Phone => "čekám na telefon",
+        }
+    }
+
     /// Začátky slov, kterými se o práci mluví.
     fn words(self) -> &'static [&'static str] {
         match self {
@@ -401,6 +415,23 @@ impl Assistant {
             self.hud.set(State::Idle, "");
         }
         self.show_works();
+    }
+
+    /// Co Luna sama dělá, pro „co se děje na počítači“. `None`, když nic.
+    pub(super) fn own_work(&self) -> Option<String> {
+        let mut all: Vec<String> = Vec::new();
+        for work in self.works() {
+            let doing = work.chore.doing().to_string();
+            if !all.contains(&doing) {
+                all.push(doing);
+            }
+        }
+        match self.tools.timers.all().len() {
+            0 => {}
+            1 => all.push("hlídám časovač".into()),
+            _ => all.push("hlídám časovače".into()),
+        }
+        (!all.is_empty()).then(|| format!("Já právě {}.", crate::doing::listed(&all)))
     }
 
     /// „Na čem pracuješ?“, „jak je na tom ten obrázek?“

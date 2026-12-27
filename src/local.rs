@@ -27,6 +27,8 @@ use crate::{
 #[derive(Debug, PartialEq)]
 pub enum Local {
     Say(String),
+    /// „Co se děje na počítači“: programy hned, popis obrazovek potom.
+    Doing,
     /// Obsah z uživatelova okna nebo schránky. Řekne se, ale do záznamu a rozhovoru jde
     /// jen poznámka, jinak by se s další otázkou dostal ke Claudovi.
     Private {
@@ -481,6 +483,9 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         "smaž připomínky",
     ]) {
         return Some(Local::Do(Action::CancelReminders));
+    }
+    if crate::doing::wanted(text, false) {
+        return Some(Local::Doing);
     }
     for (topic, phrases) in [
         (

@@ -55,6 +55,7 @@ pub(super) fn by_rules(full: &str, tools: &Tools) -> Option<Local> {
             l,
             Local::Do(_)
                 | Local::All(_)
+                | Local::Doing
                 | Local::Say(_)
                 | Local::AskWhen { .. }
                 | Local::Offer { .. }
@@ -1059,6 +1060,44 @@ pub(super) async fn on_picture(
     }
 }
 
+/// „Co se děje na počítači“: programy a stav hned, popis obrazovek od místního modelu potom.
+/// Do záznamu jde jen poznámka.
+pub(super) async fn on_doing(
+    router: &Router,
+    tools: &Arc<Tools>,
+    asked: &str,
+    luna: Option<String>,
+    events: &mpsc::UnboundedSender<Event>,
+) -> anyhow::Result<()> {
+    const UNSEEN: &str = "Obrazovku teď popsat neumím.";
+    let device = Arc::clone(tools);
+    // Zátěž se měří dvěma vzorky, na vlákně rozhovoru by zdržela.
+    let now = tokio::task::spawn_blocking(move || {
+        let now = crate::doing::Now {
+            luna,
+            ..device.computer_now()
+        };
+        (now, device.screen_hidden())
+    });
+    let (now, hidden) = now.await?;
+    let _ = events.send(Event::Told {
+        shown: now.shown(),
+        said: now.spoken(),
+    });
+    let seen = if hidden || !router.is_enabled() {
+        None
+    } else {
+        monitors_said(router, tools, asked, sight::Which::All, true, events)
+            .await
+            .ok()
+            .and_then(Result::ok)
+    };
+    let said = seen.unwrap_or_else(|| UNSEEN.into());
+    let note = "(popsala jsem, co se děje na počítači)".into();
+    let _ = events.send(Event::Local(Local::Private { said, note }));
+    Ok(())
+}
+
 /// „Co je na druhé obrazovce?“ Každý monitor popíše místní model zvlášť.
 async fn on_monitors(
     router: &Router,
@@ -1067,12 +1106,25 @@ async fn on_monitors(
     which: sight::Which,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
+    let (said, note) = match monitors_said(router, tools, asked, which, false, events).await? {
+        Ok(said) => (said, "řekla jsem, co je vidět na obrazovkách"),
+        Err(refused) => refused,
+    };
+    let note = format!("({note})");
+    Ok(vec![Event::Local(Local::Private { said, note })])
+}
+
+/// Popis monitorů, nebo proč žádný není a poznámka k tomu. `short`: z každého jen první věta.
+async fn monitors_said(
+    router: &Router,
+    tools: &Arc<Tools>,
+    asked: &str,
+    which: sight::Which,
+    short: bool,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Result<String, (String, &'static str)>, &'static str> {
     // Pátý a další monitor se vynechá.
     const MOST: usize = 4;
-    let answer = |said: String, note: &str| {
-        let note = format!("({note})");
-        Ok(vec![Event::Local(Local::Private { said, note })])
-    };
     let device = Arc::clone(tools);
     // Snímky vzniknou všechny hned, model s každým stráví chvíli.
     let taken = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
@@ -1095,8 +1147,11 @@ async fn on_monitors(
     });
     let (views, more) = match taken.await {
         Ok(Ok(Ok(taken))) => taken,
-        Ok(Ok(Err(said))) => return answer(said, "takovou obrazovku nemáte"),
-        Ok(Err(e)) => return answer(format!("Nejde to: {e:#}."), "obrázek se nepodařilo získat"),
+        Ok(Ok(Err(said))) => return Ok(Err((said, "takovou obrazovku nemáte"))),
+        Ok(Err(e)) => {
+            let said = format!("Nejde to: {e:#}.");
+            return Ok(Err((said, "obrázek se nepodařilo získat")));
+        }
         Err(_) => return Err("obrázek se nepodařilo získat"),
     };
     let _ = events.send(Event::Long(Chore::Text, "Prohlížím si to".into()));
@@ -1127,8 +1182,11 @@ async fn on_monitors(
                 asked_model = true;
                 let pictures: Vec<_> = pictures.iter().map(sight::Picture::url).collect();
                 match router.see(&pictures, &page, &question).await {
-                    Some(answer) => {
+                    Some(mut answer) => {
                         seen = true;
+                        if short {
+                            answer = crate::doing::first_sentence(&answer).into();
+                        }
                         match place {
                             "" => answer,
                             _ => format!("{on}: {answer}"),
@@ -1146,7 +1204,7 @@ async fn on_monitors(
     if more {
         said.push("Víc než čtyři obrazovky nepopisuji.".into());
     }
-    answer(said.join("\n"), "řekla jsem, co je vidět na obrazovkách")
+    Ok(Ok(said.join("\n")))
 }
 
 /// „Přelož text ve schránce do angličtiny“, „přepiš to slušněji“. Co je označené v poli, do

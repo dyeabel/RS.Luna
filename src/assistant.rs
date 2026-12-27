@@ -478,6 +478,11 @@ impl Assistant {
                             None => self.speak_here(&markdown::spoken(&text)),
                         }
                     }
+                    Event::Told { shown, said } => {
+                        println!("Luna: {shown}");
+                        self.feed.answer(&shown, false, false);
+                        self.speak(&said);
+                    }
                     Event::Understood(full) => {
                         self.hud.set(State::Working, &format!("„{full}“"));
                         // Zřetelněji řečené přání na obrázek nahrazuje to předchozí.

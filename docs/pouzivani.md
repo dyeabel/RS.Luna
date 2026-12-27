@@ -189,7 +189,7 @@ a hippo with glasses“ kreslí přímo podle anglických slov. Další česká 
 | jas o kousek | „zesvětli obrazovku“, „zvyš jas“, „ztmav obrazovku“, „sniž jas“ |
 | Bluetooth | „zapni bluetooth“, „vypni bluetooth“ (před vypnutím se zeptá) |
 | soukromí | „zapni anonymní režim“, „teď si nic neukládej“, „konec anonymního režimu“ |
-| počítač | „stav systému“, „kolik mám místa na disku“, „co mám otevřené“, „co mám za počítač“ |
+| počítač | „co se děje na počítači“, „stav systému“, „kolik mám místa na disku“, „co mám otevřené“, „co mám za počítač“ |
 | text | „shrň mi text ve schránce“, „přepiš to slušněji“, „oprav, co jsem napsal“, „budu diktovat“ |
 | pohled | „co vidíš?“, „co je to za chybu?“, „co je na tom obrázku?“ |
 | terminál | „spusť v terminálu git status“, „co je to za chybu v terminálu?“, „zastav to v terminálu“ |
@@ -236,6 +236,16 @@ Poznámky jsou v `data/poznamky.txt`.
 
 S Claudem navíc delší rozhovor, hledání na webu, otevření stránky a příkazy
 PowerShellu.
+
+### Co se na počítači děje
+
+Na „co se děje na počítači“ (také „co dělá počítač“, „co tam běží“, z telefonu i „co se tam děje“)
+řekne Luna hned, co máte v popředí, co dalšího běží a jak je počítač vytížený: „V popředí máte
+Edge. Dál běží Outlook, Teams a Spotify. Nejvíc počítač zatěžuje Teams, procesor 23 procent, paměť
+18 z 32 gigabajtů.“ Program jmenuje, až když zabírá aspoň čtvrtinu procesoru nebo paměti, a když
+sama na něčem pracuje, přidá i to. Potom místní model popíše každou obrazovku jednou větou, při
+více monitorech třeba „Na pravé obrazovce…“. Bez modelu s obrázky, u zamčeného počítače nebo přes
+celou obrazovku řekne, že obrazovku popsat neumí.
 
 ### Úkoly, návyky, projekty a čas
 

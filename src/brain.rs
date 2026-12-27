@@ -110,6 +110,11 @@ pub enum Event {
     /// Věta nebo jiný celý kus odpovědi i s formátováním, viz [`crate::markdown::Pieces`].
     Sentence(String),
     Working(&'static str),
+    /// Řekne se a ukáže hned, do záznamu nejde. Zbytek odpovědi teprve přijde.
+    Told {
+        shown: String,
+        said: String,
+    },
     /// Věta navazovala na rozhovor a tohle je její celé znění.
     Understood(String),
     /// Větu dostal Claude a proč.

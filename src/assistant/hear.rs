@@ -186,6 +186,8 @@ impl Assistant {
             Some(actions) => Some(Local::All(actions)),
             // V „když řeknu…, otevři…“ se nic otevírat nemá.
             None if lesson => None,
+            // „Co se tam děje“ z telefonu myslí počítač.
+            None if self.phone.is_some() && crate::doing::wanted(text, true) => Some(Local::Doing),
             None => local::find(text, &self.tools),
         };
         if self.alarms_on_phone(text, local.as_ref()) {
@@ -473,6 +475,7 @@ impl Assistant {
         let text = guard::after_no(text).unwrap_or(text);
         if self.tools.learned.own(text).is_some()
             || local::find(text, &self.tools).is_some()
+            || self.phone.is_some() && crate::doing::wanted(text, true)
             || crate::on_phone::clock(text, false, Now::local()).is_some()
             || db::is_recall(text)
         {
@@ -561,6 +564,7 @@ impl Assistant {
             Local::LookBack => self.look_back_now(),
             Local::CheckUp => self.check_up(),
             Local::Week => self.week(),
+            Local::Doing => self.doing(),
             Local::Permissions(wish) => {
                 let said = self.tools.grants.answer(&wish);
                 self.finish(&said);
@@ -681,6 +685,20 @@ impl Assistant {
             let note = "(řekla jsem týdenní souhrn)".into();
             let _ = events.send(Event::Local(Local::Private { said, note }));
             Ok(())
+        }));
+    }
+
+    /// „Co se děje na počítači“: programy a zátěž zazní hned, obrazovky popíše místní model.
+    fn doing(&mut self) {
+        let (events, answers) = mpsc::unbounded_channel();
+        self.answers = answers;
+        self.said.clear();
+        self.hud.set(State::Working, "Dívám se, co se děje");
+        let luna = self.own_work();
+        let (tools, router) = (Arc::clone(&self.tools), self.router.clone());
+        let asked = self.asked.clone();
+        self.turn = Some(tokio::spawn(async move {
+            decide::on_doing(&router, &tools, &asked, luna, &events).await
         }));
     }
 

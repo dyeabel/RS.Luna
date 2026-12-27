@@ -1,7 +1,11 @@
 //! Co Luna ví o počítači, na kterém běží: vybavení, místo na discích a co je otevřené.
 
+use std::collections::HashMap;
+
 use anyhow::Result;
-use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
+use sysinfo::{
+    CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System,
+};
 use windows_sys::Win32::{
     Graphics::Gdi::{DISPLAY_DEVICEW, EnumDisplayDevicesW},
     Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives},
@@ -209,6 +213,71 @@ pub fn hardware() -> Result<String> {
         graphics().join(" a "),
         System::long_os_version().unwrap_or_else(|_| "Windows".into()),
     ))
+}
+
+/// Zátěž počítače v jednu chvíli.
+#[derive(Debug, Default, Clone)]
+pub struct Load {
+    /// Vytížení procesoru v procentech.
+    pub cpu: f32,
+    pub used: u64,
+    pub total: u64,
+    /// Proces: jméno programu, procenta celého procesoru a paměť v bajtech.
+    pub by_program: Vec<(String, f32, u64)>,
+}
+
+/// Dva vzorky sysinfo, trvá to zlomek vteřiny.
+pub fn load() -> Result<Load> {
+    let what = ProcessRefreshKind::nothing().with_cpu().with_memory();
+    let mut system = System::new_with_specifics(
+        RefreshKind::nothing()
+            .with_cpu(CpuRefreshKind::nothing().with_usage())
+            .with_memory(MemoryRefreshKind::nothing().with_ram()),
+    )?;
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
+    std::thread::sleep(sysinfo::MINIMUM_CPU_UPDATE_INTERVAL);
+    system.refresh_cpu_usage();
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
+    // Procesu se počítají jádra, celý počítač je sto procent.
+    let cores = system.cpus().len().max(1) as f32;
+    let by_program = system
+        .processes()
+        .iter()
+        // Nula je nečinnost systému.
+        .filter(|(pid, _)| pid.as_u32() != 0)
+        .map(|(_, p)| {
+            let name = p.name().to_string_lossy();
+            let end = name.len().saturating_sub(4);
+            let stem = match name.get(end..) {
+                Some(exe) if exe.eq_ignore_ascii_case(".exe") => &name[..end],
+                _ => &name,
+            };
+            let program = crate::closing::program_name(stem);
+            (program, p.cpu_usage() / cores, p.memory())
+        })
+        .collect();
+    Ok(Load {
+        cpu: system.global_cpu_usage(),
+        used: system.used_memory(),
+        total: system.total_memory(),
+        by_program,
+    })
+}
+
+/// Program, který zabírá aspoň čtvrtinu procesoru, jinak aspoň čtvrtinu paměti. Procesy
+/// jednoho programu se sčítají.
+pub fn heaviest(load: &Load) -> Option<String> {
+    let mut programs: HashMap<&str, (f32, u64)> = HashMap::new();
+    for (name, cpu, memory) in &load.by_program {
+        let sum = programs.entry(name).or_default();
+        sum.0 += cpu;
+        sum.1 += memory;
+    }
+    let busy = programs.iter().max_by(|a, b| a.1.0.total_cmp(&b.1.0));
+    let big = programs.iter().max_by_key(|p| p.1.1);
+    busy.filter(|p| p.1.0 >= 25.0)
+        .or(big.filter(|p| load.total > 0 && p.1.1 >= load.total.div_ceil(4)))
+        .map(|p| p.0.to_string())
 }
 
 /// Programy s otevřeným oknem, navrchu ten v popředí.

@@ -60,6 +60,9 @@ pub struct Panel {
     pub monitors: Vec<Monitor>,
     /// Levé okraje monitorů, které se nenechají vyfotit.
     pub hidden: Vec<i32>,
+    pub load: crate::pc::Load,
+    /// Hra nebo video přes celou obrazovku.
+    pub fullscreen: bool,
 }
 
 impl Fake {
@@ -315,6 +318,12 @@ impl Device for Fake {
     }
     fn monitors(&self) -> Result<Vec<Monitor>> {
         Ok(self.9.lock().unwrap().monitors.clone())
+    }
+    fn load(&self) -> Result<crate::pc::Load> {
+        Ok(self.9.lock().unwrap().load.clone())
+    }
+    fn fullscreen(&self) -> bool {
+        self.9.lock().unwrap().fullscreen
     }
     fn picture(&self, _: Option<&str>) -> Result<Picture> {
         // Každé kliknutí přidá na snímek čtverec, dokud okno nezamrzne.

@@ -31,6 +31,7 @@ pub mod device;
 pub mod dialog;
 pub mod dictionary;
 pub mod document;
+pub mod doing;
 pub mod drawing;
 pub mod duck;
 pub mod encyclopedia;

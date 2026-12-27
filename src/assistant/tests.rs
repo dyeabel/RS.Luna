@@ -4888,3 +4888,100 @@ async fn converted_habit_keeps_its_frequency() {
     assert_eq!((habits[0].nazev.as_str(), habits[0].tydne), ("běhat", 2));
     s.end().await;
 }
+
+/// Dva monitory vedle sebe, okno v popředí na levém.
+fn two_screens(s: &Setup) {
+    use crate::sight::{Area, Monitor};
+    let eye = |s: &mut crate::settings::Settings| s.mistni_model_obraz = "m.gguf".into();
+    s.tools.db.store().change(eye).unwrap();
+    let monitor = |left: i32, front| Monitor {
+        area: Area {
+            left,
+            top: 0,
+            right: left + 1920,
+            bottom: 1080,
+        },
+        front,
+        empty: false,
+    };
+    s.fake.9.lock().unwrap().monitors = vec![monitor(0, true), monitor(1920, false)];
+}
+
+const PROGRAMS: &str = "V popředí máte Spotify.";
+const UNSEEN: &str = "Obrazovku teď popsat neumím.";
+const DOING_NOTE: &str = "(popsala jsem, co se děje na počítači)";
+
+#[tokio::test]
+async fn programs_first_then_the_screen() {
+    let slow = slow_model(
+        "image_url",
+        Duration::from_millis(700),
+        "Máte otevřený editor.",
+    );
+    let s = start_on("deni-poradi", Some(slow));
+    two_screens(&s);
+    s.say("co se děje na počítači");
+    for _ in 0..100 {
+        if is_told(&s, PROGRAMS) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(is_told(&s, PROGRAMS), "{:?}", s.feed.entries());
+    assert!(!is_told(&s, "editor"), "{:?}", s.feed.entries());
+    s.wait_for_text("Máte otevřený editor.").await;
+    let log = s.tools.db.search("", None, 20).unwrap();
+    let luna: Vec<_> = log.iter().filter(|e| e.kind == "Luna").collect();
+    assert_eq!(luna.len(), 1, "{luna:?}");
+    assert_eq!(luna[0].text, DOING_NOTE);
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn screen_that_cannot_be_seen_is_said() {
+    let without = start("deni-bez-modelu");
+    let locked = start_with("deni-zamek", Some("Vidím editor."));
+    locked.fake.1.lock().unwrap().app = "LockApp".into();
+    let game = start_with("deni-hra", Some("Vidím editor."));
+    game.fake.9.lock().unwrap().fullscreen = true;
+    for s in [without, locked, game] {
+        two_screens(&s);
+        s.say("co dělá počítač");
+        s.wait_for_text(UNSEEN).await;
+        assert!(is_told(&s, PROGRAMS), "{:?}", s.feed.entries());
+        assert!(!is_told(&s, "editor"), "{:?}", s.feed.entries());
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn two_monitors_two_sentences() {
+    let model = fake_model_with(vec![
+        "Máte otevřený editor. Vlevo je strom souborů.",
+        "Běží tam pošta. Jsou v ní tři zprávy.",
+    ]);
+    let s = start_on("deni-dva", Some(model));
+    two_screens(&s);
+    s.say("co tam běží");
+    s.wait_for_text("Na pravé obrazovce: Běží tam pošta.").await;
+    assert_eq!(
+        s.hud.text(),
+        "Na levé obrazovce: Máte otevřený editor.\nNa pravé obrazovce: Běží tam pošta."
+    );
+    s.end().await;
+}
+
+#[tokio::test]
+async fn phone_asks_what_goes_on_there_and_hears_lunas_own_work() {
+    let s = start("deni-telefon");
+    let timer = s.tools.timers.set(600, "vejce");
+    timer.unwrap();
+    let (line, mut events) = fake_phone("a");
+    s.phone(&line, Order::Text("co se tam děje".into()));
+    let said = told(&mut events, "jarvis").await;
+    let text = said["text"].as_str().unwrap();
+    assert!(text.starts_with(PROGRAMS), "{text}");
+    assert!(text.ends_with("Já právě hlídám časovač."), "{text}");
+    s.end().await;
+}

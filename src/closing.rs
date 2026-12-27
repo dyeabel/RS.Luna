@@ -219,26 +219,33 @@ pub fn open_programs() -> Vec<String> {
             continue;
         }
         let stem = exe.file_stem().unwrap_or_default().to_string_lossy();
-        let program = match stem.to_lowercase().as_str() {
-            // Aplikace z Microsoft Store mají společné hostitelské okno.
-            "applicationframehost" => window.title.clone(),
-            "explorer" => "Průzkumník".into(),
-            "systemsettings" => "Nastavení".into(),
-            "windowsterminal" => "Terminál".into(),
-            "msedge" => "Edge".into(),
-            "code" => "Visual Studio Code".into(),
-            "winword" => "Word".into(),
-            "powerpnt" => "PowerPoint".into(),
-            _ => {
-                let first = stem.chars().take(1).flat_map(char::to_uppercase);
-                first.chain(stem.chars().skip(1)).collect()
-            }
+        // Aplikace z Microsoft Store mají společné hostitelské okno.
+        let program = match stem.eq_ignore_ascii_case("applicationframehost") {
+            true => window.title.clone(),
+            false => program_name(&stem),
         };
         if !programs.contains(&program) {
             programs.push(program);
         }
     }
     programs
+}
+
+/// Jméno programu, jak se o něm mluví, podle jména souboru bez přípony.
+pub fn program_name(stem: &str) -> String {
+    match stem.to_lowercase().as_str() {
+        "explorer" => "Průzkumník".into(),
+        "systemsettings" => "Nastavení".into(),
+        "windowsterminal" => "Terminál".into(),
+        "msedge" => "Edge".into(),
+        "code" => "Visual Studio Code".into(),
+        "winword" => "Word".into(),
+        "powerpnt" => "PowerPoint".into(),
+        _ => {
+            let first = stem.chars().take(1).flat_map(char::to_uppercase);
+            first.chain(stem.chars().skip(1)).collect()
+        }
+    }
 }
 
 /// Okno na hlavním panelu.

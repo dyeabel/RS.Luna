@@ -100,6 +100,32 @@ impl Tools {
         self.device.monitors()
     }
 
+    /// Otevřené programy a zátěž, bez titulků oken. Zátěž se zlomek vteřiny měří.
+    pub fn computer_now(&self) -> crate::doing::Now {
+        let mut others = self.device.open_apps();
+        let front = (!others.is_empty()).then(|| others.remove(0));
+        let mut now = crate::doing::Now {
+            front,
+            others,
+            ..Default::default()
+        };
+        match self.device.load() {
+            Ok(load) => {
+                now.heavy = crate::pc::heaviest(&load);
+                now.cpu = load.cpu.round() as u32;
+                now.memory = (load.used, load.total);
+            }
+            Err(e) => crate::problem!("zátěž počítače: {e:#}"),
+        }
+        now
+    }
+
+    /// Zamčený počítač nebo hra přes celou obrazovku se nefotí.
+    pub fn screen_hidden(&self) -> bool {
+        let front = self.device.front_app();
+        self.device.fullscreen() || front.map_or(true, |app| app.eq_ignore_ascii_case("lockapp"))
+    }
+
     /// Co z jednoho monitoru dostane místní model: snímek, u terminálu v popředí jen text.
     pub fn monitor_view(&self, monitor: &Monitor) -> Result<(Vec<Picture>, String)> {
         if monitor.front && terminal::is_terminal(&self.device.front_app()?) {

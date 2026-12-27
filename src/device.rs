@@ -16,6 +16,7 @@ use crate::{
     files::{self, Recycled, Trouble},
     labels::Label,
     numbers::Tag,
+    pc::Load,
     screen::{Element, View},
     sight::{Frame, Monitor, Picture, Shot},
     terminal,
@@ -106,6 +107,10 @@ pub trait Device: Send + Sync {
     fn shot(&self, frame: Frame) -> Result<Shot>;
     /// Připojené monitory, první ten s oknem v popředí.
     fn monitors(&self) -> Result<Vec<Monitor>>;
+    /// Zátěž procesoru a paměti, i po programech. Měří se zlomek vteřiny.
+    fn load(&self) -> Result<Load>;
+    /// Běží v popředí něco přes celou obrazovku?
+    fn fullscreen(&self) -> bool;
     /// Nápisy na snímku.
     fn read(&self, picture: &Picture) -> Result<Vec<Label>>;
     /// Obrázek ze schránky nebo ze souboru.
@@ -528,6 +533,14 @@ mod win {
         }
         fn monitors(&self) -> Result<Vec<Monitor>> {
             crate::sight::monitors()
+        }
+
+        fn load(&self) -> Result<Load> {
+            crate::pc::load()
+        }
+
+        fn fullscreen(&self) -> bool {
+            crate::input::is_fullscreen()
         }
 
         fn read(&self, picture: &Picture) -> Result<Vec<Label>> {

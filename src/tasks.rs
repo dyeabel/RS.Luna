@@ -722,6 +722,19 @@ mod tests {
     }
 
     #[test]
+    fn amount_after_o_is_not_an_hour() {
+        for (text, amount) in [
+            ("zítra zdražit o 10%", "o 10"),
+            ("každý pátek zvednout limit o 5", "o 5"),
+            ("zítra prodloužit parkování o 2 hodiny", "o 2 hodiny"),
+        ] {
+            let said = read(text, now());
+            assert_eq!(said.hour, None, "{text}: {}", said.text);
+            assert!(said.text.contains(amount), "{text}: {}", said.text);
+        }
+    }
+
+    #[test]
     fn kind_and_repeat_are_said() {
         let tasks = Tasks::open(Db::in_memory(Store::in_memory())).unwrap();
         let add = |text| tasks.add_at(text, now()).unwrap();

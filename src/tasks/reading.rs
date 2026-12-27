@@ -534,6 +534,15 @@ fn time(segment: &str, before: &str, now: Now) -> Option<Time> {
 
 /// Hodina, které patří všechna slova: „v osm“, „ráno v půl osmé“.
 fn clock(words: &str, now: Now) -> Option<(u8, u8)> {
+    // „Zdražit o 10 %“ je částka.
+    let plain = normalize(words);
+    let amount = plain.first().is_some_and(|w| w == "o")
+        && plain
+            .get(1)
+            .is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));
+    if amount && !words.contains(':') {
+        return None;
+    }
     let said = when::details(words, now, false);
     if said.clock.is_none() || !said.rest.is_empty() || said.day.is_some() {
         return None;
@@ -610,6 +619,8 @@ impl Said {
             self.hour = Some(hour);
         } else if (self.dated || self.every.is_some())
             && self.hour.is_none()
+            // Ani „2 hodiny“ za „o“ nejsou hodina.
+            && (normalize(before).concat() != "o" || segment.contains(':'))
             && let Some(hour) = clock(segment, now)
         {
             self.hour = Some(hour);

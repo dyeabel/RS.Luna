@@ -9,44 +9,75 @@ use crate::sight::{self, Which};
 
 const LOCKED: &str = "Obrazovku teď vyfotit nejde, počítač je nejspíš zamčený.";
 
+const SEND: &[&str] = &["posli", "poslete", "zasli", "zaslete"];
+const SHOW: &[&str] = &["ukaz", "ukazte"];
+const PHONE: &[&str] = &["telefonu", "telefon", "mobilu", "mobil"];
+/// Slova, která smí být v žádosti o snímky navíc. S čímkoli dalším je to jiné přání.
+/// Tvary po [`normalize`]: „y“ je „i“ a „dvě“ je „2“.
+const SMALL: &[&str] = &[
+    "a", "i", "luno", "luna", "prosim", "te", "mi", "nam", "ted", "hned", "jeste", "taki", "znovu",
+    "muj", "meho", "mich", "udelej", "vifot", "to", "ho", "je", "ji", "ten", "tu", "ti", "tihle",
+    "vsechni", "vsechno", "oba", "obe", "obou", "2", "co", "na", "do", "z", "pocitace", "jsou",
+    "mam", "vidis", "se", "deje", "trochu",
+];
+/// Začátky slov, která znamenají obrazovku nebo její snímek.
+const SCREEN: &[&str] = &["obrazovk", "obrazovek", "obrazovce", "monitor", "displej"];
+const SHOT: &[&str] = &["screenshot", "printscreen", "snimek", "snimk"];
+/// Slovo před obrazovkou, které říká, kterou z nich.
+const WHICH: &[(&str, Which)] = &[
+    ("druh", Which::Other),
+    ("ostatn", Which::Other),
+    ("jin", Which::Other),
+    ("tenhle", Which::Front),
+    ("tuhle", Which::Front),
+    ("tento", Which::Front),
+    ("tuto", Which::Front),
+    ("prvn", Which::Number(1)),
+    ("treti", Which::Number(3)),
+    ("ctvrt", Which::Number(4)),
+    ("lev", Which::Side("levá")),
+    ("prav", Which::Side("pravá")),
+    ("horn", Which::Side("horní")),
+    ("doln", Which::Side("dolní")),
+    ("prostredn", Which::Side("prostřední")),
+];
+
+fn starts(word: &str, parts: &[&str]) -> bool {
+    parts.iter().any(|p| word.starts_with(p))
+}
+
 /// Které obrazovky chce věta poslat do telefonu. „Udělej screenshot“ jen ukládá.
 pub fn wanted(text: &str) -> Option<Which> {
     let words = normalize(text);
-    let starts = |w: &str, parts: &[&str]| parts.iter().any(|p| w.starts_with(p));
-    let screen = |w: &String| {
-        let nouns = ["obrazovk", "obrazovek", "obrazovce", "monitor", "displej"];
-        starts(w, &nouns)
+    let find = |parts| words.iter().position(|w| starts(w, parts));
+    let at = find(SCREEN).or_else(|| find(SHOT))?;
+    let which = |i: usize| {
+        let next = words.get(i + 1)?;
+        let before_screen = starts(next, SCREEN) || starts(next, SHOT);
+        let found = WHICH.iter().find(|(p, _)| words[i].starts_with(p));
+        found.filter(|_| before_screen).map(|(_, which)| *which)
     };
-    let at = words.iter().position(screen).or_else(|| {
-        let shot = ["screenshot", "printscreen", "snimek", "snimk"];
-        words.iter().position(|w| starts(w, &shot))
-    })?;
-    let sends = words
-        .iter()
-        .any(|w| starts(w, &["posli", "poslete", "zasli"]));
+    let known = |(i, w): (usize, &String)| {
+        let w = w.as_str();
+        [SEND, SHOW, PHONE, SMALL].iter().any(|l| l.contains(&w))
+            || starts(w, SCREEN)
+            || starts(w, SHOT)
+            || which(i).is_some()
+    };
+    if !words.iter().enumerate().all(known) {
+        return None;
+    }
+    let has = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
+    let asks = has(&["co"]);
     let na = words[..at].iter().rposition(|w| w == "na");
-    let asks = words.iter().any(|w| w == "co");
-    // „Pošli to okno na druhý monitor“ monitorem jen určuje, kam.
-    let sent = sends && (asks || na.is_none_or(|na| at - na > 2));
-    let shown = words.iter().any(|w| starts(w, &["ukaz"])) && asks && na.is_some();
+    // „Pošli to na ten druhý monitor“ monitorem jen určuje, kam.
+    let to_screen = !asks && na.is_some_and(|na| !words[na..at].iter().any(|w| starts(w, PHONE)));
+    let sent = has(SEND) && !to_screen;
+    let shown = has(SHOW) && asks && na.is_some();
     if !sent && !shown {
         return None;
     }
-    let before = at.checked_sub(1).map_or("", |i| words[i].as_str());
-    let is = |parts: &[&str]| starts(before, parts);
-    Some(match () {
-        () if is(&["druh", "ostatn", "jin"]) => Which::Other,
-        () if is(&["tenhle", "tuhle", "tento", "tuto"]) => Which::Front,
-        () if is(&["prvn"]) => Which::Number(1),
-        () if is(&["treti"]) => Which::Number(3),
-        () if is(&["ctvrt"]) => Which::Number(4),
-        () if is(&["lev"]) => Which::Side("levá"),
-        () if is(&["prav"]) => Which::Side("pravá"),
-        () if is(&["horn"]) => Which::Side("horní"),
-        () if is(&["doln"]) => Which::Side("dolní"),
-        () if is(&["prostredn"]) => Which::Side("prostřední"),
-        () => Which::All,
-    })
+    Some(at.checked_sub(1).and_then(which).unwrap_or(Which::All))
 }
 
 /// „Pošli to podrobněji.“
@@ -218,6 +249,11 @@ mod tests {
             "Luno, pošli mi screenshot.",
             "ukaž mi, co je na monitorech",
             "pošli mi snímek obrazovky do telefonu",
+            "pošli na telefon screenshot",
+            "pošli mi na mobil snímek obrazovky",
+            "udělej screenshot a pošli mi ho",
+            "vyfoť obrazovku a pošli mi ji",
+            "Pošli mi, prosím, co je teď na obou monitorech.",
         ] {
             assert_eq!(wanted(text), Some(Which::All), "{text}");
         }
@@ -229,6 +265,17 @@ mod tests {
             "pošli to okno na druhý monitor",
             "ukaž mi nastavení obrazovky",
             "co je na monitorech",
+            "pošli to na ten druhý monitor",
+            "pošli Discord na ten levý monitor",
+            "pošli tohle okno na ten pravý velký monitor",
+            "napiš sem pošli mi screenshot",
+            "napiš mu pošli mi screenshot",
+            "připomeň mi v pět pošli screenshot účetní",
+            "když řeknu snímky, pošli mi screenshot",
+            "pošli Petrovi screenshot",
+            "pošli mi screenshot a ztlum zvuk",
+            "zeptej se Clauda, jaký monitor koupit, a pošli mi odkaz",
+            "nakresli monitor a pošli mi ho do telefonu",
         ] {
             assert_eq!(wanted(text), None, "{text}");
         }

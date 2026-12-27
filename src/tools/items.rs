@@ -251,11 +251,22 @@ impl Tools {
         all.iter().map(|e| event(e, now)).collect()
     }
 
+    /// Co jde najít jménem: i dokončený projekt, který výpis nemá.
+    fn findable(&self, kind: Kind, now: Now) -> Vec<Item> {
+        match kind {
+            Kind::Project => {
+                let all = self.projects.all().into_iter();
+                all.map(|p| named(kind, p.nazev)).collect()
+            }
+            _ => self.items(kind, now),
+        }
+    }
+
     /// Položka se hledá podle `id`. Výpis dne má i pozdější výskyty, než drží [`Tools::items`].
     fn by_ids(&self, kind: Kind, now: Now) -> Vec<Item> {
         match kind {
             Kind::Event => self.events(today(now), today(now) + 365, now),
-            _ => self.items(kind, now),
+            _ => self.findable(kind, now),
         }
     }
 
@@ -486,7 +497,7 @@ fn without_kind(name: &str) -> &str {
 
 impl Tools {
     fn named_like(&self, kind: Kind, name: &str, now: Now) -> (Vec<Item>, Hit) {
-        let all = self.items(kind, now);
+        let all = self.findable(kind, now);
         let names: Vec<String> = all.iter().map(|i| i.entry.name.clone()).collect();
         let forms = verb_forms(name).into_iter();
         let hit = forms
@@ -504,6 +515,8 @@ impl Tools {
             _ if listed.is_some() => self.by_ids(kind, now),
             // „Zítřejší schůzku“: z řady ten výskyt, který je v ten den.
             Kind::Event if said.timed().0 => self.nearest_events(now, |at| said.is_on_day(at)),
+            // Pořadí a „všechny“ platí pro rozdělané projekty, jméno i pro dokončené.
+            _ if !said.names.is_empty() => self.findable(kind, now),
             _ => self.items(kind, now),
         };
         // Co mezitím zmizelo, drží v seznamu své místo.

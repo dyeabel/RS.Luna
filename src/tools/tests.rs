@@ -2614,6 +2614,8 @@ fn project_is_removed_and_comes_back() {
     for (i, (finished, text)) in [
         (false, "smaž projekt Dům"),
         (false, "smaž projekty Dům a Web"),
+        (true, "smaž projekt Dům"),
+        (true, "smaž projekty Dům a Web"),
     ]
     .into_iter()
     .enumerate()

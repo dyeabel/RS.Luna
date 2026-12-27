@@ -345,8 +345,13 @@ fn timer(words: &[String], now: Now) -> Option<ClockWish> {
     let (Found::At(when), rest) = when::find(&length, now, false) else {
         return None;
     };
-    // Zbylé „za“ znamená, že věta dobou nezačíná a mluví o něčem jiném.
-    if !guard::is_duration(&length) || rest.first() == Some(&"za".to_string()) {
+    // „Na hodinu a čtvrt“ nebo „za hodinu nastav…“: přečetl se jen kus a časovač v Hodinách už
+    // Luna nezruší.
+    let partly = rest.iter().any(|w| {
+        let w = w.as_str();
+        w == "a" || w != "na" && lead.contains(&w) || w.starts_with(|c: char| c.is_ascii_digit())
+    });
+    if !guard::is_duration(&length) || partly {
         return None;
     }
     match when.at - now.stamp() {
@@ -370,8 +375,13 @@ fn find(text: &str, here: bool) -> Option<Open> {
         .filter(|w| !w.is_empty())
         .collect();
     let mut words: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
-    // Stopky má Luna, ne telefon.
-    if words.len() > 14 || is_negated(text) || words.iter().any(|w| w.starts_with("stopk")) {
+    let about = |start: &str| words.iter().any(|w| w.starts_with(start));
+    // Stopky má Luna, ne telefon. Časovač s dobou patří do [`clock`].
+    if words.len() > 14
+        || is_negated(text)
+        || about("stopk")
+        || about("casovac") && guard::is_duration(text)
+    {
         return None;
     }
     let named = place(&words);
@@ -747,6 +757,25 @@ mod tests {
                 Some(ClockWish::TooLong),
                 Some(ClockWish::TooLong),
             ),
+            // Dobu, kterou nepřečte celou, nenastaví. Luna by ji v Hodinách už nezrušila.
+            ("nastav v telefonu časovač na hodinu a čtvrt", None, None),
+            ("nastav v telefonu časovač na hodinu a dvacet", None, None),
+            (
+                "nastav v telefonu časovač na hodinu a tři čtvrtě",
+                None,
+                None,
+            ),
+            ("nastav v telefonu časovač na hodinu 30", None, None),
+            (
+                "za hodinu nastav v telefonu časovač na deset minut",
+                None,
+                None,
+            ),
+            (
+                "nastav v telefonu časovač na deset minut na vajíčka",
+                timer(600),
+                timer(600),
+            ),
             ("nastav časovač na deset minut", None, None),
             ("kolik zbývá na časovači v telefonu", None, None),
             ("zruš budík v telefonu", alarms(), alarms()),
@@ -777,6 +806,15 @@ mod tests {
             assert_eq!(wanted(text, false), None, "{text}");
         }
         assert_eq!(wanted("pusť stopky", true), None);
+        // Časovač s dobou není písnička ani aplikace, i když mu Hodiny nerozumějí.
+        for text in [
+            "pusť v telefonu časovač na hodinu a čtvrt",
+            "spusť v telefonu časovač na hodinu 30",
+        ] {
+            assert_eq!(wanted(text, false), None, "{text}");
+        }
+        let app = Some(Open::App("časovač".into()));
+        assert_eq!(wanted("otevři v telefonu časovač", false), app);
     }
 
     /// Hodiny znají jen hodinu a minutu. Zaokrouhlený dolů by zazněl až zítra.

@@ -4747,11 +4747,19 @@ async fn daily_and_workday_routines_are_converted() {
 #[tokio::test]
 async fn conversion_is_offered_once() {
     let one = "Mám 1 rutinu, která měla být opakovaný úkol. Mám to převést?";
-    for (name, reply) in [("prevod-ne", "ne"), ("prevod-ticho", "ticho")] {
+    // Prázdná odpověď nechá otázku vypršet.
+    for (name, reply) in [("prevod-ne", "ne"), ("prevod-ticho", "")] {
         let s = start(name);
         add_monday_routine(&s, "přidej úkol vynést koš");
         s.wait_for_state_text(State::Confirm, one).await;
-        s.say(reply);
+        match reply {
+            "" => {
+                tokio::time::pause();
+                tokio::time::advance(Duration::from_secs(31)).await;
+                tokio::time::resume();
+            }
+            _ => s.say(reply),
+        }
         // Na otázku se přijde nejvýš jednou za sekundu, po dvou by tu už byla znovu.
         tokio::time::sleep(Duration::from_millis(2200)).await;
         assert_ne!(s.hud.state(), State::Confirm, "{reply}");

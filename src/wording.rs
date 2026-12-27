@@ -546,7 +546,16 @@ impl Selection {
         let own: Vec<Option<usize>> = (self.full.iter().zip(&self.names))
             .map(|(full, name)| {
                 let wanted = content(&normalize(full));
-                let covered = |i: &usize| tasks::covers(&wanted, &normalize(&entries[*i].name));
+                let covered = |i: &usize| {
+                    let name = normalize(&entries[*i].name);
+                    // Přívlastek dne se v názvu nepozná po začátku slova: „středeční“ a „střechy“.
+                    let kept = |w: &String| {
+                        let said = (day_named(w), part_named(w));
+                        said == (None, None)
+                            || name.iter().any(|n| (day_named(n), part_named(n)) == said)
+                    };
+                    wanted.iter().all(kept) && tasks::covers(&wanted, &name)
+                };
                 let mut hits = (0..entries.len()).filter(covered);
                 let first = hits.next().filter(|_| full != name);
                 first.filter(|_| hits.next().is_none())
@@ -1038,6 +1047,23 @@ mod tests {
             &notes,
             &[("poznámku o noční směně", "domluvit noční směnu |  | ")],
         );
+        // Stejný začátek slova nestačí, „středeční“ není „střechy“.
+        for (other, said) in [
+            ("úklid střechy", "úkol středeční úklid"),
+            ("úklid čtvrtletní", "úkol čtvrteční úklid"),
+            ("úklid po večeři", "úkol večerní úklid"),
+        ] {
+            let at = match said {
+                "úkol středeční úklid" => "2026-12-30 12:00",
+                "úkol čtvrteční úklid" => "2026-12-31 12:00",
+                _ => "2026-12-26 19:00",
+            };
+            let tasks = vec![
+                entry("úklid", at, Repeat::Jednou),
+                entry(other, "2027-01-10 12:00", Repeat::Jednou),
+            ];
+            check(&tasks, &[(said, "úklid |  | ")]);
+        }
     }
 
     #[test]

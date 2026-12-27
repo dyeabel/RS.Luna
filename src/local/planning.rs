@@ -150,6 +150,16 @@ struct Destination {
 
 /// „zítra v deset“, „na pátek“. Nic jiného než čas v tom být nesmí.
 fn time_of(words: &[&str], alarm: bool, now: Now) -> Option<Option<Moved>> {
+    // „Na zítra na devět“ i holé „na devět“: poslední „na“ uvozuje hodinu.
+    time_in(words, alarm, now).or_else(|| {
+        let at = words.iter().rposition(|w| normalize(w).concat() == "na")?;
+        let mut words = words.to_vec();
+        words[at] = "v";
+        time_in(&words, alarm, now)
+    })
+}
+
+fn time_in(words: &[&str], alarm: bool, now: Now) -> Option<Option<Moved>> {
     // „Do pátku“ a „do konce týdne“ čte jen termín úkolu.
     if words.first().is_some_and(|w| normalize(w).concat() == "do") {
         let said = tasks::read(&format!("x {}", words.join(" ")), now);
@@ -204,8 +214,8 @@ fn destination(w: &Words, from: usize, alarm: bool, now: Now) -> Option<Destinat
             }
         }
     }
-    // Poslední „na“ nebo „do“, jinak nejdelší konec, který je celý časem.
-    let prepositions = (from..count).rev().filter(|i| w.is(*i, &["na", "do"]));
+    // První „na“ nebo „do“, od kterého je zbytek celý časem, jinak nejdelší takový konec.
+    let prepositions = (from..count).filter(|i| w.is(*i, &["na", "do"]));
     // Konec hned za „na“ nebo „do“ ne, předložka by zůstala v názvu.
     let bare = (from..count).filter(|i| *i == from || !w.is(*i - 1, &["na", "do"]));
     prepositions.chain(bare).find_map(|i| {

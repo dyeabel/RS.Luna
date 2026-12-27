@@ -4641,4 +4641,49 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn postponing_reads_day_and_hour_together() {
+        use crate::reminders::Moved;
+        let tomorrow = (Now::local().stamp().div_euclid(86400) + 1) * 86400;
+        for (said, name, at) in [
+            (
+                "odlož připomínku zubař na zítra na devět",
+                "zubař",
+                9 * 3600,
+            ),
+            (
+                "odlož připomínku zubař na zítra na 23:45",
+                "zubař",
+                23 * 3600 + 2700,
+            ),
+            (
+                "odlož připomínku zubař na zítra na desátou",
+                "zubař",
+                10 * 3600,
+            ),
+            (
+                "přesuň rutinu počasí na zítra na desátou",
+                "počasí",
+                10 * 3600,
+            ),
+        ] {
+            let found = postponing(said);
+            let (which, to) = match &found {
+                Some(Local::Do(Action::MoveReminder { which, to }))
+                | Some(Local::Do(Action::MoveRoutine { which, to })) => (which, to),
+                _ => panic!("{said}: {found:?}"),
+            };
+            assert_eq!((&**which, *to), (name, Moved::At(tomorrow + at)), "{said}");
+        }
+        // Samotné „na devět“ je taky hodina.
+        let found = postponing("odlož připomínku zubař na devět");
+        assert!(
+            matches!(
+                &found,
+                Some(Local::Do(Action::MoveReminder { which, to: Moved::At(_) })) if which == "zubař"
+            ),
+            "{found:?}"
+        );
+    }
 }

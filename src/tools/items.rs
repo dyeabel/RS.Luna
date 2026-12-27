@@ -424,15 +424,18 @@ fn noun(item: &Item) -> &'static str {
     }
 }
 
+/// „číst a běhat“
+fn joined(items: &[Item]) -> String {
+    let names: Vec<&str> = items.iter().map(|i| i.entry.name.as_str()).collect();
+    names.join(" a ")
+}
+
 /// „Splnil jsem návyk“, ale je to úkol: jiný druh se nezamlčí a napřed se zeptá.
 fn habit_is_task(items: &[Item]) -> Option<String> {
     let task = items.iter().find(|i| i.kind == Kind::Task)?;
     let ask = match items {
         [_] => "Mám ho odškrtnout?".to_string(),
-        _ => {
-            let names: Vec<&str> = items.iter().map(|i| i.entry.name.as_str()).collect();
-            format!("Mám odškrtnout {}?", names.join(" a "))
-        }
+        _ => format!("Mám odškrtnout {}?", joined(items)),
     };
     let name = &task.entry.name;
     Some(format!("Návyk {name} nemám, je to {}. {ask}", noun(task)))
@@ -705,10 +708,8 @@ impl Tools {
             return Some(all);
         }
         // S návykem zmizí i historie splněných dnů.
-        (kind == Kind::Habit).then(|| {
-            let names: Vec<&str> = items.iter().map(|i| i.entry.name.as_str()).collect();
-            format!("Smažu návyky {} i s historií. Můžu?", names.join(" a "))
-        })
+        (kind == Kind::Habit)
+            .then(|| format!("Smažu návyky {} i s historií. Můžu?", joined(items)))
     }
 
     /// Odškrtnutí, na které nestačí jeden úkol nebo návyk. `None` nechá akci, jak je.
@@ -763,11 +764,12 @@ impl Tools {
                 missing,
                 from_list,
             } = self.picked(kind, &said, now);
+            // Co uživatel neslyšel, se bez otázky neodškrtne.
             let ask = match (&items[..], said.order.first()) {
-                ([item], Some(order)) if !from_list => {
-                    Some(ordinal_question(Deed::Done, *order, item, now))
-                }
-                _ => None,
+                _ if from_list => None,
+                ([item], Some(order)) => Some(ordinal_question(Deed::Done, *order, item, now)),
+                ([], _) => None,
+                _ => Some(format!("Mám odškrtnout {}?", joined(&items))),
             };
             return Some(done(items, missing, ask));
         }

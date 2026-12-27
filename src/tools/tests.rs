@@ -2590,3 +2590,21 @@ fn day_adjective_reaches_the_next_week_of_a_series() {
     };
     assert_eq!(batch.items.len(), 1, "{batch:?}");
 }
+
+/// Úkoly, které uživatel neslyšel, se neodškrtnou bez otázky, ani když jich je víc.
+#[test]
+fn several_ticked_by_position_without_a_list_are_asked() {
+    for (i, text) in ["odškrtni oba úkoly", "odškrtni první dva úkoly"]
+        .into_iter()
+        .enumerate()
+    {
+        let tools = stock(&format!("oba-ukoly-{i}"));
+        let names = names_of(&tools, wording::Kind::Task);
+        assert_eq!(
+            order(&tools, text),
+            format!("Mám odškrtnout {} a {}?", names[0], names[1]),
+            "{text}"
+        );
+        assert_eq!(names_of(&tools, wording::Kind::Task), names, "{text}");
+    }
+}

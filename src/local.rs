@@ -1442,7 +1442,14 @@ fn removal(text: &str, tools: &Tools, now: Now, is_chain: bool) -> Option<Local>
     if !reminders::CANCEL.contains(&verb.as_str()) || negated || crate::guard::is_question(text) {
         return None;
     }
-    let raw: Vec<&str> = text.split_whitespace().collect();
+    let mut raw: Vec<&str> = text.split_whitespace().collect();
+    // Zdvořilost na konci do názvu nepatří: „smaž úkol mléko, prosím.“
+    while raw
+        .last()
+        .is_some_and(|w| ["prosim", "luno", ""].contains(&normalize(w).concat().as_str()))
+    {
+        raw.pop();
+    }
     let which = tidy(&raw[from..]);
     let said: Vec<String> = which.split(' ').map(String::from).collect();
     let plain: Vec<String> = said.iter().map(|w| normalize(w).concat()).collect();
@@ -3292,6 +3299,26 @@ mod tests {
                     wanted,
                     "{verb} {what}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn polite_ending_is_not_part_of_the_name() {
+        let (tools, _) = fake_tools("zdvorile-mazani");
+        for what in [
+            "úkol mléko",
+            "návyk číst",
+            "projekt Dům",
+            "poznámku mléko",
+            "schůzku s Petrem",
+            "rutinu s počasím",
+            "připomínky koš a léky",
+        ] {
+            let wanted = find(&format!("smaž {what}"), &tools);
+            for tail in [", prosím.", " prosím", ", Luno."] {
+                let said = format!("smaž {what}{tail}");
+                assert_eq!(find(&said, &tools), wanted, "{said}");
             }
         }
     }

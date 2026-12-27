@@ -1,6 +1,6 @@
 # Návrh: cizí nástroje přes MCP, úkoly na více kroků, grafy, diagramy a formuláře
 
-Stav: čeká na schválení uživatelem. Zásady 1–5 v části Rozhodnutí uživatel schválil 27. 12. 2026, podrobnosti jsou návrh.
+Stav: schválil uživatel 27. 12. 2026 („Ano, schvaluji“), včetně bodů v části Assumptions.
 
 ## Proč
 
@@ -131,7 +131,7 @@ Uživatel 27. 12. 2026: „zbytek souhlasí“ k těmto zásadám:
 
 ## Assumptions
 
-Ke schválení, uživatel je zatím neviděl (7–12 přibyly po nezávislé kontrole návrhu):
+Naše volby, schválené spolu s návrhem (7–12 přibyly po nezávislé kontrole návrhu):
 
 1. Nejvýš 30 zapnutých cizích nástrojů, nové jsou vypnuté (A2).
 2. Meze úkolu: 10 kroků, 40 dotazů, 15 minut, 1 dolar (B2, B7).

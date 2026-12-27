@@ -2947,3 +2947,16 @@ fn alarms_are_counted_apart() {
         "Pozor, smažu všechny připomínky, celkem 1, a budíky, celkem 1. Opravdu?"
     );
 }
+
+#[test]
+fn timers_with_a_shared_word_are_asked_about() {
+    let (tools, _) = fake_tools("dve-vajicka");
+    for label in ["vajíčka natvrdo", "těsto", "vajíčka naměkko"] {
+        tools.timers.set(600, label).unwrap();
+    }
+    assert_eq!(
+        tools.run(&Action::CancelTimer("vajíčka".into())).unwrap(),
+        "Který časovač mám zrušit, vajíčka natvrdo, nebo vajíčka naměkko?"
+    );
+    assert_eq!(tools.timers.all().len(), 3);
+}

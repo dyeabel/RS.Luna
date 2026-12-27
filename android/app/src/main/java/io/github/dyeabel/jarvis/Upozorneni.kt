@@ -121,8 +121,10 @@ class Upozorneni(private val kde: Context) {
         if (ted.isNotEmpty()) {
             volby.hotovoDo = ted.last().kdy
             uloz(potom)
-            // V otevřené aplikaci je řekne Luna sama, o odložených ale neví.
-            if (volby.upozornovat) ted.filter { it.odlozena || !Zpravy.vepredu }.forEach(::ukazAZapis)
+            // V otevřené aplikaci je řekne Luna sama. O odložených neví, takže k nim žádná zpráva nepřijde.
+            if (volby.upozornovat) {
+                ted.forEach { if (it.odlozena) ukaz(it) else if (!Zpravy.vepredu) ukazAZapis(it) }
+            }
         }
         naplanuj()
     }

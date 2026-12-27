@@ -365,6 +365,14 @@ def ulozeno():
     return {u.get("name"): u.get("value") or u.text for u in ET.fromstring(vypis)}
 
 
+def prepis(jmeno, hodnota):
+    """Změní uložený text. Aplikace přitom nesmí běžet."""
+    volby = ET.fromstring(adb("shell", "run-as", BALIK, "cat", "shared_prefs/jarvis.xml").decode())
+    volby.find(f"string[@name='{jmeno}']").text = hodnota
+    subprocess.run(["adb", "shell", f"run-as {BALIK} sh -c 'cat > shared_prefs/jarvis.xml'"],
+                   input=ET.tostring(volby, encoding="utf-8"), check=True, capture_output=True, timeout=60)
+
+
 def posun(kam):
     adb("shell", "input", "swipe", "500", "1700", "500", str(1700 - kam), "300")
     time.sleep(0.7)
@@ -1526,6 +1534,21 @@ def pozadi():
     zapis = adb("logcat", "-d", "-b", "events", "-b", "main", "-b", "system").decode("utf8", "replace")
     assert len(re.findall(r"START u\d+ \{act=android\.intent\.action\.SET_ALARM", zapis)) == 1, "budík se nastavil znovu"
     print("OK přání čeká na ťuknutí a splní se jednou")
+
+    # O odložené počítač neví, takže její ohlášení nesmí umlčet nový stejný časovač.
+    adb("shell", "am", "force-stop", BALIK)
+    ted = int(adb("shell", "date", "+%s")) * 1000
+    prepis("plan", json.dumps([{"kdy": ted, "text": "Časovač na 3 minuty skončil.", "odlozena": True}]))
+    ikonou()
+    pockej(lambda: v_liste("Časovač na 3 minuty") == 1, 15, "odložený časovač")
+    najdi("Připojeno")
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    pockej(lambda: spojeni_je(True), 15, "spojení po odloženém")
+    rekni("oznameni", text="Časovač na 3 minuty skončil.")
+    pockej(lambda: v_liste("Časovač na 3 minuty") == 2, 10, "nový časovač po odloženém")
+    ikonou()
+    najdi("Připojeno")
+    print("OK odložený časovač neumlčí nový")
 
     adb("shell", "input", "keyevent", "KEYCODE_HOME")
     pockej(lambda: spojeni_je(True), 15, "spojení na pozadí")

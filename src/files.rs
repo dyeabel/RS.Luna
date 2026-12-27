@@ -817,7 +817,7 @@ pub mod tests {
     }
 
     /// Soubor, který drží jiný program a s nikým se o něj nedělí.
-    fn locked(path: &Path) -> Disk {
+    pub fn locked(path: &Path) -> Disk {
         let mut options = OpenOptions::new();
         options.read(true).share_mode(0).open(path).unwrap()
     }

@@ -8,7 +8,10 @@ use serde_json::json;
 use super::*;
 use crate::{
     day::Weather,
-    files::{self, Recycled, Trouble, tests::Trial},
+    files::{
+        self, Recycled, Trouble,
+        tests::{Trial, locked},
+    },
     screen::Element,
     settings::Settings,
     undo::Spot,
@@ -1796,6 +1799,35 @@ fn file_does_not_come_back_over_another() {
         assert_eq!(after.len(), 2, "{text}");
         assert_eq!(told_and_done(&tools, &fake, Action::Undo).0, TAKEN);
         assert_eq!(files_in(&trial), after, "{text}");
+    }
+}
+
+/// „Zavřete ho a řekněte to znovu“ nesmí vrátit něco staršího.
+#[test]
+fn file_comes_back_on_the_next_try() {
+    let (tools, fake) = fake_tools("soubor-napodruhe");
+    let undo = || told_and_done(&tools, &fake, Action::Undo).0;
+    for (text, now) in [
+        ("přejmenuj fakturu na x", "stazene/x.pdf"),
+        ("přesuň fakturu do dokumentů", "dokumenty/Faktura 5.pdf"),
+        ("dej fakturu do koše", "kos/Faktura 5.pdf"),
+    ] {
+        let at = "stazene/Faktura 5.pdf";
+        let trial = give_files(&fake, "napodruhe", &[at]);
+        told_and_done(&tools, &fake, Action::Note("mléko".into()));
+        let (action, _) = judged(&tools, text);
+        told_and_done(&tools, &fake, action);
+
+        let held = locked(&trial.0.join(now));
+        assert_eq!(undo(), Trouble::Busy.to_string(), "{text}");
+        drop(held);
+        let other = trial.file(at, 0);
+        assert_eq!(undo(), TAKEN, "{text}");
+        std::fs::remove_file(other).unwrap();
+
+        assert_eq!(undo(), BACK, "{text}");
+        assert_eq!(files_in(&trial), [format!("{at} < {at}")], "{text}");
+        assert_eq!(undo(), "Poznámka je smazaná.", "{text}");
     }
 }
 

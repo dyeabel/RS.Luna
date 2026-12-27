@@ -148,9 +148,18 @@ impl Tools {
         Ok(format!("Otevírám {}.", name_of(&path)))
     }
 
-    /// Vrátí soubor, kam patří. Obsazené místo nepřepíše.
-    pub(super) fn file_back(&self, step: Result<(), Trouble>) -> Result<String> {
-        step.map_err(told)?;
+    /// Jak dopadlo vrácení souboru. Otevřený soubor a obsazené místo uživatel uvolní
+    /// a řekne si znovu, krok proto zůstane v `again`.
+    pub(super) fn file_back(
+        &self,
+        done: Result<(), Trouble>,
+        step: Step,
+        again: &mut Vec<Step>,
+    ) -> Result<String> {
+        if matches!(done, Err(Trouble::Busy | Trouble::Exists)) {
+            again.push(step);
+        }
+        done.map_err(told)?;
         Ok("Soubor je zpátky.".into())
     }
 }

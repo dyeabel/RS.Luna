@@ -143,11 +143,12 @@ impl Tools {
             return Ok("Za poslední hodinu jsem nic nezměnila, není co vracet.".into());
         };
         // Vracení samo se nezapisuje, další „vrať to“ jde o krok dál do minulosti.
-        self.undo.quietly(|| {
+        let mut again = Vec::new();
+        let result = self.undo.quietly(|| {
             let mut said: Vec<String> = Vec::new();
             let mut problems = Vec::new();
             for step in steps {
-                match self.back(step) {
+                match self.back(step, &mut again) {
                     Ok(done) if said.contains(&done) => {}
                     Ok(done) => said.push(done),
                     // Ostatní kroky na něm nezávisí.
@@ -166,10 +167,17 @@ impl Tools {
                 said.join(" "),
                 why.join("; ")
             )))
-        })
+        });
+        // Jako samostatný povel, jinak by se vrátily i s tím, co bylo před ním.
+        if !again.is_empty() {
+            self.undo.begin();
+            again.into_iter().rev().for_each(|s| self.undo.push(s));
+        }
+        result
     }
 
-    fn back(&self, step: Step) -> Result<String> {
+    /// Vrátí jeden krok. Do `again` dá ten, který příště vyjít může.
+    fn back(&self, step: Step, again: &mut Vec<Step>) -> Result<String> {
         let late = |kept: bool, back: &str| {
             if kept {
                 back.to_string()
@@ -211,8 +219,14 @@ impl Tools {
                 self.device.put_back(&spot)?;
                 "Okno je zpátky, jak bylo.".into()
             }
-            Step::Moved(moved) => self.file_back(files::back(&moved))?,
-            Step::Recycled(gone) => self.file_back(self.device.restore(&gone))?,
+            Step::Moved(moved) => {
+                let done = files::back(&moved);
+                self.file_back(done, Step::Moved(moved), again)?
+            }
+            Step::Recycled(gone) => {
+                let done = self.device.restore(&gone);
+                self.file_back(done, Step::Recycled(gone), again)?
+            }
             Step::Tasks(change) => {
                 self.tasks.put_back(&change)?;
                 "Úkoly jsou zpátky, jak byly.".into()

@@ -2238,16 +2238,18 @@ fn tab(text: &str) -> Option<Local> {
     let closes = ["zavri", "zavrit", "zrus", "vipni"].contains(&first);
     // „Zavři poslední dvě záložky“. Číslovka přijde jako číslice, stejně jako „2.“, od
     // pořadí ji pozná množné číslo záložek.
-    let many = words[..at].iter().find_map(|w| match w.as_str() {
-        "pet" => Some(5),
-        w => w.parse::<usize>().ok().filter(|n| (2..=9).contains(n)),
-    });
+    let many = words[..at]
+        .iter()
+        .find_map(|w| w.parse::<usize>().ok().filter(|n| (2..=9).contains(n)));
     let plural = ["zalozki", "zalozek", "karti", "karet", "tabi"].contains(&words[at].as_str());
     if closes
-        && after.is_empty()
         && let Some(many) = many
         && (has(&["posledni"]) || plural)
     {
+        // Za záložkami smí být jen zdvořilost, jinak věta říká ještě něco: „v prohlížeči“.
+        if !after.iter().all(|w| is_courtesy(w)) {
+            return None;
+        }
         // „První dvě“ ani „druhé dvě“ poslední dvě nejsou a jiné zavřít neumí.
         let other = words[..at].iter().any(|w| {
             w.parse::<usize>().is_err()
@@ -3443,6 +3445,7 @@ mod tests {
             "zavři druhé dvě záložky",
             "zavři prvních pět záložek",
             "zavři předposlední dvě záložky",
+            "zavři dvě záložky v prohlížeči",
         ] {
             let found = find(text, &tools);
             let closes = matches!(
@@ -3451,6 +3454,13 @@ mod tests {
             );
             assert!(!closes, "{text}: {found:?}");
         }
+        // Zdvořilost z dvou záložek druhou neudělá, dál se jen ptá.
+        let found = find("zavři dvě záložky, díky", &tools);
+        assert!(
+            matches!(&found, Some(Local::Offer { offer, .. })
+                if offer.question == "Mám zavřít poslední dvě záložky?" && offer.yes.len() == 2),
+            "{found:?}"
+        );
     }
 
     #[test]

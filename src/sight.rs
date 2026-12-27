@@ -614,10 +614,11 @@ fn which_monitor(words: &[String]) -> Option<Which> {
         () if is(&["ostatn", "jin"]) => Which::Other,
         () if is(&["tomhle", "tomto", "tenhle", "tuhle"]) => Which::Front,
         () if is(&["prvn"]) => Which::Number(1),
-        () if is(&["druh"]) => Which::Number(2),
+        // „Druh monitoru“ je typ, ne druhá obrazovka, a „levný“ není levý.
+        () if is(&["druh"]) && !["druh", "druhu"].contains(&before) => Which::Number(2),
         () if is(&["treti"]) => Which::Number(3),
         () if is(&["ctvrt"]) => Which::Number(4),
-        () if is(&["lev"]) => Which::Side("levá"),
+        () if is(&["lev"]) && !before.starts_with("levn") => Which::Side("levá"),
         () if is(&["prav"]) => Which::Side("pravá"),
         () if is(&["horn"]) => Which::Side("horní"),
         () if is(&["doln"]) => Which::Side("dolní"),
@@ -1193,14 +1194,21 @@ mod tests {
         ] {
             assert_eq!(wanted(text), Some(Source::Monitors(which)), "{text}");
         }
+        let mut taken = Vec::new();
         for text in [
             "Přesuň okno na druhý monitor.",
             "Zapni druhou obrazovku.",
             "Kolik stojí druhý monitor?",
             "Můj levý monitor je rozbitý.",
+            "Který levný monitor bys doporučila na hraní?",
+            "Který druh monitoru je na programování nejlepší?",
+            "Co říkáš na druh monitoru IPS?",
         ] {
-            assert!(!matches!(wanted(text), Some(Source::Monitors(_))), "{text}");
+            if let Some(Source::Monitors(which)) = wanted(text) {
+                taken.push(format!("{text} -> {which:?}"));
+            }
         }
+        assert_eq!(taken, Vec::<String>::new());
     }
 
     #[test]

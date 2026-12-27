@@ -635,6 +635,8 @@ mod tests {
             ("Zruš hlídání.", Some(Request::Cancel)),
             ("Už to nehlídej.", Some(Request::Cancel)),
             ("Zruš hlídání prosím tě.", Some(Request::Cancel)),
+            ("Zruš hlídání prosím vás.", Some(Request::Cancel)),
+            ("Zruš hlídání, děkuju vám.", Some(Request::Cancel)),
             ("Můžeš zrušit hlídání?", Some(Request::Cancel)),
             ("Zruš moje hlídání, díky moc.", Some(Request::Cancel)),
             ("Až se to stáhne, vypni počítač.", Some(Request::Then)),

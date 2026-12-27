@@ -277,7 +277,7 @@ pub(crate) fn is_courtesy(word: &str) -> bool {
     const POLITE: &[&str] = &[
         "dobre", "dobra", "hele", "no", "jo", "ano", "ok", "muzes", "muzete", "umis", "umite",
         "dokazes", "mohl", "mohla", "bis", "znovu", "opet", "zase", "jednou", "moje", "muj", "ti",
-        "diki", "dekuju", "dekuji", "moc",
+        "vas", "vam", "diki", "dekuju", "dekuji", "moc",
     ];
     is_harmless(word) || POLITE.contains(&word)
 }

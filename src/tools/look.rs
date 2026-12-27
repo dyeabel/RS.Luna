@@ -122,8 +122,7 @@ impl Tools {
 
     /// Zamčený počítač nebo hra přes celou obrazovku se nefotí.
     pub fn screen_hidden(&self) -> bool {
-        let front = self.device.front_app();
-        self.device.fullscreen() || front.map_or(true, |app| app.eq_ignore_ascii_case("lockapp"))
+        self.device.fullscreen() || self.is_locked()
     }
 
     /// Co z jednoho monitoru dostane místní model: snímek, u terminálu v popředí jen text.

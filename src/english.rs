@@ -235,6 +235,11 @@ const VERBS: &[&str] = &[
     "notify",
     "draw",
 ];
+/// Je slovo anglický povel v základním tvaru?
+pub fn is_verb(word: &str) -> bool {
+    VERBS.contains(&words(word).concat().as_str())
+}
+
 /// S těmihle je odklad v pořádku, právě kvůli němu se říkají.
 const LATER: &[&str] = &[
     "remind", "wake", "tell", "let", "notify", "set", "start", "call", "add",
@@ -242,6 +247,10 @@ const LATER: &[&str] = &[
 
 /// Zápor, odklad, podmínka nebo víc povelů, které malý model přehlédne.
 pub fn is_risky(text: &str) -> bool {
+    // „Zavři Spotify at ten“: povel je český, odklad anglický.
+    if crate::guard::acts_now(text) && waits(text) {
+        return true;
+    }
     let words = words(text);
     let is = |i: usize, any: &[&str]| words.get(i).is_some_and(|w| any.contains(&w.as_str()));
     let ordered = |range: &[String]| range.iter().any(|w| VERBS.contains(&w.as_str()));
@@ -260,7 +269,7 @@ pub fn is_risky(text: &str) -> bool {
     // Co má počkat, nesmí se stát hned: „in five minutes shut down the computer“.
     let first = words.iter().find(|w| VERBS.contains(&w.as_str()));
     let later = first.is_some_and(|w| LATER.contains(&w.as_str()));
-    let delayed = !later && time(text).is_some_and(|t| t.waits);
+    let delayed = !later && waits(text);
     let conditional = !later
         && (0..words.len()).any(|i| is(i, &["when", "if", "until", "once", "unless", "after"]));
     negative || joined || delayed || conditional
@@ -549,7 +558,24 @@ impl Reader {
 }
 
 /// Přepíše anglický čas ve větě na český, ostatních slov se nedotkne. `None`: žádný v ní není.
+///
+/// V české větě bez anglického povelu jen nezaměnitelné obraty: „že by 10 lístků“ hodina není.
 pub fn time(text: &str) -> Option<Timed> {
+    let free = !is_czech_sentence(text);
+    read_time(text, free, free)
+}
+
+/// Má se kvůli anglickým slovům počkat? Jen pro pojistky: „at ten“ platí i v české větě.
+pub fn waits(text: &str) -> bool {
+    read_time(text, true, !is_czech_sentence(text)).is_some_and(|t| t.waits)
+}
+
+fn is_czech_sentence(text: &str) -> bool {
+    is_czech(text) && !crate::mixed::starts_in_english(text)
+}
+
+/// `at`: smí „at“ stát kdekoli, ne jen hned za anglickým dnem. `by`: smí „by“ znamenat hodinu.
+fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
     let raw: Vec<&str> = text.split_whitespace().collect();
     let read = Reader {
         plain: raw
@@ -576,6 +602,8 @@ pub fn time(text: &str) -> Option<Timed> {
     };
     let mut out: Vec<String> = Vec::new();
     let mut waits = false;
+    // Předchozí slovo patřilo k anglickému času: „tomorrow at nine“
+    let mut after_time = false;
     let mut i = 0;
     while i < raw.len() {
         let (word, next) = (read.at(i), read.at(i + 1));
@@ -584,6 +612,8 @@ pub fn time(text: &str) -> Option<Timed> {
             "in" if next == "the" => part(read.at(i + 2)).map(|p| (p.into(), 3, true)),
             "in" if part(next).is_some() => part(next).map(|p| (p.into(), 2, true)),
             "in" => read.span(i + 1).map(|(t, n)| (t, n + 1, true)),
+            "at" if !at && !after_time => None,
+            "by" if !by => None,
             "at" if next == "night" => Some(("večer".into(), 2, true)),
             "at" | "by" => read.clock(i + 1).map(|(t, n)| (t, n + 1, true)),
             "tomorrow" => Some(("zítra".into(), 1, true)),
@@ -640,6 +670,7 @@ pub fn time(text: &str) -> Option<Timed> {
             }
             _ => None,
         };
+        after_time = found.is_some();
         match found {
             Some((czech, taken, later)) => {
                 out.push(czech);
@@ -791,6 +822,67 @@ mod tests {
             "at home",
         ] {
             assert!(time(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn czech_sentence_keeps_its_words() {
+        for text in [
+            "připomeň mi zítra, že by 10 lístků stačilo",
+            "že by ten lístek stačil",
+            "řekni Petrovi at 5 minut počká",
+            "zavři Spotify at ten",
+        ] {
+            assert!(time(text).is_none(), "{text}");
+        }
+        for (text, expected) in [
+            (
+                "připomeň mi call mum tomorrow at nine",
+                "připomeň mi call mum zítra v 9:00",
+            ),
+            (
+                "připomeň mi on Friday at ten",
+                "připomeň mi v pátek v 10:00",
+            ),
+            (
+                "připomeň mi tomorrow morning at six",
+                "připomeň mi zítra ráno v 6:00",
+            ),
+            (
+                "připomeň mi in five minutes čaj",
+                "připomeň mi za 5 minut čaj",
+            ),
+            // Povel je anglický, české je jen jméno.
+            (
+                "remind me by 10 to call zubař",
+                "remind me v 10:00 to call zubař",
+            ),
+        ] {
+            assert_eq!(time(text).map(|t| t.text).as_deref(), Some(expected));
+        }
+    }
+
+    #[test]
+    fn mixed_delay_is_still_seen() {
+        for text in [
+            "zavři Spotify at ten",
+            "vypni počítač in five minutes",
+            "close it at 10",
+            "close okno by ten",
+        ] {
+            assert!(waits(text), "{text}");
+            assert!(is_risky(text), "{text}");
+        }
+        assert!(!waits("připomeň mi zítra, že by 10 lístků stačilo"));
+        // Den u záznamu není odklad povelu.
+        for text in [
+            "zavři Spotify",
+            "zavři okno, že by 10 lidí stačilo",
+            "připomeň mi call mum tomorrow at nine",
+            "přidej úkol koupit milk tomorrow",
+            "zapiš schůzku on Friday at ten",
+        ] {
+            assert!(!is_risky(text), "{text}");
         }
     }
 

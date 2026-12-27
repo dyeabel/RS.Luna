@@ -2937,6 +2937,69 @@ mod tests {
         ));
     }
 
+    /// Za kolik dní, v kolik minut po půlnoci a s jakým textem se připomene.
+    fn reminder(said: &str, tools: &Tools) -> (i64, i64, String) {
+        let today = Now::local().stamp().div_euclid(86400);
+        match find(said, tools) {
+            Some(Local::Do(Action::Remind { at, text, .. })) => (
+                at.div_euclid(86400) - today,
+                at.rem_euclid(86400) / 60,
+                text,
+            ),
+            other => panic!("{said}: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn czech_by_is_not_an_hour() {
+        let (tools, _) = fake_tools("ceske-by");
+        for (said, hour, content) in [
+            (
+                "připomeň mi zítra, že by 10 lístků stačilo",
+                9,
+                "10 lístků stačilo",
+            ),
+            (
+                "zítra v osm mi připomeň, že by 5 lidí mělo přijít",
+                8,
+                "5 lidí mělo přijít",
+            ),
+            (
+                "připomeň mi zítra, že by ten lístek stačil",
+                9,
+                "ten lístek stačil",
+            ),
+        ] {
+            let (days, minutes, text) = reminder(said, &tools);
+            assert_eq!((days, minutes), (1, hour * 60), "{said}");
+            assert!(text.contains(content), "{said}: {text}");
+        }
+        let (days, minutes, text) = reminder("připomeň mi v pátek že by 3 dny stačily", &tools);
+        // 1. 1. 1970 byl čtvrtek.
+        let today = Now::local().stamp().div_euclid(86400);
+        assert_eq!(((today + days).rem_euclid(7), minutes), (1, 9 * 60));
+        assert!(text.contains("3 dny stačily"), "{text}");
+    }
+
+    #[test]
+    fn english_time_still_works() {
+        let (tools, _) = fake_tools("anglicky-cas");
+        for (said, content) in [
+            ("remind me tomorrow at nine to call zubař", "call zubař"),
+            ("připomeň mi call mum tomorrow at nine", "call mum"),
+        ] {
+            let (days, minutes, text) = reminder(said, &tools);
+            assert_eq!((days, minutes), (1, 9 * 60), "{said}");
+            assert!(text.contains(content), "{said}: {text}");
+        }
+        let (days, minutes, text) = reminder("remindni mi zítra close ticketu", &tools);
+        assert_eq!((days, minutes, text.as_str()), (1, 9 * 60, "close ticketu"));
+        // Bez „am“ a „pm“ platí nejbližší desátá.
+        let (_, minutes, text) = reminder("remind me by 10 to leave", &tools);
+        assert_eq!(minutes % (12 * 60), 10 * 60);
+        assert!(text.contains("leave"), "{text}");
+    }
+
     #[test]
     fn week_sentences_make_no_routine() {
         let (tools, _) = fake_tools("tyden-neni-tydne");

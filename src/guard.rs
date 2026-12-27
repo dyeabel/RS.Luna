@@ -94,6 +94,18 @@ fn is_page_end(rest: &[String]) -> bool {
             .is_some_and(|w| matches!(w.as_str(), "dolu" | "nahoru" | "stranki"))
 }
 
+/// Dá první povel ve větě něco udělat hned? U záznamu, hledání a budíku den nebo hodina
+/// povel neodkládá, patří k obsahu.
+pub fn acts_now(text: &str) -> bool {
+    const DATED: &[&str] = &[
+        "nastav", "upozorn", "pripom", "rekn", "dej", "odpocit", "prid", "poznam", "zaznam",
+        "ukaz", "zobraz", "posun", "presun", "zmen", "zrus", "smaz",
+    ];
+    let words = normalize(text);
+    let first = words.iter().find(|w| is_verb(w) || is_order(w));
+    first.is_some_and(|w| !is_form_of(WRITING, w) && !DATED.iter().any(|d| w.starts_with(d)))
+}
+
 /// Má větu dostat rovnou Claude?
 pub fn is_risky(text: &str) -> bool {
     if english::is_risky(text) {

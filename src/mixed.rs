@@ -14,6 +14,8 @@ struct Verb {
     czech: &'static str,
     /// Celý povel, když za slovesem stojí jen něco z `objects`: „skipni tenhle song“.
     whole: Option<(&'static str, &'static [&'static str])>,
+    /// Tvary, které jsou i podstatná jména: „lok vody“. Povel jsou jen s předmětem.
+    noun: &'static [&'static str],
 }
 
 const SOUND: &[&str] = &["zvuk", "sound", "audio", "volume", "pocitac"];
@@ -41,11 +43,11 @@ const LOOSE: &[&str] = &[
 const VERBS: &[Verb] = &[
     verb(&["open", "oupn", "opn"], "otevři"),
     verb(&["close", "clos", "klouz"], "zavři"),
-    verb(&["quit", "kvit", "kill", "kil"], "ukonči"),
-    verb(&["launch", "lonc", "start"], "spusť"),
-    verb(&["svitch", "svic"], "přepni"),
+    noun(&["quit", "kvit", "kill", "kil"], "ukonči", &["kvit", "kil"]),
+    noun(&["launch", "lonc", "start"], "spusť", &["start"]),
+    noun(&["svitch", "svic"], "přepni", &["svice", "svici"]),
     verb(&["scroll", "scrol", "skroll", "skrol"], "posuň"),
-    verb(&["click", "klik"], "klikni na"),
+    noun(&["click", "klik"], "klikni na", &["klik"]),
     verb(&["search", "serc", "sercn"], "vyhledej"),
     verb(&["uninstall", "aninstal"], "odinstaluj"),
     verb(&["book", "bukn"], "zapiš"),
@@ -56,51 +58,61 @@ const VERBS: &[Verb] = &[
         stems: &["mute", "mut", "zmut", "mjut", "miut", "zmjut", "zmiut"],
         czech: "ztlum",
         whole: Some(("ztlum zvuk", SOUND)),
+        noun: &[],
     },
     Verb {
         stems: &["unmute", "unmut", "odmut", "anmjut"],
         czech: "zapni zvuk",
         whole: Some(("zapni zvuk", SOUND)),
+        noun: &[],
     },
     Verb {
         stems: &["skip"],
         czech: "přeskoč",
         whole: Some(("další skladba", SONG)),
+        noun: &[],
     },
     Verb {
         stems: &["pause", "pauz", "stop"],
         czech: "",
         whole: Some(("pozastav hudbu", SONG)),
+        noun: &[],
     },
     Verb {
         stems: &["plai"],
         czech: "pusť",
         whole: Some(("pusť hudbu", SONG)),
+        noun: &[],
     },
     Verb {
         stems: &["screenshot", "skrinsot"],
         czech: "udělej screenshot",
         whole: Some(("udělej screenshot", COMPUTER)),
+        noun: &[],
     },
     Verb {
         stems: &["lock", "lok"],
         czech: "zamkni",
         whole: Some(("zamkni počítač", COMPUTER)),
+        noun: &["lok"],
     },
     Verb {
         stems: &["refresh", "refres", "reload", "reloud"],
         czech: "obnov",
         whole: Some(("obnov stránku", &["stranku", "page", "veb"])),
+        noun: &[],
     },
     Verb {
         stems: &["restart", "reboot", "rebut", "ribut"],
         czech: "restartuj",
         whole: Some(("restartuj počítač", COMPUTER)),
+        noun: &[],
     },
     Verb {
         stems: &["shutdovn"],
         czech: "vypni",
         whole: Some(("vypni počítač", COMPUTER)),
+        noun: &[],
     },
     // Text připomínky zůstává, jak byl řečen.
     verb(&["remind", "rimajnd"], "připomeň"),
@@ -118,6 +130,20 @@ const fn verb(stems: &'static [&'static str], czech: &'static str) -> Verb {
         stems,
         czech,
         whole: None,
+        noun: &[],
+    }
+}
+
+const fn noun(
+    stems: &'static [&'static str],
+    czech: &'static str,
+    noun: &'static [&'static str],
+) -> Verb {
+    Verb {
+        stems,
+        czech,
+        whole: None,
+        noun,
     }
 }
 
@@ -274,13 +300,64 @@ pub fn for_model(said: &str) -> String {
     }
 }
 
+/// Slova věty, jak zazněla a jak se porovnávají.
+fn split(text: &str) -> (Vec<&str>, Vec<String>) {
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    let plain = raw.iter().map(|w| normalize(w).concat()).collect();
+    (raw, plain)
+}
+
+/// Kolik slov stojí před povelem.
+fn lead(plain: &[String]) -> usize {
+    plain
+        .iter()
+        .take_while(|w| LEAD.contains(&w.as_str()))
+        .count()
+}
+
+/// Povel, kterým věta začíná, pokud to není podstatné jméno.
+fn verb_of(raw: &[&str], plain: &[String]) -> Option<&'static Verb> {
+    let first = plain.first()?;
+    let next = plain.get(1).map(String::as_str);
+    // Samotné „stop“ má svůj význam a „open source projekty“ povel nejsou.
+    if matches!(
+        (first.as_str(), next),
+        ("stop" | "start", None)
+            | (
+                "open" | "start",
+                Some("source" | "ai" | "air" | "office" | "up" | "menu")
+            )
+            | ("start", Some("je"))
+            | ("close", Some("up"))
+            | ("plai", Some("off"))
+    ) {
+        return None;
+    }
+    let verb = VERBS
+        .iter()
+        .find(|v| v.stems.iter().any(|s| is_form(first, s)))?;
+    if !verb.noun.contains(&first.as_str()) {
+        return Some(verb);
+    }
+    let at = (1..plain.len()).find(|&i| !["na", "the", "to"].contains(&plain[i].as_str()))?;
+    let object = plain[at].as_str();
+    let known = raw[at].starts_with(char::is_uppercase)
+        || verb
+            .whole
+            .is_some_and(|(_, objects)| objects.contains(&object))
+        || NOUNS.iter().any(|(english, _)| english.contains(&object));
+    known.then_some(verb)
+}
+
 /// Věta s českým povelem. `None`, když v ní není co převádět.
 pub fn to_czech(text: &str) -> Option<String> {
     if let Some(mended) = mend(text) {
         return Some(mended);
     }
-    let raw: Vec<&str> = text.split_whitespace().collect();
-    let plain: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
+    // Převedená věta už je česká a anglická hodina by se v ní nepoznala.
+    let timed = is_timed(text).then(|| english::time(text)).flatten();
+    let text = timed.as_ref().map_or(text, |t| &t.text);
+    let (raw, plain) = split(text);
     // Příkaz do terminálu se bere doslova, delší řeč není povel.
     if raw.len() > 20
         || plain
@@ -319,12 +396,31 @@ pub fn to_czech(text: &str) -> Option<String> {
     changed.then(|| out.join(" "))
 }
 
+/// Je první slovo za zdvořilostí anglický povel? „Remindni“ ne, tam je věta kolem česká.
+pub fn starts_in_english(text: &str) -> bool {
+    let (raw, plain) = split(text);
+    let at = lead(&plain);
+    let Some(first) = plain.get(at) else {
+        return false;
+    };
+    // „Start závodu“ a „close up“ jsou jména.
+    let known = VERBS
+        .iter()
+        .any(|v| v.stems.iter().any(|s| is_form(first, s)));
+    (english::is_verb(raw[at]) || first == "book")
+        && (!known || verb_of(&raw[at..], &plain[at..]).is_some())
+}
+
+/// Patří hodina ve větě k anglickému povelu, a ne k hledanému nebo psanému textu?
+fn is_timed(text: &str) -> bool {
+    let (_, plain) = split(text);
+    let first = plain.get(lead(&plain)).map_or("", String::as_str);
+    ["remind", "vake", "set", "start", "book"].contains(&first) && starts_in_english(text)
+}
+
 /// Převede jeden povel. Vrací, jestli je v něm nadiktovaný obsah.
 fn clause(raw: &[&str], plain: &[String], out: &mut Vec<String>, changed: &mut bool) -> bool {
-    let lead = plain
-        .iter()
-        .take_while(|w| LEAD.contains(&w.as_str()))
-        .count();
+    let lead = lead(plain);
     out.extend(raw[..lead].iter().map(|w| w.to_string()));
     let (raw, plain) = (&raw[lead..], &plain[lead..]);
     let Some(first) = plain.first() else {
@@ -343,9 +439,7 @@ fn clause(raw: &[&str], plain: &[String], out: &mut Vec<String>, changed: &mut b
         let words: Vec<&str> = english.split(' ').collect();
         plain.len() >= words.len() && words.iter().zip(plain).all(|(a, b)| a == b)
     });
-    let found = VERBS
-        .iter()
-        .find(|v| v.stems.iter().any(|s| is_form(first, s)))
+    let found = verb_of(raw, plain)
         // „Klikni na první výsledek“ už české je.
         .filter(|v| v.whole.is_some() || normalize(v.czech).first() != Some(first));
     if let Some((english, czech)) = phrase {
@@ -353,19 +447,6 @@ fn clause(raw: &[&str], plain: &[String], out: &mut Vec<String>, changed: &mut b
         out.push(format!("{czech}{}", ending(raw[rest - 1])));
         *changed = true;
     } else if let Some(verb) = found {
-        // Samotné „stop“ má svůj význam a „open source projekty“ povel nejsou.
-        let next = plain.get(1).map(String::as_str);
-        if matches!(
-            (first.as_str(), next),
-            ("stop" | "start", None)
-                | (
-                    "open" | "start",
-                    Some("source" | "ai" | "air" | "office" | "up" | "menu")
-                )
-        ) {
-            out.extend(raw.iter().map(|w| w.to_string()));
-            return false;
-        }
         if let Some((whole, objects)) = verb.whole
             && plain[1..]
                 .iter()
@@ -471,6 +552,72 @@ mod tests {
         ] {
             assert_eq!(to_czech(said).as_deref(), Some(czech), "{said}");
         }
+    }
+
+    #[test]
+    fn czech_nouns_are_not_commands() {
+        for text in [
+            "lok vody",
+            "kil mouky je dost",
+            "svíce na stole",
+            "klik na dveřích",
+            "klik",
+            "kvit jsme",
+            "start je v deset",
+            "start závodu je zítra",
+            "play off začíná",
+            "close up",
+        ] {
+            assert_eq!(to_czech(text), None, "{text}");
+            assert!(!starts_in_english(text), "{text}");
+        }
+        for (said, czech) in [
+            ("lokni komp", "zamkni počítač"),
+            ("lok the komp", "zamkni počítač"),
+            ("kill Spotify", "ukonči Spotify"),
+            ("start Spotify", "spusť Spotify"),
+            ("start the timer", "spusť časovač"),
+            ("switch to Word", "přepni to Word"),
+        ] {
+            assert_eq!(to_czech(said).as_deref(), Some(czech), "{said}");
+        }
+        assert!(to_czech("klik na Uložit").is_some());
+    }
+
+    #[test]
+    fn english_command_is_told_by_its_first_word() {
+        for text in [
+            "remind me tomorrow",
+            "Please, close Spotify",
+            "Luno, set alarm",
+            "book schůzku",
+            "start Spotify",
+        ] {
+            assert!(starts_in_english(text), "{text}");
+        }
+        for text in [
+            "",
+            "luno",
+            "remindni mi to",
+            "připomeň mi call mum",
+            "zavři Spotify",
+        ] {
+            assert!(!starts_in_english(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn time_is_translated_with_the_command() {
+        for (said, czech) in [
+            ("remind me by 10 to leave", "připomeň me v 10:00 to leave"),
+            ("wake me up at seven", "vzbuď mě v 7:00"),
+            ("start Spotify at ten", "spusť Spotify v 10:00"),
+            ("book schůzku at ten", "zapiš schůzku v 10:00"),
+            ("search schůzku at ten", "vyhledej schůzku at ten"),
+        ] {
+            assert_eq!(to_czech(said).as_deref(), Some(czech), "{said}");
+        }
+        assert_eq!(to_czech("write at ten"), None);
     }
 
     #[test]

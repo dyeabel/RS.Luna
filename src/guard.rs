@@ -169,6 +169,7 @@ const ORDERS: &[&str] = &[
     "posun",
     "presun",
     "minimalizuj",
+    "zminimalizuj",
     "maximalizuj",
     "roztahni",
     "schovej",

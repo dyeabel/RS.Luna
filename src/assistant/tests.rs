@@ -2414,6 +2414,7 @@ async fn shortcut_for_another_window_is_never_left_to_the_steps() {
         // Slova, která pravidla neznají.
         "zmenši okno a vlož to",
         "přejdi na Firefox a vlož to",
+        "zminimalizuj okno a vlož to",
         "vrať se do Wordu a vlož to",
         "jdi do Firefoxu a ukaž čísla",
         // Okno zmizí i bez zavření.

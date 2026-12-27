@@ -59,6 +59,35 @@ jednou nabídne: „Mám 1 rutinu, která měla být opakovaný úkol. Mám to p
 Věty bez jasného slova rozhoduje model. Jeho zadání (`model/zadani.txt`) dostane stejné rozdělení jako část A. Do sad
 v `mereni/` přibudou věty z téhle opravy a dosavadní sady nesmějí vyjít hůř.
 
+## E. „Co se děje na počítači“
+
+Přání uživatele 27. 12. 2026: „když se zeptám co se děje na počítači, tak mě zajímá nejen aktuální stav procesoru a
+paměti, ale i jaké jsou spuštěné aplikace a co se doopravdy děje na obrazovce“.
+
+Dnes jsou to tři oddělené odpovědi: `stav_pocitace` řekne jen procesor, paměť a dobu běhu (`src/tools/perform.rs:918`),
+`otevrena_okna` jména programů (`src/pc.rs:218`) a pohled na obrazovku popíše okno v popředí (`src/sight.rs:336`).
+
+1. **Věty:** „co se děje na počítači“, „co se teď děje na počítači“, „co dělá počítač“, „co tam běží“, „co se tam děje“
+   z telefonu. „Co se děje na obrazovce“ zůstává jen pohledem, „jak je vytížený procesor“ jen stavem.
+2. **Odpověď v tomhle pořadí:** co je na obrazovce (program v popředí a jednou až dvěma větami, co se v něm děje), další
+   otevřené programy, co počítač nejvíc zatěžuje, procesor a paměť. Příklad: „V popředí máte Edge s článkem o tepelných
+   čerpadlech. Dál běží Outlook, Teams a Spotify. Nejvíc počítač zatěžuje Teams. Procesor 23 procent, paměť 18 z 32
+   gigabajtů.“
+3. **Nahlas nejvýš čtyři věty.** Programů jmenuje do pěti, zbytek počtem. V okně je celý seznam.
+4. **Zátěž:** program, který bere nejvíc procesoru nebo paměti, se jmenuje, jen když bere aspoň čtvrtinu. Procesy
+   jednoho programu se sčítají.
+5. **Co dělá Luna sama** (kreslení, dlouhá práce, časovač), se přidá jen když něco běží.
+6. **Soukromí:** snímek i názvy oken zpracuje jen místní model, ke Claudovi nejdou. Neukládají se do záznamu. Platí
+   stejná omezení jako u dnešního pohledu na obrazovku.
+7. **Když to nejde:** bez místního modelu, u zamčeného počítače nebo hry přes celou obrazovku Luna řekne programy a stav
+   a dodá, že obrazovku teď popsat neumí. Nikdy si obsah nevymýšlí.
+8. **Rychlost:** programy a stav řekne hned, popis obrazovky doplní, až ho model má.
+
+## F. Ostatní povely
+
+Uživatel 27. 12. 2026: „podle podobné klíče by to chtělo revidovat i ostatní příkazy“. Prověrka všech druhů povelů a
+příkladů z návodu běží, její nálezy se doplní sem.
+
 ## Kde to je
 
 - `src/local.rs:623-631` – pevný seznam vět pro výpis, `src/local.rs:437-443` – pro hromadné zrušení

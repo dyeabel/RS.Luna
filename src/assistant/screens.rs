@@ -103,7 +103,7 @@ fn capture(tools: &Tools, which: Which, halves: bool) -> (Pictures, Vec<String>)
     if tools.is_locked() {
         return locked();
     }
-    let monitors = match tools.monitors() {
+    let monitors = match tools.monitors_unmoved() {
         Ok(monitors) => monitors,
         Err(e) => return (Vec::new(), vec![format!("Nejde to: {e:#}.")]),
     };

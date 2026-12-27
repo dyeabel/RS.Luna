@@ -281,6 +281,9 @@ impl Device for Fake {
         Some("Google Chrome")
     }
     fn step_aside(&self) -> Result<()> {
+        // Jiné okno, které by šlo dát dopředu, tu není.
+        let app = self.1.lock().unwrap().app.clone();
+        anyhow::ensure!(app != OWN_WINDOW, "vepředu je jen moje vlastní okno");
         Ok(())
     }
     fn front_app(&self) -> Result<String> {

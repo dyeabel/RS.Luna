@@ -100,6 +100,11 @@ impl Tools {
         self.device.monitors()
     }
 
+    /// Tytéž bez uklízení. Snímek do telefonu fotí, co je vidět, a oknem v popředí nehýbe.
+    pub fn monitors_unmoved(&self) -> Result<Vec<Monitor>> {
+        self.device.monitors()
+    }
+
     /// Otevřené programy a zátěž, bez titulků oken. Zátěž se zlomek vteřiny měří.
     pub fn computer_now(&self) -> crate::doing::Now {
         let mut others = self.device.open_apps();

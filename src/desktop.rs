@@ -26,7 +26,7 @@ use crate::{
 
 /// Verze protokolu bez úvodního `initialize`, ty další ho ještě mají.
 const NEW: &str = "2026-07-28";
-const OLD: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+pub(crate) const OLD: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 /// Nejdelší volání. Úkol ani poznámka delší nebývá.
 const LONGEST: u64 = 64 * 1024;
 /// Kolik znaků se ještě vejde do odkazu, delší text jde přes schránku.

@@ -65,6 +65,7 @@ pub mod local;
 pub mod mail;
 pub mod markdown;
 pub mod matcher;
+pub mod mcp;
 pub mod memory;
 pub mod misheard;
 pub mod mixed;

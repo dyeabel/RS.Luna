@@ -787,6 +787,8 @@ pub struct Tools {
     pub habits: Habits,
     pub agenda: Agenda,
     pub proton: crate::proton::Proton,
+    /// Cizí programy a jejich nástroje.
+    pub foreign: Arc<crate::mcp::Foreign>,
     pub projects: Projects,
     pub tracking: Tracking,
     pub morning: Morning,
@@ -877,6 +879,7 @@ impl Tools {
             habits: Habits::open(db.clone())?,
             agenda: Agenda::open(db.clone())?,
             proton: crate::proton::Proton::open(db.clone())?,
+            foreign: Arc::new(crate::mcp::Foreign::open(db.clone())?),
             projects: Projects::open(db.clone())?,
             tracking: Tracking::open(db.clone())?,
             morning: Morning::open(db.clone())?,

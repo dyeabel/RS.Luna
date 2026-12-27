@@ -1119,6 +1119,7 @@ impl Assistant {
         if on {
             self.store.set_anonymous(true);
             self.feed.hide_from_now();
+            self.tools.foreign.stop_all();
             self.finish(
                 "Anonymní režim je zapnutý. Co řeknete, si neuložím. \
                  Těžší otázky dál posílám Claudovi.",

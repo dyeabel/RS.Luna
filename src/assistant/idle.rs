@@ -87,6 +87,7 @@ impl Assistant {
             self.look_back().await;
             let quiet = self.turn.is_none() && !speaking && self.games.playing().is_none();
             self.tools.proton.tick(&self.tools);
+            self.tools.foreign.tick();
             self.tidy_up(quiet).await;
             self.papers.tick(&self.tools.db, &self.router, quiet).await;
             if quiet && self.tools.backup.is_due(Now::local()) {

@@ -102,7 +102,8 @@ pub fn is_risky(text: &str) -> bool {
             && words[..i].iter().any(|w| is_verb(w))
             && words[i + 1..].iter().any(|w| is_verb(w))
     });
-    // „za hodinu ztiš zvuk“, „až to dohraje, vypni zvuk“
+    // „za hodinu ztiš zvuk“, „až to dohraje, vypni zvuk“, „za hodinu zamkni počítač“
+    let is_told = |w: &str| is_verb(w) || is_order(w);
     let after_a_while = words
         .iter()
         .enumerate()
@@ -110,11 +111,11 @@ pub fn is_risky(text: &str) -> bool {
     let delayed = after_a_while
         && words
             .iter()
-            .any(|w| is_verb(w) && !TIMER_VERBS.iter().any(|t| w.starts_with(t)));
+            .any(|w| is_told(w) && !TIMER_VERBS.iter().any(|t| w.starts_with(t)));
     let conditional = words
         .iter()
         .any(|w| matches!(*w, "az" | "kdiz" | "jestli" | "pokud"));
-    joined || delayed || (conditional && words.iter().any(|w| is_verb(w)))
+    joined || delayed || (conditional && words.iter().any(|w| is_told(w)))
 }
 
 /// Celé tvary rozkazu, před kterými se věta dělí. Začátky slov jako [`VERBS`] by chytily
@@ -674,6 +675,10 @@ mod tests {
         for text in [
             "nezesiluj, otevři word a ztiš zvuk",
             "zesil, otevři word a za hodinu to vypni",
+            "za hodinu zamkni počítač a ztlum zvuk",
+            "za hodinu zamkni počítač, ztlum zvuk",
+            "za deset minut minimalizuj okno a pak vypni zvuk",
+            "když se to stáhne, zamkni počítač a ztlum zvuk",
             "napiš do poznámek koupit mléko a zavolat Petrovi",
             "Luno, napiš do poznámek koupit mléko a zavolat Petrovi",
             "zapiš koupit mléko, otevři okno a zavolej Petrovi",
@@ -735,6 +740,7 @@ mod tests {
             "otevři word a pak ztlum zvuk",
             "za hodinu ztiš zvuk",
             "za deset minut vypni hudbu",
+            "za hodinu zamkni počítač",
             "až to dohraje vypni zvuk",
         ] {
             assert!(is_risky(text), "{text}");

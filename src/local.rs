@@ -3807,6 +3807,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn polite_ending_does_not_spoil_postponing() {
+        let tools = crate::tools::tests::probe("zdvorile-odlozeni");
+        for (said, tail) in [
+            ("odlož připomínku zubař na pátek", " prosím tě"),
+            ("odlož úkol účetní o týden", ", děkuju"),
+            ("posuň schůzku o hodinu", " prosím tě"),
+        ] {
+            let polite = format!("{said}{tail}");
+            assert_eq!(find(&polite, &tools), find(said, &tools), "{polite}");
+        }
+    }
+
+    #[test]
     fn whole_sentence_rules_leave_the_rest() {
         let (tools, _) = fake_tools("cela-veta");
         let find = |t| find(t, &tools);

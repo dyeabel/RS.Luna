@@ -34,13 +34,9 @@ impl<'a> Words<'a> {
             .count();
         raw.drain(..lead);
         plain.drain(..lead);
-        while plain
-            .last()
-            .is_some_and(|w| ["prosim", "luno", ""].contains(&w.as_str()))
-        {
-            raw.pop();
-            plain.pop();
-        }
+        let kept = before_courtesy(&raw);
+        raw.truncate(kept);
+        plain.truncate(kept);
         Self { raw, plain }
     }
 

@@ -325,6 +325,16 @@ fn is_imperative(said: &str) -> bool {
         || ends("ej") && is_verb(&word)
 }
 
+/// Začíná část rozkazem? Před ním smí být jen vata: „ještě ztlum“, „prosím tě zavři“.
+fn starts_with_order<'a>(mut words: impl Iterator<Item = &'a str>) -> bool {
+    const FILLERS: &[&str] = &[
+        "mi", "prosim", "te", "jeste", "taky", "take", "rovnou", "hned", "ted",
+    ];
+    words
+        .find(|w| !FILLERS.contains(&normalize(w).concat().as_str()))
+        .is_some_and(is_imperative)
+}
+
 /// Část věty, která něco zakládá, mění nebo ruší. Všechno za slovesem si bere jako název,
 /// dokud nezazní další rozkaz.
 struct Item {
@@ -393,9 +403,8 @@ fn item(part: &str) -> Option<Item> {
 /// Jsou to opravdu samostatné povely, a ne název s „a“? Každá další část začíná rozkazem,
 /// „zavolat Petrovi“ patří k úkolu před ní.
 pub fn is_chain(parts: &[String]) -> bool {
-    let is_told = |part: &String| {
-        part.split_whitespace().next().is_some_and(is_imperative) || is_verbless_next(part)
-    };
+    let is_told =
+        |part: &String| starts_with_order(part.split_whitespace()) || is_verbless_next(part);
     parts.len() > 1 && parts[1..].iter().all(is_told)
 }
 
@@ -438,10 +447,10 @@ pub fn split(text: &str) -> Option<Vec<String>> {
         let item = item(&part);
         let begins = match &item {
             Some(item) => {
-                let told = words.get(next + usize::from(pronoun));
+                let told = words.get(next + usize::from(pronoun)..).unwrap_or_default();
                 (joint || !item.reminds)
                     && !item.has_order
-                    && told.is_some_and(|w| is_imperative(w))
+                    && starts_with_order(told.iter().map(String::as_str))
             }
             None if before.iter().any(|w| is_verb(w)) => {
                 order || (joint && (then || is(next, is_verb)))
@@ -954,6 +963,18 @@ mod tests {
             (
                 "přidej úkol koupit mléko a vyluxuj obývák",
                 &["přidej úkol koupit mléko", "vyluxuj obývák"],
+            ),
+            (
+                "přidej úkol koupit mléko a ještě ztlum zvuk",
+                &["přidej úkol koupit mléko", "ještě ztlum zvuk"],
+            ),
+            (
+                "přidej úkol koupit mléko a prosím ztlum zvuk",
+                &["přidej úkol koupit mléko", "prosím ztlum zvuk"],
+            ),
+            (
+                "přidej úkol koupit mléko a potom mi pusť hudbu",
+                &["přidej úkol koupit mléko", "mi pusť hudbu"],
             ),
         ] {
             let parts = split(text).unwrap_or_default();

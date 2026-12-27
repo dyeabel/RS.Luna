@@ -4676,12 +4676,12 @@ mod tests {
             };
             assert_eq!((&**which, *to), (name, Moved::At(tomorrow + at)), "{said}");
         }
-        // Samotné „na devět“ je taky hodina.
+        // Samotné „na devět“ je taky hodina, den zůstane.
         let found = postponing("odlož připomínku zubař na devět");
         assert!(
             matches!(
                 &found,
-                Some(Local::Do(Action::MoveReminder { which, to: Moved::At(_) })) if which == "zubař"
+                Some(Local::Do(Action::MoveReminder { which, to: Moved::Clock(32400) })) if which == "zubař"
             ),
             "{found:?}"
         );

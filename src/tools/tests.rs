@@ -2753,6 +2753,26 @@ fn undo_after_the_postponed_ring_adds_nothing() {
 }
 
 #[test]
+fn hour_alone_keeps_the_day_of_the_reminder() {
+    let (tools, _) = fake_tools("odlozeni-na-hodinu");
+    let day = (Now::local().stamp().div_euclid(86400) + 3) * 86400;
+    let at = day + 8 * 3600;
+    tools
+        .reminders
+        .add(at, "vynést koš", Repeat::Jednou, false, Now::local())
+        .unwrap();
+    let said = "posuň připomínku vynést koš na desátou";
+    let Some(crate::local::Local::Do(action)) = crate::local::find(said, &tools) else {
+        panic!("{said}");
+    };
+    tools.run(&action).unwrap();
+    assert_eq!(
+        tools.reminders.upcoming(Now::local(), 30)[0].0,
+        day + 10 * 3600
+    );
+}
+
+#[test]
 fn postponed_event_keeps_its_length() {
     let (tools, _) = fake_tools("odlozena-porada");
     let start = minute_in(2);

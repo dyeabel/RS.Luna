@@ -179,7 +179,8 @@ fn time_in(words: &[&str], alarm: bool, now: Now) -> Option<Option<Moved>> {
             }));
         }
     }
-    let found = when::details(&words.join(" "), now, alarm);
+    let said = words.join(" ");
+    let found = when::details(&said, now, alarm);
     let other = |w: &String| !["na", "do"].contains(&normalize(w).concat().as_str());
     if found.rest.iter().any(other) {
         return None;
@@ -187,6 +188,13 @@ fn time_in(words: &[&str], alarm: bool, now: Now) -> Option<Option<Moved>> {
     let day = |at: i64| at.div_euclid(DAY) * DAY;
     Some(match found.found {
         when::Found::At(at) if at.repeat != when::Repeat::Jednou => return None,
+        // Hodina bez dne nechá věci její den a čte se jako u jmenovaného dne.
+        when::Found::At(_) if found.day.is_none() && found.clock.is_some() => {
+            match when::details(&format!("zítra {said}"), now, alarm).found {
+                when::Found::At(at) => Some(Moved::Clock(at.at.rem_euclid(DAY))),
+                _ => return None,
+            }
+        }
         when::Found::At(at) if found.timed => Some(Moved::At(at.at)),
         when::Found::At(at) => Some(Moved::Day(day(at.at))),
         when::Found::Past => None,

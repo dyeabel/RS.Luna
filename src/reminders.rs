@@ -46,6 +46,8 @@ pub enum Moved {
     At(i64),
     /// Půlnoc nového dne, hodina zůstává.
     Day(i64),
+    /// Hodina od půlnoci, den zůstává.
+    Clock(i64),
     By(i64),
 }
 
@@ -54,6 +56,7 @@ impl Moved {
         match self {
             Self::At(new) => new,
             Self::Day(day) => day + at.rem_euclid(DAY),
+            Self::Clock(clock) => at.div_euclid(DAY) * DAY + clock,
             Self::By(seconds) => at.saturating_add(seconds),
         }
     }

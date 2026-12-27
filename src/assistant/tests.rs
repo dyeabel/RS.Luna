@@ -2795,6 +2795,33 @@ async fn guessed_app_is_never_closed_silently() {
     s.end().await;
 }
 
+/// Odpověď na výběr není nová věta: aplikace odhadnutá v téže větě zůstává odhadem.
+#[tokio::test]
+async fn guessed_app_stays_a_guess_after_a_choice() {
+    let s = start("zavrit-odhad-vyber");
+    s.say("zavři Spotify");
+    s.wait_for(State::Confirm).await;
+    s.say("souhlasím a už se neptej");
+    s.wait_for_text("už neběží").await;
+    s.fake.0.lock().unwrap().clear();
+
+    add_tasks(&s, &["Faktura leden", "Faktura únor"]);
+    question_after(&s, "odškrtni fakturu a zavři spatyfaj", "Myslel jste").await;
+    // I po odpovědi, ze které jméno nejde poznat.
+    s.say("ano");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    s.say("druhé");
+    s.wait_for_state_text(State::Confirm, "Mám ukončit Spotify?")
+        .await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    assert_eq!(s.tools.tasks.count(), 2);
+    s.say("ano");
+    s.wait_for_text("už neběží").await;
+    assert_eq!(*s.fake.0.lock().unwrap(), ["close Spotify"]);
+    assert_eq!(s.tools.tasks.count(), 1);
+    s.end().await;
+}
+
 #[tokio::test]
 async fn unknown_app_is_closed_with_its_reply() {
     let s = start("zavrit-slabe");

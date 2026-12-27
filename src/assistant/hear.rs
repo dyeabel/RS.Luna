@@ -52,9 +52,12 @@ impl Assistant {
             return self.settle();
         }
         self.tools.db.record("uživatel", text);
-        self.tools.forget_guesses();
         // Souhlas musí zaznít doopravdy, naučený přeslech z něj ani do něj nic neudělá.
         let chosen = self.chosen(text);
+        // Odpověď na výběr dokončuje předchozí větu, její odhady ještě platí.
+        if chosen.is_none() {
+            self.tools.forget_guesses();
+        }
         let fixed = match self.waiting.is_some() || chosen.is_some() {
             true => None,
             false => crate::misheard::fixed(text, &self.tools.learned.slips()),

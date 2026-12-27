@@ -4382,3 +4382,159 @@ async fn unsupported_repeat_offers_a_task() {
     assert_eq!(reminders_told(&s).len(), 1);
     s.end().await;
 }
+
+/// Zítra v tolik hodin.
+fn tomorrow_at(hour: i64) -> i64 {
+    let day = Now::local().stamp().div_euclid(crate::clock::DAY) + 1;
+    day * crate::clock::DAY + hour * 3600
+}
+
+fn add_habit(s: &Setup, name: &str) {
+    let ask = crate::habits::Ask::New(name.into());
+    s.tools.habits.ask(&ask, Now::local()).unwrap();
+}
+
+fn add_routine(s: &Setup, sentence: &str) {
+    let plan = crate::routines::Plan {
+        at: tomorrow_at(9),
+        repeat: crate::when::Repeat::Denne,
+        sentence: sentence.into(),
+    };
+    s.tools.routines.add(plan, Now::local()).unwrap();
+}
+
+#[tokio::test]
+async fn order_without_a_list_is_asked() {
+    let s = start("poradi-bez-vypisu");
+    add_reminders(&s, &[(1, 8, "zavolat mámě"), (2, 9, "vynést koš")]);
+    s.say("smaž první připomínku");
+    s.wait_for_shown("První připomínka je zavolat mámě, zítra v 8:00. Mám ji smazat?")
+        .await;
+    s.say("kolik je hodin");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(reminders_of(&s).len(), 2);
+    s.say("smaž první připomínku");
+    s.wait_for(State::Confirm).await;
+    s.say("ano");
+    s.wait_for_text("Smazáno: zavolat mámě.").await;
+    assert_eq!(reminders_of(&s), ["vynést koš"]);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn other_kind_is_told_and_asked() {
+    let s = start("jiny-druh");
+    s.tools.tasks.add("zalít kytky každý den").unwrap();
+    add_habit(&s, "číst");
+    add_reminders(&s, &[(1, 8, "vynést koš"), (1, 10, "zubař")]);
+    for (said, question) in [
+        (
+            "smaž připomínku zalít kytky",
+            "Připomínku zalít kytky nemám, je to opakovaný úkol. Mám ho smazat?",
+        ),
+        (
+            "smaž připomínku číst",
+            "Připomínku číst nemám, je to návyk. Mám ho smazat?",
+        ),
+        (
+            "smaž úkol zubař",
+            "Úkol zubař nemám, je to připomínka. Mám ji smazat?",
+        ),
+        (
+            "smaž úkol vynést koš",
+            "Úkol vynést koš nemám, je to připomínka. Mám ji smazat?",
+        ),
+        (
+            "smaž návyk zalít kytky",
+            "Návyk zalít kytky nemám, je to opakovaný úkol. Mám ho smazat?",
+        ),
+        (
+            "zruš rutinu zubař",
+            "Rutinu zubař nemám, je to připomínka. Mám ji smazat?",
+        ),
+    ] {
+        s.say(said);
+        s.wait_for_shown(question).await;
+        s.say("ne");
+        s.wait_for_shown("Dobře").await;
+        assert_eq!(s.tools.tasks.count(), 1, "{said}");
+        assert_eq!(s.tools.habits.all().len(), 1, "{said}");
+        assert_eq!(reminders_of(&s).len(), 2, "{said}");
+    }
+    s.say("smaž úkol zubař");
+    s.wait_for(State::Confirm).await;
+    s.say("ano");
+    s.wait_for_text("Smazáno: zubař.").await;
+    assert_eq!(reminders_of(&s), ["vynést koš"]);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn same_name_elsewhere_is_offered() {
+    let s = start("stejne-jmeno");
+    add_reminders(&s, &[(1, 8, "vynést koš")]);
+    add_routine(&s, "vynést koš");
+    s.say("smaž připomínku vynést koš");
+    s.wait_for_shown("Stejně se jmenuje i rutina. Mám ji smazat taky?")
+        .await;
+    assert!(reminders_of(&s).is_empty());
+    assert_eq!(s.tools.routines.all().len(), 1);
+    s.say("ano");
+    s.wait_for_text("Smazáno: vynést koš.").await;
+    assert!(s.tools.routines.all().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn repeating_reminders_only() {
+    let s = start("jen-pravidelne");
+    add_reminders(&s, &[(1, 8, "zubař")]);
+    let now = Now::local();
+    for (hour, text) in [(9, "vzít léky"), (10, "vynést koš")] {
+        let daily = crate::when::Repeat::Denne;
+        s.tools
+            .reminders
+            .add(tomorrow_at(hour), text, daily, false, now)
+            .unwrap();
+    }
+    s.say("smaž všechny pravidelné připomínky");
+    s.wait_for_shown("Smažu pravidelné připomínky, celkem 2. Můžu?")
+        .await;
+    s.say("ano");
+    s.wait_for_text("Smazáno").await;
+    assert_eq!(reminders_of(&s), ["zubař"]);
+
+    s.tools.tasks.add("zalít kytky každý den").unwrap();
+    s.say("zruš pravidelný úkol zalít kytky");
+    s.wait_for(State::Done).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(s.tools.tasks.count(), 0);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn ticking_searches_tasks_and_habits() {
+    for (name, said) in [
+        ("odskrt-cist", "odškrtni číst"),
+        ("odskrt-cteni", "splnil jsem čtení"),
+    ] {
+        let s = start(name);
+        add_habit(&s, "číst");
+        s.say(said);
+        s.wait_for(State::Done).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(s.tools.habits.waiting(Now::local()).is_empty(), "{said}");
+        s.end().await;
+    }
+    let s = start("odskrt-oboji");
+    add_habit(&s, "číst");
+    add_tasks(&s, &["číst"]);
+    s.say("odškrtni číst");
+    s.wait_for_text("Je to úkol i návyk. Který myslíte?").await;
+    assert_eq!(s.tools.tasks.count(), 1);
+    assert_eq!(s.tools.habits.waiting(Now::local()).len(), 1);
+    s.say("odškrtni úkol číst");
+    s.wait_for_text("Hotovo").await;
+    assert_eq!(s.tools.tasks.count(), 0);
+    s.end().await;
+}

@@ -775,6 +775,7 @@ impl Assistant {
             // Odhad by se s opravenou větou naučil jako jistota.
             if let Some(asked) = lesson.filter(|_| guesses.is_empty())
                 && !learned::refers_back(&asked)
+                && !actions.iter().any(|a| matches!(a, Action::Batch(_)))
                 && let Ok(true) = tools.learned.teach(&asked, actions.clone())
             {
                 crate::note!("Naučila jsem se: {asked}");

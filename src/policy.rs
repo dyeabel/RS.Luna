@@ -322,6 +322,22 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         // Text z webu mohl akci podstrčit.
         Action::Remind { text, .. } => ask_if(untrusted, format!("Mám připomenout: {text}?")),
         Action::CancelTimers => ask_if(untrusted, "Mám zrušit časovače?".into()),
+        Action::CancelRoutine(_) => ask_if(untrusted, "Mám zrušit rutinu?".into()),
+        Action::Project(projects::Ask::Remove(name)) => {
+            ask_if(untrusted, format!("Mám smazat projekt {name}?"))
+        }
+        Action::Batch(batch) => match &batch.ask {
+            _ if batch.agreed => Rule::Allow,
+            Some(question) => Rule::Ask(question.clone()),
+            None => {
+                let names: Vec<&str> = batch.items.iter().map(|i| i.entry.name.as_str()).collect();
+                let deed = match batch.deed {
+                    crate::tools::Deed::Remove => "smazat",
+                    crate::tools::Deed::Done => "odškrtnout",
+                };
+                ask_if(untrusted, format!("Mám {deed}: {}?", names.join(", ")))
+            }
+        },
         Action::CancelReminder(text) => ask_if(untrusted, format!("Mám zrušit připomínku {text}?")),
         Action::OpenUrl(url) => ask_if(untrusted, format!("Mám otevřít stránku {url}?")),
         // Adresa hledání by mohla vynést text z rozhovoru.
@@ -419,6 +435,7 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         | Action::SpeakReminders
         | Action::ListReminders(_)
         | Action::SpeakTasks
+        | Action::RemoveItems { .. }
         | Action::ListTasks(_)
         | Action::Habit(habits::Ask::List)
         | Action::Project(projects::Ask::List | projects::Ask::Status(_))

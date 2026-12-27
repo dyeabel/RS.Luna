@@ -37,6 +37,11 @@ pub struct Routine {
 }
 
 impl Routine {
+    /// Podle čeho se pozná, že je to pořád ona.
+    pub(crate) fn id(&self) -> String {
+        format!("{} {} {:?}", self.kdy, self.veta, self.opakovat)
+    }
+
     pub(crate) fn at(&self) -> i64 {
         Now::parse(&self.kdy).map_or(0, Now::stamp)
     }
@@ -139,31 +144,40 @@ impl Routines {
 
     /// Zruší rutinu podle slov z ní. Bez slov tu jedinou.
     pub fn cancel(&self, query: &str, now: Now) -> Result<String> {
-        let wanted = normalize(query);
-        let mut list = self.list.lock().unwrap();
-        ensure!(!list.is_empty(), "žádnou rutinu nemám");
-        let hits: Vec<usize> = (0..list.len())
-            .filter(|&i| {
-                let r = &list[i];
-                let has = normalize(&format!(
-                    "{} {}",
-                    r.veta,
-                    when::describe(r.at(), r.opakovat, now)
-                ));
-                wanted
-                    .iter()
-                    .all(|w| has.iter().any(|h| word_similarity(w, h) >= 0.8))
-            })
-            .collect();
+        ensure!(!self.list.lock().unwrap().is_empty(), "žádnou rutinu nemám");
+        let hits = self.hits(query, now);
         ensure!(!hits.is_empty(), "takovou rutinu nemám");
         ensure!(
             hits.len() == 1,
             "takových rutin je víc, řekněte slovo, které je jen v jedné"
         );
+        self.remove(&hits[0].id())?;
+        Ok(format!("Zrušeno: {}.", hits[0].veta))
+    }
+
+    /// Rutiny, které mají všechna slova dotazu ve větě nebo v čase.
+    pub fn hits(&self, query: &str, now: Now) -> Vec<Routine> {
+        let wanted = normalize(query);
+        let mut all = self.all();
+        all.retain(|r| {
+            let has = normalize(&format!(
+                "{} {}",
+                r.veta,
+                when::describe(r.at(), r.opakovat, now)
+            ));
+            wanted
+                .iter()
+                .all(|w| has.iter().any(|h| word_similarity(w, h) >= 0.8))
+        });
+        all
+    }
+
+    pub fn remove(&self, id: &str) -> Result<()> {
+        let mut list = self.list.lock().unwrap();
         let mut next = list.clone();
-        let gone = next.remove(hits[0]);
-        self.save(&mut list, next)?;
-        Ok(format!("Zrušeno: {}.", gone.veta))
+        let at = next.iter().position(|r| r.id() == id);
+        next.remove(at.context("takovou rutinu nemám")?);
+        self.save(&mut list, next)
     }
 
     pub fn cancel_all(&self) -> Result<String> {
@@ -228,7 +242,7 @@ fn manage(text: &str) -> Option<Request> {
     if has(&["nezrus", "nesmaz"]) || words.len() > 10 {
         return None;
     }
-    if has(&["zrus", "smaz", "vimaz", "odeber", "ukonci"]) {
+    if has(&["zrus", "smaz", "vimaz", "odeber", "odstran", "ukonci"]) {
         if has(&["vsech"]) || words[about] == "rutini" && about + 1 == words.len() {
             return Some(Request::CancelAll);
         }

@@ -55,7 +55,7 @@ pub fn verb_of(words: &[String]) -> Option<Verb> {
     all.into_iter().find(|verb| is(*verb, first))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Reminder,
     Alarm,
@@ -123,6 +123,11 @@ impl Kind {
 
     pub fn accusative(self) -> &'static str {
         self.forms()[0]
+    }
+
+    /// „připomínky“, „úkoly“
+    pub fn plural(self) -> &'static str {
+        self.forms()[1]
     }
 
     /// „1 připomínku“, „3 úkoly“, „5 událostí“
@@ -301,7 +306,7 @@ pub fn split_items(text: &str) -> Vec<String> {
 }
 
 /// Položka seznamu, ze kterého se vybírá.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     pub name: String,
     pub at: Option<i64>,
@@ -478,6 +483,11 @@ impl Selection {
         }
         said.many |= said.order.len() > 1;
         said
+    }
+
+    /// Zazněl přívlastek dne a části dne?
+    pub fn timed(&self) -> (bool, bool) {
+        (self.day.is_some(), self.part.is_some())
     }
 
     /// Neřekla věta, které položky myslí?

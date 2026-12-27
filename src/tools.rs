@@ -327,6 +327,25 @@ pub enum Topic {
     Habits,
 }
 
+/// Co udělat s vybranými položkami.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Deed {
+    Remove,
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Batch {
+    pub deed: Deed,
+    pub items: Vec<Item>,
+    /// Hotové věty o tom, co se vybrat nepovedlo.
+    pub missing: Vec<String>,
+    /// Na co se zeptat, než se to provede.
+    pub ask: Option<String>,
+    /// Uživatel už souhlasil.
+    pub agreed: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Action {
     OpenApp(String),
@@ -493,6 +512,15 @@ pub enum Action {
     ListReminders(String),
     CancelReminder(String),
     CancelReminders,
+    /// Mazání, jak ho řekl uživatel. Co to je, rozhodne [`Tools::settle`].
+    RemoveItems {
+        kind: crate::wording::Kind,
+        which: String,
+    },
+    /// Víc věcí najednou, nebo věc jiného druhu.
+    Batch(Batch),
+    /// Podle [`Item::id`].
+    CancelRoutine(String),
     Power(Power),
     Uninstall(String),
     /// Příkaz PowerShellu a k čemu je.

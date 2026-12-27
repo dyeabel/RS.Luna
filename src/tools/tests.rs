@@ -2132,3 +2132,242 @@ fn misheard_document_opens() {
         "Otevírám Faktura 5.pdf."
     );
 }
+
+/// Data kolem dneška, protože výběr ze seznamu čte skutečný čas. Všechno je zítra.
+fn stock(name: &str) -> Tools {
+    let (tools, _) = fake_tools(name);
+    let now = Now::local();
+    for task in [
+        "zalít kytky každý den",
+        "zavolat účetní",
+        "koupit mléko",
+        "zavřít okno a zamknout",
+    ] {
+        tools.tasks.add_at(task, now).unwrap();
+    }
+    for (hour, text) in [(8, "zavolat mámě"), (9, "vynést koš"), (10, "vzít léky")] {
+        tools
+            .reminders
+            .add(tomorrow(hour), text, Repeat::Jednou, false, now)
+            .unwrap();
+    }
+    for habit in ["číst", "běhat"] {
+        let ask = crate::habits::Ask::New(habit.into());
+        tools.habits.ask(&ask, now).unwrap();
+    }
+    for (hour, sentence) in [(9, "řekni počasí"), (10, "otevři Teams")] {
+        let plan = crate::routines::Plan {
+            at: tomorrow(hour),
+            repeat: Repeat::Denne,
+            sentence: sentence.into(),
+        };
+        tools.routines.add(plan, now).unwrap();
+    }
+    for (hour, name) in [(9, "Porada"), (10, "Zubař"), (14, "Schůzka s Petrem")] {
+        let event = crate::ics::Event {
+            nazev: name.into(),
+            zacatek: tomorrow(hour),
+            konec: tomorrow(hour) + 3600,
+            ..Default::default()
+        };
+        let ask = crate::agenda::Ask::Add(event);
+        tools.agenda.ask(&ask, now).unwrap();
+    }
+    tools
+}
+
+fn tomorrow(hour: i64) -> i64 {
+    (Now::local().stamp().div_euclid(DAY) + 1) * DAY + hour * 3600
+}
+
+/// Co Luna na větu udělá: otázka, nebo výsledek provedené akce.
+fn order(tools: &Tools, text: &str) -> String {
+    let Some(crate::local::Local::Do(action)) = crate::local::find(text, tools) else {
+        panic!("{text}: {:?}", crate::local::find(text, tools));
+    };
+    let (actions, _) = tools.settle(vec![action], Vec::new()).unwrap();
+    match tools.rule(&actions[0], false) {
+        Rule::Allow => {
+            tools.undo.begin();
+            tools.run(&actions[0]).unwrap()
+        }
+        Rule::Ask(question) | Rule::Firm(question) => question,
+    }
+}
+
+fn names_of(tools: &Tools, kind: wording::Kind) -> Vec<String> {
+    let all = tools.items(kind, Now::local()).into_iter();
+    all.map(|i| i.entry.name).collect()
+}
+
+#[test]
+fn several_are_removed_and_missing_named() {
+    use wording::Kind::{Event, Habit, Reminder, Routine, Task};
+    for (i, (text, kind, left)) in [
+        ("smaž připomínky koš a léky", Reminder, vec!["zavolat mámě"]),
+        (
+            "smaž připomínku mámě a vynést koš",
+            Reminder,
+            vec!["vzít léky"],
+        ),
+        ("zruš poradu a schůzku s Petrem", Event, vec!["Zubař"]),
+        ("zruš rutiny s počasím a Teams", Routine, vec![]),
+        (
+            "odškrtni mléko a kytky",
+            Task,
+            vec!["zavolat účetní", "zavřít okno a zamknout", "zalít kytky"],
+        ),
+        (
+            "odškrtni úkol zavolat účetní a koupit mléko",
+            Task,
+            vec!["zalít kytky", "zavřít okno a zamknout"],
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tools = stock(&format!("vic-{i}"));
+        order(&tools, text);
+        let mut names = names_of(&tools, kind);
+        names.sort();
+        let mut left = left;
+        left.sort();
+        assert_eq!(names, left, "{text}");
+    }
+
+    let tools = stock("vic-navyku");
+    order(&tools, "splnil jsem návyky číst a běhat");
+    assert_eq!(tools.habits.waiting(Now::local()), Vec::<String>::new());
+    assert_eq!(names_of(&tools, Habit).len(), 2);
+
+    let tools = stock("vic-chybi");
+    assert_eq!(
+        order(&tools, "smaž připomínky koš a rohlíky"),
+        "Smazáno: vynést koš. Rohlíky jsem mezi připomínkami nenašla."
+    );
+}
+
+#[test]
+fn whole_name_comes_first() {
+    use wording::Kind::{Reminder, Task};
+    let tools = stock("cely-nazev");
+    let now = Now::local();
+    for text in ["chleba a mléko", "mléko"] {
+        let once = Repeat::Jednou;
+        tools
+            .reminders
+            .add(tomorrow(11), text, once, false, now)
+            .unwrap();
+    }
+    order(&tools, "smaž připomínku chleba a mléko");
+    let left = names_of(&tools, Reminder);
+    assert!(left.contains(&"mléko".to_string()), "{left:?}");
+    assert!(!left.contains(&"chleba a mléko".to_string()), "{left:?}");
+
+    order(&tools, "smaž úkol zavřít okno a zamknout");
+    let left = names_of(&tools, Task);
+    assert_eq!(left.len(), 3, "{left:?}");
+    assert!(!left.contains(&"zavřít okno a zamknout".to_string()));
+}
+
+#[test]
+fn order_follows_the_last_list() {
+    use wording::Kind::{Event, Reminder, Routine, Task};
+    for (i, (text, kind, gone)) in [
+        ("smaž druhou", Reminder, "vynést koš"),
+        ("smaž připomínku číslo dva", Reminder, "vynést koš"),
+        ("smaž připomínku 1", Reminder, "zavolat mámě"),
+        ("smaž úkol číslo dva", Task, "zavolat účetní"),
+        ("odškrtni první úkol", Task, "koupit mléko"),
+        ("zruš poslední událost", Event, "Schůzka s Petrem"),
+        ("zruš rutinu číslo dva", Routine, "otevři Teams"),
+        ("zruš první rutinu", Routine, "řekni počasí"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tools = stock(&format!("poradi-{i}"));
+        // Výpis v pořadí, jak je má Luna, jen úkoly s mlékem napřed.
+        let mut items = tools.items(kind, Now::local());
+        if text == "odškrtni první úkol" {
+            items.sort_by_key(|i| i.entry.name != gone);
+        }
+        tools.note_listed(kind, &items);
+        // Mezitím zazněla první připomínka, na pořadí výpisu to nic nemění.
+        tools.mention(vec![tools.reminders.all()[0].id()]);
+        order(&tools, text);
+        let left = names_of(&tools, kind);
+        assert!(!left.contains(&gone.to_string()), "{text}: {left:?}");
+        assert_eq!(left.len(), items.len() - 1, "{text}");
+    }
+
+    let tools = stock("poradi-chybi");
+    let items = tools.items(Reminder, Now::local());
+    tools.note_listed(Reminder, &items);
+    assert_eq!(order(&tools, "smaž pátou"), "Tolik jich není, mám 3.");
+    order(&tools, "smaž druhou");
+    assert_eq!(order(&tools, "smaž druhou"), "Ta už mezi nimi není.");
+    assert_eq!(names_of(&tools, Reminder).len(), 2);
+}
+
+#[test]
+fn adjective_that_does_not_fit_deletes_nothing() {
+    use wording::Kind::{Reminder, Routine};
+    let (tools, _) = fake_tools("privlastek");
+    let now = Now::local();
+    // Zítra v 18, v den, který není pondělí ani pátek.
+    let day = (1..8)
+        .map(|ahead| tomorrow(18) + (ahead - 1) * DAY)
+        .find(|at| ![1, 5].contains(&Now::from_stamp(*at).weekday))
+        .unwrap();
+    let plan = crate::routines::Plan {
+        at: day,
+        repeat: Repeat::Tydne,
+        sentence: "řekni počasí".into(),
+    };
+    tools.routines.add(plan, now).unwrap();
+    tools
+        .reminders
+        .add(day, "vynést koš", Repeat::Jednou, false, now)
+        .unwrap();
+    for text in [
+        "smaž páteční připomínku",
+        "zruš pondělní rutinu",
+        "zruš ranní rutinu",
+        "zruš druhou rutinu",
+    ] {
+        let said = order(&tools, text);
+        let told = ["nemám", "není", "mám 1"];
+        assert!(told.iter().any(|t| said.contains(t)), "{text}: {said}");
+        assert_eq!(names_of(&tools, Reminder).len(), 1, "{text}");
+        assert_eq!(names_of(&tools, Routine).len(), 1, "{text}");
+    }
+
+    let tools = stock("privlastek-schuzky");
+    assert_eq!(
+        order(&tools, "zruš zítřejší schůzky"),
+        "Smažu schůzky, celkem 3. Můžu?"
+    );
+}
+
+#[test]
+fn several_come_back_at_once() {
+    use wording::Kind::{Note, Reminder, Routine};
+    let tools = stock("zpatky-davka");
+    for note in ["koupit rohlíky", "zavolat Petrovi"] {
+        tools.notes.add(note).unwrap();
+    }
+    for (text, kind) in [
+        ("smaž připomínky koš a léky", Reminder),
+        ("zruš rutiny s počasím a Teams", Routine),
+        ("zruš rutinu s počasím", Routine),
+        ("smaž poznámku rohlíky", Note),
+    ] {
+        let before = names_of(&tools, kind);
+        order(&tools, text);
+        assert_ne!(names_of(&tools, kind), before, "{text}");
+        tools.undo.begin();
+        tools.run(&Action::Undo).unwrap();
+        assert_eq!(names_of(&tools, kind), before, "{text}");
+    }
+}

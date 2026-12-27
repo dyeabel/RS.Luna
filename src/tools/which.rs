@@ -227,7 +227,11 @@ impl Action {
             Self::Habit(habits::Ask::Mark(name) | habits::Ask::Remove(name)) => {
                 vec![(Sort::Habit, name)]
             }
-            Self::Project(projects::Ask::Status(name) | projects::Ask::Finish(name)) => {
+            Self::Project(
+                projects::Ask::Status(name)
+                | projects::Ask::Finish(name)
+                | projects::Ask::Remove(name),
+            ) => {
                 vec![(Sort::Project, name)]
             }
             Self::CancelReminder(name) => vec![(Sort::Reminder, name)],
@@ -280,6 +284,7 @@ impl Action {
             }
             Self::Habit(habits::Ask::Remove(name)) => format!("Mám smazat návyk {name}?"),
             Self::CancelReminder(name) => format!("Mám zrušit připomínku {name}?"),
+            Self::Project(projects::Ask::Remove(name)) => format!("Mám smazat projekt {name}?"),
             Self::Tab(Tabs::Close(Some(Which::Named(name)))) => {
                 format!("Mám zavřít záložku {}?", short(name))
             }
@@ -602,6 +607,10 @@ impl Tools {
             if moved {
                 continue;
             }
+            if let Some(chosen) = self.chosen(&actions[at], Now::local()) {
+                actions[at] = chosen;
+                continue;
+            }
             // Přetažení má jména dvě.
             loop {
                 let decided = guesses.iter().filter(|(i, _)| *i == at);
@@ -629,6 +638,9 @@ impl Tools {
                         }));
                     }
                 }
+            }
+            if let Some(other) = self.elsewhere(&actions[at], Now::local()) {
+                actions[at] = other;
             }
         }
         Ok((actions, guesses))

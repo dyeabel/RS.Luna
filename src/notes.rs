@@ -4,7 +4,7 @@ use std::{fs, io::Write, path::PathBuf};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::clock::Now;
+use crate::{clock::Now, undo::Change};
 
 pub struct Notes(PathBuf);
 
@@ -37,7 +37,6 @@ impl Notes {
         Ok(())
     }
 
-    /// Posledních několik řádků, nejnovější na konci.
     /// Smaže poslední poznámku, pokud je to pořád tahle.
     pub fn drop_last(&self, text: &str) -> Result<bool> {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -53,6 +52,27 @@ impl Notes {
         Ok(is_same)
     }
 
+    /// Smaže řádek, který je přesně tenhle.
+    pub fn remove(&self, line: &str) -> Result<()> {
+        let mut lines = self.last(usize::MAX)?;
+        let at = lines.iter().position(|l| l == line);
+        lines.remove(at.context("poznámka už v souboru není")?);
+        self.write(&lines)
+    }
+
+    pub fn put_back(&self, change: &Change<String>) -> Result<()> {
+        self.write(&change.undone(&self.last(usize::MAX)?))
+    }
+
+    /// Přepíše soubor celý, přes dočasný, ať se při chybě neztratí.
+    fn write(&self, lines: &[String]) -> Result<()> {
+        let all: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        let new = self.0.with_extension("tmp");
+        fs::write(&new, all).context("poznámky")?;
+        fs::rename(&new, &self.0).context("poznámky")
+    }
+
+    /// Posledních několik řádků, nejnovější na konci.
     pub fn last(&self, count: usize) -> Result<Vec<String>> {
         let text = match fs::read_to_string(&self.0) {
             Ok(text) => text,

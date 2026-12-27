@@ -21,7 +21,7 @@ use crate::{
         Target, Tools, Topic, Volume, Which,
     },
     watch, when,
-    wording::{self, Kind},
+    wording::{self, Kind, Selection},
 };
 
 #[derive(Debug, PartialEq)]
@@ -676,6 +676,10 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     // Pravidla, která berou zbytek věty jako jméno, by druhý povel spolkla.
     let parts = crate::guard::split(text);
     let is_chain = parts.as_deref().is_some_and(crate::guard::is_chain);
+    // Pořadí, přívlastek nebo víc jmen. Dřív než pravidla, která berou jedno jméno.
+    if let Some(local) = removal(text, tools, Now::local(), is_chain) {
+        return Some(local);
+    }
     // Dřív než kalendář, „zruš připomínku na schůzku“ by jinak vzal on.
     if parts.is_none()
         && let Some(local) = cancel_reminder(text).or_else(|| cancel_mentioned(text, tools))
@@ -706,7 +710,13 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if let Some(request) = routines::request(text, Now::local())
         .filter(|request| !is_chain || matches!(request, routines::Request::Add(_)))
     {
-        return Some(Local::Routine(request));
+        return Some(match request {
+            routines::Request::Cancel(which) => Local::Do(Action::RemoveItems {
+                kind: Kind::Routine,
+                which: format!("rutinu {which}").trim_end().into(),
+            }),
+            request => Local::Routine(request),
+        });
     }
     if !is_chain && let Some(local) = guessed(text, tools, Now::local()) {
         return Some(local);
@@ -1420,6 +1430,104 @@ fn reminder_query(text: &str, words: &[(String, usize)]) -> Vec<String> {
     query
 }
 
+/// „Smaž připomínky koš a léky“, „smaž druhou“, „odstraň projekt Dům“. Jedno jméno, které
+/// umí starší pravidlo, mu nechá.
+fn removal(text: &str, tools: &Tools, now: Now, is_chain: bool) -> Option<Local> {
+    let words = kept_words(text);
+    let ((verb, _), rest) = words.split_first()?;
+    let from = rest.first()?.1;
+    let negated = rest
+        .iter()
+        .any(|(w, _)| ["ne", "nechci", "nedelej"].contains(&w.as_str()));
+    if !reminders::CANCEL.contains(&verb.as_str()) || negated || crate::guard::is_question(text) {
+        return None;
+    }
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    let which = tidy(&raw[from..]);
+    let said: Vec<String> = which.split(' ').map(String::from).collect();
+    let plain: Vec<String> = said.iter().map(|w| normalize(w).concat()).collect();
+    if plain.iter().any(|w| w.starts_with("kalendar")) {
+        return None;
+    }
+    // „Na 24. 12.“ a „v 8:00“ jsou čas, ne pořadí.
+    let dated = said.iter().enumerate().any(|(i, w)| {
+        let number = plain[i].starts_with(|c: char| c.is_ascii_digit());
+        let after_time = i > 0 && ["na", "v", "ve", "za"].contains(&plain[i - 1].as_str());
+        number && (after_time || w.contains(['.', ':']) && w.trim_end_matches('.') != plain[i])
+    });
+    let sel = Selection::read(&said, now);
+    let remove = |kind| {
+        Some(Local::Do(Action::RemoveItems {
+            kind,
+            which: which.clone(),
+        }))
+    };
+    let Some(at) = plain.iter().position(|w| wording::kind_of(w).is_some()) else {
+        // „Smaž druhou“ po výpisu. „Zruš tu druhou“ patří zazněvším připomínkám.
+        let listed = tools.listed(None)?;
+        let counts = !sel.order.is_empty()
+            && sel.names.is_empty()
+            && !dated
+            && !["tu", "ji"].contains(&plain[0].as_str())
+            && !matches!(listed.kind, Kind::Timer | Kind::Watch);
+        return counts.then(|| remove(listed.kind)).flatten();
+    };
+    let (kind, _) = wording::kind_of(&plain[at])?;
+    let selects = |w: &String| {
+        let word = std::slice::from_ref(w);
+        wording::is_small(w)
+            || wording::is_repeating(w)
+            || Selection::read(word, now).names.is_empty()
+    };
+    // „Zruš poradu a schůzku s Petrem“: před druhem smí být jen další událost.
+    let listed_before = kind == Kind::Event && at > 0 && plain[at - 1] == "a";
+    if matches!(kind, Kind::Timer | Kind::Watch)
+        || !(plain[..at].iter().all(selects) || listed_before)
+    {
+        return None;
+    }
+    // „Smaž úkol mléko a zesil“ jsou dva povely, „zavřít okno a zamknout“ je název.
+    let after = tidy(&raw[from + at + 1..]);
+    if is_chain {
+        let all = tools.items(kind, now);
+        let named = all
+            .iter()
+            .any(|i| normalize(&i.entry.name) == normalize(&after));
+        return named.then(|| remove(kind)).flatten();
+    }
+    let (by_day, by_part) = sel.timed();
+    let reminderish = matches!(kind, Kind::Reminder | Kind::Alarm);
+    if dated && (reminderish || kind == Kind::Event) {
+        return None;
+    }
+    let special = !sel.order.is_empty()
+        || sel.names.len() > 1
+        || sel.names.is_empty()
+            && (sel.repeating || by_part || by_day && (!reminderish || sel.many));
+    if special {
+        return remove(kind);
+    }
+    let one = (!after.is_empty() && !sel.all).then_some(after);
+    let action = match kind {
+        Kind::Routine => return one.and_then(|_| remove(kind)),
+        Kind::Note => return (!sel.names.is_empty()).then(|| remove(kind)).flatten(),
+        Kind::Event => {
+            let sentence = format!("zruš {which}");
+            return (!sel.names.is_empty())
+                .then(|| agenda::agenda(&sentence, tools, now))
+                .flatten();
+        }
+        Kind::Task => Action::EditTask {
+            task: one?,
+            change: "smazat".into(),
+        },
+        Kind::Habit => Action::Habit(crate::habits::Ask::Remove(one?)),
+        Kind::Project => Action::Project(crate::projects::Ask::Remove(one?)),
+        _ => return None,
+    };
+    Some(Local::Do(action))
+}
+
 /// „Zruš zítřejší připomínku na zubaře“, „smaž mi budík na sedm“
 fn cancel_reminder(text: &str) -> Option<Local> {
     let words = kept_words(text);
@@ -1876,7 +1984,7 @@ fn errands(text: &str) -> Option<Local> {
     if let Some(rest) = after_verb(
         text,
         &["odskrtni", "odskrtnout", "splneno", "splnil", "splnila"],
-        &["ukol", "jsem", "uz", "si"],
+        &["jsem", "uz", "si"],
     ) && !rest.is_empty()
     {
         return Some(Local::Do(Action::TaskDone(original(
@@ -3160,6 +3268,31 @@ mod tests {
             "zavři oči",
         ] {
             assert_eq!(find(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn delete_words_are_the_same() {
+        let (tools, _) = fake_tools("slova-mazani");
+        for what in [
+            "úkol účetní",
+            "návyk běhat",
+            "projekt Dům",
+            "poznámku mléko",
+            "schůzku s Petrem",
+            "rutinu s počasím",
+            "připomínku na zubaře",
+            "budík na sedm",
+        ] {
+            let wanted = find(&format!("smaž {what}"), &tools);
+            assert!(matches!(wanted, Some(Local::Do(_))), "{what}: {wanted:?}");
+            for verb in ["zruš", "odstraň", "odeber", "vymaž"] {
+                assert_eq!(
+                    find(&format!("{verb} {what}"), &tools),
+                    wanted,
+                    "{verb} {what}"
+                );
+            }
         }
     }
 

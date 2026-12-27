@@ -58,6 +58,9 @@ impl Tools {
         }
         let before = self.before(action);
         let tasks = self.tasks.count();
+        let gone = (who == "akce")
+            .then(|| self.about_to_remove(action, Now::local()))
+            .flatten();
         let result = if action.takes_control() {
             self.touching(|| self.perform(action))
         } else {
@@ -73,6 +76,9 @@ impl Tools {
             && self.tasks.count() > tasks
         {
             self.offer_reminder(text, Now::local());
+        }
+        if let Some(item) = gone.filter(|_| result.is_ok()) {
+            self.offer_same(&item, Now::local());
         }
         if anonymous {
             return result;
@@ -355,7 +361,12 @@ impl Tools {
                 | crate::habits::Ask::Mark(_)
                 | crate::habits::Ask::Remove(_),
             )
-            | Action::Project(crate::projects::Ask::New(_) | crate::projects::Ask::Finish(_))
+            | Action::Project(
+                crate::projects::Ask::New(_)
+                | crate::projects::Ask::Finish(_)
+                | crate::projects::Ask::Remove(_),
+            )
+            | Action::Batch(_)
             | Action::Time(crate::tracking::Ask::Start(_) | crate::tracking::Ask::Stop)
             | Action::Calendar(
                 crate::agenda::Ask::Add(_)
@@ -885,6 +896,15 @@ impl Tools {
                 .cancel(text, Now::local())
                 .unwrap_or_else(|e| e.to_string()),
             Action::CancelReminders => self.reminders.cancel_all()?,
+            // [`Tools::settle`] z toho dělá jinou akci.
+            Action::RemoveItems { .. } => "Nevím, co mám smazat.".into(),
+            Action::Batch(batch) => self.batch(batch, Now::local())?,
+            Action::CancelRoutine(id) => {
+                let routine = self.routines.all().into_iter().find(|r| r.id() == *id);
+                let routine = routine.context("takovou rutinu nemám")?;
+                self.routines.remove(id)?;
+                format!("Zrušeno: {}.", routine.veta)
+            }
             Action::Power(power) => {
                 *self.power.lock().unwrap() = Some((Instant::now(), *power));
                 let what = match power {

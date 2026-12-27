@@ -6,6 +6,7 @@ use crate::{
     habits::Habit,
     projects::Project,
     reminders::Reminder,
+    routines::Routine,
     stopwatch::Run,
     tasks::Task,
     timers::Timer,
@@ -24,6 +25,9 @@ pub(super) struct Before {
     reminders: Vec<Reminder>,
     timers: Vec<Timer>,
     stopwatch: Vec<Run>,
+    routines: Vec<Routine>,
+    /// Soubor se čte jen u dávky, jiná akce poznámky nemaže.
+    notes: Option<Vec<String>>,
 }
 
 impl Tools {
@@ -38,6 +42,10 @@ impl Tools {
             reminders: self.reminders.all(),
             timers: self.timers.all(),
             stopwatch: self.stopwatch.all(),
+            routines: self.routines.all(),
+            notes: matches!(action, Action::Batch(_))
+                .then(|| self.notes.last(usize::MAX).ok())
+                .flatten(),
         }
     }
 
@@ -54,6 +62,11 @@ impl Tools {
         let agenda = Change::between(&before.agenda, &self.agenda.all());
         let projects = Change::between(&before.projects, &self.projects.all());
         let time = Change::between(&before.time, &self.tracking.all());
+        let routines = Change::between(&before.routines, &self.routines.all());
+        let notes = before.notes.and_then(|was| {
+            let now = self.notes.last(usize::MAX).ok()?;
+            Change::between(&was, &now)
+        });
         let steps = tasks
             .map(Step::Tasks)
             .into_iter()
@@ -63,7 +76,9 @@ impl Tools {
             .chain(habits.map(Step::Habits))
             .chain(agenda.map(Step::Agenda))
             .chain(projects.map(Step::Projects))
-            .chain(time.map(Step::Time));
+            .chain(time.map(Step::Time))
+            .chain(routines.map(Step::Routines))
+            .chain(notes.map(Step::Notes));
         steps.for_each(|s| self.undo.push(s));
     }
 
@@ -297,6 +312,10 @@ impl Tools {
                 } else {
                     "Poznámku už na konci souboru nevidím, nechávám ji být.".into()
                 }
+            }
+            Step::Notes(change) => {
+                self.notes.put_back(&change)?;
+                "Poznámky jsou zpátky, jak byly.".into()
             }
             Step::Command(phrase) => {
                 self.learned.forget(&phrase)?;

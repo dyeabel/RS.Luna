@@ -113,6 +113,8 @@ pub enum Step {
     /// Smazané přání o chování, to také pochází z rozhovoru.
     ForgottenWish(String),
     Note(String),
+    /// Smazané poznámky.
+    Notes(Change<String>),
     /// Vlastní povel, který uživatel naučil.
     Command(String),
     /// Vrátit to nejde a proč.
@@ -237,6 +239,9 @@ pub fn never(action: &Action) -> Option<&'static str> {
         | A::ForgetHeard
         | A::Timer { .. }
         | A::CancelTimers
+        | A::RemoveItems { .. }
+        | A::Batch(_)
+        | A::CancelRoutine(_)
         | A::Stopwatch(_)
         | A::Note(_)
         | A::AddTask(_)

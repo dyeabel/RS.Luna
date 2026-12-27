@@ -23,6 +23,7 @@ pub enum Ask {
     List,
     /// Dokončený projekt zůstane v přehledu stranou.
     Finish(String),
+    Remove(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -130,6 +131,14 @@ impl Projects {
             Ask::List => Ok(self.spoken(tasks, time, now)),
             Ask::Finish(name) => match self.find(name) {
                 Ok(at) => self.finish(self.all()[at].od, now),
+                Err(answer) => Ok(answer),
+            },
+            Ask::Remove(name) => match self.find(name) {
+                Ok(at) => {
+                    let gone = self.all().swap_remove(at);
+                    self.remove(gone.od)?;
+                    Ok(format!("Projekt {} je smazaný.", gone.nazev))
+                }
                 Err(answer) => Ok(answer),
             },
         }

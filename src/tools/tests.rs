@@ -2321,6 +2321,34 @@ fn reminder_offer_drops_an_unasked_removal() {
 }
 
 #[test]
+fn postponed_home_reminder_from_the_past_waits() {
+    use crate::reminders::Moved;
+    let (tools, _) = fake_tools("domaci-z-minula");
+    let now = Now::local();
+    let before = Now::from_stamp(now.stamp() - 3 * DAY);
+    for (text, repeat) in [("léky", Repeat::Denne), ("zalít", Repeat::Jednou)] {
+        tools
+            .reminders
+            .add(before.stamp(), text, repeat, true, before)
+            .unwrap();
+    }
+    let today = now.stamp().div_euclid(DAY) * DAY;
+    for (which, to) in [
+        ("léky", Moved::Day(today + DAY)),
+        ("zalít", Moved::By(DAY)),
+        // Podruhé, kdy už odložený čas stojí zvlášť.
+        ("léky", Moved::By(DAY)),
+    ] {
+        let which = which.to_string();
+        tools.run(&Action::MoveReminder { which, to }).unwrap();
+    }
+    assert_eq!(
+        tools.reminders.came_home(now).unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
 fn whole_name_comes_first() {
     use wording::Kind::{Reminder, Task};
     let tools = stock("cely-nazev");

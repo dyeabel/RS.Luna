@@ -81,19 +81,31 @@ pub(crate) fn move_time(
     now: Now,
     day_only: bool,
 ) -> Result<i64> {
-    let mut new = to.from(stamp_of(later.as_deref().unwrap_or(kdy)));
+    let today = now.stamp().div_euclid(DAY) * DAY;
+    let mut base = stamp_of(later.as_deref().unwrap_or(kdy));
+    // Domácí, na kterou se dlouho nepřišlo, platí ještě dnes a počítá se odtud.
+    if day_only {
+        base = base.max(today);
+    }
+    let mut new = to.from(base);
     let mut floor = now.stamp() + 1;
     if day_only {
         new = new.div_euclid(DAY) * DAY;
-        floor = now.stamp().div_euclid(DAY) * DAY;
+        floor = today;
     }
     ensure!(new >= floor, "Ten čas už minul. Na kdy to má být?");
     if repeat == Repeat::Jednou {
         *kdy = written(new);
     } else {
+        let mut series = stamp_of(kdy);
         if later.is_none() {
-            *kdy = written(when::next(stamp_of(kdy), repeat));
+            series = when::next(series, repeat);
         }
+        // Domácí řada by po příchodu zazněla ještě dnes.
+        while day_only && series < today + DAY {
+            series = when::next(series, repeat);
+        }
+        *kdy = written(series);
         *later = Some(written(new));
     }
     Ok(new)

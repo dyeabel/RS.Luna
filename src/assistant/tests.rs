@@ -5241,6 +5241,10 @@ async fn finer_screens_follow_only_their_own_request() {
     let (line, mut events) = screens_setup(&s);
     let (other, mut others) = fake_phone("b");
     other.set_shows_pictures();
+    // Věta, která o snímky nežádá, jde ke Claudovi. Bez odpovědi by zkušební Claude padal.
+    for _ in 0..8 {
+        s.api.push_message_stream(BetaMessage::mock("Nevím."));
+    }
     let finer = || Order::Text("pošli mi to podrobněji".into());
     let note = Attached {
         text: "poznámka".into(),

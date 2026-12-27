@@ -23,6 +23,18 @@ pub const NUMBERS_FOR: Duration = Duration::from_secs(15);
 /// Kolik bodů se musí změnit. Blikající kurzor jich má pár desítek, rámeček výběru stovky.
 const VISIBLE: usize = 120;
 
+/// Jak se konci přetažení říká. Prvek bez názvu pozná uživatel jen podle druhu a čísla.
+fn end_label(target: &Target, e: &Element) -> String {
+    if !e.name.trim().is_empty() {
+        return screen::short(&e.name, 60);
+    }
+    let kind = e.kind.name();
+    match target {
+        Target::Shown(n) => format!("{kind} bez názvu číslo {n}"),
+        _ => format!("{kind} bez názvu"),
+    }
+}
+
 impl Tools {
     /// Čerstvý pohled pro povel uživatele. Když se nepovede, starý se zahodí, ať se podle
     /// něj neklikne.
@@ -318,13 +330,13 @@ impl Tools {
     ) -> std::result::Result<(View, usize, usize), String> {
         let numbered = matches!(to, Target::Shown(_));
         let view = self.seen(if numbered { to } else { from })?;
-        let from = self.index_in(&view, from, false)?;
-        let to = self.index_in(&view, to, false)?;
-        if from == to {
-            let name = screen::short(&view.elements[from].name, 60);
+        let start = self.index_in(&view, from, false)?;
+        let end = self.index_in(&view, to, false)?;
+        if start == end {
+            let name = end_label(from, &view.elements[start]);
             return Err(format!("Na obrazovce vidím jen jedno „{name}“."));
         }
-        Ok((view, from, to))
+        Ok((view, start, end))
     }
 
     /// Smí Luna v okně vepředu mačkat klávesy a hýbat myší?
@@ -416,10 +428,13 @@ impl Tools {
                     return Rule::Allow;
                 }
                 // Co se nenašlo, ohlásí až provedení.
-                return self.ends(from, to).map_or(Rule::Allow, |(view, from, to)| {
-                    let name = |i: usize| screen::short(&view.elements[i].name, 60);
-                    Rule::Ask(format!("Mám přetáhnout {} na {}?", name(from), name(to)))
-                });
+                return self
+                    .ends(from, to)
+                    .map_or(Rule::Allow, |(view, start, end)| {
+                        let from = end_label(from, &view.elements[start]);
+                        let to = end_label(to, &view.elements[end]);
+                        Rule::Ask(format!("Mám přetáhnout {from} na {to}?"))
+                    });
             }
             Action::Click(target) => (target, false),
             Action::Write {

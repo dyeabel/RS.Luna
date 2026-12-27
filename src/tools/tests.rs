@@ -1228,6 +1228,37 @@ fn drag_by_number_looks_where_the_numbers_were() {
     }
 }
 
+/// Štítky jsou u otázky už schované, prvek bez názvu proto musí jít poznat z ní.
+#[test]
+fn drag_question_tells_unnamed_elements_apart() {
+    let (tools, fake) = fake_tools("cisla-bez-nazvu");
+    *fake.1.lock().unwrap() = window("word", &["", "Koš", " "]);
+    tools.run(&Action::ShowNumbers).unwrap();
+    let drag = |from, to| Action::Drag { from, to };
+    for (action, question) in [
+        (
+            drag(Target::Shown(1), Target::Shown(3)),
+            "Mám přetáhnout položka bez názvu číslo 1 na položka bez názvu číslo 3?",
+        ),
+        (
+            drag(Target::Shown(3), target("koš")),
+            "Mám přetáhnout položka bez názvu číslo 3 na Koš?",
+        ),
+        (
+            drag(target("koš"), Target::Shown(1)),
+            "Mám přetáhnout Koš na položka bez názvu číslo 1?",
+        ),
+    ] {
+        assert_eq!(tools.rule(&action, false), Rule::Ask(question.into()));
+    }
+    let same = drag(Target::Shown(1), Target::Shown(1));
+    tools.rule(&same, false);
+    assert_eq!(
+        tools.run(&same).unwrap(),
+        "Na obrazovce vidím jen jedno „položka bez názvu číslo 1“."
+    );
+}
+
 #[test]
 fn numbers_need_a_window_with_something_to_pick() {
     let (tools, fake) = fake_tools("cisla-okna");

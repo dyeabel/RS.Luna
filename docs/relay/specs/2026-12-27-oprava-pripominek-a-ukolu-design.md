@@ -183,7 +183,8 @@ nespustí a krátká hlášení jsou česky (`docs/pouzivani.md`, Celá věta an
    nezmění. Dosavadní české i anglické sady nesmějí vyjít hůř.
 9. **Odpovědi anglicky:** po anglickém povelu jsou anglicky i otázky před provedením a hlášení výsledku, nahlas i
    v okně („The ten minute timer is running.“). Rozhodl uživatel 27. 12. 2026: „Ano, i hlášení“.
-   - Řeč odpovědi se řídí poslední větou uživatele. Smíšená věta s českým obsahem povelu dostane odpověď česky.
+   - Řeč odpovědi se řídí poslední větou uživatele. Smíšená věta s českým slovesem nebo druhem dostane odpověď česky,
+     české jméno položky („delete the reminder koš“) řeč nemění.
      Odpověď na otázku („yes“, „ano“) řeč nemění, otázka i výsledek zůstanou v řeči povelu.
    - Hlášení, která přijdou sama (připomínka, konec časovače, hlídání, rutina), mluví řečí, ve které vznikla.
    - Názvy, texty připomínek a jména souborů se nepřekládají. Čísla, časy a data se anglicky i čtou.

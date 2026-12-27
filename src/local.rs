@@ -687,7 +687,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         return Some(local);
     }
     // Dřív než připomínky, „odlož“ patří tomu, co je jmenované.
-    if !is_chain && let Some(local) = planning::postpone(text, Now::local()) {
+    if !is_chain && let Some(local) = planning::postpone(text, tools, Now::local()) {
         return Some(local);
     }
     // Dřív než připomínky a rutiny, „přidej úkol X každé pondělí“ by jinak vzaly ony.
@@ -4683,6 +4683,48 @@ mod tests {
                 &found,
                 Some(Local::Do(Action::MoveReminder { which, to: Moved::At(_) })) if which == "zubař"
             ),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn postponing_asks_when_the_date_is_not_understood() {
+        use crate::agenda::Ask;
+        for (said, sentence) in [
+            (
+                "odlož připomínku zubař na příští týden",
+                "odlož připomínku zubař",
+            ),
+            ("odlož připomínku zubař na víkend", "odlož připomínku zubař"),
+            ("odlož úkol účetní na příští týden", "odlož úkol účetní"),
+            ("posuň úkol účetní na příští týden", "posuň úkol účetní"),
+            ("odlož schůzku na příští týden", "odlož schůzku"),
+        ] {
+            assert_eq!(
+                postponing(said),
+                Some(Local::AskWhen {
+                    question: "Na kdy to mám odložit?",
+                    sentence: sentence.into()
+                }),
+                "{said}"
+            );
+        }
+        // Do projektu se úkol nepřesouvá v čase a překlad není odložení.
+        for said in [
+            "přesuň úkol účetní do projektu Luna",
+            "přesuň úkol účetní do práce",
+            "přelož připomínku do angličtiny",
+        ] {
+            let found = postponing(said);
+            assert!(
+                !matches!(found, Some(Local::AskWhen { .. })),
+                "{said}: {found:?}"
+            );
+        }
+        // Událost, které datum rozumí jen kalendář, se přesune.
+        let found = postponing("přesuň schůzku na pátek v deset s Petrem");
+        assert!(
+            matches!(found, Some(Local::Do(Action::Calendar(Ask::Move(..))))),
             "{found:?}"
         );
     }

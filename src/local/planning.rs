@@ -133,12 +133,18 @@ pub(super) fn planning(text: &str) -> Option<Local> {
 
 /// „Odlož úkol účetní o týden“, „posuň schůzku o hodinu“, „přesuň rutinu počasí na zítra“:
 /// odložení patří tomu, co je jmenované. Bez druhu zůstane připomínkám.
-pub(super) fn postpone(text: &str, now: Now) -> Option<Local> {
+pub(super) fn postpone(text: &str, tools: &Tools, now: Now) -> Option<Local> {
     let w = Words::new(text);
     if w.plain.len() > 40 {
         return None;
     }
-    moved(&w, now)
+    let local = moved(&w, now)?;
+    // Datum události, kterému odložení nerozumí, ještě zkusí kalendář.
+    let event = (1..=3).find_map(|i| wording::kind_of(w.at(i)));
+    let calendar = matches!(local, Local::AskWhen { .. })
+        && event.is_some_and(|(kind, _)| kind == Kind::Event);
+    let calendar = calendar.then(|| super::agenda::agenda(text, tools, now));
+    Some(calendar.flatten().unwrap_or(local))
 }
 
 /// Kam se odkládá a která slova za druhem to neřeknou, tedy název.
@@ -246,9 +252,14 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
         return None;
     }
     let found = destination(w, at + 1, kind == Kind::Alarm, now);
+    // Nepřečtené datum začíná předložkou; k názvu nepatří a odpověď se připojí místo něj.
+    let unread = (at + 1..w.raw.len())
+        .rev()
+        .find(|i| found.is_none() && w.is(*i, &["na", "do", "o", "za"]));
+    let end = unread.unwrap_or(w.raw.len());
     let words = match &found {
         Some(found) => found.name.clone(),
-        None => (at + 1..w.raw.len()).collect(),
+        None => (at + 1..end).collect(),
     };
     let words: Vec<&str> = words.iter().map(|i| w.raw[*i]).collect();
     let name = tidy(&words)
@@ -258,7 +269,7 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
     if name.is_empty() && kind != Kind::Routine && kind != Kind::Event {
         return None;
     }
-    let sentence = || tidy(&w.raw);
+    let sentence = || tidy(&w.raw[..end]);
     let ask = |question| {
         Some(Local::AskWhen {
             question,
@@ -267,9 +278,20 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
     };
     let Some(Destination { to, .. }) = found else {
         // „Přelož připomínku do angličtiny“ není odložení.
-        let elsewhere = (at + 1..w.raw.len()).any(|i| w.is(i, &["na", "do", "o", "za"]));
         let translates = w.is(0, &["preloz", "prelozte"]);
-        return match elsewhere || translates {
+        // „Přesuň úkol do projektu“ nebo „do práce“ není o čase.
+        let files = |i: usize| {
+            let word = w.at(i);
+            word.starts_with("projekt")
+                || word.starts_with("kategori")
+                || Category::named(word).is_some()
+        };
+        let postpones = match kind {
+            Kind::Reminder | Kind::Alarm | Kind::Routine | Kind::Event => true,
+            Kind::Task => !(end..w.raw.len()).any(files),
+            _ => unread.is_none(),
+        };
+        return match translates || !postpones {
             true => None,
             false => ask("Na kdy to mám odložit?"),
         };

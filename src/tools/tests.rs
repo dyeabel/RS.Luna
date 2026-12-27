@@ -2449,3 +2449,55 @@ fn habit_that_is_a_task_is_asked_first() {
     assert_eq!(tools.items(Task, Now::local()), before);
     assert_eq!(tools.habits.waiting(Now::local()).len(), 2);
 }
+
+#[test]
+fn later_occurrence_of_a_repeating_event_can_be_removed() {
+    use wording::Kind::Event;
+    let today = Now::local().stamp().div_euclid(DAY);
+    let weekday = [
+        "nedělní",
+        "pondělní",
+        "úterní",
+        "středeční",
+        "čtvrteční",
+        "páteční",
+        "sobotní",
+    ][usize::from(Now::from_stamp((today + 1) * DAY).weekday)];
+    for (i, text) in [
+        "zruš první událost".to_string(),
+        "zruš zítřejší schůzku".to_string(),
+        format!("zruš {weekday} schůzku"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (tools, _) = fake_tools(&format!("pozdejsi-vyskyt-{i}"));
+        let now = Now::local();
+        // Dnešní výskyt ještě neskončil.
+        let event = crate::ics::Event {
+            nazev: "Porada".into(),
+            zacatek: today * DAY + 23 * 3600,
+            konec: (today + 1) * DAY - 1,
+            opakovat: Some(crate::ics::Rule {
+                jak: crate::ics::Freq::Denne,
+                kazdych: 1,
+                krat: None,
+                do_kdy: None,
+                dny: Vec::new(),
+                dny_mesice: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        let ask = crate::agenda::Ask::Add(event);
+        tools.agenda.ask(&ask, now).unwrap();
+        let listed = tools.events(today + 1, today + 1, now);
+        tools.note_listed(Event, &listed);
+        order(&tools, &text);
+        let left = |day| tools.events(day, day, now).len();
+        assert_eq!(
+            (left(today), left(today + 1), left(today + 2)),
+            (1, 0, 1),
+            "{text}"
+        );
+    }
+}

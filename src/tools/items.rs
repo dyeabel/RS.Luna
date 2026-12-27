@@ -196,17 +196,7 @@ impl Tools {
                     })
                     .collect()
             }
-            Kind::Event => {
-                let mut seen = Vec::new();
-                let mut all = self.coming(today(now), today(now) + 365, now);
-                // Z opakované události stačí nejbližší výskyt.
-                all.retain(|e| {
-                    let fresh = !seen.contains(&e.uid);
-                    seen.push(e.uid.clone());
-                    fresh
-                });
-                all.iter().map(|e| event(e, now)).collect()
-            }
+            Kind::Event => self.nearest_events(now, |_| true),
             Kind::Timer => {
                 let all = self.timers.all().into_iter();
                 all.map(|t| Item {
@@ -245,6 +235,28 @@ impl Tools {
     pub(crate) fn events(&self, from: i64, to: i64, now: Now) -> Vec<Item> {
         let all = self.coming(from, to, now);
         all.iter().map(|e| event(e, now)).collect()
+    }
+
+    /// Z opakované události stačí nejbližší výskyt, který `keep` vezme.
+    fn nearest_events(&self, now: Now, keep: impl Fn(i64) -> bool) -> Vec<Item> {
+        let mut seen = Vec::new();
+        let mut all = self.coming(today(now), today(now) + 365, now);
+        all.retain(|e| {
+            let fresh = keep(e.start) && !seen.contains(&e.uid);
+            if fresh {
+                seen.push(e.uid.clone());
+            }
+            fresh
+        });
+        all.iter().map(|e| event(e, now)).collect()
+    }
+
+    /// Položka se hledá podle `id`. Výpis dne má i pozdější výskyty, než drží [`Tools::items`].
+    fn by_ids(&self, kind: Kind, now: Now) -> Vec<Item> {
+        match kind {
+            Kind::Event => self.events(today(now), today(now) + 365, now),
+            _ => self.items(kind, now),
+        }
     }
 
     /// Poslední výpis, s druhem jen když byl jeho.
@@ -485,7 +497,12 @@ impl Tools {
         let listed = (!said.order.is_empty())
             .then(|| self.listed(Some(kind)))
             .flatten();
-        let all = self.items(kind, now);
+        let all = match kind {
+            _ if listed.is_some() => self.by_ids(kind, now),
+            // „Zítřejší schůzku“: z řady ten výskyt, který je v ten den.
+            Kind::Event if said.timed().0 => self.nearest_events(now, |at| said.is_on_day(at)),
+            _ => self.items(kind, now),
+        };
         // Co mezitím zmizelo, drží v seznamu své místo.
         let base: Vec<Option<Item>> = match &listed {
             Some(listed) => listed
@@ -874,7 +891,7 @@ impl Tools {
         let mut told = batch.missing.clone();
         for item in &batch.items {
             let name = item.entry.name.clone();
-            let mut all = self.items(item.kind, now).into_iter();
+            let mut all = self.by_ids(item.kind, now).into_iter();
             let Some(there) = all.find(|i| i.id == item.id) else {
                 let among = words(item.kind).among;
                 told.push(format!("{} už mezi {among} není.", agenda::capital(&name)));

@@ -490,6 +490,14 @@ impl Selection {
         (self.day.is_some(), self.part.is_some())
     }
 
+    /// Je `at` v den, který přívlastek jmenuje? Bez přívlastku dne vždy.
+    pub fn is_on_day(&self, at: i64) -> bool {
+        self.day.is_none_or(|day| match day {
+            Day::On(day) => at.div_euclid(DAY) == day,
+            Day::Weekday(day) => Now::from_stamp(at).weekday == day,
+        })
+    }
+
     /// Neřekla věta, které položky myslí?
     pub fn is_bare(&self) -> bool {
         !self.all

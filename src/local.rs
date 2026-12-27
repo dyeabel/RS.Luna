@@ -1036,6 +1036,10 @@ pub fn nearly(text: &str, tools: &Tools) -> Option<Action> {
     if joined && !matches!(action, Action::CloseAnd { .. }) {
         return None;
     }
+    // „Zavři Spotify v pět“: krátká slova by hledání jména přeskočilo a zavřelo by se hned.
+    if crate::when::find(text, Now::local(), false).0 != crate::when::Found::Nothing {
+        return None;
+    }
     let Action::Window {
         app: Some(name),
         place: Place::Front,

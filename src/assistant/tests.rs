@@ -2706,6 +2706,13 @@ async fn unclear_name_is_asked_about() {
     s.end().await;
 }
 
+/// Čas na konci věty není část jména, na zavření hned se Luna neptá.
+#[tokio::test]
+async fn closing_for_later_is_not_offered_now() {
+    let later = ["zavři Spotify v pět", "close Spotify at ten"];
+    go_to_claude("zavrit-pozdeji", &later).await;
+}
+
 #[tokio::test]
 async fn confirmed_mishearing_is_remembered() {
     let s = start("vyber-preslech");

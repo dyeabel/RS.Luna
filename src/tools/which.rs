@@ -788,6 +788,12 @@ mod tests {
             "otevři spokisaj a ztlum zvuk",
             "otevři mi prosím jednu moc hezkou starou hru",
             "otevři spokisaj za hodinu",
+            // Otázka by čas zamlčela a „ano“ by zavřelo hned.
+            "zavři Spotify v pět",
+            "zavři Spotify v 18",
+            "zavři Spotify at ten",
+            "zavři Spotify tonight",
+            "zavři spokisaj v osm a ulož to",
             "zapomeň spokisaj",
         ] {
             assert_eq!(local::nearly(text, &tools), None, "{text}");

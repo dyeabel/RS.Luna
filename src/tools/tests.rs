@@ -2356,6 +2356,18 @@ fn routine_is_found_despite_small_words() {
 }
 
 #[test]
+fn unclear_name_is_not_looked_for_elsewhere() {
+    let (tools, _) = fake_tools("nejasna-poznamka");
+    for note in ["klíče nechat v autě", "deštník je v autě"] {
+        tools.run(&Action::Note(note.into())).unwrap();
+    }
+    tools.tasks.add_at("uklidit v autě", Now::local()).unwrap();
+    let said = order(&tools, "smaž poznámku o autě");
+    assert!(said.contains("jich sedí víc"), "{said}");
+    assert!(!said.contains("Mám ho smazat"), "{said}");
+}
+
+#[test]
 fn whole_name_comes_first() {
     use wording::Kind::{Reminder, Task};
     let tools = stock("cely-nazev");

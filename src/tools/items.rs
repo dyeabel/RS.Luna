@@ -457,6 +457,8 @@ fn habit_is_task(items: &[Item]) -> Option<String> {
 struct Picked {
     items: Vec<Item>,
     missing: Vec<String>,
+    /// Ve svém druhu něco sedí, jinde se tedy nehledá.
+    here: bool,
     /// Pořadí se bralo z toho, co zaznělo.
     from_list: bool,
 }
@@ -602,6 +604,7 @@ impl Tools {
             }
         }
         for name in found.unclear {
+            picked.here = true;
             picked
                 .missing
                 .push(format!("Na „{name}“ jich sedí víc, řekněte přesněji."));
@@ -633,9 +636,11 @@ impl Tools {
             items,
             mut missing,
             from_list,
+            here,
         } = picked;
         if items.is_empty()
             && plain
+            && !here
             && let [name] = &said.names[..]
             && let Some(other) = self.elsewhere_named(kind, name, now)
         {
@@ -712,9 +717,11 @@ impl Tools {
                     "{} jsem mezi rutinami nenašla.",
                     agenda::capital(name)
                 )),
-                _ => picked
-                    .missing
-                    .push(format!("Na „{name}“ jich sedí víc, řekněte přesněji.")),
+                _ => {
+                    picked.here = true;
+                    let more = format!("Na „{name}“ jich sedí víc, řekněte přesněji.");
+                    picked.missing.push(more);
+                }
             }
         }
         picked
@@ -801,6 +808,7 @@ impl Tools {
                 items,
                 missing,
                 from_list,
+                ..
             } = self.picked(kind, &said, now);
             // Co uživatel neslyšel, se bez otázky neodškrtne.
             let ask = match (&items[..], said.order.first()) {

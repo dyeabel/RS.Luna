@@ -4684,12 +4684,59 @@ fn add_weekly_routine(s: &Setup, sentence: &str, weekday: u16) {
     while crate::clock::Now::from_stamp(at).weekday != weekday {
         at += crate::clock::DAY;
     }
+    add_routine_at(s, sentence, at, crate::when::Repeat::Tydne);
+}
+
+fn add_routine_at(s: &Setup, sentence: &str, at: i64, repeat: crate::when::Repeat) {
     let plan = crate::routines::Plan {
         at,
-        repeat: crate::when::Repeat::Tydne,
+        repeat,
         sentence: sentence.into(),
     };
     s.tools.routines.add(plan, Now::local()).unwrap();
+}
+
+#[tokio::test]
+async fn daily_and_workday_routines_are_converted() {
+    use crate::tasks::Unit::{Den, Pracovni};
+    use crate::when::Repeat;
+    let s = start("prevod-denne");
+    for (sentence, repeat) in [
+        ("přidej úkol vynést koš", Repeat::Pracovni),
+        ("přidej úkol zalít kytky", Repeat::Denne),
+        ("přidej návyk cvičit", Repeat::Pracovni),
+        ("přidej návyk číst", Repeat::Denne),
+    ] {
+        add_routine_at(&s, sentence, tomorrow_at(9), repeat);
+    }
+    s.wait_for(State::Confirm).await;
+    s.say("ano");
+    s.wait_for_text("Převedeno:").await;
+    assert!(s.tools.routines.all().is_empty());
+    let mut tasks: Vec<_> = s
+        .tools
+        .tasks
+        .all()
+        .into_iter()
+        .map(|t| (t.text, t.opakovani.map(|e| (e.jednotka, e.po))))
+        .collect();
+    tasks.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        tasks,
+        [
+            ("vynést koš".to_string(), Some((Pracovni, 1))),
+            ("zalít kytky".to_string(), Some((Den, 1))),
+        ]
+    );
+    let habits: Vec<_> = s
+        .tools
+        .habits
+        .all()
+        .into_iter()
+        .map(|h| (h.nazev, h.tydne))
+        .collect();
+    assert_eq!(habits, [("cvičit".to_string(), 5), ("číst".to_string(), 7)]);
+    s.end().await;
 }
 
 #[tokio::test]

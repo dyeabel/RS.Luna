@@ -4771,6 +4771,18 @@ async fn conversion_is_offered_once() {
 }
 
 #[tokio::test]
+async fn conversion_waits_while_something_is_fullscreen() {
+    let s = start("prevod-cela-obrazovka");
+    s.fake.9.lock().unwrap().fullscreen = true;
+    add_monday_routine(&s, "přidej úkol vynést koš");
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    assert_ne!(s.hud.state(), State::Confirm);
+    s.fake.9.lock().unwrap().fullscreen = false;
+    s.wait_for(State::Confirm).await;
+    s.end().await;
+}
+
+#[tokio::test]
 async fn conversion_can_be_taken_back() {
     let s = start("prevod-vratit");
     add_monday_routine(&s, "přidej úkol vynést koš");

@@ -865,7 +865,7 @@ impl Assistant {
             || self.hud.state() != State::Idle
             || self.speaker.as_ref().is_some_and(Speaker::is_busy)
             || self.games.playing().is_some()
-            || crate::input::is_fullscreen()
+            || self.tools.fullscreen()
     }
 
     /// Ráno sám řekne, co uživatele čeká.

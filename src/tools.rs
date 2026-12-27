@@ -849,6 +849,11 @@ impl Tools {
         self.device.locked()
     }
 
+    /// Běží v popředí něco přes celou obrazovku?
+    pub fn fullscreen(&self) -> bool {
+        self.device.fullscreen()
+    }
+
     /// Celý monitor v plném rozlišení, pro telefon.
     pub fn monitor_shot(&self, area: crate::sight::Area) -> Result<crate::sight::Shot> {
         let frame = crate::sight::Frame::Monitor {

@@ -2411,6 +2411,15 @@ async fn shortcut_for_another_window_is_never_left_to_the_steps() {
         "přepněte na Firefox a vlož to",
         "otevři okno a vlož to",
         "minimalizujte okno a vlož to",
+        // Slova, která pravidla neznají.
+        "zmenši okno a vlož to",
+        "přejdi na Firefox a vlož to",
+        "vrať se do Wordu a vlož to",
+        "jdi do Firefoxu a ukaž čísla",
+        // Okno zmizí i bez zavření.
+        "odinstaluj Spotify a vlož to",
+        "zamkni počítač a vlož to",
+        "vrať to zpátky a vlož to",
     ]
     .into_iter()
     .enumerate()

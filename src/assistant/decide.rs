@@ -358,8 +358,8 @@ async fn is_beyond_steps(parts: &[String], tools: &Arc<Tools>) -> bool {
                 None => match local::nearly(&part, &tools) {
                     // I aplikace, kterou Luna zná jen zdálky nebo vůbec.
                     Some(action) => actions.push(action),
-                    // „Zavři okno“ pravidla neumějí, okno po něm ale vepředu nezůstane.
-                    None => other_window |= orders_window(&part),
+                    // „Zmenši okno“ pravidla neumějí, okno po něm ale vepředu nezůstane.
+                    None => other_window = true,
                 },
             }
         }
@@ -376,27 +376,33 @@ async fn is_beyond_steps(parts: &[String], tools: &Arc<Tools>) -> bool {
     tokio::task::spawn_blocking(find).await.unwrap_or(true)
 }
 
-/// Mluví část, které pravidla nerozumějí, o zavření, otevření, přepnutí nebo umístění okna?
-fn orders_window(part: &str) -> bool {
-    let verbs = [
-        "otevr", "spust", "prepn", "skoc", "minimal", "maximal", "roztah", "schov", "skri", "dej",
-        "hod", "posun", "presun", "prichit",
-    ];
-    guard::is_closing(part) || guard::has(part, &verbs)
-}
-
 /// Bude po téhle akci vepředu jiné okno, nebo aspoň jinde?
 fn changes_window(action: &Action) -> bool {
     opens_unnamed(action)
+        || replaces_window(action)
         || matches!(
             action,
             Action::OpenApp(_)
                 | Action::CloseApp(_)
                 | Action::CloseAnd { .. }
                 | Action::Window { .. }
-                | Action::Terminal { .. }
                 | Action::Screen(Screen::Desktop)
         )
+}
+
+/// Může po téhle akci okno vzniknout nebo zmizet jinak než otevřením a zavřením aplikace?
+fn replaces_window(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Terminal { .. }
+            | Action::StopTerminal
+            | Action::Uninstall(_)
+            | Action::AnswerDialog(_)
+            | Action::Power(_)
+            | Action::Screen(Screen::Lock)
+            | Action::Undo
+            | Action::Keys(_)
+    )
 }
 
 /// K odpovědi z kroků v okně přidá povely, které kroky udělat nemohly.
@@ -438,19 +444,7 @@ pub(super) fn fits_after(before: &[Action], next: &Action) -> bool {
         return matches!(next, Action::Window { app: Some(_), .. });
     }
     // Okno, které vznikne nebo zmizí jinak, tu žádné pravidlo nemá.
-    if has(|a| {
-        matches!(
-            a,
-            Action::Terminal { .. }
-                | Action::StopTerminal
-                | Action::Uninstall(_)
-                | Action::AnswerDialog(_)
-                | Action::Power(_)
-                | Action::Screen(Screen::Lock)
-                | Action::Undo
-                | Action::Keys(_)
-        )
-    }) {
+    if has(replaces_window) {
         return false;
     }
     if matches!(next, Action::Shortcut(_)) {

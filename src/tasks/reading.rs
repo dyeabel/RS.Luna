@@ -837,15 +837,16 @@ impl Filter {
         }
         let mut said = raw[..cut].join(" ");
         let now = Now::local();
-        // Dnešek má vlastní výběr i s tím, co je po termínu.
-        if let Some((Some(day), rest)) = wording::day_asked(&said, now)
-            && day != today(now)
-        {
-            // „Do pátku“ jsou i dřívější.
-            if rest.iter().any(|w| w == "do") {
+        if let Some((Some(day), rest)) = wording::day_asked(&said, now) {
+            // Dnešek má vlastní výběr i s tím, co je po termínu, ať zazní jakkoli.
+            if day == today(now) {
+                filter.due = Some(Due::Today);
+            } else if rest.iter().any(|w| w == "do") {
+                // „Do pátku“ jsou i dřívější.
                 return None;
+            } else {
+                filter.day = Some(day);
             }
-            filter.day = Some(day);
             said = rest.join(" ");
         }
         let joined = normalize(&said);

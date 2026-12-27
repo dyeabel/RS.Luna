@@ -817,6 +817,36 @@ mod tests {
             assert_eq!(found.len(), 2, "{text}: {found:?}");
         }
         assert!(titles("úkoly na dnes").contains(&"poslat balík".into()));
+        // Dnešek řečený jako den v týdnu je dnešek.
+        let day = usize::from(now.weekday);
+        let named = [
+            "neděli",
+            "pondělí",
+            "úterý",
+            "středu",
+            "čtvrtek",
+            "pátek",
+            "sobotu",
+        ][day];
+        let adjective = [
+            "nedělní",
+            "pondělní",
+            "úterní",
+            "středeční",
+            "čtvrteční",
+            "páteční",
+            "sobotní",
+        ][day];
+        for text in [
+            format!("jaké mám úkoly na {named}"),
+            format!("vypiš mi {adjective} úkoly"),
+        ] {
+            let today_only = Filter {
+                due: Some(Due::Today),
+                ..Default::default()
+            };
+            assert_eq!(Filter::read(&text), Some(today_only), "{text}");
+        }
         // „Do pátku“ jsou i dřívější, to výběr podle dne neumí.
         assert_eq!(Filter::read("úkoly do pátku"), None);
     }

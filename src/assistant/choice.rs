@@ -21,8 +21,8 @@ pub(super) enum Answer {
 pub(super) fn answer(text: &str, names: &[Candidate]) -> Answer {
     let words = normalize(text);
     let polite = [
-        "luno", "luna", "prosim", "ten", "ta", "to", "tu", "tim", "ano", "myslim", "myslel",
-        "jsem", "spis",
+        "luno", "luna", "prosim", "ten", "ta", "to", "toho", "tu", "tim", "ano", "myslim",
+        "myslel", "jsem", "spis",
     ];
     let rest: Vec<&str> = words
         .iter()
@@ -55,11 +55,15 @@ pub(super) fn answer(text: &str, names: &[Candidate]) -> Answer {
         Hit::Many(_) => return Answer::Again,
         Hit::None => {}
     }
+    // Slova jsou bez háčků a s „i“ místo „y“.
+    let second = [
+        "druhi", "druha", "druhe", "druhou", "druheho", "druhem", "druhim", "druhej",
+    ];
     let order = match rest[..] {
         ["1"] => Some(0),
         ["2"] => Some(1),
         [w] | [w, "moznost" | "jmeno"] if w.starts_with("prvni") => Some(0),
-        [w] | [w, "moznost" | "jmeno"] if w.starts_with("druh") && w.len() <= 6 => Some(1),
+        [w] | [w, "moznost" | "jmeno"] if second.contains(&w) => Some(1),
         _ => None,
     };
     match order {
@@ -160,6 +164,9 @@ mod tests {
             ("druhé", Answer::Pick(1)),
             ("Ten druhý.", Answer::Pick(1)),
             ("ta druhá možnost", Answer::Pick(1)),
+            ("druhého", Answer::Pick(1)),
+            ("toho druhého", Answer::Pick(1)),
+            ("toho prvního", Answer::Pick(0)),
             ("Faktura únor", Answer::Pick(1)),
             ("leden", Answer::Pick(0)),
             ("ta březen", Answer::Pick(2)),
@@ -169,6 +176,7 @@ mod tests {
             ("ani jedno", Answer::No),
             ("kolik je hodin", Answer::Other),
             ("ztlum zvuk", Answer::Other),
+            ("druhohory", Answer::Other),
             ("odškrtni leden", Answer::Other),
         ] {
             assert_eq!(answer(text, &three), wanted, "{text}");

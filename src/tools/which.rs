@@ -1,7 +1,10 @@
 //! Které jméno uživatel myslel, když ho přepis řeči napsal jinak, a kdy se na něj zeptat.
 
+use std::path::Path;
+
 use super::*;
 use crate::{
+    files::{self, File},
     habits,
     matcher::normalize,
     projects, reminders,
@@ -29,6 +32,22 @@ impl Candidate {
             label: screen::short(name, 60),
             value: name.into(),
             place: String::new(),
+        }
+    }
+
+    fn file(file: &File) -> Self {
+        Self {
+            label: format!("{} ze složky {}", filing::name_of(&file.path), file.place),
+            value: file.path.to_string_lossy().into_owned(),
+            place: file.place.clone(),
+        }
+    }
+
+    /// Jméno k zapamatování. U souboru bez cesty, ta by po přesunu neplatila.
+    fn name(&self) -> String {
+        match self.place.is_empty() {
+            true => self.value.clone(),
+            false => filing::name_of(Path::new(&self.value)),
         }
     }
 }
@@ -124,7 +143,7 @@ impl Choice {
                     if kind == Sort::Reminder && reminders::is_id(&to.value) {
                         continue;
                     }
-                    let name = to.value.clone();
+                    let name = to.name();
                     let guess = Guess {
                         slot,
                         kind,
@@ -213,6 +232,11 @@ impl Action {
             }
             Self::CancelReminder(name) => vec![(Sort::Reminder, name)],
             Self::Output(name) => vec![(Sort::Output, name)],
+            Self::OpenFile(name) => vec![(Sort::File, name)],
+            Self::File(ask) => match ask.file_mut() {
+                Wanted::Said(name) => vec![(Sort::File, name)],
+                Wanted::Found { .. } => Vec::new(),
+            },
             _ => Vec::new(),
         }
     }
@@ -227,6 +251,19 @@ impl Action {
     /// Tatáž akce s jinou věcí.
     pub fn renamed(&self, slot: usize, to: &Candidate) -> Action {
         let mut action = self.clone();
+        // Podle samotného jména by se soubor po otázce hledal znovu a mohl by to být jiný.
+        let found = || Wanted::Found {
+            path: to.value.clone(),
+            place: to.place.clone(),
+        };
+        match &mut action {
+            Self::OpenFile(_) => return Self::File(FileAsk::Open { file: found() }),
+            Self::File(ask) => {
+                *ask.file_mut() = found();
+                return action;
+            }
+            _ => {}
+        }
         if let Some((_, name)) = action.names_mut().into_iter().nth(slot) {
             name.clone_from(&to.value);
         }
@@ -313,6 +350,9 @@ impl Tools {
         if normalize(heard).is_empty() {
             return Resolved::Same;
         }
+        if kind == Sort::File {
+            return self.resolve_file(action, slot, heard);
+        }
         let guessed = |name: &str, heard: &str| Resolved::Guessed {
             action: action.renamed(slot, &Candidate::new(name)),
             guess: Guess {
@@ -393,6 +433,64 @@ impl Tools {
         }
     }
 
+    /// Soubor ve složkách uživatele. Víc stejně dobrých rozhodne uživatel, jen otevřít jde
+    /// rovnou ten nejnovější.
+    fn resolve_file(&self, action: &Action, slot: usize, heard: &str) -> Resolved {
+        let opens = matches!(action, Action::OpenFile(_));
+        let files = match self.user_files() {
+            Ok(files) => files,
+            Err(trouble) => {
+                if let Action::File(ask) = action {
+                    let told = Err(trouble.to_string());
+                    *self.file_plan.lock().unwrap() = Some((ask.clone(), told));
+                }
+                return Resolved::Nothing;
+            }
+        };
+        let mut hits = files::matching(&files, heard);
+        if opens && (!hits.is_empty() || self.device.find_file(heard).is_ok()) {
+            return Resolved::Same;
+        }
+        if hits.is_empty()
+            && let Some(name) = self.learned.name_for(Sort::File, heard)
+        {
+            let known = (0..files.len()).filter(|i| filing::name_of(&files[*i].path) == name);
+            hits = known.collect();
+        }
+        if hits.is_empty() {
+            let stem = |file: &File| {
+                let stem = file.path.file_stem().unwrap_or_default();
+                stem.to_string_lossy().into_owned()
+            };
+            let names: Vec<String> = files.iter().map(stem).collect();
+            hits = match similar::near(Sort::File, heard, &names) {
+                Near::None => return Resolved::Nothing,
+                Near::One(best) => vec![best],
+                Near::Unsure(best) => best,
+            };
+        }
+        let names: Vec<Candidate> = hits.iter().map(|i| Candidate::file(&files[*i])).collect();
+        let heard = heard.to_string();
+        match &names[..] {
+            // Otevření nic nezmění a na změnu se Luna ptá sama, jedna otázka stačí.
+            [only] => Resolved::Guessed {
+                action: action.renamed(slot, only),
+                guess: Guess {
+                    slot,
+                    kind: Sort::File,
+                    heard,
+                    name: only.name(),
+                },
+            },
+            _ => Resolved::Which {
+                slot,
+                kind: Sort::File,
+                heard,
+                names,
+            },
+        }
+    }
+
     /// Jména, ze kterých se vybírá, a co mezi nimi najde akce sama. `None`, když se dívat
     /// nedá nebo netřeba a důvod řekne až provedení.
     fn known(&self, action: &Action, kind: Sort, heard: &str) -> Option<(Vec<String>, Hit)> {
@@ -459,6 +557,8 @@ impl Tools {
                 let names = usable.iter().map(|i| view.elements[*i].name.clone());
                 Some((names.collect(), hit))
             }
+            // Soubory hledá [`Tools::resolve_file`].
+            Sort::File => None,
             Sort::Task => named(self.tasks.all().iter().map(|t| t.title()).collect()),
             Sort::Habit => named(self.habits.all().into_iter().map(|h| h.nazev).collect()),
             Sort::Project => named(self.projects.all().into_iter().map(|p| p.nazev).collect()),

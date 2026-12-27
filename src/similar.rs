@@ -25,6 +25,7 @@ pub enum Kind {
     Reminder,
     /// Výstup zvuku.
     Output,
+    File,
 }
 
 /// Pořadí ve jménech, která se řečenému podobají.

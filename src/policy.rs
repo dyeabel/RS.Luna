@@ -18,7 +18,7 @@ use crate::{
     projects,
     screen::{self, Element, Kind, Part, Risk, View},
     shell,
-    tools::{Action, Chord, Power, Pressed, Target, Volume},
+    tools::{Action, Chord, FileAsk, Power, Pressed, Target, Volume},
     tracking,
 };
 
@@ -219,6 +219,17 @@ pub fn judge_enter(focused: Option<&Element>, page: Option<&View>, claude: bool)
     Rule::Allow
 }
 
+/// Změna souboru, pokaždé s otázkou. `to` je nové jméno nebo název cílové složky.
+pub fn judge_file(ask: &FileAsk, file: &str, place: &str, to: &str) -> Rule {
+    let from = format!("{file} ze složky {place}");
+    Rule::Ask(match ask {
+        FileAsk::Open { .. } => return Rule::Allow,
+        FileAsk::Rename { .. } => format!("Mám přejmenovat {from} na {to}?"),
+        FileAsk::Move { .. } => format!("Mám přesunout {from} do složky {to}?"),
+        FileAsk::Recycle { .. } => format!("Mám dát do koše {from}?"),
+    })
+}
+
 pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
     let ask_if = |condition: bool, question: String| {
         if condition {
@@ -306,6 +317,9 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         // Adresa hledání by mohla vynést text z rozhovoru.
         Action::WebSearch(query) => ask_if(untrusted, format!("Mám na webu hledat: {query}?")),
         Action::OpenFile(name) => ask_if(untrusted, format!("Mám otevřít soubor {name}?")),
+        Action::File(FileAsk::Open { .. }) => Rule::Allow,
+        // Soubor, složku i znění otázky zná jen [`judge_file`].
+        Action::File(_) => Rule::Ask("Mám změnit soubor?".into()),
         Action::Remember(fact, _) => ask_if(untrusted, format!("Mám si zapamatovat: {fact}?")),
         Action::ReadClipboard => {
             Rule::Ask("Kvůli tomu pošlu Claudovi text ze schránky. Můžu?".into())

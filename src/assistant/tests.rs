@@ -5,12 +5,13 @@ use anthropic::{
 use serde_json::json;
 
 use super::*;
+use crate::files::tests::Trial;
 use crate::phone::{Opened, tests::fake_phone};
 use crate::router::tests::slow_talker;
 use crate::{
     games::tests::{Log, fake_games},
     router::tests::{fake_model, fake_model_with, slow_model},
-    tools::tests::{Fake, fake_tools},
+    tools::tests::{Fake, fake_tools, files_in, give_files},
 };
 
 struct Setup {
@@ -3967,4 +3968,171 @@ async fn number_is_awaited_without_the_name() {
     assert!(a.expects_until.is_some() && a.tools.numbers_shown());
     a.hear("kolik je hodin").await;
     assert!(a.expects_until.is_none());
+}
+
+fn two_invoices(s: &Setup, name: &str) -> Trial {
+    let names = ["stazene/Faktura 5.pdf", "dokumenty/Faktura 6.pdf"];
+    give_files(&s.fake, name, &names)
+}
+
+const TWO_INVOICES: [&str; 2] = [
+    "dokumenty/Faktura 6.pdf < dokumenty/Faktura 6.pdf",
+    "stazene/Faktura 5.pdf < stazene/Faktura 5.pdf",
+];
+const TO_BIN: &str = "Mám dát do koše Faktura 5.pdf ze složky Stažené soubory?";
+
+#[tokio::test]
+async fn chosen_file_is_recycled_only_after_another_yes() {
+    let s = start("soubor-vyber");
+    let trial = two_invoices(&s, "vyber");
+    let asked = question_after(&s, "dej fakturu do koše", "Myslel jste").await;
+    assert_eq!(
+        asked,
+        "Myslel jste Faktura 5.pdf ze složky Stažené soubory, \
+         nebo Faktura 6.pdf ze složky Dokumenty?"
+    );
+    s.say("první");
+    s.wait_for(State::Confirm).await;
+    assert_eq!(s.hud.text(), TO_BIN);
+    assert_eq!(files_in(&trial), TWO_INVOICES);
+    s.say("ano");
+    s.wait_for_text("do koše").await;
+    let gone = "kos/Faktura 5.pdf < stazene/Faktura 5.pdf";
+    assert_eq!(files_in(&trial), [TWO_INVOICES[0], gone]);
+    s.say("vrať to zpátky");
+    s.wait_for_text("Soubor je zpátky.").await;
+    assert_eq!(files_in(&trial), TWO_INVOICES);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn misheard_file_is_asked_about_once() {
+    let s = start("soubor-preslech-kos");
+    let trial = give_files(&s.fake, "preslech-kos", &["stazene/Faktura 5.pdf"]);
+    s.say("dej vakturu do koše");
+    s.wait_for(State::Confirm).await;
+    assert_eq!(s.hud.text(), TO_BIN);
+    s.say("ano");
+    s.wait_for_text("do koše").await;
+    assert_eq!(
+        files_in(&trial),
+        ["kos/Faktura 5.pdf < stazene/Faktura 5.pdf"]
+    );
+    s.end().await;
+}
+
+#[tokio::test]
+async fn misheard_document_is_chosen_and_remembered() {
+    let (mut a, fake) = alone("soubor-otevrit");
+    let names = ["stazene/Faktura 5.pdf", "dokumenty/Faktura 6.pdf"];
+    let _trial = give_files(&fake, "otevrit", &names);
+    a.act(vec![Action::OpenFile("vakturu".into())]);
+    let Some(Event::Which(choice)) = a.answers.recv().await else {
+        panic!("chybí otázka");
+    };
+    assert!(choice.question().starts_with("Myslel jste Faktura"));
+    let second = choice.names[1]
+        .label
+        .split(" ze ")
+        .next()
+        .unwrap()
+        .to_string();
+    a.ask_which(choice);
+    a.hear("druhé").await;
+    let Some(Event::Finished(done)) = a.answers.recv().await else {
+        panic!("neotevřelo se");
+    };
+    assert_eq!(done.said, format!("Otevírám {second}."));
+    let kind = crate::similar::Kind::File;
+    assert_eq!(a.tools.learned.name_for(kind, "vakturu"), Some(second));
+}
+
+#[tokio::test]
+async fn one_file_in_a_sentence() {
+    // Ani kroky v okně to nesmějí zkusit, třeba v Průzkumníku.
+    let steps = Some(r#"{"akce":"claude","druh":"okno","krok":"klikni","cislo":1}"#);
+    for (name, model) in [("soubor-dva", None), ("soubor-dva-kroky", steps)] {
+        let s = start_with(name, model);
+        *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+        let names = ["stazene/faktura.pdf", "stazene/smlouva.pdf"];
+        let trial = give_files(&s.fake, name, &names);
+        let before = files_in(&trial);
+        claude_answers(&s);
+        // `done_after` hlídá, že nezazní žádná otázka.
+        let done = done_after(&s, "smaž soubor faktura a smaž soubor smlouva", None).await;
+        assert!(done.is_empty(), "{done:?}");
+        assert_eq!(s.api.requests().len(), 1);
+        assert_eq!(files_in(&trial), before);
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn file_changed_before_the_answer() {
+    let s = start("soubor-mezitim");
+    let trial = give_files(&s.fake, "mezitim", &["stazene/Faktura 5.pdf"]);
+    let file = trial.0.join("stazene/Faktura 5.pdf");
+    s.say("přesuň fakturu do dokumentů");
+    s.wait_for(State::Confirm).await;
+    std::fs::write(trial.0.join("dokumenty/Faktura 5.pdf"), "jiný").unwrap();
+    s.say("ano");
+    s.wait_for_shown("Soubor s tím jménem už tam je, nic jsem nezměnila.")
+        .await;
+    assert_eq!(
+        files_in(&trial),
+        [
+            "dokumenty/Faktura 5.pdf < jiný",
+            "stazene/Faktura 5.pdf < stazene/Faktura 5.pdf"
+        ]
+    );
+    std::fs::remove_file(trial.0.join("dokumenty/Faktura 5.pdf")).unwrap();
+    s.say("dej fakturu do koše");
+    s.wait_for(State::Confirm).await;
+    std::fs::remove_file(file).unwrap();
+    s.say("ano");
+    s.wait_for_shown("Ten soubor už tam není, nic jsem nezměnila.")
+        .await;
+    s.end().await;
+}
+
+#[tokio::test]
+async fn file_question_belongs_to_the_phone() {
+    let s = start("soubor-telefon");
+    let (line, mut events) = fake_phone("a");
+    let trial = give_files(&s.fake, "telefon", &["stazene/Faktura 5.pdf"]);
+    let before = files_in(&trial);
+    let ask = || Order::Text("dej fakturu do koše".into());
+    s.phone(&line, ask());
+    assert_eq!(told(&mut events, "otazka").await["text"], TO_BIN);
+    s.say("ano");
+    told(&mut events, "vyrizeno").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(files_in(&trial), before);
+
+    s.phone(&line, ask());
+    told(&mut events, "otazka").await;
+    s.phone(&line, Order::Text("ano".into()));
+    told(&mut events, "jarvis").await;
+    assert_eq!(
+        files_in(&trial),
+        ["kos/Faktura 5.pdf < stazene/Faktura 5.pdf"]
+    );
+    s.end().await;
+}
+
+#[tokio::test]
+async fn file_and_another_command() {
+    let s = start("soubor-a-zvuk");
+    let trial = give_files(&s.fake, "a-zvuk", &["stazene/Faktura 5.pdf"]);
+    let text = "přejmenuj fakturu na x a ztlum zvuk";
+    assert_eq!(done_after(&s, text, Some("ano")).await, ["volume Mute"]);
+    assert_eq!(files_in(&trial), ["stazene/x.pdf < stazene/Faktura 5.pdf"]);
+    s.fake.0.lock().unwrap().clear();
+    // Po chybě se další povel neprovede.
+    trial.file("stazene/Faktura 5.pdf", 1);
+    s.say(text);
+    s.wait_for_shown("Soubor s tím jménem už tam je").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.end().await;
 }

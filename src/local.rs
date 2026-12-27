@@ -1,6 +1,7 @@
 //! Jednoduché povely, které se vyřídí hned na tomto počítači bez modelu.
 
 pub mod agenda;
+pub mod files;
 mod planning;
 pub mod settings;
 pub mod window;
@@ -867,6 +868,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         .or_else(|| arrange(text, &named, tools))
         .or_else(|| open_app(text, &named))
         .or_else(|| close_app(text, &named, tools))
+        .or_else(|| files::find(text).map(Local::Do))
 }
 
 /// Slova povelu bez zdvořilostí a vaty: „dobře, tak mi ho prosím otevři znovu“.

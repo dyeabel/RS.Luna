@@ -179,6 +179,7 @@ a hippo with glasses“ kreslí přímo podle anglických slov. Další česká 
 | aplikace z nabídky Start | „otevři Spotify“, „zavři ho“, „zavři Word a ulož to“, „otevři Word a Excel“ |
 | okna | „přepni na Word“, „minimalizuj okno“, „dej Word doleva a Excel doprava“, „ukaž plochu“ |
 | složky a soubory | „otevři stažené soubory“, „otevři ten excel s rozpočtem“ |
+| změna souboru (pokaždé se zeptá) | „přejmenuj fakturu na faktura březen“, „přesuň fakturu do dokumentů“, „přesuň soubor faktura do složky účty“, „smaž soubor faktura“, „dej fakturu do koše“ |
 | web a obrazovka | „otevři seznam.cz“, „najdi na webu…“, „udělej snímek obrazovky“, „zamkni počítač“ |
 | co je na obrazovce | „klikni na Přihlásit“, „posuň dolů“, „napiš do vyhledávání levný stůl“, „přečti mi tuhle stránku“ |
 | [čísla u prvků okna](obrazovka-a-terminal.md#čísla-u-prvků) | „ukaž čísla“, pak „sedm“ nebo „přetáhni tři na Koš“, „schovej čísla“ |
@@ -219,6 +220,15 @@ povel nepovede, řekne který a další už neudělá. „Vrať to zpátky“ vr
 - Po otevření aplikace jde v téže větě okno jen umístit: „otevři Chrome a dej ho doleva“.
 - Po přepnutí („přepni na Chrome a obnov stránku“) jde stránku i obnovit, posunout a přečíst,
   ovládat záložky a psát tam, kde je kurzor.
+
+**Soubory** Luna hledá podle slov v názvu ve stažených souborech, dokumentech, obrázcích, hudbě,
+videích, na ploše a ve složce s dokumenty z nastavení.
+
+- Změní jen dokumenty, obrázky a média, v jedné větě jeden soubor. Složky a programy ne.
+- Když názvu odpovídá víc souborů, zeptá se který. Otevře rovnou ten naposledy změněný.
+- Před změnou řekne celý název i složku a čeká na souhlas. Existující soubor nikdy nepřepíše.
+- Mazání znamená koš. Co se do koše nevejde nebo kde koš není, nechá být.
+- „Smaž fakturu“ nestačí, řekněte „smaž soubor faktura“ nebo „dej fakturu do koše“.
 
 Místní model rozumí týmž akcím i jinými slovy a přidává časovač („dej mi vědět
 za dvacet minut“), poznámky („hoď do poznámek…“), výpočty a přesnou hlasitost.
@@ -305,7 +315,7 @@ na STARTTLS.
 Vrátí poslední povel, dalším „vrať to“ jdete o krok dál. Luna si pamatuje deset povelů
 z poslední hodiny, jen do vypnutí nebo nové konverzace.
 
-- **Vrátí** hlasitost, výstup zvuku, jas, Bluetooth, posunuté okno, zavřenou aplikaci (znovu ji otevře), otevřenou aplikaci,
+- **Vrátí** hlasitost, výstup zvuku, jas, Bluetooth, přejmenovaný, přesunutý nebo do koše daný soubor, posunuté okno, zavřenou aplikaci (znovu ji otevře), otevřenou aplikaci,
   úkol, návyk, projekt, událost v kalendáři, měření času, připomínku, časovač, rutinu, poznámku, zapamatovanou věc, naučený povel a změnu města,
   povahy nebo oslovení.
 - **Nevrátí** třeba kliknutí, napsaný text, příkaz v terminálu nebo smazaný záznam. Řekne to

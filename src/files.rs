@@ -741,7 +741,7 @@ impl Sink {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::{
         fs::{self, File as Disk, OpenOptions},
         os::windows::fs::OpenOptionsExt,
@@ -752,10 +752,10 @@ mod tests {
     use super::*;
 
     /// Vlastní složka zkoušky, po sobě se smaže.
-    struct Trial(PathBuf);
+    pub struct Trial(pub PathBuf);
 
     impl Trial {
-        fn new(name: &str) -> Self {
+        pub fn new(name: &str) -> Self {
             let folder =
                 std::env::temp_dir().join(format!("luna-soubory-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&folder);
@@ -771,7 +771,7 @@ mod tests {
         }
 
         /// Soubor starý `days` dní, obsahem je jeho jméno.
-        fn file(&self, name: &str, days: u64) -> PathBuf {
+        pub fn file(&self, name: &str, days: u64) -> PathBuf {
             let path = self.0.join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(&path, name).unwrap();
@@ -781,7 +781,7 @@ mod tests {
             path
         }
 
-        fn places(&self, names: &[(&str, &str)]) -> Vec<Place> {
+        pub fn places(&self, names: &[(&str, &str)]) -> Vec<Place> {
             names
                 .iter()
                 .map(|(title, folder)| place(title, self.folder(folder)))

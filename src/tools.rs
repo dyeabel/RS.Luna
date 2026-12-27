@@ -1,6 +1,7 @@
 //! Co Luna umí udělat. Co k tomu potřebuje za svolení, určuje [`policy`].
 
 mod calls;
+mod filing;
 mod look;
 pub use look::{After, NUMBERS_FOR};
 mod perform;
@@ -12,6 +13,7 @@ pub use which::{Candidate, Choice, Guess, Resolved};
 
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::{
         Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -251,6 +253,45 @@ impl std::fmt::Display for Chord {
     }
 }
 
+/// Soubor: jak mu řekl uživatel, nebo ten, který [`Tools::resolve`] našla v jeho složkách.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Wanted {
+    Said(String),
+    Found {
+        path: String,
+        /// Kde leží, k přečtení.
+        place: String,
+    },
+}
+
+/// Co se souborem uživatele.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum FileAsk {
+    /// Vzniká jen z [`Action::OpenFile`], když se název podobá jinému.
+    Open {
+        file: Wanted,
+    },
+    Rename {
+        file: Wanted,
+        name: String,
+    },
+    /// Do složky podle toho, jak jí řekl uživatel.
+    Move {
+        file: Wanted,
+        to: String,
+    },
+    Recycle {
+        file: Wanted,
+    },
+}
+
+/// Změna souboru, na kterou se Luna zeptala.
+struct FilePlan {
+    from: PathBuf,
+    /// Celá nová cesta, u koše žádná.
+    to: Option<PathBuf>,
+}
+
 /// Co se záložkami prohlížeče.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Tabs {
@@ -364,6 +405,7 @@ pub enum Action {
     OpenFolder(String),
     /// Dokument podle slov v názvu.
     OpenFile(String),
+    File(FileAsk),
     WebSearch(String),
     Media(MediaKey),
     SystemStatus,
@@ -710,6 +752,8 @@ pub struct Tools {
     terminal: Mutex<Option<terminal::Place>>,
     /// Okno z poslední otázky na zkratku nebo přetažení. Do jiného nejdou.
     asked: Mutex<Option<(isize, String)>>,
+    /// Soubor z poslední otázky, nebo věta, kterou ho Luna odmítla. Nic jiného se nezmění.
+    file_plan: Mutex<Option<(FileAsk, Result<FilePlan, String>)>>,
     numbered: Mutex<Option<Numbered>>,
     /// Smí Claude v povoleném okně klikat i na místa, u kterých program neví, co jsou?
     blind: Mutex<bool>,
@@ -761,6 +805,7 @@ impl Tools {
             picture: Mutex::default(),
             terminal: Mutex::default(),
             asked: Mutex::default(),
+            file_plan: Mutex::default(),
             numbered: Mutex::default(),
             blind: Mutex::default(),
         })
@@ -1102,6 +1147,17 @@ impl Tools {
                 terminal::consent(command, purpose.as_deref(), place, untrusted),
                 Scope::terminal(command, place, untrusted),
             );
+        }
+        if let Action::File(ask) = action
+            && !matches!(ask, FileAsk::Open { .. })
+        {
+            let (plan, rule) = match self.plan_file(ask) {
+                Ok((plan, rule)) => (Ok(plan), rule),
+                // Ptát se není na co, větu řekne až provedení.
+                Err(told) => (Err(told), Rule::Allow),
+            };
+            *self.file_plan.lock().unwrap() = Some((ask.clone(), plan));
+            return (rule, Scope::default());
         }
         if *action == Action::StopTerminal {
             *self.terminal.lock().unwrap() = Some(self.device.terminal());

@@ -12,9 +12,10 @@ use std::{
 };
 
 use crate::{
+    files,
     matcher::normalize,
     settings::Settings,
-    tools::{Action, Volume},
+    tools::{Action, FileAsk, Volume},
     windows_settings::Level,
 };
 
@@ -90,6 +91,10 @@ pub enum Step {
     /// Jas každého monitoru.
     Brightness(Vec<Level>),
     Window(Spot),
+    /// Přejmenovaný nebo přesunutý soubor.
+    Moved(files::Moved),
+    /// Soubor v koši.
+    Recycled(files::Recycled),
     Tasks(Change<crate::tasks::Task>),
     Habits(Change<crate::habits::Habit>),
     Agenda(Change<crate::ics::Event>),
@@ -179,9 +184,11 @@ impl Undo {
 pub fn never(action: &Action) -> Option<&'static str> {
     use Action as A;
     match action {
-        A::OpenUrl(_) | A::WebSearch(_) | A::OpenFolder(_) | A::OpenFile(_) => {
-            Some("co jsem otevřela, zavřete prosím sami")
-        }
+        A::OpenUrl(_)
+        | A::WebSearch(_)
+        | A::OpenFolder(_)
+        | A::OpenFile(_)
+        | A::File(FileAsk::Open { .. }) => Some("co jsem otevřela, zavřete prosím sami"),
         A::Screen(crate::tools::Screen::Lock) => Some("počítač odemknete jen vy"),
         A::Screen(crate::tools::Screen::Screenshot) => Some("snímek už je uložený v obrázcích"),
         A::Click(_) | A::ClickAt { .. } | A::RightClick(_) => Some("kliknutí vzít zpátky neumím"),
@@ -193,7 +200,7 @@ pub fn never(action: &Action) -> Option<&'static str> {
         }
         A::Shortcut(_) => Some("změnu v okně vrátíte slovy „vrať to v okně“"),
         A::Drag { .. } => Some("přetažení vzít zpátky neumím"),
-        A::Tab(crate::tools::Tabs::List) => None,
+        A::Tab(crate::tools::Tabs::List) | A::File(_) => None,
         A::Tab(_) | A::TabForClaude(_) => Some("přepnutou záložku vrátit neumím"),
         A::Copy(_) => Some("co bylo ve schránce předtím, nevím"),
         A::Command { .. } | A::Terminal { .. } | A::StopTerminal => {

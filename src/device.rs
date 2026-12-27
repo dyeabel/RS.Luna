@@ -1,6 +1,9 @@
 //! Zásahy do počítače. Trait je tu proto, aby testy nic doopravdy neotevíraly.
 
-use std::sync::{Arc, atomic::AtomicBool};
+use std::{
+    path::Path,
+    sync::{Arc, atomic::AtomicBool},
+};
 
 use anyhow::Result;
 
@@ -10,6 +13,7 @@ use crate::{
     closing::Closed,
     day::Weather,
     dialog::{Dialog, Reply},
+    files::{self, Recycled, Trouble},
     labels::Label,
     numbers::Tag,
     screen::{Element, View},
@@ -121,6 +125,14 @@ pub trait Device: Send + Sync {
     fn focused(&self) -> Result<Element>;
     /// Cesta k dokumentu podle slov v názvu.
     fn find_file(&self, name: &str) -> Result<String>;
+    /// Složky, ve kterých smí Luna se soubory hýbat, a k nim složka z nastavení.
+    fn user_places(&self, extra: &str) -> Vec<files::Place>;
+    fn recycle(
+        &self,
+        places: &[files::Place],
+        file: &Path,
+    ) -> std::result::Result<Recycled, Trouble>;
+    fn restore(&self, gone: &Recycled) -> std::result::Result<(), Trouble>;
     /// Složka nebo dokument, nikdy program.
     fn open_place(&self, target: &str) -> Result<()>;
     /// Uloží soubor do stažených a vrátí jeho cestu.
@@ -577,6 +589,22 @@ mod win {
 
         fn find_file(&self, name: &str) -> Result<String> {
             crate::places::find_file(name)
+        }
+
+        fn user_places(&self, extra: &str) -> Vec<files::Place> {
+            files::user_places(extra)
+        }
+
+        fn recycle(
+            &self,
+            places: &[files::Place],
+            file: &Path,
+        ) -> std::result::Result<Recycled, Trouble> {
+            files::recycle(places, file)
+        }
+
+        fn restore(&self, gone: &Recycled) -> std::result::Result<(), Trouble> {
+            files::restore(gone)
         }
 
         fn save(&self, name: &str, data: &[u8]) -> Result<String> {

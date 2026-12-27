@@ -343,7 +343,8 @@ fn is_mixed(parts: &[String], tools: &Tools) -> bool {
 }
 
 /// Je ve větě něco, co kroky v okně nesmějí ani zkusit? Místo pravého tlačítka, přetažení
-/// a zkratky by klikly levým. Vložení nebo čísla by po změně okna patřily jinému oknu.
+/// a zkratky by klikly levým a soubor by v okně změnily bez otázky. Vložení nebo čísla by po
+/// změně okna patřily jinému oknu.
 async fn is_beyond_steps(parts: &[String], tools: &Arc<Tools>) -> bool {
     let (tools, parts) = (Arc::clone(tools), parts.to_vec());
     let find = move || {
@@ -367,7 +368,7 @@ async fn is_beyond_steps(parts: &[String], tools: &Arc<Tools>) -> bool {
         has(|a| {
             matches!(
                 a,
-                Action::RightClick(_) | Action::Drag { .. } | Action::Keys(_)
+                Action::RightClick(_) | Action::Drag { .. } | Action::Keys(_) | Action::File(_)
             )
         }) || (has(|a| matches!(a, Action::Shortcut(_) | Action::ShowNumbers))
             && (other_window || has(changes_window)))
@@ -586,6 +587,11 @@ pub(super) async fn all_parts(
             }
         }
         actions.push(action);
+    }
+    // Otázka i svolení platí jednomu souboru.
+    let files = actions.iter().filter(|a| matches!(a, Action::File(_)));
+    if files.count() > 1 {
+        return Err(SEVERAL);
     }
     Ok(vec![Event::Local(Local::All(actions))])
 }

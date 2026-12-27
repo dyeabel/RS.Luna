@@ -1,10 +1,14 @@
-use std::sync::{Arc, Mutex, atomic::AtomicBool};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, atomic::AtomicBool},
+};
 
 use serde_json::json;
 
 use super::*;
 use crate::{
     day::Weather,
+    files::{self, Recycled, Trouble, tests::Trial},
     screen::Element,
     settings::Settings,
     undo::Spot,
@@ -32,6 +36,8 @@ pub struct Fake(
     pub Arc<Mutex<usize>>,
     /// Výstupy zvuku, monitory a Bluetooth.
     pub Arc<Mutex<Panel>>,
+    /// Složky uživatele v dočasném adresáři, viz [`give_files`].
+    pub Arc<Mutex<Vec<files::Place>>>,
 );
 
 #[derive(Default)]
@@ -349,7 +355,32 @@ impl Device for Fake {
         self.log(format!("numbers {}", tags.len()))
     }
     fn find_file(&self, name: &str) -> Result<String> {
-        Ok(format!(r"C:\doc\{name}.pdf"))
+        let places = self.10.lock().unwrap().clone();
+        if places.is_empty() {
+            return Ok(format!(r"C:\doc\{name}.pdf"));
+        }
+        let files = files::all(&places)?;
+        let first = files::matching(&files, name).first().copied();
+        let at = first.with_context(|| format!("soubor „{name}“ mezi dokumenty nevidím"))?;
+        Ok(files[at].path.to_string_lossy().into_owned())
+    }
+    fn user_places(&self, _: &str) -> Vec<files::Place> {
+        self.10.lock().unwrap().clone()
+    }
+    fn recycle(
+        &self,
+        places: &[files::Place],
+        file: &Path,
+    ) -> std::result::Result<Recycled, Trouble> {
+        let from = files::check(places, file)?;
+        let bin = places[0].path.with_file_name("kos");
+        std::fs::create_dir_all(&bin)?;
+        let bin = bin.join(from.file_name().unwrap());
+        std::fs::rename(&from, &bin)?;
+        Ok(Recycled { from, bin })
+    }
+    fn restore(&self, gone: &Recycled) -> std::result::Result<(), Trouble> {
+        files::restore(gone)
     }
     fn close_app(&self, name: &str) -> Result<Closed> {
         self.log(format!("close {name}"))?;
@@ -1554,4 +1585,260 @@ fn numbers_need_a_window_with_something_to_pick() {
     // Vracet není co.
     let undone = tools.run(&Action::Undo).unwrap();
     assert!(!undone.contains("nejde"), "{undone}");
+}
+
+/// Dá uživateli stažené soubory a dokumenty v dočasné složce. První soubor je nejnovější
+/// a obsahem každého je, kde ležel na začátku.
+pub fn give_files(fake: &Fake, name: &str, names: &[&str]) -> Trial {
+    let trial = Trial::new(name);
+    for (days, name) in names.iter().enumerate() {
+        trial.file(name, days as u64 + 1);
+    }
+    let places = [("Stažené soubory", "stazene"), ("Dokumenty", "dokumenty")];
+    *fake.10.lock().unwrap() = trial.places(&places);
+    trial
+}
+
+/// Kde soubory jsou teď: „místo < kde byl na začátku“.
+pub fn files_in(trial: &Trial) -> Vec<String> {
+    let mut found = Vec::new();
+    for folder in ["dokumenty", "dokumenty/Účty", "kos", "stazene"] {
+        for entry in std::fs::read_dir(trial.0.join(folder))
+            .into_iter()
+            .flatten()
+        {
+            let path = entry.unwrap().path();
+            if path.is_file() {
+                let name = path.file_name().unwrap().to_string_lossy();
+                let was = std::fs::read_to_string(&path).unwrap();
+                found.push(format!("{folder}/{name} < {was}"));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+fn file_said(text: &str) -> Action {
+    crate::local::files::find(text).expect(text)
+}
+
+/// Najde soubor a posoudí povel jako u věty. Vrátí akci a otázku, bez otázky prázdnou.
+fn judged(tools: &Tools, text: &str) -> (Action, String) {
+    let (mut actions, _) = tools.settle(vec![file_said(text)], Vec::new()).unwrap();
+    let action = actions.remove(0);
+    let (rule, scope) = tools.permitted(&action, false);
+    assert!(!scope.can_last(), "{text}");
+    // „Souhlasím a už se neptej“ na příští otázce nic nezmění.
+    tools.grants.allow(&[scope], true);
+    match rule {
+        Rule::Ask(question) => (action, question),
+        Rule::Allow => (action, String::new()),
+        Rule::Firm(question) => panic!("{question}"),
+    }
+}
+
+const TAKEN: &str = "Soubor s tím jménem už tam je, nic jsem nezměnila.";
+const UNASKED: &str = "Na tenhle soubor jsem se nezeptala, nechala jsem ho být.";
+const BACK: &str = "Soubor je zpátky.";
+
+#[test]
+fn file_change_is_asked_about_done_and_taken_back() {
+    let (tools, fake) = fake_tools("soubor-zmeny");
+    for (at, text, question, after) in [
+        (
+            "dokumenty/Faktura 5.pdf",
+            "přejmenuj fakturu na faktura březen",
+            "Mám přejmenovat Faktura 5.pdf ze složky Dokumenty na faktura březen.pdf?",
+            "dokumenty/faktura březen.pdf",
+        ),
+        // Jiná velikost písmen je pořád tentýž soubor.
+        (
+            "dokumenty/Faktura 5.pdf",
+            "přejmenuj faktura 5 na faktura 5",
+            "Mám přejmenovat Faktura 5.pdf ze složky Dokumenty na faktura 5.pdf?",
+            "dokumenty/faktura 5.pdf",
+        ),
+        (
+            "stazene/Faktura 5.pdf",
+            "přesuň fakturu do dokumentů",
+            "Mám přesunout Faktura 5.pdf ze složky Stažené soubory do složky Dokumenty?",
+            "dokumenty/Faktura 5.pdf",
+        ),
+        (
+            "stazene/Faktura 5.pdf",
+            "přesuň fakturu do složky účty",
+            "Mám přesunout Faktura 5.pdf ze složky Stažené soubory do složky Dokumenty, Účty?",
+            "dokumenty/Účty/Faktura 5.pdf",
+        ),
+        (
+            "stazene/Faktura 5.pdf",
+            "dej fakturu do koše",
+            "Mám dát do koše Faktura 5.pdf ze složky Stažené soubory?",
+            "kos/Faktura 5.pdf",
+        ),
+    ] {
+        let trial = give_files(&fake, "zmeny", &[at]);
+        std::fs::create_dir_all(trial.0.join("dokumenty/Účty")).unwrap();
+        let before = [format!("{at} < {at}")];
+        // Podruhé se ptá stejně, i když zaznělo „už se neptej“.
+        assert_eq!(judged(&tools, text).1, question);
+        let (action, asked) = judged(&tools, text);
+        assert_eq!(asked, question);
+        assert_eq!(files_in(&trial), before, "{text}");
+
+        let (said, _) = told_and_done(&tools, &fake, action.clone());
+        assert!(said.contains("Faktura 5.pdf ze složky "), "{said}");
+        assert_eq!(files_in(&trial), [format!("{after} < {at}")], "{text}");
+        // Jedna otázka platí jednou.
+        assert_eq!(told_and_done(&tools, &fake, action).0, UNASKED);
+
+        assert_eq!(tools.rule(&Action::Undo, false), Rule::Allow);
+        assert_eq!(told_and_done(&tools, &fake, Action::Undo).0, BACK);
+        assert_eq!(files_in(&trial), before, "{text}");
+    }
+}
+
+#[test]
+fn file_that_cannot_change_is_refused_without_asking() {
+    let (tools, fake) = fake_tools("soubor-odmitnuti");
+    let names = [
+        "stazene/Faktura 5.pdf",
+        "dokumenty/Faktura 5.pdf",
+        "stazene/a.pdf",
+    ];
+    let trial = give_files(&fake, "odmitnuti", &names);
+    let before = files_in(&trial);
+    for (text, wanted) in [
+        (
+            "přejmenuj smlouvu na x",
+            "Soubor smlouvu ve vašich složkách nevidím.",
+        ),
+        (
+            "dej smlouvu do koše",
+            "Soubor smlouvu ve vašich složkách nevidím.",
+        ),
+        (
+            "přesuň soubor a do účetnictví",
+            "Složku Účetnictví nevidím.",
+        ),
+        ("přejmenuj soubor a na faktura 5", TAKEN),
+        // Už se tak jmenuje a už tam je.
+        ("přejmenuj soubor a na a", TAKEN),
+        ("přesuň soubor a do složky stažené", TAKEN),
+    ] {
+        let (action, question) = judged(&tools, text);
+        assert_eq!(question, "", "{text}");
+        assert_eq!(told_and_done(&tools, &fake, action).0, wanted, "{text}");
+        assert_eq!(files_in(&trial), before, "{text}");
+    }
+    // Že se složky nedaly projít celé, se nesmí vydávat za „nevidím“.
+    let action = file_said("smaž soubor smlouva");
+    let Action::File(ask) = &action else {
+        panic!("{action:?}");
+    };
+    let slow = Trouble::Slow.to_string();
+    *tools.file_plan.lock().unwrap() = Some((ask.clone(), Err(slow.clone())));
+    assert_eq!(tools.rule(&action, false), Rule::Allow);
+    assert_eq!(told_and_done(&tools, &fake, action).0, slow);
+
+    let undone = told_and_done(&tools, &fake, Action::Undo).0;
+    assert!(undone.contains("není co vracet"), "{undone}");
+    let log = tools.db.search("Nepovedlo", None, 20).unwrap();
+    assert!(!log.is_empty());
+    for entry in log {
+        assert!(!entry.text.contains("stazene"), "{}", entry.text);
+    }
+}
+
+#[test]
+fn unasked_file_is_never_changed() {
+    let (tools, fake) = fake_tools("soubor-bez-otazky");
+    let trial = give_files(&fake, "bez-otazky", &["stazene/a.pdf"]);
+    let find = |text: &str| {
+        let settled = tools.settle(vec![file_said(text)], Vec::new());
+        settled.unwrap().0.remove(0)
+    };
+    let run = |action: &Action| told_and_done(&tools, &fake, action.clone()).0;
+    let here = ["stazene/a.pdf < stazene/a.pdf"];
+
+    // Bez otázky, a po otázce na něco jiného.
+    let recycle = find("smaž soubor a");
+    assert_eq!(run(&recycle), UNASKED);
+    let (asked, question) = judged(&tools, "přejmenuj soubor a na x");
+    assert!(!question.is_empty());
+    assert_eq!(run(&recycle), UNASKED);
+    assert_eq!(run(&asked), UNASKED);
+    assert_eq!(files_in(&trial), here);
+
+    // Obsazené jméno se uvolní, až když se na něj Luna nezeptala.
+    let taken = trial.file("stazene/x.pdf", 3);
+    let (renamed, question) = judged(&tools, "přejmenuj soubor a na x");
+    assert_eq!(question, "");
+    std::fs::remove_file(taken).unwrap();
+    assert_eq!(run(&renamed), TAKEN);
+    assert_eq!(files_in(&trial), here);
+}
+
+#[test]
+fn file_does_not_come_back_over_another() {
+    let (tools, fake) = fake_tools("soubor-zpatky");
+    for text in [
+        "přejmenuj fakturu na x",
+        "přesuň fakturu do dokumentů",
+        "dej fakturu do koše",
+    ] {
+        let trial = give_files(&fake, "zpatky", &["stazene/Faktura 5.pdf"]);
+        let (action, _) = judged(&tools, text);
+        told_and_done(&tools, &fake, action);
+        std::fs::write(trial.0.join("stazene/Faktura 5.pdf"), "nový").unwrap();
+        let after = files_in(&trial);
+        assert_eq!(after.len(), 2, "{text}");
+        assert_eq!(told_and_done(&tools, &fake, Action::Undo).0, TAKEN);
+        assert_eq!(files_in(&trial), after, "{text}");
+    }
+}
+
+#[test]
+fn misheard_document_opens() {
+    let (tools, fake) = fake_tools("soubor-preslech");
+    let open = |name: &str| Action::OpenFile(name.into());
+    let trial = give_files(&fake, "preslech", &["stazene/Faktura 5.pdf"]);
+    let Resolved::Guessed { action, guess } = tools.resolve(&open("vakturu")) else {
+        panic!("{:?}", tools.resolve(&open("vakturu")));
+    };
+    // Pamatuje se název, cesta by po přesunu neplatila.
+    assert_eq!(
+        (guess.kind, &*guess.name),
+        (crate::similar::Kind::File, "Faktura 5.pdf")
+    );
+    assert_eq!(tools.guess_rule(&action), Rule::Allow);
+    let (said, done) = told_and_done(&tools, &fake, action);
+    assert_eq!(said, "Otevírám Faktura 5.pdf.");
+    let path = trial.0.join("stazene/Faktura 5.pdf");
+    let path: std::path::PathBuf = path.components().collect();
+    assert_eq!(done, [format!("place {}", path.display())]);
+    let undone = told_and_done(&tools, &fake, Action::Undo).0;
+    assert!(undone.starts_with("Tohle vrátit nejde"), "{undone}");
+
+    assert_eq!(tools.resolve(&open("smlouvu")), Resolved::Nothing);
+    let missing = tools.run(&open("smlouvu")).unwrap_err();
+    assert_eq!(
+        missing.to_string(),
+        "soubor „smlouvu“ mezi dokumenty nevidím"
+    );
+
+    drop(trial);
+    let names = ["stazene/Faktura 5.pdf", "dokumenty/Faktura 6.pdf"];
+    let _trial = give_files(&fake, "preslech", &names);
+    let Resolved::Which { names, .. } = tools.resolve(&open("vakturu")) else {
+        panic!("dvě podobné");
+    };
+    assert_eq!(names.len(), 2);
+    // Co se najde i dnes, otevře se nejnovější jako dnes.
+    assert_eq!(tools.resolve(&open("fakturu")), Resolved::Same);
+    assert_eq!(
+        told_and_done(&tools, &fake, open("fakturu")).0,
+        "Otevírám Faktura 5.pdf."
+    );
 }

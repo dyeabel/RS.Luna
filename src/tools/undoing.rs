@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::{
+    files,
     habits::Habit,
     projects::Project,
     reminders::Reminder,
@@ -210,6 +211,8 @@ impl Tools {
                 self.device.put_back(&spot)?;
                 "Okno je zpátky, jak bylo.".into()
             }
+            Step::Moved(moved) => self.file_back(files::back(&moved))?,
+            Step::Recycled(gone) => self.file_back(self.device.restore(&gone))?,
             Step::Tasks(change) => {
                 self.tasks.put_back(&change)?;
                 "Úkoly jsou zpátky, jak byly.".into()

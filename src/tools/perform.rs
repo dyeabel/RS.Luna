@@ -100,6 +100,11 @@ impl Tools {
                 self.db.record(who, &format!("Příkaz {command}\n{output}"));
             }
             (_, Ok(text)) => self.db.record(who, text),
+            // Celá cesta do záznamu nepatří.
+            (Action::File(ask), Err(e)) => {
+                self.db
+                    .record(who, &format!("Nepovedlo se, {}: {e:#}", ask.note()));
+            }
             (_, Err(e)) => self
                 .db
                 .record(who, &format!("Nepovedlo se {action:?}: {e:#}")),
@@ -573,6 +578,8 @@ impl Tools {
                 let file = path.rsplit('\\').next().unwrap_or(&path);
                 format!("Otevírám {file}.")
             }
+            Action::File(FileAsk::Open { file }) => self.open_found(file)?,
+            Action::File(ask) => self.change_file(ask)?,
             Action::WebSearch(query) => {
                 self.device.open_url(&places::search_url(query))?;
                 format!("Hledám {}.", query.trim().trim_end_matches('.'))

@@ -182,6 +182,7 @@ const ORDERS: &[&str] = &[
     "vrat",
     "zrus",
     "smaz",
+    "prejmenuj",
     "odskrtni",
     "zaloz",
     "vitvor",
@@ -690,6 +691,14 @@ mod tests {
                 &["maximalizuj okno", "ztlum zvuk"],
             ),
             ("ztlum zvuk a očísluj to", &["ztlum zvuk", "očísluj to"]),
+            (
+                "přejmenuj fakturu na x a ztlum zvuk",
+                &["přejmenuj fakturu na x", "ztlum zvuk"],
+            ),
+            (
+                "ztlum zvuk a přejmenuj fakturu na x",
+                &["ztlum zvuk", "přejmenuj fakturu na x"],
+            ),
             ("ztlum zvuk, očísluj to", &["ztlum zvuk", "očísluj to"]),
             (
                 "obnov stránku a ztlum zvuk",

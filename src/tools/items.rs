@@ -805,6 +805,10 @@ impl Tools {
                 _ => {}
             }
         }
+        // Po „návyk“ se na stejně znějící úkol neptá, když nějaký návyk sedí.
+        if habit_said && hits.iter().any(|i| i.kind == Kind::Habit) {
+            hits.retain(|i| i.kind == Kind::Habit);
+        }
         match &hits[..] {
             [item] if habit_said && item.kind == Kind::Task => {
                 let items = vec![item.clone()];

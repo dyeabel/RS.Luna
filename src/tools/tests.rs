@@ -2501,3 +2501,22 @@ fn later_occurrence_of_a_repeating_event_can_be_removed() {
         );
     }
 }
+
+#[test]
+fn said_habit_wins_over_a_task_of_a_similar_name() {
+    for (i, (habit, task, said)) in [
+        ("číst knihu", "číst smlouvu", "splnil jsem návyk číst"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (tools, _) = fake_tools(&format!("receny-navyk-{i}"));
+        let now = Now::local();
+        tools.tasks.add_at(task, now).unwrap();
+        let ask = crate::habits::Ask::New(habit.into());
+        tools.habits.ask(&ask, now).unwrap();
+        let answer = order(&tools, said);
+        assert!(tools.habits.waiting(now).is_empty(), "{said}: {answer}");
+        assert_eq!(tools.tasks.count(), 1, "{said}: {answer}");
+    }
+}

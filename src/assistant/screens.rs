@@ -80,10 +80,21 @@ pub fn wanted(text: &str) -> Option<Which> {
     Some(at.checked_sub(1).and_then(which).unwrap_or(Which::All))
 }
 
-/// „Pošli to podrobněji.“
+/// „Pošli to podrobněji.“ Nic dalšího, jinak jde o podrobnější odpověď na něco jiného.
 pub fn finer(text: &str) -> bool {
-    guard::has(text, &["podrobnej", "detailnej"]) && guard::has(text, &["posli", "poslete", "ukaz"])
+    const MORE: &[&str] = &["podrobnej", "detailnej"];
+    let words = normalize(text);
+    let has = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
+    let known = |w: &String| {
+        let lists = [SEND, SHOW, PHONE, SMALL];
+        lists.iter().any(|l| l.contains(&w.as_str()))
+            || [MORE, SCREEN, SHOT].iter().any(|parts| starts(w, parts))
+    };
+    words.iter().any(|w| starts(w, MORE)) && (has(SEND) || has(SHOW)) && words.iter().all(known)
 }
+
+/// Komu se snímky posílaly, které obrazovky a kdy.
+pub(super) type Shared = (Line, Which, Instant);
 
 /// Jeden monitor, nebo jeho půlky, s popisky.
 type Pictures = Vec<(String, Arc<Vec<u8>>)>;
@@ -160,12 +171,15 @@ fn capture(tools: &Tools, which: Which, halves: bool) -> (Pictures, Vec<String>)
 
 impl Assistant {
     /// Věta, která chce snímky do telefonu. U počítače se odmítá jen výslovné poslání.
-    pub(super) fn screens_to_phone(&mut self, text: &str) -> bool {
-        let again = self
-            .shared_screens
-            .filter(|(_, at)| finer(text) && at.elapsed() < attached::REMEMBERED)
-            .filter(|_| self.phone.is_some())
-            .map(|(which, _)| (which, true));
+    ///
+    /// `shared`: co šlo minulou větou do telefonu. Po půlkách to chce jen on a hned potom.
+    pub(super) fn screens_to_phone(&mut self, text: &str, shared: Option<Shared>) -> bool {
+        let again = shared
+            .filter(|(line, _, at)| {
+                self.phone.as_ref() == Some(line) && at.elapsed() < attached::REMEMBERED
+            })
+            .filter(|_| finer(text))
+            .map(|(_, which, _)| (which, true));
         let Some((which, halves)) = again.or_else(|| Some((wanted(text)?, false))) else {
             return false;
         };
@@ -194,7 +208,7 @@ impl Assistant {
         if !line.shows_pictures() {
             return self.finish("Tahle verze aplikace obrázky neukáže.");
         }
-        self.shared_screens = Some((which, Instant::now()));
+        self.shared_screens = Some((line.clone(), which, Instant::now()));
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
         self.said.clear();
@@ -279,7 +293,19 @@ mod tests {
         ] {
             assert_eq!(wanted(text), None, "{text}");
         }
-        assert!(finer("pošli to podrobněji"));
-        assert!(!finer("řekni to podrobněji"));
+        for text in [
+            "pošli to podrobněji",
+            "ukaž mi to podrobněji",
+            "Pošli mi obrazovky trochu podrobněji.",
+        ] {
+            assert!(finer(text), "{text}");
+        }
+        for text in [
+            "řekni to podrobněji",
+            "ukaž mi podrobnější předpověď",
+            "pošli mi podrobnější souhrn týdne",
+        ] {
+            assert!(!finer(text), "{text}");
+        }
     }
 }

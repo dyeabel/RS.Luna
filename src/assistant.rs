@@ -230,7 +230,7 @@ pub struct Assistant {
     /// Poslední fotky z telefonu, aby se na ně šlo ptát dál.
     seen: Option<(Attached, Instant)>,
     /// Naposledy vyžádané snímky obrazovek, pro „pošli to podrobněji“.
-    shared_screens: Option<(sight::Which, Instant)>,
+    shared_screens: Option<screens::Shared>,
     /// Telefon, ze kterého přišel poslední povel. Odpověď a otázky patří jen jemu.
     phone: Option<Line>,
     /// Kdy uživatel pustil klávesu a kdy domluvil větu, která se teď předává.
@@ -1098,6 +1098,7 @@ impl Assistant {
         self.tools.grants.end_talk();
         self.said.clear();
         self.seen = None;
+        self.shared_screens = None;
         self.claude_asked = None;
         self.unfinished = None;
         self.choice = None;

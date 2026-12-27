@@ -55,6 +55,8 @@ impl Assistant {
             return self.settle();
         }
         self.tools.next_sentence();
+        // „Pošli to podrobněji“ po jiné větě už snímky nemyslí.
+        let shared = self.shared_screens.take();
         self.tools.db.record("uživatel", text);
         // Souhlas musí zaznít doopravdy, naučený přeslech z něj ani do něj nic neudělá.
         let chosen = self.chosen(text);
@@ -175,7 +177,7 @@ impl Assistant {
         }
         let text = guard::after_no(text).unwrap_or(text);
         if self.picture_to_phone(text)
-            || self.screens_to_phone(text)
+            || self.screens_to_phone(text, shared)
             || self.open_on_phone(text)
             || self.stops_aside(text)
             || self.tells_works(text)

@@ -143,8 +143,11 @@ snímky obrazovky do telefonu**. Potom do telefonu řekněte:
 - „Pošli mi snímky obrazovek“, „pošli mi screenshot“ nebo „ukaž mi, co je na monitorech“: přijde
   každý monitor zvlášť v plném rozlišení, s popiskem a časem.
 - „Pošli mi druhou obrazovku“, „pošli mi levý monitor“: přijde jen ten jeden.
-- Do deseti minut „pošli to podrobněji“: tytéž monitory přijdou po levé a pravé půlce, ať je
-  drobné písmo čitelné.
+- Hned potom „pošli to podrobněji“: tytéž monitory přijdou po levé a pravé půlce, ať je drobné
+  písmo čitelné. Platí to deset minut, jen z téhož telefonu a dokud neřeknete něco jiného.
+
+Věta o snímcích nesmí chtít nic dalšího. „Pošli mi screenshot a ztlum zvuk“ nebo „pošli Petrovi
+screenshot“ snímky do telefonu nepošle.
 
 Po „co se děje na počítači“ se Luna sama zeptá, jestli má poslat i snímky.
 

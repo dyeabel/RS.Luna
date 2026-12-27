@@ -5186,6 +5186,42 @@ async fn locked_screen_sends_nothing() {
 }
 
 #[tokio::test]
+async fn finer_screens_follow_only_their_own_request() {
+    let s = start("snimky-podrobneji");
+    let (line, mut events) = screens_setup(&s);
+    let (other, mut others) = fake_phone("b");
+    other.set_shows_pictures();
+    let finer = || Order::Text("pošli mi to podrobněji".into());
+    let between = [
+        (&other, finer()),
+        (&line, Order::Text("kolik je hodin".into())),
+        (&line, Order::NewTalk),
+    ];
+    for (from, order) in between {
+        s.phone(&line, Order::Text("pošli mi druhou obrazovku".into()));
+        told(&mut events, "obrazek").await;
+        s.wait_for_text("Snímek obrazovky odešel do telefonu").await;
+        let before = monitor_shots(&s).len();
+        let asked = from == &other;
+        s.phone(from, order);
+        // Druhý telefon se ptá sám, po ostatním se ptá ten první znovu.
+        if !asked {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            s.phone(&line, finer());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(monitor_shots(&s).len(), before);
+        while let Ok(message) = others.try_recv() {
+            assert_ne!(message.unwrap()["typ"], "obrazek");
+        }
+        while let Ok(message) = events.try_recv() {
+            assert_ne!(message.unwrap()["typ"], "obrazek");
+        }
+    }
+    s.end().await;
+}
+
+#[tokio::test]
 async fn screenshot_at_the_computer_is_only_saved() {
     let s = start("snimky-u-pocitace");
     let (_line, mut events) = screens_setup(&s);

@@ -2431,6 +2431,8 @@ async fn clicks_and_enter_wait_for_the_window() {
             "přepni na Chrome a napiš sem ahoj a odešli",
             "zavři Spotify a klikni na Další",
             "zavři Spotify a stiskni enter",
+        "klikni pravou na Další",
+        "klikni na Další pravou",
             "obnov stránku a zmáčkni Další",
         ],
     )

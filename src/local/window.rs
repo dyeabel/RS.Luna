@@ -126,10 +126,22 @@ pub fn is_right_button(text: &str) -> bool {
     // „Klikni pravou myší“ ano, „klikni na pravé místo“ ne.
     let button =
         |w: &str| w.starts_with("tlacit") || w.starts_with("klik") || ["mis", "misi"].contains(&w);
+    // „Klikni pravou na Koš“ a „klikni na Koš pravou“ ano, „klikni na pravou šipku“ ne.
+    let clicks = |w: &str| ["klik", "klep"].iter().any(|v| w.starts_with(v));
+    let alone = |at: usize| {
+        let before = at.checked_sub(1).map_or("", |i| &words[i]);
+        let after = words.get(at + 1).map_or("", |w| w);
+        ["pravou", "prave"].contains(&&*words[at])
+            && (clicks(before)
+                || clicks(after)
+                || (["", "na", "sem", "tadi"].contains(&after)
+                    && !["na", "tu", "to", "ten"].contains(&before)))
+    };
     words.iter().any(|w| w == "pravim")
         || words
             .windows(2)
             .any(|w| w[0].starts_with("prav") && button(&w[1]))
+        || (0..words.len()).any(alone)
 }
 
 /// „Klikni pravým“, „klikni pravým tlačítkem na Koš“, „klikni na Koš pravým“,
@@ -295,6 +307,11 @@ mod tests {
             "klikni pravou myší na Další",
             "použij pravé tlačítko na Další",
             "udělej pravý klik na Koš",
+            "klikni pravou na Koš",
+            "Klikni na Koš pravou.",
+            "klepněte pravou tady na Koš",
+            "pravou klepni na Koš",
+            "zmáčkni pravou na Koš",
         ] {
             assert!(is_right_button(text), "{text}");
         }
@@ -303,6 +320,9 @@ mod tests {
             "klikni na pravý panel",
             "klikni na pravé místo",
             "klikni vpravo na tlačítko Další",
+            "klikni na pravou šipku",
+            "zmáčkni pravou šipku",
+            "klikni na tu pravou",
         ] {
             assert!(!is_right_button(text), "{text}");
         }

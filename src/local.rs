@@ -1680,8 +1680,6 @@ const PRESS: [&str; 9] = [
 pub fn click_target(text: &str) -> Option<String> {
     let name = after_verb(text, &PRESS, &CLICK_SKIP)?;
     let hard = [
-        // Levým tlačítkem by se kliklo jinam.
-        "pravim",
         "ctrl",
         "alt",
         "shift",
@@ -1708,6 +1706,10 @@ pub fn click_target(text: &str) -> Option<String> {
             .any(|h| w == *h || (h.len() > 4 && w.starts_with(h)))
     };
     if is_negated(text) || name.is_empty() || count > 6 || name.split(' ').any(is_hard) {
+        return None;
+    }
+    // Levým tlačítkem by se kliklo jinam.
+    if window::is_right_button(text) {
         return None;
     }
     Some(original(text, count, false))
@@ -2268,6 +2270,8 @@ mod tests {
             ("neklikej na nic", None),
             ("klikni na", None),
             ("stiskni ctrl s", None),
+            ("klikni na Koš pravou", None),
+            ("klikni na pravou šipku", Some("pravou šipku")),
         ] {
             assert_eq!(click_target(text).as_deref(), target, "{text}");
         }

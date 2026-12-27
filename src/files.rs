@@ -273,10 +273,14 @@ pub fn target(places: &[Place], said: &str) -> Option<Place> {
     // „Stažené soubory“ a „dokumenty“ jsou jen složka, „dokumenty z práce“ už něco jiného.
     let alone = wanted.iter().filter(|w| !w.starts_with("soubor")).count() == 1;
     let known = places::folder(&wanted.join(" ")).filter(|_| alone);
-    if let Some((title, _)) = known
-        && let Some(place) = places.iter().find(|p| p.title == title)
-    {
-        return Some(place.clone());
+    let place = known.and_then(|(title, _)| places.iter().find(|p| p.title == title));
+    // „Dokumentace“ jako Dokumenty jen začíná, taková podsložka má přednost.
+    let named = known.is_some_and(|(title, _)| {
+        let title = normalize(title);
+        wanted.iter().any(|w| title.iter().any(|t| same_word(t, w)))
+    });
+    if named && place.is_some() {
+        return place.cloned();
     }
     let inside: Vec<(Vec<String>, Place)> = places
         .iter()
@@ -294,7 +298,7 @@ pub fn target(places: &[Place], said: &str) -> Option<Place> {
     let exact = inside.iter().find(|(name, _)| *name == wanted);
     // „Do koše“ nesmí skončit v podsložce, která se jmenuje podobně.
     let hit = exact.or_else(|| {
-        inside.iter().filter(|_| known.is_none()).find(|(name, _)| {
+        inside.iter().filter(|_| !named).find(|(name, _)| {
             name.len() == wanted.len()
                 && name
                     .iter()
@@ -302,7 +306,7 @@ pub fn target(places: &[Place], said: &str) -> Option<Place> {
                     .all(|(a, b)| a == b || same_word(a, b))
         })
     });
-    hit.map(|(_, place)| place.clone())
+    hit.map(|(_, place)| place).or(place).cloned()
 }
 
 /// Skutečná cesta, když leží v některé ze složek. Propojení i `..` se nejdřív rozvinou.
@@ -921,6 +925,43 @@ mod tests {
         // Radši nic než cizí složka „2025“.
         for said in ["do složenek 2025", "do složky", "ve složce", "do složek"] {
             assert_eq!(target(&places, said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn folder_inside_beats_a_similar_known_one() {
+        let trial = Trial::new("podobne");
+        let places = trial.places(&[("Dokumenty", "doc"), ("Obrázky", "pic"), ("Videa", "vid")]);
+        // Bez takové podsložky zůstává složka, kterou začátek slova znamená.
+        for (said, title, folder) in [
+            ("do složky dokumentace", "Dokumenty", "doc"),
+            ("do fotek", "Obrázky", "pic"),
+        ] {
+            let wanted = place(title, trial.0.join(folder));
+            assert_eq!(target(&places, said), Some(wanted), "{said}");
+        }
+        for folder in [
+            "doc/Dokumentace",
+            "doc/Dokument",
+            "doc/Obrazy",
+            "vid/Videokurzy",
+        ] {
+            trial.folder(folder);
+        }
+        for (said, title, folder) in [
+            (
+                "do složky dokumentace",
+                "Dokumenty, Dokumentace",
+                "doc/Dokumentace",
+            ),
+            ("do videokurzů", "Videa, Videokurzy", "vid/Videokurzy"),
+            ("do obrazů", "Dokumenty, Obrazy", "doc/Obrazy"),
+            ("do dokumentů", "Dokumenty", "doc"),
+            ("do obrázků", "Obrázky", "pic"),
+            ("do videí", "Videa", "vid"),
+        ] {
+            let wanted = place(title, trial.0.join(folder.replace('/', r"\")));
+            assert_eq!(target(&places, said), Some(wanted), "{said}");
         }
     }
 

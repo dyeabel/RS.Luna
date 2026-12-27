@@ -2413,6 +2413,26 @@ fn proton_event_is_not_offered_for_removal() {
 }
 
 #[test]
+fn postponed_reminder_is_listed_on_its_day() {
+    use crate::reminders::Moved;
+    let (tools, _) = fake_tools("odlozena-na-dnes");
+    let now = probe_now();
+    let stamp = |at: &str| Now::parse(at).unwrap().stamp();
+    let at = stamp("2026-12-27 20:00");
+    tools
+        .reminders
+        .add(at, "vzít léky", Repeat::Denne, false, now)
+        .unwrap();
+    let id = tools.reminders.only("léky", now).unwrap();
+    let to = Moved::At(stamp("2026-12-27 22:00"));
+    tools.reminders.postpone(&id, to, now).unwrap();
+    let said = tools.read_reminders("připomínky na dnes", now);
+    assert!(said.contains("22:00 vzít léky"), "{said}");
+    let said = tools.read_reminders("připomínky na zítra", now);
+    assert!(said.contains("20:00 vzít léky"), "{said}");
+}
+
+#[test]
 fn whole_name_comes_first() {
     use wording::Kind::{Reminder, Task};
     let tools = stock("cely-nazev");

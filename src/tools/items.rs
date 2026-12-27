@@ -330,11 +330,30 @@ impl Tools {
         });
         let is_alarm = asked.kind == Kind::Alarm;
         let mut all = self.items(asked.kind, now);
-        all.retain(|item| {
+        // Odložený výskyt stojí mimo řadu a má vlastní den i hodinu.
+        let reminders = self.reminders.all();
+        all.retain_mut(|item| {
             let repeat = item.entry.repeats.unwrap_or_default();
             let at = item.entry.at.unwrap_or_default();
             let fits = |day| reminders::falls_on(at, repeat, day);
-            (!asked.repeating || repeat != Repeat::Jednou) && asked.day.is_none_or(fits)
+            let regular = asked.day.is_none_or(fits);
+            let later = asked.day.and_then(|day| {
+                let moved = reminders.iter().find(|r| r.id() == item.id)?;
+                let (at, when) = moved.postponed(now)?;
+                (at.div_euclid(DAY) == day).then_some(when)
+            });
+            let moved = later.is_some();
+            if let Some(when) = later {
+                let said = match is_alarm {
+                    true => when,
+                    false => format!("{when} {}", item.entry.name).trim_end().into(),
+                };
+                item.said = match regular {
+                    true => format!("{}; {said}", item.said),
+                    false => said,
+                };
+            }
+            (!asked.repeating || repeat != Repeat::Jednou) && (regular || moved)
         });
         let shown = &all[..all.len().min(reminders::SPOKEN)];
         self.mention(shown.iter().map(|i| i.id.clone()).collect());

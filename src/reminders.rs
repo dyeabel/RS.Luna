@@ -168,6 +168,16 @@ impl Reminder {
         !self.doma && self.next_at() <= now.stamp()
     }
 
+    /// Kdy zazní odložený výskyt a jak se to řekne.
+    pub(crate) fn postponed(&self, now: Now) -> Option<(i64, String)> {
+        let at = self.later()?;
+        let said = match self.doma {
+            true => homecoming(at, Repeat::Jednou, now),
+            false => when::describe(at, Repeat::Jednou, now),
+        };
+        Some((at, said))
+    }
+
     pub(crate) fn when(&self, now: Now) -> String {
         if self.doma {
             homecoming(self.at(), self.opakovat, now)

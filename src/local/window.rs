@@ -122,7 +122,11 @@ fn function_key(number: &str) -> Option<Pressed> {
 
 /// Mluví věta o pravém tlačítku myši? Kroky v okně umějí jen levé.
 pub fn is_right_button(text: &str) -> bool {
-    let words = command_words(text);
+    let mut words = kept_words(text);
+    // „Právě“ by se bez háčků a čárek pletlo s „pravé“.
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    words.retain(|(w, at)| w != "prave" || !raw[*at].to_lowercase().contains("práv"));
+    let words: Vec<String> = words.into_iter().map(|(w, _)| w).collect();
     // „Klikni pravou myší“ ano, „klikni na pravé místo“ ne.
     let button =
         |w: &str| w.starts_with("tlacit") || w.starts_with("klik") || ["mis", "misi"].contains(&w);
@@ -312,6 +316,7 @@ mod tests {
             "klepněte pravou tady na Koš",
             "pravou klepni na Koš",
             "zmáčkni pravou na Koš",
+            "klikni na Práva pravou",
         ] {
             assert!(is_right_button(text), "{text}");
         }
@@ -323,6 +328,9 @@ mod tests {
             "klikni na pravou šipku",
             "zmáčkni pravou šipku",
             "klikni na tu pravou",
+            "klikni právě na Další",
+            "právě klikni na Další",
+            "klikni na to, co je právě na liště",
         ] {
             assert!(!is_right_button(text), "{text}");
         }

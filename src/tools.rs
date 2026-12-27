@@ -1223,10 +1223,18 @@ impl Tools {
     /// Otázka s počtem u hromadného mazání. `None` u jiné akce a když není co mazat.
     pub fn counted(&self, action: &Action) -> Option<String> {
         let (count, question) = match action {
-            Action::CancelReminders => (
-                self.reminders.all().len(),
-                "Pozor, smažu všechny připomínky, celkem {}. Opravdu?",
-            ),
+            // Budíky patří mezi připomínky, ale uživatel je bere zvlášť.
+            Action::CancelReminders => {
+                let all = self.reminders.all();
+                let alarms = all.iter().filter(|r| r.is_alarm()).count();
+                let what = match (all.len() - alarms, alarms) {
+                    (0, 0) => return None,
+                    (n, 0) => format!("připomínky, celkem {n}"),
+                    (0, m) => format!("budíky, celkem {m}"),
+                    (n, m) => format!("připomínky, celkem {n}, a budíky, celkem {m}"),
+                };
+                return Some(format!("Pozor, smažu všechny {what}. Opravdu?"));
+            }
             Action::CancelRoutines => (
                 self.routines.all().len(),
                 "Pozor, zruším všechny rutiny, celkem {}. Opravdu?",

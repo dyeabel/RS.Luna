@@ -2928,3 +2928,22 @@ fn only_the_named_watch_ends() {
     run("přestaň hlídat Spotify");
     assert!(tools.watches.names().is_empty());
 }
+
+#[test]
+fn alarms_are_counted_apart() {
+    let (tools, _) = fake_tools("budiky-zvlast");
+    let now = Now::local();
+    let add = |text: &str| {
+        let repeat = crate::when::Repeat::Jednou;
+        let at = now.stamp() + 3600;
+        tools.reminders.add(at, text, repeat, false, now).unwrap();
+    };
+    let asked = || tools.counted(&Action::CancelReminders).unwrap();
+    add("budíček");
+    assert_eq!(asked(), "Pozor, smažu všechny budíky, celkem 1. Opravdu?");
+    add("zavolat mámě");
+    assert_eq!(
+        asked(),
+        "Pozor, smažu všechny připomínky, celkem 1, a budíky, celkem 1. Opravdu?"
+    );
+}

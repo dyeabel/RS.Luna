@@ -2815,4 +2815,11 @@ fn postponed_task_moves_its_deadline() {
         })
         .unwrap();
     assert_eq!(tools.tasks.all()[0].termin, Some(was + 7));
+    tools
+        .run(&Action::EditTask {
+            task: "účetní".into(),
+            change: "termín o 2 dní dřív".into(),
+        })
+        .unwrap();
+    assert_eq!(tools.tasks.all()[0].termin, Some(was + 5));
 }

@@ -491,7 +491,8 @@ impl Tasks {
                         .filter(|days| days.abs() <= 36_600) =>
                     {
                         let from = task.termin.unwrap_or(today(now));
-                        task.termin = Some(from + days);
+                        let earlier = words.ends_with(" driv");
+                        task.termin = Some(if earlier { from - days } else { from + days });
                     }
                     _ if said.property(part, now) => {}
                     _ => bail!("nevím, co u úkolu změnit na „{part}“"),

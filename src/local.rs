@@ -4756,4 +4756,46 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn postponing_later_and_earlier() {
+        use crate::reminders::Moved;
+        for (said, by) in [
+            ("posuň připomínku zubař o hodinu později", 3600),
+            ("posuň připomínku zubař o hodinu dál", 3600),
+            ("posuň připomínku zubař o hodinu dřív", -3600),
+            ("posuň připomínku zubař o hodinu dříve", -3600),
+        ] {
+            assert_eq!(
+                postponing(said),
+                Some(Local::Do(Action::MoveReminder {
+                    which: "zubař".into(),
+                    to: Moved::By(by)
+                })),
+                "{said}"
+            );
+        }
+        for (said, change) in [
+            ("posuň úkol účetní o den později", "termín o 1 dní"),
+            ("posuň úkol účetní o den dřív", "termín o 1 dní dřív"),
+        ] {
+            assert_eq!(
+                postponing(said),
+                Some(Local::Do(Action::EditTask {
+                    task: "účetní".into(),
+                    change: change.into()
+                })),
+                "{said}"
+            );
+        }
+        // Úkol hodinu nemá a „o hodinu dřív“ se připomínkou nahradit nedá. Odpověď se
+        // připojí za větu bez té délky.
+        assert_eq!(
+            postponing("posuň úkol účetní o hodinu dřív"),
+            Some(Local::AskWhen {
+                question: "Na kdy to mám odložit?",
+                sentence: "posuň úkol účetní".into()
+            })
+        );
+    }
 }

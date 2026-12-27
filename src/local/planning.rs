@@ -213,6 +213,12 @@ fn destination(w: &Words, from: usize, alarm: bool, now: Now) -> Option<Destinat
     for i in (from..count).rev().filter(|i| w.is(*i, &["o", "za"])) {
         for end in (i + 2..=count.min(i + 5)).rev() {
             if let Some(by) = length_of(&w.raw[i + 1..end], now) {
+                // „O hodinu později“, „o den dřív“
+                let (by, end) = match w.at(end) {
+                    "pozdeji" | "dal" => (by, end + 1),
+                    "driv" | "drive" => (-by, end + 1),
+                    _ => (by, end),
+                };
                 return Some(Destination {
                     name: name(i..end),
                     to: Some(Moved::By(by)),
@@ -305,10 +311,21 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
             }
         }
         // Úkol hodinu nemá, s ní se bude připomínat.
-        (Kind::Task, Some(Moved::By(by))) if by > 0 && by % DAY == 0 => Action::EditTask {
-            task: name,
-            change: format!("termín o {} dní", by / DAY),
-        },
+        (Kind::Task, Some(Moved::By(by))) if by != 0 && by % DAY == 0 => {
+            let earlier = if by < 0 { " dřív" } else { "" };
+            Action::EditTask {
+                task: name,
+                change: format!("termín o {} dní{earlier}", (by / DAY).abs()),
+            }
+        }
+        // Připomínka za hodinu by byla pravý opak toho, co zaznělo.
+        (Kind::Task, Some(Moved::By(by))) if by < 0 => {
+            // Odpověď se připojí za větu bez té délky.
+            return Some(Local::AskWhen {
+                question: "Na kdy to mám odložit?",
+                sentence: format!("{} {name}", tidy(&w.raw[..=at])),
+            });
+        }
         // Na den nebo hodinu událost přesouvá kalendář.
         (Kind::Event, Some(Moved::By(by))) => {
             // „Zítřejší“ před druhem je den; pořadí a jiný přívlastek zůstanou v názvu.

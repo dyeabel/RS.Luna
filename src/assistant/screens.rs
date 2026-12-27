@@ -156,7 +156,7 @@ fn capture(tools: &Tools, which: Which, halves: bool) -> (Pictures, Vec<String>)
 }
 
 impl Assistant {
-    /// Věta, která chce snímky do telefonu. U počítače se odmítá jen výslovné poslání.
+    /// Věta, která chce snímky do telefonu. Kam poslat nejdou, odmítá se jen výslovné poslání.
     ///
     /// `shared`: co šlo minulou větou do telefonu. Po půlkách to chce jen on a hned potom.
     pub(super) fn screens_to_phone(&mut self, text: &str, shared: Option<Shared>) -> bool {
@@ -169,8 +169,10 @@ impl Assistant {
         let Some((which, halves)) = again.or_else(|| Some((wanted(text)?, false))) else {
             return false;
         };
-        // „Ukaž mi, co je na monitorech“ u počítače je dál popis obrazovek.
-        if self.phone.is_none() && !guard::has(text, &["posli", "poslete", "zasli"]) {
+        // „Ukaž mi, co je na monitorech“ je dál popis obrazovek, dokud snímek poslat nejde.
+        let can_go = self.store.get().telefon_snimky
+            && self.phone.as_ref().is_some_and(Line::shows_pictures);
+        if !can_go && !guard::has(text, &["posli", "poslete", "zasli"]) {
             return false;
         }
         self.asked = text.to_string();

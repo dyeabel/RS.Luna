@@ -5128,6 +5128,30 @@ async fn screens_are_refused_when_off() {
 }
 
 #[tokio::test]
+async fn show_me_stays_a_description_until_a_picture_can_go() {
+    let s = start("snimky-popis");
+    two_screens(&s);
+    let ask = || Order::Text("ukaž mi, co je na monitorech".into());
+    // Vypnutá volba.
+    let (line, mut events) = fake_phone("a");
+    line.set_shows_pictures();
+    s.phone(&line, ask());
+    assert_ne!(told(&mut events, "jarvis").await["text"], SCREENS_OFF);
+    let shots = monitor_shots(&s);
+    assert!(!shots.is_empty(), "obrazovky se nepopisovaly");
+    assert!(shots.iter().all(|l| l.contains("everything: false")));
+
+    // Aplikace bez obrázků.
+    let on = |s: &mut crate::settings::Settings| s.telefon_snimky = true;
+    s.tools.db.store().change(on).unwrap();
+    let (old, mut olds) = fake_phone("b");
+    s.phone(&old, ask());
+    let said = told(&mut olds, "jarvis").await;
+    assert_ne!(said["text"], "Tahle verze aplikace obrázky neukáže.");
+    s.end().await;
+}
+
+#[tokio::test]
 async fn overview_offers_the_screens() {
     let s = start("snimky-nabidka");
     let (line, mut events) = screens_setup(&s);

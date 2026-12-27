@@ -149,6 +149,9 @@ snímky obrazovky do telefonu**. Potom do telefonu řekněte:
 Věta o snímcích nesmí chtít nic dalšího. „Pošli mi screenshot a ztlum zvuk“ nebo „pošli Petrovi
 screenshot“ snímky do telefonu nepošle.
 
+Dokud je volba vypnutá nebo aplikace v telefonu obrázky neumí, „ukaž mi, co je na monitorech“
+obrazovky jen popíše jako dřív.
+
 Po „co se děje na počítači“ se Luna sama zeptá, jestli má poslat i snímky.
 
 Na snímku je všechno, co na monitoru je, i hesla a terminál. Snímek dostane jen telefon, který si

@@ -4136,3 +4136,59 @@ async fn file_and_another_command() {
     assert!(s.fake.0.lock().unwrap().is_empty());
     s.end().await;
 }
+
+/// Co pravidlo pro zvuk nezná, nesmí spolknout jako jméno výstupu, ani se to naučit.
+#[tokio::test]
+async fn sound_output_and_another_command() {
+    use crate::windows_settings::{Form, Level, Output};
+    let s = start("zvuk-a-jas");
+    let output = |id: &str, name: &str, form| Output {
+        id: id.into(),
+        name: name.into(),
+        form,
+    };
+    {
+        let mut panel = s.fake.9.lock().unwrap();
+        panel.outputs = vec![
+            output("a", "Reproduktory (Realtek)", Form::Speakers),
+            output("b", "Sluchátka (Arctis)", Form::Headphones),
+        ];
+        panel.output = "a".into();
+        panel.levels = vec![Level {
+            monitor: 0,
+            percent: 70,
+        }];
+    }
+    let done = || std::mem::take(&mut *s.fake.0.lock().unwrap());
+    for text in [
+        "přepni zvuk na sluchátka, jas na 40",
+        "přepni zvuk na sluchátka a jas na 40",
+    ] {
+        s.say(text);
+        s.wait_for_text("Jas je 40 procent").await;
+        assert_eq!(done(), ["output b", "brightness 0=40"], "{text}");
+        s.say("vrať to zpátky");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(done(), ["brightness 0=70", "output a"], "{text}");
+    }
+    for text in [
+        "přepni zvuk na sluchátka v osm",
+        "přepni zvuk na sluchátka jas na 40",
+    ] {
+        // Větu dostane Claude, „ano“ po ní už nic nepotvrzuje.
+        for (said, answer) in [(text, "Nerozumím."), ("ano", "Dobře.")] {
+            s.api.push_message_stream(BetaMessage::mock(answer));
+            s.say(said);
+            s.wait_for_text(answer).await;
+        }
+        assert!(done().is_empty(), "{text}");
+    }
+    for heard in ["sluchátka, jas na 40", "sluchátka v osm"] {
+        let learned = s
+            .tools
+            .learned
+            .name_for(crate::similar::Kind::Output, heard);
+        assert_eq!(learned, None, "{heard}");
+    }
+    s.end().await;
+}

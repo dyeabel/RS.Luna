@@ -245,7 +245,7 @@ pub fn is_form_of(list: &[&str], word: &str) -> bool {
             .is_some_and(|w| has(&format!("{w}i")))
 }
 
-fn is_order(word: &str) -> bool {
+pub fn is_order(word: &str) -> bool {
     is_form_of(ORDERS, word)
 }
 
@@ -266,6 +266,20 @@ fn is_verbless(part: &str) -> bool {
     let words = crate::local::command_words(part);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     matches!(words[..], ["zvuk", "do", ..] | ["jas", "na", ..])
+}
+
+/// Totéž za jiným povelem. „Jas na fotkách“ a „zvuk do prezentace“ patří spíš k názvu úkolu.
+fn is_verbless_next(rest: &str) -> bool {
+    let words = crate::local::command_words(rest);
+    match &words[..] {
+        [jas, na, percent @ ..] if jas == "jas" && na == "na" => {
+            percent.first().is_some_and(|w| w == "sto") || crate::when::number(percent).is_some()
+        }
+        [zvuk, to, name, ..] if zvuk == "zvuk" && to == "do" => {
+            crate::windows_settings::form(name).is_some()
+        }
+        _ => false,
+    }
 }
 
 /// „Zesil a přepni na další“ rozdělí na jednotlivé povely, může jich být i víc, než kolik
@@ -293,7 +307,11 @@ pub fn split(text: &str) -> Option<Vec<String>> {
         let next = at + usize::from(joint) + usize::from(then);
         let pronoun =
             joint && is(next, |w| matches!(w, "ho" | "ji" | "to")) && is(next + 1, is_order);
-        let order = pronoun || is(next, is_order);
+        let order = pronoun
+            || is(next, is_order)
+            || words
+                .get(next..)
+                .is_some_and(|w| is_verbless_next(&w.join(" ")));
         let before = &plain[start..at];
         let begins = match before.iter().any(|w| is_verb(w)) {
             true => order || (joint && (then || is(next, is_verb))),
@@ -812,7 +830,40 @@ mod tests {
             assert_eq!(split(text).unwrap_or_default(), wanted, "{text}");
             assert_eq!(crate::local::settings::find(text), None, "{text}");
         }
-        assert_eq!(split("Zvuk je slabý a zesil ho"), None);
+        // Bez slovesa může být i ten druhý.
+        for (text, wanted) in [
+            (
+                "přepni zvuk na sluchátka, jas na 40",
+                ["přepni zvuk na sluchátka", "jas na 40"],
+            ),
+            (
+                "přepni zvuk na sluchátka a jas na čtyřicet procent",
+                ["přepni zvuk na sluchátka", "jas na čtyřicet procent"],
+            ),
+            (
+                "ztlum zvuk a ještě jas na sto",
+                ["ztlum zvuk", "ještě jas na sto"],
+            ),
+            (
+                "jas na 40, zvuk do sluchátek",
+                ["jas na 40", "zvuk do sluchátek"],
+            ),
+            (
+                "Luno, zvuk do reproduktorů a pak jas na 40",
+                ["Luno, zvuk do reproduktorů", "jas na 40"],
+            ),
+        ] {
+            assert_eq!(split(text).unwrap_or_default(), wanted, "{text}");
+        }
+        for text in [
+            "Zvuk je slabý a zesil ho",
+            "Luno, jas na 40",
+            "přidej úkol vybrat obraz a zvuk do prezentace",
+            "přidej úkol upravit kontrast a jas na fotkách",
+            "najdi na webu monitor, jas na 40 procent",
+        ] {
+            assert_eq!(split(text), None, "{text}");
+        }
     }
 
     /// Uložit při zavírání je odpověď na otázku, ne Ctrl+S v okně, které zbude vepředu.

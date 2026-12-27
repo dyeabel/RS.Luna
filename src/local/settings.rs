@@ -3,8 +3,9 @@
 
 use super::{command_words, said_name};
 use crate::{
-    guard::{self, is_form_of},
-    matcher::is_negated,
+    clock::Now,
+    guard::{self, is_form_of, is_order},
+    matcher::{is_negated, normalize},
     tools::{Action, Brightness},
     when,
     windows_settings::{self, Form},
@@ -86,12 +87,32 @@ fn output(text: &str, words: &[String]) -> Option<Action> {
     if when::number(&name.iter().map(|w| w.to_string()).collect::<Vec<_>>()).is_some() {
         return None;
     }
+    if goes_on(text, name) {
+        return None;
+    }
     let name = said_name(text, &name.join(" "))?;
     Some(Action::Output(match windows_settings::form(&name) {
         Some(Form::Headphones) => "sluchátka".into(),
         Some(Form::Speakers) => "reproduktory".into(),
         _ => name,
     }))
+}
+
+/// Je za jménem výstupu ještě čas nebo další povel? Se jménem by se ztratil a Luna by se ho
+/// jako přeslech naučila.
+fn goes_on(text: &str, name: &[&str]) -> bool {
+    const JOINTS: &[&str] = &[
+        "a", "i", "pak", "potom", "nasledne", "na", "do", "jas", "zvuk",
+    ];
+    let mut said = text
+        .split_whitespace()
+        .skip_while(|w| normalize(w).first().map(String::as_str) != name.first().copied());
+    // Za čárkou nebo tečkou smí být už jen „prosím“.
+    let ended = said.any(|w| w.ends_with([',', ';', '.', '!', '?']));
+    let more = ended && !command_words(&said.collect::<Vec<_>>().join(" ")).is_empty();
+    let timeless = when::details(text, Now::local(), false).rest.len();
+    let timed = timeless < text.split_whitespace().count();
+    more || timed || name.iter().any(|w| JOINTS.contains(w) || is_order(w))
 }
 
 #[cfg(test)]
@@ -119,6 +140,16 @@ mod tests {
             ),
             ("zvuk do reproduktorů", output("reproduktory")),
             ("přepni zvuk na Arctis", output("Arctis")),
+            ("teď hned přepni zvuk na sluchátka", output("sluchátka")),
+            ("přepni zvuk na Arctis Nova 7", output("Arctis Nova 7")),
+            (
+                "Přepni zvuk, prosím, na sluchátka, prosím tě.",
+                output("sluchátka"),
+            ),
+            (
+                "přepni zvuk na reproduktory v obýváku",
+                output("reproduktory v obýváku"),
+            ),
             ("jas na 40 procent", set(40)),
             ("nastav jas na čtyřicet", set(40)),
             ("Nastavte jas obrazovky na 40 %.", set(40)),
@@ -153,6 +184,16 @@ mod tests {
             "přepni zvuk na 40 procent",
             "přepni zvuk",
             "zvuk do",
+            "přepni zvuk na sluchátka v osm",
+            "zvuk do sluchátek večer",
+            "přepni zvuk na sluchátka 7:30",
+            "přepni zvuk na sluchátka zítra",
+            "přepni zvuk na sluchátka, jas na 40",
+            "přepni zvuk na sluchátka, jas na maximum",
+            "přepni zvuk na sluchátka jas na 40",
+            "přepni zvuk na sluchátka. Hudbu potichu.",
+            "přepni zvuk na sluchátka a světlo",
+            "přepni zvuk na sluchátka zesil hudbu",
             "jas",
             "zesvětli obrázek",
         ] {

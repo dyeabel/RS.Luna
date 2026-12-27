@@ -1015,6 +1015,9 @@ pub(super) async fn on_picture(
         let note = format!("({note})");
         Ok(vec![Event::Local(Local::Private { said, note })])
     };
+    if let Some(sight::Source::Monitors(which)) = source {
+        return on_monitors(router, tools, asked, which, events).await;
+    }
     let device = Arc::clone(tools);
     let is_file = matches!(source, Some(sight::Source::File(_)));
     let (picture, page) = match tokio::task::spawn_blocking(move || match source {
@@ -1054,6 +1057,96 @@ pub(super) async fn on_picture(
         ),
         None => Err("místní model to z obrázku nepoznal"),
     }
+}
+
+/// „Co je na druhé obrazovce?“ Každý monitor popíše místní model zvlášť.
+async fn on_monitors(
+    router: &Router,
+    tools: &Arc<Tools>,
+    asked: &str,
+    which: sight::Which,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<Vec<Event>, &'static str> {
+    // Pátý a další monitor se vynechá.
+    const MOST: usize = 4;
+    let answer = |said: String, note: &str| {
+        let note = format!("({note})");
+        Ok(vec![Event::Local(Local::Private { said, note })])
+    };
+    let device = Arc::clone(tools);
+    // Snímky vzniknou všechny hned, model s každým stráví chvíli.
+    let taken = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let mut monitors = device.monitors()?;
+        let more = monitors.len() > MOST && which == sight::Which::All;
+        monitors.truncate(MOST);
+        let picked = match which.pick(&monitors) {
+            Ok(picked) => picked,
+            Err(e) => return Ok(Err(e.to_string())),
+        };
+        let places = sight::places(&monitors);
+        let views: Vec<_> = picked
+            .into_iter()
+            .map(|i| {
+                let view = (!monitors[i].empty).then(|| device.monitor_view(&monitors[i]));
+                (places[i], view)
+            })
+            .collect();
+        Ok(Ok((views, more)))
+    });
+    let (views, more) = match taken.await {
+        Ok(Ok(Ok(taken))) => taken,
+        Ok(Ok(Err(said))) => return answer(said, "takovou obrazovku nemáte"),
+        Ok(Err(e)) => return answer(format!("Nejde to: {e:#}."), "obrázek se nepodařilo získat"),
+        Err(_) => return Err("obrázek se nepodařilo získat"),
+    };
+    let _ = events.send(Event::Long(Chore::Text, "Prohlížím si to".into()));
+    let question = sight::question(asked);
+    let (mut said, mut asked_model, mut seen) = (Vec::new(), false, false);
+    for (place, view) in views {
+        // „levá“ → „Na levé obrazovce“, „Levou obrazovku“; horní, dolní a prostřední se nemění.
+        let (on, this) = match place {
+            "" => ("Na obrazovce".into(), "Obrazovku".into()),
+            "levá" => ("Na levé obrazovce".into(), "Levou obrazovku".into()),
+            "pravá" => ("Na pravé obrazovce".into(), "Pravou obrazovku".into()),
+            other => {
+                let mut name = other.to_string();
+                let on = format!("Na {name} obrazovce");
+                if let Some(first) = name.chars().next() {
+                    name.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
+                }
+                (on, format!("{name} obrazovku"))
+            }
+        };
+        said.push(match view {
+            None => format!("{on} je jen plocha."),
+            Some(Err(e)) => {
+                crate::problem!("snímek monitoru: {e:#}");
+                format!("{this} teď vyfotit nejde.")
+            }
+            Some(Ok((pictures, page))) => {
+                asked_model = true;
+                let pictures: Vec<_> = pictures.iter().map(sight::Picture::url).collect();
+                match router.see(&pictures, &page, &question).await {
+                    Some(answer) => {
+                        seen = true;
+                        match place {
+                            "" => answer,
+                            _ => format!("{on}: {answer}"),
+                        }
+                    }
+                    None => format!("{on} nepoznám, co je."),
+                }
+            }
+        });
+    }
+    // Nepoznal nic: jako u jednoho snímku rozhodne ten, kdo se ptal.
+    if asked_model && !seen {
+        return Err("místní model to z obrázku nepoznal");
+    }
+    if more {
+        said.push("Víc než čtyři obrazovky nepopisuji.".into());
+    }
+    answer(said.join("\n"), "řekla jsem, co je vidět na obrazovkách")
 }
 
 /// „Přelož text ve schránce do angličtiny“, „přepiš to slušněji“. Co je označené v poli, do
@@ -1267,6 +1360,99 @@ mod tests {
     use super::*;
     use crate::{habits, projects, tools::Volume, tools::tests::fake_tools, tracking};
     use std::{collections::HashSet, path::Path};
+
+    #[tokio::test]
+    async fn each_monitor_is_described_alone() {
+        use crate::{
+            router::tests::fake_model_with,
+            sight::{Area, Monitor},
+        };
+        let (tools, fake) = fake_tools("monitory");
+        let tools = Arc::new(tools);
+        let store = tools.db.store();
+        store
+            .change(|s| s.mistni_model_obraz = "obraz.gguf".into())
+            .unwrap();
+        let monitor = |left: i32, front| Monitor {
+            area: Area {
+                left,
+                top: 0,
+                right: left + 1920,
+                bottom: 1080,
+            },
+            front,
+            empty: false,
+        };
+        fake.9.lock().unwrap().monitors = vec![monitor(0, true), monitor(-1920, false)];
+        let answers = vec![
+            "Dopis.",
+            "Graf.",
+            "Jen dopis.",
+            "Film.",
+            "Chyba v kódu.",
+            "Tabulka.",
+        ];
+        let router = Router::connected(store, fake_model_with(answers));
+        let (events, _kept) = mpsc::unbounded_channel();
+        let ask = async |asked: &str| {
+            let source = crate::sight::wanted(asked);
+            let done = on_picture(&router, &tools, asked, source, &events).await;
+            // Všechno zůstává soukromé nebo je to jen věta, ke Claudovi nejde nic.
+            match done.as_deref() {
+                Ok([Event::Local(Local::Private { said, .. })]) => said.clone(),
+                _ => panic!("{asked}: místo soukromé odpovědi přišlo něco jiného"),
+            }
+        };
+        let shots = || {
+            let mut log = fake.0.lock().unwrap();
+            let shots: Vec<String> = log.drain(..).filter(|l| l.starts_with("shot")).collect();
+            shots
+        };
+        let said = ask("co je na obou monitorech").await;
+        assert_eq!(said, "Na pravé obrazovce: Dopis.\nNa levé obrazovce: Graf.");
+        let taken = shots();
+        assert_eq!(taken.len(), 2, "{taken:?}");
+        assert!(taken[0].contains("left: 0,"), "{taken:?}");
+
+        fake.9.lock().unwrap().monitors[1].empty = true;
+        let said = ask("co se děje na obrazovkách").await;
+        assert_eq!(
+            said,
+            "Na pravé obrazovce: Jen dopis.\nNa levé obrazovce je jen plocha."
+        );
+        assert_eq!(shots().len(), 1);
+
+        fake.9.lock().unwrap().monitors[1].empty = false;
+        fake.9.lock().unwrap().hidden = vec![-1920];
+        let said = ask("co se děje na obrazovkách").await;
+        assert_eq!(
+            said,
+            "Na pravé obrazovce: Film.\nLevou obrazovku teď vyfotit nejde."
+        );
+        shots();
+
+        // Terminál v popředí se nefotí, model dostane jen začerněný text.
+        fake.9.lock().unwrap().hidden.clear();
+        fake.1.lock().unwrap().app = "windowsterminal".into();
+        let said = ask("co mám na pravém monitoru").await;
+        assert_eq!(said, "Na pravé obrazovce: Chyba v kódu.");
+        assert_eq!(shots(), Vec::<String>::new());
+        fake.1.lock().unwrap().app.clear();
+
+        let said = ask("co je na třetí obrazovce").await;
+        assert_eq!(said, "Třetí obrazovku nemáte, připojené jsou 2.");
+
+        // Pátý monitor se nefotí a řekne se to.
+        let five = (0..5).map(|i| monitor(i * 1920, i == 0));
+        let five = five.map(|m| Monitor { empty: true, ..m });
+        fake.9.lock().unwrap().monitors = five.collect();
+        let said = ask("co je na všech obrazovkách").await;
+        assert_eq!(said.matches("je jen plocha").count(), 4);
+        assert!(
+            said.ends_with("\nVíc než čtyři obrazovky nepopisuji."),
+            "{said}"
+        );
+    }
 
     /// Co s větou udělají pevná pravidla: povel, víc povelů spojených „ + “, nebo „-“.
     pub(crate) async fn rules_say(text: &str, tools: &Arc<Tools>) -> String {

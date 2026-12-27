@@ -14,6 +14,7 @@ use crate::{
     },
     screen::Element,
     settings::Settings,
+    sight::Monitor,
     undo::Spot,
     watch::Download,
     when::Repeat,
@@ -56,6 +57,9 @@ pub struct Panel {
     pub stuck: bool,
     /// Windows přepnutí Bluetooth odmítnou.
     pub refused: bool,
+    pub monitors: Vec<Monitor>,
+    /// Levé okraje monitorů, které se nenechají vyfotit.
+    pub hidden: Vec<i32>,
 }
 
 impl Fake {
@@ -295,6 +299,12 @@ impl Device for Fake {
     }
     fn shot(&self, frame: Frame) -> Result<Shot> {
         self.log(format!("shot {frame:?}"))?;
+        if let Frame::Monitor { area, .. } = frame {
+            anyhow::ensure!(
+                !self.9.lock().unwrap().hidden.contains(&area.left),
+                "snímek nejde"
+            );
+        }
         Ok(Shot {
             picture: self.picture(None)?,
             window: 1,
@@ -302,6 +312,9 @@ impl Device for Fake {
             origin: (100, 50),
             scale: 2.0,
         })
+    }
+    fn monitors(&self) -> Result<Vec<Monitor>> {
+        Ok(self.9.lock().unwrap().monitors.clone())
     }
     fn picture(&self, _: Option<&str>) -> Result<Picture> {
         // Každé kliknutí přidá na snímek čtverec, dokud okno nezamrzne.

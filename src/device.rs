@@ -17,7 +17,7 @@ use crate::{
     labels::Label,
     numbers::Tag,
     screen::{Element, View},
-    sight::{Frame, Picture, Shot},
+    sight::{Frame, Monitor, Picture, Shot},
     terminal,
     tools::{Chord, MediaKey, PageKey, Place, Power, Screen, Tabs, Volume},
     undo::Spot,
@@ -104,6 +104,8 @@ pub trait Device: Send + Sync {
     fn click(&self, view: &View, index: usize) -> Result<()>;
     fn write(&self, field: Option<(&View, usize)>, text: &str) -> Result<()>;
     fn shot(&self, frame: Frame) -> Result<Shot>;
+    /// Připojené monitory, první ten s oknem v popředí.
+    fn monitors(&self) -> Result<Vec<Monitor>>;
     /// Nápisy na snímku.
     fn read(&self, picture: &Picture) -> Result<Vec<Label>>;
     /// Obrázek ze schránky nebo ze souboru.
@@ -523,6 +525,9 @@ mod win {
 
         fn shot(&self, frame: Frame) -> Result<Shot> {
             crate::sight::shot(frame)
+        }
+        fn monitors(&self) -> Result<Vec<Monitor>> {
+            crate::sight::monitors()
         }
 
         fn read(&self, picture: &Picture) -> Result<Vec<Label>> {

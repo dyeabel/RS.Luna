@@ -94,6 +94,32 @@ impl Tools {
         })
     }
 
+    /// Připojené monitory. Luna se předtím uklidí, ať je vidět, co je pod ní.
+    pub fn monitors(&self) -> Result<Vec<Monitor>> {
+        self.device.step_aside()?;
+        self.device.monitors()
+    }
+
+    /// Co z jednoho monitoru dostane místní model: snímek, u terminálu v popředí jen text.
+    pub fn monitor_view(&self, monitor: &Monitor) -> Result<(Vec<Picture>, String)> {
+        if monitor.front && terminal::is_terminal(&self.device.front_app()?) {
+            return Ok((Vec::new(), self.terminal_text()?));
+        }
+        let area = monitor.area;
+        // Na širokém monitoru by po zmenšení drobné písmo zaniklo, jde proto po půlkách.
+        let sharp = area.right - area.left > 2 * (area.bottom - area.top);
+        let shot = self.device.shot(Frame::Monitor { area, sharp })?;
+        let pictures = if sharp {
+            let halves = shot.halves().into_iter();
+            halves
+                .map(|half| Ok(crate::sight::smaller(&half.picture, LONGEST)?.0))
+                .collect::<Result<_>>()?
+        } else {
+            vec![shot.picture]
+        };
+        Ok((pictures, String::new()))
+    }
+
     /// Obrázek, na který se uživatel ptá, a text okna, pokud ho jde přečíst.
     pub fn picture(&self, source: &Source) -> Result<(Option<Picture>, String)> {
         if *source == Source::Window {
@@ -116,6 +142,7 @@ impl Tools {
                 let shot = self.device.shot(frame)?;
                 (shot.picture, page)
             }
+            Source::Monitors(_) => bail!("monitory se popisují po jednom"),
             Source::Clipboard => (self.device.picture(None)?, String::new()),
             Source::File(name) => {
                 let path = self.device.find_file(name)?;

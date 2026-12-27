@@ -59,7 +59,7 @@ use crate::{
     screen::{self, Found, Kind, View},
     settings::Style,
     shell,
-    sight::{Frame, Inside, Picture, Shot, Source},
+    sight::{Frame, Inside, LONGEST, Monitor, Picture, Shot, Source},
     stopwatch::Stopwatch,
     tasks::Tasks,
     terminal,

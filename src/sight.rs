@@ -4,7 +4,7 @@
 //! Snímek popisuje místní model a zůstává v paměti počítače, na disk se neukládá. Claude ho
 //! dostane jen se svolením uživatele.
 
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use tiny_skia::{ColorU8, Pixmap};
 
 use crate::{guard, matcher::normalize};
@@ -29,6 +29,114 @@ pub enum Source {
     Clipboard,
     /// Obrázek na disku podle slov v názvu.
     File(String),
+    /// Jednotlivé monitory, každý zvlášť.
+    Monitors(Which),
+}
+
+/// Obdélník na ploše, v bodech obrazovky.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Area {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Monitor {
+    pub area: Area,
+    /// Je na něm okno v popředí.
+    pub front: bool,
+    /// Neleží na něm žádné okno.
+    pub empty: bool,
+}
+
+/// Na který monitor se uživatel ptá.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Which {
+    All,
+    Front,
+    /// Všechny kromě toho s oknem v popředí.
+    Other,
+    /// Od jedné, první je ten s oknem v popředí.
+    Number(usize),
+    /// Jméno podle polohy z [`places`].
+    Side(&'static str),
+}
+
+/// Jména monitorů podle polohy, ve stejném pořadí. Jediný monitor jméno nemá.
+pub fn places(monitors: &[Monitor]) -> Vec<&'static str> {
+    let count = monitors.len();
+    if count < 2 {
+        return vec![""; count];
+    }
+    // Dvojnásobek středu, ať se nedělí.
+    let x = |m: &Monitor| m.area.left + m.area.right;
+    let y = |m: &Monitor| m.area.top + m.area.bottom;
+    let spread = |at: &dyn Fn(&Monitor) -> i32| {
+        let all = monitors.iter().map(at);
+        all.clone().max().unwrap_or(0) - all.min().unwrap_or(0)
+    };
+    let beside = spread(&x) >= spread(&y);
+    let mut order: Vec<usize> = (0..count).collect();
+    order.sort_by_key(|&i| {
+        let m = &monitors[i];
+        if beside { (x(m), y(m)) } else { (y(m), x(m)) }
+    });
+    let (first, last) = if beside {
+        ("levá", "pravá")
+    } else {
+        ("horní", "dolní")
+    };
+    // shortcut: jedna řada nebo sloupec, u monitorů do „L“ nebo mřížky to chce jména po dvojicích.
+    let mut names = vec!["prostřední"; count];
+    names[order[0]] = first;
+    names[order[count - 1]] = last;
+    names
+}
+
+impl Which {
+    /// Čísla vybraných monitorů. Chyba je věta pro uživatele.
+    pub fn pick(&self, monitors: &[Monitor]) -> Result<Vec<usize>> {
+        let count = monitors.len();
+        let places = places(monitors);
+        let found: Vec<usize> = (0..count)
+            .filter(|&i| match *self {
+                Which::All => true,
+                Which::Front => monitors[i].front,
+                Which::Other => !monitors[i].front,
+                Which::Number(n) => i + 1 == n,
+                Which::Side(side) => places[i] == side,
+            })
+            .collect();
+        if !found.is_empty() {
+            return Ok(found);
+        }
+        if count == 1 {
+            bail!("Máte jen jednu obrazovku.");
+        }
+        match *self {
+            Which::Number(n) => {
+                let nth = match n {
+                    3 => "Třetí",
+                    4 => "Čtvrtou",
+                    _ => "Takovou",
+                };
+                bail!("{nth} obrazovku nemáte, připojené jsou {count}.")
+            }
+            Which::Side(side) => {
+                let side = match side {
+                    "levá" => "Levou",
+                    "pravá" => "Pravou",
+                    "horní" => "Horní",
+                    "dolní" => "Dolní",
+                    _ => "Prostřední",
+                };
+                bail!("{side} obrazovku nemáte.")
+            }
+            _ => bail!("Takovou obrazovku nemáte."),
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -62,6 +170,34 @@ pub struct Shot {
 }
 
 impl Shot {
+    /// Levá a pravá půlka, ať model u širokého monitoru nepřijde o drobné písmo.
+    pub fn halves(self) -> [Shot; 2] {
+        let cut = |map: &Pixmap, left: u32, width: u32| {
+            let area = tiny_skia::IntRect::from_xywh(left as i32, 0, width, self.picture.height)?;
+            let png = map.clone_rect(area)?.encode_png().ok()?;
+            let picture = Picture {
+                png,
+                width,
+                height: self.picture.height,
+            };
+            let x = self.origin.0 + (f64::from(left) * self.scale) as i32;
+            Some(Shot {
+                picture,
+                window: self.window,
+                app: self.app.clone(),
+                origin: (x, self.origin.1),
+                scale: self.scale,
+            })
+        };
+        let middle = self.picture.width / 2;
+        let halves = Pixmap::decode_png(&self.picture.png).ok().and_then(|map| {
+            let right = cut(&map, middle, self.picture.width - middle)?;
+            Some([cut(&map, 0, middle)?, right])
+        });
+        // Vlastní PNG se rozpadnout nemá, v nejhorším dostane model dvakrát celek.
+        halves.unwrap_or_else(|| [self.clone(), self])
+    }
+
     /// Místo na obrazovce podle bodu v obrázku.
     pub fn place(&self, x: u32, y: u32) -> Result<(i32, i32)> {
         ensure!(
@@ -96,6 +232,11 @@ pub enum Frame {
     Sharp,
     /// Jen to, co smí vidět Claude: z prohlížeče stránka a nikdy jiné okno přes ni.
     ForClaude,
+    /// Jeden celý monitor, `sharp` bez zmenšení.
+    Monitor {
+        area: Area,
+        sharp: bool,
+    },
 }
 
 /// Zmenší obrázek průměrem okolních bodů a uloží ho jako PNG. Vstup je RGBA.
@@ -346,6 +487,9 @@ pub fn wanted(text: &str) -> Option<Source> {
     if words.len() > 25 || guard::has(text, &acts) || crate::drawing::wanted(text).is_some() {
         return None;
     }
+    if let Some(which) = which_monitor(&words) {
+        return Some(Source::Monitors(which));
+    }
     // „Co je na obrázku“, „popiš tu fotku ze schránky“, „co je na fotce dovolená“
     const PICTURE: &[&str] = &[
         "obraz",
@@ -447,6 +591,43 @@ pub fn wanted(text: &str) -> Option<Source> {
     (!steps && (looks || here || has(&whole))).then_some(Source::Window)
 }
 
+/// „Co je na druhé obrazovce“, „popiš levý monitor“, „co je na obou monitorech“.
+fn which_monitor(words: &[String]) -> Option<Which> {
+    let starts = |w: &String, parts: &[&str]| parts.iter().any(|p| w.starts_with(p));
+    let looks = words
+        .iter()
+        .any(|w| starts(w, &["popis", "podivej", "mrkni", "koukni"]));
+    let asks = looks
+        || words
+            .iter()
+            .any(|w| w == "co" || starts(w, &["vidis", "kter"]));
+    if !asks || !(looks || words.iter().any(|w| w == "na")) {
+        return None;
+    }
+    let at = words
+        .iter()
+        .position(|w| starts(w, &["obrazovk", "obrazovce", "monitor", "displej"]))?;
+    let before = at.checked_sub(1).map_or("", |i| words[i].as_str());
+    let is = |parts: &[&str]| parts.iter().any(|p| before.starts_with(p));
+    let which = match () {
+        () if is(&["obou", "obe", "vsech"]) => Which::All,
+        () if is(&["ostatn", "jin"]) => Which::Other,
+        () if is(&["tomhle", "tomto", "tenhle", "tuhle"]) => Which::Front,
+        () if is(&["prvn"]) => Which::Number(1),
+        () if is(&["druh"]) => Which::Number(2),
+        () if is(&["treti"]) => Which::Number(3),
+        () if is(&["ctvrt"]) => Which::Number(4),
+        () if is(&["lev"]) => Which::Side("levá"),
+        () if is(&["prav"]) => Which::Side("pravá"),
+        () if is(&["horn"]) => Which::Side("horní"),
+        () if is(&["doln"]) => Which::Side("dolní"),
+        () if is(&["prostredn"]) => Which::Side("prostřední"),
+        () if starts(&words[at], &["obrazovkach", "monitorech", "displejich"]) => Which::All,
+        () => return None,
+    };
+    Some(which)
+}
+
 /// Co se má z obrázku zjistit, když věta sama žádná otázka není.
 pub fn question(text: &str) -> String {
     let words = normalize(text);
@@ -468,7 +649,7 @@ pub fn question(text: &str) -> String {
 }
 
 #[cfg(windows)]
-pub use win::{area_of, clipboard, decode, shot};
+pub use win::{area_of, clipboard, decode, monitors, shot};
 
 #[cfg(windows)]
 mod win {
@@ -484,14 +665,15 @@ mod win {
         Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
     };
     use windows_sys::Win32::{
-        Foundation::RECT,
+        Foundation::{LPARAM, RECT},
         Graphics::{
             Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
             Gdi::{
                 BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleBitmap,
-                CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits,
-                GetMonitorInfoW, GetObjectW, HBITMAP, MONITOR_DEFAULTTONEAREST, MONITORINFO,
-                MonitorFromWindow, ReleaseDC, SRCCOPY, SelectObject,
+                CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors,
+                GetDC, GetDIBits, GetMonitorInfoW, GetObjectW, HBITMAP, HDC, HMONITOR,
+                MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ReleaseDC, SRCCOPY,
+                SelectObject,
             },
         },
         System::DataExchange::GetClipboardData,
@@ -504,7 +686,7 @@ mod win {
         },
     };
 
-    use super::{FINE, Frame, LONGEST, Picture, Shot, encode, encode_to};
+    use super::{Area, FINE, Frame, LONGEST, Monitor, Picture, Shot, encode, encode_to};
 
     const CF_BITMAP: u32 = 2;
 
@@ -513,6 +695,16 @@ mod win {
         let (window, app) = crate::uia::front()?;
         if frame == Frame::Screen {
             return shoot(monitor_of(window)?, window, app, LONGEST);
+        }
+        if let Frame::Monitor { area, sharp } = frame {
+            ensure!(!shows_private(area), "na obrazovce je soukromé okno");
+            let area = RECT {
+                left: area.left,
+                top: area.top,
+                right: area.right,
+                bottom: area.bottom,
+            };
+            return shoot(area, window, app, if sharp { u32::MAX } else { LONGEST });
         }
         let claude = frame == Frame::ForClaude;
         crate::screen::check_app(&app, claude)?;
@@ -539,17 +731,100 @@ mod win {
 
     /// Obrazovka, na které okno je.
     fn monitor_of(window: isize) -> Result<RECT> {
+        // SAFETY: neplatné okno dostane nejbližší monitor.
+        bounds(unsafe { MonitorFromWindow(window as _, MONITOR_DEFAULTTONEAREST) })
+    }
+
+    fn bounds(monitor: HMONITOR) -> Result<RECT> {
         // SAFETY: struktura je obyčejná data s vyplněnou velikostí.
         unsafe {
             let mut info: MONITORINFO = std::mem::zeroed();
             info.cbSize = size_of::<MONITORINFO>() as u32;
-            let monitor = MonitorFromWindow(window as _, MONITOR_DEFAULTTONEAREST);
             ensure!(
                 GetMonitorInfoW(monitor, &mut info) != 0,
                 "obrazovku nevidím"
             );
             Ok(info.rcMonitor)
         }
+    }
+
+    /// Připojené monitory, první ten s oknem v popředí, ostatní zleva a shora.
+    pub fn monitors() -> Result<Vec<Monitor>> {
+        unsafe extern "system" fn add(
+            monitor: HMONITOR,
+            _: HDC,
+            _: *mut RECT,
+            list: LPARAM,
+        ) -> i32 {
+            // SAFETY: `list` je ukazatel na vektor z volání níže, které na konec výčtu čeká.
+            unsafe { (*(list as *mut Vec<HMONITOR>)).push(monitor) };
+            1
+        }
+        aware();
+        let front = crate::uia::front().map_or(0, |(window, _)| window);
+        let mut handles: Vec<HMONITOR> = Vec::new();
+        // SAFETY: vektor žije po celou dobu výčtu, ten běží na tomto vlákně.
+        unsafe {
+            let list = (&raw mut handles) as LPARAM;
+            EnumDisplayMonitors(null_mut(), std::ptr::null(), Some(add), list);
+        }
+        ensure!(!handles.is_empty(), "žádnou obrazovku nevidím");
+        // SAFETY: neplatné okno dostane nejbližší monitor.
+        let at_front = unsafe { MonitorFromWindow(front as _, MONITOR_DEFAULTTONEAREST) };
+        let windows = windows_shown();
+        let mut monitors = Vec::new();
+        for handle in handles {
+            let area = bounds(handle)?;
+            let area = Area {
+                left: area.left,
+                top: area.top,
+                right: area.right,
+                bottom: area.bottom,
+            };
+            monitors.push(Monitor {
+                area,
+                front: handle == at_front,
+                empty: !windows.iter().any(|(_, _, on)| overlap(area, on).is_some()),
+            });
+        }
+        monitors.sort_by_key(|m| (!m.front, m.area.left, m.area.top));
+        Ok(monitors)
+    }
+
+    /// Okna na ploše s programem a místem, minimalizovaná ne.
+    fn windows_shown() -> Vec<(isize, String, RECT)> {
+        crate::closing::on_taskbar()
+            .into_iter()
+            .filter(|w| !w.minimized)
+            .filter_map(|w| Some((w.window, w.app, area_of(w.window).ok()?)))
+            .collect()
+    }
+
+    fn overlap(area: Area, window: &RECT) -> Option<Area> {
+        let part = Area {
+            left: area.left.max(window.left),
+            top: area.top.max(window.top),
+            right: area.right.min(window.right),
+            bottom: area.bottom.min(window.bottom),
+        };
+        (part.left < part.right && part.top < part.bottom).then_some(part)
+    }
+
+    /// Je na monitoru vidět terminál nebo správce hesel? Ty se nefotí.
+    fn shows_private(area: Area) -> bool {
+        windows_shown().iter().any(|(window, app, at)| {
+            let private =
+                crate::terminal::is_terminal(app) || crate::screen::check_app(app, false).is_err();
+            let Some(part) = overlap(area, at).filter(|_| private) else {
+                return false;
+            };
+            // Okno celé schované za jiným na snímku není.
+            (part.top + 12..part.bottom).step_by(32).any(|y| {
+                (part.left + 12..part.right)
+                    .step_by(32)
+                    .any(|x| crate::uia::belongs(*window, (x, y)))
+            })
+        })
     }
 
     /// Bez toho by se na displeji se zvětšením fotila jen část okna.
@@ -845,6 +1120,105 @@ mod tests {
         ] {
             assert_eq!(wanted(text), source, "{text}");
         }
+    }
+
+    fn monitor(left: i32, top: i32, front: bool) -> Monitor {
+        let area = Area {
+            left,
+            top,
+            right: left + 1920,
+            bottom: top + 1080,
+        };
+        Monitor {
+            area,
+            front,
+            empty: false,
+        }
+    }
+
+    #[test]
+    fn monitors_are_named_by_place() {
+        let one = [monitor(0, 0, true)];
+        assert_eq!(places(&one), [""]);
+        // Pořadí jména nemění, první bývá ten s oknem v popředí.
+        let beside = [monitor(0, 0, true), monitor(-1920, 0, false)];
+        assert_eq!(places(&beside), ["pravá", "levá"]);
+        let above = [monitor(0, 0, true), monitor(200, -1080, false)];
+        assert_eq!(places(&above), ["dolní", "horní"]);
+        let three = [
+            monitor(0, 0, true),
+            monitor(1920, 0, false),
+            monitor(-1920, 0, false),
+        ];
+        assert_eq!(places(&three), ["prostřední", "pravá", "levá"]);
+    }
+
+    #[test]
+    fn asked_monitor_is_found() {
+        let two = [monitor(0, 0, true), monitor(1920, 0, false)];
+        let one = [monitor(0, 0, true)];
+        let pick =
+            |which: Which, monitors: &[Monitor]| which.pick(monitors).map_err(|e| e.to_string());
+        assert_eq!(pick(Which::All, &two), Ok(vec![0, 1]));
+        assert_eq!(pick(Which::Front, &two), Ok(vec![0]));
+        assert_eq!(pick(Which::Other, &two), Ok(vec![1]));
+        assert_eq!(pick(Which::Number(2), &two), Ok(vec![1]));
+        assert_eq!(pick(Which::Side("pravá"), &two), Ok(vec![1]));
+        for (which, monitors, said) in [
+            (
+                Which::Number(3),
+                &two[..],
+                "Třetí obrazovku nemáte, připojené jsou 2.",
+            ),
+            (Which::Side("horní"), &two[..], "Horní obrazovku nemáte."),
+            (Which::Number(2), &one[..], "Máte jen jednu obrazovku."),
+            (Which::Other, &one[..], "Máte jen jednu obrazovku."),
+        ] {
+            assert_eq!(pick(which, monitors), Err(said.into()));
+        }
+    }
+
+    #[test]
+    fn monitor_questions_are_recognised() {
+        use Which::{All, Front, Number, Other, Side};
+        for (text, which) in [
+            ("Co je na druhé obrazovce?", Number(2)),
+            ("Co mám na levém monitoru?", Side("levá")),
+            ("Co se děje na obrazovkách?", All),
+            ("Co je na obou monitorech?", All),
+            ("Podívej se na pravou obrazovku.", Side("pravá")),
+            ("Co je na tom druhém monitoru?", Number(2)),
+            ("Co je na ostatních monitorech?", Other),
+            ("Co je na tomhle monitoru?", Front),
+        ] {
+            assert_eq!(wanted(text), Some(Source::Monitors(which)), "{text}");
+        }
+        for text in [
+            "Přesuň okno na druhý monitor.",
+            "Zapni druhou obrazovku.",
+            "Kolik stojí druhý monitor?",
+            "Můj levý monitor je rozbitý.",
+        ] {
+            assert!(!matches!(wanted(text), Some(Source::Monitors(_))), "{text}");
+        }
+    }
+
+    #[test]
+    fn halves_cover_the_whole() {
+        let picture = encode(&[90; 101 * 10 * 4], 101, 10).unwrap().0;
+        let shot = Shot {
+            picture,
+            window: 7,
+            app: "hra".into(),
+            origin: (-100, 40),
+            scale: 2.0,
+        };
+        let [left, right] = shot.halves();
+        assert_eq!(left.picture.width + right.picture.width, 101);
+        assert_eq!((left.picture.height, right.picture.height), (10, 10));
+        assert_eq!(left.origin, (-100, 40));
+        assert_eq!(right.origin, (0, 40));
+        assert_eq!(decode(&right.picture.png).unwrap(), right.picture);
     }
 
     /// Věty ze sad pro měření jsou povely a otázky, pohled si je nesmí vzít.

@@ -311,8 +311,17 @@ fn moved(w: &Words, now: Now) -> Option<Local> {
         },
         // Na den nebo hodinu událost přesouvá kalendář.
         (Kind::Event, Some(Moved::By(by))) => {
-            let name = format!("{} {name}", w.raw[at]);
-            Action::Calendar(Ask::Shift(name.trim().into(), by))
+            // „Zítřejší“ před druhem je den; pořadí a jiný přívlastek zůstanou v názvu.
+            let (mut day, mut words) = (None, Vec::new());
+            for i in 1..at {
+                match reminders::day_named(w.at(i)) {
+                    Some(said) => day = when::details(said, now, false).day,
+                    None if wording::is_small(w.at(i)) || wording::is_repeating(w.at(i)) => {}
+                    None => words.push(w.raw[i]),
+                }
+            }
+            words.extend([w.raw[at], &name]);
+            Action::Calendar(Ask::Shift(words.join(" ").trim().into(), by, day))
         }
         (Kind::Reminder | Kind::Alarm | Kind::Routine, None) => {
             return ask("Ten čas už minul. Na kdy to má být?");

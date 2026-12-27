@@ -386,7 +386,7 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         Action::Calendar(agenda::Ask::Remove(name, _)) => {
             ask_if(untrusted, format!("Mám z kalendáře smazat {name}?"))
         }
-        Action::Calendar(agenda::Ask::Move(name, _) | agenda::Ask::Shift(name, _)) => {
+        Action::Calendar(agenda::Ask::Move(name, _) | agenda::Ask::Shift(name, ..)) => {
             ask_if(untrusted, format!("Mám v kalendáři přesunout {name}?"))
         }
         Action::Calendar(agenda::Ask::Export) => {

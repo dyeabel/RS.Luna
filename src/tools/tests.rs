@@ -2768,10 +2768,39 @@ fn postponed_event_keeps_its_length() {
         .run(&Action::Calendar(crate::agenda::Ask::Shift(
             "porada".into(),
             3600,
+            None,
         )))
         .unwrap();
     let moved = &tools.agenda.all()[0];
     assert_eq!((moved.zacatek, moved.konec), (start + 3600, start + 7200));
+}
+
+#[test]
+fn postponing_an_event_of_a_said_day_takes_that_day() {
+    let (tools, _) = fake_tools("odlozena-udalost-dne");
+    let add = |name: &str, start: i64| {
+        let event = crate::ics::Event {
+            nazev: name.into(),
+            zacatek: start,
+            konec: start + 3600,
+            ..Default::default()
+        };
+        let ask = crate::agenda::Ask::Add(event);
+        tools.agenda.ask(&ask, Now::local()).unwrap();
+    };
+    let (first, second) = (minute_in(1), minute_in(2));
+    add("Schůzka s Janem", first);
+    add("Porada", second);
+    let shift = |day: i64| {
+        let ask = crate::agenda::Ask::Shift("schůzku".into(), 3600, Some(day / 86400));
+        tools.agenda.ask(&ask, Now::local())
+    };
+    let starts = || -> Vec<i64> { tools.agenda.all().iter().map(|e| e.zacatek).collect() };
+    assert!(shift(second).is_err());
+    assert_eq!(starts(), [first, second]);
+    add("Schůzka s Evou", second + 7200);
+    shift(second).unwrap();
+    assert_eq!(starts(), [first, second, second + 10800]);
 }
 
 #[test]

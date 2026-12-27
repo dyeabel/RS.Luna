@@ -38,8 +38,8 @@ pub enum Ask {
     /// Podle slov z názvu, případně jen jeden den opakované události.
     Remove(String, Option<i64>),
     Move(String, Slot),
-    /// „O hodinu“: posune o tolik sekund, délka zůstane.
-    Shift(String, i64),
+    /// „O hodinu“: posune o tolik sekund, délka zůstane. S dnem jen událost z toho dne.
+    Shift(String, i64, Option<i64>),
     Export,
 }
 
@@ -564,8 +564,8 @@ impl Agenda {
         match ask {
             Ask::Add(event) => self.add(event, now),
             Ask::Remove(query, day) => self.remove(query, *day, now),
-            Ask::Move(query, slot) => self.shift(query, slot, now),
-            Ask::Shift(query, by) => self.delay(query, *by, now),
+            Ask::Move(query, slot) => self.shift(query, None, slot, now),
+            Ask::Shift(query, by, day) => self.delay(query, *day, *by, now),
             Ask::Export => bail!("soubor ukládá počítač"),
         }
     }
@@ -643,9 +643,17 @@ impl Agenda {
         format!(" Ve stejnou dobu ale máte {names}.{free}")
     }
 
-    /// Vlastní událost podle slov z názvu.
-    fn own(&self, query: &str, now: Now) -> Result<(usize, Item)> {
-        let hits = self.find(query, now);
+    /// Vlastní událost podle slov z názvu, případně jen mezi událostmi jednoho dne.
+    fn own(&self, query: &str, day: Option<i64>, now: Now) -> Result<(usize, Item)> {
+        let hits = match day {
+            None => self.find(query, now),
+            Some(day) => {
+                let wanted = normalize(query);
+                let mut all = self.between(now.stamp().max(day * DAY), (day + 1) * DAY);
+                all.retain(|i| !wanted.is_empty() && matches(&wanted, &i.name));
+                all
+            }
+        };
         let mine: Vec<&Item> = hits.iter().filter(|i| !i.foreign).collect();
         let item = match mine[..] {
             [one] => one.clone(),
@@ -672,7 +680,7 @@ impl Agenda {
     }
 
     fn remove(&self, query: &str, day: Option<i64>, now: Now) -> Result<String> {
-        let (at, item) = self.own(query, now)?;
+        let (at, item) = self.own(query, None, now)?;
         let mut own = self.own.lock().unwrap();
         let mut next = own.clone();
         let event = &mut next[at];
@@ -788,8 +796,8 @@ impl Agenda {
         Ok(())
     }
 
-    fn shift(&self, query: &str, slot: &Slot, now: Now) -> Result<String> {
-        let (at, item) = self.own(query, now)?;
+    fn shift(&self, query: &str, day: Option<i64>, slot: &Slot, now: Now) -> Result<String> {
+        let (at, item) = self.own(query, day, now)?;
         let mut own = self.own.lock().unwrap();
         let mut next = own.clone();
         let event = &mut next[at];
@@ -820,8 +828,8 @@ impl Agenda {
         Ok(said + &self.clash(&event, now))
     }
 
-    fn delay(&self, query: &str, by: i64, now: Now) -> Result<String> {
-        let (at, _) = self.own(query, now)?;
+    fn delay(&self, query: &str, day: Option<i64>, by: i64, now: Now) -> Result<String> {
+        let (at, _) = self.own(query, day, now)?;
         let event = self.own.lock().unwrap()[at].clone();
         ensure!(
             !event.cely_den || by % DAY == 0,
@@ -835,7 +843,7 @@ impl Agenda {
             length: None,
             repeat: None,
         };
-        self.shift(query, &slot, now)
+        self.shift(query, day, &slot, now)
     }
 
     /// Vlastní události jako soubor pro jiný kalendář.

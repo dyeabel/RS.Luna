@@ -4577,7 +4577,7 @@ mod tests {
         );
         assert!(matches!(
             done("odlož schůzku o hodinu"),
-            Action::Calendar(Ask::Shift(_, 3600))
+            Action::Calendar(Ask::Shift(_, 3600, _))
         ));
         assert!(matches!(
             done("odlož připomínku zubař na pátek"),
@@ -4727,5 +4727,33 @@ mod tests {
             matches!(found, Some(Local::Do(Action::Calendar(Ask::Move(..))))),
             "{found:?}"
         );
+    }
+
+    #[test]
+    fn postponing_an_event_keeps_the_said_day_and_order() {
+        use crate::agenda::Ask;
+        let today = Now::local().stamp().div_euclid(86400);
+        for (said, name, day) in [
+            ("odlož schůzku o hodinu", "schůzku", None),
+            (
+                "odlož zítřejší schůzku o hodinu",
+                "schůzku",
+                Some(today + 1),
+            ),
+            ("odlož dnešní schůzku o hodinu", "schůzku", Some(today)),
+            // Pořadí se nezahodí, událost se tak raději nenajde.
+            ("odlož druhou schůzku o hodinu", "druhou schůzku", None),
+        ] {
+            let found = postponing(said);
+            assert_eq!(
+                found,
+                Some(Local::Do(Action::Calendar(Ask::Shift(
+                    name.into(),
+                    3600,
+                    day
+                )))),
+                "{said}"
+            );
+        }
     }
 }

@@ -5270,6 +5270,8 @@ async fn screenshot_at_the_computer_is_only_saved() {
     let (_line, mut events) = screens_setup(&s);
     s.say("udělej screenshot");
     s.wait_for(State::Done).await;
+    let log = s.fake.0.lock().unwrap().clone();
+    assert!(log.iter().any(|l| l == "screen Screenshot"), "{log:?}");
     assert!(monitor_shots(&s).is_empty());
     while let Ok(message) = events.try_recv() {
         assert_ne!(message.unwrap()["typ"], "obrazek");

@@ -28,6 +28,9 @@ const WORK: (i64, i64) = (8 * HOUR, 18 * HOUR);
 /// Po kolika se volno nabízí.
 const HALF: i64 = 1800;
 
+/// O kolik smí mít telefon hodiny pozadu, aby o upozornění nepřišel.
+const SLOW_CLOCK: i64 = 120;
+
 /// Co se má udělat s vlastním kalendářem.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Ask {
@@ -355,6 +358,8 @@ pub struct Agenda {
     foreign: Mutex<Vec<Event>>,
     /// Do kdy už se na začátky upozornilo.
     warned: Mutex<Option<i64>>,
+    /// Poslední plán z [`Self::upcoming`].
+    planned: Mutex<Vec<(i64, String)>>,
 }
 
 impl Agenda {
@@ -363,6 +368,7 @@ impl Agenda {
             own: Mutex::new(db.load(TABLE)?),
             foreign: Mutex::new(db.load(FOREIGN)?),
             warned: Mutex::new(None),
+            planned: Mutex::default(),
             db,
         })
     }
@@ -827,6 +833,9 @@ impl Agenda {
     }
 
     /// Upozornění na `days` dní dopředu pro telefon.
+    ///
+    /// Co už v plánu bylo, v něm po svém čase ještě chvíli zůstane. Telefon s hodinami pozadu
+    /// by ho jinak zrušil dřív, než ho ohlásí, a jinou zprávu o události nedostane.
     pub fn upcoming(
         &self,
         ahead: i64,
@@ -837,12 +846,15 @@ impl Agenda {
         if ahead <= 0 {
             return Vec::new();
         }
-        let all = self
-            .between(now.stamp(), now.stamp() + days * DAY)
-            .into_iter();
-        all.filter(|i| !i.all_day && i.start - ahead > now.stamp())
+        let from = now.stamp() - SLOW_CLOCK;
+        let all = self.between(from, now.stamp() + days * DAY).into_iter();
+        let mut planned = self.planned.lock().unwrap();
+        *planned = all
+            .filter(|i| !i.all_day && i.start - ahead > from)
             .map(|i| (i.start - ahead, warning(&i, ahead / 60) + &more(i.title())))
-            .collect()
+            .filter(|w| w.0 > now.stamp() || planned.contains(w))
+            .collect();
+        planned.clone()
     }
 }
 
@@ -1222,6 +1234,30 @@ mod tests {
             again.due(15 * 60, at(18), alone),
             ["Za 2 minuty začíná Hovor."]
         );
+    }
+
+    /// Telefon s hodinami pozadu by jinak upozornění zahodil dřív, než ho ohlásí.
+    #[test]
+    fn warning_stays_in_the_phone_plan_past_its_time() {
+        let alone = |_: &str| String::new();
+        let agenda = agenda(&[("dnes v 10:20", "Hovor")]);
+        let plan = |seconds: i64| {
+            let now = Now::from_stamp(now().stamp() + seconds);
+            agenda.upcoming(15 * 60, now, 7, alone)
+        };
+        let warning = [(
+            now().stamp() + 5 * 60,
+            "Za 15 minut začíná Hovor.".to_string(),
+        )];
+        assert_eq!(plan(299), warning);
+        assert_eq!(plan(300), warning);
+        assert_eq!(plan(419), warning);
+        assert!(plan(420).is_empty());
+        // Událost zapsaná až po čase upozornění v telefonu hned nezazvoní.
+        let late = Agenda::open(agenda.db.clone()).unwrap();
+        let at = Now::from_stamp(now().stamp() + 301);
+        assert!(late.upcoming(15 * 60, at, 7, alone).is_empty());
+        assert!(late.upcoming(15 * 60, at, 7, alone).is_empty());
     }
 
     #[test]

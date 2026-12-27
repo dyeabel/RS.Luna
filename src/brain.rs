@@ -700,7 +700,9 @@ impl Brain {
             .unwrap_or_default();
         let input = serde_json::json!(call.input);
         let mixed = self.has_other_source(&foreign_source(&offer));
-        let (mut rule, mut scope) = mcp::judge(&offer, &input, mixed);
+        // Do otázky jdou údaje už bez klíčů, nástroj je dostane, jak je Claude poslal.
+        let masked = server.hide_in(&input);
+        let (mut rule, mut scope) = mcp::judge(&offer, &masked, mixed);
         if !mixed {
             (rule, scope) = self.tools.pass(rule, scope);
         }
@@ -717,7 +719,7 @@ impl Brain {
                 shown: question.clone(),
                 note: note.clone(),
                 question,
-                detail: mcp::detail(&input).map(|all| server.hide(&all)),
+                detail: mcp::detail(&masked),
                 firm,
                 about: vec![scope],
                 answer,
@@ -1193,6 +1195,42 @@ mod tests {
         assert!(!offered(&api).0);
         let sent = api.requests().last().unwrap().json()["messages"].to_string();
         assert!(sent.contains("Takový nástroj nemám."), "{sent}");
+        let _ = std::fs::remove_file(&trace);
+    }
+
+    #[tokio::test]
+    async fn foreign_key_is_not_in_the_question() {
+        let (api, mut brain, _) = setup("cizi-klic");
+        let trace = foreign(&brain, "klic");
+        let key = crate::mcp::tests::KEY;
+        // Klíč celý, a pak tam, kde by ho zkrácení otázky rozpůlilo.
+        for text in [key.to_string(), format!("{}{key}", "a".repeat(185))] {
+            uses(&api, "cizi_zkouska_ozvena", json!({"text": text}));
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let listener = tokio::spawn(async move {
+                let mut asked = Vec::new();
+                while let Some(event) = rx.recv().await {
+                    if let Event::Confirm {
+                        shown,
+                        question,
+                        detail,
+                        answer,
+                        ..
+                    } = event
+                    {
+                        asked.push(format!("{shown}\n{question}\n{}", detail.unwrap()));
+                        let _ = answer.send(false);
+                    }
+                }
+                asked
+            });
+            brain.ask("zkus ozvěnu", &tx).await.unwrap();
+            drop(tx);
+            let asked = listener.await.unwrap();
+            assert_eq!(asked.len(), 1);
+            assert!(asked[0].contains("text: "), "{}", asked[0]);
+            assert!(!asked[0].contains("tajne"), "{}", asked[0]);
+        }
         let _ = std::fs::remove_file(&trace);
     }
 

@@ -16,7 +16,8 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | hlasitost nad 80 %, mazání z paměti | upozorní a čeká na souhlas |
 | smazání všech připomínek, rutin, naučených povelů nebo záznamu | upozorní, řekne kolik toho je, a čeká na souhlas |
 | zrušení všech časovačů nebo všeho hlídání | řekne kolik jich je a zeptá se, i kdyby byl jen jeden; jmenovaný časovač nebo hlídání, anebo to jediné, zruší hned |
-| smazání víc položek najednou, nebo věci jiného druhu, než jste řekl | řekne co a zeptá se |
+| mazání podle pořadí bez předchozího výpisu, skupiny bez jmen („zruš zítřejší schůzky“), návyků, nebo věci jiného druhu, než jste řekl | řekne co a zeptá se |
+| smazání víc položek vyjmenovaných po jedné, nebo vybraných pořadím z právě přečteného výpisu | smaže hned, „vrať to“ je vrátí |
 | vypnutí Bluetooth | upozorní, že se odpojí sluchátka, myš i klávesnice, a pokaždé čeká na souhlas |
 | vypnutí, restart, odinstalace programu | upozorní a čeká na **„souhlasím“**, krátké „ano“ nestačí |
 | dokumenty a složky | otevře jen známé typy dokumentů, obrázků a médií, program ani skript ne; přejmenuje, přesune nebo dá do koše jeden soubor z vašich složek, pokaždé se zeptá, nic nepřepíše |

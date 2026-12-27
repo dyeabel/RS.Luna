@@ -5184,6 +5184,19 @@ async fn locked_screen_sends_nothing() {
 }
 
 #[tokio::test]
+async fn own_window_in_front_does_not_mean_locked() {
+    let s = start("snimky-vlastni-okno");
+    let (line, mut events) = screens_setup(&s);
+    s.fake.1.lock().unwrap().app = crate::tools::tests::OWN_WINDOW.into();
+    s.phone(&line, Order::Text("pošli mi screenshot".into()));
+    assert_eq!(
+        untimed(&told(&mut events, "obrazek").await),
+        "Levá obrazovka"
+    );
+    s.end().await;
+}
+
+#[tokio::test]
 async fn finer_screens_follow_only_their_own_request() {
     let s = start("snimky-podrobneji");
     let (line, mut events) = screens_setup(&s);

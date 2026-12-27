@@ -846,8 +846,7 @@ pub struct Tools {
 impl Tools {
     /// Zamčený počítač nic k vyfocení nemá.
     pub fn is_locked(&self) -> bool {
-        let front = self.device.front_app();
-        front.map_or(true, |app| app.eq_ignore_ascii_case("lockapp"))
+        self.device.locked()
     }
 
     /// Celý monitor v plném rozlišení, pro telefon.

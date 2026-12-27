@@ -83,6 +83,9 @@ impl Fake {
     }
 }
 
+/// Jako `app`: vepředu je jen okno Luny, `front_app` pak selže.
+pub const OWN_WINDOW: &str = "Luna";
+
 impl Device for Fake {
     fn open_app(&self, app: &App) -> Result<()> {
         self.log(format!("app {}", app.name))
@@ -281,7 +284,12 @@ impl Device for Fake {
         Ok(())
     }
     fn front_app(&self) -> Result<String> {
-        Ok(self.1.lock().unwrap().app.clone())
+        let app = self.1.lock().unwrap().app.clone();
+        anyhow::ensure!(app != OWN_WINDOW, "vepředu je jen moje vlastní okno");
+        Ok(app)
+    }
+    fn locked(&self) -> bool {
+        self.1.lock().unwrap().app.eq_ignore_ascii_case("lockapp")
     }
     fn view(&self, _: bool) -> Result<View> {
         Ok(self.1.lock().unwrap().clone())
@@ -311,7 +319,13 @@ impl Device for Fake {
         Ok(Shot {
             picture: self.picture(None)?,
             window: 1,
-            app: self.front_app()?,
+            // Vyžádaný snímek do telefonu se na okno vepředu neptá.
+            app: match frame {
+                Frame::Monitor {
+                    everything: true, ..
+                } => String::new(),
+                _ => self.front_app()?,
+            },
             origin: (100, 50),
             scale: 2.0,
         })
@@ -330,7 +344,7 @@ impl Device for Fake {
         let mut picture = tiny_skia::Pixmap::new(800, 600).unwrap();
         let log = self.0.lock().unwrap();
         let clicks = log.iter().filter(|l| l.starts_with("click at")).count();
-        if self.front_app()? != "Zamrzlé okno" {
+        if self.1.lock().unwrap().app != "Zamrzlé okno" {
             for i in 0..clicks {
                 let square = tiny_skia::Rect::from_xywh(30.0 * i as f32, 0.0, 20.0, 20.0);
                 let mut paint = tiny_skia::Paint::default();

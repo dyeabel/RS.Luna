@@ -156,15 +156,26 @@ pub fn front() -> Result<(isize, String)> {
     let mut window = unsafe { GetForegroundWindow() } as isize;
     ensure!(window != 0, "vepředu není žádné okno");
     if pid_of(window) == std::process::id() {
-        window = crate::closing::on_taskbar()
-            .into_iter()
-            .find(|w| !w.minimized)
-            .context("vepředu je jen moje vlastní okno")?
-            .window;
+        window = under_own().context("vepředu je jen moje vlastní okno")?;
         crate::window::bring(window as _)?;
         sleep(Duration::from_millis(300));
     }
     Ok((window, app_of(window)?))
+}
+
+/// Totéž okno jako [`front`], jen se s ním nehýbe. `0`, když žádné není.
+pub fn front_unmoved() -> isize {
+    // SAFETY: bez parametrů, vrátí okno nebo nulu.
+    let window = unsafe { GetForegroundWindow() } as isize;
+    if window != 0 && pid_of(window) == std::process::id() {
+        return under_own().unwrap_or(0);
+    }
+    window
+}
+
+fn under_own() -> Option<isize> {
+    let mut shown = crate::closing::on_taskbar().into_iter();
+    shown.find(|w| !w.minimized).map(|w| w.window)
 }
 
 type Raw = (Element, IUIAutomationElement);

@@ -721,27 +721,22 @@ mod win {
 
     pub fn shot(frame: Frame) -> Result<Shot> {
         aware();
+        // Vyžádaný snímek do telefonu fotí, co je vidět, a oknem v popředí nehýbe.
+        if let Frame::Monitor {
+            area,
+            sharp,
+            everything: true,
+        } = frame
+        {
+            return shoot_monitor(area, sharp, 0, String::new());
+        }
         let (window, app) = crate::uia::front()?;
         if frame == Frame::Screen {
             return shoot(monitor_of(window)?, window, app, LONGEST);
         }
-        if let Frame::Monitor {
-            area,
-            sharp,
-            everything,
-        } = frame
-        {
-            ensure!(
-                everything || !shows_private(area),
-                "na obrazovce je soukromé okno"
-            );
-            let area = RECT {
-                left: area.left,
-                top: area.top,
-                right: area.right,
-                bottom: area.bottom,
-            };
-            return shoot(area, window, app, if sharp { u32::MAX } else { LONGEST });
+        if let Frame::Monitor { area, sharp, .. } = frame {
+            ensure!(!shows_private(area), "na obrazovce je soukromé okno");
+            return shoot_monitor(area, sharp, window, app);
         }
         let claude = frame == Frame::ForClaude;
         crate::screen::check_app(&app, claude)?;
@@ -764,6 +759,17 @@ mod win {
             }
         }
         Ok(shot)
+    }
+
+    /// Celý monitor, `sharp` bez zmenšení.
+    fn shoot_monitor(area: Area, sharp: bool, window: isize, app: String) -> Result<Shot> {
+        let area = RECT {
+            left: area.left,
+            top: area.top,
+            right: area.right,
+            bottom: area.bottom,
+        };
+        shoot(area, window, app, if sharp { u32::MAX } else { LONGEST })
     }
 
     /// Obrazovka, na které okno je.
@@ -798,7 +804,7 @@ mod win {
             1
         }
         aware();
-        let front = crate::uia::front().map_or(0, |(window, _)| window);
+        let front = crate::uia::front_unmoved();
         let mut handles: Vec<HMONITOR> = Vec::new();
         // SAFETY: vektor žije po celou dobu výčtu, ten běží na tomto vlákně.
         unsafe {

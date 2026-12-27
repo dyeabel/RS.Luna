@@ -90,6 +90,8 @@ pub trait Device: Send + Sync {
     fn downloads(&self) -> Result<Vec<Download>>;
     /// Jméno programu v okně vepředu.
     fn front_app(&self) -> Result<String>;
+    /// Zamčený počítač. Na rozdíl od `front_app` oknem nehýbe.
+    fn locked(&self) -> bool;
     /// Obsah okna vepředu. `settle`: počkat, až se po předchozí akci ustálí.
     fn view(&self, settle: bool) -> Result<View>;
     /// Dá dopředu prohlížeč, případně i kartu s danou stránkou. `false`, když otevřená není.
@@ -490,6 +492,11 @@ mod win {
 
         fn front_app(&self) -> Result<String> {
             Ok(crate::uia::front()?.1)
+        }
+
+        fn locked(&self) -> bool {
+            let front = crate::input::foreground_process();
+            front.is_none_or(|app| app == "lockapp.exe")
         }
 
         fn browser(&self, page: Option<&str>) -> Result<bool> {

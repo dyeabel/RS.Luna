@@ -512,6 +512,16 @@ pub enum Action {
     ListReminders(String),
     CancelReminder(String),
     CancelReminders,
+    /// Odloží připomínku nebo budík, kterou slova myslí.
+    MoveReminder {
+        which: String,
+        to: crate::reminders::Moved,
+    },
+    /// Odloží nejbližší provedení rutiny.
+    MoveRoutine {
+        which: String,
+        to: crate::reminders::Moved,
+    },
     /// Mazání, jak ho řekl uživatel. Co to je, rozhodne [`Tools::settle`].
     RemoveItems {
         kind: crate::wording::Kind,
@@ -1039,6 +1049,39 @@ impl Tools {
         let mut ids = same.map_or_else(Vec::new, |m| m.ids);
         ids.push(id);
         self.mention(ids);
+    }
+
+    fn move_reminder(&self, which: &str, to: crate::reminders::Moved, now: Now) -> Result<String> {
+        let id = self.reminders.only(which, now)?;
+        let before = self.reminders.all();
+        let said = self.reminders.postpone(&id, to, now)?;
+        let mut after = self.reminders.all().into_iter();
+        if let Some(moved) = after.find(|r| !before.contains(r)) {
+            self.moved_id(&id, &moved.id());
+        }
+        Ok(said)
+    }
+
+    fn move_routine(&self, which: &str, to: crate::reminders::Moved, now: Now) -> Result<String> {
+        let id = self.routines.only(which, now)?.id();
+        let before = self.routines.all();
+        let said = self.routines.postpone(&id, to, now)?;
+        let mut after = self.routines.all().into_iter();
+        if let Some(moved) = after.find(|r| !before.contains(r)) {
+            self.moved_id(&id, &moved.id());
+        }
+        Ok(said)
+    }
+
+    /// Posunutá věc má nové id, „smaž druhou“ po výpisu ji musí najít dál.
+    fn moved_id(&self, old: &str, new: &str) {
+        let mut listed = self.listed.lock().unwrap();
+        let mut mentioned = self.mentioned.lock().unwrap();
+        let listed = listed.iter_mut().flat_map(|l| &mut l.ids);
+        let mentioned = mentioned.iter_mut().flat_map(|m| &mut m.ids);
+        for id in listed.chain(mentioned).filter(|id| *id == old) {
+            new.clone_into(id);
+        }
     }
 
     /// Připomínky, o kterých byla právě řeč.

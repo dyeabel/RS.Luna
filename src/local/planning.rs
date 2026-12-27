@@ -2,10 +2,14 @@
 
 use super::*;
 use crate::{
+    agenda::Ask,
+    clock::DAY,
     habits, projects,
+    reminders::{self, Moved},
     tasks::{self, Category, Filter},
     tracking::{self, Range},
-    wording,
+    when,
+    wording::{self, Kind},
 };
 
 /// Věta po slovech: jak zazněla a jak se porovnává. Vycpávka na začátku je pryč.
@@ -127,6 +131,162 @@ pub(super) fn planning(text: &str) -> Option<Local> {
     (!refuses).then_some(Local::Do(action))
 }
 
+/// „Odlož úkol účetní o týden“, „posuň schůzku o hodinu“, „přesuň rutinu počasí na zítra“:
+/// odložení patří tomu, co je jmenované. Bez druhu zůstane připomínkám.
+pub(super) fn postpone(text: &str, now: Now) -> Option<Local> {
+    let w = Words::new(text);
+    if w.plain.len() > 40 {
+        return None;
+    }
+    moved(&w, now)
+}
+
+/// Kam se odkládá a která slova za druhem to neřeknou, tedy název.
+struct Destination {
+    name: Vec<usize>,
+    /// `None`, když ten čas už minul.
+    to: Option<Moved>,
+}
+
+/// „zítra v deset“, „na pátek“. Nic jiného než čas v tom být nesmí.
+fn time_of(words: &[&str], alarm: bool, now: Now) -> Option<Option<Moved>> {
+    let found = when::details(&words.join(" "), now, alarm);
+    let other = |w: &String| !["na", "do"].contains(&normalize(w).concat().as_str());
+    if found.rest.iter().any(other) {
+        return None;
+    }
+    let day = |at: i64| at.div_euclid(DAY) * DAY;
+    Some(match found.found {
+        when::Found::At(at) if at.repeat != when::Repeat::Jednou => return None,
+        when::Found::At(at) if found.timed => Some(Moved::At(at.at)),
+        when::Found::At(at) => Some(Moved::Day(day(at.at))),
+        when::Found::Past => None,
+        when::Found::Nothing => Some(Moved::Day(found.day? * DAY)),
+        when::Found::Unsupported => return None,
+    })
+}
+
+/// „o hodinu“, „za dva týdny“
+fn length_of(words: &[&str], now: Now) -> Option<i64> {
+    let found = when::details(&format!("za {}", words.join(" ")), now, false);
+    if !found.rest.is_empty() {
+        return None;
+    }
+    match found.found {
+        when::Found::At(at) if found.timed => Some(at.at - now.stamp()),
+        _ => Some((found.day? - now.stamp().div_euclid(DAY)) * DAY),
+    }
+}
+
+fn destination(w: &Words, from: usize, alarm: bool, now: Now) -> Option<Destination> {
+    let count = w.raw.len();
+    let name = |skip: std::ops::Range<usize>| (from..count).filter(|i| !skip.contains(i)).collect();
+    for i in (from..count).rev().filter(|i| w.is(*i, &["o", "za"])) {
+        for end in (i + 2..=count.min(i + 5)).rev() {
+            if let Some(by) = length_of(&w.raw[i + 1..end], now) {
+                return Some(Destination {
+                    name: name(i..end),
+                    to: Some(Moved::By(by)),
+                });
+            }
+        }
+    }
+    // Poslední „na“ nebo „do“, jinak nejdelší konec, který je celý časem.
+    let prepositions = (from..count).rev().filter(|i| w.is(*i, &["na", "do"]));
+    prepositions.chain(from..count).find_map(|i| {
+        time_of(&w.raw[i..], alarm, now).map(|to| Destination {
+            name: name(i..count),
+            to,
+        })
+    })
+}
+
+fn moved(w: &Words, now: Now) -> Option<Local> {
+    const VERBS: &[&str] = &[
+        "odloz", "odlozte", "presun", "presunte", "posun", "posunte", "preloz", "prelozte",
+    ];
+    if !w.is(0, VERBS) {
+        return None;
+    }
+    let at = (1..=3).find(|i| wording::kind_of(w.at(*i)).is_some())?;
+    let (kind, _) = wording::kind_of(w.at(at))?;
+    // „Posuň okno s úkoly“ o úkolu není.
+    let selects = |i: usize| {
+        let word = w.plain[i].clone();
+        wording::is_small(&word)
+            || wording::is_repeating(&word)
+            || wording::Selection::read(&[word], now).names.is_empty()
+    };
+    if !(1..at).all(selects) {
+        return None;
+    }
+    let found = destination(w, at + 1, kind == Kind::Alarm, now);
+    let words = match &found {
+        Some(found) => found.name.clone(),
+        None => (at + 1..w.raw.len()).collect(),
+    };
+    let words: Vec<&str> = words.iter().map(|i| w.raw[*i]).collect();
+    let name = tidy(&words)
+        .trim_matches(['„', '“', '"', ',', ':', ' '])
+        .to_string();
+    // Bez jména patří „odlož připomínku“ té poslední ohlášené, viz [`reminders::request`].
+    if name.is_empty() && kind != Kind::Routine && kind != Kind::Event {
+        return None;
+    }
+    let sentence = || tidy(&w.raw);
+    let ask = |question| {
+        Some(Local::AskWhen {
+            question,
+            sentence: sentence(),
+        })
+    };
+    let Some(Destination { to, .. }) = found else {
+        // „Přelož připomínku do angličtiny“ není odložení.
+        let elsewhere = (at + 1..w.raw.len()).any(|i| w.is(i, &["na", "do", "o", "za"]));
+        let translates = w.is(0, &["preloz", "prelozte"]);
+        return match elsewhere || translates {
+            true => None,
+            false => ask("Na kdy to mám odložit?"),
+        };
+    };
+    let action = match (kind, to) {
+        (Kind::Task, Some(Moved::Day(day))) => {
+            let day = Now::from_stamp(day);
+            Action::EditTask {
+                task: name,
+                change: format!("termín {}. {}. {}", day.day, day.month, day.year),
+            }
+        }
+        // Úkol hodinu nemá, s ní se bude připomínat.
+        (Kind::Task, Some(Moved::By(by))) if by > 0 && by % DAY == 0 => Action::EditTask {
+            task: name,
+            change: format!("termín o {} dní", by / DAY),
+        },
+        // Na den nebo hodinu událost přesouvá kalendář.
+        (Kind::Event, Some(Moved::By(by))) => {
+            let name = format!("{} {name}", w.raw[at]);
+            Action::Calendar(Ask::Shift(name.trim().into(), by))
+        }
+        (Kind::Reminder | Kind::Alarm | Kind::Routine, None) => {
+            return ask("Ten čas už minul. Na kdy to má být?");
+        }
+        (Kind::Routine, Some(to)) => Action::MoveRoutine { which: name, to },
+        (Kind::Reminder | Kind::Alarm, Some(to)) => {
+            // „Zítřejší“ před druhem vybírá, „budík“ se hledá jako slovo.
+            let days = (1..at).filter_map(|i| reminders::day_named(w.at(i)));
+            let mut which: Vec<&str> = days.collect();
+            which.extend((kind == Kind::Alarm).then_some("budík"));
+            which.push(&name);
+            Action::MoveReminder {
+                which: which.join(" "),
+                to,
+            }
+        }
+        _ => return None,
+    };
+    Some(Local::Do(action))
+}
+
 /// Změna nebo smazání úkolu, který věta jmenuje hned za slovesem.
 pub(super) fn change(text: &str) -> Option<Local> {
     let w = Words::new(text);
@@ -225,17 +385,8 @@ fn change_task(w: &Words) -> Option<Action> {
         });
     }
     // „Odlož úkol účetní na pátek“
-    if w.is(0, &["odloz", "presun", "posun"]) && w.is(1, &["ukol"]) {
-        let said = tasks::read(&w.rest(2)?, Now::local());
-        // Úkol hodinu nemá, s ní se bude připomínat.
-        if said.hour.is_some() {
-            return None;
-        }
-        let day = Now::from_stamp(said.due? * crate::clock::DAY);
-        return Some(Action::EditTask {
-            task: said.text,
-            change: format!("termín {}. {}. {}", day.day, day.month, day.year),
-        });
+    if let Some(Local::Do(action @ Action::EditTask { .. })) = moved(w, Now::local()) {
+        return Some(action);
     }
     if w.is(0, &["prirad", "zarad", "pridej"]) && w.is(1, &["ukol"]) {
         let at = w.find(3, &["projektu", "kategorie"])?;

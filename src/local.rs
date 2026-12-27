@@ -686,6 +686,10 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     {
         return Some(local);
     }
+    // Dřív než připomínky, „odlož“ patří tomu, co je jmenované.
+    if !is_chain && let Some(local) = planning::postpone(text, Now::local()) {
+        return Some(local);
+    }
     // Dřív než připomínky a rutiny, „přidej úkol X každé pondělí“ by jinak vzaly ony.
     if !is_chain
         && let Some(local) = create(text, tools, Now::local()).or_else(|| planning::change(text))
@@ -4542,5 +4546,58 @@ mod tests {
         assert_eq!(items.len(), 1);
         let (said, _) = listed("jaké mám zítra pravidelné události");
         assert_eq!(said, "Na zítra žádnou pravidelnou událost nemáte.");
+    }
+
+    #[test]
+    fn postponing_belongs_to_the_named_kind() {
+        use crate::agenda::Ask;
+        use crate::reminders::Moved;
+        let tools = crate::tools::tests::probe("odlozeni-druhu");
+        let done = |said: &str| match find(said, &tools) {
+            Some(Local::Do(action)) => action,
+            other => panic!("{said}: {other:?}"),
+        };
+        for said in [
+            "odlož úkol účetní na pátek",
+            "odlož úkol účetní o týden",
+            "odlož úkol mléko na zítra",
+        ] {
+            assert!(
+                matches!(done(said), Action::EditTask { .. }),
+                "{said}: {:?}",
+                done(said)
+            );
+        }
+        assert_eq!(
+            done("odlož úkol účetní o týden"),
+            Action::EditTask {
+                task: "účetní".into(),
+                change: "termín o 7 dní".into()
+            }
+        );
+        assert!(matches!(
+            done("odlož schůzku o hodinu"),
+            Action::Calendar(Ask::Shift(_, 3600))
+        ));
+        assert!(matches!(
+            done("odlož připomínku zubař na pátek"),
+            Action::MoveReminder { which, to: Moved::Day(_) } if which == "zubař"
+        ));
+        let tomorrow = (Now::local().stamp().div_euclid(86400) + 1) * 86400;
+        assert_eq!(
+            done("odlož rutinu počasí na zítra v deset"),
+            Action::MoveRoutine {
+                which: "počasí".into(),
+                to: Moved::At(tomorrow + 10 * 3600)
+            }
+        );
+        assert!(matches!(
+            find("odlož úkol mléko", &tools),
+            Some(Local::AskWhen {
+                question: "Na kdy to mám odložit?",
+                ..
+            })
+        ));
+        assert_eq!(find("odlož to o deset minut", &tools), None);
     }
 }

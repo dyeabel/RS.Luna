@@ -2670,3 +2670,120 @@ fn routine_named_with_and_is_found_whole() {
     left.sort();
     assert_eq!(left, ["pusť zprávy", "řekni počasí"], "{answer}");
 }
+
+/// Celá minuta za `days` dní.
+fn minute_in(days: i64) -> i64 {
+    (Now::local().stamp() / 60 + days * 24 * 60) * 60
+}
+
+#[test]
+fn postponed_reminder_moves() {
+    use crate::reminders::Moved;
+    let (tools, _) = fake_tools("odlozena-pripominka");
+    let (first, later) = (minute_in(1), minute_in(2));
+    tools
+        .reminders
+        .add(first, "zubař", Repeat::Jednou, false, Now::local())
+        .unwrap();
+    let before = tools.reminders.all();
+    let run = |action: Action| {
+        if action != Action::Undo {
+            tools.undo.begin();
+        }
+        tools.run(&action).unwrap()
+    };
+    let to = |at| Action::MoveReminder {
+        which: "zubař".into(),
+        to: Moved::At(at),
+    };
+    run(to(later));
+    assert_eq!(tools.reminders.all().len(), 1);
+    assert_ne!(tools.reminders.all(), before);
+    assert_eq!(
+        run(to(minute_in(-1))),
+        "Ten čas už minul. Na kdy to má být?"
+    );
+    run(Action::Undo);
+    assert_eq!(tools.reminders.all(), before);
+}
+
+#[test]
+fn undo_after_the_postponed_ring_adds_nothing() {
+    use crate::reminders::Moved;
+    let (tools, _) = fake_tools("odlozene-zaznelo");
+    let (first, new) = (minute_in(1), minute_in(1) + 3600);
+    let ring = Now::from_stamp(new + 5);
+    let run = |action: Action| {
+        if action != Action::Undo {
+            tools.undo.begin();
+        }
+        tools.run(&action).unwrap()
+    };
+    let late = "Vrátit už to nejde, čas mezitím uplynul.";
+
+    tools
+        .reminders
+        .add(first, "vynést koš", Repeat::Tydne, false, Now::local())
+        .unwrap();
+    run(Action::MoveReminder {
+        which: "vynést koš".into(),
+        to: Moved::At(new),
+    });
+    assert_eq!(tools.reminders.due(ring).len(), 1);
+    let after = tools.reminders.all();
+    assert_eq!(run(Action::Undo), late);
+    assert_eq!(tools.reminders.all(), after);
+    assert_eq!(after.len(), 1);
+
+    let plan = crate::routines::Plan {
+        at: first,
+        repeat: Repeat::Denne,
+        sentence: "řekni počasí".into(),
+    };
+    tools.routines.add(plan, Now::local()).unwrap();
+    run(Action::MoveRoutine {
+        which: "počasí".into(),
+        to: Moved::At(new),
+    });
+    assert!(tools.routines.due(ring).is_some());
+    let after = tools.routines.all();
+    assert_eq!(run(Action::Undo), late);
+    assert_eq!(tools.routines.all(), after);
+    assert_eq!(after.len(), 1);
+}
+
+#[test]
+fn postponed_event_keeps_its_length() {
+    let (tools, _) = fake_tools("odlozena-porada");
+    let start = minute_in(2);
+    let event = crate::ics::Event {
+        nazev: "Porada".into(),
+        zacatek: start,
+        konec: start + 3600,
+        ..Default::default()
+    };
+    let ask = crate::agenda::Ask::Add(event);
+    tools.agenda.ask(&ask, Now::local()).unwrap();
+    tools
+        .run(&Action::Calendar(crate::agenda::Ask::Shift(
+            "porada".into(),
+            3600,
+        )))
+        .unwrap();
+    let moved = &tools.agenda.all()[0];
+    assert_eq!((moved.zacatek, moved.konec), (start + 3600, start + 7200));
+}
+
+#[test]
+fn postponed_task_moves_its_deadline() {
+    let (tools, _) = fake_tools("odlozeny-ukol");
+    tools.tasks.add("zavolat účetní v pátek").unwrap();
+    let was = tools.tasks.all()[0].termin.unwrap();
+    tools
+        .run(&Action::EditTask {
+            task: "účetní".into(),
+            change: "termín o 7 dní".into(),
+        })
+        .unwrap();
+    assert_eq!(tools.tasks.all()[0].termin, Some(was + 7));
+}

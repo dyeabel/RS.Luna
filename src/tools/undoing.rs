@@ -283,8 +283,8 @@ impl Tools {
                 "Stopky jsou zpátky, jak byly.".into()
             }
             Step::Routines(change) => {
-                self.routines.put_back(&change)?;
-                "Rutiny jsou zpátky, jak byly.".into()
+                let kept = self.routines.put_back(&change, Now::local())?;
+                late(kept, "Rutiny jsou zpátky, jak byly.")
             }
             Step::Setting(change) => {
                 self.db.store().change(|s| change(s))?;

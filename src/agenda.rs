@@ -38,6 +38,8 @@ pub enum Ask {
     /// Podle slov z názvu, případně jen jeden den opakované události.
     Remove(String, Option<i64>),
     Move(String, Slot),
+    /// „O hodinu“: posune o tolik sekund, délka zůstane.
+    Shift(String, i64),
     Export,
 }
 
@@ -563,6 +565,7 @@ impl Agenda {
             Ask::Add(event) => self.add(event, now),
             Ask::Remove(query, day) => self.remove(query, *day, now),
             Ask::Move(query, slot) => self.shift(query, slot, now),
+            Ask::Shift(query, by) => self.delay(query, *by, now),
             Ask::Export => bail!("soubor ukládá počítač"),
         }
     }
@@ -815,6 +818,24 @@ impl Agenda {
         *own = next;
         drop(own);
         Ok(said + &self.clash(&event, now))
+    }
+
+    fn delay(&self, query: &str, by: i64, now: Now) -> Result<String> {
+        let (at, _) = self.own(query, now)?;
+        let event = self.own.lock().unwrap()[at].clone();
+        ensure!(
+            !event.cely_den || by % DAY == 0,
+            "„{}“ je na celý den, o hodiny ji posunout nejde",
+            event.nazev
+        );
+        let start = event.zacatek + by;
+        let slot = Slot {
+            day: start.div_euclid(DAY),
+            clock: (!event.cely_den).then(|| start.rem_euclid(DAY)),
+            length: None,
+            repeat: None,
+        };
+        self.shift(query, &slot, now)
     }
 
     /// Vlastní události jako soubor pro jiný kalendář.

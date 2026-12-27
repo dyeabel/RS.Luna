@@ -15,6 +15,7 @@ use crate::{
     db::Db,
     guard,
     matcher::{is_negated, normalize, word_similarity},
+    reminders::{Moved, move_time, pass, soon},
     tasks::has_more_days,
     undo::Change,
     when::{self, Found, Repeat, When},
@@ -34,6 +35,9 @@ pub struct Routine {
     pub(crate) kdy: String,
     pub(crate) veta: String,
     pub(crate) opakovat: Repeat,
+    /// Odložený nejbližší výskyt, viz [`crate::reminders::Reminder`].
+    #[serde(default)]
+    pub(crate) odlozeno: Option<String>,
 }
 
 impl Routine {
@@ -44,6 +48,12 @@ impl Routine {
 
     pub(crate) fn at(&self) -> i64 {
         Now::parse(&self.kdy).map_or(0, Now::stamp)
+    }
+
+    /// Bližší z řádného a odloženého času.
+    fn next_at(&self) -> i64 {
+        let later = self.odlozeno.as_deref().and_then(|t| Now::parse(t).ok());
+        later.map_or(self.at(), |later| later.stamp().min(self.at()))
     }
 
     /// „každý den v 8:00: řekni počasí“
@@ -62,7 +72,9 @@ impl Routines {
     pub fn open(db: Db) -> Result<Self> {
         let list: Vec<Routine> = db.load(TABLE)?;
         for r in &list {
-            Now::parse(&r.kdy).with_context(|| format!("rutina „{}“", r.veta))?;
+            for at in std::iter::once(&r.kdy).chain(&r.odlozeno) {
+                Now::parse(at).with_context(|| format!("rutina „{}“", r.veta))?;
+            }
         }
         Ok(Self {
             db,
@@ -71,7 +83,7 @@ impl Routines {
     }
 
     fn save(&self, list: &mut Vec<Routine>, mut next: Vec<Routine>) -> Result<()> {
-        next.sort_by_key(Routine::at);
+        next.sort_by_key(Routine::next_at);
         self.db.save(TABLE, &next)?;
         *list = next;
         Ok(())
@@ -89,6 +101,7 @@ impl Routines {
             kdy: Now::from_stamp(plan.at).written(),
             veta: plan.sentence.clone(),
             opakovat: plan.repeat,
+            odlozeno: None,
         });
         self.save(&mut list, next)?;
         let when = when::describe(plan.at, plan.repeat, now);
@@ -101,15 +114,15 @@ impl Routines {
     /// Věta, která je teď na řadě. Volá se, jen když se dá hned vyřídit.
     pub fn due(&self, now: Now) -> Option<String> {
         let mut list = self.list.lock().unwrap();
-        let ready = list.iter().position(|r| r.at() <= now.stamp())?;
+        let ready = list.iter().position(|r| r.next_at() <= now.stamp())?;
         let mut next = list.clone();
         let routine = &mut next[ready];
-        let planned = routine.at();
-        let mut at = planned;
-        while at <= now.stamp() {
-            at = when::next(at, routine.opakovat);
-        }
-        routine.kdy = Now::from_stamp(at).written();
+        let planned = pass(
+            &mut routine.kdy,
+            &mut routine.odlozeno,
+            routine.opakovat,
+            now,
+        )?;
         let sentence = routine.veta.clone();
         // Bez zápisu by se po restartu provedla znovu.
         if let Err(e) = self.save(&mut list, next) {
@@ -119,15 +132,46 @@ impl Routines {
         (now.stamp() - planned <= LATE).then_some(sentence)
     }
 
+    /// Posune jen nejbližší provedení, řada běží dál ve svůj čas.
+    pub fn postpone(&self, id: &str, to: Moved, now: Now) -> Result<String> {
+        let mut list = self.list.lock().unwrap();
+        let mut next = list.clone();
+        let r = next.iter_mut().find(|r| r.id() == id);
+        let r = r.context("takovou rutinu nemám")?;
+        let new = move_time(&mut r.kdy, &mut r.odlozeno, r.opakovat, to, now, false)?;
+        let said = format!(
+            "Jen jednou provedu {}: {}. Pak zase {}.",
+            soon(new, now),
+            r.veta.trim_end_matches(['.', '!']),
+            when::describe(r.at(), r.opakovat, now)
+        );
+        self.save(&mut list, next)?;
+        Ok(said)
+    }
+
     pub fn all(&self) -> Vec<Routine> {
         self.list.lock().unwrap().clone()
     }
 
-    /// Vrátí dřívější změnu. Čas, který mezitím minul, se posune na příště.
-    pub fn put_back(&self, change: &Change<Routine>) -> Result<()> {
+    /// Vrátí dřívější změnu. Čas, který mezitím minul, se posune na příště. Odložení, které
+    /// mezitím proběhlo, se nevrací vůbec a výsledek je `false`.
+    pub fn put_back(&self, change: &Change<Routine>, now: Now) -> Result<bool> {
         let mut list = self.list.lock().unwrap();
-        let next = change.undone(&list);
-        self.save(&mut list, next)
+        let same = |a: &Routine, b: &Routine| a.veta == b.veta && a.opakovat == b.opakovat;
+        let moved = |old: &Routine| change.added().iter().any(|new| same(old, new));
+        let lost = change
+            .added()
+            .iter()
+            .any(|new| !list.contains(new) && change.removed().any(|old| same(old, new)));
+        if lost {
+            return Ok(false);
+        }
+        let mut next = change.undone(&list);
+        for r in next.iter_mut().filter(|r| change.is_removed(r) && moved(r)) {
+            pass(&mut r.kdy, &mut r.odlozeno, r.opakovat, now);
+        }
+        self.save(&mut list, next)?;
+        Ok(true)
     }
 
     pub fn spoken(&self, now: Now) -> String {
@@ -142,8 +186,8 @@ impl Routines {
         lines.join("\n")
     }
 
-    /// Zruší rutinu podle slov z ní. Bez slov tu jedinou.
-    pub fn cancel(&self, query: &str, now: Now) -> Result<String> {
+    /// Jediná rutina, kterou slova myslí. Bez slov ta jediná.
+    pub fn only(&self, query: &str, now: Now) -> Result<Routine> {
         ensure!(!self.list.lock().unwrap().is_empty(), "žádnou rutinu nemám");
         let hits = self.hits(query, now);
         ensure!(!hits.is_empty(), "takovou rutinu nemám");
@@ -151,8 +195,14 @@ impl Routines {
             hits.len() == 1,
             "takových rutin je víc, řekněte slovo, které je jen v jedné"
         );
-        self.remove(&hits[0].id())?;
-        Ok(format!("Zrušeno: {}.", hits[0].veta))
+        Ok(hits[0].clone())
+    }
+
+    /// Zruší rutinu podle slov z ní, viz [`Self::only`].
+    pub fn cancel(&self, query: &str, now: Now) -> Result<String> {
+        let gone = self.only(query, now)?;
+        self.remove(&gone.id())?;
+        Ok(format!("Zrušeno: {}.", gone.veta))
     }
 
     /// Rutiny, které mají všechna slova dotazu ve větě nebo v čase.
@@ -325,6 +375,7 @@ fn command(rest: &[String]) -> Option<&[String]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::reminders::Moved;
     use crate::when::tests::now;
 
     fn said(text: &str) -> String {
@@ -435,5 +486,71 @@ mod tests {
         assert!(!routines.spoken(start).contains("počasí"));
         routines.cancel_all().unwrap();
         assert_eq!(routines.spoken(start), "Žádnou rutinu nemám.");
+    }
+
+    fn stamp(text: &str) -> Now {
+        Now::parse(text).unwrap()
+    }
+
+    /// „řekni počasí“ denně v 9:00, nejbližší odložené na zítra v 10:00.
+    fn postponed(db: &Db) -> (Routines, String) {
+        let routines = Routines::open(db.clone()).unwrap();
+        let plan = Plan {
+            at: stamp("2026-12-24 09:00").stamp(),
+            repeat: Repeat::Denne,
+            sentence: "řekni počasí".into(),
+        };
+        routines.add(plan, now()).unwrap();
+        let id = routines.all()[0].id();
+        let ten = Moved::At(stamp("2026-12-24 10:00").stamp());
+        let said = routines.postpone(&id, ten, now()).unwrap();
+        (routines, said)
+    }
+
+    #[test]
+    fn postponed_routine_runs_once() {
+        let db = Db::in_memory(crate::settings::Store::in_memory());
+        let before = {
+            let routines = Routines::open(db.clone()).unwrap();
+            let plan = Plan {
+                at: stamp("2026-12-24 09:00").stamp(),
+                repeat: Repeat::Denne,
+                sentence: "řekni počasí".into(),
+            };
+            routines.add(plan, now()).unwrap();
+            routines.all()
+        };
+        let routines = Routines::open(db.clone()).unwrap();
+        let id = before[0].id();
+        let ten = Moved::At(stamp("2026-12-24 10:00").stamp());
+        assert_eq!(
+            routines.postpone(&id, ten, now()).unwrap(),
+            "Jen jednou provedu zítra v 10:00: řekni počasí. Pak zase každý den v 9:00."
+        );
+        let change = Change::between(&before, &routines.all()).unwrap();
+        assert!(routines.put_back(&change, now()).unwrap());
+        assert_eq!(routines.all(), before);
+
+        routines.postpone(&id, ten, now()).unwrap();
+        let due = |at: &str| routines.due(stamp(at));
+        assert_eq!(due("2026-12-24 09:00"), None);
+        assert_eq!(due("2026-12-24 10:00").as_deref(), Some("řekni počasí"));
+        assert_eq!(due("2026-12-24 10:01"), None);
+        assert_eq!(due("2026-12-25 09:00").as_deref(), Some("řekni počasí"));
+    }
+
+    #[test]
+    fn postponed_once_survives_a_restart() {
+        let db = Db::in_memory(crate::settings::Store::in_memory());
+        drop(postponed(&db));
+        let routines = Routines::open(db).unwrap();
+        let due = |at: &str| routines.due(stamp(at));
+        assert_eq!(due("2026-12-24 09:00"), None);
+        assert_eq!(due("2026-12-24 10:00").as_deref(), Some("řekni počasí"));
+        assert_eq!(due("2026-12-25 09:00").as_deref(), Some("řekni počasí"));
+        let old: Routine =
+            serde_json::from_str(r#"{"kdy":"2026-12-24 09:00:00","veta":"x","opakovat":"denne"}"#)
+                .unwrap();
+        assert_eq!(old.odlozeno, None);
     }
 }

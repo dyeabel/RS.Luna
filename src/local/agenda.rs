@@ -414,6 +414,7 @@ mod tests {
                         &Now::from_stamp(slot.start()).written()[5..16]
                     )
                 }
+                Ask::Shift(name, by) => format!("> {name} | o {by}"),
                 Ask::Export => "soubor".into(),
             },
             other => panic!("{other:?}"),

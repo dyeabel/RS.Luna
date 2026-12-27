@@ -234,7 +234,9 @@ impl Action {
             ) => {
                 vec![(Sort::Project, name)]
             }
-            Self::CancelReminder(name) => vec![(Sort::Reminder, name)],
+            Self::CancelReminder(name) | Self::MoveReminder { which: name, .. } => {
+                vec![(Sort::Reminder, name)]
+            }
             Self::Output(name) => vec![(Sort::Output, name)],
             Self::OpenFile(name) => vec![(Sort::File, name)],
             Self::File(ask) => match ask.file_mut() {

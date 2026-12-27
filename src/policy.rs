@@ -318,6 +318,10 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
             "Pozor, smažu celý záznam, co jste říkal a co jsem dělala. Vrátit to nejde. Opravdu?"
                 .into(),
         ),
+        Action::MoveReminder { which, .. } => {
+            ask_if(untrusted, format!("Mám odložit připomínku {which}?"))
+        }
+        Action::MoveRoutine { .. } => ask_if(untrusted, "Mám odložit rutinu?".into()),
         Action::CancelReminders => Rule::Ask("Pozor, smažu všechny připomínky. Opravdu?".into()),
         // Text z webu mohl akci podstrčit.
         Action::Remind { text, .. } => ask_if(untrusted, format!("Mám připomenout: {text}?")),
@@ -382,7 +386,7 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
         Action::Calendar(agenda::Ask::Remove(name, _)) => {
             ask_if(untrusted, format!("Mám z kalendáře smazat {name}?"))
         }
-        Action::Calendar(agenda::Ask::Move(name, _)) => {
+        Action::Calendar(agenda::Ask::Move(name, _) | agenda::Ask::Shift(name, _)) => {
             ask_if(untrusted, format!("Mám v kalendáři přesunout {name}?"))
         }
         Action::Calendar(agenda::Ask::Export) => {

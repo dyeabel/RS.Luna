@@ -485,6 +485,14 @@ impl Tasks {
                         let raw: Vec<&str> = part.split_whitespace().skip(2).collect();
                         task.text = raw.join(" ");
                     }
+                    _ if let Some(days) = words
+                        .strip_prefix("termin o ")
+                        .and_then(|rest| rest.split(' ').next()?.parse::<i64>().ok())
+                        .filter(|days| days.abs() <= 36_600) =>
+                    {
+                        let from = task.termin.unwrap_or(today(now));
+                        task.termin = Some(from + days);
+                    }
                     _ if said.property(part, now) => {}
                     _ => bail!("nevím, co u úkolu změnit na „{part}“"),
                 }

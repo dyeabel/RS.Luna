@@ -317,7 +317,10 @@ impl Scope {
                 | Action::TaskDone(_)
                 | Action::EditTask { .. }
                 | Action::Habit(habits::Ask::New(_) | habits::Ask::Mark(_))
-                | Action::Calendar(agenda::Ask::Add(_) | agenda::Ask::Move(..))
+                | Action::MoveReminder { .. }
+                | Action::Calendar(
+                    agenda::Ask::Add(_) | agenda::Ask::Move(..) | agenda::Ask::Shift(..),
+                )
                 | Action::Project(projects::Ask::New(_))
                 | Action::Time(tracking::Ask::Start(_) | tracking::Ask::Stop)
                 | Action::Note(_),

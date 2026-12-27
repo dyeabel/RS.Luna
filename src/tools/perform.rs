@@ -371,8 +371,11 @@ impl Tools {
             | Action::Calendar(
                 crate::agenda::Ask::Add(_)
                 | crate::agenda::Ask::Remove(..)
-                | crate::agenda::Ask::Move(..),
+                | crate::agenda::Ask::Move(..)
+                | crate::agenda::Ask::Shift(..),
             )
+            | Action::MoveReminder { .. }
+            | Action::MoveRoutine { .. }
             | Action::SetAddress(_)
             | Action::SetCity(_)
                 if self.db.is_anonymous() =>
@@ -896,6 +899,12 @@ impl Tools {
                 .cancel(text, Now::local())
                 .unwrap_or_else(|e| e.to_string()),
             Action::CancelReminders => self.reminders.cancel_all()?,
+            Action::MoveReminder { which, to } => self
+                .move_reminder(which, *to, Now::local())
+                .unwrap_or_else(|e| e.to_string()),
+            Action::MoveRoutine { which, to } => self
+                .move_routine(which, *to, Now::local())
+                .unwrap_or_else(|e| e.to_string()),
             // [`Tools::settle`] z toho dělá jinou akci.
             Action::RemoveItems { .. } => "Nevím, co mám smazat.".into(),
             Action::Batch(batch) => self.batch(batch, Now::local())?,

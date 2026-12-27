@@ -69,6 +69,14 @@ impl<T: PartialEq + Clone> Change<T> {
         list
     }
 
+    pub fn added(&self) -> &[T] {
+        &self.added
+    }
+
+    pub fn removed(&self) -> impl Iterator<Item = &T> {
+        self.removed.iter().map(|(_, old)| old)
+    }
+
     pub fn is_removed(&self, what: &T) -> bool {
         self.removed.iter().any(|(_, old)| old == what)
     }
@@ -260,7 +268,9 @@ pub fn never(action: &Action) -> Option<&'static str> {
         | A::SetAlerts(_)
         | A::Remind { .. }
         | A::CancelReminder(_)
-        | A::CancelReminders => None,
+        | A::CancelReminders
+        | A::MoveReminder { .. }
+        | A::MoveRoutine { .. } => None,
         A::ReadScreen
         | A::ShowNumbers
         | A::HideNumbers

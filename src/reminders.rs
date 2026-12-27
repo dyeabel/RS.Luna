@@ -35,16 +35,122 @@ pub struct Reminder {
     /// Ohlásí se, až uživatel přijde domů, nejdřív ale v den `kdy`.
     #[serde(default)]
     doma: bool,
+    /// Odložený nejbližší výskyt opakované, zápis jako `kdy`. Po ohlášení se vymaže.
+    #[serde(default)]
+    odlozeno: Option<String>,
+}
+
+/// Kam se co odkládá, v sekundách.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Moved {
+    At(i64),
+    /// Půlnoc nového dne, hodina zůstává.
+    Day(i64),
+    By(i64),
+}
+
+impl Moved {
+    fn from(self, at: i64) -> i64 {
+        match self {
+            Self::At(new) => new,
+            Self::Day(day) => day + at.rem_euclid(DAY),
+            Self::By(seconds) => at.saturating_add(seconds),
+        }
+    }
+}
+
+fn stamp_of(text: &str) -> i64 {
+    Now::parse(text).map_or(0, Now::stamp)
+}
+
+fn written(at: i64) -> String {
+    Now::from_stamp(at).written()
+}
+
+/// Odloží nejbližší výskyt a vrátí jeho nový čas. Jednorázové se přepíše `kdy`. Opakovaná
+/// řada přejde na další výskyt a nový čas stojí zvlášť v `later`; když tam už jeden je, mění
+/// se jen on. S `day_only` („až přijdu domů“) se posune jen den.
+pub(crate) fn move_time(
+    kdy: &mut String,
+    later: &mut Option<String>,
+    repeat: Repeat,
+    to: Moved,
+    now: Now,
+    day_only: bool,
+) -> Result<i64> {
+    let mut new = to.from(stamp_of(later.as_deref().unwrap_or(kdy)));
+    let mut floor = now.stamp() + 1;
+    if day_only {
+        new = new.div_euclid(DAY) * DAY;
+        floor = now.stamp().div_euclid(DAY) * DAY;
+    }
+    ensure!(new >= floor, "Ten čas už minul. Na kdy to má být?");
+    if repeat == Repeat::Jednou {
+        *kdy = written(new);
+    } else {
+        if later.is_none() {
+            *kdy = written(when::next(stamp_of(kdy), repeat));
+        }
+        *later = Some(written(new));
+    }
+    Ok(new)
+}
+
+/// Časy, které už nastaly: odložený se vymaže a opakovaná řada přejde na příště.
+/// Vrátí poslední z nich.
+pub(crate) fn pass(
+    kdy: &mut String,
+    later: &mut Option<String>,
+    repeat: Repeat,
+    now: Now,
+) -> Option<i64> {
+    let mut passed = later
+        .as_deref()
+        .map(stamp_of)
+        .filter(|at| *at <= now.stamp());
+    if passed.is_some() {
+        *later = None;
+    }
+    let mut at = stamp_of(kdy);
+    if at <= now.stamp() {
+        passed = passed.max(Some(at));
+        if repeat != Repeat::Jednou {
+            while at <= now.stamp() {
+                at = when::next(at, repeat);
+            }
+            *kdy = written(at);
+        }
+    }
+    passed
+}
+
+/// Jako [`when::describe`], den v příštím týdnu ale bez data: „v úterý v 9:00“.
+pub(crate) fn soon(at: i64, now: Now) -> String {
+    let said = when::describe(at, Repeat::Jednou, now);
+    match at.div_euclid(DAY) - now.stamp().div_euclid(DAY) {
+        3..=6 => said.replacen(&format!(" {}", Now::from_stamp(at).day_and_month()), "", 1),
+        _ => said,
+    }
 }
 
 impl Reminder {
     fn at(&self) -> i64 {
-        Now::parse(&self.kdy).map_or(0, Now::stamp)
+        stamp_of(&self.kdy)
+    }
+
+    /// Odložený výskyt, pokud nějaký čeká.
+    fn later(&self) -> Option<i64> {
+        self.odlozeno.as_deref().map(stamp_of)
+    }
+
+    /// Bližší z obou časů.
+    fn next_at(&self) -> i64 {
+        self.later().map_or(self.at(), |later| later.min(self.at()))
     }
 
     /// Přišel na ni čas podle hodin?
     fn is_due(&self, now: Now) -> bool {
-        !self.doma && self.at() <= now.stamp()
+        !self.doma && self.next_at() <= now.stamp()
     }
 
     pub(crate) fn when(&self, now: Now) -> String {
@@ -82,6 +188,7 @@ impl Reminder {
             text: text.split_whitespace().collect::<Vec<_>>().join(" "),
             opakovat: repeat,
             doma: home,
+            odlozeno: None,
         }
     }
 
@@ -380,6 +487,17 @@ fn search(list: &[Reminder], query: &str, now: Now) -> Vec<Reminder> {
     only(&|r| named(r) && r.has_words(&words))
 }
 
+/// Jediná připomínka, kterou dotaz myslí.
+fn one(list: &[Reminder], query: &str, now: Now) -> Result<Reminder> {
+    ensure!(!list.is_empty(), "Žádné připomínky nemáte.");
+    let mut hits = search(list, query, now);
+    match hits.len() {
+        0 => anyhow::bail!("Takovou připomínku nemám. Mám: {}.", listed(list, now)),
+        1 => Ok(hits.remove(0)),
+        _ => anyhow::bail!("Je jich víc, řekněte kterou: {}.", listed(&hits, now)),
+    }
+}
+
 /// Nejvýš čtyři připomínky i s časem za sebou.
 fn listed(all: &[Reminder], now: Now) -> String {
     let labels: Vec<String> = all.iter().take(4).map(|r| r.label(now)).collect();
@@ -399,7 +517,9 @@ impl Reminders {
     pub fn open(db: Db) -> Result<Self> {
         let list: Vec<Reminder> = db.load(TABLE)?;
         for r in &list {
-            Now::parse(&r.kdy).with_context(|| format!("připomínka „{}“", r.text))?;
+            for at in std::iter::once(&r.kdy).chain(&r.odlozeno) {
+                Now::parse(at).with_context(|| format!("připomínka „{}“", r.text))?;
+            }
         }
         Ok(Self {
             db,
@@ -421,7 +541,7 @@ impl Reminders {
         ensure!(list.len() < MAX, "připomínek je už příliš mnoho");
         let mut next = list.clone();
         next.push(new.clone());
-        next.sort_by_key(Reminder::at);
+        next.sort_by_key(Reminder::next_at);
         self.db.save(TABLE, &next)?;
         *list = next;
         let when = new.when(now);
@@ -445,30 +565,29 @@ impl Reminders {
         let mut list = self.list.lock().unwrap();
         let (mut said, mut next) = (Vec::new(), Vec::new());
         for r in list.iter().cloned() {
-            if !r.doma || r.at() > now.stamp() {
+            if !r.doma || r.next_at() > now.stamp() {
                 next.push(r);
                 continue;
             }
             said.push(format!("Připomínka: {}.", r.what()));
             if r.opakovat != Repeat::Jednou {
-                let mut at = r.at();
-                while at <= now.stamp() {
-                    at = when::next(at, r.opakovat);
-                }
-                next.push(Reminder {
-                    kdy: Now::from_stamp(at).written(),
+                let mut again = Reminder {
+                    odlozeno: None,
                     ..r.clone()
-                });
+                };
+                pass(&mut again.kdy, &mut again.odlozeno, r.opakovat, now);
+                next.push(again);
             }
             next.push(Reminder {
                 kdy: now.written(),
                 opakovat: Repeat::Jednou,
                 doma: false,
+                odlozeno: None,
                 ..r
             });
         }
         if !said.is_empty() {
-            next.sort_by_key(Reminder::at);
+            next.sort_by_key(Reminder::next_at);
             self.db.save(TABLE, &next)?;
             *list = next;
         }
@@ -482,12 +601,13 @@ impl Reminders {
             return Vec::new();
         }
         let (mut said, mut next) = (Vec::new(), Vec::new());
-        for r in list.drain(..) {
-            let at = r.at();
+        for mut r in list.drain(..) {
             if !r.is_due(now) {
                 next.push(r);
                 continue;
             }
+            // Dva časy, které nastaly naráz, zazní jednou.
+            let at = pass(&mut r.kdy, &mut r.odlozeno, r.opakovat, now).unwrap_or_default();
             said.push(if now.stamp() - at > LATE {
                 let when = when::describe(at, Repeat::Jednou, now);
                 format!("Zmeškaná připomínka, {when}: {}.", r.what())
@@ -496,17 +616,10 @@ impl Reminders {
             });
             *self.last.lock().unwrap() = Some(r.text.clone());
             if r.opakovat != Repeat::Jednou {
-                let mut at = at;
-                while at <= now.stamp() {
-                    at = when::next(at, r.opakovat);
-                }
-                next.push(Reminder {
-                    kdy: Now::from_stamp(at).written(),
-                    ..r
-                });
+                next.push(r);
             }
         }
-        next.sort_by_key(Reminder::at);
+        next.sort_by_key(Reminder::next_at);
         *list = next;
         if let Err(e) = self.db.save(TABLE, &list) {
             crate::problem!("připomínky nejdou uložit: {e:#}");
@@ -530,6 +643,12 @@ impl Reminders {
                     break;
                 }
             }
+            if let Some(at) = r.later().filter(|at| *at > now.stamp()) {
+                let later = (at, format!("Připomínka: {}.", r.what()));
+                if !all.contains(&later) {
+                    all.push(later);
+                }
+            }
         }
         all
     }
@@ -549,6 +668,13 @@ impl Reminders {
                 }
                 at = when::next(at, r.opakovat);
             }
+            let days = from * day..(to + 1) * day;
+            if let Some(at) = r.later().filter(|at| days.contains(at)) {
+                let later = (at, r.what().to_string());
+                if !all.contains(&later) {
+                    all.push(later);
+                }
+            }
         }
         all.sort_by_key(|(at, _)| *at);
         all
@@ -562,9 +688,19 @@ impl Reminders {
     pub fn today(&self, now: Now) -> Vec<String> {
         let day = now.stamp().div_euclid(DAY);
         let list = self.list.lock().unwrap();
-        list.iter()
-            .filter(|r| !r.doma && r.at().div_euclid(DAY) == day)
-            .map(|r| format!("v {} {}", Now::from_stamp(r.at()).time(), r.text))
+        let mut all: Vec<(i64, &str)> = list
+            .iter()
+            .filter(|r| !r.doma)
+            .flat_map(|r| {
+                let later = r.later().filter(|at| *at != r.at());
+                [Some(r.at()), later].map(|at| at.map(|at| (at, r.text.as_str())))
+            })
+            .flatten()
+            .filter(|(at, _)| at.div_euclid(DAY) == day)
+            .collect();
+        all.sort_by_key(|(at, _)| *at);
+        all.into_iter()
+            .map(|(at, text)| format!("v {} {text}", Now::from_stamp(at).time()))
             .collect()
     }
 
@@ -603,21 +739,45 @@ impl Reminders {
     /// Zruší připomínku, kterou dotaz myslí, viz [`Self::matching`]. Jen když je jediná.
     pub fn cancel(&self, query: &str, now: Now) -> Result<String> {
         let mut list = self.list.lock().unwrap();
-        ensure!(!list.is_empty(), "Žádné připomínky nemáte.");
-        match search(&list, query, now).as_slice() {
-            [] => anyhow::bail!("Takovou připomínku nemám. Mám: {}.", listed(&list, now)),
-            [one] => {
-                let mut next = list.clone();
-                next.retain(|r| r.id() != one.id());
-                self.db.save(TABLE, &next)?;
-                *list = next;
-                Ok(format!(
-                    "Zrušeno: {}.",
-                    one.label(now).trim_end_matches('.')
-                ))
-            }
-            many => anyhow::bail!("Je jich víc, řekněte kterou: {}.", listed(many, now)),
-        }
+        let gone = one(&list, query, now)?;
+        let mut next = list.clone();
+        next.retain(|r| r.id() != gone.id());
+        self.db.save(TABLE, &next)?;
+        *list = next;
+        Ok(format!(
+            "Zrušeno: {}.",
+            gone.label(now).trim_end_matches('.')
+        ))
+    }
+
+    /// [`Reminder::id`] jediné, kterou dotaz myslí.
+    pub fn only(&self, query: &str, now: Now) -> Result<String> {
+        one(&self.list.lock().unwrap(), query, now).map(|r| r.id())
+    }
+
+    /// Posune původní záznam, u opakované jen nejbližší výskyt.
+    pub fn postpone(&self, id: &str, to: Moved, now: Now) -> Result<String> {
+        let mut list = self.list.lock().unwrap();
+        let mut next = list.clone();
+        let r = next.iter_mut().find(|r| r.id() == id);
+        let r = r.context("takovou připomínku nemám")?;
+        let new = move_time(&mut r.kdy, &mut r.odlozeno, r.opakovat, to, now, r.doma)?;
+        let when = match r.doma {
+            true => homecoming(new, Repeat::Jednou, now),
+            false => soon(new, now),
+        };
+        let what = r.what();
+        let said = match r.opakovat {
+            Repeat::Jednou => format!("Odloženo, připomenu {when}: {what}."),
+            _ => format!(
+                "Jen jednou připomenu {when}: {what}. Pak zase {}.",
+                r.when(now)
+            ),
+        };
+        next.sort_by_key(Reminder::next_at);
+        self.db.save(TABLE, &next)?;
+        *list = next;
+        Ok(said)
     }
 
     pub fn all(&self) -> Vec<Reminder> {
@@ -625,20 +785,31 @@ impl Reminders {
     }
 
     /// Vrátí dřívější změnu. Opakovaná, na kterou mezitím přišel čas, zazní až příště,
-    /// jednorázová se už nevrátí. `false`, když se nevrátilo nic.
+    /// jednorázová se už nevrátí. Odložení, které mezitím zaznělo, se nevrací vůbec.
+    /// `false`, když se nevrátilo nic.
     pub fn put_back(&self, change: &Change<Reminder>, now: Now) -> Result<bool> {
         let past = |r: &Reminder| change.is_removed(r) && r.is_due(now);
         let mut list = self.list.lock().unwrap();
+        // Posunutá: stejná věc zmizela i přibyla. Nová podoba už v seznamu není, takže
+        // zazněla, nebo by vrácením jednorázové do minulosti zmizela úplně.
+        let same = |a: &Reminder, b: &Reminder| {
+            a.text == b.text && a.opakovat == b.opakovat && a.doma == b.doma
+        };
+        let lost = change.added().iter().any(|new| {
+            change.removed().any(|old| {
+                same(old, new)
+                    && (!list.contains(new) || old.opakovat == Repeat::Jednou && old.is_due(now))
+            })
+        });
+        if lost {
+            return Ok(false);
+        }
         let mut next = change.undone(&list);
         next.retain(|r| r.opakovat != Repeat::Jednou || !past(r));
         for r in next.iter_mut().filter(|r| past(r)) {
-            let mut at = r.at();
-            while at <= now.stamp() {
-                at = when::next(at, r.opakovat);
-            }
-            r.kdy = Now::from_stamp(at).written();
+            pass(&mut r.kdy, &mut r.odlozeno, r.opakovat, now);
         }
-        next.sort_by_key(Reminder::at);
+        next.sort_by_key(Reminder::next_at);
         let changed = next != *list;
         self.db.save(TABLE, &next)?;
         *list = next;
@@ -1433,5 +1604,98 @@ mod tests {
         for text in ["leky", ""] {
             assert!(r.narrow(text, &ids, now()).is_empty(), "{text}");
         }
+    }
+
+    fn stamp(text: &str) -> Now {
+        Now::parse(text).unwrap()
+    }
+
+    /// „vynést koš“ každé pondělí v 8:00, nejbližší odložený na úterý 9:00.
+    fn postponed(db: &Db) -> (Reminders, String) {
+        let r = Reminders::open(db.clone()).unwrap();
+        let monday = stamp("2026-12-28 08:00").stamp();
+        r.add(monday, "vynést koš", Repeat::Tydne, false, now())
+            .unwrap();
+        let id = r.all()[0].id();
+        let tuesday = Moved::At(stamp("2026-12-29 09:00").stamp());
+        let said = r.postpone(&id, tuesday, now()).unwrap();
+        (r, said)
+    }
+
+    #[test]
+    fn only_the_nearest_occurrence_moves() {
+        let db = Db::in_memory(Store::in_memory());
+        let (r, said) = postponed(&db);
+        assert_eq!(
+            said,
+            "Jen jednou připomenu v úterý v 9:00: vynést koš. Pak zase každé pondělí v 8:00."
+        );
+        let times = |from: &str, to: &str| {
+            let day = |d| stamp(d).stamp().div_euclid(DAY);
+            let all = r.on(day(from), day(to)).into_iter();
+            all.map(|(at, _)| Now::from_stamp(at).written())
+                .collect::<Vec<_>>()
+        };
+        let both = ["2026-12-29 09:00:00", "2027-01-04 08:00:00"];
+        assert_eq!(times("2026-12-28 00:00", "2027-01-04 00:00"), both);
+        let upcoming: Vec<_> = r
+            .upcoming(now(), 14)
+            .into_iter()
+            .map(|(at, _)| at)
+            .collect();
+        for at in both {
+            assert!(upcoming.contains(&stamp(&at[..16]).stamp()), "{at}");
+        }
+        assert_eq!(r.today(stamp("2026-12-29 07:00")), ["v 9:00 vynést koš"]);
+
+        // Druhé odložení posune jen odložený výskyt.
+        let id = r.all()[0].id();
+        let monday = Moved::At(stamp("2027-01-04 09:00").stamp());
+        r.postpone(&id, monday, now()).unwrap();
+        assert_eq!(
+            r.today(stamp("2027-01-04 07:00")),
+            ["v 8:00 vynést koš", "v 9:00 vynést koš"]
+        );
+        let back = Moved::At(stamp("2026-12-29 09:00").stamp());
+        r.postpone(&id, back, now()).unwrap();
+
+        let rings = |at: &str| r.due(stamp(at)).len();
+        assert_eq!(rings("2026-12-28 08:00"), 0);
+        assert_eq!(rings("2026-12-29 09:00"), 1);
+        assert_eq!(rings("2026-12-29 09:01"), 0);
+        assert_eq!(rings("2027-01-04 08:00"), 1);
+        assert_eq!(rings("2027-01-04 09:00"), 0);
+    }
+
+    #[test]
+    fn postponed_once_survives_a_restart() {
+        let db = Db::in_memory(Store::in_memory());
+        drop(postponed(&db));
+        let r = Reminders::open(db).unwrap();
+        let rings = |at: &str| r.due(stamp(at)).len();
+        assert_eq!(rings("2026-12-28 08:00"), 0);
+        assert_eq!(rings("2026-12-29 09:00"), 1);
+        assert_eq!(rings("2027-01-04 08:00"), 1);
+        let old: Reminder =
+            serde_json::from_str(r#"{"kdy":"2026-12-28 08:00:00","text":"koš"}"#).unwrap();
+        assert_eq!(old.odlozeno, None);
+    }
+
+    #[test]
+    fn coming_home_drops_the_postponement() {
+        let r = Reminders::open(Db::in_memory(Store::in_memory())).unwrap();
+        r.add(now().stamp(), "vynést koš", Repeat::Tydne, true, now())
+            .unwrap();
+        let id = r.all()[0].id();
+        let tomorrow = Moved::Day(stamp("2026-12-24 00:00").stamp());
+        r.postpone(&id, tomorrow, now()).unwrap();
+        assert!(r.came_home(now()).unwrap().is_empty(), "dnes už ne");
+        assert_eq!(r.came_home(stamp("2026-12-24 18:00")).unwrap().len(), 1);
+        assert_eq!(r.all().len(), 2);
+        assert!(
+            r.all().iter().all(|r| r.odlozeno.is_none()),
+            "{:?}",
+            r.all()
+        );
     }
 }

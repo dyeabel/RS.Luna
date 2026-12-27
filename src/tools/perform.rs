@@ -253,22 +253,25 @@ impl Tools {
         // „každé pondělí v 9:00“ bez hodiny
         let when = crate::when::describe(routine.at(), routine.opakovat, now);
         let every = when.rsplitn(3, ' ').nth(2).context("rutina nemá den")?;
-        let sentence = format!("{text} {every}");
-        let wanted = normalize(&crate::tasks::read(&sentence, now).text);
+        // Opakování jako vlastní úsek, přilepené za větu by spolklo projekt i důležitost.
+        let sentence = format!("{text}, {every}");
+        // Rutina úkol přidala bez opakování, to své proměnné v názvu teprve doplní.
+        let names = [text, &sentence].map(|s| normalize(&crate::tasks::read(s, now).text));
         let find = || {
             let all = self.tasks.all();
-            all.into_iter().find(|t| normalize(&t.text) == wanted)
+            all.into_iter()
+                .find(|t| names.contains(&normalize(&t.text)))
         };
-        match find() {
-            Some(task) if task.opakovani.is_none() => {
-                self.tasks.edit_id(task.od, every, now)?;
-            }
-            Some(_) => {}
-            None => {
-                self.tasks.add_at(&sentence, now)?;
-            }
+        let existing = find();
+        if existing.is_none() {
+            self.tasks.add_at(&sentence, now)?;
+            self.know_project(text)?;
         }
         let task = find().context("úkol se nepodařilo založit")?;
+        // Den se nastaví i novému úkolu, věta s vlastním termínem by ho jinak posunula.
+        if existing.is_none_or(|t| t.opakovani.is_none()) {
+            self.tasks.edit_id(task.od, every, now)?;
+        }
         Ok(format!("{}, {every}", task.title()))
     }
 

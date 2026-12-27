@@ -4676,8 +4676,12 @@ async fn two_tabs_are_not_the_second() {
 
 /// Rutina na pondělí v 9:00, jak ji dřív založila Luna.
 fn add_monday_routine(s: &Setup, sentence: &str) {
+    add_weekly_routine(s, sentence, 1);
+}
+
+fn add_weekly_routine(s: &Setup, sentence: &str, weekday: u16) {
     let mut at = tomorrow_at(9);
-    while crate::clock::Now::from_stamp(at).weekday != 1 {
+    while crate::clock::Now::from_stamp(at).weekday != weekday {
         at += crate::clock::DAY;
     }
     let plan = crate::routines::Plan {
@@ -4750,5 +4754,36 @@ async fn converted_task_that_exists_starts_repeating() {
     assert!(s.tools.tasks.all()[0].opakovani.is_some());
     assert_eq!(s.tools.habits.all()[0].nazev, "cvičit");
     assert_eq!(s.tools.habits.all()[0].tydne, 1);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn converted_task_keeps_project_and_priority() {
+    let s = start("prevod-vlastnosti");
+    s.tools.tasks.add("zalít kytky, důležité").unwrap();
+    add_monday_routine(&s, "přidej úkol vynést koš, projekt Luna");
+    add_monday_routine(&s, "přidej úkol zalít kytky, důležité");
+    add_monday_routine(&s, "přidej úkol umýt auto, důležité");
+    s.wait_for(State::Confirm).await;
+    s.say("ano");
+    s.wait_for_text("Převedeno:").await;
+    assert!(s.tools.routines.all().is_empty());
+    let mut tasks = s.tools.tasks.all();
+    tasks.sort_by(|a, b| a.text.cmp(&b.text));
+    let found: Vec<_> = tasks
+        .iter()
+        .map(|t| (t.text.as_str(), t.projekt.as_deref(), t.priorita))
+        .collect();
+    use crate::tasks::Priority::{Bezna, Vysoka};
+    assert_eq!(
+        found,
+        [
+            ("umýt auto", None, Vysoka),
+            ("vynést koš", Some("Luna"), Bezna),
+            ("zalít kytky", None, Vysoka),
+        ]
+    );
+    assert!(tasks.iter().all(|t| t.opakovani.is_some()));
+    assert_eq!(s.tools.projects.all()[0].nazev, "Luna");
     s.end().await;
 }

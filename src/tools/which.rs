@@ -261,7 +261,12 @@ impl Tools {
         match today {
             Hit::One(_) => return Resolved::Same,
             Hit::Many(hits) => {
-                let few: Vec<String> = hits.iter().map(|i| names[*i].clone()).collect();
+                let few = unique(hits.iter().map(|i| names[*i].clone()));
+                // Vybrat není z čeho: nic nezbylo, nebo se všechny jmenují stejně.
+                let alike = |name: &String| normalize(name) == normalize(&few[0]);
+                if hits.len() != 1 && few.iter().all(alike) {
+                    return Resolved::Same;
+                }
                 let mut order = match similar::near(kind, heard, &few) {
                     Near::None => Vec::new(),
                     Near::One(best) => vec![best],
@@ -629,6 +634,43 @@ mod tests {
         // Kam se dívat nesmí, tam nic nehledá a důvod řekne provedení.
         show(&fake, "keepass", &page);
         assert_eq!(found(&tools, &click("fypnout")), ["="]);
+    }
+
+    /// Peněženky se nenabízejí. Když nic jiného nesedí, důvod řekne provedení.
+    #[test]
+    fn choice_without_names_is_not_offered() {
+        let (tools, fake) = fake_tools("vyber-beze-jmen");
+        let wallets = [
+            (Kind::Link, "Dámské peněženky"),
+            (Kind::Link, "Pánské peněženky"),
+        ];
+        show(&fake, "chrome", &wallets);
+        assert_eq!(found(&tools, &click("peněženky")), ["="]);
+    }
+
+    /// Mezi stejnými jmény vybrat nejde, důvod řekne provedení.
+    #[test]
+    fn same_names_are_not_offered() {
+        use crate::when::Repeat;
+        let (tools, _) = fake_tools("vyber-stejnych-jmen");
+        let add = |text: &str| {
+            let (now, day) = (Now::local(), Repeat::Denne);
+            let added = tools
+                .reminders
+                .add(now.stamp() + DAY, text, day, false, now);
+            added.unwrap();
+        };
+        add("vzít léky");
+        add("Vzít léky.");
+        let cancel = Action::CancelReminder("léky".into());
+        assert_eq!(found(&tools, &cancel), ["="]);
+        // Stejné znění se mezi ostatními nabídne jednou.
+        add("vzít léky");
+        add("koupit léky");
+        let offered = found(&tools, &cancel);
+        let same = offered.iter().filter(|n| *n == "vzít léky").count();
+        assert_eq!(same, 1, "{offered:?}");
+        assert!(offered.contains(&"koupit léky".to_string()));
     }
 
     #[test]

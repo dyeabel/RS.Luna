@@ -692,12 +692,13 @@ async fn special(
 }
 
 /// Obsah pošty zůstává mezi Lunou a uživatelem.
-fn about_mail(said: String) -> Event {
+/// `content`: je ve větě něco z pošty? Věta jen od programu se čte řečí rozhovoru.
+fn about_mail((said, content): (String, bool)) -> Event {
     let note = "(přečetla jsem uživateli poštu)".into(); // jen česky: poznámka do záznamu
     Event::Local(Local::Private {
         said,
         note,
-        content: true,
+        content,
     })
 }
 

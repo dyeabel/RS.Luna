@@ -8537,8 +8537,10 @@ async fn errors_are_english_too() {
 
     let s = start("chyby-posta-anglicky");
     s.say("do I have any new mail");
-    let said = voiced(&s, "Proton").await.0;
+    let (said, lang) = voiced(&s, "Proton").await;
     english(&said);
+    // Jméno karty v okně nesmí větu dát českému hlasu.
+    assert_eq!(lang, Some(Lang::En));
     s.end().await;
 
     let s = start("chyby-soubor-anglicky");

@@ -893,10 +893,11 @@ fn shortened(text: &str, most: usize) -> String {
     out
 }
 
-/// Odpověď na otázku k poště. `None`, když o poštu nešlo.
-pub async fn answer(tools: &Tools, router: &Router, wish: &Wish) -> Option<String> {
+/// Odpověď na otázku k poště a jestli je v ní něco z pošty. `None`, když o poštu nešlo.
+pub async fn answer(tools: &Tools, router: &Router, wish: &Wish) -> Option<(String, bool)> {
+    let program = |said: String| Some((said, false));
     let Some(login) = tools.proton.login() else {
-        return wish.is_sure().then(|| NOT_CONNECTED.now().into());
+        return wish.is_sure().then(|| (NOT_CONNECTED.now().into(), false));
     };
     let done = match wish {
         Wish::New | Wish::Important => unread(&login, 15)
@@ -916,7 +917,7 @@ pub async fn answer(tools: &Tools, router: &Router, wish: &Wish) -> Option<Strin
         // Bez slova o poště by chyba Bridge byla nečekaná.
         Err(_) if matches!(wish, Wish::Said(_)) => return None,
         Err(e) => {
-            return Some(crate::say!(
+            return program(crate::say!(
                 "K poště se teď nedostanu: {e:#}.",
                 "I cannot get to the mail now: {e:#}."
             ));
@@ -924,16 +925,17 @@ pub async fn answer(tools: &Tools, router: &Router, wish: &Wish) -> Option<Strin
     };
     tools.proton.trust(&login, &print);
     if let Some(found) = found {
-        return Some(said_unread(router, &found, *wish == Wish::Important).await);
+        let said = said_unread(router, &found, *wish == Wish::Important).await;
+        return Some((said, !found.letters.is_empty()));
     }
     let Some((letter, text)) = letter else {
         return match wish {
             Wish::Said(_) => None,
-            Wish::Read(Some(name)) | Wish::Sum(Some(name)) => Some(crate::say!(
+            Wish::Read(Some(name)) | Wish::Sum(Some(name)) => program(crate::say!(
                 "Od „{name}“ mezi posledními sto maily nic nevidím.",
                 "I see nothing from “{name}” among the last hundred mails."
             )),
-            _ => Some(
+            _ => program(
                 Text("Schránka je prázdná.", "The inbox is empty.")
                     .now()
                     .into(),
@@ -948,10 +950,8 @@ pub async fn answer(tools: &Tools, router: &Router, wish: &Wish) -> Option<Strin
         letter.subject
     );
     if text.is_empty() {
-        return Some(crate::say!(
-            "{lead} Text v něm nevidím.",
-            "{lead} I see no text in it."
-        ));
+        let said = crate::say!("{lead} Text v něm nevidím.", "{lead} I see no text in it.");
+        return Some((said, true));
     }
     let sum = match wish {
         Wish::Read(_) => None,
@@ -960,7 +960,7 @@ pub async fn answer(tools: &Tools, router: &Router, wish: &Wish) -> Option<Strin
         _ => router.sum_up_mail(&shortened(&text, FOR_MODEL)).await,
     };
     let body = sum.unwrap_or_else(|| shortened(&text, ALOUD));
-    Some(format!("{lead} {body}"))
+    Some((format!("{lead} {body}"), true))
 }
 
 async fn said_unread(router: &Router, found: &Found, important: bool) -> String {

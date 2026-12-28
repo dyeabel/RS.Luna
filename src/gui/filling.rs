@@ -209,9 +209,10 @@ impl App {
             self.filling.before.entry(key.clone()).or_insert(shown);
         } else if response.lost_focus() {
             self.hand_over(form, key);
-        } else if !response.has_focus()
-            && draft.is_some()
+        } else if draft.is_some()
             && self.filling.before.get(key) != Some(&shown)
+            // Po Enteru pole zůstává vybrané; co už odešlo, platnost formuláře nepřebije.
+            && (!response.has_focus() || self.filling.sent.get(key) == draft.as_ref())
         {
             self.forget(key);
             ui.ctx().request_repaint();
@@ -566,6 +567,28 @@ mod tests {
         assert_eq!(window.sent(), ["hotovo"]);
         window.press(Key::Space);
         assert_eq!(window.sent(), ["cely=ano"]);
+    }
+
+    /// Enter v posledním poli ho nechá v něm; co uživatel pak řekne, rozepsané nepřepíše.
+    #[test]
+    fn spoken_value_beats_text_already_sent() {
+        let fields = vec![
+            field("co", "Co", Fill::Text, true),
+            field("kdy", "Kdy", Fill::When, true),
+        ];
+        let form = Form::new("Připomínka", fields).unwrap();
+        let mut window = Window::open("okno-formular-po-enteru", vec2(1120.0, 760.0), form);
+        window.click("Kdy (povinné)");
+        window.write("1. 5. 2090");
+        window.press(Key::Enter);
+        assert_eq!(window.sent(), ["kdy=1. 5. 2090", "hotovo"]);
+        window.hears("kdy", "2. 5. 2090");
+        assert!(window.sees("2. 5. 2090"));
+        window.press(Key::Tab);
+        window.click("Co (povinné)");
+        assert_eq!(window.sent(), Vec::<String>::new());
+        assert!(window.sees("2. 5. 2090"));
+        assert!(!window.sees("1. 5. 2090"));
     }
 
     /// Starý údaj by se jinak odeslal místo toho, co uživatel vidí v poli.

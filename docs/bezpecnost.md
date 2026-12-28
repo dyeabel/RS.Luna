@@ -44,7 +44,7 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | klikání, zkratky a volné psaní v příkazové řádce, správci hesel, nastavení Windows | neovládá vůbec |
 | příkaz v okně terminálu | řekne který a kde, čeká na souhlas, u měnícího na **„souhlasím“** |
 | obsah terminálu pro Clauda | zeptá se |
-| [cizí nástroj](pouzivani.md#cizí-nástroje), o kterém jeho program říká, že jen čte | Claude se zeptá, „souhlasím“ platí pro tentýž nástroj; když je v rozhovoru text odjinud, zeptá se pokaždé |
+| [cizí nástroj](pouzivani.md#cizí-nástroje), o kterém jeho program říká, že jen čte | Claude se zeptá; „souhlasím a už se neptej“ platí pro tentýž nástroj s jakýmikoli údaji do konce rozhovoru, samotné „souhlasím“ jen jednou; když je v rozhovoru text odjinud, zeptá se pokaždé |
 | jiný cizí nástroj | řekne, s jakými údaji se spustí, a pokaždé se zeptá |
 | cizí nástroj, který podle názvu maže, platí nebo odesílá, nebo o něm jeho program říká, že něco ničí | upozorní a pokaždé čeká na **„souhlasím“** |
 | zavření aplikace, i programu z Windows | zeptá se a čeká na souhlas |

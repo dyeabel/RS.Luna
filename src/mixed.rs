@@ -928,6 +928,26 @@ mod tests {
     }
 
     #[test]
+    fn a_second_order_is_not_a_sender() {
+        let mail = |said: &str| to_czech(said).and_then(|c| crate::mail::wanted(&c));
+        for text in [
+            "read me the email from Petr and translate it",
+            "summarize the mail from Petr and translate it",
+            "read me the email from Petr and translate",
+            "read me the email from Petr and please translate it",
+            "read me the email from Petr, then tell me what he wants",
+            "read me the email from Petr, please translate it",
+        ] {
+            assert_eq!(mail(text), None, "{text}");
+        }
+        // „And“ bez slovesa patří do jména.
+        assert_eq!(
+            to_czech("read me the mail from Marks and Spencer").as_deref(),
+            Some("přečti mail od Marks and Spencer")
+        );
+    }
+
+    #[test]
     fn either_keeps_the_guards() {
         // Pravidlo, které chytí jen český převod.
         let converted = |said: &str| either(said, |t| (t != said).then(|| t.to_string()));

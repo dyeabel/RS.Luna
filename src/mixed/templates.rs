@@ -902,6 +902,16 @@ fn is_kind(word: &str) -> bool {
     })
 }
 
+/// Zbylo za odesílatelem ještě něco: „Petr and translate“. Jméno delší než tři slova pošta
+/// zahodí a přečte poštu od kohokoli, i takovou větu si proto vezme model.
+fn is_more(said: &str) -> bool {
+    let raw: Vec<&str> = said.split_whitespace().collect();
+    let second = english::plain(&raw)
+        .windows(2)
+        .any(|w| ["and", "then"].contains(&w[0].as_str()) && english::is_verb(&w[1]));
+    second || raw.len() > 3
+}
+
 /// Den nebo doba místo odesílatele: „today's mail“, „the mail from last week“. Takovou poštu
 /// pravidlo najít neumí, větu si vezme model. Rozhoduje poslední slovo, „Morning Brew“ je jméno.
 fn is_day(said: &str) -> bool {
@@ -999,7 +1009,9 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
             "{x}" | "{y}" if !czech.starts_with("připomeň") && said.orders_more(&value) => {
                 return None;
             }
-            "{x}" | "{p}" if czech.contains(" mail od ") && is_day(&value) => return None,
+            "{x}" | "{p}" if czech.contains(" mail od ") && (is_day(&value) || is_more(&value)) => {
+                return None;
+            }
             // „Open Spotify and close Word“ jsou dva povely, ne dvě aplikace.
             "{y}" if pattern.contains("and {y}") => {
                 let words: Vec<&str> = value.split_whitespace().collect();

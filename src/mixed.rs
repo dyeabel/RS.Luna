@@ -910,6 +910,8 @@ mod tests {
             "read the mail from today",
             "summarize the mail from this morning",
             "read me the mail from last week",
+            "read me the mail from two days ago",
+            "read me the mail from earlier",
         ] {
             assert_eq!(mail(text), None, "{text}");
         }

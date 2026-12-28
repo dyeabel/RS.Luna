@@ -927,6 +927,8 @@ fn is_day(said: &str) -> bool {
         "friday",
         "saturday",
         "sunday",
+        "ago",
+        "earlier",
     ];
     let last = said.rsplit(' ').next().unwrap_or_default();
     DAYS.contains(&last.to_lowercase().as_str())

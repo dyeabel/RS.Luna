@@ -375,6 +375,15 @@ mod tests {
         }
         assert_eq!(source("ukaž graf splněných úkolů"), Some(Source::Tasks));
         assert_eq!(source("ukaž graf návyků"), Some(Source::Habits));
+        for text in [
+            "udělej z té tabulky graf na šířku",
+            "udělej z té tabulky graf, prosím tě",
+            "graf z tabulky, kterou mám otevřenou",
+            "graf z tabulky na obrazovce",
+            "udělej graf ze sešitu, který mám otevřený",
+        ] {
+            assert_eq!(source(text), Some(Source::OpenFile), "{text}");
+        }
         assert_eq!(
             said_values("graf: leden 5 000, únor 7,5"),
             [("leden".to_string(), 5000.0), ("únor".to_string(), 7.5)]

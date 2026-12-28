@@ -155,7 +155,7 @@ pub fn wanted(text: &str) -> Option<Wish> {
 
 /// Co po slově „tabulka“ zbývá, je jméno souboru.
 fn name_after(words: &[String]) -> String {
-    const OTHER: [&str; 17] = [
+    const OTHER: &[&str] = &[
         "graf",
         "grafu",
         "v",
@@ -173,6 +173,12 @@ fn name_after(words: &[String]) -> String {
         "prosim",
         "na",
         "visku",
+        "sirku",
+        "te",
+        "kterou",
+        "kteri",
+        "otevreni",
+        "obrazovce",
     ];
     let rest: Vec<&str> = words
         .iter()

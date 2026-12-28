@@ -59,6 +59,21 @@ upozornění můžete skočit a nečekat na konec: „souhlasím“ i „ne“ p
 přes Lunu neplatí, protože by ho mikrofon mohl zaslechnout od ní. Ztichne a počká, až to
 zopakujete. Slovo, které v posledních 20 vteřinách řekla sama, přes její řeč neplatí nikdy.
 
+## Úkoly na více kroků
+
+[Úkol](pouzivani.md#úkoly-na-více-kroků) začne, až když souhlasíte s plánem. Souhlas s plánem ale
+není souhlas se vším, co v něm je:
+
+- **Uvnitř úkolu platí stejná pravidla** jako v tabulce nahoře. Na přejmenování, přesun nebo
+  vyhození souboru, příkaz i cizí nástroj se Luna zeptá, až na ně přijde řada, a co chce
+  **„souhlasím“**, ho chce i tady.
+- **Claude vidí názvy souborů a složek, obsah ne.** Než je dostane, Luna se v každém úkolu jednou
+  zeptá. Celé cesty nedostane.
+- **Údaj z dokumentu** hledá místní model na vašem počítači. Claude dostane jen nalezené datum,
+  částku nebo číslo faktury.
+- **Koncept mailu** Luna zatím připravit neumí. Když o něj v úkolu požádáte, řekne to a udělá
+  jen zbytek.
+
 ## Co si Luna pamatuje
 
 | Řeknete | Co smí příště bez ptaní | Jak dlouho |

@@ -3,7 +3,12 @@
 use eframe::egui::{KeyboardShortcut, Modifiers, Rect, TextWrapMode, UiBuilder, pos2};
 
 use super::*;
-use crate::history::{self, Found, Talk, labels};
+use crate::{
+    assistant::PlanOrder,
+    feed::{self, PlanPhase},
+    history::{self, Found, Talk, labels},
+    plan::State as Step,
+};
 
 /// Nejširší sloupec, který se ještě pohodlně čte.
 const COLUMN: f32 = 740.0;
@@ -45,6 +50,40 @@ pub struct Open {
 fn said(entries: &[Entry]) -> usize {
     let mine = |e: &&Entry| matches!(e.kind, Kind::User | Kind::Phone);
     entries.iter().filter(mine).count()
+}
+
+/// Kroky úkolu se stavem. Když je na řadě další nebo se změní výška, seznam se k němu posune.
+fn steps(ui: &mut Ui, plan: &feed::Plan) {
+    let current = plan.steps.iter().position(|(_, s)| *s == Step::Running);
+    let id = egui::Id::unique(("krok na rade", plan.id));
+    let place = (current, ui.clip_rect().height() as i32);
+    let seen = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(id), place));
+    for (i, (what, state)) in plan.steps.iter().enumerate() {
+        let (state, color) = match state {
+            Step::Waiting => (String::new(), DIM),
+            Step::Running if plan.phase == PlanPhase::Paused => ("rozdělané".into(), WARN),
+            Step::Running => ("probíhá".into(), ACCENT),
+            Step::Done => ("hotovo".into(), DIM),
+            Step::Unverified => ("neověřeno".into(), WARN),
+            Step::Failed(why) => (format!("nepovedlo se: {why}"), BAD),
+        };
+        let row = ui.horizontal_top(|ui| {
+            ui.scope(|ui| {
+                ui.set_min_width(18.0);
+                ui.label(RichText::new(format!("{}.", i + 1)).color(DIM));
+            });
+            let mut text = LayoutJob::default();
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            text.append(what, 0.0, TextFormat::simple(font.clone(), TEXT));
+            if !state.is_empty() {
+                text.append(&format!(" {state}"), 6.0, TextFormat::simple(font, color));
+            }
+            ui.add(Label::new(text).wrap());
+        });
+        if current == Some(i) && seen != place {
+            row.response.scroll_to_me(None);
+        }
+    }
 }
 
 /// Obsah uprostřed okna, nejvýš tak široký.
@@ -372,6 +411,7 @@ impl App {
             None => running,
         };
         let question = self.parts.feed.question();
+        let plan = self.parts.feed.plan();
         // Čekající otázku ukazuje rámeček s tlačítky.
         if let Some(q) = &question
             && entries.last().is_some_and(|e| e.text == q.text)
@@ -380,7 +420,10 @@ impl App {
         }
         // Nová konverzace začíná uprostřed okna.
         let greets = |e: &Entry| e.kind == Kind::Note || e.text == "Začínáme znovu.";
-        if entries.iter().all(greets) && question.is_none() && self.parts.feed.working().is_empty()
+        if entries.iter().all(greets)
+            && question.is_none()
+            && plan.is_none()
+            && self.parts.feed.working().is_empty()
         {
             return self.welcome(ui);
         }
@@ -393,7 +436,10 @@ impl App {
             .show_separator_line(false)
             .show(ui, |ui| {
                 column(ui, COLUMN + 24.0, |ui| {
-                    self.works(ui);
+                    self.works(ui, plan.as_ref().map(|p| p.work));
+                    if let Some(plan) = &plan {
+                        self.errand(ui, plan);
+                    }
                     if let Some(question) = &question {
                         self.question(ui, question);
                     }
@@ -556,9 +602,10 @@ impl App {
         });
     }
 
-    /// Dlouhé práce, každá se svým zastavením.
-    fn works(&self, ui: &mut Ui) {
-        let works = self.parts.feed.working();
+    /// Dlouhé práce, každá se svým zastavením. Úkol `errand` má vlastní rámeček.
+    fn works(&self, ui: &mut Ui, errand: Option<u64>) {
+        let mut works = self.parts.feed.working();
+        works.retain(|w| Some(w.id) != errand);
         for work in &works {
             ui.horizontal(|ui| {
                 ui.add_space(4.0);
@@ -586,6 +633,70 @@ impl App {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(500));
         }
+    }
+
+    /// Úkol na víc kroků: co je na řadě, jak kroky dopadly a tlačítka podle toho, co se děje.
+    fn errand(&self, ui: &mut Ui, plan: &feed::Plan) {
+        let (title, edge) = match plan.phase {
+            PlanPhase::Offered => ("Plán úkolu", WARN),
+            PlanPhase::Running => ("Pracuji na úkolu", EDGE),
+            PlanPhase::Paused => ("Úkol stojí", WARN),
+        };
+        let main = |text| Button::new(RichText::new(text).color(BACK)).fill(TEXT);
+        // Zprava doleva.
+        let buttons = match plan.phase {
+            PlanPhase::Offered => vec![
+                (Button::new("Zahodit"), PlanOrder::End(plan.id)),
+                (main("Začít"), PlanOrder::Start(plan.id)),
+            ],
+            PlanPhase::Running => {
+                let stop = icons::show(ui, icons::STOP, 13.0, TEXT);
+                let stop = Button::image_and_text(stop, "Zastavit");
+                vec![(stop, PlanOrder::End(plan.id))]
+            }
+            PlanPhase::Paused => vec![
+                (Button::new("Ukončit"), PlanOrder::End(plan.id)),
+                (main("Pokračovat"), PlanOrder::Go(plan.id)),
+            ],
+        };
+        Frame::new()
+            .fill(CARD)
+            .stroke(Stroke::new(1.0, edge))
+            .corner_radius(14)
+            .inner_margin(Margin::symmetric(14, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    if plan.phase == PlanPhase::Running {
+                        ui.add(egui::Spinner::new().size(14.0).color(ACCENT));
+                    }
+                    ui.label(RichText::new(title).strong());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        for (button, order) in buttons {
+                            if ui.add(button).clicked() {
+                                self.parts.send(Input::Plan(order));
+                            }
+                        }
+                    });
+                });
+                if !plan.note.is_empty() {
+                    ui.label(&plan.note);
+                    ui.add_space(4.0);
+                }
+                // S otázkou pod plánem musí zbýt místo i na ni a na psaní.
+                let share = match self.parts.feed.question() {
+                    Some(_) => 0.1,
+                    None => 0.3,
+                };
+                let height = (ui.ctx().content_rect().height() * share).min(220.0);
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+                ScrollArea::vertical()
+                    .id_salt(("ukol", plan.id))
+                    .max_height(height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| steps(ui, plan));
+            });
+        ui.add_space(8.0);
     }
 
     fn question(&self, ui: &mut Ui, question: &Question) {
@@ -867,4 +978,201 @@ fn question_of_user(ui: &mut Ui, entry: &Entry) {
     let small = RichText::new(format!("{}{from}", entry.time)).small();
     ui.allocate_ui_with_layout(space, layout, |ui| ui.label(small.color(DIM)));
     ui.add_space(6.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::fake_parts;
+    use super::*;
+    use crate::feed::{Plan, Work};
+
+    /// Okno bez obrazovky. Text, který je mimo okno nebo odrolovaný, nevrací.
+    struct Window {
+        ctx: egui::Context,
+        app: App,
+        size: egui::Vec2,
+    }
+
+    impl Window {
+        fn frame(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+            fn look(shape: &egui::Shape, clip: Rect, all: &mut Vec<(String, egui::Pos2)>) {
+                match shape {
+                    egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| look(s, clip, all)),
+                    egui::Shape::Text(t) => {
+                        let middle = t.pos + t.galley.size() / 2.0;
+                        if clip.contains(middle) {
+                            all.push((t.galley.text().into(), middle));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let screen = Rect::from_min_size(egui::Pos2::ZERO, self.size);
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let app = &mut self.app;
+            let mut out = self.ctx.run_ui(input, |ui| app.whole(ui));
+            out.textures_delta.clear();
+            let mut all = Vec::new();
+            for shape in &out.shapes {
+                look(&shape.shape, shape.clip_rect.intersect(screen), &mut all);
+            }
+            all
+        }
+
+        /// Panel si výšku srovná až během několika snímků.
+        fn texts(&mut self) -> Vec<(String, egui::Pos2)> {
+            for _ in 0..4 {
+                self.frame(Vec::new());
+            }
+            self.frame(Vec::new())
+        }
+
+        fn sees(&mut self, text: &str) -> bool {
+            self.texts().iter().any(|(t, _)| t.contains(text))
+        }
+
+        fn click(&mut self, text: &str) {
+            let all = self.texts();
+            let at = all.iter().find(|(t, _)| t == text);
+            let at = at.unwrap_or_else(|| panic!("{text}: {all:?}")).1;
+            self.frame(vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                self.frame(vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }]);
+            }
+        }
+    }
+
+    fn a_plan(phase: PlanPhase, steps: &[(&str, Step)]) -> Plan {
+        let steps = steps.iter().map(|(what, s)| (what.to_string(), s.clone()));
+        Plan {
+            id: 7,
+            work: 3,
+            steps: steps.collect(),
+            phase,
+            note: String::new(),
+        }
+    }
+
+    #[test]
+    fn plan_shows_steps_and_its_buttons() {
+        let (parts, mut inputs) = fake_parts("okno-ukol");
+        let feed = parts.feed.clone();
+        let ctx = egui::Context::default();
+        dress(&ctx);
+        let app = App::new(parts, Arc::default());
+        let size = vec2(1120.0, 760.0);
+        let mut window = Window { ctx, app, size };
+        let steps = [
+            ("Najít fakturu", Step::Done),
+            ("Zjistit datum", Step::Unverified),
+            ("Přejmenovat soubor", Step::Failed("je otevřený".into())),
+            ("Uklidit složku", Step::Running),
+            ("Otevřít složku", Step::Waiting),
+        ];
+        const ALL: [&str; 5] = ["Začít", "Zahodit", "Zastavit", "Pokračovat", "Ukončit"];
+        let mut sent = |window: &mut Window, button: &str| {
+            window.click(button);
+            match inputs.try_recv() {
+                Ok(Input::Plan(order)) => order,
+                _ => panic!("„{button}“ nic neposlalo"),
+            }
+        };
+
+        // Nabídka přijde i do prázdného rozhovoru a nesmí ji schovat uvítání.
+        feed.set_plan(Some(a_plan(
+            PlanPhase::Offered,
+            &[("Najít fakturu", Step::Waiting)],
+        )));
+        let buttons = |window: &mut Window| {
+            let seen = window.texts();
+            ALL.into_iter()
+                .filter(|b| seen.iter().any(|(t, _)| t == b))
+                .collect::<Vec<_>>()
+        };
+        assert!(window.sees("Najít fakturu"));
+        assert_eq!(buttons(&mut window), ["Začít", "Zahodit"]);
+        assert!(matches!(sent(&mut window, "Začít"), PlanOrder::Start(7)));
+        assert!(matches!(sent(&mut window, "Zahodit"), PlanOrder::End(7)));
+
+        // Řádek práce téhož úkolu by byl vidět podruhé.
+        let work = |id, label: &str| Work {
+            id,
+            label: label.into(),
+            progress: String::new(),
+            seconds: 5,
+        };
+        feed.works(vec![work(3, "Úkol: najdi fakturu"), work(4, "Kreslím")]);
+        feed.set_plan(Some(a_plan(PlanPhase::Running, &steps)));
+        assert!(!window.sees("Úkol: najdi fakturu"));
+        assert!(window.sees("Kreslím"));
+        for (step, state) in [
+            ("Najít fakturu", "hotovo"),
+            ("Zjistit datum", "neověřeno"),
+            ("Přejmenovat soubor", "nepovedlo se: je otevřený"),
+            ("Uklidit složku", "probíhá"),
+        ] {
+            let seen = window.texts();
+            let row = seen.iter().find(|(t, _)| t.contains(step)).unwrap();
+            assert!(row.0.contains(state), "{row:?}");
+        }
+        feed.works(vec![work(3, "Úkol: najdi fakturu")]);
+        assert_eq!(buttons(&mut window), ["Zastavit"]);
+        assert!(matches!(sent(&mut window, "Zastavit"), PlanOrder::End(7)));
+
+        let mut paused = a_plan(PlanPhase::Paused, &steps);
+        paused.note = "Úkol čeká na vaši odpověď.".into();
+        feed.set_plan(Some(paused));
+        assert!(window.sees("Úkol čeká na vaši odpověď."));
+        // Pozastavený krok neběží.
+        assert!(!window.sees("probíhá"));
+        assert_eq!(buttons(&mut window), ["Pokračovat", "Ukončit"]);
+        assert!(matches!(sent(&mut window, "Pokračovat"), PlanOrder::Go(7)));
+        assert!(matches!(sent(&mut window, "Ukončit"), PlanOrder::End(7)));
+
+        feed.set_plan(None);
+        feed.works(Vec::new());
+        assert!(buttons(&mut window).is_empty());
+    }
+
+    /// Ani nejdelší plán s otázkou nevytlačí z nejmenšího okna tlačítka a pole na psaní.
+    #[test]
+    fn long_plan_leaves_room_for_typing() {
+        let (parts, _inputs) = fake_parts("okno-dlouhy-ukol");
+        let feed = parts.feed.clone();
+        let ctx = egui::Context::default();
+        dress(&ctx);
+        let app = App::new(parts, Arc::default());
+        let size = vec2(720.0, 460.0);
+        let mut window = Window { ctx, app, size };
+        let names: Vec<String> = (1..=10)
+            .map(|i| format!("Krok {i} s popisem, který se na jeden řádek okna nevejde celý, takže pokračuje na dalším"))
+            .collect();
+        let mut steps: Vec<_> = names.iter().map(|n| (n.as_str(), Step::Done)).collect();
+        steps[8].1 = Step::Running;
+        steps[9].1 = Step::Waiting;
+        let mut plan = a_plan(PlanPhase::Paused, &steps);
+        plan.note = "Úkol jsem pozastavila. Řekněte „pokračuj“, nebo „ukonči úkol“.".into();
+        feed.set_plan(Some(plan));
+        for text in ["Pokračovat", "Ukončit", "Úkol jsem", "Napište Luně"] {
+            assert!(window.sees(text), "{text}: {:?}", window.texts());
+        }
+        // Posune se ke kroku, který je na řadě.
+        assert!(window.sees("Krok 9 "));
+        assert!(!window.sees("Krok 1 "));
+        let detail = "řádek souboru\n".repeat(100);
+        feed.ask("Mám to zapsat?", Some(&detail), true, false);
+        feed.set_plan(Some(a_plan(PlanPhase::Running, &steps)));
+        for text in ["Zastavit", "Krok 9 ", "Mám to", "Souhlasím", "Napište Luně"] {
+            assert!(window.sees(text), "{text}: {:?}", window.texts());
+        }
+    }
 }

@@ -20,6 +20,10 @@ Obojí je v místní databázi SQLite `data/jarvis.db` s fulltextovým hledání
   sekundy. Totéž používá Claude, když v záznamu nebo v paměti hledá a podle slov najde málo.
   Otisky vět leží v téže zašifrované databázi a s větou se smažou.
 - Ze záznamu se skládají i [dřívější rozhovory](pouzivani.md#okno-luny) v okně Luny.
+- **Rozdělaný úkol na více kroků** má v databázi vaši větu, kroky a jejich stav, aby Luna po pádu
+  nebo vypnutí řekla, co nedokončila. Smaže se, když úkol skončí nebo ho ukončíte, a po spuštění
+  hned, jak to Luna řekne. Když skončí po půlhodinové pauze, zůstane do příštího spuštění.
+  V anonymním režimu se neukládá.
 - Záznam starší než rok se při spuštění smaže (`zaznam_dni`). Vypnete ho
   v nastavení, celý ho smaže „smaž záznam“.
 

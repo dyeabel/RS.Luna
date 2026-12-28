@@ -20,6 +20,7 @@ počítač**, Claude pomáhá jen s tím, na co místní model nestačí.
 | **Kalendář a pošta** | „co mám zítra v plánu?“ · „mám v pátek volno?“ · „přišlo mi něco důležitého?“ ([Proton](docs/pouzivani.md#proton-calendar-a-proton-mail)) |
 | **Obrázky** | „nakresli draka nad Prahou“ · „přidej mu brýle“ · „udělej z toho noc“ |
 | **Fakta** | „kolik váží hroch?“ · „kdy zemřel Karel Čapek?“ podle české Wikipedie |
+| **Úkoly na víc kroků** | „najdi poslední fakturu od elektrárny, přejmenuj ji podle data“ ukáže [plán](docs/pouzivani.md#úkoly-na-více-kroků) a začne, až souhlasíte |
 | **Rutiny** | „každý všední den v osm mi řekni počasí a úkoly“ |
 | **Paměť** | „zapamatuj si, že…“ · „co jsme včera řešili?“ · „zapni anonymní režim“ |
 | **Vývoj** | „co dělá main.rs v projektu Luna?“ · „navrhni mi aplikaci na výdaje“ |

@@ -500,6 +500,39 @@ a v telefonu jsou všechny práce pod sebou a každou jde zastavit zvlášť.
 
 Klikání a psaní v oknech stranou nepokračuje. To zastaví každé vaše slovo.
 
+## Úkoly na více kroků
+
+Práci, která má víc kroků za sebou, řekněte jednou větou: „Najdi poslední fakturu od elektrárny,
+přejmenuj ji podle data.“ Kroky naplánuje a provede Claude, takže úkoly fungují, jen když je
+připojený. U jiných přání pomůže přidat „udělej to postupně“ nebo „naplánuj a udělej“.
+
+1. Luna řekne, na kolik kroků to má a který je první, a v okně nad polem pro psaní ukáže celý plán.
+   Kroků je nejvýš deset. Dokud nesouhlasíte, neudělá nic.
+2. Plán upravíte větou: „vynech ten druhý“, „jen první dva“. „Ano“ nebo tlačítko **Začít** ho
+   spustí, „ne“ nebo **Zahodit** zruší. Bez odpovědi nabídka po deseti minutách zmizí.
+3. U každého kroku je vidět, jak dopadl: „hotovo“, „neověřeno“, když výsledek zkontrolovat nejde,
+   nebo „nepovedlo se“ a proč. Nakonec Luna řekne, co se povedlo a co ne.
+
+**Když jí chybí údaj**, zeptá se na něj. Odpovězte hlasem nebo ho napište. Na věci, na které se
+ptá i jindy, třeba na přejmenování souboru, se zeptá i uvnitř úkolu, viz
+[bezpečnost](bezpecnost.md#úkoly-na-více-kroků).
+
+**Pauza.** „Počkej“, jiný povel nebo otázka bez odpovědi úkol pozastaví. V okně je pak napsané,
+proč stojí. Řekněte „pokračuj“, nebo klikněte na **Pokračovat**. Po půl hodině pauzy úkol skončí.
+
+**Konec.** „Stop“, „přestaň“, „ukonči úkol“ nebo tlačítko **Zastavit**, u pozastaveného úkolu
+**Ukončit**. Skončí i tehdy, když během práce v okně sáhnete na myš nebo klávesnici. Co už je
+hotové, zůstane.
+
+**Meze.** Jeden úkol smí poslat Claudovi nejvýš 40 dotazů, pracovat 15 minut a stát jeden dolar.
+Čekání na vás se do času nepočítá. Když na mez narazí, skončí a řekne, co stihl.
+
+**„Vrať to“** po úkolu vrátí všechny jeho kroky naráz. Co vrátit nejde, řekne, stejně jako
+u [jiných povelů](#vrať-to-zpátky).
+
+Najednou běží jen jeden úkol. Když se Luna uprostřed vypne, po spuštění řekne, co je hotové a co
+zbývá, ale sama nepokračuje.
+
 ## Obrázky
 
 „Nakresli draka nad Prahou“, „vygeneruj tapetu s horami na šířku“, „nakresli ještě jeden“. Obrázek se

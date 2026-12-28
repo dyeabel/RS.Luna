@@ -17,7 +17,7 @@ use tokio::sync::oneshot;
 
 use crate::{
     english,
-    reply::Lang,
+    reply::{Lang, Later},
     settings::{Settings, Store, WINDOWS_VOICE},
     spoken::{in_english_words, in_words},
     supertonic::{Supertonic, wav},
@@ -118,7 +118,7 @@ struct Shared {
     waiting: AtomicU64,
     current: Mutex<Option<String>>,
     /// Proč vybraný hlas nemluví. Přečte se jednou.
-    problem: Mutex<Option<String>>,
+    problem: Mutex<Option<Later>>,
     /// Kdy od posledního ztišení dostal první větu a kdy začala znít.
     first: Mutex<(Option<Instant>, Option<Instant>)>,
 }
@@ -258,7 +258,7 @@ struct Voices {
     english: bool,
     /// Složka, kterou nešlo načíst, a kdy. Znovu se zkusí po chvíli.
     broken: Option<(PathBuf, Instant)>,
-    problem: Option<String>,
+    problem: Option<Later>,
 }
 
 impl Voices {
@@ -294,11 +294,13 @@ impl Voices {
                 Err(e) => {
                     // Stejnou chybu stačí ukázat jednou.
                     if self.broken.as_ref().is_none_or(|(d, _)| *d != dir) {
-                        self.report(crate::say!(
-                            "hlas {} nejde načíst: {e:#}",
-                            "the voice {} cannot be loaded: {e:#}",
-                            s.hlas_jmeno
-                        ));
+                        self.report(Later::new(|| {
+                            crate::say!(
+                                "hlas {} nejde načíst: {e:#}",
+                                "the voice {} cannot be loaded: {e:#}",
+                                s.hlas_jmeno
+                            )
+                        }));
                     }
                     self.broken = Some((dir, Instant::now()));
                     return None;
@@ -308,7 +310,7 @@ impl Voices {
         self.neural.as_mut()
     }
 
-    fn report(&mut self, problem: String) {
+    fn report(&mut self, problem: Later) {
         crate::problem!("{problem}\n  Mluví náhradní hlas z Windows.");
         self.problem = Some(problem);
     }
@@ -323,7 +325,13 @@ impl Voices {
             let done = voice.synthesize(&spoken, code, &s.hlas_jmeno, speed);
             match done {
                 Ok(wav) => return Ok(wav),
-                Err(e) => self.report(format!("hlas {} selhal: {e:#}", s.hlas_jmeno)),
+                Err(e) => self.report(Later::new(|| {
+                    crate::say!(
+                        "hlas {} selhal: {e:#}",
+                        "the voice {} failed: {e:#}",
+                        s.hlas_jmeno
+                    )
+                })),
             }
         }
         match &self.windows {
@@ -486,7 +494,8 @@ impl Speaker {
 
     /// Potíž s vybraným hlasem, kterou má uživatel vidět.
     pub fn problem(&self) -> Option<String> {
-        self.shared.problem.lock().unwrap().take()
+        let problem = self.shared.problem.lock().unwrap().take();
+        problem.map(|p| p.now().into())
     }
 
     pub fn current(&self) -> Option<String> {

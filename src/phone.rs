@@ -63,7 +63,7 @@ use crate::{
     hud::{Hud, State},
     markdown,
     on_phone::Open,
-    reply::{self, Lang},
+    reply::{self, Lang, Later},
     settings::Store,
     speech::Narrator,
     tools::Tools,
@@ -554,7 +554,7 @@ struct Inner {
     pairing: Mutex<Option<Pairing>>,
     lines: Mutex<HashMap<String, Line>>,
     /// Proč spojení nejde zapnout.
-    problem: Mutex<Option<String>>,
+    problem: Mutex<Option<Later>>,
     tunnel: Mutex<tunnel::State>,
     brake: Brake,
 }
@@ -637,7 +637,8 @@ impl Phones {
     }
 
     pub fn problem(&self) -> Option<String> {
-        self.0.problem.lock().unwrap().clone()
+        let problem = self.0.problem.lock().unwrap();
+        problem.as_ref().map(|p| p.now().into())
     }
 
     /// Jak je na tom spojení z internetu.
@@ -921,7 +922,8 @@ impl Server {
                         }
                         Err(e) => {
                             failed = Some((place, Instant::now()));
-                            *self.phones.0.problem.lock().unwrap() = Some(format!("{e:#}"));
+                            let why = Later::new(|| format!("{e:#}"));
+                            *self.phones.0.problem.lock().unwrap() = Some(why);
                             if !known {
                                 crate::problem!("spojení s telefonem: {e:#}");
                                 self.hud.set(
@@ -946,12 +948,14 @@ impl Server {
 
     async fn listen(&self, place: Place) -> Result<Tasks> {
         let listener = TcpListener::bind(place).await.with_context(|| {
-            crate::say!(
-                "na {}:{} nejde čekat",
-                "cannot listen on {}:{}",
-                place.0,
-                place.1
-            )
+            Later::new(|| {
+                crate::say!(
+                    "na {}:{} nejde čekat",
+                    "cannot listen on {}:{}",
+                    place.0,
+                    place.1
+                )
+            })
         })?;
         self.serve(listener, false)
     }
@@ -967,27 +971,27 @@ impl Server {
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
         };
-        let mut known = String::new();
+        let mut known = None;
         loop {
             if !wanted() {
                 self.phones.set_tunnel(tunnel::State::Off);
-                known.clear();
+                known = None;
                 changed(true).await;
             }
-            if known.is_empty() {
+            if known.is_none() {
                 self.phones.set_tunnel(tunnel::State::Opening);
             }
             let failed = tokio::select! {
-                Err(e) = self.through_tunnel() => format!("{e:#}"),
+                Err(e) = self.through_tunnel() => Later::new(|| format!("{e:#}")),
                 () = changed(false) => continue,
             };
             // Tailscale se po startu počítače přihlásí až za chvíli, proto se zkouší dál.
-            if failed != known {
+            if Some(&failed) != known.as_ref() {
                 crate::problem!("spojení z internetu: {failed}");
             }
             self.phones
                 .set_tunnel(tunnel::State::Failed(failed.clone()));
-            known = failed;
+            known = Some(failed);
             tokio::select! {
                 () = tokio::time::sleep(RETRY) => {}
                 () = changed(false) => {}

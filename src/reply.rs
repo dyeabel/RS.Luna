@@ -116,6 +116,26 @@ impl Text {
     }
 }
 
+/// Věta v obou řečech z vlákna na pozadí, které žádnou nemá. Řeč se pozná až při čtení.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Later([String; 2]);
+
+impl Later {
+    pub fn new(say: impl Fn() -> String) -> Self {
+        Self([Lang::Cs, Lang::En].map(|lang| within(lang, &say)))
+    }
+
+    pub fn now(&self) -> &str {
+        &self.0[usize::from(current() == Lang::En)]
+    }
+}
+
+impl std::fmt::Display for Later {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.now())
+    }
+}
+
 /// Anglický počet: „1 reminder“, „3 reminders“.
 pub fn count(n: usize, one: &str, many: &str) -> String {
     let word = if n == 1 { one } else { many };

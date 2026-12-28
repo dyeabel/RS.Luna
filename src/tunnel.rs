@@ -7,6 +7,8 @@
 use std::{convert::Infallible, path::PathBuf, process::Stdio, time::Duration};
 
 use anyhow::{Context, Result, bail, ensure};
+
+use crate::reply::Later;
 use serde_json::Value;
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, BufReader},
@@ -27,7 +29,7 @@ pub enum State {
     Allow(String),
     /// Jméno a port, na kterých je Luna vidět.
     Open(String),
-    Failed(String),
+    Failed(Later),
 }
 
 impl State {
@@ -53,24 +55,29 @@ fn command(program: &PathBuf, args: &[&str]) -> Command {
     command
 }
 
+/// Chyby spojení čte prověrka svou řečí, viz [`Later`].
+fn later(say: impl Fn() -> String) -> Later {
+    Later::new(say)
+}
+
 /// Jméno počítače, jak ho zná internet.
 fn name(status: &Value) -> Result<String> {
     ensure!(
         status["BackendState"] == "Running",
-        crate::say!(
+        later(|| crate::say!(
             "Tailscale na počítači není přihlášený nebo je vypnutý",
             "Tailscale on the computer is not signed in or is turned off"
-        )
+        ))
     );
     let name = status["Self"]["DNSName"].as_str().unwrap_or_default();
     let name = name.trim_end_matches('.').to_lowercase();
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
     ensure!(
         name.contains('.') && name.chars().all(plain),
-        crate::say!(
+        later(|| crate::say!(
             "Tailscale nedal počítači jméno, zapněte v něm MagicDNS",
             "Tailscale gave the computer no name, turn on MagicDNS in it"
-        )
+        ))
     );
     Ok(name)
 }
@@ -101,21 +108,24 @@ fn read(from: impl AsyncRead + Unpin + Send + 'static, lines: mpsc::Sender<Strin
 
 /// Vede spojení z internetu na `port` tohoto počítače. Vrátí se, jen když to přestane jít.
 pub async fn open(port: u16, tell: impl Fn(State)) -> Result<Infallible> {
-    let program = program().context(crate::say!(
-        "na počítači není Tailscale",
-        "there is no Tailscale on the computer"
-    ))?;
+    let program = program().context(later(|| {
+        crate::say!(
+            "na počítači není Tailscale",
+            "there is no Tailscale on the computer"
+        )
+    }))?;
     let status = command(&program, &["status", "--json"]).output();
     let status = tokio::time::timeout(Duration::from_secs(15), status)
         .await
-        .context(crate::say!(
-            "Tailscale neodpovídá",
-            "Tailscale is not responding"
-        ))??;
-    let status = serde_json::from_slice(&status.stdout).context(crate::say!(
-        "Tailscale na počítači neběží",
-        "Tailscale is not running on the computer"
-    ))?;
+        .context(later(|| {
+            crate::say!("Tailscale neodpovídá", "Tailscale is not responding")
+        }))??;
+    let status = serde_json::from_slice(&status.stdout).context(later(|| {
+        crate::say!(
+            "Tailscale na počítači neběží",
+            "Tailscale is not running on the computer"
+        )
+    }))?;
     let address = format!("{}:{PORT}", name(&status)?);
 
     let (from, to) = (format!("--tcp={PORT}"), format!("tcp://127.0.0.1:{port}"));
@@ -123,7 +133,9 @@ pub async fn open(port: u16, tell: impl Fn(State)) -> Result<Infallible> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("Tailscale nejde spustit")?;
+        .context(later(|| {
+            crate::say!("Tailscale nejde spustit", "Tailscale cannot be started")
+        }))?;
     #[cfg(windows)]
     let job = child.raw_handle().map(|handle| {
         // SAFETY: handle patří `child`, který tu zůstává po celou dobu.
@@ -133,24 +145,22 @@ pub async fn open(port: u16, tell: impl Fn(State)) -> Result<Infallible> {
     let _job = match job {
         Some(Ok(job)) => job,
         // Kdyby Luna spadla, zůstala by cesta otevřená. To radši žádná.
-        _ => bail!(crate::say!(
+        _ => bail!(later(|| crate::say!(
             "Tailscale nejde svázat s Lunou",
             "Tailscale cannot be tied to Luna"
-        )),
+        ))),
     };
     let (lines, mut said) = mpsc::channel(16);
     read(
-        child
-            .stdout
-            .take()
-            .context(crate::say!("chybí výstup", "the output is missing"))?,
+        child.stdout.take().context(later(|| {
+            crate::say!("chybí výstup", "the output is missing")
+        }))?,
         lines.clone(),
     );
     read(
-        child
-            .stderr
-            .take()
-            .context(crate::say!("chybí výstup", "the output is missing"))?,
+        child.stderr.take().context(later(|| {
+            crate::say!("chybí výstup", "the output is missing")
+        }))?,
         lines,
     );
     let mut last = String::new();
@@ -163,10 +173,10 @@ pub async fn open(port: u16, tell: impl Fn(State)) -> Result<Infallible> {
         }
     }
     let _ = child.wait().await;
-    bail!(crate::say!(
+    bail!(later(|| crate::say!(
         "Tailscale Funnel skončil: {last}",
         "Tailscale Funnel ended: {last}"
-    ))
+    )))
 }
 
 #[cfg(test)]

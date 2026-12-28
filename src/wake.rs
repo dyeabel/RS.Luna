@@ -19,6 +19,7 @@ use crate::{
     hex::{Hex, Voice},
     matcher::normalize,
     pace::Spoken,
+    reply::Later,
     settings::{Settings, Store},
     speech::Stage,
     supertonic::wav,
@@ -70,7 +71,7 @@ pub enum Microphone {
     #[default]
     Off,
     Works,
-    Broken(String),
+    Broken(Later),
 }
 
 #[derive(Default)]
@@ -1735,7 +1736,7 @@ pub fn listen(hex: &Hex, store: &Store, ear: &Ear, mut on: impl FnMut(Voice) -> 
                 }
                 Err(e) => {
                     let error = format!("{e:#}");
-                    ear.set_microphone(Microphone::Broken(error.clone()));
+                    ear.set_microphone(Microphone::Broken(Later::new(|| format!("{e:#}"))));
                     if error != last_error {
                         crate::problem!("mikrofon pro oslovení: {error}");
                         last_error = error;
@@ -1824,7 +1825,9 @@ fn microphone() -> anyhow::Result<(cpal::Stream, u32, mpsc::Receiver<Sound>)> {
 
     let device = cpal::default_host()
         .default_input_device()
-        .context("žádný není připojený")?;
+        .context(Later::new(|| {
+            crate::say!("žádný není připojený", "none is connected")
+        }))?;
     let supported = device.default_input_config()?;
     let (format, config) = (supported.sample_format(), supported.config());
     let rate = config.sample_rate;
@@ -1832,7 +1835,12 @@ fn microphone() -> anyhow::Result<(cpal::Stream, u32, mpsc::Receiver<Sound>)> {
         SampleFormat::F32 => open::<f32>(&device, config)?,
         SampleFormat::I16 => open::<i16>(&device, config)?,
         SampleFormat::I32 => open::<i32>(&device, config)?,
-        other => bail!("neznámý formát zvuku {other}"),
+        other => bail!(Later::new(|| {
+            crate::say!(
+                "neznámý formát zvuku {other}",
+                "unknown sound format {other}"
+            )
+        })),
     };
     stream.play()?;
     Ok((stream, rate, sounds))

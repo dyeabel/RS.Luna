@@ -276,7 +276,7 @@ fn microphone(s: &Settings, state: &Microphone, silent: Duration) -> Finding {
         ),
         Microphone::Broken(e) => bad(
             about,
-            e.clone(),
+            e.now(),
             crate::reply::Text(
                 "Připojte ho nebo ho ve Windows nastavte jako výchozí a povolte k němu přístup.",
                 "Connect it, or set it as the default in Windows and allow access to it.",
@@ -579,7 +579,13 @@ mod tests {
         let moment = Duration::from_secs(1);
         assert!(!is_bad(microphone(&s, &Microphone::Works, moment)));
         assert!(is_bad(microphone(&s, &Microphone::Works, MUTE)));
-        let broken = Microphone::Broken("žádný není připojený".into());
+        let broken = Microphone::Broken(crate::reply::Later::new(|| {
+            crate::say!("žádný není připojený", "none is connected")
+        }));
+        // Důvod z vlákna na pozadí zazní řečí prověrky.
+        let english =
+            crate::reply::within(crate::reply::Lang::En, || microphone(&s, &broken, moment));
+        assert_eq!(english.text, "none is connected");
         assert!(is_bad(microphone(&s, &broken, moment)));
         let quiet = Settings {
             poslouchat_osloveni: false,

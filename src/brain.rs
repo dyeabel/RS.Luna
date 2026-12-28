@@ -1394,6 +1394,10 @@ impl Brain {
                             .job
                             .as_ref()
                             .and_then(|job| job.check.lock().unwrap().take());
+                        // Co cizí nástroj jen čte, do ověření nepatří. Slíbený ověřit neumím.
+                        let check = check.filter(|_| {
+                            call.name == tool || !foreign.as_ref().is_some_and(|o| o.tool.cte)
+                        });
                         let failure = error_of(&result);
                         // Cizí text přijde i s chybou.
                         self.add_sources(foreign.iter().map(foreign_source).collect());
@@ -2429,6 +2433,32 @@ mod tests {
         let plan = a_plan(&[("otevřít", "open_app")]);
         let (plan, why, _) = carried(&brain, plan, true).await;
         assert_eq!((why, states(&plan)), (None, vec![State::Unverified]));
+    }
+
+    #[tokio::test]
+    async fn read_by_a_foreign_tool_is_not_a_change() {
+        // Po chybě druhý pokus jen něco přečte cizím nástrojem a vzdá to.
+        let (api, brain, _) = setup("plan-cizi-cteni-vzdala");
+        let trace = foreign(&brain, "cteni-vzdala");
+        step(&api, "open_app", json!({"name": "blender"}));
+        step(&api, "cizi_zkouska_ozvena", json!({}));
+        let plan = a_plan(&[("otevřít", "open_app")]);
+        let (plan, why, _) = carried(&brain, plan, true).await;
+        let why = why.expect("čtení nezdar neruší");
+        assert_eq!(states(&plan), [State::Failed(why)]);
+        let _ = std::fs::remove_file(&trace);
+
+        // Čtení před ověřenou akcí ověření nekazí, slíbený cizí nástroj ověřit neumí.
+        let (api, brain, _) = setup("plan-cizi-cteni");
+        let trace = foreign(&brain, "cteni");
+        calls(&api, "cizi_zkouska_ozvena", json!({}));
+        step(&api, "add_task", json!({"text": "koupit mléko"}));
+        step(&api, "cizi_zkouska_ozvena", json!({}));
+        let plan = a_plan(&[("úkol", "add_task"), ("zeptat se", "cizi_zkouska_ozvena")]);
+        let (plan, why, _) = carried(&brain, plan, true).await;
+        assert_eq!(why, None);
+        assert_eq!(states(&plan), [State::Done, State::Unverified]);
+        let _ = std::fs::remove_file(&trace);
     }
 
     #[tokio::test]

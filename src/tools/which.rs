@@ -42,7 +42,7 @@ impl Candidate {
                 "{} ze složky {}",
                 "{} from the folder {}",
                 filing::name_of(&file.path),
-                file.place
+                places::spoken_title(&file.place)
             ),
             value: file.path.to_string_lossy().into_owned(),
             place: file.place.clone(),

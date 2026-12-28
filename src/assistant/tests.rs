@@ -4164,6 +4164,31 @@ async fn chosen_file_is_recycled_only_after_another_yes() {
     s.end().await;
 }
 
+/// Anglická otázka na výběr jmenuje složku anglicky a odpověď tím jménem soubor vybere.
+#[tokio::test]
+async fn file_is_chosen_by_its_english_folder() {
+    let s = start("soubor-vyber-anglicky");
+    let trial = two_invoices(&s, "vyber-anglicky");
+    let asked = question_after(&s, "delete the file faktura", "Did you mean").await;
+    assert_eq!(
+        asked,
+        "Did you mean Faktura 5.pdf from the folder Downloads, \
+         or Faktura 6.pdf from the folder Documents?"
+    );
+    s.say("Downloads");
+    s.wait_for(State::Confirm).await;
+    assert_eq!(
+        s.hud.text(),
+        "Should I move Faktura 5.pdf from the folder Downloads to the Recycle Bin?"
+    );
+    assert_eq!(files_in(&trial), TWO_INVOICES);
+    s.say("yes");
+    s.wait_for_text("to the Recycle Bin.").await;
+    let gone = "kos/Faktura 5.pdf < stazene/Faktura 5.pdf";
+    assert_eq!(files_in(&trial), [TWO_INVOICES[0], gone]);
+    s.end().await;
+}
+
 #[tokio::test]
 async fn misheard_file_is_asked_about_once() {
     let s = start("soubor-preslech-kos");

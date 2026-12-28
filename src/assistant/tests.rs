@@ -8142,3 +8142,43 @@ async fn dictation_answers_in_english() {
     s.wait_for_shown("Fixed").await;
     s.end().await;
 }
+
+/// Řekne `between`, dokud se nakreslený obrázek ještě kontroluje, a po celé práci ho chce
+/// poslat „to“ do telefonu. `heard`: odpověď na větu mezitím.
+#[cfg(windows)]
+async fn sent_after_a_sentence_during_the_check(name: &str, between: &str, heard: &str) {
+    const HIPPO: &str = "úprava\nčesky: hroch\nanglicky: A hippo";
+    let port = slow_model(HIPPO, Duration::ZERO, HIPPO);
+    let mut router = None;
+    let keep = |a: &mut Assistant| router = Some(a.router.clone());
+    let s = start_prepared(name, Some(port), keep);
+    let router = router.unwrap();
+    let (program, folder) = fake_painter(name);
+    let painter = |s: &mut crate::settings::Settings| {
+        s.obrazky_program = program;
+        s.obrazky_slozka = folder.clone();
+        s.obrazky_upravy = folder;
+    };
+    s.tools.db.store().change(painter).unwrap();
+    s.say("nakresli hrocha");
+    // Kartu si zkouška vezme hned po kreslení, kontrola obrázku pak čeká, až ji vrátí.
+    while router.phase() == crate::router::Phase::Ready {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let card = router.lend_card().await.unwrap();
+    s.wait_for_shown("kontroluji").await;
+    s.say(between);
+    voiced(&s, heard).await;
+    drop(card);
+    voiced(&s, "Hotovo, obrázek").await;
+    s.say("pošli mi ho do telefonu");
+    voiced(&s, "Telefon s aplikací").await;
+    s.end().await;
+}
+
+/// Věta mezi ukázaným obrázkem a konečnou odpovědí obrázek z odpovědi nesmaže.
+#[cfg(windows)]
+#[tokio::test]
+async fn picture_survives_a_sentence_during_its_check() {
+    sent_after_a_sentence_during_the_check("obrazek-mezi", "kolik je hodin", "Je ").await;
+}

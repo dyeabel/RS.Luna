@@ -170,6 +170,8 @@ pub(super) struct Aside {
     pub(super) phone: Option<Line>,
     /// Řeč povelu, kterým práce začala.
     lang: crate::reply::Lang,
+    /// Obrázek už práce ukázala, konečná odpověď ho teprve ohlásí.
+    pictured: bool,
 }
 
 impl Aside {
@@ -357,6 +359,7 @@ impl Assistant {
             by_claude_code: self.by_claude_code,
             phone: self.phone.clone(),
             lang: crate::reply::current(),
+            pictured: self.pictured,
         };
         // Další věta na práci může navazovat, i když ještě není hotová.
         self.asked.clone_from(&aside.asked);
@@ -414,6 +417,7 @@ impl Assistant {
         self.by_claude_code = aside.by_claude_code;
         self.correcting = None;
         self.running = None;
+        self.pictured = aside.pictured;
         self.asked = std::mem::take(&mut aside.asked);
         self.said = std::mem::take(&mut aside.said);
         self.answers = std::mem::replace(&mut aside.answers, nothing());

@@ -396,8 +396,15 @@ pub fn is_risky(text: &str) -> bool {
             .any(|w| NAMED.contains(&w.trim_end_matches("'s").trim_end_matches('s')));
     // „Every day at seven mute the sound“ nic nedělá hned, zakládá rutinu.
     // Ani „create a project … by the end of March“ nic nedělá hned, je to termín.
-    let records = crate::mixed::templates::find(text)
-        .is_some_and(|czech| czech.starts_with("každ") || czech.starts_with("založ projekt"));
+    // Rutina, kterou české povely nezaloží („every month“), by zbyla na model, a ten ji udělá hned.
+    let records = crate::mixed::templates::find(text).is_some_and(|czech| {
+        czech.starts_with("založ projekt")
+            || czech.starts_with("každ")
+                && matches!(
+                    crate::routines::request(&czech, crate::clock::Now::local()),
+                    Some(crate::routines::Request::Add(_))
+                )
+    });
     let delayed =
         !later && !records && (is_put_off(all) || if named { in_a_span(all) } else { waits(text) });
     let conditional = !later
@@ -1272,6 +1279,26 @@ mod tests {
             "pusť Before You Go",
             "najdi písničku Before Sunrise",
             "zavři Spotify please",
+        ] {
+            assert!(!is_risky(text), "{text}");
+        }
+    }
+
+    /// Výjimka z odkladu platí jen pro to, z čeho české povely opravdu založí rutinu.
+    #[test]
+    fn only_a_real_routine_is_not_a_delay() {
+        for text in [
+            "every month open Teams",
+            "every year open Teams",
+            "every hour open Teams",
+            "every other day at eight open Teams",
+        ] {
+            assert!(is_risky(text), "{text}");
+        }
+        for text in [
+            "every day at seven mute the sound",
+            "every week open Teams",
+            "every Monday at nine open Teams",
         ] {
             assert!(!is_risky(text), "{text}");
         }

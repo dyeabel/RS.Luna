@@ -364,53 +364,33 @@ impl Diagram {
             sheet.text(&self.title, (w / 2.0, 52.0), 26.0, w - 2.0 * MARGIN);
         }
         let mut labels = Vec::new();
-        let far =
-            |pick: fn(&(f32, f32)) -> f32| placed.boxes.iter().map(pick).fold(f32::MIN, f32::max);
-        let (right, bottom) = (far(|b| b.0) + BOX.0, far(|b| b.1) + BOX.1);
         for (i, link) in self.links.iter().enumerate() {
             if link.from == link.to {
                 continue;
             }
-            let (a, b) = (placed.boxes[link.from], placed.boxes[link.to]);
-            let center = |p: (f32, f32)| (p.0 + BOX.0 / 2.0, p.1 + BOX.1 / 2.0);
-            let (from, to) = (center(a), center(b));
             let detour = placed.detours.iter().find(|d| d.0 == i);
-            let points = match detour {
-                Some(&(_, off)) if self.wide => {
-                    let y = bottom + off;
-                    vec![
-                        (from.0, a.1 + BOX.1),
-                        (from.0, y),
-                        (to.0, y),
-                        (to.0, b.1 + BOX.1),
-                    ]
-                }
-                Some(&(_, off)) => {
-                    let x = right + off;
-                    vec![
-                        (a.0 + BOX.0, from.1),
-                        (x, from.1),
-                        (x, to.1),
-                        (b.0 + BOX.0, to.1),
-                    ]
-                }
-                None => vec![self.edge(link.from, from, to), self.edge(link.to, to, from)],
-            };
+            let points = self.route(i, &placed);
             sheet.line(&points);
             if self.shape != Shape::Net {
                 sheet.arrow(points[points.len() - 2], points[points.len() - 1]);
             }
             if !link.text.is_empty() {
-                let (p, q) = match detour {
-                    Some(_) => (points[1], points[2]),
-                    None => (points[0], points[1]),
+                let middle = |p: (f32, f32), q: (f32, f32)| ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
+                let at = match detour {
+                    Some(&(_, off)) => {
+                        // Popisky svislých oklik vedle sebe by se překryly, každý je níž.
+                        let lower = match self.wide {
+                            true => 0.0,
+                            false => (off / DETOUR - 1.0) * 28.0,
+                        };
+                        let (x, y) = middle(points[2], points[3]);
+                        (x, y + lower)
+                    }
+                    None if self.shape == Shape::Net => middle(points[0], points[1]),
+                    // Poslední úsek je krátký a popisek by zakryl šipku, patří do ohybu.
+                    None => points[2],
                 };
-                // Popisky svislých oklik vedle sebe by se překryly, každý je o kus níž.
-                let lower = match detour {
-                    Some(&(_, off)) if !self.wide => (off / DETOUR - 1.0) * 28.0,
-                    _ => 0.0,
-                };
-                labels.push((&link.text, ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0 + lower)));
+                labels.push((&link.text, at));
             }
         }
         for (node, &(x, y)) in self.nodes.iter().zip(&placed.boxes) {
@@ -424,6 +404,34 @@ impl Diagram {
             .map
             .encode_png()
             .context("Diagram nejde uložit do PNG.")
+    }
+
+    /// Lomená čára spoje `i`. Postup a strom vedou mezerami mezi vrstvami, vazby přímo.
+    fn route(&self, i: usize, placed: &Placed) -> Vec<(f32, f32)> {
+        let link = &self.links[i];
+        let (a, b) = (placed.boxes[link.from], placed.boxes[link.to]);
+        if self.shape == Shape::Net {
+            let center = |p: (f32, f32)| (p.0 + BOX.0 / 2.0, p.1 + BOX.1 / 2.0);
+            let (from, to) = (center(a), center(b));
+            return vec![self.edge(link.from, from, to), self.edge(link.to, to, from)];
+        }
+        // Počítá se jako na výšku, na šířku se osy jen prohodí.
+        let flip = |(x, y): (f32, f32)| match self.wide {
+            true => (y, x),
+            false => (x, y),
+        };
+        let ((a, b), (w, h)) = ((flip(a), flip(b)), flip(BOX));
+        let (from, to) = (a.0 + w / 2.0, b.0 + w / 2.0);
+        let (out, into) = (a.1 + h + GAP.1 / 2.0, b.1 - GAP.1 / 2.0);
+        let mut points = vec![(from, a.1 + h), (from, out)];
+        if let Some(&(_, off)) = placed.detours.iter().find(|d| d.0 == i) {
+            // Oklika jde vedle všech prvků.
+            let last = placed.boxes.iter().map(|&p| flip(p).0);
+            let side = last.fold(f32::MIN, f32::max) + w + off;
+            points.extend([(side, out), (side, into)]);
+        }
+        points.extend([(to, into), (to, b.1)]);
+        points.into_iter().map(flip).collect()
     }
 
     /// Kde spoj ze středu prvku `node` směrem k `to` protne jeho okraj.
@@ -865,6 +873,48 @@ mod tests {
         let steps = [("a", "Začátek"), ("b", "Hotovo?"), ("c", "Konec")];
         let back = [("a", "b"), ("b", "c"), ("b", "a"), ("c", "c")];
         fits(&Diagram::from_call(&input("flow", &steps, &back)).unwrap());
+    }
+
+    #[test]
+    fn links_stay_clear_of_other_boxes() {
+        let seven: Vec<String> = (0..8).map(|i| i.to_string()).collect();
+        let nodes: Vec<_> = seven.iter().map(|i| (i.as_str(), i.as_str())).collect();
+        let children: Vec<_> = seven[1..].iter().map(|i| ("0", i.as_str())).collect();
+        let steps = [("s", "Start"), ("c", "Ověření"), ("f", "Oprava"), ("d", "Hotovo")];
+        let back = [("s", "c"), ("c", "f"), ("c", "d"), ("f", "c"), ("s", "d")];
+        let cases = [
+            input("tree", &nodes, &children),
+            input("flow", &steps, &back),
+            many("tree", 13),
+            many("flow", 30),
+        ];
+        let mut wrong = Vec::new();
+        for (case, call) in cases.iter().enumerate() {
+            for wide in [false, true] {
+                let mut diagram = Diagram::from_call(call).unwrap();
+                diagram.wide = wide;
+                let placed = diagram.placed();
+                for (i, link) in diagram.links.iter().enumerate() {
+                    let crosses = diagram.route(i, &placed).windows(2).any(|pair| {
+                        let ((x1, y1), (x2, y2)) = (pair[0], pair[1]);
+                        (0..=200).any(|step| {
+                            let t = step as f32 / 200.0;
+                            let (x, y) = (x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
+                            placed.boxes.iter().any(|&(left, top)| {
+                                x > left + 1.0
+                                    && x < left + BOX.0 - 1.0
+                                    && y > top + 1.0
+                                    && y < top + BOX.1 - 1.0
+                            })
+                        })
+                    });
+                    if crosses {
+                        wrong.push((case, wide, link.from, link.to));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     #[test]

@@ -766,7 +766,7 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
                 return None;
             }
             // „Open Spotify and close Word“ jsou dva povely, ne dvě aplikace.
-            "{y}" => {
+            "{y}" if pattern.contains("and {y}") => {
                 let words: Vec<&str> = value.split_whitespace().collect();
                 let then = words
                     .first()
@@ -990,6 +990,23 @@ mod tests {
                 !matches!(found, Some(local::Local::Do(Action::File(_)))),
                 "{text}: {found:?}"
             );
+        }
+    }
+
+    /// Bez „and“ před sebou je sloveso v druhém obsahu jen část názvu.
+    #[test]
+    fn a_second_content_may_start_with_a_verb() {
+        for (said, czech) in [
+            (
+                "assign the task účetní to the project Open Day",
+                "přiřaď úkol účetní k projektu Open Day",
+            ),
+            (
+                "rename the report to Open items",
+                "přejmenuj report na Open items",
+            ),
+        ] {
+            assert_eq!(find(said).as_deref(), Some(czech), "{said}");
         }
     }
 

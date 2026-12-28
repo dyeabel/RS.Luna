@@ -120,7 +120,11 @@ fn title(words: &[String]) -> String {
 
 fn read(said: String) -> Option<Local> {
     let note = "(přečetla jsem kalendář)".into();
-    Some(Local::Private { said, note })
+    Some(Local::Private {
+        said,
+        note,
+        content: false,
+    })
 }
 
 pub const WHAT: &str = "Co mám do kalendáře zapsat?";

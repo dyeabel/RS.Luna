@@ -247,7 +247,11 @@ pub async fn work(
         Err(_) => "Nepovedlo se to zapsat.".into(),
     };
     let note = "(zapsala jsem úkol nebo událost z mailu)".into();
-    vec![Event::Local(Local::Private { said, note })]
+    vec![Event::Local(Local::Private {
+        said,
+        note,
+        content: false,
+    })]
 }
 
 #[cfg(test)]

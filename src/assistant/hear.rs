@@ -695,9 +695,13 @@ impl Assistant {
                 self.tools.db.record("Luna", &note);
                 self.announce_as(&said, note);
             }
-            Local::Private { said, note } => {
+            Local::Private {
+                said,
+                note,
+                content,
+            } => {
                 self.tools.db.record("Luna", &note);
-                self.announce_as(&said, note);
+                self.announce_read(&said, note, content);
             }
             // „Přidej to do kalendáře“, které rozhovor nedoplnil: chybí název i čas.
             Local::AskWhen { question, sentence }
@@ -806,7 +810,11 @@ impl Assistant {
             };
             // O čem se mluvilo, se s další otázkou ke Claudovi dostat nemá.
             let note = "(řekla jsem týdenní souhrn)".into();
-            let _ = events.send(Event::Local(Local::Private { said, note }));
+            let _ = events.send(Event::Local(Local::Private {
+                said,
+                note,
+                content: false,
+            }));
             Ok(())
         }));
     }
@@ -965,6 +973,9 @@ impl Assistant {
                 }
             }
             let private = actions.iter().any(|a| tools.is_private(a));
+            let content = actions
+                .iter()
+                .any(|a| matches!(a, Action::ReadAloud | Action::SpeakNotes));
             // Zrušená úloha zahodí jen čekání, vlákno s akcemi se musí zastavit samo.
             let stop = StopOnDrop::default();
             let stopped = Arc::clone(&stop.0);
@@ -1003,6 +1014,7 @@ impl Assistant {
                 problem,
                 told,
                 private,
+                content,
             }));
             Ok(())
         }));
@@ -1080,10 +1092,11 @@ impl Assistant {
         match done.problem {
             // Obsah okna uživatel Claudovi ukázat nedovolil.
             None if done.private => {
-                self.announce_as(&done.said, "(pracovala jsem v okně uživatele)".into());
+                let note = "(pracovala jsem v okně uživatele)".into();
+                self.announce_read(&done.said, note, done.content);
             }
             None => {
-                self.announce(&done.said);
+                self.announce_read(&done.said, done.said.clone(), done.content);
                 let offer = self.tools.offer.lock().unwrap().take();
                 if let Some(offer) = offer {
                     self.offer(offer);

@@ -368,8 +368,17 @@ impl Line {
 
     /// Odpověď i s tím, který model ji zpracoval.
     pub fn say_as(&self, text: &str, who: &str) {
+        self.answer_in(text, who, Some(reply::current()));
+    }
+
+    /// Jako [`Self::say_as`] pro obsah, jehož řeč se pozná z textu.
+    pub fn read_as(&self, text: &str, who: &str) {
+        self.answer_in(text, who, None);
+    }
+
+    fn answer_in(&self, text: &str, who: &str, lang: Option<Lang>) {
         let message = json!({ "typ": "jarvis", "text": text, "kdo": who });
-        self.keep_message(message, Some(reply::current()));
+        self.keep_message(message, lang);
     }
 
     /// Kus formátované odpovědi. `text` je pro starší aplikaci, `cist` pro hlas a `follows`

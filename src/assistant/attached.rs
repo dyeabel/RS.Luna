@@ -302,6 +302,7 @@ impl Assistant {
         let private = |said: &str, note: &str| Local::Private {
             said: said.into(),
             note: format!("({note})"),
+            content: true,
         };
         match attached.wish(&text) {
             Wish::Open(link) => return self.act(vec![Action::OpenUrl(link)]),

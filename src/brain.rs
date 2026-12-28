@@ -142,6 +142,8 @@ pub struct Outcome {
     pub told: Option<String>,
     /// Četlo se okno uživatele, do rozhovoru smí jen poznámka.
     pub private: bool,
+    /// Jako u [`Local::Private`].
+    pub content: bool,
 }
 
 pub enum Event {

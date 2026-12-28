@@ -141,6 +141,7 @@ fn told(said: String, private: bool) -> Event {
         true => Local::Private {
             said,
             note: NOTE.into(),
+            content: false,
         },
         false => Local::Say(said),
     })

@@ -4118,6 +4118,7 @@ async fn number_is_awaited_without_the_name() {
         problem: None,
         told: None,
         private: true,
+        content: false,
     });
     let left = a.expects_until.unwrap() - Instant::now();
     assert!(left > Duration::from_secs(14), "{left:?}");
@@ -7982,13 +7983,37 @@ async fn work_set_aside_by_an_attachment_keeps_its_language() {
         .await;
     s.phone(&line, Order::With("what is this".into(), photo()));
     let lang = |message: &serde_json::Value| line.text_of(id_of(message)).unwrap().1;
-    // Nejdřív odpověď na přílohu, po ní odložená práce.
-    told(&mut events, "jarvis").await;
+    // Odpověď místního modelu na přílohu si řeč drží sama.
+    let answer = told(&mut events, "jarvis").await;
+    assert_eq!(lang(&answer), None, "{answer}");
     let done = told(&mut events, "jarvis").await;
     assert!(
         done["text"].as_str().unwrap().contains("ve schránce"),
         "{done}"
     );
     assert_eq!(lang(&done), Some(Lang::Cs));
+    s.end().await;
+}
+
+/// Co Luna jen předčítá, má svou řeč, ať byl povel v kterékoli.
+#[tokio::test]
+async fn read_content_is_voiced_by_its_own_language() {
+    const ENGLISH: &str = "The invoice is in the attachment.";
+    // Na každý dotaz odpoví hned a anglicky.
+    let port = slow_model(ENGLISH, Duration::ZERO, ENGLISH);
+    let s = start_on("rec-obsahu", Some(port));
+    *s.fake.1.lock().unwrap() = crate::screen::sample();
+    s.say("přečti mi stránku");
+    assert_eq!(voiced(&s, "Vybrali").await.1, None);
+    *s.fake.2.lock().unwrap() = "The meeting was moved to Friday.".into();
+    s.say("přečti mi schránku");
+    assert_eq!(voiced(&s, "meeting").await.1, None);
+    s.say("zapiš poznámku buy milk");
+    s.wait_for_text("buy milk").await;
+    s.say("přečti mi poznámky");
+    assert_eq!(voiced(&s, "Poslední poznámky").await.1, None);
+    *s.fake.2.lock().unwrap() = "Faktura je v příloze.".into();
+    s.say("přelož schránku do angličtiny");
+    assert_eq!(voiced(&s, "invoice").await.1, None);
     s.end().await;
 }

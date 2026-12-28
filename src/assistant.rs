@@ -1345,11 +1345,22 @@ impl Assistant {
     }
 
     fn announce_as(&mut self, text: &str, remembered: String) {
+        self.announce_read(text, remembered, false);
+    }
+
+    /// `content`: předčítá se obsah, jeho řeč se pozná z textu jako u věty modelu.
+    fn announce_read(&mut self, text: &str, remembered: String, content: bool) {
         // I místní povel patří do rozhovoru, další věta na něj může navazovat.
         if !self.asked.is_empty() {
             self.remember(remembered, false);
         }
-        self.say(text);
+        println!("Luna: {text}");
+        self.feed.answer(text, self.by_claude, false);
+        match &self.phone {
+            _ if !content => self.speak(text),
+            Some(phone) => phone.read_as(text, &self.model_shown()),
+            None => self.speak_model(text),
+        }
         self.hud.set(State::Done, text);
     }
 

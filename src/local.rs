@@ -101,6 +101,9 @@ pub enum Local {
     Private {
         said: String,
         note: String,
+        /// Celé je to cizí text nebo text modelu, který Luna jen předčítá: hlas si řeč pozná
+        /// z něj. Jinak je to věta programu v řeči povelu.
+        content: bool,
     },
     /// Přečtené události. Nakládá se s nimi jako s [`Local::Private`] a zapamatuje se jejich
     /// pořadí.

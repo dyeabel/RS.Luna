@@ -226,7 +226,11 @@ async fn follow(
 ) -> Result<Vec<Event>, &'static str> {
     let say = |said: String| {
         let note = "(klikala jsem v okně uživatele)".into();
-        Ok(vec![Event::Local(Local::Private { said, note })])
+        Ok(vec![Event::Local(Local::Private {
+            said,
+            note,
+            content: false,
+        })])
     };
     let hands = Hands::watch(tools.db.store().get().prevzeti_ovladani);
     let mut after = After::Changed;
@@ -366,10 +370,15 @@ pub async fn work(
     asked: &str,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
-    let say = |said: String| {
+    let told = |said: String, content: bool| {
         let note = "(pracovala jsem v okně uživatele)".into();
-        Ok(vec![Event::Local(Local::Private { said, note })])
+        Ok(vec![Event::Local(Local::Private {
+            said,
+            note,
+            content,
+        })])
     };
+    let say = |said: String| told(said, false);
     let look = |browser: bool, settle: bool| {
         let tools = Arc::clone(tools);
         crate::reply::spawn_blocking(move || {
@@ -422,7 +431,8 @@ pub async fn work(
             if guard::denies_ability(&said) {
                 return Err("místní model tvrdil, že to neumím");
             }
-            return say(said);
+            // Závěr píše model.
+            return told(said, true);
         }
         if hands.taken() {
             return say(hands::YOURS.into());
@@ -597,7 +607,7 @@ mod tests {
         let router = Router::connected(Store::in_memory(), port);
         let (events, _seen) = mpsc::unbounded_channel();
         let done = work(&router, &tools, "ukaž v prohlížeči pračky", &events).await;
-        let Ok([Event::Local(Local::Private { said, note })]) = done.as_deref() else {
+        let Ok([Event::Local(Local::Private { said, note, .. })]) = done.as_deref() else {
             panic!("nečekaný výsledek");
         };
         assert_eq!(said, "Pračky jsou otevřené.");

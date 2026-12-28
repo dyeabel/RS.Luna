@@ -679,7 +679,11 @@ async fn special(
 /// Obsah pošty zůstává mezi Lunou a uživatelem.
 fn about_mail(said: String) -> Event {
     let note = "(přečetla jsem uživateli poštu)".into();
-    Event::Local(Local::Private { said, note })
+    Event::Local(Local::Private {
+        said,
+        note,
+        content: true,
+    })
 }
 
 async fn in_documents(
@@ -694,7 +698,11 @@ async fn in_documents(
         Err(e) => format!("Hledat v dokumentech teď nejde: {e:#}."),
     };
     let note = "(odpověděla jsem z dokumentů v počítači)".into();
-    Ok(vec![Event::Local(Local::Private { said, note })])
+    Ok(vec![Event::Local(Local::Private {
+        said,
+        note,
+        content: true,
+    })])
 }
 
 /// Nakreslí obrázek, uloží ho do stažených souborů a otevře.
@@ -1035,10 +1043,8 @@ pub(super) async fn on_picture(
     source: Option<sight::Source>,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
-    let answer = |said: String, note: &str| {
-        let note = format!("({note})");
-        Ok(vec![Event::Local(Local::Private { said, note })])
-    };
+    let answer = |said: String, note: &str| Ok(vec![private(said, note, false)]);
+    let read_out = |said: String, note: &str| Ok(vec![private(said, note, true)]);
     if let Some(sight::Source::Monitors(which)) = source {
         return on_monitors(router, tools, asked, which, events).await;
     }
@@ -1064,14 +1070,14 @@ pub(super) async fn on_picture(
         if let Some(text) = &read
             && scan::is_verbatim(asked)
         {
-            return answer(text.clone(), "přečetla jsem text z obrázku");
+            return read_out(text.clone(), "přečetla jsem text z obrázku");
         }
         read.unwrap_or_default().chars().take(9000).collect()
     } else {
         page
     };
     match router.see(&pictures, &page, &question).await {
-        Some(said) => answer(said, "řekla jsem, co je vidět na obrázku"),
+        Some(said) => read_out(said, "řekla jsem, co je vidět na obrázku"),
         // Soubory z disku Claude nedostává, schránku po svolení ano.
         None if is_file => answer(
             "Obrázek jsem našla, ale nepoznám, co na něm je. Když ho zkopírujete do schránky, \
@@ -1116,9 +1122,13 @@ pub(super) async fn on_doing(
             .ok()
             .and_then(Result::ok)
     };
+    let content = seen.is_some();
     let said = seen.unwrap_or_else(|| UNSEEN.into());
-    let note = "(popsala jsem, co se děje na počítači)".into();
-    let _ = events.send(Event::Local(Local::Private { said, note }));
+    let _ = events.send(private(
+        said,
+        "popsala jsem, co se děje na počítači",
+        content,
+    ));
     if offer_screens && !hidden {
         let yes = vec![Action::SendScreens {
             which: sight::Which::All,
@@ -1143,12 +1153,13 @@ async fn on_monitors(
     which: sight::Which,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
-    let (said, note) = match monitors_said(router, tools, asked, which, false, events).await? {
+    let seen = monitors_said(router, tools, asked, which, false, events).await?;
+    let content = seen.is_ok();
+    let (said, note) = match seen {
         Ok(said) => (said, "řekla jsem, co je vidět na obrazovkách"),
         Err(refused) => refused,
     };
-    let note = format!("({note})");
-    Ok(vec![Event::Local(Local::Private { said, note })])
+    Ok(vec![private(said, note, content)])
 }
 
 /// Popis monitorů, nebo proč žádný není a poznámka k tomu. `short`: z každého jen první věta.
@@ -1254,10 +1265,8 @@ pub(super) async fn on_text(
     found: Option<Selected>,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
-    let answer = |said: String, note: &str| {
-        let note = format!("({note})");
-        Ok(vec![Event::Local(Local::Private { said, note })])
-    };
+    let answer = |said: String, note: &str| Ok(vec![private(said, note, false)]);
+    let read_out = |said: String, note: &str| Ok(vec![private(said, note, true)]);
     let device = Arc::clone(tools);
     let read = crate::reply::spawn_blocking(move || -> Result<(String, Option<Selected>)> {
         let found = match (found, job.source) {
@@ -1301,7 +1310,7 @@ pub(super) async fn on_text(
         if length > job.limit() {
             said += "… Dál už je to dlouhé.";
         }
-        return answer(said, "přečetla jsem nahlas text");
+        return read_out(said, "přečetla jsem nahlas text");
     }
     if length > job.limit() {
         return hand_over("text ve schránce je na místní model dlouhý");
@@ -1322,7 +1331,7 @@ pub(super) async fn on_text(
         return hand_over("místní model text nezpracoval");
     };
     if job.outcome == Outcome::Say {
-        return answer(done, "řekla jsem, co je v textu");
+        return read_out(done, "řekla jsem, co je v textu");
     }
     let mut problem = None;
     if let Some(place) = place.filter(|p| p.editable) {
@@ -1354,14 +1363,24 @@ pub(super) async fn on_text(
         Ok(Ok(())) => {}
         _ => return Err("výsledek se nepodařilo dát do schránky"),
     }
+    let short = problem.is_none() && done.chars().count() <= 150;
     let said = match problem {
         Some(problem) => {
             format!("Do okna jsem to nevložila, protože {problem}. Výsledek máte ve schránce.")
         }
-        None if done.chars().count() <= 150 => format!("{done} Máte to ve schránce."),
+        None if short => format!("{done} Máte to ve schránce."),
         None => "Hotovo, výsledek máte ve schránce.".into(),
     };
-    answer(said, "upravila jsem text ve schránce")
+    Ok(vec![private(said, "upravila jsem text ve schránce", short)])
+}
+
+/// Odpověď, ze které do záznamu a rozhovoru jde jen poznámka.
+fn private(said: String, note: &str, content: bool) -> Event {
+    Event::Local(Local::Private {
+        said,
+        note: format!("({note})"),
+        content,
+    })
 }
 
 /// Práce s textem, o kterou věta žádá. Uprostřed rozhovoru patří „přelož to“ k odpovědi,

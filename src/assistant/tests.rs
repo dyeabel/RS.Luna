@@ -8650,3 +8650,20 @@ async fn an_errand_keeps_the_language_of_its_request() {
     assert_eq!(voiced(&s, "Na jakou adresu").await.1, None);
     s.end().await;
 }
+
+/// Příloha beze slov řeč rozhovoru nemění.
+#[tokio::test]
+async fn a_wordless_share_keeps_the_language() {
+    let s = start("priloha-beze-slov");
+    s.say("what time is it");
+    voiced(&s, "It is").await;
+    let (line, mut events) = fake_phone("a");
+    let file = Attached {
+        files: vec![crate::attached::file("a.exe", "QWhvag==").unwrap()],
+        ..Attached::default()
+    };
+    s.phone(&line, Order::With(String::new(), file));
+    let said = told_text(&mut events).await;
+    assert!(said.contains("Downloads"), "{said}");
+    s.end().await;
+}

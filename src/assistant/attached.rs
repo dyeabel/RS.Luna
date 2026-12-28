@@ -302,6 +302,11 @@ impl Assistant {
     /// Věta s přílohou. Odpovídá místní model, Claude jen po svolení.
     pub(super) async fn hear_with(&mut self, text: String, mut attached: Attached) {
         self.tools.next_sentence();
+        let wordless = text.is_empty();
+        let text = match wordless {
+            true => attached.question().to_string(),
+            false => text,
+        };
         // Ani po větě s přílohou už „pošli to podrobněji“ snímky nemyslí.
         self.shared_screens = None;
         let what = attached.name();
@@ -327,7 +332,10 @@ impl Assistant {
         }
         self.make_way().await;
         // Až teď: odložené práci zůstává řeč jejího povelu.
-        crate::reply::set(crate::reply::language(&text));
+        // Doplněná věta je od programu, řeč nemění.
+        if !wordless {
+            crate::reply::set(crate::reply::language(&text));
+        }
         self.said.clear();
         self.asked = text.clone();
         self.by_claude = false;

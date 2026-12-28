@@ -1623,11 +1623,7 @@ async fn attachment(
             crate::reply::Text("příloha je prázdná", "the attachment is empty").now(),
         );
     }
-    let text = if text.is_empty() {
-        attached.question()
-    } else {
-        text
-    };
+    // Bez slov zůstane věta prázdná, doplní ji Luna a řeč rozhovoru nezmění.
     server
         .send(line, Order::With(text.into(), attached))
         .into_response()
@@ -2073,10 +2069,7 @@ pub mod tests {
         let Some(Input::Phone(_, Order::With(text, attached))) = received.recv().await else {
             panic!("fotka nedorazila");
         };
-        assert_eq!(
-            (text.as_str(), attached.photos.len()),
-            ("Co je na fotce?", 1)
-        );
+        assert_eq!((text.as_str(), attached.photos.len()), ("", 1));
         let add = r#"{"pridej":"zalít kytky"}"#;
         let (status, body) = call(port, &cert, key, "POST /ukoly", add).await;
         assert!(status == 200 && body.contains("zalít kytky"), "{body}");

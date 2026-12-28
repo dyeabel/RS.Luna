@@ -736,6 +736,8 @@ Potom se ptejte normálně: „zeptej se Clauda, co mám ve složce Dokumenty“
 Luna zeptá, u mazání, placení a odesílání chce vždycky **„souhlasím“**. Kdy přesně, je
 v [bezpečnosti](bezpecnost.md#na-co-se-luna-zeptá).
 
+- Když jste řekl „a už se neptej“ a Luna se zeptá znovu, chce Claude nástroj použít s jinými
+  údaji.
 - Řádek nástroje ukazuje jen začátek popisu. Všechno, co o něm dostane Claude s každou otázkou,
   ukáže **Co dostane Claude**. Přečtěte si to dřív, než nástroj zapnete: pokyn, který by popis
   nebo údaje Claudovi dávaly, tam uvidíte.

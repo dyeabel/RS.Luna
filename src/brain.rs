@@ -1795,7 +1795,7 @@ impl Brain {
             let mixed = self.has_other_source(&foreign_source(&offer));
             // Do otázky jdou údaje už bez klíčů, nástroj je dostane, jak je Claude poslal.
             let masked = server.hide_in(&input);
-            let (mut rule, mut scope) = mcp::judge(&offer, &masked, mixed);
+            let (mut rule, mut scope) = mcp::judge(&offer, &input, &masked, mixed);
             if !mixed {
                 (rule, scope) = self.tools.pass(rule, scope);
             }
@@ -2956,6 +2956,28 @@ mod tests {
         let asked = asked(&mut brain, "pošli", false, false).await;
         assert!(asked[0].1, "{asked:?}");
         let _ = std::fs::remove_file(&trace);
+    }
+
+    #[tokio::test]
+    async fn lasting_consent_ends_with_other_input() {
+        for (mode, again) in [("ok", 1), ("mistni", 0)] {
+            let name = format!("cizi-udaje-{mode}");
+            let (api, mut brain, _) = setup(&name);
+            let trace = std::env::temp_dir().join(format!("luna-{}-{name}", std::process::id()));
+            crate::mcp::tests::switched_on_as(&brain.tools.foreign, "zkouska", mode, &trace);
+            for (text, lasting, questions) in [
+                ("a", true, 1),
+                ("a", false, 0),
+                ("b", true, again),
+                ("b", false, 0),
+                ("a", false, 0),
+            ] {
+                uses(&api, "cizi_zkouska_ozvena", json!({"text": text}));
+                let asked = asked(&mut brain, "zkus ozvěnu", true, lasting).await;
+                assert_eq!(asked.len(), questions, "{mode} {text}");
+            }
+            let _ = std::fs::remove_file(&trace);
+        }
     }
 
     #[tokio::test]

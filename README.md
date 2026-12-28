@@ -38,7 +38,7 @@ you of a meeting or runs a command in the terminal. Speech, commands and most qu
 | **Terminal** | run commands and explain errors | „spusť v terminálu git status“<br><sub>run git status in the terminal</sub> |
 | **Writing** | rewrite, correct, translate and dictate | „přepiš to slušněji“<br><sub>rewrite this more politely</sub> |
 | **Watching** | tell you when a build or a download finishes | „řekni mi, až doběhne sestavení“<br><sub>tell me when the build is done</sub> |
-| **Planning** | reminders, tasks, habits, projects and time tracking | „zítra v osm mi připomeň zubaře“<br><sub>remind me of the dentist tomorrow at eight</sub> |
+| **Planning** | reminders, tasks, habits, projects and time tracking; a short [form](docs/pouzivani.md#formulář) asks for missing details | „zítra v osm mi připomeň zubaře“<br><sub>remind me of the dentist tomorrow at eight</sub> |
 | **Calendar and mail** | its own calendar, plus read-only [Proton Calendar and Mail](docs/pouzivani.md#proton-calendar-a-proton-mail) | „mám v pátek volno?“<br><sub>am I free on Friday?</sub> |
 | **Routines** | run a command at a set time | „každý všední den v osm mi řekni počasí a úkoly“<br><sub>every weekday at eight tell me the weather and my tasks</sub> |
 | **Multi-step tasks** | show a [plan](docs/pouzivani.md#úkoly-na-více-kroků) and start once you agree | „najdi poslední fakturu od elektrárny, přejmenuj ji podle data“<br><sub>find the latest electricity bill and rename it by its date</sub> |

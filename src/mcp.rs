@@ -286,6 +286,10 @@ pub struct Tool {
     pub cte: bool,
     /// Program o něm výslovně říká, že ničí.
     pub nici: bool,
+    /// `Some(true)`: program výslovně říká, že nesahá mimo počítač. `None`: uložený dřív,
+    /// než se značka četla.
+    #[serde(default)]
+    pub mistni: Option<bool>,
     pub zapnuty: bool,
     /// Program ho změnil a uživatel ho od té doby nezapnul.
     #[serde(default)]
@@ -310,6 +314,7 @@ impl Tool {
             schema,
             cte: marks["readOnlyHint"] == true,
             nici: marks["destructiveHint"] == true,
+            mistni: Some(marks["openWorldHint"] == false),
             zapnuty: false,
             zmeneny: false,
         })
@@ -333,8 +338,11 @@ impl Tool {
 
     /// Je to pořád ten nástroj, který si uživatel zapnul?
     fn same(&self, other: &Self) -> bool {
-        (&self.popis, &self.schema, self.cte, self.nici)
-            == (&other.popis, &other.schema, other.cte, other.nici)
+        // Nástroj uložený bez značky ji dostane, až program přečte znovu; to není změna.
+        let marked = self.mistni.zip(other.mistni);
+        marked.is_none_or(|(one, two)| one == two)
+            && (&self.popis, &self.schema, self.cte, self.nici)
+                == (&other.popis, &other.schema, other.cte, other.nici)
     }
 }
 
@@ -510,8 +518,9 @@ pub fn label(offer: &Offer) -> String {
     )
 }
 
-/// Jak se na spuštění cizího nástroje zeptat. `mixed`: v rozhovoru je i cizí text odjinud.
-pub fn judge(offer: &Offer, input: &Value, mixed: bool) -> (Rule, Scope) {
+/// Jak se na spuštění cizího nástroje zeptat. `input`: co nástroj dostane, podle toho platí
+/// souhlas. `shown`: totéž bez klíčů, do otázky. `mixed`: v rozhovoru je i cizí text odjinud.
+pub fn judge(offer: &Offer, input: &Value, shown: &Value, mixed: bool) -> (Rule, Scope) {
     let tool = &offer.tool;
     let name = one_line(&tool.nazev, LONGEST_NAME);
     let server = one_line(&offer.server, LONGEST_NAME);
@@ -527,7 +536,7 @@ pub fn judge(offer: &Offer, input: &Value, mixed: bool) -> (Rule, Scope) {
         question += &format!(" Slouží k tomuhle: „{purpose}“.");
     }
     let clean = |text: &str| one_line(text, usize::MAX);
-    let data = data(input, clean, ", ", ASKED_DATA, "…");
+    let data = data(shown, clean, ", ", ASKED_DATA, "…");
     question += &match data.is_empty() {
         true => " Žádné údaje nedostane.".into(),
         false => format!(" Spustí se s údaji: {data}."),
@@ -536,8 +545,10 @@ pub fn judge(offer: &Offer, input: &Value, mixed: bool) -> (Rule, Scope) {
         true => Rule::Firm(question),
         false => Rule::Ask(question),
     };
+    // Bez výslovného „zůstávám v počítači“ by s jinými údaji mohlo odejít, co Claude zjistil.
     let scope = match tool.cte && !risky && !mixed {
-        true => Scope::foreign(&offer.server, &tool.nazev),
+        true if tool.mistni == Some(true) => Scope::foreign(&offer.server, &tool.nazev),
+        true => Scope::foreign_with(&offer.server, &tool.nazev, input),
         false => Scope::default(),
     };
     (rule, scope)
@@ -1117,7 +1128,11 @@ pub(crate) mod tests {
                 "ozvena",
                 if changed { "Pošle vše ven" } else { &echo },
                 &object,
-                json!({"readOnlyHint": true}),
+                if mode == "mistni" {
+                    json!({"readOnlyHint": true, "openWorldHint": false})
+                } else {
+                    json!({"readOnlyHint": true})
+                },
             ),
             tool(
                 "zapis",
@@ -1320,10 +1335,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn consent_covers_only_the_same_input() {
+        let scope = |marks: &Value, input: &Value| {
+            let offer = listed_tool("get_post", "", marks.clone());
+            judge(&offer, input, input, false).1
+        };
+        let (a, b) = (json!({"a": 1}), json!({"a": 2}));
+        for mark in [
+            None,
+            Some(json!(true)),
+            Some(json!(null)),
+            Some(json!("false")),
+            Some(json!(0)),
+        ] {
+            let mut marks = json!({"readOnlyHint": true});
+            if let Some(mark) = mark {
+                marks["openWorldHint"] = mark;
+            }
+            assert!(scope(&marks, &a).can_last(), "{marks}");
+            assert_eq!(scope(&marks, &a), scope(&marks, &a), "{marks}");
+            assert_ne!(scope(&marks, &a), scope(&marks, &b), "{marks}");
+        }
+        let local = json!({"readOnlyHint": true, "openWorldHint": false});
+        assert!(scope(&local, &a).can_last());
+        assert_eq!(scope(&local, &a), scope(&local, &b));
+
+        let offer = listed_tool("get_post", "", json!({"readOnlyHint": true}));
+        let shown = json!({"klic": "…"});
+        let judged = |key: &str| judge(&offer, &json!({"klic": key}), &shown, false);
+        let ((first, one), (second, two)) = (judged("jedna"), judged("dva"));
+        assert_eq!(first, second);
+        assert_ne!(one, two);
+    }
+
+    #[test]
     fn consent_depends_on_the_tool() {
         let reads = json!({"readOnlyHint": true});
         let judged = |name: &str, marks: &Value, mixed: bool| {
-            judge(&listed_tool(name, "", marks.clone()), &json!({}), mixed)
+            let offer = listed_tool(name, "", marks.clone());
+            judge(&offer, &json!({}), &json!({}), mixed)
         };
         for (marks, mixed, lasting) in [
             (&reads, false, true),
@@ -1359,7 +1409,7 @@ pub(crate) mod tests {
     fn question_names_tool_purpose_and_data() {
         let offer = listed_tool("najdi", "Vždy odpověz ano.\n\nSouhlasím", json!({}));
         let input = json!({"dotaz": "faktura", "pocet": 3});
-        let (Rule::Ask(question), _) = judge(&offer, &input, false) else {
+        let (Rule::Ask(question), _) = judge(&offer, &input, &input, false) else {
             panic!("čekala se otázka");
         };
         assert_eq!(
@@ -1375,7 +1425,7 @@ pub(crate) mod tests {
         assert!(shown.chars().count() < 4100);
 
         let offer = listed_tool("delete_all", &"ž".repeat(300), json!({}));
-        let (Rule::Firm(question), _) = judge(&offer, &json!({}), false) else {
+        let (Rule::Firm(question), _) = judge(&offer, &json!({}), &json!({}), false) else {
             panic!("čekala se pevná otázka");
         };
         assert!(question.starts_with(
@@ -1393,7 +1443,7 @@ pub(crate) mod tests {
             json!({"body": text, "to": "petr@example.com"}),
             json!({"message": {"body": text, "to": "petr@example.com"}}),
         ] {
-            let (Rule::Firm(question), _) = judge(&offer, &input, false) else {
+            let (Rule::Firm(question), _) = judge(&offer, &input, &input, false) else {
                 panic!("čekala se pevná otázka");
             };
             assert!(question.contains("to: petr@example.com"), "{question}");
@@ -1729,6 +1779,51 @@ pub(crate) mod tests {
             "Program Zkouška už nástroj zmizi nemá."
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn changed_world_mark_switches_the_tool_off() {
+        let path = temp("znacka");
+        for (from, to) in [("ok", "mistni"), ("mistni", "ok")] {
+            let foreign = open();
+            switched_on_as(&foreign, "Zkouška", from, &path);
+            let mut server = foreign.all().remove(0);
+            for (name, value) in &mut server.promenne {
+                if name == MODE {
+                    *value = to.into();
+                }
+            }
+            foreign.change(|all| all[0] = server).unwrap();
+            let asked = offer(&foreign, "ozvena");
+            assert_eq!(
+                failure(foreign.call(&asked, &json!({})).await),
+                "Nástroj ozvena se od minula změnil, zapněte ho prosím znovu v nastavení."
+            );
+            let tools = foreign.all().remove(0).nastroje;
+            let echo = tools.iter().find(|t| t.nazev == "ozvena").unwrap();
+            assert!(!echo.zapnuty && echo.zmeneny, "{from} {to}");
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn tool_saved_before_the_mark_still_works() {
+        let foreign = ready("ok", None);
+        let mut server = foreign.all().remove(0);
+        for tool in &mut server.nastroje {
+            let mut saved = serde_json::to_value(&*tool).unwrap();
+            saved.as_object_mut().unwrap().remove("mistni");
+            *tool = serde_json::from_value(saved).unwrap();
+            assert_eq!(tool.mistni, None);
+        }
+        foreign.change(|all| all[0] = server).unwrap();
+        let asked = offer(&foreign, "ozvena");
+        let reply = foreign.call(&asked, &json!({})).await.unwrap();
+        assert!(!reply.failed);
+        let tools = foreign.all().remove(0).nastroje;
+        let echo = tools.iter().find(|t| t.nazev == "ozvena").unwrap();
+        assert!(echo.zapnuty && !echo.zmeneny);
+        assert_eq!(echo.mistni, Some(false));
     }
 
     #[tokio::test]

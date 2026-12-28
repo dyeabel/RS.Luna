@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde_json::Value;
+
 use crate::{
     agenda, habits,
     matcher::{is_negated, normalize},
@@ -213,6 +215,15 @@ impl Scope {
         Self::kind(
             format!("mcp:{server}:{tool}"),
             format!("používat nástroj {tool} z programu {server}"),
+        )
+    }
+
+    /// Jako [`Scope::foreign`], ale jen pro stejné údaje. Údaje jsou jen v klíči, neříkají se
+    /// ani neukazují.
+    pub fn foreign_with(server: &str, tool: &str, input: &Value) -> Self {
+        Self::kind(
+            format!("mcp:{server}:{tool}:{input}"),
+            format!("používat nástroj {tool} z programu {server} se stejnými údaji"),
         )
     }
 

@@ -44,7 +44,7 @@ povel, nebo Claude. Rozhoduje program, model je nemůže obejít.
 | klikání, zkratky a volné psaní v příkazové řádce, správci hesel, nastavení Windows | neovládá vůbec |
 | příkaz v okně terminálu | řekne který a kde, čeká na souhlas, u měnícího na **„souhlasím“** |
 | obsah terminálu pro Clauda | zeptá se |
-| [cizí nástroj](pouzivani.md#cizí-nástroje), o kterém jeho program říká, že jen čte | Claude se zeptá; „souhlasím a už se neptej“ platí pro tentýž nástroj s jakýmikoli údaji do konce rozhovoru, samotné „souhlasím“ jen jednou; když je v rozhovoru text odjinud, zeptá se pokaždé |
+| [cizí nástroj](pouzivani.md#cizí-nástroje), o kterém jeho program říká, že jen čte | Claude se zeptá; „souhlasím a už se neptej“ platí do konce rozhovoru pro tentýž nástroj se stejnými údaji (s jakýmikoli údaji jen u nástroje, o kterém jeho program říká, že nesahá mimo počítač), samotné „souhlasím“ jen jednou; když je v rozhovoru text odjinud, zeptá se pokaždé |
 | jiný cizí nástroj | řekne, s jakými údaji se spustí, a pokaždé se zeptá |
 | cizí nástroj, který podle názvu maže, platí nebo odesílá, nebo o něm jeho program říká, že něco ničí | upozorní a pokaždé čeká na **„souhlasím“** |
 | zavření aplikace, i programu z Windows | zeptá se a čeká na souhlas |
@@ -125,8 +125,10 @@ není souhlas se vším, co v něm je:
 - **Cizí nástroje** jsou programy, které přidáte v nastavení. Běží s vašimi právy, takže mohou číst
   i měnit všechno co vy, a na to, co dělají uvnitř, Luna nevidí. Přidávejte jen ty, kterým věříte.
   Příkaz i klíče k nim drží Luna v šifrované databázi, ne v `data/nastaveni.toml`, a v otázce,
-  chybách ani v okně neukáže klíče z části `env`. Že nástroj jen čte, říká jeho program, ověřit to
-  Luna neumí. V anonymním režimu jsou cizí nástroje vypnuté a běžící programy skončí.
+  chybách ani v okně neukáže klíče z části `env`. Že nástroj jen čte a že nesahá mimo počítač,
+  říká jeho program, ověřit to Luna neumí. Nástroji, který sahá ven nebo to o sobě neřekne, proto
+  „a už se neptej“ platí jen pro stejné údaje: s jinými by mohl odnést ven, co se Claude
+  v rozhovoru dozvěděl. V anonymním režimu jsou cizí nástroje vypnuté a běžící programy skončí.
 
 - **[Formulář](pouzivani.md#formulář)** nepřijímá hesla, čísla karet ani klíče. Pole, které se na ně
   ptá, neotevře a údaj, který tak vypadá, odmítne. Pozná je podle názvu a podoby, takže je to

@@ -344,6 +344,7 @@ mod tests {
             schema: json!({"type": "object"}),
             cte: false,
             nici: false,
+            mistni: None,
             zapnuty: false,
             zmeneny: false,
         }

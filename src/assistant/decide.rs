@@ -76,11 +76,17 @@ pub(super) fn may_follow(text: &str, talk: &Talk) -> bool {
         && !crate::dev::is_about(text, &talk.coding)
 }
 
+/// Má si věta vyžádat plán od Clauda? Jen když je Claude k dispozici.
+pub(super) fn wants_plan(tools: &Tools, text: &str) -> bool {
+    !tools.no_claude.load(std::sync::atomic::Ordering::Relaxed) && crate::plan::is_wanted(text)
+}
+
 /// Skončí věta v [`decide`] dotazem na místní model? Ostatní se pozná už podle slov.
 pub(super) fn is_for_model(tools: &Tools, said: &str) -> bool {
     let czech = crate::mixed::to_czech(said);
     let text = czech.as_deref().unwrap_or(said);
     let by_words = guard::is_refusal(text)
+        || wants_plan(tools, text)
         || terminal::said(text).is_some()
         || crate::drawing::wanted(text).is_some()
         || sight::inside(text).is_some()
@@ -110,6 +116,9 @@ pub(super) async fn decide(
     if guard::is_refusal(text) {
         let nothing = Local::Say("Dobře, nechám to být.".into());
         return Ok(vec![Event::Local(nothing)]);
+    }
+    if wants_plan(tools, text) {
+        return Err("úkol na více kroků");
     }
     match terminal::said(text) {
         Some(Said::Look) => return on_picture(router, tools, text, None, events).await,
@@ -1611,6 +1620,30 @@ mod tests {
         // Model neběží, takže co by potřebovalo jeho odpověď, skončí chybou.
         let router = Router::new(tools.db.store(), || false);
         (tools, router)
+    }
+
+    #[tokio::test]
+    async fn step_by_step_wish_goes_to_claude() {
+        let (tools, router) = setup("po-krocich");
+        let (events, _kept) = mpsc::unbounded_channel();
+        for text in [
+            "naplánuj a udělej úklid stažených",
+            "udělej to postupně",
+            "Najdi poslední fakturu od elektrárny, přejmenuj ji podle data a připrav mail účetní.",
+        ] {
+            let done = decide(&router, &tools, text, &Talk::default(), &events).await;
+            assert_eq!(done.err(), Some("úkol na více kroků"), "{text}");
+            assert!(!is_for_model(&tools, text), "{text}");
+        }
+        assert!(steps::is_for("klikni na Další a pak na Hotovo"));
+        for text in [
+            "klikni na Další a pak na Hotovo",
+            "najdi mi dokument o reklamaci pračky",
+            "najdi mi levné letenky do říma a porovnej je",
+            "najdi na internetu recept na svíčkovou",
+        ] {
+            assert!(!crate::plan::is_wanted(text), "{text}");
+        }
     }
 
     #[tokio::test]

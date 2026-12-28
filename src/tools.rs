@@ -71,7 +71,10 @@ use crate::{
 };
 
 use calls::check_typed;
-pub use calls::{FileCall, definitions, file_definitions};
+pub use calls::{
+    ASK_USER, FileCall, PLAN_TASK, ask_tool, asked_question, definitions, file_definitions,
+    plan_steps, plan_tool,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Volume {
@@ -610,6 +613,45 @@ impl Action {
         )
     }
 
+    /// Jen čte a nic nemění, do ověření kroku se nepočítá.
+    pub fn is_reading(&self) -> bool {
+        matches!(
+            self,
+            Self::ReadScreen
+                | Self::ReadAloud
+                | Self::Look
+                | Self::LookAtClipboard
+                | Self::ReadClipboard
+                | Self::ReadTerminal
+                | Self::ShowNumbers
+                | Self::HideNumbers
+                | Self::SearchLog { .. }
+                | Self::SearchMemory(_)
+                | Self::ReadNotes
+                | Self::SpeakNotes
+                | Self::SpeakTasks
+                | Self::ListTasks(_)
+                | Self::SpeakReminders
+                | Self::ListReminders(_)
+                | Self::SpeakWatches
+                | Self::SpeakFacts
+                | Self::SpeakLearned
+                | Self::SpeakHandoffs
+                | Self::SpeakFocus
+                | Self::Tab(Tabs::List)
+                | Self::TabForClaude(Tabs::List)
+                | Self::Habit(crate::habits::Ask::List)
+                | Self::Project(crate::projects::Ask::List)
+                | Self::TimerStatus
+                | Self::SystemStatus
+                | Self::Computer(_)
+                | Self::ComputerInfo
+                | Self::Weather { .. }
+                | Self::Today
+                | Self::Morning
+        )
+    }
+
     /// Sahá v okně na myš nebo klávesnici? Samotné čtení uživateli nevadí.
     pub fn takes_control(&self) -> bool {
         matches!(self, Self::OpenUrl(_))
@@ -799,6 +841,10 @@ pub struct Tools {
     /// Jak dlouho uživatel čeká na odpověď.
     pub pace: Pace,
     pub undo: Undo,
+    /// Nabídnutý nebo běžící úkol. Nový rozhovor mu nesmí zapomenout čísla souborů.
+    pub plan_open: AtomicBool,
+    /// Claude teď není k dispozici, práci po krocích si místní část nechá.
+    pub no_claude: AtomicBool,
     /// Co uživatel povolil i napříště.
     pub grants: Grants,
     pub focus: Focus,
@@ -891,6 +937,8 @@ impl Tools {
             backup: Backup::new(db.clone()),
             pace: Pace::open(db.clone())?,
             undo: Undo::default(),
+            plan_open: AtomicBool::default(),
+            no_claude: AtomicBool::default(),
             grants: Grants::default(),
             focus: Focus::open(db.clone())?,
             claude_code: Default::default(),

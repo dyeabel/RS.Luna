@@ -599,6 +599,8 @@ impl Assistant {
                         self.acted = true;
                         self.hud.set(State::Working, what);
                     }
+                    // Úkol po krocích zatím nikdo nespouští. Zahozená otázka je ticho.
+                    Event::Planned(_) | Event::Step { .. } | Event::Paused(_) | Event::Ask { .. } => {}
                     // Na otázku, která propadla, dokud práce běžela stranou, už nemá kdo čekat.
                     Event::Confirm { answer, .. } if answer.is_closed() => {}
                     Event::Confirm { shown, note, question, detail, firm, about, answer } => {

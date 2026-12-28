@@ -338,6 +338,64 @@ struct DraftInput {
     file: Option<usize>,
 }
 
+pub const PLAN_TASK: &str = "plan_task";
+pub const ASK_USER: &str = "ask_user";
+
+#[derive(Deserialize, JsonSchema)]
+struct PlanStepInput {
+    /// Co krok udělá, krátce a česky
+    what: String,
+    /// Název nástroje, kterým se krok splní
+    tool: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct TaskPlanInput {
+    steps: Vec<PlanStepInput>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct AskInput {
+    /// Otázka pro uživatele, jedna krátká věta
+    question: String,
+}
+
+/// Nabídka plánu, dostane ji jen rozhovor. Koncept jde do plánu jen s `drafts`.
+pub fn plan_tool(drafts: bool) -> BetaTool {
+    let end = match drafts {
+        true => ", save_draft (uložit koncept mailu).",
+        false => ". Koncept mailu zatím uložit neumíš, takový krok do plánu nedávej.",
+    };
+    let purpose = format!(
+        "Úkol, který potřebuje dva a víc navazujících kroků, které něco mění. Nic neprováděj, \
+         jen vrať kroky, nejvýš 10. Čtení, otázky, jednu změnu a práci v jednom okně dělej bez \
+         plánu. tool je název nástroje, kterým se krok splní: některý z tvých, i cizi_*, window \
+         pro práci v okně, nebo find_file (najít soubor), rename_file (přejmenovat), move_file \
+         (přesunout), recycle_file (dát do koše), value_from_document (datum, částka nebo číslo \
+         faktury z dokumentu){end}"
+    );
+    BetaTool::for_type::<TaskPlanInput>(PLAN_TASK).description(purpose)
+}
+
+/// Kroky z volání [`plan_tool`] jako dvojice popisu a nástroje.
+pub fn plan_steps(input: &Value) -> Result<Vec<(String, String)>> {
+    let plan: TaskPlanInput =
+        serde_json::from_value(input.clone()).context("neplatné parametry")?;
+    Ok(plan.steps.into_iter().map(|s| (s.what, s.tool)).collect())
+}
+
+/// Otázka z volání [`ask_tool`].
+pub fn asked_question(input: &Value) -> Result<String> {
+    let ask: AskInput = serde_json::from_value(input.clone()).context("neplatné parametry")?;
+    Ok(ask.question)
+}
+
+/// Otázka uvnitř úkolu.
+pub fn ask_tool() -> BetaTool {
+    BetaTool::for_type::<AskInput>(ASK_USER)
+        .description("Zeptej se uživatele na jeden údaj, bez kterého krok nejde udělat.")
+}
+
 /// Volání nástroje na soubory.
 #[derive(Debug, PartialEq)]
 pub enum FileCall {

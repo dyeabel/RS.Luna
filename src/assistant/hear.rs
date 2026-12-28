@@ -185,7 +185,11 @@ impl Assistant {
             return;
         }
         let lesson = learned::lesson(text).is_some();
+        self.note_claude();
+        // Práci po krocích nesmí vzít naučený povel ani pravidla.
+        let planned = decide::wants_plan(&self.tools, text);
         let local = match self.tools.learned.own(text) {
+            _ if planned => None,
             Some(actions) => Some(Local::All(actions)),
             // V „když řeknu…, otevři…“ se nic otevírat nemá.
             None if lesson => None,
@@ -288,7 +292,9 @@ impl Assistant {
             } else if reply_to_claude && !lesson && !guard::is_command(&text) {
                 "odpověď na jeho otázku"
             } else {
-                let outcome = if recall {
+                let outcome = if planned {
+                    Err("úkol na více kroků")
+                } else if recall {
                     let meant = decide::recollected(&router, &tools, &text, &events).await;
                     let (tools, question) = (Arc::clone(&tools), text.clone());
                     let found = tokio::task::spawn_blocking(move || {
@@ -368,6 +374,13 @@ impl Assistant {
             let _ = events.send(refusal);
             Ok(())
         }));
+    }
+
+    /// Zapíše pro [`decide`], jestli je teď Claude k dispozici.
+    fn note_claude(&self) {
+        let limit = self.store.get().limit_mesicne;
+        let off = self.brain.is_none() || self.spending.is_over(limit);
+        self.tools.no_claude.store(off, Ordering::Relaxed);
     }
 
     /// Výběr štítku, dokud jsou čísla vidět.
@@ -489,6 +502,7 @@ impl Assistant {
         if decide::may_follow(text, &talk) {
             return self.router.complete_ahead(text, talk);
         }
+        self.note_claude();
         if !decide::is_for_model(&self.tools, text) {
             return self.router.forget_ahead();
         }

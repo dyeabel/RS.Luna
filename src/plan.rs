@@ -11,7 +11,7 @@ use std::{
 use anyhow::{Result, ensure};
 use tokio::sync::watch;
 
-use crate::{matcher::normalize, reminders::position};
+use crate::{guard::is_form_of, matcher::normalize, reminders::position};
 
 pub const MOST_STEPS: usize = 10;
 pub const MOST_ASKS: u32 = 40;
@@ -127,7 +127,7 @@ impl Plan {
             })
             .collect();
         [
-            why.map(|why| format!("Končím, {why}.")),
+            why.map(|why| format!("Končím, {}.", trimmed(why))),
             part("Hotovo", list(&[State::Done])),
             // Přerušený krok mohl něco udělat.
             part("Neověřeno", list(&[State::Running, State::Unverified])),
@@ -204,6 +204,79 @@ impl Plan {
             self.offer()
         })
     }
+}
+
+/// Chce uživatel práci po krocích, kterou naplánuje Claude?
+pub fn is_wanted(text: &str) -> bool {
+    const SEPARATORS: &[&str] = &["a", "i", "pak", "potom", "nasledne"];
+    const SEARCH: &[&str] = &["najdi", "vihledej", "hledej"];
+    const NEXT: &[&str] = &[
+        "prejmenuj",
+        "presun",
+        "smaz",
+        "vihod",
+        "priprav",
+        "uloz",
+        "posli",
+        "zkopiruj",
+    ];
+    let words = normalize(text);
+    let do_it = |w: &str| is_form_of(&["udelej"], w);
+    let asked = words.windows(3).any(|w| {
+        do_it(&w[0]) && w[1] == "to" && w[2] == "postupne"
+            || is_form_of(&["naplanuj"], &w[0]) && w[1] == "a" && do_it(&w[2])
+    });
+    if asked {
+        return true;
+    }
+    let mut parts: Vec<Vec<String>> = vec![Vec::new()];
+    for piece in text.split(',') {
+        for word in normalize(piece) {
+            match SEPARATORS.contains(&word.as_str()) {
+                true => parts.push(Vec::new()),
+                false => parts
+                    .last_mut()
+                    .into_iter()
+                    .for_each(|p| p.push(word.clone())),
+            }
+        }
+        parts.push(Vec::new());
+    }
+    parts.retain(|p| !p.is_empty());
+    let Some((first, rest)) = parts.split_first() else {
+        return false;
+    };
+    let mut start = first
+        .iter()
+        .skip_while(|w| ["luno", "luna", "prosim"].contains(&w.as_str()));
+    start.next().is_some_and(|w| is_form_of(SEARCH, w))
+        && first.iter().any(|w| is_file_word(w))
+        && rest.iter().any(|p| is_form_of(NEXT, &p[0]))
+}
+
+fn is_file_word(word: &str) -> bool {
+    const STEMS: &[&str] = &[
+        "soubor", "dokument", "faktur", "smlouv", "uctenk", "priloh", "slozk", "pdf", "stazen",
+        "koncept", "mail",
+    ];
+    STEMS.iter().any(|stem| word.starts_with(stem))
+}
+
+/// Mluví věta o souborech uživatele?
+pub fn is_about_files(text: &str) -> bool {
+    normalize(text).iter().any(|w| is_file_word(w))
+}
+
+/// Chce přání i připravit nebo poslat mail?
+pub fn wants_mail(text: &str) -> bool {
+    let words = normalize(text);
+    let verb = |w: &String| is_form_of(&["priprav", "napis", "posli", "uloz"], w);
+    let thing = |w: &String| {
+        ["mail", "email", "koncept"]
+            .iter()
+            .any(|stem| w.starts_with(stem))
+    };
+    words.iter().any(verb) && words.iter().any(thing)
 }
 
 /// Kolik úkol spotřeboval z mezí.

@@ -5309,3 +5309,86 @@ async fn screenshot_at_the_computer_is_only_saved() {
     }
     s.end().await;
 }
+
+/// Pravidla na tuhle větu sama založí událost.
+const STEP_BY_STEP: &str = "naplánuj a udělej schůzku s Petrem v pátek v deset";
+
+#[tokio::test]
+async fn step_by_step_wish_skips_local_rules() {
+    let s = start("po-krocich-claude");
+    claude_answers(&s);
+    s.say(&format!("{STEP_BY_STEP} a mail k ní"));
+    s.wait_for_text("Odpovídá Claude.").await;
+    assert_eq!(s.api.requests().len(), 1);
+    let sent = s.api.requests()[0].json()["messages"].to_string();
+    assert!(
+        sent.contains("Uživatel chce plán, použij plan_task."),
+        "{sent}"
+    );
+    assert!(s.tools.agenda.all().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn step_by_step_without_claude_stays_as_today() {
+    // Vyčerpaný měsíční limit.
+    let s = start("po-krocich-limit");
+    s.tools
+        .db
+        .store()
+        .change(|c| c.limit_mesicne = 1.0)
+        .unwrap();
+    s.spending.add(2.0);
+    s.say(STEP_BY_STEP);
+    for _ in 0..200 {
+        if !s.tools.agenda.all().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(s.tools.agenda.all().len(), 1);
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+
+    // Bez klíče.
+    let (tools, _) = fake_tools("po-krocich-bez-klice");
+    let (tools, store) = (Arc::new(tools), Store::in_memory());
+    let (games, front, _) = fake_games("po-krocich-bez-klice", store.clone());
+    front.lock().unwrap().push("explorer.exe".into());
+    let assistant = Assistant::new(
+        Arc::clone(&tools),
+        None,
+        None,
+        Hud::off(),
+        store.clone(),
+        Spending::in_memory(),
+        Router::new(store, || false),
+        games,
+    );
+    let (input, inputs) = mpsc::unbounded_channel();
+    let running = tokio::spawn(assistant.run(inputs));
+    let _ = input.send(Input::Voice(Voice::KeyDown));
+    let _ = input.send(Input::Voice(Voice::Text(STEP_BY_STEP.into())));
+    for _ in 0..200 {
+        if !tools.agenda.all().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(tools.agenda.all().len(), 1);
+    let _ = input.send(Input::End);
+    running.await.unwrap().unwrap();
+
+    // Dotaz skončí bez spojení.
+    let s = start("po-krocich-spojeni");
+    s.api.push_api_error(
+        401,
+        anthropic::types::shared::ErrorType::Authentication,
+        "bad",
+    );
+    s.say(STEP_BY_STEP);
+    s.wait_for_shown("přihlášení ke Claude neplatí").await;
+    assert!(s.tools.agenda.all().is_empty());
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.end().await;
+}

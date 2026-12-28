@@ -338,7 +338,7 @@ impl Form {
             .max_by_key(|(_, length)| *length)
     }
 
-    /// Úseky věty. Dělí je čárka a „a“ před dalším názvem pole.
+    /// Úseky věty. Dělí je čárka, a před dalším názvem pole i konec věty a „a“.
     fn parts<'a>(&self, text: &'a str) -> Vec<Vec<&'a str>> {
         let words: Vec<&str> = text.split_whitespace().collect();
         let mut parts = vec![Vec::new()];
@@ -348,7 +348,10 @@ impl Form {
                 continue;
             }
             parts.last_mut().unwrap().push(*word);
-            if word.ends_with([',', ';']) {
+            // Tečku za pauzou dal přepis; „24. 12.“ zůstane celé, „12.“ není název pole.
+            if word.ends_with([',', ';'])
+                || word.ends_with(['.', '!', '?']) && self.named(&words[i + 1..]).is_some()
+            {
                 parts.push(Vec::new());
             }
         }
@@ -570,6 +573,18 @@ mod tests {
         assert_eq!(f.hear("místo Dům a zahrada", now()), filled(&["Místo"]));
         assert_eq!(f.shown("místo"), "Dům a zahrada");
         assert_eq!(f.hear("to je ale počasí", now()), Heard::Nothing);
+        // Tečku za pauzou dal přepis, datum s tečkami zůstane celé.
+        let mut f = form();
+        let heard = f.hear("Název porada. Místo zasedačka.", now());
+        assert_eq!(heard, filled(&["Název", "Místo"]));
+        assert_eq!(f.shown("název"), "Porada");
+        assert_eq!(f.shown("místo"), "Zasedačka");
+        let heard = f.hear(
+            "Kdy 24. 12. Počet tři! Důležité ano? Priorita vysoká",
+            now(),
+        );
+        assert_eq!(heard, filled(&["Kdy", "Počet", "Důležité", "Priorita"]));
+        assert_eq!(f.shown("kdy"), "24. 12. 2026");
     }
 
     #[test]

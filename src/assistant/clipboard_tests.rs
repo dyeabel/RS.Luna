@@ -1,5 +1,9 @@
 use super::*;
-use crate::{router::tests::fake_talker, settings::Store, tools::tests::fake_tools};
+use crate::{
+    router::tests::{fake_talker, recording_model},
+    settings::Store,
+    tools::tests::fake_tools,
+};
 
 #[tokio::test]
 async fn text_is_reworked_by_the_local_model() {
@@ -20,6 +24,31 @@ async fn text_is_reworked_by_the_local_model() {
     assert_eq!(*fake.2.lock().unwrap(), "Dobrý den, posílám fakturu.");
     *fake.2.lock().unwrap() = "a".repeat(9000);
     assert!(run("shrň schránku").await.is_err());
+}
+
+#[tokio::test]
+async fn an_english_summary_of_the_clipboard_is_asked_in_english() {
+    let (tools, fake) = fake_tools("souhrn-anglicky");
+    let tools = Arc::new(tools);
+    let (port, asked) = recording_model();
+    let router = Router::connected(Store::in_memory(), port);
+    let events = mpsc::unbounded_channel().0;
+    let run = async |text: &str| {
+        *fake.2.lock().unwrap() = "Dobry den, posilam fakturu.".into();
+        let talk = Talk::default();
+        let done = decide(&router, &tools, text, &talk, &events);
+        let done = crate::reply::scope(crate::reply::Lang::En, done).await;
+        assert!(done.is_ok(), "{text}");
+        std::mem::take(&mut *asked.lock().unwrap()).concat()
+    };
+    let sent = run("summarise my clipboard").await;
+    assert!(sent.contains(crate::english::ORDER), "{sent}");
+    // Oprava zůstává v řeči textu.
+    let sent = run("oprav text ve schránce").await;
+    assert!(
+        !sent.is_empty() && !sent.contains(crate::english::ORDER),
+        "{sent}"
+    );
 }
 
 #[tokio::test]

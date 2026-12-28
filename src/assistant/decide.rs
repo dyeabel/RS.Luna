@@ -1410,7 +1410,12 @@ pub(super) async fn on_text(
     };
     let done = match translated {
         Some(done) => Some(done),
-        None => router.rework(order, &text).await,
+        None if job.outcome == Outcome::Replace => router.rework(order, &text).await,
+        // Odpověď se řekne nahlas, proto řečí rozhovoru.
+        None => {
+            let order = format!("{order}{}", crate::router::reply_order());
+            router.rework(&order, &text).await
+        }
     };
     let Some(done) = done else {
         return hand_over("místní model text nezpracoval"); // jen česky: důvod předání Claudovi

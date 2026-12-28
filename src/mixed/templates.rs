@@ -214,7 +214,7 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("cancel (the|my) {s} {k}", "zruš {s} {k}"),
     ("delete|remove (the|my) {k} {s}", "smaž {k} {s}"),
     ("cancel (the|my) {k} {s}", "zruš {k} {s}"),
-    ("clear (the|my) {k}", "smaž všechny {k}"),
+    ("clear (all) (of) (the|my) {k}", "smaž všechny {k}"),
     // Den a hodina za druhem nejsou název.
     ("delete|remove (the|my) {k} {t}", "smaž {k} {t}"),
     ("cancel (the|my) {k} {t}", "zruš {k} {t}"),
@@ -314,7 +314,7 @@ impl Said<'_> {
                 let (_, czech) = KINDS.iter().find(|(english, _)| *english == self.at(i))?;
                 capture(token, (*czech).into(), i + 1)
             }
-            "{s}" => (i + 1..=len.min(i + 3))
+            "{s}" => (i + 1..=len.min(i + 4))
                 .rev()
                 .find_map(|j| capture(token, selection(&self.plain[i..j])?, j)),
             "{t}" => (i + 1..=len)
@@ -368,7 +368,11 @@ fn counted(number: u32) -> Option<&'static str> {
 
 /// „first two“, „number two“, „Monday's“, „all recurring“
 fn selection(words: &[String]) -> Option<String> {
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+    // „All of my reminders“ je totéž co „all reminders“.
+    if words.first() == Some(&"all") {
+        words.retain(|w| !["of", "my", "the"].contains(w));
+    }
     Some(match words[..] {
         ["all", "recurring" | "repeating"] => "všechny opakované".into(),
         ["recurring" | "repeating"] => "opakované".into(),
@@ -539,6 +543,13 @@ mod tests {
                 "{text}: {:?}",
                 find(text)
             );
+        }
+    }
+
+    #[test]
+    fn all_my_means_all() {
+        for text in ["delete all my tasks", "delete all of the tasks"] {
+            assert_eq!(find(text).as_deref(), Some("smaž všechny úkoly"), "{text}");
         }
     }
 

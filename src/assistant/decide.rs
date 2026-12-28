@@ -1690,6 +1690,10 @@ mod tests {
             ("delete all reminders", "smaž všechny připomínky"),
             ("remove all reminders", "smaž všechny připomínky"),
             ("clear my reminders", "smaž všechny připomínky"),
+            ("delete all my reminders", "smaž všechny připomínky"),
+            ("remove all of my reminders", "smaž všechny připomínky"),
+            ("cancel all my reminders", "zruš všechny připomínky"),
+            ("clear all my reminders", "smaž všechny připomínky"),
         ] {
             let wanted = rules_say(czech, &tools).await;
             let said = rules_say(english, &tools).await;

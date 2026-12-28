@@ -80,12 +80,14 @@ pub fn led_by(words: &[String], stems: &[&str], before: &[&str]) -> bool {
 
 pub const CLIPBOARD: [&str; 2] = ["schrank", "schranc"];
 
+/// Slovesa povelu ke grafu. Do jména souboru nepatří.
+const COMMAND: [&str; 17] = [
+    "ukaz", "udelej", "udelat", "vitvor", "vikresli", "nakresli", "namaluj", "sestav", "priprav",
+    "zobraz", "dej", "hod", "chci", "chtel", "potrebuj", "muzes", "mohla",
+];
+
 /// Je věta povelem ke grafu? Vrací druh, který jmenuje; odkud vzít čísla, neřeší.
 pub fn ordered(text: &str) -> Option<Option<Kind>> {
-    const COMMAND: [&str; 17] = [
-        "ukaz", "udelej", "udelat", "vitvor", "vikresli", "nakresli", "namaluj", "sestav",
-        "priprav", "zobraz", "dej", "hod", "chci", "chtel", "potrebuj", "muzes", "mohla",
-    ];
     let words = normalize(text);
     let has = |any: &[&str]| words.iter().any(|w| any.iter().any(|s| w.starts_with(s)));
     let is = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
@@ -195,7 +197,9 @@ fn name_after(words: &[String]) -> String {
     let rest: Vec<&str> = words
         .iter()
         .map(String::as_str)
-        .filter(|w| !OTHER.contains(w) && kind_of(w).is_none())
+        .filter(|w| !OTHER.contains(w) && !COMMAND.contains(w) && kind_of(w).is_none())
+        // „V Excelu“ říká, kde tabulka je, ne jak se jmenuje.
+        .filter(|w| !w.starts_with("excel"))
         .collect();
     rest.join(" ")
 }

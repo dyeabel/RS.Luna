@@ -384,6 +384,9 @@ mod tests {
             "graf z tabulky, kterou mám otevřenou",
             "graf z tabulky na obrazovce",
             "udělej graf ze sešitu, který mám otevřený",
+            "z té tabulky udělej graf",
+            "z té tabulky mi můžeš udělat graf",
+            "graf z tabulky v Excelu",
         ] {
             assert_eq!(source(text), Some(Source::OpenFile), "{text}");
         }

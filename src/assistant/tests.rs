@@ -6398,6 +6398,9 @@ async fn table_never_reaches_claude() {
     *s.fake.11.lock().unwrap() = "rozpocet.csv - Excel".into();
     draws(&s, "udělej z té tabulky graf", 1).await;
     assert!(is_told(&s, "Beru naposledy uloženou podobu."));
+    // Slovo z věty není jméno souboru, platí otevřený a řekne se který.
+    draws(&s, "udělej z té tabulky graf výdajů", 2).await;
+    assert!(is_told(&s, "Beru otevřený soubor rozpocet.csv"));
     claude_answers(&s);
     s.say("kdo napsal drama RUR");
     s.wait_for_text("Claude").await;

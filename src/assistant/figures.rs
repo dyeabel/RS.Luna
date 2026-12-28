@@ -164,7 +164,7 @@ pub(super) fn present(
 fn show(
     tools: &Arc<Tools>,
     chart: Chart,
-    saved: bool,
+    tail: Option<String>,
     private: bool,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Vec<Event> {
@@ -174,9 +174,7 @@ fn show(
     };
     let mut said: Vec<String> = note.into_iter().collect();
     said.push(chart.spoken());
-    if saved {
-        said.push("Beru naposledy uloženou podobu.".into());
-    }
+    said.extend(tail);
     let title = match chart.title.is_empty() {
         true => "graf".to_string(),
         false => chart.title.clone(),
@@ -233,10 +231,10 @@ pub(super) async fn on_figure(
         let attached = attached.cloned();
         tokio::task::spawn_blocking(move || gather(&tools, &wish, &text, attached.as_ref()))
     };
-    let (mut chart, saved, private) = match gathered.await {
-        Ok(Ok(Data::Ready(chart, private))) => (chart, false, private),
-        Ok(Ok(Data::Table(table, saved))) => match from_table(tools, text, &table).await {
-            Ok(chart) => (chart, saved, true),
+    let (mut chart, tail, private) = match gathered.await {
+        Ok(Ok(Data::Ready(chart, private))) => (chart, None, private),
+        Ok(Ok(Data::Table(table, tail))) => match from_table(tools, text, &table).await {
+            Ok(chart) => (chart, tail, true),
             Err(e) => return Some(say(e)),
         },
         Ok(Err(e)) => return Some(say(e)),
@@ -246,7 +244,7 @@ pub(super) async fn on_figure(
         chart.kind = kind;
     }
     let (tools, events) = (Arc::clone(tools), events.clone());
-    let done = tokio::task::spawn_blocking(move || show(&tools, chart, saved, private, &events));
+    let done = tokio::task::spawn_blocking(move || show(&tools, chart, tail, private, &events));
     Some(done.await.unwrap_or_else(|e| say(failed(e))))
 }
 
@@ -286,7 +284,7 @@ fn change(
             changed = true;
         }
     }
-    changed.then(|| show(tools, chart, false, shown.private, events))
+    changed.then(|| show(tools, chart, None, shown.private, events))
 }
 
 /// Přidá hodnotu do první řady, stejný popisek sečte.
@@ -305,8 +303,8 @@ fn add(chart: &mut Chart, label: String, value: f64) {
 enum Data {
     /// Graf a jestli jsou čísla z něčího textu.
     Ready(Chart, bool),
-    /// Tabulka, ze které se teprve vybírá, a jestli je z uloženého souboru.
-    Table(Table, bool),
+    /// Tabulka, ze které se teprve vybírá, a co k jejímu původu dodat.
+    Table(Table, Option<String>),
 }
 
 /// Sežene čísla. Chyba je věta pro uživatele.
@@ -331,7 +329,7 @@ fn gather(
             let copied = tools.copied(false).map_err(|e| format!("{e:#}."))?;
             let table = Table::from_text(&copied);
             let table = table.ok_or("Ve schránce nevidím tabulku.")?;
-            Ok(Data::Table(table, false))
+            Ok(Data::Table(table, None))
         }
         (Source::Said, _) if said.len() > 1 => {
             let (labels, values) = said.into_iter().map(|(l, v)| (l, Some(v))).unzip();
@@ -428,13 +426,13 @@ fn tasks(tools: &Tools) -> Option<Chart> {
     counted(Graph::Lines, title, "", points.collect())
 }
 
-fn read_file(path: &std::path::Path) -> Result<Data, String> {
+fn read_file(path: &std::path::Path, tail: String) -> Result<Data, String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let table = std::fs::read(path)
         .map_err(anyhow::Error::from)
         .and_then(|data| crate::document::cells(&name, &data));
     match table {
-        Ok(table) => Ok(Data::Table(table, true)),
+        Ok(table) => Ok(Data::Table(table, Some(tail))),
         Err(e) => Err(format!("Tabulku se nepodařilo přečíst: {e:#}.")),
     }
 }
@@ -459,8 +457,15 @@ fn tables(tools: &Tools) -> Vec<crate::files::File> {
     files
 }
 
-/// Soubor, jehož jméno je v titulku okna vepředu.
+const SAVED: &str = "Beru naposledy uloženou podobu.";
+
 fn open_file(tools: &Tools) -> Result<Data, String> {
+    let path = front_file(tools).ok_or(NO_TABLE)?;
+    read_file(&path, SAVED.into())
+}
+
+/// Soubor, jehož jméno je v titulku okna vepředu.
+fn front_file(tools: &Tools) -> Option<std::path::PathBuf> {
     let title = tools.front_title().unwrap_or_default().to_lowercase();
     let files = tables(tools);
     let lower = |part: Option<&std::ffi::OsStr>| {
@@ -480,16 +485,19 @@ fn open_file(tools: &Tools) -> Result<Data, String> {
             rest.is_some_and(|r| r.is_empty() || r.starts_with(" - ") || r.starts_with(" – "))
         })
     };
-    let file = full.or_else(stem).ok_or(NO_TABLE)?;
-    read_file(&file.path)
+    full.or_else(stem).map(|f| f.path.clone())
 }
 
 fn named_file(tools: &Tools, name: &str) -> Result<Data, String> {
     let files = tables(tools);
-    let found = crate::files::matching(&files, name);
-    let at = found.first();
-    let at = at.ok_or("Takovou tabulku jsem nenašla.")?;
-    read_file(&files[*at].path)
+    if let Some(at) = crate::files::matching(&files, name).first() {
+        return read_file(&files[*at].path, SAVED.into());
+    }
+    // Co nesedí na žádný soubor, bývá slovo z věty: platí otevřený a řekne se který.
+    let path = front_file(tools).ok_or("Takovou tabulku jsem nenašla.")?;
+    let file = path.file_name().unwrap_or_default().to_string_lossy();
+    let which = format!("Beru otevřený soubor {file}, jeho naposledy uloženou podobu.");
+    read_file(&path, which)
 }
 
 /// Přiložený soubor s tabulkou.
@@ -507,7 +515,7 @@ fn sent(attached: &Attached) -> Result<Data, String> {
         None => Table::from_text(&attached.text),
     };
     let table = table.ok_or("V tom, co jste poslal, nevidím tabulku.")?;
-    Ok(Data::Table(table, false))
+    Ok(Data::Table(table, None))
 }
 
 /// Sloupce vybere místní model, bez něj pevné pravidlo.

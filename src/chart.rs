@@ -130,7 +130,13 @@ pub fn wanted(text: &str) -> Option<Wish> {
             .iter()
             .any(|s| w.starts_with(s))
     });
-    let source = if graph && data::said_values(text).len() > 1 {
+    let pairs = graph && data::said_values(text).len() > 1;
+    // Dvojtečka řečené dvojice uvozuje, v čase („8:00“) ne.
+    let colon = text
+        .split_once(':')
+        .is_some_and(|(_, rest)| !rest.starts_with(|c: char| c.is_ascii_digit()));
+    // Bez ní mají přednost tabulka a vlastní data, roky a dny v jejich větě nejsou hodnoty.
+    let source = if pairs && colon {
         Source::Said
     } else if led_by(&words, &CLIPBOARD, &["z", "ze", "v", "ve"]) {
         Source::Clipboard
@@ -147,6 +153,8 @@ pub fn wanted(text: &str) -> Option<Wish> {
         Source::Time
     } else if has(&["ukol"]) {
         Source::Tasks
+    } else if pairs {
+        Source::Said
     } else if is(&["toho", "priloh", "prilohi"]) {
         Source::Attached
     } else if graph && (leads || text.chars().any(|c| c.is_ascii_digit())) {

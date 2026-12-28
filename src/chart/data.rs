@@ -387,6 +387,17 @@ mod tests {
         ] {
             assert_eq!(source(text), Some(Source::OpenFile), "{text}");
         }
+        // Roky a dny nejsou hodnoty, když věta jmenuje tabulku nebo vlastní data.
+        assert!(matches!(
+            source("udělej z té tabulky graf za rok 2024 i 2025"),
+            Some(Source::Named(_))
+        ));
+        assert_eq!(
+            source("graf měření času od 1. 12. do 24. 12."),
+            Some(Source::Time)
+        );
+        assert_eq!(source("graf: útrata 5, příjmy 7"), Some(Source::Said));
+        assert_eq!(source("graf leden 5 únor 7"), Some(Source::Said));
         assert_eq!(
             said_values("graf: leden 5 000, únor 7,5"),
             [("leden".to_string(), 5000.0), ("únor".to_string(), 7.5)]

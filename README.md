@@ -1,105 +1,164 @@
 <p align="center">
-  <img src="assets/uvod.png" alt="Luna, hlasová asistentka pro Windows. Ukázka: spusť v terminálu git status, otázka na svolení a výsledek." width="100%">
+  <img src="assets/uvod.png" alt="Luna, a voice assistant for Windows. The on-screen indicator hears “run git status in the terminal”, asks for permission and reports the result." width="100%">
 </p>
-
-Řeknete „Luno“ a povel. Luna odpoví nahlas česky, otevře aplikaci, klikne na stránce,
-připomene schůzku nebo spustí příkaz. Řeč, povely i většinu otázek zpracuje **přímo váš
-počítač**, Claude pomáhá jen s tím, na co místní model nestačí.
-
-## Co umí
-
-| | Zkuste říct |
-|---|---|
-| **Aplikace a okna** | „otevři Spotify“ · „zavři Word a ulož to“ · „dej Word doleva a Excel doprava“ |
-| **Obrazovka a web** | „klikni na Přihlásit“ · „shrň mi tuhle stránku“ · „co je to za chybu?“ |
-| **Terminál** | „spusť v terminálu git status“ · „co je to za chybu v terminálu?“ |
-| **Texty** | „přepiš to slušněji“ · „oprav, co jsem napsal“ · „budu diktovat“ |
-| **Hlídání** | „řekni mi, až doběhne sestavení“ · „ozvi se, až se to stáhne“ |
-| **Den** | „co mě dnes čeká?“ · „zítra v osm mi připomeň zubaře“ · „přidej úkol zavolat účetní“ · „přidej událost do kalendáře“ otevře krátký [formulář](docs/pouzivani.md#formulář) |
-| **Plán** | „přidej důležitý úkol poslat nabídku do pátku“ · „začni měřit čas na faktury“ · „jak jsem na tom s návyky?“ |
-| **Kalendář a pošta** | „co mám zítra v plánu?“ · „mám v pátek volno?“ · „přišlo mi něco důležitého?“ ([Proton](docs/pouzivani.md#proton-calendar-a-proton-mail)) |
-| **Obrázky** | „nakresli draka nad Prahou“ · „přidej mu brýle“ · „udělej z toho noc“ |
-| **Grafy a diagramy** | „ukaž graf útraty“ · „udělej z té tabulky graf“ · „nakresli diagram domácí sítě“ ([víc](docs/pouzivani.md#grafy-a-diagramy)) |
-| **Fakta** | „kolik váží hroch?“ · „kdy zemřel Karel Čapek?“ podle české Wikipedie |
-| **Úkoly na víc kroků** | „najdi poslední fakturu od elektrárny, přejmenuj ji podle data“ ukáže [plán](docs/pouzivani.md#úkoly-na-více-kroků) a začne, až souhlasíte |
-| **Rutiny** | „každý všední den v osm mi řekni počasí a úkoly“ |
-| **Paměť** | „zapamatuj si, že…“ · „co jsme včera řešili?“ · „zapni anonymní režim“ |
-| **Vývoj** | „co dělá main.rs v projektu Luna?“ · „navrhni mi aplikaci na výdaje“ |
-| **Hry** | „zapni senzor X“ stiskne ve hře správnou klávesu |
-| **Claude Desktop** | „pošli to do Clauda“, a naopak Claude vidí na vaše [úkoly a poznámky](docs/pouzivani.md#propojení-s-claude-desktop) |
-| **Cizí nástroje** | přidejte v nastavení program MCP a Claude s ním na váš souhlas pracuje, třeba čte [vaše složky](docs/pouzivani.md#cizí-nástroje) |
-| **Telefon** | „spáruj telefon“ a mluvte s Lunou z domácí Wi‑Fi, nebo odkudkoli přes internet, posílejte jí fotky, soubory a odkazy |
-
-Všechny povely najdete v [návodu](docs/pouzivani.md).
-
-## Rychlý start
-
-Potřebujete Windows 11 a mikrofon. Spusťte `Luna-instalace.exe`, [průvodce](docs/instalace.md#průvodce)
-Lunu nainstaluje, stáhne modely podle vaší grafické karty a všechno s vámi nastaví.
 
 <p align="center">
-  <img src="assets/pruvodce.png" alt="Průvodce nastavením: výběr součástí s velikostmi a licencemi." width="80%">
+  <b>A Czech-speaking voice assistant for Windows that does most of its work on your own computer.</b>
 </p>
 
-### Ze zdrojového kódu
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#what-luna-can-do">Features</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#privacy-and-safety">Privacy and safety</a> ·
+  <a href="#documentation">Documentation</a>
+</p>
 
-Navíc je potřeba [Rust](https://rustup.rs) a kvůli šifrování paměti OpenSSL
-(`winget install ShiningLight.OpenSSL.Dev`). Instalační soubor sestaví `.\instalace\sestav.ps1`.
-Bez instalace a ručně to jde takhle:
+Say “Luno” and a command. Luna answers out loud, opens an app, clicks a button on a page, reminds
+you of a meeting or runs a command in the terminal. Speech, commands and most questions are handled
+**locally**. Claude steps in only when the local model is not enough.
 
-1. Nainstalujte a spusťte [Hex](https://github.com/anomalyco/hex) a vyberte v něm model
-   **Parakeet v3**. Přepisuje řeč na text.
-2. Připojte Claude. Platí se podle spotřeby, bez připojení fungují jen místní povely.
+- **Local first.** Speech recognition, the voice and the language model run on your PC.
+- **Asks before anything risky.** The program decides what is allowed, not the model.
+- **Works from your phone too.** The Android app talks to Luna at home or over the internet.
+- **Written in Rust**, with a native window and an encrypted memory.
+
+> [!NOTE]
+> Luna's window, voice and documentation are in Czech. She also understands many English commands
+> and answers whole English sentences in English, but short status messages stay in Czech and
+> permission is given with Czech words such as “souhlasím” (I agree).
+> [More about mixing languages](docs/pouzivani.md#čeština-s-angličtinou)
+
+## What Luna can do
+
+| Area | What it does | Try saying |
+|---|---|---|
+| **Apps and windows** | open, close, save and arrange | „dej Word doleva a Excel doprava“<br><sub>put Word on the left and Excel on the right</sub> |
+| **Screen and web** | click, scroll, read and summarise what is on screen | „shrň mi tuhle stránku“<br><sub>summarise this page for me</sub> |
+| **Terminal** | run commands and explain errors | „spusť v terminálu git status“<br><sub>run git status in the terminal</sub> |
+| **Writing** | rewrite, correct, translate and dictate | „přepiš to slušněji“<br><sub>rewrite this more politely</sub> |
+| **Watching** | tell you when a build or a download finishes | „řekni mi, až doběhne sestavení“<br><sub>tell me when the build is done</sub> |
+| **Planning** | reminders, tasks, habits, projects and time tracking | „zítra v osm mi připomeň zubaře“<br><sub>remind me of the dentist tomorrow at eight</sub> |
+| **Calendar and mail** | its own calendar, plus read-only [Proton Calendar and Mail](docs/pouzivani.md#proton-calendar-a-proton-mail) | „mám v pátek volno?“<br><sub>am I free on Friday?</sub> |
+| **Routines** | run a command at a set time | „každý všední den v osm mi řekni počasí a úkoly“<br><sub>every weekday at eight tell me the weather and my tasks</sub> |
+| **Multi-step tasks** | show a [plan](docs/pouzivani.md#úkoly-na-více-kroků) and start once you agree | „najdi poslední fakturu od elektrárny, přejmenuj ji podle data“<br><sub>find the latest electricity bill and rename it by its date</sub> |
+| **Pictures** | draw and edit images | „nakresli draka nad Prahou“<br><sub>draw a dragon over Prague</sub> |
+| **Charts and diagrams** | [draw them](docs/pouzivani.md#grafy-a-diagramy) from your data, a table or a description | „udělej z té tabulky graf“<br><sub>make a chart from that table</sub> |
+| **Facts** | look things up in Czech Wikipedia | „kdy zemřel Karel Čapek?“<br><sub>when did Karel Čapek die?</sub> |
+| **Memory** | remember facts and past conversations, or nothing at all in anonymous mode | „co jsme včera řešili?“<br><sub>what did we work on yesterday?</sub> |
+| **Development** | explain code and sketch out new apps | „co dělá main.rs v projektu Luna?“<br><sub>what does main.rs in the Luna project do?</sub> |
+| **Games** | press the right key by voice, using [game profiles](docs/hry.md) | „zapni senzor X“<br><sub>turn on sensor X</sub> |
+| **Phone** | [talk to Luna from Android](docs/telefon.md) and send photos, files and links | „spáruj telefon“<br><sub>pair my phone</sub> |
+
+Luna also connects to other tools:
+
+- **MCP tools.** Add a local [MCP program](docs/pouzivani.md#cizí-nástroje) in Settings and Claude can
+  use it with your permission, for example to read files in a folder you choose.
+- **Claude Desktop.** Send a question there, or let Claude Desktop
+  [see your tasks and notes](docs/pouzivani.md#propojení-s-claude-desktop).
+
+The [user guide](docs/pouzivani.md) lists every command (in Czech).
+
+## Quick start
+
+You need **Windows 11** and a **microphone**. A graphics card lets Luna run the local model that
+understands freely worded commands. The smaller model takes about 3 GB of its memory, the larger and
+more accurate one about 7.5 GB.
+
+There is no ready-made download yet, so build the installer first:
+
+1. Install [Rust](https://rustup.rs) and OpenSSL, which encrypts Luna's memory:
+
+   ```powershell
+   winget install ShiningLight.OpenSSL.Dev
+   ```
+
+2. In the repository folder, build the installer:
+
+   ```powershell
+   .\instalace\sestav.ps1
+   ```
+
+3. Run `target\Luna-instalace.exe`. The [setup wizard](docs/instalace.md#průvodce) installs Luna,
+   downloads the models that suit your graphics card and sets everything up with you. The file works
+   on its own and does not need administrator rights.
+
+The installer is not signed. If you copy it from the internet, Windows SmartScreen warns you the
+first time you run it.
+
+<p align="center">
+  <img src="assets/pruvodce.png" alt="Setup wizard: choosing components, with their sizes and licences." width="80%">
+</p>
+
+### Run it without installing
+
+1. Install and start [Hex](https://github.com/anomalyco/hex), which turns speech into text, and
+   select the **Parakeet v3** model in it.
+2. Connect Claude. This is optional and billed by usage. Without it, only local commands work.
 
    ```powershell
    ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
    ```
 
-3. Spusťte Lunu a řekněte **„Luno, kolik je hodin?“**
+3. Start Luna and say **„Luno, kolik je hodin?“** (what time is it?)
 
    ```powershell
    cargo run --release -- asistent
    ```
 
-   Otevře se okno, kde můžete i psát a všechno nastavit. Příště stačí dvojklik na
-   `target\release\luna.exe`, poběží bez konzole.
+   A window opens where you can also type and change every setting. Next time, double-click
+   `target\release\luna.exe` and it runs without a console.
+
+To understand freely worded commands, Luna needs a [local model](docs/instalace.md#místní-model). For
+a natural voice, add [Supertonic](docs/instalace.md#hlas). Both are free, and the setup wizard can
+download them for you.
 
 <p align="center">
-  <img src="assets/okno.png" alt="Okno Luny: rozhovor, otázka na svolení s tlačítky a pole pro psaní." width="80%">
+  <img src="assets/okno.png" alt="Luna's window: a conversation, a permission request with buttons and a text box." width="80%">
 </p>
 
-Volně řečeným povelům a otázkám rozumí až s [místním modelem](docs/instalace.md#místní-model),
-přirozeně mluví s [hlasem Supertonic](docs/instalace.md#hlas). Obojí je zdarma.
-
-## Jak funguje
+## How it works
 
 ```mermaid
 flowchart LR
-    A["Luno…"] --> B["Hex<br>přepis řeči"]
-    B --> C{"Pevný<br>povel?"}
-    C -->|ano| P["Pravidla<br>a svolení"]
-    C -->|ne| D{"Místní model<br>stačí?"}
-    D -->|ano| P
-    D -->|ne| E["Claude"]
+    A["“Luno…”"] --> B["Hex<br>speech to text"]
+    B --> C{"Fixed<br>command?"}
+    C -->|yes| P["Rules and<br>permission"]
+    C -->|no| D{"Local model<br>enough?"}
+    D -->|yes| P
+    D -->|no| E["Claude"]
     E --> P
-    P --> F["Akce<br>a odpověď"]
+    P --> F["Action<br>and reply"]
 ```
 
-- **O tom, co se smí, rozhoduje program, ne model.** Rizikové věci čekají na váš souhlas,
-  vypnutí počítače, platba nebo mazání až na slovo „souhlasím“.
-- **Zvuk počítač neopouští.** Claude dostane text a obsah okna uvidí, jen když mu to dovolíte.
-- **Útrata má strop.** Měsíční limit pro Clauda nastavíte v okně Luny, výchozí je 20 $.
+Simple commands never reach a model. Freely worded ones go to Gemma 4, which runs on your graphics
+card, and only the rest goes to Claude. Every action passes the same rules, whoever chose it.
 
-## Dokumentace
+## Privacy and safety
 
-| Stránka | Najdete v ní |
+- **The program decides what is allowed, not the model.** Risky actions wait for your consent.
+  Shutting down, paying or deleting in a window needs the full word “souhlasím”.
+- **Your voice is not sent to any cloud service.** Claude receives text, and sees the contents of a
+  window only if you allow it.
+- **Passwords and payment cards are off limits.** Luna does not read them or fill them in.
+- **Memory is encrypted** and tied to your Windows account. Anonymous mode saves nothing to it.
+- **Spending has a limit.** You set a monthly cap for Claude in Luna's window. The default is $20.
+
+[Security and privacy](docs/bezpecnost.md) lists what Luna asks about, what she never does and what
+is sent where (in Czech).
+
+## Documentation
+
+The detailed guides are in Czech.
+
+| Guide | What is inside |
 |---|---|
-| [Instalace a nastavení](docs/instalace.md) | místní model, hlas, nastavení, útrata |
-| [Používání](docs/pouzivani.md) | oslovení, ukazatel, přehled povelů, připomínky |
-| [Obrazovka, web a terminál](docs/obrazovka-a-terminal.md) | klikání, obrázky, příkazy |
-| [Telefon](docs/telefon.md) | spárování, co umí, zabezpečení |
-| [Vydání aplikace](docs/vydani-telefonu.md) | podpis a interní testování v Google Play |
-| [Paměť a učení](docs/pamet-a-uceni.md) | co si pamatuje, jak se učí, anonymní režim |
-| [Bezpečnost a soukromí](docs/bezpecnost.md) | na co se ptá, co neudělá, co se kam posílá |
-| [Povely pro hry](docs/hry.md) | profily her a jejich zkoušení |
-| [Měření](mereni/README.md) | jak přesně model vybírá povely |
+| [Installation and settings](docs/instalace.md) | setup wizard, local model, voice, spending |
+| [Using Luna](docs/pouzivani.md) | wake word, on-screen indicator, all commands, reminders |
+| [Screen, web and terminal](docs/obrazovka-a-terminal.md) | clicking, images, commands |
+| [Phone](docs/telefon.md) | pairing, features, access away from home |
+| [Memory and learning](docs/pamet-a-uceni.md) | what Luna remembers, how she learns, anonymous mode |
+| [Security and privacy](docs/bezpecnost.md) | permissions, limits, what is sent where |
+| [Game commands](docs/hry.md) | game profiles and how to test them |
+| [Publishing the Android app](docs/vydani-telefonu.md) | signing and internal testing on Google Play |
+| [Measurements](mereni/README.md) | how accurately the models pick commands |

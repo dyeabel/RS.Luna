@@ -306,6 +306,12 @@ impl Assistant {
         }
     }
 
+    /// Bere si tuhle větu plán nabídnutý až po chvíli `since`?
+    pub(super) fn offer_takes(&self, text: &str, since: tokio::time::Instant) -> bool {
+        let newer = |e: &Errand| !e.is_started() && e.phone == self.phone && e.offered > since;
+        self.errand.as_ref().is_some_and(newer) && (is_consent(text) || is_no(text) || is_end(text))
+    }
+
     /// Úkol stojí. Do telefonu to řekne, u počítače je to jen u plánu.
     fn errand_paused(&mut self, note: &str) {
         let Some(errand) = &mut self.errand else {

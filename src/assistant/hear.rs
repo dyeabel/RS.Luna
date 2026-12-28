@@ -189,7 +189,10 @@ impl Assistant {
             });
         }
         // Za čekající otázkou: „souhlasím“ patří jí.
-        if self.form_hears(text, spoken, started).await {
+        if self
+            .form_hears(text, reply.is_some(), spoken, started)
+            .await
+        {
             return;
         }
         self.start_anew(spoken, started).await;

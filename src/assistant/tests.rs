@@ -7272,6 +7272,45 @@ async fn field_name_beats_question_and_command() {
     s.end().await;
 }
 
+/// „Zruš to“ patří otázce, která zazněla až po formuláři.
+#[tokio::test]
+async fn closing_words_go_to_the_newer_question() {
+    let s = start("formular-novejsi-otazka");
+    s.say("přidej událost do kalendáře");
+    form_titled(&s, "Nová událost").await;
+    plans(&s, &[MUTE, LOUDER]);
+    s.say("udělej úklid");
+    in_phase(&s, PlanPhase::Offered).await;
+    s.say("zruš to");
+    no_plan(&s).await;
+    assert!(s.feed.form().is_some());
+    // Formulář mladší než nabídka si je vezme.
+    plans(&s, &[MUTE, LOUDER]);
+    s.say("udělej úklid");
+    in_phase(&s, PlanPhase::Offered).await;
+    s.say("nastav připomínku");
+    form_titled(&s, "Nová připomínka").await;
+    s.say("zruš to");
+    no_form(&s).await;
+    assert!(s.feed.plan().is_some());
+    s.say("zruš to");
+    no_plan(&s).await;
+
+    s.say("přidej událost do kalendáře");
+    form_titled(&s, "Nová událost").await;
+    *s.fake.1.lock().unwrap() = chrome_page(&["Další"]);
+    s.fake.4.lock().unwrap().push(crate::dialog::Question::Save);
+    s.say("zavři Spotify");
+    s.wait_for(State::Confirm).await;
+    s.say("ano");
+    until("otázka", || is_told(&s, "Spotify má neuložené změny.")).await;
+    let before = done(&s).len();
+    s.say("zruš to");
+    until("odpověď aplikaci", || done(&s).len() > before).await;
+    assert!(s.feed.form().is_some(), "{:?}", done(&s));
+    s.end().await;
+}
+
 /// Úkol, který mezitím stojí, po odeslání formuláře nehlásí, že pokračuje.
 #[tokio::test]
 async fn paused_errand_says_it_waits() {

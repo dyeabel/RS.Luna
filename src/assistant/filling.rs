@@ -206,15 +206,21 @@ impl Assistant {
         self.hud.set(State::Done, SECRET);
     }
 
-    /// Patří věta formuláři? Jiný povel a otázka jdou obvyklou cestou.
+    /// Patří věta formuláři? Jiný povel a otázka jdou obvyklou cestou. `dialog`: je to i
+    /// odpověď na otázku zavírané aplikace.
     pub(super) async fn form_hears(
         &mut self,
         text: &str,
+        dialog: bool,
         spoken: Option<Spoken>,
         started: Instant,
     ) -> bool {
         let Some(open) = &self.form else { return false };
         let mut form = open.form.clone();
+        // Otázka, která zazněla až po formuláři, má na „zruš to“ přednost.
+        let since = open.since;
+        let asked = dialog && self.tools.asking_since(since.into_std()).is_some();
+        let newer = asked || self.offer_takes(text, since);
         let now = Now::local();
         let known = local::find(text, &self.tools).is_some();
         let looks = guard::is_command(text) || guard::is_question(text);
@@ -237,6 +243,7 @@ impl Assistant {
         };
         match heard {
             Heard::Nothing => return false,
+            Heard::Submit | Heard::Close if newer => return false,
             Heard::Secret => self.refuse_secret(),
             Heard::Filled(names) => {
                 if let Some(open) = &mut self.form {

@@ -6537,6 +6537,11 @@ async fn sent_table_becomes_a_chart() {
     let asked = "zeptej se Clauda a udělej z té tabulky graf";
     s.phone(&line, Order::With(asked.into(), sent()));
     wait(3).await;
+    // Tabulka je přiložená, „z té tabulky“ se říkat nemusí.
+    s.phone(&line, Order::With("udělej graf".into(), sent()));
+    wait(4).await;
+    s.phone(&line, Order::With("udělej z ní graf".into(), sent()));
+    wait(5).await;
     assert!(s.api.requests().is_empty());
     s.end().await;
 }

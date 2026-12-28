@@ -80,9 +80,8 @@ pub fn led_by(words: &[String], stems: &[&str], before: &[&str]) -> bool {
 
 pub const CLIPBOARD: [&str; 2] = ["schrank", "schranc"];
 
-/// Chce věta nakreslit graf, a z čeho?
-pub fn wanted(text: &str) -> Option<Wish> {
-    const GRAPH: [&str; 5] = ["graf", "grafu", "grafy", "grafem", "grafe"];
+/// Je věta povelem ke grafu? Vrací druh, který jmenuje; odkud vzít čísla, neřeší.
+pub fn ordered(text: &str) -> Option<Option<Kind>> {
     const COMMAND: [&str; 17] = [
         "ukaz", "udelej", "udelat", "vitvor", "vikresli", "nakresli", "namaluj", "sestav",
         "priprav", "zobraz", "dej", "hod", "chci", "chtel", "potrebuj", "muzes", "mohla",
@@ -90,10 +89,8 @@ pub fn wanted(text: &str) -> Option<Wish> {
     let words = normalize(text);
     let has = |any: &[&str]| words.iter().any(|w| any.iter().any(|s| w.starts_with(s)));
     let is = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
-    let graph = is(&GRAPH);
     let kind = kind_in(&words);
-    let leads = words.first().is_some_and(|w| w == "graf");
-    let asks = graph || kind.is_some() && is(&["z", "ze"]);
+    let asks = is(&GRAPH) || kind.is_some() && is(&["z", "ze"]);
     // Co se učí nebo zapisuje na potom, se nekreslí, i když je v tom o grafu řeč.
     let later = has(&[
         "pripomen",
@@ -107,9 +104,23 @@ pub fn wanted(text: &str) -> Option<Wish> {
     ]) || is(&["ukol"])
         || led_by(&words, &["ukol"], &["do"])
         || crate::learned::lesson(text).is_some();
+    let leads = words.first().is_some_and(|w| w == "graf");
     if !asks || !leads && !has(&COMMAND) || later || is_negated(text) || has(&["funkc"]) {
         return None;
     }
+    Some(kind)
+}
+
+const GRAPH: [&str; 5] = ["graf", "grafu", "grafy", "grafem", "grafe"];
+
+/// Chce věta nakreslit graf, a z čeho?
+pub fn wanted(text: &str) -> Option<Wish> {
+    let kind = ordered(text)?;
+    let words = normalize(text);
+    let has = |any: &[&str]| words.iter().any(|w| any.iter().any(|s| w.starts_with(s)));
+    let is = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
+    let graph = is(&GRAPH);
+    let leads = words.first().is_some_and(|w| w == "graf");
     let table = words.iter().position(|w| {
         ["tabul", "soubor", "sesit", "excel"]
             .iter()

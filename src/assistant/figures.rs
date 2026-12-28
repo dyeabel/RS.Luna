@@ -210,6 +210,12 @@ pub(super) async fn on_figure(
                 || said_values(text).len() != 1
                 || !into_graph(&normalize(text))
                 || !changes_chart(tools, text, talk)
+        })
+        .or_else(|| {
+            // S přiloženou tabulkou stačí povel ke grafu, odkud vzít čísla, je jasné.
+            table_file(attached?)?;
+            let source = Source::Attached;
+            chart::ordered(text).map(|kind| Wish { source, kind })
         });
     let Some(wish) = wish else {
         if misses_chart(tools, text) {
@@ -486,13 +492,17 @@ fn named_file(tools: &Tools, name: &str) -> Result<Data, String> {
     read_file(&files[*at].path)
 }
 
-/// Tabulka z toho, co přišlo z telefonu.
-fn sent(attached: &Attached) -> Result<Data, String> {
-    let file = attached.files.iter().find(|f| {
+/// Přiložený soubor s tabulkou.
+fn table_file(attached: &Attached) -> Option<&crate::attached::File> {
+    attached.files.iter().find(|f| {
         let end = f.name.rsplit('.').next().unwrap_or_default().to_lowercase();
         FILES.contains(&end.as_str())
-    });
-    let table = match file {
+    })
+}
+
+/// Tabulka z toho, co přišlo z telefonu.
+fn sent(attached: &Attached) -> Result<Data, String> {
+    let table = match table_file(attached) {
         Some(file) => crate::document::cells(&file.name, &file.data).ok(),
         None => Table::from_text(&attached.text),
     };

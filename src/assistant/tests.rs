@@ -6169,6 +6169,25 @@ async fn progress_question_does_not_stop_the_plan() {
 }
 
 #[tokio::test]
+async fn overview_does_not_tell_the_paused_plan_as_running() {
+    const PAUSED: &str =
+        "Úkol: udělej úklid. Je pozastavený, řekněte „pokračuj“, nebo „ukonči úkol“.";
+    let (mut a, _api, _) = offering("ukol-co-se-deje");
+    a.hear("ano").await;
+    // Tahle otázka úkol pozastaví, odpověď to tedy musí říct.
+    a.hear("co se děje na počítači").await;
+    let Some(Event::Told { said, .. }) = a.answers.recv().await else {
+        panic!("přehled nezazněl");
+    };
+    assert!(said.ends_with(PAUSED), "{said}");
+    assert!(!said.contains("Já právě"), "{said}");
+
+    a.tools.timers.set(600, "vejce").unwrap();
+    let own = a.own_work().unwrap();
+    assert_eq!(own, format!("Já právě hlídám časovač. {PAUSED}"));
+}
+
+#[tokio::test]
 async fn game_question_is_not_taken_for_the_offer() {
     for (i, (answer, pressed)) in [("ano", &["LShift+Delete"][..]), ("ne", &[])]
         .into_iter()

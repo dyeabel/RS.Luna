@@ -442,7 +442,12 @@ impl Assistant {
     /// Co Luna sama dělá, pro „co se děje na počítači“. `None`, když nic.
     pub(super) fn own_work(&self) -> Option<String> {
         let mut all: Vec<String> = Vec::new();
+        let mut paused = None;
         for work in self.works() {
+            if let Some(said) = self.told_paused(work) {
+                paused = Some(said);
+                continue;
+            }
             let doing = work.chore.doing().to_string();
             if !all.contains(&doing) {
                 all.push(doing);
@@ -453,17 +458,22 @@ impl Assistant {
             1 => all.push("hlídám časovač".into()),
             _ => all.push("hlídám časovače".into()),
         }
-        (!all.is_empty()).then(|| format!("Já právě {}.", crate::doing::listed(&all)))
+        let running =
+            (!all.is_empty()).then(|| format!("Já právě {}.", crate::doing::listed(&all)));
+        let said: Vec<String> = running.into_iter().chain(paused).collect();
+        (!said.is_empty()).then(|| said.join(" "))
     }
 
     /// Pozastavený úkol se nevydává za běžící a zazní, jak v něm pokračovat.
-    fn told_work(&self, work: &Work) -> String {
-        let paused = self.errand.as_ref().filter(|e| !e.is_running());
-        if paused.is_none_or(|e| e.work.id != work.id) {
-            return work.told();
-        }
+    fn told_paused(&self, work: &Work) -> Option<String> {
+        let paused = self.errand.as_ref().filter(|e| !e.is_running())?;
         let label = &work.label;
-        format!("{label}. Je pozastavený, řekněte „pokračuj“, nebo „ukonči úkol“.")
+        (paused.work.id == work.id)
+            .then(|| format!("{label}. Je pozastavený, řekněte „pokračuj“, nebo „ukonči úkol“."))
+    }
+
+    fn told_work(&self, work: &Work) -> String {
+        self.told_paused(work).unwrap_or_else(|| work.told())
     }
 
     /// „Na čem pracuješ?“, „jak je na tom ten obrázek?“

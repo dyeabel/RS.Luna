@@ -8,6 +8,7 @@ use serde_json::json;
 use super::*;
 use crate::{
     day::Weather,
+    detail::What,
     files::{
         self, Recycled, Trouble,
         tests::{Trial, locked},
@@ -3231,4 +3232,176 @@ fn twins_can_be_told_apart() {
     assert_eq!(asked.matches("vajíčka, zbývá ").count(), 2, "{asked}");
     assert!(asked.ends_with(", nebo těsto?"), "{asked}");
     assert_eq!(tools.timers.all().len(), 3);
+}
+
+#[test]
+fn claude_sees_names_only() {
+    let (tools, fake) = fake_tools("soubory-pro-clauda");
+    let mut names = vec!["stazene/faktura-elektrarna.pdf".to_string()];
+    let trial = give_files(&fake, "clauda-jeden", &[&names[0]]);
+    let found = tools.find_for_claude("faktura elektrárna").unwrap();
+    assert_eq!(found, "1. faktura-elektrarna.pdf (Stažené soubory)");
+    drop(trial);
+
+    // Čím dál v seznamu, tím starší.
+    names = (1..=25)
+        .map(|n| format!("dokumenty/faktura elektrárna {n:02}.pdf"))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let _trial = give_files(&fake, "clauda-hodne", &names);
+    let found = tools.find_for_claude("faktura elektrárna").unwrap();
+    let lines: Vec<&str> = found.lines().collect();
+    assert_eq!(lines.len(), 20);
+    // Čísla pokračují, žádné se nepoužije podruhé.
+    assert_eq!(lines[0], "2. faktura elektrárna 01.pdf (Dokumenty)");
+    assert_eq!(lines[19], "21. faktura elektrárna 20.pdf (Dokumenty)");
+    assert!(!found.contains(":\\"), "{found}");
+    let user = std::env::var("USERNAME").unwrap();
+    assert!(!found.contains(&user), "{found}");
+
+    let none = tools.find_for_claude("smlouva").unwrap();
+    assert_eq!(none, "Žádný takový soubor ve složkách uživatele není.");
+}
+
+#[test]
+fn file_calls_lead_to_the_usual_actions() {
+    let (tools, fake) = fake_tools("soubory-volani");
+    let _trial = give_files(&fake, "volani", &["stazene/faktura.pdf"]);
+    tools.find_for_claude("faktura").unwrap();
+    let call = |name: &str, input: Value| tools.file_call(name, &input).unwrap();
+    let asked = |name: &str, input: Value| match call(name, input).unwrap() {
+        FileCall::Act(action) => action,
+        other => panic!("{other:?}"),
+    };
+    let rename = asked(
+        "rename_file",
+        json!({"file": 1, "name": "2026-12-14 elektrárna"}),
+    );
+    assert!(
+        matches!(
+            &rename,
+            Action::File(FileAsk::Rename {
+                file: Wanted::Found { .. },
+                ..
+            })
+        ),
+        "{rename:?}"
+    );
+    for (name, input) in [
+        ("move_file", json!({"file": 1, "folder": "dokumenty"})),
+        ("recycle_file", json!({"file": 1})),
+    ] {
+        let action = asked(name, input);
+        assert!(matches!(tools.rule(&action, false), Rule::Ask(_)), "{name}");
+    }
+    assert!(matches!(tools.rule(&rename, false), Rule::Ask(_)));
+    assert_eq!(
+        call(
+            "value_from_document",
+            json!({"file": 1, "what": "invoice_number"})
+        )
+        .unwrap(),
+        FileCall::Detail {
+            file: 1,
+            what: What::InvoiceNumber
+        }
+    );
+    let draft = json!({"to": "a@b.cz", "subject": "s", "text": "t", "file": 1});
+    assert_eq!(
+        call("save_draft", draft).unwrap(),
+        FileCall::Draft {
+            to: "a@b.cz".into(),
+            subject: "s".into(),
+            text: "t".into(),
+            file: Some(1)
+        }
+    );
+    assert_eq!(
+        call("find_file", json!({"query": "faktura"})).unwrap(),
+        FileCall::Find("faktura".into())
+    );
+    for (name, input) in [
+        ("recycle_file", json!({"file": 2})),
+        ("value_from_document", json!({"file": 0, "what": "date"})),
+        (
+            "save_draft",
+            json!({"to": "", "subject": "", "text": "", "file": 9}),
+        ),
+    ] {
+        let error = call(name, input).unwrap_err().to_string();
+        assert_eq!(error, "Soubor s tímhle číslem jsem neukázala.", "{name}");
+    }
+    assert!(tools.file_call("weather", &json!({})).is_none());
+    let names = |drafts| -> Vec<String> {
+        file_definitions(drafts)
+            .into_iter()
+            .map(|t| t.name)
+            .collect()
+    };
+    let mut without = vec![
+        "find_file",
+        "rename_file",
+        "move_file",
+        "recycle_file",
+        "value_from_document",
+    ];
+    assert_eq!(names(false), without);
+    without.push("save_draft");
+    assert_eq!(names(true), without);
+
+    // Po zapomenutí staré číslo neplatí a nový soubor dostane další.
+    tools.forget_shown_files();
+    assert!(tools.shown_file_data(1).is_err());
+    let found = tools.find_for_claude("faktura").unwrap();
+    assert!(found.starts_with("2. "), "{found}");
+    // Víc než posledních 200 čísel se nepamatuje.
+    for _ in 0..200 {
+        tools.find_for_claude("faktura").unwrap();
+    }
+    assert!(tools.shown_file_data(2).is_err());
+    assert!(tools.shown_file_data(3).is_ok());
+}
+
+#[test]
+fn number_follows_the_renamed_file() {
+    let (tools, fake) = fake_tools("soubory-cislo");
+    let trial = give_files(&fake, "cislo", &["stazene/faktura.pdf"]);
+    tools.find_for_claude("faktura").unwrap();
+    let change = |name: &str, input: Value| {
+        let Some(Ok(FileCall::Act(action))) = tools.file_call(name, &input) else {
+            panic!("{name}");
+        };
+        let question = match tools.rule(&action, false) {
+            Rule::Ask(question) => question,
+            other => panic!("{other:?}"),
+        };
+        tools.run(&action).unwrap();
+        question
+    };
+    let shown = || tools.shown_file_data(1).unwrap();
+    let content = b"stazene/faktura.pdf".to_vec();
+
+    change("rename_file", json!({"file": 1, "name": "elektrárna"}));
+    assert_eq!(shown(), ("elektrárna.pdf".into(), content.clone()));
+    change("move_file", json!({"file": 1, "folder": "dokumenty"}));
+    assert_eq!(shown(), ("elektrárna.pdf".into(), content.clone()));
+    for _ in 0..2 {
+        let _ = tools.run(&Action::Undo);
+    }
+    assert_eq!(shown(), ("faktura.pdf".into(), content.clone()));
+    assert_eq!(
+        files_in(&trial),
+        ["stazene/faktura.pdf < stazene/faktura.pdf"]
+    );
+
+    // Otázka po přesunu jmenuje složku, kde soubor teď je.
+    change("move_file", json!({"file": 1, "folder": "dokumenty"}));
+    let question = change("recycle_file", json!({"file": 1}));
+    assert_eq!(question, "Mám dát do koše faktura.pdf ze složky Dokumenty?");
+    let gone = "Ten soubor už je v koši.";
+    assert_eq!(tools.shown_file_data(1).unwrap_err().to_string(), gone);
+    let again = tools.file_call("recycle_file", &json!({"file": 1}));
+    assert_eq!(again.unwrap().unwrap_err().to_string(), gone);
+    tools.run(&Action::Undo).unwrap();
+    assert_eq!(shown(), ("faktura.pdf".into(), content));
 }

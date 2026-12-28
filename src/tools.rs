@@ -71,7 +71,7 @@ use crate::{
 };
 
 use calls::check_typed;
-pub use calls::definitions;
+pub use calls::{FileCall, definitions, file_definitions};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Volume {
@@ -838,6 +838,8 @@ pub struct Tools {
     asked: Mutex<Option<(isize, String)>>,
     /// Soubor z poslední otázky, nebo věta, kterou ho Luna odmítla. Nic jiného se nezmění.
     file_plan: Mutex<Option<(FileAsk, Result<FilePlan, String>)>>,
+    /// Soubory, které Claude zná pod číslem.
+    numbered_files: Mutex<filing::NumberedFiles>,
     numbered: Mutex<Option<Numbered>>,
     /// Smí Claude v povoleném okně klikat i na místa, u kterých program neví, co jsou?
     blind: Mutex<bool>,
@@ -913,6 +915,7 @@ impl Tools {
             terminal: Mutex::default(),
             asked: Mutex::default(),
             file_plan: Mutex::default(),
+            numbered_files: Mutex::default(),
             numbered: Mutex::default(),
             blind: Mutex::default(),
         })

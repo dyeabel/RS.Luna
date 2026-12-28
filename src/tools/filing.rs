@@ -1,12 +1,48 @@
 //! Změny souborů uživatele: co se smí, na co se Luna ptá a provedení toho, k čemu dostala souhlas.
 
-use std::{fs, path::Path};
+use std::{
+    collections::VecDeque,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use super::*;
 use crate::{
     agenda,
     files::{self, File, Trouble},
 };
+
+/// Kolik posledních čísel souborů se pamatuje.
+const MOST_NUMBERED: usize = 200;
+/// Větší soubor se nečte.
+const LARGEST_READ: u64 = 32 * 1024 * 1024;
+
+#[derive(Default)]
+pub(super) struct NumberedFiles {
+    /// Poslední vydané číslo, žádné se nepoužije podruhé.
+    last: usize,
+    files: VecDeque<(usize, NumberedFile)>,
+}
+
+struct NumberedFile {
+    path: PathBuf,
+    place: String,
+    binned: bool,
+}
+
+/// Složka souboru k přečtení, jako u [`files::all`].
+fn place_of(places: &[files::Place], path: &Path) -> Option<String> {
+    let folder = fs::canonicalize(path.parent()?).ok()?;
+    places.iter().find_map(|place| {
+        let inside = folder.strip_prefix(fs::canonicalize(&place.path).ok()?);
+        let below = inside
+            .ok()?
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned());
+        let names: Vec<String> = [place.title.clone()].into_iter().chain(below).collect();
+        Some(names.join(", "))
+    })
+}
 
 fn told(trouble: Trouble) -> anyhow::Error {
     Told(trouble.to_string()).into()
@@ -67,6 +103,88 @@ impl Tools {
         files::all(&self.places())
     }
 
+    /// Soubory podle slov z názvu jako očíslovaný seznam bez cest, od nejnovějšího.
+    pub fn find_for_claude(&self, query: &str) -> Result<String> {
+        let files = self.user_files().map_err(told)?;
+        let hits = files::matching(&files, query);
+        let mut numbered = self.numbered_files.lock().unwrap();
+        let mut lines = Vec::new();
+        for file in hits.into_iter().take(20).map(|at| &files[at]) {
+            numbered.last += 1;
+            let number = numbered.last;
+            let name = name_of(&file.path);
+            lines.push(format!("{number}. {name} ({})", file.place));
+            let kept = NumberedFile {
+                path: file.path.clone(),
+                place: file.place.clone(),
+                binned: false,
+            };
+            numbered.files.push_back((number, kept));
+        }
+        while numbered.files.len() > MOST_NUMBERED {
+            numbered.files.pop_front();
+        }
+        Ok(match lines.is_empty() {
+            true => "Žádný takový soubor ve složkách uživatele není.".into(),
+            false => lines.join("\n"),
+        })
+    }
+
+    /// Soubor, který Claude zná pod číslem `file`.
+    pub(super) fn numbered_file(&self, file: usize) -> Result<Wanted> {
+        let numbered = self.numbered_files.lock().unwrap();
+        let Some((_, known)) = numbered.files.iter().find(|(number, _)| *number == file) else {
+            bail!(Told("Soubor s tímhle číslem jsem neukázala.".into()));
+        };
+        ensure!(!known.binned, Told("Ten soubor už je v koši.".into()));
+        Ok(Wanted::Found {
+            path: known.path.to_string_lossy().into_owned(),
+            place: known.place.clone(),
+        })
+    }
+
+    /// Dnešní název a obsah souboru pod číslem `file`.
+    pub fn shown_file_data(&self, file: usize) -> Result<(String, Vec<u8>)> {
+        let Wanted::Found { path, .. } = self.numbered_file(file)? else {
+            bail!("soubor bez cesty");
+        };
+        let path = files::check(&self.places(), Path::new(&path)).map_err(told)?;
+        ensure!(
+            fs::metadata(&path)?.len() <= LARGEST_READ,
+            Told("Ten soubor je moc velký, čtu jen do 32 MB.".into())
+        );
+        Ok((name_of(&path), fs::read(&path)?))
+    }
+
+    /// Dřív vydaná čísla přestanou platit.
+    pub fn forget_shown_files(&self) {
+        self.numbered_files.lock().unwrap().files.clear();
+    }
+
+    /// Soubor je teď jinde, jeho čísla jdou s ním.
+    fn file_moved(&self, from: &Path, to: &Path) {
+        let place = place_of(&self.places(), to);
+        let mut numbered = self.numbered_files.lock().unwrap();
+        for (_, known) in &mut numbered.files {
+            if !known.binned && known.path == from {
+                known.path = to.to_path_buf();
+                if let Some(place) = &place {
+                    known.place = place.clone();
+                }
+            }
+        }
+    }
+
+    /// Soubor šel do koše, nebo se z něj vrátil.
+    fn file_binned(&self, path: &Path, binned: bool) {
+        let mut numbered = self.numbered_files.lock().unwrap();
+        for (_, known) in &mut numbered.files {
+            if known.path == path {
+                known.binned = binned;
+            }
+        }
+    }
+
     /// Co se se souborem stane a jak se na to zeptat. Chyba je věta, proč to nejde.
     pub(super) fn plan_file(&self, ask: &FileAsk) -> Result<(FilePlan, Rule), String> {
         let (path, place) = match ask.file() {
@@ -117,18 +235,21 @@ impl Tools {
             (FileAsk::Rename { .. }, Some(to)) => {
                 let name = name_of(to);
                 let moved = files::rename(&places, &from, &name).map_err(told)?;
+                self.file_moved(&moved.from, &moved.to);
                 let said = format!("Přejmenovala jsem {} na {name}.", ask.note());
                 (Step::Moved(moved), said)
             }
             (FileAsk::Move { to: said, .. }, Some(to)) => {
                 let folder = to.parent().context("chybí složka")?;
                 let moved = files::move_to(&places, &from, folder).map_err(told)?;
+                self.file_moved(&moved.from, &moved.to);
                 let title = files::target(&places, said).map_or(said.clone(), |p| p.title);
                 let said = format!("Přesunula jsem {} do složky {title}.", ask.note());
                 (Step::Moved(moved), said)
             }
             _ => {
                 let gone = self.device.recycle(&places, &from).map_err(told)?;
+                self.file_binned(&gone.from, true);
                 let said = format!("Dala jsem {} do koše.", ask.note());
                 (Step::Recycled(gone), said)
             }
@@ -158,6 +279,12 @@ impl Tools {
     ) -> Result<String> {
         if matches!(done, Err(Trouble::Busy | Trouble::Exists)) {
             again.push(step);
+        } else if done.is_ok() {
+            match &step {
+                Step::Moved(moved) => self.file_moved(&moved.to, &moved.from),
+                Step::Recycled(gone) => self.file_binned(&gone.from, false),
+                _ => {}
+            }
         }
         done.map_err(told)?;
         Ok("Soubor je zpátky.".into())

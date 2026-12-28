@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::{
+    detail::What,
     habits, projects,
     tracking::{self, Range},
 };
@@ -289,6 +290,163 @@ struct PlannerInput {
     /// Název návyku, projektu nebo činnosti. U přehledů může být prázdné
     #[serde(default)]
     name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FindFileInput {
+    /// Slova z názvu souboru
+    query: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RenameFileInput {
+    /// Číslo souboru z find_file
+    file: usize,
+    /// Nový název, příponu soubor dostane stejnou
+    name: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct MoveFileInput {
+    /// Číslo souboru z find_file
+    file: usize,
+    /// Cílová složka: stažené, dokumenty, obrázky, plocha… nebo název podsložky v nich
+    folder: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RecycleFileInput {
+    /// Číslo souboru z find_file
+    file: usize,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DocumentValueInput {
+    /// Číslo souboru z find_file
+    file: usize,
+    what: What,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct DraftInput {
+    /// E-mailová adresa příjemce, může být prázdná
+    to: String,
+    subject: String,
+    /// Celý text zprávy
+    text: String,
+    /// Číslo souboru z find_file, který se má přiložit
+    file: Option<usize>,
+}
+
+/// Volání nástroje na soubory.
+#[derive(Debug, PartialEq)]
+pub enum FileCall {
+    Find(String),
+    Act(Action),
+    Detail {
+        file: usize,
+        what: What,
+    },
+    Draft {
+        to: String,
+        subject: String,
+        text: String,
+        file: Option<usize>,
+    },
+}
+
+/// Nástroje na soubory, do [`definitions`] nepatří. Koncept jde uložit jen s `drafts`.
+pub fn file_definitions(drafts: bool) -> Vec<BetaTool> {
+    let mut tools = vec![
+        BetaTool::for_type::<FindFileInput>("find_file").description(
+            "Najde soubory uživatele podle slov z názvu a vrátí je očíslované, od nejnovějšího. \
+             Ostatní nástroje na soubory berou tohle číslo. Obsah nevrací.",
+        ),
+        BetaTool::for_type::<RenameFileInput>("rename_file").description(
+            "Přejmenuje soubor. Uživatel to musí potvrdit, na potvrzení se neptej ty.",
+        ),
+        BetaTool::for_type::<MoveFileInput>("move_file").description(
+            "Přesune soubor do jiné složky. Uživatel to musí potvrdit, na potvrzení se neptej ty.",
+        ),
+        BetaTool::for_type::<RecycleFileInput>("recycle_file").description(
+            "Dá soubor do koše. Uživatel to musí potvrdit, na potvrzení se neptej ty.",
+        ),
+        BetaTool::for_type::<DocumentValueInput>("value_from_document").description(
+            "Vrátí z dokumentu jeden údaj: date, amount nebo invoice_number. „Datum“ je datum \
+             v dokumentu, ne datum souboru. Dokument čte program v počítači, jeho text nedostaneš.",
+        ),
+    ];
+    if drafts {
+        tools.push(BetaTool::for_type::<DraftInput>("save_draft").description(
+            "Uloží koncept e-mailu do poštovní schránky uživatele, případně s přílohou. \
+             Nic neodesílá.",
+        ));
+    }
+    tools
+        .into_iter()
+        .map(|t| t.eager_input_streaming(true))
+        .collect()
+}
+
+impl Tools {
+    /// Co chce Claude se soubory. `None`, když to není nástroj na soubory.
+    pub fn file_call(&self, name: &str, input: &Value) -> Option<Result<FileCall>> {
+        fn parse<T: DeserializeOwned>(input: &Value) -> Result<T> {
+            serde_json::from_value(input.clone()).context("neplatné parametry")
+        }
+        let act = |file: usize, ask: &dyn Fn(Wanted) -> FileAsk| -> Result<FileCall> {
+            Ok(FileCall::Act(Action::File(ask(self.numbered_file(file)?))))
+        };
+        let call = || -> Result<FileCall> {
+            Ok(match name {
+                "find_file" => FileCall::Find(parse::<FindFileInput>(input)?.query),
+                "rename_file" => {
+                    let RenameFileInput { file, name } = parse(input)?;
+                    ensure!(!name.trim().is_empty(), "chybí nový název");
+                    act(file, &|file| FileAsk::Rename {
+                        file,
+                        name: name.clone(),
+                    })?
+                }
+                "move_file" => {
+                    let MoveFileInput { file, folder } = parse(input)?;
+                    ensure!(!folder.trim().is_empty(), "chybí složka");
+                    act(file, &|file| FileAsk::Move {
+                        file,
+                        to: folder.clone(),
+                    })?
+                }
+                "recycle_file" => {
+                    let file = parse::<RecycleFileInput>(input)?.file;
+                    act(file, &|file| FileAsk::Recycle { file })?
+                }
+                "value_from_document" => {
+                    let DocumentValueInput { file, what } = parse(input)?;
+                    self.numbered_file(file)?;
+                    FileCall::Detail { file, what }
+                }
+                _ => {
+                    let DraftInput {
+                        to,
+                        subject,
+                        text,
+                        file,
+                    } = parse(input)?;
+                    if let Some(file) = file {
+                        self.numbered_file(file)?;
+                    }
+                    FileCall::Draft {
+                        to,
+                        subject,
+                        text,
+                        file,
+                    }
+                }
+            })
+        };
+        let known = file_definitions(true).iter().any(|t| t.name == name);
+        known.then(call)
+    }
 }
 
 pub fn definitions() -> Vec<BetaTool> {

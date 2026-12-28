@@ -59,7 +59,7 @@ const WEEKDAYS: [&[&str]; 7] = [
     &["patek"],
     &["sobota", "sobotu"],
 ];
-const MONTHS: [&str; 12] = [
+pub(crate) const MONTHS: [&str; 12] = [
     "ledna",
     "unora",
     "brezna",

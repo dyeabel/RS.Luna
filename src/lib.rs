@@ -26,6 +26,7 @@ pub mod context;
 pub mod day;
 pub mod db;
 pub mod desktop;
+pub mod detail;
 pub mod dev;
 pub mod device;
 pub mod dialog;

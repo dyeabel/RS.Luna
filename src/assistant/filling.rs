@@ -249,7 +249,17 @@ impl Assistant {
             waited.unwrap_or(Heard::Nothing)
         };
         match heard {
-            Heard::Nothing => return false,
+            // Údaj, který se nedá přečíst, patří formuláři dál, jinak by ho nová věta zahodila.
+            Heard::Nothing => {
+                let why = (!known && (named || !looks))
+                    .then(|| form.refusal(text, looks, now))
+                    .flatten();
+                let Some(why) = why else { return false };
+                self.show_form(&why);
+                self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
+                self.say(&why);
+                self.hud.set(State::Done, &why);
+            }
             Heard::Submit | Heard::Close if newer => return false,
             Heard::Secret => self.refuse_secret(),
             Heard::Filled(names) => {

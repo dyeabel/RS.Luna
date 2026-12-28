@@ -7315,6 +7315,28 @@ async fn question_without_mark_does_not_fill_a_field() {
     s.end().await;
 }
 
+/// Údaj, který se za názvem pole nedá přečíst, formulář nechá otevřený a řekne proč.
+#[tokio::test]
+async fn unreadable_value_keeps_the_form() {
+    let s = start("formular-necitelny-udaj");
+    booking_form(&s, "necitelny").await;
+    for (said, why) in [
+        ("počet dva lidi", "Tomu číslu nerozumím."),
+        ("kdy včera v deset", "Tomu času nerozumím."),
+    ] {
+        s.say(said);
+        s.wait_for_text(why).await;
+        assert!(s.feed.form().is_some(), "{said}");
+    }
+    assert_eq!(s.api.requests().len(), 1);
+    // Otázka, která stejným slovem jen začíná a žádný čas nenese, jde dál.
+    s.api
+        .push_message_stream(BetaMessage::mock("Hraje v sobotu."));
+    s.say("kdy hraje Sparta");
+    s.wait_for_text("Hraje v sobotu.").await;
+    s.end().await;
+}
+
 #[tokio::test]
 async fn far_due_date_keeps_its_year() {
     let s = start("formular-vzdaleny-termin");

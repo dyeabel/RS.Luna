@@ -329,6 +329,20 @@ fn filler(word: &str) -> bool {
     ["a", "luno", "prosim", ""].contains(&plain(word).as_str())
 }
 
+/// Úsek bez slov, která k údaji nepatří.
+fn trimmed<'a, 'b>(mut words: &'b [&'a str]) -> &'b [&'a str] {
+    while words.first().is_some_and(|w| filler(w)) {
+        words = &words[1..];
+    }
+    while words
+        .last()
+        .is_some_and(|w| ["luno", "prosim"].contains(&plain(w).as_str()))
+    {
+        words = &words[..words.len() - 1];
+    }
+    words
+}
+
 fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -532,42 +546,55 @@ impl Form {
         parts
     }
 
-    /// Vyplní pole z jednoho úseku a vrátí, které.
-    fn fill(&mut self, mut words: &[&str], now: Now) -> Option<usize> {
-        while words.first().is_some_and(|w| filler(w)) {
-            words = &words[1..];
-        }
-        while words
-            .last()
-            .is_some_and(|w| ["luno", "prosim"].contains(&plain(w).as_str()))
+    /// Pole, jehož názvem úsek začíná, a údaj za ním, jak se má přečíst.
+    fn said_for(&self, words: &[&str]) -> Option<(usize, String)> {
+        let (at, length) = self.named(words)?;
+        let mut said = &words[length..];
+        while said
+            .first()
+            .is_some_and(|w| ["je", "bude", "jsou", ""].contains(&plain(w).as_str()))
         {
-            words = &words[..words.len() - 1];
+            said = &said[1..];
         }
+        let said = said.join(" ");
+        let kind = &self.fields[at].kind;
+        // Datum „24. 12.“ tečku na konci potřebuje.
+        let ends: &[char] = match kind {
+            Kind::When => &[',', ';', '!', '?'],
+            _ => &[',', ';', '!', '?', '.'],
+        };
+        let said = said.trim_end_matches(ends);
+        match kind {
+            _ if said.is_empty() => None,
+            Kind::Text => Some((at, capitalized(said))),
+            _ => Some((at, said.into())),
+        }
+    }
+
+    /// Proč se údaj za názvem pole na začátku věty nedá přečíst. `looks`: věta zní jako otázka
+    /// nebo povel, formuláři pak patří, jen když v ní čas opravdu je: „kdy včera v deset“ ano,
+    /// „kdy hraje Sparta“ ne.
+    pub fn refusal(&self, text: &str, looks: bool, now: Now) -> Option<String> {
+        let part = self.parts(text, now).into_iter().next()?;
+        let (at, said) = self.said_for(trimmed(&part))?;
+        let kind = &self.fields[at].kind;
+        let why = read(kind, &said, now, self.past).err()?;
+        let timed = || {
+            let (timing, rest) = agenda::timing(&said, now);
+            let mut rest = rest.iter().map(|w| plain(w));
+            let yesterday = |w: String| ["vcera", "predevcirem"].contains(&w.as_str());
+            timing == Timing::Past || timing != Timing::Missing && rest.all(yesterday)
+        };
+        (!looks || *kind == Kind::When && timed()).then(|| why.to_string())
+    }
+
+    /// Vyplní pole z jednoho úseku a vrátí, které.
+    fn fill(&mut self, words: &[&str], now: Now) -> Option<usize> {
+        let words = trimmed(words);
         let (at, value) = match self.named(words) {
-            Some((at, length)) => {
-                let mut said = &words[length..];
-                while said
-                    .first()
-                    .is_some_and(|w| ["je", "bude", "jsou", ""].contains(&plain(w).as_str()))
-                {
-                    said = &said[1..];
-                }
-                let said = said.join(" ");
-                let kind = &self.fields[at].kind;
-                // Datum „24. 12.“ tečku na konci potřebuje.
-                let ends: &[char] = match kind {
-                    Kind::When => &[',', ';', '!', '?'],
-                    _ => &[',', ';', '!', '?', '.'],
-                };
-                let said = said.trim_end_matches(ends);
-                if said.is_empty() {
-                    return None;
-                }
-                let said = match kind {
-                    Kind::Text => capitalized(said),
-                    _ => said.into(),
-                };
-                (at, read(kind, &said, now, self.past).ok()?)
+            Some(_) => {
+                let (at, said) = self.said_for(words)?;
+                (at, read(&self.fields[at].kind, &said, now, self.past).ok()?)
             }
             None => self.unnamed(&words.join(" "), now)?,
         };

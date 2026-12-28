@@ -675,6 +675,8 @@ jediný údaj, zeptá se větou.
   zrovna píšete, hlas nepřepíše. Místo tlačítek řekněte „hotovo“ nebo „zruš to“.
 - **Povinná pole** mají za názvem „(povinné)“. Když některé chybí, Luna řekne které a formulář
   nechá otevřený. Stejně tak když údaji nerozumí.
+- **Čas** smí mít i konec nebo délku, „zítra od devíti do jedenácti“. Uplynulý vezme jen formulář,
+  který otevřel Claude.
 - **Platí 10 minut.** Potom se zavře a nic se nestane.
 - **Otázka pro Clauda** zavře formulář, který otevřel Claude. Formulář z vaší věty zůstane.
 - Hesla, čísla karet a klíče do formuláře [nepatří](bezpecnost.md#podrobnosti).

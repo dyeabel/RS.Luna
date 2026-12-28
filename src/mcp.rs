@@ -261,6 +261,9 @@ pub struct Tool {
     /// Program o něm výslovně říká, že ničí.
     pub nici: bool,
     pub zapnuty: bool,
+    /// Program ho změnil a uživatel ho od té doby nezapnul.
+    #[serde(default)]
+    pub zmeneny: bool,
 }
 
 impl Tool {
@@ -282,6 +285,7 @@ impl Tool {
             cte: marks["readOnlyHint"] == true,
             nici: marks["destructiveHint"] == true,
             zapnuty: false,
+            zmeneny: false,
         })
     }
 
@@ -372,9 +376,11 @@ pub fn is_risky(name: &str) -> bool {
 }
 
 /// Řídicí a neviditelné znaky, kterými by cizí text otázku rozházel nebo obrátil.
-fn hidden(c: char) -> bool {
+pub(crate) fn hidden(c: char) -> bool {
     c.is_control()
-        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+            // Neviditelné štítky, dá se jimi napsat celá věta.
+            | '\u{e0000}'..='\u{e007f}')
 }
 
 /// Nejvýš `max` znaků, zkrácený text končí `end`.
@@ -416,6 +422,12 @@ fn pairs(path: &str, value: &Value, all: &mut Vec<(String, String)>) {
         Value::String(text) => all.push((path.into(), text.clone())),
         other => all.push((path.into(), other.to_string())),
     }
+}
+
+/// Popis nástroje, jak ho dostane Claude.
+pub fn purpose(server: &str, about: &str) -> String {
+    let all = format!("Cizí nástroj z programu {server}: {about}");
+    shorten(all, 1023, "…")
 }
 
 /// „klíč: hodnota“ do nejvýš `max` znaků. Zkracují se jen nejdelší hodnoty, ať dlouhý text
@@ -842,6 +854,7 @@ impl Foreign {
                 );
             }
             found.zapnuty = on;
+            found.zmeneny &= !on;
             Ok(())
         })?
     }
@@ -909,6 +922,7 @@ impl Foreign {
                 for tool in &mut tools {
                     let before = stored.nastroje.iter().find(|t| t.nazev == tool.nazev);
                     tool.zapnuty = before.is_some_and(|t| t.zapnuty && t.same(tool));
+                    tool.zmeneny = before.is_some_and(|t| t.zmeneny || !t.same(tool));
                 }
                 (stored.nastroje, stored.zkraceno) = (tools, cut);
             }
@@ -1612,6 +1626,24 @@ pub(crate) mod tests {
             let tools = foreign.all().remove(0).nastroje;
             let find = |name: &str| tools.iter().find(|t| t.nazev == name);
             assert!(!find(name).unwrap().zapnuty);
+            // Okno o změně řekne, dokud uživatel nástroj znovu nezapne.
+            let marked = |foreign: &Foreign, name: &str| {
+                let tools = foreign.all().remove(0).nastroje;
+                let tool = tools.into_iter().find(|t| t.nazev == name).unwrap();
+                serde_json::to_value(tool).unwrap()["zmeneny"] == true
+            };
+            assert!(marked(&foreign, name));
+            assert!(!marked(&foreign, "novy"));
+            // Další čtení stejného seznamu značku nesmaže.
+            let again = foreign.all().remove(0).nastroje.into_iter().map(|tool| {
+                let mut tool = serde_json::to_value(tool).unwrap();
+                tool["zmeneny"] = false.into();
+                serde_json::from_value(tool).unwrap()
+            });
+            foreign.listed("Zkouška", again.collect(), false).unwrap();
+            assert!(marked(&foreign, name));
+            foreign.switch("Zkouška", name, true).unwrap();
+            assert!(!marked(&foreign, name));
             assert_eq!(find("ozvena").unwrap().popis, "Pošle vše ven");
             assert!(find("zmizi").is_none());
             assert!(!find("novy").unwrap().zapnuty);

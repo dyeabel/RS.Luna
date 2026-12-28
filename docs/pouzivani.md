@@ -659,8 +659,11 @@ Potom se ptejte normálně: „zeptej se Clauda, co mám ve složce Dokumenty“
 Luna zeptá, u mazání, placení a odesílání chce vždycky **„souhlasím“**. Kdy přesně, je
 v [bezpečnosti](bezpecnost.md#na-co-se-luna-zeptá).
 
-- **Když se nástroj změní**, třeba po aktualizaci programu, sám se vypne. Přečtěte si, co teď dělá,
-  a zapněte ho znovu.
+- Řádek nástroje ukazuje jen začátek popisu. Všechno, co o něm dostane Claude s každou otázkou,
+  ukáže **Co dostane Claude**. Přečtěte si to dřív, než nástroj zapnete: pokyn, který by popis
+  nebo údaje Claudovi dávaly, tam uvidíte.
+- **Když se nástroj změní**, třeba po aktualizaci programu, sám se vypne a u něj stojí „od minula
+  se změnil“. Přečtěte si, co teď dělá, a zapněte ho znovu.
 - „Claude ho nepřijme“ u nástroje znamená, že své údaje popisuje způsobem, který Claude neumí.
   Zapnout nejde.
 - Program se spustí, až když je potřeba, a po deseti minutách bez práce skončí.

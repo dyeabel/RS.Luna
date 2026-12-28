@@ -103,6 +103,10 @@ pub fn ordered(text: &str) -> Option<Option<Kind>> {
         "zaloz",
     ]) || is(&["ukol"])
         || led_by(&words, &["ukol"], &["do"])
+        // „Upozorni mě“, „vzbuď mě“ a „dej mi vědět“ jsou taky připomínky.
+        || has(&["upozorn"])
+        || is(&["dej", "dejte"]) && has(&["vedet"])
+        || crate::reminders::is_alarm(text)
         || crate::learned::lesson(text).is_some();
     let leads = words.first().is_some_and(|w| w == "graf");
     if !asks || !leads && !has(&COMMAND) || later || is_negated(text) || has(&["funkc"]) {

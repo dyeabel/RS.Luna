@@ -370,6 +370,9 @@ mod tests {
             "dej mi do úkolů udělat graf útraty",
             "udělej si poznámku, že mám udělat graf výdajů",
             "když řeknu přehled, ukaž graf návyků",
+            "upozorni mě zítra udělat graf výdajů",
+            "vzbuď mě v sedm, chci udělat graf výdajů",
+            "dej mi v pátek vědět, ať udělám graf útraty",
         ] {
             assert_eq!(wanted(text), None, "{text}");
         }

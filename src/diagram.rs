@@ -580,24 +580,56 @@ fn mentions(words: &[String], text: &str) -> bool {
 
 /// Je věta úpravou posledního diagramu? `just_shown`: řeč o něm byla naposledy.
 pub fn may_change(text: &str, last: &Diagram, just_shown: bool) -> bool {
-    // Začátky sloves po `normalize`, „vyměň“ je „vimen“.
-    const CHANGE: [&str; 10] = [
+    // Celá slova po `normalize`, „vyměň“ je „vimen“. „Propojení“ ani „změny“ úpravou nejsou.
+    const CHANGE: [&str; 30] = [
         "pridej",
+        "pridejte",
+        "pridat",
         "odeber",
+        "odeberte",
+        "odebrat",
         "odstran",
+        "odstrante",
+        "odstranit",
         "smaz",
+        "smazte",
+        "smazat",
         "prejmenuj",
+        "prejmenujte",
+        "prejmenovat",
         "zmen",
+        "zmente",
+        "zmenit",
         "spoj",
+        "spojte",
+        "spojit",
         "propoj",
+        "propojte",
+        "propojit",
         "rozpoj",
+        "rozpojte",
+        "rozpojit",
         "vimen",
+        "vimente",
+        "vimenit",
+    ];
+    // Tahle slovesa chtějí nový diagram, i když v jeho tématu je „spojit“.
+    const NEW: [&str; 5] = ["nakresli", "vitvor", "sestav", "navrhni", "nacrtni"];
+    const BETWEEN: [&str; 8] = [
+        "mi", "nam", "prosim", "jeste", "jeden", "jedno", "novi", "nove",
     ];
     let words = normalize(text);
-    let changes = words
+    let changes = words.iter().any(|w| CHANGE.contains(&w.as_str()));
+    // „Udělej diagram“ je nový, „udělej v diagramu změnu“ ne.
+    let made = words
         .iter()
-        .any(|w| CHANGE.iter().any(|s| w.starts_with(s)));
+        .skip_while(|w| !["udelej", "udelejte"].contains(&w.as_str()))
+        .skip(1)
+        .find(|w| !BETWEEN.contains(&w.as_str()))
+        .is_some_and(|w| w == "diagram" || w == "schema");
+    let new = made || words.iter().any(|w| NEW.iter().any(|s| w.starts_with(s)));
     if !changes
+        || new
         || text.trim_end().ends_with('?')
         || words.len() > 25
         || chart::is_other_kind(&words)
@@ -902,6 +934,36 @@ mod tests {
         let wrong: Vec<_> = cases
             .iter()
             .filter(|(text, want)| wanted(text) != *want)
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[test]
+    fn a_new_drawing_and_nouns_are_no_change() {
+        let network = Diagram::from_call(&input(
+            "net",
+            &[("r", "Router"), ("p", "Počítač")],
+            &[("r", "p")],
+        ))
+        .unwrap();
+        let cases = [
+            ("nakresli diagram propojení routeru a počítače", false),
+            ("nakresli diagram řízení změn", false),
+            ("diagram odstranění závady", false),
+            ("udělej diagram jak spojit dvě desky lepidlem", false),
+            ("udělej mi nové schéma, jak propojit router", false),
+            ("vytvoř schéma, jak smazat účet", false),
+            ("sestav diagram, jak přidat router", false),
+            ("navrhni schéma, kde spojíš router", false),
+            ("nakresli schéma propojení tiskárny", false),
+            ("najdi spojení tam a zpátky", false),
+            ("spojte router s počítačem", true),
+            ("chtěl bych propojit router", true),
+            ("udělej v tom diagramu změnu a přidej tiskárnu", true),
+        ];
+        let wrong: Vec<_> = cases
+            .iter()
+            .filter(|(text, want)| may_change(text, &network, true) != *want)
             .collect();
         assert!(wrong.is_empty(), "{wrong:?}");
     }

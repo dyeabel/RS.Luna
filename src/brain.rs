@@ -576,6 +576,7 @@ impl Brain {
 
         let hands = Hands::watch(self.store.get().prevzeti_ovladani);
         let mut steps = MAX_STEPS;
+        let mut named = Vec::new();
         for step in 0..SCREEN_STEPS {
             if step == steps {
                 break;
@@ -605,6 +606,7 @@ impl Brain {
                     });
                     if let Some((chosen, mut plan)) = planned {
                         plan.given = self.given.lock().unwrap().clone();
+                        plan.named = named;
                         let results: Vec<BetaContentBlockParam> = calls
                             .iter()
                             .map(|call| match call.id == chosen.id {
@@ -644,7 +646,7 @@ impl Brain {
                             continue;
                         }
                         if call.name == PLAN_TASK && !missing_of(call).is_empty() {
-                            results.push(self.plan_form(call, events).await.into());
+                            results.push(self.plan_form(call, &mut named, events).await.into());
                             spoken.push(None);
                             continue;
                         }
@@ -1462,6 +1464,9 @@ impl Brain {
                 if !plan.given.is_empty() {
                     lead += &format!(" Doplnil k němu: {}.", plan.given.join("; "));
                 }
+                if !plan.named.is_empty() {
+                    lead += &format!(" Ve formuláři vyplnil: {}.", plan.named.join("; "));
+                }
                 order = format!("{lead}\n{order}");
             }
             // Systémový pokyn slibuje na začátku zprávy datum, bez něj by Claude den hádal.
@@ -1711,10 +1716,11 @@ impl Brain {
         }
     }
 
-    /// Údaje, bez kterých Claude neumí sestavit plán.
+    /// Údaje, bez kterých Claude neumí sestavit plán. Vyplněné přidá do `named` i s názvy.
     async fn plan_form(
         &self,
         call: &BetaToolUseBlock,
+        named: &mut Vec<String>,
         events: &mpsc::UnboundedSender<Event>,
     ) -> BetaToolResultBlockParam {
         let fields = missing_of(call);
@@ -1732,8 +1738,9 @@ impl Brain {
         match self.ask_form(form, events).await {
             Ok(form) => {
                 let filled = form.fields.iter().filter(|f| f.value.is_some());
-                let named = filled.map(|f| format!("{}: {}", f.name, form.shown(&f.key)));
-                let given = named.collect::<Vec<_>>().join("; ");
+                let filled = filled.map(|f| format!("{}: {}", f.name, form.shown(&f.key)));
+                let given = filled.collect::<Vec<_>>().join("; ");
+                named.push(given.clone());
                 call.result(format!(
                     "Uživatel vyplnil: {given}. Zavolej plan_task znovu s kroky a bez missing."
                 ))
@@ -2689,6 +2696,49 @@ mod tests {
         })
         .await;
         assert_eq!(seen.last().unwrap(), "plán Petr; faktury", "{seen:?}");
+    }
+
+    /// Bez názvů polí by úkol nepoznal, které město je start a na co je „ne“.
+    #[tokio::test]
+    async fn task_learns_which_value_is_which() {
+        let (api, mut brain, _) = setup("formular-nazvy-v-ukolu");
+        let field =
+            |key: &str, name: &str, kind: &str| json!({"key": key, "name": name, "kind": kind});
+        let missing = [
+            field("odkud", "Odkud", "text"),
+            field("zpet", "Zpáteční", "yes_no"),
+        ];
+        calls(&api, "plan_task", json!({"steps": [], "missing": missing}));
+        plan_call(&api, &["add_task", "add_task"]);
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let listen = async {
+            let mut planned = None;
+            while let Some(event) = rx.recv().await {
+                match event {
+                    Event::Form { mut form, answer } => {
+                        set(&mut form, &[("odkud", "Brno"), ("zpet", "ne")]);
+                        let _ = answer.send(FormReply::Filled(form));
+                    }
+                    Event::Planned(plan) => planned = Some(plan),
+                    _ => {}
+                }
+            }
+            planned.unwrap()
+        };
+        let ask = async {
+            let tx = tx;
+            brain.ask("najdi spojení", &tx).await.unwrap();
+        };
+        let ((), plan) = tokio::join!(ask, listen);
+        // Z `given` se skládá, co uživatel řekl.
+        assert_eq!(plan.given, ["Brno", "ne"]);
+
+        says(&api, "Hotovo.");
+        says(&api, "Hotovo.");
+        carried(&brain, plan, true).await;
+        let first = request(&api, 2)["messages"][0].to_string();
+        assert!(first.contains("Odkud: Brno; Zpáteční: ne"), "{first}");
     }
 
     #[tokio::test]

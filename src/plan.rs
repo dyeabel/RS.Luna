@@ -54,6 +54,8 @@ pub struct Plan {
     pub asked: String,
     /// Co uživatel k úkolu dořekl nebo vyplnil.
     pub given: Vec<String>,
+    /// Vyplněné údaje i s názvy polí. Názvy uživatel neřekl, takže jen pro zadání úkolu.
+    pub named: Vec<String>,
     pub steps: Vec<Step>,
     /// Věta o části přání, kterou Luna neumí.
     pub left_out: Option<&'static str>,
@@ -90,6 +92,7 @@ impl Plan {
             id: new_id(),
             asked: asked.into(),
             given: Vec::new(),
+            named: Vec::new(),
             steps: steps.into_iter().map(step).collect(),
             left_out: None,
         })

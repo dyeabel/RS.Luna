@@ -1041,6 +1041,10 @@ impl Assistant {
         // Samotné „stop“ jinak patří hudbě nebo hře.
         let hush = wake::is_hush(&text) || self.silenced && normalize(&text) == ["stop"];
         if hush && self.waiting.is_none() && !self.tools.is_powering_off() {
+            // „Počkej“ platí i pro úkol. Jeho otázka na údaj na odpověď počká.
+            if !self.errand.as_ref().is_some_and(errand::Errand::is_asking) {
+                self.pause_errand();
+            }
             self.cut_short = cut.map(|c| CutShort {
                 at: Instant::now(),
                 ..c

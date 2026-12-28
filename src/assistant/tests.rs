@@ -6090,3 +6090,29 @@ async fn offered_plan_does_not_open_the_dialog_to_strangers() {
     let hint = told_text(&mut events).await;
     assert!(hint.contains("celou větou"), "{hint}");
 }
+
+#[tokio::test]
+async fn wait_pauses_the_running_plan() {
+    // „Stop“ přes Lunin hlas je totéž co „počkej“.
+    for (i, (text, silenced)) in [("počkej", false), ("moment", false), ("stop", true)]
+        .into_iter()
+        .enumerate()
+    {
+        let (mut a, _api, _) = offering(&format!("ukol-pockej-{i}"));
+        a.hear("ano").await;
+        a.silenced = silenced;
+        assert_eq!(a.continued(text.into(), false), None);
+        assert!(!a.errand.as_ref().unwrap().is_running(), "{text}");
+    }
+
+    // Otázka na údaj na odpověď počká.
+    let (mut a, _api, _) = offering("ukol-pockej-otazka");
+    a.hear("ano").await;
+    let (answer, mut kept) = oneshot::channel();
+    let question = "Na jakou adresu to mám připravit?".to_string();
+    a.on_errand_event(Some(Event::Ask { question, answer }))
+        .await;
+    assert_eq!(a.continued("moment".into(), false), None);
+    assert!(a.errand.as_ref().unwrap().is_running());
+    assert_eq!(kept.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+}

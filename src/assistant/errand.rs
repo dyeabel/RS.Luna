@@ -55,6 +55,11 @@ impl Errand {
         self.is_started() && self.gate.phase() == Phase::Run
     }
 
+    /// Čeká otázka na údaj na odpověď?
+    pub fn is_asking(&self) -> bool {
+        self.ask.as_ref().is_some_and(|a| !a.is_closed())
+    }
+
     /// Řádek v přehledu prací, dokud úkol trvá.
     pub fn shown_work(&self) -> Option<&Work> {
         (self.is_started() && !self.ending).then_some(&self.work)

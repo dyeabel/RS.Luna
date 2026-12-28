@@ -6194,3 +6194,23 @@ async fn new_plan_while_the_old_one_is_ending() {
         "Předchozí úkol ještě končí. Řekněte to prosím za chvíli znovu."
     );
 }
+
+#[tokio::test]
+async fn phone_stops_only_its_own_plan() {
+    // Tlačítko u práce i tlačítko „stop“.
+    for button in [false, true] {
+        let (mut a, _api, _) = offering(&format!("ukol-telefon-stop-{button}"));
+        a.hear("ano").await;
+        let (line, _events) = fake_phone("a");
+        let work = a.errand.as_ref().unwrap().work.id;
+        let order = || match button {
+            true => Order::Stop,
+            false => Order::StopWork(work),
+        };
+        a.on_phone(line.clone(), order()).await;
+        assert!(a.feed.plan().is_some(), "úkol z počítače");
+        a.errand.as_mut().unwrap().phone = Some(line.clone());
+        a.on_phone(line, order()).await;
+        assert!(a.feed.plan().is_none(), "vlastní úkol");
+    }
+}

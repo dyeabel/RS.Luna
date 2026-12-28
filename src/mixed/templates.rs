@@ -515,6 +515,11 @@ mod tests {
             tools.tasks.add_at(&task, now).unwrap();
             assert_eq!(tools.tasks.all().pop().unwrap().title(), title);
         }
+        let reminder = done("remind me tomorrow at nine to send Monday's report");
+        assert!(
+            matches!(&reminder, Action::Remind { text, .. } if text == "send Monday's report"),
+            "{reminder:?}"
+        );
         // Doba za obsahem z něj nedělá připomínku za hodinu: na čas se Luna zeptá.
         for text in [
             "remind me to practice for an hour",

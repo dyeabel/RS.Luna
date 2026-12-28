@@ -833,18 +833,21 @@ fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
                 };
                 Some((format!("na {one}"), n + 1, false))
             }),
-            "tomorrow's" => Some(("zítřejší".into(), 1, false)),
-            "today's" => Some(("dnešní".into(), 1, false)),
-            _ if day_at_owned(i).is_some() => {
+            // V české větě jsou tahle slova z obsahu: „send Monday's report“.
+            "tomorrow's" if at => Some(("zítřejší".into(), 1, false)),
+            "today's" if at => Some(("dnešní".into(), 1, false)),
+            _ if at && day_at_owned(i).is_some() => {
                 day_at_owned(i).map(|d| (DAY_FORMS[d].1.into(), 1, false))
             }
-            "once" | "twice" if (next, read.at(i + 2)) == ("a", "week") => {
+            "once" | "twice" if at && (next, read.at(i + 2)) == ("a", "week") => {
                 let times = if word == "once" { "jednou" } else { "dvakrát" };
                 Some((format!("{times} týdně"), 3, false))
             }
-            _ if read.number(i).is_some_and(|(_, n)| {
-                (read.at(i + n), read.at(i + n + 1), read.at(i + n + 2)) == ("times", "a", "week")
-            }) =>
+            _ if at
+                && read.number(i).is_some_and(|(_, n)| {
+                    (read.at(i + n), read.at(i + n + 1), read.at(i + n + 2))
+                        == ("times", "a", "week")
+                }) =>
             {
                 read.number(i).map(|(count, n)| {
                     let count = match count {
@@ -860,9 +863,10 @@ fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
                     (format!("{count} týdně"), n + 3, false)
                 })
             }
-            _ if read
-                .number(i)
-                .is_some_and(|(_, n)| read.at(i + n) == "o'clock") =>
+            _ if at
+                && read
+                    .number(i)
+                    .is_some_and(|(_, n)| read.at(i + n) == "o'clock") =>
             {
                 read.clock(i).map(|(t, n)| (t, n, false))
             }
@@ -1127,6 +1131,11 @@ mod tests {
             "že by ten lístek stačil",
             "řekni Petrovi at 5 minut počká",
             "zavři Spotify at ten",
+            "připomeň mi send Monday's report",
+            "připomeň mi send today's and tomorrow's report",
+            "připomeň mi train three times a week",
+            "připomeň mi call once a week",
+            "připomeň mi fix the seven o'clock alarm",
         ] {
             assert!(time(text).is_none(), "{text}");
         }

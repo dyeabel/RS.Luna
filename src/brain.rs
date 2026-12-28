@@ -1631,14 +1631,17 @@ impl Brain {
         events: &mpsc::UnboundedSender<Event>,
     ) -> Result<Form, String> {
         let names = form.missing().join(", ");
+        let sent = form.clone();
         let (answer, reply) = oneshot::channel();
         let _ = events.send(Event::Form { form, answer });
         let reply = self.waited(reply, FORM_WAIT).await;
         match reply.unwrap_or(FormReply::Closed) {
             FormReply::Filled(form) => {
-                let filled = form.fields.iter().filter(|f| f.value.is_some());
+                // Co Claude předvyplnil a uživatel nechal, uživatel neřekl.
+                let filled = form.fields.iter().zip(&sent.fields);
                 let said: Vec<String> = filled
-                    .map(|f| format!("{}: {}", f.name, form.shown(&f.key)))
+                    .filter(|(f, was)| f.value.is_some() && f.value != was.value)
+                    .map(|(f, _)| format!("{}: {}", f.name, form.shown(&f.key)))
                     .collect();
                 if let Some(job) = &self.job {
                     job.given.lock().unwrap().extend(said.iter().cloned());
@@ -2320,6 +2323,29 @@ mod tests {
         let seen = form_asked(&mut brain, |_| FormReply::Closed).await;
         assert!(seen.is_empty(), "{seen:?}");
         assert!(last_messages(&api).contains(SECRET));
+    }
+
+    #[tokio::test]
+    async fn prefilled_values_are_not_said_by_the_user() {
+        let (api, mut brain, _) = setup("formular-predvyplnene");
+        booking(&brain, "formular-predvyplnene");
+        for (place, said) in [(None, false), (Some("Brno"), true)] {
+            calls(&api, "cizi_zkouska_rezervuj", json!({"misto": "Praha"}));
+            plan_call(&api, &["add_task", "add_task"]);
+            let seen = form_asked(&mut brain, |mut form| {
+                set(&mut form, &[("pocet", "2"), ("kdy", "zítra v deset")]);
+                if let Some(place) = place {
+                    set(&mut form, &[("misto", place)]);
+                }
+                FormReply::Filled(form)
+            })
+            .await;
+            let given = seen.last().unwrap();
+            assert!(given.starts_with("plán "), "{seen:?}");
+            assert!(given.contains("Počet: 2"), "{seen:?}");
+            assert!(!given.contains("Praha"), "{seen:?}");
+            assert_eq!(given.contains("Místo: Brno"), said, "{seen:?}");
+        }
     }
 
     fn missing_plan(api: &MockHttpClient) {

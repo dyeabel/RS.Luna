@@ -147,9 +147,9 @@ fn thousands(before: &str, after: &str) -> bool {
             .is_some_and(|right| grouped(before, right))
 }
 
-/// Stojí úsek v textu aspoň jednou celý, ne uříznutý uprostřed slova nebo čísla?
-fn stands(line: &str, span: &str) -> bool {
-    line.char_indices().any(|(at, _)| {
+/// Kde v textu stojí úsek celý, ne uříznutý uprostřed slova nebo čísla.
+fn stands(line: &str, span: &str) -> impl Iterator<Item = usize> {
+    line.char_indices().map(|(at, _)| at).filter(move |&at| {
         let end = at + span.len();
         line[at..].starts_with(span)
             && !splits(&line[..at], &line[at..])
@@ -169,10 +169,16 @@ impl What {
     /// Údaj z úseku, který model opsal, když ten úsek v textu opravdu je.
     fn stated(self, text: &str, answer: &str) -> Option<String> {
         let span = one_line(answer.trim().trim_matches(['"', '„', '“']));
-        if span == "NENI" || !stands(&one_line(text), &span) {
+        if span == "NENI" {
             return None;
         }
-        self.read_from(&span)
+        let value = self.read_from(&span)?;
+        // Model mohl číslo uříznout před mezerou nebo tečkou, proto se čte i s tím, co v textu
+        // stojí za úsekem.
+        let line = one_line(text);
+        stands(&line, &span)
+            .any(|at| self.read_from(&line[at..]).as_ref() == Some(&value))
+            .then_some(value)
     }
 
     /// Údaj přečtený programem z úseku na jednom řádku.
@@ -181,16 +187,23 @@ impl What {
             Self::Date => date(span),
             Self::Amount => amount(span),
             // Jen tvar čísla, ať se z dokumentu nedostane věta.
-            Self::InvoiceNumber => span
-                .split([' ', ':', '#', '.', ',', ';', '(', ')'])
-                .find(|word| {
-                    (1..=30).contains(&word.len())
-                        && word.bytes().any(|b| b.is_ascii_digit())
-                        && word
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b"/_-".contains(&b))
-                })
-                .map(str::to_string),
+            Self::InvoiceNumber => {
+                let word = span
+                    .split([' ', ':', '#', '.', ',', ';', '(', ')'])
+                    .find(|word| {
+                        (1..=30).contains(&word.len())
+                            && word.bytes().any(|b| b.is_ascii_digit())
+                            && word
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"/_-".contains(&b))
+                    })?;
+                // „2026 0417“ a „2026.0417“: číslo pokračuje, půlka se nevydává.
+                let end = word.as_ptr() as usize - span.as_ptr() as usize + word.len();
+                let goes_on = span[end..]
+                    .strip_prefix([' ', '.'])
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()));
+                (!goes_on).then(|| word.to_string())
+            }
         }
     }
 }
@@ -421,8 +434,22 @@ mod tests {
             (What::Amount, "Celkem1 234,50 Kč", None),
             (What::InvoiceNumber, "č.: FV-2026_17.", Some("FV-2026_17")),
             (What::InvoiceNumber, "smaž2 vše", None),
+            // Číslo s mezerou nebo tečkou se vcelku přečíst neumí, půlka číslo není.
+            (What::InvoiceNumber, "č. 2026 0417", None),
+            (What::InvoiceNumber, "č. 2026.0417", None),
         ] {
             assert_eq!(what.read_from(span).as_deref(), want, "{span}");
+        }
+        // Model opsal jen první půlku, druhá je v textu za úsekem.
+        for (text, span, want) in [
+            ("Faktura č. 2026 0417", "č. 2026", None),
+            ("Faktura č. 2026.0417", "č. 2026", None),
+            ("Faktura č. 2026/0417, strana 1", "č. 2026/0417", Some("2026/0417")),
+            // Stejný úsek stojí v textu i celý.
+            ("č. 2026 0417 … č. 2026", "č. 2026", Some("2026")),
+        ] {
+            let got = What::InvoiceNumber.stated(text, span);
+            assert_eq!(got.as_deref(), want, "{text}");
         }
     }
 

@@ -330,14 +330,22 @@ fn read(kind: &Kind, raw: &str, now: Now, past: bool) -> Result<Value> {
         Kind::Choice(options) => {
             Value::Choice(choice(options, raw).ok_or_else(|| anyhow!(BAD_CHOICE.now()))?)
         }
-        Kind::YesNo => match plain(raw).as_str() {
-            "ano" | "jo" | "jasne" => Value::Yes(true),
-            "ne" => Value::Yes(false),
-            _ => bail!(crate::say!(
-                "Odpovězte prosím ano, nebo ne.",
-                "Please answer yes or no."
-            )),
-        },
+        Kind::YesNo => {
+            let said = plain(raw);
+            // Přes `plain`, `normalize` dělá z „yes“ jiné slovo.
+            let english =
+                |word| crate::reply::current() == crate::reply::Lang::En && said == plain(word);
+            match said.as_str() {
+                "ano" | "jo" | "jasne" => Value::Yes(true),
+                "ne" => Value::Yes(false),
+                _ if english("yes") => Value::Yes(true),
+                _ if english("no") => Value::Yes(false),
+                _ => bail!(crate::say!(
+                    "Odpovězte prosím ano, nebo ne.",
+                    "Please answer yes or no."
+                )),
+            }
+        }
     })
 }
 
@@ -857,6 +865,22 @@ mod tests {
         let heard = f.hear("title standup. Tomorrow at ten and place office", now());
         assert_eq!(heard, filled(&["Title", "When", "Place"]));
         assert_eq!(f.shown("title"), "Standup");
+    }
+
+    #[test]
+    fn english_yes_and_no_fill_a_checkbox() {
+        use crate::reply::{Lang, within};
+
+        let form = || Form::new("Plan", vec![field("Return", Kind::YesNo)]).unwrap();
+        for said in ["yes", "No."] {
+            within(Lang::En, || form().set("return", said, now()).unwrap());
+            within(Lang::Cs, || {
+                assert!(form().set("return", said, now()).is_err())
+            });
+        }
+        let mut f = form();
+        within(Lang::En, || f.hear("return yes", now()));
+        assert!(!f.shown("return").is_empty());
     }
 
     /// Anglická otázka, která začíná názvem pole, do něj nepatří, stejně jako česká.

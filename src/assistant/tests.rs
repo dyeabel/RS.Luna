@@ -8271,3 +8271,24 @@ async fn trial_keeps_the_language_it_was_started_in() {
     assert_eq!(voiced(&s, "The test is over").await.1, Some(Lang::En));
     s.end().await;
 }
+
+/// Tlačítko řeč rozhovoru nemění ani u otázky hry.
+#[tokio::test]
+async fn button_keeps_the_language_of_a_game_question() {
+    let s = start("tlacitko-hra-anglicky");
+    s.front.lock().unwrap().pop();
+    // Anglickou rutinou se hra zeptá v anglickém rozhovoru.
+    crate::reply::within(Lang::En, || {
+        let at = Now::local().stamp() - 5;
+        add_routine_at(&s, "katapultuj se", at, crate::when::Repeat::Denne);
+    });
+    s.wait_for(State::Confirm).await;
+    let question = s.feed.question().unwrap().id;
+    let _ = s.input.send(Input::Answer {
+        question,
+        yes: false,
+        lasting: false,
+    });
+    assert_eq!(voiced(&s, "leave it").await.1, Some(Lang::En));
+    s.end().await;
+}

@@ -262,7 +262,7 @@ impl Assistant {
             // Odpověď i případná otázka patří k počítači, ne telefonu z minulého povelu.
             self.phone = None;
             reply::set(lang);
-            self.routine_heard = true;
+            self.keeps_language = true;
             self.hear(&sentence).await;
             // Na rutinu nikdo nečeká.
             self.running = None;

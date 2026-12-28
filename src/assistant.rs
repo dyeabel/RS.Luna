@@ -228,8 +228,8 @@ pub struct Assistant {
     look_back_by: Option<Instant>,
     /// Řekl si o ohlédnutí uživatel? Pak čeká na výsledek v řeči toho povelu.
     look_back_asked: Option<Lang>,
-    /// Další věta je z rutiny, řeč už má ze záznamu.
-    routine_heard: bool,
+    /// Další věta řeč rozhovoru nemění: rutina ji má ze záznamu a tlačítko je jen odpověď.
+    keeps_language: bool,
     /// Jak je na tom počítač; zkouška si ho vymýšlí.
     computer: fn() -> alerts::Status,
     /// Co Luna řekla u počítače a jakou řečí, ať to zkouška vidí bez hlasu.
@@ -372,7 +372,7 @@ impl Assistant {
             look_back_at: Some(Instant::now() + QUIET),
             look_back_by: None,
             look_back_asked: None,
-            routine_heard: false,
+            keeps_language: false,
             computer: alerts::status,
             #[cfg(test)]
             voiced: Default::default(),
@@ -866,6 +866,7 @@ impl Assistant {
             };
             self.feed.push(Kind::User, reply.now());
             // K rozpoznání jde česky, řeč rozhovoru tlačítko nemění.
+            self.keeps_language = true;
             self.hear(reply.0).await;
         }
     }
@@ -935,6 +936,7 @@ impl Assistant {
                     Some((id, _))
                         if id == question && open && self.phone.as_ref() == Some(&line) =>
                     {
+                        self.keeps_language = true;
                         self.hear(if yes { "souhlasím" } else { "ne" }).await; // jen česky: věta k rozpoznání
                     }
                     _ => line.say(&say!(

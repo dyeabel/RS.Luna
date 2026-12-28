@@ -65,7 +65,7 @@ impl Assistant {
         let (spoken, started) = (self.spoken.take(), Instant::now());
         let stranger = spoken.and_then(|s| s.whose) == Some(Whose::Other);
         self.tools.grants.heard(stranger);
-        let routine = std::mem::take(&mut self.routine_heard);
+        let keeps_language = std::mem::take(&mut self.keeps_language);
         if text.trim().is_empty() {
             return self.settle();
         }
@@ -240,9 +240,9 @@ impl Assistant {
             return;
         }
 
-        // Řeč odpovědi mění jen nová žádost. Souhlas, číslo, výběr, doplněný čas ani
+        // Řeč odpovědi mění jen nová žádost. Souhlas, číslo, výběr, doplněný čas, tlačítko ani
         // odpověď na otázku ji nemění a rutina ji má ze záznamu.
-        if completed.is_none() && reply.is_none() && !routine {
+        if completed.is_none() && reply.is_none() && !keeps_language {
             reply::set(reply::language(text));
         }
 

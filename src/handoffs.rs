@@ -248,6 +248,21 @@ const REASONS: &[crate::reply::Text] = &[
         "na místní model je to moc kroků",
         "too many steps for the local model",
     ),
+    crate::reply::Text(
+        "adresu stránky musí najít Claude",
+        "Claude has to find the page address",
+    ),
+    crate::reply::Text("neplatný krok", "an invalid step"),
+    crate::reply::Text(
+        "práci v okně místní model nezvládl",
+        "the local model could not manage the work in the window",
+    ),
+    crate::reply::Text(
+        "krok se nepodařilo posoudit",
+        "the step could not be judged",
+    ),
+    crate::steps::LOST,
+    crate::steps::BROKEN,
 ];
 
 fn reason(why: &str) -> &str {
@@ -339,6 +354,49 @@ mod tests {
         assert_eq!(month.weeks, [None, None, Some(100), Some(75)]);
         assert_eq!(month.reasons[0].examples[0].1, 2);
         assert_eq!(advice(&month.reasons[1].why), Some(Advice::Teach));
+    }
+
+    /// Důvod, který v tabulce chybí, by se anglicky přečetl česky.
+    #[test]
+    fn every_reason_has_english() {
+        let sources = [
+            include_str!("steps.rs"),
+            include_str!("router.rs"),
+            include_str!("attached.rs"),
+            include_str!("assistant/attached.rs"),
+            include_str!("assistant/decide.rs"),
+            include_str!("assistant/hear.rs"),
+        ];
+        let signs = [
+            "Err(\"",
+            "ok_or(\"",
+            "map_err(|_| \"",
+            "Claude(\"",
+            "jen česky: důvod",
+        ];
+        let found: Vec<&str> = sources
+            .iter()
+            .flat_map(|source| {
+                source
+                    .lines()
+                    .take_while(|line| !line.starts_with("#[cfg(test)]"))
+                    .filter(|line| signs.iter().any(|sign| line.contains(sign)))
+                    .filter_map(|line| line.rsplit('"').nth(1))
+            })
+            .collect();
+        assert!(found.len() > 50, "{found:?}");
+        let mut missing: Vec<_> = found
+            .into_iter()
+            .chain([
+                crate::router::UNSURE,
+                crate::steps::LOST.0,
+                crate::steps::BROKEN.0,
+            ])
+            .filter(|why| !REASONS.iter().any(|r| r.0 == *why))
+            .collect();
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "{missing:?}");
     }
 
     #[test]

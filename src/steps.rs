@@ -180,11 +180,11 @@ fn is_blind(view: &View) -> bool {
     view.elements.iter().filter(named).count() < 4
 }
 
-const LOST: Text = Text(
+pub(crate) const LOST: Text = Text(
     "místo na snímku se nepodařilo najít",
     "the place on the capture could not be found",
 );
-const BROKEN: Text = Text("krok v okně selhal", "the step in the window failed");
+pub(crate) const BROKEN: Text = Text("krok v okně selhal", "the step in the window failed");
 
 /// Splní kroky v okně, které jde ovládat jen podle snímku. Než klikne, ukáže místo myší
 /// a zeptá se. Model na klikání zůstane načtený po celou dobu.

@@ -310,6 +310,14 @@ fn capitalized(text: &str) -> String {
     })
 }
 
+impl Field {
+    /// Ptá se na tajný údaj, nebo už ho nese? Takové pole do formuláře nepatří.
+    pub fn is_secret(&self) -> bool {
+        let filled = matches!(&self.value, Some(Value::Text(t)) if is_secret_value(t));
+        is_secret_name(&self.name) || is_secret_name(&self.key) || filled
+    }
+}
+
 impl Form {
     pub fn new(title: &str, fields: Vec<Field>) -> Result<Form> {
         static LAST: AtomicU64 = AtomicU64::new(0);
@@ -318,11 +326,7 @@ impl Form {
             "Formulář má mít jedno až šest polí."
         );
         for field in &fields {
-            let filled = matches!(&field.value, Some(Value::Text(t)) if is_secret_value(t));
-            ensure!(
-                !is_secret_name(&field.name) && !is_secret_name(&field.key) && !filled,
-                SECRET
-            );
+            ensure!(!field.is_secret(), SECRET);
         }
         Ok(Form {
             id: LAST.fetch_add(1, Ordering::Relaxed) + 1,

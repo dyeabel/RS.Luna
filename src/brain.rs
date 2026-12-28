@@ -2407,6 +2407,20 @@ mod tests {
         assert_eq!(told, "Chybí údaj misto, zeptej se na něj uživatele.");
     }
 
+    #[test]
+    fn filled_secret_looking_value_is_not_in_the_form() {
+        let text = |title: &str| json!({"type": "string", "title": title});
+        let schema = json!({"required": ["projectKey", "ucet", "misto", "kdy"], "properties": {
+            "projectKey": {"type": "string"},
+            "ucet": text("Účet"),
+            "misto": text("Místo"),
+            "kdy": text("Kdy")}});
+        let given = json!({"projectKey": "LUNA", "ucet": "CZ65 0800 0000 1920 0014 5399"});
+        let form = missing_form("t", &schema, &given).unwrap().unwrap();
+        let keys: Vec<&str> = form.fields.iter().map(|f| f.key.as_str()).collect();
+        assert_eq!(keys, ["misto", "kdy"]);
+    }
+
     fn missing_plan(api: &MockHttpClient) {
         let field = |key: &str, name: &str| json!({"key": key, "name": name, "kind": "text"});
         let missing = [field("adresa", "Adresa"), field("predmet", "Předmět")];

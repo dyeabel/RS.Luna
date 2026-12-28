@@ -503,20 +503,25 @@ pub fn missing_form(title: &str, schema: &Value, input: &Value) -> Result<Option
             // Povolený null se do formuláře nedává.
             false if input[key].is_null() => continue,
             false => match prefill(property(key), &input[key]) {
-                Some(value) if spare > 0 => {
-                    spare -= 1;
-                    Some(value)
-                }
-                _ => continue,
+                Some(value) => Some(value),
+                None => continue,
             },
         };
-        fields.push(Field {
+        let field = Field {
             key: key.into(),
             name: name(key),
             kind: kind_of(property(key)),
             required: true,
             value,
-        });
+        };
+        // Předvyplní se, co se vejde a co formulář vezme; jiné zůstane, jak ho Claude poslal.
+        if field.value.is_some() {
+            if spare == 0 || field.is_secret() {
+                continue;
+            }
+            spare -= 1;
+        }
+        fields.push(field);
     }
     Form::new(title, fields)
         .map(Some)

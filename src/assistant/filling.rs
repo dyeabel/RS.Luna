@@ -138,9 +138,9 @@ impl Assistant {
         true
     }
 
-    /// Nový formulář nahradí starý; kdo na starý čekal, dostane zavřeno.
+    /// Nový formulář nahradí starý; Claude se na údaje starého doptá větou.
     fn open_form(&mut self, form: Form, then: Then) {
-        self.close_form();
+        self.leave_form();
         self.form = Some(Open {
             form,
             then,
@@ -166,7 +166,8 @@ impl Assistant {
         }
     }
 
-    /// Rozhovor odchází jinam, formulář za ním nejde. Claude se na údaje doptá větou.
+    /// Formulář musí pryč, i když ho uživatel nezavřel: rozhovor odchází jinam nebo ho
+    /// střídá jiný. Claude se na údaje doptá větou.
     pub(super) fn leave_form(&mut self) {
         let Some(open) = self.form.take() else { return };
         self.feed.set_form(None);

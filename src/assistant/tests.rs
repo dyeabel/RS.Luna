@@ -7515,6 +7515,64 @@ async fn move_to_phone_closes_the_form() {
     s.end().await;
 }
 
+/// Jiný povel, starší rozhovor ani věta z telefonu úkol s formulářem neukončí.
+#[tokio::test]
+async fn replaced_form_does_not_end_the_errand() {
+    for name in ["povel", "rozhovor", "telefon"] {
+        let s = start(&format!("formular-ukol-{name}"));
+        let (line, _events) = fake_phone("a");
+        s.phones.add(&line);
+        let trace = std::env::temp_dir().join(format!("luna-tests-{}-{name}", std::process::id()));
+        crate::mcp::tests::switched_on_as(&s.tools.foreign, "zkouska", "formular", &trace);
+        plans(&s, &[("zarezervovat stůl", "cizi_zkouska_rezervuj"), MUTE]);
+        tool(&s, "cizi_zkouska_rezervuj", json!({}));
+        s.say("udělej úklid");
+        in_phase(&s, PlanPhase::Offered).await;
+        s.say("ano");
+        let id = form_where(&s, |f| f.fields.len() == 3).await.id;
+        // Kdyby úkol po náhradě formuláře nestál, zeptá se Claude větou.
+        s.api
+            .push_message_stream(BetaMessage::mock("Kolik vás bude?"));
+        match name {
+            "povel" => s.say("přidej nový úkol"),
+            "rozhovor" => {
+                let talk = crate::history::talks(&s.tools.db, "").unwrap().remove(0);
+                let _ = s.input.send(Input::Resume(talk));
+            }
+            _ => s.phone(&line, Order::Text("kolik je hodin".into())),
+        }
+        for _ in 0..300 {
+            if s.feed.form().is_none_or(|(f, _)| f.id != id) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(times(&s, "nevyplnil jste údaje"), 0, "{name}");
+        if name != "rozhovor" {
+            assert!(s.feed.plan().is_some(), "{name}: {:?}", s.feed.entries());
+        }
+        s.end().await;
+    }
+}
+
+/// Věta z telefonu pošle otázku Claudova formuláře větou, neřekne mu, že ho uživatel zavřel.
+#[tokio::test]
+async fn phone_sentence_asks_in_words() {
+    let s = start("formular-veta-z-telefonu");
+    let (line, _events) = fake_phone("a");
+    s.phones.add(&line);
+    booking_form(&s, "veta-z-telefonu").await;
+    s.api
+        .push_message_stream(BetaMessage::mock("Kolik vás bude?"));
+    s.phone(&line, Order::Text("kolik je hodin".into()));
+    no_form(&s).await;
+    until("dotaz", || s.api.requests().len() == 2).await;
+    let sent = s.api.requests().last().unwrap().json()["messages"].to_string();
+    assert!(sent.contains("Formulář teď ukázat nejde."), "{sent}");
+    s.end().await;
+}
+
 #[tokio::test]
 async fn question_for_claude_closes_his_form() {
     let s = start("formular-nova-otazka");

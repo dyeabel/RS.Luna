@@ -706,7 +706,6 @@ impl Assistant {
             return;
         }
         self.tools.hide_numbers();
-        self.close_form();
         self.dictation = None;
         if self.waiting.is_some() {
             let missed = format!("bez odpovědi: {}", self.question);
@@ -1155,7 +1154,8 @@ impl Assistant {
 
     /// Vrátí se ke staršímu rozhovoru: ukáže ho a další věta na něj navazuje.
     async fn reopen(&mut self, talk: &history::Talk) {
-        self.close_form();
+        // Úkol jde dál i ve starším rozhovoru, jeho formulář proto není zavřený uživatelem.
+        self.leave_form();
         self.make_way().await;
         let entries = match history::read(&self.tools.db, talk) {
             Ok(entries) => entries,

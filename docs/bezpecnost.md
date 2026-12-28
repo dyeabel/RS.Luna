@@ -128,6 +128,11 @@ není souhlas se vším, co v něm je:
   chybách ani v okně neukáže klíče z části `env`. Že nástroj jen čte, říká jeho program, ověřit to
   Luna neumí. V anonymním režimu jsou cizí nástroje vypnuté a běžící programy skončí.
 
+- **[Formulář](pouzivani.md#formulář)** nepřijímá hesla, čísla karet ani klíče. Pole, které se na ně
+  ptá, neotevře a údaj, který tak vypadá, odmítne. Pozná je podle názvu a podoby, takže je to
+  pojistka proti omylu, ne zámek. **Odeslání není souhlas:** co se jinak potvrzuje, na to se Luna
+  zeptá i po „Hotovo“. Vyplněné údaje pro Clauda dostane Claude.
+
 Jiná odpověď nebo 30 s ticha akci zruší. Nebezpečné tlačítko se pozná podle nápisu, takže
 nenápadně pojmenované může projít bez otázky. U nákupů a formulářů proto sledujte, co se
 děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj může projít taky.

@@ -87,6 +87,7 @@ ozve první, takže mimo domov nečeká, až ta domácí selže.
 - Podržíte tlačítko a mluvíte, nebo píšete. Odpověď přijde textem a hlasem Luny.
 - Ťuknete a [povídáte si](#plynulý-rozhovor) bez dalšího ťukání.
 - Rozumí stejným povelům jako u počítače a vykonají se na počítači.
+- [Formulář](pouzivani.md#formulář) neukazuje. Když větě něco chybí, Luna se zeptá větou.
 - Dlouhou odpověď čte po větách, takže začne mluvit hned a nečeká, až se namluví celá.
 - Pošlete jí [fotku, soubor, text nebo odkaz](#fotky-soubory-text-a-odkazy).
 - Umí [otevřít odkaz, aplikaci nebo hudbu v telefonu](#otevírání-v-telefonu) a nastavit v něm

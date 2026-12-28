@@ -15,7 +15,7 @@ počítač**, Claude pomáhá jen s tím, na co místní model nestačí.
 | **Terminál** | „spusť v terminálu git status“ · „co je to za chybu v terminálu?“ |
 | **Texty** | „přepiš to slušněji“ · „oprav, co jsem napsal“ · „budu diktovat“ |
 | **Hlídání** | „řekni mi, až doběhne sestavení“ · „ozvi se, až se to stáhne“ |
-| **Den** | „co mě dnes čeká?“ · „zítra v osm mi připomeň zubaře“ · „přidej úkol zavolat účetní“ |
+| **Den** | „co mě dnes čeká?“ · „zítra v osm mi připomeň zubaře“ · „přidej úkol zavolat účetní“ · „přidej událost do kalendáře“ otevře krátký [formulář](docs/pouzivani.md#formulář) |
 | **Plán** | „přidej důležitý úkol poslat nabídku do pátku“ · „začni měřit čas na faktury“ · „jak jsem na tom s návyky?“ |
 | **Kalendář a pošta** | „co mám zítra v plánu?“ · „mám v pátek volno?“ · „přišlo mi něco důležitého?“ ([Proton](docs/pouzivani.md#proton-calendar-a-proton-mail)) |
 | **Obrázky** | „nakresli draka nad Prahou“ · „přidej mu brýle“ · „udělej z toho noc“ |

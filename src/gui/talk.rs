@@ -412,6 +412,7 @@ impl App {
         };
         let question = self.parts.feed.question();
         let plan = self.parts.feed.plan();
+        let form = self.parts.feed.form();
         // Čekající otázku ukazuje rámeček s tlačítky.
         if let Some(q) = &question
             && entries.last().is_some_and(|e| e.text == q.text)
@@ -423,6 +424,7 @@ impl App {
         if entries.iter().all(greets)
             && question.is_none()
             && plan.is_none()
+            && form.is_none()
             && self.parts.feed.working().is_empty()
         {
             return self.welcome(ui);
@@ -442,6 +444,9 @@ impl App {
                     }
                     if let Some(question) = &question {
                         self.question(ui, question);
+                    }
+                    if let Some((form, note)) = &form {
+                        self.filling(ui, form, note);
                     }
                     self.typing(ui);
                 });
@@ -686,11 +691,10 @@ impl App {
                     ui.label(&plan.note);
                     ui.add_space(4.0);
                 }
-                // S otázkou pod plánem musí zbýt místo i na ni a na psaní.
-                let share = match self.parts.feed.question() {
-                    Some(_) => 0.1,
-                    None => 0.3,
-                };
+                // S otázkou nebo formulářem pod plánem musí zbýt místo i na ně a na psaní.
+                let feed = &self.parts.feed;
+                let alone = feed.question().is_none() && feed.form().is_none();
+                let share = if alone { 0.3 } else { 0.1 };
                 let height = (ui.ctx().content_rect().height() * share).min(220.0);
                 ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
                 ScrollArea::vertical()

@@ -2,6 +2,7 @@
 //!
 //! Vznikne až při prvním otevření. Křížek ho jen schová, Luna běží dál.
 
+mod filling;
 mod planning;
 mod talk;
 mod toolbox;
@@ -313,6 +314,7 @@ struct App {
     /// Cizí program, u kterého se čeká na druhé kliknutí.
     removing: Option<String>,
     plan: planning::Plan,
+    filling: filling::Filling,
     /// Co dostal Claude a kdy se to počítalo.
     handed: Option<(Instant, Option<handoffs::Overview>)>,
 }
@@ -327,6 +329,7 @@ impl App {
             shared,
             tab: Tab::Talk,
             plan: planning::Plan::default(),
+            filling: filling::Filling::default(),
             text: String::new(),
             past: talk::Past::default(),
             pictures: HashMap::new(),
@@ -1853,7 +1856,7 @@ fn pick<T: PartialEq + Clone, N: Into<String>>(
     now: impl Into<String>,
     choices: impl IntoIterator<Item = (N, T)>,
     value: &mut T,
-) {
+) -> egui::Response {
     ComboBox::from_id_salt(id)
         .selected_text(now.into())
         .width(230.0)
@@ -1861,7 +1864,8 @@ fn pick<T: PartialEq + Clone, N: Into<String>>(
             for (name, choice) in choices {
                 ui.selectable_value(value, choice, name.into());
             }
-        });
+        })
+        .response
 }
 
 fn bold_font() -> FontFamily {

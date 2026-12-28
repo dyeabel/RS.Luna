@@ -661,6 +661,26 @@ opakovaný úkol. Když čas chybí, zeptá se. Čas počítá program, ne model
 - Když Luna spadne, malý hlídač ji do pár vteřin spustí znovu a Luna vám to řekne. Důvod je
   v `data/pady.log`. Po třech pádech za deset minut to vzdá. Když ji ukončíte sami, zůstane vypnutá.
 
+## Formulář
+
+Když větě chybí víc údajů najednou, třeba „přidej událost do kalendáře“, Luna se neptá na jeden po
+druhém a otevře v okně pod rozhovorem krátký formulář. Otevře ho i Claude, když mu chybějí údaje
+k [úkolu na více kroků](#úkoly-na-více-kroků) nebo k [cizímu nástroji](#cizí-nástroje). Chybí-li
+jediný údaj, zeptá se větou.
+
+- **Myší a klávesnicí:** Tab jde po polích shora dolů, Enter v posledním z nich formulář odešle.
+  Datum a čas pište, jak je říkáte, třeba „v pátek v deset“. Vedle pole hned vidíte, jak tomu Luna
+  rozumí.
+- **Hlasem:** řekněte název pole a údaj, i víc najednou: „název porada, kdy zítra v deset“. Co
+  zrovna píšete, hlas nepřepíše. Místo tlačítek řekněte „hotovo“ nebo „zruš to“.
+- **Povinná pole** mají za názvem „(povinné)“. Když některé chybí, Luna řekne které a formulář
+  nechá otevřený. Stejně tak když údaji nerozumí.
+- **Platí 10 minut.** Potom se zavře a nic se nestane.
+- **Otázka pro Clauda** zavře formulář, který otevřel Claude. Formulář z vaší věty zůstane.
+- Hesla, čísla karet a klíče do formuláře [nepatří](bezpecnost.md#podrobnosti).
+
+V telefonu se formulář neukazuje, Luna se tam [ptá větami](telefon.md#co-telefon-umí).
+
 ## Povaha, návaznost a vlastní upozornění
 
 Luna si drží posledních pět výměn, nejdéle deset minut. Větu, která sama smysl

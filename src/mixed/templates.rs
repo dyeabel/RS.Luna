@@ -2,7 +2,8 @@
 //! český povel, takže platí stejná pravidla a stejné otázky. Obsah (`{x}`) zůstává doslova.
 //!
 //! Zápis vzoru: `a|b` jedno z nich, `(a|b)` nepovinné slovo, `{k}` druh, `{s}` výběr, `{t}`
-//! čas, `{w}` čas, před kterým smí stát „for“, `{m}` „meeting“ nebo „appointment“ (zůstane v názvu), `{x}` a `{y}` obsah. Vzor musí
+//! čas, `{w}` čas, před kterým smí stát „for“, `{m}` „meeting“ nebo „appointment“ (zůstane v názvu), `{n}` číslo,
+//! `{a}` oslovení, `{x}` a `{y}` obsah. Vzor musí
 //! pokrýt celou větu a platí první, který sedí. `{t}` hned za obsahem musí mít vlastní
 //! anglické slovo („on Friday“, „at nine“), holý den a doba patří k obsahu.
 
@@ -224,6 +225,232 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     // Vrácení
     ("undo that", "vrať to zpátky"),
     ("undo (the) last change", "zruš poslední změnu"),
+    // Čas a svátek
+    ("what time is it", "kolik je hodin"),
+    ("what's the time", "kolik je hodin"),
+    ("tell me the time", "kolik je hodin"),
+    ("what's the date (today)", "kolikátého je"),
+    ("what day is it (today)", "co je dnes za den"),
+    ("whose name day is it {t}", "kdo má {t} svátek"),
+    // Hlasitost, výstup a hudba. „It“ a „the volume“ dřív než jméno programu.
+    ("louder", "zesil"),
+    ("quieter", "zeslab"),
+    ("turn (the) volume|sound up", "zesil"),
+    ("turn (the) volume|sound down", "zeslab"),
+    ("turn up (the) volume|sound", "zesil"),
+    ("turn down (the) volume|sound", "zeslab"),
+    ("lower|reduce (the) volume", "zeslab"),
+    ("raise|increase (the) volume", "zesil"),
+    ("turn it up", "zesil zvuk"),
+    ("turn it down", "zeslab zvuk"),
+    ("turn (the) brightness up", "zvyš jas"),
+    ("turn (the) brightness down", "sniž jas"),
+    ("turn up (the) brightness", "zvyš jas"),
+    ("turn down (the) brightness", "sniž jas"),
+    ("turn (the) music up", "zesil hudbu"),
+    ("turn (the) music down", "zeslab hudbu"),
+    ("turn up (the) music", "zesil hudbu"),
+    ("turn down (the) music", "zeslab hudbu"),
+    ("turn {x} up", "zesil {x}"),
+    ("turn {x} down", "ztiš {x}"),
+    ("turn up {x}", "zesil {x}"),
+    ("turn down {x}", "ztiš {x}"),
+    (
+        "switch|change (the) sound|audio|output to (the) headphones",
+        "přepni zvuk na sluchátka",
+    ),
+    (
+        "switch|change (the) sound|audio|output to (the) speakers",
+        "zvuk do reproduktorů",
+    ),
+    (
+        "play (the) audio|sound through|on (the) headphones",
+        "přepni zvuk na sluchátka",
+    ),
+    (
+        "play (the) audio|sound through|on (the) speakers",
+        "zvuk do reproduktorů",
+    ),
+    (
+        "switch|change (the) sound|audio|output to {x}",
+        "přepni zvuk na {x}",
+    ),
+    ("resume (the) music", "pusť hudbu"),
+    ("go back a track|song", "předchozí skladba"),
+    // Aplikace a okna
+    ("start up {x}", "spusť {x}"),
+    ("close {x} and save it", "zavři {x} a ulož to"),
+    ("show (me) (the) desktop", "ukaž plochu"),
+    ("minimize|minimise everything", "minimalizuj všechno"),
+    ("minimize|minimise (the) window", "minimalizuj okno"),
+    ("full screen", "celou obrazovku"),
+    ("close (the) window", "zavři okno"),
+    (
+        "put|move|snap {x} on|to (the) left and {y} on|to (the) right",
+        "dej {x} doleva a {y} doprava",
+    ),
+    ("put|move|snap {x} on|to (the) left", "dej {x} doleva"),
+    ("put|move|snap {x} on|to (the) right", "dej {x} doprava"),
+    // Záložky. Pořadí a „tuhle“ dřív než jméno.
+    ("what tabs do i have open", "jaké mám otevřené záložky"),
+    ("next tab", "přepni na další záložku"),
+    ("previous tab", "přepni na předchozí záložku"),
+    ("open (a) new tab", "otevři novou záložku"),
+    ("reopen (the) (last) closed tab", "vrať zavřenou záložku"),
+    ("go to (the) next tab", "přepni na další záložku"),
+    ("go to (the) previous tab", "přepni na předchozí záložku"),
+    ("go to (the) {s} tab", "přepni na {s} záložku"),
+    ("go to (the|my) {x} tab", "přepni na záložku {x}"),
+    ("close (the|this|my|current) tab", "zavři záložku"),
+    ("close (the) current tab", "zavři záložku"),
+    ("close (the) next tab", "zavři další záložku"),
+    ("close (the) previous tab", "zavři předchozí záložku"),
+    ("close (the) other|all tab", "zavři ostatní záložku"),
+    ("close (the) {s} tab", "zavři {s} záložku"),
+    ("close (the|my) {x} tab", "zavři záložku {x}"),
+    // Klikání, psaní a zkratky
+    ("right click (on) (the) {x}", "klikni pravým na {x}"),
+    ("click (on) (the) {s} result", "klikni na {s} výsledek"),
+    ("click (on) (the) {s} link", "klikni na {s} odkaz"),
+    ("click (on) (the) {x} button", "klikni na {x}"),
+    ("click (on) (the) button {x}", "klikni na {x}"),
+    ("click (on) (the) {x}", "klikni na {x}"),
+    (
+        "type|write {x} into|in (the) search (box|bar|field)",
+        "napiš do vyhledávání {x}",
+    ),
+    ("read me this|the page", "přečti mi tuhle stránku"),
+    ("save it", "ulož to"),
+    ("copy that|this|it", "zkopíruj to"),
+    ("paste it|that", "vlož to"),
+    ("cut it|that", "vyjmi to"),
+    ("select all|everything", "označ všechno"),
+    ("press control {x}", "stiskni control {x}"),
+    ("press ctrl {x}", "stiskni ctrl {x}"),
+    ("press alt {x}", "stiskni alt {x}"),
+    ("press shift {x}", "stiskni shift {x}"),
+    ("press windows {x}", "stiskni windows {x}"),
+    ("press enter", "stiskni enter"),
+    ("press escape", "stiskni escape"),
+    ("show (the) numbers", "ukaž čísla"),
+    ("hide (the) numbers", "schovej čísla"),
+    ("find in (the) window", "hledej v okně"),
+    ("find on (the) page", "hledej na stránce"),
+    ("undo it|that in (the) window", "vrať to v okně"),
+    ("drag {x} to|onto {y}", "přetáhni {x} na {y}"),
+    // Snímek, jas, Bluetooth, počítač
+    ("take (a) screenshot", "udělej snímek obrazovky"),
+    ("take (a) picture of (the) screen", "vyfoť obrazovku"),
+    ("brightness to {n} (percent)", "jas na {n} procent"),
+    ("set (the) brightness to {n} (percent)", "nastav jas na {n}"),
+    ("brighten (the) screen", "zesvětli obrazovku"),
+    ("dim (the) screen", "ztmav obrazovku"),
+    ("lower (the) brightness", "sniž jas"),
+    ("raise|increase (the) brightness", "zvyš jas"),
+    ("switch|turn (the) bluetooth on", "zapni bluetooth"),
+    ("switch|turn (the) bluetooth off", "vypni bluetooth"),
+    ("system status", "stav systému"),
+    ("how much disk space do i have", "kolik mám místa na disku"),
+    ("what's running", "co mám otevřené"),
+    (
+        "what's happening on (my|the) computer",
+        "co se děje na počítači",
+    ),
+    ("what computer do i have", "co mám za počítač"),
+    ("what are my pc specs", "co mám za počítač"),
+    ("cancel (the) shutdown", "zruš vypnutí"),
+    // Soubory a web
+    ("rename (the|my) {x} to {y}", "přejmenuj {x} na {y}"),
+    (
+        "move (the|my) file {x} to (the) {y} folder",
+        "přesuň soubor {x} do složky {y}",
+    ),
+    (
+        "move|put (the|my) {x} to|in|into (the) bin|trash",
+        "dej {x} do koše",
+    ),
+    (
+        "move|put (the|my) {x} to|in|into (the) recycle bin",
+        "dej {x} do koše",
+    ),
+    (
+        "move (the|my) {x} to (my|the) documents (folder)",
+        "přesuň {x} do dokumentů",
+    ),
+    (
+        "move (the|my) {x} to (my|the) downloads (folder)",
+        "přesuň {x} do stažených",
+    ),
+    (
+        "move (the|my) {x} to (my|the) pictures (folder)",
+        "přesuň {x} do obrázků",
+    ),
+    (
+        "move (the|my) {x} to (my|the) desktop",
+        "přesuň {x} na plochu",
+    ),
+    (
+        "move (the|my) {x} to (the) {y} folder",
+        "přesuň {x} do složky {y}",
+    ),
+    ("delete (the|my) file {x}", "smaž soubor {x}"),
+    ("search (the) web|internet for {x}", "najdi na webu {x}"),
+    ("google {x}", "najdi na webu {x}"),
+    // Paměť a naučené povely
+    ("what do you know about me", "co o mně víš"),
+    ("forget that", "to si nepamatuj"),
+    ("don't|dont remember that", "to si nepamatuj"),
+    ("what have you learned", "co ses naučil"),
+    ("forget (the) command {x}", "zapomeň povel {x}"),
+    (
+        "forget (all) (the) learned commands",
+        "zapomeň naučené povely",
+    ),
+    ("forget (the) mishearing {x}", "zapomeň přeslech {x}"),
+    ("i didn't mean that", "to jsem nechtěl"),
+    ("convert routines to tasks", "převeď rutiny na úkoly"),
+    // Soustředění a přehledy
+    ("focus {t}", "soustředím se {t}"),
+    ("do not disturb (me) {t}", "neruš mě {t}"),
+    ("don't|dont disturb (me) {t}", "neruš mě {t}"),
+    ("end focus (mode)", "konec soustředění"),
+    (
+        "how much focus time is left",
+        "jak dlouho se ještě soustředím",
+    ),
+    ("what's in store today", "co mě dnes čeká"),
+    ("good morning", "dobré ráno"),
+    ("what's the weather like", "jaké bude počasí"),
+    ("what's the weather tomorrow", "jaké bude zítra počasí"),
+    ("will it rain tomorrow", "jaké bude zítra počasí"),
+    ("turn off (the) morning briefing", "vypni ranní přehled"),
+    ("turn on (the) morning briefing", "zapni ranní přehled"),
+    ("weekly summary", "týdenní souhrn"),
+    // Historie a povolení
+    ("how much have i spent", "kolik jsem utratil"),
+    ("what went through claude", "co šlo přes clauda"),
+    ("delete|clear (the|my) history", "smaž historii"),
+    ("new conversation", "nová konverzace"),
+    ("what permissions do you|i have", "jaká máš povolení"),
+    ("revoke (all) permissions", "zruš povolení"),
+    ("ask me again", "už se mě zase ptej"),
+    // Nastavení a ovládání
+    ("be brief", "mluv stručně"),
+    ("be funnier", "buď vtipnější"),
+    ("talk normally", "mluv normálně"),
+    ("call me {a}", "oslovuj mě {a}"),
+    ("my city is {x}", "moje město je {x}"),
+    ("stop notifying me", "neupozorňuj mě"),
+    ("turn on incognito|anonymous mode", "zapni anonymní režim"),
+    ("end anonymous|incognito mode", "konec anonymního režimu"),
+    ("quiet", "ticho"),
+    ("that's all", "to je vše"),
+    ("check yourself", "zkontroluj se"),
+    ("back up your memory", "zálohuj paměť"),
+    ("review our conversations", "vyhodnoť rozhovory"),
+    ("ask claude", "zeptej se Clauda"),
+    ("send it to claude", "pošli to do Clauda"),
+    ("open|launch {x} and {y}", "otevři {x} a {y}"),
     // Mazání a výpisy všech druhů
     ("delete|remove|cancel (the) {s} one", "zruš tu {s}"),
     ("delete|remove (the|my) {s} {k}", "smaž {s} {k}"),
@@ -345,6 +572,18 @@ impl Said<'_> {
                 })?;
                 capture("{t}", when, j)
             }),
+            "{n}" => {
+                let (number, used) = english::number(self.plain.get(i..)?)?;
+                capture(token, number.to_string(), i + used)
+            }
+            // „Call me at five“ oslovení není: jen jedno jméno, ne den ani čas.
+            "{a}" => {
+                const TITLES: &[&str] = &["boss", "sir", "chief", "captain", "doctor", "master"];
+                let said = self.raw.get(i)?.trim_matches([',', '.', '!', '?']);
+                let named = TITLES.contains(&self.at(i))
+                    || said.starts_with(char::is_uppercase) && english::when(&[said]).is_none();
+                named.then(|| capture(token, said.into(), i + 1)).flatten()
+            }
             "{m}" => (["meeting", "appointment"].contains(&self.at(i)) && !is_kind(self.at(i + 1)))
                 .then(|| capture(token, self.at(i).into(), i + 1))
                 .flatten(),
@@ -475,7 +714,25 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
             "{x}" | "{y}" if !czech.starts_with("připomeň") && said.orders_more(&value) => {
                 return None;
             }
+            // „Open Spotify and close Word“ jsou dva povely, ne dvě aplikace.
+            "{y}"
+                if value
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|w| w.eq_ignore_ascii_case("then") || english::is_verb(w)) =>
+            {
+                return None;
+            }
             "{x}" if listed => value.replace(" and ", " a "),
+            // „Druhou záložku“, ale „druhý výsledek“.
+            "{s}" if czech.ends_with("výsledek") || czech.ends_with("odkaz") => {
+                match value.strip_suffix("ou") {
+                    Some(stem) => format!("{stem}ý"),
+                    None => value,
+                }
+            }
+            // Čeština čte „do 3“, ne „do 3:00“.
+            "{t}" if czech.starts_with("neruš") => value.replace(":00", ""),
             // „Odlož úkol na“ a „v pátek“ dají „na pátek“.
             "{t}" if czech.contains("na {t}") => ["na ", "ve ", "v "]
                 .iter()
@@ -559,6 +816,63 @@ pub fn find(text: &str) -> Option<String> {
 mod tests {
     use super::*;
     use crate::{clock::Now, local, tools::Action, tools::tests::probe};
+    use std::sync::Arc;
+
+    #[test]
+    fn names_and_searches_stay() {
+        let tools = probe("jmena-a-hledani");
+        for (text, query) in [
+            (
+                "search the web for what happened on Friday",
+                "what happened on Friday",
+            ),
+            (
+                "google how to delete a reminder",
+                "how to delete a reminder",
+            ),
+        ] {
+            assert_eq!(
+                local::find(text, &tools),
+                Some(local::Local::Do(Action::WebSearch(query.into()))),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            find("rename the invoice to invoice March").as_deref(),
+            Some("přejmenuj invoice na invoice March")
+        );
+        assert_eq!(
+            find("open Word and Excel").as_deref(),
+            Some("otevři Word a Excel")
+        );
+        assert_eq!(
+            find("put Word on the left and Excel on the right").as_deref(),
+            Some("dej Word doleva a Excel doprava")
+        );
+        // Za „and“ stojí další povel, ne druhá aplikace.
+        for text in [
+            "open Spotify and close Word",
+            "open Word and then Excel",
+            "put Word on the left and move Excel to the right",
+        ] {
+            assert_eq!(find(text), None, "{text}");
+        }
+        // „Call me at five“ není oslovení.
+        for text in ["call me at five", "call me Monday", "call me tomorrow"] {
+            assert_eq!(find(text), None, "{text}");
+        }
+        let app = crate::apps::App {
+            name: "Turn Off The Lights".into(),
+            id: "lights".into(),
+        };
+        let tools = Arc::into_inner(probe("jmeno-aplikace")).unwrap();
+        assert_eq!(
+            local::find("open Turn Off The Lights", &tools.with_apps(vec![app])),
+            Some(local::Local::Do(Action::OpenApp(
+                "Turn Off The Lights".into()
+            )))
+        );
+    }
 
     #[test]
     fn content_is_not_translated() {

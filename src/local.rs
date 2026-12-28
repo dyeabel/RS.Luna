@@ -399,7 +399,11 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     let volume = |v| Some(Local::Do(Action::Volume(v)));
     let media = |k| Some(Local::Do(Action::Media(k)));
 
-    if any(&["ticho", "přestaň", "buď zticha", "mlč"]) || crate::wake::is_goodbye(text) {
+    // Anglické „stop“ jen jako celá věta, „stop the music“ je hudba.
+    if any(&["ticho", "přestaň", "buď zticha", "mlč"])
+        || normalize(text) == ["stop"]
+        || crate::wake::is_goodbye(text)
+    {
         return Some(Local::Silence);
     }
     if crate::undo::is_wanted(text) {

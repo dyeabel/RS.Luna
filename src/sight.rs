@@ -486,7 +486,16 @@ pub fn wanted(text: &str) -> Option<Source> {
         "udelej", "stahn", "smaz", "otevr", "nakresl", "namaluj", "posli", "uloz", "sjed", "posun",
         "zapn", "vipn", "nastav", "pripom", "kup", "prihlas", "zavr", "prepn",
     ];
-    if words.len() > 25 || guard::has(text, &acts) || crate::drawing::wanted(text).is_some() {
+    // „Hledej na stránce“ je klávesová zkratka, ne pohled.
+    let shortcut = matches!(
+        crate::local::window::find(text),
+        Some(crate::tools::Action::Shortcut(_))
+    );
+    if words.len() > 25
+        || shortcut
+        || guard::has(text, &acts)
+        || crate::drawing::wanted(text).is_some()
+    {
         return None;
     }
     if let Some(which) = which_monitor(&words) {

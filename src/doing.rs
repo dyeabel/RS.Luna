@@ -133,6 +133,8 @@ mod tests {
         ] {
             assert!(wanted(text, false) && wanted(text, true), "{text}");
         }
+        let english = crate::mixed::to_czech("what's happening on my computer");
+        assert!(wanted(&english.expect("anglicky"), false));
         assert!(wanted("co se tam děje", true));
         assert!(!wanted("co se tam děje", false));
         for text in [

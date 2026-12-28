@@ -1731,6 +1731,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn three_wrong_ones_are_right() {
+        let tools = audit_tools("tri-spatne");
+        for (said, wanted) in [
+            (
+                "close the YouTube tab",
+                Action::Tab(crate::tools::Tabs::Close(Some(crate::tools::Which::Named(
+                    "YouTube".into(),
+                )))),
+            ),
+            (
+                "close the tab",
+                Action::Tab(crate::tools::Tabs::Close(None)),
+            ),
+            (
+                "click on Přihlásit",
+                Action::Click(Target::Named("Přihlásit".into())),
+            ),
+        ] {
+            assert_eq!(local::find(said, &tools), Some(Local::Do(wanted)), "{said}");
+        }
+        let wanted = rules_say("klikni na třetí výsledek", &tools).await;
+        let said = rules_say("click on the third result", &tools).await;
+        assert_eq!(said, wanted);
+    }
+
+    /// Stejná akce jako česky znamená i stejnou otázku a stejnou přísnost.
+    #[tokio::test]
+    async fn dangerous_ones_still_ask() {
+        let tools = audit_tools("nebezpecne-anglicky");
+        for (english, czech) in [
+            ("delete history", "smaž historii"),
+            ("forget learned commands", "zapomeň naučené povely"),
+            ("put the invoice in the bin", "dej fakturu do koše"),
+            ("turn off bluetooth", "vypni bluetooth"),
+            ("restart the computer", "restartuj počítač"),
+        ] {
+            let wanted = rules_say(czech, &tools).await;
+            assert_ne!(wanted, "-", "{czech}");
+            let said = rules_say(english, &tools).await;
+            assert_eq!(said.replace("invoice", "fakturu"), wanted, "{english}");
+        }
+        for text in ["shut up", "shut it down"] {
+            let said = rules_say(text, &tools).await;
+            assert!(!said.contains("Power"), "{text}: {said}");
+        }
+    }
+
+    #[tokio::test]
     async fn postponing_works_in_english() {
         let tools = audit_tools("odklad-anglicky");
         for (english, czech) in [

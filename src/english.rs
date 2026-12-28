@@ -268,6 +268,20 @@ const VERBS: &[&str] = &[
     "revoke",
     "end",
     "clean",
+    "drag",
+    "cut",
+    "convert",
+    "google",
+    "go",
+    "reopen",
+    "focus",
+    "back",
+    "reduce",
+    "increase",
+    "change",
+    "minimise",
+    "snap",
+    "review",
 ];
 
 /// Je slovo anglický povel v základním tvaru?
@@ -356,15 +370,35 @@ pub fn is_risky(text: &str) -> bool {
     if crate::guard::acts_now(text) && (waits(text) || is_put_off_after_czech(text, &words)) {
         return true;
     }
+    // Tyhle celé věty říkají „don't“, „until“ nebo den, a přece platí hned.
+    let template = crate::mixed::templates::find(text);
+    if template.as_deref().is_some_and(|czech| {
+        [
+            "to si nepamatuj",
+            "neruš mě",
+            "soustředím se",
+            "najdi na webu",
+        ]
+        .iter()
+        .any(|wish| czech.starts_with(wish))
+    }) {
+        return false;
+    }
     let all = &words[..];
     let is = |i: usize, any: &[&str]| words.get(i).is_some_and(|w| any.contains(&w.as_str()));
     // „Next song“ je povel i bez slovesa.
+    // „Go“ a „back“ jsou povely jen na začátku, uvnitř bývají z názvu („Before You Go“).
+    let opening = words
+        .iter()
+        .position(|w| !["please", "luna", "luno", "hey"].contains(&w.as_str()));
     let ordered = |range: &[String]| {
-        range.iter().any(|w| VERBS.contains(&w.as_str()))
-            || range.windows(2).any(|w| {
-                ["next", "previous"].contains(&w[0].as_str())
-                    && ["song", "track"].contains(&w[1].as_str())
-            })
+        range.iter().enumerate().any(|(i, w)| {
+            VERBS.contains(&w.as_str())
+                && (!["go", "back"].contains(&w.as_str()) || Some(i) == opening)
+        }) || range.windows(2).any(|w| {
+            ["next", "previous"].contains(&w[0].as_str())
+                && ["song", "track"].contains(&w[1].as_str())
+        })
     };
     // „Remind me to buy milk and call mum“: za prvním slovesem je obsah, ne další povely.
     let first = words.iter().position(|w| VERBS.contains(&w.as_str()));
@@ -397,7 +431,7 @@ pub fn is_risky(text: &str) -> bool {
     // „Every day at seven mute the sound“ nic nedělá hned, zakládá rutinu.
     // Ani „create a project … by the end of March“ nic nedělá hned, je to termín.
     // Rutina, kterou české povely nezaloží („every month“), by zbyla na model, a ten ji udělá hned.
-    let records = crate::mixed::templates::find(text).is_some_and(|czech| {
+    let records = template.is_some_and(|czech| {
         czech.starts_with("založ projekt")
             || czech.starts_with("každ")
                 && matches!(
@@ -1313,7 +1347,12 @@ mod tests {
             assert!(VERBS.contains(&verb), "{verb}");
         }
         // Vzor začíná povelem, otázkou, nebo oznámením o sobě.
-        const OTHER: &[&str] = &["what", "what's", "how", "am", "when", "i", "overdue"];
+        #[rustfmt::skip]
+        const OTHER: &[&str] = &[
+            "what", "what's", "how", "am", "when", "i", "overdue", "whose", "louder", "quieter",
+            "full", "next", "previous", "brightness", "system", "don't", "dont", "do", "end",
+            "will", "good", "weekly", "new", "ask", "be", "talk", "my", "quiet", "that's", "right",
+        ];
         use crate::mixed::templates::{INNER, TEMPLATES};
         for (pattern, _) in TEMPLATES.iter().chain(INNER) {
             for first in pattern.split(' ').next().unwrap().split('|') {

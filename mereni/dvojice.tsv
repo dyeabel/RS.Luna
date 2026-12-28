@@ -79,3 +79,125 @@ vrať to zpátky	undo
 zruš poslední změnu	undo the last change	
 odlož připomínku koš na úterý v devět	postpone the reminder koš to Tuesday at nine	
 odlož rutinu počasí na zítra v deset	postpone the routine počasí to tomorrow at ten	
+kolik je hodin	what time is it	
+kolik je hodin	what's the time	
+kolik je hodin	tell me the time	
+kolikátého je	what's the date today	
+co je dnes za den	what day is it today	
+kdo má zítra svátek	whose name day is it tomorrow	
+zesil	louder	
+zesil	turn up the volume	
+zeslab	quieter	
+zeslab	lower the volume	
+nastav hlasitost na třicet	set the volume to thirty	model
+nastav hlasitost na třicet	set volume to 30 percent	model
+ztiš Spotify	turn Spotify down	
+zesil Chrome	turn up Chrome	
+přepni zvuk na sluchátka	switch the sound to headphones	
+zvuk do reproduktorů	play audio through the speakers	
+pusť hudbu	resume the music	
+předchozí skladba	go back a track	
+spusť Spotify	start up Spotify	
+zavři Word a ulož to	close Word and save it	
+otevři Word a Excel	open Word and Excel	
+zavři ho	close it	model
+přepni na Word	go to Word	
+minimalizuj okno	minimise the window	
+zavři okno	close the window	
+dej Word doleva a Excel doprava	put Word on the left and Excel on the right	
+ukaž plochu	show the desktop	
+minimalizuj všechno	minimize everything	
+celou obrazovku	full screen	
+jaké mám otevřené záložky	what tabs do I have open	
+přepni na další záložku	next tab	
+přepni na třetí záložku	go to the third tab	
+zavři záložku Seznam	close the Seznam tab	
+otevři novou záložku	open a new tab	
+vrať zavřenou záložku	reopen the closed tab	
+klikni na Přihlásit	click on Přihlásit	
+klikni pravým na Nový soubor	right click Nový soubor	
+napiš do vyhledávání levný stůl	type cheap desk into the search box	cheap desk=levný stůl
+přečti mi tuhle stránku	read me this page	
+vrať se o stránku zpátky	go back a page	model
+ulož to	save it	
+zkopíruj to	copy that	
+vlož to	paste it	
+označ všechno	select all	
+stiskni control shift S	press control shift S	
+ukaž čísla	show numbers	
+schovej čísla	hide the numbers	
+vyjmi to	cut it	
+hledej v okně	find in the window	
+hledej na stránce	find on the page	
+vrať to v okně	undo it in the window	
+přetáhni Obrázek na Koš	drag Obrázek to Koš	
+udělej snímek obrazovky	take a screenshot	
+vyfoť obrazovku	take a picture of the screen	
+jas na 40 procent	brightness to 40 percent	
+nastav jas na čtyřicet	set the brightness to forty	
+zesvětli obrazovku	brighten the screen	
+zvyš jas	turn up the brightness	
+ztmav obrazovku	dim the screen	
+sniž jas	lower the brightness	
+zapni bluetooth	switch bluetooth on	
+stav systému	system status	
+kolik mám místa na disku	how much disk space do I have	
+co mám otevřené	what's running	
+co mám za počítač	what computer do I have	
+co mám za počítač	what are my PC specs	
+zruš vypnutí	cancel the shutdown	
+přejmenuj fakturu na faktura březen	rename the invoice to invoice March	invoice March=faktura březen;invoice=fakturu
+přesuň fakturu do dokumentů	move the invoice to documents	invoice=fakturu
+přesuň soubor faktura do složky účty	move the file faktura to the účty folder	
+smaž soubor faktura	delete the file faktura	
+dej fakturu do koše	put the invoice in the bin	invoice=fakturu
+dej fakturu do koše	move the invoice to the trash	invoice=fakturu
+najdi na webu recept na vánočku	search the web for a vánočka recipe	a vánočka recipe=recept na vánočku
+najdi na webu recept na vánočku	google vánočka recipe	vánočka recipe=recept na vánočku
+zapamatuj si, že mám rád čaj	remember that I like tea	model
+co o mně víš	what do you know about me	
+to si nepamatuj	forget that	
+to si nepamatuj	don't remember that	
+co ses naučil	what have you learned	
+zapomeň povel jdeme pracovat	forget the command jdeme pracovat	
+zapomeň naučené povely	forget learned commands	
+to jsem nechtěl	I didn't mean that	
+zapomeň přeslech hrocha	forget the mishearing hrocha	
+převeď rutiny na úkoly	convert routines to tasks	
+hodinu se soustředím	focus for an hour	
+neruš mě do tří	do not disturb me until three	
+konec soustředění	end focus mode	
+jak dlouho se ještě soustředím	how much focus time is left	
+co mě dnes čeká	what's in store for me today	
+dobré ráno	good morning	
+jaké bude počasí	what's the weather like	
+jaké bude zítra počasí	what's the weather tomorrow	
+jaké bude zítra počasí	will it rain tomorrow	
+vypni ranní přehled	turn off the morning briefing	
+týdenní souhrn	weekly summary	
+co jsme včera řešili	what did we talk about yesterday	model
+kdy jsem naposledy otevřel Spotify	when did I last open Spotify	model
+kolik jsem utratil	how much have I spent	
+co šlo přes Clauda	what went through Claude	
+smaž historii	delete history	
+nová konverzace	new conversation	
+co smíš bez ptaní	what are you allowed to do without asking	model
+jaká máš povolení	what permissions do you have	
+zruš povolení	revoke permissions	
+už se mě zase ptej	ask me again	
+mluv stručně	be brief	
+buď vtipnější	be funnier	
+mluv normálně	talk normally	
+oslovuj mě šéfe	call me boss	boss=šéfe
+moje město je Brno	my city is Brno	
+neupozorňuj mě	stop notifying me	
+zapni anonymní režim	turn on incognito mode	
+konec anonymního režimu	end anonymous mode	
+ticho	quiet	
+ticho	stop	
+to je vše	that's all	
+zkontroluj se	check yourself	
+zálohuj paměť	back up your memory	
+vyhodnoť rozhovory	review our conversations	
+zeptej se Clauda	ask Claude	
+pošli to do Clauda	send it to Claude	

@@ -6555,9 +6555,16 @@ async fn sent_table_becomes_a_chart() {
         photos: vec![vec![0xFF, 0xD8]],
         ..Attached::default()
     };
-    s.phone(&line, Order::With("ukaž graf útraty".into(), photo));
+    s.phone(&line, Order::With("ukaž graf útraty".into(), photo.clone()));
     wait(7).await;
     assert!(shown_chart(&s).unwrap().title.contains("Útrata"));
+    // Otázka na graf z fotky patří fotce, ne grafu, který už je.
+    let talk = Talk::default();
+    let (events, _rest) = mpsc::unbounded_channel();
+    for text in ["můžeš mi z toho grafu říct, co roste", "udělej z toho koláč"] {
+        let done = figures::on_figure(&s.tools, text, &talk, Some(&photo), &events).await;
+        assert!(done.is_none(), "{text}");
+    }
     assert!(s.api.requests().is_empty());
     s.end().await;
 }

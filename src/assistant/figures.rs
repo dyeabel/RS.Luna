@@ -201,8 +201,10 @@ pub(super) async fn on_figure(
     events: &mpsc::UnboundedSender<Event>,
 ) -> Option<Vec<Event>> {
     // „Udělej z toho koláč“ bez přílohy je úprava, stejně jako jedna hodnota „do grafu“.
+    // Fotka tabulku nemá, „z toho grafu“ je u ní otázka na fotku.
+    let has_table = |a: &Attached| table_file(a).is_some() || Table::from_text(&a.text).is_some();
     let wish = chart::wanted(text)
-        .filter(|w| w.source != Source::Attached || attached.is_some())
+        .filter(|w| w.source != Source::Attached || attached.is_some_and(has_table))
         .filter(|w| {
             w.source != Source::Said
                 || said_values(text).len() != 1
@@ -219,7 +221,8 @@ pub(super) async fn on_figure(
         if misses_chart(tools, text) {
             return Some(say(NO_CHART));
         }
-        if !changes_chart(tools, text, talk) {
+        // S přílohou věta mluví o ní, poslední graf nechá být.
+        if attached.is_some() || !changes_chart(tools, text, talk) {
             return None;
         }
         let (tools, text, events) = (Arc::clone(tools), text.to_string(), events.clone());

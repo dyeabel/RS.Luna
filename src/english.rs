@@ -284,6 +284,21 @@ const VERBS: &[&str] = &[
     "review",
 ];
 
+/// Za „and“ bývají z názvu a z obsahu: „Google Chrome“, „go to the post office“.
+const LOOSE_VERBS: &[&str] = &[
+    "go", "back", "google", "review", "change", "cut", "focus", "reduce", "increase", "convert",
+    "reopen",
+];
+
+/// Začíná těmito slovy další povel? U [`LOOSE_VERBS`] jen celý pevný („go back a track“).
+pub fn starts_order(said: &[&str]) -> bool {
+    said.first().is_some_and(|first| {
+        is_verb(first)
+            && (!LOOSE_VERBS.contains(&words(first).concat().as_str())
+                || crate::mixed::templates::is_fixed_order(said))
+    })
+}
+
 /// Je slovo anglický povel v základním tvaru?
 pub fn is_verb(word: &str) -> bool {
     VERBS.contains(&words(word).concat().as_str())
@@ -418,8 +433,12 @@ pub fn is_risky(text: &str) -> bool {
         .skip(1)
         .any(|part| self::words(part).first().is_some_and(|w| w == "not"))
         || words.last().is_some_and(|w| w == "no");
-    let joined = (1..words.len())
-        .any(|i| is(i, &["and", "then"]) && ordered(&words[..i]) && is(i + 1, VERBS));
+    let follows = |from: usize| {
+        let rest: Vec<&str> = all[from..].iter().map(String::as_str).collect();
+        starts_order(&rest)
+    };
+    let joined =
+        (1..words.len()).any(|i| is(i, &["and", "then"]) && ordered(&words[..i]) && follows(i + 1));
     // Co má počkat, nesmí se stát hned: „in five minutes shut down the computer“.
     let first = words.iter().find(|w| VERBS.contains(&w.as_str()));
     let later = first.is_some_and(|w| LATER.contains(&w.as_str()));

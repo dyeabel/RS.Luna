@@ -646,10 +646,23 @@ impl Said<'_> {
     /// Stojí v obsahu od slova `from` další povel? „Smaž úkol a otevři Spotify.“
     fn orders_more(&self, content: &str) -> bool {
         let words: Vec<&str> = content.split_whitespace().collect();
-        words.windows(2).any(|w| {
-            ["and", "then"].contains(&w[0].to_lowercase().as_str()) && english::is_verb(w[1])
+        (1..words.len()).any(|i| {
+            ["and", "then"].contains(&words[i - 1].to_lowercase().as_str())
+                && english::starts_order(&words[i..])
         })
     }
+}
+
+/// Jsou slova celý povel, který nekončí volným obsahem? „Cut it“ ano, „cut the grass“ ne.
+pub(crate) fn is_fixed_order(words: &[&str]) -> bool {
+    let said = Said {
+        raw: words.to_vec(),
+        plain: english::plain(words),
+    };
+    TEMPLATES
+        .iter()
+        .filter(|(pattern, _)| !pattern.ends_with("{x}") && !pattern.ends_with("{y}"))
+        .any(|(pattern, czech)| apply(&said, 0, pattern, czech).is_some())
 }
 
 /// Obsah povelu o souboru jako český název: „the file faktura“ je „soubor faktura“.
@@ -739,13 +752,15 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
                 return None;
             }
             // „Open Spotify and close Word“ jsou dva povely, ne dvě aplikace.
-            "{y}"
-                if value
-                    .split_whitespace()
-                    .next()
-                    .is_some_and(|w| w.eq_ignore_ascii_case("then") || english::is_verb(w)) =>
-            {
-                return None;
+            "{y}" => {
+                let words: Vec<&str> = value.split_whitespace().collect();
+                let then = words
+                    .first()
+                    .is_some_and(|w| w.eq_ignore_ascii_case("then"));
+                if then || english::starts_order(&words) {
+                    return None;
+                }
+                value
             }
             // „File“ je druh, ne část jména, a „it“ ani „task“ soubor není.
             "{x}" if names_file => file_name(value)?,
@@ -939,6 +954,52 @@ mod tests {
                 !matches!(found, Some(local::Local::Do(Action::File(_)))),
                 "{text}: {found:?}"
             );
+        }
+    }
+
+    /// „Go“, „google“ a spol. za „and“ bývají z názvu a z obsahu, druhý povel to není.
+    #[test]
+    fn new_verbs_do_not_split_names_and_content() {
+        let tools = probe("slova-v-obsahu");
+        for title in [
+            "call the bank and go to the post office",
+            "call the bank and review the offer",
+            "call the bank and change the plan",
+            "call the bank and back up photos",
+            "call the bank and cut the grass",
+            "call the bank and focus on taxes",
+            "call the bank and google the address",
+            "call the bank and increase the limit",
+            "call the bank and reopen the ticket",
+            "call the bank and increase the limit",
+            "call the bank and reopen the ticket",
+        ] {
+            assert_eq!(
+                local::find(&format!("add a task {title}"), &tools),
+                Some(local::Local::Do(Action::AddTask(title.into()))),
+                "{title}"
+            );
+        }
+        assert_eq!(
+            find("open Spotify and Google Chrome").as_deref(),
+            Some("otevři Spotify a Google Chrome")
+        );
+        assert!(!english::is_risky("open Spotify and Google Chrome"));
+        // Celý pevný povel za „and“ povelem je.
+        for text in [
+            "add a task buy milk and go to the next tab",
+            "add a task buy milk and back up your memory",
+            "open Spotify and go back a track",
+            "open Spotify and focus for an hour",
+            "open Spotify and cut it",
+        ] {
+            assert_eq!(find(text), None, "{text}");
+        }
+        for text in [
+            "close Spotify and go back a track",
+            "close Spotify and cut it",
+        ] {
+            assert!(english::is_risky(text), "{text}");
         }
     }
 

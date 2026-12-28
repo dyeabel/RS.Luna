@@ -356,7 +356,14 @@ impl Assistant {
                         decide::learn_slip(&tools, &talk, &text, full);
                         let _ = events.send(Event::Understood(full.clone()));
                     }
+                    // Doplněná věta o grafu nebo diagramu patří jim dřív než pravidlům.
                     let ruled = match &meant {
+                        Some(full)
+                            if figures::takes(&tools, full, &talk)
+                                || figures::wants_diagram(&tools, full, &talk) =>
+                        {
+                            None
+                        }
                         Some(full) => decide::by_rules(full, &tools),
                         None => fallback,
                     };
@@ -396,7 +403,8 @@ impl Assistant {
                     brain.missed = untold;
                     brain.earlier = untold_earlier;
                     brain.meant = meant;
-                    brain.diagram = diagram;
+                    // O diagramu může rozhodnout až doplněná věta.
+                    brain.diagram = diagram || why == "diagram popíše Claude";
                     return brain.ask(&text, &events).await;
                 }
                 None => Event::Refused {

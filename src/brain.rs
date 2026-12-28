@@ -482,8 +482,14 @@ impl Brain {
         }
         if self.diagram {
             let shown = self.tools.figure.lock().unwrap();
+            let changes = |last: &Diagram| {
+                let said = [Some(text), meant.as_deref()];
+                said.into_iter()
+                    .flatten()
+                    .any(|said| crate::diagram::may_change(said, last, true))
+            };
             if let Some(Figure::Diagram(last)) = shown.as_ref().map(|s| &s.figure)
-                && crate::diagram::may_change(text, last, true)
+                && changes(last)
             {
                 note += &format!(
                     " Uprav dosavadní diagram (shape {}) a pošli ho celý:\n{}",

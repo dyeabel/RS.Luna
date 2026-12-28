@@ -7,6 +7,8 @@ use crate::{
     clock::Now,
     db::Db,
     matcher::normalize,
+    reply::Text,
+    say,
     shelf::{Shelf, new_id},
     tasks::{Hit, pick, today},
     undo::Change,
@@ -110,15 +112,20 @@ impl Habit {
         let best = self.best();
         let steps = match self.is_daily() {
             true => [
-                ("Rozjezd", 3),
-                ("Týden", 7),
-                ("Měsíc", 30),
-                ("Sto dní", 100),
+                (Text("Rozjezd", "Getting started"), 3),
+                (Text("Týden", "Week"), 7),
+                (Text("Měsíc", "Month"), 30),
+                (Text("Sto dní", "Hundred days"), 100),
             ],
-            false => [("Rozjezd", 2), ("Měsíc", 4), ("Čtvrtletí", 13), ("Rok", 52)],
+            false => [
+                (Text("Rozjezd", "Getting started"), 2),
+                (Text("Měsíc", "Month"), 4),
+                (Text("Čtvrtletí", "Quarter"), 13),
+                (Text("Rok", "Year"), 52),
+            ],
         };
         steps.map(|(name, needed)| Badge {
-            name,
+            name: name.now(),
             needed,
             earned: best >= needed,
         })
@@ -126,24 +133,30 @@ impl Habit {
 
     pub fn how_often(&self) -> String {
         match self.tydne {
-            7.. => "každý den".into(),
-            1 => "jednou týdně".into(),
-            n => format!("{n}× týdně"),
+            7.. => say!("každý den", "every day"),
+            1 => say!("jednou týdně", "once a week"),
+            n => say!("{n}× týdně", "{n} times a week"),
         }
     }
 
     pub fn streak_words(&self, today: i64) -> String {
         let n = self.streak(today);
         let (one, few, many) = match self.is_daily() {
-            true => ("den", "dny", "dní"),
-            false => ("týden", "týdny", "týdnů"),
+            true => (Text("den", "day"), Text("dny", "days"), Text("dní", "days")),
+            false => (
+                Text("týden", "week"),
+                Text("týdny", "weeks"),
+                Text("týdnů", "weeks"),
+            ),
         };
-        match n {
-            0 => "zatím bez řady".into(),
-            1 => format!("1 {one} v řadě"),
-            2..=4 => format!("{n} {few} v řadě"),
-            _ => format!("{n} {many} v řadě"),
+        let word = match n {
+            0 => return say!("zatím bez řady", "no streak yet"),
+            1 => one,
+            2..=4 => few,
+            _ => many,
         }
+        .now();
+        say!("{n} {word} v řadě", "{n} {word} in a row")
     }
 }
 
@@ -217,19 +230,35 @@ impl Habits {
             Ask::Mark(name) => self.with(name, |list, i| mark(&mut list[i], today(now))),
             Ask::List => Ok(self.spoken(now)),
             Ask::Remove(name) => self.with(name, |list, i| {
-                format!("Návyk „{}“ je smazaný.", list.remove(i).nazev)
+                let name = list.remove(i).nazev;
+                say!("Návyk „{name}“ je smazaný.", "Habit “{name}” is deleted.")
             }),
         }
     }
 
     fn add(&self, text: &str, now: Now) -> Result<String> {
         let (name, tydne) = often(text.trim_end_matches(['.', '!']));
-        ensure!(!name.is_empty(), "návyk nemá název");
-        ensure!(name.chars().count() <= 80, "název je příliš dlouhý");
+        ensure!(
+            !name.is_empty(),
+            say!("návyk nemá název", "the habit has no name")
+        );
+        ensure!(
+            name.chars().count() <= 80,
+            say!("název je příliš dlouhý", "the name is too long")
+        );
         self.0.change(|list| {
-            ensure!(list.len() < MAX, "návyků je už příliš mnoho");
+            ensure!(
+                list.len() < MAX,
+                say!(
+                    "návyků je už příliš mnoho",
+                    "there are too many habits already"
+                )
+            );
             if list.iter().any(|h| normalize(&h.nazev) == normalize(&name)) {
-                return Ok(format!("Návyk „{name}“ už máte."));
+                return Ok(say!(
+                    "Návyk „{name}“ už máte.",
+                    "You already have the habit “{name}”."
+                ));
             }
             let habit = Habit {
                 nazev: name,
@@ -237,7 +266,11 @@ impl Habits {
                 tydne,
                 dny: Vec::new(),
             };
-            let answer = format!("Nový návyk: {}, {}.", habit.nazev, habit.how_often());
+            let (name, often) = (&habit.nazev, habit.how_often());
+            let answer = say!(
+                "Nový návyk: {name}, {often}.",
+                "New habit: {name}, {often}."
+            );
             list.push(habit);
             Ok(answer)
         })
@@ -252,10 +285,14 @@ impl Habits {
             let names: Vec<String> = list.iter().map(|h| h.nazev.clone()).collect();
             Ok(match pick(name, &names) {
                 Hit::One(i) => work(list, i),
-                Hit::None => format!("Návyk „{name}“ nemám."),
+                Hit::None => say!("Návyk „{name}“ nemám.", "I don't have the habit “{name}”."),
                 Hit::Many(which) => {
                     let names: Vec<_> = which.iter().map(|i| names[*i].as_str()).collect();
-                    format!("Je jich víc, řekněte který: {}.", names.join("; "))
+                    let names = names.join("; ");
+                    say!(
+                        "Je jich víc, řekněte který: {names}.",
+                        "There are more of them, say which one: {names}."
+                    )
                 }
             })
         })
@@ -265,7 +302,10 @@ impl Habits {
     pub fn toggle(&self, id: i64, day: i64) -> Result<()> {
         self.0.change(|list| {
             let Some(habit) = list.iter_mut().find(|h| h.od == id) else {
-                bail!("návyk už v seznamu není");
+                bail!(say!(
+                    "návyk už v seznamu není",
+                    "the habit is no longer on the list"
+                ));
             };
             match habit.dny.binary_search(&day) {
                 Ok(at) => {
@@ -298,8 +338,10 @@ impl Habits {
     pub fn spoken(&self, now: Now) -> String {
         let all = self.all();
         if all.is_empty() {
-            return "Žádné návyky nesledujete. Řekněte třeba „přidej návyk cvičit třikrát týdně“."
-                .into();
+            return say!(
+                "Žádné návyky nesledujete. Řekněte třeba „přidej návyk cvičit třikrát týdně“.",
+                "You are not tracking any habits. Say for example “add habit exercise three times a week”."
+            );
         }
         let day = today(now);
         let lines: Vec<String> = all
@@ -308,26 +350,48 @@ impl Habits {
             .collect();
         let waiting = self.waiting(now);
         let rest = match waiting.is_empty() {
-            true => " Dnes máte splněno všechno.".to_string(),
-            false => format!(" Dnes ještě zbývá: {}.", waiting.join(", ")),
+            true => say!(
+                " Dnes máte splněno všechno.",
+                " You have done everything today."
+            ),
+            false => {
+                let waiting = waiting.join(", ");
+                say!(
+                    " Dnes ještě zbývá: {waiting}.",
+                    " Still to do today: {waiting}."
+                )
+            }
         };
-        format!("Návyky: {}.{rest}", lines.join("; "))
+        let lines = lines.join("; ");
+        say!("Návyky: {lines}.{rest}", "Habits: {lines}.{rest}")
     }
 }
 
 fn mark(habit: &mut Habit, day: i64) -> String {
     let Err(at) = habit.dny.binary_search(&day) else {
-        return format!("{} už dnes máte splněno.", habit.nazev);
+        let name = &habit.nazev;
+        return say!(
+            "{name} už dnes máte splněno.",
+            "You have already done {name} today."
+        );
     };
     let had = habit.best();
     habit.dny.insert(at, day);
-    let mut answer = format!("Splněno: {}, {}.", habit.nazev, habit.streak_words(day));
+    let (name, streak) = (&habit.nazev, habit.streak_words(day));
+    let mut answer = say!("Splněno: {name}, {streak}.", "Done: {name}, {streak}.");
     // Nový odznak stojí za pochvalu, ale jen jednou.
     if let Some(badge) = habit.badges().iter().rfind(|b| b.earned && had < b.needed) {
-        answer += &format!(" Získáváte odznak {}, gratuluji!", badge.name);
+        let badge = badge.name;
+        answer += &say!(
+            " Získáváte odznak {badge}, gratuluji!",
+            " You earned the badge {badge}, congratulations!"
+        );
     } else if !habit.is_daily() && !habit.week_met(monday(day)) {
         let left = usize::from(habit.tydne) - habit.in_week(day);
-        answer += &format!(" Tento týden ještě {left}×.");
+        answer += &say!(
+            " Tento týden ještě {left}×.",
+            " This week {left} more to go."
+        );
     }
     answer
 }

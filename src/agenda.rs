@@ -12,6 +12,8 @@ use crate::{
     db::Db,
     ics::{Event, Freq, Rule},
     matcher::{normalize, word_similarity},
+    reply::Text,
+    say,
     undo::Change,
     when::{self, Details, Found, Repeat},
 };
@@ -104,37 +106,39 @@ impl Slot {
 /// „od devíti“ → „v 9“, jinak s druhým pádem určování času neumí.
 fn hour_word(word: &str) -> &str {
     let plain = normalize(word).concat();
-    let forms = [
-        ("jedne", "13"),
-        ("dvou", "2"),
-        ("tri", "3"),
-        ("ctir", "4"),
-        ("peti", "5"),
-        ("sesti", "6"),
-        ("sedmi", "7"),
-        ("osmi", "8"),
-        ("deviti", "9"),
-        ("desiti", "10"),
-        ("deseti", "10"),
-        ("jedenacti", "11"),
-        ("dvanacti", "12"),
-        ("trinacti", "13"),
-        ("ctrnacti", "14"),
-        ("patnacti", "15"),
-        ("sestnacti", "16"),
-        ("sedmnacti", "17"),
-        ("osmnacti", "18"),
-        ("devatenacti", "19"),
-        ("dvaceti", "20"),
-        ("stredi", "středu"),
-        ("ctvrtka", "čtvrtek"),
-        ("patku", "pátek"),
-        ("soboti", "sobotu"),
-        ("zitrka", "zítra"),
-    ];
-    let found = forms.iter().find(|(form, _)| *form == plain);
+    let found = FORMS.iter().find(|(form, _)| *form == plain);
     found.map_or(word, |(_, digits)| digits)
 }
+
+// jen česky: tvary, které čte [`crate::when`]
+const FORMS: &[(&str, &str)] = &[
+    ("jedne", "13"),
+    ("dvou", "2"),
+    ("tri", "3"),
+    ("ctir", "4"),
+    ("peti", "5"),
+    ("sesti", "6"),
+    ("sedmi", "7"),
+    ("osmi", "8"),
+    ("deviti", "9"),
+    ("desiti", "10"),
+    ("deseti", "10"),
+    ("jedenacti", "11"),
+    ("dvanacti", "12"),
+    ("trinacti", "13"),
+    ("ctrnacti", "14"),
+    ("patnacti", "15"),
+    ("sestnacti", "16"),
+    ("sedmnacti", "17"),
+    ("osmnacti", "18"),
+    ("devatenacti", "19"),
+    ("dvaceti", "20"),
+    ("stredi", "středu"),
+    ("ctvrtka", "čtvrtek"),
+    ("patku", "pátek"),
+    ("soboti", "sobotu"),
+    ("zitrka", "zítra"),
+];
 
 /// Den, hodina, délka a opakování události. Vrátí i slova, která k času nepatří.
 pub fn timing(text: &str, now: Now) -> (Timing, Vec<String>) {
@@ -299,7 +303,7 @@ impl Item {
     pub fn hours(&self) -> String {
         let time = |at| Now::from_stamp(at).time();
         match (self.all_day, self.until()) {
-            (true, until) => until.unwrap_or("celý den".into()),
+            (true, until) => until.unwrap_or_else(|| say!("celý den", "all day")),
             (false, Some(until)) => format!("{}, {until}", time(self.start)),
             (false, None) => format!("{}–{}", time(self.start), time(self.end)),
         }
@@ -308,7 +312,10 @@ impl Item {
     /// Poslední den události, která trvá déle než den. Noční směna mezi ně nepatří.
     fn until(&self) -> Option<String> {
         let last = Now::from_stamp(self.end - 1);
-        (self.end - self.start > DAY).then(|| format!("do {}", last.day_and_month()))
+        (self.end - self.start > DAY).then(|| {
+            let date = last.day_and_month();
+            say!("do {date}", "until {date}")
+        })
     }
 
     pub fn day(&self) -> i64 {
@@ -325,14 +332,14 @@ impl Item {
         let until = until.as_ref().map_or(String::new(), |u| format!(" {u}"));
         match self.all_day {
             true if !until.is_empty() => format!("{title}{place}{until}"),
-            true => format!("celý den {title}{place}"),
+            true => say!("celý den {title}{place}", "all day {title}{place}"),
             false => format!("{} {title}{place}{until}", hour(self.start)),
         }
     }
 
     pub fn title(&self) -> &str {
         match self.name.trim() {
-            "" => "událost bez názvu",
+            "" => Text("událost bez názvu", "untitled event").now(),
             name => name,
         }
     }
@@ -345,13 +352,20 @@ fn hour(at: i64) -> String {
         2..=4 | 12..=14 | 20..=23 => "ve",
         _ => "v",
     };
-    format!("{lead} {}", t.time())
+    let time = t.time();
+    say!("{lead} {time}", "at {time}")
 }
 
 /// „zítra“, „v pátek 1. ledna“
 pub fn day_words(day: i64, now: Now) -> String {
-    let said = when::describe(day * DAY, Repeat::Jednou, now);
-    said.trim_end_matches(" v 0:00").to_string()
+    date_words(day, Repeat::Jednou, now)
+}
+
+/// Den z [`when::describe`] bez půlnoci.
+fn date_words(day: i64, repeat: Repeat, now: Now) -> String {
+    let said = when::describe(day * DAY, repeat, now);
+    let midnight = Text(" v 0:00", " at 0:00").now();
+    said.trim_end_matches(midnight).to_string()
 }
 
 pub struct Agenda {
@@ -459,9 +473,22 @@ impl Agenda {
         }
         if all.is_empty() {
             return match (from == to, to - from) {
-                (true, _) => format!("{} v kalendáři nic nemáte.", capital(&day_words(from, now))),
-                (_, 6..) => "V nejbližších dnech v kalendáři nic nemáte.".into(),
-                _ => "V té době v kalendáři nic nemáte.".into(),
+                (true, _) => {
+                    let day = day_words(from, now);
+                    let first = capital(&day);
+                    say!(
+                        "{first} v kalendáři nic nemáte.",
+                        "You have nothing in the calendar {day}."
+                    )
+                }
+                (_, 6..) => say!(
+                    "V nejbližších dnech v kalendáři nic nemáte.",
+                    "You have nothing in the calendar in the coming days."
+                ),
+                _ => say!(
+                    "V té době v kalendáři nic nemáte.",
+                    "You have nothing in the calendar at that time."
+                ),
             };
         }
         let more = all.len().saturating_sub(12);
@@ -484,7 +511,7 @@ impl Agenda {
         }
         let more = match more {
             0 => String::new(),
-            n => format!(" A ještě další: {n}."),
+            n => say!(" A ještě další: {n}.", " And {n} more."),
         };
         format!("{}.{more}", out.join(". "))
     }
@@ -515,7 +542,13 @@ impl Agenda {
         let whole: Vec<&str> = all.iter().filter(|i| i.all_day).map(Item::title).collect();
         let note = match whole.is_empty() {
             true => String::new(),
-            false => format!(" Celý den ale máte zapsáno: {}.", whole.join(", ")),
+            false => {
+                let whole = whole.join(", ");
+                say!(
+                    " Celý den ale máte zapsáno: {whole}.",
+                    " You also have all day: {whole}."
+                )
+            }
         };
         if let Some(clock) = clock {
             let (from, to) = (day * DAY + clock, day * DAY + clock + HOUR);
@@ -525,12 +558,22 @@ impl Agenda {
                 .map(|i| i.spoken())
                 .collect();
             return match hit.is_empty() {
-                true => format!("Ano, {words} {} máte volno.{note}", hour(from)),
-                false => format!("Ne, {words} máte {}.", hit.join("; ")),
+                true => {
+                    let at = hour(from);
+                    say!(
+                        "Ano, {words} {at} máte volno.{note}",
+                        "Yes, you are free {words} {at}.{note}"
+                    )
+                }
+                false => {
+                    let hit = hit.join("; ");
+                    say!("Ne, {words} máte {hit}.", "No, {words} you have {hit}.")
+                }
             };
         }
         if busy.is_empty() {
-            return format!("{} máte volno.{note}", capital(&words));
+            let first = capital(&words);
+            return say!("{first} máte volno.{note}", "You are free {words}.{note}");
         }
         let (mut from, end) = (day * DAY + WORK.0, day * DAY + WORK.1);
         from = from.max(now.stamp());
@@ -545,19 +588,25 @@ impl Agenda {
             gaps.push((from, end));
         }
         if gaps.is_empty() {
-            return format!("{} mezi osmou a šestou volno nemáte.", capital(&words));
+            let first = capital(&words);
+            return say!(
+                "{first} mezi osmou a šestou volno nemáte.",
+                "You have no free time {words} between eight and six."
+            );
         }
         let gaps: Vec<String> = gaps
             .iter()
             .map(|(a, b)| {
-                format!(
-                    "od {} do {}",
-                    Now::from_stamp(*a).time(),
-                    Now::from_stamp(*b).time()
-                )
+                let (a, b) = (Now::from_stamp(*a).time(), Now::from_stamp(*b).time());
+                say!("od {a} do {b}", "from {a} to {b}")
             })
             .collect();
-        format!("{} máte volno {}.{note}", capital(&words), gaps.join(" a "))
+        let gaps = gaps.join(Text(" a ", " and ").now());
+        let first = capital(&words);
+        say!(
+            "{first} máte volno {gaps}.{note}",
+            "You are free {words} {gaps}.{note}"
+        )
     }
 
     pub fn ask(&self, ask: &Ask, now: Now) -> Result<String> {
@@ -566,20 +615,26 @@ impl Agenda {
             Ask::Remove(query, day) => self.remove(query, *day, now),
             Ask::Move(query, slot) => self.shift(query, None, slot, now),
             Ask::Shift(query, by, day) => self.delay(query, *day, *by, now),
-            Ask::Export => bail!("soubor ukládá počítač"),
+            Ask::Export => bail!(say!(
+                "soubor ukládá počítač",
+                "the file is saved by the computer"
+            )),
         }
     }
 
     fn add(&self, event: &Event, now: Now) -> Result<String> {
         let mut event = event.clone();
         event.nazev = event.nazev.split_whitespace().collect::<Vec<_>>().join(" ");
-        ensure!(!event.nazev.is_empty(), "chybí název události");
-        ensure!(
-            event.nazev.chars().count() <= LONGEST,
-            "příliš dlouhé, nejvýš {LONGEST} znaků"
-        );
+        ensure!(!event.nazev.is_empty(), NO_NAME.now());
+        ensure!(event.nazev.chars().count() <= LONGEST, too_long());
         let mut own = self.own.lock().unwrap();
-        ensure!(own.len() < MOST, "událostí je už příliš mnoho");
+        ensure!(
+            own.len() < MOST,
+            say!(
+                "událostí je už příliš mnoho",
+                "there are too many events already"
+            )
+        );
         // Stálé označení: když uživatel soubor nahraje do Protonu znovu, událost se přepíše.
         let mut number = now.stamp();
         while own.iter().any(|e| e.uid == format!("{number}@luna")) {
@@ -592,7 +647,11 @@ impl Agenda {
         self.db.save(TABLE, &next)?;
         *own = next;
         drop(own);
-        let mut said = format!("V kalendáři {}: {}.", time_words(&event, now), event.nazev);
+        let (when, name) = (time_words(&event, now), &event.nazev);
+        let mut said = say!(
+            "V kalendáři {when}: {name}.",
+            "In the calendar {when}: {name}."
+        );
         said += &self.clash(&event, now);
         Ok(said)
     }
@@ -621,16 +680,21 @@ impl Agenda {
         let mut names: Vec<&str> = found.iter().map(Item::title).collect();
         names.dedup();
         names.truncate(3);
-        let names = names.join(" a ");
+        let names = names.join(Text(" a ", " and ").now());
         let day = at.div_euclid(DAY);
         if event.opakovat.is_some() {
             let more = match hits.count() {
                 0 => String::new(),
-                n => format!(" Do dvou měsíců se to stane ještě {n}krát."),
+                n => say!(
+                    " Do dvou měsíců se to stane ještě {n}krát.",
+                    " Within two months it happens {n} more times."
+                ),
             };
-            return format!(
-                " {} ale v tu dobu máte {names}.{more}",
-                capital(&day_words(day, now))
+            let words = day_words(day, now);
+            let first = capital(&words);
+            return say!(
+                " {first} ale v tu dobu máte {names}.{more}",
+                " But {words} you have {names} at that time.{more}"
             );
         }
         // Volno nejblíž chtěné hodině, ne dřív než teď.
@@ -639,8 +703,14 @@ impl Agenda {
         let free = starts
             .filter(|s| open.contains(s) && others(*s, *s + length).is_empty())
             .min_by_key(|s| (s - at).abs());
-        let free = free.map_or(String::new(), |s| format!(" Volno na to máte {}.", hour(s)));
-        format!(" Ve stejnou dobu ale máte {names}.{free}")
+        let free = free.map_or(String::new(), |s| {
+            let at = hour(s);
+            say!(" Volno na to máte {at}.", " You are free for it {at}.")
+        });
+        say!(
+            " Ve stejnou dobu ale máte {names}.{free}",
+            " But you have {names} at the same time.{free}"
+        )
     }
 
     /// Vlastní událost podle slov z názvu, případně jen mezi událostmi jednoho dne.
@@ -658,25 +728,37 @@ impl Agenda {
         let item = match mine[..] {
             [one] => one.clone(),
             [] if !hits.is_empty() => {
-                bail!(
-                    "„{}“ je v kalendáři Protonu, změníte ji prosím tam",
-                    hits[0].title()
-                )
+                let title = hits[0].title();
+                bail!(say!(
+                    "„{title}“ je v kalendáři Protonu, změníte ji prosím tam",
+                    "“{title}” is in the Proton calendar, please change it there"
+                ))
             }
-            [] => bail!("událost „{query}“ v kalendáři nevidím"),
+            [] => bail!(say!(
+                "událost „{query}“ v kalendáři nevidím",
+                "I don't see the event “{query}” in the calendar"
+            )),
             _ => {
                 let names: Vec<String> = mine
                     .iter()
                     .take(4)
                     .map(|i| format!("{} {}", i.title(), day_words(i.day(), now)))
                     .collect();
-                bail!("je jich víc, řekněte kterou: {}", names.join("; "))
+                let names = names.join("; ");
+                bail!(say!(
+                    "je jich víc, řekněte kterou: {names}",
+                    "there are more of them, say which one: {names}"
+                ))
             }
         };
         let own = self.own.lock().unwrap();
         let at = own.iter().position(|e| e.uid == item.uid);
-        at.map(|at| (at, item))
-            .ok_or_else(|| anyhow::anyhow!("událost mezitím zmizela"))
+        at.map(|at| (at, item)).ok_or_else(|| {
+            anyhow::anyhow!(say!(
+                "událost mezitím zmizela",
+                "the event disappeared in the meantime"
+            ))
+        })
     }
 
     fn remove(&self, query: &str, day: Option<i64>, now: Now) -> Result<String> {
@@ -689,17 +771,30 @@ impl Agenda {
             Some(day) if repeats => {
                 let hit = event.between(day * DAY, (day + 1) * DAY);
                 let Some((start, _)) = hit.first() else {
-                    bail!("„{}“ {} není", item.title(), day_words(day, now));
+                    let (title, words) = (item.title(), day_words(day, now));
+                    bail!(say!(
+                        "„{title}“ {words} není",
+                        "“{title}” is not on the calendar {words}"
+                    ));
                 };
                 event.krome.push(*start);
-                format!("Jen {} je zrušeno: {}.", day_words(day, now), item.title())
+                let (words, title) = (day_words(day, now), item.title());
+                say!(
+                    "Jen {words} je zrušeno: {title}.",
+                    "Cancelled only {words}: {title}."
+                )
             }
             _ => {
                 let gone = next.remove(at);
                 match repeats {
-                    true => format!("Z kalendáře jsem smazala celou řadu: {}.", gone.nazev),
-                    false => format!(
+                    true => say!(
+                        "Z kalendáře jsem smazala celou řadu: {}.",
+                        "I deleted the whole series from the calendar: {}.",
+                        gone.nazev
+                    ),
+                    false => say!(
                         "Z kalendáře jsem smazala {}: {}.",
+                        "I deleted from the calendar {}: {}.",
                         time_words(&gone, now),
                         gone.nazev
                     ),
@@ -715,20 +810,29 @@ impl Agenda {
     pub fn fill(&self, form: &Form, now: Now) -> Result<String> {
         const YEARS: i64 = 20 * 366 * DAY;
         let name = form.nazev.split_whitespace().collect::<Vec<_>>().join(" ");
-        ensure!(!name.is_empty(), "chybí název události");
+        ensure!(!name.is_empty(), NO_NAME.now());
         let long = |s: &str| s.chars().count() > LONGEST;
+        ensure!(!long(&name) && !long(&form.misto), too_long());
         ensure!(
-            !long(&name) && !long(&form.misto),
-            "příliš dlouhé, nejvýš {LONGEST} znaků"
+            form.konec > form.zacatek,
+            say!(
+                "konec musí být po začátku",
+                "the end must be after the start"
+            )
         );
-        ensure!(form.konec > form.zacatek, "konec musí být po začátku");
         ensure!(
             (form.zacatek - now.stamp()).abs() < YEARS && form.konec - form.zacatek <= 366 * DAY,
-            "takové datum do kalendáře nejde"
+            say!(
+                "takové datum do kalendáře nejde",
+                "such a date cannot go into the calendar"
+            )
         );
         ensure!(
             !form.cely_den || form.zacatek % DAY == 0 && form.konec % DAY == 0,
-            "celodenní událost nemá mít hodiny"
+            say!(
+                "celodenní událost nemá mít hodiny",
+                "an all-day event has no hours"
+            )
         );
         let Some(uid) = &form.uid else {
             let event = Event {
@@ -751,7 +855,10 @@ impl Agenda {
             ensure!(
                 form.cely_den == event.cely_den
                     && form.bylo.map(|b| b.div_euclid(DAY)) == Some(form.zacatek.div_euclid(DAY)),
-                "u opakované události jde změnit název, místo a hodiny"
+                say!(
+                    "u opakované události jde změnit název, místo a hodiny",
+                    "a repeating event lets you change the name, place and hours"
+                )
             );
             event.krome.iter_mut().for_each(|start| *start += moved);
         }
@@ -765,7 +872,8 @@ impl Agenda {
         self.db.save(TABLE, &next)?;
         *own = next;
         drop(own);
-        let said = format!("Změněno, {}: {}.", time_words(&event, now), event.nazev);
+        let (when, name) = (time_words(&event, now), &event.nazev);
+        let said = say!("Změněno, {when}: {name}.", "Changed, {when}: {name}.");
         Ok(said + &self.clash(&event, now))
     }
 
@@ -777,10 +885,16 @@ impl Agenda {
         let name = event.nazev.clone();
         let said = if event.opakovat.is_some() && !whole {
             event.krome.push(start);
-            format!("Zrušeno jen v tenhle den: {name}.")
+            say!(
+                "Zrušeno jen v tenhle den: {name}.",
+                "Cancelled only on this day: {name}."
+            )
         } else {
             next.retain(|e| e.uid != uid);
-            format!("Z kalendáře jsem smazala: {name}.")
+            say!(
+                "Z kalendáře jsem smazala: {name}.",
+                "I deleted from the calendar: {name}."
+            )
         };
         self.db.save(TABLE, &next)?;
         *own = next;
@@ -790,7 +904,13 @@ impl Agenda {
     pub fn remove_id(&self, uid: &str) -> Result<()> {
         let mut own = self.own.lock().unwrap();
         let next: Vec<Event> = own.iter().filter(|e| e.uid != uid).cloned().collect();
-        ensure!(next.len() < own.len(), "událost už v kalendáři není");
+        ensure!(
+            next.len() < own.len(),
+            say!(
+                "událost už v kalendáři není",
+                "the event is no longer in the calendar"
+            )
+        );
         self.db.save(TABLE, &next)?;
         *own = next;
         Ok(())
@@ -803,8 +923,11 @@ impl Agenda {
         let event = &mut next[at];
         ensure!(
             event.opakovat.is_none(),
-            "„{}“ se opakuje, zrušte ji prosím a zapište znovu",
-            item.title()
+            say!(
+                "„{}“ se opakuje, zrušte ji prosím a zapište znovu",
+                "“{}” repeats, please cancel it and add it again",
+                item.title()
+            )
         );
         let length = event.konec - event.zacatek;
         // „Přesuň to na pátek“ hodinu nemění.
@@ -820,7 +943,8 @@ impl Agenda {
             length
         };
         event.konec = event.zacatek + slot.length.unwrap_or(default);
-        let said = format!("Přesunuto, {}: {}.", time_words(event, now), event.nazev);
+        let (when, name) = (time_words(event, now), &event.nazev);
+        let said = say!("Přesunuto, {when}: {name}.", "Moved, {when}: {name}.");
         let event = event.clone();
         self.db.save(TABLE, &next)?;
         *own = next;
@@ -833,8 +957,11 @@ impl Agenda {
         let event = self.own.lock().unwrap()[at].clone();
         ensure!(
             !event.cely_den || by % DAY == 0,
-            "„{}“ je na celý den, o hodiny ji posunout nejde",
-            event.nazev
+            say!(
+                "„{}“ je na celý den, o hodiny ji posunout nejde",
+                "“{}” is all day, it cannot be moved by hours",
+                event.nazev
+            )
         );
         let start = event.zacatek + by;
         let slot = Slot {
@@ -908,15 +1035,19 @@ fn shown<'a>(all: &'a mut [Event], uid: &str, start: Option<i64>) -> Result<&'a 
     let event = event.filter(|e| {
         start.is_none_or(|at| e.between(at, at + 1).iter().any(|(from, _)| *from == at))
     });
-    event.context("událost se mezitím změnila")
+    let changed = Text(
+        "událost se mezitím změnila",
+        "the event changed in the meantime",
+    );
+    event.context(changed.now())
 }
 
 fn warning(item: &Item, minutes: i64) -> String {
     let when = match minutes {
-        ..=0 => "Teď začíná".to_string(),
-        1 => "Za minutu začíná".into(),
-        n @ 2..=4 => format!("Za {n} minuty začíná"),
-        n => format!("Za {n} minut začíná"),
+        ..=0 => say!("Teď začíná", "Starting now:"),
+        1 => say!("Za minutu začíná", "Starting in a minute:"),
+        n @ 2..=4 => say!("Za {n} minuty začíná", "Starting in {n} minutes:"),
+        n => say!("Za {n} minut začíná", "Starting in {n} minutes:"),
     };
     let place = match item.place.trim() {
         "" => String::new(),
@@ -958,23 +1089,29 @@ fn time_words(event: &Event, now: Now) -> String {
         let last = (event.konec - 1).div_euclid(DAY);
         if event.cely_den && last > day {
             let date = |day: i64| Now::from_stamp(day * DAY).day_and_month();
-            return format!("od {} do {}", date(day), date(last));
+            return say!("od {} do {}", "from {} to {}", date(day), date(last));
         }
         return at(day_words(day, now));
     };
-    let weekly = |repeat| {
-        let said = when::describe(day * DAY, repeat, now);
-        said.trim_end_matches(" v 0:00").to_string()
-    };
+    let weekly = |repeat| date_words(day, repeat, now);
     let date = Now::from_stamp(event.zacatek);
     at(match rule.jak {
-        Freq::Denne => "každý den".into(),
+        Freq::Denne => say!("každý den", "every day"),
         Freq::Tydne => weekly(Repeat::on_days(
             rule.dny.iter().fold(0, |days, (_, d)| days | 1 << d),
         )),
-        Freq::Mesicne => format!("každý měsíc {}.", date.day),
-        Freq::Rocne => format!("každý rok {}", date.day_and_month()),
+        Freq::Mesicne => say!("každý měsíc {}.", "every month on day {}", date.day),
+        Freq::Rocne => say!("každý rok {}", "every year on {}", date.day_and_month()),
     })
+}
+
+const NO_NAME: Text = Text("chybí název události", "the event has no name");
+
+fn too_long() -> String {
+    say!(
+        "příliš dlouhé, nejvýš {LONGEST} znaků",
+        "too long, at most {LONGEST} characters"
+    )
 }
 
 pub fn capital(text: &str) -> String {

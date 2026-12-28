@@ -7,6 +7,7 @@ use crate::{
     clock::{DAY, Now},
     db::Db,
     matcher::normalize,
+    say,
     shelf::{Shelf, new_id},
     tasks::{Filter, Hit, Task, Tasks, pick, read, today},
     tracking::{Range, Tracking, spoken_length},
@@ -59,33 +60,38 @@ impl Board {
     pub fn deadline(&self, now: Now) -> Option<String> {
         let left = self.project.termin? - today(now);
         Some(match left {
-            ..0 => "po termínu".into(),
-            0 => "termín je dnes".into(),
-            1 => "zbývá 1 den".into(),
-            2..=4 => format!("zbývají {left} dny"),
-            _ => format!("zbývá {left} dní"),
+            ..0 => say!("po termínu", "past the deadline"),
+            0 => say!("termín je dnes", "due today"),
+            1 => say!("zbývá 1 den", "1 day left"),
+            2..=4 => say!("zbývají {left} dny", "{left} days left"),
+            _ => say!("zbývá {left} dní", "{left} days left"),
         })
     }
 
     fn spoken(&self, now: Now) -> String {
-        let mut out = format!("Projekt {}", self.project.nazev);
+        let name = &self.project.nazev;
+        let mut out = say!("Projekt {name}", "Project {name}");
         out += &match self.part() {
-            None => ": zatím bez úkolů".into(),
-            Some(part) => format!(
-                ": hotovo {} z {} úkolů, {} procent",
-                self.done,
-                self.done + self.open.len(),
-                (part * 100.0).round()
-            ),
+            None => say!(": zatím bez úkolů", ": no tasks yet"),
+            Some(part) => {
+                let (done, all) = (self.done, self.done + self.open.len());
+                let percent = (part * 100.0).round();
+                say!(
+                    ": hotovo {done} z {all} úkolů, {percent} procent",
+                    ": {done} of {all} tasks done, {percent} percent"
+                )
+            }
         };
         if let Some(deadline) = self.deadline(now) {
             out += &format!(", {deadline}");
         }
         if self.total > 0 {
-            out += &format!(", odpracováno {}", spoken_length(self.total));
+            let time = spoken_length(self.total);
+            out += &say!(", odpracováno {time}", ", {time} worked");
         }
         if let Some(next) = self.open.first() {
-            out += &format!(". Další na řadě: {}", next.title());
+            let next = next.title();
+            out += &say!(". Další na řadě: {next}", ". Next up: {next}");
         }
         out + "."
     }
@@ -137,7 +143,11 @@ impl Projects {
                 Ok(at) => {
                     let gone = self.all().swap_remove(at);
                     self.remove(gone.od)?;
-                    Ok(format!("Projekt {} je smazaný.", gone.nazev))
+                    let name = gone.nazev;
+                    Ok(say!(
+                        "Projekt {name} je smazaný.",
+                        "Project {name} is deleted."
+                    ))
                 }
                 Err(answer) => Ok(answer),
             },
@@ -150,9 +160,16 @@ impl Projects {
             Ok(match project {
                 Some(p) => {
                     p.hotovo = Some(now.stamp());
-                    format!("Projekt {} je dokončený. Dobrá práce.", p.nazev)
+                    let name = &p.nazev;
+                    say!(
+                        "Projekt {name} je dokončený. Dobrá práce.",
+                        "Project {name} is finished. Good work."
+                    )
                 }
-                None => "Ten projekt už v seznamu není.".into(),
+                None => say!(
+                    "Ten projekt už v seznamu není.",
+                    "That project is no longer on the list."
+                ),
             })
         })
     }
@@ -168,25 +185,48 @@ impl Projects {
         let names: Vec<String> = self.all().into_iter().map(|p| p.nazev).collect();
         match pick(name, &names) {
             Hit::One(at) => Ok(at),
-            Hit::None => Err(format!("Projekt „{name}“ nemám.")),
+            Hit::None => Err(say!(
+                "Projekt „{name}“ nemám.",
+                "I don't have the project “{name}”."
+            )),
             Hit::Many(which) => {
                 let names: Vec<_> = which.iter().map(|i| names[*i].as_str()).collect();
-                Err(format!("Je jich víc, řekněte který: {}.", names.join("; ")))
+                let names = names.join("; ");
+                Err(say!(
+                    "Je jich víc, řekněte který: {names}.",
+                    "There are more of them, say which one: {names}."
+                ))
             }
         }
     }
 
     fn add(&self, text: &str, now: Now) -> Result<String> {
         let said = read(text, now);
-        ensure!(!said.text.is_empty(), "projekt nemá název");
-        ensure!(said.text.chars().count() <= 80, "název je příliš dlouhý");
+        ensure!(
+            !said.text.is_empty(),
+            say!("projekt nemá název", "the project has no name")
+        );
+        ensure!(
+            said.text.chars().count() <= 80,
+            say!("název je příliš dlouhý", "the name is too long")
+        );
         self.0.change(|list| {
-            ensure!(list.len() < MAX, "projektů je už příliš mnoho");
+            ensure!(
+                list.len() < MAX,
+                say!(
+                    "projektů je už příliš mnoho",
+                    "there are too many projects already"
+                )
+            );
             let same = list
                 .iter()
                 .any(|p| normalize(&p.nazev) == normalize(&said.text));
             if same {
-                return Ok(format!("Projekt „{}“ už máte.", said.text));
+                let name = &said.text;
+                return Ok(say!(
+                    "Projekt „{name}“ už máte.",
+                    "You already have the project “{name}”."
+                ));
             }
             list.push(Project {
                 nazev: said.text.clone(),
@@ -195,9 +235,14 @@ impl Projects {
                 hotovo: None,
             });
             let until = said.due.map_or(String::new(), |d| {
-                format!(", termín {}", Now::from_stamp(d * DAY).day_and_month())
+                let date = Now::from_stamp(d * DAY).day_and_month();
+                say!(", termín {date}", ", due {date}")
             });
-            Ok(format!("Zakládám projekt {}{until}.", said.text))
+            let name = &said.text;
+            Ok(say!(
+                "Zakládám projekt {name}{until}.",
+                "Starting project {name}{until}."
+            ))
         })
     }
 
@@ -242,7 +287,10 @@ impl Projects {
         let mut boards = self.boards(tasks, time, now);
         boards.retain(|b| b.project.hotovo.is_none());
         if boards.is_empty() {
-            return "Žádný rozdělaný projekt nemáte. Řekněte třeba „založ projekt Zahrada“.".into();
+            return say!(
+                "Žádný rozdělaný projekt nemáte. Řekněte třeba „založ projekt Zahrada“.",
+                "You have no project in progress. Say for example “start project Garden”."
+            );
         }
         let lines: Vec<String> = boards
             .iter()
@@ -250,7 +298,8 @@ impl Projects {
             .map(|b| {
                 let mut line = b.project.nazev.clone();
                 if let Some(part) = b.part() {
-                    line += &format!(", hotovo {} procent", (part * 100.0).round());
+                    let percent = (part * 100.0).round();
+                    line += &say!(", hotovo {percent} procent", ", {percent} percent done");
                 }
                 if let Some(deadline) = b.deadline(now) {
                     line += &format!(", {deadline}");
@@ -258,7 +307,8 @@ impl Projects {
                 line
             })
             .collect();
-        format!("Projekty: {}.", lines.join("; "))
+        let lines = lines.join("; ");
+        say!("Projekty: {lines}.", "Projects: {lines}.")
     }
 }
 

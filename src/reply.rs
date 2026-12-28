@@ -311,6 +311,130 @@ pub(crate) mod tests {
         });
     }
 
+    #[test]
+    fn plans_answer_in_english() {
+        use crate::{
+            agenda, clock::Now, habits, projects, tasks::Filter, tools::tests::fake_tools,
+        };
+
+        let (tools, _) = fake_tools("plany-anglicky");
+        let now = Now::parse("2026-12-23 10:00").unwrap();
+        let day = crate::tasks::today(now);
+        let english = |said: &str| {
+            let names = ["koupit", "zahrada", "na fialovo"];
+            assert!(!czech_left(said, &names), "{said}");
+        };
+        let ok = |said: anyhow::Result<String>| english(&said.unwrap());
+        let error = |said: anyhow::Result<String>| english(&said.unwrap_err().to_string());
+        within(Lang::En, || {
+            // Kategorii z věty čte úkol česky, ať se odpovídá jakkoli.
+            let said = crate::local::find("přidej pracovní úkol zavolat Petrovi", &tools);
+            let Some(crate::local::Local::Do(crate::tools::Action::AddTask(text))) = said else {
+                panic!("{said:?}");
+            };
+            assert_eq!(text, "zavolat Petrovi, kategorie práce");
+
+            let t = &tools.tasks;
+            english(&t.spoken_only(&Filter::default(), now));
+            assert_eq!(t.add_at("buy milk", now).unwrap(), "Task added: buy milk.");
+            ok(t.add_at("buy milk", now));
+            ok(t.add_at("pay rent, project zahrada", now));
+            for text in ["dentist", "water the plants"] {
+                ok(t.add_at(text, now));
+            }
+            let id = |at: usize| t.all()[at].od;
+            for change in [
+                "důležité, do pátku, kategorie práce",
+                "každou středu",
+                "zítra",
+            ] {
+                ok(t.edit_id(id(2), change, now));
+            }
+            error(t.edit_id(id(2), "na fialovo", now));
+            english(&t.spoken_only(&Filter::default(), now));
+            english(&t.brief(now));
+            english(&t.spoken_only(&Filter::read("úkoly po termínu").unwrap(), now));
+            ok(t.done("nothing"));
+            ok(t.finish(id(2), now));
+            ok(t.finish(id(0), now));
+            ok(t.attach_id(id(0), r"C:\a\plan.pdf"));
+            ok(t.attach_id(id(0), r"C:\a\plan.pdf"));
+            error(t.attach_id(id(0), r"C:\a\virus.exe"));
+            ok(t.edit_id(id(0), "smazat", now));
+            for task in t.all() {
+                ok(t.finish(task.od, now));
+            }
+
+            let h = &tools.habits;
+            let habit = |ask| ok(h.ask(&ask, now));
+            habit(habits::Ask::List);
+            habit(habits::Ask::New("exercise".into()));
+            habit(habits::Ask::New("exercise".into()));
+            habit(habits::Ask::New("run třikrát týdně".into()));
+            habit(habits::Ask::List);
+            habit(habits::Ask::Mark("exercise".into()));
+            habit(habits::Ask::Mark("exercise".into()));
+            habit(habits::Ask::Mark("run".into()));
+            habit(habits::Ask::List);
+            habit(habits::Ask::Mark("swim".into()));
+            habit(habits::Ask::Remove("run".into()));
+
+            let project = |ask| ok(tools.projects.ask(&ask, t, &tools.tracking, now));
+            project(projects::Ask::List);
+            project(projects::Ask::New("garage do pátku".into()));
+            project(projects::Ask::New("garage".into()));
+            project(projects::Ask::Status("garage".into()));
+            project(projects::Ask::Status("zahrada".into()));
+            project(projects::Ask::List);
+            project(projects::Ask::Finish("garage".into()));
+            project(projects::Ask::Remove("garage".into()));
+            project(projects::Ask::Status("cellar".into()));
+
+            let notes = &tools.notes;
+            ok(notes.spoken());
+            notes.add("buy milk").unwrap();
+            ok(notes.spoken());
+
+            let a = &tools.agenda;
+            let slot = |day, clock| agenda::Slot {
+                day,
+                clock,
+                length: None,
+                repeat: None,
+            };
+            let calendar = |ask| ok(a.ask(&ask, now));
+            english(&a.spoken(day, day, now));
+            english(&a.spoken(day, day + 7, now));
+            english(&a.free(day + 1, None, now));
+            let at = Some(12 * 3600);
+            calendar(agenda::Ask::Add(slot(day + 1, at).event("dentist")));
+            calendar(agenda::Ask::Add(slot(day + 1, at).event("lunch")));
+            calendar(agenda::Ask::Add(slot(day + 1, None).event("holiday")));
+            english(&a.spoken(day, day + 7, now));
+            english(&a.free(day + 1, None, now));
+            english(&a.free(day + 1, at, now));
+            english(&a.free(day + 2, at, now));
+            calendar(agenda::Ask::Move("lunch".into(), slot(day + 2, at)));
+            calendar(agenda::Ask::Shift("lunch".into(), 3600, None));
+            calendar(agenda::Ask::Remove("lunch".into(), None));
+            error(a.ask(&agenda::Ask::Remove("lunch".into(), None), now));
+            let mut weekly = slot(day + 1, at).event("yoga");
+            for freq in [
+                crate::ics::Freq::Denne,
+                crate::ics::Freq::Tydne,
+                crate::ics::Freq::Mesicne,
+                crate::ics::Freq::Rocne,
+            ] {
+                weekly.opakovat = Some(crate::ics::Rule::simple(freq));
+                calendar(agenda::Ask::Add(weekly.clone()));
+                calendar(agenda::Ask::Remove("yoga".into(), Some(day + 1)));
+                for event in a.all().iter().filter(|e| e.nazev == "yoga") {
+                    a.remove_id(&event.uid).unwrap();
+                }
+            }
+        });
+    }
+
     fn deleted() -> String {
         let x = "koš";
         say!("Smazáno: {x}.", "Deleted: {x}.")
@@ -365,7 +489,6 @@ pub(crate) mod tests {
 
     /// Soubory, které ještě čekají na převod.
     const LEFT: &[&str] = &[
-        "agenda",
         "apps",
         "assistant",
         "assistant/aside",
@@ -413,7 +536,6 @@ pub(crate) mod tests {
         "game",
         "games",
         "guard",
-        "habits",
         "handoffs",
         "hands",
         "hex",
@@ -432,7 +554,6 @@ pub(crate) mod tests {
         "markdown",
         "mcp",
         "memory",
-        "notes",
         "on_phone",
         "pace",
         "pc",
@@ -443,7 +564,6 @@ pub(crate) mod tests {
         "plan",
         "policy",
         "profile",
-        "projects",
         "proton",
         "recollect",
         "reflection",
@@ -455,8 +575,6 @@ pub(crate) mod tests {
         "spending",
         "steps",
         "supertonic",
-        "tasks",
-        "tasks/reading",
         "terminal",
         "tools",
         "tools/filing",

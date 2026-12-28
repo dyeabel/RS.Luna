@@ -14,6 +14,7 @@ use crate::{
     clock::{DAY, Now},
     db::Db,
     matcher::{normalize, word_similarity},
+    say,
     shelf::{Shelf, new_id},
     undo::Change,
 };
@@ -83,17 +84,20 @@ impl Task {
         };
         let at = Now::from_stamp(day * DAY);
         match day - today {
-            ..0 => format!("po termínu od {}", at.day_and_month()),
-            0 => "dnes".into(),
-            1 => "zítra".into(),
+            ..0 => {
+                let date = at.day_and_month();
+                say!("po termínu od {date}", "overdue since {date}")
+            }
+            0 => say!("dnes", "today"),
+            1 => say!("zítra", "tomorrow"),
             2..=6 => {
                 let name = at.weekday_4();
-                let v = if name == "středu" || name == "čtvrtek" {
+                let v = if matches!(at.weekday, 3 | 4) {
                     "ve"
                 } else {
                     "v"
                 };
-                format!("{v} {name}")
+                say!("{v} {name}", "on {name}")
             }
             _ => at.day_and_month(),
         }
@@ -102,7 +106,7 @@ impl Task {
     pub(crate) fn spoken(&self, today: i64) -> String {
         let mut out = self.title();
         if self.priorita == Priority::Vysoka {
-            out += ", důležité";
+            out += &say!(", důležité", ", important");
         }
         let due = self.due_words(today);
         if !due.is_empty() {
@@ -159,9 +163,9 @@ impl Task {
 fn every_weekday(day: i64) -> String {
     let at = Now::from_stamp(day * DAY);
     let every = match at.weekday {
-        0 | 3 | 6 => "každou",
-        1 | 2 => "každé",
-        _ => "každý",
+        0 | 3 | 6 => say!("každou", "every"),
+        1 | 2 => say!("každé", "every"),
+        _ => say!("každý", "every"),
     };
     format!("{every} {}", at.weekday_4())
 }
@@ -238,16 +242,32 @@ impl Tasks {
 
     pub(crate) fn add_at(&self, text: &str, now: Now) -> Result<String> {
         let said = read(text, now);
-        ensure!(!said.text.is_empty(), "úkol je prázdný");
-        ensure!(said.text.chars().count() <= 300, "úkol je příliš dlouhý");
+        ensure!(
+            !said.text.is_empty(),
+            say!("úkol je prázdný", "the task is empty")
+        );
+        ensure!(
+            said.text.chars().count() <= 300,
+            say!("úkol je příliš dlouhý", "the task is too long")
+        );
         let known = self.known();
         self.list.change(|list| {
-            ensure!(list.len() < MAX, "úkolů je už příliš mnoho");
+            ensure!(
+                list.len() < MAX,
+                say!(
+                    "úkolů je už příliš mnoho",
+                    "there are too many tasks already"
+                )
+            );
             if let Some(same) = list
                 .iter()
                 .find(|t| normalize(&t.text) == normalize(&said.text))
             {
-                return Ok(format!("Úkol „{}“ už máte.", same.title()));
+                let title = same.title();
+                return Ok(say!(
+                    "Úkol „{title}“ už máte.",
+                    "You already have the task “{title}”."
+                ));
             }
             let task = Task {
                 kategorie: said
@@ -265,7 +285,11 @@ impl Tasks {
                 prilohy: Vec::new(),
             };
             let mut answer = match task.opakovani {
-                None => format!("Přidávám úkol: {}", task.spoken(today(now))),
+                None => say!(
+                    "Přidávám úkol: {}",
+                    "Task added: {}",
+                    task.spoken(today(now))
+                ),
                 Some(every) => {
                     let weekly = every.po <= 1 && every.jednotka == Unit::Tyden && said.dated;
                     let daily =
@@ -280,15 +304,20 @@ impl Tasks {
                         text: task.title(),
                         ..task.clone()
                     };
-                    format!("Opakovaný úkol: {}, {often}", shown.spoken(today(now)))
+                    let shown = shown.spoken(today(now));
+                    say!(
+                        "Opakovaný úkol: {shown}, {often}",
+                        "Recurring task: {shown}, {often}"
+                    )
                 }
             };
             if let Some(project) = &task.projekt {
-                answer += &format!(", projekt {project}");
+                answer += &say!(", projekt {project}", ", project {project}");
             }
             answer += ".";
             if task.kategorie != Category::default() {
-                answer += &format!(" Kategorie {}.", task.kategorie.name());
+                let category = task.kategorie.name();
+                answer += &say!(" Kategorie {category}.", " Category: {category}.");
             }
             list.push(task);
             Ok(answer)
@@ -355,16 +384,17 @@ impl Tasks {
         let list = self.filtered(filter, now);
         if list.is_empty() {
             return match filter.is_empty() {
-                true => "Žádné úkoly nemáte.".into(),
-                false => "Žádný takový úkol nemáte.".into(),
+                true => say!("Žádné úkoly nemáte.", "You have no tasks."),
+                false => say!("Žádný takový úkol nemáte.", "You have no such task."),
             };
         }
         let texts: Vec<_> = list.iter().take(6).map(|t| t.spoken(today(now))).collect();
         let more = match list.len().saturating_sub(6) {
             0 => String::new(),
-            n => format!(" A ještě další: {n}."),
+            n => say!(" A ještě další: {n}.", " And {n} more."),
         };
-        format!("Úkoly: {}.{more}", texts.join("; "))
+        let texts = texts.join("; ");
+        say!("Úkoly: {texts}.{more}", "Tasks: {texts}.{more}")
     }
 
     /// Do ranního přehledu: co hoří, a kolik je toho dál.
@@ -384,9 +414,10 @@ impl Tasks {
             .collect();
         let more = match all - texts.len() {
             0 => String::new(),
-            n => format!(" Dalších úkolů: {n}."),
+            n => say!(" Dalších úkolů: {n}.", " Other tasks: {n}."),
         };
-        format!("Nejdřív: {}.{more}", texts.join("; "))
+        let texts = texts.join("; ");
+        say!("Nejdřív: {texts}.{more}", "First: {texts}.{more}")
     }
 
     /// Číslo úkolu podle slov, nebo co na to říct.
@@ -394,12 +425,19 @@ impl Tasks {
         let list = self.list.all();
         let names: Vec<String> = list.iter().map(Task::title).collect();
         match pick(query, &names) {
-            _ if list.is_empty() => Err("Žádné úkoly nemáte.".into()),
-            Hit::None => Err(format!("Úkol „{query}“ nemám.")),
+            _ if list.is_empty() => Err(say!("Žádné úkoly nemáte.", "You have no tasks.")),
+            Hit::None => Err(say!(
+                "Úkol „{query}“ nemám.",
+                "I don't have the task “{query}”."
+            )),
             Hit::One(i) => Ok(list[i].od),
             Hit::Many(which) => {
                 let texts: Vec<_> = which.iter().take(4).map(|i| names[*i].as_str()).collect();
-                Err(format!("Je jich víc, řekněte který: {}.", texts.join("; ")))
+                let texts = texts.join("; ");
+                Err(say!(
+                    "Je jich víc, řekněte který: {texts}.",
+                    "There are more of them, say which one: {texts}."
+                ))
             }
         }
     }
@@ -416,7 +454,10 @@ impl Tasks {
     pub fn finish(&self, id: i64, now: Now) -> Result<String> {
         let (gone, answer) = self.list.change(|list| {
             let Some(at) = list.iter().position(|t| t.od == id) else {
-                bail!("úkol už v seznamu není");
+                bail!(say!(
+                    "úkol už v seznamu není",
+                    "the task is no longer on the list"
+                ));
             };
             let gone = list[at].clone();
             let title = gone.title();
@@ -427,14 +468,23 @@ impl Tasks {
                 task.termin = Some(every.next(first, after));
                 task.splneno += 1;
                 let next = task.due_words(today(now));
-                return Ok((gone, format!("Hotovo: {title}. Příště {next}.")));
+                return Ok((
+                    gone,
+                    say!(
+                        "Hotovo: {title}. Příště {next}.",
+                        "Done: {title}. Next time {next}."
+                    ),
+                ));
             }
             list.remove(at);
             let left = match list.len() {
-                0 => "Tím je seznam prázdný.".to_string(),
-                n => format!("Zbývá {n}."),
+                0 => say!("Tím je seznam prázdný.", "The list is now empty."),
+                n => say!("Zbývá {n}.", "{n} left."),
             };
-            Ok((gone, format!("Hotovo: {title}. {left}")))
+            Ok((
+                gone,
+                say!("Hotovo: {title}. {left}", "Done: {title}. {left}"),
+            ))
         })?;
         self.done.change(|done| {
             done.push(Done {
@@ -464,7 +514,10 @@ impl Tasks {
     pub fn edit_id(&self, id: i64, change: &str, now: Now) -> Result<String> {
         self.list.change(|list| {
             let Some(at) = list.iter().position(|t| t.od == id) else {
-                bail!("úkol už v seznamu není");
+                bail!(say!(
+                    "úkol už v seznamu není",
+                    "the task is no longer on the list"
+                ));
             };
             let task = &mut list[at];
             let mut said = Said::default();
@@ -473,7 +526,10 @@ impl Tasks {
                 match words.as_str() {
                     word if REMOVES.contains(&word) => {
                         let title = list.remove(at).title();
-                        return Ok(format!("Úkol „{title}“ je smazaný."));
+                        return Ok(say!(
+                            "Úkol „{title}“ je smazaný.",
+                            "Task “{title}” is deleted."
+                        ));
                     }
                     "bez terminu" => {
                         task.termin = None;
@@ -495,7 +551,10 @@ impl Tasks {
                         task.termin = Some(if earlier { from - days } else { from + days });
                     }
                     _ if said.property(part, now) => {}
-                    _ => bail!("nevím, co u úkolu změnit na „{part}“"),
+                    _ => bail!(say!(
+                        "nevím, co u úkolu změnit na „{part}“",
+                        "I don't know what to change on the task with “{part}”"
+                    )),
                 }
             }
             if let Some(p) = said.priority {
@@ -518,12 +577,12 @@ impl Tasks {
             if said.project.is_some() {
                 task.projekt = said.project;
             }
-            let mut answer = format!("Upraveno: {}", task.spoken(today(now)));
+            let mut answer = say!("Upraveno: {}", "Updated: {}", task.spoken(today(now)));
             if let Some(every) = task.opakovani {
                 answer += &format!(", {}", every.name());
             }
             if let Some(project) = &task.projekt {
-                answer += &format!(", projekt {project}");
+                answer += &say!(", projekt {project}", ", project {project}");
             }
             Ok(format!("{answer}, {}.", task.kategorie.name()))
         })
@@ -540,19 +599,38 @@ impl Tasks {
     pub fn attach_id(&self, id: i64, path: &str) -> Result<String> {
         ensure!(
             crate::places::is_safe_file(path),
-            "připojit jde jen dokument nebo obrázek"
+            say!(
+                "připojit jde jen dokument nebo obrázek",
+                "only a document or a picture can be attached"
+            )
         );
         self.list.change(|list| {
             let Some(task) = list.iter_mut().find(|t| t.od == id) else {
-                bail!("úkol už v seznamu není");
+                bail!(say!(
+                    "úkol už v seznamu není",
+                    "the task is no longer on the list"
+                ));
             };
             let name = path.rsplit(['\\', '/']).next().unwrap_or(path);
             if task.prilohy.iter().any(|p| p == path) {
-                return Ok(format!("{name} už u úkolu je."));
+                return Ok(say!(
+                    "{name} už u úkolu je.",
+                    "{name} is already on the task."
+                ));
             }
-            ensure!(task.prilohy.len() < MAX_FILES, "u úkolu už je příloh dost");
+            ensure!(
+                task.prilohy.len() < MAX_FILES,
+                say!(
+                    "u úkolu už je příloh dost",
+                    "the task has enough attachments already"
+                )
+            );
             task.prilohy.push(path.to_string());
-            Ok(format!("{name} je u úkolu {}.", task.title()))
+            let title = task.title();
+            Ok(say!(
+                "{name} je u úkolu {title}.",
+                "{name} is attached to the task {title}."
+            ))
         })
     }
 

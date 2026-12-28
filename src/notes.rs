@@ -4,7 +4,9 @@ use std::{fs, io::Write, path::PathBuf};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::{clock::Now, undo::Change};
+use crate::{clock::Now, reply::Text, say, undo::Change};
+
+const NOTES: Text = Text("poznámky", "notes");
 
 pub struct Notes(PathBuf);
 
@@ -15,8 +17,14 @@ impl Notes {
 
     pub fn add(&self, text: &str) -> Result<()> {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        ensure!(!text.is_empty(), "poznámka je prázdná");
-        ensure!(text.chars().count() <= 1000, "poznámka je příliš dlouhá");
+        ensure!(
+            !text.is_empty(),
+            say!("poznámka je prázdná", "the note is empty")
+        );
+        ensure!(
+            text.chars().count() <= 1000,
+            say!("poznámka je příliš dlouhá", "the note is too long")
+        );
         if let Some(dir) = self.0.parent() {
             fs::create_dir_all(dir)?;
         }
@@ -25,7 +33,7 @@ impl Notes {
             .create(true)
             .append(true)
             .open(&self.0)
-            .context("poznámky")?;
+            .context(NOTES.now())?;
         writeln!(
             file,
             "{}-{:02}-{:02} {}\t{text}",
@@ -40,14 +48,14 @@ impl Notes {
     /// Smaže poslední poznámku, pokud je to pořád tahle.
     pub fn drop_last(&self, text: &str) -> Result<bool> {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        let all = fs::read_to_string(&self.0).context("poznámky")?;
+        let all = fs::read_to_string(&self.0).context(NOTES.now())?;
         let kept = all.trim_end();
         let start = kept.rfind('\n').map_or(0, |at| at + 1);
         let is_same = kept[start..]
             .split_once('\t')
             .is_some_and(|(_, t)| t == text);
         if is_same {
-            fs::write(&self.0, &all[..start]).context("poznámky")?;
+            fs::write(&self.0, &all[..start]).context(NOTES.now())?;
         }
         Ok(is_same)
     }
@@ -56,7 +64,11 @@ impl Notes {
     pub fn remove(&self, line: &str) -> Result<()> {
         let mut lines = self.last(usize::MAX)?;
         let at = lines.iter().position(|l| l == line);
-        lines.remove(at.context("poznámka už v souboru není")?);
+        let gone = Text(
+            "poznámka už v souboru není",
+            "the note is no longer in the file",
+        );
+        lines.remove(at.context(gone.now())?);
         self.write(&lines)
     }
 
@@ -68,8 +80,8 @@ impl Notes {
     fn write(&self, lines: &[String]) -> Result<()> {
         let all: String = lines.iter().map(|l| format!("{l}\n")).collect();
         let new = self.0.with_extension("tmp");
-        fs::write(&new, all).context("poznámky")?;
-        fs::rename(&new, &self.0).context("poznámky")
+        fs::write(&new, all).context(NOTES.now())?;
+        fs::rename(&new, &self.0).context(NOTES.now())
     }
 
     /// Posledních několik řádků, nejnovější na konci.
@@ -77,7 +89,7 @@ impl Notes {
         let text = match fs::read_to_string(&self.0) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(e) => return Err(e).context("poznámky"),
+            Err(e) => return Err(e).context(NOTES.now()),
         };
         let lines: Vec<_> = text.lines().filter(|l| !l.trim().is_empty()).collect();
         Ok(lines[lines.len().saturating_sub(count)..]
@@ -90,13 +102,17 @@ impl Notes {
     pub fn spoken(&self) -> Result<String> {
         let notes = self.last(3)?;
         if notes.is_empty() {
-            return Ok("Žádné poznámky nemáte.".into());
+            return Ok(say!("Žádné poznámky nemáte.", "You have no notes."));
         }
         let texts: Vec<_> = notes
             .iter()
             .map(|n| n.split_once('\t').map_or(n.as_str(), |(_, t)| t))
             .collect();
-        Ok(format!("Poslední poznámky: {}.", texts.join("; ")))
+        let texts = texts.join("; ");
+        Ok(say!(
+            "Poslední poznámky: {texts}.",
+            "Latest notes: {texts}."
+        ))
     }
 }
 

@@ -436,7 +436,9 @@ fn task(w: &Words) -> Option<Action> {
                 continue;
             }
             if let Some(c) = Category::named(word) {
-                extra += &format!(", kategorie {}", c.name());
+                // Změnu čte `edit_id` česky.
+                let name = crate::reply::within(crate::reply::Lang::Cs, || c.name());
+                extra += &format!(", kategorie {name}");
             } else if ["dulezit", "urgentn", "nalehav"]
                 .iter()
                 .any(|s| word.starts_with(s))

@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     clock::{DAY, Now},
     matcher::normalize,
-    reply::{self, Lang},
+    reply::{self, Lang, Text},
+    say,
     when::{self, Found},
     wording,
 };
@@ -27,10 +28,11 @@ impl Priority {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Vysoka => "důležité",
-            Self::Bezna => "běžné",
-            Self::Nizka => "nespěchá",
+            Self::Vysoka => Text("důležité", "important"),
+            Self::Bezna => Text("běžné", "normal"),
+            Self::Nizka => Text("nespěchá", "not urgent"),
         }
+        .now()
     }
 }
 
@@ -58,13 +60,14 @@ impl Category {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Prace => "práce",
-            Self::Osobni => "osobní",
-            Self::Domacnost => "domácnost",
-            Self::Finance => "finance",
-            Self::Zdravi => "zdraví",
-            Self::Nakupy => "nákupy",
+            Self::Prace => Text("práce", "work"),
+            Self::Osobni => Text("osobní", "personal"),
+            Self::Domacnost => Text("domácnost", "household"),
+            Self::Finance => Text("finance", "finance"),
+            Self::Zdravi => Text("zdraví", "health"),
+            Self::Nakupy => Text("nákupy", "shopping"),
         }
+        .now()
     }
 
     /// Jak se jí říká, vždy celé slovo.
@@ -250,17 +253,39 @@ impl Every {
     }
 
     pub fn name(self) -> String {
-        let (one, few, many) = match self.jednotka {
-            Unit::Den => ("každý den", "dny", "dní"),
-            Unit::Pracovni => return "každý pracovní den".into(),
-            Unit::Tyden => ("každý týden", "týdny", "týdnů"),
-            Unit::Mesic => ("každý měsíc", "měsíce", "měsíců"),
-            Unit::Rok => ("každý rok", "roky", "let"),
+        let [one, few, many] = match self.jednotka {
+            Unit::Den => [
+                Text("každý den", "every day"),
+                Text("dny", "days"),
+                Text("dní", "days"),
+            ],
+            Unit::Pracovni => return say!("každý pracovní den", "every weekday"),
+            Unit::Tyden => [
+                Text("každý týden", "every week"),
+                Text("týdny", "weeks"),
+                Text("týdnů", "weeks"),
+            ],
+            Unit::Mesic => [
+                Text("každý měsíc", "every month"),
+                Text("měsíce", "months"),
+                Text("měsíců", "months"),
+            ],
+            Unit::Rok => [
+                Text("každý rok", "every year"),
+                Text("roky", "years"),
+                Text("let", "years"),
+            ],
         };
         match self.po {
-            0 | 1 => one.into(),
-            n @ 2..=4 => format!("každé {n} {few}"),
-            n => format!("každých {n} {many}"),
+            0 | 1 => one.now().into(),
+            n @ 2..=4 => {
+                let few = few.now();
+                say!("každé {n} {few}", "every {n} {few}")
+            }
+            n => {
+                let many = many.now();
+                say!("každých {n} {many}", "every {n} {many}")
+            }
         }
     }
 }
@@ -436,6 +461,7 @@ fn is_weekday(word: &str) -> bool {
 }
 
 /// Den, jen když mu patří všechna slova.
+// jen česky: slova, podle kterých se čte
 fn date_of(words: &str, now: Now) -> Option<i64> {
     let tokens = normalize(words);
     let tokens: Vec<&str> = tokens.iter().map(String::as_str).collect();
@@ -549,7 +575,8 @@ fn clock(words: &str, now: Now) -> Option<(u8, u8)> {
         return None;
     }
     // Se dnem je „ve dvě“ odpoledne, bez něj by rozhodla nejbližší taková hodina.
-    match when::find(&format!("zítra {words}"), now, false).0 {
+    let tomorrow = format!("zítra {words}"); // jen česky: čtení času
+    match when::find(&tomorrow, now, false).0 {
         Found::At(w) if w.repeat == when::Repeat::Jednou => {
             let at = Now::from_stamp(w.at);
             Some((at.hour as u8, at.minute as u8))
@@ -591,7 +618,7 @@ impl Said {
     /// Přečte jednu vlastnost. `false`, když to žádná není.
     pub fn property(&mut self, segment: &str, now: Now) -> bool {
         let trimmed = segment.trim().trim_end_matches(['.', '!', '?']);
-        let plain = ["termín", "termin", "barva"]
+        let plain = ["termín", "termin", "barva"] // jen česky: slova, podle kterých se čte
             .iter()
             .find_map(|p| trimmed.strip_prefix(p))
             .unwrap_or(trimmed)
@@ -730,6 +757,7 @@ pub fn with_date(text: &str, heard: &str, now: Now) -> String {
 }
 
 /// U opakovaného úkolu se „minulý měsíc“ pokaždé dopíše podle termínu, „střídavě A a B“ se střídá.
+// jen česky: slova, podle kterých se čte
 fn variables(text: &str) -> String {
     let mut text = text.to_string();
     if let Some((what, who)) = text.split_once(" střídavě ") {
@@ -751,6 +779,7 @@ fn variables(text: &str) -> String {
     text
 }
 
+// jen česky: obsah úkolu, který uživatel zapsal česky
 const MONTHS: [&str; 12] = [
     "leden",
     "únor",
@@ -774,6 +803,7 @@ fn week(day: i64) -> i64 {
 }
 
 /// Doplní proměnné: {datum}, {den}, {týden}, {měsíc}, {minulý měsíc}, {rok}, {pořadí}, {A|B}.
+// jen česky: obsah úkolu, který uživatel zapsal česky
 pub fn expand(text: &str, day: i64, turn: u32) -> String {
     let at = Now::from_stamp(day * DAY);
     let month = |back: usize| MONTHS[(usize::from(at.month) + 11 - back) % 12];

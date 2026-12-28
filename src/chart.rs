@@ -64,9 +64,26 @@ fn kind_of(word: &str) -> Option<Kind> {
     }
 }
 
-/// Druh grafu, který věta jmenuje.
+/// Druh grafu, který věta jmenuje. Ze dvou platí ten po „na“, jinak ten, co se neopouští.
 pub fn kind_in(words: &[String]) -> Option<Kind> {
-    words.iter().find_map(|w| kind_of(w))
+    let named: Vec<(usize, Kind)> = words
+        .iter()
+        .enumerate()
+        .filter_map(|(at, w)| Some((at, kind_of(w)?)))
+        .collect();
+    // Předložka stojí hned před druhem, nebo ještě před ukazovacím slovem.
+    let led = |at: usize, by: &[&str]| {
+        let mut before = words[..at].iter().rev().map(String::as_str).peekable();
+        before.next_if(|w| ["ten", "toho", "te", "tech", "to", "tu"].contains(w));
+        before.next().is_some_and(|w| by.contains(&w))
+    };
+    let target = named.iter().find(|k| led(k.0, &["na"]));
+    let kept = || {
+        named
+            .iter()
+            .find(|k| !led(k.0, &["z", "ze", "misto", "ne"]))
+    };
+    target.or_else(kept).or(named.first()).map(|k| k.1)
 }
 
 /// Stojí kousek před slovem s některým z těch začátků některá z těch předložek?

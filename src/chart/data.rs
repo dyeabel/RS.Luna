@@ -448,6 +448,24 @@ mod tests {
     }
 
     #[test]
+    fn two_named_kinds_give_the_wanted_one() {
+        let cases = [
+            ("změň sloupcový graf na čárový", Kind::Lines),
+            ("udělej ze sloupcového grafu koláč", Kind::Pie),
+            ("místo koláče udělej sloupce", Kind::Bars),
+            ("udělej ze sloupců koláč", Kind::Pie),
+            ("z toho koláče udělej čáry", Kind::Lines),
+            ("udělej z toho koláč", Kind::Pie),
+            ("udělej z toho koláč, ne sloupce", Kind::Pie),
+        ];
+        let wrong: Vec<_> = cases
+            .iter()
+            .filter(|(text, want)| crate::chart::kind_in(&normalize(text)) != Some(*want))
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[test]
     fn chart_is_only_drawn_when_asked_for() {
         let source = |text: &str| wanted(text).map(|w| w.source);
         assert_eq!(source("ukaž graf útraty"), Some(Source::Spending));

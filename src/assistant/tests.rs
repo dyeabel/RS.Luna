@@ -6580,7 +6580,10 @@ async fn sent_table_becomes_a_chart() {
     // Otázka na graf z fotky patří fotce, ne grafu, který už je.
     let talk = Talk::default();
     let (events, _rest) = mpsc::unbounded_channel();
-    for text in ["můžeš mi z toho grafu říct, co roste", "udělej z toho koláč"] {
+    for text in [
+        "můžeš mi z toho grafu říct, co roste",
+        "udělej z toho koláč",
+    ] {
         let done = figures::on_figure(&s.tools, text, &talk, Some(&photo), &events).await;
         assert!(done.is_none(), "{text}");
     }

@@ -13,6 +13,7 @@ use crate::{
         self, Recycled, Trouble,
         tests::{Trial, locked},
     },
+    plan::Check,
     screen::Element,
     settings::Settings,
     sight::Monitor,
@@ -3404,4 +3405,136 @@ fn number_follows_the_renamed_file() {
     assert_eq!(again.unwrap().unwrap_err().to_string(), gone);
     tools.run(&Action::Undo).unwrap();
     assert_eq!(shown(), ("faktura.pdf".into(), content));
+}
+
+#[test]
+fn only_reality_makes_a_step_done() {
+    let (tools, fake) = fake_tools("ukol-overeni");
+    let run = |action: &Action| tools.run_in_plan(1, action).unwrap().1;
+    let differs = |why: &str| Check::Differs(why.into());
+
+    // Obyčejný povel před prvním krokem úkolu.
+    told_and_done(&tools, &fake, Action::Volume(Volume::Up));
+    assert_eq!(run(&Action::AddTask("koupit mléko".into())), Check::Fits);
+
+    let trial = give_files(&fake, "ukol-overeni", &["dokumenty/Faktura 5.pdf"]);
+    let (rename, _) = judged(&tools, "přejmenuj fakturu na faktura březen");
+    let from = tools.undo.begin_plan(1);
+    assert_eq!(run(&rename), Check::Fits);
+    std::fs::remove_file(trial.0.join("dokumenty/faktura březen.pdf")).unwrap();
+    assert_eq!(
+        tools
+            .undo
+            .look(1, from, |steps| tools.check(&rename, steps)),
+        differs("soubor na novém místě není")
+    );
+
+    assert_eq!(run(&Action::OpenApp("Spotify".into())), Check::Fits);
+    let open = Action::OpenApp("Google Chrome".into());
+    assert_eq!(tools.check(&open, &[]), differs("aplikace neběží"));
+    let close = Action::CloseApp("Spotify".into());
+    assert_eq!(tools.check(&close, &[]), differs("aplikace pořád běží"));
+
+    // Dávka platí, jen když ubyly obě položky.
+    let now = Now::local();
+    let reminder = Action::Remind {
+        at: now.stamp() + 3600,
+        text: "zubař".into(),
+        repeat: Repeat::Jednou,
+        home: false,
+    };
+    assert_eq!(run(&reminder), Check::Fits);
+    let pair = || {
+        let task = tools.items(wording::Kind::Task, now).remove(0);
+        let reminder = tools.items(wording::Kind::Reminder, now).remove(0);
+        Batch {
+            deed: Deed::Remove,
+            items: vec![task, reminder],
+            missing: Vec::new(),
+            ask: None,
+            agreed: true,
+        }
+    };
+    let whole = pair();
+    let mut half = whole.clone();
+    half.items[1].id = "žádná".into();
+    assert_eq!(
+        run(&Action::Batch(half)),
+        differs("v připomínkách se nic nezměnilo")
+    );
+    run(&Action::AddTask("zalít kytky".into()));
+    assert_eq!(run(&Action::Batch(pair())), Check::Fits);
+
+    let click = Action::Click(Target::Number(1));
+    assert_eq!(tools.check(&click, &[]), Check::Unknown);
+    let command = Action::Command {
+        command: "dir".into(),
+        purpose: "zkouška".into(),
+    };
+    assert_eq!(run(&command), Check::Unknown);
+}
+
+#[test]
+fn whole_plan_is_taken_back_at_once() {
+    let (tools, fake) = fake_tools("ukol-vraceni");
+    let names = ["dokumenty/a.pdf", "dokumenty/b.pdf"];
+    let trial = give_files(&fake, "ukol-vraceni", &names);
+    let before = files_in(&trial);
+    let rename = |text: &str| {
+        let (action, _) = judged(&tools, text);
+        assert_eq!(tools.run_in_plan(7, &action).unwrap().1, Check::Fits);
+    };
+    rename("přejmenuj soubor a na prvni");
+    let command = Action::Command {
+        command: "dir".into(),
+        purpose: "zkouška".into(),
+    };
+    tools.run_in_plan(7, &command).unwrap();
+    told_and_done(&tools, &fake, Action::Volume(Volume::Up));
+    rename("přejmenuj soubor b na druhy");
+
+    let (said, done) = told_and_done(&tools, &fake, Action::Undo);
+    assert_eq!(
+        said,
+        "Soubor je zpátky. Tohle vrátit nejde, příkaz už proběhl a jeho následky neznám."
+    );
+    assert_eq!(files_in(&trial), before);
+    assert!(done.is_empty(), "{done:?}");
+    let (_, done) = told_and_done(&tools, &fake, Action::Undo);
+    assert_eq!(done, ["volume Set(70)", "volume Unmute"]);
+}
+
+#[test]
+fn plan_without_a_way_back_says_so() {
+    let (tools, fake) = fake_tools("ukol-bez-cesty");
+    told_and_done(&tools, &fake, Action::Volume(Volume::Up));
+    let never = "co udělal cizí nástroj, vrátit neumím";
+    tools.undo.push_to_plan(3, Step::Never(never));
+    let (said, done) = told_and_done(&tools, &fake, Action::Undo);
+    assert_eq!(said, format!("Tohle vrátit nejde, {never}."));
+    assert!(done.is_empty(), "{done:?}");
+}
+
+/// Povel, který zazní během kroku, si s ním kroky nesmíchá.
+#[test]
+fn plan_steps_and_commands_stay_apart() {
+    let (tools, _) = fake_tools("ukol-soubeh");
+    tools.undo.begin_plan(5);
+    tools.undo.in_plan(5, || {
+        // Jako hlasový povel z jiného vlákna.
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                tools.undo.begin();
+                tools.undo.push(Step::Note("povel".into()));
+            });
+        });
+        tools.undo.push(Step::Note("úkol".into()));
+    });
+    tools.undo.push(Step::Note("další povel".into()));
+    let notes = |steps: &[Step]| steps.len();
+    assert_eq!(tools.undo.look(5, 0, notes), 1);
+    assert_eq!(tools.undo.take().map(|s| s.len()), Some(1));
+    assert_eq!(tools.undo.take().map(|s| s.len()), Some(1));
+    assert_eq!(tools.undo.take().map(|s| s.len()), Some(1));
+    assert!(tools.undo.take().is_none());
 }

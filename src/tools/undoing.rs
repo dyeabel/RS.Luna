@@ -4,6 +4,7 @@ use super::*;
 use crate::{
     files,
     habits::Habit,
+    plan::Check,
     projects::Project,
     reminders::Reminder,
     routines::Routine,
@@ -12,6 +13,7 @@ use crate::{
     timers::Timer,
     tracking::Span,
     undo::{self, Change, Step},
+    wording::Kind,
 };
 
 /// Jak to vypadalo před akcí.
@@ -160,6 +162,169 @@ impl Tools {
         }
     }
 
+    /// Čerstvě otevíraná aplikace nemusí mít proces hned.
+    pub(super) fn await_app(&self, action: &Action) {
+        let Action::OpenApp(name) = action else {
+            return;
+        };
+        let Ok(app) = self.find_app(name) else {
+            return;
+        };
+        // shortcut: nejvýš 3 s, pomaleji startující program vyjde jako neběžící.
+        for _ in 0..30 {
+            if self.device.is_running(&app.name) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+
+    /// Stalo se to opravdu? `steps` jsou kroky, které po akci ve skupině přibyly.
+    pub(super) fn check(&self, action: &Action, steps: &[Step]) -> Check {
+        let fits = |fits: bool, why: &str| match fits {
+            true => Check::Fits,
+            false => Check::Differs(why.into()),
+        };
+        match action {
+            Action::OpenApp(name) => match self.find_app(name) {
+                Ok(app) => fits(self.device.is_running(&app.name), "aplikace neběží"),
+                Err(_) => Check::Unknown,
+            },
+            Action::CloseApp(name) => {
+                let name = self.closable(name).unwrap_or_else(|| name.clone());
+                fits(!self.device.is_running(&name), "aplikace pořád běží")
+            }
+            Action::File(FileAsk::Rename { .. } | FileAsk::Move { .. }) => {
+                let moved = steps.iter().find_map(|s| match s {
+                    Step::Moved(moved) => Some(moved),
+                    _ => None,
+                });
+                let Some(files::Moved { from, to }) = moved else {
+                    return fits(false, "soubor se nezměnil");
+                };
+                // Po změně jen velikosti písmen najde Windows soubor pod oběma názvy.
+                let same =
+                    from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
+                match (to.exists(), same || !from.exists()) {
+                    (false, _) => fits(false, "soubor na novém místě není"),
+                    (true, gone) => fits(gone, "soubor je pořád i na starém místě"),
+                }
+            }
+            Action::File(FileAsk::Recycle { .. }) => {
+                let binned = steps.iter().find_map(|s| match s {
+                    Step::Recycled(gone) => Some(gone),
+                    _ => None,
+                });
+                let Some(files::Recycled { from, bin }) = binned else {
+                    return fits(false, "soubor se nezměnil");
+                };
+                match (bin.exists(), !from.exists()) {
+                    (false, _) => fits(false, "soubor v koši není"),
+                    (true, gone) => fits(gone, "soubor je pořád na původním místě"),
+                }
+            }
+            Action::Batch(batch) => self.check_batch(batch, steps),
+            _ => {
+                let (added, why): (fn(&Step) -> bool, _) = match action {
+                    Action::AddTask(_)
+                    | Action::TaskDone(_)
+                    | Action::EditTask { .. }
+                    | Action::Attach { .. } => (
+                        |s| matches!(s, Step::Tasks(_)),
+                        "v úkolech se nic nezměnilo",
+                    ),
+                    Action::Remind { .. }
+                    | Action::CancelReminder(_)
+                    | Action::CancelReminders
+                    | Action::MoveReminder { .. } => (
+                        |s| matches!(s, Step::Reminders(_)),
+                        "v připomínkách se nic nezměnilo",
+                    ),
+                    Action::Calendar(ask) if !matches!(ask, crate::agenda::Ask::Export) => (
+                        |s| matches!(s, Step::Agenda(_)),
+                        "v kalendáři se nic nezměnilo",
+                    ),
+                    Action::Habit(ask) if !matches!(ask, crate::habits::Ask::List) => (
+                        |s| matches!(s, Step::Habits(_)),
+                        "v návycích se nic nezměnilo",
+                    ),
+                    Action::CancelRoutines
+                    | Action::ConvertRoutines
+                    | Action::CancelRoutine(_)
+                    | Action::MoveRoutine { .. } => (
+                        |s| matches!(s, Step::Routines(_)),
+                        "v rutinách se nic nezměnilo",
+                    ),
+                    Action::Time(crate::tracking::Ask::Start(_) | crate::tracking::Ask::Stop) => (
+                        |s| matches!(s, Step::Time(_)),
+                        "v měření času se nic nezměnilo",
+                    ),
+                    Action::Note(_) => (|s| matches!(s, Step::Note(_)), "poznámka nepřibyla"),
+                    _ => return Check::Unknown,
+                };
+                fits(steps.iter().any(added), why)
+            }
+        }
+    }
+
+    /// Z každého seznamu ubylo aspoň tolik, kolik v něm mělo dávkou projít položek.
+    fn check_batch(&self, batch: &Batch, steps: &[Step]) -> Check {
+        fn gone<T: PartialEq + Clone>(change: &Change<T>) -> usize {
+            change.removed().count()
+        }
+        if let Some(missing) = batch.missing.first() {
+            return Check::Differs(missing.trim_end_matches('.').into());
+        }
+        let mut wanted: Vec<(Kind, &str)> = batch
+            .items
+            .iter()
+            .map(|item| match item.kind {
+                // Dva dny jedné řady mění jedinou událost.
+                Kind::Event => (
+                    item.kind,
+                    item.id.rsplit_once(' ').map_or(&*item.id, |(uid, _)| uid),
+                ),
+                Kind::Alarm => (Kind::Reminder, &*item.id),
+                kind => (kind, &*item.id),
+            })
+            .collect();
+        wanted.sort_by(|a, b| a.1.cmp(b.1));
+        wanted.dedup();
+        for (kind, _) in &wanted {
+            let count = wanted.iter().filter(|(k, _)| k == kind).count();
+            let removed: usize = steps
+                .iter()
+                .map(|step| match (kind, step) {
+                    (Kind::Task, Step::Tasks(c)) => gone(c),
+                    (Kind::Habit, Step::Habits(c)) => gone(c),
+                    (Kind::Reminder, Step::Reminders(c)) => gone(c),
+                    (Kind::Routine, Step::Routines(c)) => gone(c),
+                    (Kind::Event, Step::Agenda(c)) => gone(c),
+                    (Kind::Project, Step::Projects(c)) => gone(c),
+                    (Kind::Note, Step::Notes(c)) => gone(c),
+                    _ => 0,
+                })
+                .sum();
+            if removed < count {
+                let among = match kind {
+                    Kind::Task => "v úkolech",
+                    Kind::Habit => "v návycích",
+                    Kind::Reminder => "v připomínkách",
+                    Kind::Routine => "v rutinách",
+                    Kind::Event => "v kalendáři",
+                    Kind::Project => "v projektech",
+                    Kind::Note => "v poznámkách",
+                    Kind::Alarm | Kind::Timer | Kind::Watch => return Check::Unknown,
+                };
+                return Check::Differs(format!("{among} se nic nezměnilo"));
+            }
+        }
+        match wanted.is_empty() {
+            true => Check::Differs("nebylo co změnit".into()),
+            false => Check::Fits,
+        }
+    }
+
     /// Vrátí poslední povel a řekne, co se stalo.
     pub(super) fn take_back(&self) -> Result<String> {
         let Some(steps) = self.undo.take() else {
@@ -170,13 +335,24 @@ impl Tools {
         let result = self.undo.quietly(|| {
             let mut said: Vec<String> = Vec::new();
             let mut problems = Vec::new();
+            let mut nevers: Vec<&str> = Vec::new();
             for step in steps {
+                // Důvody zazní nakonec jednou větou.
+                if let Step::Never(why) = step {
+                    if !nevers.contains(&why) {
+                        nevers.push(why);
+                    }
+                    continue;
+                }
                 match self.back(step, &mut again) {
                     Ok(done) if said.contains(&done) => {}
                     Ok(done) => said.push(done),
                     // Ostatní kroky na něm nezávisí.
                     Err(e) => problems.push(e),
                 }
+            }
+            if !nevers.is_empty() {
+                said.push(format!("Tohle vrátit nejde, {}.", nevers.join("; ")));
             }
             if problems.is_empty() {
                 return Ok(said.join(" "));

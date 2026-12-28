@@ -7,6 +7,7 @@ use crate::{
     hands::Hands,
     local::Local,
     matcher::normalize,
+    plan::Check,
     recollect,
     reminders::Reminder,
     routines::Routine,
@@ -55,11 +56,28 @@ impl Tools {
 
     /// Provede akci a zapíše ji. `who` říká, kdo o ni požádal.
     pub fn run_for(&self, who: &str, action: &Action) -> Result<String> {
-        // Dlouhý příkaz může doběhnout až po konci anonymního režimu.
-        let anonymous = self.db.is_anonymous();
         if who != "akce" {
             self.undo.begin();
         }
+        self.carry_out(who, action)
+    }
+
+    /// Krok úkolu `plan`: provede, zapíše do skupiny úkolu a rovnou ověří.
+    pub fn run_in_plan(&self, plan: u64, action: &Action) -> Result<(String, Check)> {
+        let from = self.undo.begin_plan(plan);
+        let said = self
+            .undo
+            .in_plan(plan, || self.carry_out("akce úkolu", action))?;
+        self.await_app(action);
+        let check = self
+            .undo
+            .look(plan, from, |steps| self.check(action, steps));
+        Ok((said, check))
+    }
+
+    fn carry_out(&self, who: &str, action: &Action) -> Result<String> {
+        // Dlouhý příkaz může doběhnout až po konci anonymního režimu.
+        let anonymous = self.db.is_anonymous();
         let before = self.before(action);
         let tasks = self.tasks.count();
         let gone = (who == "akce")

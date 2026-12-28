@@ -79,6 +79,7 @@ pub mod pace;
 pub mod pc;
 pub mod phone;
 pub mod places;
+pub mod plan;
 pub mod policy;
 pub mod profile;
 pub mod projects;

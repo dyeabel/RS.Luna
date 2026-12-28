@@ -4,6 +4,7 @@
 //! by se místo toho potichu vrátilo něco staršího.
 
 use std::{
+    cell::Cell,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -129,20 +130,91 @@ pub enum Step {
     Never(&'static str),
 }
 
+/// Kroky jednoho povelu, nebo celého úkolu na víc kroků.
+struct Command {
+    at: Instant,
+    plan: Option<u64>,
+    steps: Vec<Step>,
+}
+
 #[derive(Default)]
 pub struct Undo {
-    commands: Mutex<Vec<(Instant, Vec<Step>)>>,
+    commands: Mutex<Vec<Command>>,
     quiet: AtomicBool,
+}
+
+thread_local! {
+    /// Úkol, jehož krok na tomhle vlákně právě běží.
+    static PLAN: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+fn prune(all: &mut Vec<Command>) {
+    all.retain(|c| !c.steps.is_empty() && c.at.elapsed() < FRESH);
+}
+
+/// Nový prázdný povel na konci.
+fn open(all: &mut Vec<Command>, plan: Option<u64>) {
+    prune(all);
+    let old = all.len().saturating_sub(MOST - 1);
+    all.drain(..old);
+    all.push(Command {
+        at: Instant::now(),
+        plan,
+        steps: Vec::new(),
+    });
+}
+
+/// Skupinu úkolu dá na konec, nebo ji založí.
+fn group(all: &mut Vec<Command>, id: u64) -> &mut Command {
+    match all.iter().position(|c| c.plan == Some(id)) {
+        Some(at) => {
+            let mut group = all.remove(at);
+            group.at = Instant::now();
+            all.push(group);
+        }
+        None => open(all, Some(id)),
+    }
+    let last = all.len() - 1;
+    &mut all[last]
 }
 
 impl Undo {
     /// Začíná nový povel. Jeho kroky se vrátí naráz.
     pub fn begin(&self) {
-        let mut all = self.commands.lock().unwrap();
-        all.retain(|(at, steps)| !steps.is_empty() && at.elapsed() < FRESH);
-        let old = all.len().saturating_sub(MOST - 1);
-        all.drain(..old);
-        all.push((Instant::now(), Vec::new()));
+        open(&mut self.commands.lock().unwrap(), None);
+    }
+
+    /// Skupina úkolu `id` je po něm poslední. Vrací, kolik kroků v ní už je.
+    pub fn begin_plan(&self, id: u64) -> usize {
+        group(&mut self.commands.lock().unwrap(), id).steps.len()
+    }
+
+    /// Krok úkolu, i mimo [`Undo::in_plan`].
+    pub fn push_to_plan(&self, id: u64, step: Step) {
+        if !self.quiet.load(Ordering::Relaxed) {
+            group(&mut self.commands.lock().unwrap(), id)
+                .steps
+                .push(step);
+        }
+    }
+
+    /// Co se na tomhle vlákně uvnitř zapíše, patří úkolu `id`.
+    pub fn in_plan<T>(&self, id: u64, work: impl FnOnce() -> T) -> T {
+        struct Back(Option<u64>);
+        impl Drop for Back {
+            fn drop(&mut self) {
+                PLAN.set(self.0);
+            }
+        }
+        let _back = Back(PLAN.replace(Some(id)));
+        work()
+    }
+
+    /// Kroky úkolu `id` od pořadí `from`.
+    pub fn look<R>(&self, id: u64, from: usize, look: impl FnOnce(&[Step]) -> R) -> R {
+        let all = self.commands.lock().unwrap();
+        let group = all.iter().find(|c| c.plan == Some(id));
+        look(group.and_then(|c| c.steps.get(from..)).unwrap_or_default())
     }
 
     /// Co se stane uvnitř, se nezapíše.
@@ -154,24 +226,28 @@ impl Undo {
     }
 
     pub fn push(&self, step: Step) {
+        if let Some(id) = PLAN.get() {
+            return self.push_to_plan(id, step);
+        }
         if self.quiet.load(Ordering::Relaxed) {
             return;
         }
         let mut all = self.commands.lock().unwrap();
-        match all.last_mut() {
-            Some((at, steps)) => {
-                *at = Instant::now();
-                steps.push(step);
-            }
-            None => all.push((Instant::now(), vec![step])),
+        // Povel, během kterého krok zapsal úkol, do jeho skupiny nepatří.
+        if all.last().is_none_or(|c| c.plan.is_some()) {
+            open(&mut all, None);
+        }
+        if let Some(last) = all.last_mut() {
+            last.at = Instant::now();
+            last.steps.push(step);
         }
     }
 
     /// Kroky posledního povelu, naposledy provedený první.
     pub fn take(&self) -> Option<Vec<Step>> {
         let mut all = self.commands.lock().unwrap();
-        all.retain(|(at, steps)| !steps.is_empty() && at.elapsed() < FRESH);
-        let (_, mut steps) = all.pop()?;
+        prune(&mut all);
+        let mut steps = all.pop()?.steps;
         steps.reverse();
         Some(steps)
     }
@@ -179,8 +255,8 @@ impl Undo {
     /// Akce, kterými by se teď vracelo.
     pub fn actions(&self) -> Vec<Action> {
         let all = self.commands.lock().unwrap();
-        let last = all.iter().rev().find(|(_, steps)| !steps.is_empty());
-        let steps = last.iter().flat_map(|(_, steps)| steps.iter().rev());
+        let last = all.iter().rev().find(|c| !c.steps.is_empty());
+        let steps = last.iter().flat_map(|c| c.steps.iter().rev());
         steps
             .filter_map(|s| match s {
                 Step::Do(action) => Some(action.clone()),

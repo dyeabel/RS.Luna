@@ -268,6 +268,11 @@ fn read(kind: &Kind, raw: &str, now: Now) -> Result<Value> {
     })
 }
 
+/// Slovo, které k údaji nepatří.
+fn filler(word: &str) -> bool {
+    ["a", "luno", "prosim", ""].contains(&plain(word).as_str())
+}
+
 fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
@@ -369,8 +374,52 @@ impl Form {
             .max_by_key(|(_, length)| *length)
     }
 
-    /// Úseky věty. Dělí je čárka, a před dalším názvem pole i konec věty a „a“.
-    fn parts<'a>(&self, text: &'a str) -> Vec<Vec<&'a str>> {
+    /// Jediné nevyplněné pole „Kdy“; jen to vezme čas bez názvu.
+    fn empty_when(&self) -> Option<usize> {
+        let mut times = self
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.kind == Kind::When && f.value.is_none());
+        match (times.next(), times.next()) {
+            (Some((at, _)), None) => Some(at),
+            _ => None,
+        }
+    }
+
+    /// „Název porada. V pátek v deset.“: za tečkou po slově `at` stojí už jen čas.
+    fn time_follows(&self, part: &[&str], words: &[&str], at: usize, now: Now) -> bool {
+        let digit =
+            |w: Option<&&str>| w.is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));
+        let before = at.checked_sub(1).and_then(|i| words.get(i));
+        // „24. 12.“ je datum, ne konec věty.
+        let date = digit(words.get(at)) && (digit(before) || digit(words.get(at + 1)));
+        if date || self.empty_when().is_none() {
+            return false;
+        }
+        // Úsek, který sám nese čas, se nepůlí.
+        let from = part.iter().position(|w| !filler(w)).unwrap_or(part.len());
+        let timeless = match self.named(&part[from..]) {
+            Some((field, _)) => self.fields[field].kind != Kind::When,
+            None => moment(&part.join(" "), now).is_err(),
+        };
+        let mut rest = Vec::new();
+        for i in at + 1..words.len() {
+            let and = plain(words[i]) == "a" && self.named(&words[i + 1..]).is_some();
+            if and || self.named(&words[i..]).is_some() {
+                break;
+            }
+            rest.push(words[i]);
+            if words[i].ends_with([',', ';']) {
+                break;
+            }
+        }
+        timeless
+            && moment(&rest.join(" "), now).is_ok_and(|(_, left)| left.iter().all(|w| filler(w)))
+    }
+
+    /// Úseky věty. Dělí je čárka, před dalším názvem pole konec věty a „a“, a konec věty před časem.
+    fn parts<'a>(&self, text: &'a str, now: Now) -> Vec<Vec<&'a str>> {
         let words: Vec<&str> = text.split_whitespace().collect();
         let mut parts = vec![Vec::new()];
         for (i, word) in words.iter().enumerate() {
@@ -379,9 +428,11 @@ impl Form {
                 continue;
             }
             parts.last_mut().unwrap().push(*word);
-            // Tečku za pauzou dal přepis; „24. 12.“ zůstane celé, „12.“ není název pole.
+            // Tečku za pauzou dal přepis; „24. 12.“ zůstane celé.
             if word.ends_with([',', ';'])
-                || word.ends_with(['.', '!', '?']) && self.named(&words[i + 1..]).is_some()
+                || word.ends_with(['.', '!', '?'])
+                    && (self.named(&words[i + 1..]).is_some()
+                        || self.time_follows(parts.last().unwrap(), &words, i, now))
             {
                 parts.push(Vec::new());
             }
@@ -391,7 +442,6 @@ impl Form {
 
     /// Vyplní pole z jednoho úseku a vrátí, které.
     fn fill(&mut self, mut words: &[&str], now: Now) -> Option<usize> {
-        let filler = |w: &str| ["a", "luno", "prosim", ""].contains(&plain(w).as_str());
         while words.first().is_some_and(|w| filler(w)) {
             words = &words[1..];
         }
@@ -445,14 +495,7 @@ impl Form {
         if let Some(only) = choices.next() {
             return choices.next().is_none().then_some(only);
         }
-        let mut times = self
-            .fields
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.kind == Kind::When && f.value.is_none());
-        let (at, None) = (times.next()?.0, times.next()) else {
-            return None;
-        };
+        let at = self.empty_when()?;
         Some((at, moment(said, now).ok()?.0))
     }
 
@@ -472,7 +515,7 @@ impl Form {
             _ => {}
         }
         let mut filled: Vec<String> = Vec::new();
-        for part in self.parts(text) {
+        for part in self.parts(text, now) {
             if let Some(at) = self.fill(&part, now) {
                 let name = &self.fields[at].name;
                 if !filled.contains(name) {
@@ -616,6 +659,22 @@ mod tests {
         );
         assert_eq!(heard, filled(&["Kdy", "Počet", "Důležité", "Priorita"]));
         assert_eq!(f.shown("kdy"), "24. 12. 2026");
+        // Za tečkou stojí už jen čas, název pole „Kdy“ nezazní.
+        for said in [
+            "Název porada. V pátek v deset.",
+            "Název porada. 25. 12. v deset",
+            "Luno, název porada! V pátek v deset, prosím.",
+        ] {
+            let mut f = form();
+            assert_eq!(f.hear(said, now()), filled(&["Název", "Kdy"]), "{said}");
+            assert_eq!(f.shown("název"), "Porada", "{said}");
+            assert_eq!(f.shown("kdy"), "25. 12. 2026 v 10:00", "{said}");
+        }
+        // Tečky data nejsou koncem věty.
+        let mut f = form();
+        let heard = f.hear("název porada 24. 12. v deset", now());
+        assert_eq!(heard, filled(&["Název"]));
+        assert_eq!(f.shown("název"), "Porada 24. 12. v deset");
     }
 
     #[test]

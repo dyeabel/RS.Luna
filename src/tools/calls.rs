@@ -524,7 +524,7 @@ pub fn missing_form(title: &str, schema: &Value, input: &Value) -> Result<Option
         fields.push(field);
     }
     Form::new(title, fields)
-        .map(Some)
+        .map(|form| Some(form.allow_past()))
         .map_err(|e| format!("{e:#}"))
 }
 

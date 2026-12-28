@@ -76,6 +76,8 @@ pub struct Form {
     pub title: String,
     pub fields: Vec<Field>,
     created: Instant,
+    /// Smí být čas v poli „Kdy“ i v minulosti?
+    past: bool,
 }
 
 /// Co formulář ve větě slyšel.
@@ -232,9 +234,22 @@ fn is_secret_value(text: &str) -> bool {
     numbered || told || before_name
 }
 
-/// Čas ze slov a slova, která k němu nepatří.
-fn moment(raw: &str, now: Now) -> Result<(Value, Vec<String>)> {
-    let (timing, rest) = agenda::timing(raw, now);
+/// Čtení času vidí jen dopředu, uplynulý se proto čte z doby před ním.
+fn before(raw: &str, now: Now) -> Now {
+    let numbers = raw.split(|c: char| !c.is_ascii_digit());
+    let years = numbers.filter_map(|n| n.parse::<i64>().ok());
+    Now::from_stamp(match years.filter(|y| (2000..2200).contains(y)).min() {
+        Some(year) => (Now::days(year, 1, 1) - 1) * DAY,
+        None => now.stamp() - now.stamp().rem_euclid(DAY),
+    })
+}
+
+/// Čas ze slov a slova, která k němu nepatří. `past`: smí být i v minulosti.
+fn moment(raw: &str, now: Now, past: bool) -> Result<(Value, Vec<String>)> {
+    let (mut timing, mut rest) = agenda::timing(raw, now);
+    if past && timing == Timing::Past {
+        (timing, rest) = agenda::timing(raw, before(raw, now));
+    }
     let slot = match timing {
         Timing::At(slot) if slot.repeat.is_none() => slot,
         Timing::Past => bail!("Ten čas už minul."),
@@ -242,11 +257,11 @@ fn moment(raw: &str, now: Now) -> Result<(Value, Vec<String>)> {
     };
     let at = slot.start();
     let timed = slot.clock.is_some();
-    let past = match timed {
+    let gone = match timed {
         true => at <= now.stamp(),
         false => slot.day < now.stamp().div_euclid(DAY),
     };
-    ensure!(!past, "Ten čas už minul.");
+    ensure!(past || !gone, "Ten čas už minul.");
     let length = slot.length;
     Ok((Value::When { at, timed, length }, rest))
 }
@@ -289,12 +304,12 @@ fn choice(options: &[String], raw: &str) -> Option<usize> {
     (at < options.len()).then_some(at)
 }
 
-fn read(kind: &Kind, raw: &str, now: Now) -> Result<Value> {
+fn read(kind: &Kind, raw: &str, now: Now, past: bool) -> Result<Value> {
     Ok(match kind {
         Kind::Text => Value::Text(raw.into()),
         Kind::Number => Value::Number(number(raw).ok_or_else(|| anyhow!(BAD_NUMBER))?),
         Kind::When => {
-            let (value, rest) = moment(raw, now)?;
+            let (value, rest) = moment(raw, now, past)?;
             ensure!(rest.is_empty(), BAD_TIME);
             value
         }
@@ -344,7 +359,15 @@ impl Form {
             title: title.into(),
             fields,
             created: Instant::now(),
+            past: false,
         })
+    }
+
+    /// Pro formulář od Clauda nebo cizího programu: výkaz práce se ptá na uplynulý den.
+    /// Připomínka, událost a úkol minulost neberou.
+    pub fn allow_past(mut self) -> Form {
+        self.past = true;
+        self
     }
 
     /// Zapíše hodnotu, jak ji uživatel napsal. Prázdná pole vymaže.
@@ -358,7 +381,7 @@ impl Form {
         ensure!(!is_secret_value(raw), SECRET);
         field.value = match raw {
             "" => None,
-            raw => Some(read(&field.kind, raw, now)?),
+            raw => Some(read(&field.kind, raw, now, self.past)?),
         };
         Ok(())
     }
@@ -469,7 +492,7 @@ impl Form {
         let from = part.iter().position(|w| !filler(w)).unwrap_or(part.len());
         let timeless = match self.named(&part[from..]) {
             Some((field, _)) => self.fields[field].kind != Kind::When,
-            None => moment(&part.join(" "), now).is_err(),
+            None => moment(&part.join(" "), now, self.past).is_err(),
         };
         let mut rest = Vec::new();
         for i in at + 1..words.len() {
@@ -483,7 +506,8 @@ impl Form {
             }
         }
         timeless
-            && moment(&rest.join(" "), now).is_ok_and(|(_, left)| left.iter().all(|w| filler(w)))
+            && moment(&rest.join(" "), now, self.past)
+                .is_ok_and(|(_, left)| left.iter().all(|w| filler(w)))
     }
 
     /// Úseky věty. Dělí je čárka, před dalším názvem pole konec věty a „a“, a konec věty před časem.
@@ -543,7 +567,7 @@ impl Form {
                     Kind::Text => capitalized(said),
                     _ => said.into(),
                 };
-                (at, read(kind, &said, now).ok()?)
+                (at, read(kind, &said, now, self.past).ok()?)
             }
             None => self.unnamed(&words.join(" "), now)?,
         };
@@ -564,7 +588,7 @@ impl Form {
             return choices.next().is_none().then_some(only);
         }
         let at = self.empty_when()?;
-        Some((at, moment(said, now).ok()?.0))
+        Some((at, moment(said, now, self.past).ok()?.0))
     }
 
     /// Co věta s formulářem dělá podle pevných pravidel.

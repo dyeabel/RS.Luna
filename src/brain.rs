@@ -1678,7 +1678,7 @@ impl Brain {
             return call.error_result("Zeptej se na to větou.");
         }
         let form = match Form::new("Doplňte k úkolu", fields) {
-            Ok(form) => form,
+            Ok(form) => form.allow_past(),
             Err(e) => return call.error_result(format!("{e:#} Zeptej se na to větou.")),
         };
         match self.ask_form(form, events).await {
@@ -2348,6 +2348,39 @@ mod tests {
             assert!(!given.contains("Praha"), "{seen:?}");
             assert_eq!(given.contains("Místo: Brno"), said, "{seen:?}");
         }
+    }
+
+    /// Cizí nástroj i plán se smí ptát na minulost, třeba na výkaz práce.
+    #[tokio::test]
+    async fn claudes_form_takes_a_past_date() {
+        let (api, mut brain, _) = setup("formular-minulost");
+        booking(&brain, "formular-minulost");
+        let past = [
+            "1. 12. 2025",
+            "1. 12. 2025 v 10:00",
+            "od 1. 12. 2025 do 3. 12. 2025",
+        ];
+        uses(&api, "cizi_zkouska_rezervuj", json!({"misto": "Praha"}));
+        let seen = form_asked(&mut brain, |mut form| {
+            for said in past {
+                set(&mut form, &[("kdy", said)]);
+                assert_eq!(form.shown("kdy"), said);
+            }
+            FormReply::Closed
+        })
+        .await;
+        assert_eq!(seen.len(), 1, "{seen:?}");
+
+        let field = |key: &str, kind: &str| json!({"key": key, "name": key, "kind": kind});
+        let missing = [field("kdy", "when"), field("popis", "text")];
+        calls(&api, "plan_task", json!({"steps": [], "missing": missing}));
+        says(&api, "Dobře.");
+        let seen = form_asked(&mut brain, |mut form| {
+            set(&mut form, &[("kdy", past[0])]);
+            FormReply::Closed
+        })
+        .await;
+        assert_eq!(seen.len(), 1, "{seen:?}");
     }
 
     #[tokio::test]

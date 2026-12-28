@@ -6091,6 +6091,20 @@ async fn offered_plan_does_not_open_the_dialog_to_strangers() {
     assert!(hint.contains("celou větou"), "{hint}");
 }
 
+/// Úkol neposuzuje hlas, takže „ano“ cizího člověka musí zastavit už tohle.
+#[tokio::test]
+async fn stranger_does_not_confirm_the_offered_plan() {
+    let (mut a, _api, _) = offering("ukol-cizi-ano");
+    for whose in [Whose::Other, Whose::Unsure] {
+        a.spoken = Some(Spoken {
+            ended: Instant::now(),
+            written: Duration::ZERO,
+            whose: Some(whose),
+        });
+        assert!(a.is_doubtful("ano"), "{whose:?}");
+    }
+}
+
 #[tokio::test]
 async fn wait_pauses_the_running_plan() {
     // „Stop“ přes Lunin hlas je totéž co „počkej“.

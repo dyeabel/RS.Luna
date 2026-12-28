@@ -277,9 +277,14 @@ impl Assistant {
         self.chore.take_if(|w| w.chore == Chore::Form);
         for aside in &mut self.asides {
             if aside.work.chore == Chore::Form {
-                let note = aside.note();
-                self.history.retain(|e| e.answer != note);
+                let waiting = aside.note();
                 aside.work = Work::new(Chore::Claude, "Ptám se Clauda");
+                // Záznam zůstane: bez něj by první otázka vypadala, že rozhovor ještě není,
+                // a přesun do telefonu by odloženou práci zahodil.
+                let note = aside.note();
+                for said in self.history.iter_mut().filter(|e| e.answer == waiting) {
+                    said.answer.clone_from(&note);
+                }
             }
         }
     }

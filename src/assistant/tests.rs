@@ -7573,6 +7573,23 @@ async fn phone_sentence_asks_in_words() {
     s.end().await;
 }
 
+/// Přesun hlasem hned v první otázce: odložená práce se nesmí zahodit s rozhovorem.
+#[tokio::test]
+async fn voice_move_keeps_the_first_question() {
+    let s = start("formular-presun-hlasem");
+    let (line, _events) = fake_phone("a");
+    s.phones.add(&line);
+    booking_form(&s, "presun-hlasem").await;
+    s.api
+        .push_message_stream(BetaMessage::mock("Kolik vás bude?"));
+    s.say("pokračuj v telefonu");
+    no_form(&s).await;
+    until("dotaz", || s.api.requests().len() == 2).await;
+    let sent = s.api.requests().last().unwrap().json()["messages"].to_string();
+    assert!(sent.contains("Formulář teď ukázat nejde."), "{sent}");
+    s.end().await;
+}
+
 #[tokio::test]
 async fn question_for_claude_closes_his_form() {
     let s = start("formular-nova-otazka");

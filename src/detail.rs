@@ -275,9 +275,12 @@ fn amount(span: &str) -> Option<String> {
             end += 1 + cents;
         }
         let mut after = text(end, chars.len());
-        let dash = after.starts_with(",-");
-        if dash {
-            after = after[2..].to_string();
+        // „1 500,–“: pomlčka místo haléřů, píše se jedna i dvě a různě dlouhá.
+        let dashes = ['-', '–', '—'];
+        let rest = after.strip_prefix(',').filter(|r| r.starts_with(dashes));
+        let dash = rest.is_some();
+        if let Some(rest) = rest {
+            after = rest.trim_start_matches(dashes).to_string();
         }
         let minus = at > 0 && chars[at - 1] == '-' && (at == 1 || chars[at - 2] == ' ');
         let before = text(0, at - usize::from(minus));
@@ -407,6 +410,10 @@ mod tests {
             (What::Amount, "K úhradě (Kč): 12 500", Some("12500 Kč")),
             (What::Amount, "1.234,50 EUR", Some("1234,50 EUR")),
             (What::Amount, "1 500,- Kč", Some("1500 Kč")),
+            (What::Amount, "Celkem 1 500,– Kč", Some("1500 Kč")),
+            (What::Amount, "1 500,— Kč", Some("1500 Kč")),
+            (What::Amount, "1 500,– bez měny", Some("1500 Kč")),
+            (What::Amount, "1 500,-- EUR", Some("1500 EUR")),
             (What::Amount, "-250 Kč", Some("-250 Kč")),
             (What::Amount, "2 ks po 12,5 Kč", Some("12,5 Kč")),
             (What::Amount, "celkem 1234", None),

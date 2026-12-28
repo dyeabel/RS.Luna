@@ -157,8 +157,8 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
         return false;
     }
     let coding = history.last().is_some_and(|(_, a)| a.contains("```"));
-    // „Pokračuj“ po odpovědi, na kterou nezbylo místo.
-    if coding && words.len() <= 3 && starts(&["pokrac"]) {
+    // „Pokračuj“ nebo „continue“ po odpovědi, na kterou nezbylo místo.
+    if coding && words.len() <= 3 && starts(&["pokrac", "continue"]) {
         return true;
     }
     let strong = starts(&[
@@ -580,6 +580,7 @@ mod tests {
         assert!(is_about("A v Rustu?", &code));
         assert!(is_about("Přidej k tomu testy", &code));
         assert!(is_about("Pokračuj", &code));
+        assert!(is_about("continue", &code));
         assert!(!is_about("Ztlum hudbu", &code));
         assert!(!is_about("Děkuju", &code));
     }

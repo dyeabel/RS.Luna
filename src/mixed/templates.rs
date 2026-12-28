@@ -408,14 +408,15 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
                 return None;
             }
             "{x}" if listed => value.replace(" and ", " a "),
+            // „Odlož úkol na“ a „v pátek“ dají „na pátek“.
+            "{t}" if czech.contains("na {t}") => ["na ", "ve ", "v "]
+                .iter()
+                .find_map(|lead| value.strip_prefix(lead))
+                .map_or(value.clone(), str::to_string),
             _ => value,
         };
         out = out.replace(name, &value);
     }
-    let mut out = out
-        .replace("na v ", "na ")
-        .replace("na ve ", "na ")
-        .replace("na na ", "na ");
     // Budík se hledá podle hodiny, jak ji říká čeština: „na 7“.
     if out.starts_with("zruš mi budík") {
         out = out.replace(":00", "");
@@ -502,12 +503,15 @@ mod tests {
             find("make a note buy light bulbs").as_deref(),
             Some("poznamenej si buy light bulbs")
         );
-        // Holý den a doba za obsahem k němu patří.
+        // Holý den a doba za obsahem k němu patří, i s českým „v“ a „na“ uvnitř.
         for title in [
             "study for two days",
             "study for two hours",
             "buy a ticket for Friday",
             "talk about Monday",
+            "zavolat Anna v práci",
+            "umýt okna v kuchyni",
+            "objednat vana na chatu",
         ] {
             let Action::AddTask(task) = done(&format!("add a task {title}")) else {
                 panic!("{title}");

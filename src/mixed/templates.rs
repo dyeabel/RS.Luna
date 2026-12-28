@@ -11,19 +11,19 @@ use crate::english;
 pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     // Úkoly
     (
-        "add|create|make (a|an|the|my) (new) important task {x} {t}",
+        "add|create|make (a|an|the|my) (new) important task (to) {x} {t}",
         "přidej důležitý úkol {x} {t}",
     ),
     (
-        "add|create|make (a|an|the|my) (new) important task {x}",
+        "add|create|make (a|an|the|my) (new) important task (to) {x}",
         "přidej důležitý úkol {x}",
     ),
     (
-        "add|create|make (a|an|the|my) (new) task {x} {t}",
+        "add|create|make (a|an|the|my) (new) task (to) {x} {t}",
         "přidej úkol {x} {t}",
     ),
     (
-        "add|create|make (a|an|the|my) (new) task {x}",
+        "add|create|make (a|an|the|my) (new) task (to) {x}",
         "přidej úkol {x}",
     ),
     ("add {x} to|on (the|my) to-do|todo list", "přidej úkol {x}"),
@@ -498,6 +498,34 @@ fn matching(said: &Said, from: usize, table: &[(&'static str, &str)]) -> Option<
         .find_map(|(pattern, czech)| apply(said, from, pattern, czech))
 }
 
+/// „Add a task buy milk to my to-do list“: kam úkol patří, říká už „task“, do názvu seznam
+/// nepatří. Jen hned za „task“, na konci věty nebo před časem.
+fn drop_list(said: &mut Said, from: usize) {
+    if !["add", "create", "make"].contains(&said.at(from)) {
+        return;
+    }
+    let kind = (from + 1..said.raw.len())
+        .find(|&i| !["a", "an", "the", "my", "new", "important"].contains(&said.at(i)));
+    let Some(task) = kind.filter(|&i| said.at(i) == "task") else {
+        return;
+    };
+    let list = (task + 1..said.raw.len()).find_map(|i| {
+        let name = i + 1 + usize::from(["my", "the"].contains(&said.at(i + 1)));
+        (["to", "on"].contains(&said.at(i))
+            && ["to-do", "todo"].contains(&said.at(name))
+            && said.at(name + 1) == "list")
+            .then_some(i..name + 2)
+    });
+    if let Some(list) = list.filter(|list| {
+        list.start == task + 1
+            || list.end == said.raw.len()
+            || english::when(&said.raw[list.end..]).is_some()
+    }) {
+        said.raw.drain(list.clone());
+        said.plain.drain(list);
+    }
+}
+
 /// Celá anglická věta → český povel s nedotčeným obsahem.
 pub fn find(text: &str) -> Option<String> {
     let raw: Vec<&str> = text.split_whitespace().collect();
@@ -522,6 +550,7 @@ pub fn find(text: &str) -> Option<String> {
             _ => break,
         }
     }
+    drop_list(&mut said, from);
     if said.at(from) != "every" {
         return matching(&said, from, TEMPLATES);
     }
@@ -710,6 +739,44 @@ mod tests {
             assert_eq!(find(said).as_deref(), Some(czech), "{said}");
         }
         assert_eq!(find("set the task to high priority"), None);
+    }
+
+    #[test]
+    fn task_title_has_no_linking_words() {
+        for (said, czech) in [
+            ("add a task to buy milk", "přidej úkol buy milk"),
+            (
+                "add a task buy milk to my to-do list",
+                "přidej úkol buy milk",
+            ),
+            (
+                "add a new task to do the dishes by Friday",
+                "přidej úkol do the dishes do pátku",
+            ),
+            (
+                "add an important task to call mum to the todo list",
+                "přidej důležitý úkol call mum",
+            ),
+            (
+                "add a task buy milk on the to-do list by Friday",
+                "přidej úkol buy milk do pátku",
+            ),
+            (
+                "add a task to my to-do list to buy milk",
+                "přidej úkol buy milk",
+            ),
+            // Seznam uprostřed názvu a „task“ v obsahu k povelu nepatří.
+            (
+                "add a task copy notes to my to-do list from Trello",
+                "přidej úkol copy notes to my to-do list from Trello",
+            ),
+            (
+                "add finish the task to my to-do list",
+                "přidej úkol finish the task",
+            ),
+        ] {
+            assert_eq!(find(said).as_deref(), Some(czech), "{said}");
+        }
     }
 
     #[test]

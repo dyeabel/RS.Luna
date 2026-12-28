@@ -2,7 +2,9 @@
 //! český povel, takže platí stejná pravidla a stejné otázky. Obsah (`{x}`) zůstává doslova.
 //!
 //! Zápis vzoru: `a|b` jedno z nich, `(a|b)` nepovinné slovo, `{k}` druh, `{s}` výběr, `{t}`
-//! čas, `{x}` a `{y}` obsah. Vzor musí pokrýt celou větu a platí první, který sedí.
+//! čas, `{x}` a `{y}` obsah. Vzor musí pokrýt celou větu a platí první, který sedí. `{t}`
+//! hned za obsahem musí mít vlastní anglické slovo („on Friday“, „at nine“), holý den a doba
+//! patří k obsahu.
 
 use crate::english;
 
@@ -90,6 +92,8 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("remind me {t} about {x}", "připomeň me {t} about {x}"),
     ("remind me to {x} {t}", "připomeň me {t} to {x}"),
     ("remind me about {x} {t}", "připomeň me {t} about {x}"),
+    ("remind me to {x}", "připomeň me to {x}"),
+    ("remind me about {x}", "připomeň me about {x}"),
     (
         "add|create|make|set (a|an) reminder (for) {t} to|about {x}",
         "připomeň mi {t} {x}",
@@ -97,6 +101,11 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     (
         "add|create|make|set (a|an) reminder to|about|for {x} {t}",
         "připomeň mi {t} {x}",
+    ),
+    // Bez „for“, „set a reminder for an hour“ text nemá.
+    (
+        "add|create|make|set (a|an) reminder to|about {x}",
+        "připomeň mi {x}",
     ),
     (
         "postpone|snooze|move|reschedule (the|my) reminder {x} to {t}",
@@ -308,14 +317,13 @@ impl Said<'_> {
             "{s}" => (i + 1..=len.min(i + 3))
                 .rev()
                 .find_map(|j| capture(token, selection(&self.plain[i..j])?, j)),
-            "{t}" => (i + 1..=len).rev().find_map(|j| {
-                // „Study for two days“ je obsah, ne doba.
-                if after_content && ["for", "until"].contains(&self.at(i)) {
+            "{t}" => (i + 1..=len)
+                .rev()
+                .find_map(|j| capture(token, english::when(&self.raw[i..j])?, j)),
+            "{x}" | "{y}" => (i + 1..=len).find_map(|j| {
+                if rest.first() == Some(&"{t}") && !self.is_time_apart(j) {
                     return None;
                 }
-                capture(token, english::when(&self.raw[i..j])?, j)
-            }),
-            "{x}" | "{y}" => (i + 1..=len).find_map(|j| {
                 let content = self.raw[i..j].join(" ");
                 let content = content.trim_matches([',', '.', ':', ';', '!', '?', ' ']);
                 (!content.is_empty())
@@ -328,6 +336,17 @@ impl Said<'_> {
                 .then(|| next(i + 1))
                 .flatten(),
         }
+    }
+
+    /// Je za obsahem od slova `j` opravdu čas? „Study for two days“ a „buy a ticket for
+    /// Friday“ jsou celé obsah: za „for“ a „until“, holý den ani doba bez vlastního slova.
+    fn is_time_apart(&self, j: usize) -> bool {
+        let bound = |k| ["for", "until"].contains(&self.at(k));
+        let from = self.skip(j);
+        from < self.raw.len()
+            && !bound(from)
+            && !bound(j - 1)
+            && english::time(&self.raw[from..].join(" ")).is_some()
     }
 
     /// Stojí v obsahu od slova `from` další povel? „Smaž úkol a otevři Spotify.“
@@ -483,6 +502,35 @@ mod tests {
             find("make a note buy light bulbs").as_deref(),
             Some("poznamenej si buy light bulbs")
         );
+        // Holý den a doba za obsahem k němu patří.
+        for title in [
+            "study for two days",
+            "study for two hours",
+            "buy a ticket for Friday",
+            "talk about Monday",
+        ] {
+            let Action::AddTask(task) = done(&format!("add a task {title}")) else {
+                panic!("{title}");
+            };
+            tools.tasks.add_at(&task, now).unwrap();
+            assert_eq!(tools.tasks.all().pop().unwrap().title(), title);
+        }
+        // Doba za obsahem z něj nedělá připomínku za hodinu: na čas se Luna zeptá.
+        for text in [
+            "remind me to practice for an hour",
+            "set a reminder to practice for an hour",
+        ] {
+            let found = local::find(text, &tools);
+            assert!(
+                !matches!(found, Some(local::Local::Do(_))),
+                "{text}: {found:?}"
+            );
+            assert!(
+                find(text).is_some_and(|czech| czech.ends_with("practice for an hour")),
+                "{text}: {:?}",
+                find(text)
+            );
+        }
     }
 
     #[test]

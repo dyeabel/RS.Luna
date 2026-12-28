@@ -299,6 +299,7 @@ mod tests {
         for (text, wanted) in [
             ("The second one.", Answer::Pick(1)),
             ("Number two.", Answer::Pick(1)),
+            ("Number one.", Answer::Pick(0)),
             ("Neither.", Answer::No),
             ("No.", Answer::No),
             ("Cancel.", Answer::No),
@@ -312,6 +313,7 @@ mod tests {
             ("The last one.", Answer::Pick(1)),
             ("The second one.", Answer::Pick(1)),
             ("Number two.", Answer::Pick(1)),
+            ("Number one.", Answer::Pick(0)),
             ("Neither.", Answer::No),
             ("Nope.", Answer::No),
         ] {

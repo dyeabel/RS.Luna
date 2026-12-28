@@ -795,7 +795,8 @@ fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
 pub fn choice(text: &str) -> Option<String> {
     let mut words = words(text);
     words.retain(|w| !["please", "luna", "luno", "the"].contains(&w.as_str()));
-    if words.len() > 1 && words.last().is_some_and(|w| w == "one") {
+    // „The second one“ ano, v „number one“ je to samo číslo.
+    if words.len() > 1 && words.last().is_some_and(|w| w == "one") && words != ["number", "one"] {
         words.pop();
     }
     let words: Vec<&str> = words.iter().map(String::as_str).collect();

@@ -8215,3 +8215,22 @@ async fn progress_of_a_drawing_speaks_of_the_picture() {
     drop(card);
     s.end().await;
 }
+
+/// Otázku na převod rutin klade Luna sama, je česky i po anglickém rozhovoru.
+#[tokio::test]
+async fn conversion_question_is_czech_after_english() {
+    let s = start("prevod-po-anglicku");
+    s.say("what time is it");
+    voiced(&s, "It is ").await;
+    add_routine_at(
+        &s,
+        "přidej úkol vynést koš",
+        tomorrow_at(9),
+        crate::when::Repeat::Denne,
+    );
+    let _ = s.input.send(Input::Stop);
+    assert_eq!(voiced(&s, "1 rutinu").await.1, Some(Lang::Cs));
+    // Otevřená otázka by konec zdržela.
+    let _ = s.input.send(Input::Stop);
+    s.end().await;
+}

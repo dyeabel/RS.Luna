@@ -1067,6 +1067,8 @@ impl Assistant {
             return;
         }
         let found = self.tools.conversions();
+        // Ptá se sama od sebe, česky, a otázka se skládá až po tomhle.
+        reply::set(Lang::Cs);
         let question = match found.as_slice() {
             [] => return,
             [(_, actions)] => {
@@ -1090,7 +1092,6 @@ impl Assistant {
             crate::problem!("převod rutin: {e:#}");
             return;
         }
-        reply::set(Lang::Cs);
         self.correcting = None;
         self.asked.clear();
         self.by_claude = false;

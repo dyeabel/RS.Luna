@@ -144,13 +144,15 @@ impl Plan {
     /// „Vynech ten druhý“, „jen první dva“. `None`, když věta plán neupravuje.
     pub fn edit(&mut self, text: &str) -> Option<String> {
         const AROUND: &[&str] = &[
-            "a", "i", "ten", "ta", "to", "te", "krok", "kroki", "kroku", "prosim", "udelej",
+            "ten", "ta", "to", "te", "krok", "kroki", "kroku", "prosim", "udelej",
         ];
+        const AND: &[&str] = &["a", "i"];
         let words = normalize(text);
         let mut words = words
             .iter()
             .map(String::as_str)
-            .filter(|w| !AROUND.contains(w));
+            .filter(|w| !AROUND.contains(w))
+            .skip_while(|w| AND.contains(w));
         let keep = match words.next()? {
             "jen" | "jenom" | "pouze" => true,
             "vinech" | "vinechej" | "vipust" | "preskoc" | "skrtni" | "bez" => false,
@@ -158,19 +160,34 @@ impl Plan {
         };
         let rest: Vec<&str> = words.collect();
         let count = self.steps.len();
-        let first = match rest[..] {
-            ["prvni" | "prvnich", n] => n.parse::<usize>().ok(),
+        let number = |w: &str| w.parse::<usize>().ok();
+        // „První dva“ i „dva poslední“ jsou počet kroků od kraje.
+        let range = match rest[..] {
+            [end @ ("prvni" | "prvnich" | "posledni" | "poslednich"), n]
+            | [n, end @ ("prvni" | "prvnich" | "posledni" | "poslednich")] => {
+                number(n).map(|n| match end.starts_with("prvni") {
+                    true => 0..n.min(count),
+                    false => count.saturating_sub(n)..count,
+                })
+            }
             _ => None,
         };
-        let picked: Vec<usize> = match first {
-            Some(first) => (0..first.min(count)).collect(),
-            None => rest
-                .iter()
-                .map(|w| {
-                    let number = || w.parse::<usize>().ok()?.checked_sub(1);
-                    position(w, count).or_else(number).filter(|i| *i < count)
-                })
-                .collect::<Option<_>>()?,
+        let picked: Vec<usize> = match range {
+            Some(range) => range.collect(),
+            None => {
+                let from_end = |w: &&str| w.starts_with("prvni") || w.starts_with("posledni");
+                // Jinde vedle „poslední“ číslo může být počet i pořadí.
+                if rest.iter().any(from_end) && rest.iter().any(|w| number(w).is_some()) {
+                    return None;
+                }
+                rest.iter()
+                    .filter(|w| !AND.contains(w))
+                    .map(|w| {
+                        let at = || number(w)?.checked_sub(1);
+                        position(w, count).or_else(at).filter(|i| *i < count)
+                    })
+                    .collect::<Option<_>>()?
+            }
         };
         if picked.is_empty() {
             return None;
@@ -373,6 +390,36 @@ mod tests {
         let mut two = plan(3).unwrap();
         assert!(two.edit("Jen první dva.").is_some());
         assert_eq!(whats(&two), [FIRST, "krok číslo 1"]);
+
+        // „Poslední dva“ jsou dva kroky od konce, ne poslední a druhý.
+        const OTHERS: [&str; 4] = [
+            "krok číslo 1",
+            "krok číslo 2",
+            "krok číslo 3",
+            "krok číslo 4",
+        ];
+        let start = [FIRST, OTHERS[0], OTHERS[1]];
+        for (said, left) in [
+            ("vynech poslední dva", &start[..]),
+            ("vynech dva poslední", &start[..]),
+            ("jen posledních dva kroky", &OTHERS[2..]),
+            ("jen dva poslední", &OTHERS[2..]),
+            ("vynech tři první", &OTHERS[2..]),
+        ] {
+            let mut five = plan(5).unwrap();
+            assert!(five.edit(said).is_some(), "{said}");
+            assert_eq!(whats(&five), left, "{said}");
+        }
+        // Číslo, o kterém není jasné, jestli je to počet, nebo pořadí.
+        for said in [
+            "vynech poslední dva a první",
+            "vynech dva a poslední",
+            "jen první a 3",
+        ] {
+            let mut five = plan(5).unwrap();
+            assert_eq!(five.edit(said), None, "{said}");
+            assert_eq!(five.steps.len(), 5, "{said}");
+        }
 
         let mut one = plan(1).unwrap();
         assert_eq!(

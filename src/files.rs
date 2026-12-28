@@ -51,7 +51,9 @@ use windows_sys::Win32::{
 use crate::{
     autostart,
     matcher::{normalize, same_word},
-    places, tasks,
+    places,
+    reply::Text,
+    say, tasks,
 };
 
 /// Déle se složky neprocházejí, uživatel čeká na odpověď.
@@ -97,17 +99,35 @@ pub enum Trouble {
 
 impl fmt::Display for Trouble {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(match self {
-            Self::Exists => "Soubor s tím jménem už tam je, nic jsem nezměnila.",
-            Self::Busy => "Soubor má otevřený jiný program. Zavřete ho a řekněte to znovu.",
-            Self::Gone => "Ten soubor už tam není, nic jsem nezměnila.",
-            Self::Outside => "Tenhle soubor není ve vašich složkách, nechala jsem ho být.",
-            Self::NoBin => "Tenhle soubor do koše dát nejde, nechala jsem ho být.",
-            Self::Slow => {
-                "Ve složkách je moc souborů, neprošla jsem je všechny. Nic jsem nezměnila."
-            }
-            Self::Other(text) => text,
-        })
+        let text = match self {
+            Self::Exists => Text(
+                "Soubor s tím jménem už tam je, nic jsem nezměnila.",
+                "A file with that name is already there, I changed nothing.",
+            ),
+            Self::Busy => Text(
+                "Soubor má otevřený jiný program. Zavřete ho a řekněte to znovu.",
+                "Another program has the file open. Close it and say it again.",
+            ),
+            Self::Gone => Text(
+                "Ten soubor už tam není, nic jsem nezměnila.",
+                "That file is no longer there, I changed nothing.",
+            ),
+            Self::Outside => Text(
+                "Tenhle soubor není ve vašich složkách, nechala jsem ho být.",
+                "This file is not in your folders, I left it alone.",
+            ),
+            Self::NoBin => Text(
+                "Tenhle soubor do koše dát nejde, nechala jsem ho být.",
+                "This file cannot go to the Recycle Bin, I left it alone.",
+            ),
+            Self::Slow => Text(
+                "Ve složkách je moc souborů, neprošla jsem je všechny. Nic jsem nezměnila.",
+                "There are too many files in the folders, I did not go through all of them. \
+                 I changed nothing.",
+            ),
+            Self::Other(text) => return f.write_str(text),
+        };
+        f.write_str(text.now())
     }
 }
 
@@ -121,7 +141,10 @@ impl From<io::Error> for Trouble {
             Some(2 | 3) => Self::Gone,
             _ => {
                 crate::problem!("soubor: {error}");
-                Self::Other("Windows to nedovolily, nic jsem nezměnila.".into())
+                Self::Other(say!(
+                    "Windows to nedovolily, nic jsem nezměnila.",
+                    "Windows did not allow it, I changed nothing."
+                ))
             }
         }
     }
@@ -129,6 +152,7 @@ impl From<io::Error> for Trouble {
 
 /// Složky uživatele a k nim složka z nastavení, pokud nějaká je.
 pub fn user_places(extra: &str) -> Vec<Place> {
+    // jen česky: podle názvů se složky hledají, odpověď je překládá `places::spoken_title`
     let mut found: Vec<Place> = [
         ("Stažené soubory", FOLDERID_Downloads),
         ("Dokumenty", FOLDERID_Documents),
@@ -329,9 +353,10 @@ fn inside(places: &[Place], path: &Path) -> Result<PathBuf, Trouble> {
 pub fn check(places: &[Place], file: &Path) -> Result<PathBuf, Trouble> {
     let real = inside(places, file)?;
     if !places::is_safe_file(&real.to_string_lossy()) || !real.is_file() {
-        return Err(Trouble::Other(
-            "S tímhle druhem souboru nepracuju, nechala jsem ho být.".into(),
-        ));
+        return Err(Trouble::Other(say!(
+            "S tímhle druhem souboru nepracuju, nechala jsem ho být.",
+            "I don't work with this kind of file, I left it alone."
+        )));
     }
     Ok(real)
 }
@@ -419,9 +444,10 @@ fn settle(before: Identity, from: &Path, to: &Path) -> Result<(), Trouble> {
     }
     if let Err(error) = fs::remove_file(to) {
         crate::problem!("kopie souboru: {error}");
-        return Err(Trouble::Other(
-            "Soubor zůstal na svém místě a jeho kopii v nové složce smazat nejde.".into(),
-        ));
+        return Err(Trouble::Other(say!(
+            "Soubor zůstal na svém místě a jeho kopii v nové složce smazat nejde.",
+            "The file stayed where it was and its copy in the new folder cannot be deleted."
+        )));
     }
     Err(Trouble::Busy)
 }
@@ -477,9 +503,10 @@ pub fn recycle(places: &[Place], file: &Path) -> Result<Recycled, Trouble> {
         return Ok(Recycled { from, bin });
     }
     if !from.exists() {
-        return Err(Trouble::Other(
-            "Soubor zmizel, ale v koši ho nevidím.".into(),
-        ));
+        return Err(Trouble::Other(say!(
+            "Soubor zmizel, ale v koši ho nevidím.",
+            "The file disappeared, but I don't see it in the Recycle Bin."
+        )));
     }
     let codes = [
         seen.failed,

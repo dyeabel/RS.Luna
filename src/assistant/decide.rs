@@ -1761,6 +1761,12 @@ pub(crate) mod tests {
             "schůzku s Petr",
             "budíček",
         ];
+        // Kdo má dnes svátek, je jméno a mění se s datem.
+        let name_day = crate::reply::within(crate::reply::Lang::En, || {
+            crate::day::name_day(crate::clock::Now::local())
+        });
+        let mut names = NAMES.to_vec();
+        names.extend(name_day.as_deref());
         let mut wrong = Vec::new();
         for (at, (english, content)) in rows.iter().enumerate() {
             if ["model", "pohled"].contains(&content.as_str()) {
@@ -1770,7 +1776,7 @@ pub(crate) mod tests {
             let said = crate::reply::within(crate::reply::Lang::En, || answers(english, &tools));
             if said
                 .iter()
-                .any(|s| crate::reply::tests::czech_left(s, NAMES))
+                .any(|s| crate::reply::tests::czech_left(s, &names))
             {
                 wrong.push(format!("{english}\n  {said:?}"));
             }
@@ -1807,23 +1813,20 @@ pub(crate) mod tests {
         });
     }
 
-    #[test]
-    fn lists_answer_in_english() {
+    /// Řádky sady dvojic, jejichž anglická věta stojí v prověrce na řádcích `wanted`.
+    fn audit_rows(wanted: &[std::ops::RangeInclusive<usize>]) -> Vec<(String, String)> {
         let root = env!("CARGO_MANIFEST_DIR");
         let read = |path: &str| std::fs::read_to_string(format!("{root}/{path}")).unwrap();
         let audit = read("docs/relay/specs/2026-12-27-proverka-anglictiny.md");
-        // Čísla jsou řádky prověrky. 146, 147 a 162 skládá `tools/perform.rs`.
         let wanted: Vec<&str> = audit
             .lines()
             .enumerate()
-            .map(|(at, line)| (at + 1, line))
-            .filter(|(at, _)| (123..=193).contains(at) || (229..=231).contains(at))
-            .filter(|(at, _)| ![146, 147, 162].contains(at))
+            .filter(|(at, _)| wanted.iter().any(|lines| lines.contains(&(at + 1))))
             .filter_map(|(_, line)| line.split('|').nth(4))
             .map(|english| english.trim().trim_start_matches('>'))
             .collect();
         let pairs = read("mereni/dvojice.tsv");
-        let rows: Vec<(String, String)> = pairs
+        pairs
             .lines()
             .filter(|line| !line.starts_with('#'))
             .filter_map(|line| {
@@ -1834,7 +1837,24 @@ pub(crate) mod tests {
                     .contains(&english)
                     .then(|| (english.into(), content.into()))
             })
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn actions_answer_in_english() {
+        let mut rows = audit_rows(&[13..=28, 89..=116]);
+        // Odpovídají podle živého počítače: názvy programů a písmena disků (třeba „Z“)
+        // by zkouška četla jako češtinu.
+        let live = ["what's running", "how much disk space do I have"];
+        rows.retain(|(english, _)| !live.contains(&english.as_str()));
+        assert!(rows.len() > 20, "{}", rows.len());
+        let wrong = english_answers(&rows);
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    #[test]
+    fn lists_answer_in_english() {
+        let rows = audit_rows(&[123..=193, 212..=222, 229..=231]);
         assert!(rows.len() > 50, "{}", rows.len());
         let wrong = english_answers(&rows);
         assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));

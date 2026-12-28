@@ -196,6 +196,7 @@ mod win {
     };
 
     use super::*;
+    use crate::say;
 
     pub struct Windows;
 
@@ -217,7 +218,11 @@ mod win {
             )
         };
         if (code as isize) <= 32 {
-            bail!("Windows to nedokázal otevřít (kód {})", code as isize);
+            bail!(say!(
+                "Windows to nedokázal otevřít (kód {})",
+                "Windows could not open it (code {})",
+                code as isize
+            ));
         }
         Ok(())
     }
@@ -273,7 +278,10 @@ mod win {
                 .args([how, "/t", "0"])
                 .status()?;
             if !status.success() {
-                bail!("Windows vypnutí odmítl ({status})");
+                bail!(say!(
+                    "Windows vypnutí odmítl ({status})",
+                    "Windows refused to shut down ({status})"
+                ));
             }
             Ok(())
         }
@@ -302,7 +310,10 @@ mod win {
                 Screen::Lock => {
                     // SAFETY: funkce nemá parametry.
                     if unsafe { LockWorkStation() } == 0 {
-                        bail!("Windows počítač nezamkl");
+                        bail!(say!(
+                            "Windows počítač nezamkl",
+                            "Windows did not lock the computer"
+                        ));
                     }
                 }
             }
@@ -668,7 +679,10 @@ mod win {
         fn open_place(&self, target: &str) -> Result<()> {
             let safe = target.starts_with("shell:") || crate::places::is_safe_file(target);
             if !safe {
-                bail!("tohle není složka ani dokument");
+                bail!(say!(
+                    "tohle není složka ani dokument",
+                    "this is not a folder or a document"
+                ));
             }
             shell_open(target, "")
         }
@@ -740,7 +754,7 @@ mod win {
             // SAFETY: pole dvou platných událostí a jejich skutečná velikost.
             let sent = unsafe { SendInput(2, events.as_ptr(), size_of::<INPUT>() as i32) };
             if sent != 2 {
-                bail!("Windows klávesu odmítl");
+                bail!(say!("Windows klávesu odmítl", "Windows refused the key"));
             }
             Ok(())
         }

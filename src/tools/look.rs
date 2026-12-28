@@ -16,7 +16,18 @@ pub enum After {
     Unknown,
 }
 
-const PRIVATE: &str = "Hesla a platební údaje vyplňte prosím sám.";
+pub(super) const PRIVATE: Text = Text(
+    "Hesla a platební údaje vyplňte prosím sám.",
+    "Please fill in passwords and payment details yourself.",
+);
+pub(super) const VAULT: Text = Text(
+    "správce hesel a peněženku otevírá jen uživatel",
+    "only you can open the password manager and the wallet",
+);
+pub(super) const MOVED: Text = Text(
+    "vepředu je mezitím jiné okno",
+    "another window is in front now",
+);
 const CALM: Duration = Duration::from_millis(250);
 /// Jak dlouho čísla u prvků čekají na výběr.
 pub const NUMBERS_FOR: Duration = Duration::from_secs(15);
@@ -30,8 +41,8 @@ fn end_label(target: &Target, e: &Element) -> String {
     }
     let kind = e.kind.name();
     match target {
-        Target::Shown(n) => format!("{kind} bez názvu číslo {n}"),
-        _ => format!("{kind} bez názvu"),
+        Target::Shown(n) => say!("{kind} bez názvu číslo {n}", "unnamed item number {n}"),
+        _ => say!("{kind} bez názvu", "unnamed item"),
     }
 }
 
@@ -52,7 +63,7 @@ impl Tools {
         let view = view?;
         ensure!(
             self.shown_to_claude().as_ref() == Some(&view.app),
-            "vepředu je mezitím jiné okno, to mi uživatel ukázat nedovolil"
+            "vepředu je mezitím jiné okno, to mi uživatel ukázat nedovolil" // jen česky: pro Clauda
         );
         *self.shown.lock().unwrap() = Some(view.clone());
         Ok(view)
@@ -61,7 +72,11 @@ impl Tools {
     pub(super) fn allow_terminal(&self) -> Result<()> {
         ensure!(
             self.db.store().get().terminal,
-            "příkazy v terminálu máte vypnuté v nastavení"
+            "{}",
+            say!(
+                "příkazy v terminálu máte vypnuté v nastavení",
+                "terminal commands are turned off in your settings"
+            )
         );
         Ok(())
     }
@@ -70,7 +85,10 @@ impl Tools {
     pub(super) fn asked_terminal(&self) -> Result<terminal::Place> {
         self.allow_terminal()?;
         let place = self.terminal.lock().unwrap().take();
-        place.context("příkaz do terminálu nikdo nepovolil")
+        place.context(say!(
+            "příkaz do terminálu nikdo nepovolil",
+            "nobody allowed the terminal command"
+        ))
     }
 
     /// Text terminálu pro místní model.
@@ -177,7 +195,10 @@ impl Tools {
                 let shot = self.device.shot(frame)?;
                 (shot.picture, page)
             }
-            Source::Monitors(_) => bail!("monitory se popisují po jednom"),
+            Source::Monitors(_) => bail!(say!(
+                "monitory se popisují po jednom",
+                "monitors are described one at a time"
+            )),
             Source::Clipboard => (self.device.picture(None)?, String::new()),
             Source::File(name) => {
                 let path = self.device.find_file(name)?;
@@ -195,13 +216,13 @@ impl Tools {
         if let Ok(view) = self.device.view(true) {
             ensure!(
                 !view.elements.iter().any(screen::holds_private),
-                "v okně jsou platební nebo jiné soukromé údaje, snímek ti nedám"
+                "v okně jsou platební nebo jiné soukromé údaje, snímek ti nedám" // jen česky: pro Clauda
             );
         }
         let shot = self.device.shot(Frame::ForClaude)?;
         self.check_window(&shot.app, true)?;
         let said = format!(
-            "Snímek okna {}, {} × {} bodů.",
+            "Snímek okna {}, {} × {} bodů.", // jen česky: pro Clauda
             shot.app, shot.picture.width, shot.picture.height
         );
         *self.picture.lock().unwrap() = Some(shot.picture.clone());
@@ -231,16 +252,21 @@ impl Tools {
         if let Some(e) = &there {
             ensure!(
                 !e.secret && !screen::is_vault(&e.name),
-                "na hesla a správce hesel neklikám"
+                "{}",
+                say!(
+                    "na hesla a správce hesel neklikám",
+                    "I don't click on passwords or password managers"
+                )
             );
         }
         self.device.point(shot.window, at)?;
         let rule = policy::judge_place(what, there.as_ref(), &shot.app, true);
         let same = |e: &Element| normalize(&e.name) == normalize(what);
         Ok(match rule {
-            Rule::Allow if !there.as_ref().is_some_and(same) => {
-                Rule::Ask("Mám kliknout sem, kam ukazuje myš?".into())
-            }
+            Rule::Allow if !there.as_ref().is_some_and(same) => Rule::Ask(say!(
+                "Mám kliknout sem, kam ukazuje myš?",
+                "Should I click here, where the mouse is pointing?"
+            )),
             rule => rule,
         })
     }
@@ -250,14 +276,15 @@ impl Tools {
         self.check_window(&shot.app, false)?;
         ensure!(
             self.device.front_window()?.0 == shot.window,
-            "vepředu je mezitím jiné okno"
+            "{}",
+            MOVED.now()
         );
         // V okně, které se hýbe samo, se následek kliknutí poznat nedá.
         let before = self.device.shot(Frame::Fine).ok();
         std::thread::sleep(CALM);
         let calm = self.differs(before.as_ref()) == Some(false);
         self.touching(|| self.device.click_at(shot.window, at, double))?;
-        self.db.record("akce", "Kliknuto podle snímku.");
+        self.db.record("akce", "Kliknuto podle snímku."); // jen česky: do záznamu
         for _ in 0..8 {
             std::thread::sleep(CALM);
             match self.differs(before.as_ref()) {
@@ -304,7 +331,10 @@ impl Tools {
         self.check_window(&view.app, false)?;
         let (tags, more) = numbers::pick(&view);
         if tags.is_empty() {
-            return Ok("V tomhle okně žádná tlačítka nevidím.".into());
+            return Ok(say!(
+                "V tomhle okně žádná tlačítka nevidím.",
+                "I don't see any buttons in this window."
+            ));
         }
         let open = Arc::new(AtomicBool::new(true));
         self.device.show_numbers(&view, &tags, Arc::clone(&open))?;
@@ -315,9 +345,10 @@ impl Tools {
             until: Instant::now() + NUMBERS_FOR,
         });
         Ok(match more {
-            true => "Očíslovala jsem prvních 99.",
-            false => "Řekněte číslo.",
+            true => Text("Očíslovala jsem prvních 99.", "I numbered the first 99."),
+            false => Text("Řekněte číslo.", "Say a number."),
         }
+        .now()
         .into())
     }
 
@@ -356,7 +387,10 @@ impl Tools {
             return self.look();
         }
         let numbered = self.numbered.lock().unwrap();
-        let numbered = numbered.as_ref().context("čísla už nejsou vidět")?;
+        let numbered = numbered.as_ref().context(say!(
+            "čísla už nejsou vidět",
+            "the numbers are no longer visible"
+        ))?;
         Ok(numbered.view.clone())
     }
 
@@ -370,7 +404,12 @@ impl Tools {
                 numbered.as_ref().map(|n| n.view.clone())
             }
         };
-        view.ok_or_else(|| "Nejdřív se musím podívat na obrazovku.".into())
+        view.ok_or_else(|| {
+            say!(
+                "Nejdřív se musím podívat na obrazovku.",
+                "I have to look at the screen first."
+            )
+        })
     }
 
     /// Prvek v posledním pohledu. Chyba je věta pro uživatele.
@@ -396,7 +435,10 @@ impl Tools {
         let end = self.index_in(&view, to, false)?;
         if start == end {
             let name = end_label(from, &view.elements[start]);
-            return Err(format!("Na obrazovce vidím jen jedno „{name}“."));
+            return Err(say!(
+                "Na obrazovce vidím jen jedno „{name}“.",
+                "I see only one “{name}” on the screen."
+            ));
         }
         Ok((view, start, end))
     }
@@ -407,19 +449,16 @@ impl Tools {
         self.check_window(&self.device.front_app()?, false)?;
         let focused = self.device.focused();
         if focused.is_ok_and(|e| screen::is_private_field(&e)) {
-            bail!(Told(PRIVATE.into()));
+            bail!(Told(PRIVATE.now().into()));
         }
         Ok(())
     }
 
     /// Na tyhle prvky myš nesmí, ani když je uživatel jmenuje.
     pub(super) fn check_element(&self, e: &Element) -> Result<()> {
-        ensure!(
-            !screen::is_vault(&e.name),
-            "správce hesel a peněženku otevírá jen uživatel"
-        );
+        ensure!(!screen::is_vault(&e.name), "{}", VAULT.now());
         if e.kind.is_target(true) && screen::is_private_field(e) {
-            bail!(Told(PRIVATE.into()));
+            bail!(Told(PRIVATE.now().into()));
         }
         Ok(())
     }
@@ -440,7 +479,8 @@ impl Tools {
         let asked = self.asked.lock().unwrap().take();
         ensure!(
             asked.is_some() && asked == self.device.front_window().ok(),
-            "vepředu je mezitím jiné okno"
+            "{}",
+            MOVED.now()
         );
         Ok(())
     }
@@ -458,16 +498,21 @@ impl Tools {
                 {
                     return firm;
                 }
-                return Rule::Ask(format!(
-                    "Mám napsat: {}{}?",
-                    screen::short(text, 200),
-                    if *submit { " a odeslat" } else { "" }
+                let send = match *submit {
+                    true => Text(" a odeslat", " and send it").now(),
+                    false => "",
+                };
+                let text = screen::short(text, 200);
+                return Rule::Ask(say!(
+                    "Mám napsat: {text}{send}?",
+                    "Should I type: {text}{send}?"
                 ));
             }
             Action::TabForClaude(Tabs::Close(which)) => {
                 return match self.tab_order(which.as_ref()) {
-                    Ok((_, name)) => Rule::Ask(format!(
+                    Ok((_, name)) => Rule::Ask(say!(
                         "Mám zavřít záložku „{}“?",
+                        "Should I close the tab “{}”?",
                         screen::short(&name, 60)
                     )),
                     Err(_) => Rule::Allow,
@@ -495,7 +540,10 @@ impl Tools {
                     .map_or(Rule::Allow, |(view, start, end)| {
                         let from = end_label(from, &view.elements[start]);
                         let to = end_label(to, &view.elements[end]);
-                        Rule::Ask(format!("Mám přetáhnout {from} na {to}?"))
+                        Rule::Ask(say!(
+                            "Mám přetáhnout {from} na {to}?",
+                            "Should I drag {from} to {to}?"
+                        ))
                     });
             }
             Action::Click(target) => (target, false),
@@ -543,12 +591,12 @@ impl Tools {
         let shown = self.shown.lock().unwrap();
         let view = shown
             .as_ref()
-            .context("nejdřív si okno přečti přes read_screen")?;
+            .context("nejdřív si okno přečti přes read_screen")?; // jen česky: pro Clauda
         view.tab_order(match which {
             Some(Which::At(number)) => Some(*number),
             _ => None,
         })
-        .context("záložka s tímto číslem ve výpisu není")
+        .context("záložka s tímto číslem ve výpisu není") // jen česky: pro Clauda
     }
 
     /// Pohled pro místní model. `settle` počká, až se okno po akci ustálí.
@@ -598,16 +646,16 @@ impl Tools {
             return Ok(DONE.now().into());
         }
         Ok(match self.look_for_claude() {
-            Ok(view) => format!("Hotovo.\n{}", view.listing()),
-            Err(_) => "Hotovo. Vepředu je teď jiné okno, přečti ho znovu.".into(),
+            Ok(view) => format!("Hotovo.\n{}", view.listing()), // jen česky: pro Clauda
+            Err(_) => "Hotovo. Vepředu je teď jiné okno, přečti ho znovu.".into(), // jen česky: pro Clauda
         })
     }
 
     /// Po kliknutí podle snímku Claude potřebuje vidět, co se změnilo.
     pub(super) fn after_look(&self) -> String {
         match self.shoot_for_claude() {
-            Ok(said) => format!("Hotovo. {said}"),
-            Err(e) => format!("Hotovo, ale nový snímek nemám: {e:#}."),
+            Ok(said) => format!("Hotovo. {said}"), // jen česky: pro Clauda
+            Err(e) => format!("Hotovo, ale nový snímek nemám: {e:#}."), // jen česky: pro Clauda
         }
     }
 
@@ -615,7 +663,7 @@ impl Tools {
     pub(super) fn check_view(&self, view: &View, claude: bool) -> Result<()> {
         let app = self.device.front_app()?;
         self.check_window(&app, claude)?;
-        ensure!(app == view.app, "vepředu je mezitím jiné okno");
+        ensure!(app == view.app, "{}", MOVED.now());
         Ok(())
     }
 
@@ -624,7 +672,7 @@ impl Tools {
         screen::check_app(app, claude)?;
         ensure!(
             !claude || self.shown_to_claude().as_deref() == Some(app),
-            "vepředu je jiné okno, nejdřív ho přečti přes read_screen"
+            "vepředu je jiné okno, nejdřív ho přečti přes read_screen" // jen česky: pro Clauda
         );
         Ok(())
     }
@@ -641,21 +689,30 @@ impl Tools {
             Target::Number(n) | Target::Mine(n) => *n,
             Target::Shown(n) => self
                 .numbered_element(*n)
-                .ok_or_else(|| format!("Číslo {n} tu není."))?,
+                .ok_or_else(|| say!("Číslo {n} tu není.", "There is no number {n} here."))?,
             Target::Named(name) => match view.find(name, wanted) {
                 Found::One(index) => index,
                 Found::Several(names) => {
-                    return Err(format!(
+                    return Err(say!(
                         "Vidím jich víc: {}. Kterou myslíte?",
+                        "I see more of them: {}. Which one do you mean?",
                         names.join("; ")
                     ));
                 }
-                Found::None => return Err(format!("„{name}“ na obrazovce nevidím.")),
+                Found::None => {
+                    return Err(say!(
+                        "„{name}“ na obrazovce nevidím.",
+                        "I don't see “{name}” on the screen."
+                    ));
+                }
             },
         };
         match view.elements.get(index) {
             Some(e) if wanted(e.kind) => Ok(index),
-            _ => Err("Prvek s tímto číslem ve výpisu není.".into()),
+            _ => Err(say!(
+                "Prvek s tímto číslem ve výpisu není.",
+                "There is no element with this number in the listing."
+            )),
         }
     }
 }

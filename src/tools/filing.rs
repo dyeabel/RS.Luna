@@ -11,7 +11,7 @@ use crate::{
     agenda,
     files::{self, File, Trouble},
     matcher::normalize,
-    tasks,
+    places, tasks,
 };
 
 /// Kolik posledních čísel souborů se pamatuje.
@@ -86,9 +86,10 @@ impl FileAsk {
     /// Soubor do záznamu. Celá cesta tam nepatří.
     pub(super) fn note(&self) -> String {
         match self.file() {
-            Wanted::Said(name) => format!("soubor {name}"),
+            Wanted::Said(name) => say!("soubor {name}", "the file {name}"),
             Wanted::Found { path, place } => {
-                format!("{} ze složky {place}", name_of(Path::new(path)))
+                let (name, place) = (name_of(Path::new(path)), places::spoken_title(place));
+                say!("{name} ze složky {place}", "{name} from the {place} folder")
             }
         }
     }
@@ -131,7 +132,7 @@ impl Tools {
             numbered.files.pop_front();
         }
         Ok(match lines.is_empty() {
-            true => "Žádný takový soubor ve složkách uživatele není.".into(),
+            true => "Žádný takový soubor ve složkách uživatele není.".into(), // jen česky: pro Clauda
             false => lines.join("\n"),
         })
     }
@@ -140,9 +141,18 @@ impl Tools {
     pub(super) fn numbered_file(&self, file: usize) -> Result<Wanted> {
         let numbered = self.numbered_files.lock().unwrap();
         let Some((_, known)) = numbered.files.iter().find(|(number, _)| *number == file) else {
-            bail!(Told("Soubor s tímhle číslem jsem neukázala.".into()));
+            bail!(Told(say!(
+                "Soubor s tímhle číslem jsem neukázala.",
+                "I did not show a file with this number."
+            )));
         };
-        ensure!(!known.binned, Told("Ten soubor už je v koši.".into()));
+        ensure!(
+            !known.binned,
+            Told(say!(
+                "Ten soubor už je v koši.",
+                "That file is already in the Recycle Bin."
+            ))
+        );
         Ok(Wanted::Found {
             path: known.path.to_string_lossy().into_owned(),
             place: known.place.clone(),
@@ -157,7 +167,10 @@ impl Tools {
         let path = files::check(&self.places(), Path::new(&path)).map_err(told)?;
         ensure!(
             fs::metadata(&path)?.len() <= LARGEST_READ,
-            Told("Ten soubor je moc velký, čtu jen do 32 MB.".into())
+            Told(say!(
+                "Ten soubor je moc velký, čtu jen do 32 MB.",
+                "That file is too big, I read only up to 32 MB."
+            ))
         );
         Ok((name_of(&path), fs::read(&path)?))
     }
@@ -200,7 +213,10 @@ impl Tools {
                 let before = self.file_plan.lock().unwrap().take();
                 return Err(match before {
                     Some((asked, Err(told))) if asked == *ask => told,
-                    _ => format!("Soubor {name} ve vašich složkách nevidím."),
+                    _ => say!(
+                        "Soubor {name} ve vašich složkách nevidím.",
+                        "I don't see the file {name} in your folders."
+                    ),
                 });
             }
         };
@@ -214,8 +230,10 @@ impl Tools {
                 (Some(to), title)
             }
             FileAsk::Move { to, .. } => {
-                let folder = files::target(&places, to)
-                    .ok_or_else(|| format!("Složku {} nevidím.", agenda::capital(to)))?;
+                let folder = files::target(&places, to).ok_or_else(|| {
+                    let to = agenda::capital(to);
+                    say!("Složku {to} nevidím.", "I don't see the folder {to}.")
+                })?;
                 (Some(folder.path.join(&file)), folder.title)
             }
             FileAsk::Open { .. } | FileAsk::Recycle { .. } => (None, String::new()),
@@ -223,7 +241,8 @@ impl Tools {
         if to.as_ref().is_some_and(|to| is_taken(&from, to)) {
             return Err(Trouble::Exists.to_string());
         }
-        let rule = policy::judge_file(ask, &file, place, &title);
+        let (place, title) = (places::spoken_title(place), places::spoken_title(&title));
+        let rule = policy::judge_file(ask, &file, &place, &title);
         Ok((FilePlan { from, to }, rule))
     }
 
@@ -231,9 +250,10 @@ impl Tools {
     pub(super) fn change_file(&self, ask: &FileAsk) -> Result<String> {
         let plan = self.file_plan.lock().unwrap().take();
         let Some((_, plan)) = plan.filter(|(asked, _)| asked == ask) else {
-            bail!(Told(
-                "Na tenhle soubor jsem se nezeptala, nechala jsem ho být.".into()
-            ));
+            bail!(Told(say!(
+                "Na tenhle soubor jsem se nezeptala, nechala jsem ho být.",
+                "I did not ask about this file, so I left it alone."
+            )));
         };
         let FilePlan { from, to } = plan.map_err(Told)?;
         let places = self.places();
@@ -242,21 +262,35 @@ impl Tools {
                 let name = name_of(to);
                 let moved = files::rename(&places, &from, &name).map_err(told)?;
                 self.file_moved(&moved.from, &moved.to);
-                let said = format!("Přejmenovala jsem {} na {name}.", ask.note());
+                let note = ask.note();
+                let said = say!(
+                    "Přejmenovala jsem {note} na {name}.",
+                    "I renamed {note} to {name}."
+                );
                 (Step::Moved(moved), said)
             }
             (FileAsk::Move { to: said, .. }, Some(to)) => {
-                let folder = to.parent().context("chybí složka")?;
+                let folder = to
+                    .parent()
+                    .context(say!("chybí složka", "the folder is missing"))?;
                 let moved = files::move_to(&places, &from, folder).map_err(told)?;
                 self.file_moved(&moved.from, &moved.to);
                 let title = files::target(&places, said).map_or(said.clone(), |p| p.title);
-                let said = format!("Přesunula jsem {} do složky {title}.", ask.note());
+                let (note, title) = (ask.note(), places::spoken_title(&title));
+                let said = say!(
+                    "Přesunula jsem {note} do složky {title}.",
+                    "I moved {note} to the {title} folder."
+                );
                 (Step::Moved(moved), said)
             }
             _ => {
                 let gone = self.device.recycle(&places, &from).map_err(told)?;
                 self.file_binned(&gone.from, true);
-                let said = format!("Dala jsem {} do koše.", ask.note());
+                let note = ask.note();
+                let said = say!(
+                    "Dala jsem {note} do koše.",
+                    "I moved {note} to the Recycle Bin."
+                );
                 (Step::Recycled(gone), said)
             }
         };
@@ -272,7 +306,7 @@ impl Tools {
         };
         let path = files::check(&self.places(), path).map_err(told)?;
         self.device.open_place(&path.to_string_lossy())?;
-        Ok(format!("Otevírám {}.", name_of(&path)))
+        Ok(say!("Otevírám {}.", "Opening {}.", name_of(&path)))
     }
 
     /// Jak dopadlo vrácení souboru. Otevřený soubor a obsazené místo uživatel uvolní
@@ -293,6 +327,6 @@ impl Tools {
             }
         }
         done.map_err(told)?;
-        Ok("Soubor je zpátky.".into())
+        Ok(say!("Soubor je zpátky.", "The file is back."))
     }
 }

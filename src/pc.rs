@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use crate::{reply::Text, say};
 use anyhow::Result;
 use sysinfo::{
     CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System,
@@ -167,8 +168,9 @@ pub fn disks_spoken() -> String {
     let list: Vec<_> = disks()
         .iter()
         .map(|d| {
-            format!(
+            say!(
                 "na disku {} je volných {:.0} z {:.0} gigabajtů",
+                "drive {} has {:.0} of {:.0} gigabytes free",
                 d.letter,
                 d.free as f64 / GB,
                 d.total as f64 / GB
@@ -207,10 +209,11 @@ pub fn hardware() -> Result<String> {
         .with_memory(MemoryRefreshKind::nothing().with_ram());
     let system = System::new_with_specifics(what)?;
     let cpu = system.cpus().first().map_or("", |c| c.brand().trim());
-    Ok(format!(
+    Ok(say!(
         "Procesor {cpu}, paměť {:.0} gigabajtů, grafika {}, systém {}.",
+        "Processor {cpu}, memory {:.0} gigabytes, graphics {}, system {}.",
         system.total_memory() as f64 / GB,
-        graphics().join(" a "),
+        graphics().join(Text(" a ", " and ").now()),
         System::long_os_version().unwrap_or_else(|_| "Windows".into()),
     ))
 }
@@ -290,10 +293,18 @@ pub fn heaviest(load: &Load) -> Option<String> {
 pub fn windows_spoken() -> String {
     let programs = crate::closing::open_programs();
     match programs.len() {
-        0 => "Otevřené okno nevidím žádné.".into(),
-        1..=8 => format!("Otevřené máte: {}.", programs.join(", ")),
-        n => format!(
+        0 => say!(
+            "Otevřené okno nevidím žádné.",
+            "I don't see any open window."
+        ),
+        1..=8 => say!(
+            "Otevřené máte: {}.",
+            "You have open: {}.",
+            programs.join(", ")
+        ),
+        n => say!(
             "Otevřených programů je {n}, navrchu {}.",
+            "There are {n} programs open, on top {}.",
             programs[..6].join(", ")
         ),
     }

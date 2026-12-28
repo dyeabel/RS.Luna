@@ -1,6 +1,9 @@
 //! Provedení akcí.
 
-use super::*;
+use super::{
+    look::{PRIVATE, VAULT},
+    *,
+};
 use crate::{
     db::Entry,
     habits,
@@ -74,7 +77,7 @@ impl Tools {
         let from = self.undo.begin_plan(plan);
         let said = self
             .undo
-            .in_plan(plan, || self.carry_out("akce úkolu", action))?;
+            .in_plan(plan, || self.carry_out("akce úkolu", action))?; // jen česky: do záznamu
         self.await_app(action);
         let check = self
             .undo
@@ -121,7 +124,7 @@ impl Tools {
             )
         {
             let failed = if result.is_err() {
-                " Nepovedlo se."
+                " Nepovedlo se." // jen česky: do záznamu
             } else {
                 ""
             };
@@ -140,17 +143,17 @@ impl Tools {
             // Výstup může být dlouhý a soukromý, do záznamu stačí příkaz.
             (Action::Terminal { command, .. }, Ok(_)) => {
                 self.db
-                    .record(who, &format!("V terminálu {}", terminal::mask(command)));
+                    .record(who, &format!("V terminálu {}", terminal::mask(command))); // jen česky: do záznamu
             }
-            (Action::ReadTerminal, Ok(_)) => self.db.record(who, "Claude četl terminál."),
+            (Action::ReadTerminal, Ok(_)) => self.db.record(who, "Claude četl terminál."), // jen česky: do záznamu
             (Action::Command { command, .. }, Ok(output)) => {
-                self.db.record(who, &format!("Příkaz {command}\n{output}"));
+                self.db.record(who, &format!("Příkaz {command}\n{output}")); // jen česky: do záznamu
             }
             (_, Ok(text)) => self.db.record(who, text),
             // Celá cesta do záznamu nepatří.
             (Action::File(ask), Err(e)) => {
-                self.db
-                    .record(who, &format!("Nepovedlo se, {}: {e:#}", ask.note()));
+                let note = reply::within(Lang::Cs, || ask.note());
+                self.db.record(who, &format!("Nepovedlo se, {note}: {e:#}"));
             }
             (_, Err(e)) => self
                 .db
@@ -197,7 +200,10 @@ impl Tools {
             && offer.yes.iter().all(|a| matches!(a, Action::Remind { .. }))
         {
             offer.yes.push(remind);
-            offer.question = "Mám vás na to i upozornit?".into();
+            offer.question = say!(
+                "Mám vás na to i upozornit?",
+                "Should I also remind you about it?"
+            );
             return;
         }
         let v = match hour {
@@ -205,7 +211,10 @@ impl Tools {
             _ => "v",
         };
         *offer = Some(Offer {
-            question: format!("Mám vás na to {v} {hour}:{minute:02} i upozornit?"),
+            question: say!(
+                "Mám vás na to {v} {hour}:{minute:02} i upozornit?",
+                "Should I also remind you about it at {hour}:{minute:02}?"
+            ),
             yes: vec![remind],
             unfinished: None,
         });
@@ -238,7 +247,10 @@ impl Tools {
     fn convert_routines(&self, now: Now) -> Result<String> {
         let found = self.conversions();
         if found.is_empty() {
-            return Ok("Žádnou rutinu, která by měla být úkolem nebo návykem, nemám.".into());
+            return Ok(say!(
+                "Žádnou rutinu, která by měla být úkolem nebo návykem, nemám.",
+                "I have no routine that should be a task or a habit."
+            ));
         }
         let (mut done, mut problems) = (Vec::new(), Vec::new());
         let (mut tasks, mut habits) = (false, false);
@@ -251,7 +263,7 @@ impl Tools {
                     Action::Habit(habits::Ask::New(text)) => {
                         self.habit_instead(text, routine.opakovat, now)
                     }
-                    _ => bail!("tohle převést neumím"),
+                    _ => bail!(say!("tohle převést neumím", "I can't convert this")),
                 })
                 .collect::<Result<Vec<_>>>()
                 // Rutina mizí, až když je místo ní všechno založené.
@@ -262,18 +274,26 @@ impl Tools {
                     habits |= actions.iter().any(is_habit);
                     tasks |= !actions.iter().all(is_habit);
                 }
-                Err(e) => problems.push(format!("„{}“: {e:#}", routine.veta)),
+                Err(e) => problems.push(say!("„{}“: {e:#}", "“{}”: {e:#}", routine.veta)),
             }
         }
         ensure!(!done.is_empty(), "{}", problems.join("; "));
         let without = match (tasks, habits) {
-            (true, false) => "Hodinu úkol nemá.",
-            (false, _) => "Hodinu návyk nemá.",
-            (true, true) => "Hodinu úkol ani návyk nemá.",
+            (true, false) => say!("Hodinu úkol nemá.", "A task has no time of day."),
+            (false, _) => say!("Hodinu návyk nemá.", "A habit has no time of day."),
+            (true, true) => say!(
+                "Hodinu úkol ani návyk nemá.",
+                "Neither a task nor a habit has a time of day."
+            ),
         };
-        let mut said = format!("Převedeno: {}. {without}", done.join("; "));
+        let done = done.join("; ");
+        let mut said = say!(
+            "Převedeno: {done}. {without}",
+            "Converted: {done}. {without}"
+        );
         if !problems.is_empty() {
-            said += &format!(" Nepovedlo se {}.", problems.join("; "));
+            let problems = problems.join("; ");
+            said += &say!(" Nepovedlo se {problems}.", " Failed: {problems}.");
         }
         Ok(said)
     }
@@ -281,8 +301,12 @@ impl Tools {
     /// Úkol s opakováním rutiny. Stejný úkol, který rutina už přidala, se opakovat začne.
     fn repeating_task(&self, text: &str, routine: &Routine, now: Now) -> Result<String> {
         // „každé pondělí v 9:00“ bez hodiny
-        let when = crate::when::describe(routine.at(), routine.opakovat, now);
-        let every = when.rsplitn(3, ' ').nth(2).context("rutina nemá den")?;
+        let described = || crate::when::describe(routine.at(), routine.opakovat, now);
+        let (when, shown) = (reply::within(Lang::Cs, described), described());
+        let day_of = |said: &str| said.rsplitn(3, ' ').nth(2).map(str::to_string);
+        let no_day = || say!("rutina nemá den", "the routine has no day");
+        let every = &day_of(&when).with_context(no_day)?;
+        let shown = day_of(&shown).with_context(no_day)?;
         // Opakování jako vlastní úsek, přilepené za větu by spolklo projekt i důležitost.
         let sentence = format!("{text}, {every}");
         // Rutina úkol přidala bez opakování, to své proměnné v názvu teprve doplní.
@@ -306,21 +330,28 @@ impl Tools {
         };
         ensure!(
             repeats.is_none_or(same),
-            "úkol „{}“ se už opakuje jinak",
-            existing
-                .as_ref()
-                .map_or(said.text, crate::tasks::Task::title)
+            "{}",
+            say!(
+                "úkol „{}“ se už opakuje jinak",
+                "the task “{}” already repeats differently",
+                existing
+                    .as_ref()
+                    .map_or(said.text, crate::tasks::Task::title)
+            )
         );
         if existing.is_none() {
             self.tasks.add_at(&sentence, now)?;
             self.know_project(text)?;
         }
-        let task = find().context("úkol se nepodařilo založit")?;
+        let task = find().context(say!(
+            "úkol se nepodařilo založit",
+            "the task could not be created"
+        ))?;
         // Den se nastaví i novému úkolu, věta s vlastním termínem by ho jinak posunula.
         if existing.is_none_or(|t| t.opakovani.is_none()) {
             self.tasks.edit_id(task.od, every, now)?;
         }
-        Ok(format!("{}, {every}", task.title()))
+        Ok(format!("{}, {shown}", task.title()))
     }
 
     /// Návyk tak častý jako rutina, pokud to věta neřekla sama.
@@ -331,8 +362,8 @@ impl Tools {
             .last()
             .is_some_and(|w| ["tidne", "tiden", "denne", "den"].contains(&w.as_str()));
         let often = match repeat {
-            Repeat::Tydne if !said => " jednou týdně",
-            Repeat::Pracovni if !said => " pětkrát týdně",
+            Repeat::Tydne if !said => " jednou týdně", // jen česky: čte to návyk
+            Repeat::Pracovni if !said => " pětkrát týdně", // jen česky: čte to návyk
             _ => "",
         };
         let wanted = format!("{text}{often}");
@@ -341,15 +372,22 @@ impl Tools {
         let name = normalize(&name);
         let all = self.habits.all();
         let habit = all.iter().find(|h| normalize(&h.nazev) == name);
-        let habit = habit.context("návyk se nepodařilo založit")?;
+        let habit = habit.context(say!(
+            "návyk se nepodařilo založit",
+            "the habit could not be created"
+        ))?;
         // Návyk, který už tu byl jinak častý, rutinu nenahradí.
         ensure!(
             habit.tydne == times,
-            "návyk „{}“ už máte {}",
-            habit.nazev,
-            habit.how_often()
+            "{}",
+            say!(
+                "návyk „{}“ už máte {}",
+                "you already have the habit “{}” {}",
+                habit.nazev,
+                habit.how_often()
+            )
         );
-        Ok(format!("návyk {}", habit.nazev))
+        Ok(say!("návyk {}", "habit {}", habit.nazev))
     }
 
     /// Zapamatuje si výpis, ze kterého zazní prvních `count` položek.
@@ -360,16 +398,16 @@ impl Tools {
 
     pub(super) fn today(&self, now: Now) -> String {
         let hello = match now.hour {
-            4..=9 => "Dobré ráno.",
-            18.. => "Dobrý večer.",
-            _ => "Dobrý den.",
+            4..=9 => say!("Dobré ráno.", "Good morning."),
+            18.. => say!("Dobrý večer.", "Good evening."),
+            _ => say!("Dobrý den.", "Hello."),
         };
-        let mut out = format!("{hello} Je {}", now.date());
+        let mut out = say!("{hello} Je {}", "{hello} It is {}", now.date());
         if let Some(name) = day::name_day(now) {
             out += &format!(", {name}");
         }
         if let Some(day) = day::holiday(now) {
-            out += &format!(", a je {day}");
+            out += &say!(", a je {day}", ", and it is {day}");
         }
         out += ".";
         let city = self.db.store().get().mesto;
@@ -382,22 +420,36 @@ impl Tools {
         let day = now.stamp().div_euclid(DAY);
         if !self.agenda.on(day, day).is_empty() {
             let events = self.agenda.spoken(day, day, now);
-            out += &format!(" V kalendáři {}", events.replacen("Dnes: ", "máte ", 1)).replace(
-                "V kalendáři Dnes v kalendáři nic nemáte.",
-                "V kalendáři už dnes nic nemáte.",
-            );
+            let today = Text("Dnes: ", "Today: ").now();
+            out += &match events.strip_prefix(today) {
+                Some(list) => say!(
+                    " V kalendáři máte {list}",
+                    " In your calendar you have {list}"
+                ),
+                None => say!(
+                    " V kalendáři už dnes nic nemáte.",
+                    " You have nothing left in the calendar today."
+                ),
+            };
         }
         let today = self.reminders.today(now);
         out += &match today.len() {
-            0 => " Dnes nemáte žádnou připomínku.".to_string(),
-            _ => format!(" Dnes: {}.", today.join("; ")),
+            0 => say!(
+                " Dnes nemáte žádnou připomínku.",
+                " You have no reminders today."
+            ),
+            _ => say!(" Dnes: {}.", " Today: {}.", today.join("; ")),
         };
         if self.tasks.count() > 0 {
             out += &format!(" {}", self.tasks.brief(now));
         }
         let habits = self.habits.waiting(now);
         if !habits.is_empty() {
-            out += &format!(" Návyky na dnes: {}.", habits.join(", "));
+            out += &say!(
+                " Návyky na dnes: {}.",
+                " Habits for today: {}.",
+                habits.join(", ")
+            );
         }
         out
     }
@@ -411,6 +463,7 @@ impl Tools {
         }
     }
 
+    // jen česky: do záznamu
     pub(super) fn screen_note(&self, action: &Action) -> String {
         match action {
             Action::Click(Target::Named(name)) => format!("Kliknuto na „{name}“."),
@@ -449,7 +502,11 @@ impl Tools {
 
     /// Příloha úkolu. Program se takhle spustit nedá.
     pub fn open_attachment(&self, path: &str) -> Result<()> {
-        ensure!(std::path::Path::new(path).is_file(), "soubor už tam není");
+        ensure!(
+            std::path::Path::new(path).is_file(),
+            "{}",
+            say!("soubor už tam není", "the file is no longer there")
+        );
         self.device.open_place(path)
     }
 
@@ -471,27 +528,38 @@ impl Tools {
             Hit::Many(all) => all[0],
             Hit::None => {
                 let what = match windows_settings::form(said) {
-                    Some(Form::Headphones) => "Sluchátka".into(),
-                    Some(Form::Speakers) => "Reproduktory".into(),
-                    _ => format!("Výstup {said}"),
+                    Some(Form::Headphones) => say!("Sluchátka", "Headphones"),
+                    Some(Form::Speakers) => say!("Reproduktory", "Speakers"),
+                    _ => say!("Výstup {said}", "The output {said}"),
                 };
-                bail!(Told(format!("{what} mezi připojenými výstupy nevidím.")));
+                bail!(Told(say!(
+                    "{what} mezi připojenými výstupy nevidím.",
+                    "{what} is not among the connected outputs."
+                )));
             }
         };
         if let Err(e) = self.device.set_output(&outputs[at].id) {
             crate::problem!("přepnutí zvuku: {e:#}");
             self.device.open_sound_settings()?;
-            bail!(Told(
-                "Přepnout to nešlo, otevřela jsem nastavení zvuku.".into()
-            ));
+            bail!(Told(say!(
+                "Přepnout to nešlo, otevřela jsem nastavení zvuku.",
+                "I couldn't switch it, I opened the sound settings."
+            )));
         }
-        Ok(format!("Zvuk jde do {}.", outputs[at].name))
+        Ok(say!(
+            "Zvuk jde do {}.",
+            "Sound goes to {}.",
+            outputs[at].name
+        ))
     }
 
     fn change_brightness(&self, change: Brightness) -> Result<String> {
         let before = self.device.brightness()?;
         if before.is_empty() {
-            bail!(Told("Tenhle monitor jas po kabelu změnit nedovolí.".into()));
+            bail!(Told(say!(
+                "Tenhle monitor jas po kabelu změnit nedovolí.",
+                "This monitor does not allow changing its brightness over the cable."
+            )));
         }
         let wanted = |now: u8| match change {
             Brightness::Set(percent) => percent,
@@ -514,11 +582,16 @@ impl Tools {
         percents.dedup();
         let too_dark = before.iter().any(|l| wanted(l.percent) < DARKEST);
         if too_dark && after.iter().all(|l| l.percent == DARKEST) {
-            return Ok(format!(
-                "Nastavila jsem {DARKEST} procent, tmavší obrazovka by nebyla vidět."
+            return Ok(say!(
+                "Nastavila jsem {DARKEST} procent, tmavší obrazovka by nebyla vidět.",
+                "I set {DARKEST} percent, a darker screen could not be seen."
             ));
         }
-        Ok(format!("Jas je {} procent.", percents.join(" a ")))
+        let percents = percents.join(Text(" a ", " and ").now());
+        Ok(say!(
+            "Jas je {percents} procent.",
+            "Brightness is {percents} percent."
+        ))
     }
 
     pub(crate) fn perform(&self, action: &Action) -> Result<String> {
@@ -563,7 +636,7 @@ impl Tools {
                 let app = self.find_app(name)?;
                 self.device.open_app(app)?;
                 self.set_last_app(&app.name);
-                format!("Otevírám {}.", app.name)
+                say!("Otevírám {}.", "Opening {}.", app.name)
             }
             Action::CloseApp(name) => {
                 let name = self.closable(name).unwrap_or_else(|| name.clone());
@@ -591,42 +664,64 @@ impl Tools {
             }
             Action::AnswerDialog(reply) => {
                 let Some((dialog, ..)) = self.dialog.lock().unwrap().take() else {
-                    bail!("na nic se teď neptám");
+                    bail!(say!(
+                        "na nic se teď neptám",
+                        "I am not asking about anything right now"
+                    ));
                 };
                 let closed = self.device.answer_dialog(&dialog, reply)?;
                 self.closed(&dialog.app, closed)
             }
             Action::OpenUrl(url) => {
                 self.device.open_url(url)?;
-                "Stránka se otevírá.".into()
+                say!("Stránka se otevírá.", "The page is opening.")
             }
             Action::Volume(change) => {
                 let percent = self.device.volume(*change)?;
                 match change {
-                    Volume::Mute => "Zvuk je vypnutý.".into(),
-                    Volume::Unmute => format!("Zvuk je zapnutý, hlasitost {percent} procent."),
-                    _ => format!("Hlasitost {percent} procent."),
+                    Volume::Mute => say!("Zvuk je vypnutý.", "Sound is off."),
+                    Volume::Unmute => say!(
+                        "Zvuk je zapnutý, hlasitost {percent} procent.",
+                        "Sound is on, volume {percent} percent."
+                    ),
+                    _ => say!("Hlasitost {percent} procent.", "Volume {percent} percent."),
                 }
             }
             Action::AppVolume { app, change } => {
                 let name = self.closable(app).unwrap_or_else(|| app.clone());
                 match (self.device.app_volume(&name, *change)?, change) {
-                    (None, _) => format!("{name} teď nic nehraje."),
-                    (_, Volume::Mute) => format!("{name} je ztlumený."),
-                    (_, Volume::Unmute) => format!("{name} zase hraje."),
-                    (Some(percent), _) => format!("{name} má hlasitost {percent} procent."),
+                    (None, _) => say!(
+                        "{name} teď nic nehraje.",
+                        "{name} is not playing anything now."
+                    ),
+                    (_, Volume::Mute) => say!("{name} je ztlumený.", "{name} is muted."),
+                    (_, Volume::Unmute) => say!("{name} zase hraje.", "{name} is playing again."),
+                    (Some(percent), _) => say!(
+                        "{name} má hlasitost {percent} procent.",
+                        "{name} is at {percent} percent volume."
+                    ),
                 }
             }
             Action::Output(said) => self.switch_output(said)?,
             Action::Brightness(change) => self.change_brightness(*change)?,
             Action::Bluetooth(on) => {
-                let state = if *on { "zapnutý" } else { "vypnutý" };
+                let state = if *on {
+                    Text("zapnutý", "on")
+                } else {
+                    Text("vypnutý", "off")
+                };
+                let state = state.now();
                 match self.device.bluetooth()? {
-                    None => bail!(Told("Tenhle počítač Bluetooth nemá.".into())),
-                    Some(was) if was == *on => format!("Bluetooth už je {state}."),
+                    None => bail!(Told(say!(
+                        "Tenhle počítač Bluetooth nemá.",
+                        "This computer has no Bluetooth."
+                    ))),
+                    Some(was) if was == *on => {
+                        say!("Bluetooth už je {state}.", "Bluetooth is already {state}.")
+                    }
                     Some(_) => {
                         self.device.set_bluetooth(*on)?;
-                        format!("Bluetooth je {state}.")
+                        say!("Bluetooth je {state}.", "Bluetooth is {state}.")
                     }
                 }
             }
@@ -649,27 +744,38 @@ impl Tools {
             Action::Screen(what) => {
                 self.device.screen(*what)?;
                 match what {
-                    Screen::Desktop => "Hotovo.",
-                    Screen::Lock => "Zamykám.",
-                    Screen::Screenshot => "Snímek je v obrázcích, ve složce snímků obrazovky.",
+                    Screen::Desktop => Text("Hotovo.", "Done."),
+                    Screen::Lock => Text("Zamykám.", "Locking."),
+                    Screen::Screenshot => Text(
+                        "Snímek je v obrázcích, ve složce snímků obrazovky.",
+                        "The screenshot is in your pictures, in the screenshots folder.",
+                    ),
                 }
+                .now()
                 .into()
             }
             Action::ReadClipboard => {
                 let text = self.device.copied(false)?;
-                ensure!(!text.trim().is_empty(), "ve schránce není text");
+                ensure!(
+                    !text.trim().is_empty(),
+                    "{}",
+                    say!("ve schránce není text", "there is no text in the clipboard")
+                );
                 text.chars().take(CLIPBOARD_MAX).collect()
             }
             Action::Copy(text) => {
                 self.device.copy(text)?;
-                "Máte to ve schránce.".into()
+                say!("Máte to ve schránce.", "It is in your clipboard.")
             }
             Action::ReadScreen => {
                 self.check_window(&self.device.front_app()?, true)?;
                 self.look_for_claude()?.listing()
             }
             Action::ReadAloud => match self.look()?.aloud() {
-                text if text.is_empty() => "Žádný souvislý text tu nevidím.".into(),
+                text if text.is_empty() => say!(
+                    "Žádný souvislý text tu nevidím.",
+                    "I don't see any continuous text here."
+                ),
                 text => text,
             },
             Action::Click(target) => {
@@ -685,7 +791,8 @@ impl Tools {
                 self.check_view(&view, claude)?;
                 ensure!(
                     !screen::is_vault(&view.elements[index].name),
-                    "správce hesel a peněženku otevírá jen uživatel"
+                    "{}",
+                    VAULT.now()
                 );
                 self.device.click(&view, index)?;
                 self.after_action(claude)?
@@ -711,7 +818,7 @@ impl Tools {
                     .as_ref()
                     .is_some_and(|(view, i)| screen::is_private_field(&view.elements[*i]));
                 if private || screen::is_card_or_account(text) {
-                    return Ok("Hesla a platební údaje vyplňte prosím sám.".into());
+                    return Ok(PRIVATE.now().into());
                 }
                 check_typed(text)?;
                 self.device
@@ -728,11 +835,11 @@ impl Tools {
             Action::LookAtClipboard => {
                 let picture = self.device.picture(None)?;
                 *self.picture.lock().unwrap() = Some(picture);
-                "Obrázek ze schránky.".into()
+                "Obrázek ze schránky.".into() // jen česky: pro Clauda
             }
             Action::ClickAt { x, y, double, .. } => {
                 let shot = self.shot.lock().unwrap().take();
-                let shot = shot.context("nejdřív si okno prohlédni přes look_at_screen")?;
+                let shot = shot.context("nejdřív si okno prohlédni přes look_at_screen")?; // jen česky: pro Clauda
                 let at = shot.place(*x, *y)?;
                 self.check_window(&shot.app, true)?;
                 self.check_window(&self.device.front_app()?, true)?;
@@ -746,7 +853,7 @@ impl Tools {
             Action::WriteHere { text, submit } => {
                 self.check_window(&self.device.front_app()?, true)?;
                 if screen::is_card_or_account(text) {
-                    return Ok("Hesla a platební údaje vyplňte prosím sám.".into());
+                    return Ok(PRIVATE.now().into());
                 }
                 check_typed(text)?;
                 self.device.write(None, text)?;
@@ -824,22 +931,25 @@ impl Tools {
                 self.after_action(true)?
             }
             Action::OpenFolder(name) => {
-                let (title, target) =
-                    places::folder(name).with_context(|| format!("složku „{name}“ neznám"))?;
+                let (title, target) = places::folder(name).with_context(|| {
+                    say!("složku „{name}“ neznám", "I don't know the folder “{name}”")
+                })?;
                 self.device.open_place(target)?;
-                format!("Otevírám složku {title}.")
+                let title = places::spoken_title(title);
+                say!("Otevírám složku {title}.", "Opening the {title} folder.")
             }
             Action::OpenFile(name) => {
                 let path = self.device.find_file(name)?;
                 self.device.open_place(&path)?;
                 let file = path.rsplit('\\').next().unwrap_or(&path);
-                format!("Otevírám {file}.")
+                say!("Otevírám {file}.", "Opening {file}.")
             }
             Action::File(FileAsk::Open { file }) => self.open_found(file)?,
             Action::File(ask) => self.change_file(ask)?,
             Action::WebSearch(query) => {
                 self.device.open_url(&places::search_url(query))?;
-                format!("Hledám {}.", query.trim().trim_end_matches('.'))
+                let query = query.trim().trim_end_matches('.');
+                say!("Hledám {query}.", "Searching for {query}.")
             }
             Action::Media(key) => {
                 self.device.media(*key)?;
@@ -854,12 +964,22 @@ impl Tools {
                     .db
                     .favourite_apps()?
                     .into_iter()
-                    .map(|(name, n)| format!("{name} {n}krát"))
+                    .map(|(name, n)| {
+                        let times = reply::count(n as usize, "time", "times");
+                        say!("{name} {n}krát", "{name} {times}")
+                    })
                     .collect();
                 if apps.is_empty() {
-                    "Zatím jste přese mě žádnou aplikaci neotevřel.".into()
+                    say!(
+                        "Zatím jste přese mě žádnou aplikaci neotevřel.",
+                        "You haven't opened any app through me yet."
+                    )
                 } else {
-                    format!("Nejčastěji otevírám {}.", apps.join(", "))
+                    say!(
+                        "Nejčastěji otevírám {}.",
+                        "I most often open {}.",
+                        apps.join(", ")
+                    )
                 }
             }
             Action::ComputerInfo => format!(
@@ -871,35 +991,64 @@ impl Tools {
             ),
             Action::Remember(fact, related) => {
                 self.memory.remember(fact, related)?;
-                format!("Zapamatováno: {}.", fact.trim_end_matches('.'))
+                say!(
+                    "Zapamatováno: {}.",
+                    "Remembered: {}.",
+                    fact.trim_end_matches('.')
+                )
             }
             Action::Forget(fact) => {
                 self.memory.forget(fact)?;
-                "Zapomenuto.".into()
+                say!("Zapomenuto.", "Forgotten.")
             }
             Action::ForgetHeard => match self.memory.forget_last_from_talk()? {
-                Some(fact) => format!("Zapomenuto: {}.", fact.trim_end_matches('.')),
-                None => "Nic takového si nepamatuji.".into(),
+                Some(fact) => say!(
+                    "Zapomenuto: {}.",
+                    "Forgotten: {}.",
+                    fact.trim_end_matches('.')
+                ),
+                None => say!(
+                    "Nic takového si nepamatuji.",
+                    "I don't remember anything like that."
+                ),
             },
             Action::ForgetCommand(phrase) => {
                 if self.learned.forget(phrase)? {
-                    format!("Povel „{phrase}“ je pryč.")
+                    say!(
+                        "Povel „{phrase}“ je pryč.",
+                        "The command “{phrase}” is gone."
+                    )
                 } else {
-                    format!("Povel „{phrase}“ neznám.")
+                    say!(
+                        "Povel „{phrase}“ neznám.",
+                        "I don't know the command “{phrase}”."
+                    )
                 }
             }
             Action::ForgetSlip(word) => {
                 if self.learned.forget_slip(word)? {
-                    format!("Přeslech „{word}“ je pryč.")
+                    say!(
+                        "Přeslech „{word}“ je pryč.",
+                        "The mishearing “{word}” is gone."
+                    )
                 } else {
-                    format!("Přeslech „{word}“ v paměti nemám.")
+                    say!(
+                        "Přeslech „{word}“ v paměti nemám.",
+                        "I don't have the mishearing “{word}” in memory."
+                    )
                 }
             }
             Action::Regret => {
                 if self.learned.forget_last()? {
-                    "Omlouvám se. Příště to tak dělat nebudu.".into()
+                    say!(
+                        "Omlouvám se. Příště to tak dělat nebudu.",
+                        "I am sorry. I won't do it that way next time."
+                    )
                 } else {
-                    "Nevím, co z toho bych se měla odnaučit.".into()
+                    say!(
+                        "Nevím, co z toho bych se měla odnaučit.",
+                        "I don't know which of that I should unlearn."
+                    )
                 }
             }
             Action::Timer { seconds, label } => self.timers.set(*seconds, label)?,
@@ -912,7 +1061,7 @@ impl Tools {
             Action::Stopwatch(ask) => self.stopwatch.ask(*ask, crate::clock::utc())?,
             Action::Note(text) => {
                 self.notes.add(text)?;
-                format!("Poznamenáno: {}.", text.trim_end_matches('.'))
+                say!("Poznamenáno: {}.", "Noted: {}.", text.trim_end_matches('.'))
             }
             Action::SpeakNotes => {
                 let all = self.items(Kind::Note, Now::local());
@@ -967,13 +1116,20 @@ impl Tools {
             }
             Action::Calendar(crate::agenda::Ask::Export) => {
                 let Some(file) = self.agenda.file(crate::clock::utc()) else {
-                    return Ok("Vlastní události v kalendáři žádné nemáte.".into());
+                    return Ok(say!(
+                        "Vlastní události v kalendáři žádné nemáte.",
+                        "You have no events of your own in the calendar."
+                    ));
                 };
-                self.device.save("Luna kalendář.ics", file.as_bytes())?;
+                let name = say!("Luna kalendář.ics", "Luna calendar.ics");
+                self.device.save(&name, file.as_bytes())?;
                 self.device.open_place("shell:Downloads")?;
-                "Kalendář je ve stažených souborech. V Protonu ho nahrajete v nastavení, \
-                 Import a export, Importovat z ICS."
-                    .into()
+                say!(
+                    "Kalendář je ve stažených souborech. V Protonu ho nahrajete v nastavení, \
+                     Import a export, Importovat z ICS.",
+                    "The calendar is in your downloads. In Proton you upload it in Settings, \
+                     Import and export, Import from ICS."
+                )
             }
             Action::Calendar(ask) => self.agenda.ask(ask, Now::local())?,
             Action::Project(ask) => {
@@ -998,8 +1154,9 @@ impl Tools {
                 self.db
                     .store()
                     .change(|s| s.mesto.clone_from(&found.place))?;
-                format!(
+                say!(
                     "Počasí budu hlásit pro {}. {}",
+                    "I will report the weather for {}. {}",
                     found.place,
                     found.spoken(false)
                 )
@@ -1007,27 +1164,42 @@ impl Tools {
             Action::SetStyle(style) => {
                 self.db.store().change(|s| s.styl = *style)?;
                 match style {
-                    Style::Strucny => "Rozumím, stručně.",
-                    Style::Majordom => "Jak si přejete. Decentně, jako vždy.",
-                    Style::Kamarad => "Tak jo, škrobený límec letí do koše.",
+                    Style::Strucny => Text("Rozumím, stručně.", "Understood, briefly."),
+                    Style::Majordom => Text(
+                        "Jak si přejete. Decentně, jako vždy.",
+                        "As you wish. Discreetly, as always.",
+                    ),
+                    Style::Kamarad => Text(
+                        "Tak jo, škrobený límec letí do koše.",
+                        "All right, the starched collar goes in the bin.",
+                    ),
                 }
+                .now()
                 .into()
             }
             Action::SetAddress(name) => {
                 self.db.store().change(|s| s.osloveni.clone_from(name))?;
                 match name.as_str() {
-                    "" => "Dobře, oslovení vynechám.".into(),
-                    name => format!("Dobře, {name}."),
+                    "" => say!(
+                        "Dobře, oslovení vynechám.",
+                        "All right, I will leave the form of address out."
+                    ),
+                    name => say!("Dobře, {name}.", "All right, {name}."),
                 }
             }
             Action::SetAlerts(on) => {
                 self.db.store().change(|s| s.upozorneni = *on)?;
                 match on {
-                    true => "Dobře, na důležité věci upozorním sama.",
-                    false => {
-                        "Dobře, sama od sebe se ozývat nebudu. Připomínky a časovače platí dál."
-                    }
+                    true => Text(
+                        "Dobře, na důležité věci upozorním sama.",
+                        "All right, I will point out important things myself.",
+                    ),
+                    false => Text(
+                        "Dobře, sama od sebe se ozývat nebudu. Připomínky a časovače platí dál.",
+                        "All right, I won't speak up on my own. Reminders and timers still apply.",
+                    ),
                 }
+                .now()
                 .into()
             }
             Action::Today => {
@@ -1041,16 +1213,25 @@ impl Tools {
                 let mut said = self.today(now);
                 let last_week = Some((now.stamp() - 7 * DAY, i64::MAX));
                 if self.morning.is_new_week(now) && !self.db.search("", last_week, 1)?.is_empty() {
-                    said += " Mám i týdenní souhrn, stačí si o něj říct.";
+                    said += &say!(
+                        " Mám i týdenní souhrn, stačí si o něj říct.",
+                        " I also have a weekly summary, just ask for it."
+                    );
                 }
                 said
             }
             Action::SetMorning(on) => {
                 self.db.store().change(|s| s.ranni_prehled = *on)?;
                 if *on {
-                    "Dobře, ráno vám sama řeknu, co vás čeká.".into()
+                    say!(
+                        "Dobře, ráno vám sama řeknu, co vás čeká.",
+                        "All right, in the morning I will tell you what is ahead."
+                    )
                 } else {
-                    "Dobře, ranní přehled řeknu, jen když si o něj řeknete.".into()
+                    say!(
+                        "Dobře, ranní přehled řeknu, jen když si o něj řeknete.",
+                        "All right, I will give the morning briefing only when you ask for it."
+                    )
                 }
             }
             Action::Watch(object) => {
@@ -1087,44 +1268,71 @@ impl Tools {
                 .move_routine(which, *to, Now::local())
                 .unwrap_or_else(|e| e.to_string()),
             // [`Tools::settle`] z toho dělá jinou akci.
-            Action::RemoveItems { .. } => "Nevím, co mám smazat.".into(),
+            Action::RemoveItems { .. } => {
+                say!("Nevím, co mám smazat.", "I don't know what to delete.")
+            }
             Action::Batch(batch) => self.batch(batch, Now::local())?,
             Action::CancelRoutine(id) => {
                 let routine = self.routines.all().into_iter().find(|r| r.id() == *id);
-                let routine = routine.context("takovou rutinu nemám")?;
+                let routine =
+                    routine.context(say!("takovou rutinu nemám", "I don't have such a routine"))?;
                 self.routines.remove(id)?;
-                format!("Zrušeno: {}.", routine.veta)
+                say!("Zrušeno: {}.", "Cancelled: {}.", routine.veta)
             }
             Action::Power(power) => {
                 *self.power.lock().unwrap() = Some((Instant::now(), *power));
                 let what = match power {
-                    Power::Shutdown => "Vypínám",
-                    Power::Restart => "Restartuji",
-                };
-                format!("{what} za 15 sekund. Zastavíte to slovy „zruš vypnutí“.")
+                    Power::Shutdown => Text("Vypínám", "Shutting down"),
+                    Power::Restart => Text("Restartuji", "Restarting"),
+                }
+                .now();
+                say!(
+                    "{what} za 15 sekund. Zastavíte to slovy „zruš vypnutí“.",
+                    "{what} in 15 seconds. To stop it, say “cancel the shutdown”."
+                )
             }
             Action::Uninstall(name) => {
                 let program = self.find_program(name)?;
-                let (file, args) =
-                    shell::split(&program.id).context("odinstalační příkaz nejde přečíst")?;
+                let (file, args) = shell::split(&program.id).context(say!(
+                    "odinstalační příkaz nejde přečíst",
+                    "the uninstall command cannot be read"
+                ))?;
                 self.device.launch(&file, &args)?;
-                format!("Odinstalátor programu {} se otevírá.", program.name)
+                say!(
+                    "Odinstalátor programu {} se otevírá.",
+                    "The uninstaller of {} is opening.",
+                    program.name
+                )
             }
             Action::Command { command, .. } => terminal::mask(&self.device.shell(command)?),
             Action::Terminal { command, purpose } => {
                 let place = self.asked_terminal()?;
                 let done = self.device.run_in_terminal(place, command)?;
                 match (purpose, done.finished) {
-                    (None, true) => "Hotovo, výsledek je v terminálu.".into(),
-                    (None, false) => "Příkaz v terminálu ještě běží.".into(),
-                    (Some(_), true) if done.output.is_empty() => "Hotovo, nic nevypsal.".into(),
-                    (Some(_), true) => format!("Hotovo. Výstup:\n{}", done.output),
-                    (Some(_), false) => format!("Příkaz ještě běží. Zatím:\n{}", done.output),
+                    (None, true) => say!(
+                        "Hotovo, výsledek je v terminálu.",
+                        "Done, the result is in the terminal."
+                    ),
+                    (None, false) => say!(
+                        "Příkaz v terminálu ještě běží.",
+                        "The command is still running in the terminal."
+                    ),
+                    (Some(_), true) if done.output.is_empty() => {
+                        say!("Hotovo, nic nevypsal.", "Done, it printed nothing.")
+                    }
+                    (Some(_), true) => {
+                        say!("Hotovo. Výstup:\n{}", "Done. Output:\n{}", done.output)
+                    }
+                    (Some(_), false) => say!(
+                        "Příkaz ještě běží. Zatím:\n{}",
+                        "The command is still running. So far:\n{}",
+                        done.output
+                    ),
                 }
             }
             Action::StopTerminal => {
                 self.device.stop_terminal(self.asked_terminal()?)?;
-                "Zastavila jsem to.".into()
+                say!("Zastavila jsem to.", "I stopped it.")
             }
             Action::ReadTerminal => {
                 self.allow_terminal()?;
@@ -1142,7 +1350,10 @@ impl Tools {
                 }
                 let lines: Vec<_> = found.iter().map(|e| e.line()).collect();
                 if lines.is_empty() {
-                    "V záznamu nic takového není.".into()
+                    say!(
+                        "V záznamu nic takového není.",
+                        "There is nothing like that in the log."
+                    )
                 } else {
                     lines.join("\n").chars().take(6000).collect()
                 }
@@ -1160,7 +1371,10 @@ impl Tools {
                     found
                 };
                 if found.is_empty() {
-                    "V paměti nic takového není.".into()
+                    say!(
+                        "V paměti nic takového není.",
+                        "There is nothing like that in memory."
+                    )
                 } else {
                     found.join("\n").chars().take(6000).collect()
                 }
@@ -1172,31 +1386,43 @@ impl Tools {
             }
             Action::EndFocus => match self.focus.end(self.device.as_ref()) {
                 Some((said, _)) => said,
-                None => "Soustředění teď zapnuté není.".into(),
+                None => say!(
+                    "Soustředění teď zapnuté není.",
+                    "Focus mode is not on right now."
+                ),
             },
             Action::SpeakFocus => self.focus.spoken(Now::local()),
             Action::SpeakHandoffs => crate::handoffs::spoken(&self.db, Now::local())?,
             Action::ForgetLearned => {
                 self.learned.clear()?;
                 self.knowledge.clear()?;
-                "Naučené povely a vědomosti jsou pryč. Fakta o vás v paměti zůstala.".into()
+                say!(
+                    "Naučené povely a vědomosti jsou pryč. Fakta o vás v paměti zůstala.",
+                    "Learned commands and knowledge are gone. Facts about you stayed in memory."
+                )
             }
             Action::SpeakLearned => {
                 let mut said = self.learned.overview();
                 match self.knowledge.count()? {
                     0 => {}
-                    n => said.push(format!("Ověřené odpovědi na otázky: {n}.")),
+                    n => said.push(say!(
+                        "Ověřené odpovědi na otázky: {n}.",
+                        "Verified answers to questions: {n}."
+                    )),
                 }
                 match self.memory.from_talks()?.as_slice() {
                     [] => {}
-                    [.., last] => said.push(format!(
+                    [.., last] => said.push(say!(
                         "O vás z rozhovorů, naposledy: {}.",
+                        "About you from our conversations, most recently: {}.",
                         last.trim_end_matches('.')
                     )),
                 }
                 if said.is_empty() {
-                    "Zatím nic. Naučit mě můžete třeba větou „když řeknu pracovní režim, otevři Outlook“."
-                        .into()
+                    say!(
+                        "Zatím nic. Naučit mě můžete třeba větou „když řeknu pracovní režim, otevři Outlook“.",
+                        "Nothing yet. You can teach me for example by saying “when I say work mode, open Outlook”."
+                    )
                 } else {
                     said.join(" ")
                 }
@@ -1210,27 +1436,40 @@ impl Tools {
                     .map(|f| f.trim_end_matches('.').to_string())
                     .collect();
                 match facts.len().saturating_sub(shown.len()) {
-                    _ if shown.is_empty() => "Zatím o vás nic uloženého nemám.".into(),
+                    _ if shown.is_empty() => say!(
+                        "Zatím o vás nic uloženého nemám.",
+                        "I have nothing saved about you yet."
+                    ),
                     0 => format!("{}.", shown.join(". ")),
-                    n => format!("{}. A ještě {n} dalších věcí.", shown.join(". ")),
+                    n => {
+                        let more = reply::count(n, "more thing", "more things");
+                        say!(
+                            "{}. A ještě {n} dalších věcí.",
+                            "{}. And {more}.",
+                            shown.join(". ")
+                        )
+                    }
                 }
             }
             Action::ClearLog => {
                 self.db.clear()?;
                 self.pace.clear()?;
                 match self.backup.start_over(Now::local()) {
-                    Ok(()) => "Záznam je smazaný.".into(),
-                    Err(_) => "Záznam je smazaný, ale ve starších zálohách zůstal. Nejdou teď \
-                               přepsat, možná je odpojený disk."
-                        .into(),
+                    Ok(()) => say!("Záznam je smazaný.", "The log is deleted."),
+                    Err(_) => say!(
+                        "Záznam je smazaný, ale ve starších zálohách zůstal. Nejdou teď \
+                         přepsat, možná je odpojený disk.",
+                        "The log is deleted, but it remains in older backups. They cannot be \
+                         rewritten now, perhaps a drive is disconnected."
+                    ),
                 }
             }
             Action::BackUp => {
                 self.backup.make(Now::local())?;
-                "Paměť je zálohovaná.".into()
+                say!("Paměť je zálohovaná.", "Memory is backed up.")
             }
             Action::ReadNotes => match self.notes.last(30)? {
-                notes if notes.is_empty() => "Žádné poznámky.".into(),
+                notes if notes.is_empty() => say!("Žádné poznámky.", "No notes."),
                 notes => notes.join("\n"),
             },
         })
@@ -1248,8 +1487,9 @@ fn system_status() -> Result<String> {
     system.refresh_specifics(what);
     let gb = |bytes: u64| bytes as f64 / (1u64 << 30) as f64;
     let uptime = System::uptime()? / 60;
-    Ok(format!(
+    Ok(say!(
         "Procesor {:.0} procent, paměť {:.0} z {:.0} gigabajtů, počítač běží {} hodin a {} minut.",
+        "Processor {:.0} percent, memory {:.0} of {:.0} gigabytes, the computer has been running for {} hours and {} minutes.",
         system.global_cpu_usage(),
         gb(system.used_memory()),
         gb(system.total_memory()),

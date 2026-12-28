@@ -2,9 +2,14 @@
 
 use anyhow::{Context, Result, bail};
 
-use crate::matcher::normalize;
+use crate::{
+    matcher::normalize,
+    reply::{self, Lang},
+    say,
+};
 
 /// Začátek slova, které složku pojmenuje, a její adresa ve Windows.
+// jen česky: podle názvů se složky hledají, odpověď je překládá [`spoken_title`]
 const FOLDERS: &[(&str, &str, &str)] = &[
     ("stazen", "Stažené soubory", "shell:Downloads"),
     ("download", "Stažené soubory", "shell:Downloads"),
@@ -32,6 +37,28 @@ pub fn folder(name: &str) -> Option<(&'static str, &'static str)> {
             .map(|(_, title, target)| (*title, *target))
     });
     first.filter(|_| words.len() <= 4)
+}
+
+/// Název známé složky v řeči odpovědi. Vlastní složky a podsložky jsou jména beze změny.
+pub fn spoken_title(title: &str) -> String {
+    let (first, rest) = title.split_at(title.find(", ").unwrap_or(title.len()));
+    // jen česky: podle českého názvu se hledá anglický
+    let english = match first {
+        "Stažené soubory" => "Downloads",
+        "Dokumenty" => "Documents",
+        "Obrázky" => "Pictures",
+        "Hudba" => "Music",
+        "Videa" => "Videos",
+        "Plocha" => "Desktop",
+        "Koš" => "Recycle Bin",
+        "Snímky obrazovky" => "Screenshots",
+        "Tento počítač" => "This PC",
+        _ => return title.into(),
+    };
+    match reply::current() {
+        Lang::Cs => title.into(),
+        Lang::En => format!("{english}{rest}"),
+    }
 }
 
 pub fn search_url(query: &str) -> String {
@@ -127,17 +154,24 @@ pub fn save(folder: &std::path::Path, name: &str, data: &[u8]) -> Result<std::pa
                 return Ok(path);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(e).context("soubor nejde uložit"),
+            Err(e) => {
+                return Err(e).context(say!("soubor nejde uložit", "the file cannot be saved"));
+            }
         }
     }
-    bail!("souborů s tím jménem je tam už moc")
+    bail!(say!(
+        "souborů s tím jménem je tam už moc",
+        "there are already too many files with that name"
+    ))
 }
 
 /// Složka stažených souborů, i když si ji uživatel přesunul.
 #[cfg(windows)]
 pub fn downloads_folder() -> Result<std::path::PathBuf> {
-    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Downloads)
-        .context("složku stažených souborů nevidím")
+    known_folder(&windows_sys::Win32::UI::Shell::FOLDERID_Downloads).context(say!(
+        "složku stažených souborů nevidím",
+        "I don't see the downloads folder"
+    ))
 }
 
 /// Složka, kterou Windows znají podle čísla, tam, kam si ji uživatel přesunul.
@@ -152,7 +186,10 @@ pub(crate) fn known_folder(id: &windows_sys::core::GUID) -> Result<std::path::Pa
         let code = SHGetKnownFolderPath(id, 0, std::ptr::null_mut(), &mut path);
         if code < 0 {
             CoTaskMemFree(path.cast());
-            bail!("Windows složku neznají ({code:#x})");
+            bail!(say!(
+                "Windows složku neznají ({code:#x})",
+                "Windows does not know the folder ({code:#x})"
+            ));
         }
         let length = (0..).take_while(|i| *path.add(*i) != 0).count();
         let folder = std::ffi::OsString::from_wide(std::slice::from_raw_parts(path, length));
@@ -163,8 +200,10 @@ pub(crate) fn known_folder(id: &windows_sys::core::GUID) -> Result<std::path::Pa
 
 #[cfg(windows)]
 pub fn downloads() -> Result<Vec<crate::watch::Download>> {
-    let files =
-        std::fs::read_dir(downloads_folder()?).context("složku stažených souborů nejde přečíst")?;
+    let files = std::fs::read_dir(downloads_folder()?).context(say!(
+        "složku stažených souborů nejde přečíst",
+        "the downloads folder cannot be read"
+    ))?;
     Ok(files
         .flatten()
         .filter_map(|f| {
@@ -191,7 +230,7 @@ pub fn find_file(query: &str) -> Result<String> {
         .take(6)
         .collect();
     if words.is_empty() {
-        bail!("chybí název souboru");
+        bail!(say!("chybí název souboru", "the file name is missing"));
     }
     let names: Vec<_> = words
         .iter()
@@ -213,10 +252,13 @@ if (-not $r.EOF) {{ $r.Fields.Item(0).Value }}"#,
     let out = std::process::Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .output()
-        .context("hledání souboru")?;
+        .context(say!("hledání souboru", "searching for the file"))?;
     let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if path.is_empty() || !is_safe_file(&path) {
-        bail!("soubor „{query}“ mezi dokumenty nevidím");
+        bail!(say!(
+            "soubor „{query}“ mezi dokumenty nevidím",
+            "I don't see the file “{query}” among your documents"
+        ));
     }
     Ok(path)
 }

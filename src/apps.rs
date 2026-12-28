@@ -5,7 +5,10 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 
-use crate::matcher::{is_garbled, normalize, word_similarity};
+use crate::{
+    matcher::{is_garbled, normalize, word_similarity},
+    say,
+};
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -21,8 +24,9 @@ pub fn installed() -> Result<Vec<App>> {
         .args(["-NoProfile", "-NonInteractive", "-Command"])
         .arg("[Console]::OutputEncoding=[Text.Encoding]::UTF8; ConvertTo-Json -Compress @(Get-StartApps)")
         .output()
-        .context("seznam aplikací")?;
-    let apps: Vec<App> = serde_json::from_slice(&out.stdout).context("seznam aplikací")?;
+        .context(say!("seznam aplikací", "the list of apps"))?;
+    let apps: Vec<App> =
+        serde_json::from_slice(&out.stdout).context(say!("seznam aplikací", "the list of apps"))?;
     Ok(apps.into_iter().filter(|a| !is_extra(&a.name)).collect())
 }
 
@@ -38,8 +42,8 @@ ConvertTo-Json -Compress @($found)";
     let out = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
         .output()
-        .context("seznam programů")?;
-    serde_json::from_slice(&out.stdout).context("seznam programů")
+        .context(say!("seznam programů", "the list of programs"))?;
+    serde_json::from_slice(&out.stdout).context(say!("seznam programů", "the list of programs"))
 }
 
 /// Nápovědy, weby a odinstalátory v nabídce Start nejsou aplikace, které by chtěl otevřít.
@@ -61,6 +65,7 @@ fn is_extra(name: &str) -> bool {
 }
 
 /// České názvy programů, které anglické Windows znají jen anglicky.
+// jen česky: slova k rozpoznání
 const CZECH: &[(&str, &str)] = &[
     ("poznámkový blok", "Notepad"),
     ("malování", "Paint"),
@@ -262,19 +267,26 @@ fn without_kind(query: &str) -> Option<String> {
 fn find_named<'a>(apps: &'a [App], query: &str) -> Result<&'a App> {
     let wanted = normalize(query);
     if wanted.is_empty() {
-        bail!("chybí název aplikace");
+        bail!(say!("chybí název aplikace", "the app name is missing"));
     }
     if let Some(app) = apps.iter().find(|a| normalize(&a.name) == wanted) {
         return Ok(app);
     }
     match named(apps, &wanted).as_slice() {
-        [] => bail!("aplikaci „{query}“ v nabídce Start nevidím"),
+        [] => bail!(say!(
+            "aplikaci „{query}“ v nabídce Start nevidím",
+            "I don't see the app “{query}” in the Start menu"
+        )),
         [(_, app)] => Ok(app),
         // „chrome“ je spíš Google Chrome než Chrome Remote Desktop Host
         [(a, app), (b, _), ..] if a < b => Ok(app),
         many => {
             let names: Vec<_> = many.iter().take(6).map(|(_, a)| a.name.as_str()).collect();
-            bail!("víc možností: {}", names.join(", "))
+            bail!(say!(
+                "víc možností: {}",
+                "several options: {}",
+                names.join(", ")
+            ))
         }
     }
 }

@@ -1,7 +1,7 @@
 //! „Co se děje na počítači“: otevřené programy, zátěž a co zrovna dělá Luna. Titulky oken
 //! sem nepatří, popis obrazovek dělá zvlášť místní model.
 
-use crate::matcher::normalize;
+use crate::{matcher::normalize, reply::Text, say};
 
 /// Kolik dalších programů zazní nahlas.
 const SPOKEN: usize = 5;
@@ -23,10 +23,9 @@ fn asks(text: &str, on_phone: bool) -> bool {
     };
     let said = bare(text);
     let is = |phrase: &str| bare(phrase) == said;
-    ["co se děje na počítači", "co dělá počítač", "co tam běží"]
-        .into_iter()
-        .any(is)
-        || on_phone && is("co se tam děje")
+    // jen česky: slova k rozpoznání
+    let asked = ["co se děje na počítači", "co dělá počítač", "co tam běží"];
+    asked.into_iter().any(is) || on_phone && is("co se tam děje") // jen česky: slova k rozpoznání
 }
 
 /// Stav počítače v jednu chvíli.
@@ -58,24 +57,30 @@ impl Now {
     fn said(&self, most: usize) -> String {
         let mut said = Vec::new();
         if let Some(front) = &self.front {
-            said.push(format!("V popředí máte {front}."));
+            said.push(say!(
+                "V popředí máte {front}.",
+                "In front you have {front}."
+            ));
         }
         if !self.others.is_empty() {
             let mut names = self.others.clone();
             if names.len() > most {
                 let more = names.len() - most;
                 names.truncate(most);
-                let next = if more < 5 { "další" } else { "dalších" };
-                names.push(format!("{more} {next}"));
+                let next = if more < 5 { "další" } else { "dalších" }; // jen česky: český tvar
+                names.push(say!("{more} {next}", "{more} more"));
             }
             let run = if self.front.is_some() {
-                "Dál běží"
+                Text("Dál běží", "Also running:")
             } else {
-                "Běží"
+                Text("Běží", "Running:")
             };
-            said.push(format!("{run} {}.", listed(&names)));
+            said.push(format!("{} {}.", run.now(), listed(&names)));
         } else if self.front.is_none() {
-            said.push("Žádný program otevřený nemáte.".into());
+            said.push(say!(
+                "Žádný program otevřený nemáte.",
+                "You have no program open."
+            ));
         }
         let (used, total) = self.memory;
         if total > 0 {
@@ -85,11 +90,15 @@ impl Now {
                 _ => "procent",
             };
             let start = match &self.heavy {
-                Some(program) => format!("Nejvíc počítač zatěžuje {program}, procesor"),
-                None => "Procesor".into(),
+                Some(program) => say!(
+                    "Nejvíc počítač zatěžuje {program}, procesor",
+                    "{program} loads the computer most, processor"
+                ),
+                None => say!("Procesor", "Processor"),
             };
-            said.push(format!(
+            said.push(say!(
                 "{start} {} {percent}, paměť {:.0} z {:.0} gigabajtů.",
+                "{start} {} percent, memory {:.0} of {:.0} gigabytes.",
                 self.cpu,
                 used as f64 / GB,
                 total as f64 / GB
@@ -105,7 +114,7 @@ pub fn listed(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
-        [first @ .., last] => format!("{} a {last}", first.join(", ")),
+        [first @ .., last] => say!("{} a {last}", "{} and {last}", first.join(", ")),
     }
 }
 

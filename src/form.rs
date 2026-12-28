@@ -146,19 +146,24 @@ fn is_secret_value(text: &str) -> bool {
     let numbered = (0..words.len())
         .any(|from| (from..words.len()).any(|to| is_card_or_account(&words[from..=to].join(" "))));
     // „Heslo je…“ a „PIN 1234“ ano, „reset hesla“ ne.
-    let told = |part: &str| {
-        let words: Vec<&str> = part.split_whitespace().collect();
+    let pieces: Vec<Vec<&str>> = text
+        .split(',')
+        .map(|p| p.split_whitespace().collect())
+        .collect();
+    let told = pieces.iter().enumerate().any(|(i, words)| {
         (1..=words.len())
             .find(|n| is_secret_name(&words[..*n].join(" ")))
             .is_some_and(|n| {
-                words[n..].iter().any(|w| {
+                // „PIN, 1234“: čárka údaj od jeho názvu neoddělí.
+                let next = pieces.get(i + 1).into_iter().flatten().take(2);
+                words[n..].iter().chain(next).any(|w| {
                     w.chars().any(|c| c.is_ascii_digit())
                         || *w == "="
                         || ["je", "zni", "is"].contains(&plain(w).as_str())
                 })
             })
-    };
-    numbered || text.split(", ").any(told)
+    });
+    numbered || told
 }
 
 /// Čas ze slov a slova, která k němu nepatří.
@@ -641,6 +646,9 @@ mod tests {
             "sk-abcdefghijklmnopqrstuvwx",
             "heslo je Pes123",
             "PIN 1234",
+            "PIN, 1234",
+            "PIN,1234",
+            "Heslo k wifi, je Pes123",
         ] {
             for said in [value.to_string(), format!("poznámka {value}.")] {
                 assert_eq!(f.hear(&said, now()), Heard::Secret, "{said}");

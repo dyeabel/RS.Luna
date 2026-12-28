@@ -180,7 +180,7 @@ pub enum Event {
     /// Místní model vybral akci.
     Local(Local),
     /// Začíná práce, kterou další věta nepřeruší. Nese text pro ukazatel.
-    Long(crate::assistant::Chore, String),
+    Long(crate::assistant::Chore, crate::reply::Text),
     /// Odpověď je z tohohle článku Wikipedie.
     FromWikipedia(String),
     /// Totéž pro kreslení, které umí říct, jak je daleko.

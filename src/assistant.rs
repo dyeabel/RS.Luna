@@ -67,7 +67,7 @@ use crate::{
     reflection::{self, Report},
     reply::{self, Lang},
     router::{Need, Router, Talk, Verdict},
-    routines, scan,
+    routines, say, scan,
     settings::Store,
     sight,
     speech::{Pulse, Speaker},
@@ -144,7 +144,14 @@ struct Exchange {
     told_claude: bool,
     /// Vychází z kódu uživatele. Smí ji vidět jen model na vývoj.
     private: bool,
+    /// Odpověď ohlásila kreslený obrázek.
+    pictured: bool,
 }
+
+/// Odkud odpověď je, v ukazateli.
+const LOCALLY: reply::Text = reply::Text("místně", "locally");
+
+const INTERNAL: reply::Text = reply::Text("vnitřní chyba", "internal error");
 
 /// Věty a jejich řeč, `None` u věty modelu.
 #[cfg(test)]
@@ -210,6 +217,8 @@ pub struct Assistant {
     /// Dlouhá práce, kterou právě vyřizuje `turn`, a jak ji ukázat.
     chore: Option<Work>,
     /// Dlouhé práce, které uživatel přerušil jinou větou. Běží dál.
+    /// Od poslední zapsané výměny přibyl kreslený obrázek.
+    pictured: bool,
     asides: Vec<aside::Aside>,
     /// Telefony, které vidí nějakou práci. Až skončí, musí se to dozvědět.
     busy_phones: Vec<Line>,
@@ -356,6 +365,7 @@ impl Assistant {
             looking_back: None,
             papers: Default::default(),
             chore: None,
+            pictured: false,
             asides: Vec::new(),
             busy_phones: Vec::new(),
             trial: None,
@@ -507,16 +517,26 @@ impl Assistant {
                     Some(Input::StopWork(id)) => self.stop_work(id).await,
                     // Rozdělanou odpověď ukázka nepřeruší.
                     Some(Input::TryVoice) => reply::within(Lang::Cs, || {
-                        self.speak_here("Dobrý den. Takhle teď budu znít.")
+                        self.speak_here(&say!(
+                            "Dobrý den. Takhle teď budu znít.",
+                            "Hello. This is how I will sound now."
+                        ))
                     }),
                     Some(Input::Restarted(why)) => {
                         crate::problem!("Luna spadla a znovu se spustila: {why}");
-                        self.tools.db.record("chyba", &format!("pád: {why}"));
-                        let notice = "Omlouvám se, spadla jsem a znovu se spustila. \
-                                      Rozdělaný povel prosím zopakujte.";
-                        reply::within(Lang::Cs, || self.speak_here(notice));
+                        self.tools.db.record("chyba", &format!("pád: {why}")); // jen česky: záznam
+                        let _notice = reply::within(Lang::Cs, || {
+                            let notice = say!(
+                                "Omlouvám se, spadla jsem a znovu se spustila. \
+                                 Rozdělaný povel prosím zopakujte.",
+                                "Sorry, I crashed and started again. \
+                                 Please repeat the command you were in the middle of."
+                            );
+                            self.speak_here(&notice);
+                            notice
+                        });
                         #[cfg(all(windows, not(test)))]
-                        crate::tray::notify(notice);
+                        crate::tray::notify(&_notice);
                     }
                     Some(Input::Plan(order)) => self.on_plan_order(order).await,
                     Some(Input::Form(input)) => self.on_form(input).await,
@@ -570,34 +590,51 @@ impl Assistant {
                     }
                     Event::AnsweringLocally => {
                         self.router.count(false);
-                        self.hud.source("místně");
+                        self.hud.source(LOCALLY.now());
                     }
                     Event::FromWikipedia(_) => {
                         self.router.count(false);
-                        self.hud.source("z Wikipedie");
+                        self.hud
+                            .source(reply::Text("z Wikipedie", "from Wikipedia").now());
                     }
                     Event::AskingClaudeCode => {
                         self.by_claude_code = true;
-                        self.chore = Some(Work::new(Chore::Code, "Ptám se Claude Code"));
+                        self.chore = Some(Work::new(Chore::Code, &say!("Ptám se Claude Code", "Asking Claude Code")));
                         self.hud.source("Claude Code");
                         self.hud
-                            .set(State::Working, "Ptám se Claude Code, chvíli to potrvá");
+                            .set(
+                                State::Working,
+                                &say!(
+                                    "Ptám se Claude Code, chvíli to potrvá",
+                                    "Asking Claude Code, this will take a while"
+                                ),
+                            );
                     }
                     Event::Thinking => {
                         // Claude Code mohl selhat uprostřed věty.
                         self.feed.drop_draft();
                         self.by_claude_code = false;
-                        self.chore = Some(Work::new(Chore::Code, "Promýšlím to"));
-                        self.hud.source("místně");
+                        self.chore = Some(Work::new(Chore::Code, &say!("Promýšlím to", "Thinking it over")));
+                        self.hud.source(LOCALLY.now());
                         self.hud
-                            .set(State::Working, "Promýšlím to, chvíli to potrvá");
+                            .set(
+                                State::Working,
+                                &say!(
+                                    "Promýšlím to, chvíli to potrvá",
+                                    "Thinking it over, this will take a while"
+                                ),
+                            );
                     }
                     Event::Written(piece) => self.feed.draft(&piece),
                     Event::Developed { by_claude_code, text, said, from } => {
                         self.feed.drop_draft();
                         self.by_claude_code = by_claude_code;
                         self.router.count(by_claude_code);
-                        self.hud.source(if by_claude_code { "Claude Code" } else { "místně" });
+                        self.hud.source(if by_claude_code {
+                            "Claude Code"
+                        } else {
+                            LOCALLY.now()
+                        });
                         self.turn = None;
                         self.chore = None;
                         self.developed(&text, &said, from);
@@ -611,8 +648,9 @@ impl Assistant {
                     }
                     Event::Long(chore, label) => {
                         self.acted = true;
-                        self.hud.set(State::Working, &label);
-                        self.chore = Some(Work::new(chore, &label));
+                        // Ukazatel je česky až do části 8, práce se ale jmenuje řečí odpovědi.
+                        self.hud.set(State::Working, label.0);
+                        self.chore = Some(Work::new(chore, label.now()));
                     }
                     Event::Drawing(label, progress) => {
                         self.acted = true;
@@ -625,6 +663,8 @@ impl Assistant {
                         });
                     }
                     Event::Picture { what, png, path, about } => {
+                        // Grafy a diagramy jdou stejnou cestou, kreslený obrázek pozná práce.
+                        self.pictured = self.chore.as_ref().is_some_and(Work::is_drawing);
                         let at = Now::local().stamp();
                         self.tools
                             .db
@@ -665,10 +705,13 @@ impl Assistant {
                     Event::Form { answer, .. } if answer.is_closed() => {}
                     Event::Form { form, answer } => {
                         if self.claude_form(form, answer, false) {
-                            let label = "Čekám na vyplnění formuláře";
-                            self.chore = Some(Work::new(Chore::Form, label));
-                            self.say("Vyplňte mi to v okně, nebo mi to řekněte.");
-                            self.hud.set(State::Working, label);
+                            let label = say!("Čekám na vyplnění formuláře", "Waiting for the form");
+                            self.chore = Some(Work::new(Chore::Form, &label));
+                            self.say(&say!(
+                                "Vyplňte mi to v okně, nebo mi to řekněte.",
+                                "Fill it in for me in the window, or tell me."
+                            ));
+                            self.hud.set(State::Working, &label);
                         }
                     }
                     // Tyhle posílá jen běžící úkol svým kanálem. Zahozená otázka je ticho.
@@ -737,7 +780,7 @@ impl Assistant {
         self.tools.hide_numbers();
         self.dictation = None;
         if self.waiting.is_some() {
-            let missed = format!("bez odpovědi: {}", self.question);
+            let missed = format!("bez odpovědi: {}", self.question); // jen česky: záznam
             self.tools.db.record("souhlas", &missed);
         }
         self.make_way().await;
@@ -815,12 +858,15 @@ impl Assistant {
         if open && same && self.phone.is_none() {
             self.feed.settled();
             let reply = match (yes, lasting) {
-                (true, true) => "Souhlasím a už se neptej",
-                (true, false) => "Souhlasím",
-                (false, _) => "Ne",
+                (true, true) => {
+                    reply::Text("Souhlasím a už se neptej", "I agree, and don't ask again")
+                }
+                (true, false) => reply::Text("Souhlasím", "I agree"),
+                (false, _) => reply::Text("Ne", "No"),
             };
-            self.feed.push(Kind::User, reply);
-            self.hear(reply).await;
+            self.feed.push(Kind::User, reply.now());
+            // K rozpoznání jde česky, řeč rozhovoru tlačítko nemění.
+            self.hear(reply.0).await;
         }
     }
 
@@ -859,7 +905,10 @@ impl Assistant {
                 match handover::wanted(&text) {
                     Some(handover::Place::Phone) if !here => self.hand_over(Some(line), None).await,
                     Some(place) if here => self.said_to_move(place).await,
-                    _ => line.say("U počítače už jsme."),
+                    _ => line.say(&say!(
+                        "U počítače už jsme.",
+                        "We are already at the computer."
+                    )),
                 }
             }
             Order::ToComputer if self.phone.as_ref() == Some(&line) => {
@@ -886,9 +935,12 @@ impl Assistant {
                     Some((id, _))
                         if id == question && open && self.phone.as_ref() == Some(&line) =>
                     {
-                        self.hear(if yes { "souhlasím" } else { "ne" }).await;
+                        self.hear(if yes { "souhlasím" } else { "ne" }).await; // jen česky: věta k rozpoznání
                     }
-                    _ => line.say("Tahle otázka už neplatí."),
+                    _ => line.say(&say!(
+                        "Tahle otázka už neplatí.",
+                        "That question no longer applies."
+                    )),
                 }
             }
             Order::StopWork(id) => self.stop_work_of(&line, id).await,
@@ -1019,13 +1071,17 @@ impl Assistant {
             [] => return,
             [(_, actions)] => {
                 let what = match actions.first() {
-                    Some(Action::Habit(_)) => "návyk",
-                    _ => "opakovaný úkol",
+                    Some(Action::Habit(_)) => say!("návyk", "a habit"),
+                    _ => say!("opakovaný úkol", "a repeating task"),
                 };
-                format!("Mám 1 rutinu, která měla být {what}. Mám to převést?")
+                say!(
+                    "Mám 1 rutinu, která měla být {what}. Mám to převést?",
+                    "I have 1 routine that should have been {what}. Should I convert it?"
+                )
             }
-            many => format!(
+            many => say!(
                 "Mám {}, které měly být úkoly nebo návyky. Mám je převést?",
+                "I have {} that should have been tasks or habits. Should I convert them?",
                 crate::wording::Kind::Routine.count(many.len())
             ),
         };
@@ -1139,11 +1195,11 @@ impl Assistant {
     fn settle(&self) {
         if self.waiting.is_some() {
             let options = if self.firm {
-                "souhlasím / ne"
+                say!("souhlasím / ne", "I agree / no")
             } else {
-                "souhlasím nebo ano / ne"
+                say!("souhlasím nebo ano / ne", "I agree or yes / no")
             };
-            self.hud.set(State::Confirm, options);
+            self.hud.set(State::Confirm, &options);
         } else if let Some((name, _)) = &self.game_question {
             self.hud.set(State::Confirm, name);
         } else if let Some((choice, ..)) = self.choice.as_ref().filter(|_| self.is_choosing()) {
@@ -1156,22 +1212,36 @@ impl Assistant {
     /// QR kód je na obrazovce počítače, takže další telefon přidá jen ten, kdo je u ní.
     fn pair_phone(&mut self) {
         let shown = match &self.show_code {
-            _ if self.phone.is_some() => return self.finish("Nový telefon spárujete u počítače."),
+            _ if self.phone.is_some() => {
+                return self.finish(&say!(
+                    "Nový telefon spárujete u počítače.",
+                    "You pair a new phone at the computer."
+                ));
+            }
             Some(show) => show(),
-            None => Err(anyhow::anyhow!("spojení s telefonem tu nefunguje")),
+            None => Err(anyhow::anyhow!(say!(
+                "spojení s telefonem tu nefunguje",
+                "the phone connection does not work here"
+            ))),
         };
         match shown {
-            Ok(()) => self.finish("Kód je na obrazovce. Načtěte ho aplikací Luna v telefonu."),
+            Ok(()) => self.finish(&say!(
+                "Kód je na obrazovce. Načtěte ho aplikací Luna v telefonu.",
+                "The code is on the screen. Scan it with the Luna app on your phone."
+            )),
             Err(e) => {
                 self.fail(&format!("{e:#}"));
-                self.speak("Kód se nepodařilo ukázat.");
+                self.speak(&say!(
+                    "Kód se nepodařilo ukázat.",
+                    "I could not show the code."
+                ));
             }
         }
     }
 
     async fn new_conversation(&mut self) {
         self.begin_again().await;
-        self.finish("Začínáme znovu.");
+        self.finish(&say!("Začínáme znovu.", "Starting over."));
     }
 
     async fn begin_again(&mut self) {
@@ -1192,17 +1262,30 @@ impl Assistant {
         self.make_way().await;
         let entries = match history::read(&self.tools.db, talk) {
             Ok(entries) => entries,
-            Err(e) => return self.fail(&format!("rozhovor nejde otevřít: {e:#}")),
+            Err(e) => {
+                return self.fail(&say!(
+                    "rozhovor nejde otevřít: {e:#}",
+                    "the conversation cannot be opened: {e:#}"
+                ));
+            }
         };
         self.forget_conversation().await;
         let known = history::exchanges(&entries, HISTORY + recap::KEPT);
         self.history = known
             .into_iter()
-            .map(|(question, answer)| Exchange {
-                question,
-                answer,
-                told_claude: false,
-                private: false,
+            .map(|(question, answer)| {
+                // Záznam údaj nemá, obrázek se pozná podle jména, pod kterým se kreslil.
+                let drawn = self.tools.drawn.lock().unwrap();
+                let pictured = drawn
+                    .as_ref()
+                    .is_some_and(|d| answer.contains(&d.prompt.czech));
+                Exchange {
+                    question,
+                    answer,
+                    told_claude: false,
+                    private: false,
+                    pictured,
+                }
             })
             .collect();
         let extra = self.history.len().saturating_sub(HISTORY);
@@ -1218,8 +1301,10 @@ impl Assistant {
             let last = self.tools.db.last_id().unwrap_or(i64::MAX);
             phone.begin(Some((talk.id(), last)));
         }
-        self.hud
-            .set(State::Done, &format!("Pokračujeme: {}", talk.name));
+        self.hud.set(
+            State::Done,
+            &say!("Pokračujeme: {}", "Continuing: {}", talk.name),
+        );
     }
 
     async fn forget_conversation(&mut self) {
@@ -1245,8 +1330,15 @@ impl Assistant {
     /// z paměti, aby se obsah nedostal do záznamu oklikou přes další otázky.
     async fn anonymous(&mut self, on: bool) {
         if on == self.store.is_anonymous() {
-            let state = if on { "zapnutý" } else { "vypnutý" };
-            return self.finish(&format!("Anonymní režim už je {state}."));
+            let state = if on {
+                say!("zapnutý", "on")
+            } else {
+                say!("vypnutý", "off")
+            };
+            return self.finish(&say!(
+                "Anonymní režim už je {state}.",
+                "Anonymous mode is already {state}."
+            ));
         }
         self.close_form();
         self.make_way().await;
@@ -1255,10 +1347,12 @@ impl Assistant {
             self.store.set_anonymous(true);
             self.feed.hide_from_now();
             self.tools.foreign.stop_all();
-            self.finish(
+            self.finish(&say!(
                 "Anonymní režim je zapnutý. Co řeknete, si neuložím. \
                  Těžší otázky dál posílám Claudovi.",
-            );
+                "Anonymous mode is on. I will not save what you say. \
+                 I still send harder questions to Claude."
+            ));
         } else {
             // Výsledek práce z anonymního režimu by se už zapsal.
             self.asides.clear();
@@ -1269,7 +1363,10 @@ impl Assistant {
             self.store.set_anonymous(false);
             self.feed.forget_hidden();
             self.tools.focus.forget_hidden();
-            self.finish("Anonymní režim je vypnutý. Co v něm zaznělo, jsem zapomněla.");
+            self.finish(&say!(
+                "Anonymní režim je vypnutý. Co v něm zaznělo, jsem zapomněla.",
+                "Anonymous mode is off. I have forgotten what was said in it."
+            ));
         }
     }
 
@@ -1370,6 +1467,7 @@ impl Assistant {
             answer,
             told_claude,
             private: false,
+            pictured: std::mem::take(&mut self.pictured),
         });
         if told_claude {
             // S otázkou dostal i to, co do té doby nevěděl.

@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::feed::Entry;
+use crate::reply::Text;
 
 /// Kam se zapisuje, co vyšlo a co ne. Leží vedle nastavení.
 const REPORT: &str = "zkouska.md";
@@ -17,30 +18,37 @@ struct Task {
     /// Co má uživatel říct. Víc vět jde po sobě.
     say: &'static [&'static str],
     /// Co přitom udělat jinak než obvykle.
-    how: &'static str,
+    how: Text,
     /// Co musí zaznít v odpovědi, stačí jedno z nich. Prázdné: stačí jakákoli.
     answer: &'static [&'static str],
 }
 
+// jen česky: zkouška hlasem zkouší české věty, pokyny k nim jsou v obou řečech
 const TASKS: &[Task] = &[
     Task {
         say: &["Luno, kolik je hodin?"],
-        how: "",
+        how: Text("", ""),
         answer: &["je "],
     },
     Task {
         say: &["Luno, kolikátého je dnes?"],
-        how: "Řekněte ji z větší dálky, třeba od dveří.",
+        how: Text(
+            "Řekněte ji z větší dálky, třeba od dveří.",
+            "Say it from further away, for example from the door.",
+        ),
         answer: &["dnes je"],
     },
     Task {
         say: &["Luno, jaké bude zítra počasí?"],
-        how: "",
+        how: Text("", ""),
         answer: &["zítra", "stup"],
     },
     Task {
         say: &["A pozítří?"],
-        how: "Navažte hned, bez oslovení.",
+        how: Text(
+            "Navažte hned, bez oslovení.",
+            "Follow up right away, without my name.",
+        ),
         answer: &[
             "pozítří",
             "stup",
@@ -55,57 +63,72 @@ const TASKS: &[Task] = &[
     },
     Task {
         say: &["Luno, kolik je sedm krát osm?"],
-        how: "Uprostřed věty se na dvě vteřiny odmlčte.",
+        how: Text(
+            "Uprostřed věty se na dvě vteřiny odmlčte.",
+            "Pause for two seconds in the middle of the sentence.",
+        ),
         answer: &["56", "padesát šest"],
     },
     Task {
         say: &["Luno, otevři kalkulačku."],
-        how: "",
+        how: Text("", ""),
         answer: &["kalkula"],
     },
     Task {
         say: &["Zavři ji."],
-        how: "Zase bez oslovení.",
+        how: Text("Zase bez oslovení.", "Again without my name."),
         answer: &["zavř", "zavír", "kalkula"],
     },
     Task {
         say: &["Luno, nastav časovač na čtyřicet minut."],
-        how: "",
+        how: Text("", ""),
         answer: &["40", "čtyřicet"],
     },
     Task {
         say: &["Luno, zruš časovač."],
-        how: "",
+        how: Text("", ""),
         answer: &["zruš"],
     },
     Task {
         say: &["Luno, kolik váží hroch?"],
-        how: "",
+        how: Text("", ""),
         answer: &["kg", "kilogram", "tun"],
     },
     Task {
         say: &["Luno, kolik obyvatel má Brno?", "Ne Brno, Ostrava."],
-        how: "Druhou větu řekněte, až na první odpoví.",
+        how: Text(
+            "Druhou větu řekněte, až na první odpoví.",
+            "Say the second sentence once I answer the first one.",
+        ),
         answer: &["ostrav"],
     },
     Task {
         say: &["Luno, vyprávěj mi o Karlu Čapkovi.", "Luno, pšt."],
-        how: "Druhou větu řekněte, sotva začne vyprávět.",
+        how: Text(
+            "Druhou větu řekněte, sotva začne vyprávět.",
+            "Say the second sentence as soon as I start telling.",
+        ),
         answer: &[],
     },
     Task {
         say: &["Luno, otevři editor registru.", "Ne."],
-        how: "Druhou větou odmítněte, až se zeptá.",
+        how: Text(
+            "Druhou větou odmítněte, až se zeptá.",
+            "Refuse with the second sentence when I ask.",
+        ),
         answer: &[],
     },
     Task {
         say: &["Luna, what time is it?"],
-        how: "Anglicky.",
+        how: Text("Anglicky.", "In English."),
         answer: &["it's", "it is"],
     },
     Task {
         say: &["Luno, vymysli jméno pro černého kocoura."],
-        how: "Rychle a trochu ledabyle.",
+        how: Text(
+            "Rychle a trochu ledabyle.",
+            "Quickly and a little carelessly.",
+        ),
         answer: &[],
     },
 ];
@@ -125,14 +148,14 @@ enum Mark {
 }
 
 impl Mark {
-    fn name(self) -> &'static str {
+    fn name(self) -> Text {
         match self {
-            Self::Good => "v pořádku",
-            Self::Misheard => "přeslech",
-            Self::Odd => "jiná odpověď",
-            Self::Silent => "neslyšela jsem",
-            Self::Skipped => "přeskočeno",
-            Self::Wrong => "podle vás špatně",
+            Self::Good => Text("v pořádku", "fine"),
+            Self::Misheard => Text("přeslech", "misheard"),
+            Self::Odd => Text("jiná odpověď", "a different answer"),
+            Self::Silent => Text("neslyšela jsem", "I did not hear it"),
+            Self::Skipped => Text("přeskočeno", "skipped"),
+            Self::Wrong => Text("podle vás špatně", "wrong according to you"),
         }
     }
 }
@@ -244,6 +267,7 @@ fn judge(task: &Task, heard: &[String], answered: &str, failed: bool) -> Mark {
 }
 
 /// Zápis pro toho, kdo bude chyby opravovat.
+// jen česky: zápis pro opravu chyb
 fn report(done: &[Outcome], when: &str) -> String {
     let good = done.iter().filter(|o| o.mark == Mark::Good).count();
     let mut all = format!(
@@ -252,7 +276,7 @@ fn report(done: &[Outcome], when: &str) -> String {
     );
     for o in done {
         let said = TASKS[o.task].say.join(" / ");
-        all += &format!("\n## {}. {said} – {}\n\n", o.task + 1, o.mark.name());
+        all += &format!("\n## {}. {said} – {}\n\n", o.task + 1, o.mark.name().0);
         if !o.heard.is_empty() {
             all += &format!("- slyšela: {}\n", o.heard.join(" / "));
         }
@@ -293,7 +317,7 @@ impl Assistant {
                 self.next_task().await;
             }
             Some(Control::Wrong) => {
-                let trial = self.trial.as_mut().expect("zkouška běží");
+                let trial = self.trial.as_mut().expect("zkouška běží"); // jen česky: zpráva paniky
                 if !trial.heard.is_empty() {
                     self.close_task(Some(Mark::Wrong)).await;
                 } else if let Some(last) = trial.done.last_mut() {
@@ -303,7 +327,7 @@ impl Assistant {
             }
             Some(Control::End) => self.end_trial().await,
             None => {
-                let trial = self.trial.as_mut().expect("zkouška běží");
+                let trial = self.trial.as_mut().expect("zkouška běží"); // jen česky: zpráva paniky
                 trial.heard.push(text.trim().to_string());
                 trial.said_at = Some(Instant::now());
                 trial.calm_since = None;
@@ -330,10 +354,12 @@ impl Assistant {
             asked_at: Instant::now(),
             calm_since: None,
         });
-        self.tell(
+        self.tell(&say!(
             "Začínáme. Větu vždycky najdete v okně, řekněte ji nahlas. Pomůže i dál, znovu, \
              to bylo špatně nebo konec zkoušky.",
-        );
+            "Let's start. You will always find the sentence in the window, say it aloud. \
+             You can also say next, again, that was wrong or end the test."
+        ));
         self.next_task().await;
     }
 
@@ -352,18 +378,19 @@ impl Assistant {
             return self.end_trial().await;
         };
         let count = TASKS.len();
-        let shown = format!(
+        let shown = say!(
             "{} z {count}: {}{}",
+            "{} of {count}: {}{}",
             trial.at + 1,
             task.say
                 .iter()
                 .map(|s| format!("„{s}“"))
                 .collect::<Vec<_>>()
-                .join(" a potom "),
-            if task.how.is_empty() {
+                .join(&say!(" a potom ", " and then ")),
+            if task.how.now().is_empty() {
                 String::new()
             } else {
-                format!("\n{}", task.how)
+                format!("\n{}", task.how.now())
             }
         );
         trial.heard.clear();
@@ -371,13 +398,18 @@ impl Assistant {
         trial.seconds = None;
         trial.calm_since = None;
         trial.asked_at = Instant::now();
-        let aloud = format!("Věta {}. {}", trial.at + 1, task.how);
+        let aloud = say!(
+            "Věta {}. {}",
+            "Sentence {}. {}",
+            trial.at + 1,
+            task.how.now()
+        );
         println!("Zkouška {shown}");
         // Poznámku by okno na začátku schovalo pod uvítání.
         self.feed.answer(&shown, false, false);
         self.speak_here(aloud.trim());
         self.hud
-            .set(State::Done, &format!("Řekněte {}", task.say[0]));
+            .set(State::Done, &say!("Řekněte {}", "Say {}", task.say[0]));
         if let Some(trial) = &mut self.trial {
             trial.mark = self.feed.mark();
         }
@@ -424,7 +456,7 @@ impl Assistant {
                 new.iter().any(|e| e.kind == Kind::Luna)
             });
         let wants = TASKS[trial.at].say.len();
-        let trial = self.trial.as_mut().expect("zkouška běží");
+        let trial = self.trial.as_mut().expect("zkouška běží"); // jen česky: zpráva paniky
         if let Some(said) = answered {
             trial.seconds = Some(said.elapsed().as_secs_f32());
         }
@@ -452,17 +484,20 @@ impl Assistant {
         self.make_way().await;
         let good = trial.done.iter().filter(|o| o.mark == Mark::Good).count();
         let now = Now::local();
-        let text = report(
-            &trial.done,
-            &format!("{} {}", now.day_and_month(), now.time()),
-        );
+        // Zápis je česky, ať se o zkoušku řeklo jakkoli.
+        let text = crate::reply::within(Lang::Cs, || {
+            report(
+                &trial.done,
+                &format!("{} {}", now.day_and_month(), now.time()),
+            )
+        });
         // V anonymním režimu se nezapisuje nic.
         let path = self.store.path().filter(|_| !self.store.is_anonymous());
         let path = path.map(|p| p.with_file_name(REPORT));
         let kept = path.is_some_and(|p| match std::fs::write(&p, &text) {
             Ok(()) => true,
             Err(e) => {
-                self.fail(&format!("zápis zkoušky: {e}"));
+                self.fail(&say!("zápis zkoušky: {e}", "test record: {e}"));
                 false
             }
         });
@@ -470,13 +505,24 @@ impl Assistant {
         for o in bad {
             let said = TASKS[o.task].say.join(" / ");
             let heard = o.heard.join(" / ");
-            let heard = if heard.is_empty() { "nic" } else { &heard };
-            let line = format!("{said}\n{}, slyšela jsem: {heard}", o.mark.name());
+            let heard = match heard.is_empty() {
+                true => say!("nic", "nothing"),
+                false => heard,
+            };
+            let line = say!(
+                "{said}\n{}, slyšela jsem: {heard}",
+                "{said}\n{}, I heard: {heard}",
+                o.mark.name().now()
+            );
             self.feed.answer(&line, false, false);
         }
-        let mut last = format!("Konec zkoušky. V pořádku {good} z {}.", trial.done.len());
+        let mut last = say!(
+            "Konec zkoušky. V pořádku {good} z {}.",
+            "The test is over. Fine: {good} of {}.",
+            trial.done.len()
+        );
         if kept {
-            last += " Zápis jsem uložila.";
+            last += &say!(" Zápis jsem uložila.", " I saved the record.");
         }
         self.tell(&last);
         self.hud.set(State::Done, &last);

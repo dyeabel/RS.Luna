@@ -210,7 +210,10 @@ pub async fn work(
         (Some(recent), _) => recent,
         (None, None) => return say(NOT_CONNECTED.into()),
         (None, Some(login)) => {
-            let _ = events.send(Event::Long(Chore::Mail, "Dívám se do pošty".into()));
+            let _ = events.send(Event::Long(
+                Chore::Mail,
+                crate::reply::Text("Dívám se do pošty", "Looking into your mail"),
+            ));
             match newest(&login, plan.from.as_deref()).await {
                 Ok((letter, print)) => {
                     tools.proton.trust(&login, &print);

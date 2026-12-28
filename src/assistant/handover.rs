@@ -5,6 +5,7 @@
 
 use super::*;
 
+// jen česky: poznámka v historii pro modely
 pub(super) const INTERRUPTED: &str = "(uživatel mě přerušil)";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -101,24 +102,38 @@ impl Assistant {
         self.asked.clear();
         let from = self.phone.clone();
         match (place, from) {
-            (Place::Phone, Some(_)) => self.finish("V telefonu už jsme."),
-            (Place::Computer, None) => self.finish("U počítače už jsme."),
+            (Place::Phone, Some(_)) => {
+                self.finish(&say!("V telefonu už jsme.", "We are already on the phone."));
+            }
+            (Place::Computer, None) => {
+                self.finish(&say!(
+                    "U počítače už jsme.",
+                    "We are already at the computer."
+                ));
+            }
             (Place::Phone, None) => {
                 let Some(line) = self.phones.nearest() else {
-                    return self.finish(
+                    return self.finish(&say!(
                         "Žádný telefon zatím neznám. Řekněte „spáruj telefon“ a ukážu vám kód.",
-                    );
+                        "I do not know any phone yet. Say “pair the phone” and I will show you the code."
+                    ));
                 };
                 // Bez otevřené aplikace není rozhovor vidět, v telefonu počká.
                 let told = if line.is_open() {
-                    "Pokračujeme v telefonu."
+                    say!("Pokračujeme v telefonu.", "We continue on the phone.")
                 } else {
-                    "Rozhovor čeká v telefonu, stačí v něm otevřít Lunu."
+                    say!(
+                        "Rozhovor čeká v telefonu, stačí v něm otevřít Lunu.",
+                        "The conversation is waiting on the phone, just open Luna there."
+                    )
                 };
-                self.hand_over(Some(line), Some(told)).await;
+                self.hand_over(Some(line), Some(&told)).await;
             }
             (Place::Computer, Some(left)) => {
-                left.say("Pokračujeme u počítače.");
+                left.say(&say!(
+                    "Pokračujeme u počítače.",
+                    "We continue at the computer."
+                ));
                 self.hand_over(None, None).await;
                 if let Some(show) = &self.show_window {
                     show();
@@ -178,17 +193,23 @@ impl Assistant {
         match again {
             Some(question) => self.hear(&question).await,
             None if lost => {
-                self.finish("Na co jsem se ptala, už neplatí. Řekněte mi to prosím znovu.")
+                self.finish(&say!(
+                    "Na co jsem se ptala, už neplatí. Řekněte mi to prosím znovu.",
+                    "What I asked about no longer applies. Please tell me again."
+                ));
             }
             None if answering => {}
             None => {
                 let place = if self.phone.is_some() {
-                    "v telefonu"
+                    say!("v telefonu", "on the phone")
                 } else {
-                    "u počítače"
+                    say!("u počítače", "at the computer")
                 };
                 // Ukazatel nesmí tvrdit nic jiného než hlas.
-                let shown = told.map_or_else(|| format!("Pokračujeme {place}"), str::to_string);
+                let shown = told.map_or_else(
+                    || say!("Pokračujeme {place}", "Continuing {place}"),
+                    str::to_string,
+                );
                 self.hud.set(State::Done, shown.trim_end_matches('.'));
             }
         }

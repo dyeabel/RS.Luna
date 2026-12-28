@@ -5,7 +5,10 @@ use std::sync::Arc;
 use super::*;
 use crate::sight::{self, Which};
 
-const LOCKED: &str = "Obrazovku teď vyfotit nejde, počítač je nejspíš zamčený.";
+const LOCKED: crate::reply::Text = crate::reply::Text(
+    "Obrazovku teď vyfotit nejde, počítač je nejspíš zamčený.",
+    "I cannot capture the screen now, the computer is probably locked.",
+);
 
 const SEND: &[&str] = &["posli", "poslete", "zasli", "zaslete"];
 const SHOW: &[&str] = &["ukaz", "ukazte"];
@@ -33,11 +36,11 @@ const WHICH: &[(&str, Which)] = &[
     ("prvn", Which::Number(1)),
     ("treti", Which::Number(3)),
     ("ctvrt", Which::Number(4)),
-    ("lev", Which::Side("levá")),
-    ("prav", Which::Side("pravá")),
-    ("horn", Which::Side("horní")),
-    ("doln", Which::Side("dolní")),
-    ("prostredn", Which::Side("prostřední")),
+    ("lev", Which::Side("levá")),             // jen česky: jméno strany
+    ("prav", Which::Side("pravá")),           // jen česky: jméno strany
+    ("horn", Which::Side("horní")),           // jen česky: jméno strany
+    ("doln", Which::Side("dolní")),           // jen česky: jméno strany
+    ("prostredn", Which::Side("prostřední")), // jen česky: jméno strany
 ];
 
 fn starts(word: &str, parts: &[&str]) -> bool {
@@ -111,13 +114,18 @@ type Pictures = Vec<(String, Arc<Vec<u8>>)>;
 
 /// Vyfotí vybrané monitory. Co nejde, vrátí jako věty.
 fn capture(tools: &Tools, which: Which, halves: bool) -> (Pictures, Vec<String>) {
-    let locked = || (Vec::new(), vec![LOCKED.to_string()]);
+    let locked = || (Vec::new(), vec![LOCKED.now().to_string()]);
     if tools.is_locked() {
         return locked();
     }
     let monitors = match tools.monitors_unmoved() {
         Ok(monitors) => monitors,
-        Err(e) => return (Vec::new(), vec![format!("Nejde to: {e:#}.")]),
+        Err(e) => {
+            return (
+                Vec::new(),
+                vec![say!("Nejde to: {e:#}.", "That does not work: {e:#}.")],
+            );
+        }
     };
     let picked = match which.pick(&monitors) {
         Ok(picked) => picked,
@@ -130,29 +138,22 @@ fn capture(tools: &Tools, which: Which, halves: bool) -> (Pictures, Vec<String>)
     // první vypadnou. Až takový počítač bude, posílat po dávkách.
     for i in picked {
         let place = places[i];
-        let (name, this) = match place {
-            "" => ("Obrazovka".to_string(), "Obrazovku".to_string()),
-            "levá" => ("Levá obrazovka".into(), "Levou obrazovku".into()),
-            "pravá" => ("Pravá obrazovka".into(), "Pravou obrazovku".into()),
-            other => {
-                let mut name = other.to_string();
-                if let Some(first) = name.chars().next() {
-                    name.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
-                }
-                (format!("{name} obrazovka"), format!("{name} obrazovku"))
-            }
-        };
+        let name = screen_name(place);
         let shot = match tools.monitor_shot(monitors[i].area) {
             Ok(shot) => shot,
             Err(e) => {
                 crate::problem!("snímek monitoru: {e:#}");
-                missing.push(format!("{this} teď vyfotit nejde."));
+                missing.push(cannot_capture(place));
                 continue;
             }
         };
         if halves {
-            for (half, shot) in ["levá", "pravá"].into_iter().zip(shot.halves()) {
-                let what = format!("{name}, {half} půlka, {time}");
+            let halves = [
+                say!("levá půlka", "left half"),
+                say!("pravá půlka", "right half"),
+            ];
+            for (half, shot) in halves.into_iter().zip(shot.halves()) {
+                let what = format!("{name}, {half}, {time}");
                 pictures.push((what, Arc::new(shot.picture.png)));
             }
         } else {
@@ -189,7 +190,7 @@ impl Assistant {
             return false;
         }
         self.asked = text.to_string();
-        self.hud.source("místně");
+        self.hud.source(LOCALLY.now());
         self.router.count(false);
         self.send_screens(which, halves);
         true
@@ -201,19 +202,27 @@ impl Assistant {
             return self.finish(crate::tools::SCREENS_FROM_PHONE.now());
         };
         if !self.store.get().telefon_snimky {
-            return self.finish(
+            return self.finish(&say!(
                 "Snímky do telefonu jsou vypnuté. Zapnete je u počítače v Nastavení, \
                  v kartě Telefon.",
-            );
+                "Screenshots to the phone are off. Turn them on at the computer in Settings, \
+                 on the Phone tab."
+            ));
         }
         if !line.shows_pictures() {
-            return self.finish("Tahle verze aplikace obrázky neukáže.");
+            return self.finish(&say!(
+                "Tahle verze aplikace obrázky neukáže.",
+                "This version of the app cannot show pictures."
+            ));
         }
         self.shared_screens = Some((line.clone(), which, Instant::now()));
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
         self.said.clear();
-        self.hud.set(State::Working, "Fotím obrazovky");
+        self.hud.set(
+            State::Working,
+            &say!("Fotím obrazovky", "Capturing the screens"),
+        );
         let tools = Arc::clone(&self.tools);
         self.turn = Some(crate::reply::spawn(async move {
             let taken = crate::reply::spawn_blocking(move || capture(&tools, which, halves));
@@ -241,16 +250,46 @@ impl Assistant {
             line.picture(what, data);
         }
         let count = pictures.len();
-        let what = aside::plural(count as u64, "snímek", "snímky", "snímků");
-        let note = format!("Poslala jsem do telefonu {count} {what} obrazovky.");
+        let what = aside::plural(count as u64, "snímek", "snímky", "snímků"); // jen česky: tvary k poznámce do záznamu
+        // jen česky: poznámka do záznamu
+        const NOTE: &str = "Poslala jsem do telefonu";
+        let note = format!("{NOTE} {count} {what} obrazovky.");
         self.tools.db.record("Luna", &note);
-        let mut said = vec!["Snímek obrazovky odešel do telefonu".to_string()];
+        let mut said = vec![say!(
+            "Snímek obrazovky odešel do telefonu",
+            "The screenshot went to the phone"
+        )];
         if !missing.is_empty() {
             said[0].push('.');
             said.extend(missing);
         }
         self.announce_as(&said.join(" "), note);
     }
+}
+
+/// „Levá obrazovka“ z české strany od [`sight::places`].
+fn screen_name(place: &str) -> String {
+    match place {
+        "" => say!("Obrazovka", "Screen"),
+        "levá" => say!("Levá obrazovka", "Left screen"), // jen česky: jméno strany
+        "pravá" => say!("Pravá obrazovka", "Right screen"), // jen česky: jméno strany
+        "horní" => say!("Horní obrazovka", "Top screen"), // jen česky: jméno strany
+        "dolní" => say!("Dolní obrazovka", "Bottom screen"), // jen česky: jméno strany
+        _ => say!("Prostřední obrazovka", "Middle screen"),
+    }
+}
+
+/// „Levou obrazovku teď vyfotit nejde.“
+pub(super) fn cannot_capture(place: &str) -> String {
+    let this = match place {
+        "" => say!("Obrazovku", "the screen"),
+        "levá" => say!("Levou obrazovku", "the left screen"), // jen česky: jméno strany
+        "pravá" => say!("Pravou obrazovku", "the right screen"), // jen česky: jméno strany
+        "horní" => say!("Horní obrazovku", "the top screen"), // jen česky: jméno strany
+        "dolní" => say!("Dolní obrazovku", "the bottom screen"), // jen česky: jméno strany
+        _ => say!("Prostřední obrazovku", "the middle screen"),
+    };
+    say!("{this} teď vyfotit nejde.", "I cannot capture {this} now.")
 }
 
 #[cfg(test)]

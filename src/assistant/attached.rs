@@ -33,17 +33,20 @@ impl Assistant {
     /// Pošle do telefonu poslední nakreslený obrázek.
     pub(super) fn picture_to_phone(&mut self, text: &str) -> bool {
         let last = self.history.last();
-        let just_drawn = last.is_some_and(|e| e.answer.contains("obrázek"));
+        let just_drawn = last.is_some_and(|e| e.pictured);
         if !crate::drawing::wants_on_phone(text, just_drawn) {
             return false;
         }
         self.asked = text.to_string();
-        self.hud.source("místně");
+        self.hud.source(LOCALLY.now());
         self.router.count(false);
         let drawn = self.tools.drawn.lock().unwrap().clone();
         let picture = drawn.and_then(|d| Some((d.prompt.czech, d.picture?)));
         let Some((what, picture)) = picture else {
-            self.finish("Od spuštění jsem ještě nic nenakreslila.");
+            self.finish(&say!(
+                "Od spuštění jsem ještě nic nenakreslila.",
+                "I have not drawn anything since I started."
+            ));
             return true;
         };
         let sent = match &self.phone {
@@ -53,12 +56,17 @@ impl Assistant {
             }
             _ => self.phones.picture(&what, &picture),
         };
-        self.finish(match sent {
-            true => "Obrázek je v telefonu, najdete ho v rozhovoru.",
-            false => {
+        self.finish(&match sent {
+            true => say!(
+                "Obrázek je v telefonu, najdete ho v rozhovoru.",
+                "The picture is on your phone, you will find it in the conversation."
+            ),
+            false => say!(
                 "Telefon s aplikací, která umí obrázky, se mi ještě neozval. \
-                 Otevřete ji a řekněte mi to znovu."
-            }
+                 Otevřete ji a řekněte mi to znovu.",
+                "No phone with an app that shows pictures has connected yet. \
+                 Open it and tell me again."
+            ),
         });
         true
     }
@@ -80,9 +88,12 @@ impl Assistant {
             return false;
         }
         self.asked = text.to_string();
-        self.hud.source("místně");
+        self.hud.source(LOCALLY.now());
         let Some(phone) = self.phone.clone() else {
-            self.finish("V telefonu něco otevřu, jen když mi to řeknete přímo z něj.");
+            self.finish(&say!(
+                "V telefonu něco otevřu, jen když mi to řeknete přímo z něj.",
+                "I only open things on the phone when you ask from it."
+            ));
             return true;
         };
         self.router.count(false);
@@ -98,7 +109,10 @@ impl Assistant {
             .undo
             .push(Step::Never(crate::on_phone::OPENED_THERE));
         if !phone.open(&open) {
-            self.fail("telefon není připojený");
+            self.fail(&say!(
+                "telefon není připojený",
+                "the phone is not connected"
+            ));
         }
         true
     }
@@ -114,13 +128,19 @@ impl Assistant {
             return false;
         };
         self.asked = text.to_string();
-        self.hud.source("místně");
+        self.hud.source(LOCALLY.now());
         self.router.count(false);
         match wish {
             ClockWish::Open(open) => self.order_on_phone(open),
-            ClockWish::TooLong => self.finish("Časovač v telefonu umím nejvýš na 24 hodin."),
+            ClockWish::TooLong => self.finish(&say!(
+                "Časovač v telefonu umím nejvýš na 24 hodin.",
+                "A timer on the phone can be 24 hours at most."
+            )),
             ClockWish::NoCancel => {
-                self.finish("Časovač v telefonu zrušit neumím, zrušte ho v Hodinách.");
+                self.finish(&say!(
+                    "Časovač v telefonu zrušit neumím, zrušte ho v Hodinách.",
+                    "I cannot cancel a timer on the phone, cancel it in the Clock app."
+                ));
             }
             ClockWish::Later { .. } if self.store.is_anonymous() => self.finish(NOT_SAVED.now()),
             ClockWish::Later { at, label } => {
@@ -132,11 +152,13 @@ impl Assistant {
                     home: false,
                 });
                 self.finish(&match done {
-                    Ok(said) => format!(
+                    Ok(said) => say!(
                         "Budík v telefonu umím jen na nejbližší den, \
-                         proto vám to připomenu sama. {said}"
+                         proto vám to připomenu sama. {said}",
+                        "An alarm on the phone only works for the next day, \
+                         so I will remind you myself. {said}"
                     ),
-                    Err(e) => format!("Nejde to: {e:#}."),
+                    Err(e) => say!("Nejde to: {e:#}.", "That does not work: {e:#}."),
                 });
             }
             ClockWish::AskWhen { question } => {
@@ -148,7 +170,8 @@ impl Assistant {
                     label: String::new(),
                 };
                 match self.clock_phone(&alarm) {
-                    Ok(_) => self.ask_when(question, "nastav v telefonu budík".into()),
+                    // jen česky: věta se přečte znovu, až zazní čas
+                    Ok(_) => self.ask_when(question, "nastav v telefonu budík".into()), // jen česky: věta k rozpoznání
                     Err(why) => self.finish(&why),
                 }
             }
@@ -160,16 +183,18 @@ impl Assistant {
     /// proč to nejde.
     fn clock_phone(&self, open: &Open) -> Result<Line, String> {
         let Some(line) = self.phone.clone().or_else(|| self.phones.nearest()) else {
-            let unknown = "Žádný telefon zatím neznám. Řekněte „spáruj telefon“ a ukážu vám kód.";
-            return Err(open.refused(unknown));
+            return Err(open.refused(NO_PHONE.now()));
         };
         // Co aplikace umí, se ví, až když se ozve.
         if !line.is_connected() {
             return Err(open.unreachable());
         }
         if !line.sets_alarms() {
-            let old = "Tohle umí až novější verze aplikace v telefonu.";
-            return Err(open.refused(old));
+            let old = say!(
+                "Tohle umí až novější verze aplikace v telefonu.",
+                "Only a newer version of the phone app can do this."
+            );
+            return Err(open.refused(&old));
         }
         Ok(line)
     }
@@ -190,8 +215,9 @@ impl Assistant {
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
         self.said.clear();
-        self.hud.set(State::Working, "Čekám na telefon");
-        self.chore = Some(Work::new(Chore::Phone, "Čekám na telefon"));
+        let label = say!("Čekám na telefon", "Waiting for the phone");
+        self.hud.set(State::Working, &label);
+        self.chore = Some(Work::new(Chore::Phone, &label));
         let tools = Arc::clone(&self.tools);
         self.turn = Some(crate::reply::spawn(async move {
             let said = match tokio::time::timeout(CONFIRMED_IN, opened).await {
@@ -227,7 +253,7 @@ impl Assistant {
             return false;
         }
         self.asked = text.to_string();
-        self.hud.source("místně");
+        self.hud.source(LOCALLY.now());
         self.router.count(false);
         self.order_on_phone(Open::Alarms);
         true
@@ -245,21 +271,30 @@ impl Assistant {
         for (name, data) in photos.chain(files) {
             let path = match self.tools.save(&name, data) {
                 Ok(path) => path,
-                Err(e) => return format!("Uložit to nejde: {e:#}."),
+                Err(e) => return say!("Uložit to nejde: {e:#}.", "I cannot save it: {e:#}."),
             };
             if open && !crate::places::is_safe_file(&path) {
-                return "Uložila jsem to do stažených souborů, ale tenhle druh sama neotevírám."
-                    .into();
+                return say!(
+                    "Uložila jsem to do stažených souborů, ale tenhle druh sama neotevírám.",
+                    "I saved it to Downloads, but I do not open this kind myself."
+                );
             }
             if open && let Err(e) = self.tools.open_place(&path) {
-                return format!(
-                    "Uložila jsem to do stažených souborů, ale otevřít to nejde: {e:#}."
+                return say!(
+                    "Uložila jsem to do stažených souborů, ale otevřít to nejde: {e:#}.",
+                    "I saved it to Downloads, but I cannot open it: {e:#}."
                 );
             }
         }
         match open {
-            true => "Mám to uložené ve stažených souborech a otevírám to.".into(),
-            false => "Máte to ve stažených souborech.".into(),
+            true => say!(
+                "Mám to uložené ve stažených souborech a otevírám to.",
+                "I saved it to Downloads and I am opening it."
+            ),
+            false => say!(
+                "Máte to ve stažených souborech.",
+                "It is in your Downloads."
+            ),
         }
     }
 
@@ -276,7 +311,7 @@ impl Assistant {
         // Obsah do záznamu nepatří.
         self.tools
             .db
-            .record("uživatel", &format!("{text} (+ {what})"));
+            .record("uživatel", &format!("{text} (+ {what})")); // jen česky: druh záznamu
         self.look_back_at = Some(Instant::now() + QUIET);
         self.look_back_by.get_or_insert(Instant::now() + REGULARLY);
         self.game_question = None;
@@ -286,7 +321,7 @@ impl Assistant {
         self.correcting = None;
         self.claude_asked = None;
         if self.waiting.is_some() {
-            let missed = format!("bez odpovědi: {}", self.question);
+            let missed = format!("bez odpovědi: {}", self.question); // jen česky: záznam
             self.tools.db.record("souhlas", &missed);
         }
         self.make_way().await;
@@ -309,8 +344,14 @@ impl Assistant {
             Wish::Copy => {
                 let done = self.tools.copy(&attached.text);
                 let said = match done {
-                    Ok(()) => "Máte to ve schránce počítače.".to_string(),
-                    Err(e) => format!("Do schránky to nejde: {e:#}."),
+                    Ok(()) => say!(
+                        "Máte to ve schránce počítače.",
+                        "It is on your computer clipboard."
+                    ),
+                    Err(e) => say!(
+                        "Do schránky to nejde: {e:#}.",
+                        "I cannot put it on the clipboard: {e:#}."
+                    ),
                 };
                 return self.finish(&said);
             }
@@ -323,7 +364,8 @@ impl Assistant {
         }
         self.router.wake();
         self.hud.source("");
-        self.hud.set(State::Working, "Čtu si to");
+        self.hud
+            .set(State::Working, &say!("Čtu si to", "Reading it"));
         self.said.clear();
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
@@ -336,7 +378,10 @@ impl Assistant {
         let over_limit = self.spending.is_over(self.store.get().limit_mesicne);
         let talk = self.last_talk();
         self.turn = Some(crate::reply::spawn(async move {
-            let _ = events.send(Event::Long(Chore::Text, "Čtu si to".into()));
+            let _ = events.send(Event::Long(
+                Chore::Text,
+                crate::reply::Text("Čtu si to", "Reading it"),
+            ));
             // Čtení přílohy soubory spotřebuje, graf z nich ale potřebuje buňky.
             let files = attached.files.clone();
             // „Zeptej se Clauda, co je to za kytku“ je samo svolením.
@@ -349,14 +394,26 @@ impl Assistant {
             if let Err(e) = attached.prepare().await {
                 crate::problem!("příloha z telefonu: {e:#}");
                 let _ = events.send(Event::Refused {
-                    shown: "přílohu se nepodařilo přečíst",
+                    shown: crate::reply::Text(
+                        "přílohu se nepodařilo přečíst",
+                        "the attachment could not be read",
+                    )
+                    .now(),
                     spoken: match what {
-                        "odkaz" => {
-                            "Tu stránku se mi nepodařilo přečíst. Můžu ji otevřít na počítači."
-                        }
-                        "text" => "Ten text se mi nepodařilo přečíst.",
-                        _ => "Tohle přečíst neumím. Můžu to uložit nebo otevřít na počítači.",
-                    },
+                        "odkaz" => crate::reply::Text(
+                            "Tu stránku se mi nepodařilo přečíst. Můžu ji otevřít na počítači.",
+                            "I could not read that page. I can open it on the computer.",
+                        ),
+                        "text" => crate::reply::Text(
+                            "Ten text se mi nepodařilo přečíst.",
+                            "I could not read that text.",
+                        ),
+                        _ => crate::reply::Text(
+                            "Tohle přečíst neumím. Můžu to uložit nebo otevřít na počítači.",
+                            "I cannot read this. I can save it or open it on the computer.",
+                        ),
+                    }
+                    .now(),
                 });
                 return Ok(());
             }
@@ -377,7 +434,7 @@ impl Assistant {
                 match attached.answer(&router, &asked).await {
                     Ok(said) => {
                         let said = format!("{said} {}", attached.partial).trim().to_string();
-                        let note = format!("odpověděla jsem na {what} z telefonu");
+                        let note = format!("odpověděla jsem na {what} z telefonu"); // jen česky: poznámka do záznamu
                         let _ = events.send(Event::Local(private(&said, &note)));
                         return Ok(());
                     }
@@ -392,12 +449,28 @@ impl Assistant {
                 brain => {
                     let _ = events.send(match brain {
                         Some(_) => Event::Refused {
-                            shown: "měsíční limit útraty je vyčerpaný",
-                            spoken: "Sama na to nestačím a měsíční limit na Claude je vyčerpaný.",
+                            shown: crate::reply::Text(
+                                "měsíční limit útraty je vyčerpaný",
+                                "the monthly spending limit is used up",
+                            )
+                            .now(),
+                            spoken: crate::reply::Text(
+                                "Sama na to nestačím a měsíční limit na Claude je vyčerpaný.",
+                                "I cannot do this alone and the monthly limit for Claude is used up.",
+                            )
+                            .now(),
                         },
                         None => Event::Refused {
-                            shown: "na tohle potřebuji Claude",
-                            spoken: "Sama na to nestačím a ke Claudovi nejsem připojená.",
+                            shown: crate::reply::Text(
+                                "na tohle potřebuji Claude",
+                                "I need Claude for this",
+                            )
+                            .now(),
+                            spoken: crate::reply::Text(
+                                "Sama na to nestačím a ke Claudovi nejsem připojená.",
+                                "I cannot do this alone and I am not connected to Claude.",
+                            )
+                            .now(),
                         },
                     });
                     return Ok(());
@@ -405,7 +478,11 @@ impl Assistant {
             };
             let scope = Scope::attachments();
             if forced.is_none() && !tools.is_granted(&scope) {
-                let question = format!("Sama na to nestačím. Mám {what} ukázat Claudovi?");
+                let named = in_reply(what);
+                let question = say!(
+                    "Sama na to nestačím. Mám {named} ukázat Claudovi?",
+                    "I cannot do this alone. Should I show {named} to Claude?"
+                );
                 let (answer, reply) = oneshot::channel();
                 let _ = events.send(Event::Confirm {
                     shown: question.clone(),
@@ -423,10 +500,28 @@ impl Assistant {
                     return Ok(());
                 }
             }
-            let _ = events.send(Event::AskingClaude("příloha z telefonu"));
+            let _ = events.send(Event::AskingClaude("příloha z telefonu")); // jen česky: důvod předání
             let mut brain = queue.lock(&brain).await;
             brain.attached = Some(attached);
             brain.ask(&asked, &events).await
         }));
     }
+}
+
+const NO_PHONE: crate::reply::Text = crate::reply::Text(
+    "Žádný telefon zatím neznám. Řekněte „spáruj telefon“ a ukážu vám kód.",
+    "I do not know any phone yet. Say “pair the phone” and I will show you the code.",
+);
+
+/// Jméno přílohy z [`Attached::name`] v řeči odpovědi.
+fn in_reply(what: &'static str) -> &'static str {
+    let english = match what {
+        "soubor" => "the file",
+        "soubory" => "the files",
+        "odkaz" => "the link",
+        "text" => "the text",
+        "fotku" => "the photo", // jen česky: jméno z Attached::name
+        _ => "the photos",
+    };
+    crate::reply::Text(what, english).now()
 }

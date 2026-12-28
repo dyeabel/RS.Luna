@@ -177,7 +177,7 @@ impl Assistant {
         match choice.kind {
             // Popisky z okna do záznamu nepatří.
             Sort::Tab | Sort::Element => {
-                let note = "(zeptala jsem se, co v okně myslíte)";
+                let note = "(zeptala jsem se, co v okně myslíte)"; // jen česky: poznámka do záznamu
                 self.tools.db.record("Luna", note);
                 self.announce_as(&question, note.into());
             }
@@ -203,7 +203,7 @@ impl Assistant {
 
     /// `asked`: původní věta. Patří jí i pozdější oprava, ne slovu „druhé“.
     pub(super) fn choose(&mut self, answer: Answer, choice: Box<Choice>, asked: String) {
-        self.hud.source("místně");
+        self.hud.source(LOCALLY.now());
         self.asked = asked;
         match answer {
             Answer::Pick(at) => {
@@ -220,7 +220,9 @@ impl Assistant {
                 self.act_on(actions, guesses);
             }
             Answer::Again => self.ask_which(choice),
-            Answer::No | Answer::Other => self.finish("Dobře, nechám to být."),
+            Answer::No | Answer::Other => {
+                self.finish(&say!("Dobře, nechám to být.", "Okay, I will leave it."));
+            }
         }
     }
 }

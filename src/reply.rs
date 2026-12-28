@@ -513,22 +513,10 @@ pub(crate) mod tests {
 
     /// Soubory, které ještě čekají na převod.
     const LEFT: &[&str] = &[
-        "assistant",
-        "assistant/aside",
-        "assistant/attached",
-        "assistant/choice",
-        "assistant/decide",
-        "assistant/dictation",
         "assistant/entry",
         "assistant/errand",
         "assistant/figures",
         "assistant/filling",
-        "assistant/handover",
-        "assistant/hear",
-        "assistant/idle",
-        "assistant/recap",
-        "assistant/screens",
-        "assistant/trial",
         "attached",
         "backup",
         "brain",

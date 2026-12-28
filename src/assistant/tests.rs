@@ -7973,7 +7973,7 @@ async fn resumed_work_keeps_its_language() {
         (
             "translate this into czech",
             "kolik je hodin",
-            "Přepsala jsem to",
+            "I rewrote it",
             Lang::En,
         ),
     ] {
@@ -8044,5 +8044,93 @@ async fn read_content_is_voiced_by_its_own_language() {
     *s.fake.2.lock().unwrap() = "Faktura je v příloze.".into();
     s.say("přelož schránku do angličtiny");
     assert_eq!(voiced(&s, "invoice").await.1, None);
+    s.end().await;
+}
+
+/// Program na obrázky, který hned napíše soubor, a jeho modely.
+#[cfg(windows)]
+fn fake_painter(name: &str) -> (String, String) {
+    let folder = std::env::temp_dir().join(format!("luna-malir-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    for file in [
+        "z_image.gguf",
+        "qwen3.gguf",
+        "ae.safetensors",
+        "flux.gguf",
+        "vae.sft",
+    ] {
+        std::fs::write(folder.join(file), "").unwrap();
+    }
+    let program = folder.join("malir.cmd");
+    let script = [
+        "@echo off",
+        ":next",
+        "if \"%~1\"==\"\" exit /b 1",
+        "if \"%~1\"==\"-o\" goto write",
+        "shift",
+        "goto next",
+        ":write",
+        "echo png> \"%~2\"",
+    ];
+    std::fs::write(&program, script.join("\r\n")).unwrap();
+    let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+    (text(&program), text(&folder))
+}
+
+/// Jestli poslední odpověď ohlásila obrázek, si Luna pamatuje. Z jejího znění to nečte.
+#[cfg(windows)]
+#[tokio::test]
+async fn picture_is_remembered_not_read_from_the_answer() {
+    for (name, draw, drawn, change, edited) in [
+        (
+            "cs",
+            "nakresli hrocha",
+            "Hotovo, obrázek",
+            "udělej ho červený",
+            "Hotovo, upravený obrázek",
+        ),
+        (
+            "en",
+            "draw a hippo",
+            "Done, the picture",
+            "make it red",
+            "Done, the edited picture",
+        ),
+    ] {
+        // Jedna odpověď poslouží popisu nového obrázku i jeho úpravě.
+        const HIPPO: &str = "úprava\nčesky: hroch\nanglicky: A hippo";
+        let port = slow_model(HIPPO, Duration::ZERO, HIPPO);
+        let mut router = None;
+        let keep = |a: &mut Assistant| router = Some(a.router.clone());
+        let s = start_prepared(&format!("obrazek-udaj-{name}"), Some(port), keep);
+        let (program, folder) = fake_painter(name);
+        let painter = |s: &mut crate::settings::Settings| {
+            s.obrazky_program = program;
+            s.obrazky_slozka = folder.clone();
+            s.obrazky_upravy = folder;
+        };
+        s.tools.db.store().change(painter).unwrap();
+        s.say(draw);
+        voiced(&s, drawn).await;
+        crate::router::tests::reconnect(&router.unwrap(), port);
+        s.say(change);
+        voiced(&s, edited).await;
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn dictation_answers_in_english() {
+    let s = start("diktovani-anglicky");
+    s.say("take dictation");
+    let (said, lang) = voiced(&s, "end dictation").await;
+    assert_eq!(lang, Some(Lang::En), "{said}");
+    assert!(!crate::reply::tests::czech_left(&said, &[]), "{said}");
+    let _ = s.input.send(Input::Voice(Voice::KeyDown));
+    let _ = s
+        .input
+        .send(Input::Voice(Voice::More("delete that".into())));
+    let nothing = voiced(&s, "I have not typed anything in this window yet.").await;
+    assert_eq!(nothing.1, Some(Lang::En));
     s.end().await;
 }

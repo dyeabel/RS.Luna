@@ -12,7 +12,7 @@ impl Assistant {
             .is_some_and(oneshot::Sender::is_closed)
         {
             self.waiting = None;
-            let missed = format!("bez odpovědi: {}", self.question);
+            let missed = format!("bez odpovědi: {}", self.question); // jen česky: záznam
             self.tools.db.record("souhlas", &missed);
         }
         // Nevyzvednuté věty čekají, až uživatel domluví.
@@ -33,9 +33,12 @@ impl Assistant {
             match result {
                 Ok(Err(e)) => {
                     self.fail(&format!("{e:#}"));
-                    self.speak("Omlouvám se, to se nepovedlo.");
+                    self.speak(&say!(
+                        "Omlouvám se, to se nepovedlo.",
+                        "Sorry, that did not work."
+                    ));
                 }
-                Err(e) if e.is_panic() => self.fail("vnitřní chyba"),
+                Err(e) if e.is_panic() => self.fail(INTERNAL.now()),
                 _ if self.said.is_empty() => self.hud.set(State::Idle, ""),
                 _ if self.speaker.as_ref().is_some_and(Speaker::is_busy) => {}
                 _ => self.hud.set(State::Done, self.said.trim()),
@@ -273,17 +276,24 @@ impl Assistant {
             return self.finish(NOT_SAVED.now());
         }
         if !(settings.uceni && settings.zaznam && settings.mistni_model) {
-            return self.finish("Učení, záznam nebo místní model máte v nastavení vypnuté.");
+            return self.finish(&say!(
+                "Učení, záznam nebo místní model máte v nastavení vypnuté.",
+                "Learning, the log or the local model is turned off in your settings."
+            ));
         }
         self.look_back_asked = Some(reply::current());
         self.look_back_at = Some(Instant::now());
         self.look_back_by = self.look_back_at;
-        self.finish("Projdu si, o čem jsme mluvili.");
+        self.finish(&say!(
+            "Projdu si, o čem jsme mluvili.",
+            "I will go over what we talked about."
+        ));
     }
 
     /// Prověří, jestli všechno funguje. Trvá to i několik vteřin, výsledek přijde jako odpověď.
     pub(super) fn check_up(&mut self) {
-        self.hud.set(State::Working, "Kontroluji se");
+        self.hud
+            .set(State::Working, &say!("Kontroluji se", "Checking myself"));
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
         let speaker = self.speaker.as_ref();
@@ -314,7 +324,7 @@ impl Assistant {
                 let done = tokio::time::timeout(Duration::from_secs(15), brain.check()).await;
                 parts.claude = Some(match done {
                     Ok(done) => done.map_err(|e| format!("{e:#}")),
-                    Err(_) => Err("neodpovídá".into()),
+                    Err(_) => Err(say!("neodpovídá", "not responding")),
                 });
             }
             let found = checkup::run(parts).await;
@@ -333,7 +343,7 @@ impl Assistant {
                 Ok(Ok(Some(report))) => {
                     for new in &report.nove {
                         crate::note!("Poučila jsem se: {new}");
-                        self.tools.db.record("učení", new);
+                        self.tools.db.record("učení", new); // jen česky: druh záznamu
                     }
                     report.sentence()
                 }
@@ -341,15 +351,24 @@ impl Assistant {
                     let again = Instant::now() + RETRY;
                     self.look_back_at.get_or_insert(again);
                     self.look_back_by.get_or_insert(again);
-                    "Místní model teď nemám v paměti karty, projdu si to později.".into()
+                    say!(
+                        "Místní model teď nemám v paměti karty, projdu si to později.",
+                        "The local model is not in the graphics memory now, I will go over it later."
+                    )
                 }
                 Ok(Err(e)) => {
                     crate::problem!("poučení: {e:#}");
-                    "Rozhovory se mi projít nepovedlo.".into()
+                    say!(
+                        "Rozhovory se mi projít nepovedlo.",
+                        "I could not go over the conversations."
+                    )
                 }
                 Err(e) => {
                     crate::problem!("poučení: {e}");
-                    "Rozhovory se mi projít nepovedlo.".into()
+                    say!(
+                        "Rozhovory se mi projít nepovedlo.",
+                        "I could not go over the conversations."
+                    )
                 }
             };
             if asked.is_some() && self.turn.is_none() {

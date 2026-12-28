@@ -7,10 +7,16 @@
 //! Kurzor je na konci, proto se smaže a napíše znovu všechno od opravovaného místa.
 
 use super::*;
-use crate::{dictionary, hands::Typing};
+use crate::{dictionary, hands::Typing, reply::Text};
 
-const CHANGED: &str = "V okně se mezitím něco změnilo, radši nic nepřepisuji.";
-const NOTHING: &str = "V tomhle okně jsem zatím nic nenapsala.";
+const CHANGED: Text = Text(
+    "V okně se mezitím něco změnilo, radši nic nepřepisuji.",
+    "Something changed in the window in the meantime, so I will not rewrite anything.",
+);
+const NOTHING: Text = Text(
+    "V tomhle okně jsem zatím nic nenapsala.",
+    "I have not typed anything in this window yet.",
+);
 
 /// Po takovém tichu diktování skončí samo.
 const LIMIT: Duration = Duration::from_secs(3 * 60);
@@ -213,15 +219,23 @@ impl Assistant {
     /// Bez jména se píše tam, kde je kurzor.
     pub(super) async fn start_dictation(&mut self, app: Option<String>) {
         if self.phone.is_some() {
-            return self.finish("Diktovat do oken jde jen u počítače.");
+            return self.finish(&say!(
+                "Diktovat do oken jde jen u počítače.",
+                "Dictating into windows only works at the computer."
+            ));
         }
         if !self.store.get().poslouchat_osloveni {
-            return self
-                .finish("K diktování musím poslouchat i bez klávesy. Zapnete to v nastavení.");
+            return self.finish(&say!(
+                "K diktování musím poslouchat i bez klávesy. Zapnete to v nastavení.",
+                "To dictate I have to listen without the key too. You can turn it on in settings."
+            ));
         }
         let key = parse_key(&self.store.get().klavesa).map_or(0, |k| k.scan_code());
         let mut target = None;
-        let mut said = "Diktujte. Skončíte slovy konec diktování.".to_string();
+        let mut said = say!(
+            "Diktujte. Skončíte slovy konec diktování.",
+            "Go ahead. Say end dictation to finish."
+        );
         if let Some(app) = app {
             let (tools, name) = (Arc::clone(&self.tools), app.clone());
             let shown = crate::reply::spawn_blocking(move || {
@@ -233,17 +247,26 @@ impl Assistant {
             match shown.await {
                 Ok(Ok((name, opened, program))) => {
                     said = if opened {
-                        format!("Otevřela jsem {name}. Klikněte, kam mám psát, a diktujte.")
+                        say!(
+                            "Otevřela jsem {name}. Klikněte, kam mám psát, a diktujte.",
+                            "I opened {name}. Click where I should type and dictate."
+                        )
                     } else {
-                        format!("Píšu do {name}, diktujte. Skončíte slovy konec diktování.")
+                        say!(
+                            "Píšu do {name}, diktujte. Skončíte slovy konec diktování.",
+                            "Typing into {name}, go ahead. Say end dictation to finish."
+                        )
                     };
                     target = Some(Target { name, program });
                 }
                 Ok(Err(e)) => {
                     crate::problem!("diktování: {e:#}");
-                    said = format!("Okno {app} jsem nenašla. Klikněte, kam mám psát, a diktujte.");
+                    said = say!(
+                        "Okno {app} jsem nenašla. Klikněte, kam mám psát, a diktujte.",
+                        "I did not find the {app} window. Click where I should type and dictate."
+                    );
                 }
-                Err(_) => return self.fail("vnitřní chyba"),
+                Err(_) => return self.fail(INTERNAL.now()),
             }
         }
         self.dictation = Some(Dictation::new(target, key, self.tools.touches()));
@@ -256,9 +279,17 @@ impl Assistant {
 
     pub(super) fn end_dictation(&mut self) {
         match self.dictation.take() {
-            Some(done) if done.count > 0 => self.finish("Diktování končí."),
-            Some(_) => self.finish("Diktování končí, nic jsem nenapsala."),
-            None => self.finish("Teď nic nediktujete."),
+            Some(done) if done.count > 0 => {
+                self.finish(&say!("Diktování končí.", "Dictation is over."));
+            }
+            Some(_) => self.finish(&say!(
+                "Diktování končí, nic jsem nenapsala.",
+                "Dictation is over, I did not type anything."
+            )),
+            None => self.finish(&say!(
+                "Teď nic nediktujete.",
+                "You are not dictating anything now."
+            )),
         }
     }
 
@@ -295,8 +326,11 @@ impl Assistant {
         })
         .await;
         let Ok((d, result)) = done else {
-            self.fail("vnitřní chyba");
-            return self.speak("Omlouvám se, diktování skončilo chybou.");
+            self.fail(INTERNAL.now());
+            return self.speak(&say!(
+                "Omlouvám se, diktování skončilo chybou.",
+                "Sorry, dictation ended with an error."
+            ));
         };
         // Chyba diktování nekončí, další věty by se jinak braly jako povely.
         self.dictation = Some(d);
@@ -308,7 +342,10 @@ impl Assistant {
             }
             Err(e) => {
                 self.fail(&format!("{e:#}"));
-                self.speak(&format!("Tohle jsem nenapsala: {e}."));
+                self.speak(&say!(
+                    "Tohle jsem nenapsala: {e}.",
+                    "I did not type this: {e}."
+                ));
             }
         }
     }
@@ -346,8 +383,12 @@ impl Dictation {
             let front = tools.front()?;
             anyhow::ensure!(
                 front.1 == target.program,
-                "okno {} se nepodařilo dát dopředu",
-                target.name
+                "{}",
+                say!(
+                    "okno {} se nepodařilo dát dopředu",
+                    "the {} window could not be brought to the front",
+                    target.name
+                )
             );
             window = front.0;
         }
@@ -376,9 +417,9 @@ impl Dictation {
                 return Ok(Done::Shown(shown));
             }
             Said::Erase | Said::EraseWords(_) if pieces.is_empty() => {
-                return Ok(Done::Told(NOTHING.into()));
+                return Ok(Done::Told(NOTHING.now().into()));
             }
-            _ if self.touched && !pieces.is_empty() => return Ok(Done::Told(CHANGED.into())),
+            _ if self.touched && !pieces.is_empty() => return Ok(Done::Told(CHANGED.now().into())),
             Said::EraseWords(count) => {
                 for _ in 0..count {
                     if pieces.is_empty() {
@@ -398,7 +439,7 @@ impl Dictation {
             Said::Erase | Said::End => drop(pieces.pop()),
         }
         self.put(tools, pieces)?;
-        Ok(Done::Shown("Smazáno".into()))
+        Ok(Done::Shown(say!("Smazáno", "Deleted")))
     }
 
     /// Změní napsané na `pieces`: smaže a napíše jen to, co se od konce liší.
@@ -456,7 +497,10 @@ fn replace(
         Some((piece, range))
     });
     let Some((piece, range)) = found else {
-        return Err(format!("Slovo {old} jsem v tomhle diktování nenapsala."));
+        return Err(say!(
+            "Slovo {old} jsem v tomhle diktování nenapsala.",
+            "I did not type the word {old} in this dictation."
+        ));
     };
     let is_capital = |w: &str| w.chars().next().is_some_and(char::is_uppercase);
     let mut word = new.to_string();
@@ -471,8 +515,9 @@ fn replace(
         };
         let Some(fitting) = fitting(&wanted, &forms) else {
             let base = forms.first().map_or(new.into(), |f| like(&f[0]));
-            return Err(format!(
-                "Řekněte to prosím takhle: místo {old} napiš {base}."
+            return Err(say!(
+                "Řekněte to prosím takhle: místo {old} napiš {base}.",
+                "Please say it like this: instead of {old} write {base}."
             ));
         };
         word = like(&fitting);

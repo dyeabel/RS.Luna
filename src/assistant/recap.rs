@@ -63,7 +63,7 @@ fn written((said, answer): &(String, String)) -> String {
         line.chars().take(most).collect::<String>()
     };
     format!(
-        "Uživatel: {}\nLuna: {}",
+        "Uživatel: {}\nLuna: {}", // jen česky: shrnutí pro modely
         cut(said, SAID),
         cut(answer, ANSWER)
     )
@@ -155,6 +155,7 @@ mod tests {
 
     fn exchange(n: usize, private: bool) -> Exchange {
         Exchange {
+            pictured: false,
             question: format!("otázka {n}"),
             answer: format!("odpověď {n}"),
             told_claude: n == 0,

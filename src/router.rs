@@ -235,6 +235,8 @@ pub struct Talk {
     pub shows_pictures: bool,
     /// Předchozí otázky a odpovědi, nejstarší první. Bez odpovědí z kódu uživatele.
     pub history: Vec<(String, String)>,
+    /// Poslední odpověď ohlásila kreslený obrázek.
+    pub pictured: bool,
     /// O čem byla řeč předtím, viz [`crate::assistant`].
     pub earlier: String,
     /// Poslední výměny i s kódem uživatele, jen pro [`Router::develop`].
@@ -2754,6 +2756,18 @@ pub mod tests {
             }
         });
         port
+    }
+
+    /// Znovu připojí model, který kreslení odpojilo kvůli paměti karty.
+    pub fn reconnect(router: &Router, port: u16) {
+        *router.0.server.lock().unwrap() = Some(Server {
+            child: None,
+            port,
+            #[cfg(windows)]
+            _job: None,
+        });
+        router.0.lent.store(false, Ordering::Relaxed);
+        router.0.phase.send_replace(Phase::Ready);
     }
 
     /// Falešný model, který vrací odpovědi popořadě.

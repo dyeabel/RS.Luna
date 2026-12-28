@@ -34,7 +34,9 @@ pub(super) async fn recollected(
     let Some((topic, range)) = tools.db.vague_topic(text, Now::local()) else {
         return Vec::new();
     };
-    let _ = events.send(Event::Working("Vzpomínám"));
+    let _ = events.send(Event::Working(
+        crate::reply::Text("Vzpomínám", "Remembering").now(),
+    ));
     router.wake();
     let found = recollect::search(&tools.db, router, recollect::Of::Talk, &topic, range);
     match tokio::time::timeout(LONGEST, found).await {
@@ -117,22 +119,22 @@ pub(super) async fn decide(
     // Anglickou větu dostane model, jak zazněla. Pevná pravidla a pojistky čtou obě podoby.
     let heard = crate::mixed::for_model(said);
     if guard::is_refusal(text) {
-        let nothing = Local::Say("Dobře, nechám to být.".into());
+        let nothing = Local::Say(say!("Dobře, nechám to být.", "Okay, I will leave it."));
         return Ok(vec![Event::Local(nothing)]);
     }
     if wants_plan(tools, text) {
-        return Err("úkol na více kroků");
+        return Err("úkol na více kroků"); // jen česky: důvod předání Claudovi
     }
     match terminal::said(text) {
         Some(Said::Look) => return on_picture(router, tools, text, None, events).await,
-        Some(Said::Prepare) => return Err("příkaz pro terminál připraví Claude"),
+        Some(Said::Prepare) => return Err("příkaz pro terminál připraví Claude"), // jen česky: důvod předání Claudovi
         _ => {}
     }
     if let Some(done) = figures::on_figure(tools, text, talk, None, events).await {
         return Ok(done);
     }
     if figures::wants_diagram(tools, text, talk) {
-        return Err("diagram popíše Claude");
+        return Err("diagram popíše Claude"); // jen česky: důvod předání Claudovi
     }
     if let Some(wish) = crate::drawing::wanted(text) {
         return draw(router, tools, wish, talk, events).await;
@@ -146,9 +148,12 @@ pub(super) async fn decide(
             Some(Ok(true)) => {
                 return on_picture(router, tools, text, Some(sight::Source::Window), events).await;
             }
-            Some(_) if page => return Err("stránka není otevřená, najde ji Claude"),
+            Some(_) if page => return Err("stránka není otevřená, najde ji Claude"), // jen česky: důvod předání Claudovi
             Some(Err(e)) => {
-                return Ok(vec![Event::Local(Local::Say(format!("Nejde to: {e:#}.")))]);
+                return Ok(vec![Event::Local(Local::Say(say!(
+                    "Nejde to: {e:#}.",
+                    "That does not work: {e:#}."
+                )))]);
             }
             _ => {}
         }
@@ -159,7 +164,10 @@ pub(super) async fn decide(
     }
     if let Some(wish) = crate::mail::wanted(text) {
         if tools.proton.login().is_some() {
-            let _ = events.send(Event::Long(Chore::Mail, "Dívám se do pošty".into()));
+            let _ = events.send(Event::Long(
+                Chore::Mail,
+                crate::reply::Text("Dívám se do pošty", "Looking into your mail"),
+            ));
         }
         if let Some(said) = crate::mail::answer(tools, router, &wish).await {
             return Ok(vec![about_mail(said)]);
@@ -225,7 +233,7 @@ pub(super) async fn decide(
     }
     // Směs dostane model česky, a tam by se anglický zápor nebo odklad už nepoznal.
     if heard != said && english::is_risky(said) && !guard::is_question(said) {
-        return Err("složitější povel");
+        return Err("složitější povel"); // jen česky: důvod předání Claudovi
     }
     let mut verdict = router.decide(&heard, talk).await;
     if let Verdict::Special(kind) = &verdict {
@@ -243,7 +251,7 @@ pub(super) async fn decide(
                 events.extend(markdown::pieces(&answer).into_iter().map(Event::Sentence));
                 Ok(events)
             }
-            None => Err("ve Wikipedii jsem to nenašla"),
+            None => Err("ve Wikipedii jsem to nenašla"), // jen česky: důvod předání Claudovi
         };
     }
     match verdict {
@@ -256,7 +264,7 @@ pub(super) async fn decide(
             None => {
                 let kind = router.kind(&heard).await;
                 let done = special(router, tools, &heard, kind, talk, events).await;
-                done.unwrap_or(Err("aplikaci v nabídce Start nevidím"))
+                done.unwrap_or(Err("aplikaci v nabídce Start nevidím")) // jen česky: důvod předání Claudovi
             }
         },
         Verdict::Answer(answer) => {
@@ -265,7 +273,7 @@ pub(super) async fn decide(
             Ok(events)
         }
         Verdict::Claude(why) => Err(why),
-        Verdict::Special(_) => Err("nejasný povel"),
+        Verdict::Special(_) => Err("nejasný povel"), // jen česky: důvod předání Claudovi
     }
 }
 
@@ -443,7 +451,11 @@ fn with_undone(mut done: Vec<Event>, parts: &[String], tools: &Tools) -> Vec<Eve
     if !undone.is_empty() {
         for event in &mut done {
             if let Event::Local(Local::Private { said, .. } | Local::Events { said, .. }) = event {
-                *said = format!("{said} Neudělala jsem: {}.", undone.join("; "));
+                *said = say!(
+                    "{said} Neudělala jsem: {}.",
+                    "{said} I did not do: {}.",
+                    undone.join("; ")
+                );
             }
         }
     }
@@ -547,7 +559,7 @@ pub(super) async fn all_parts(
     mixed: bool,
 ) -> Result<Vec<Event>, &'static str> {
     const MOST: usize = 5;
-    const SEVERAL: &str = "víc úkolů najednou";
+    const SEVERAL: &str = "víc úkolů najednou"; // jen česky: důvod předání Claudovi
     let parts: Vec<String> = parts
         .iter()
         .flat_map(|p| local::both_apps(p, tools).unwrap_or_else(|| vec![p.clone()]))
@@ -588,7 +600,7 @@ pub(super) async fn all_parts(
         if !is_similar && !is_doable(&local, Arc::clone(tools)).await {
             local = meant(router, tools, local)
                 .await
-                .ok_or("aplikaci v nabídce Start nevidím")?;
+                .ok_or("aplikaci v nabídce Start nevidím")?; // jen česky: důvod předání Claudovi
         }
         let Local::Do(action) = local else {
             return Err(SEVERAL);
@@ -668,7 +680,10 @@ async fn special(
         }
         Need::Posta => {
             let wish = crate::mail::meant(text);
-            let _ = events.send(Event::Long(Chore::Mail, "Dívám se do pošty".into()));
+            let _ = events.send(Event::Long(
+                Chore::Mail,
+                crate::reply::Text("Dívám se do pošty", "Looking into your mail"),
+            ));
             let said = crate::mail::answer(tools, router, &wish).await?;
             Some(Ok(vec![about_mail(said)]))
         }
@@ -678,7 +693,7 @@ async fn special(
 
 /// Obsah pošty zůstává mezi Lunou a uživatelem.
 fn about_mail(said: String) -> Event {
-    let note = "(přečetla jsem uživateli poštu)".into();
+    let note = "(přečetla jsem uživateli poštu)".into(); // jen česky: poznámka do záznamu
     Event::Local(Local::Private {
         said,
         note,
@@ -692,12 +707,18 @@ async fn in_documents(
     query: &str,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
-    let _ = events.send(Event::Long(Chore::Documents, "Hledám v dokumentech".into()));
+    let _ = events.send(Event::Long(
+        Chore::Documents,
+        crate::reply::Text("Hledám v dokumentech", "Searching the documents"),
+    ));
     let said = match crate::library::answer(&tools.db, router, query).await {
         Ok(said) => said,
-        Err(e) => format!("Hledat v dokumentech teď nejde: {e:#}."),
+        Err(e) => say!(
+            "Hledat v dokumentech teď nejde: {e:#}.",
+            "I cannot search the documents now: {e:#}."
+        ),
     };
-    let note = "(odpověděla jsem z dokumentů v počítači)".into();
+    let note = "(odpověděla jsem z dokumentů v počítači)".into(); // jen česky: poznámka do záznamu
     Ok(vec![Event::Local(Local::Private {
         said,
         note,
@@ -715,11 +736,14 @@ async fn draw(
 ) -> Result<Vec<Event>, &'static str> {
     let say = |text: &str| Ok(vec![Event::Local(Local::Say(text.into()))]);
     if !crate::drawing::is_on(&tools.db.store().get()) {
-        return say("Na kreslení nemám model, cestu k němu doplníte v nastavení.");
+        return say(&say!(
+            "Na kreslení nemám model, cestu k němu doplníte v nastavení.",
+            "I have no drawing model, add the path to it in settings."
+        ));
     }
     let progress = Progress::default();
     let begun = |what: &str| {
-        let label = format!("Kreslím obrázek: {what}");
+        let label = say!("Kreslím obrázek: {what}", "Drawing a picture: {what}");
         let _ = events.send(Event::Drawing(label, progress.clone()));
     };
     let last = tools.drawn.lock().unwrap().clone();
@@ -728,7 +752,9 @@ async fn draw(
             begun(&last.prompt.czech);
             (last.prompt, last.size)
         }
-        _ if wish.what.is_empty() => return say("Co mám nakreslit?"),
+        _ if wish.what.is_empty() => {
+            return say(&say!("Co mám nakreslit?", "What should I draw?"));
+        }
         _ => {
             begun(&wish.what);
             let prompt = router
@@ -736,7 +762,11 @@ async fn draw(
                 .await;
             begun(&prompt.czech);
             // Uživatel hned uslyší, jestli mu Luna rozuměla.
-            let sentence = format!("Kreslím obrázek: {}.", prompt.czech);
+            let sentence = say!(
+                "Kreslím obrázek: {}.",
+                "Drawing a picture: {}.",
+                prompt.czech
+            );
             let _ = events.send(Event::Sentence(sentence));
             (prompt, wish.size)
         }
@@ -757,7 +787,12 @@ async fn draw(
         let draw = crate::drawing::draw(router, &settings, &english, size, seed(), &progress);
         let picture = match draw.await {
             Ok(picture) => Arc::new(picture),
-            Err(e) => return say(&format!("Nakreslit to nejde: {e:#}.")),
+            Err(e) => {
+                return say(&say!(
+                    "Nakreslit to nejde: {e:#}.",
+                    "I cannot draw it: {e:#}."
+                ));
+            }
         };
         drawn.picture = Some(Arc::clone(&picture));
         *tools.drawn.lock().unwrap() = Some(drawn.clone());
@@ -772,7 +807,10 @@ async fn draw(
         {
             return say(&e);
         }
-        progress.set("kontroluji, jestli na něm je, co má");
+        progress.set(&say!(
+            "kontroluji, jestli na něm je, co má",
+            "checking that it shows what it should"
+        ));
         let seen = crate::sight::data_url("image/png", &picture);
         fits = router.shows(&seen, &main).await != Some(false);
         if fits {
@@ -781,21 +819,28 @@ async fn draw(
         crate::note!("Na obrázku není {}.", main.join(" / "));
         if attempt == 0 {
             english = format!("{}. {english}", main[0]);
-            let sentence = "Na obrázku není to, co na něm má být, kreslím ho znovu.";
-            let _ = events.send(Event::Sentence(sentence.into()));
+            let sentence = say!(
+                "Na obrázku není to, co na něm má být, kreslím ho znovu.",
+                "The picture does not show what it should, I am drawing it again."
+            );
+            let _ = events.send(Event::Sentence(sentence));
         }
     }
     let what = &drawn.prompt.czech;
     say(&match fits {
-        true if talk.shows_pictures => {
-            format!("Hotovo, tady je obrázek „{what}“. V počítači je ve stažených souborech.")
-        }
-        true => {
-            format!("Hotovo, obrázek „{what}“ máte otevřený a uložený ve stažených souborech.")
-        }
-        false => format!(
+        true if talk.shows_pictures => say!(
+            "Hotovo, tady je obrázek „{what}“. V počítači je ve stažených souborech.",
+            "Done, here is the picture “{what}”. On the computer it is in Downloads."
+        ),
+        true => say!(
+            "Hotovo, obrázek „{what}“ máte otevřený a uložený ve stažených souborech.",
+            "Done, the picture “{what}” is open and saved in Downloads."
+        ),
+        false => say!(
             "Obrázek „{what}“ je hotový, ale ani napodruhé na něm asi není to pravé. \
-             Zkuste mi ho popsat jinak."
+             Zkuste mi ho popsat jinak.",
+            "The picture “{what}” is ready, but even the second try is probably not right. \
+             Try describing it differently."
         ),
     })
 }
@@ -824,17 +869,24 @@ async fn show(
         path: saved.as_ref().ok().cloned(),
         about: String::new(),
     });
-    let path = saved.map_err(|e| format!("Obrázek je hotový, ale uložit ho nejde: {e:#}."))?;
+    let path = saved.map_err(|e| {
+        say!(
+            "Obrázek je hotový, ale uložit ho nejde: {e:#}.",
+            "The picture is ready, but I cannot save it: {e:#}."
+        )
+    })?;
     // U počítače nikdo nesedí, obrázek je v telefonu.
     if on_phone {
         return Ok(());
     }
     let device = Arc::clone(tools);
     let opened = crate::reply::spawn_blocking(move || device.open_place(&path));
-    opened
-        .await
-        .unwrap_or_else(|e| Err(e.into()))
-        .map_err(|e| format!("Obrázek je hotový, ale otevřít ho nejde: {e:#}."))
+    opened.await.unwrap_or_else(|e| Err(e.into())).map_err(|e| {
+        say!(
+            "Obrázek je hotový, ale otevřít ho nejde: {e:#}.",
+            "The picture is ready, but I cannot open it: {e:#}."
+        )
+    })
 }
 
 /// „Přidej mu brýle“, „ne, hrocha“: věta o posledním obrázku. `None`, když mluví o něčem jiném.
@@ -846,10 +898,7 @@ pub(super) async fn on_drawn(
     events: &mpsc::UnboundedSender<Event>,
 ) -> Option<Vec<Event>> {
     let last = tools.drawn.lock().unwrap().clone()?;
-    let just_drawn = talk
-        .history
-        .last()
-        .is_some_and(|(_, said)| said.contains("obrázek"));
+    let just_drawn = talk.pictured;
     let settings = tools.db.store().get();
     if !crate::drawing::may_change(text, just_drawn)
         || guard::is_small_talk(text)
@@ -864,7 +913,8 @@ pub(super) async fn on_drawn(
     };
     let understood = |czech: &str| {
         learn_slip(tools, talk, text, czech);
-        let _ = events.send(Event::Understood(format!("Nakresli obrázek: {czech}")));
+        let full = say!("Nakresli obrázek: {czech}", "Draw a picture: {czech}");
+        let _ = events.send(Event::Understood(full));
     };
     let (order, before) = match (change, last.picture) {
         (Change::Edit(order), Some(before)) if crate::drawing::can_edit(&settings) => {
@@ -888,7 +938,11 @@ pub(super) async fn on_drawn(
     };
     understood(&order.czech);
     let progress = Progress::default();
-    let label = format!("Upravuji obrázek: {}", order.czech);
+    let label = say!(
+        "Upravuji obrázek: {}",
+        "Editing the picture: {}",
+        order.czech
+    );
     let _ = events.send(Event::Sentence(format!("{label}.")));
     let _ = events.send(Event::Drawing(label, progress.clone()));
     let say = |text: String| Some(vec![Event::Local(Local::Say(text))]);
@@ -903,9 +957,9 @@ pub(super) async fn on_drawn(
     );
     let picture = match edit.await {
         Ok(picture) => Arc::new(picture),
-        Err(e) => return say(format!("Upravit to nejde: {e:#}.")),
+        Err(e) => return say(say!("Upravit to nejde: {e:#}.", "I cannot edit it: {e:#}.")),
     };
-    let change = order.english.replace("Keep everything else the same.", "");
+    let change = order.english.replace("Keep everything else the same.", ""); // jen česky: příkaz pro model
     *tools.drawn.lock().unwrap() = Some(Drawn {
         prompt: Prompt {
             czech: order.czech.clone(),
@@ -916,12 +970,14 @@ pub(super) async fn on_drawn(
         picture: Some(Arc::clone(&picture)),
     });
     match show(tools, &order.czech, &picture, talk.shows_pictures, events).await {
-        Ok(()) if talk.shows_pictures => say(format!(
+        Ok(()) if talk.shows_pictures => say(say!(
             "Hotovo, tady je upravený obrázek „{}“.",
+            "Done, here is the edited picture “{}”.",
             order.czech
         )),
-        Ok(()) => say(format!(
+        Ok(()) => say(say!(
             "Hotovo, upravený obrázek „{}“ máte otevřený.",
+            "Done, the edited picture “{}” is open.",
             order.czech
         )),
         Err(e) => say(e),
@@ -958,7 +1014,7 @@ async fn by_claude_code(
         from: shown
             .map(|c| c.from.clone())
             .or(project)
-            .or_else(|| talk.private.then(|| "předchozí odpověď".into())),
+            .or_else(|| talk.private.then(|| "předchozí odpověď".into())), // jen česky: poznámka do záznamu
     })
 }
 
@@ -990,11 +1046,16 @@ async fn develop(
     let here = normalize(asked).iter().any(|w| w.starts_with("mistn"));
     let claude = crate::claude_code::ClaudeCode::is_on(&tools.db.store().get()) && !here;
     if !claude && !router.is_enabled() {
-        return Err("místní model je vypnutý");
+        return Err("místní model je vypnutý"); // jen česky: důvod předání Claudovi
     }
     let code = match material(tools, asked).await {
         Ok(code) => code,
-        Err(e) => return Ok(vec![Event::Local(Local::Say(format!("Nejde to: {e:#}.")))]),
+        Err(e) => {
+            return Ok(vec![Event::Local(Local::Say(say!(
+                "Nejde to: {e:#}.",
+                "That does not work: {e:#}."
+            )))]);
+        }
     };
     let mut missing = None;
     if claude {
@@ -1006,7 +1067,7 @@ async fn develop(
             }
         }
         if !router.is_enabled() {
-            return Err("Claude Code neodpověděl");
+            return Err("Claude Code neodpověděl"); // jen česky: důvod předání Claudovi
         }
     }
     // Promyšlená odpověď trvá půl minuty i déle.
@@ -1016,7 +1077,7 @@ async fn develop(
     };
     let text = code.as_ref().map(|c| format!("{}\n{}", c.from, c.text));
     let Some(answer) = router.develop(asked, text.as_deref(), talk, written).await else {
-        return Err("místní model na vývoj neodpověděl");
+        return Err("místní model na vývoj neodpověděl"); // jen česky: důvod předání Claudovi
     };
     let said = crate::dev::aloud(&answer);
     Ok(vec![Event::Developed {
@@ -1024,13 +1085,16 @@ async fn develop(
         said,
         // Ať je jasné, proč neodpověděl lepší model.
         text: match missing {
-            Some(why) => format!("{answer}\n\n*Odpověděl místní model. {why}.*"),
+            Some(why) => say!(
+                "{answer}\n\n*Odpověděl místní model. {why}.*",
+                "{answer}\n\n*The local model answered. {why}.*"
+            ),
             None => answer,
         },
         // Odpověď navazující na kód uživatele z něj vychází taky.
         from: code
             .map(|c| c.from)
-            .or_else(|| talk.private.then(|| "předchozí odpověď".into())),
+            .or_else(|| talk.private.then(|| "předchozí odpověď".into())), // jen česky: poznámka do záznamu
     }])
 }
 
@@ -1057,11 +1121,19 @@ pub(super) async fn on_picture(
     .await
     {
         Ok(Ok(found)) => found,
-        Ok(Err(e)) => return answer(format!("Nejde to: {e:#}."), "obrázek se nepodařilo získat"),
-        Err(_) => return Err("obrázek se nepodařilo získat"),
+        Ok(Err(e)) => {
+            return answer(
+                say!("Nejde to: {e:#}.", "That does not work: {e:#}."),
+                "obrázek se nepodařilo získat", // jen česky: poznámka do záznamu
+            );
+        }
+        Err(_) => return Err("obrázek se nepodařilo získat"), // jen česky: důvod předání Claudovi
     };
     // Obrázek už je pořízený, okno se mezitím může změnit.
-    let _ = events.send(Event::Long(Chore::Text, "Prohlížím si to".into()));
+    let _ = events.send(Event::Long(
+        Chore::Text,
+        crate::reply::Text("Prohlížím si to", "Looking at it"),
+    ));
     let question = sight::question(asked);
     let pictures: Vec<_> = picture.iter().map(sight::Picture::url).collect();
     // Okno svůj text řekne samo, sken ve schránce nebo v souboru ne.
@@ -1070,22 +1142,25 @@ pub(super) async fn on_picture(
         if let Some(text) = &read
             && scan::is_verbatim(asked)
         {
-            return read_out(text.clone(), "přečetla jsem text z obrázku");
+            return read_out(text.clone(), "přečetla jsem text z obrázku"); // jen česky: poznámka do záznamu
         }
         read.unwrap_or_default().chars().take(9000).collect()
     } else {
         page
     };
     match router.see(&pictures, &page, &question).await {
-        Some(said) => read_out(said, "řekla jsem, co je vidět na obrázku"),
+        Some(said) => read_out(said, "řekla jsem, co je vidět na obrázku"), // jen česky: poznámka do záznamu
         // Soubory z disku Claude nedostává, schránku po svolení ano.
         None if is_file => answer(
-            "Obrázek jsem našla, ale nepoznám, co na něm je. Když ho zkopírujete do schránky, \
-             můžu ho ukázat Claudovi."
-                .into(),
-            "obrázek jsem nepoznala",
+            say!(
+                "Obrázek jsem našla, ale nepoznám, co na něm je. Když ho zkopírujete do schránky, \
+                 můžu ho ukázat Claudovi.",
+                "I found the picture, but I cannot tell what is in it. If you copy it to the \
+                 clipboard, I can show it to Claude."
+            ),
+            "obrázek jsem nepoznala", // jen česky: poznámka do záznamu
         ),
-        None => Err("místní model to z obrázku nepoznal"),
+        None => Err("místní model to z obrázku nepoznal"), // jen česky: důvod předání Claudovi
     }
 }
 
@@ -1099,7 +1174,10 @@ pub(super) async fn on_doing(
     offer_screens: bool,
     events: &mpsc::UnboundedSender<Event>,
 ) -> anyhow::Result<()> {
-    const UNSEEN: &str = "Obrazovku teď popsat neumím.";
+    const UNSEEN: crate::reply::Text = crate::reply::Text(
+        "Obrazovku teď popsat neumím.",
+        "I cannot describe the screen now.",
+    );
     let device = Arc::clone(tools);
     // Zátěž se měří dvěma vzorky, na vlákně rozhovoru by zdržela.
     let now = crate::reply::spawn_blocking(move || {
@@ -1123,10 +1201,10 @@ pub(super) async fn on_doing(
             .and_then(Result::ok)
     };
     let content = seen.is_some();
-    let said = seen.unwrap_or_else(|| UNSEEN.into());
+    let said = seen.unwrap_or_else(|| UNSEEN.now().into());
     let _ = events.send(private(
         said,
-        "popsala jsem, co se děje na počítači",
+        "popsala jsem, co se děje na počítači", // jen česky: poznámka do záznamu
         content,
     ));
     if offer_screens && !hidden {
@@ -1135,7 +1213,7 @@ pub(super) async fn on_doing(
             halves: false,
         }];
         let offer = crate::tools::Offer {
-            question: "Mám poslat i snímky?".into(),
+            question: say!("Mám poslat i snímky?", "Should I send screenshots too?"),
             yes,
             unfinished: None,
         };
@@ -1156,7 +1234,7 @@ async fn on_monitors(
     let seen = monitors_said(router, tools, asked, which, false, events).await?;
     let content = seen.is_ok();
     let (said, note) = match seen {
-        Ok(said) => (said, "řekla jsem, co je vidět na obrazovkách"),
+        Ok(said) => (said, "řekla jsem, co je vidět na obrazovkách"), // jen česky: poznámka do záznamu
         Err(refused) => refused,
     };
     Ok(vec![private(said, note, content)])
@@ -1195,36 +1273,27 @@ async fn monitors_said(
     });
     let (views, more) = match taken.await {
         Ok(Ok(Ok(taken))) => taken,
-        Ok(Ok(Err(said))) => return Ok(Err((said, "takovou obrazovku nemáte"))),
+        Ok(Ok(Err(said))) => return Ok(Err((said, "takovou obrazovku nemáte"))), // jen česky: poznámka do záznamu
         Ok(Err(e)) => {
-            let said = format!("Nejde to: {e:#}.");
-            return Ok(Err((said, "obrázek se nepodařilo získat")));
+            let said = say!("Nejde to: {e:#}.", "That does not work: {e:#}.");
+            // jen česky: poznámka do záznamu
+            return Ok(Err((said, "obrázek se nepodařilo získat"))); // jen česky: poznámka do záznamu
         }
-        Err(_) => return Err("obrázek se nepodařilo získat"),
+        Err(_) => return Err("obrázek se nepodařilo získat"), // jen česky: důvod předání Claudovi
     };
-    let _ = events.send(Event::Long(Chore::Text, "Prohlížím si to".into()));
+    let _ = events.send(Event::Long(
+        Chore::Text,
+        crate::reply::Text("Prohlížím si to", "Looking at it"),
+    ));
     let question = sight::question(asked);
     let (mut said, mut asked_model, mut seen) = (Vec::new(), false, false);
     for (place, view) in views {
-        // „levá“ → „Na levé obrazovce“, „Levou obrazovku“; horní, dolní a prostřední se nemění.
-        let (on, this) = match place {
-            "" => ("Na obrazovce".into(), "Obrazovku".into()),
-            "levá" => ("Na levé obrazovce".into(), "Levou obrazovku".into()),
-            "pravá" => ("Na pravé obrazovce".into(), "Pravou obrazovku".into()),
-            other => {
-                let mut name = other.to_string();
-                let on = format!("Na {name} obrazovce");
-                if let Some(first) = name.chars().next() {
-                    name.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
-                }
-                (on, format!("{name} obrazovku"))
-            }
-        };
+        let on = on_screen(place);
         said.push(match view {
-            None => format!("{on} je jen plocha."),
+            None => say!("{on} je jen plocha.", "{on} there is only the desktop."),
             Some(Err(e)) => {
                 crate::problem!("snímek monitoru: {e:#}");
-                format!("{this} teď vyfotit nejde.")
+                screens::cannot_capture(place)
             }
             Some(Ok((pictures, page))) => {
                 asked_model = true;
@@ -1240,17 +1309,20 @@ async fn monitors_said(
                             _ => format!("{on}: {answer}"),
                         }
                     }
-                    None => format!("{on} nepoznám, co je."),
+                    None => say!("{on} nepoznám, co je.", "{on} I cannot tell what there is."),
                 }
             }
         });
     }
     // Nepoznal nic: jako u jednoho snímku rozhodne ten, kdo se ptal.
     if asked_model && !seen {
-        return Err("místní model to z obrázku nepoznal");
+        return Err("místní model to z obrázku nepoznal"); // jen česky: důvod předání Claudovi
     }
     if more {
-        said.push("Víc než čtyři obrazovky nepopisuji.".into());
+        said.push(say!(
+            "Víc než čtyři obrazovky nepopisuji.",
+            "I do not describe more than four screens."
+        ));
     }
     Ok(Ok(said.join("\n")))
 }
@@ -1275,11 +1347,12 @@ pub(super) async fn on_text(
             // Schránka zbývá, i když program nic o označení neprozradí.
             (None, Source::Here) => device.selected(false).unwrap_or(None),
             (None, Source::Selection) => device.selected(false)?,
-            (None, Source::Field) => Some(
-                device
-                    .selected(true)?
-                    .ok_or_else(|| anyhow::anyhow!("text v poli nevidím, zkuste ho označit"))?,
-            ),
+            (None, Source::Field) => Some(device.selected(true)?.ok_or_else(|| {
+                anyhow::anyhow!(say!(
+                    "text v poli nevidím, zkuste ho označit",
+                    "I do not see the text in the field, try selecting it"
+                ))
+            })?),
         };
         Ok(match found {
             Some(found) => (found.text.clone(), Some(found)),
@@ -1289,13 +1362,21 @@ pub(super) async fn on_text(
     let (text, place) = match read.await {
         Ok(Ok((text, _))) if text.trim().is_empty() => {
             return answer(
-                "Nic označeného nevidím a ve schránce žádný text není.".into(),
-                "nebyl žádný text",
+                say!(
+                    "Nic označeného nevidím a ve schránce žádný text není.",
+                    "I see nothing selected and there is no text on the clipboard."
+                ),
+                "nebyl žádný text", // jen česky: poznámka do záznamu
             );
         }
         Ok(Ok(read)) => read,
-        Ok(Err(e)) => return answer(format!("Nejde to: {e:#}."), "text se nepodařilo přečíst"),
-        Err(_) => return Err("text se nepodařilo přečíst"),
+        Ok(Err(e)) => {
+            return answer(
+                say!("Nejde to: {e:#}.", "That does not work: {e:#}."),
+                "text se nepodařilo přečíst", // jen česky: poznámka do záznamu
+            );
+        }
+        Err(_) => return Err("text se nepodařilo přečíst"), // jen česky: důvod předání Claudovi
     };
     // Claude čte jen schránku, a to po svolení.
     let hand_over = |why: &'static str| {
@@ -1308,14 +1389,17 @@ pub(super) async fn on_text(
     if job.outcome == Outcome::Read {
         let mut said: String = text.chars().take(job.limit()).collect();
         if length > job.limit() {
-            said += "… Dál už je to dlouhé.";
+            said += &say!("… Dál už je to dlouhé.", "… The rest is long.");
         }
-        return read_out(said, "přečetla jsem nahlas text");
+        return read_out(said, "přečetla jsem nahlas text"); // jen česky: poznámka do záznamu
     }
     if length > job.limit() {
-        return hand_over("text ve schránce je na místní model dlouhý");
+        return hand_over("text ve schránce je na místní model dlouhý"); // jen česky: důvod předání Claudovi
     }
-    let _ = events.send(Event::Long(Chore::Text, "Pracuji s textem".into()));
+    let _ = events.send(Event::Long(
+        Chore::Text,
+        crate::reply::Text("Pracuji s textem", "Working with the text"),
+    ));
     let translated = match crate::translating::target(order, &text) {
         Some(to) => router.translate(&text, to).await.unwrap_or_else(|e| {
             crate::problem!("překlad: {e:#}");
@@ -1328,10 +1412,10 @@ pub(super) async fn on_text(
         None => router.rework(order, &text).await,
     };
     let Some(done) = done else {
-        return hand_over("místní model text nezpracoval");
+        return hand_over("místní model text nezpracoval"); // jen česky: důvod předání Claudovi
     };
     if job.outcome == Outcome::Say {
-        return read_out(done, "řekla jsem, co je v textu");
+        return read_out(done, "řekla jsem, co je v textu"); // jen česky: poznámka do záznamu
     }
     let mut problem = None;
     if let Some(place) = place.filter(|p| p.editable) {
@@ -1341,8 +1425,11 @@ pub(super) async fn on_text(
         let (before, after) = (&place.text[..start], &place.text[start + kept.len()..]);
         if done == kept {
             return answer(
-                "Nic bych na tom neměnila.".into(),
-                "text jsem nechala, jak je",
+                say!(
+                    "Nic bych na tom neměnila.",
+                    "I would not change anything there."
+                ),
+                "text jsem nechala, jak je", // jen česky: poznámka do záznamu
             );
         }
         let new = format!("{before}{done}{after}");
@@ -1350,28 +1437,38 @@ pub(super) async fn on_text(
         match crate::reply::spawn_blocking(move || device.replace(&place, &new)).await {
             Ok(Ok(())) => {
                 return answer(
-                    "Přepsala jsem to. Zpátky to vrátíte klávesami Ctrl a Z.".into(),
-                    "přepsala jsem označený text",
+                    say!(
+                        "Přepsala jsem to. Zpátky to vrátíte klávesami Ctrl a Z.",
+                        "I rewrote it. Press Ctrl and Z to undo."
+                    ),
+                    "přepsala jsem označený text", // jen česky: poznámka do záznamu
                 );
             }
             Ok(Err(e)) => problem = Some(format!("{e:#}")),
-            Err(_) => return Err("text se nepodařilo přepsat"),
+            Err(_) => return Err("text se nepodařilo přepsat"), // jen česky: důvod předání Claudovi
         }
     }
     let (device, copy) = (Arc::clone(tools), done.clone());
     match crate::reply::spawn_blocking(move || device.copy(&copy)).await {
         Ok(Ok(())) => {}
-        _ => return Err("výsledek se nepodařilo dát do schránky"),
+        _ => return Err("výsledek se nepodařilo dát do schránky"), // jen česky: důvod předání Claudovi
     }
     let short = problem.is_none() && done.chars().count() <= 150;
     let said = match problem {
-        Some(problem) => {
-            format!("Do okna jsem to nevložila, protože {problem}. Výsledek máte ve schránce.")
-        }
-        None if short => format!("{done} Máte to ve schránce."),
-        None => "Hotovo, výsledek máte ve schránce.".into(),
+        Some(problem) => say!(
+            "Do okna jsem to nevložila, protože {problem}. Výsledek máte ve schránce.",
+            "I did not insert it into the window because {problem}. The result is on the clipboard."
+        ),
+        None if short => say!(
+            "{done} Máte to ve schránce.",
+            "{done} It is on the clipboard."
+        ),
+        None => say!(
+            "Hotovo, výsledek máte ve schránce.",
+            "Done, the result is on the clipboard."
+        ),
     };
-    Ok(vec![private(said, "upravila jsem text ve schránce", short)])
+    Ok(vec![private(said, "upravila jsem text ve schránce", short)]) // jen česky: poznámka do záznamu
 }
 
 /// Odpověď, ze které do záznamu a rozhovoru jde jen poznámka.
@@ -1407,10 +1504,15 @@ pub(super) async fn teach(
     let say = |text: String| Ok(vec![Event::Local(Local::Say(text))]);
     if let Some(name) = learned::meaning(rest) {
         return match tools.find_app(&name) {
-            Ok(app) if tools.learned.nickname(&phrase, &app.name).is_ok() => {
-                say(format!("Dobře, „{phrase}“ je {}.", app.name))
-            }
-            _ => say(format!("Aplikaci „{name}“ v nabídce Start nevidím.")),
+            Ok(app) if tools.learned.nickname(&phrase, &app.name).is_ok() => say(say!(
+                "Dobře, „{phrase}“ je {}.",
+                "Okay, “{phrase}” is {}.",
+                app.name
+            )),
+            _ => say(say!(
+                "Aplikaci „{name}“ v nabídce Start nevidím.",
+                "I do not see the app “{name}” in the Start menu."
+            )),
         };
     }
     let mut actions = Vec::new();
@@ -1424,7 +1526,12 @@ pub(super) async fn teach(
         };
         match local {
             Some(Local::Do(action)) if action.is_repeatable() => actions.push(action),
-            _ => return say(format!("Krok „{order}“ do povelu dát neumím.")),
+            _ => {
+                return say(say!(
+                    "Krok „{order}“ do povelu dát neumím.",
+                    "I cannot put the step “{order}” into the command."
+                ));
+            }
         }
     }
     Ok(vec![Event::Local(Local::Teach { phrase, actions })])
@@ -1467,6 +1574,18 @@ async fn meant(router: &Router, tools: &Tools, mut local: Local) -> Option<Local
     tools.note_guess(name, &app);
     *name = app;
     Some(local)
+}
+
+/// „Na levé obrazovce“ z české strany od [`sight::places`].
+fn on_screen(place: &str) -> String {
+    match place {
+        "" => say!("Na obrazovce", "On the screen"),
+        "levá" => say!("Na levé obrazovce", "On the left screen"), // jen česky: jméno strany
+        "pravá" => say!("Na pravé obrazovce", "On the right screen"), // jen česky: jméno strany
+        "horní" => say!("Na horní obrazovce", "On the top screen"), // jen česky: jméno strany
+        "dolní" => say!("Na dolní obrazovce", "On the bottom screen"), // jen česky: jméno strany
+        _ => say!("Na prostřední obrazovce", "On the middle screen"),
+    }
 }
 
 #[cfg(test)]

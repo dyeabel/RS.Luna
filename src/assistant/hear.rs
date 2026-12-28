@@ -9,6 +9,7 @@ use crate::{
 };
 
 /// Co se z odpovědi s kódem uživatele dozví běžný model.
+// jen česky: poznámka pro modely
 const PRIVATE_ANSWER: &str = "(radila jsem s kódem)";
 
 impl Assistant {
@@ -30,22 +31,33 @@ impl Assistant {
         if !dialog && !(asked && self.agrees(text)) {
             return false;
         }
-        self.tools.db.record("uživatel", text);
+        self.tools.db.record("uživatel", text); // jen česky: druh záznamu
         if let Some((_, until)) = &mut self.game_question {
             *until = Instant::now() + Reply::CONFIRM_WINDOW;
         }
         let key = crate::keys::key_name(&self.store.get().klavesa).to_string();
         self.speak(&match whose {
-            Whose::Other => format!(
+            Whose::Other => say!(
                 "Tohle smíte povolit jen vy a hlas mi nesedí. \
-                 Jestli jste to vy, podržte {key} a řekněte to znovu."
+                 Jestli jste to vy, podržte {key} a řekněte to znovu.",
+                "Only you can allow this and the voice does not match. \
+                 If it is you, hold {key} and say it again."
             ),
-            _ if !dialog => "Z krátkého slova vás po hlase nepoznám. \
-                           Řekněte prosím: Souhlasím, Luno, udělej to."
-                .to_string(),
-            _ => "Z krátkého slova vás po hlase nepoznám. Řekněte to prosím celou větou.".into(),
+            _ if !dialog => say!(
+                "Z krátkého slova vás po hlase nepoznám. \
+                 Řekněte prosím: Souhlasím, Luno, udělej to.",
+                "I cannot recognize your voice from a short word. \
+                 Please say: I agree, Luna, do it."
+            ),
+            _ => say!(
+                "Z krátkého slova vás po hlase nepoznám. Řekněte to prosím celou větou.",
+                "I cannot recognize your voice from a short word. Please say it as a whole sentence."
+            ),
         });
-        self.hud.set(State::Confirm, "nepoznala jsem váš hlas");
+        self.hud.set(
+            State::Confirm,
+            &say!("nepoznala jsem váš hlas", "I did not recognize your voice"),
+        );
         true
     }
 
@@ -64,7 +76,7 @@ impl Assistant {
         self.tools.next_sentence();
         // „Pošli to podrobněji“ po jiné větě už snímky nemyslí.
         let shared = self.shared_screens.take();
-        self.tools.db.record("uživatel", text);
+        self.tools.db.record("uživatel", text); // jen česky: druh záznamu
         // Souhlas musí zaznít doopravdy, naučený přeslech z něj ani do něj nic neudělá.
         let chosen = self.chosen(text);
         // Odpověď na výběr dokončuje předchozí větu, její odhady ještě platí.
@@ -85,7 +97,7 @@ impl Assistant {
         let expected = self.expects_until.take();
         // Cokoli řečeného během odpočtu vypnutí zastaví.
         if self.tools.cancel_power() {
-            return self.finish("Vypínání je zrušené.");
+            return self.finish(&say!("Vypínání je zrušené.", "Shutting down is cancelled."));
         }
         if let Some(said) = number {
             self.start_anew(spoken, started).await;
@@ -144,8 +156,14 @@ impl Assistant {
             let yes = is_consent(text) || is_repeated(text, &self.pending);
             if yes && self.firm && !is_firm_consent(text) {
                 self.waiting = Some(answer);
-                self.speak("Na tohle potřebuji slovo souhlasím.");
-                self.hud.set(State::Confirm, "řekněte „souhlasím“");
+                self.speak(&say!(
+                    "Na tohle potřebuji slovo souhlasím.",
+                    "For this one, please say I agree."
+                ));
+                self.hud.set(
+                    State::Confirm,
+                    &say!("řekněte „souhlasím“", "say “I agree”"),
+                );
                 return;
             }
             // „Zruš povolení“ není odpověď. Otázka propadne a věta se splní níž.
@@ -158,21 +176,27 @@ impl Assistant {
                     true => reply::within(Lang::Cs, || self.tools.grants.allow(&about, lasting)),
                     false => Vec::new(),
                 };
+                // Výčet povoleného je česky pro záznam, anglická věta ho proto neopakuje.
+                let list = allowed.join("; ");
                 self.hud.set(
                     State::Working,
                     &match yes {
-                        true if lasting && allowed.is_empty() => {
-                            "Provádím, na tohle se ale zeptám pokaždé".into()
-                        }
-                        true if lasting => format!("Provádím a neptám se: {}", allowed.join("; ")),
-                        true => "Provádím".to_string(),
-                        false => "Dobře, nechám to být".into(),
+                        true if lasting && allowed.is_empty() => say!(
+                            "Provádím, na tohle se ale zeptám pokaždé",
+                            "Doing it, but I will ask about this every time"
+                        ),
+                        true if lasting => say!(
+                            "Provádím a neptám se: {list}",
+                            "Doing it, and I will not ask again"
+                        ),
+                        true => say!("Provádím", "Doing it"),
+                        false => say!("Dobře, nechám to být", "Okay, I will leave it"),
                     },
                 );
                 for what in &allowed {
                     self.tools
                         .db
-                        .record("souhlas", &format!("smím i příště: {what}"));
+                        .record("souhlas", &format!("smím i příště: {what}")); // jen česky: záznam
                 }
                 self.agreed = (yes && !lasting).then(|| (about, Instant::now()));
                 let what = if yes { "povoleno" } else { "nepovoleno" };
@@ -190,8 +214,15 @@ impl Assistant {
         {
             let allowed = self.tools.grants.allow(&about, true);
             return self.finish(&match allowed.is_empty() {
-                true => "Na tohle se zeptám pokaždé.".to_string(),
-                false => format!("Dobře, nebudu se ptát, když budu: {}.", allowed.join("; ")),
+                true => say!(
+                    "Na tohle se zeptám pokaždé.",
+                    "I will ask about this every time."
+                ),
+                false => say!(
+                    "Dobře, nebudu se ptát, když budu: {}.",
+                    "Okay, I will not ask when I: {}.",
+                    allowed.join("; ")
+                ),
             });
         }
         // Za čekající otázkou: „souhlasím“ patří jí.
@@ -280,7 +311,7 @@ impl Assistant {
         match game {
             Ok(Some(reply)) => return self.play(reply),
             Ok(None) => {}
-            Err(_) => return self.fail("vnitřní chyba"),
+            Err(_) => return self.fail(INTERNAL.now()),
         }
 
         let reply_to_claude = self
@@ -295,7 +326,9 @@ impl Assistant {
                     self.doubt(&question);
                     (question, true)
                 }
-                None => return self.finish("Na co se ho mám zeptat?"),
+                None => {
+                    return self.finish(&say!("Na co se ho mám zeptat?", "What should I ask him?"));
+                }
             },
             (Some(_), _) => (text.to_string(), false),
             (None, Some(question)) => (question, true),
@@ -355,12 +388,12 @@ impl Assistant {
                     let _ = events.send(done);
                     return Ok(());
                 }
-                "přál jste si to"
+                "přál jste si to" // jen česky: důvod předání Claudovi
             } else if reply_to_claude && !lesson && !guard::is_command(&text) {
-                "odpověď na jeho otázku"
+                "odpověď na jeho otázku" // jen česky: důvod předání Claudovi
             } else {
                 let outcome = if planned {
-                    Err("úkol na více kroků")
+                    Err("úkol na více kroků") // jen česky: důvod předání Claudovi
                 } else if recall {
                     let meant = decide::recollected(&router, &tools, &text, &events).await;
                     let (tools, question) = (Arc::clone(&tools), text.clone());
@@ -377,9 +410,9 @@ impl Assistant {
                         Err(e) => crate::problem!("{e}"),
                     }
                     // Místní model by si minulost vymyslel.
-                    Err("potřebuje projít záznam")
+                    Err("potřebuje projít záznam") // jen česky: důvod předání Claudovi
                 } else if diagram {
-                    Err("diagram popíše Claude")
+                    Err("diagram popíše Claude") // jen česky: důvod předání Claudovi
                 } else if let Some(done) =
                     decide::on_drawn(&router, &tools, &text, &talk, &events).await
                 {
@@ -415,7 +448,7 @@ impl Assistant {
                 match outcome {
                     // Na Claudovu otázku smí místně jen jasný povel, ne odpověď.
                     Ok(done) if reply_to_claude && !matches!(done[..], [Event::Local(_), ..]) => {
-                        "odpověď na jeho otázku"
+                        "odpověď na jeho otázku" // jen česky: důvod předání Claudovi
                     }
                     Ok(done) => {
                         for event in done {
@@ -430,8 +463,16 @@ impl Assistant {
             tools.db.record(db::HANDOFF, &format!("{why}: {text}"));
             let refusal = match brain {
                 Some(_) if over_limit => Event::Refused {
-                    shown: "měsíční limit útraty je vyčerpaný",
-                    spoken: "Měsíční limit na Claude je vyčerpaný. Místní povely fungují dál.",
+                    shown: crate::reply::Text(
+                        "měsíční limit útraty je vyčerpaný",
+                        "the monthly spending limit is used up",
+                    )
+                    .now(),
+                    spoken: crate::reply::Text(
+                        "Měsíční limit na Claude je vyčerpaný. Místní povely fungují dál.",
+                        "The monthly limit for Claude is used up. Local commands still work.",
+                    )
+                    .now(),
                 },
                 Some(brain) => {
                     let _ = events.send(Event::AskingClaude(why));
@@ -441,12 +482,20 @@ impl Assistant {
                     brain.earlier = untold_earlier;
                     brain.meant = meant;
                     // O diagramu může rozhodnout až doplněná věta.
-                    brain.diagram = diagram || why == "diagram popíše Claude";
+                    brain.diagram = diagram || why == "diagram popíše Claude"; // jen česky: důvod předání Claudovi
                     return brain.ask(&text, &events).await;
                 }
                 None => Event::Refused {
-                    shown: "na tohle potřebuji Claude",
-                    spoken: "Na to potřebuji připojení ke Claudovi.",
+                    shown: crate::reply::Text(
+                        "na tohle potřebuji Claude",
+                        "I need Claude for this",
+                    )
+                    .now(),
+                    spoken: crate::reply::Text(
+                        "Na to potřebuji připojení ke Claudovi.",
+                        "I need a connection to Claude for that.",
+                    )
+                    .now(),
                 },
             };
             let _ = events.send(refusal);
@@ -493,7 +542,7 @@ impl Assistant {
         });
         if let Some(n) = missing {
             self.expects_until = expected;
-            return self.finish(&format!("Číslo {n} tu není."));
+            return self.finish(&say!("Číslo {n} tu není.", "There is no number {n} here."));
         }
         // Před kliknutím i před otázkou, okno má být vidět celé.
         self.tools.hide_numbers();
@@ -507,6 +556,7 @@ impl Assistant {
         self.asked.clear();
         self.by_claude = false;
         self.by_claude_code = false;
+        self.pictured = false;
         self.router.forget_use();
         if let Some(speaker) = &self.speaker {
             speaker.stop();
@@ -520,6 +570,7 @@ impl Assistant {
         let pair = last.map(|e| (e.question.clone(), e.answer.clone()));
         Talk {
             history: pair.into_iter().collect(),
+            pictured: last.is_some_and(|e| e.pictured),
             ..Talk::default()
         }
     }
@@ -537,6 +588,7 @@ impl Assistant {
                     (e.question.clone(), answer.into())
                 })
                 .collect(),
+            pictured: self.history.last().is_some_and(|e| e.pictured),
             earlier: self.earlier.text(),
             coding: coding
                 .iter()
@@ -618,14 +670,27 @@ impl Assistant {
             }
             Reply::AlreadySet(text) => self.finish(&text),
             Reply::Confirm(name) => {
-                self.ask(&format!("{name}, opravdu?"), None, false, false);
+                self.ask(
+                    &say!("{name}, opravdu?", "{name}, really?"),
+                    None,
+                    false,
+                    false,
+                );
                 self.hud.set(State::Confirm, &name);
                 self.game_question = Some((name, Instant::now() + Reply::CONFIRM_WINDOW));
             }
-            Reply::Cancelled => self.finish("Dobře, nechám to být."),
+            Reply::Cancelled => {
+                self.finish(&say!("Dobře, nechám to být.", "Okay, I will leave it."));
+            }
             Reply::Unsure(options) => {
-                self.fail(&format!("Nevím jistě: {options}?"));
-                self.speak(&format!("Nevím jistě. {options}?"));
+                self.fail(&say!(
+                    "Nevím jistě: {options}?",
+                    "I am not sure: {options}?"
+                ));
+                self.speak(&say!(
+                    "Nevím jistě. {options}?",
+                    "I am not sure. {options}?"
+                ));
             }
             Reply::Failed(problem) => {
                 self.fail(&problem);
@@ -636,7 +701,7 @@ impl Assistant {
 
     /// Vyřídí větu na tomto počítači.
     pub(super) async fn perform(&mut self, local: Local) {
-        self.hud.source("místně");
+        self.hud.source(LOCALLY.now());
         match local {
             Local::Silence if self.is_dictating() => self.end_dictation(),
             Local::Silence => self.hud.set(State::Idle, ""),
@@ -667,7 +732,7 @@ impl Assistant {
                 }
                 match done {
                     Ok(said) => self.finish(&said),
-                    Err(e) => self.finish(&format!("Nejde to: {e:#}.")),
+                    Err(e) => self.finish(&say!("Nejde to: {e:#}.", "That does not work: {e:#}.")),
                 }
             }
             Local::LookBack => self.look_back_now(),
@@ -693,7 +758,7 @@ impl Assistant {
             Local::Say(answer) => self.finish(&answer),
             Local::Events { said, items } => {
                 self.tools.note_listed(crate::wording::Kind::Event, &items);
-                let note = "(přečetla jsem kalendář)".to_string();
+                let note = "(přečetla jsem kalendář)".to_string(); // jen česky: poznámka do záznamu
                 self.tools.db.record("Luna", &note);
                 self.announce_as(&said, note);
             }
@@ -734,9 +799,15 @@ impl Assistant {
                     Ok(true) => {
                         self.tools.undo.begin();
                         self.tools.undo.push(Step::Command(phrase));
-                        format!("Dobře, povel {named} si pamatuji.")
+                        say!(
+                            "Dobře, povel {named} si pamatuji.",
+                            "Okay, I will remember the command {named}."
+                        )
                     }
-                    Ok(false) => format!("{named} jako povel použít nejde."),
+                    Ok(false) => say!(
+                        "{named} jako povel použít nejde.",
+                        "{named} cannot be used as a command."
+                    ),
                     Err(e) => return self.fail(&format!("{e:#}")),
                 };
                 self.finish(&said);
@@ -790,8 +861,9 @@ impl Assistant {
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
         self.said.clear();
-        self.hud.set(State::Working, "Týdenní souhrn");
-        self.chore = Some(Work::new(Chore::Week, "Týdenní souhrn"));
+        let label = say!("Týdenní souhrn", "Weekly summary");
+        self.hud.set(State::Working, &label);
+        self.chore = Some(Work::new(Chore::Week, &label));
         let (tools, router) = (Arc::clone(&self.tools), self.router.clone());
         let (spending, store) = (self.spending.clone(), self.store.clone());
         self.turn = Some(crate::reply::spawn(async move {
@@ -804,14 +876,17 @@ impl Assistant {
                 }))
             });
             let said = match counted.await?? {
-                None => "Za poslední týden v záznamu nic nemám.".into(),
+                None => say!(
+                    "Za poslední týden v záznamu nic nemám.",
+                    "I have nothing on record for the past week."
+                ),
                 Some(week) => match router.themes(&week.sentences).await {
                     Some(themes) => format!("{} {themes}", week.said),
                     None => week.said,
                 },
             };
             // O čem se mluvilo, se s další otázkou ke Claudovi dostat nemá.
-            let note = "(řekla jsem týdenní souhrn)".into();
+            let note = "(řekla jsem týdenní souhrn)".into(); // jen česky: poznámka do záznamu
             let _ = events.send(Event::Local(Local::Private {
                 said,
                 note,
@@ -826,7 +901,10 @@ impl Assistant {
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
         self.said.clear();
-        self.hud.set(State::Working, "Dívám se, co se děje");
+        self.hud.set(
+            State::Working,
+            &say!("Dívám se, co se děje", "Looking at what is going on"),
+        );
         let luna = self.own_work();
         let (tools, router) = (Arc::clone(&self.tools), self.router.clone());
         let asked = self.asked.clone();
@@ -904,8 +982,20 @@ impl Assistant {
         let tools = Arc::clone(&self.tools);
         let no_numbers = match self.phone.is_some() {
             _ if !actions.contains(&Action::ShowNumbers) => None,
-            true => Some("Čísla ukážu jen u počítače."),
-            false => self.games.playing().map(|_| "Ve hře čísla neukazuji."),
+            true => Some(
+                crate::reply::Text(
+                    "Čísla ukážu jen u počítače.",
+                    "I only show numbers at the computer.",
+                )
+                .now(),
+            ),
+            false => self.games.playing().map(|_| {
+                crate::reply::Text(
+                    "Ve hře čísla neukazuji.",
+                    "I do not show numbers in a game.",
+                )
+                .now()
+            }),
         };
         self.turn = Some(crate::reply::spawn(async move {
             let judge = Arc::clone(&tools);
@@ -1032,7 +1122,7 @@ impl Assistant {
         }
         let db = &self.tools.db;
         match &from {
-            Some(from) => db.record("Luna", &format!("(radila jsem s kódem: {from})")),
+            Some(from) => db.record("Luna", &format!("(radila jsem s kódem: {from})")), // jen česky: poznámka do záznamu
             None => db.record_shown(Now::local().stamp(), "Luna", text, Some(text)),
         }
         self.hud.set(State::Done, said);
@@ -1045,23 +1135,21 @@ impl Assistant {
     /// Rozhovor předá do aplikace Claude rozepsaný, odešle ho uživatel sám.
     fn hand_to_claude(&mut self, text: Option<String>) {
         let last = self.history.last();
-        let text = text.or_else(|| {
-            last.map(|e| {
-                format!(
-                    "Navazuji na rozhovor s asistentkou Lunou.\n\nPtal jsem se: {}\n\n\
-                     Odpověď: {}\n\n",
-                    e.question, e.answer
-                )
-            })
-        });
+        let text = text.or_else(|| last.map(|e| prompt_about(&e.question, &e.answer)));
         let Some(text) = text else {
-            return self.finish("Zatím nemám co předat.");
+            return self.finish(&say!(
+                "Zatím nemám co předat.",
+                "I have nothing to hand over yet."
+            ));
         };
         match crate::desktop::open(&self.tools, &text) {
             Ok(said) => self.finish(&said),
             Err(e) => {
                 self.fail(&format!("{e:#}"));
-                self.speak("Claude Desktop se nepodařilo otevřít.");
+                self.speak(&say!(
+                    "Claude Desktop se nepodařilo otevřít.",
+                    "I could not open Claude Desktop."
+                ));
             }
         }
     }
@@ -1069,19 +1157,23 @@ impl Assistant {
     /// Dá práci Claude Code do jeho okna. Otevření nic nemění, úpravy schvaluje uživatel tam.
     fn in_claude_code(&mut self, work: &crate::claude_code::Work) {
         let task = match self.history.last() {
-            Some(last) if work.on_last => format!(
-                "Navazuji na rozhovor s asistentkou Lunou.\n\nPtal jsem se: {}\n\nOdpověď: {}\n\n\
-                 Proveď to v tomto projektu.",
-                last.question, last.answer
-            ),
-            None if work.on_last => return self.finish("Zatím nemám co předat."),
+            Some(last) if work.on_last => prompt_about(&last.question, &last.answer) + DO_IT_HERE,
+            None if work.on_last => {
+                return self.finish(&say!(
+                    "Zatím nemám co předat.",
+                    "I have nothing to hand over yet."
+                ));
+            }
             _ => work.task.clone(),
         };
         match self.tools.claude_code.open(&self.tools, work, &task) {
             Ok(said) => self.finish(&said),
             Err(e) => {
                 self.fail(&format!("{e:#}"));
-                self.speak(&format!("Claude Code se nepodařilo otevřít: {e:#}."));
+                self.speak(&say!(
+                    "Claude Code se nepodařilo otevřít: {e:#}.",
+                    "I could not open Claude Code: {e:#}."
+                ));
             }
         }
     }
@@ -1094,7 +1186,7 @@ impl Assistant {
         match done.problem {
             // Obsah okna uživatel Claudovi ukázat nedovolil.
             None if done.private => {
-                let note = "(pracovala jsem v okně uživatele)".into();
+                let note = "(pracovala jsem v okně uživatele)".into(); // jen česky: poznámka do záznamu
                 self.announce_read(&done.said, note, done.content);
             }
             None => {
@@ -1108,7 +1200,11 @@ impl Assistant {
                 self.fail(&problem);
                 match done.told {
                     Some(told) => self.say(&told),
-                    None => self.speak(&format!("{} To se bohužel nepovedlo.", done.said)),
+                    None => self.speak(&say!(
+                        "{} To se bohužel nepovedlo.",
+                        "{} Unfortunately that did not work.",
+                        done.said
+                    )),
                 }
             }
         }
@@ -1151,7 +1247,10 @@ impl Windows {
     fn await_for(&self, action: &Action, tools: &Tools, stopped: &AtomicBool) -> Result<()> {
         let in_front = action.is_on_screen() || matches!(action, Action::Window { app: None, .. });
         if let Some(app) = self.question.as_ref().filter(|_| in_front) {
-            anyhow::bail!("vepředu je otázka aplikace {app}");
+            anyhow::bail!(say!(
+                "vepředu je otázka aplikace {app}",
+                "a question from {app} is in front"
+            ));
         }
         let name = match action {
             Action::Window { app: Some(app), .. } => {
@@ -1208,16 +1307,37 @@ impl Windows {
 
 /// Věta o chybě v povelu s pořadím `at` od nuly. `None`, když stačí obecná.
 fn told(said: &str, at: usize, count: usize, problem: &anyhow::Error) -> Option<String> {
-    const ORDER: [&str; 5] = ["První", "Druhý", "Třetí", "Čtvrtý", "Pátý"];
+    const ORDER: [crate::reply::Text; 5] = [
+        crate::reply::Text("První", "first"),
+        crate::reply::Text("Druhý", "second"),
+        crate::reply::Text("Třetí", "third"),
+        crate::reply::Text("Čtvrtý", "fourth"),
+        crate::reply::Text("Pátý", "fifth"),
+    ];
     if count == 1 {
         return problem.downcast_ref::<Told>().map(|t| t.0.clone());
     }
     let why = format!("{problem:#}");
     let why = why.trim_end_matches('.');
     let rest = match at + 1 < count {
-        true => " Další jsem už neudělala.",
+        true => crate::reply::Text(" Další jsem už neudělala.", " I did not do the rest.").now(),
         false => "",
     };
-    let told = format!("{said} {} povel se nepovedl: {why}.{rest}", ORDER.get(at)?);
+    let order = ORDER.get(at)?.now();
+    let told = say!(
+        "{said} {order} povel se nepovedl: {why}.{rest}",
+        "{said} The {order} command failed: {why}.{rest}"
+    );
     Some(told.trim_start().into())
+}
+
+// jen česky: zadání pro Claude Desktop a Claude Code
+const DO_IT_HERE: &str = "Proveď to v tomto projektu.";
+
+// jen česky: zadání pro Claude Desktop a Claude Code
+fn prompt_about(question: &str, answer: &str) -> String {
+    format!(
+        "Navazuji na rozhovor s asistentkou Lunou.\n\nPtal jsem se: {question}\n\n\
+         Odpověď: {answer}\n\n"
+    )
 }

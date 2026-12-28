@@ -15,6 +15,13 @@ const RECENT: Duration = Duration::from_secs(40);
 /// Jak dlouho Claude přemýšlí, než je z toho práce, kterou další věta nezahodí.
 const LONG_THOUGHT: Duration = Duration::from_secs(8);
 
+fn plural_of(count: u64, cs: [&'static str; 3], en: [&'static str; 2]) -> &'static str {
+    match crate::reply::current() {
+        crate::reply::Lang::Cs => plural(count, cs[0], cs[1], cs[2]),
+        crate::reply::Lang::En => en[usize::from(count != 1)],
+    }
+}
+
 pub(super) fn plural(
     count: u64,
     one: &'static str,
@@ -49,18 +56,20 @@ pub enum Chore {
 impl Chore {
     /// „Já právě kreslím obrázek.“
     fn doing(self) -> &'static str {
+        use crate::reply::Text;
         match self {
-            Self::Drawing => "kreslím obrázek",
-            Self::Documents => "hledám v dokumentech",
-            Self::Text => "pracuji s textem",
-            Self::Mail => "dívám se do pošty",
-            Self::Code => "řeším programování",
-            Self::Week => "chystám týdenní souhrn",
-            Self::Claude => "přemýšlím s Claudem",
-            Self::Phone => "čekám na telefon",
-            Self::Plan => "dělám na úkolu",
-            Self::Form => "čekám na formulář",
+            Self::Drawing => Text("kreslím obrázek", "drawing a picture"),
+            Self::Documents => Text("hledám v dokumentech", "searching the documents"),
+            Self::Text => Text("pracuji s textem", "working with a text"),
+            Self::Mail => Text("dívám se do pošty", "looking into your mail"),
+            Self::Code => Text("řeším programování", "working on programming"),
+            Self::Week => Text("chystám týdenní souhrn", "preparing the weekly summary"),
+            Self::Claude => Text("přemýšlím s Claudem", "thinking with Claude"),
+            Self::Phone => Text("čekám na telefon", "waiting for the phone"),
+            Self::Plan => Text("dělám na úkolu", "working on a task"),
+            Self::Form => Text("čekám na formulář", "waiting for a form"),
         }
+        .now()
     }
 
     /// Začátky slov, kterými se o práci mluví.
@@ -94,6 +103,10 @@ pub(super) struct Work {
 }
 
 impl Work {
+    pub fn is_drawing(&self) -> bool {
+        self.chore == Chore::Drawing
+    }
+
     pub fn new(chore: Chore, label: &str) -> Self {
         static LAST: AtomicU64 = AtomicU64::new(0);
         Self {
@@ -109,10 +122,26 @@ impl Work {
     fn told(&self) -> String {
         let long = match self.since.elapsed().as_secs() {
             0..3 => String::new(),
-            s @ 3..90 => format!("trvá to {s} {}", plural(s, "vteřinu", "vteřiny", "vteřin")),
+            s @ 3..90 => say!(
+                "trvá to {s} {}",
+                "it has taken {s} {}",
+                plural_of(
+                    s,
+                    ["vteřinu", "vteřiny", "vteřin"], // jen česky: tvary k české větě
+                    ["second", "seconds"],
+                )
+            ),
             s => {
                 let m = (s + 30) / 60;
-                format!("trvá to {m} {}", plural(m, "minutu", "minuty", "minut"))
+                say!(
+                    "trvá to {m} {}",
+                    "it has taken {m} {}",
+                    plural_of(
+                        m,
+                        ["minutu", "minuty", "minut"], // jen česky: tvary k české větě
+                        ["minute", "minutes"],
+                    )
+                )
             }
         };
         let mut rest = [self.progress.get(), long];
@@ -151,7 +180,14 @@ impl Aside {
 
     /// Co o práci zatím stojí v rozhovoru.
     fn note(&self) -> String {
-        format!("{} (ještě na tom pracuji)", self.work.label)
+        // Poznámka se hledá v historii, proto je vždy v řeči své práce.
+        crate::reply::within(self.lang, || {
+            say!(
+                "{} (ještě na tom pracuji)",
+                "{} (I am still working on it)",
+                self.work.label
+            )
+        })
     }
 }
 
@@ -288,7 +324,9 @@ impl Assistant {
         for aside in &mut self.asides {
             if aside.work.chore == Chore::Form {
                 let waiting = aside.note();
-                aside.work = Work::new(Chore::Claude, "Ptám se Clauda");
+                aside.work = crate::reply::within(aside.lang, || {
+                    Work::new(Chore::Claude, &say!("Ptám se Clauda", "Asking Claude"))
+                });
                 // Záznam zůstane: bez něj by první otázka vypadala, že rozhovor ještě není,
                 // a přesun do telefonu by odloženou práci zahodil.
                 let note = aside.note();
@@ -322,6 +360,8 @@ impl Assistant {
         };
         // Další věta na práci může navazovat, i když ještě není hotová.
         self.asked.clone_from(&aside.asked);
+        // Poznámka o rozdělaném obrázku o něm mluví stejně jako hotový.
+        self.pictured = aside.work.is_drawing();
         self.remember(aside.note(), false);
         self.asides.push(aside);
     }
@@ -334,7 +374,7 @@ impl Assistant {
         let quiet = self.by_claude && self.said.is_empty() && !self.acted;
         (long && quiet && self.turn.is_some() && self.answers.is_empty()).then(|| Work {
             since: self.claude_since.unwrap_or_else(Instant::now),
-            ..Work::new(Chore::Claude, "Ptám se Clauda")
+            ..Work::new(Chore::Claude, &say!("Ptám se Clauda", "Asking Claude"))
         })
     }
 
@@ -499,11 +539,16 @@ impl Assistant {
         }
         match self.tools.timers.all().len() {
             0 => {}
-            1 => all.push("hlídám časovač".into()),
-            _ => all.push("hlídám časovače".into()),
+            1 => all.push(say!("hlídám časovač", "watching a timer")),
+            _ => all.push(say!("hlídám časovače", "watching timers")),
         }
-        let running =
-            (!all.is_empty()).then(|| format!("Já právě {}.", crate::doing::listed(&all)));
+        let running = (!all.is_empty()).then(|| {
+            say!(
+                "Já právě {}.",
+                "Right now I am {}.",
+                crate::doing::listed(&all)
+            )
+        });
         let said: Vec<String> = running.into_iter().chain(paused).collect();
         (!said.is_empty()).then(|| said.join(" "))
     }
@@ -512,8 +557,12 @@ impl Assistant {
     fn told_paused(&self, work: &Work) -> Option<String> {
         let paused = self.errand.as_ref().filter(|e| !e.is_running())?;
         let label = &work.label;
-        (paused.work.id == work.id)
-            .then(|| format!("{label}. Je pozastavený, řekněte „pokračuj“, nebo „ukonči úkol“."))
+        (paused.work.id == work.id).then(|| {
+            say!(
+                "{label}. Je pozastavený, řekněte „pokračuj“, nebo „ukonči úkol“.",
+                "{label}. It is paused, say “continue” or “end the task”."
+            )
+        })
     }
 
     fn told_work(&self, work: &Work) -> String {
@@ -528,13 +577,24 @@ impl Assistant {
         };
         let said = match works[..] {
             [] if !sure => return false,
-            [] => "Teď na ničem nepracuji.".into(),
+            [] => say!(
+                "Teď na ničem nepracuji.",
+                "I am not working on anything now."
+            ),
             [work] => self.told_work(work),
             _ => {
                 let all: Vec<String> = works.iter().map(|w| self.told_work(w)).collect();
                 let count = works.len() as u64;
-                let what = plural(count, "věci", "věcech", "věcech");
-                format!("Dělám na {count} {what}. {}", all.join(" "))
+                let what = plural_of(
+                    count,
+                    ["věci", "věcech", "věcech"], // jen česky: tvary k české větě
+                    ["thing", "things"],
+                );
+                say!(
+                    "Dělám na {count} {what}. {}",
+                    "I am working on {count} {what}. {}",
+                    all.join(" ")
+                )
             }
         };
         self.asked = text.into();
@@ -560,7 +620,7 @@ impl Assistant {
             self.history.retain(|e| e.answer != note);
         }
         self.asked = text.into();
-        self.finish("Dobře, zrušila jsem to.");
+        self.finish(&say!("Dobře, zrušila jsem to.", "Okay, I cancelled it."));
         true
     }
 

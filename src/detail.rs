@@ -444,7 +444,11 @@ mod tests {
         for (text, span, want) in [
             ("Faktura č. 2026 0417", "č. 2026", None),
             ("Faktura č. 2026.0417", "č. 2026", None),
-            ("Faktura č. 2026/0417, strana 1", "č. 2026/0417", Some("2026/0417")),
+            (
+                "Faktura č. 2026/0417, strana 1",
+                "č. 2026/0417",
+                Some("2026/0417"),
+            ),
             // Stejný úsek stojí v textu i celý.
             ("č. 2026 0417 … č. 2026", "č. 2026", Some("2026")),
         ] {

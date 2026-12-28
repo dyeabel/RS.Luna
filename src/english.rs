@@ -894,7 +894,7 @@ fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
             }
             "this" if part(next).is_some() => Some(("dnes".into(), 1, true)),
             "on" if day(i + 1).is_some() => day(i + 1).map(|d| (d.1.into(), 2, true)),
-            "next" if next == "week" => Some(("příští týden".into(), 2, true)),
+            "next" if at && next == "week" => Some(("příští týden".into(), 2, true)),
             "next" if day(i + 1).is_some() => day(i + 1).map(|d| {
                 (
                     format!("příští {}", d.1.split_once(' ').unwrap().1),
@@ -1143,6 +1143,8 @@ mod tests {
             "připomeň mi train three times a week",
             "připomeň mi call once a week",
             "připomeň mi fix the seven o'clock alarm",
+            "připomeň mi zítra v devět send next week agenda",
+            "přidej úkol review the plan next week",
         ] {
             assert!(time(text).is_none(), "{text}");
         }

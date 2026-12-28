@@ -458,6 +458,15 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
     if kind.is_some() && !many && czech.contains("všechny") {
         return None;
     }
+    // Úkolu, návyku ani projektu holé „next week“ termín nedá, v názvu zůstane, jak zaznělo.
+    let undated = ["přidej", "založ"].iter().any(|v| czech.starts_with(v))
+        && czech.ends_with("{x} {t}")
+        && captured
+            .iter()
+            .any(|(name, value)| *name == "{t}" && value == "příští týden");
+    if undated {
+        return None;
+    }
     let listed = many || czech.starts_with("odškrtni");
     let mut out = czech.to_string();
     for (name, value) in captured {
@@ -571,6 +580,7 @@ mod tests {
             "zavolat Anna v práci",
             "umýt okna v kuchyni",
             "objednat vana na chatu",
+            "review the plan next week",
         ] {
             let Action::AddTask(task) = done(&format!("add a task {title}")) else {
                 panic!("{title}");
@@ -581,6 +591,11 @@ mod tests {
         let reminder = done("remind me tomorrow at nine to send Monday's report");
         assert!(
             matches!(&reminder, Action::Remind { text, .. } if text == "send Monday's report"),
+            "{reminder:?}"
+        );
+        let reminder = done("remind me tomorrow at nine to prepare the next week plan");
+        assert!(
+            matches!(&reminder, Action::Remind { text, .. } if text == "prepare the next week plan"),
             "{reminder:?}"
         );
         // Doba za obsahem z něj nedělá připomínku za hodinu: na čas se Luna zeptá.

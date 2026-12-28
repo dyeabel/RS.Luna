@@ -6895,6 +6895,56 @@ async fn diagram_is_drawn_changed_and_copied() {
 }
 
 #[tokio::test]
+async fn completed_follow_up_is_a_diagram() {
+    // Místní model doplní „a ještě tiskárnu“ na povel k úpravě diagramu.
+    let s = start_with("diagram-navazani", Some(" přidej do diagramu tiskárnu"));
+    s.api
+        .push_message_stream(diagram_call(&["Router", "Počítač"]));
+    draws(&s, "nakresli diagram domácí sítě", 1).await;
+    s.api
+        .push_message_stream(diagram_call(&["Router", "Počítač", "Tiskárna"]));
+    draws(&s, "a ještě tiskárnu", 2).await;
+    assert!(request_tools(&s, 1).contains("draw_diagram"));
+    let asked = s.api.requests()[1].json()["messages"].to_string();
+    assert!(asked.contains("flowchart TD"), "{asked}");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn completed_follow_up_is_a_chart() {
+    let s = start_with("graf-navazani", Some(" ukaž graf návyků"));
+    anna_habit(&s);
+    s.spending.add(0.5);
+    draws(&s, "ukaž graf útraty", 1).await;
+    draws(&s, "a co návyky", 2).await;
+    assert!(shown_chart(&s).unwrap().title.contains("návyků"));
+    s.end().await;
+}
+
+#[tokio::test]
+async fn answer_to_claudes_question_may_still_draw() {
+    let s = start("diagram-otazka");
+    for (said, question) in [
+        ("nakresli diagram naší sítě", "Jaká zařízení v síti máte?"),
+        ("router a dva notebooky", "Je tam i tiskárna?"),
+    ] {
+        s.api.push_message_stream(BetaMessage::mock(question));
+        s.say(said);
+        s.wait_for_text(question).await;
+    }
+    s.api
+        .push_message_stream(diagram_call(&["Router", "Tiskárna"]));
+    draws(&s, "ano, jedna laserová", 1).await;
+    assert!(request_tools(&s, 2).contains("draw_diagram"));
+    // Po odpovědi už nástroj nezůstává.
+    s.api.push_message_stream(BetaMessage::mock("Karel Čapek."));
+    s.say("kdo napsal drama RUR");
+    s.wait_for_text("Čapek").await;
+    assert!(!request_tools(&s, 3).contains("draw_diagram"));
+    s.end().await;
+}
+
+#[tokio::test]
 async fn diagram_comes_before_other_rules() {
     let s = start("diagram-pred");
     hippo(&s);

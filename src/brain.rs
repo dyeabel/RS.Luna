@@ -289,6 +289,8 @@ pub struct Brain {
     pub meant: Option<String>,
     /// Věta chce diagram nebo jeho úpravu, Claude k ní dostane `draw_diagram`.
     pub diagram: bool,
+    /// Claude se u diagramu na něco zeptal, odpověď ho smí nakreslit.
+    drawing_asked: bool,
     /// Fotky nebo text z telefonu, které uživatel dovolil s touhle větou ukázat.
     pub attached: Option<Attached>,
     /// Navazuje se na starší rozhovor, ve kterém mohl být cizí text.
@@ -327,6 +329,7 @@ impl Brain {
             earlier: String::new(),
             meant: None,
             diagram: false,
+            drawing_asked: false,
             attached: None,
             reopened: false,
             drafts: mail::DRAFTS_VERIFIED,
@@ -351,6 +354,7 @@ impl Brain {
         self.messages.clear();
         self.sources.clear();
         self.interrupted = false;
+        self.drawing_asked = false;
         self.files = false;
         self.tools.show_to_claude(None);
         if !self.tools.plan_open.load(Ordering::Relaxed) {
@@ -377,6 +381,7 @@ impl Brain {
             earlier: String::new(),
             meant: None,
             diagram: false,
+            drawing_asked: false,
             attached: None,
             reopened: false,
             drafts: self.drafts,
@@ -424,6 +429,7 @@ impl Brain {
             self.reset();
         }
         self.last_used = Instant::now();
+        self.diagram |= std::mem::take(&mut self.drawing_asked);
         if self.reopened {
             self.add_source("starsi");
         }
@@ -619,6 +625,11 @@ impl Brain {
                 }
                 Some(BetaStopReason::PauseTurn) => turn.push(reply.into()),
                 Some(BetaStopReason::EndTurn) => {
+                    let asks = reply.content.iter().rev().find_map(|b| match b {
+                        BetaContentBlock::Text(t) => Some(t.text.trim_end().ends_with('?')),
+                        _ => None,
+                    });
+                    self.drawing_asked = self.diagram && asks == Some(true);
                     if step == 0
                         && !self.is_untrusted()
                         && !self.diagram

@@ -123,8 +123,193 @@ pub fn count(n: usize, one: &str, many: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// Zůstalo ve větě po vynechání názvů položek české slovo?
+    pub(crate) fn czech_left(said: &str, names: &[&str]) -> bool {
+        let rest = names
+            .iter()
+            .fold(said.to_string(), |rest, name| rest.replace(name, " "));
+        english::is_czech(&rest)
+    }
+
+    #[test]
+    fn time_items_answer_in_english() {
+        use crate::{
+            clock::Now, day::Weather, focus, reminders::Moved, spending::Spending, stopwatch::Ask,
+            tracking, watch::Object, week, when::Repeat,
+        };
+
+        let (tools, fake) = crate::tools::tests::fake_tools("casy-anglicky");
+        let now = Now::parse("2026-12-23 10:00").unwrap();
+        let later = now.stamp() + 3600;
+        let english = |said: &str| {
+            let names = [
+                "koš",
+                "léky",
+                "úklid",
+                "vajíčka",
+                "Žaluzie",
+                "Říčany",
+                "řekni počasí",
+            ];
+            assert!(!czech_left(said, &names), "{said}");
+        };
+        let error = |e: anyhow::Error| english(&e.to_string());
+        within(Lang::En, || {
+            let r = &tools.reminders;
+            assert_eq!(r.spoken(now), "You have no reminders.");
+            error(r.cancel("koš", now).unwrap_err());
+            error(
+                r.add(now.stamp() - 60, "koš", Repeat::Jednou, false, now)
+                    .unwrap_err(),
+            );
+            english(&r.add(later, "koš", Repeat::Jednou, false, now).unwrap());
+            english(&r.add(later, "", Repeat::Denne, false, now).unwrap());
+            english(&r.add(later, "léky", Repeat::Jednou, true, now).unwrap());
+            english(&r.spoken(now));
+            english(&r.today(now).join(" "));
+            error(r.cancel("zubař", now).unwrap_err());
+            let id = r.only("koš", now).unwrap();
+            english(&r.postpone(&id, Moved::By(600), now).unwrap());
+            error(r.postpone(&id, Moved::At(0), now).unwrap_err());
+            english(&r.cancel("koš", now).unwrap());
+            for (said, _) in r.due_in(Now::from_stamp(now.stamp() + 7200)) {
+                english(&said);
+            }
+            let home = Now::from_stamp(later);
+            english(&r.came_home(home).unwrap().join(" "));
+
+            let routines = &tools.routines;
+            english(&routines.spoken(now));
+            error(routines.only("úklid", now).unwrap_err());
+            english(&routines.cancel_all().unwrap());
+            let plan = crate::routines::Plan {
+                at: later,
+                repeat: Repeat::Denne,
+                sentence: "řekni počasí".into(),
+            };
+            english(&routines.add(plan, now).unwrap());
+            english(&routines.spoken(now));
+            let id = routines.all()[0].id();
+            english(&routines.postpone(&id, Moved::By(600), now).unwrap());
+            english(&routines.cancel("počasí", now).unwrap());
+
+            let timers = &tools.timers;
+            english(&timers.cancel());
+            english(&timers.remaining());
+            error(timers.set(0, "").unwrap_err());
+            english(&timers.set(600, "vajíčka").unwrap());
+            english(&timers.remaining());
+            english(&timers.cancel());
+            timers.set(600, "vajíčka").unwrap();
+            timers.set(60, "").unwrap();
+            english(&timers.remaining());
+            english(&timers.cancel());
+
+            for ask in [
+                Ask::Show,
+                Ask::Start,
+                Ask::Start,
+                Ask::Show,
+                Ask::Stop,
+                Ask::Resume,
+                Ask::Reset,
+            ] {
+                english(&tools.stopwatch.ask(ask, 1000).unwrap());
+            }
+
+            let watches = &tools.watches;
+            let device = &fake;
+            english(&watches.spoken());
+            english(&watches.cancel());
+            for object in [
+                Object::Download,
+                Object::Terminal,
+                Object::Any,
+                Object::Program("Spotify".into()),
+                Object::Program("Žaluzie".into()),
+            ] {
+                english(&watches.start(&object, device, false).unwrap());
+            }
+            english(&watches.spoken());
+            english(&watches.cancel());
+
+            let focus = &tools.focus;
+            english(&focus.spoken(now));
+            error(focus.start(now.stamp(), now, device).unwrap_err());
+            english(&focus.start(later, now, device).unwrap());
+            english(&focus.spoken(now));
+            english(&focus.end(device).unwrap().0);
+            assert!(matches!(
+                focus::request("hodinu se soustředím", now),
+                Some(focus::Request::Start(_))
+            ));
+
+            let track = |ask, at| {
+                english(&tools.tracking.ask(&ask, Now::from_stamp(at)).unwrap());
+            };
+            let report = |co: Option<&str>| tracking::Ask::Report {
+                co: co.map(Into::into),
+                kdy: tracking::Range::Tyden,
+            };
+            track(tracking::Ask::Now, later);
+            track(tracking::Ask::Stop, later);
+            track(report(None), later);
+            track(report(Some("úklid")), later);
+            track(tracking::Ask::Start("úklid".into()), now.stamp());
+            track(tracking::Ask::Start("úklid".into()), now.stamp() + 60);
+            track(tracking::Ask::Start("léky".into()), later);
+            track(tracking::Ask::Now, later + 120);
+            track(tracking::Ask::Stop, later + 50_000);
+            track(report(None), later + 50_000);
+            track(report(Some("úklid")), later + 50_000);
+
+            let weather = Weather {
+                place: "Říčany".into(),
+                now: Some(3.0),
+                low: -1.0,
+                high: 5.0,
+                code: 61,
+                rain: Some(80.0),
+                wind: 50.0,
+            };
+            english(&weather.spoken(false));
+            english(&weather.spoken(true));
+            for code in [0, 1, 2, 3, 45, 51, 56, 63, 65, 71, 73, 75, 95, 7] {
+                english(
+                    &Weather {
+                        code,
+                        ..weather.clone()
+                    }
+                    .spoken(true),
+                );
+            }
+            let holiday = Now::parse("2026-12-24 10:00").unwrap();
+            english(crate::day::holiday(holiday).unwrap());
+
+            let spending = Spending::in_memory();
+            let store = tools.db.store();
+            tools
+                .db
+                .record("uživatel", "Otevři Spotify a pusť hudbu prosím.");
+            tools.db.record("chyba", "léky");
+            tools.db.record("učení", "koš");
+            spending.add(0.42);
+            let week = week::summary(&tools.db, &spending, &store, Now::local()).unwrap();
+            english(&week.unwrap().said);
+            tools.tasks.add_at("koš, projekt úklid", now).unwrap();
+            tools.tasks.finish(tools.tasks.all()[0].od, now).unwrap();
+            tools
+                .habits
+                .ask(&crate::habits::Ask::New("léky".into()), now)
+                .unwrap();
+            let yesterday = Now::from_stamp(now.stamp() - 86_400);
+            tools.tasks.add_at("léky do úterka", yesterday).unwrap();
+            english(&week::planned(&tools, Now::from_stamp(later + 60_000)));
+        });
+    }
 
     fn deleted() -> String {
         let x = "koš";
@@ -211,7 +396,6 @@ mod tests {
         "closing",
         "consent",
         "context",
-        "day",
         "db",
         "desktop",
         "detail",
@@ -225,7 +409,6 @@ mod tests {
         "drawing",
         "encyclopedia",
         "files",
-        "focus",
         "form",
         "game",
         "games",
@@ -264,21 +447,17 @@ mod tests {
         "proton",
         "recollect",
         "reflection",
-        "reminders",
         "router",
-        "routines",
         "screen",
         "shell",
         "sight",
         "speech",
         "spending",
         "steps",
-        "stopwatch",
         "supertonic",
         "tasks",
         "tasks/reading",
         "terminal",
-        "timers",
         "tools",
         "tools/filing",
         "tools/items",
@@ -286,15 +465,12 @@ mod tests {
         "tools/perform",
         "tools/undoing",
         "tools/which",
-        "tracking",
         "translating",
         "tunnel",
         "uia",
         "undo",
         "vault",
         "voiceprint",
-        "watch",
-        "week",
         "window",
         "windows_settings",
         "wording",

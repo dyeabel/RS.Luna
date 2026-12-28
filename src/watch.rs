@@ -20,7 +20,7 @@ use crate::{
     clock::Now,
     device::Device,
     matcher::{is_negated, normalize},
-    reply::{self, Lang},
+    reply::{self, Lang, Text},
     say,
     screen::check_app,
     terminal,
@@ -31,6 +31,15 @@ const MAX: usize = 10;
 /// Na co se tak dlouho nečeká, to už uživatele nezajímá.
 const LONGEST: Duration = Duration::from_secs(12 * 60 * 60);
 const EVERY: Duration = Duration::from_secs(3);
+const NOTHING: Text = Text("Nic nehlídám.", "I am not watching anything.");
+const DOWNLOADED: Text = Text(
+    "Ozvu se, až se to stáhne.",
+    "I will tell you when it is downloaded.",
+);
+const FINISHED: Text = Text(
+    "Ozvu se, až to v terminálu doběhne.",
+    "I will tell you when it finishes in the terminal.",
+);
 
 /// Co se má hlídat, jak to uživatel řekl.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -102,6 +111,7 @@ impl What {
         }
     }
 
+    // jen česky: slouží i jako číslo hlídání, anglicky říká `watched`
     fn name(&self) -> String {
         match self {
             Self::Download(_) => "stahování".into(),
@@ -137,33 +147,50 @@ impl Watches {
     pub fn start(&self, object: &Object, device: &dyn Device, hidden: bool) -> Result<String> {
         ensure!(
             self.list.lock().unwrap().len() < MAX,
-            "hlídám už příliš mnoho věcí"
+            say!(
+                "hlídám už příliš mnoho věcí",
+                "I am watching too many things already"
+            )
         );
         let (what, said) = match object {
             Object::Download => match downloading(device)? {
-                Some(what) => (what, "Ozvu se, až se to stáhne."),
-                None => return Ok("Teď nevidím nic, co by se stahovalo.".into()),
+                Some(what) => (what, DOWNLOADED.now()),
+                None => {
+                    return Ok(say!(
+                        "Teď nevidím nic, co by se stahovalo.",
+                        "I do not see anything downloading right now."
+                    ));
+                }
             },
             Object::Terminal => match in_terminal(device) {
-                Some(what) => (what, "Ozvu se, až to v terminálu doběhne."),
-                None => return Ok("V žádném terminálu teď nic neběží.".into()),
+                Some(what) => (what, FINISHED.now()),
+                None => {
+                    return Ok(say!(
+                        "V žádném terminálu teď nic neběží.",
+                        "Nothing is running in any terminal right now."
+                    ));
+                }
             },
             Object::Any => {
                 if let Some(what) = in_terminal(device) {
-                    (what, "Ozvu se, až to v terminálu doběhne.")
+                    (what, FINISHED.now())
                 } else if let Some(what) = downloading(device)? {
-                    (what, "Ozvu se, až se to stáhne.")
+                    (what, DOWNLOADED.now())
                 } else {
-                    return Ok("Nevidím příkaz v terminálu ani stahování. \
-                               Řekněte mi název programu, který mám hlídat."
-                        .into());
+                    return Ok(say!(
+                        "Nevidím příkaz v terminálu ani stahování. \
+                         Řekněte mi název programu, který mám hlídat.",
+                        "I see neither a command in a terminal nor a download. \
+                         Tell me the name of the program to watch."
+                    ));
                 }
             }
             Object::Program(name) => {
                 if !device.is_running(name) {
                     return Ok(not_running(name));
                 }
-                (What::Program(name.clone()), "Ozvu se, až skončí.")
+                let said = Text("Ozvu se, až skončí.", "I will tell you when it ends.");
+                (What::Program(name.clone()), said.now())
             }
             Object::Text(wanted) => {
                 let (window, app) = device.front_window()?;
@@ -172,7 +199,10 @@ impl Watches {
                 }
                 let seen = device.text_in(window)?.unwrap_or_default();
                 if has(&seen, wanted) {
-                    return Ok(format!("„{wanted}“ už v tom okně je."));
+                    return Ok(say!(
+                        "„{wanted}“ už v tom okně je.",
+                        "“{wanted}” is already in that window."
+                    ));
                 }
                 let wanted = wanted.clone();
                 let what = What::Text {
@@ -180,7 +210,11 @@ impl Watches {
                     app,
                     wanted,
                 };
-                (what, "Ozvu se, až se to v tomhle okně objeví.")
+                let said = Text(
+                    "Ozvu se, až se to v tomhle okně objeví.",
+                    "I will tell you when it appears in this window.",
+                );
+                (what, said.now())
             }
         };
         self.list.lock().unwrap().push(Watch {
@@ -250,33 +284,40 @@ impl Watches {
     }
 
     pub fn spoken(&self) -> String {
-        let names = self.names();
+        let list = self.list.lock().unwrap();
+        let names: Vec<_> = list.iter().map(|w| w.what.watched()).collect();
         if names.is_empty() {
-            return "Nic nehlídám.".into();
+            return NOTHING.now().into();
         }
-        format!("Hlídám {}.", names.join(", "))
+        say!("Hlídám {}.", "I am watching {}.", names.join(", "))
     }
 
     /// Skončí jedno hlídání podle názvu z [`Self::names`].
     pub fn cancel_one(&self, id: &str) -> Result<()> {
         let mut list = self.list.lock().unwrap();
         let at = list.iter().position(|w| w.what.name() == id);
-        list.remove(at.context("to nehlídám")?);
+        list.remove(at.context(say!("to nehlídám", "I am not watching that"))?);
         Ok(())
     }
 
     pub fn cancel(&self) -> String {
         let mut list = self.list.lock().unwrap();
         if list.is_empty() {
-            return "Nic nehlídám.".into();
+            return NOTHING.now().into();
         }
         list.clear();
-        "Dobře, už nic nehlídám.".into()
+        say!(
+            "Dobře, už nic nehlídám.",
+            "Okay, I am not watching anything anymore."
+        )
     }
 }
 
 pub(crate) fn not_running(name: &str) -> String {
-    format!("{name} teď neběží, hlídat ho nemůžu.")
+    say!(
+        "{name} teď neběží, hlídat ho nemůžu.",
+        "{name} is not running right now, I cannot watch it."
+    )
 }
 
 fn downloading(device: &dyn Device) -> Result<Option<What>> {

@@ -16,7 +16,8 @@ use crate::{
     guard,
     matcher::{is_negated, normalize, word_similarity},
     reminders::{Moved, move_time, pass, soon},
-    reply::{self, Lang},
+    reply::{self, Lang, Text},
+    say,
     tasks::has_more_days,
     undo::Change,
     when::{self, Found, Repeat, When},
@@ -96,10 +97,19 @@ impl Routines {
     pub fn add(&self, plan: Plan, now: Now) -> Result<String> {
         ensure!(
             plan.sentence.chars().count() <= MAX_LENGTH,
-            "příliš dlouhé, nejvýš {MAX_LENGTH} znaků"
+            say!(
+                "příliš dlouhé, nejvýš {MAX_LENGTH} znaků",
+                "too long, at most {MAX_LENGTH} characters"
+            )
         );
         let mut list = self.list.lock().unwrap();
-        ensure!(list.len() < MAX, "rutin je už příliš mnoho");
+        ensure!(
+            list.len() < MAX,
+            say!(
+                "rutin je už příliš mnoho",
+                "there are too many routines already"
+            )
+        );
         let mut next = list.clone();
         next.push(Routine {
             kdy: Now::from_stamp(plan.at).written(),
@@ -110,8 +120,9 @@ impl Routines {
         });
         self.save(&mut list, next)?;
         let when = when::describe(plan.at, plan.repeat, now);
-        Ok(format!(
+        Ok(say!(
             "Dobře, {when} provedu: {}. Zrušíte to slovy zruš rutinu.",
+            "Okay, {when} I will run: {}. To cancel it, say cancel the routine.",
             plan.sentence
         ))
     }
@@ -148,10 +159,11 @@ impl Routines {
         let mut list = self.list.lock().unwrap();
         let mut next = list.clone();
         let r = next.iter_mut().find(|r| r.id() == id);
-        let r = r.context("takovou rutinu nemám")?;
+        let r = r.context(missing())?;
         let new = move_time(&mut r.kdy, &mut r.odlozeno, r.opakovat, to, now, false)?;
-        let said = format!(
+        let said = say!(
             "Jen jednou provedu {}: {}. Pak zase {}.",
+            "Just this once I will run it {}: {}. Then again {}.",
             soon(new, now),
             r.veta.trim_end_matches(['.', '!']),
             when::describe(r.at(), r.opakovat, now)
@@ -201,7 +213,7 @@ impl Routines {
     pub fn spoken(&self, now: Now) -> String {
         let list = self.list.lock().unwrap();
         if list.is_empty() {
-            return "Žádnou rutinu nemám.".into();
+            return say!("Žádnou rutinu nemám.", "I have no routine.");
         }
         let lines: Vec<String> = list
             .iter()
@@ -212,12 +224,19 @@ impl Routines {
 
     /// Jediná rutina, kterou slova myslí. Bez slov ta jediná.
     pub fn only(&self, query: &str, now: Now) -> Result<Routine> {
-        ensure!(!self.list.lock().unwrap().is_empty(), "žádnou rutinu nemám");
+        ensure!(
+            !self.list.lock().unwrap().is_empty(),
+            say!("žádnou rutinu nemám", "I have no routine")
+        );
         let hits = self.hits(query, now);
-        ensure!(!hits.is_empty(), "takovou rutinu nemám");
+        ensure!(!hits.is_empty(), missing());
         ensure!(
             hits.len() == 1,
-            "takových rutin je víc, řekněte slovo, které je jen v jedné"
+            Text(
+                "takových rutin je víc, řekněte slovo, které je jen v jedné",
+                "there are several routines like that, say a word that only one of them has",
+            )
+            .now()
         );
         Ok(hits[0].clone())
     }
@@ -226,7 +245,7 @@ impl Routines {
     pub fn cancel(&self, query: &str, now: Now) -> Result<String> {
         let gone = self.only(query, now)?;
         self.remove(&gone.id())?;
-        Ok(format!("Zrušeno: {}.", gone.veta))
+        Ok(say!("Zrušeno: {}.", "Cancelled: {}.", gone.veta))
     }
 
     /// Rutiny, které mají všechna slova dotazu ve větě nebo v čase.
@@ -252,18 +271,25 @@ impl Routines {
         let mut list = self.list.lock().unwrap();
         let mut next = list.clone();
         let at = next.iter().position(|r| r.id() == id);
-        next.remove(at.context("takovou rutinu nemám")?);
+        next.remove(at.context(missing())?);
         self.save(&mut list, next)
     }
 
     pub fn cancel_all(&self) -> Result<String> {
         let mut list = self.list.lock().unwrap();
         if list.is_empty() {
-            return Ok("Žádné rutiny nemáte.".into());
+            return Ok(say!("Žádné rutiny nemáte.", "You have no routines."));
         }
         self.save(&mut list, Vec::new())?;
-        Ok("Všechny rutiny jsou zrušené.".into())
+        Ok(say!(
+            "Všechny rutiny jsou zrušené.",
+            "All routines are cancelled."
+        ))
     }
+}
+
+fn missing() -> &'static str {
+    Text("takovou rutinu nemám", "I do not have that routine").now()
 }
 
 fn capital(text: &str) -> String {

@@ -9,7 +9,8 @@ use crate::{
     db::{Db, HANDOFF, is_recall},
     guard,
     matcher::normalize,
-    reply::{self, Lang},
+    reply::{self, Lang, Text},
+    say,
     settings::Store,
     spending::{Spending, decimal},
     tasks::today,
@@ -21,6 +22,8 @@ use crate::{
 const MOST: usize = 4000;
 /// Z méně vět témata nevyplynou.
 const ENOUGH: usize = 5;
+/// Druh záznamu s větou uživatele.
+const HEARD: &str = "uživatel"; // jen česky: podle něj se hledá v databázi
 
 pub struct Week {
     pub said: String,
@@ -31,26 +34,40 @@ pub struct Week {
 pub fn summary(db: &Db, spending: &Spending, store: &Store, now: Now) -> Result<Option<Week>> {
     let all = db.search("", Some((now.stamp() - 7 * DAY, i64::MAX)), 100_000)?;
     let of = |kind: &'static str| all.iter().filter(move |e| e.kind == kind);
-    let heard = of("uživatel").count();
+    let heard = of(HEARD).count();
     if heard == 0 {
         return Ok(None);
     }
     let alone = heard.saturating_sub(of(HANDOFF).count()) * 100 / heard;
-    let mut said = format!(
-        "Za poslední týden jsem dostala {}, bez Clauda jsem jich zvládla {alone} procent.",
-        count(heard, "větu", "věty", "vět")
+    let got = count(
+        heard,
+        Text("větu", "sentence").now(),
+        Text("věty", "sentences").now(),
+        Text("vět", "sentences").now(),
+    );
+    let mut said = say!(
+        "Za poslední týden jsem dostala {got}, bez Clauda jsem jich zvládla {alone} procent.",
+        "In the past week I got {got} and handled {alone} percent of them without Claude."
     );
     let spent = spending.last_days(7, now);
     if spent.dollars > 0.0 {
-        said += &format!(" Claude stál asi {} dolaru", decimal(spent.dollars));
+        said += &say!(
+            " Claude stál asi {} dolaru",
+            " Claude cost about {} dollars",
+            decimal(spent.dollars)
+        );
         said += &match spent.since {
-            Some(day) => format!(", počítám to od {day}."),
+            Some(day) => say!(", počítám to od {day}.", ", counted since {day}"),
             None => ".".into(),
         };
     } else if !spent.is_known {
-        said += " Kolik stál Claude, po dnech zatím nevím, začínám to počítat teď.";
+        said += Text(
+            " Kolik stál Claude, po dnech zatím nevím, začínám to počítat teď.",
+            " I do not know yet what Claude cost day by day, I am only starting to count it.",
+        )
+        .now();
     } else if store.get().limit_mesicne > 0.0 && spent.since.is_none() {
-        said += " Claude nestál nic.";
+        said += Text(" Claude nestál nic.", " Claude cost nothing.").now();
     }
     let mut problems: Vec<(&str, usize)> = Vec::new();
     for entry in of("chyba") {
@@ -62,10 +79,20 @@ pub fn summary(db: &Db, spending: &Spending, store: &Store, now: Now) -> Result<
     problems.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
     if let Some((text, n)) = problems.first() {
         let text: String = text.chars().take(100).collect();
-        let total = count(of("chyba").count(), "věc", "věci", "věcí");
-        let which = if *n > 1 { "nejčastěji" } else { "naposledy" };
-        said += &format!(
+        let total = count(
+            of("chyba").count(),
+            Text("věc", "thing").now(),
+            Text("věci", "things").now(),
+            Text("věcí", "things").now(),
+        );
+        let which = match *n > 1 {
+            true => Text("nejčastěji", "most often"),
+            false => Text("naposledy", "most recently"),
+        }
+        .now();
+        said += &say!(
             " Nepovedla se mi {total}, {which} „{}“.",
+            " I failed at {total}, {which} “{}”.",
             text.trim_end_matches(['.', ' '])
         )
         .replace("Nepovedla se mi 1 ", "Nepovedla se mi jedna ");
@@ -73,17 +100,18 @@ pub fn summary(db: &Db, spending: &Spending, store: &Store, now: Now) -> Result<
             said = said.replace("Nepovedla se mi", "Nepovedly se mi");
         }
     }
-    let lessons = of("učení").count();
+    let lessons = of("učení").count(); // jen česky: druh záznamu v databázi
     if lessons > 0 {
-        said += &format!(
-            " Poučila jsem se {}.",
-            count(lessons, "jednou", "krát", "krát").replace("1 jednou", "jednou")
-        );
+        let times = match lessons {
+            1 => say!("jednou", "once"),
+            n => say!("{n} krát", "{n} times"),
+        };
+        said += &say!(" Poučila jsem se {times}.", " I learned something {times}.");
     }
 
     let mut sentences: Vec<String> = Vec::new();
     let mut length = 0;
-    for entry in of("uživatel") {
+    for entry in of(HEARD) {
         let words = normalize(&entry.text);
         let fresh = !sentences.iter().any(|s| normalize(s) == words);
         if words.len() < 4 || guard::is_command(&entry.text) || is_recall(&entry.text) || !fresh {
@@ -109,9 +137,10 @@ pub fn planned(tools: &Tools, now: Now) -> String {
     let done = tools.tasks.done_list();
     let done: Vec<_> = done.iter().filter(|d| d.kdy >= from).collect();
     if !done.is_empty() {
-        out += &format!(
+        out += &say!(
             " Hotové máte {}",
-            count(done.len(), "úkol", "úkoly", "úkolů")
+            " You have finished {}",
+            tasks_counted(done.len())
         );
         let mut projects: Vec<(&str, usize)> = Vec::new();
         for name in done.iter().filter_map(|d| d.projekt.as_deref()) {
@@ -121,28 +150,34 @@ pub fn planned(tools: &Tools, now: Now) -> String {
             }
         }
         if let Some((name, _)) = projects.iter().max_by_key(|(_, n)| *n) {
-            out += &format!(", nejvíc k projektu {name}");
+            out += &say!(
+                ", nejvíc k projektu {name}",
+                ", most of them in project {name}"
+            );
         }
         out += ".";
     }
     let late = tools.tasks.all();
     let late = late.iter().filter(|t| t.is_late(today(now))).count();
     if late > 0 {
-        out += &format!(
-            " Po termínu {}.",
-            match late {
-                1 => "zbývá jeden úkol".to_string(),
-                2..=4 => format!("zbývají {late} úkoly"),
-                _ => format!("zbývá {late} úkolů"),
-            }
-        );
+        let left = match late {
+            1 => say!("zbývá jeden úkol", "one task"),
+            2..=4 => say!("zbývají {late} úkoly", "{late} tasks"),
+            _ => say!("zbývá {late} úkolů", "{late} tasks"),
+        };
+        out += &say!(" Po termínu {left}.", " Overdue: {left}.");
     }
     let totals = tools.tracking.totals(from, now);
     let sum: i64 = totals.iter().map(|(_, s)| s).sum();
     if sum >= 60 {
-        out += &format!(" Naměřeno {}", spoken_length(sum));
+        out += &say!(" Naměřeno {}", " Tracked {}", spoken_length(sum));
         if totals.len() > 1 {
-            out += &format!(", nejvíc {} ({})", totals[0].0, spoken_length(totals[0].1));
+            out += &say!(
+                ", nejvíc {} ({})",
+                ", most on {} ({})",
+                totals[0].0,
+                spoken_length(totals[0].1)
+            );
         }
         out += ".";
     }
@@ -156,9 +191,18 @@ pub fn planned(tools: &Tools, now: Now) -> String {
         })
         .collect();
     if !habits.is_empty() {
-        out += &format!(" Návyky: {}.", habits.join(", "));
+        out += &say!(" Návyky: {}.", " Habits: {}.", habits.join(", "));
     }
     out
+}
+
+fn tasks_counted(n: usize) -> String {
+    count(
+        n,
+        Text("úkol", "task").now(),
+        Text("úkoly", "tasks").now(),
+        Text("úkolů", "tasks").now(),
+    )
 }
 
 /// Počet se slovem. Angličtina tvar pro dva až čtyři nemá, bere `many`.

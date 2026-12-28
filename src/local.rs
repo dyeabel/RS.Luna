@@ -1044,7 +1044,7 @@ fn on_reminder(request: Request, text: &str, now: Now) -> Local {
         }),
         // Bez textu i času: na dvě věci se ptá formulář.
         Request::AskWhen { question, sentence }
-            if sentence.trim() == "připomeň mi" && question == "Na kdy to má být?" =>
+            if sentence.trim() == "připomeň mi" && question == crate::reminders::WHEN.now() =>
         {
             Local::form(About::Reminder, question, sentence)
         }
@@ -1072,7 +1072,7 @@ fn converts_routines(text: &str) -> bool {
 
 /// „Připomeň mi každý měsíc zaplatit nájem“: připomínka tohle opakování neumí, úkol ano.
 fn as_task(question: &str, sentence: &str, text: &str, now: Now) -> Option<Local> {
-    let said = question.strip_suffix(" Kdy se mám ozvat?")?;
+    let said = question.strip_suffix(crate::reminders::WHEN_THEN.now())?;
     let what = sentence.strip_prefix("připomeň mi ")?;
     let task = crate::tasks::with_date(what, text, now);
     let read = crate::tasks::read(&task, now);

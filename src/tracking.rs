@@ -7,9 +7,12 @@ use crate::{
     clock::{DAY, Now},
     db::Db,
     matcher::normalize,
+    reply::{self, Lang, Text},
+    say,
     shelf::{Shelf, new_id},
     tasks::covers,
     undo::Change,
+    week,
 };
 
 const MAX: usize = 5000;
@@ -35,10 +38,11 @@ impl Range {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::Dnes => "Dnes",
-            Self::Tyden => "Tento týden",
-            Self::Mesic => "Tento měsíc",
+            Self::Dnes => Text("Dnes", "Today"),
+            Self::Tyden => Text("Tento týden", "This week"),
+            Self::Mesic => Text("Tento měsíc", "This month"),
         }
+        .now()
     }
 }
 
@@ -74,20 +78,14 @@ impl Span {
 pub fn spoken_length(seconds: i64) -> String {
     let minutes = (seconds + 30) / 60;
     let (h, m) = (minutes / 60, minutes % 60);
-    let word = |n: i64, one: &str, few: &str, many: &str| {
-        format!(
-            "{n} {}",
-            match n {
-                1 => one,
-                2..=4 => few,
-                _ => many,
-            }
-        )
+    let word = |n: i64, [one, few, many, english]: [&str; 4]| match reply::current() {
+        Lang::Cs => week::count(n as usize, one, few, many),
+        Lang::En => reply::count(n as usize, english, &format!("{english}s")),
     };
-    let hours = word(h, "hodina", "hodiny", "hodin");
-    let rest = word(m, "minuta", "minuty", "minut");
+    let hours = word(h, ["hodina", "hodiny", "hodin", "hour"]);
+    let rest = word(m, ["minuta", "minuty", "minut", "minute"]);
     match (h, m) {
-        (0, 0) => "ani ne minuta".into(),
+        (0, 0) => say!("ani ne minuta", "less than a minute"),
         (0, _) => rest,
         (_, 0) => hours,
         _ => format!("{hours} {rest}"),
@@ -97,6 +95,10 @@ pub fn spoken_length(seconds: i64) -> String {
 /// „2:05“
 pub fn short_length(seconds: i64) -> String {
     format!("{}:{:02}", seconds / 3600, seconds % 3600 / 60)
+}
+
+fn idle() -> String {
+    say!("Teď se nic neměří.", "Nothing is being tracked right now.")
 }
 
 pub struct Tracking(Shelf<Span>);
@@ -127,9 +129,10 @@ impl Tracking {
             Ask::Start(what) => self.start(what, now),
             Ask::Stop => self.stop(now),
             Ask::Now => Ok(match self.running() {
-                None => "Teď se nic neměří.".into(),
-                Some(s) => format!(
+                None => idle(),
+                Some(s) => say!(
                     "Měří se {}, zatím {}.",
+                    "Tracking {}, {} so far.",
                     s.co,
                     spoken_length(s.within(0, now.stamp()))
                 ),
@@ -141,7 +144,7 @@ impl Tracking {
     fn start(&self, what: &str, now: Now) -> Result<String> {
         let what = what.trim().trim_end_matches(['.', '!']);
         let what: String = match what {
-            "" => "práce".into(),
+            "" => "práce".into(), // jen česky: ukládá se do databáze
             what => what.chars().take(80).collect(),
         };
         self.0.change(|list| {
@@ -155,7 +158,10 @@ impl Tracking {
             let mut before = String::new();
             if let Some(old) = list.iter_mut().find(|s| s.konec.is_none()) {
                 if old.co == what {
-                    return Ok(format!("Čas na {what} už měřím."));
+                    return Ok(say!(
+                        "Čas na {what} už měřím.",
+                        "I am already tracking time on {what}."
+                    ));
                 }
                 old.konec = Some(now.stamp().max(old.od));
                 before = format!(
@@ -171,21 +177,32 @@ impl Tracking {
             });
             let old = list.len().saturating_sub(MAX);
             list.drain(..old);
-            Ok(format!("Měřím čas: {what}.{before}"))
+            Ok(say!(
+                "Měřím čas: {what}.{before}",
+                "Tracking time: {what}.{before}"
+            ))
         })
     }
 
     fn stop(&self, now: Now) -> Result<String> {
         self.0.change(|list| {
             let Some(span) = list.iter_mut().find(|s| s.konec.is_none()) else {
-                return Ok("Teď se nic neměří.".into());
+                return Ok(idle());
             };
             span.konec = Some(now.stamp().max(span.od));
             let length = span.within(0, now.stamp());
             let what = span.co.clone();
-            let mut answer = format!("Konec měření: {what}, {}.", spoken_length(length));
+            let mut answer = say!(
+                "Konec měření: {what}, {}.",
+                "Tracking finished: {what}, {}.",
+                spoken_length(length)
+            );
             if length > FORGOTTEN {
-                answer += " To je hodně, záznam jde smazat v okně Plán.";
+                answer += Text(
+                    " To je hodně, záznam jde smazat v okně Plán.",
+                    " That is a lot, you can delete the entry in the Plan window.",
+                )
+                .now();
             }
             Ok(answer)
         })
@@ -229,13 +246,21 @@ impl Tracking {
         let from = range.start(now);
         if let Some(what) = what {
             return match self.spent_on(what, from, now) {
-                0 => format!("{} jste čas na {what} neměřili.", range.name()),
+                0 => say!(
+                    "{} jste čas na {what} neměřili.",
+                    "{}: you have not tracked any time on {what}.",
+                    range.name()
+                ),
                 sum => format!("{}, {what}: {}.", range.name(), spoken_length(sum)),
             };
         }
         let totals = self.totals(from, now);
         if totals.is_empty() {
-            return format!("{} se žádný čas neměřil.", range.name());
+            return say!(
+                "{} se žádný čas neměřil.",
+                "{}: no time was tracked.",
+                range.name()
+            );
         }
         let sum: i64 = totals.iter().map(|(_, s)| s).sum();
         let lines: Vec<String> = totals
@@ -243,8 +268,9 @@ impl Tracking {
             .take(5)
             .map(|(co, s)| format!("{co} {}", spoken_length(*s)))
             .collect();
-        format!(
+        say!(
             "{} celkem {}: {}.",
+            "{}, {} in total: {}.",
             range.name(),
             spoken_length(sum),
             lines.join("; ")

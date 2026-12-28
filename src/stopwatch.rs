@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
-use crate::{db::Db, timers::spoken, undo::Change};
+use crate::{db::Db, reply::Text, say, timers::spoken, undo::Change};
 
 const TABLE: &str = "stopky";
 
@@ -70,7 +70,10 @@ impl Stopwatch {
                     .replace("hodinu", "hodina")
                     .replace("minutu", "minuta")
                     .replace("sekundu", "sekunda");
-                return Ok(format!("Stopky už běží, je na nich {time}."));
+                return Ok(say!(
+                    "Stopky už běží, je na nich {time}.",
+                    "The stopwatch is already running, it shows {time}."
+                ));
             }
             (Ask::Start, _) => {
                 let run = Run {
@@ -78,11 +81,21 @@ impl Stopwatch {
                     before: 0,
                     anonymous: self.db.is_anonymous(),
                 };
-                (Some(run), "Stopky běží.".into())
+                (Some(run), say!("Stopky běží.", "The stopwatch is running."))
             }
-            (Ask::Show, Some(run)) => return Ok(format!("Na stopkách máte {}.", time(run))),
+            (Ask::Show, Some(run)) => {
+                return Ok(say!(
+                    "Na stopkách máte {}.",
+                    "The stopwatch shows {}.",
+                    time(run)
+                ));
+            }
             (Ask::Stop, Some(run)) if run.since.is_some() => {
-                let said = format!("Zastavila jsem stopky, máte na nich {}.", time(run));
+                let said = say!(
+                    "Zastavila jsem stopky, máte na nich {}.",
+                    "I stopped the stopwatch at {}.",
+                    time(run)
+                );
                 let run = Run {
                     since: None,
                     before: run.total(now),
@@ -96,11 +109,15 @@ impl Stopwatch {
                     before: run.before,
                     anonymous: run.anonymous,
                 };
-                (Some(run), "Stopky zase běží.".into())
+                let said = Text("Stopky zase běží.", "The stopwatch is running again.");
+                (Some(run), said.now().into())
             }
-            (Ask::Reset, Some(_)) => (None, "Stopky jsou vynulované.".into()),
+            (Ask::Reset, Some(_)) => (
+                None,
+                say!("Stopky jsou vynulované.", "The stopwatch is reset."),
+            ),
             (Ask::Show | Ask::Stop | Ask::Resume | Ask::Reset, _) => {
-                return Ok("Stopky neběží.".into());
+                return Ok(say!("Stopky neběží.", "The stopwatch is not running."));
             }
         };
         let next: Vec<Run> = next.into_iter().collect();

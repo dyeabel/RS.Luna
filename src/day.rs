@@ -6,6 +6,8 @@ use serde_json::Value;
 use crate::{
     clock::{DAY, Now},
     matcher::normalize,
+    reply::Text,
+    say,
 };
 
 /// Řádek na měsíc, dny oddělené středníkem. V závorce je svátek beze jména.
@@ -32,25 +34,28 @@ fn easter(year: i64) -> i64 {
 /// Státní svátek, kdy se nechodí do práce.
 pub fn holiday(at: Now) -> Option<&'static str> {
     let fixed = match (at.month, at.day) {
-        (1, 1) => "Nový rok",
-        (5, 1) => "Svátek práce",
-        (5, 8) => "Den vítězství",
-        (7, 5) => "Den Cyrila a Metoděje",
-        (7, 6) => "Den upálení mistra Jana Husa",
-        (9, 28) => "Den české státnosti",
-        (10, 28) => "Den vzniku Československa",
-        (11, 17) => "Den boje za svobodu a demokracii",
-        (12, 24) => "Štědrý den",
-        (12, 25) => "1. svátek vánoční",
-        (12, 26) => "2. svátek vánoční",
-        _ => "",
+        (1, 1) => Text("Nový rok", "New Year's Day"),
+        (5, 1) => Text("Svátek práce", "Labour Day"),
+        (5, 8) => Text("Den vítězství", "Victory Day"),
+        (7, 5) => Text("Den Cyrila a Metoděje", "Saints Cyril and Methodius Day"),
+        (7, 6) => Text("Den upálení mistra Jana Husa", "Jan Hus Day"),
+        (9, 28) => Text("Den české státnosti", "Czech Statehood Day"),
+        (10, 28) => Text("Den vzniku Československa", "Czechoslovak Independence Day"),
+        (11, 17) => Text(
+            "Den boje za svobodu a demokracii",
+            "Struggle for Freedom and Democracy Day",
+        ),
+        (12, 24) => Text("Štědrý den", "Christmas Eve"),
+        (12, 25) => Text("1. svátek vánoční", "Christmas Day"),
+        (12, 26) => Text("2. svátek vánoční", "Boxing Day"),
+        _ => Text("", ""),
     };
-    if !fixed.is_empty() {
-        return Some(fixed);
+    if !fixed.0.is_empty() {
+        return Some(fixed.now());
     }
     match at.stamp().div_euclid(DAY) - easter(at.year.into()) {
-        -2 => Some("Velký pátek"),
-        1 => Some("Velikonoční pondělí"),
+        -2 => Some(Text("Velký pátek", "Good Friday").now()),
+        1 => Some(Text("Velikonoční pondělí", "Easter Monday").now()),
         _ => None,
     }
 }
@@ -59,8 +64,13 @@ pub fn holiday(at: Now) -> Option<&'static str> {
 pub fn name_day(at: Now) -> Option<String> {
     let names: Vec<&str> = entry(at.month, at.day).split(", ").take(2).collect();
     match names[..] {
-        [one] if !one.is_empty() && !one.starts_with('[') => Some(format!("svátek má {one}")),
-        [one, two] => Some(format!("svátek má {one} a {two}")),
+        [one] if !one.is_empty() && !one.starts_with('[') => {
+            Some(say!("svátek má {one}", "{one} has a name day"))
+        }
+        [one, two] => Some(say!(
+            "svátek má {one} a {two}",
+            "{one} and {two} have a name day"
+        )),
         _ => None,
     }
 }
@@ -79,7 +89,11 @@ pub fn name_day_answer(text: &str, now: Now) -> Option<String> {
                 let hit = names.split(", ").find(|n| normalize(n).concat() == *name);
                 if let Some(hit) = hit {
                     let at = Now { month, day, ..now };
-                    return Some(format!("{hit} má svátek {}.", at.day_and_month()));
+                    return Some(say!(
+                        "{hit} má svátek {}.",
+                        "{hit} has a name day on {}.",
+                        at.day_and_month()
+                    ));
                 }
             }
         }
@@ -87,21 +101,28 @@ pub fn name_day_answer(text: &str, now: Now) -> Option<String> {
     }
     let ask = has("kdo") || has("jaki") || has("je");
     let (shift, when) = match () {
-        () if has("zitra") => (1, "Zítra"),
-        () if has("pozitri") => (2, "Pozítří"),
-        () if has("vcera") => (-1, "Včera"),
-        () if has("dnes") || has("dneska") || words.len() <= 3 => (0, "Dnes"),
+        () if has("zitra") => (1, Text("Zítra", "Tomorrow")),
+        () if has("pozitri") => (2, Text("Pozítří", "The day after tomorrow")),
+        () if has("vcera") => (-1, Text("Včera", "Yesterday")),
+        () if has("dnes") || has("dneska") || words.len() <= 3 => (0, Text("Dnes", "Today")),
         () => return None,
     };
     if !ask {
         return None;
     }
     let at = Now::from_stamp(now.stamp() + shift * DAY);
+    let when = when.now();
     Some(match (name_day(at), holiday(at)) {
-        (Some(name), Some(day)) => format!("{when} {name} a je {day}."),
-        (Some(name), None) => format!("{when} {name}."),
-        (None, Some(day)) => format!("{when} je {day}."),
-        (None, None) => format!("{when} v kalendáři žádné jméno není."),
+        (Some(name), Some(day)) => say!(
+            "{when} {name} a je {day}.",
+            "{when} {name} and it is {day}."
+        ),
+        (Some(name), None) => say!("{when} {name}.", "{when} {name}."),
+        (None, Some(day)) => say!("{when} je {day}.", "{when} is {day}."),
+        (None, None) => say!(
+            "{when} v kalendáři žádné jméno není.",
+            "{when} there is no name in the name day calendar."
+        ),
     })
 }
 
@@ -121,21 +142,34 @@ pub struct Weather {
 impl Weather {
     pub fn spoken(&self, tomorrow: bool) -> String {
         let sky = sky(self.code);
-        let day = if tomorrow { "zítra" } else { "dnes" };
-        let mut out = format!(
+        let day = match tomorrow {
+            true => Text("zítra", "tomorrow"),
+            false => Text("dnes", "today"),
+        }
+        .now();
+        let mut out = say!(
             "{}: {day} {sky}, {} až {} stupňů",
+            "{}: {day} {sky}, {} to {} degrees",
             self.place,
             self.low.round() as i64,
             self.high.round() as i64
         );
         if let Some(now) = self.now.filter(|_| !tomorrow) {
-            out += &format!(", teď {}", now.round() as i64);
+            out += &say!(", teď {}", ", now {}", now.round() as i64);
         }
         if let Some(rain) = self.rain.filter(|r| *r >= 30.0) {
-            out += &format!(". Srážky na {} procent", rain.round() as i64);
+            out += &say!(
+                ". Srážky na {} procent",
+                ". {} percent chance of precipitation",
+                rain.round() as i64
+            );
         }
         if self.wind >= 40.0 {
-            out += &format!(". Vítr až {} kilometrů za hodinu", self.wind.round() as i64);
+            out += &say!(
+                ". Vítr až {} kilometrů za hodinu",
+                ". Wind up to {} kilometres per hour",
+                self.wind.round() as i64
+            );
         }
         out + "."
     }
@@ -143,22 +177,23 @@ impl Weather {
 
 fn sky(code: u64) -> &'static str {
     match code {
-        0 => "jasno",
-        1 => "skoro jasno",
-        2 => "polojasno",
-        3 => "zataženo",
-        45 | 48 => "mlha",
-        51 | 53 | 55 => "mrholení",
-        56 | 57 | 66 | 67 => "mrznoucí déšť",
-        61 | 80 => "slabý déšť",
-        63 | 81 => "déšť",
-        65 | 82 => "silný déšť",
-        71 | 77 | 85 => "slabé sněžení",
-        73 => "sněžení",
-        75 | 86 => "silné sněžení",
-        95..=99 => "bouřky",
-        _ => "proměnlivo",
+        0 => Text("jasno", "clear"),
+        1 => Text("skoro jasno", "mostly clear"),
+        2 => Text("polojasno", "partly cloudy"),
+        3 => Text("zataženo", "overcast"),
+        45 | 48 => Text("mlha", "fog"),
+        51 | 53 | 55 => Text("mrholení", "drizzle"),
+        56 | 57 | 66 | 67 => Text("mrznoucí déšť", "freezing rain"),
+        61 | 80 => Text("slabý déšť", "light rain"),
+        63 | 81 => Text("déšť", "rain"),
+        65 | 82 => Text("silný déšť", "heavy rain"),
+        71 | 77 | 85 => Text("slabé sněžení", "light snow"),
+        73 => Text("sněžení", "snow"),
+        75 | 86 => Text("silné sněžení", "heavy snow"),
+        95..=99 => Text("bouřky", "thunderstorms"),
+        _ => Text("proměnlivo", "changeable weather"),
     }
+    .now()
 }
 
 /// Předpověď z Open-Meteo. Ven jde jen název města a jeho poloha.
@@ -168,7 +203,10 @@ pub async fn weather(city: &str, tomorrow: bool) -> Result<Weather> {
         .build()?;
     let get = async |url: &str, query: &[(&str, &str)]| -> Result<Value> {
         let url = reqwest::Url::parse_with_params(url, query)?;
-        let answer = http.get(url).send().await.context("počasí teď nezjistím")?;
+        let answer = http.get(url).send().await.context(say!(
+            "počasí teď nezjistím",
+            "I cannot get the weather right now"
+        ))?;
         Ok(answer.error_for_status()?.json().await?)
     };
     let found = get(
@@ -177,7 +215,10 @@ pub async fn weather(city: &str, tomorrow: bool) -> Result<Weather> {
     )
     .await?;
     let place = &found["results"][0];
-    ensure!(place["latitude"].is_number(), "město „{city}“ neznám");
+    ensure!(
+        place["latitude"].is_number(),
+        say!("město „{city}“ neznám", "I do not know the city “{city}”")
+    );
     let (lat, lon) = (
         place["latitude"].to_string(),
         place["longitude"].to_string(),
@@ -202,7 +243,8 @@ pub async fn weather(city: &str, tomorrow: bool) -> Result<Weather> {
 
 fn read(forecast: &Value, place: &str, tomorrow: bool) -> Result<Weather> {
     let day = |name: &str| forecast["daily"][name][usize::from(tomorrow)].as_f64();
-    let need = |name: &str| day(name).context("předpověď je neúplná");
+    let need =
+        |name: &str| day(name).context(say!("předpověď je neúplná", "the forecast is incomplete"));
     Ok(Weather {
         place: place.into(),
         now: forecast["current"]["temperature_2m"].as_f64(),

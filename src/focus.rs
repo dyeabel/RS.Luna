@@ -17,6 +17,8 @@ use crate::{
     db::Db,
     device::Device,
     matcher::normalize,
+    reply::Text,
+    say,
     when::{self, Found},
 };
 
@@ -80,8 +82,14 @@ impl Focus {
 
     pub fn start(&self, until: i64, now: Now, device: &dyn Device) -> Result<String> {
         let length = until - now.stamp();
-        ensure!(length > 0, "ten čas už minul");
-        ensure!(length <= LONGEST, "nejvýš na dvanáct hodin");
+        ensure!(
+            length > 0,
+            say!("ten čas už minul", "that time has already passed")
+        );
+        ensure!(
+            length <= LONGEST,
+            say!("nejvýš na dvanáct hodin", "twelve hours at most")
+        );
         {
             let mut state = self.state.lock().unwrap();
             state.konec = Some(until);
@@ -93,10 +101,11 @@ impl Focus {
         let muted = self.state.lock().unwrap().ztlumene.join(", ");
         let muted = match muted.as_str() {
             "" => String::new(),
-            names => format!(" Zvuk jsem vypnula: {names}."),
+            names => say!(" Zvuk jsem vypnula: {names}.", " I muted: {names}."),
         };
-        Ok(format!(
+        Ok(say!(
             "Dobře, do {} vás nebudu rušit, ozvou se jen připomínky a časovače.{muted}",
+            "Okay, I will not disturb you until {}, only reminders and timers will come through.{muted}",
             Now::from_stamp(until).time()
         ))
     }
@@ -114,10 +123,11 @@ impl Focus {
         let hidden = held.iter().any(|(_, hidden)| *hidden);
         let news: Vec<&str> = held.iter().map(|(text, _)| text.as_str()).collect();
         let news = match news[..] {
-            [] => "Nic vám neuteklo.".into(),
-            _ => format!("Mezitím: {}", news.join(" ")),
+            [] => say!("Nic vám neuteklo.", "You did not miss anything."),
+            _ => say!("Mezitím: {}", "Meanwhile: {}", news.join(" ")),
         };
-        Some((format!("Soustředění skončilo. {news}"), hidden))
+        let said = say!("Soustředění skončilo. {news}", "Focus time is over. {news}");
+        Some((said, hidden))
     }
 
     /// Konec, pokud na něj přišel čas.
@@ -148,15 +158,21 @@ impl Focus {
     pub fn spoken(&self, now: Now) -> String {
         let state = self.state.lock().unwrap();
         let Some(end) = state.konec else {
-            return "Soustředění teď zapnuté není.".into();
+            return Text(
+                "Soustředění teď zapnuté není.",
+                "Focus mode is not on right now.",
+            )
+            .now()
+            .into();
         };
         let minutes = ((end - now.stamp()).max(0) + 59) / 60;
         let waiting = match state.held.len() {
             0 => String::new(),
-            n => format!(" Odložených oznámení: {n}."),
+            n => say!(" Odložených oznámení: {n}.", " Notices held back: {n}."),
         };
-        format!(
+        say!(
             "Soustředíte se do {}, zbývá {minutes} min.{waiting}",
+            "You are focusing until {}, {minutes} min left.{waiting}",
             Now::from_stamp(end).time()
         )
     }

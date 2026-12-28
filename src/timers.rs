@@ -16,6 +16,7 @@ use crate::{
 
 const MAX: usize = 20;
 const LONGEST: u32 = 24 * 3600;
+const NONE: Text = Text("Žádný časovač neběží.", "No timer is running.");
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Timer {
@@ -47,7 +48,12 @@ impl Timer {
 
     /// „vajíčka, zbývá 5 minut“
     pub(crate) fn said(&self, now: Now) -> String {
-        format!("{}, zbývá {}", self.name(), spoken(self.left(now)))
+        say!(
+            "{}, zbývá {}",
+            "{}, {} left",
+            self.name(),
+            spoken(self.left(now))
+        )
     }
 
     fn left(&self, now: Now) -> u32 {
@@ -64,13 +70,11 @@ impl Timer {
                 true => say!(" už dávno", " a while ago"),
                 false => String::new(),
             };
-            match reply::current() {
-                Lang::Cs => format!("Časovač na {}{late} skončil.{what}", spoken(self.seconds)),
-                Lang::En => format!(
-                    "The {} timer finished{late}.{what}",
-                    described(self.seconds)
-                ),
-            }
+            let (long, before) = (spoken(self.seconds), described(self.seconds));
+            say!(
+                "Časovač na {long}{late} skončil.{what}",
+                "The {before} timer finished{late}.{what}"
+            )
         })
     }
 }
@@ -101,10 +105,19 @@ impl Timers {
     pub fn set(&self, seconds: u32, label: &str) -> Result<String> {
         ensure!(
             (1..=LONGEST).contains(&seconds),
-            "časovač může být nejvýš na 24 hodin"
+            say!(
+                "časovač může být nejvýš na 24 hodin",
+                "a timer can be at most 24 hours"
+            )
         );
         let mut timers = self.list.lock().unwrap();
-        ensure!(timers.len() < MAX, "běží už příliš mnoho časovačů");
+        ensure!(
+            timers.len() < MAX,
+            say!(
+                "běží už příliš mnoho časovačů",
+                "too many timers are running already"
+            )
+        );
         timers.push(Timer {
             ends: Now::local().stamp() + i64::from(seconds),
             seconds,
@@ -113,10 +126,11 @@ impl Timers {
             anonymous: self.db.is_anonymous(),
         });
         self.store(&timers);
-        Ok(match reply::current() {
-            Lang::Cs => format!("Časovač na {} běží.", spoken(seconds)),
-            Lang::En => format!("The {} timer is running.", described(seconds)),
-        })
+        let (long, before) = (spoken(seconds), described(seconds));
+        Ok(say!(
+            "Časovač na {long} běží.",
+            "The {before} timer is running."
+        ))
     }
 
     /// Vyjme časovače, které právě doběhly, a vrátí, co se má oznámit.
@@ -180,7 +194,7 @@ impl Timers {
     pub fn cancel_one(&self, id: &str) -> Result<()> {
         let mut timers = self.list.lock().unwrap();
         let at = timers.iter().position(|t| t.id() == id);
-        timers.remove(at.context("takový časovač neběží")?);
+        timers.remove(at.context(say!("takový časovač neběží", "no such timer is running"))?);
         self.store(&timers);
         Ok(())
     }
@@ -193,20 +207,29 @@ impl Timers {
             self.store(&timers);
         }
         match count {
-            0 => "Žádný časovač neběží.".into(),
-            1 => "Časovač je zrušený.".into(),
-            _ => "Všechny časovače jsou zrušené.".into(),
+            0 => NONE.now(),
+            1 => Text("Časovač je zrušený.", "The timer is cancelled.").now(),
+            _ => Text(
+                "Všechny časovače jsou zrušené.",
+                "All timers are cancelled.",
+            )
+            .now(),
         }
+        .into()
     }
 
     pub fn remaining(&self) -> String {
         let (timers, now) = (self.list.lock().unwrap(), Now::local());
         match &timers[..] {
-            [] => "Žádný časovač neběží.".into(),
-            [one] => format!("Do konce časovače zbývá {}.", spoken(one.left(now))),
+            [] => NONE.now().into(),
+            [one] => say!(
+                "Do konce časovače zbývá {}.",
+                "{} left on the timer.",
+                spoken(one.left(now))
+            ),
             all => {
                 let all: Vec<_> = all.iter().map(|t| t.said(now)).collect();
-                format!("Časovače: {}.", all.join("; "))
+                say!("Časovače: {}.", "Timers: {}.", all.join("; "))
             }
         }
     }

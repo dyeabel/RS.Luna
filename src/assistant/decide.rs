@@ -1549,11 +1549,57 @@ mod tests {
         );
     }
 
-    /// Co s větou udělají pevná pravidla: povel, víc povelů spojených „ + “, nebo „-“.
+    /// Co s větou udělají pevná pravidla v pořadí `hear` a `decide`, nebo „-“.
     pub(crate) async fn rules_say(text: &str, tools: &Arc<Tools>) -> String {
+        use crate::assistant::{aside, handover, screens};
+        let now = crate::clock::Now::local();
+        // Přechod rozhovoru se vyřídí dřív, než se na větu podívá `hear`.
+        let heard = handover::wanted(text)
+            .map(|p| format!("HANDOVER {p:?}"))
+            .or_else(|| crate::numbers::said(text).map(|s| format!("NUMBER {s:?}")))
+            .or_else(|| crate::drawing::wants_on_phone(text, false).then(|| "PHONE_PICTURE".into()))
+            .or_else(|| screens::wanted(text).map(|w| format!("SCREENS {w:?}")))
+            .or_else(|| screens::finer(text).then(|| "FINER".into()))
+            .or_else(|| {
+                let wish = crate::on_phone::clock(text, false, now);
+                wish.map(|w| format!("PHONE_CLOCK {w:?}"))
+            })
+            .or_else(|| crate::on_phone::wanted(text, false).map(|o| format!("PHONE_OPEN {o:?}")))
+            .or_else(|| aside::is_stop(text, Chore::Drawing, false).then(|| "STOP_DRAWING".into()))
+            .or_else(|| aside::asks_about_work(text).map(|sure| format!("WORK {sure}")))
+            .or_else(|| local::find(text, tools).map(|found| format!("{found:?}")));
+        if let Some(heard) = heard {
+            return heard;
+        }
+        let converted = crate::mixed::to_czech(text);
+        let czech = converted.as_deref().unwrap_or(text);
+        let terminal = match terminal::said(czech) {
+            Some(said @ (Said::Look | Said::Prepare)) => Some(format!("TERMINAL {said:?}")),
+            _ => None,
+        };
+        let decided = terminal
+            .or_else(|| crate::db::is_recall(text).then(|| "RECALL".into()))
+            .or_else(|| crate::mail::planning::wanted(czech, false).map(|p| format!("PLAN {p:?}")))
+            .or_else(|| crate::mail::wanted(czech).map(|w| format!("MAIL {w:?}")))
+            .or_else(|| sight::wanted(czech).map(|s| format!("SIGHT {s:?}")))
+            .or_else(|| crate::library::wanted(czech).map(|q| format!("LIBRARY {q:?}")))
+            .or_else(|| clipboard::job(czech, true).map(|j| format!("TEXTJOB {j:?}")))
+            .or_else(|| learned::lesson(czech).map(|l| format!("TEACH {l:?}")));
+        match decided {
+            Some(decided) => decided,
+            None => split_say(text, tools).await,
+        }
+    }
+
+    /// Jen povel, víc povelů spojených „ + “, nebo „-“.
+    async fn local_say(text: &str, tools: &Arc<Tools>) -> String {
         if let Some(found) = local::find(text, tools) {
             return format!("{found:?}");
         }
+        split_say(text, tools).await
+    }
+
+    async fn split_say(text: &str, tools: &Arc<Tools>) -> String {
         // Víc povelů dělí `decide` až v českém znění.
         let czech = crate::mixed::to_czech(text);
         let text = czech.as_deref().unwrap_or(text);
@@ -1599,7 +1645,7 @@ mod tests {
             let wanted: Vec<&str> = cells.filter(|c| *c != "pohled").collect();
             assert!(!wanted.is_empty(), "{text}: chybí očekávání");
             sentences.insert(text);
-            let said = rules_say(text, &tools).await;
+            let said = local_say(text, &tools).await;
             let fits = |w: &&str| match *w {
                 "-" => said == "-",
                 "vic" => said.contains(" + ") || said.starts_with("All(["),

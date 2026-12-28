@@ -70,6 +70,9 @@ pub(super) fn parse(text: &str) -> Said {
     if is_end(text) {
         return Said::End;
     }
+    if english_words(text) == "delete that" {
+        return Said::Erase;
+    }
     if [
         "smaz to",
         "smaz posledni vetu",
@@ -82,7 +85,7 @@ pub(super) fn parse(text: &str) -> Said {
     {
         return Said::Erase;
     }
-    if let Some(edit) = edit(text, &words) {
+    if let Some(edit) = english_edit(text).or_else(|| edit(text, &words)) {
         return edit;
     }
     // „Nový řádek“ je povel, jen když stojí sám mezi čárkami nebo tečkami.
@@ -93,9 +96,12 @@ pub(super) fn parse(text: &str) -> Said {
             .find([',', '.', '!', '?', ';', ':'])
             .map_or(rest.len(), |i| i + 1);
         let (part, after) = rest.split_at(end);
-        let lines = match normalize(part).join(" ").as_str() {
-            "novi radek" | "dalsi radek" => 1,
-            "novi odstavec" | "dalsi odstavec" => 2,
+        let lines = match (
+            normalize(part).join(" ").as_str(),
+            english_words(part).as_str(),
+        ) {
+            ("novi radek" | "dalsi radek", _) | (_, "new line") => 1,
+            ("novi odstavec" | "dalsi odstavec", _) | (_, "new paragraph") => 2,
             _ => 0,
         };
         if lines > 0 {
@@ -111,6 +117,43 @@ pub(super) fn parse(text: &str) -> Said {
         }
     }
     Said::Write(out)
+}
+
+/// Slova malými písmeny a bez interpunkce. Anglická diktovaná věta se nepřevádí, povelem je
+/// jen celá z krátkého seznamu.
+fn english_words(text: &str) -> String {
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    crate::english::plain(&raw).join(" ")
+}
+
+/// „Delete the last two words“, „replace X with Y“. Jedno slovo za jedno, bez skloňování.
+fn english_edit(text: &str) -> Option<Said> {
+    let said = english_words(text);
+    let words: Vec<&str> = said.split(' ').collect();
+    if let ["delete", rest @ ..] = &words[..] {
+        let rest = rest.strip_prefix(&["the"]).unwrap_or(rest);
+        let ["last", rest @ ..] = rest else {
+            return None;
+        };
+        let rest: Vec<String> = rest.iter().map(|w| w.to_string()).collect();
+        let (count, used) = crate::english::number(&rest).unwrap_or((1, 0));
+        let ends = matches!(&rest[used..], [w] if w == "word" || w == "words");
+        return (ends && count > 0).then_some(Said::EraseWords(count as usize));
+    }
+    let (old, new) = match &words[..] {
+        ["replace", _, "with", _] | ["correct", _, "to", _] => (1, 3),
+        ["instead", "of", _, "write", _] => (2, 4),
+        _ => return None,
+    };
+    if ["it", "that", "this", "them"].contains(&words[old]) {
+        return None;
+    }
+    let spoken: Vec<&str> = text.split_whitespace().map(bare).collect();
+    (spoken.len() == words.len()).then(|| Said::Replace {
+        old: spoken[old].into(),
+        new: spoken[new].into(),
+        inflect: false,
+    })
 }
 
 /// Oprava jen celou větou, která nic jiného neříká. Všechno ostatní je diktovaný text.
@@ -150,6 +193,9 @@ fn bare(word: &str) -> &str {
 }
 
 pub(super) fn is_end(text: &str) -> bool {
+    if ["stop dictation", "end dictation"].contains(&english_words(text).as_str()) {
+        return true;
+    }
     let words = normalize(text);
     let has = |starts: &[&str]| {
         words
@@ -761,6 +807,43 @@ mod dictation_tests {
             ("Přestaň psát.", Said::End),
             ("Dost.", Said::End),
             ("Konec roku se blíží.", write("Konec roku se blíží.")),
+        ] {
+            assert_eq!(parse(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn dictation_is_edited_in_english() {
+        let write = |t: &str| Said::Write(t.into());
+        let replace = |old: &str, new: &str| Said::Replace {
+            old: old.into(),
+            new: new.into(),
+            inflect: false,
+        };
+        for (text, expected) in [
+            ("New line.", write("\n")),
+            ("Hello, new paragraph, see you.", write("Hello\n\nsee you.")),
+            ("Delete that.", Said::Erase),
+            ("delete the last word", Said::EraseWords(1)),
+            ("delete the last two words", Said::EraseWords(2)),
+            ("Stop dictation.", Said::End),
+            ("end dictation", Said::End),
+            ("Replace Monday with Friday.", replace("Monday", "Friday")),
+            (
+                "instead of Monday write Friday",
+                replace("Monday", "Friday"),
+            ),
+            ("correct Monday to Friday", replace("Monday", "Friday")),
+            ("please delete that file", write("please delete that file")),
+            (
+                "the new line of products",
+                write("the new line of products"),
+            ),
+            (
+                "instead of that write more",
+                write("instead of that write more"),
+            ),
+            ("We stop dictation here.", write("We stop dictation here.")),
         ] {
             assert_eq!(parse(text), expected, "{text}");
         }

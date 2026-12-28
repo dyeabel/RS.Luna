@@ -183,8 +183,8 @@ jaké bude zítra počasí	what's the weather tomorrow
 jaké bude zítra počasí	will it rain tomorrow	
 vypni ranní přehled	turn off the morning briefing	
 týdenní souhrn	weekly summary	
-co jsme včera řešili	what did we talk about yesterday	model
-kdy jsem naposledy otevřel Spotify	when did I last open Spotify	model
+co jsme včera řešili	what did we talk about yesterday	
+kdy jsem naposledy otevřel Spotify	when did I last open Spotify	
 kolik jsem utratil	how much have I spent	
 co šlo přes Clauda	what went through Claude	
 smaž historii	delete history	
@@ -248,3 +248,46 @@ restartuj počítač	reboot
 otevři stažené soubory	open my downloads	
 otevři stažené soubory	open the downloads folder	
 otevři seznam.cz	open seznam.cz	
+# Telefon, diktování, terminál a pohled.
+co vidíš?	what do you see?	pohled
+co je na celé obrazovce	what's on my screen	pohled
+co je to za chybu?	what is this error?	pohled
+co je na tom obrázku?	what's in this picture?	pohled
+co je na druhé obrazovce	what's on the second screen	pohled
+co je na monitorech	what's on my monitors	pohled
+pošli mi snímky obrazovek	send me screenshots	
+pošli to podrobněji	send it in more detail	
+spusť v terminálu git status	run git status in the terminal	
+spusť v terminálu cd ..	run cd .. in the terminal	
+co je to za chybu v terminálu?	what's that error in the terminal?	pohled
+zastav to v terminálu	stop it in the terminal	
+když řeknu pracovní režim, otevři Word a ztlum zvuk	when I say work mode, open Word and mute the sound	work mode=pracovní režim
+shrň mi text ve schránce	summarize the text in my clipboard	
+shrň mi text ve schránce	summarise my clipboard	
+přepiš to slušněji	make this more polite	
+oprav, co jsem napsal	fix what I wrote	
+přelož to do češtiny	translate it into Czech	
+budu diktovat	start dictation	
+budu diktovat	take dictation	
+diktuj do Wordu	dictate into Word	"Word"="Wordu"
+konec diktování	stop dictation	
+spáruj telefon	pair my phone	
+nastav v telefonu budík na sedm	set an alarm on my phone for seven	
+nastav v telefonu časovač na deset minut	set a ten minute timer on my phone	
+otevři v telefonu seznam.cz	open seznam.cz on my phone	
+pokračuj v telefonu	continue on my phone	
+ukaž budíky v telefonu	show alarms on my phone	
+pošli ten obrázek do telefonu	send that picture to my phone	
+najdi v dokumentech kolik platím za bydlení	find in my documents how much I pay for housing	how much I pay for housing=kolik platím za bydlení
+mám nové maily?	do I have new mail?	
+přečti poslední mail	read the last email	
+shrň mi mail od Petra	summarize Petr's email	"Petr"="Petra"
+udělej z toho mailu úkol	make a task from that email	
+udělej z toho mailu událost	make an event from that email	
+sedm	seven	
+klikni pravým na sedm	right click seven	
+přetáhni tři na sedm	drag three to seven	
+zruš ten obrázek	cancel that picture	
+přestaň kreslit	stop drawing	
+na čem pracuješ?	what are you working on?	
+co se děje na počítači	what's happening on my computer	

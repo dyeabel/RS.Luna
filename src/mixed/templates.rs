@@ -3,13 +3,204 @@
 //!
 //! Zápis vzoru: `a|b` jedno z nich, `(a|b)` nepovinné slovo, `{k}` druh, `{s}` výběr, `{t}`
 //! čas, `{w}` čas, před kterým smí stát „for“, `{m}` „meeting“ nebo „appointment“ (zůstane v názvu), `{n}` číslo,
-//! `{a}` oslovení, `{x}` a `{y}` obsah. Vzor musí
+//! `{a}` oslovení, `{x}` a `{y}` obsah, `{c}` příkaz do terminálu se vším všudy, `{p}` jméno
+//! s „'s“. Vzor musí
 //! pokrýt celou větu a platí první, který sedí. `{t}` hned za obsahem musí mít vlastní
 //! anglické slovo („on Friday“, „at nine“), holý den a doba patří k obsahu.
 
 use crate::english;
 
 pub(crate) const TEMPLATES: &[(&str, &str)] = &[
+    // Terminál. Příkaz se bere doslova i s tečkami. Před úkoly, ať ho žádný jiný vzor nevezme.
+    ("run {c} in (the) terminal", "spusť v terminálu {c}"),
+    ("stop it|that in (the) terminal", "zastav to v terminálu"),
+    (
+        "what's|what (is) that|this error in (the) terminal",
+        "co je to za chybu v terminálu",
+    ),
+    ("what's|what (is) in (the) terminal", "co je v terminálu"),
+    // Pošta do úkolu a kalendáře, dřív než „make a task …“.
+    (
+        "make|create|add (a|an) task from|of (that|this|the) email|mail",
+        "udělej z toho mailu úkol",
+    ),
+    (
+        "make|create|add (a|an) task out of (that|this|the) email|mail",
+        "udělej z toho mailu úkol",
+    ),
+    (
+        "make|create|add (a|an) task from|of (the) last|latest email|mail",
+        "udělej z posledního mailu úkol",
+    ),
+    (
+        "make|create|add (a|an) event|meeting|appointment from|of (that|this|the) email|mail",
+        "udělej z toho mailu událost",
+    ),
+    (
+        "make|create|add (a|an) event|meeting|appointment out of (that|this|the) email|mail",
+        "udělej z toho mailu událost",
+    ),
+    (
+        "make|create|add (a|an) event|meeting|appointment from|of (the) last|latest email|mail",
+        "udělej z posledního mailu událost",
+    ),
+    // Telefon
+    ("pair (my|the) phone", "spáruj telefon"),
+    ("open {x} on (my|the) phone", "otevři v telefonu {x}"),
+    (
+        "show (me) (my|the) alarms on (my|the) phone",
+        "ukaž budíky v telefonu",
+    ),
+    (
+        "send (that|the|this) picture|image|drawing to (my|the) phone",
+        "pošli ten obrázek do telefonu",
+    ),
+    (
+        "set (a|an|the) alarm on (my|the) phone {t}",
+        "nastav v telefonu budík {t}",
+    ),
+    (
+        "set (a|an|the) alarm {t} on (my|the) phone",
+        "nastav v telefonu budík {t}",
+    ),
+    (
+        "set|start (a|an|the) timer on (my|the) phone {t}",
+        "nastav v telefonu časovač {t}",
+    ),
+    (
+        "set|start (a|an|the) timer {t} on (my|the) phone",
+        "nastav v telefonu časovač {t}",
+    ),
+    (
+        "set|start (a|an) {t} timer on (my|the) phone",
+        "nastav v telefonu časovač {t}",
+    ),
+    ("send (me) (the) screenshots", "pošli mi snímky obrazovek"),
+    ("send (me) (a) screenshot", "pošli mi snímek obrazovky"),
+    (
+        "send (me) (a|the) screenshot|screenshots to|on (my|the) phone",
+        "pošli mi snímky obrazovek do telefonu",
+    ),
+    ("send it in more detail", "pošli to podrobněji"),
+    // Pohled na obrazovku
+    ("what do you see", "co vidíš"),
+    (
+        "what's|what (is) on (my|the) screen",
+        "co je na celé obrazovce",
+    ),
+    ("what's|what (is) that|this error", "co je to za chybu"),
+    (
+        "what's|what (is) in|on this|that|the picture|image|photo",
+        "co je na tom obrázku",
+    ),
+    (
+        "what's|what (is) on (my|the) first screen|monitor",
+        "co je na první obrazovce",
+    ),
+    (
+        "what's|what (is) on (my|the) second screen|monitor",
+        "co je na druhé obrazovce",
+    ),
+    (
+        "what's|what (is) on (my|the) third screen|monitor",
+        "co je na třetí obrazovce",
+    ),
+    (
+        "what's|what (is) on (my|the) left screen|monitor",
+        "co je na levé obrazovce",
+    ),
+    (
+        "what's|what (is) on (my|the) right screen|monitor",
+        "co je na pravé obrazovce",
+    ),
+    (
+        "what's|what (is) on (my|the) other screen|monitor",
+        "co je na jiné obrazovce",
+    ),
+    (
+        "what's|what (is) on (my|the) screens|monitors",
+        "co je na monitorech",
+    ),
+    (
+        "what's|what (is) on both (my) screens|monitors",
+        "co je na obou monitorech",
+    ),
+    // Schránka a text
+    (
+        "summarize|summarise (the) text in|from (my|the) clipboard",
+        "shrň mi text ve schránce",
+    ),
+    (
+        "summarize|summarise (my|the) clipboard",
+        "shrň mi text ve schránce",
+    ),
+    ("summarize|summarise this|it|that", "shrň to"),
+    ("make this|it|that more polite", "přepiš to slušněji"),
+    ("fix what i wrote", "oprav, co jsem napsal"),
+    (
+        "translate this|it|that into|to czech",
+        "přelož to do češtiny",
+    ),
+    (
+        "translate this|it|that into|to english",
+        "přelož to do angličtiny",
+    ),
+    (
+        "translate this|it|that into|to german",
+        "přelož to do němčiny",
+    ),
+    // Diktování
+    ("start|take dictation", "budu diktovat"),
+    ("dictate into|to {x}", "diktuj do {x}"),
+    ("stop|end dictation", "konec diktování"),
+    // Práce na pozadí
+    ("what are you working on", "na čem pracuješ"),
+    ("what are you doing", "co děláš"),
+    ("stop|cancel drawing", "přestaň kreslit"),
+    (
+        "cancel|stop (that|the|this|my) picture|image|drawing",
+        "zruš ten obrázek",
+    ),
+    // Dokumenty a pošta
+    (
+        "find|search in (my|the) documents (for) {x}",
+        "najdi v dokumentech {x}",
+    ),
+    (
+        "search (my|the) documents for {x}",
+        "najdi v dokumentech {x}",
+    ),
+    (
+        "do i have (any) new mail|mails|email|emails",
+        "mám nové maily",
+    ),
+    ("check (my|the) mail|email|emails", "zkontroluj mail"),
+    ("read (me) (the) last mail|email", "přečti poslední mail"),
+    (
+        "read (me) (my|the) new mail|mails|email|emails",
+        "přečti nové maily",
+    ),
+    ("read (me) (the) mail|email from {x}", "přečti mail od {x}"),
+    (
+        "summarize|summarise (me) (the) mail|email from {x}",
+        "shrň mi mail od {x}",
+    ),
+    (
+        "summarize|summarise (me) {p} mail|email",
+        "shrň mi mail od {p}",
+    ),
+    // Historie
+    (
+        "what did we talk|chat about yesterday",
+        "co jsme včera řešili",
+    ),
+    ("what did we talk|chat about today", "co jsme dnes řešili"),
+    (
+        "what did we talk|chat about last week",
+        "co jsme minulý týden řešili",
+    ),
+    ("what did we talk|chat about", "co jsme řešili"),
+    ("when did i last open {x}", "kdy jsem naposledy otevřel {x}"),
     // Úkoly
     (
         "add|create|make (a|an|the|my) (new) important task (to) {x} {t}",
@@ -585,6 +776,11 @@ impl Said<'_> {
                 })?;
                 capture("{t}", when, j)
             }),
+            "{c}" => (i + 1..=len).find_map(|j| capture(token, self.raw[i..j].join(" "), j)),
+            "{p}" => {
+                let said = self.raw.get(i)?.replace('’', "'");
+                capture(token, said.strip_suffix("'s")?.into(), i + 1)
+            }
             "{n}" => {
                 let (number, used) = english::number(self.plain.get(i..)?)?;
                 capture(token, number.to_string(), i + used)
@@ -844,6 +1040,45 @@ fn drop_list(said: &mut Said, from: usize) {
     }
 }
 
+/// „When I say work mode, open Word“: druhá část je samostatný povel a převádí se zvlášť.
+fn lesson(said: &Said, from: usize) -> Option<String> {
+    if !["when", "whenever"].contains(&said.at(from))
+        || said.at(from + 1) != "i"
+        || said.at(from + 2) != "say"
+    {
+        return None;
+    }
+    let start = from + 3;
+    // Přepis řeči čárky většinou píše. Když ne, začíná druhá část slovesem.
+    let split = (start..said.raw.len())
+        .find(|&i| said.raw[i].ends_with([',', ':', '“', '"']))
+        .map(|i| i + 1)
+        .or_else(|| (start + 1..said.raw.len()).find(|&i| english::is_verb(said.raw[i])))?;
+    let mut rest = split;
+    while said.at(rest) == "then" || said.at(rest) == "do" && english::is_verb(said.at(rest + 1)) {
+        rest += 1;
+    }
+    let phrase = said.raw[start..split].join(" ");
+    let phrase = phrase.trim_matches(|c: char| !c.is_alphanumeric());
+    // Každý povel za „and“ se převede sám.
+    let mut orders: Vec<Vec<&str>> = vec![Vec::new()];
+    for i in rest..said.raw.len() {
+        if ["and", "then"].contains(&said.at(i)) && english::is_verb(said.at(i + 1)) {
+            orders.push(Vec::new());
+        } else if let Some(order) = orders.last_mut() {
+            order.push(said.raw[i]);
+        }
+    }
+    let orders: Vec<String> = orders
+        .iter()
+        .map(|words| words.join(" "))
+        .filter(|order| !order.is_empty())
+        .map(|order| crate::mixed::to_czech(&order).unwrap_or(order))
+        .collect();
+    (!phrase.is_empty() && !orders.is_empty())
+        .then(|| format!("když řeknu {phrase}, {}", orders.join(" a ")))
+}
+
 /// Celá anglická věta → český povel s nedotčeným obsahem.
 pub fn find(text: &str) -> Option<String> {
     let raw: Vec<&str> = text.split_whitespace().collect();
@@ -860,6 +1095,9 @@ pub fn find(text: &str) -> Option<String> {
             ("can" | "could" | "would", "you") => from += 2,
             _ => break,
         }
+    }
+    if let Some(taught) = lesson(&said, from) {
+        return Some(taught);
     }
     drop_list(&mut said, from);
     if said.at(from) != "every" {

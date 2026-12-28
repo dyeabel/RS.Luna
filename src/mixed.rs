@@ -411,6 +411,15 @@ fn verb_of(raw: &[&str], plain: &[String]) -> Option<&'static Verb> {
     known.then_some(verb)
 }
 
+/// Pravidlo nad větou, a když mlčí a věta nenese zápor, odklad ani podmínku, nad jejím
+/// českým převodem.
+pub fn either<T>(text: &str, rule: impl Fn(&str) -> Option<T>) -> Option<T> {
+    rule(text).or_else(|| {
+        let czech = to_czech(text).filter(|_| !english::is_risky(text))?;
+        rule(&czech)
+    })
+}
+
 /// Věta s českým povelem. `None`, když v ní není co převádět.
 pub fn to_czech(text: &str) -> Option<String> {
     if let Some(mended) = mend(text) {
@@ -887,6 +896,19 @@ mod tests {
             let wanted = crate::local::find(czech, &tools);
             assert!(wanted.is_some(), "{czech}");
             assert_eq!(crate::local::find(said, &tools), wanted, "{said}");
+        }
+    }
+
+    #[test]
+    fn either_keeps_the_guards() {
+        // Pravidlo, které chytí jen český převod.
+        let converted = |said: &str| either(said, |t| (t != said).then(|| t.to_string()));
+        assert_eq!(
+            converted("open seznam.cz on my phone").as_deref(),
+            Some("otevři v telefonu seznam.cz")
+        );
+        for text in ["open seznam.cz on my phone at ten", "don't stop drawing"] {
+            assert_eq!(converted(text), None, "{text}");
         }
     }
 }

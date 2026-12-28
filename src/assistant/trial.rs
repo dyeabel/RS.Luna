@@ -170,10 +170,12 @@ enum Control {
 fn control(text: &str) -> Option<Control> {
     let said = wake::addressed(text).unwrap_or_else(|| text.to_string());
     Some(match normalize(&said).join(" ").as_str() {
-        "dal" | "dalsi" | "dalsi veta" | "preskoc" | "preskoc to" => Control::Next,
-        "znovu" | "jeste jednou" | "zopakuj" | "zopakuj to" => Control::Again,
-        "spatne" | "to bilo spatne" | "to je spatne" => Control::Wrong,
-        "konec zkouski" | "ukonci zkousku" | "zastav zkousku" | "konec" => Control::End,
+        "dal" | "dalsi" | "dalsi veta" | "preskoc" | "preskoc to" | "next" => Control::Next,
+        "znovu" | "jeste jednou" | "zopakuj" | "zopakuj to" | "again" => Control::Again,
+        // „Wrong“ po [`normalize`] je „vrong“.
+        "spatne" | "to bilo spatne" | "to je spatne" | "that vas vrong" => Control::Wrong,
+        "konec zkouski" | "ukonci zkousku" | "zastav zkousku" | "konec" | "end the test"
+        | "end test" => Control::End,
         _ => return None,
     })
 }
@@ -181,6 +183,15 @@ fn control(text: &str) -> Option<Control> {
 /// „Začni zkoušku“, „pojďme na společnou zkoušku“.
 pub(super) fn wanted(text: &str) -> bool {
     let words = normalize(text);
+    // Anglicky jen celá věta: „udělej test“ zkoušku nezačíná.
+    const ENGLISH: &[&str] = &[
+        "start a voice test",
+        "start the voice test",
+        "start voice test",
+    ];
+    if ENGLISH.contains(&words.join(" ").as_str()) {
+        return true;
+    }
     let has = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
     const TRIAL: &[&str] = &["zkousku", "zkouska", "zkouseni"];
     const GO: &[&str] = &[
@@ -520,5 +531,21 @@ mod tests {
         assert_eq!(judge(task, &[], "", false), Mark::Silent);
         // Zkouška sama nic nerozbije: každá věta má co hodnotit.
         assert!(TASKS.iter().all(|t| !t.say.is_empty()));
+    }
+
+    #[test]
+    fn trial_is_led_in_english() {
+        assert!(wanted("Start a voice test."));
+        for (text, expected) in [
+            ("end the test", Control::End),
+            ("Next.", Control::Next),
+            ("again", Control::Again),
+            ("that was wrong", Control::Wrong),
+        ] {
+            assert_eq!(control(text), Some(expected), "{text}");
+        }
+        for text in ["next", "again", "make a test"] {
+            assert!(!wanted(text), "{text}");
+        }
     }
 }

@@ -161,7 +161,11 @@ impl Drop for Aside {
 
 /// Chce uživatel zastavit práci? `about`: řeč je o ní, takže stačí „zruš to“. Samotné „dost“
 /// nebo „pšt“ Lunu jen ztiší.
-fn is_stop(text: &str, chore: Chore, about: bool) -> bool {
+pub(super) fn is_stop(text: &str, chore: Chore, about: bool) -> bool {
+    crate::mixed::either(text, |said| stops(said, chore, about).then_some(())).is_some()
+}
+
+fn stops(text: &str, chore: Chore, about: bool) -> bool {
     let words = normalize(text);
     let starts = |any: &[&str]| words.iter().any(|w| any.iter().any(|s| w.starts_with(s)));
     let is = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
@@ -183,6 +187,10 @@ fn is_stop(text: &str, chore: Chore, about: bool) -> bool {
 /// Ptá se uživatel, co Luna dělá? `Some(true)`: jistě, i když nic neběží. `Some(false)`:
 /// jen když nějaká práce běží, jinak věta mluví o něčem jiném.
 pub(super) fn asks_about_work(text: &str) -> Option<bool> {
+    crate::mixed::either(text, asks)
+}
+
+fn asks(text: &str) -> Option<bool> {
     let words = normalize(text);
     let words: Vec<&str> = words
         .iter()
@@ -628,5 +636,14 @@ mod tests {
         ] {
             assert!(!is_stop(text, Chore::Drawing, true), "{text}");
         }
+    }
+
+    #[test]
+    fn work_is_stopped_in_english() {
+        for text in ["stop drawing", "Cancel that picture."] {
+            assert!(is_stop(text, Chore::Drawing, false), "{text}");
+        }
+        assert!(!is_stop("don't stop drawing", Chore::Drawing, true));
+        assert_eq!(asks_about_work("What are you working on?"), Some(true));
     }
 }

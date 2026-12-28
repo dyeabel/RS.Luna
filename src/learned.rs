@@ -512,6 +512,10 @@ pub fn refers_back(text: &str) -> bool {
 /// „Když řeknu pracovní režim, otevři Outlook a ztlum zvuk“ → fráze a povely.
 /// Druhá část může být i „myslím tím Discord“, viz [`meaning`].
 pub fn lesson(text: &str) -> Option<(String, String)> {
+    crate::mixed::either(text, read_lesson)
+}
+
+fn read_lesson(text: &str) -> Option<(String, String)> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let plain: Vec<String> = words.iter().map(|w| normalize(w).concat()).collect();
     let start = plain

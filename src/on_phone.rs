@@ -203,20 +203,34 @@ fn service(words: &[String]) -> Option<(&'static str, usize)> {
 /// Řekl uživatel, že to má být v telefonu? `Some(false)` = na počítači.
 fn place(words: &[String]) -> Option<(usize, usize, bool)> {
     (0..words.len()).find_map(|at| {
-        if !["na", "v", "ve", "do"].contains(&words[at].as_str()) {
+        // „On mobil nemá“ je čeština, anglické místo má mezi „on“ a jménem člen.
+        let english = words[at] == "on";
+        if !english && !["na", "v", "ve", "do"].contains(&words[at].as_str()) {
             return None;
         }
-        let filler = [
-            "mem", "mim", "miho", "mojem", "tom", "tomhle", "tomto", "svem",
-        ];
+        let filler: &[&str] = match english {
+            // „My“ po [`normalize`] je „mi“.
+            true => &["mi", "the", "this", "our"],
+            false => &[
+                "mem", "mim", "miho", "mojem", "tom", "tomhle", "tomto", "svem",
+            ],
+        };
         let skipped = words[at + 1..]
             .iter()
             .take_while(|w| filler.contains(&w.as_str()))
             .count();
         let device = at + 1 + skipped;
         let name = words.get(device)?.as_str();
-        let phone = ["telefonu", "mobilu", "telefon", "mobil"].contains(&name);
-        let computer = ["pocitaci", "pocitac", "pc", "pecku", "kompu"].contains(&name);
+        let (phones, computers): (&[&str], &[&str]) = match english {
+            true if skipped == 0 => return None,
+            true => (&["phone", "mobile"], &["computer", "pc", "laptop"]),
+            false => (
+                &["telefonu", "mobilu", "telefon", "mobil"],
+                &["pocitaci", "pocitac", "pc", "pecku", "kompu"],
+            ),
+        };
+        let phone = phones.contains(&name);
+        let computer = computers.contains(&name);
         (phone || computer).then_some((at, device + 1, phone))
     })
 }
@@ -244,10 +258,7 @@ pub(crate) fn without_place(text: &str) -> (String, Option<bool>) {
 /// Budík nebo časovač, který má být v Hodinách telefonu. `from_phone`: věta přišla z telefonu,
 /// který to umí, takže u budíku „v telefonu“ říkat nemusí.
 pub fn clock(text: &str, from_phone: bool, now: Now) -> Option<ClockWish> {
-    read_clock(text, from_phone, now).or_else(|| {
-        let czech = crate::mixed::to_czech(text).filter(|_| !crate::english::is_risky(text))?;
-        read_clock(&czech, from_phone, now)
-    })
+    crate::mixed::either(text, |said| read_clock(said, from_phone, now))
 }
 
 fn read_clock(text: &str, from_phone: bool, now: Now) -> Option<ClockWish> {
@@ -374,7 +385,7 @@ fn timer(words: &[String], now: Now) -> Option<ClockWish> {
 /// Co má věta otevřít v telefonu. `here`: uživatel chce odkazy a hudbu v telefonu, i když
 /// místo neřekne.
 pub fn wanted(text: &str, here: bool) -> Option<Open> {
-    find(text, here).or_else(|| find(&crate::mixed::to_czech(text)?, here))
+    crate::mixed::either(text, |said| find(said, here))
 }
 
 fn find(text: &str, here: bool) -> Option<Open> {
@@ -958,5 +969,23 @@ mod tests {
             Open::Key(MediaKey::PlayPause).message()["text"],
             "play_pause"
         );
+    }
+
+    #[test]
+    fn phone_is_named_in_english() {
+        for (text, rest, phone) in [
+            ("open it on my phone", "open it", true),
+            ("show it on the phone", "show it", true),
+            ("play Queen on my computer", "play Queen", false),
+        ] {
+            assert_eq!(
+                without_place(text),
+                (rest.to_string(), Some(phone)),
+                "{text}"
+            );
+        }
+        for text in ["call about my phone", "on mobil nemá"] {
+            assert_eq!(without_place(text).1, None, "{text}");
+        }
     }
 }

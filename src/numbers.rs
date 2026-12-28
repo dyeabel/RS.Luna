@@ -1,7 +1,7 @@
 //! Čísla u prvků okna: co jde použít, dostane štítek a stačí říct jeho číslo.
 
 use crate::{
-    local,
+    english, local,
     screen::{Kind, View, is_private_field, is_vault},
     tools::{Action, Target},
     when,
@@ -42,6 +42,10 @@ pub enum Said {
 /// „Sedm“, „klikni pravým na sedm“, „přetáhni tři na Koš“. Platí jen celá věta, „sedm minut“
 /// číslo štítku není.
 pub fn said(text: &str) -> Option<Said> {
+    crate::mixed::either(text, read)
+}
+
+fn read(text: &str) -> Option<Said> {
     match local::window::find(text) {
         Some(Action::HideNumbers) => Some(Said::Hide),
         Some(Action::RightClick(Some(Target::Named(name)))) => number(&name).map(Said::RightClick),
@@ -63,14 +67,33 @@ pub fn said(text: &str) -> Option<Said> {
     }
 }
 
-/// „Sedm“, „číslo dvacet jedna“
+/// „Sedm“, „číslo dvacet jedna“, „number seven“
 fn number(text: &str) -> Option<usize> {
+    if let Some(number) = english_number(text) {
+        return Some(number);
+    }
     let words = local::command_words(text);
     let words = match &words[..] {
         [first, rest @ ..] if first == "cislo" => rest,
         all => all,
     };
     let (number, used) = when::number(words)?;
+    (used == words.len()).then_some(number as usize)
+}
+
+/// Anglická číslovka. Čte se ze slov, jak zazněla: porovnávací podoba z „two“ udělá „tvo“.
+fn english_number(text: &str) -> Option<usize> {
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    let mut words = english::plain(&raw);
+    words.retain(|w| !["please", "luna", "luno"].contains(&w.as_str()));
+    if words.first().is_some_and(|w| w == "number") {
+        words.remove(0);
+    }
+    // Samotné „ten“ je i české ukazovací zájmeno, desítka se řekne „number ten“.
+    if words == ["ten"] && raw.len() == 1 {
+        return None;
+    }
+    let (number, used) = english::number(&words)?;
     (used == words.len()).then_some(number as usize)
 }
 
@@ -256,6 +279,29 @@ mod tests {
             "ukaž čísla",
             "ne",
         ] {
+            assert_eq!(said(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn numbers_are_said_in_english() {
+        for (text, expected) in [
+            ("seven", Said::Click(7)),
+            ("number seven", Said::Click(7)),
+            ("click seven", Said::Click(7)),
+            ("click number seven", Said::Click(7)),
+            ("Twenty one.", Said::Click(21)),
+            ("right click seven", Said::RightClick(7)),
+            (
+                "drag three to seven",
+                Said::Drag(End::Number(3), End::Number(7)),
+            ),
+            ("hide numbers", Said::Hide),
+        ] {
+            assert_eq!(said(text), Some(expected), "{text}");
+        }
+        // Samotné „ten“ je i české ukazovací zájmeno.
+        for text in ["seven minutes", "ten", "don't click seven"] {
             assert_eq!(said(text), None, "{text}");
         }
     }

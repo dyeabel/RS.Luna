@@ -9,6 +9,10 @@ const GB: f64 = (1u64 << 30) as f64;
 
 /// Ptá se věta, co se děje na počítači? „Co se tam děje“ myslí počítač jen z telefonu.
 pub fn wanted(text: &str, on_phone: bool) -> bool {
+    crate::mixed::either(text, |said| asks(said, on_phone).then_some(())).is_some()
+}
+
+fn asks(text: &str, on_phone: bool) -> bool {
     let bare = |text: &str| {
         const FILLERS: [&str; 10] = [
             "luno", "luna", "prosim", "te", "mi", "rekni", "hele", "ted", "prave", "zrovna",

@@ -282,6 +282,15 @@ const VERBS: &[&str] = &[
     "minimise",
     "snap",
     "review",
+    "summarize",
+    "summarise",
+    "translate",
+    "fix",
+    "dictate",
+    "continue",
+    "ask",
+    "talk",
+    "replace",
 ];
 
 /// Za „and“ bývají z názvu a z obsahu: „Google Chrome“, „go to the post office“.
@@ -393,6 +402,9 @@ pub fn is_risky(text: &str) -> bool {
             "neruš mě",
             "soustředím se",
             "najdi na webu",
+            // „When I say …“ nic nedělá hned a „when did I last …“ se jen ptá.
+            "když řeknu",
+            "kdy jsem naposledy",
         ]
         .iter()
         .any(|wish| czech.starts_with(wish))

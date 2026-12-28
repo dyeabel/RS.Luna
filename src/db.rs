@@ -354,6 +354,8 @@ impl Db {
     /// Téma otázky na minulost a doba, o které je. `None`, když ho záznam zná doslova nebo když
     /// otázka žádné téma nemá.
     pub fn vague_topic(&self, question: &str, now: Now) -> Option<(String, Option<(i64, i64)>)> {
+        let czech = czech_question(question);
+        let question = czech.as_deref().unwrap_or(question);
         let topic = topic(question);
         let (stems, range) = (stems(question), range(question, now));
         if topic.is_empty() || stems.is_empty() {
@@ -380,6 +382,8 @@ impl Db {
         now: Now,
         meant: Vec<Entry>,
     ) -> Result<Option<String>> {
+        let czech = czech_question(question);
+        let question = czech.as_deref().unwrap_or(question);
         let words = normalize(question);
         let any = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
         if any(&["proc", "kolik", "kolikrat", "jak", "shrn", "porovnej"]) {
@@ -715,6 +719,15 @@ fn encrypt(path: &Path, key: &Key) -> Result<()> {
 
 /// Ptá se věta na to, co se dělo mezi uživatelem a Lunou?
 pub fn is_recall(text: &str) -> bool {
+    czech_question(text).is_some()
+}
+
+/// Otázka na minulost v české podobě, ve které se v ní hledá doba a téma.
+fn czech_question(text: &str) -> Option<String> {
+    crate::mixed::either(text, |t| is_recall_czech(t).then(|| t.to_string()))
+}
+
+fn is_recall_czech(text: &str) -> bool {
     let words = normalize(text);
     let any = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
     if any(&["zaznamu", "historii"]) && any(&["najdi", "hledej", "vihledej", "podivej", "mas"]) {
@@ -954,6 +967,15 @@ fn range(text: &str, now: Now) -> Option<(i64, i64)> {
 mod tests {
     use super::*;
     use crate::when::tests::now;
+
+    #[test]
+    fn english_question_recalls_the_same() {
+        let db = sample();
+        let czech = db.recall("co jsme včera řešili", now()).unwrap();
+        let english = "what did we talk about yesterday";
+        assert!(is_recall(english));
+        assert_eq!(db.recall(english, now()).unwrap(), czech);
+    }
 
     fn sample() -> Db {
         let db = Db::in_memory(Store::in_memory());

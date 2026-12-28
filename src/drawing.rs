@@ -68,6 +68,10 @@ fn without_refused(what: &str) -> &str {
 /// „Pošli mi ten obrázek do telefonu“, hned po nakreslení i „pošli ho do mobilu“.
 /// Věta o čemkoli dalším je jiné přání.
 pub fn wants_on_phone(text: &str, just_drawn: bool) -> bool {
+    crate::mixed::either(text, |said| sends(said, just_drawn).then_some(())).is_some()
+}
+
+fn sends(text: &str, just_drawn: bool) -> bool {
     let words = normalize(text);
     let has = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
     const SEND: &[&str] = &["posli", "poslat", "posles", "preposli", "hod", "dej"];

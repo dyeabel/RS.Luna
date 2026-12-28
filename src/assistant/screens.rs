@@ -50,6 +50,10 @@ fn has(words: &[String], any: &[&str]) -> bool {
 
 /// Které obrazovky chce věta poslat do telefonu. „Udělej screenshot“ jen ukládá.
 pub fn wanted(text: &str) -> Option<Which> {
+    crate::mixed::either(text, read)
+}
+
+fn read(text: &str) -> Option<Which> {
     let words = normalize(text);
     let find = |parts| words.iter().position(|w| starts(w, parts));
     let at = find(SCREEN).or_else(|| find(SHOT))?;
@@ -83,6 +87,10 @@ pub fn wanted(text: &str) -> Option<Which> {
 
 /// „Pošli to podrobněji.“ Nic dalšího, jinak jde o podrobnější odpověď na něco jiného.
 pub fn finer(text: &str) -> bool {
+    crate::mixed::either(text, |said| asks_finer(said).then_some(())).is_some()
+}
+
+fn asks_finer(text: &str) -> bool {
     const MORE: &[&str] = &["podrobnej", "detailnej"];
     let words = normalize(text);
     let known = |w: &String| {
@@ -176,7 +184,8 @@ impl Assistant {
         // „Ukaž mi, co je na monitorech“ je dál popis obrazovek, dokud snímek poslat nejde.
         let can_go = self.store.get().telefon_snimky
             && self.phone.as_ref().is_some_and(Line::shows_pictures);
-        if !can_go && !has(&normalize(text), SEND) {
+        let send = |said: &str| has(&normalize(said), SEND).then_some(());
+        if !can_go && crate::mixed::either(text, send).is_none() {
             return false;
         }
         self.asked = text.to_string();

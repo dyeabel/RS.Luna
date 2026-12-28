@@ -477,6 +477,10 @@ pub fn inside(text: &str) -> Option<Inside> {
 
 /// Chce uživatel vědět, co je vidět? Klikání a vyplňování sem nepatří.
 pub fn wanted(text: &str) -> Option<Source> {
+    crate::mixed::either(text, read)
+}
+
+fn read(text: &str) -> Option<Source> {
     let words = normalize(text);
     let joined = format!(" {} ", words.join(" "));
     let has = |parts: &[&str]| parts.iter().any(|p| joined.contains(&format!(" {p}")));

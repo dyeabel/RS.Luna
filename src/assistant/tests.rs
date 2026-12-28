@@ -8638,6 +8638,8 @@ async fn an_errand_keeps_the_language_of_its_request() {
     s.say("could you sort my evening out");
     in_phase(&s, PlanPhase::Offered).await;
     // Česká věta mezitím řeč úkolu nemění.
+    s.say("ztlum zvuk");
+    until("ztlumení", || !done(&s).is_empty()).await;
     s.say("ano");
     assert_eq!(voiced(&s, "Not verified:").await.1, Some(Lang::En));
     s.end().await;

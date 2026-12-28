@@ -16,6 +16,7 @@ use crate::{
     guard,
     matcher::{is_negated, normalize, word_similarity},
     reminders::{Moved, move_time, pass, soon},
+    reply::{self, Lang},
     tasks::has_more_days,
     undo::Change,
     when::{self, Found, Repeat, When},
@@ -38,6 +39,9 @@ pub struct Routine {
     /// Odložený nejbližší výskyt, viz [`crate::reminders::Reminder`].
     #[serde(default)]
     pub(crate) odlozeno: Option<String>,
+    /// Řeč, ve které byla založená. Uložená věta může být česky i u anglicky založené.
+    #[serde(default)]
+    pub(crate) jazyk: Lang,
 }
 
 impl Routine {
@@ -102,6 +106,7 @@ impl Routines {
             veta: plan.sentence.clone(),
             opakovat: plan.repeat,
             odlozeno: None,
+            jazyk: reply::current(),
         });
         self.save(&mut list, next)?;
         let when = when::describe(plan.at, plan.repeat, now);
@@ -112,7 +117,13 @@ impl Routines {
     }
 
     /// Věta, která je teď na řadě. Volá se, jen když se dá hned vyřídit.
+    #[cfg(test)]
     pub fn due(&self, now: Now) -> Option<String> {
+        self.due_in(now).map(|(sentence, _)| sentence)
+    }
+
+    /// Jako `due`, a řeč, ve které byla rutina založená.
+    pub fn due_in(&self, now: Now) -> Option<(String, Lang)> {
         let mut list = self.list.lock().unwrap();
         let ready = list.iter().position(|r| r.next_at() <= now.stamp())?;
         let mut next = list.clone();
@@ -123,7 +134,7 @@ impl Routines {
             routine.opakovat,
             now,
         )?;
-        let sentence = routine.veta.clone();
+        let sentence = (routine.veta.clone(), routine.jazyk);
         // Bez zápisu by se po restartu provedla znovu.
         if let Err(e) = self.save(&mut list, next) {
             crate::problem!("rutiny nejdou uložit: {e:#}");

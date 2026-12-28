@@ -91,7 +91,7 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
     } = parts;
     let written = async {
         let hex = hex?;
-        let checked = tokio::task::spawn_blocking(move || hex.check());
+        let checked = crate::reply::spawn_blocking(move || hex.check());
         Some(match timeout(LONGEST, checked).await {
             Ok(Ok(done)) => done.map_err(|e| format!("{e:#}")),
             _ => Err("Hex neodpovídá".into()),

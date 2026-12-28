@@ -84,15 +84,16 @@ impl Assistant {
             };
             self.wait = self.store.get().wait();
             self.router.tick();
-            self.look_back().await;
+            // Co Luna říká sama, je česky; položka s vlastní řečí ji přebije.
+            reply::scope(Lang::Cs, self.look_back()).await;
             let quiet = self.turn.is_none() && !speaking && self.games.playing().is_none();
-            self.tools.proton.tick(&self.tools);
+            reply::within(Lang::Cs, || self.tools.proton.tick(&self.tools));
             self.tools.foreign.tick();
             self.tidy_up(quiet).await;
             self.papers.tick(&self.tools.db, &self.router, quiet).await;
             if quiet && self.tools.backup.is_due(Now::local()) {
                 let tools = Arc::clone(&self.tools);
-                tokio::task::spawn_blocking(move || {
+                crate::reply::spawn_blocking(move || {
                     if let Err(e) = tools.backup.keep_up(Now::local()) {
                         crate::problem!("záloha paměti: {e:#}");
                     }
@@ -107,19 +108,24 @@ impl Assistant {
             self.watch_dictation();
             self.greet();
             self.offer_conversion();
-            self.alert();
+            reply::within(Lang::Cs, || self.alert());
             if self.tools.watches.is_due()
                 && self.watching.as_ref().is_none_or(JoinHandle::is_finished)
             {
                 let tools = Arc::clone(&self.tools);
                 let look = move || tools.check_watches();
-                self.watching = Some(tokio::task::spawn_blocking(look));
+                self.watching = Some(crate::reply::spawn_blocking(look));
             }
             if self.tools.focus.is_due() {
                 let tools = Arc::clone(&self.tools);
-                tokio::task::spawn_blocking(move || tools.check_focus());
+                crate::reply::spawn_blocking(move || tools.check_focus());
             }
-            if let Some(upcoming) = self.tools.upcoming() {
+            if let Some(upcoming) = reply::within(Lang::Cs, || self.tools.upcoming()) {
+                // Telefon si plán čte sám, řeč mu neposíláme.
+                let upcoming: Vec<_> = upcoming
+                    .into_iter()
+                    .map(|(at, text, _)| (at, text))
+                    .collect();
                 let reminders = &self.tools.reminders;
                 self.phones.plan(&upcoming, reminders.waits_for_home());
                 let has_phone = !self.phones.list().is_empty();
@@ -143,16 +149,18 @@ impl Assistant {
         let shown = self.hud.state();
         // Do nahrávání časovač nemluví, počká na jeho konec.
         if shown != State::Listening {
-            for (notice, hidden) in self.tools.due() {
+            for (notice, hidden, lang) in reply::within(Lang::Cs, || self.tools.due()) {
                 if !hidden {
                     self.tools.db.record("Luna", &notice);
                 }
                 println!("Luna: {notice}");
                 self.feed.answer(&notice, false, false);
-                self.speak_here(&notice);
-                if !hidden {
-                    self.phones.notice(&notice);
-                }
+                reply::within(lang, || {
+                    self.speak_here(&notice);
+                    if !hidden {
+                        self.phones.notice(&notice);
+                    }
+                });
                 self.hud.set(State::Done, &notice);
                 // Zůstane v centru oznámení, i když u počítače nikdo není.
                 #[cfg(all(windows, not(test)))]
@@ -246,10 +254,12 @@ impl Assistant {
         if busy {
             return;
         }
-        if let Some(sentence) = self.tools.routines.due(Now::local()) {
+        if let Some((sentence, lang)) = self.tools.routines.due_in(Now::local()) {
             crate::note!("Rutina: {sentence}");
             // Odpověď i případná otázka patří k počítači, ne telefonu z minulého povelu.
             self.phone = None;
+            reply::set(lang);
+            self.routine_heard = true;
             self.hear(&sentence).await;
             // Na rutinu nikdo nečeká.
             self.running = None;
@@ -265,7 +275,7 @@ impl Assistant {
         if !(settings.uceni && settings.zaznam && settings.mistni_model) {
             return self.finish("Učení, záznam nebo místní model máte v nastavení vypnuté.");
         }
-        self.look_back_asked = true;
+        self.look_back_asked = Some(reply::current());
         self.look_back_at = Some(Instant::now());
         self.look_back_by = self.look_back_at;
         self.finish("Projdu si, o čem jsme mluvili.");
@@ -298,7 +308,7 @@ impl Assistant {
             claude: None,
         };
         let brain = self.brain.clone();
-        self.turn = Some(tokio::spawn(async move {
+        self.turn = Some(crate::reply::spawn(async move {
             if let Some(brain) = brain {
                 let brain = brain.lock().await;
                 let done = tokio::time::timeout(Duration::from_secs(15), brain.check()).await;
@@ -317,7 +327,8 @@ impl Assistant {
     /// Pravidelně si projde rozhovory a poučí se z nich, viz [`reflection`].
     pub(super) async fn look_back(&mut self) {
         if let Some(done) = self.looking_back.take_if(|t| t.is_finished()) {
-            let asked = std::mem::take(&mut self.look_back_asked);
+            let asked = self.look_back_asked.take();
+            reply::set(asked.unwrap_or_default());
             let said = match done.await {
                 Ok(Ok(Some(report))) => {
                     for new in &report.nove {
@@ -341,7 +352,7 @@ impl Assistant {
                     "Rozhovory se mi projít nepovedlo.".into()
                 }
             };
-            if asked && self.turn.is_none() {
+            if asked.is_some() && self.turn.is_none() {
                 self.finish(&said);
             }
         }
@@ -361,7 +372,7 @@ impl Assistant {
         self.look_back_at = None;
         self.look_back_by = None;
         let (tools, router) = (Arc::clone(&self.tools), self.router.clone());
-        self.looking_back = Some(tokio::spawn(async move {
+        self.looking_back = Some(crate::reply::spawn(async move {
             reflection::look_back(&tools, &router).await
         }));
     }

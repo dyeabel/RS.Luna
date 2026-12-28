@@ -205,6 +205,7 @@ pub fn start(
     ready: impl Fn() + Send + 'static,
 ) {
     progress.start(files.iter().map(|f| f.size).sum());
+    // bez odpovědi: průvodce
     std::thread::spawn(move || {
         let work = || -> Result<()> {
             tokio::runtime::Builder::new_current_thread()
@@ -598,6 +599,7 @@ mod tests {
         let url = format!("http://{}/soubor.bin", listener.local_addr().unwrap()).leak();
         let asked = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&asked);
+        // bez odpovědi: průvodce
         std::thread::spawn(move || {
             for (i, stream) in listener.incoming().enumerate() {
                 let mut stream = stream.unwrap();
@@ -877,6 +879,7 @@ mod tests {
         let wanted = file(url, &data, Unpack::No);
         let progress = Progress::default();
         let (watched, there) = (progress.clone(), partial(&wanted, &dir));
+        // bez odpovědi: průvodce
         std::thread::spawn(move || {
             while fs::metadata(&there).map_or(0, |m| m.len()) == 0 {
                 std::thread::sleep(Duration::from_millis(5));

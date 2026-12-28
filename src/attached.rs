@@ -161,7 +161,7 @@ impl Attached {
         let several = self.files.len() > 1 || !self.text.is_empty();
         for file in std::mem::take(&mut self.files) {
             let name = file.name.clone();
-            let read = tokio::task::spawn_blocking(move || document::read(&file.name, &file.data));
+            let read = crate::reply::spawn_blocking(move || document::read(&file.name, &file.data));
             let read = tokio::time::timeout(READING, read)
                 .await
                 .context("čtení trvá moc dlouho")???;

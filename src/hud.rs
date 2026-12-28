@@ -140,6 +140,7 @@ impl Hud {
         #[cfg(windows)]
         {
             let (shown, click) = (Arc::clone(&hud.0), Arc::clone(&hud.1));
+            // bez odpovědi: ukazatel
             std::thread::spawn(move || {
                 if let Err(e) = window::run(&shown, &click, &store) {
                     crate::problem!("HUD: {e:#}");
@@ -572,6 +573,7 @@ pub(crate) fn draw_text(
 pub fn show_code(modules: Vec<bool>, size: usize, open: impl Fn() -> bool + Send + 'static) {
     let image = code_card(&modules, size, load_font().as_ref());
     #[cfg(windows)]
+    // bez odpovědi: ukazatel
     std::thread::spawn(move || {
         if let Err(e) = window::show("Luna: spárovat telefon", &image, None, false, open) {
             crate::problem!("QR kód: {e:#}");
@@ -705,6 +707,7 @@ impl Label {
 /// Ukáže čísla u prvků okna, dokud platí `open` a okno je vepředu. Potom `open` zhasne.
 pub fn show_numbers(window: isize, tags: Vec<Tag>, open: Arc<AtomicBool>) {
     #[cfg(windows)]
+    // bez odpovědi: ukazatel
     std::thread::spawn(move || {
         if let Err(e) = window::numbers(window, tags, &open) {
             crate::problem!("čísla na obrazovce: {e:#}");

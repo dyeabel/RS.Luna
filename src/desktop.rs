@@ -109,8 +109,8 @@ async fn handle(call: Call, tools: &Arc<Tools>, inputs: &mpsc::UnboundedSender<I
         );
         let action = Action::from_call(&call.name, &call.input)?;
         let (judge, judged) = (Arc::clone(tools), action.clone());
-        let rule =
-            tokio::task::spawn_blocking(move || judge.rule(&judged, !is_planning(&judged))).await?;
+        let rule = crate::reply::spawn_blocking(move || judge.rule(&judged, !is_planning(&judged)))
+            .await?;
         if let Rule::Ask(question) | Rule::Firm(question) = &rule {
             let (answer, reply) = oneshot::channel();
             let asking = Asking {
@@ -126,7 +126,7 @@ async fn handle(call: Call, tools: &Arc<Tools>, inputs: &mpsc::UnboundedSender<I
             );
         }
         let tools = Arc::clone(tools);
-        tokio::task::spawn_blocking(move || tools.run_for("Claude Desktop", &action)).await?
+        crate::reply::spawn_blocking(move || tools.run_for("Claude Desktop", &action)).await?
     };
     match done.await {
         Ok(text) => Answer {
@@ -216,6 +216,7 @@ pub async fn listen(store: Store, tools: Arc<Tools>, inputs: mpsc::UnboundedSend
                     .create(&name)
                     .ok();
                 let (tools, inputs) = (Arc::clone(&tools), inputs.clone());
+                // bez odpovědi: server pro Claude Desktop
                 tokio::spawn(async move {
                     if let Err(e) = talk(pipe, tools, inputs).await {
                         crate::problem!("volání z Claude Desktop: {e:#}");
@@ -355,6 +356,7 @@ async fn respond<F: Future<Output = Result<Answer>>>(
 pub async fn serve() -> Result<()> {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let (answers, mut ready) = mpsc::unbounded_channel::<Value>();
+    // bez odpovědi: jen zapisuje odpovědi protokolu
     let writer = tokio::spawn(async move {
         let mut out = tokio::io::stdout();
         while let Some(answer) = ready.recv().await {
@@ -369,6 +371,7 @@ pub async fn serve() -> Result<()> {
         }
         let answers = answers.clone();
         // Čekání na souhlas nesmí zdržet další zprávy.
+        // bez odpovědi: požadavky od Claude Desktop, rozhovor to není
         tokio::spawn(async move {
             let answer = match serde_json::from_str(&line) {
                 Ok(message) => respond(&message, pass_on).await,
@@ -669,6 +672,7 @@ mod tests {
         let (tools, _) = fake_tools("claude-desktop-roura");
         let (inputs, _asked) = mpsc::unbounded_channel();
         server.connect().await.unwrap();
+        // bez odpovědi: zkušební
         let serving = tokio::spawn(talk(server, Arc::new(tools), inputs));
         let mut client = BufReader::new(client);
         client

@@ -96,6 +96,7 @@ impl<T: Send + 'static> Job<T> {
     fn start(&mut self, ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) {
         let (done, result) = channel();
         let ctx = ctx.clone();
+        // bez odpovědi: průvodce
         std::thread::spawn(move || {
             let _ = done.send(work());
             ctx.request_repaint();

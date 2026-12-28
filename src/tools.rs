@@ -55,7 +55,9 @@ use crate::{
     policy::{self, Rule},
     projects::Projects,
     reminders::Reminders,
+    reply::{self, Lang, Text},
     routines::Routines,
+    say,
     screen::{self, Found, Kind, View},
     settings::Style,
     shell,
@@ -818,6 +820,11 @@ struct Numbered {
     until: Instant,
 }
 
+/// Provedeno bez dalších slov. Kroky v okně to od sdělení poznají přes [`Tools::run_step`].
+pub(crate) const DONE: Text = Text("Hotovo.", "Done.");
+/// Totéž po psaní tam, kde je kurzor.
+pub(crate) const WRITTEN: Text = Text("Napsáno.", "Written.");
+
 pub struct Tools {
     device: Box<dyn Device>,
     pub memory: Memory,
@@ -979,20 +986,26 @@ impl Tools {
     /// Oznámení časovačů a připomínek, na které přišel čas. Upozorní i pípnutím.
     ///
     /// Druhá hodnota: vzniklo to v anonymním režimu, takže se to nesmí nikam zapsat.
-    pub fn due(&self) -> Vec<(String, bool)> {
-        let mut due = self.timers.due();
+    pub fn due(&self) -> Vec<(String, bool, Lang)> {
+        let mut due = self.timers.due_in();
         let hidden = self.db.is_anonymous();
-        let reminders = self.reminders.due(Now::local());
-        due.extend(reminders.into_iter().map(|text| (text, hidden)));
+        let reminders = self.reminders.due_in(Now::local()).into_iter();
+        due.extend(reminders.map(|(text, lang)| (text, hidden, lang)));
         // Názvy událostí do záznamu nepatří.
         let events = self
             .agenda
             .due(self.ahead(), Now::local(), |n| self.related(n));
-        due.extend(events.into_iter().map(|text| (text, true)));
+        // Co nemá vlastní řeč, řekne Luna tou, ve které se volá.
+        let own = reply::current();
+        due.extend(events.into_iter().map(|text| (text, true, own)));
         // Při soustředění počkají, co nemá svůj čas od uživatele.
-        let done = self.watches.take_done().into_iter();
-        due.extend(done.filter_map(|notice| self.focus.hold(notice)));
-        due.extend(self.focus.due(Now::local(), self.device.as_ref()));
+        let done = self.watches.take_done_in().into_iter();
+        due.extend(done.filter_map(|(said, hidden, lang)| {
+            let (said, hidden) = self.focus.hold((said, hidden))?;
+            Some((said, hidden, lang))
+        }));
+        let focus = self.focus.due(Now::local(), self.device.as_ref());
+        due.extend(focus.map(|(said, hidden)| (said, hidden, own)));
         if !due.is_empty() {
             self.device.beep();
         }
@@ -1073,16 +1086,17 @@ impl Tools {
 
     /// Co a kdy se bude ohlašovat, aby to telefon zvládl i bez spojení. V anonymním režimu
     /// zůstane, co už telefon ví.
-    pub fn upcoming(&self) -> Option<Vec<(i64, String)>> {
+    pub fn upcoming(&self) -> Option<Vec<(i64, String, Lang)>> {
         if self.db.is_anonymous() {
             return None;
         }
-        let mut all = self.timers.upcoming();
-        all.extend(self.reminders.upcoming(Now::local(), 7));
+        let mut all = self.timers.upcoming_in();
+        all.extend(self.reminders.upcoming_in(Now::local(), 7));
         let events = self
             .agenda
             .upcoming(self.ahead(), Now::local(), 7, |n| self.related(n));
-        all.extend(events);
+        let own = reply::current();
+        all.extend(events.into_iter().map(|(at, text)| (at, text, own)));
         all.sort();
         all.truncate(100);
         Some(all)
@@ -1321,11 +1335,17 @@ impl Tools {
                 let alarms = all.iter().filter(|r| r.is_alarm()).count();
                 let what = match (all.len() - alarms, alarms) {
                     (0, 0) => return None,
-                    (n, 0) => format!("připomínky, celkem {n}"),
-                    (0, m) => format!("budíky, celkem {m}"),
-                    (n, m) => format!("připomínky, celkem {n}, a budíky, celkem {m}"),
+                    (n, 0) => say!("připomínky, celkem {n}", "reminders, {n} in total"),
+                    (0, m) => say!("budíky, celkem {m}", "alarms, {m} in total"),
+                    (n, m) => say!(
+                        "připomínky, celkem {n}, a budíky, celkem {m}",
+                        "reminders, {n} in total, and alarms, {m} in total"
+                    ),
                 };
-                return Some(format!("Pozor, smažu všechny {what}. Opravdu?"));
+                return Some(say!(
+                    "Pozor, smažu všechny {what}. Opravdu?",
+                    "Warning, I will delete all {what}. Are you sure?"
+                ));
             }
             Action::CancelRoutines => (
                 self.routines.all().len(),

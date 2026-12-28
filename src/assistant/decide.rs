@@ -140,7 +140,7 @@ pub(super) async fn decide(
     if let Some(to) = sight::inside(text) {
         let device = Arc::clone(tools);
         let (page, steps) = (to.page.is_some(), to.steps);
-        let went = tokio::task::spawn_blocking(move || device.go_inside(&to)).await;
+        let went = crate::reply::spawn_blocking(move || device.go_inside(&to)).await;
         match went.unwrap_or(None) {
             Some(Ok(true)) if steps => return steps::work(router, tools, text, events).await,
             Some(Ok(true)) => {
@@ -340,7 +340,7 @@ async fn by_similar_name(tools: &Arc<Tools>, text: &str) -> Option<Action> {
         let action = local::nearly(&text, &tools)?;
         (tools.resolve(&action) != Resolved::Nothing).then_some(action)
     };
-    tokio::task::spawn_blocking(find).await.ok().flatten()
+    crate::reply::spawn_blocking(find).await.ok().flatten()
 }
 
 /// Umí tuhle akci i [`steps::work`]?
@@ -398,7 +398,7 @@ async fn is_beyond_steps(parts: &[String], tools: &Arc<Tools>) -> bool {
             && (other_window || has(changes_window)))
     };
     // Když to nejde zjistit, kroky se radši nepustí.
-    tokio::task::spawn_blocking(find).await.unwrap_or(true)
+    crate::reply::spawn_blocking(find).await.unwrap_or(true)
 }
 
 /// Bude po téhle akci vepředu jiné okno, nebo aspoň jinde?
@@ -602,7 +602,7 @@ pub(super) async fn all_parts(
         }
         if let Action::Click(Target::Named(_)) = &action {
             let (device, click) = (Arc::clone(tools), action.clone());
-            let found = tokio::task::spawn_blocking(move || device.resolve(&click)).await;
+            let found = crate::reply::spawn_blocking(move || device.resolve(&click)).await;
             if matches!(found, Err(_) | Ok(Resolved::Nothing)) {
                 return Err(SEVERAL);
             }
@@ -648,7 +648,7 @@ async fn special(
             let job = Job { source, outcome };
             // V rozhovoru „to“ znamená poslední odpověď, ledaže má uživatel něco označené.
             let device = Arc::clone(tools);
-            let found = tokio::task::spawn_blocking(move || device.selected(false)).await;
+            let found = crate::reply::spawn_blocking(move || device.selected(false)).await;
             let found = found.ok().and_then(Result::ok).flatten();
             (found.is_some() || talk.history.is_empty()).then_some(())?;
             Some(on_text(router, tools, text, job, found, events).await)
@@ -808,7 +808,7 @@ async fn show(
 ) -> Result<(), String> {
     let (device, name) = (Arc::clone(tools), crate::drawing::name(what));
     let png = Arc::clone(picture);
-    let saved = tokio::task::spawn_blocking(move || device.save(&name, &png));
+    let saved = crate::reply::spawn_blocking(move || device.save(&name, &png));
     let saved = saved.await.unwrap_or_else(|e| Err(e.into()));
     let _ = events.send(Event::Picture {
         what: what.into(),
@@ -822,7 +822,7 @@ async fn show(
         return Ok(());
     }
     let device = Arc::clone(tools);
-    let opened = tokio::task::spawn_blocking(move || device.open_place(&path));
+    let opened = crate::reply::spawn_blocking(move || device.open_place(&path));
     opened
         .await
         .unwrap_or_else(|e| Err(e.into()))
@@ -923,7 +923,7 @@ pub(super) async fn on_drawn(
 /// Kód, o kterém otázka mluví.
 async fn material(tools: &Arc<Tools>, asked: &str) -> anyhow::Result<Option<crate::dev::Material>> {
     let (device, question) = (Arc::clone(tools), asked.to_string());
-    tokio::task::spawn_blocking(move || crate::dev::material(&device, &question)).await?
+    crate::reply::spawn_blocking(move || crate::dev::material(&device, &question)).await?
 }
 
 /// Odpověď od Claude Code na předplatném. Projekt si přečte sám, kód ze schránky dostane.
@@ -1044,7 +1044,7 @@ pub(super) async fn on_picture(
     }
     let device = Arc::clone(tools);
     let is_file = matches!(source, Some(sight::Source::File(_)));
-    let (picture, page) = match tokio::task::spawn_blocking(move || match source {
+    let (picture, page) = match crate::reply::spawn_blocking(move || match source {
         Some(source) => device.picture(&source),
         None => Ok((None, device.terminal_text()?)),
     })
@@ -1096,7 +1096,7 @@ pub(super) async fn on_doing(
     const UNSEEN: &str = "Obrazovku teď popsat neumím.";
     let device = Arc::clone(tools);
     // Zátěž se měří dvěma vzorky, na vlákně rozhovoru by zdržela.
-    let now = tokio::task::spawn_blocking(move || {
+    let now = crate::reply::spawn_blocking(move || {
         let now = crate::doing::Now {
             luna,
             ..device.computer_now()
@@ -1164,7 +1164,7 @@ async fn monitors_said(
     const MOST: usize = 4;
     let device = Arc::clone(tools);
     // Snímky vzniknou všechny hned, model s každým stráví chvíli.
-    let taken = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+    let taken = crate::reply::spawn_blocking(move || -> anyhow::Result<_> {
         let mut monitors = device.monitors()?;
         let more = monitors.len() > MOST && which == sight::Which::All;
         monitors.truncate(MOST);
@@ -1259,7 +1259,7 @@ pub(super) async fn on_text(
         Ok(vec![Event::Local(Local::Private { said, note })])
     };
     let device = Arc::clone(tools);
-    let read = tokio::task::spawn_blocking(move || -> Result<(String, Option<Selected>)> {
+    let read = crate::reply::spawn_blocking(move || -> Result<(String, Option<Selected>)> {
         let found = match (found, job.source) {
             (Some(found), _) => Some(found),
             (None, Source::Clipboard) => None,
@@ -1338,7 +1338,7 @@ pub(super) async fn on_text(
         }
         let new = format!("{before}{done}{after}");
         let device = Arc::clone(tools);
-        match tokio::task::spawn_blocking(move || device.replace(&place, &new)).await {
+        match crate::reply::spawn_blocking(move || device.replace(&place, &new)).await {
             Ok(Ok(())) => {
                 return answer(
                     "Přepsala jsem to. Zpátky to vrátíte klávesami Ctrl a Z.".into(),
@@ -1350,7 +1350,7 @@ pub(super) async fn on_text(
         }
     }
     let (device, copy) = (Arc::clone(tools), done.clone());
-    match tokio::task::spawn_blocking(move || device.copy(&copy)).await {
+    match crate::reply::spawn_blocking(move || device.copy(&copy)).await {
         Ok(Ok(())) => {}
         _ => return Err("výsledek se nepodařilo dát do schránky"),
     }
@@ -1372,7 +1372,7 @@ async fn text_job(tools: &Arc<Tools>, text: &str, fresh: bool) -> Option<(Job, O
     }
     let job = clipboard::job(text, true).filter(|j| j.outcome == Outcome::Replace)?;
     let device = Arc::clone(tools);
-    let found = tokio::task::spawn_blocking(move || device.selected(false)).await;
+    let found = crate::reply::spawn_blocking(move || device.selected(false)).await;
     let found = found.ok()?.ok()??;
     found.editable.then_some((job, Some(found)))
 }
@@ -1428,7 +1428,7 @@ pub(super) async fn is_doable(local: &Local, tools: Arc<Tools>) -> bool {
         true => tools.closable(&name).is_some(),
         false => tools.find_app(&name).is_ok(),
     };
-    tokio::task::spawn_blocking(known).await.unwrap_or(false)
+    crate::reply::spawn_blocking(known).await.unwrap_or(false)
 }
 
 /// Tentýž povel s aplikací, kterou uživatel asi myslel. Přepis ji zkomolil, vybírá místní model.

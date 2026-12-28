@@ -193,7 +193,7 @@ impl Assistant {
         self.hud.set(State::Working, "Čekám na telefon");
         self.chore = Some(Work::new(Chore::Phone, "Čekám na telefon"));
         let tools = Arc::clone(&self.tools);
-        self.turn = Some(tokio::spawn(async move {
+        self.turn = Some(crate::reply::spawn(async move {
             let said = match tokio::time::timeout(CONFIRMED_IN, opened).await {
                 Ok(Ok(Opened::Done)) => {
                     tools.undo.begin();
@@ -265,6 +265,7 @@ impl Assistant {
 
     /// Věta s přílohou. Odpovídá místní model, Claude jen po svolení.
     pub(super) async fn hear_with(&mut self, text: String, mut attached: Attached) {
+        crate::reply::set(crate::reply::language(&text));
         self.tools.next_sentence();
         // Ani po větě s přílohou už „pošli to podrobněji“ snímky nemyslí.
         self.shared_screens = None;
@@ -332,7 +333,7 @@ impl Assistant {
         );
         let over_limit = self.spending.is_over(self.store.get().limit_mesicne);
         let talk = self.last_talk();
-        self.turn = Some(tokio::spawn(async move {
+        self.turn = Some(crate::reply::spawn(async move {
             let _ = events.send(Event::Long(Chore::Text, "Čtu si to".into()));
             // Čtení přílohy soubory spotřebuje, graf z nich ale potřebuje buňky.
             let files = attached.files.clone();

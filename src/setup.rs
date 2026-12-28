@@ -161,7 +161,7 @@ pub fn speech() -> Speech {
 pub async fn install_hex(folder: &Path, progress: &Progress) -> Result<()> {
     download::one(&catalog::HEX, folder, progress).await?;
     let installer = catalog::HEX.proof(folder);
-    let done = tokio::task::spawn_blocking(move || {
+    let done = crate::reply::spawn_blocking(move || {
         let status = Command::new(&installer)
             .status()
             .context("instalaci Hexu nejde spustit");
@@ -186,7 +186,7 @@ pub async fn sign_in(folder: &Path, progress: &Progress) -> Result<()> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0000_0010); // CREATE_NEW_CONSOLE
     }
-    let status = tokio::task::spawn_blocking(move || command.status())
+    let status = crate::reply::spawn_blocking(move || command.status())
         .await?
         .context("přihlášení nejde spustit")?;
     ensure!(status.success(), "přihlášení se nedokončilo");

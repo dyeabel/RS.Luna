@@ -65,6 +65,7 @@ use crate::{
     policy::Rule,
     recollect,
     reflection::{self, Report},
+    reply::{self, Lang},
     router::{Need, Router, Talk, Verdict},
     routines, scan,
     settings::Store,
@@ -145,6 +146,10 @@ struct Exchange {
     private: bool,
 }
 
+/// Věty a jejich řeč, `None` u věty modelu.
+#[cfg(test)]
+type Voiced = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<Lang>)>>>;
+
 pub struct Assistant {
     pub tools: Arc<Tools>,
     /// Bez přístupu ke Claude fungují jen místní povely.
@@ -212,8 +217,15 @@ pub struct Assistant {
     look_back_at: Option<Instant>,
     /// Dokdy se ohlédne, i když rozhovor pořád běží.
     look_back_by: Option<Instant>,
-    /// Řekl si o ohlédnutí uživatel? Pak čeká na výsledek.
-    look_back_asked: bool,
+    /// Řekl si o ohlédnutí uživatel? Pak čeká na výsledek v řeči toho povelu.
+    look_back_asked: Option<Lang>,
+    /// Další věta je z rutiny, řeč už má ze záznamu.
+    routine_heard: bool,
+    /// Jak je na tom počítač; zkouška si ho vymýšlí.
+    computer: fn() -> alerts::Status,
+    /// Co Luna řekla u počítače a jakou řečí, ať to zkouška vidí bez hlasu.
+    #[cfg(test)]
+    voiced: Voiced,
     last_exchange: Instant,
     /// Kdy se Claude naposledy na něco zeptal. Odpověď patří jemu, ne místnímu modelu.
     claude_asked: Option<Instant>,
@@ -349,7 +361,11 @@ impl Assistant {
             trial: None,
             look_back_at: Some(Instant::now() + QUIET),
             look_back_by: None,
-            look_back_asked: false,
+            look_back_asked: None,
+            routine_heard: false,
+            computer: alerts::status,
+            #[cfg(test)]
+            voiced: Default::default(),
             last_exchange: Instant::now(),
             claude_asked: None,
             last_upkeep: Instant::now(),
@@ -381,7 +397,12 @@ impl Assistant {
         }
     }
 
-    pub async fn run(mut self, mut inputs: mpsc::UnboundedReceiver<Input>) -> Result<()> {
+    /// Smyčka drží řeč rozhovoru, začíná česky.
+    pub async fn run(self, inputs: mpsc::UnboundedReceiver<Input>) -> Result<()> {
+        reply::scope(Lang::Cs, self.serve(inputs)).await
+    }
+
+    async fn serve(mut self, mut inputs: mpsc::UnboundedReceiver<Input>) -> Result<()> {
         let mut tick = tokio::time::interval(Duration::from_millis(60));
         let mut ending = false;
         loop {
@@ -485,13 +506,15 @@ impl Assistant {
                     }
                     Some(Input::StopWork(id)) => self.stop_work(id).await,
                     // Rozdělanou odpověď ukázka nepřeruší.
-                    Some(Input::TryVoice) => self.speak_here("Dobrý den. Takhle teď budu znít."),
+                    Some(Input::TryVoice) => reply::within(Lang::Cs, || {
+                        self.speak_here("Dobrý den. Takhle teď budu znít.")
+                    }),
                     Some(Input::Restarted(why)) => {
                         crate::problem!("Luna spadla a znovu se spustila: {why}");
                         self.tools.db.record("chyba", &format!("pád: {why}"));
                         let notice = "Omlouvám se, spadla jsem a znovu se spustila. \
                                       Rozdělaný povel prosím zopakujte.";
-                        self.speak_here(notice);
+                        reply::within(Lang::Cs, || self.speak_here(notice));
                         #[cfg(all(windows, not(test)))]
                         crate::tray::notify(notice);
                     }
@@ -511,7 +534,7 @@ impl Assistant {
                         self.said += &format!("{plain} ");
                         match &self.phone {
                             Some(phone) => phone.reply(&text, &self.model_shown(), follows),
-                            None => self.speak_here(&markdown::spoken(&text)),
+                            None => self.speak_model(&markdown::spoken(&text)),
                         }
                     }
                     Event::Told { shown, said } => {
@@ -759,6 +782,7 @@ impl Assistant {
             return;
         }
         self.switch_to(None).await;
+        reply::set(Lang::Cs);
         // Minulou odpověď by konec otázky zapsal znovu, i tu z anonymního režimu.
         self.said.clear();
         self.asked.clear();
@@ -766,7 +790,7 @@ impl Assistant {
         self.by_claude_code = false;
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
-        self.turn = Some(tokio::spawn(async move {
+        self.turn = Some(crate::reply::spawn(async move {
             let (answer, reply) = oneshot::channel();
             let _ = events.send(Event::Confirm {
                 shown: asking.question.clone(),
@@ -929,7 +953,7 @@ impl Assistant {
         }
         self.last_alert = Instant::now();
         let quiet = self.is_quiet();
-        if let Some((about, text)) = self.alerts.check(Instant::now(), &alerts::status(), quiet) {
+        if let Some((about, text)) = self.alerts.check(Instant::now(), &(self.computer)(), quiet) {
             // Vybitá baterie na konec soustředění nepočká, protažení se už nepřipomíná.
             if self.tools.focus.is_on() && about != About::Battery {
                 if about == About::Disk {
@@ -964,6 +988,8 @@ impl Assistant {
         let due = self.tools.morning.is_due(Now::local(), alerts::idle());
         let free = !self.is_quiet() && !self.tools.focus.is_on();
         if due && self.store.get().ranni_prehled && free {
+            // Výsledek ohlásí smyčka až později, řeč proto zůstane nastavená.
+            reply::set(Lang::Cs);
             self.phone = None;
             self.correcting = None;
             self.asked.clear();
@@ -1008,6 +1034,7 @@ impl Assistant {
             crate::problem!("převod rutin: {e:#}");
             return;
         }
+        reply::set(Lang::Cs);
         self.correcting = None;
         self.asked.clear();
         self.by_claude = false;
@@ -1271,7 +1298,20 @@ impl Assistant {
         self.model().unwrap_or_else(|| "bez modelu".into())
     }
 
+    /// Věta programu, řekne se řečí odpovědi.
     fn speak_here(&self, text: &str) {
+        let lang = reply::current();
+        #[cfg(test)]
+        self.voiced.lock().unwrap().push((text.into(), Some(lang)));
+        if let Some(speaker) = &self.speaker {
+            speaker.say_in(text, lang);
+        }
+    }
+
+    /// Věta modelu, řeč se pozná z textu.
+    fn speak_model(&self, text: &str) {
+        #[cfg(test)]
+        self.voiced.lock().unwrap().push((text.into(), None));
         if let Some(speaker) = &self.speaker {
             speaker.say(text);
         }

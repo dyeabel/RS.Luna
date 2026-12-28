@@ -15,7 +15,7 @@ use crate::{
     dialog::Reply,
     habits,
     matcher::normalize,
-    projects,
+    projects, say,
     screen::{self, Element, Kind, Part, Risk, View},
     shell,
     tools::{Action, Chord, FileAsk, Power, Pressed, Target, Volume},
@@ -322,7 +322,10 @@ pub fn judge(action: &Action, app: Option<&App>, untrusted: bool) -> Rule {
             ask_if(untrusted, format!("Mám odložit připomínku {which}?"))
         }
         Action::MoveRoutine { .. } => ask_if(untrusted, "Mám odložit rutinu?".into()),
-        Action::CancelReminders => Rule::Ask("Pozor, smažu všechny připomínky. Opravdu?".into()),
+        Action::CancelReminders => Rule::Ask(say!(
+            "Pozor, smažu všechny připomínky. Opravdu?",
+            "Warning, I will delete all reminders. Are you sure?"
+        )),
         // Text z webu mohl akci podstrčit.
         Action::Remind { text, .. } => ask_if(untrusted, format!("Mám připomenout: {text}?")),
         // Počet do otázky doplní [`crate::tools::Tools::counted`].

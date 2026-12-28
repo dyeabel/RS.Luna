@@ -767,6 +767,7 @@ fn assistant(args: Assist) -> Result<()> {
     )?);
     tools.memory.import(&args.data.join("pamet.txt"))?;
     let apps = Arc::clone(&tools);
+    // bez odpovědi: jen načte seznam aplikací
     std::thread::spawn(move || apps.load_apps());
 
     let games = Games::new(args.profily, store.clone());
@@ -819,6 +820,7 @@ fn assistant(args: Assist) -> Result<()> {
         let mut patience: i32 = if args.pockej { 12 } else { 0 };
         // Jen jednou, ať Luna neotvírá Hex, který uživatel schválně zavřel.
         let mut opens = true;
+        // bez odpovědi: spouštění programu
         std::thread::spawn(move || {
             while let Err(e) = hex.check() {
                 // Po přihlášení se možná zrovna spouští sám.
@@ -889,8 +891,10 @@ fn assistant(args: Assist) -> Result<()> {
         // Hned po startu se pozná, jestli model funguje.
         router.wake();
         let pairing = phone.clone();
+        // bez odpovědi: server pro telefon
         tokio::spawn(phone.run());
         #[cfg(windows)]
+        // bez odpovědi: server pro Claude Desktop
         tokio::spawn(luna::desktop::listen(
             store.clone(),
             Arc::clone(&tools),
@@ -898,6 +902,7 @@ fn assistant(args: Assist) -> Result<()> {
         ));
         if let Ok(client) = client {
             let (hud, model) = (hud.clone(), store.get().model);
+            // bez odpovědi: spouštění programu
             tokio::spawn(async move {
                 match brain::check(&client, &model).await {
                     Ok(()) => {

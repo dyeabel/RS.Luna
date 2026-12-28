@@ -165,7 +165,7 @@ impl Proton {
         }
         self.busy.store(true, Ordering::Relaxed);
         let tools = Arc::clone(tools);
-        tokio::spawn(async move {
+        crate::reply::spawn(async move {
             let proton = &tools.proton;
             if calendar {
                 let done = fetch(&link).await;

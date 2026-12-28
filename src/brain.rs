@@ -849,7 +849,8 @@ impl Brain {
             diagram.wide = last.wide;
         }
         let (tools, out) = (Arc::clone(&self.tools), events.clone());
-        let done = tokio::task::spawn_blocking(move || figures::put_diagram(&tools, diagram, &out));
+        let done =
+            crate::reply::spawn_blocking(move || figures::put_diagram(&tools, diagram, &out));
         let said = match done.await {
             Ok(Ok(said) | Err(said)) => said,
             Err(e) => {
@@ -1080,12 +1081,12 @@ impl Brain {
             let tools = Arc::clone(&self.tools);
             if action.is_first_look() {
                 // Uživatel myslí svoje okno, ne to, ve kterém Luna běží.
-                let _ = tokio::task::spawn_blocking(move || tools.step_aside()).await;
+                let _ = crate::reply::spawn_blocking(move || tools.step_aside()).await;
             }
             let tools = Arc::clone(&self.tools);
             let (untrusted, judged) = (self.is_untrusted(), action.clone());
             let rule =
-                tokio::task::spawn_blocking(move || tools.permitted(&judged, untrusted)).await;
+                crate::reply::spawn_blocking(move || tools.permitted(&judged, untrusted)).await;
             let app = self.tools.front_app().ok();
             // Bez svolení k oknu se neptá ani na klávesu nebo kliknutí v něm.
             let see = match self.ask_to_see(&action) {
@@ -1163,7 +1164,7 @@ impl Brain {
                 .run_for("akce Clauda", &action)
                 .map(|said| (said, None)),
         };
-        let done = tokio::task::spawn_blocking(move || match hold {
+        let done = crate::reply::spawn_blocking(move || match hold {
             Some(hold) => hold(Box::new(work)),
             None => work(),
         });
@@ -1229,7 +1230,7 @@ impl Brain {
             return call.error_result("Úkol skončil.");
         }
         let tools = Arc::clone(&self.tools);
-        match tokio::task::spawn_blocking(move || tools.find_for_claude(&query)).await {
+        match crate::reply::spawn_blocking(move || tools.find_for_claude(&query)).await {
             // Seznam začíná číslem, jinak se nic nenašlo.
             Ok(Ok(found)) if found.starts_with(|c: char| c.is_ascii_digit()) => call.result(found),
             Ok(Ok(nothing)) => call.error_result(nothing),
@@ -1246,7 +1247,7 @@ impl Brain {
         what: What,
     ) -> BetaToolResultBlockParam {
         let tools = Arc::clone(&self.tools);
-        let read = tokio::task::spawn_blocking(move || tools.shown_file_data(file)).await;
+        let read = crate::reply::spawn_blocking(move || tools.shown_file_data(file)).await;
         let (name, data) = match read {
             Ok(Ok(read)) => read,
             Ok(Err(e)) => return call.error_result(format!("{e:#}")),
@@ -1320,7 +1321,7 @@ impl Brain {
                 Some(number) => {
                     let tools = Arc::clone(&self.tools);
                     let read =
-                        tokio::task::spawn_blocking(move || tools.shown_file_data(number)).await;
+                        crate::reply::spawn_blocking(move || tools.shown_file_data(number)).await;
                     match read {
                         Ok(Ok(read)) => Some(read),
                         Ok(Err(e)) => return call.error_result(format!("{e:#}")),

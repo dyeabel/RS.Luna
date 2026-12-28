@@ -214,7 +214,7 @@ pub async fn refresh(db: &Db, router: &Router) -> Result<usize> {
     let settings = db.store().get();
     ensure!(is_on(&settings), "hledání v dokumentech je vypnuté");
     let folder = PathBuf::from(&settings.dokumenty_slozka);
-    let found = tokio::task::spawn_blocking(move || papers(&folder)).await??;
+    let found = crate::reply::spawn_blocking(move || papers(&folder)).await??;
     let known: HashMap<String, i64> = {
         let db = db.lock();
         let mut rows = db.prepare("SELECT path, changed FROM papers")?;
@@ -249,7 +249,7 @@ pub async fn refresh(db: &Db, router: &Router) -> Result<usize> {
             return Ok(all - at);
         }
         let path = paper.path.clone();
-        let read = tokio::task::spawn_blocking(move || read(&path)).await;
+        let read = crate::reply::spawn_blocking(move || read(&path)).await;
         // Poškozený soubor se najde aspoň podle názvu.
         let read = read.ok().and_then(Result::ok).unwrap_or_default();
         let is_scan = read.text.trim().is_empty() && !read.pages.is_empty();
@@ -363,7 +363,7 @@ pub async fn answer(db: &Db, router: &Router, query: &str) -> Result<String> {
     let mut text = String::new();
     for one in &found {
         let path = PathBuf::from(&one.path);
-        let read = tokio::task::spawn_blocking(move || read(&path));
+        let read = crate::reply::spawn_blocking(move || read(&path));
         let Ok(Ok(read)) = read.await else {
             continue;
         };
@@ -432,7 +432,7 @@ impl Upkeep {
         let on = crate::recollect::is_on(&settings);
         if quiet && self.working.is_none() && self.next <= Instant::now() && on {
             let (db, router) = (db.clone(), router.clone());
-            self.working = Some(tokio::spawn(async move {
+            self.working = Some(crate::reply::spawn(async move {
                 // Nedostupná složka s dokumenty nesmí zastavit záznam rozhovorů.
                 let talks = crate::recollect::refresh(&db, &router).await;
                 let left = if is_on(&settings) {

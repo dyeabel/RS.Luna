@@ -215,8 +215,8 @@ impl Assistant {
         self.said.clear();
         self.hud.set(State::Working, "Fotím obrazovky");
         let tools = Arc::clone(&self.tools);
-        self.turn = Some(tokio::spawn(async move {
-            let taken = tokio::task::spawn_blocking(move || capture(&tools, which, halves));
+        self.turn = Some(crate::reply::spawn(async move {
+            let taken = crate::reply::spawn_blocking(move || capture(&tools, which, halves));
             let (pictures, missing) = taken.await?;
             let _ = events.send(Event::Screens {
                 line,

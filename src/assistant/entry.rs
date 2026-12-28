@@ -5,6 +5,7 @@ use crate::watchdog::vital;
 
 /// Řádky ze standardního vstupu.
 pub fn read_lines(tx: mpsc::UnboundedSender<Input>) {
+    // bez odpovědi: jen čte vstup
     thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             let _ = tx.send(Input::Line(line));

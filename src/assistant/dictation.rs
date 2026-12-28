@@ -224,7 +224,7 @@ impl Assistant {
         let mut said = "Diktujte. Skončíte slovy konec diktování.".to_string();
         if let Some(app) = app {
             let (tools, name) = (Arc::clone(&self.tools), app.clone());
-            let shown = tokio::task::spawn_blocking(move || {
+            let shown = crate::reply::spawn_blocking(move || {
                 let (name, opened) = tools.show_for_dictation(&name)?;
                 // Okno se dopředu dostane až za okamžik.
                 std::thread::sleep(SETTLE);
@@ -289,7 +289,7 @@ impl Assistant {
             return self.end_dictation();
         }
         let tools = Arc::clone(&self.tools);
-        let done = tokio::task::spawn_blocking(move || {
+        let done = crate::reply::spawn_blocking(move || {
             let result = d.write(&tools, said);
             (d, result)
         })

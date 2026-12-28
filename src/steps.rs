@@ -246,7 +246,7 @@ async fn follow(
         };
         let _ = events.send(Event::Working("Hledám to na snímku"));
         let device = Arc::clone(tools);
-        let shot = tokio::task::spawn_blocking(move || device.shoot_for_local()).await;
+        let shot = crate::reply::spawn_blocking(move || device.shoot_for_local()).await;
         let shot = shot.map_err(|_| LOST)?;
         let found = match &shot {
             Ok((shot, labels)) => place(router, &mut locator, shot, labels, what).await,
@@ -265,7 +265,7 @@ async fn follow(
             };
         };
         let (device, seen, named) = (Arc::clone(tools), shot.clone(), what.clone());
-        let rule = tokio::task::spawn_blocking(move || device.point(&seen, at, &named)).await;
+        let rule = crate::reply::spawn_blocking(move || device.point(&seen, at, &named)).await;
         match rule.map_err(|_| BROKEN)? {
             Err(e) => return say(format!("Nejde to: {e:#}.")),
             Ok(Rule::Allow) => {}
@@ -282,7 +282,7 @@ async fn follow(
         }
         hands.arm();
         let (device, seen, hold) = (Arc::clone(tools), shot.clone(), hands.hold());
-        let clicked = tokio::task::spawn_blocking(move || {
+        let clicked = crate::reply::spawn_blocking(move || {
             hold(Box::new(move || device.click_pointed(&seen, at, double)))
         });
         after = match clicked.await.map_err(|_| BROKEN)? {
@@ -324,11 +324,11 @@ async fn type_here(
         text: text.into(),
         submit: false,
     };
-    let ran = tokio::task::spawn_blocking(move || hold(Box::new(move || device.run(&action))));
+    let ran =
+        crate::reply::spawn_blocking(move || hold(Box::new(move || device.run_step(&action))));
     Ok(match ran.await.map_err(|_| BROKEN)? {
         _ if hands.taken() => Some(hands::YOURS.into()),
-        Ok(said) if said == "Napsáno." => None,
-        Ok(said) => Some(said),
+        Ok(said) => said,
         Err(e) => Some(format!("Napsat to nejde: {e:#}.")),
     })
 }
@@ -372,7 +372,7 @@ pub async fn work(
     };
     let look = |browser: bool, settle: bool| {
         let tools = Arc::clone(tools);
-        tokio::task::spawn_blocking(move || {
+        crate::reply::spawn_blocking(move || {
             if browser {
                 tools.go_to_browser()?;
             }
@@ -443,7 +443,7 @@ pub async fn work(
         }
         let action = action(&step, &view, asked)?;
         let (judge, judged, said) = (Arc::clone(tools), action.clone(), asked.to_string());
-        let rule = tokio::task::spawn_blocking(move || rule(&judge, &judged, &said)).await;
+        let rule = crate::reply::spawn_blocking(move || rule(&judge, &judged, &said)).await;
         let (rule, scope) = rule.map_err(|_| "krok se nepodařilo posoudit")?;
         if let Rule::Ask(question) | Rule::Firm(question) = &rule {
             hands.rest();
@@ -459,15 +459,17 @@ pub async fn work(
         hands.arm();
         let hold = hands.hold();
         let ran =
-            tokio::task::spawn_blocking(move || hold(Box::new(move || device.run(&action)))).await;
+            crate::reply::spawn_blocking(move || hold(Box::new(move || device.run_step(&action))))
+                .await;
         if hands.taken() {
             return say(hands::YOURS.into());
         }
         done.push(match ran {
-            Ok(Ok(said)) if said == "Hotovo." && only.is_some() => return say(said),
-            Ok(Ok(said)) if said == "Hotovo." || opened => describe(&step, &view),
+            Ok(Ok(None)) if only.is_some() => return say(crate::tools::DONE.now().into()),
+            Ok(Ok(None)) => describe(&step, &view),
+            Ok(Ok(Some(_))) if opened => describe(&step, &view),
             // Pole s heslem a podobné věty jsou pro uživatele.
-            Ok(Ok(said)) => return say(said),
+            Ok(Ok(Some(said))) => return say(said),
             Ok(Err(e)) => format!("{FAILED}: {} ({e:#})", describe(&step, &view)),
             Err(_) => return Err("krok v okně selhal"),
         });

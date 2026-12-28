@@ -105,6 +105,7 @@ fn shortcut(link: &Path, program: &Path) -> Result<()> {
     };
     let (link, program) = (link.to_path_buf(), program.to_path_buf());
     // Vlastní vlákno, ať se COM nepere s tím, jak ho používá okno.
+    // bez odpovědi: instalace
     let made = std::thread::spawn(move || -> Result<()> {
         // SAFETY: COM je v tomto vlákně zapnutý po celou dobu, co objekt žije, a texty přežijí
         // volání.

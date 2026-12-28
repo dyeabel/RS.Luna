@@ -20,6 +20,8 @@ use crate::{
     clock::Now,
     device::Device,
     matcher::{is_negated, normalize},
+    reply::{self, Lang},
+    say,
     screen::check_app,
     terminal,
     when::{self, Found},
@@ -87,6 +89,19 @@ enum What {
 }
 
 impl What {
+    /// Jako [`Self::name`] v řeči odpovědi. `name` zůstává česky, slouží i jako číslo.
+    fn watched(&self) -> String {
+        match (reply::current(), self) {
+            (Lang::Cs, _) => self.name(),
+            (Lang::En, Self::Download(_)) => "the download".into(),
+            (Lang::En, Self::Terminal { .. }) => "the terminal command".into(),
+            (Lang::En, Self::Program(name)) => format!("the program {name}"),
+            (Lang::En, Self::Text { app, wanted, .. }) => {
+                format!("for the text “{wanted}” in the {app} window")
+            }
+        }
+    }
+
     fn name(&self) -> String {
         match self {
             Self::Download(_) => "stahování".into(),
@@ -104,13 +119,15 @@ struct Watch {
     since: (Instant, SystemTime),
     /// Vzniklo v anonymním režimu, nesmí se nikam zapsat.
     hidden: bool,
+    /// Řeč, ve které vzniklo, tou se i ozve.
+    lang: Lang,
 }
 
 #[derive(Default)]
 pub struct Watches {
     list: Mutex<Vec<Watch>>,
     /// Hotová oznámení, která ještě nezazněla.
-    done: Mutex<Vec<(String, bool)>>,
+    done: Mutex<Vec<(String, bool, Lang)>>,
     checked: Mutex<Option<Instant>>,
     next: AtomicU32,
 }
@@ -171,6 +188,7 @@ impl Watches {
             what,
             since: (Instant::now(), SystemTime::now()),
             hidden,
+            lang: reply::current(),
         });
         Ok(said.into())
     }
@@ -189,14 +207,15 @@ impl Watches {
     pub fn check(&self, device: &dyn Device) {
         let list = self.list.lock().unwrap().clone();
         for mut watch in list {
-            let said = match look(&mut watch, device) {
+            let said = reply::within(watch.lang, || match look(&mut watch, device) {
                 Some(said) => Some(said),
-                None if watch.since.0.elapsed() > LONGEST => Some(format!(
+                None if watch.since.0.elapsed() > LONGEST => Some(say!(
                     "Už dvanáct hodin hlídám {} a nic. Končím s tím.",
-                    watch.what.name()
+                    "I have been watching {} for twelve hours and nothing happened. I am stopping.",
+                    watch.what.watched()
                 )),
                 None => None,
-            };
+            });
             let mut list = self.list.lock().unwrap();
             // Uživatel mohl hlídání mezitím zrušit.
             let Some(at) = list.iter().position(|w| w.id == watch.id) else {
@@ -205,7 +224,8 @@ impl Watches {
             match said {
                 Some(said) => {
                     list.remove(at);
-                    self.done.lock().unwrap().push((said, watch.hidden));
+                    let done = (said, watch.hidden, watch.lang);
+                    self.done.lock().unwrap().push(done);
                 }
                 None => list[at] = watch,
             }
@@ -213,7 +233,14 @@ impl Watches {
         *self.checked.lock().unwrap() = Some(Instant::now());
     }
 
+    #[cfg(test)]
     pub fn take_done(&self) -> Vec<(String, bool)> {
+        let done = self.take_done_in().into_iter();
+        done.map(|(said, hidden, _)| (said, hidden)).collect()
+    }
+
+    /// Jako `take_done`, a u každého řeč, ve které zazní.
+    pub fn take_done_in(&self) -> Vec<(String, bool, Lang)> {
         std::mem::take(&mut self.done.lock().unwrap())
     }
 
@@ -286,14 +313,26 @@ fn look(watch: &mut Watch, device: &dyn Device) -> Option<String> {
                 .max_by_key(|f| f.modified)
                 .and_then(|f| f.path.file_name());
             Some(match newest {
-                Some(name) => format!("Stahování skončilo: {}.", name.to_string_lossy()),
-                None => "Stahování skončilo, ale nový soubor nevidím. Možná se přerušilo.".into(),
+                Some(name) => say!(
+                    "Stahování skončilo: {}.",
+                    "The download has finished: {}.",
+                    name.to_string_lossy()
+                ),
+                None => say!(
+                    "Stahování skončilo, ale nový soubor nevidím. Možná se přerušilo.",
+                    "The download has ended, but I do not see a new file. It may have been interrupted."
+                ),
             })
         }
         What::Terminal { window, last } => {
             let text = match device.text_in(*window) {
                 Ok(Some(text)) => text,
-                Ok(None) => return Some("Hlídaný terminál se zavřel.".into()),
+                Ok(None) => {
+                    return Some(say!(
+                        "Hlídaný terminál se zavřel.",
+                        "The watched terminal was closed."
+                    ));
+                }
                 Err(_) => return None,
             };
             // Výzva se poprvé objeví i na okamžik mezi dvěma příkazy.
@@ -302,22 +341,36 @@ fn look(watch: &mut Watch, device: &dyn Device) -> Option<String> {
             *last = text;
             done.then(|| {
                 if failed {
-                    "Příkaz v terminálu skončil a na konci výpisu vidím chybu.".into()
+                    say!(
+                        "Příkaz v terminálu skončil a na konci výpisu vidím chybu.",
+                        "The terminal command finished and I see an error at the end of the output."
+                    )
                 } else {
-                    "Příkaz v terminálu doběhl.".into()
+                    say!(
+                        "Příkaz v terminálu doběhl.",
+                        "The terminal command has finished."
+                    )
                 }
             })
         }
-        What::Program(name) => (!device.is_running(name)).then(|| format!("{name} už skončil.")),
+        What::Program(name) => {
+            (!device.is_running(name)).then(|| say!("{name} už skončil.", "{name} has finished."))
+        }
         What::Text {
             window,
             app,
             wanted,
         } => match device.text_in(*window) {
-            Ok(Some(text)) => {
-                has(&text, wanted).then(|| format!("V okně {app} se objevilo „{wanted}“."))
-            }
-            Ok(None) => Some(format!("Hlídané okno {app} se zavřelo.")),
+            Ok(Some(text)) => has(&text, wanted).then(|| {
+                say!(
+                    "V okně {app} se objevilo „{wanted}“.",
+                    "“{wanted}” has appeared in the {app} window."
+                )
+            }),
+            Ok(None) => Some(say!(
+                "Hlídané okno {app} se zavřelo.",
+                "The watched {app} window was closed."
+            )),
             Err(_) => None,
         },
     }

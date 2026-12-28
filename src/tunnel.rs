@@ -82,6 +82,7 @@ fn understand(line: &str, address: &str) -> Option<State> {
 }
 
 fn read(from: impl AsyncRead + Unpin + Send + 'static, lines: mpsc::Sender<String>) {
+    // bez odpovědi: drží spojení z internetu
     tokio::spawn(async move {
         let mut from = BufReader::new(from).lines();
         while let Ok(Some(line)) = from.next_line().await {

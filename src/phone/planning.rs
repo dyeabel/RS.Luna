@@ -156,7 +156,7 @@ async fn answer(server: Server, asked: Option<Change>) -> Response {
         all["zprava"] = said.into();
         Ok(all)
     };
-    match tokio::task::spawn_blocking(work).await {
+    match crate::reply::spawn_blocking(work).await {
         Ok(Ok(all)) => Json(all).into_response(),
         Ok(Err(e)) => refuse(StatusCode::CONFLICT, &format!("{e:#}")),
         Err(_) => refuse(

@@ -152,7 +152,7 @@ fn change(server: &Server, line: Line, change: Change) -> Result<Value> {
 }
 
 async fn work(job: impl FnOnce() -> Result<Value> + Send + 'static) -> Response {
-    let done = tokio::task::spawn_blocking(job).await;
+    let done = crate::reply::spawn_blocking(job).await;
     match done.context("historie se nepodařila přečíst") {
         Ok(Ok(all)) => Json(all).into_response(),
         Ok(Err(e)) | Err(e) => refuse(StatusCode::CONFLICT, &format!("{e:#}")),

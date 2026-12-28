@@ -555,7 +555,7 @@ pub fn tab(step: &Tabs) -> Result<String> {
             keys(window, &[VK_CONTROL, u16::from(b'W')])?;
         }
     }
-    Ok("Hotovo.".into())
+    Ok(crate::tools::DONE.now().into())
 }
 
 /// Dá dopředu prohlížeč, případně i kartu s danou stránkou. `false`, když otevřená není.

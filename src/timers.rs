@@ -23,6 +23,9 @@ pub struct Timer {
     pub(crate) ends: i64,
     pub(crate) seconds: u32,
     pub(crate) label: String,
+    /// Řeč, ve které byl založený, tou se i ohlásí.
+    #[serde(default)]
+    pub(crate) jazyk: Lang,
     /// Z anonymního režimu, takže jen v paměti.
     #[serde(skip)]
     anonymous: bool,
@@ -52,12 +55,23 @@ impl Timer {
     }
 
     fn announced(&self, late: bool) -> String {
-        let what = match self.label.trim_end_matches(['.', '!', '?']) {
-            "" => String::new(),
-            label => format!(" Zadání bylo: {label}."),
-        };
-        let late = if late { " už dávno" } else { "" };
-        format!("Časovač na {}{late} skončil.{what}", spoken(self.seconds))
+        reply::within(self.jazyk, || {
+            let what = match self.label.trim_end_matches(['.', '!', '?']) {
+                "" => String::new(),
+                label => say!(" Zadání bylo: {label}.", " It was for: {label}."),
+            };
+            let late = match late {
+                true => say!(" už dávno", " a while ago"),
+                false => String::new(),
+            };
+            match reply::current() {
+                Lang::Cs => format!("Časovač na {}{late} skončil.{what}", spoken(self.seconds)),
+                Lang::En => format!(
+                    "The {} timer finished{late}.{what}",
+                    described(self.seconds)
+                ),
+            }
+        })
     }
 }
 
@@ -95,14 +109,25 @@ impl Timers {
             ends: Now::local().stamp() + i64::from(seconds),
             seconds,
             label: label.trim().to_string(),
+            jazyk: reply::current(),
             anonymous: self.db.is_anonymous(),
         });
         self.store(&timers);
-        Ok(format!("Časovač na {} běží.", spoken(seconds)))
+        Ok(match reply::current() {
+            Lang::Cs => format!("Časovač na {} běží.", spoken(seconds)),
+            Lang::En => format!("The {} timer is running.", described(seconds)),
+        })
     }
 
     /// Vyjme časovače, které právě doběhly, a vrátí, co se má oznámit.
+    #[cfg(test)]
     pub fn due(&self) -> Vec<(String, bool)> {
+        let done = self.due_in().into_iter();
+        done.map(|(said, hidden, _)| (said, hidden)).collect()
+    }
+
+    /// Jako `due`, a u každého řeč, ve které zazní.
+    pub fn due_in(&self) -> Vec<(String, bool, Lang)> {
         let mut done = Vec::new();
         let now = Now::local().stamp();
         let mut timers = self.list.lock().unwrap();
@@ -110,7 +135,7 @@ impl Timers {
             let ended = t.ends <= now;
             if ended {
                 let text = t.announced(now - t.ends > 60);
-                done.push((text, t.anonymous || self.db.is_anonymous()));
+                done.push((text, t.anonymous || self.db.is_anonymous(), t.jazyk));
             }
             !ended
         });
@@ -121,10 +146,18 @@ impl Timers {
     }
 
     /// Kdy který časovač skončí a co se pak ohlásí. Bez těch z anonymního režimu.
+    #[cfg(test)]
     pub fn upcoming(&self) -> Vec<(i64, String)> {
+        let all = self.upcoming_in().into_iter();
+        all.map(|(at, said, _)| (at, said)).collect()
+    }
+
+    pub fn upcoming_in(&self) -> Vec<(i64, String, Lang)> {
         let timers = self.list.lock().unwrap();
         let known = timers.iter().filter(|t| !t.anonymous);
-        known.map(|t| (t.ends, t.announced(false))).collect()
+        known
+            .map(|t| (t.ends, t.announced(false), t.jazyk))
+            .collect()
     }
 
     pub fn all(&self) -> Vec<Timer> {
@@ -177,6 +210,18 @@ impl Timers {
             }
         }
     }
+}
+
+/// Doba před anglickým „timer“, čísla slovy: „ten minute“, „one hour and five minute“.
+fn described(seconds: u32) -> String {
+    let parts = [
+        (seconds / 3600, "hour"),
+        (seconds / 60 % 60, "minute"),
+        (seconds % 60, "second"),
+    ];
+    let parts = parts.iter().filter(|(n, _)| *n > 0);
+    let parts: Vec<_> = parts.map(|(n, unit)| format!("{n} {unit}")).collect();
+    crate::spoken::in_english_words(&parts.join(" and "))
 }
 
 /// Doba ve 4. pádě: „2 hodiny a 5 minut“.

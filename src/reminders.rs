@@ -12,6 +12,8 @@ use crate::{
     clock::{DAY, Now},
     db::Db,
     matcher::{normalize, word_similarity},
+    reply::{self, Lang},
+    say,
     undo::Change,
     when::{self, Found, Part, Repeat, When},
     wording::Entry,
@@ -38,6 +40,9 @@ pub struct Reminder {
     /// Odložený nejbližší výskyt opakované, zápis jako `kdy`. Po ohlášení se vymaže.
     #[serde(default)]
     odlozeno: Option<String>,
+    /// Řeč, ve které byla založená, tou se i ohlásí.
+    #[serde(default)]
+    pub(crate) jazyk: Lang,
 }
 
 /// Kam se co odkládá, v sekundách.
@@ -201,9 +206,18 @@ fn homecoming(from: i64, repeat: Repeat, now: Now) -> String {
 impl Reminder {
     fn what(&self) -> &str {
         match self.text.trim_end_matches(['.', '!']) {
-            "" => "čas vypršel",
+            "" => match reply::current() {
+                Lang::Cs => "čas vypršel",
+                Lang::En => "time is up",
+            },
             text => text,
         }
+    }
+
+    fn announced(&self) -> String {
+        reply::within(self.jazyk, || {
+            say!("Připomínka: {}.", "Reminder: {}.", self.what())
+        })
     }
 
     pub fn new(at: i64, text: &str, repeat: Repeat, home: bool) -> Self {
@@ -214,6 +228,7 @@ impl Reminder {
             opakovat: repeat,
             doma: home,
             odlozeno: None,
+            jazyk: reply::current(),
         }
     }
 
@@ -601,7 +616,7 @@ impl Reminders {
                 next.push(r);
                 continue;
             }
-            said.push(format!("Připomínka: {}.", r.what()));
+            said.push(r.announced());
             if r.opakovat != Repeat::Jednou {
                 // Odložený výskyt, který teprve přijde, v řadě zůstane.
                 let mut again = r.clone();
@@ -625,7 +640,13 @@ impl Reminders {
     }
 
     /// Co se má právě teď ohlásit, včetně toho, co propadlo při vypnutém počítači.
+    #[cfg(test)]
     pub fn due(&self, now: Now) -> Vec<String> {
+        self.due_in(now).into_iter().map(|(said, _)| said).collect()
+    }
+
+    /// Jako `due`, a u každého řeč, ve které zazní.
+    pub fn due_in(&self, now: Now) -> Vec<(String, Lang)> {
         let mut list = self.list.lock().unwrap();
         if !list.iter().any(|r| r.is_due(now)) {
             return Vec::new();
@@ -638,12 +659,19 @@ impl Reminders {
             }
             // Dva časy, které nastaly naráz, zazní jednou.
             let at = pass(&mut r.kdy, &mut r.odlozeno, r.opakovat, now).unwrap_or_default();
-            said.push(if now.stamp() - at > LATE {
-                let when = when::describe(at, Repeat::Jednou, now);
-                format!("Zmeškaná připomínka, {when}: {}.", r.what())
+            let text = if now.stamp() - at > LATE {
+                reply::within(r.jazyk, || {
+                    let when = when::describe(at, Repeat::Jednou, now);
+                    say!(
+                        "Zmeškaná připomínka, {when}: {}.",
+                        "Missed reminder, {when}: {}.",
+                        r.what()
+                    )
+                })
             } else {
-                format!("Připomínka: {}.", r.what())
-            });
+                r.announced()
+            };
+            said.push((text, r.jazyk));
             *self.last.lock().unwrap() = Some(r.text.clone());
             if r.opakovat != Repeat::Jednou {
                 next.push(r);
@@ -658,7 +686,13 @@ impl Reminders {
     }
 
     /// Kdy se co ohlásí. Opakované připomínky rozepíše na `days` dní dopředu.
+    #[cfg(test)]
     pub fn upcoming(&self, now: Now, days: i64) -> Vec<(i64, String)> {
+        let all = self.upcoming_in(now, days).into_iter();
+        all.map(|(at, said, _)| (at, said)).collect()
+    }
+
+    pub fn upcoming_in(&self, now: Now, days: i64) -> Vec<(i64, String, Lang)> {
         let end = now.stamp() + days * DAY;
         let mut all = Vec::new();
         for r in self.list.lock().unwrap().iter().filter(|r| !r.doma) {
@@ -666,7 +700,7 @@ impl Reminders {
             loop {
                 // Co se má říct právě teď, to už telefon ví nebo se to řekne samo.
                 if at > now.stamp() {
-                    all.push((at, format!("Připomínka: {}.", r.what())));
+                    all.push((at, r.announced(), r.jazyk));
                 }
                 at = when::next(at, r.opakovat);
                 if r.opakovat == Repeat::Jednou || at > end {
@@ -674,7 +708,7 @@ impl Reminders {
                 }
             }
             if let Some(at) = r.later().filter(|at| *at > now.stamp()) {
-                let later = (at, format!("Připomínka: {}.", r.what()));
+                let later = (at, r.announced(), r.jazyk);
                 if !all.contains(&later) {
                     all.push(later);
                 }
@@ -849,11 +883,14 @@ impl Reminders {
     pub fn cancel_all(&self) -> Result<String> {
         let mut list = self.list.lock().unwrap();
         if list.is_empty() {
-            return Ok("Žádné připomínky nemáte.".into());
+            return Ok(say!("Žádné připomínky nemáte.", "You have no reminders."));
         }
         self.db.save::<Reminder>(TABLE, &[])?;
         list.clear();
-        Ok("Všechny připomínky jsou zrušené.".into())
+        Ok(say!(
+            "Všechny připomínky jsou zrušené.",
+            "All reminders are cancelled."
+        ))
     }
 }
 
@@ -1153,6 +1190,31 @@ mod tests {
             Some(Request::AskWhen { .. }) => "kdy?".into(),
             None => "-".into(),
         }
+    }
+
+    #[test]
+    fn old_records_are_czech() {
+        let old = |json: &str| serde_json::from_str::<Reminder>(json).unwrap().jazyk;
+        assert_eq!(
+            old(r#"{"kdy":"2026-12-24 08:00:00","text":"koš"}"#),
+            Lang::Cs
+        );
+        let routine = r#"{"kdy":"2026-12-24 08:00:00","veta":"zesil","opakovat":"jednou"}"#;
+        let routine = serde_json::from_str::<crate::routines::Routine>(routine).unwrap();
+        assert_eq!(routine.jazyk, Lang::Cs);
+        let timer = r#"{"ends":1,"seconds":60,"label":""}"#;
+        let timer = serde_json::from_str::<crate::timers::Timer>(timer).unwrap();
+        assert_eq!(timer.jazyk, Lang::Cs);
+
+        let db = Db::in_memory(crate::settings::Store::in_memory());
+        let reminders = Reminders::open(db.clone()).unwrap();
+        let now = Now::parse("2026-12-23 10:00:00").unwrap();
+        reply::within(Lang::En, || {
+            reminders.add(now.stamp() + 60, "koš", Repeat::Jednou, false, now)
+        })
+        .unwrap();
+        let again = Reminders::open(db).unwrap();
+        assert_eq!(again.all()[0].jazyk, Lang::En);
     }
 
     #[test]

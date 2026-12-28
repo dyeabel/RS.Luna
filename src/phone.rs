@@ -63,6 +63,7 @@ use crate::{
     hud::{Hud, State},
     markdown,
     on_phone::Open,
+    reply::{self, Lang},
     settings::Store,
     speech::Narrator,
     tools::Tools,
@@ -142,6 +143,7 @@ fn next_id() -> u64 {
 
 #[derive(Clone, PartialEq)]
 struct Asked {
+    lang: Lang,
     id: u64,
     firm: bool,
     message: Value,
@@ -151,7 +153,8 @@ struct Wire {
     device: String,
     /// `None` spojení ukončí.
     events: broadcast::Sender<Option<Value>>,
-    kept: Mutex<VecDeque<(u64, Value)>>,
+    /// Číslo zprávy, zpráva a řeč, ve které se přečte; věta modelu ji nemá.
+    kept: Mutex<VecDeque<(u64, Value, Option<Lang>)>>,
     state: Mutex<Value>,
     question: Mutex<Option<Asked>>,
     plan: Mutex<Option<Value>>,
@@ -262,17 +265,19 @@ impl Line {
             pictures.pop_front();
         }
         drop(pictures);
-        self.keep_message(json!({ "typ": "obrazek", "text": what, "obrazek": number }));
+        let message = json!({ "typ": "obrazek", "text": what, "obrazek": number });
+        self.keep_message(message, Some(reply::current()));
     }
 
     /// Začíná nová konverzace, nebo se navazuje na rozhovor `older` s událostmi do `last`.
     /// Co bylo na obrazovce, zmizí. Starší rozhovor si telefon stáhne zvlášť.
     pub fn begin(&self, older: Option<(i64, i64)>) {
         self.0.kept.lock().unwrap().clear();
-        self.keep_message(json!({
+        let message = json!({
             "typ": "rozhovor", "text": "",
             "rozhovor": older.map(|o| o.0), "do": older.map(|o| o.1),
-        }));
+        });
+        self.keep_message(message, None);
     }
 
     /// Dlouhé práce, o které si řekl tenhle telefon.
@@ -321,15 +326,15 @@ impl Line {
         }
     }
 
-    fn keep(&self, kind: &str, text: &str) {
-        self.keep_message(json!({ "typ": kind, "text": text }));
+    fn keep(&self, kind: &str, text: &str, lang: Option<Lang>) {
+        self.keep_message(json!({ "typ": kind, "text": text }), lang);
     }
 
-    fn keep_message(&self, mut message: Value) {
+    fn keep_message(&self, mut message: Value, lang: Option<Lang>) {
         let id = next_id();
         message["id"] = id.into();
         let mut kept = self.0.kept.lock().unwrap();
-        kept.push_back((id, message.clone()));
+        kept.push_back((id, message.clone(), lang));
         if kept.len() > KEPT {
             kept.pop_front();
         }
@@ -338,25 +343,33 @@ impl Line {
 
     /// Co řekl uživatel. Telefon to ukáže, až když to Luna opravdu dostala.
     pub fn heard(&self, text: &str) {
-        self.keep("vy", text);
+        self.keep("vy", text, None);
     }
 
     /// Věta s přílohou. Fotky má telefon sám, z textu stačí začátek.
     pub fn heard_with(&self, text: &str, attached: &Attached) {
         let begin: String = attached.text.trim().chars().take(300).collect();
-        self.keep_message(json!({
+        let message = json!({
             "typ": "vy", "text": text, "fotek": attached.photos.len(), "vlozeno": begin,
             "soubory": attached.files.iter().map(|f| &f.name).collect::<Vec<_>>(),
-        }));
+        });
+        self.keep_message(message, None);
     }
 
+    /// Věta programu, přečte se řečí rozhovoru.
     pub fn say(&self, text: &str) {
-        self.keep("jarvis", text);
+        self.keep("jarvis", text, Some(reply::current()));
+    }
+
+    /// Dřívější odpověď při přenesení rozhovoru, její řeč se pozná z textu.
+    pub fn replay(&self, text: &str) {
+        self.keep("jarvis", text, None);
     }
 
     /// Odpověď i s tím, který model ji zpracoval.
     pub fn say_as(&self, text: &str, who: &str) {
-        self.keep_message(json!({ "typ": "jarvis", "text": text, "kdo": who }));
+        let message = json!({ "typ": "jarvis", "text": text, "kdo": who });
+        self.keep_message(message, Some(reply::current()));
     }
 
     /// Kus formátované odpovědi. `text` je pro starší aplikaci, `cist` pro hlas a `follows`
@@ -368,15 +381,16 @@ impl Line {
     /// Jako [`Self::reply`], ale nahlas zazní jen `read`.
     pub fn reply_reading(&self, piece: &str, read: &str, who: &str, follows: bool) {
         let breaks = piece.len() - piece.trim_start_matches('\n').len();
-        self.keep_message(json!({
+        let message = json!({
             "typ": "jarvis", "text": markdown::plain(piece), "cist": read,
             "kdo": who, "dal": follows, "novy": breaks, "bloky": markdown::parse(piece),
-        }));
+        });
+        self.keep_message(message, None);
     }
 
     /// Připomínka nebo časovač.
     pub fn notice(&self, text: &str) {
-        self.keep("oznameni", text);
+        self.keep("oznameni", text, Some(reply::current()));
     }
 
     /// Otázka na svolení. `detail` je přesné znění příkazu.
@@ -387,6 +401,7 @@ impl Line {
         });
         *self.0.question.lock().unwrap() = Some(Asked {
             id,
+            lang: reply::current(),
             firm,
             message: message.clone(),
         });
@@ -429,8 +444,8 @@ impl Line {
             let kept = self.0.kept.lock().unwrap();
             let question = self.0.question.lock().unwrap();
             kept.iter()
-                .filter(|(id, _)| *id > after)
-                .map(|(_, m)| m.clone())
+                .filter(|(id, ..)| *id > after)
+                .map(|(_, m, _)| m.clone())
                 .chain(self.0.plan.lock().unwrap().clone())
                 .chain(question.as_ref().map(|q| q.message.clone()))
                 .chain([self.0.works.lock().unwrap().clone()])
@@ -438,6 +453,7 @@ impl Line {
                 .collect()
         };
         let (out, stream) = mpsc::channel(64);
+        // bez odpovědi: posílá telefonu uložené zprávy
         tokio::spawn(async move {
             for message in missed {
                 if out.send(message).await.is_err() {
@@ -462,16 +478,16 @@ impl Line {
         stream
     }
 
-    fn text_of(&self, id: u64) -> Option<String> {
+    pub(crate) fn text_of(&self, id: u64) -> Option<(String, Option<Lang>)> {
         if let Some(asked) = self.0.question.lock().unwrap().as_ref()
             && asked.id == id
         {
-            return Some(asked.message["text"].as_str()?.into());
+            return Some((asked.message["text"].as_str()?.into(), Some(asked.lang)));
         }
         let kept = self.0.kept.lock().unwrap();
-        let (_, message) = kept.iter().find(|(i, _)| *i == id)?;
+        let (_, message, lang) = kept.iter().find(|(i, ..)| *i == id)?;
         let read = message.get("cist").unwrap_or(&message["text"]);
-        Some(read.as_str()?.into())
+        Some((read.as_str()?.into(), *lang))
     }
 
     fn close(&self) {
@@ -962,14 +978,17 @@ impl Server {
         let (ready, accepted) = mpsc::channel(8);
         let tls = TlsAcceptor::from(Arc::new(tls));
         let doorman = if away {
+            // bez odpovědi: server pro telefon
             tokio::spawn(accept_away(listener, tls, ready, self.phones.clone()))
         } else {
+            // bez odpovědi: server pro telefon
             tokio::spawn(accept(listener, tls, ready, self.store.clone()))
         };
         let app = self
             .clone()
             .routes()
             .into_make_service_with_connect_info::<Visitor>();
+        // bez odpovědi: server pro telefon
         let server = tokio::spawn(async move {
             let _ = axum::serve(Accepted(accepted), app).await;
         });
@@ -1093,6 +1112,7 @@ async fn accept(
             continue;
         };
         let (tls, ready) = (tls.clone(), ready.clone());
+        // bez odpovědi: spojení s telefonem
         tokio::spawn(async move {
             let _ = stream.set_nodelay(true);
             let shake = tokio::time::timeout(Duration::from_secs(10), tls.accept(stream));
@@ -1123,6 +1143,7 @@ async fn accept_away(
             continue;
         };
         let (tls, ready, phones) = (tls.clone(), ready.clone(), phones.clone());
+        // bez odpovědi: spojení s telefonem
         tokio::spawn(async move {
             let _ = stream.set_nodelay(true);
             let patience = Duration::from_secs(10);
@@ -1529,7 +1550,7 @@ async fn transcribe(line: &Line, server: &Server, wav: Bytes) -> Result<Option<S
     }
     line.state(State::Working, "Přepisuji", "");
     let hex = Arc::clone(&server.hex);
-    let heard = tokio::task::spawn_blocking(move || crate::wake::transcribe_wav(&hex, &wav)).await;
+    let heard = crate::reply::spawn_blocking(move || crate::wake::transcribe_wav(&hex, &wav)).await;
     match heard {
         Ok(Ok(Some(text))) => Ok(Some(text)),
         Ok(Ok(None)) => {
@@ -1550,13 +1571,13 @@ async fn sound(
     Shared(server): Shared<Server>,
     Url(id): Url<u64>,
 ) -> Response {
-    let Some(text) = line.text_of(id) else {
+    let Some((text, lang)) = line.text_of(id) else {
         return refuse(StatusCode::NOT_FOUND, "zprávu už nemám");
     };
     let Some(voice) = &server.voice else {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "hlas je vypnutý");
     };
-    record(voice, &text, 1).await
+    record(voice, &text, lang, 1).await
 }
 
 /// Namluví jednu větu zprávy. Telefon ji přehrává, zatímco se další teprve namlouvají.
@@ -1565,23 +1586,27 @@ async fn sentence(
     Shared(server): Shared<Server>,
     Url((id, part)): Url<(u64, usize)>,
 ) -> Response {
-    let parts = line.text_of(id).map(|text| markdown::pieces(&text));
-    let Some((parts, text)) = parts.and_then(|p| Some((p.len(), p.into_iter().nth(part)?))) else {
+    let parts = line
+        .text_of(id)
+        .map(|(text, lang)| (markdown::pieces(&text), lang));
+    let Some((parts, text, lang)) =
+        parts.and_then(|(p, lang)| Some((p.len(), p.into_iter().nth(part)?, lang)))
+    else {
         return refuse(StatusCode::NOT_FOUND, "zprávu už nemám");
     };
     let Some(voice) = &server.voice else {
         return refuse(StatusCode::SERVICE_UNAVAILABLE, "hlas je vypnutý");
     };
-    record(voice, &text, parts).await
+    record(voice, &text, lang, parts).await
 }
 
 /// Zvuk a z kolika takových se zpráva skládá.
-async fn record(voice: &Narrator, text: &str, parts: usize) -> Response {
+async fn record(voice: &Narrator, text: &str, lang: Option<Lang>, parts: usize) -> Response {
     let headers = [
         (header::CONTENT_TYPE, "audio/wav".to_string()),
         (HeaderName::from_static("x-casti"), parts.to_string()),
     ];
-    match voice.record(text).await {
+    match voice.record(text, lang).await {
         Some(wav) => (headers, wav).into_response(),
         None => refuse(StatusCode::SERVICE_UNAVAILABLE, "hlas nefunguje"),
     }
@@ -1616,7 +1641,7 @@ pub mod tests {
             .lock()
             .unwrap()
             .iter()
-            .map(|(_, m)| m.clone())
+            .map(|(_, m, _)| m.clone())
             .collect();
         let shown: Vec<Value> = kept
             .iter()
@@ -1639,7 +1664,7 @@ pub mod tests {
             .find(|m| m["bloky"][0]["druh"] == "kod")
             .unwrap();
         let id = last["id"].as_u64().unwrap();
-        assert_eq!(line.text_of(id).unwrap(), "Kód vidíte v rozhovoru.");
+        assert_eq!(line.text_of(id).unwrap().0, "Kód vidíte v rozhovoru.");
     }
 
     #[test]
@@ -1747,8 +1772,8 @@ pub mod tests {
             assert_ne!(message["text"], "první");
         }
         assert_eq!(kinds, ["jarvis", "otazka", "prace", "stav"]);
-        assert_eq!(line.text_of(line.question().unwrap().0).unwrap(), "Mám?");
-        assert_eq!(line.text_of(first).unwrap(), "první");
+        assert_eq!(line.text_of(line.question().unwrap().0).unwrap().0, "Mám?");
+        assert_eq!(line.text_of(first).unwrap().0, "první");
         line.settled();
         assert_eq!(stream.recv().await.unwrap()["typ"], "vyrizeno");
         // Plán přijde, jen když se změní. Kdo se připojí později, dostane ho taky.

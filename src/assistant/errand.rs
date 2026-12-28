@@ -289,7 +289,9 @@ impl Assistant {
         errand.events = received;
         errand.work.since = Instant::now();
         let (plan, gate) = (errand.plan.clone(), errand.gate.clone());
-        errand.run = Some(tokio::spawn(task.run_plan(plan, router, gate, events)));
+        errand.run = Some(crate::reply::spawn(
+            task.run_plan(plan, router, gate, events),
+        ));
         errand.publish();
         self.hud.set(State::Working, "Pouštím se do toho");
     }
@@ -618,7 +620,9 @@ impl Assistant {
                         Ok(mut brain) => brain.add_sources(sources),
                         Err(_) => {
                             // bez odpovědi: jen poznámka, odkud v rozhovoru jsou cizí texty
-                            tokio::spawn(async move { brain.lock().await.add_sources(sources) });
+                            crate::reply::spawn(
+                                async move { brain.lock().await.add_sources(sources) },
+                            );
                         }
                     }
                 }

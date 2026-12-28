@@ -39,6 +39,7 @@ impl Tools {
             tokio::time::timeout(LONGEST, found).await
         };
         // Vlastní vlákno: na tomhle může běžet i jiná práce.
+        // bez odpovědi: jen hledá, větu skládá volající
         let found = std::thread::scope(|s| s.spawn(|| runtime.block_on(search)).join());
         match found {
             Ok(Ok(Ok(found))) => found,
@@ -52,6 +53,12 @@ impl Tools {
 
     pub fn run(&self, action: &Action) -> Result<String> {
         self.run_for("akce", action)
+    }
+
+    /// Krok v okně: `None`, když se prostě provedl, jinak věta pro uživatele.
+    pub fn run_step(&self, action: &Action) -> Result<Option<String>> {
+        let said = self.run(action)?;
+        Ok((said != DONE.now() && said != WRITTEN.now()).then_some(said))
     }
 
     /// Provede akci a zapíše ji. `who` říká, kdo o ni požádal.
@@ -631,7 +638,7 @@ impl Tools {
                     self.set_last_app(name);
                 }
                 match (self.device.arrange(name.as_deref(), *place), name) {
-                    (Ok(()), _) => "Hotovo.".into(),
+                    (Ok(()), _) => DONE.now().into(),
                     // Přepnout na aplikaci, která neběží, znamená ji otevřít.
                     (Err(_), Some(name)) if *place == Place::Front && self.is_installed(&name) => {
                         return self.perform(&Action::OpenApp(name));
@@ -714,7 +721,7 @@ impl Tools {
                 }
                 match field {
                     Some(_) => self.after_action(claude)?,
-                    None => "Napsáno.".into(),
+                    None => WRITTEN.now().into(),
                 }
             }
             Action::Look => self.shoot_for_claude()?,
@@ -751,18 +758,18 @@ impl Tools {
             Action::PressKey(key) => {
                 self.check_window(&self.device.front_app()?, false)?;
                 self.device.press_key(*key)?;
-                "Hotovo.".into()
+                DONE.now().into()
             }
             Action::Shortcut(shortcut) => {
                 self.check_hands()?;
                 self.device.chord(&shortcut.chord())?;
-                "Hotovo.".into()
+                DONE.now().into()
             }
             Action::Keys(chord) => {
                 self.check_hands()?;
                 self.check_asked()?;
                 self.device.chord(chord)?;
-                "Hotovo.".into()
+                DONE.now().into()
             }
             Action::RightClick(target) => {
                 self.check_hands()?;
@@ -776,7 +783,7 @@ impl Tools {
                 }
                 self.device
                     .right_click(found.as_ref().map(|(view, index)| (view, *index)))?;
-                "Hotovo.".into()
+                DONE.now().into()
             }
             Action::Drag { from, to } => {
                 self.check_hands()?;
@@ -792,12 +799,12 @@ impl Tools {
                 let hands = Hands::watch(true);
                 hands.arm_after_leaving();
                 hands.during(|| self.device.drag(&view, from, to))?;
-                "Hotovo.".into()
+                DONE.now().into()
             }
             Action::ShowNumbers => self.show_numbers()?,
             Action::HideNumbers => {
                 self.hide_numbers();
-                "Hotovo.".into()
+                DONE.now().into()
             }
             Action::KeyForClaude(key) => {
                 self.check_window(&self.device.front_app()?, true)?;
@@ -836,7 +843,7 @@ impl Tools {
             }
             Action::Media(key) => {
                 self.device.media(*key)?;
-                "Hotovo.".into()
+                DONE.now().into()
             }
             Action::SystemStatus => system_status()?,
             Action::Computer(Topic::Hardware) => pc::hardware()?,

@@ -376,7 +376,7 @@ impl Assistant {
         // Prázdná úloha zůstane na zahození místo té opravdové.
         self.turn = Some(std::mem::replace(
             &mut aside.turn,
-            tokio::spawn(async { Ok(()) }),
+            crate::reply::spawn(async { Ok(()) }),
         ));
         self.hud.set(State::Working, &aside.work.label);
         // Zahození odložené práce ruší její úlohu, proto se práce bere ven kusem.

@@ -53,6 +53,7 @@ impl Assistant {
         let (spoken, started) = (self.spoken.take(), Instant::now());
         let stranger = spoken.and_then(|s| s.whose) == Some(Whose::Other);
         self.tools.grants.heard(stranger);
+        let routine = std::mem::take(&mut self.routine_heard);
         if text.trim().is_empty() {
             return self.settle();
         }
@@ -207,6 +208,12 @@ impl Assistant {
             return;
         }
 
+        // Řeč odpovědi mění jen nová žádost. Souhlas, číslo, výběr, doplněný čas ani
+        // odpověď na otázku ji nemění a rutina ji má ze záznamu.
+        if completed.is_none() && reply.is_none() && !routine {
+            reply::set(reply::language(text));
+        }
+
         if let Some(reply) = reply {
             self.asked = text.to_string();
             return self.perform(Local::Do(Action::AnswerDialog(reply))).await;
@@ -250,7 +257,7 @@ impl Assistant {
                 if self.router.is_enabled() =>
             {
                 let (tools, wanted) = (Arc::clone(&self.tools), click.clone());
-                let found = tokio::task::spawn_blocking(move || tools.resolve(&wanted)).await;
+                let found = crate::reply::spawn_blocking(move || tools.resolve(&wanted)).await;
                 (!matches!(found, Ok(Resolved::Nothing))).then_some(Local::Do(click))
             }
             local => local,
@@ -268,7 +275,7 @@ impl Assistant {
         };
         self.tools.notice_app(text);
         let (games, heard, known) = (self.games.clone(), text.to_string(), local.is_some());
-        let game = tokio::task::spawn_blocking(move || games.command(&heard, known)).await;
+        let game = crate::reply::spawn_blocking(move || games.command(&heard, known)).await;
         match game {
             Ok(Some(reply)) => return self.play(reply),
             Ok(None) => {}
@@ -330,7 +337,7 @@ impl Assistant {
         let game = self.games.playing();
         let diagram = figures::wants_diagram(&self.tools, &text, &self.last_talk());
         let over_limit = self.spending.is_over(self.store.get().limit_mesicne);
-        self.turn = Some(tokio::spawn(async move {
+        self.turn = Some(crate::reply::spawn(async move {
             let mut meant = None;
             if !forced
                 && !planned
@@ -356,7 +363,7 @@ impl Assistant {
                 } else if recall {
                     let meant = decide::recollected(&router, &tools, &text, &events).await;
                     let (tools, question) = (Arc::clone(&tools), text.clone());
-                    let found = tokio::task::spawn_blocking(move || {
+                    let found = crate::reply::spawn_blocking(move || {
                         tools.db.recall_with(&question, Now::local(), meant)
                     });
                     match found.await {
@@ -753,7 +760,7 @@ impl Assistant {
         self.said.clear();
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
-        self.turn = Some(tokio::spawn(async move {
+        self.turn = Some(crate::reply::spawn(async move {
             let (answer, reply) = oneshot::channel();
             let _ = events.send(Event::Confirm {
                 shown: question.clone(),
@@ -781,8 +788,8 @@ impl Assistant {
         self.chore = Some(Work::new(Chore::Week, "Týdenní souhrn"));
         let (tools, router) = (Arc::clone(&self.tools), self.router.clone());
         let (spending, store) = (self.spending.clone(), self.store.clone());
-        self.turn = Some(tokio::spawn(async move {
-            let counted = tokio::task::spawn_blocking(move || {
+        self.turn = Some(crate::reply::spawn(async move {
+            let counted = crate::reply::spawn_blocking(move || {
                 let now = Now::local();
                 let week = week::summary(&tools.db, &spending, &store, now)?;
                 anyhow::Ok(week.map(|mut week| {
@@ -815,7 +822,7 @@ impl Assistant {
         let asked = self.asked.clone();
         let offer = self.store.get().telefon_snimky
             && self.phone.as_ref().is_some_and(Line::shows_pictures);
-        self.turn = Some(tokio::spawn(async move {
+        self.turn = Some(crate::reply::spawn(async move {
             decide::on_doing(&router, &tools, &asked, luna, offer, &events).await
         }));
     }
@@ -890,9 +897,9 @@ impl Assistant {
             true => Some("Čísla ukážu jen u počítače."),
             false => self.games.playing().map(|_| "Ve hře čísla neukazuji."),
         };
-        self.turn = Some(tokio::spawn(async move {
+        self.turn = Some(crate::reply::spawn(async move {
             let judge = Arc::clone(&tools);
-            let judged = tokio::task::spawn_blocking(move || {
+            let judged = crate::reply::spawn_blocking(move || {
                 let (actions, guesses) = judge.settle(actions, guesses)?;
                 let rule = |(at, action): (usize, &Action)| {
                     // Dřívější souhlas platil věci, kterou uživatel jmenoval, ne odhadu.
@@ -961,7 +968,7 @@ impl Assistant {
             // Zrušená úloha zahodí jen čekání, vlákno s akcemi se musí zastavit samo.
             let stop = StopOnDrop::default();
             let stopped = Arc::clone(&stop.0);
-            let done = tokio::task::spawn_blocking(move || {
+            let done = crate::reply::spawn_blocking(move || {
                 let mut said = Vec::new();
                 if actions != [Action::Undo] {
                     tools.undo.begin();
@@ -1007,7 +1014,7 @@ impl Assistant {
         self.feed.reply(text, false, false);
         match &self.phone {
             Some(phone) => phone.reply_reading(text, said, &self.model_shown(), false),
-            None => self.speak_here(said),
+            None => self.speak_model(said),
         }
         let db = &self.tools.db;
         match &from {

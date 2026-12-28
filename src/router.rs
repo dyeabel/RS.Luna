@@ -163,13 +163,13 @@ pub enum Need {
 
 async fn accented(text: &str) -> Option<String> {
     let text = text.to_string();
-    let found = tokio::task::spawn_blocking(move || crate::spelling::accented(&text));
+    let found = crate::reply::spawn_blocking(move || crate::spelling::accented(&text));
     found.await.ok()?
 }
 
 async fn look_up(text: &str) -> Vec<dictionary::Entry> {
     let text = text.to_string();
-    let found = tokio::task::spawn_blocking(move || dictionary::look_up(&text));
+    let found = crate::reply::spawn_blocking(move || dictionary::look_up(&text));
     found.await.unwrap_or_default()
 }
 
@@ -622,7 +622,7 @@ impl Router {
     /// Načte model na pozadí. Fáze už musí být [`Phase::Loading`].
     fn spawn(&self, settings: Settings, small: bool) {
         let router = self.clone();
-        tokio::spawn(async move {
+        crate::reply::spawn(async move {
             // Plná karta umí načítání shodit. Menší model má pak ještě jeden pokus.
             let tries = [small, true];
             let own = router.is_for_code();
@@ -1479,7 +1479,7 @@ impl Router {
         *ahead = Some(Ahead {
             text: text.into(),
             talk,
-            verdict: tokio::spawn(async move { router.judge(&said, &about, true).await }),
+            verdict: crate::reply::spawn(async move { router.judge(&said, &about, true).await }),
         });
     }
 
@@ -1556,7 +1556,7 @@ impl Router {
         *completing = Some(Completing {
             text: text.into(),
             history: talk.history.clone(),
-            full: tokio::spawn(async move {
+            full: crate::reply::spawn(async move {
                 let full = router.work_out(&said, &history, false).await;
                 let sentence = full.as_deref().unwrap_or(&said);
                 router.think_ahead(&crate::mixed::for_model(sentence), talk);
@@ -2663,6 +2663,7 @@ pub mod tests {
         let written = streamed(choice);
         let [choice, answer] =
             [choice, answer].map(|a| json!({"choices": [{"message": {"content": a}}]}).to_string());
+        // bez odpovědi: čte výstup llama-serveru
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
                 let data = read_request(&mut stream);
@@ -2738,8 +2739,10 @@ pub mod tests {
     pub fn slow_model(slow: &'static str, delay: Duration, answer: &'static str) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        // bez odpovědi: čte výstup llama-serveru
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
+                // bez odpovědi: čte výstup llama-serveru
                 std::thread::spawn(move || {
                     let asked = read_request(&mut stream);
                     if String::from_utf8_lossy(&asked).contains(slow) {
@@ -2757,6 +2760,7 @@ pub mod tests {
     pub fn fake_model_with(answers: Vec<&'static str>) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        // bez odpovědi: čte výstup llama-serveru
         std::thread::spawn(move || {
             for (mut stream, answer) in listener.incoming().flatten().zip(answers) {
                 read_request(&mut stream);

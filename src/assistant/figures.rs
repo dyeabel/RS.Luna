@@ -297,7 +297,7 @@ pub(super) async fn on_figure(
     let fresh = attached.is_some_and(|a| !a.remembered);
     if !fresh && changes_diagram(tools, text, talk) {
         let (tools, text, events) = (Arc::clone(tools), text.to_string(), events.clone());
-        let done = tokio::task::spawn_blocking(move || turn_diagram(&tools, &text, &events));
+        let done = crate::reply::spawn_blocking(move || turn_diagram(&tools, &text, &events));
         return done.await.unwrap_or_else(|e| Some(say(failed(e))));
     }
     // „Udělej z toho koláč“ bez přílohy je úprava, stejně jako jedna hodnota „do grafu“.
@@ -332,13 +332,13 @@ pub(super) async fn on_figure(
             return None;
         }
         let (tools, text, events) = (Arc::clone(tools), text.to_string(), events.clone());
-        let done = tokio::task::spawn_blocking(move || change(&tools, &text, &events));
+        let done = crate::reply::spawn_blocking(move || change(&tools, &text, &events));
         return done.await.unwrap_or_else(|e| Some(say(failed(e))));
     };
     let gathered = {
         let (tools, text, wish) = (Arc::clone(tools), text.to_string(), wish.clone());
         let attached = attached.cloned();
-        tokio::task::spawn_blocking(move || gather(&tools, &wish, &text, attached.as_ref()))
+        crate::reply::spawn_blocking(move || gather(&tools, &wish, &text, attached.as_ref()))
     };
     let (mut chart, tail, private) = match gathered.await {
         Ok(Ok(Data::Ready(chart, private))) => (chart, None, private),
@@ -353,7 +353,7 @@ pub(super) async fn on_figure(
         chart.kind = kind;
     }
     let (tools, events) = (Arc::clone(tools), events.clone());
-    let done = tokio::task::spawn_blocking(move || show(&tools, chart, tail, private, &events));
+    let done = crate::reply::spawn_blocking(move || show(&tools, chart, tail, private, &events));
     Some(done.await.unwrap_or_else(|e| say(failed(e))))
 }
 

@@ -310,6 +310,7 @@ mod os {
         /// `hands`: hlídá se práce v okně, ne psaní. `None`, když se poslouchat nedá.
         pub fn start(state: Shared, hands: bool) -> Option<Self> {
             let (ready, started) = mpsc::channel();
+            // bez odpovědi: jen poslouchá myš a klávesnici
             let handle = std::thread::spawn(move || listen(&state, hands, &ready));
             let started = started.recv().context("vlákno skončilo").flatten();
             let started =

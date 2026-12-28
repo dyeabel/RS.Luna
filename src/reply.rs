@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// Řeč odpovědi.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lang {
     #[default]
@@ -51,6 +51,7 @@ where
     F: Future + Send + 'static,
     F::Output: Send + 'static,
 {
+    // bez odpovědi: tudy řeč nese sama
     tokio::spawn(scope(current(), future))
 }
 
@@ -61,6 +62,7 @@ where
     R: Send + 'static,
 {
     let lang = current();
+    // bez odpovědi: tudy řeč nese sama
     tokio::task::spawn_blocking(move || within(lang, work))
 }
 
@@ -504,6 +506,95 @@ mod tests {
             i += 1;
         }
         (found, modules)
+    }
+
+    /// Řádky, na kterých startuje úloha nebo vlákno bez řeči a bez značky.
+    fn bare_spawns(source: &str) -> Vec<usize> {
+        let all = tokens(source);
+        let marked: Vec<usize> = all
+            .iter()
+            .filter(|(_, t)| {
+                matches!(t, Token::Comment(c) if c.strip_prefix("// bez odpovědi:")
+                    .is_some_and(|why| !why.trim().is_empty()))
+            })
+            .map(|(line, _)| *line)
+            .collect();
+        let code: Vec<(usize, Token)> = all
+            .into_iter()
+            .filter(|(_, t)| !matches!(t, Token::Comment(_)))
+            .collect();
+        let word = |i: usize| match code.get(i).map(|t| &t.1) {
+            Some(Token::Word(w)) => w.as_str(),
+            _ => "",
+        };
+        let punct = |i: usize, c: char| code.get(i).is_some_and(|t| t.1 == Token::Punct(c));
+        // Slovo před `::`, které stojí před `i`.
+        let path = |i: usize| match i >= 3 && punct(i - 1, ':') && punct(i - 2, ':') {
+            true => word(i - 3),
+            false => "",
+        };
+        let mut found = Vec::new();
+        let mut i = 0;
+        while i < code.len() {
+            let line = code[i].0;
+            if punct(i, '#') && word(i + 2) == "cfg" && word(i + 4) == "test" {
+                i = item_end(&code, i + 7);
+                continue;
+            }
+            let bare = match word(i) {
+                "spawn" => matches!(path(i), "tokio" | "thread" | "task"),
+                "scope" => path(i) == "thread",
+                "spawn_blocking" => path(i) != "reply" && (i == 0 || word(i - 1) != "fn"),
+                _ => false,
+            };
+            if bare && punct(i + 1, '(') && !marked.contains(&line) && !marked.contains(&(line - 1))
+            {
+                found.push(line);
+            }
+            i += 1;
+        }
+        found
+    }
+
+    #[test]
+    fn scanner_sees_bare_spawns() {
+        let source = r##"
+            fn a() {
+                tokio::spawn(x);
+                crate::reply::spawn(x);
+                reply::spawn_blocking(x);
+                tokio::task::spawn_blocking(x);
+                // bez odpovědi: zkouška
+                std::thread::spawn(x);
+                thread::scope(x);
+                // bez odpovědi:
+                spawn_blocking(x);
+            }
+            #[cfg(test)]
+            mod tests {
+                fn b() {
+                    tokio::spawn(x);
+                }
+            }
+        "##;
+        assert_eq!(bare_spawns(source), [3, 6, 9, 11]);
+    }
+
+    #[test]
+    fn replies_keep_their_language_across_tasks() {
+        let found: Vec<String> = sources()
+            .iter()
+            .flat_map(|(name, source)| {
+                bare_spawns(source)
+                    .into_iter()
+                    .map(move |line| format!("src/{name}.rs:{line}"))
+            })
+            .collect();
+        assert!(
+            found.is_empty(),
+            "bez řeči a bez značky „// bez odpovědi:“:\n{}",
+            found.join("\n")
+        );
     }
 
     /// Všechny zdroje v `src` mimo zkoušky: jméno bez přípony a obsah.

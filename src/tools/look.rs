@@ -595,7 +595,7 @@ impl Tools {
     /// Výsledek pro Clauda je nový výpis, uživateli stačí slovo.
     pub(super) fn after_action(&self, claude: bool) -> Result<String> {
         if !claude {
-            return Ok("Hotovo.".into());
+            return Ok(DONE.now().into());
         }
         Ok(match self.look_for_claude() {
             Ok(view) => format!("Hotovo.\n{}", view.listing()),

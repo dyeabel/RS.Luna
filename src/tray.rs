@@ -90,6 +90,7 @@ fn menu(s: &Settings) -> Vec<Item> {
 }
 
 pub fn start(window: Window) {
+    // bez odpovědi: nabídka u hodin
     thread::spawn(move || {
         if let Err(e) = run(&window) {
             crate::problem!("ikona u hodin: {e:#}");

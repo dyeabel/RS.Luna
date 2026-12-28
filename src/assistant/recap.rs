@@ -133,12 +133,12 @@ impl Assistant {
             let (count, gist) = (batch.len(), self.earlier.gist.clone());
             let lines: Vec<String> = batch.into_iter().map(written).collect();
             let router = self.router.clone();
-            self.tidying = Some(tokio::spawn(async move {
+            self.tidying = Some(crate::reply::spawn(async move {
                 Done::Gist(router.sum_up_talk(&gist, &lines.join("\n")).await, count)
             }));
         } else if self.named_at.is_none_or(|at| at.elapsed() > NAMED) {
             let (db, router) = (self.tools.db.clone(), self.router.clone());
-            self.tidying = Some(tokio::spawn(async move {
+            self.tidying = Some(crate::reply::spawn(async move {
                 let named = history::labels::name_next(&db, &router).await;
                 Done::Named(named.unwrap_or_else(|e| {
                     crate::problem!("název rozhovoru: {e:#}");

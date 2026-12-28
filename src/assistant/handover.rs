@@ -203,7 +203,7 @@ impl Assistant {
                 line.begin(None);
                 for e in &self.history {
                     line.heard(&e.question);
-                    line.say(&e.answer);
+                    line.replay(&e.answer);
                 }
                 if let Some(question) = again {
                     line.heard(question);

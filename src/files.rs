@@ -469,6 +469,7 @@ pub fn recycle(places: &[Place], file: &Path) -> Result<Recycled, Trouble> {
     let done = {
         let (path, seen) = (HSTRING::from(from.as_os_str()), seen.clone());
         // IFileOperation potřebuje vlákno s vlastní frontou zpráv, ostatní vlákna Luny ji nemají.
+        // bez odpovědi: vlákno jen maže, větu skládá volající
         std::thread::spawn(move || delete(&path, seen)).join()
     };
     let seen = std::mem::take(&mut *seen.lock().unwrap_or_else(PoisonError::into_inner));

@@ -88,6 +88,7 @@ impl Games {
     /// Načítá profily hned po uložení a ohlásí rozpoznanou hru.
     pub fn watch(&self, hud: Hud) {
         let games = self.clone();
+        // bez odpovědi: hlídá hry, nic neříká
         std::thread::spawn(move || {
             loop {
                 for problem in games.reload() {

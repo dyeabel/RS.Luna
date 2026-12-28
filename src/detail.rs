@@ -41,7 +41,7 @@ pub async fn find(router: &Router, name: &str, data: Vec<u8>, what: What) -> Res
         return Ok(Found::NoModel);
     }
     let name = name.to_string();
-    let read = tokio::task::spawn_blocking(move || document::read(&name, &data)).await?;
+    let read = crate::reply::spawn_blocking(move || document::read(&name, &data)).await?;
     // Chyba čtečky může citovat obsah souboru.
     let document = read.map_err(|_| anyhow!("dokument se přečíst nepovedlo"))?;
     let mut unread = document.all_pages.is_some();

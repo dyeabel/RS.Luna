@@ -329,6 +329,7 @@ pub fn finish(command: &mut Command, limit: Duration) -> std::io::Result<Option<
         .spawn()?;
     fn read(from: Option<impl Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
         let (tx, rx) = std::sync::mpsc::channel();
+        // bez odpovědi: jen čte výstup příkazu
         thread::spawn(move || {
             let mut bytes = Vec::new();
             if let Some(mut from) = from {

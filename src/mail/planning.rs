@@ -237,7 +237,7 @@ pub async fn work(
         return vec![Event::Local(Local::Silence)];
     }
     let tools = Arc::clone(tools);
-    let done = tokio::task::spawn_blocking(move || {
+    let done = crate::reply::spawn_blocking(move || {
         tools.undo.begin();
         tools.run(&action)
     });

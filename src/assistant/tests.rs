@@ -32,6 +32,8 @@ struct Setup {
     phones: Phones,
     /// Kolikrát Luna otevřela okno.
     windows: Arc<AtomicUsize>,
+    /// Co Luna řekla u počítače a jakou řečí.
+    voiced: Voiced,
     running: JoinHandle<Result<()>>,
 }
 
@@ -45,6 +47,11 @@ fn start_with(name: &str, model: Option<&str>) -> Setup {
 }
 
 fn start_on(name: &str, model: Option<u16>) -> Setup {
+    start_prepared(name, model, |_| {})
+}
+
+/// `prepare` upraví Lunu dřív, než se rozběhne.
+fn start_prepared(name: &str, model: Option<u16>, prepare: impl FnOnce(&mut Assistant)) -> Setup {
     let api = MockHttpClient::new();
     let (tools, fake) = fake_tools(name);
     let tools = Arc::new(tools);
@@ -78,6 +85,7 @@ fn start_on(name: &str, model: Option<u16>) -> Setup {
     assistant.show_window = Some(Box::new(move || {
         opened.fetch_add(1, Ordering::Relaxed);
     }));
+    prepare(&mut assistant);
     Setup {
         api,
         fake,
@@ -91,6 +99,7 @@ fn start_on(name: &str, model: Option<u16>) -> Setup {
         feed: assistant.feed.clone(),
         phones: assistant.phones.clone(),
         windows,
+        voiced: Arc::clone(&assistant.voiced),
         running: tokio::spawn(assistant.run(inputs)),
     }
 }
@@ -7699,5 +7708,220 @@ async fn question_for_claude_closes_his_form() {
     s.say("proč je nebe modré");
     s.wait_for_text("Protože se světlo rozptyluje.").await;
     assert_eq!(s.feed.form().map(|(f, _)| f.id), Some(local));
+    s.end().await;
+}
+
+fn add_reminder(s: &Setup, text: &str) {
+    let now = Now::local();
+    let repeat = crate::when::Repeat::Jednou;
+    let at = now.stamp() + 3600;
+    s.tools.reminders.add(at, text, repeat, false, now).unwrap();
+}
+
+#[tokio::test]
+async fn answer_keeps_the_language_of_the_command() {
+    let s = start("rec-povelu");
+    add_reminder(&s, "vynést koš");
+    s.say("delete all reminders");
+    s.wait_for_shown("Warning, I will delete all reminders, 1 in total. Are you sure?")
+        .await;
+    s.say("ano");
+    s.wait_for_shown("All reminders are cancelled.").await;
+
+    add_reminder(&s, "vynést koš");
+    s.say("smaž všechny připomínky");
+    s.wait_for_shown("Pozor, smažu všechny připomínky, celkem 1. Opravdu?")
+        .await;
+    s.say("yes");
+    s.wait_for_shown("Všechny připomínky jsou zrušené.").await;
+
+    // Další česká věta vrátí češtinu i po anglické.
+    add_reminder(&s, "vynést koš");
+    s.say("delete all reminders");
+    s.wait_for_shown("Warning, I will delete all reminders")
+        .await;
+    s.say("ne");
+    s.say("smaž všechny připomínky");
+    s.wait_for_shown("Pozor, smažu všechny připomínky").await;
+    s.say("ne");
+    s.end().await;
+}
+
+/// Počká, až Luna u počítače řekne větu s `part`, a vrátí celou i s řečí.
+async fn voiced(s: &Setup, part: &str) -> (String, Option<Lang>) {
+    for _ in 0..800 {
+        let found = s
+            .voiced
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(t, _)| t.contains(part))
+            .cloned();
+        if let Some(found) = found {
+            return found;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("nezaznělo „{part}“: {:?}", s.voiced.lock().unwrap());
+}
+
+/// Založí připomínku, časovač, hlídání a rutinu ve dané řeči, jako by zazněly za chvíli.
+fn start_everything(s: &Setup, lang: Lang) {
+    crate::reply::within(lang, || {
+        let now = Now::local();
+        let (at, repeat) = (now.stamp() + 1, crate::when::Repeat::Jednou);
+        s.tools
+            .reminders
+            .add(at, "koš", repeat, false, now)
+            .unwrap();
+        s.tools.timers.set(1, "čaj").unwrap();
+        *s.fake.6.lock().unwrap() = Some("stahuji".into());
+        let object = crate::watch::Object::Text("nahráno".into());
+        s.tools.watches.start(&object, &s.fake, false).unwrap();
+        let plan = routines::Plan {
+            at,
+            repeat,
+            sentence: "zruš všechny připomínky".into(),
+        };
+        s.tools.routines.add(plan, now).unwrap();
+    });
+    // Ať se hlídání má co dočkat i po prvním pohledu.
+    *s.fake.6.lock().unwrap() = Some("nahráno".into());
+}
+
+#[tokio::test]
+async fn reminder_speaks_the_language_it_was_made_in() {
+    for (lang, last, said) in [
+        (
+            Lang::En,
+            "kolik je hodin",
+            [
+                "Reminder: koš.",
+                "The one second timer finished. It was for: čaj.",
+                "has appeared in the",
+                "Warning, I will delete all reminders",
+            ],
+        ),
+        (
+            Lang::Cs,
+            "what time is it",
+            [
+                "Připomínka: koš.",
+                "Časovač na 1 sekundu skončil. Zadání bylo: čaj.",
+                "se objevilo „nahráno“",
+                "Pozor, smažu všechny připomínky",
+            ],
+        ),
+    ] {
+        let s = start(&format!("rec-polozek-{lang:?}"));
+        s.say(last);
+        s.wait_for(State::Done).await;
+        start_everything(&s, lang);
+        // Rutina si maže připomínky, tak ať nějaká zbývá.
+        add_reminder(&s, "vynést koš");
+        let _ = s.input.send(Input::Stop);
+        for part in said {
+            assert_eq!(voiced(&s, part).await.1, Some(lang), "{part}");
+        }
+        s.end().await;
+    }
+
+    let s = start("rec-casovace");
+    s.say("kolik je hodin");
+    s.wait_for(State::Done).await;
+    s.say("set a timer for ten minutes");
+    let confirmed = voiced(&s, "timer is running").await;
+    assert_eq!(
+        confirmed,
+        ("The ten minute timer is running.".into(), Some(Lang::En))
+    );
+    assert_eq!(s.tools.timers.all()[0].jazyk, Lang::En);
+    s.end().await;
+}
+
+/// Doplněný čas řeč nemění, ani když sám vypadá česky.
+#[tokio::test]
+async fn filled_in_time_keeps_the_language() {
+    let s = start("rec-doplneny-cas");
+    s.say("remind me to call mom");
+    s.wait_for_state_text(State::Done, "?").await;
+    s.say("zítra v pět");
+    until("připomínka", || !s.tools.reminders.all().is_empty()).await;
+    assert_eq!(s.tools.reminders.all()[0].jazyk, Lang::En);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn phone_reads_in_the_same_language() {
+    let s = start("rec-v-telefonu");
+    let (line, mut events) = fake_phone("a");
+    s.phones.add(&line);
+    add_reminder(&s, "vynést koš");
+    s.phone(&line, Order::Text("delete all reminders".into()));
+    let question = told(&mut events, "otazka").await;
+    let lang = |message: &serde_json::Value| line.text_of(id_of(message)).unwrap().1;
+    assert_eq!(lang(&question), Some(Lang::En));
+    s.phone(&line, Order::Text("ano".into()));
+    let answer = told(&mut events, "jarvis").await;
+    assert_eq!(answer["text"], "All reminders are cancelled.");
+    assert_eq!(lang(&answer), Some(Lang::En));
+    crate::reply::within(Lang::En, || s.tools.timers.set(1, "")).unwrap();
+    let notice = told(&mut events, "oznameni").await;
+    assert_eq!(lang(&notice), Some(Lang::En));
+    s.end().await;
+}
+
+#[tokio::test]
+async fn own_notices_stay_czech_after_english() {
+    let s = start_prepared("rec-vlastnich-hlaseni", None, |a| {
+        a.computer = || crate::alerts::Status {
+            battery: Some(10),
+            ..Default::default()
+        };
+        a.last_alert = Instant::now() - Duration::from_secs(61);
+    });
+    s.say("what time is it");
+    s.wait_for(State::Done).await;
+    let _ = s.input.send(Input::Stop);
+    assert_eq!(voiced(&s, "Baterie").await.1, Some(Lang::Cs));
+
+    let now = Now::local();
+    let event = crate::ics::Event {
+        nazev: "porada".into(),
+        // Upozornění před začátkem získá jen událost, která do okna teprve vstoupí.
+        zacatek: now.stamp() + 15 * 60 + 2,
+        konec: now.stamp() + 3600,
+        ..Default::default()
+    };
+    crate::reply::within(Lang::En, || {
+        let (at, repeat) = (now.stamp() + 2, crate::when::Repeat::Jednou);
+        s.tools
+            .reminders
+            .add(at, "koš", repeat, false, now)
+            .unwrap();
+        s.tools.focus.start(now.stamp() + 2, now, &s.fake).unwrap();
+    });
+    let add = crate::agenda::Ask::Add(event);
+    s.tools.agenda.ask(&add, now).unwrap();
+    assert_eq!(voiced(&s, "porada").await.1, Some(Lang::Cs));
+    assert_eq!(voiced(&s, "Soustředění skončilo").await.1, Some(Lang::Cs));
+    assert_eq!(voiced(&s, "Reminder: koš.").await.1, Some(Lang::En));
+
+    // Řeč rozhovoru je před ranním přehledem zase anglická.
+    s.say("what time is it");
+    until("druhá odpověď", || {
+        let voiced = s.voiced.lock().unwrap();
+        voiced.iter().filter(|(t, _)| t.starts_with("Je ")).count() == 2
+    })
+    .await;
+    let before = s.voiced.lock().unwrap().len();
+    s.tools.morning.arrive();
+    let _ = s.input.send(Input::Stop);
+    until("ranní přehled", || {
+        s.voiced.lock().unwrap().len() > before
+    })
+    .await;
+    let morning = s.voiced.lock().unwrap()[before].clone();
+    assert_eq!(morning.1, Some(Lang::Cs), "{}", morning.0);
     s.end().await;
 }

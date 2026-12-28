@@ -135,6 +135,7 @@ impl Window {
         *self.shared.wanted.lock().unwrap() = Some(tab);
         if !std::mem::replace(&mut *self.shared.started.lock().unwrap(), true) {
             let (parts, shared) = (self.parts.clone(), Arc::clone(&self.shared));
+            // bez odpovědi: okno
             std::thread::spawn(move || {
                 let hud = parts.hud.clone();
                 if let Err(e) = run(parts, shared, options()) {
@@ -2451,6 +2452,7 @@ pub mod tests {
             ..Shared::default()
         });
         let (remote, feed, learned) = (Arc::clone(&shared), feed.clone(), parts.store.clone());
+        // bez odpovědi: okno
         let _painter = std::thread::spawn(move || {
             let ctx = loop {
                 std::thread::sleep(Duration::from_millis(100));

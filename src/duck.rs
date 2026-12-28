@@ -215,6 +215,7 @@ pub fn start(data: &Path) {
     let (orders, work) = mpsc::channel();
     *ORDERS.lock().unwrap() = Some(orders);
     let file = data.join(FILE);
+    // bez odpovědi: jen tlumí zvuk
     thread::spawn(move || {
         let mut ducker = Ducker::new(os::Windows::default(), file, STEP);
         ducker.up(1);

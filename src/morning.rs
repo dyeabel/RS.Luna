@@ -25,6 +25,9 @@ pub struct Morning {
     seen: Mutex<(Option<i64>, Option<Instant>)>,
     /// Den posledního přehledu a týden, ve kterém naposledy zazněla zmínka o souhrnu.
     said: Mutex<Vec<String>>,
+    /// Zkouška si o přehled řekne bez ohledu na hodiny.
+    #[cfg(test)]
+    arrived: std::sync::atomic::AtomicBool,
 }
 
 fn day(now: Now) -> String {
@@ -45,11 +48,20 @@ impl Morning {
             db,
             seen: Mutex::default(),
             said: Mutex::new(said),
+            #[cfg(test)]
+            arrived: Default::default(),
         })
     }
 
     /// Má teď přehled zaznít? Volá se pravidelně, `idle` = jak dlouho se nikdo ničeho nedotkl.
     pub fn is_due(&self, now: Now, idle: Duration) -> bool {
+        #[cfg(test)]
+        if self
+            .arrived
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            return true;
+        }
         self.is_due_at(now, idle, Instant::now())
     }
 
@@ -67,6 +79,12 @@ impl Morning {
             && idle < HERE
             && seen.1.is_some_and(|came| at - came >= SETTLE)
             && self.said.lock().unwrap()[0] != day(now)
+    }
+
+    #[cfg(test)]
+    pub fn arrive(&self) {
+        self.arrived
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Přehled dnes zazněl, ať už sám, nebo na požádání.

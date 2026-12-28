@@ -16,6 +16,7 @@ use serde_json::Value;
 use crate::{
     clock::{DAY, Now},
     reply::{self, Lang},
+    say,
 };
 
 const WEB_SEARCH: f64 = 0.01;
@@ -98,9 +99,9 @@ impl Spending {
     pub fn open(path: PathBuf) -> Result<Self> {
         let months = match fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text)
-                .with_context(|| format!("poškozený soubor {}", path.display()))?,
+                .with_context(|| format!("poškozený soubor {}", path.display()))?, // jen česky: do logu
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-            Err(e) => return Err(e).with_context(|| format!("útrata {}", path.display())),
+            Err(e) => return Err(e).with_context(|| format!("útrata {}", path.display())), // jen česky: do logu
         };
         Ok(Self(Arc::new(Mutex::new(Inner {
             path: Some(path),
@@ -176,14 +177,21 @@ impl Spending {
 
     /// Věta, která dobře zní i nahlas.
     pub fn sentence(&self, limit: f64) -> String {
-        let spent = format!(
+        let spent = say!(
             "Claude tento měsíc stál asi {} dolaru",
+            "Claude has cost about {} dollars this month",
             decimal(self.this_month())
         );
         if limit > 0.0 {
-            format!("{spent}, měsíční limit je {limit}.")
+            say!(
+                "{spent}, měsíční limit je {limit}.",
+                "{spent}, the monthly limit is {limit}."
+            )
         } else {
-            format!("{spent}, limit nastavený není.")
+            say!(
+                "{spent}, limit nastavený není.",
+                "{spent}, no limit is set."
+            )
         }
     }
 }

@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     clock::{DAY, Now},
     db::Db,
+    reply::{self, Lang, Text},
+    say,
     voiceprint::Whose,
 };
 
@@ -21,6 +23,10 @@ const KEPT: usize = 300;
 /// Z méně vět by čísla nic neříkala.
 const ENOUGH: usize = 5;
 const DAYS: i64 = 7;
+const WAITING: Text = Text(
+    "čekám, jestli jste domluvili",
+    "waiting to see if you had finished",
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -182,10 +188,16 @@ impl Pace {
             Vec::new()
         } else {
             vec![
-                ("čekám, jestli jste domluvili", mean(|_, v| v.ticho)),
-                ("přepis řeči", mean(|_, v| v.prepis)),
-                ("přemýšlení", mean(|t, _| t.mysleni)),
-                ("příprava hlasu", mean(|_, v| v.reci)),
+                (WAITING.now(), mean(|_, v| v.ticho)),
+                (
+                    Text("přepis řeči", "transcribing speech").now(),
+                    mean(|_, v| v.prepis),
+                ),
+                (Text("přemýšlení", "thinking").now(), mean(|t, _| t.mysleni)),
+                (
+                    Text("příprava hlasu", "preparing the voice").now(),
+                    mean(|_, v| v.reci),
+                ),
             ]
         };
         Some(Report {
@@ -199,20 +211,36 @@ impl Pace {
     /// „Jak rychle odpovídáš?“
     pub fn spoken(&self, now: Now) -> String {
         let Some(report) = self.report(now) else {
-            return "Na to mám zatím změřeno málo vět.".into();
+            return Text(
+                "Na to mám zatím změřeno málo vět.",
+                "I haven’t measured enough sentences for that yet.",
+            )
+            .now()
+            .into();
         };
         let share = report.by_claude * 100 / report.count;
-        let mut said = format!("Claude za poslední týden dostal {share} procent vět.");
+        let mut said = say!(
+            "Claude za poslední týden dostal {share} procent vět.",
+            "Claude got {share} percent of the sentences in the past week."
+        );
         let waits: Vec<String> = report
             .waits
             .iter()
             .map(|(who, s)| format!("{} {}", who.spoken(), seconds(*s)))
             .collect();
         if !waits.is_empty() {
-            said += &format!(" Odpověď obvykle začne: {}.", waits.join(", "));
+            said += &say!(
+                " Odpověď obvykle začne: {}.",
+                " The answer usually starts: {}.",
+                waits.join(", ")
+            );
         }
         if let Some((part, s)) = report.slowest() {
-            said += &format!(" Nejvíc zdržuje {part}, průměrně {}.", seconds(s));
+            said += &say!(
+                " Nejvíc zdržuje {part}, průměrně {}.",
+                " The biggest delay is {part}, {} on average.",
+                seconds(s)
+            );
         }
         said
     }
@@ -222,9 +250,14 @@ impl Report {
     pub fn slowest(&self) -> Option<(&'static str, f32)> {
         let slowest = self.parts.iter().max_by(|a, b| a.1.total_cmp(&b.1));
         slowest.copied().map(|(part, s)| {
-            let part = match part {
-                "čekám, jestli jste domluvili" => "čekání, jestli jste domluvili",
-                part => part,
+            let part = if part == WAITING.now() {
+                Text(
+                    "čekání, jestli jste domluvili",
+                    "waiting to see if you had finished",
+                )
+                .now()
+            } else {
+                part
             };
             (part, s)
         })
@@ -234,24 +267,28 @@ impl Report {
 impl Who {
     pub fn name(self) -> &'static str {
         match self {
-            Who::Pevne => "pevný povel",
-            Who::Mistni => "místní model",
+            Who::Pevne => "pevný povel",   // jen česky: okno, část 8
+            Who::Mistni => "místní model", // jen česky: okno, část 8
             Who::Claude => "Claude",
         }
     }
 
     fn spoken(self) -> &'static str {
         match self {
-            Who::Pevne => "u pevného povelu za",
-            Who::Mistni => "s místním modelem za",
-            Who::Claude => "s Claudem za",
+            Who::Pevne => Text("u pevného povelu za", "for a fixed command in"),
+            Who::Mistni => Text("s místním modelem za", "with the local model in"),
+            Who::Claude => Text("s Claudem za", "with Claude in"),
         }
+        .now()
     }
 }
 
 /// „1,4 sekundy“
 pub fn seconds(s: f32) -> String {
-    format!("{s:.1} sekundy").replace('.', ",")
+    match reply::current() {
+        Lang::Cs => format!("{s:.1} sekundy").replace('.', ","),
+        Lang::En => format!("{s:.1} seconds"),
+    }
 }
 
 #[cfg(test)]

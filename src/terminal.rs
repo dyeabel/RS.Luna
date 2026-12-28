@@ -7,7 +7,7 @@
 
 use anyhow::{Result, ensure};
 
-use crate::{matcher::normalize, screen, shell};
+use crate::{matcher::normalize, reply::Text, say, screen, shell};
 
 /// Kolik výstupu stačí vidět. Konec je důležitější než začátek.
 const MAX_OUTPUT: usize = 6000;
@@ -25,10 +25,14 @@ pub enum Place {
 impl Place {
     pub fn spoken(self) -> &'static str {
         match self {
-            Self::Front(_) => "v terminálu, který máte vepředu",
-            Self::Own(_) => "ve svém terminálu",
-            Self::New => "v novém terminálu",
+            Self::Front(_) => Text(
+                "v terminálu, který máte vepředu",
+                "in the terminal you have in front",
+            ),
+            Self::Own(_) => Text("ve svém terminálu", "in my terminal"),
+            Self::New => Text("v novém terminálu", "in a new terminal"),
         }
+        .now()
     }
 }
 
@@ -193,7 +197,10 @@ pub fn check(command: &str) -> Result<()> {
     shell::check(command)?;
     ensure!(
         command.lines().count() == 1 && command.trim() == command,
-        "do terminálu píšu jen jeden řádek, bez mezer kolem"
+        say!(
+            "do terminálu píšu jen jeden řádek, bez mezer kolem",
+            "I type only a single line into the terminal, with no spaces around it"
+        )
     );
     Ok(())
 }
@@ -259,7 +266,7 @@ pub fn tail(text: &str, most: usize) -> String {
         return text.into();
     }
     let end: String = text.chars().skip(length - most).collect();
-    format!("… začátek vynechán\n{end}")
+    say!("… začátek vynechán\n{end}", "… beginning left out\n{end}")
 }
 
 /// Začerní klíče a hesla, které příkazy běžně vypisují.
@@ -361,21 +368,30 @@ pub fn consent(
     use crate::policy::Rule;
     let place = place.spoken();
     let mut question = match purpose {
-        None => format!(
+        None => say!(
             "Mám spustit příkaz {} {place}?",
+            "Should I run the command {} {place}?",
             screen::short(command, 200)
         ),
-        Some(purpose) => {
-            format!("{purpose} Spustím to {place}, výsledek uvidí Claude. Můžu?")
-        }
+        Some(purpose) => say!(
+            "{purpose} Spustím to {place}, výsledek uvidí Claude. Můžu?",
+            "{purpose} I will run it {place}, Claude will see the result. May I?"
+        ),
     };
     if untrusted || shell::is_destructive(command) {
         let web = if untrusted {
-            " V rozhovoru je cizí text, který mohl příkaz podstrčit."
+            Text(
+                " V rozhovoru je cizí text, který mohl příkaz podstrčit.",
+                " The conversation contains outside text that may have planted the command.",
+            )
+            .now()
         } else {
             ""
         };
-        question = format!("Pozor, příkaz může něco změnit nebo smazat.{web} {question}");
+        question = say!(
+            "Pozor, příkaz může něco změnit nebo smazat.{web} {question}",
+            "Careful, the command may change or delete something.{web} {question}"
+        );
         return Rule::Firm(question);
     }
     Rule::Ask(question)
@@ -409,7 +425,7 @@ mod win {
     };
 
     use super::{Done, Place, check, is_terminal, is_typed, mask, prompt, result, tail};
-    use crate::{closing, uia, window};
+    use crate::{closing, say, uia, window};
 
     /// Jak dlouho se čeká na výsledek. Delší příkaz běží dál a výsledek je v okně.
     const PATIENCE: Duration = Duration::from_secs(20);
@@ -465,7 +481,12 @@ mod win {
         let next = shown
             .iter()
             .find(|w| w.window != front && !w.minimized)
-            .context("vepředu je jen moje vlastní okno")?;
+            .with_context(|| {
+                say!(
+                    "vepředu je jen moje vlastní okno",
+                    "only my own window is in front"
+                )
+            })?;
         window::bring(next.window as _)?;
         sleep(Duration::from_millis(300));
         Ok(())
@@ -514,8 +535,13 @@ mod win {
         if let Some(home) = std::env::home_dir() {
             shell.current_dir(home);
         }
-        let status = shell.status().context("terminál nejde otevřít")?;
-        ensure!(status.success(), "terminál nejde otevřít");
+        let status = shell
+            .status()
+            .with_context(|| say!("terminál nejde otevřít", "the terminal can’t be opened"))?;
+        ensure!(
+            status.success(),
+            say!("terminál nejde otevřít", "the terminal can’t be opened")
+        );
         while start.elapsed() < Duration::from_secs(15) {
             sleep(Duration::from_millis(250));
             if let Some(window) = closing::window_titled(&title)
@@ -526,7 +552,7 @@ mod win {
                 return Ok(window);
             }
         }
-        bail!("terminál se neotevřel");
+        bail!(say!("terminál se neotevřel", "the terminal did not open"));
     }
 
     fn is_front(window: isize) -> bool {
@@ -539,7 +565,10 @@ mod win {
         check(command)?;
         ensure!(
             place() == asked,
-            "vepředu je mezitím jiné okno, příkaz jsem nespustila"
+            say!(
+                "vepředu je mezitím jiné okno, příkaz jsem nespustila",
+                "another window is in front now, I did not run the command"
+            )
         );
         let window = match asked {
             Place::Front(window) | Place::Own(window) => window,
@@ -549,8 +578,12 @@ mod win {
             sleep(Duration::from_millis(300));
         }
         let before = uia::terminal_text(window)?;
-        let ready = prompt(&before)
-            .context("terminál teď nečeká na příkaz, nebo je v něm něco rozepsaného")?;
+        let ready = prompt(&before).with_context(|| {
+            say!(
+                "terminál teď nečeká na příkaz, nebo je v něm něco rozepsaného",
+                "the terminal is not waiting for a command, or something is half typed in it"
+            )
+        })?;
         uia::type_into(window, command)?;
         // Heslo ani program, který klávesy polyká, by příkaz neukázaly.
         let start = Instant::now();
@@ -561,13 +594,19 @@ mod win {
                         window::press(&[VK_BACK]);
                     }
                 }
-                bail!("příkaz se v terminálu neukázal celý, tak jsem ho nespustila");
+                bail!(say!(
+                    "příkaz se v terminálu neukázal celý, tak jsem ho nespustila",
+                    "the command did not show up whole in the terminal, so I did not run it"
+                ));
             }
             sleep(Duration::from_millis(150));
         }
         ensure!(
             is_front(window),
-            "vepředu je mezitím jiné okno, příkaz jsem nespustila"
+            say!(
+                "vepředu je mezitím jiné okno, příkaz jsem nespustila",
+                "another window is in front now, I did not run the command"
+            )
         );
         window::press(&[VK_RETURN]);
 
@@ -587,7 +626,10 @@ mod win {
     fn existing() -> Result<isize> {
         match place() {
             Place::Front(window) | Place::Own(window) => Ok(window),
-            Place::New => bail!("vepředu žádný terminál není"),
+            Place::New => bail!(say!(
+                "vepředu žádný terminál není",
+                "there is no terminal in front"
+            )),
         }
     }
 
@@ -599,11 +641,23 @@ mod win {
     /// Ctrl+C v terminálu.
     pub fn stop(asked: Place) -> Result<()> {
         let window = existing()?;
-        ensure!(place() == asked, "vepředu je mezitím jiné okno");
+        ensure!(
+            place() == asked,
+            say!(
+                "vepředu je mezitím jiné okno",
+                "another window is in front now"
+            )
+        );
         if window::bring(window as _)? {
             sleep(Duration::from_millis(300));
         }
-        ensure!(is_front(window), "terminál se nepodařilo dát dopředu");
+        ensure!(
+            is_front(window),
+            say!(
+                "terminál se nepodařilo dát dopředu",
+                "the terminal could not be brought to the front"
+            )
+        );
         window::press(&[VK_CONTROL, u16::from(b'C')]);
         Ok(())
     }

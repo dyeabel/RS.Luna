@@ -1,6 +1,7 @@
 //! Příkazy PowerShellu a odinstalátory. Bez souhlasu uživatele se sem nic nedostane,
 //! hlídá to [`crate::policy`].
 
+use crate::say;
 use std::{
     io::Read,
     process::{Command, Output, Stdio},
@@ -18,10 +19,16 @@ const MAX_COMMAND: usize = 1200;
 
 /// Musí být vidět přesně to, co se spustí.
 pub fn check(command: &str) -> Result<()> {
-    ensure!(!command.trim().is_empty(), "příkaz je prázdný");
+    ensure!(
+        !command.trim().is_empty(),
+        say!("příkaz je prázdný", "the command is empty")
+    );
     ensure!(
         command.chars().count() <= MAX_COMMAND && command.lines().count() <= 25,
-        "příkaz je příliš dlouhý, aby ho šlo zkontrolovat; rozděl ho"
+        say!(
+            "příkaz je příliš dlouhý, aby ho šlo zkontrolovat; rozděl ho",
+            "the command is too long to be checked; split it"
+        )
     );
     // Neviditelné znaky a znaky otáčející směr textu by v okně ukázaly něco jiného.
     let hidden = |c: char| {
@@ -30,7 +37,10 @@ pub fn check(command: &str) -> Result<()> {
     };
     ensure!(
         !command.chars().any(hidden) && !command.lines().any(|l| l.contains("          ")),
-        "příkaz obsahuje skryté znaky nebo dlouhé mezery"
+        say!(
+            "příkaz obsahuje skryté znaky nebo dlouhé mezery",
+            "the command contains hidden characters or long gaps"
+        )
     );
     Ok(())
 }
@@ -382,18 +392,23 @@ pub fn run(command: &str) -> Result<String> {
         shell.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     }
     let done = finish(&mut shell, TIMEOUT)
-        .context("PowerShell nejde spustit")?
-        .context("příkaz běžel déle než dvě minuty, tak jsem ho zastavila")?;
+        .with_context(|| say!("PowerShell nejde spustit", "PowerShell can’t be started"))?
+        .with_context(|| {
+            say!(
+                "příkaz běžel déle než dvě minuty, tak jsem ho zastavila",
+                "the command ran for more than two minutes, so I stopped it"
+            )
+        })?;
     let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
     let (mut text, errors) = (text(&done.stdout), text(&done.stderr));
     if !errors.is_empty() {
         text += &format!("\nChyby:\n{errors}");
     }
     if text.chars().count() > MAX_OUTPUT {
-        text = text.chars().take(MAX_OUTPUT).collect::<String>() + "\n… zkráceno";
+        text = text.chars().take(MAX_OUTPUT).collect::<String>() + "\n… zkráceno"; // jen česky: výsledek pro Clauda
     }
     Ok(format!(
-        "Kód {}.\n{}",
+        "Kód {}.\n{}", // jen česky: výsledek pro Clauda
         done.status.code().unwrap_or(-1),
         text.trim()
     ))

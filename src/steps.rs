@@ -16,7 +16,9 @@ use crate::{
     local::{self, Local},
     matcher::normalize,
     policy::Rule,
+    reply::Text,
     router::{Locator, Move, Router},
+    say,
     screen::{self, Kind, PAGE_FOR_LOCAL, Part, View},
     sight::Shot,
     tools::{Action, After, PageKey, Tabs, Target, Tools, Which},
@@ -24,7 +26,7 @@ use crate::{
 
 /// Delší práci převezme Claude.
 const MOST: usize = 7;
-const FAILED: &str = "nepovedlo se";
+const FAILED: Text = Text("nepovedlo se", "failed");
 
 /// Krok, jak ho vybral model.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -62,6 +64,7 @@ fn may_submit(view: &View, field: usize, asked: &str) -> bool {
 }
 
 /// Co se má provést. `Err` je důvod, proč to předat Claudovi.
+// jen česky: důvody předání Claudovi, jdou do záznamu
 fn action(step: &Step, view: &View, asked: &str) -> Result<Action, &'static str> {
     Ok(match step.krok.as_str() {
         "klikni" => Action::Click(Target::Mine(step.cislo)),
@@ -110,7 +113,8 @@ fn rule(tools: &Tools, action: &Action, asked: &str) -> (Rule, Scope) {
         }
         (Action::Tab(Tabs::Close(_)), Rule::Allow) if !guard::is_closing(asked) => {
             let scope = Scope::of(action, None, false);
-            return tools.pass(Rule::Ask("Mám zavřít záložku?".into()), scope);
+            let question = say!("Mám zavřít záložku?", "Should I close the tab?");
+            return tools.pass(Rule::Ask(question), scope);
         }
         (_, rule) => rule,
     };
@@ -118,6 +122,7 @@ fn rule(tools: &Tools, action: &Action, asked: &str) -> (Rule, Scope) {
 }
 
 /// Popis hotového kroku pro model.
+// jen česky: pro místní model
 fn describe(step: &Step, view: &View) -> String {
     let name = view
         .elements
@@ -175,8 +180,11 @@ fn is_blind(view: &View) -> bool {
     view.elements.iter().filter(named).count() < 4
 }
 
-const LOST: &str = "místo na snímku se nepodařilo najít";
-const BROKEN: &str = "krok v okně selhal";
+const LOST: Text = Text(
+    "místo na snímku se nepodařilo najít",
+    "the place on the capture could not be found",
+);
+const BROKEN: Text = Text("krok v okně selhal", "the step in the window failed");
 
 /// Splní kroky v okně, které jde ovládat jen podle snímku. Než klikne, ukáže místo myší
 /// a zeptá se. Model na klikání zůstane načtený po celou dobu.
@@ -212,7 +220,12 @@ async fn place(
         }
         *locator = Some(router.locator().await?);
     }
-    let locator = locator.as_ref().context("model na klikání není načtený")?;
+    let locator = locator.as_ref().with_context(|| {
+        say!(
+            "model na klikání není načtený",
+            "the clicking model is not loaded"
+        )
+    })?;
     locator.find(&shot.picture, what, near.map(|l| l.at)).await
 }
 
@@ -225,7 +238,7 @@ async fn follow(
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
     let say = |said: String| {
-        let note = "(klikala jsem v okně uživatele)".into();
+        let note = "(klikala jsem v okně uživatele)".into(); // jen česky: záznam
         Ok(vec![Event::Local(Local::Private {
             said,
             note,
@@ -236,7 +249,7 @@ async fn follow(
     let mut after = After::Changed;
     for (i, step) in plan.iter().enumerate() {
         if hands.taken() {
-            return say(hands::YOURS.into());
+            return say(hands::YOURS.now().into());
         }
         let (what, double) = match step {
             Move::Klik(what) => (what, false),
@@ -248,13 +261,15 @@ async fn follow(
                 continue;
             }
         };
-        let _ = events.send(Event::Working("Hledám to na snímku"));
+        let _ = events.send(Event::Working(
+            Text("Hledám to na snímku", "Looking for it on the capture").now(),
+        ));
         let device = Arc::clone(tools);
         let shot = crate::reply::spawn_blocking(move || device.shoot_for_local()).await;
-        let shot = shot.map_err(|_| LOST)?;
+        let shot = shot.map_err(|_| LOST.0)?;
         let found = match &shot {
             Ok((shot, labels)) => place(router, &mut locator, shot, labels, what).await,
-            Err(e) => Err(anyhow::anyhow!("snímek okna: {e:#}")),
+            Err(e) => Err(anyhow::anyhow!("snímek okna: {e:#}")), // jen česky: do logu
         };
         let found = found
             .inspect_err(|e| crate::problem!("hledání na snímku: {e:#}"))
@@ -264,14 +279,17 @@ async fn follow(
         let (Some(at), Ok((shot, _))) = (found.and_then(on_screen), &shot) else {
             // Co už je hotové, by Claude udělal znovu.
             return match i {
-                0 => Err("na snímku to místní model nevidí"),
-                _ => say(format!("Dál to nejde, „{what}“ na snímku nevidím.")),
+                0 => Err("na snímku to místní model nevidí"), // jen česky: záznam
+                _ => say(say!(
+                    "Dál to nejde, „{what}“ na snímku nevidím.",
+                    "I can’t go on, I don’t see “{what}” on the capture."
+                )),
             };
         };
         let (device, seen, named) = (Arc::clone(tools), shot.clone(), what.clone());
         let rule = crate::reply::spawn_blocking(move || device.point(&seen, at, &named)).await;
-        match rule.map_err(|_| BROKEN)? {
-            Err(e) => return say(format!("Nejde to: {e:#}.")),
+        match rule.map_err(|_| BROKEN.0)? {
+            Err(e) => return say(say!("Nejde to: {e:#}.", "That doesn’t work: {e:#}.")),
             Ok(Rule::Allow) => {}
             Ok(rule @ (Rule::Ask(_) | Rule::Firm(_))) => {
                 let firm = matches!(rule, Rule::Firm(_));
@@ -279,7 +297,15 @@ async fn follow(
                     unreachable!()
                 };
                 hands.rest();
-                if !agreed(events, &question, "práce v okně".into(), firm, Vec::new()).await {
+                if !agreed(
+                    events,
+                    &question,
+                    "práce v okně".into(), // jen česky: záznam
+                    firm,
+                    Vec::new(),
+                )
+                .await
+                {
                     return Ok(vec![Event::Local(Local::Silence)]);
                 }
             }
@@ -289,20 +315,21 @@ async fn follow(
         let clicked = crate::reply::spawn_blocking(move || {
             hold(Box::new(move || device.click_pointed(&seen, at, double)))
         });
-        after = match clicked.await.map_err(|_| BROKEN)? {
+        after = match clicked.await.map_err(|_| BROKEN.0)? {
             Ok(After::Same) => {
-                return say(format!(
-                    "Na „{what}“ jsem klikla, ale v okně se nic nezměnilo."
+                return say(say!(
+                    "Na „{what}“ jsem klikla, ale v okně se nic nezměnilo.",
+                    "I clicked “{what}”, but nothing changed in the window."
                 ));
             }
             Ok(after) => after,
-            Err(_) if hands.taken() => return say(hands::YOURS.into()),
-            Err(e) => return say(format!("Nejde to: {e:#}.")),
+            Err(_) if hands.taken() => return say(hands::YOURS.now().into()),
+            Err(e) => return say(say!("Nejde to: {e:#}.", "That doesn’t work: {e:#}.")),
         };
     }
     say(match after {
-        After::Unknown if plan.len() == 1 => "Kliknuto.".into(),
-        _ => "Hotovo.".into(),
+        After::Unknown if plan.len() == 1 => Text("Kliknuto.", "Clicked.").now().into(),
+        _ => crate::tools::DONE.now().into(),
     })
 }
 
@@ -316,9 +343,25 @@ async fn type_here(
 ) -> Result<Option<String>, &'static str> {
     if !screen::is_from_user(text, asked) {
         hands.rest();
-        let question = format!("Mám napsat: {}?", screen::short(text, 200));
-        if !agreed(events, &question, "práce v okně".into(), false, Vec::new()).await {
-            return Ok(Some("Dobře, nic nepíšu.".into()));
+        let question = say!(
+            "Mám napsat: {}?",
+            "Should I type: {}?",
+            screen::short(text, 200)
+        );
+        if !agreed(
+            events,
+            &question,
+            "práce v okně".into(), // jen česky: záznam
+            false,
+            Vec::new(),
+        )
+        .await
+        {
+            return Ok(Some(
+                Text("Dobře, nic nepíšu.", "All right, I won’t type anything.")
+                    .now()
+                    .into(),
+            ));
         }
     }
     hands.arm();
@@ -330,10 +373,10 @@ async fn type_here(
     };
     let ran =
         crate::reply::spawn_blocking(move || hold(Box::new(move || device.run_step(&action))));
-    Ok(match ran.await.map_err(|_| BROKEN)? {
-        _ if hands.taken() => Some(hands::YOURS.into()),
+    Ok(match ran.await.map_err(|_| BROKEN.0)? {
+        _ if hands.taken() => Some(hands::YOURS.now().into()),
         Ok(said) => said,
-        Err(e) => Some(format!("Napsat to nejde: {e:#}.")),
+        Err(e) => Some(say!("Napsat to nejde: {e:#}.", "I can’t type that: {e:#}.")),
     })
 }
 
@@ -371,7 +414,7 @@ pub async fn work(
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
     let told = |said: String, content: bool| {
-        let note = "(pracovala jsem v okně uživatele)".into();
+        let note = "(pracovala jsem v okně uživatele)".into(); // jen česky: záznam
         Ok(vec![Event::Local(Local::Private {
             said,
             note,
@@ -389,16 +432,16 @@ pub async fn work(
         })
     };
     if !router.is_enabled() {
-        return Err("potřebuje vidět obrazovku");
+        return Err("potřebuje vidět obrazovku"); // jen česky: záznam
     }
     if local::window::is_right_button(asked) {
-        return Err("kroky v okně umějí jen levé tlačítko");
+        return Err("kroky v okně umějí jen levé tlačítko"); // jen česky: záznam
     }
     router.wake();
     let mut view = match look(names_browser(asked), false).await {
         Ok(Ok(view)) => view,
-        Ok(Err(e)) => return say(format!("Nejde to: {e:#}.")),
-        Err(_) => return Err("okno se nepodařilo přečíst"),
+        Ok(Err(e)) => return say(say!("Nejde to: {e:#}.", "That doesn’t work: {e:#}.")),
+        Err(_) => return Err("okno se nepodařilo přečíst"), // jen česky: záznam
     };
     // Když okno samo nic neprozradí, jde se řídit snímkem.
     let by_picture = router.can_locate() && guard::is_command(asked);
@@ -416,6 +459,8 @@ pub async fn work(
     };
     let mut done: Vec<String> = Vec::new();
     let mut last: Option<(Step, String)> = None;
+    // Selhal poslední krok?
+    let mut failed = false;
     for _ in 0..MOST {
         let page = view.listing_in(PAGE_FOR_LOCAL);
         let only = only.take();
@@ -423,25 +468,25 @@ pub async fn work(
             Some(step) => step.clone(),
             None => match router.step(asked, &done, &page).await {
                 Some(step) => step,
-                None => return Err("místní model selhal"),
+                None => return Err("místní model selhal"), // jen česky: záznam
             },
         };
         if step.krok == "hotovo" {
             let said = step.text.replace(['*', '#', '`'], "");
             if guard::denies_ability(&said) {
-                return Err("místní model tvrdil, že to neumím");
+                return Err("místní model tvrdil, že to neumím"); // jen česky: záznam
             }
             // Závěr píše model.
             return told(said, true);
         }
         if hands.taken() {
-            return say(hands::YOURS.into());
+            return say(hands::YOURS.now().into());
         }
         // Stejný krok na stejné stránce znovu nic nezmění. Když se napoprvé povedl, je hotovo.
         if last.replace((step.clone(), page.clone())) == Some((step.clone(), page)) {
             return match done.last() {
-                Some(last) if !last.starts_with(FAILED) => say("Hotovo.".into()),
-                _ => Err("místní model se v okně zasekl"),
+                Some(_) if !failed => say(crate::tools::DONE.now().into()),
+                _ => Err("místní model se v okně zasekl"), // jen česky: záznam
             };
         }
         if step.krok == "claude"
@@ -454,7 +499,7 @@ pub async fn work(
         let action = action(&step, &view, asked)?;
         let (judge, judged, said) = (Arc::clone(tools), action.clone(), asked.to_string());
         let rule = crate::reply::spawn_blocking(move || rule(&judge, &judged, &said)).await;
-        let (rule, scope) = rule.map_err(|_| "krok se nepodařilo posoudit")?;
+        let (rule, scope) = rule.map_err(|_| "krok se nepodařilo posoudit")?; // jen česky: záznam
         if let Rule::Ask(question) | Rule::Firm(question) = &rule {
             hands.rest();
             let note = action.consent_note(question);
@@ -463,7 +508,9 @@ pub async fn work(
                 return Ok(vec![Event::Local(Local::Silence)]);
             }
         }
-        let _ = events.send(Event::Working("Pracuji v okně"));
+        let _ = events.send(Event::Working(
+            Text("Pracuji v okně", "Working in the window").now(),
+        ));
         let device = Arc::clone(tools);
         let opened = matches!(action, Action::OpenUrl(_));
         hands.arm();
@@ -472,16 +519,18 @@ pub async fn work(
             crate::reply::spawn_blocking(move || hold(Box::new(move || device.run_step(&action))))
                 .await;
         if hands.taken() {
-            return say(hands::YOURS.into());
+            return say(hands::YOURS.now().into());
         }
+        failed = matches!(ran, Ok(Err(_)));
         done.push(match ran {
             Ok(Ok(None)) if only.is_some() => return say(crate::tools::DONE.now().into()),
             Ok(Ok(None)) => describe(&step, &view),
             Ok(Ok(Some(_))) if opened => describe(&step, &view),
             // Pole s heslem a podobné věty jsou pro uživatele.
             Ok(Ok(Some(said))) => return say(said),
-            Ok(Err(e)) => format!("{FAILED}: {} ({e:#})", describe(&step, &view)),
-            Err(_) => return Err("krok v okně selhal"),
+            // Historii čte místní model, proto česky.
+            Ok(Err(e)) => format!("{}: {} ({e:#})", FAILED.0, describe(&step, &view)),
+            Err(_) => return Err(BROKEN.0),
         });
         if opened {
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -489,10 +538,10 @@ pub async fn work(
         view = match look(opened, true).await {
             Ok(Ok(view)) => view,
             // Akce proběhla a vepředu je teď okno, do kterého Luna nesmí.
-            _ => return say("Hotovo.".into()),
+            _ => return say(crate::tools::DONE.now().into()),
         };
     }
-    Err("na místní model je to moc kroků")
+    Err("na místní model je to moc kroků") // jen česky: záznam
 }
 
 #[cfg(test)]
@@ -793,7 +842,7 @@ mod tests {
         let Ok([Event::Local(Local::Private { said, .. })]) = done.as_deref() else {
             panic!("nečekaný výsledek");
         };
-        assert_eq!(said, hands::YOURS);
+        assert_eq!(said, hands::YOURS.0);
         assert_eq!(fake.0.lock().unwrap().len(), 1);
     }
 

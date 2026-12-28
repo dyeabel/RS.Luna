@@ -19,7 +19,7 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::{tools::Place, undo::Spot};
+use crate::{say, tools::Place, undo::Spot};
 
 /// Stiskne klávesy naráz a zase je pustí.
 pub fn press(keys: &[u16]) {
@@ -62,7 +62,10 @@ pub fn bring(window: HWND) -> Result<bool> {
         return Ok(false);
     }
     if !focus(window) {
-        bail!("okno se nepodařilo dát dopředu");
+        bail!(say!(
+            "okno se nepodařilo dát dopředu",
+            "the window could not be brought to the front"
+        ));
     }
     Ok(true)
 }
@@ -80,7 +83,10 @@ fn half(window: HWND, left: bool) -> Result<RECT> {
         )
     };
     if known == 0 {
-        bail!("obrazovku okna nevidím");
+        bail!(say!(
+            "obrazovku okna nevidím",
+            "I can’t see the window’s screen"
+        ));
     }
     let mut area = info.rcWork;
     let middle = i32::midpoint(area.left, area.right);
@@ -124,7 +130,10 @@ fn snap(window: HWND, left: bool) -> Result<()> {
             SWP_NOZORDER,
         ) == 0
         {
-            bail!("okno se nenechá přesunout, možná běží jako správce");
+            bail!(say!(
+                "okno se nenechá přesunout, možná běží jako správce",
+                "the window won’t move, it may be running as administrator"
+            ));
         }
     }
     Ok(())
@@ -163,7 +172,10 @@ pub fn put_back(spot: &Spot) -> Result<()> {
     // SAFETY: neplatné okno funkce odmítnou.
     unsafe {
         if IsWindow(window) == 0 {
-            bail!("to okno už neexistuje");
+            bail!(say!(
+                "to okno už neexistuje",
+                "that window no longer exists"
+            ));
         }
         match spot.show as i32 {
             SW_SHOWMAXIMIZED => {
@@ -178,7 +190,10 @@ pub fn put_back(spot: &Spot) -> Result<()> {
                 let after = std::ptr::null_mut();
                 let (width, height) = (right - left, bottom - top);
                 if SetWindowPos(window, after, left, top, width, height, SWP_NOZORDER) == 0 {
-                    bail!("okno se nenechá přesunout, možná běží jako správce");
+                    bail!(say!(
+                        "okno se nenechá přesunout, možná běží jako správce",
+                        "the window won’t move, it may be running as administrator"
+                    ));
                 }
             }
         }
@@ -194,19 +209,25 @@ pub fn put_back(spot: &Spot) -> Result<()> {
 pub fn arrange(app: Option<&str>, place: Place) -> Result<()> {
     let window = match app {
         Some(name) => crate::closing::find_window(name)
-            .with_context(|| format!("{name} nemá otevřené okno"))?,
+            .with_context(|| say!("{name} nemá otevřené okno", "{name} has no open window"))?,
         // SAFETY: bez parametrů, vrátí okno nebo nulu.
         None => unsafe { GetForegroundWindow() },
     };
     if window.is_null() {
-        bail!("žádné okno není v popředí");
+        bail!(say!(
+            "žádné okno není v popředí",
+            "no window is in the foreground"
+        ));
     }
     // SAFETY: neplatné okno funkce odmítne.
     unsafe {
         match place {
             Place::Front => {
                 if !focus(window) {
-                    bail!("okno se nepodařilo dát dopředu");
+                    bail!(say!(
+                        "okno se nepodařilo dát dopředu",
+                        "the window could not be brought to the front"
+                    ));
                 }
             }
             Place::Minimized => {

@@ -150,19 +150,7 @@ const RISKY_APPS: &[(&[&str], Text)] = &[
 /// Klikání a psaní na obrazovce podle toho, co je na prvku napsané.
 pub fn judge_screen(action: &Action, e: &Element, page: &View) -> Rule {
     let label = if e.name.trim().is_empty() {
-        let english = match e.kind {
-            Kind::Button => "button",
-            Kind::Link => "link",
-            Kind::Field => "field",
-            Kind::Check => "checkbox",
-            Kind::Choice => "drop-down list",
-            Kind::Item => "item",
-            Kind::Tab => "tab",
-            Kind::Slider => "slider",
-            Kind::Image => "image",
-            Kind::Text => "text",
-        };
-        let kind = Text(e.kind.name(), english).now();
+        let kind = e.kind.name().now();
         say!("{kind} bez názvu", "unnamed {kind}")
     } else {
         say!("„{}“", "“{}”", screen::short(&e.name, 60))

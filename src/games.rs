@@ -18,6 +18,8 @@ use crate::{
     keys::{Key, parse_key},
     matcher::{FILLER, normalize},
     profile::Profile,
+    reply::Text,
+    say,
     settings::Store,
 };
 
@@ -161,7 +163,7 @@ impl Games {
                         .find(|p| games.iter().any(|g| g.processes.contains(p)));
                     if let Some(process) = taken {
                         problems.push(format!(
-                            "{}: program {process} už má jiný profil",
+                            "{}: program {process} už má jiný profil", // jen česky: do logu
                             file_name(&game.path)
                         ));
                     } else {
@@ -205,6 +207,7 @@ impl Games {
     }
 
     /// Řádek do přehledu.
+    // jen česky: okno, část 8
     pub fn status(&self) -> String {
         if let Some(name) = &*self.0.last.lock().unwrap() {
             return format!("  poslední hra: {name}");
@@ -241,8 +244,9 @@ impl Games {
                 let name = action.label.clone();
                 let talk_key = parse_key(&self.0.store.get().klavesa).ok();
                 if action.keys.iter().any(|k| Some(*k) == talk_key) {
-                    return Some(Reply::Failed(format!(
-                        "{name}: stejnou klávesu držíte při mluvení"
+                    return Some(Reply::Failed(say!(
+                        "{name}: stejnou klávesu držíte při mluvení",
+                        "{name}: you hold the same key while speaking"
                     )));
                 }
                 match (self.0.press)(&engine.profile, &action.keys, action.hold_ms) {
@@ -250,16 +254,23 @@ impl Games {
                         engine.done(&plan);
                         Reply::Pressed(name)
                     }
-                    Ok(Sent::WrongWindow(_)) => {
-                        Reply::Failed(format!("{name}: v popředí není hra"))
-                    }
+                    Ok(Sent::WrongWindow(_)) => Reply::Failed(say!(
+                        "{name}: v popředí není hra",
+                        "{name}: the game is not in the foreground"
+                    )),
                     Err(e) => Reply::Failed(format!("{name}: {e:#}")),
                 }
             }
-            Outcome::AlreadySet { action, on } => Reply::AlreadySet(format!(
+            Outcome::AlreadySet { action, on } => Reply::AlreadySet(say!(
                 "{}: už je {}",
+                "{}: already {}",
                 label(action),
-                if on { "zapnuto" } else { "vypnuto" }
+                if on {
+                    Text("zapnuto", "on")
+                } else {
+                    Text("vypnuto", "off")
+                }
+                .now()
             )),
             Outcome::NeedsConfirmation { action } => Reply::Confirm(label(action)),
             // Bez čekající otázky je „stop“ nebo „ne“ určené asistentovi.

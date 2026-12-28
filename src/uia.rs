@@ -56,6 +56,7 @@ use windows_sys::{
 use crate::{
     clipboard::Selected,
     closing::Shown,
+    say,
     screen::{Element, Kind, Part, View, is_browser, is_vault, names_page},
     tools::{Chord, Pressed, Tabs, Which},
 };
@@ -134,7 +135,7 @@ pub fn not_own() -> Result<()> {
     let front = unsafe { GetForegroundWindow() } as isize;
     ensure!(
         front == 0 || pid_of(front) != std::process::id(),
-        "vlastní okno neovládám"
+        say!("vlastní okno neovládám", "I don’t control my own window")
     );
     Ok(())
 }
@@ -142,9 +143,20 @@ pub fn not_own() -> Result<()> {
 /// Jméno programu, kterému okno patří.
 pub fn app_of(window: isize) -> Result<String> {
     let pid = pid_of(window);
-    ensure!(pid != 0, "okno už neexistuje");
-    ensure!(pid != std::process::id(), "vlastní okno neovládám");
-    let path = crate::closing::exe_path(pid).context("nevidím, čí je okno vepředu")?;
+    ensure!(
+        pid != 0,
+        say!("okno už neexistuje", "the window no longer exists")
+    );
+    ensure!(
+        pid != std::process::id(),
+        say!("vlastní okno neovládám", "I don’t control my own window")
+    );
+    let path = crate::closing::exe_path(pid).with_context(|| {
+        say!(
+            "nevidím, čí je okno vepředu",
+            "I can’t tell whose window is in front"
+        )
+    })?;
     let name = path.file_stem().unwrap_or_default();
     Ok(name.to_string_lossy().to_lowercase())
 }
@@ -154,9 +166,17 @@ pub fn app_of(window: isize) -> Result<String> {
 pub fn front() -> Result<(isize, String)> {
     // SAFETY: bez parametrů, vrátí okno nebo nulu.
     let mut window = unsafe { GetForegroundWindow() } as isize;
-    ensure!(window != 0, "vepředu není žádné okno");
+    ensure!(
+        window != 0,
+        say!("vepředu není žádné okno", "there is no window in front")
+    );
     if pid_of(window) == std::process::id() {
-        window = under_own().context("vepředu je jen moje vlastní okno")?;
+        window = under_own().with_context(|| {
+            say!(
+                "vepředu je jen moje vlastní okno",
+                "only my own window is in front"
+            )
+        })?;
         crate::window::bring(window as _)?;
         sleep(Duration::from_millis(300));
     }
@@ -268,6 +288,7 @@ fn describe(e: &IUIAutomationElement, part: Part) -> Option<(Element, RECT)> {
 
 /// „Seznam – Využití paměti – 120 MB“ → „Seznam“
 fn tab_name(name: &str) -> &str {
+    // jen česky: přípony názvů karet, podle kterých se poznávají
     let memory = [
         " - Memory usage",
         " – Memory usage",
@@ -334,6 +355,7 @@ fn collect(all: &IUIAutomationElementArray, part: Part) -> Result<Vec<Raw>> {
 }
 
 fn is_window_button(name: &str) -> bool {
+    // jen česky: názvy tlačítek okna, podle kterých se poznávají
     [
         "Minimize",
         "Maximize",
@@ -468,10 +490,16 @@ pub fn tab(step: &Tabs) -> Result<String> {
     let open = browsers();
     let window = open
         .first()
-        .context("žádný prohlížeč není otevřený")?
+        .with_context(|| say!("žádný prohlížeč není otevřený", "no browser is open"))?
         .window;
     let tabs = tabs(window)?;
-    ensure!(!tabs.is_empty(), "záložky v prohlížeči nevidím");
+    ensure!(
+        !tabs.is_empty(),
+        say!(
+            "záložky v prohlížeči nevidím",
+            "I can’t see the tabs in the browser"
+        )
+    );
     let now = tabs.iter().position(|(t, _)| t.chosen).unwrap_or(0);
     let find = |which: &Which| -> Result<(isize, IUIAutomationElement)> {
         let count = tabs.len();
@@ -482,7 +510,11 @@ pub fn tab(step: &Tabs) -> Result<String> {
             Which::At(at) => {
                 ensure!(
                     *at < count,
-                    "tolik záložek otevřených není, je jich {count}"
+                    "{}",
+                    say!(
+                        "tolik záložek otevřených není, je jich {count}",
+                        "there aren’t that many tabs open, there are {count}"
+                    )
                 );
                 *at
             }
@@ -501,7 +533,12 @@ pub fn tab(step: &Tabs) -> Result<String> {
                                 let at = named(&tabs)?;
                                 Some((w.window, tabs.swap_remove(at).1))
                             })
-                            .with_context(|| format!("záložku „{name}“ otevřenou nevidím"));
+                            .with_context(|| {
+                                say!(
+                                    "záložku „{name}“ otevřenou nevidím",
+                                    "I don’t see an open tab “{name}”"
+                                )
+                            });
                     }
                 }
             }
@@ -511,7 +548,13 @@ pub fn tab(step: &Tabs) -> Result<String> {
     let keys = |window: isize, keys: &[u16]| -> Result<()> {
         crate::window::bring(window as _)?;
         sleep(Duration::from_millis(250));
-        ensure!(front()?.0 == window, "prohlížeč se nedostal dopředu");
+        ensure!(
+            front()?.0 == window,
+            say!(
+                "prohlížeč se nedostal dopředu",
+                "the browser did not come to the front"
+            )
+        );
         crate::window::press(keys);
         sleep(Duration::from_millis(400));
         Ok(())
@@ -525,9 +568,16 @@ pub fn tab(step: &Tabs) -> Result<String> {
             let shown = names[..names.len().min(8)].join("; ");
             let more = match names.len().saturating_sub(8) {
                 0 => String::new(),
-                n => format!(" a další, celkem je jich {}", n + 8),
+                n => say!(
+                    " a další, celkem je jich {}",
+                    " and more, {} in total",
+                    n + 8
+                ),
             };
-            return Ok(format!("Máte otevřené: {shown}{more}."));
+            return Ok(say!(
+                "Máte otevřené: {shown}{more}.",
+                "You have open: {shown}{more}."
+            ));
         }
         Tabs::Go(which) => {
             let (window, tab) = find(which)?;
@@ -550,7 +600,10 @@ pub fn tab(step: &Tabs) -> Result<String> {
             // S poslední záložkou by zmizel celý prohlížeč.
             ensure!(
                 self::tabs(window)?.len() > 1,
-                "je to poslední záložka, zavřel by se celý prohlížeč"
+                say!(
+                    "je to poslední záložka, zavřel by se celý prohlížeč",
+                    "it is the last tab, the whole browser would close"
+                )
             );
             keys(window, &[VK_CONTROL, u16::from(b'W')])?;
         }
@@ -561,7 +614,9 @@ pub fn tab(step: &Tabs) -> Result<String> {
 /// Dá dopředu prohlížeč, případně i kartu s danou stránkou. `false`, když otevřená není.
 pub fn browser(page: Option<&str>) -> Result<bool> {
     let open = browsers();
-    let first = open.first().context("žádný prohlížeč není otevřený")?;
+    let first = open
+        .first()
+        .with_context(|| say!("žádný prohlížeč není otevřený", "no browser is open"))?;
     let shown = match page {
         None => Some(first),
         Some(page) => open.iter().find(|w| names_page(page, &w.title)),
@@ -610,7 +665,13 @@ fn view_of(window: isize, app: String) -> Result<View> {
         // SAFETY: funkce zapíše nejvýš délku pole.
         let length = unsafe { GetWindowTextW(window as _, title.as_mut_ptr(), 256) };
         let title = String::from_utf16_lossy(&title[..length.max(0) as usize]);
-        ensure!(!is_vault(&title), "ve správci hesel nic neovládám");
+        ensure!(
+            !is_vault(&title),
+            say!(
+                "ve správci hesel nic neovládám",
+                "I don’t control anything in a password manager"
+            )
+        );
     }
     let (mut found, mut scrolled) = read(window, browser)?;
     // Prohlížeč začne stránku popisovat, až když se někdo zeptá.
@@ -668,7 +729,10 @@ fn send_always(inputs: &[INPUT]) -> Result<()> {
     };
     ensure!(
         sent as usize == inputs.len(),
-        "Windows vstup odmítl, okno možná běží jako správce"
+        say!(
+            "Windows vstup odmítl, okno možná běží jako správce",
+            "Windows refused the input, the window may be running as administrator"
+        )
     );
     Ok(())
 }
@@ -702,8 +766,17 @@ pub fn belongs(window: isize, (x, y): (i32, i32)) -> bool {
 
 /// Najde prvek z pohledu znovu, stránka se mezitím mohla změnit. Jeho okno dá dopředu.
 fn find_again(view: &View, index: usize) -> Result<Raw> {
-    let wanted = view.elements.get(index).context("takový prvek tu není")?;
-    ensure!(app_of(view.window)? == view.app, "okno se mezitím změnilo");
+    let wanted = view
+        .elements
+        .get(index)
+        .with_context(|| say!("takový prvek tu není", "there is no such element here"))?;
+    ensure!(
+        app_of(view.window)? == view.app,
+        say!(
+            "okno se mezitím změnilo",
+            "the window changed in the meantime"
+        )
+    );
     if crate::window::bring(view.window as _)? {
         sleep(Duration::from_millis(250));
     }
@@ -719,10 +792,21 @@ fn find_again(view: &View, index: usize) -> Result<Raw> {
     } else {
         // Stránka něco přidala nebo ubrala. Prvek na stejném místě je pořád ten stejný.
         let still = alike.iter().position(|(e, _)| e.at == wanted.at);
-        still.context("stránka se mezitím změnila, podívám se znovu")?
+        still.with_context(|| {
+            say!(
+                "stránka se mezitím změnila, podívám se znovu",
+                "the page changed in the meantime, I will look again"
+            )
+        })?
     };
     let (found, element) = alike.swap_remove(order);
-    ensure!(found.enabled, "ten prvek teď nejde použít");
+    ensure!(
+        found.enabled,
+        say!(
+            "ten prvek teď nejde použít",
+            "that element can’t be used right now"
+        )
+    );
     Ok((found, element))
 }
 
@@ -792,8 +876,14 @@ pub fn right_click(target: Option<(&View, usize)>) -> Result<()> {
     let (window, _) = front()?;
     let mut at = Point { x: 0, y: 0 };
     // SAFETY: funkce jen vyplní předanou strukturu.
-    ensure!(unsafe { GetCursorPos(&mut at) } != 0, "nevidím, kde je myš");
-    ensure!(belongs(window, (at.x, at.y)), "myš je nad jiným oknem");
+    ensure!(
+        unsafe { GetCursorPos(&mut at) } != 0,
+        say!("nevidím, kde je myš", "I can’t see where the mouse is")
+    );
+    ensure!(
+        belongs(window, (at.x, at.y)),
+        say!("myš je nad jiným oknem", "the mouse is over another window")
+    );
     press_mouse(window, (at.x, at.y), Button::Right, false)
 }
 
@@ -803,15 +893,27 @@ pub fn drag(view: &View, from: usize, to: usize) -> Result<()> {
     // Posunutím k jednomu by druhý odjel.
     ensure!(
         from.0.visible && to.0.visible,
-        "oba konce přetažení musí být na obrazovce vidět"
+        say!(
+            "oba konce přetažení musí být na obrazovce vidět",
+            "both ends of the drag must be visible on the screen"
+        )
     );
     let (from, to) = (point_of(&from)?, point_of(&to)?);
     for at in [from, to] {
-        ensure!(belongs(view.window, at), "to místo zakrývá jiné okno");
+        ensure!(
+            belongs(view.window, at),
+            say!(
+                "to místo zakrývá jiné okno",
+                "another window covers that place"
+            )
+        );
     }
     let place = |(x, y): (i32, i32)| {
         // SAFETY: jen posune kurzor.
-        ensure!(unsafe { SetCursorPos(x, y) } != 0, "myš nejde posunout");
+        ensure!(
+            unsafe { SetCursorPos(x, y) } != 0,
+            say!("myš nejde posunout", "the mouse can’t be moved")
+        );
         Ok(())
     };
     carry(from, to, Button::Left.now(), place, send_always)
@@ -908,7 +1010,13 @@ pub fn chord(chord: &Chord) -> Result<()> {
 }
 
 fn press_mouse(window: isize, at: (i32, i32), button: Button, double: bool) -> Result<()> {
-    ensure!(belongs(window, at), "to místo zakrývá jiné okno");
+    ensure!(
+        belongs(window, at),
+        say!(
+            "to místo zakrývá jiné okno",
+            "another window covers that place"
+        )
+    );
     crate::hands::may_touch()?;
     // SAFETY: jen posune kurzor.
     unsafe { SetCursorPos(at.0, at.1) };
@@ -923,12 +1031,24 @@ fn press_mouse(window: isize, at: (i32, i32), button: Button, double: bool) -> R
 
 /// Ukáže myší místo v okně vepředu.
 pub fn point(window: isize, at: (i32, i32)) -> Result<()> {
-    ensure!(front()?.0 == window, "vepředu je mezitím jiné okno");
-    ensure!(belongs(window, at), "to místo zakrývá jiné okno");
+    ensure!(
+        front()?.0 == window,
+        say!(
+            "vepředu je mezitím jiné okno",
+            "another window is in front now"
+        )
+    );
+    ensure!(
+        belongs(window, at),
+        say!(
+            "to místo zakrývá jiné okno",
+            "another window covers that place"
+        )
+    );
     // SAFETY: jen posune kurzor.
     ensure!(
         unsafe { SetCursorPos(at.0, at.1) } != 0,
-        "myš nejde posunout"
+        say!("myš nejde posunout", "the mouse can’t be moved")
     );
     Ok(())
 }
@@ -945,7 +1065,13 @@ pub fn click_at(window: isize, at: (i32, i32), double: bool) -> Result<()> {
 
 /// Pojmenovaný prvek na místě obrazovky, i když klik zachytí až jeho popisek nebo ikona.
 pub fn element_at(window: isize, (x, y): (i32, i32)) -> Result<Element> {
-    ensure!(belongs(window, (x, y)), "to místo zakrývá jiné okno");
+    ensure!(
+        belongs(window, (x, y)),
+        say!(
+            "to místo zakrývá jiné okno",
+            "another window covers that place"
+        )
+    );
     let uia = automation()?;
     // SAFETY: běžná COM volání.
     unsafe {
@@ -971,7 +1097,10 @@ pub fn element_at(window: isize, (x, y): (i32, i32)) -> Result<Element> {
             e = walker.GetParentElement(&e)?;
         }
     }
-    bail!("na tom místě není nic pojmenovaného")
+    bail!(say!(
+        "na tom místě není nic pojmenovaného",
+        "there is nothing with a name at that place"
+    ))
 }
 
 /// Prvky dialogu. Stránka v prohlížeči by se za něj mohla vydávat, proto se vynechá.
@@ -991,7 +1120,13 @@ fn dialog_parts(window: isize) -> Result<Vec<(Element, IUIAutomationElement)>> {
             uia.ElementFromHandle(HWND(window as _))?
                 .FindFirst(TreeScope_Subtree, &kind)
         };
-        ensure!(page.is_err(), "tohle okno je stránka, ne dialog");
+        ensure!(
+            page.is_err(),
+            say!(
+                "tohle okno je stránka, ne dialog",
+                "this window is a page, not a dialog"
+            )
+        );
     }
     let (all, _) = read(window, false)?;
     Ok(all.into_iter().filter(|(e, _)| e.visible).collect())
@@ -1007,7 +1142,8 @@ pub fn answer(
     if let Some(name) = name {
         let parts = dialog_parts(window)?;
         let (elements, handles): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
-        let field = crate::dialog::file_name(&elements).context("pole na jméno tu není")?;
+        let field = crate::dialog::file_name(&elements)
+            .with_context(|| say!("pole na jméno tu není", "there is no name field here"))?;
         // SAFETY: běžná COM volání nad živým prvkem.
         unsafe {
             handles[field]
@@ -1018,12 +1154,17 @@ pub fn answer(
     }
     let parts = dialog_parts(window)?;
     let (elements, handles): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
-    let index = choose(&elements).context("dialog se mezitím změnil")?;
+    let index = choose(&elements).with_context(|| {
+        say!(
+            "dialog se mezitím změnil",
+            "the dialog changed in the meantime"
+        )
+    })?;
     // SAFETY: běžná COM volání nad živým prvkem.
     unsafe {
         handles[index]
             .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
-            .context("tlačítko nejde stisknout")?
+            .with_context(|| say!("tlačítko nejde stisknout", "the button can’t be pressed"))?
             .Invoke()?;
     }
     Ok(())
@@ -1069,10 +1210,14 @@ pub fn write(field: Option<(&View, usize)>, text: &str) -> Result<()> {
     }
     front()?;
     // Název pole rozhoduje i tady, kurzor může být v čísle karty.
-    let focused = focused().context("nevidím, kam bych psala")?;
+    let focused = focused()
+        .with_context(|| say!("nevidím, kam bych psala", "I can’t see where I would type"))?;
     ensure!(
         !crate::screen::is_private_field(&focused),
-        "hesla a platební údaje nevyplňuji"
+        say!(
+            "hesla a platební údaje nevyplňuji",
+            "I don’t fill in passwords or payment details"
+        )
     );
     // Konec řádku by mohl zprávu rovnou odeslat.
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1097,12 +1242,21 @@ fn is_editable(e: &IUIAutomationElement, range: &IUIAutomationTextRange) -> bool
 /// to program neprozradí.
 pub fn selected(all: bool) -> Result<Option<Selected>> {
     let (window, app) = front()?;
-    ensure!(!is_vault(&app), "do správce hesel se nedívám");
+    ensure!(
+        !is_vault(&app),
+        say!(
+            "do správce hesel se nedívám",
+            "I don’t look into a password manager"
+        )
+    );
     // V příkazové řádce by vložený text mohl něco spustit. Číst se z ní dá.
     let writable = crate::screen::check_app(&app, false).is_ok();
     ensure!(
         !crate::screen::is_private_field(&focused()?),
-        "s hesly a platebními údaji nepracuji"
+        say!(
+            "s hesly a platebními údaji nepracuji",
+            "I don’t work with passwords or payment details"
+        )
     );
     let uia = automation()?;
     // SAFETY: běžná COM volání.
@@ -1139,10 +1293,16 @@ pub fn selected(all: bool) -> Result<Option<Selected>> {
 
 /// Vloží text místo označeného. Když se mezitím označení nebo okno změnilo, neudělá nic.
 pub fn replace(was: &Selected, text: &str) -> Result<()> {
-    ensure!(was.editable, "tenhle text přepsat nejde");
+    ensure!(
+        was.editable,
+        say!("tenhle text přepsat nejde", "this text can’t be rewritten")
+    );
     ensure!(
         selected(false)?.as_ref() == Some(was),
-        "označený text se mezitím změnil"
+        say!(
+            "označený text se mezitím změnil",
+            "the selected text changed in the meantime"
+        )
     );
     crate::clipboard::write(text)?;
     not_own()?;
@@ -1153,7 +1313,10 @@ pub fn replace(was: &Selected, text: &str) -> Result<()> {
             return Ok(());
         }
     }
-    bail!("okno text nepřijalo")
+    bail!(say!(
+        "okno text nepřijalo",
+        "the window did not accept the text"
+    ))
 }
 
 /// Napíše nadiktovaný text tam, kde je kurzor. Konec řádku je Shift+Enter, samotný Enter by
@@ -1162,19 +1325,36 @@ pub fn dictate(text: &str, erase: usize, last: Option<isize>) -> Result<isize> {
     let (window, app) = front()?;
     crate::screen::check_app(&app, false)?;
     ensure!(
-        !crate::screen::is_private_field(&focused().context("nevidím, kam bych psala")?),
-        "hesla a platební údaje nevyplňuji"
+        !crate::screen::is_private_field(
+            &focused().with_context(|| say!(
+                "nevidím, kam bych psala",
+                "I can’t see where I would type"
+            ))?
+        ),
+        say!(
+            "hesla a platební údaje nevyplňuji",
+            "I don’t fill in passwords or payment details"
+        )
     );
     let is_front = || {
         not_own()?;
         // SAFETY: bez parametrů.
         let front = unsafe { GetForegroundWindow() } as isize;
-        ensure!(front == window, "vepředu je mezitím jiné okno");
+        ensure!(
+            front == window,
+            say!(
+                "vepředu je mezitím jiné okno",
+                "another window is in front now"
+            )
+        );
         Ok(())
     };
     ensure!(
         erase == 0 || last == Some(window),
-        "v tomhle okně jsem nic nenapsala"
+        say!(
+            "v tomhle okně jsem nic nenapsala",
+            "I haven’t typed anything in this window"
+        )
     );
     for _ in 0..erase {
         is_front()?;
@@ -1242,7 +1422,13 @@ pub fn type_into(window: isize, text: &str) -> Result<()> {
     let is_front = || {
         // SAFETY: bez parametrů.
         let front = unsafe { GetForegroundWindow() } as isize;
-        ensure!(front == window, "vepředu je mezitím jiné okno");
+        ensure!(
+            front == window,
+            say!(
+                "vepředu je mezitím jiné okno",
+                "another window is in front now"
+            )
+        );
         Ok(())
     };
     let mut class = [0u16; 64];
@@ -1258,7 +1444,13 @@ pub fn type_into(window: isize, text: &str) -> Result<()> {
         for state in [1, 0xC000_0001] {
             // SAFETY: zpráva nenese žádný ukazatel, neplatné okno ji odmítne.
             let sent = unsafe { PostMessageW(window as _, WM_CHAR, usize::from(unit), state) };
-            ensure!(sent != 0, "do terminálu teď psát nejde");
+            ensure!(
+                sent != 0,
+                say!(
+                    "do terminálu teď psát nejde",
+                    "I can’t type into the terminal right now"
+                )
+            );
         }
     }
     Ok(())
@@ -1282,7 +1474,12 @@ pub fn terminal_text(window: isize) -> Result<String> {
             .iter()
             .find(|e| e.CurrentHasKeyboardFocus().is_ok_and(|f| f.as_bool()))
             .or(parts.first())
-            .context("text v terminálu nevidím")?;
+            .with_context(|| {
+                say!(
+                    "text v terminálu nevidím",
+                    "I can’t see the text in the terminal"
+                )
+            })?;
         let pattern: IUIAutomationTextPattern = part.GetCurrentPatternAs(UIA_TextPatternId)?;
         Ok(text_of(pattern.DocumentRange()?.GetText(-1)?))
     }
@@ -1295,12 +1492,18 @@ pub fn scroll(steps: i32) -> Result<()> {
     // SAFETY: funkce vyplní předanou strukturu, kurzor se jen posune.
     unsafe {
         let mut area = std::mem::zeroed();
-        ensure!(GetWindowRect(window as _, &mut area) != 0, "okno zmizelo");
+        ensure!(
+            GetWindowRect(window as _, &mut area) != 0,
+            say!("okno zmizelo", "the window disappeared")
+        );
         let at = (
             i32::midpoint(area.left, area.right),
             i32::midpoint(area.top, area.bottom),
         );
-        ensure!(belongs(window, at), "okno zakrývá jiné");
+        ensure!(
+            belongs(window, at),
+            say!("okno zakrývá jiné", "another window covers this one")
+        );
         SetCursorPos(at.0, at.1);
     }
     send(&[mouse(MOUSEEVENTF_WHEEL, steps * 120)])

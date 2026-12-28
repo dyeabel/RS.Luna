@@ -1,5 +1,10 @@
 //! Výpočet výrazu, který sestavil místní model. Počítá program, ne model.
 
+use crate::{
+    reply::{self, Lang, Text},
+    say,
+};
+
 /// Věta s výsledkem. Zopakuje i zadání, aby bylo poznat špatné porozumění.
 pub fn answer(expression: &str) -> Option<String> {
     // Samotné číslo není výpočet.
@@ -12,14 +17,14 @@ pub fn answer(expression: &str) -> Option<String> {
         .filter(|c| !c.is_whitespace())
         .map(|c| match c {
             '+' => " plus ".into(),
-            '-' => " mínus ".into(),
-            '*' => " krát ".into(),
-            '/' => " děleno ".into(),
-            '.' => ",".into(),
+            '-' => say!(" mínus ", " minus "),
+            '*' => say!(" krát ", " times "),
+            '/' => say!(" děleno ", " divided by "),
+            '.' => say!(",", "."),
             c => c.to_string(),
         })
         .collect();
-    Some(format!("{} je {}.", spoken.trim(), number(value)))
+    Some(say!("{} je {}.", "{} is {}.", spoken.trim(), number(value)))
 }
 
 fn number(value: f64) -> String {
@@ -29,11 +34,15 @@ fn number(value: f64) -> String {
         if rounded == value {
             ""
         } else {
-            "přibližně "
+            Text("přibližně ", "approximately ").now()
         },
         rounded
     );
-    text.replace('.', ",").replace("-", "mínus ")
+    let text = match reply::current() {
+        Lang::Cs => text.replace('.', ","),
+        Lang::En => text,
+    };
+    text.replace('-', Text("mínus ", "minus ").now())
 }
 
 pub fn evaluate(expression: &str) -> Option<f64> {

@@ -1757,6 +1757,13 @@ pub(crate) mod tests {
             "běhat",
             "řekni počasí",
             "otevři Teams",
+            // Co stojí v okně, na webu a mezi aplikacemi.
+            "Přihlásit",
+            "Nový soubor",
+            "vánočka",
+            "Stará hra",
+            // Klávesa „S“ vypadá jako česká předložka.
+            "Ctrl+Shift+S",
             "Porada",
             "Schůzka s Petrem",
             "žárovky",
@@ -1903,6 +1910,17 @@ pub(crate) mod tests {
             said("shut down the computer")[0],
             "Careful, I will shut down the computer. Save your unsaved work first. Shall I continue?"
         );
+    }
+
+    #[test]
+    fn computer_answers_in_english() {
+        let mut rows = audit_rows(std::slice::from_ref(&(7..=122)));
+        // Odpovídají podle živého počítače, viz `actions_answer_in_english`.
+        let live = ["what's running", "how much disk space do I have"];
+        rows.retain(|(english, _)| !live.contains(&english.as_str()));
+        assert!(rows.len() > 40, "{}", rows.len());
+        let wrong = english_answers(&rows);
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
     }
 
     #[test]

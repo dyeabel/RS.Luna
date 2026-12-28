@@ -7,7 +7,7 @@
 use anyhow::{Result, bail, ensure};
 use tiny_skia::{ColorU8, Pixmap};
 
-use crate::{guard, matcher::normalize};
+use crate::{guard, matcher::normalize, reply::Text, say};
 
 /// Delší strana obrázku pro model. Větší by si zmenšil sám.
 pub const LONGEST: u32 = 1568;
@@ -83,13 +83,14 @@ pub fn places(monitors: &[Monitor]) -> Vec<&'static str> {
         let m = &monitors[i];
         if beside { (x(m), y(m)) } else { (y(m), x(m)) }
     });
+    // Česká jména stran se vybírá monitor, do věty je překládá ten, kdo ji skládá.
     let (first, last) = if beside {
-        ("levá", "pravá")
+        ("levá", "pravá") // jen česky: jména stran
     } else {
-        ("horní", "dolní")
+        ("horní", "dolní") // jen česky: jména stran
     };
     // shortcut: jedna řada nebo sloupec, u monitorů do „L“ nebo mřížky to chce jména po dvojicích.
-    let mut names = vec!["prostřední"; count];
+    let mut names = vec!["prostřední"; count]; // jen česky: jméno strany
     names[order[0]] = first;
     names[order[count - 1]] = last;
     names
@@ -113,28 +114,43 @@ impl Which {
             return Ok(found);
         }
         if count == 1 {
-            bail!("Máte jen jednu obrazovku.");
+            bail!(say!(
+                "Máte jen jednu obrazovku.",
+                "You have only one screen."
+            ));
         }
         match *self {
             Which::Number(n) => {
                 let nth = match n {
-                    3 => "Třetí",
-                    4 => "Čtvrtou",
-                    _ => "Takovou",
+                    3 => Text("Třetí", "third"),
+                    4 => Text("Čtvrtou", "fourth"),
+                    _ => Text("Takovou", "such"),
                 };
-                bail!("{nth} obrazovku nemáte, připojené jsou {count}.")
+                bail!(say!(
+                    "{} obrazovku nemáte, připojené jsou {count}.",
+                    "You have no {} screen, {count} are connected.",
+                    nth.now()
+                ))
             }
             Which::Side(side) => {
+                // jen česky: klíče jsou jména stran z `places`
                 let side = match side {
-                    "levá" => "Levou",
-                    "pravá" => "Pravou",
-                    "horní" => "Horní",
-                    "dolní" => "Dolní",
-                    _ => "Prostřední",
+                    "levá" => Text("Levou", "on the left"),
+                    "pravá" => Text("Pravou", "on the right"),
+                    "horní" => Text("Horní", "at the top"),
+                    "dolní" => Text("Dolní", "at the bottom"),
+                    _ => Text("Prostřední", "in the middle"),
                 };
-                bail!("{side} obrazovku nemáte.")
+                bail!(say!(
+                    "{} obrazovku nemáte.",
+                    "You have no screen {}.",
+                    side.now()
+                ))
             }
-            _ => bail!("Takovou obrazovku nemáte."),
+            _ => bail!(say!(
+                "Takovou obrazovku nemáte.",
+                "You have no such screen."
+            )),
         }
     }
 }
@@ -202,9 +218,13 @@ impl Shot {
     pub fn place(&self, x: u32, y: u32) -> Result<(i32, i32)> {
         ensure!(
             x < self.picture.width && y < self.picture.height,
-            "bod {x}, {y} je mimo snímek {} × {}",
-            self.picture.width,
-            self.picture.height
+            "{}",
+            say!(
+                "bod {x}, {y} je mimo snímek {} × {}",
+                "point {x}, {y} is outside the {} × {} capture",
+                self.picture.width,
+                self.picture.height
+            )
         );
         let at = |v: u32, origin: i32| origin + ((f64::from(v) + 0.5) * self.scale) as i32;
         Ok((at(x, self.origin.0), at(y, self.origin.1)))
@@ -249,12 +269,16 @@ pub fn encode(pixels: &[u8], width: u32, height: u32) -> Result<(Picture, f64)> 
 fn encode_to(pixels: &[u8], width: u32, height: u32, longest: u32) -> Result<(Picture, f64)> {
     ensure!(
         width > 0 && height > 0 && pixels.len() == (width as usize) * (height as usize) * 4,
-        "obrázek je prázdný nebo poškozený"
+        say!(
+            "obrázek je prázdný nebo poškozený",
+            "the picture is empty or damaged"
+        )
     );
     let scale = (f64::from(width.max(height)) / f64::from(longest)).max(1.0);
     let small = |v: u32| ((f64::from(v) / scale).round() as u32).max(1);
     let (w, h) = (small(width), small(height));
-    let mut map = Pixmap::new(w, h).ok_or_else(|| anyhow::anyhow!("obrázek je moc velký"))?;
+    let mut map = Pixmap::new(w, h)
+        .ok_or_else(|| anyhow::anyhow!(say!("obrázek je moc velký", "the picture is too big")))?;
     let range = |i: u32, size: u32, all: u32| {
         let from = (u64::from(i) * u64::from(all) / u64::from(size)) as usize;
         let to = (u64::from(i + 1) * u64::from(all) / u64::from(size)) as usize;
@@ -335,7 +359,7 @@ pub fn around(picture: &Picture, (x, y): (u32, u32)) -> Result<(Picture, (u32, u
     let from = |v: u32, size: u32, all: u32| v.saturating_sub(size / 2).min(all - size);
     let (left, top) = (from(x, width, map.width()), from(y, height, map.height()));
     let mut large = Pixmap::new(width * ZOOM, height * ZOOM)
-        .ok_or_else(|| anyhow::anyhow!("obrázek je prázdný"))?;
+        .ok_or_else(|| anyhow::anyhow!(say!("obrázek je prázdný", "the picture is empty")))?;
     let paint = tiny_skia::PixmapPaint {
         quality: tiny_skia::FilterQuality::Bicubic,
         ..Default::default()
@@ -361,7 +385,12 @@ pub fn closer(picture: &Picture, (x, y): (u32, u32)) -> Result<(Picture, (u32, u
     let (left, top) = (from(x, width, map.width()), from(y, height, map.height()));
     let area = tiny_skia::IntRect::from_xywh(left as i32, top as i32, width, height);
     let part = area.and_then(|area| map.clone_rect(area));
-    let part = part.ok_or_else(|| anyhow::anyhow!("výřez je mimo obrázek"))?;
+    let part = part.ok_or_else(|| {
+        anyhow::anyhow!(say!(
+            "výřez je mimo obrázek",
+            "the crop is outside the picture"
+        ))
+    })?;
     let picture = Picture {
         png: part.encode_png()?,
         width,
@@ -659,11 +688,11 @@ fn which_monitor(words: &[String]) -> Option<Which> {
         () if is(&["druh"]) && !["druh", "druhu"].contains(&before) => Which::Number(2),
         () if is(&["treti"]) => Which::Number(3),
         () if is(&["ctvrt"]) => Which::Number(4),
-        () if is(&["lev"]) && !before.starts_with("levn") => Which::Side("levá"),
-        () if is(&["prav"]) => Which::Side("pravá"),
-        () if is(&["horn"]) => Which::Side("horní"),
-        () if is(&["doln"]) => Which::Side("dolní"),
-        () if is(&["prostredn"]) => Which::Side("prostřední"),
+        () if is(&["lev"]) && !before.starts_with("levn") => Which::Side("levá"), // jen česky: jméno strany
+        () if is(&["prav"]) => Which::Side("pravá"), // jen česky: jméno strany
+        () if is(&["horn"]) => Which::Side("horní"), // jen česky: jméno strany
+        () if is(&["doln"]) => Which::Side("dolní"), // jen česky: jméno strany
+        () if is(&["prostredn"]) => Which::Side("prostřední"), // jen česky: jméno strany
         () if starts(&words[at], &["obrazovkach", "monitorech", "displejich"]) => Which::All,
         () => return None,
     };
@@ -684,7 +713,7 @@ pub fn question(text: &str) -> String {
             .contains(&w.as_str())
         });
     if bare {
-        "Co je tu vidět a co se tu děje?".into()
+        "Co je tu vidět a co se tu děje?".into() // jen česky: otázka pro model
     } else {
         text.into()
     }
@@ -697,6 +726,7 @@ pub use win::{area_of, clipboard, decode, monitors, shot};
 mod win {
     use std::ptr::null_mut;
 
+    use crate::say;
     use anyhow::{Context, Result, bail, ensure};
     use windows::{
         Graphics::Imaging::{
@@ -748,7 +778,13 @@ mod win {
             return shoot(monitor_of(window)?, window, app, LONGEST);
         }
         if let Frame::Monitor { area, sharp, .. } = frame {
-            ensure!(!shows_private(area), "na obrazovce je soukromé okno");
+            ensure!(
+                !shows_private(area),
+                say!(
+                    "na obrazovce je soukromé okno",
+                    "there is a private window on the screen"
+                )
+            );
             return shoot_monitor(area, sharp, window, app);
         }
         let claude = frame == Frame::ForClaude;
@@ -766,7 +802,7 @@ mod win {
                 for x in (area.left + 12..area.right - 12).step_by(32) {
                     ensure!(
                         crate::uia::belongs(window, (x, y)),
-                        "přes okno je vidět jiné, snímek ti nedám"
+                        "přes okno je vidět jiné, snímek ti nedám" // jen česky: pro Clauda
                     );
                 }
             }
@@ -798,7 +834,7 @@ mod win {
             info.cbSize = size_of::<MONITORINFO>() as u32;
             ensure!(
                 GetMonitorInfoW(monitor, &mut info) != 0,
-                "obrazovku nevidím"
+                say!("obrazovku nevidím", "I can’t see the screen")
             );
             Ok(info.rcMonitor)
         }
@@ -824,7 +860,10 @@ mod win {
             let list = (&raw mut handles) as LPARAM;
             EnumDisplayMonitors(null_mut(), std::ptr::null(), Some(add), list);
         }
-        ensure!(!handles.is_empty(), "žádnou obrazovku nevidím");
+        ensure!(
+            !handles.is_empty(),
+            say!("žádnou obrazovku nevidím", "I can’t see any screen")
+        );
         // SAFETY: neplatné okno dostane nejbližší monitor.
         let at_front = unsafe { MonitorFromWindow(front as _, MONITOR_DEFAULTTONEAREST) };
         let windows = windows_shown();
@@ -930,7 +969,13 @@ mod win {
 
     fn shoot(area: RECT, window: isize, app: String, longest: u32) -> Result<Shot> {
         let (width, height) = (area.right - area.left, area.bottom - area.top);
-        ensure!(width > 0 && height > 0, "okno není na obrazovce vidět");
+        ensure!(
+            width > 0 && height > 0,
+            say!(
+                "okno není na obrazovce vidět",
+                "the window is not visible on the screen"
+            )
+        );
         // SAFETY: všechno, co se vytvoří, se zase uvolní, a chyby se kontrolují až potom.
         let pixels = unsafe {
             let screen = GetDC(null_mut());
@@ -945,14 +990,23 @@ mod win {
             DeleteObject(bitmap);
             DeleteDC(memory);
             ReleaseDC(null_mut(), screen);
-            ensure!(copied != 0, "obrazovku teď vyfotit nejde");
+            ensure!(
+                copied != 0,
+                say!(
+                    "obrazovku teď vyfotit nejde",
+                    "the screen can’t be captured right now"
+                )
+            );
             pixels?.0
         };
         // Chráněné video a některé hry dají jen černou plochu.
         let first = &pixels[..3];
         ensure!(
             pixels.chunks(4).any(|p| &p[..3] != first),
-            "okno se nenechá vyfotit, snímek je prázdný"
+            say!(
+                "okno se nenechá vyfotit, snímek je prázdný",
+                "the window can’t be captured, the picture is empty"
+            )
         );
         let (picture, scale) = encode_to(&pixels, width as u32, height as u32, longest)?;
         Ok(Shot {
@@ -972,12 +1026,15 @@ mod win {
             let size = size_of::<BITMAP>() as i32;
             ensure!(
                 GetObjectW(bitmap, size, (&raw mut about).cast()) != 0,
-                "obrázek nejde přečíst"
+                say!("obrázek nejde přečíst", "the picture can’t be read")
             );
             let (width, height) = (about.bmWidth, about.bmHeight.abs());
             ensure!(
                 width > 0 && height > 0 && i64::from(width) * i64::from(height) < 200_000_000,
-                "obrázek je prázdný nebo moc velký"
+                say!(
+                    "obrázek je prázdný nebo moc velký",
+                    "the picture is empty or too big"
+                )
             );
             let mut info: BITMAPINFO = std::mem::zeroed();
             info.bmiHeader = BITMAPINFOHEADER {
@@ -1002,7 +1059,10 @@ mod win {
                 DIB_RGB_COLORS,
             );
             ReleaseDC(null_mut(), screen);
-            ensure!(lines == height, "obrázek nejde přečíst");
+            ensure!(
+                lines == height,
+                say!("obrázek nejde přečíst", "the picture can’t be read")
+            );
             for p in pixels.as_chunks_mut::<4>().0 {
                 p.swap(0, 2);
                 p[3] = 255;
@@ -1016,7 +1076,10 @@ mod win {
         // SAFETY: bitmapa patří schránce a je platná, dokud je otevřená.
         let bitmap = unsafe { GetClipboardData(CF_BITMAP) };
         if bitmap.is_null() {
-            bail!("ve schránce žádný obrázek není");
+            bail!(say!(
+                "ve schránce žádný obrázek není",
+                "there is no picture in the clipboard"
+            ));
         }
         let (pixels, width, height) = pixels_of(bitmap)?;
         Ok(encode(&pixels, width, height)?.0)
@@ -1038,7 +1101,7 @@ mod win {
         stream.Seek(0)?;
         let decoder = BitmapDecoder::CreateAsync(&stream)?
             .join()
-            .context("tenhle obrázek otevřít neumím")?;
+            .with_context(|| say!("tenhle obrázek otevřít neumím", "I can’t open this picture"))?;
         let (width, height) = (decoder.PixelWidth()?, decoder.PixelHeight()?);
         let scale = (f64::from(width.max(height)) / f64::from(longest)).max(1.0);
         let small = |v: u32| ((f64::from(v) / scale) as u32).max(1);

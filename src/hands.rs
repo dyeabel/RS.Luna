@@ -5,6 +5,7 @@
 //! sama, žádné zařízení nemá. Poslouchá se jen po dobu práce v okně, nic se nezapisuje a vstup
 //! se nikomu nebere.
 
+use crate::{reply::Text, say};
 use std::{
     cell::RefCell,
     sync::{Arc, Mutex},
@@ -14,7 +15,10 @@ use std::{
 use anyhow::{Result, ensure};
 
 /// Co Luna řekne, když jí uživatel vezme myš.
-pub const YOURS: &str = "Ovládání je vaše, dál už na nic nesahám.";
+pub const YOURS: Text = Text(
+    "Ovládání je vaše, dál už na nic nesahám.",
+    "The controls are yours, I won’t touch anything else.",
+);
 /// Po začátku práce a po svolení může ruka z myši teprve odcházet.
 const LEAVING: Duration = Duration::from_millis(700);
 /// Kolik se myš musí za [`WINDOW`] posunout. Drcnutí do stolu je méně.
@@ -242,7 +246,13 @@ fn held<T>(state: Shared, work: impl FnOnce() -> Result<T>) -> Result<T> {
 /// Smí se dál klikat a psát? Mimo [`Hands::hold`] a [`Hands::during`] vždycky.
 pub fn may_touch() -> Result<()> {
     let taken = HELD.with_borrow(|h| h.as_ref().is_some_and(|s| s.lock().unwrap().taken));
-    ensure!(!taken, "uživatel si vzal myš nebo klávesnici");
+    ensure!(
+        !taken,
+        say!(
+            "uživatel si vzal myš nebo klávesnici",
+            "you took over the mouse or keyboard"
+        )
+    );
     Ok(())
 }
 
@@ -312,7 +322,7 @@ mod os {
             let (ready, started) = mpsc::channel();
             // bez odpovědi: jen poslouchá myš a klávesnici
             let handle = std::thread::spawn(move || listen(&state, hands, &ready));
-            let started = started.recv().context("vlákno skončilo").flatten();
+            let started = started.recv().context("vlákno skončilo").flatten(); // jen česky: do logu
             let started =
                 started.inspect_err(|e| crate::problem!("sáhnutí na myš nepoznám: {e:#}"));
             let (thread, id) = started.ok().flatten()?;
@@ -425,7 +435,7 @@ mod os {
                 size_of::<RAWINPUTHEADER>() as u32,
             );
             if read == u32::MAX || read == 0 {
-                bail!("vstup nejde přečíst");
+                bail!("vstup nejde přečíst"); // jen česky: do logu
             }
             if raw.header.hDevice.is_null() {
                 #[cfg(test)]

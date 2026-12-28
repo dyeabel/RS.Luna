@@ -146,6 +146,7 @@ pub fn job(text: &str, fresh: bool) -> Option<Job> {
 mod win {
     use std::{ptr, thread::sleep, time::Duration};
 
+    use crate::say;
     use anyhow::{Context, Result, bail, ensure};
     use windows_sys::{
         Win32::{
@@ -178,7 +179,10 @@ mod win {
                 }
                 sleep(Duration::from_millis(30));
             }
-            bail!("schránku teď používá jiný program")
+            bail!(say!(
+                "schránku teď používá jiný program",
+                "another program is using the clipboard right now"
+            ))
         }
     }
 
@@ -201,7 +205,10 @@ mod win {
             let hidden = unsafe { IsClipboardFormatAvailable(RegisterClipboardFormatW(name)) };
             ensure!(
                 hidden == 0,
-                "ve schránce je heslo nebo jiný chráněný údaj, ten nečtu"
+                say!(
+                    "ve schránce je heslo nebo jiný chráněný údaj, ten nečtu",
+                    "the clipboard holds a password or other protected data, I don’t read that"
+                )
             );
         }
         Ok(open)
@@ -240,18 +247,30 @@ mod win {
         // SAFETY: přidělená paměť má velikost dat a po úspěchu patří schránce.
         unsafe {
             let memory = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2);
-            ensure!(!memory.is_null(), "na text nezbyla paměť");
+            ensure!(
+                !memory.is_null(),
+                say!(
+                    "na text nezbyla paměť",
+                    "there is no memory left for the text"
+                )
+            );
             let target = GlobalLock(memory).cast::<u16>();
             if target.is_null() {
                 GlobalFree(memory);
-                bail!("na text nezbyla paměť");
+                bail!(say!(
+                    "na text nezbyla paměť",
+                    "there is no memory left for the text"
+                ));
             }
             ptr::copy_nonoverlapping(data.as_ptr(), target, data.len());
             GlobalUnlock(memory);
             EmptyClipboard();
             if SetClipboardData(TEXT, memory).is_null() {
                 GlobalFree(memory);
-                bail!("do schránky se nepodařilo zapsat");
+                bail!(say!(
+                    "do schránky se nepodařilo zapsat",
+                    "writing to the clipboard failed"
+                ));
             }
         }
         Ok(())
@@ -262,7 +281,8 @@ mod win {
 
     /// Obrázek PNG tak, aby ho vzaly nové i starší programy.
     pub fn write_picture(png: &[u8]) -> Result<()> {
-        let map = tiny_skia::Pixmap::decode_png(png).context("obrázek nejde přečíst")?;
+        let map = tiny_skia::Pixmap::decode_png(png)
+            .with_context(|| say!("obrázek nejde přečíst", "the picture can’t be read"))?;
         let (width, height) = (map.width(), map.height());
         // BITMAPINFOHEADER: velikost, šířka, výška, jedna rovina, 32 bitů, zbytek nuly.
         let mut dib = Vec::new();
@@ -284,17 +304,29 @@ mod win {
             // SAFETY: přidělená paměť má velikost dat a po úspěchu patří schránce.
             unsafe {
                 let memory = GlobalAlloc(GMEM_MOVEABLE, data.len());
-                ensure!(!memory.is_null(), "na obrázek nezbyla paměť");
+                ensure!(
+                    !memory.is_null(),
+                    say!(
+                        "na obrázek nezbyla paměť",
+                        "there is no memory left for the picture"
+                    )
+                );
                 let target = GlobalLock(memory).cast::<u8>();
                 if target.is_null() {
                     GlobalFree(memory);
-                    bail!("na obrázek nezbyla paměť");
+                    bail!(say!(
+                        "na obrázek nezbyla paměť",
+                        "there is no memory left for the picture"
+                    ));
                 }
                 ptr::copy_nonoverlapping(data.as_ptr(), target, data.len());
                 GlobalUnlock(memory);
                 if SetClipboardData(format, memory).is_null() {
                     GlobalFree(memory);
-                    bail!("do schránky se nepodařilo zapsat");
+                    bail!(say!(
+                        "do schránky se nepodařilo zapsat",
+                        "writing to the clipboard failed"
+                    ));
                 }
             }
         }
@@ -315,7 +347,10 @@ mod win {
                 return Ok(());
             }
         }
-        bail!("v okně vepředu není nic označené")
+        bail!(say!(
+            "v okně vepředu není nic označené",
+            "nothing is selected in the window in front"
+        ))
     }
 
     #[cfg(test)]

@@ -45,6 +45,7 @@ enum Mode {
     WaitForGame,
 }
 
+// jen česky: příkazová řádka
 pub fn print_profile(profile: &Profile) {
     println!("{} (okno: {})", profile.name, profile.processes.join(", "));
     for a in &profile.actions {
@@ -79,6 +80,7 @@ pub fn text(path: &Path, send: bool) -> Result<()> {
     }
 }
 
+// jen česky: příkazová řádka
 pub fn listen(args: Listen) -> Result<()> {
     let mut engine = Engine::new(Profile::load(&args.profil)?);
     let key = parse_key(&args.klavesa)?;
@@ -147,6 +149,7 @@ fn wait_until(condition: impl Fn() -> bool) {
 }
 
 /// Provede povel, vypíše výsledek a vrátí, co má ukázat HUD.
+// jen česky: příkazová řádka a ukazatel, část 8
 fn run_command(engine: &mut Engine, text: &str, mode: Mode) -> (State, String) {
     let outcome = engine.handle(text, Instant::now());
     let label = |i: usize| engine.profile.actions[i].label.clone();

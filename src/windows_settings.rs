@@ -114,7 +114,7 @@ mod win {
     };
 
     use super::*;
-    use crate::tools::Told;
+    use crate::{say, tools::Told};
 
     /// PKEY_Device_FriendlyName
     const NAME: PROPERTYKEY = PROPERTYKEY {
@@ -186,7 +186,13 @@ mod win {
             let policy: IUnknown = CoCreateInstance(&POLICY, None, CLSCTX_ALL)?;
             let mut raw = null_mut();
             policy.query(&POLICY_CONFIG, &mut raw).ok()?;
-            ensure!(!raw.is_null(), "Windows přepnutí zvuku nenabízejí");
+            ensure!(
+                !raw.is_null(),
+                say!(
+                    "Windows přepnutí zvuku nenabízejí",
+                    "Windows does not offer switching the sound"
+                )
+            );
             let config = IUnknown::from_raw(raw);
             let table = *(raw as *const *const *const c_void);
             let set: SetDefault = std::mem::transmute(*table.add(SET_DEFAULT));
@@ -194,7 +200,13 @@ mod win {
                 set(config.as_raw(), PCWSTR(name.as_ptr()), role).ok()?;
             }
         }
-        ensure!(output()? == wanted, "výstup zvuku zůstal, jaký byl");
+        ensure!(
+            output()? == wanted,
+            say!(
+                "výstup zvuku zůstal, jaký byl",
+                "the sound output stayed as it was"
+            )
+        );
         Ok(())
     }
 
@@ -279,7 +291,10 @@ mod win {
             done += usize::from(unsafe { SetMonitorBrightness(monitor, raw) } != 0);
         });
         if done < levels.len() {
-            bail!("monitor změnu jasu nepřijal");
+            bail!(say!(
+                "monitor změnu jasu nepřijal",
+                "the monitor did not accept the brightness change"
+            ));
         }
         Ok(())
     }
@@ -303,7 +318,8 @@ mod win {
     }
 
     pub fn set_bluetooth(on: bool) -> Result<()> {
-        let radio = radio()?.context("počítač Bluetooth nemá")?;
+        let radio = radio()?
+            .with_context(|| say!("počítač Bluetooth nemá", "the computer has no Bluetooth"))?;
         allowed(Radio::RequestAccessAsync()?.join()?)?;
         let state = if on { RadioState::On } else { RadioState::Off };
         allowed(radio.SetStateAsync(state)?.join()?)
@@ -312,9 +328,10 @@ mod win {
     /// Odmítnutí Windows nehlásí jako chybu, jen jako hodnotu.
     pub fn allowed(status: RadioAccessStatus) -> Result<()> {
         if status != RadioAccessStatus::Allowed {
-            bail!(Told(
-                "Windows přepnout Bluetooth nedovolily, nic jsem nezměnila.".into()
-            ));
+            bail!(Told(say!(
+                "Windows přepnout Bluetooth nedovolily, nic jsem nezměnila.",
+                "Windows did not allow switching Bluetooth, I changed nothing."
+            )));
         }
         Ok(())
     }
@@ -340,7 +357,7 @@ mod tests {
             let problem = allowed(status).unwrap_err();
             assert_eq!(
                 problem.downcast_ref::<Told>().unwrap().0,
-                "Windows přepnout Bluetooth nedovolily, nic jsem nezměnila."
+                "Windows přepnout Bluetooth nedovolily, nic jsem nezměnila." // jen česky: zkouška
             );
         }
     }
@@ -362,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "čte zařízení počítače"]
+    #[ignore = "čte zařízení počítače"] // jen česky: zkouška
     fn reads_real_devices() {
         let outputs = crate::device::Windows.outputs().unwrap();
         let current = crate::device::Windows.output().unwrap();

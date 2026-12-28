@@ -7,6 +7,8 @@ use anyhow::{Result, bail};
 use crate::{
     guard,
     matcher::{is_garbled, normalize, word_similarity},
+    reply::Text,
+    say,
 };
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -64,18 +66,19 @@ impl Kind {
         self != Self::Text && (!field || matches!(self, Self::Field | Self::Choice))
     }
 
-    pub fn name(self) -> &'static str {
+    /// Výpis pro modely bere českou podobu, věty pro uživatele `now()`.
+    pub fn name(self) -> Text {
         match self {
-            Self::Button => "tlačítko",
-            Self::Link => "odkaz",
-            Self::Field => "pole",
-            Self::Check => "zaškrtávátko",
-            Self::Choice => "výběr",
-            Self::Item => "položka",
-            Self::Tab => "záložka",
-            Self::Slider => "posuvník",
-            Self::Image => "obrázek",
-            Self::Text => "text",
+            Self::Button => Text("tlačítko", "button"),
+            Self::Link => Text("odkaz", "link"),
+            Self::Field => Text("pole", "field"),
+            Self::Check => Text("zaškrtávátko", "checkbox"),
+            Self::Choice => Text("výběr", "drop-down list"),
+            Self::Item => Text("položka", "item"),
+            Self::Tab => Text("záložka", "tab"),
+            Self::Slider => Text("posuvník", "slider"),
+            Self::Image => Text("obrázek", "image"),
+            Self::Text => Text("text", "text"),
         }
     }
 }
@@ -194,6 +197,7 @@ impl View {
     }
 
     /// Výpis okna do `most` znaků. Nejdřív to, co je vidět, teprve pak zbytek stránky.
+    // jen česky: výpis pro modely
     pub fn listing_in(&self, most: usize) -> String {
         let mut out = format!("Okno: {}\n", self.app);
         if !self.others.is_empty() {
@@ -234,6 +238,7 @@ impl View {
     }
 
     /// Adresa, záložky a tlačítka prohlížeče.
+    // jen česky: výpis pro modely
     fn list_frame(&self, out: &mut String) {
         let frame = || {
             let all = self.elements.iter().enumerate();
@@ -320,6 +325,7 @@ impl View {
 }
 
 /// „3 890 Kč“ → „3890 Kč“. Místní model jinak čte jen poslední trojici číslic.
+// jen česky: výpis pro modely
 fn join_prices(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     let digits = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_digit());
@@ -347,6 +353,7 @@ fn join_prices(text: &str) -> String {
     out
 }
 
+// jen česky: výpis pro modely
 fn line(i: usize, e: &Element) -> String {
     let mut line = match e.kind {
         Kind::Text if e.heading => format!("# {}", short(&e.name, 300)),
@@ -357,7 +364,7 @@ fn line(i: usize, e: &Element) -> String {
         }
         _ => {
             let name = join_prices(&short(&e.name, 160));
-            format!("[{i}] {} „{name}“", e.kind.name())
+            format!("[{i}] {} „{name}“", e.kind.name().0)
         }
     };
     if e.secret {
@@ -701,10 +708,16 @@ const CLOSED_TO_CLAUDE: &[&str] = &[
 pub fn check_app(app: &str, claude: bool) -> Result<()> {
     let is = |list: &[&str]| list.contains(&app);
     if is(CLOSED) || app.starts_with("1password") || app.starts_with("keepass") {
-        bail!("v okně {app} kvůli bezpečnosti nic neovládám");
+        bail!(say!(
+            "v okně {app} kvůli bezpečnosti nic neovládám",
+            "for safety I don’t control anything in the {app} window"
+        ));
     }
     if claude && is(CLOSED_TO_CLAUDE) {
-        bail!("okno {app} smí ovládat jen uživatel sám");
+        bail!(say!(
+            "okno {app} smí ovládat jen uživatel sám",
+            "only you may control the {app} window"
+        ));
     }
     Ok(())
 }

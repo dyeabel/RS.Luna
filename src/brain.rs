@@ -1575,7 +1575,7 @@ impl Brain {
                 break;
             }
             if hands.taken() {
-                return Err(Some(crate::hands::YOURS.into()));
+                return Err(Some(crate::hands::YOURS.now().into()));
             }
             self.may_ask().await?;
             let request = self.request(&[], events);
@@ -1644,7 +1644,7 @@ impl Brain {
                         }
                         results.push(result.into());
                         if hands.taken() {
-                            return Err(Some(crate::hands::YOURS.into()));
+                            return Err(Some(crate::hands::YOURS.now().into()));
                         }
                         if let Some(why) = self.job.as_ref().and_then(Job::stopped) {
                             return Err(why);

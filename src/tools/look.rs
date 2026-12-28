@@ -39,10 +39,10 @@ fn end_label(target: &Target, e: &Element) -> String {
     if !e.name.trim().is_empty() {
         return screen::short(&e.name, 60);
     }
-    let kind = e.kind.name();
+    let kind = e.kind.name().now();
     match target {
-        Target::Shown(n) => say!("{kind} bez názvu číslo {n}", "unnamed item number {n}"),
-        _ => say!("{kind} bez názvu", "unnamed item"),
+        Target::Shown(n) => say!("{kind} bez názvu číslo {n}", "unnamed {kind} number {n}"),
+        _ => say!("{kind} bez názvu", "unnamed {kind}"),
     }
 }
 

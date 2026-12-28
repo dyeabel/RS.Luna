@@ -8132,5 +8132,13 @@ async fn dictation_answers_in_english() {
         .send(Input::Voice(Voice::More("delete that".into())));
     let nothing = voiced(&s, "I have not typed anything in this window yet.").await;
     assert_eq!(nothing.1, Some(Lang::En));
+    let dictate = |text: &str| {
+        let _ = s.input.send(Input::Voice(Voice::KeyDown));
+        let _ = s.input.send(Input::Voice(Voice::More(text.into())));
+    };
+    dictate("I am sending the invoice.");
+    s.wait_for_shown("I am sending the invoice.").await;
+    dictate("Replace invoice with contract.");
+    s.wait_for_shown("Fixed").await;
     s.end().await;
 }

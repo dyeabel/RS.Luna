@@ -433,7 +433,7 @@ impl Dictation {
                     return Ok(Done::Told(told));
                 }
                 self.put(tools, pieces)?;
-                return Ok(Done::Shown("Opraveno".into()));
+                return Ok(Done::Shown(say!("Opraveno", "Fixed")));
             }
             // Konec vyřídí už `dictate`.
             Said::Erase | Said::End => drop(pieces.pop()),

@@ -1637,6 +1637,8 @@ mod tests {
             );
             let wanted = rules_say(czech, &tools).await;
             let mut said = rules_say(english, &tools).await;
+            // „Za hodinu“: mezi oběma větami mohla přeskočit sekunda.
+            let after = rules_say(czech, &tools).await;
             let fits = match content {
                 "model" => wanted == "-" && said == "-",
                 _ => {
@@ -1645,7 +1647,7 @@ mod tests {
                             said = said.replace(from, to);
                         }
                     }
-                    said == wanted
+                    said == wanted || said == after
                 }
             };
             if !fits {

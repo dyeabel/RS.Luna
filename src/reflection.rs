@@ -443,8 +443,7 @@ pub async fn look_back(tools: &Tools, router: &Router) -> Result<Option<Report>>
                 Some(true) if tools.learned.learn(first, actions)? => {
                     let first = first.trim_end_matches(['.', '!', '?']);
                     let second = second.trim_end_matches(['.', '!', '?']);
-                    // jen česky: uložené poučení, překládá ho `told`
-                    report.nove.push(format!("„{first}“ znamená „{second}“."));
+                    report.nove.push(format!("„{first}“ znamená „{second}“.")); // jen česky: záznam, viz `told`
                     continue;
                 }
                 Some(_) => {}

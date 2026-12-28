@@ -150,8 +150,13 @@ impl Server {
         self.hide(&name.unwrap_or_default().to_string_lossy())
     }
 
-    /// Nahradí v textu klíče a hesla, o kterých ví.
+    /// Nahradí v textu klíče a hesla, o kterých ví, i přihlášení v adresách.
     pub fn hide(&self, text: &str) -> String {
+        without_logins(&self.hide_keys(text))
+    }
+
+    /// Jen klíče a hesla z nastavení. Adresy nechá celé.
+    pub fn hide_keys(&self, text: &str) -> String {
         let mut secrets: Vec<&str> = self
             .promenne
             .iter()
@@ -188,21 +193,26 @@ impl Server {
         for secret in secrets.into_iter().filter(|secret| !secret.is_empty()) {
             text = text.replace(secret, "…");
         }
-        without_logins(&text)
+        text
     }
 
     /// [`Self::hide`] na každý text uvnitř. Musí běžet před zkrácením, půlku klíče už nepozná.
     pub fn hide_in(&self, value: &Value) -> Value {
-        match value {
-            Value::String(text) => self.hide(text).into(),
-            Value::Array(all) => all.iter().map(|value| self.hide_in(value)).collect(),
-            Value::Object(all) => Value::Object(
-                all.iter()
-                    .map(|(key, value)| (self.hide(key), self.hide_in(value)))
-                    .collect(),
-            ),
-            other => other.clone(),
-        }
+        each_text(value, &|text| self.hide(text))
+    }
+}
+
+/// `change` na každý text uvnitř, i na jména údajů.
+pub fn each_text(value: &Value, change: &impl Fn(&str) -> String) -> Value {
+    match value {
+        Value::String(text) => change(text).into(),
+        Value::Array(all) => all.iter().map(|value| each_text(value, change)).collect(),
+        Value::Object(all) => Value::Object(
+            all.iter()
+                .map(|(key, value)| (change(key), each_text(value, change)))
+                .collect(),
+        ),
+        other => other.clone(),
     }
 }
 

@@ -17,6 +17,7 @@ const PAUSED_SAID: &str = "Úkol jsem pozastavila. Řekněte „pokračuj“, ne
 const WAITS: &str = "Úkol čeká na vaši odpověď.";
 const DROPPED: &str = "Dobře, nechám to být.";
 const BUSY: &str = "Nejdřív dodělám rozdělaný úkol, nebo řekněte „ukonči úkol“.";
+const ENDING: &str = "Předchozí úkol ještě končí. Řekněte to prosím za chvíli znovu.";
 const AT_PHONE: &str = "Tenhle úkol se potvrzuje v telefonu.";
 
 type Run = JoinHandle<(Plan, Option<String>, BTreeSet<String>)>;
@@ -203,8 +204,8 @@ impl Assistant {
     pub(super) fn offer_plan(&mut self, plan: Plan) {
         self.turn = None;
         self.chore = None;
-        if self.errand.as_ref().is_some_and(Errand::is_started) {
-            return self.say(BUSY);
+        if let Some(old) = self.errand.as_ref().filter(|e| e.is_started()) {
+            return self.say(if old.ending { ENDING } else { BUSY });
         }
         // Starý musí zmizet dřív, jeho zahození by smazalo údaje nového.
         self.errand = None;

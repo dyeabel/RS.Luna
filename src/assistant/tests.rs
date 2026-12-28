@@ -6181,3 +6181,16 @@ async fn click_ends_the_phone_plan_without_offering_to_go_on() {
     no_plan(&s).await;
     s.end().await;
 }
+
+#[tokio::test]
+async fn new_plan_while_the_old_one_is_ending() {
+    let (mut a, _api, _) = offering("ukol-dobiha");
+    a.hear("ano").await;
+    a.end_errand();
+    let steps = [MUTE, LOUDER].map(|(w, t)| (w.to_string(), t.to_string()));
+    a.offer_plan(plan::Plan::new("udělej úklid", steps.to_vec()).unwrap());
+    assert_eq!(
+        a.feed.entries().pop().unwrap().text,
+        "Předchozí úkol ještě končí. Řekněte to prosím za chvíli znovu."
+    );
+}

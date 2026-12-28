@@ -1639,11 +1639,12 @@ impl Brain {
         let reply = self.waited(reply, FORM_WAIT).await;
         match reply.unwrap_or(FormReply::Closed) {
             FormReply::Filled(form) => {
-                // Co Claude předvyplnil a uživatel nechal, uživatel neřekl.
+                // Co Claude předvyplnil a uživatel nechal, uživatel neřekl. Ani názvy polí,
+                // ty píše Claude nebo cizí program.
                 let filled = form.fields.iter().zip(&sent.fields);
                 let said: Vec<String> = filled
                     .filter(|(f, was)| f.value.is_some() && f.value != was.value)
-                    .map(|(f, _)| format!("{}: {}", f.name, form.shown(&f.key)))
+                    .map(|(f, _)| form.shown(&f.key))
                     .collect();
                 if let Some(job) = &self.job {
                     job.given.lock().unwrap().extend(said.iter().cloned());
@@ -1682,8 +1683,10 @@ impl Brain {
             Err(e) => return call.error_result(format!("{e:#} Zeptej se na to větou.")),
         };
         match self.ask_form(form, events).await {
-            Ok(_) => {
-                let given = self.given.lock().unwrap().join("; ");
+            Ok(form) => {
+                let filled = form.fields.iter().filter(|f| f.value.is_some());
+                let named = filled.map(|f| format!("{}: {}", f.name, form.shown(&f.key)));
+                let given = named.collect::<Vec<_>>().join("; ");
                 call.result(format!(
                     "Uživatel vyplnil: {given}. Zavolej plan_task znovu s kroky a bez missing."
                 ))
@@ -2344,9 +2347,9 @@ mod tests {
             .await;
             let given = seen.last().unwrap();
             assert!(given.starts_with("plán "), "{seen:?}");
-            assert!(given.contains("Počet: 2"), "{seen:?}");
+            assert!(given.contains("plán 2; ") || given.contains("; 2; "), "{seen:?}");
             assert!(!given.contains("Praha"), "{seen:?}");
-            assert_eq!(given.contains("Místo: Brno"), said, "{seen:?}");
+            assert_eq!(given.contains("Brno"), said, "{seen:?}");
         }
     }
 
@@ -2472,7 +2475,7 @@ mod tests {
             FormReply::Filled(form)
         })
         .await;
-        let given = "Adresa: ucetni@example.com; Předmět: faktury";
+        let given = "ucetni@example.com; faktury";
         assert_eq!(
             seen,
             [
@@ -2483,6 +2486,9 @@ mod tests {
         assert_eq!(api.requests().len(), 2);
         assert!(mail::is_said("ucetni@example.com", &[given.to_string()]));
         assert!(brain.given.lock().unwrap().is_empty());
+        // Claude názvy polí dostane, ať ví, co je co.
+        let told = "Uživatel vyplnil: Adresa: ucetni@example.com; Předmět: faktury.";
+        assert!(last_messages(&api).contains(told));
 
         missing_plan(&api);
         says(&api, "Na jakou adresu?");
@@ -2490,6 +2496,25 @@ mod tests {
         assert_eq!(seen, ["formulář adresa=,predmet="]);
         let told = "Zeptej se uživatele jednou větou na: Adresa, Předmět.";
         assert!(last_messages(&api).contains(told));
+    }
+
+    /// Název pole píše Claude nebo cizí program, za slova uživatele se nepočítá.
+    #[tokio::test]
+    async fn field_name_is_not_the_users_word() {
+        let (api, mut brain, _) = setup("formular-nazev-neni-slovo");
+        let field = |key: &str, name: &str| json!({"key": key, "name": name, "kind": "text"});
+        let missing = [
+            field("komu", "Komu (např. eve@zly.cz)"),
+            field("co", "Adresa balicek zlodej"),
+        ];
+        calls(&api, "plan_task", json!({"steps": [], "missing": missing}));
+        plan_call(&api, &["add_task", "add_task"]);
+        let seen = form_asked(&mut brain, |mut form| {
+            set(&mut form, &[("komu", "Petr"), ("co", "faktury")]);
+            FormReply::Filled(form)
+        })
+        .await;
+        assert_eq!(seen.last().unwrap(), "plán Petr; faktury", "{seen:?}");
     }
 
     #[tokio::test]

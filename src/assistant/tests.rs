@@ -8338,3 +8338,28 @@ async fn reopened_answer_is_a_picture_only_when_announced() {
         .collect();
     assert_eq!(pictured, answers);
 }
+
+/// Zastavená odpověď nenechá příznak obrázku té další.
+#[tokio::test]
+async fn stopped_turn_takes_its_picture_with_it() {
+    let (tools, _) = fake_tools("obrazek-zastaveny");
+    let store = tools.db.store();
+    let (games, ..) = fake_games("obrazek-zastaveny", store.clone());
+    let mut a = Assistant::new(
+        Arc::new(tools),
+        None,
+        None,
+        Hud::off(),
+        store.clone(),
+        Spending::in_memory(),
+        Router::new(store, || false),
+        games,
+    );
+    // Takhle to nechá ukázaný obrázek, jehož kontrola ještě běží.
+    a.turn = Some(tokio::spawn(std::future::pending()));
+    a.pictured = true;
+    a.stop().await;
+    a.asked = "co je na té fotce".into();
+    a.remember("Kytka.".into(), false);
+    assert!(!a.history.last().unwrap().pictured);
+}

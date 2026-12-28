@@ -1186,6 +1186,8 @@ impl Assistant {
     async fn cancel_turn(&mut self) {
         self.waiting = None;
         self.chore = None;
+        // Obrázek zastavené odpovědi nepatří k té další.
+        self.pictured = false;
         self.answers = nothing();
         self.feed.keep_draft();
         if let Some(turn) = self.turn.take() {

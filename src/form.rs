@@ -191,7 +191,21 @@ fn is_secret_value(text: &str) -> bool {
                 })
             })
     });
-    numbered || told
+    // „1234 je můj PIN“: údaj vyslovený před svým názvem.
+    let before_name = (2..words.len()).any(|at| {
+        let name: Vec<&str> = (at..words.len())
+            .skip_while(|i| ["muj", "moje", "my"].map(plain).contains(&plain(words[*i])))
+            .take(2)
+            .map(|i| match is_door_key(&words, i) {
+                true => "",
+                false => words[i],
+            })
+            .collect();
+        words[at - 2].chars().any(|c| c.is_ascii_digit())
+            && ["je", "zni", "is"].contains(&plain(words[at - 1]).as_str())
+            && is_secret_name(&name.join(" "))
+    });
+    numbered || told || before_name
 }
 
 /// Čas ze slov a slova, která k němu nepatří.
@@ -739,6 +753,9 @@ mod tests {
             "PIN=1234",
             "PIN-1234",
             "Heslo k wifi, je Pes123",
+            "1234 je můj PIN",
+            "Pes123 je moje heslo",
+            "4321 je číslo karty",
         ] {
             for said in [value.to_string(), format!("poznámka {value}.")] {
                 assert_eq!(f.hear(&said, now()), Heard::Secret, "{said}");
@@ -759,7 +776,11 @@ mod tests {
     fn door_key_is_not_a_secret() {
         let fields = || vec![field("Název", Kind::Text), field("Místo", Kind::Text)];
         let mut f = Form::new("x", fields()).unwrap();
-        for said in ["název předat klíč v 10", "místo klíč je pod rohožkou"] {
+        for said in [
+            "název předat klíč v 10",
+            "místo klíč je pod rohožkou",
+            "místo v 8 je klíč pod rohožkou",
+        ] {
             assert!(matches!(f.hear(said, now()), Heard::Filled(_)), "{said}");
         }
         f.set("název", "Vyzvednout klíč od bytu v 8", now())

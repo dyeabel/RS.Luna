@@ -278,7 +278,6 @@ impl Watches {
         std::mem::take(&mut self.done.lock().unwrap())
     }
 
-    #[cfg(test)]
     pub fn names(&self) -> Vec<String> {
         self.named().into_iter().map(|(key, _)| key).collect()
     }

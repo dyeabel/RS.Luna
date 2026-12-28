@@ -106,27 +106,32 @@ pub(super) async fn next_event(errand: &mut Option<Errand>) -> Option<Event> {
 #[derive(Serialize, Deserialize)]
 struct Saved {
     veta: String,
-    kroky: Vec<(String, Stav)>,
+    kroky: Vec<(String, SavedState)>,
     cas: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
-enum Stav {
-    Ceka,
-    Bezi,
-    Hotovo,
-    Neovereno,
-    Nepovedlo,
+enum SavedState {
+    #[serde(rename = "Ceka")]
+    Waiting,
+    #[serde(rename = "Bezi")]
+    Running,
+    #[serde(rename = "Hotovo")]
+    Done,
+    #[serde(rename = "Neovereno")]
+    Unverified,
+    #[serde(rename = "Nepovedlo")]
+    Failed,
 }
 
-fn saved_state(state: &StepState) -> Stav {
+fn saved_state(state: &StepState) -> SavedState {
     match state {
-        StepState::Waiting => Stav::Ceka,
-        StepState::Running => Stav::Bezi,
-        StepState::Done => Stav::Hotovo,
-        StepState::Unverified => Stav::Neovereno,
+        StepState::Waiting => SavedState::Waiting,
+        StepState::Running => SavedState::Running,
+        StepState::Done => SavedState::Done,
+        StepState::Unverified => SavedState::Unverified,
         // Důvod může nést cizí text, do záznamu nepatří.
-        StepState::Failed(_) => Stav::Nepovedlo,
+        StepState::Failed(_) => SavedState::Failed,
     }
 }
 
@@ -400,7 +405,7 @@ impl Assistant {
         let Some(saved) = saved.into_iter().next() else {
             return;
         };
-        let part = |lead: &str, wanted: &[Stav]| {
+        let part = |lead: &str, wanted: &[SavedState]| {
             let steps = saved.kroky.iter().filter(|(_, s)| wanted.contains(s));
             let steps: Vec<&str> = steps
                 .map(|(what, _)| what.trim().trim_end_matches('.'))
@@ -413,9 +418,9 @@ impl Assistant {
         let told = format!(
             "Minule jsem nedokončila úkol {}.{}{}{}",
             saved.veta.trim().trim_end_matches('.'),
-            part("Hotové je", &[Stav::Hotovo]),
-            part("Neověřeno", &[Stav::Bezi, Stav::Neovereno]),
-            part("Zbývá", &[Stav::Ceka, Stav::Nepovedlo]),
+            part("Hotové je", &[SavedState::Done]),
+            part("Neověřeno", &[SavedState::Running, SavedState::Unverified]),
+            part("Zbývá", &[SavedState::Waiting, SavedState::Failed]),
         );
         self.tell_errand(None, &told);
     }

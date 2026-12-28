@@ -89,7 +89,8 @@ impl Tools {
             self.perform(action)
         };
         // Vrácení se nezapisuje, jinak by se dalším „vrať to“ jen provedlo znovu.
-        if result.is_ok() && *action != Action::Undo {
+        // Po odmítnutí v anonymním režimu se nic nezměnilo.
+        if result.as_ref().is_ok_and(|said| said != NOT_SAVED) && *action != Action::Undo {
             self.noticed(before);
         }
         // Cizímu volajícímu by na otázku neměl kdo odpovědět.

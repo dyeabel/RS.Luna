@@ -1081,6 +1081,15 @@ fn anonymous_mode_leaves_the_plan_alone() {
         assert_eq!(tools.run(&action).unwrap(), NOT_SAVED, "{action:?}");
     }
     assert_eq!(tools.tasks.count(), 1);
+
+    // Co se neuložilo, není hotový krok a není co vracet.
+    let note = tools.run_in_plan(1, &Action::Note("mléko".into())).unwrap();
+    let differs = Check::Differs("poznámka nepřibyla".into());
+    assert_eq!(note, (NOT_SAVED.into(), differs));
+    tools
+        .run_in_plan(1, &Action::SetCity("Brno".into()))
+        .unwrap();
+    assert_eq!(tools.undo.look(1, 0, |steps| steps.len()), 0);
 }
 
 #[test]

@@ -1,0 +1,710 @@
+//! Jádro krátkého formuláře: pole, vyplnění hlasem a tajné údaje, které do něj nepatří.
+
+use std::{
+    fmt,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
+};
+
+use anyhow::{Result, anyhow, bail, ensure};
+
+use crate::{
+    agenda::{self, Timing},
+    clock::{DAY, Now},
+    matcher::normalize,
+    router::Router,
+    screen::is_card_or_account,
+    terminal, when,
+};
+
+pub const SECRET: &str = "Hesla, čísla karet a klíče do formuláře nepatří. Zadejte je v mém \
+                          nastavení nebo přímo v té aplikaci.";
+const PROMPT: &str = include_str!("../model/formular.txt");
+const MOST_FIELDS: usize = 6;
+/// Po této době formulář neplatí.
+const LASTS: Duration = Duration::from_secs(600);
+const BAD_TIME: &str = "Tomu času nerozumím.";
+const BAD_NUMBER: &str = "Tomu číslu nerozumím.";
+const BAD_CHOICE: &str = "Takovou možnost tu nemám.";
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    Text,
+    Number,
+    When,
+    Choice(Vec<String>),
+    YesNo,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Text(String),
+    Number(f64),
+    When { at: i64, timed: bool },
+    Choice(usize),
+    Yes(bool),
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Field {
+    pub key: String,
+    pub name: String,
+    pub kind: Kind,
+    pub required: bool,
+    pub value: Option<Value>,
+}
+
+/// Bez hodnoty, ať se obsah polí nedostane do logu.
+impl fmt::Debug for Field {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Field")
+            .field("key", &self.key)
+            .field("kind", &self.kind)
+            .field("filled", &self.value.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Form {
+    pub id: u64,
+    pub title: String,
+    pub fields: Vec<Field>,
+    created: Instant,
+}
+
+/// Co formulář ve větě slyšel.
+#[derive(Debug, PartialEq)]
+pub enum Heard {
+    /// Názvy vyplněných polí.
+    Filled(Vec<String>),
+    Submit,
+    Close,
+    Secret,
+    Nothing,
+}
+
+fn plain(word: &str) -> String {
+    normalize(word).concat()
+}
+
+/// Ptá se název nebo klíč pole na heslo, číslo karty nebo klíč?
+pub fn is_secret_name(name: &str) -> bool {
+    // „accessToken“ a „APIKey“ se dělí i podle velikosti písmen.
+    let chars: Vec<char> = name.chars().collect();
+    let mut split = String::new();
+    for (i, c) in chars.iter().enumerate() {
+        let before = i.checked_sub(1).map(|i| chars[i]);
+        let after_is_small = chars.get(i + 1).is_some_and(|c| c.is_lowercase());
+        if c.is_uppercase()
+            && before.is_some_and(|b| b.is_lowercase() || b.is_uppercase() && after_is_small)
+        {
+            split.push(' ');
+        }
+        split.push(*c);
+    }
+    let words = normalize(&split);
+    // Vzory projdou stejnou úpravou jako název, z „key“ je „kei“.
+    let starts = |parts: &[&str]| {
+        words
+            .iter()
+            .any(|w| parts.iter().any(|p| w.starts_with(&plain(p))))
+    };
+    let whole = |parts: &[&str]| words.iter().any(|w| parts.iter().any(|p| *w == plain(p)));
+    starts(&[
+        "hesl",
+        "passw",
+        "passcode",
+        "token",
+        "secret",
+        "credential",
+        "cvc",
+        "cvv",
+        "ccv",
+        "otp",
+        "iban",
+    ]) || whole(&["pin", "csc", "klic", "key"])
+        || starts(&["kart", "card"])
+            && starts(&[
+                "cisl", "number", "plateb", "kredit", "debet", "credit", "platnost",
+            ])
+        || starts(&["kod", "code"])
+            && starts(&["sms", "bezpec", "overov", "pristup", "secur", "verif"])
+}
+
+/// Je v textu číslo karty nebo účtu, klíč, nebo vyslovené heslo?
+fn is_secret_value(text: &str) -> bool {
+    let text = text.trim();
+    if terminal::mask(text) != text.lines().collect::<Vec<_>>().join("\n") {
+        return true;
+    }
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
+        .collect();
+    // Číslo může stát uprostřed věty a s mezerami.
+    let numbered = (0..words.len())
+        .any(|from| (from..words.len()).any(|to| is_card_or_account(&words[from..=to].join(" "))));
+    // „Heslo je…“ a „PIN 1234“ ano, „reset hesla“ ne.
+    let told = |part: &str| {
+        let words: Vec<&str> = part.split_whitespace().collect();
+        (1..=words.len())
+            .find(|n| is_secret_name(&words[..*n].join(" ")))
+            .is_some_and(|n| {
+                words[n..].iter().any(|w| {
+                    w.chars().any(|c| c.is_ascii_digit())
+                        || *w == "="
+                        || ["je", "zni", "is"].contains(&plain(w).as_str())
+                })
+            })
+    };
+    numbered || text.split(", ").any(told)
+}
+
+/// Čas ze slov a slova, která k němu nepatří.
+fn moment(raw: &str, now: Now) -> Result<(Value, Vec<String>)> {
+    let (timing, rest) = agenda::timing(raw, now);
+    let slot = match timing {
+        Timing::At(slot) if slot.repeat.is_none() => slot,
+        Timing::Past => bail!("Ten čas už minul."),
+        _ => bail!(BAD_TIME),
+    };
+    let at = slot.start();
+    let timed = slot.clock.is_some();
+    let past = match timed {
+        true => at <= now.stamp(),
+        false => slot.day < now.stamp().div_euclid(DAY),
+    };
+    ensure!(!past, "Ten čas už minul.");
+    Ok((Value::When { at, timed }, rest))
+}
+
+fn number(raw: &str) -> Option<f64> {
+    let written: String = raw.split_whitespace().collect();
+    if let Ok(n) = written.replace(',', ".").parse::<f64>() {
+        return n.is_finite().then_some(n);
+    }
+    let words = normalize(raw);
+    let negative = words.first().is_some_and(|w| w == "minus");
+    let words = &words[usize::from(negative)..];
+    let (n, used) = when::number(words)?;
+    let n = f64::from(n);
+    (used == words.len()).then_some(if negative { -n } else { n })
+}
+
+/// Možnost podle názvu nebo pořadí: „vysoká“, „druhá možnost“, „poslední“.
+fn choice(options: &[String], raw: &str) -> Option<usize> {
+    let said = normalize(raw);
+    if let Some(at) = options.iter().position(|o| normalize(o) == said) {
+        return Some(at);
+    }
+    let mut left = said
+        .iter()
+        .filter(|w| !["moznost", "volba", "ta", "tu", "to"].contains(&w.as_str()));
+    let (word, None) = (left.next()?, left.next()) else {
+        return None;
+    };
+    let at = match word.as_str() {
+        "posledni" => options.len().checked_sub(1)?,
+        "prvni" => 0,
+        "druha" | "druhou" | "druhi" => 1,
+        "treti" => 2,
+        "ctvrta" | "ctvrtou" | "ctvrti" => 3,
+        "pata" | "patou" | "pati" => 4,
+        "sesta" | "sestou" | "sesti" => 5,
+        digit => digit.parse::<usize>().ok()?.checked_sub(1)?,
+    };
+    (at < options.len()).then_some(at)
+}
+
+fn read(kind: &Kind, raw: &str, now: Now) -> Result<Value> {
+    Ok(match kind {
+        Kind::Text => Value::Text(raw.into()),
+        Kind::Number => Value::Number(number(raw).ok_or_else(|| anyhow!(BAD_NUMBER))?),
+        Kind::When => {
+            let (value, rest) = moment(raw, now)?;
+            ensure!(rest.is_empty(), BAD_TIME);
+            value
+        }
+        Kind::Choice(options) => {
+            Value::Choice(choice(options, raw).ok_or_else(|| anyhow!(BAD_CHOICE))?)
+        }
+        Kind::YesNo => match plain(raw).as_str() {
+            "ano" | "jo" | "jasne" | "ies" => Value::Yes(true),
+            "ne" | "no" => Value::Yes(false),
+            _ => bail!("Odpovězte prosím ano, nebo ne."),
+        },
+    })
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+impl Form {
+    pub fn new(title: &str, fields: Vec<Field>) -> Result<Form> {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        ensure!(
+            (1..=MOST_FIELDS).contains(&fields.len()),
+            "Formulář má mít jedno až šest polí."
+        );
+        for field in &fields {
+            let filled = matches!(&field.value, Some(Value::Text(t)) if is_secret_value(t));
+            ensure!(
+                !is_secret_name(&field.name) && !is_secret_name(&field.key) && !filled,
+                SECRET
+            );
+        }
+        Ok(Form {
+            id: LAST.fetch_add(1, Ordering::Relaxed) + 1,
+            title: title.into(),
+            fields,
+            created: Instant::now(),
+        })
+    }
+
+    /// Zapíše hodnotu, jak ji uživatel napsal. Prázdná pole vymaže.
+    pub fn set(&mut self, key: &str, raw: &str, now: Now) -> Result<()> {
+        let field = self
+            .fields
+            .iter_mut()
+            .find(|f| f.key == key)
+            .ok_or_else(|| anyhow!("Takové pole tu není."))?;
+        let raw = raw.trim();
+        ensure!(!is_secret_value(raw), SECRET);
+        field.value = match raw {
+            "" => None,
+            raw => Some(read(&field.kind, raw, now)?),
+        };
+        Ok(())
+    }
+
+    /// Hodnota pole k zobrazení; [`Self::set`] ji přečte zpátky.
+    pub fn shown(&self, key: &str) -> String {
+        let Some(field) = self.fields.iter().find(|f| f.key == key) else {
+            return String::new();
+        };
+        match (&field.value, &field.kind) {
+            (Some(Value::Text(text)), _) => text.clone(),
+            (Some(Value::Number(n)), _) => n.to_string().replace('.', ","),
+            (Some(Value::When { at, timed }), _) => {
+                let t = Now::from_stamp(*at);
+                let day = format!("{}. {}. {}", t.day, t.month, t.year);
+                // Bez „ráno“ by tři hodiny byly odpoledne.
+                let early = if (1..7).contains(&t.hour) {
+                    " ráno"
+                } else {
+                    ""
+                };
+                match timed {
+                    true => format!("{day} v {}{early}", t.time()),
+                    false => day,
+                }
+            }
+            (Some(Value::Choice(at)), Kind::Choice(options)) => {
+                options.get(*at).cloned().unwrap_or_default()
+            }
+            (Some(Value::Yes(yes)), _) => if *yes { "ano" } else { "ne" }.into(),
+            _ => String::new(),
+        }
+    }
+
+    /// Názvy povinných polí, která ještě nemají hodnotu.
+    pub fn missing(&self) -> Vec<&str> {
+        self.fields
+            .iter()
+            .filter(|f| f.required && f.value.is_none())
+            .map(|f| f.name.as_str())
+            .collect()
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.created.elapsed() >= LASTS
+    }
+
+    /// Pole, jehož název stojí na začátku slov, a kolik slov zabral.
+    fn named(&self, words: &[&str]) -> Option<(usize, usize)> {
+        let said: Vec<String> = words.iter().map(|w| plain(w)).collect();
+        self.fields
+            .iter()
+            .enumerate()
+            .filter_map(|(i, field)| {
+                let name: Vec<String> = field.name.split_whitespace().map(plain).collect();
+                said.starts_with(&name).then_some((i, name.len()))
+            })
+            .max_by_key(|(_, length)| *length)
+    }
+
+    /// Úseky věty. Dělí je čárka a „a“ před dalším názvem pole.
+    fn parts<'a>(&self, text: &'a str) -> Vec<Vec<&'a str>> {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let mut parts = vec![Vec::new()];
+        for (i, word) in words.iter().enumerate() {
+            if plain(word) == "a" && self.named(&words[i + 1..]).is_some() {
+                parts.push(Vec::new());
+                continue;
+            }
+            parts.last_mut().unwrap().push(*word);
+            if word.ends_with([',', ';']) {
+                parts.push(Vec::new());
+            }
+        }
+        parts
+    }
+
+    /// Vyplní pole z jednoho úseku a vrátí, které.
+    fn fill(&mut self, mut words: &[&str], now: Now) -> Option<usize> {
+        let filler = |w: &str| ["a", "luno", "prosim", ""].contains(&plain(w).as_str());
+        while words.first().is_some_and(|w| filler(w)) {
+            words = &words[1..];
+        }
+        while words
+            .last()
+            .is_some_and(|w| ["luno", "prosim"].contains(&plain(w).as_str()))
+        {
+            words = &words[..words.len() - 1];
+        }
+        let (at, value) = match self.named(words) {
+            Some((at, length)) => {
+                let mut said = &words[length..];
+                while said
+                    .first()
+                    .is_some_and(|w| ["je", "bude", "jsou", ""].contains(&plain(w).as_str()))
+                {
+                    said = &said[1..];
+                }
+                let said = said.join(" ");
+                let kind = &self.fields[at].kind;
+                // Datum „24. 12.“ tečku na konci potřebuje.
+                let ends: &[char] = match kind {
+                    Kind::When => &[',', ';', '!', '?'],
+                    _ => &[',', ';', '!', '?', '.'],
+                };
+                let said = said.trim_end_matches(ends);
+                if said.is_empty() {
+                    return None;
+                }
+                let said = match kind {
+                    Kind::Text => capitalized(said),
+                    _ => said.into(),
+                };
+                (at, read(kind, &said, now).ok()?)
+            }
+            None => self.unnamed(&words.join(" "), now)?,
+        };
+        self.fields[at].value = Some(value);
+        Some(at)
+    }
+
+    /// Bez názvu pole: celý úsek je jedna z možností, nebo je v něm čas.
+    fn unnamed(&self, said: &str, now: Now) -> Option<(usize, Value)> {
+        let mut choices = self.fields.iter().enumerate().filter_map(|(i, f)| {
+            let Kind::Choice(options) = &f.kind else {
+                return None;
+            };
+            Some((i, Value::Choice(choice(options, said)?)))
+        });
+        // Dvě pole se stejnou možností: nevím které.
+        if let Some(only) = choices.next() {
+            return choices.next().is_none().then_some(only);
+        }
+        let mut times = self
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.kind == Kind::When && f.value.is_none());
+        let (at, None) = (times.next()?.0, times.next()) else {
+            return None;
+        };
+        Some((at, moment(said, now).ok()?.0))
+    }
+
+    /// Co věta s formulářem dělá podle pevných pravidel.
+    pub fn hear(&mut self, text: &str, now: Now) -> Heard {
+        if is_secret_value(text) {
+            return Heard::Secret;
+        }
+        let mut words = normalize(text);
+        words.retain(|w| w != "luno" && w != "prosim");
+        match words.join(" ").as_str() {
+            "hotovo" | "odesli" | "odesli to" | "odesli formular" | "odeslat" | "potvrd"
+            | "potvrd to" => return Heard::Submit,
+            "zrus" | "zrus to" | "zrus formular" | "zavri" | "zavri to" | "zavri formular" => {
+                return Heard::Close;
+            }
+            _ => {}
+        }
+        let mut filled: Vec<String> = Vec::new();
+        for part in self.parts(text) {
+            if let Some(at) = self.fill(&part, now) {
+                let name = &self.fields[at].name;
+                if !filled.contains(name) {
+                    filled.push(name.clone());
+                }
+            }
+        }
+        match filled.is_empty() {
+            true => Heard::Nothing,
+            false => Heard::Filled(filled),
+        }
+    }
+
+    /// Jako [`Self::hear`], a když pravidla nic nenajdou, zeptá se místního modelu.
+    pub async fn hear_with(&mut self, router: &Router, text: &str, now: Now) -> Heard {
+        let heard = self.hear(text, now);
+        if heard != Heard::Nothing || !router.is_enabled() {
+            return heard;
+        }
+        let mut said = String::from("Pole:\n");
+        for field in &self.fields {
+            let kind = match &field.kind {
+                Kind::Text => "text".into(),
+                Kind::Number => "číslo".into(),
+                Kind::When => "datum a čas".into(),
+                Kind::Choice(options) => format!("jedna z: {}", options.join(", ")),
+                Kind::YesNo => "ano nebo ne".into(),
+            };
+            said += &format!("{}: {} ({kind})\n", field.key, field.name);
+        }
+        said += &format!("Věta: {text}\n->");
+        let answer = match router.pick(PROMPT, &said).await {
+            Ok(Some(answer)) => answer,
+            Ok(None) => return Heard::Nothing,
+            Err(_) => {
+                // Chyba může citovat obsah polí.
+                crate::problem!("formulář: místní model neodpověděl");
+                return Heard::Nothing;
+            }
+        };
+        let sentence = normalize(text);
+        let mut filled = Vec::new();
+        for (key, value) in answer.lines().filter_map(|l| l.split_once(':')) {
+            let (key, value) = (key.trim(), value.trim());
+            let needle = normalize(value);
+            // Model nesmí nic přidat od sebe.
+            if needle.is_empty() || !sentence.windows(needle.len()).any(|w| w == needle) {
+                continue;
+            }
+            let Some(field) = self.fields.iter().find(|f| f.key == key) else {
+                continue;
+            };
+            let name = field.name.clone();
+            let value = match field.kind {
+                Kind::Text => capitalized(value),
+                _ => value.into(),
+            };
+            if self.set(key, &value, now).is_ok() && !filled.contains(&name) {
+                filled.push(name);
+            }
+        }
+        match filled.is_empty() {
+            true => Heard::Nothing,
+            false => Heard::Filled(filled),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{router::Router, router::tests::fake_model_with, settings::Store};
+
+    fn now() -> Now {
+        crate::when::tests::now()
+    }
+
+    fn field(name: &str, kind: Kind) -> Field {
+        Field {
+            key: name.to_lowercase(),
+            name: name.into(),
+            kind,
+            required: true,
+            value: None,
+        }
+    }
+
+    fn form() -> Form {
+        let choice = Kind::Choice(vec!["Nízká".into(), "Vysoká".into()]);
+        Form::new(
+            "Schůzka",
+            vec![
+                field("Název", Kind::Text),
+                field("Kdy", Kind::When),
+                field("Místo", Kind::Text),
+                field("Důležité", Kind::YesNo),
+                field("Priorita", choice),
+                field("Počet", Kind::Number),
+            ],
+        )
+        .unwrap()
+    }
+
+    fn filled(names: &[&str]) -> Heard {
+        Heard::Filled(names.iter().map(|n| n.to_string()).collect())
+    }
+
+    #[test]
+    fn voice_fills_several_fields() {
+        let mut f = form();
+        let heard = f.hear("název porada, v pátek v deset", now());
+        assert_eq!(heard, filled(&["Název", "Kdy"]));
+        assert_eq!(f.shown("název"), "Porada");
+        assert_eq!(f.shown("kdy"), "25. 12. 2026 v 10:00");
+        assert_eq!(f.hear("Místo je zasedačka.", now()), filled(&["Místo"]));
+        assert_eq!(f.shown("místo"), "Zasedačka");
+        assert_eq!(f.missing(), ["Důležité", "Priorita", "Počet"]);
+        assert_eq!(f.hear("důležité ano", now()), filled(&["Důležité"]));
+        assert_eq!(f.fields[3].value, Some(Value::Yes(true)));
+        assert_eq!(f.hear("druhá možnost", now()), filled(&["Priorita"]));
+        assert_eq!(f.fields[4].value, Some(Value::Choice(1)));
+        assert_eq!(f.hear("nízká", now()), filled(&["Priorita"]));
+        assert_eq!(f.fields[4].value, Some(Value::Choice(0)));
+        let heard = f.hear("počet dvacet pět a priorita vysoká", now());
+        assert_eq!(heard, filled(&["Počet", "Priorita"]));
+        assert_eq!(f.fields[5].value, Some(Value::Number(25.0)));
+        assert!(f.missing().is_empty());
+        // „a“ uvnitř hodnoty nedělí, slova bez názvu se nikam nepíšou.
+        assert_eq!(f.hear("místo Dům a zahrada", now()), filled(&["Místo"]));
+        assert_eq!(f.shown("místo"), "Dům a zahrada");
+        assert_eq!(f.hear("to je ale počasí", now()), Heard::Nothing);
+    }
+
+    #[test]
+    fn shown_time_can_be_set_again() {
+        let mut f = form();
+        for said in ["zítra ve tři ráno", "zítra", "zítra v 15:30"] {
+            f.set("kdy", said, now()).unwrap();
+            let value = f.fields[1].value.clone();
+            f.set("kdy", &f.shown("kdy"), now()).unwrap();
+            assert_eq!(f.fields[1].value, value, "{said}");
+        }
+    }
+
+    #[test]
+    fn submit_and_close_are_words() {
+        let mut f = form();
+        for said in ["hotovo", "Odešli to.", "Luno, hotovo"] {
+            assert_eq!(f.hear(said, now()), Heard::Submit, "{said}");
+        }
+        for said in ["zruš to", "zavři formulář"] {
+            assert_eq!(f.hear(said, now()), Heard::Close, "{said}");
+        }
+        assert_eq!(f.hear("název hotovo", now()), filled(&["Název"]));
+        assert_eq!(f.shown("název"), "Hotovo");
+    }
+
+    #[test]
+    fn secrets_are_refused() {
+        for name in [
+            "Heslo",
+            "PIN",
+            "Číslo karty",
+            "API klíč",
+            "api_key",
+            "accessToken",
+            "APIKey",
+            "cardNumber",
+            "CVC",
+            "SMS kód",
+            "Bezpečnostní kód",
+        ] {
+            assert!(is_secret_name(name), "{name}");
+            let error = Form::new("x", vec![field(name, Kind::Text)]).unwrap_err();
+            assert_eq!(error.to_string(), SECRET, "{name}");
+            // Klíč pole prozradí totéž co název.
+            let mut hidden = field("Údaj", Kind::Text);
+            hidden.key = name.into();
+            assert!(Form::new("x", vec![hidden]).is_err(), "{name}");
+        }
+        let fields = vec![field("Poznámka", Kind::Text), field("Telefon", Kind::Text)];
+        let mut f = Form::new("x", fields).unwrap();
+        for value in [
+            "4111 1111 1111 1111",
+            "sk-abcdefghijklmnopqrstuvwx",
+            "heslo je Pes123",
+            "PIN 1234",
+        ] {
+            for said in [value.to_string(), format!("poznámka {value}.")] {
+                assert_eq!(f.hear(&said, now()), Heard::Secret, "{said}");
+            }
+            let error = f.set("poznámka", value, now()).unwrap_err();
+            assert_eq!(error.to_string(), SECRET);
+            assert_eq!(f.fields[0].value, None);
+            let mut prefilled = field("Poznámka", Kind::Text);
+            prefilled.value = Some(Value::Text(value.into()));
+            assert!(Form::new("x", vec![prefilled]).is_err(), "{value}");
+        }
+        assert_eq!(f.hear("telefon 777 123 456", now()), filled(&["Telefon"]));
+        assert_eq!(f.shown("telefon"), "777 123 456");
+        assert!(!format!("{f:?}").contains("777"));
+    }
+
+    #[test]
+    fn ordinary_names_are_accepted() {
+        for name in [
+            "Adresa účetní",
+            "Kód projektu",
+            "Slevový kód",
+            "Klíčové slovo",
+            "Účet",
+            "Pinta",
+        ] {
+            assert!(
+                Form::new("x", vec![field(name, Kind::Text)]).is_ok(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn form_has_limits() {
+        assert!(Form::new("x", vec![]).is_err());
+        let many = |n: usize| (0..n).map(|_| field("Název", Kind::Text)).collect();
+        assert!(Form::new("x", many(6)).is_ok());
+        assert!(Form::new("x", many(7)).is_err());
+
+        let mut f = form();
+        assert!(!f.is_over());
+        f.created = f.created.checked_sub(LASTS).unwrap();
+        assert!(f.is_over());
+
+        f.set("počet", "2,5", now()).unwrap();
+        f.set("kdy", "zítra v deset", now()).unwrap();
+        for (key, raw, error) in [
+            ("počet", "hodně", "Tomu číslu nerozumím."),
+            ("počet", "inf", "Tomu číslu nerozumím."),
+            ("kdy", "1. 1. 2020", "Ten čas už minul."),
+            ("kdy", "někdy", "Tomu času nerozumím."),
+            ("důležité", "možná", "Odpovězte prosím ano, nebo ne."),
+            ("priorita", "třetí", "Takovou možnost tu nemám."),
+            ("chybí", "x", "Takové pole tu není."),
+        ] {
+            let said = f.set(key, raw, now()).unwrap_err().to_string();
+            assert_eq!(said, error, "{key} {raw}");
+        }
+        assert_eq!(f.shown("počet"), "2,5");
+        assert_eq!(f.shown("kdy"), "24. 12. 2026 v 10:00");
+        f.set("počet", " ", now()).unwrap();
+        assert_eq!(f.fields[5].value, None);
+    }
+
+    #[tokio::test]
+    async fn model_helps_only_with_what_was_said() {
+        let answers = vec!["místo: zasedačka\nnázev: Porada\npočet: 7\nnic: zasedačka"];
+        let router = Router::connected(Store::in_memory(), fake_model_with(answers));
+        let mut f = form();
+        // Pravidla stačí, model se neptá.
+        let heard = f.hear_with(&router, "důležité ne", now()).await;
+        assert_eq!(heard, filled(&["Důležité"]));
+        let heard = f
+            .hear_with(&router, "sejdeme se jako vždy, zasedačka", now())
+            .await;
+        assert_eq!(heard, filled(&["Místo"]));
+        assert_eq!(f.shown("místo"), "Zasedačka");
+        assert_eq!(f.shown("název"), "");
+        assert_eq!(f.shown("počet"), "");
+    }
+}

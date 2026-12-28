@@ -44,6 +44,7 @@ pub mod feed;
 #[cfg(windows)]
 pub mod files;
 pub mod focus;
+pub mod form;
 pub mod games;
 pub mod guard;
 #[cfg(windows)]

@@ -79,18 +79,18 @@ fn all_windows() -> Vec<Window> {
     unsafe extern "system" fn add(handle: HWND, list: LPARAM) -> i32 {
         // SAFETY: `list` je ukazatel na vektor z volání níže, které na konec výčtu čeká.
         unsafe {
-            if IsWindowVisible(handle) != 0 {
+            let mut pid = 0;
+            GetWindowThreadProcessId(handle, &mut pid);
+            // Vlastní okna se vynechají dřív, než se čte název: ten Windows berou zprávou oknu
+            // a vlákno Luny může zrovna čekat na volajícího.
+            if IsWindowVisible(handle) != 0 && pid != std::process::id() {
                 let mut text = [0u16; 512];
                 let length = GetWindowTextW(handle, text.as_mut_ptr(), text.len() as i32);
-                let mut pid = 0;
-                GetWindowThreadProcessId(handle, &mut pid);
-                if pid != std::process::id() {
-                    (*(list as *mut Vec<Window>)).push(Window {
-                        handle,
-                        pid,
-                        title: String::from_utf16_lossy(&text[..length.max(0) as usize]),
-                    });
-                }
+                (*(list as *mut Vec<Window>)).push(Window {
+                    handle,
+                    pid,
+                    title: String::from_utf16_lossy(&text[..length.max(0) as usize]),
+                });
             }
         }
         1
@@ -692,6 +692,51 @@ mod tests {
         }
         assert!(!is_titled("Discord", "Discord - Google Chrome"));
         assert!(!is_titled("Discord", "Discord – návod.txt"));
+    }
+
+    /// Text vlastního okna si Windows berou zprávou jeho vláknu. Když to zrovna na něco čeká,
+    /// výčet oken nesmí zamrznout s ním.
+    #[test]
+    fn busy_own_window_does_not_block_the_list() {
+        use std::{ptr, sync::mpsc};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_POPUP, WS_VISIBLE,
+        };
+
+        let (created, ready) = mpsc::channel();
+        let (end, ended) = mpsc::channel::<()>();
+        let owner = thread::spawn(move || {
+            let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+            // SAFETY: názvy končí nulou a okno ruší vlákno, které ho vytvořilo.
+            let window = unsafe {
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                    class.as_ptr(),
+                    class.as_ptr(),
+                    WS_POPUP | WS_VISIBLE,
+                    -32000,
+                    -32000,
+                    1,
+                    1,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null(),
+                )
+            };
+            created.send(!window.is_null()).unwrap();
+            // Zprávy schválně nikdo nevybírá.
+            let _ = ended.recv();
+            // SAFETY: okno z tohohle vlákna.
+            unsafe { DestroyWindow(window) };
+        });
+        assert!(ready.recv().unwrap(), "okno se nevytvořilo");
+        let (listed, list) = mpsc::channel();
+        thread::spawn(move || listed.send(all_windows().len()));
+        let got = list.recv_timeout(Duration::from_secs(5));
+        end.send(()).unwrap();
+        owner.join().unwrap();
+        assert!(got.is_ok(), "výčet oken čeká na vlastní okno");
     }
 
     #[test]

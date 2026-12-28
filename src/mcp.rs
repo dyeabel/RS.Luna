@@ -288,7 +288,17 @@ impl Tool {
     /// Přijme Claude jeho schéma?
     pub fn fits(&self) -> bool {
         let refused = ["oneOf", "anyOf", "allOf"];
-        self.schema["type"] == "object" && refused.iter().all(|key| self.schema.get(key).is_none())
+        // Jiné jméno údaje Claude odmítne a s ním celou otázku.
+        let allowed = |key: &String| {
+            (1..=64).contains(&key.len())
+                && key
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+        };
+        let mut names = self.schema["properties"].as_object().into_iter().flatten();
+        self.schema["type"] == "object"
+            && refused.iter().all(|key| self.schema.get(key).is_none())
+            && names.all(|(key, _)| allowed(key))
     }
 
     /// Je to pořád ten nástroj, který si uživatel zapnul?
@@ -1561,11 +1571,17 @@ pub(crate) mod tests {
         let bare = read(json!({"properties": {}}));
         assert_eq!(bare.schema["type"], "object");
         assert!(bare.fits());
+        let longest = "a".repeat(64);
+        assert!(read(json!({"properties": {"a.B-c_9": {}, longest: {}}})).fits());
         for schema in [
             json!({"type": "object", "oneOf": []}),
             json!({"anyOf": []}),
             json!({"allOf": []}),
             json!({"type": "string"}),
+            json!({"properties": {"$filter": {}}}),
+            json!({"properties": {"název": {}}}),
+            json!({"properties": {"": {}}}),
+            json!({"properties": {"a".repeat(65): {}}}),
         ] {
             let tool = read(schema);
             assert!(!tool.fits());

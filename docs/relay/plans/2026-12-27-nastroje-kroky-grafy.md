@@ -93,7 +93,9 @@
 - Task 31 ← Task 17, Task 19 až 25 (společná pravidla), Task 26 (uses `rules_say`), Task 30 (pojistky)
 - Task 32 ← Task 28 (uses `doing::wanted`), Task 31 (uses `mixed::templates`, `english::number`)
 - Task 33 ← Task 27, Task 28, Task 29 (uses `doing::wanted`, `screens::wanted`), Task 31 (uses `mixed::templates`, `english::number`)
-- Task 34 ← Task 26, Task 31, Task 32, Task 33, Task 39 (uses `english_answers`), Task 45
+- Task 60 ← Task 31, Task 33, Task 45
+- Task 61 ← Task 60 (stejný `templates.rs`)
+- Task 34 ← Task 26, Task 31, Task 32, Task 33, Task 39 (uses `english_answers`), Task 45, Task 60, Task 61 (anglická pravidla povelů z návodu)
 - Task 35 ← Task 17 (uses `wording::{is, kind_of}`), Task 18, Task 30 (uses `mixed::english_verbs`), Task 31 (uses `templates::find`)
 - Task 36 ← Task 20, Task 23, Task 24, Task 28, Task 29, Task 35 (uses `reply`)
 - Task 37 ← Task 16 až 25 (jejich věty), Task 36
@@ -227,7 +229,7 @@
 108. Oprava F14 sada z prověrky a hlídání návodu → Task 26
 109. „Každá věta HIGH a MEDIUM z prověrky je zkouška, která před opravou padá“ → Task 16 až 24, úplnost hlídá Task 26
 110. Zkušební věty „Beze změny“ → Task 20 (`kinds_stay_what_they_were`)
-111. Oprava G1 každý povel z návodů i anglicky → Task 31, Task 32, Task 33, povely, které v prověrce chybí, Task 32 a Task 33, úplnost Task 34
+111. Oprava G1 každý povel z návodů i anglicky → Task 31, Task 32, Task 33, povely, které v prověrce chybí, Task 32 a Task 33, zbylá pravidla Task 60 a Task 61, úplnost Task 34
 112. Oprava G2 jedna pravidla pro obě řeči → Task 31 (převod na český povel), Task 33 (`mixed::either`)
 113. Oprava G3 obsah se nepřekládá → Task 31, Task 32
 114. Oprava G4 rozdělení druhů → Task 31
@@ -2923,9 +2925,118 @@ Tahle část běží po části 7. Zkušební data jsou stejná jako v části 5
 - [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde, `LEFT` je prázdný.
 - [ ] **Step 5: Commit** „Po anglickém povelu mluví Luna anglicky celá“
 
-### Task 34: Návod v obou řečech, měření a verze 0.2.1
+### Task 60: Zbylé anglické povely: úkoly, připomínky, kalendář a rutiny
 
 **Files:**
+- Modify: `src/mixed/templates.rs`
+- Modify: `src/mixed.rs`
+- Modify: `src/english.rs`
+- Modify: `src/reminders.rs`
+- Modify: `src/routines.rs`
+- Modify: `src/agenda.rs`
+- Modify: `src/tasks.rs`
+- Modify: `src/local/agenda.rs`
+- Modify: `src/local/planning.rs`
+- Modify: `src/mail/planning.rs`
+- Modify: `src/assistant/choice.rs`
+- Modify: `src/attached.rs`
+- Modify: `mereni/dvojice.tsv`
+- Test: `src/assistant/decide.rs`
+- Test: `src/mixed/templates.rs`
+
+**Interfaces:**
+- Consumes: `rules_say(text, tools) -> String`, `pairs_do_the_same`, `TEMPLATES`, `mixed::templates::find`, `english::{when, time, short_answer, choice}`
+- Produces: nové řádky v `mereni/dvojice.tsv`
+
+**Risk:** data
+**Layer:** anglictina
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/mixed/templates.rs:TEMPLATES` a `src/assistant/decide.rs:pairs_do_the_same` (úloha 31)
+**Map:**
+- `.relay/runs/2026-12-27-nastroje-kroky-grafy/logs/task-34-impl-3.log` – výpis neshod: česky TAB anglicky, pod tím výsledek obou vět
+- `.relay/runs/2026-12-27-nastroje-kroky-grafy/logs/task-34-impl-preklady.py` a `task-34-impl-koncept.patch` – první překlad všech povelů z návodu; jen ke čtení, `rules_say` doplněné o kreslení a diktát patří úloze 61, zkoušky návodu úloze 34
+- `.relay/runs/2026-12-27-nastroje-kroky-grafy/reviews/skeptic-part-6-91.md` a `skeptic-part-6-92.md` – dva otevřené nálezy z prověrky části 6
+**Reach:** všichni, kdo volají `to_czech`; sdílený text v telefonu (`src/assistant/attached.rs`)
+**Not doing:** překlad obsahu, návody (úloha 34), okna, pošta, kreslení, telefon a Claude (úloha 61)
+
+**Steps:**
+- řádek výpisu, kde pravidlo zná jen českou větu → anglický vzor → stejný výsledek v `pairs_do_the_same`
+
+- [ ] **Step 1: Write the failing test**
+  - `mereni/dvojice.tsv`: přidat řádek pro každý povel z výpisu, který česky vyřídí pravidlo a týká se úkolů, návyků, projektů, připomínek, rutin, hlídání, kalendáře nebo časovačů. Liší-li se výsledek jen obsahem („the dentist“ × „zubaře“), stačí sloupec obsahu. Nepřirozený překlad se smí přeformulovat, ne vynechat.
+  - Musí mezi nimi být: „add tasks buy bread and pay the rent“, „add habits exercise and meditate“, „create projects Dům and Auto“, „delete the tasks buy milk and water the plants“, „every day at eight take my pills“, „every Monday take out the trash“, „attach the invoice to the task účetní“, „what important tasks do I have for today“, „tasks for the project Web“, „recurring tasks with an attachment“, „cancel the eggs timer“, „what recurring reminders do I have“, „remind me when I get home to…“, „meeting on Monday from nine to eleven, put it in my calendar“, „add a dentist appointment to my calendar a week on Friday at eight“, „what meetings do I have for this week“, „postpone the meeting by an hour“, „add an event to my calendar“, „put it in my calendar“, „every Monday and Wednesday at nine open Teams“, „every day at seven pm mute the sound and open Spotify“, „notify me when installation complete appears in the window“, „when the download is done, shut down the computer“.
+  - `src/mixed/templates.rs` `days_stay_out_of_content`: „remind me a week on Friday at eight about the invoice“ → pátek za týden, text „the invoice“; „remind me every Monday and Wednesday at eight about exercise“ → oba dny, text „exercise“; „remind me about the invoice a week on Friday at eight“ stejně jako první.
+  - `src/assistant/decide.rs` `this_is_not_a_task_name`: „make a task from it“ a „make a task from that email“ nezaloží úkol „from it“, dají totéž co „udělej z toho úkol“ u e-mailu.
+  - `src/assistant/choice.rs` `short_english_answers_pick_too` navíc: „Cancel the dentist one.“ a „Cancel the one at nine.“ při čekajícím výběru připomínky vyberou, samotné „cancel“ zůstává odmítnutí.
+  - `src/attached.rs` `wishes_are_told_apart` navíc: „save a summary of this to my notes“, „add a short summary to the notes“, „copy a summary of it“, „copy an explanation of it“ → `Ask`.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib pairs_do_the_same` → vypíše nové řádky.
+- [ ] **Step 3: Implement**
+  - Přednost má vzor v `TEMPLATES`, který dá větu, již české pravidlo už zná. Jiný soubor jen tam, kde se pravidlo čte bez převodu.
+  - Platí všechno z úlohy 31: vzor pokrývá celou větu, obsah zůstane, jak zazněl, pojistky se ptají na původní větu, česká věta se nemění. Věta, u které si vzor není jistý dnem nebo obsahem, se neprovede potichu: dá `None` nebo otázku.
+  - Slovesa `cancel`, `delete`, `remove` se u výběru vynechají v `reminder_words`, ne v `short_answer`.
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde, dosavadní řádky dvojic beze změny.
+- [ ] **Step 5: Commit** „Zbylé povely k úkolům, připomínkám a kalendáři i anglicky“
+
+### Task 61: Zbylé anglické povely: okna, pohled, pošta, telefon, kreslení a Claude
+
+**Files:**
+- Modify: `src/mixed/templates.rs`
+- Modify: `src/mixed.rs`
+- Modify: `src/english.rs`
+- Modify: `src/guard.rs`
+- Modify: `src/hands.rs`
+- Modify: `src/screen.rs`
+- Modify: `src/sight.rs`
+- Modify: `src/doing.rs`
+- Modify: `src/assistant/screens.rs`
+- Modify: `src/drawing.rs`
+- Modify: `src/diagram.rs`
+- Modify: `src/library.rs`
+- Modify: `src/clipboard.rs`
+- Modify: `src/mail.rs`
+- Modify: `src/on_phone.rs`
+- Modify: `src/places.rs`
+- Modify: `src/claude_code.rs`
+- Modify: `src/handoffs.rs`
+- Modify: `src/local.rs`
+- Modify: `src/local/window.rs`
+- Modify: `mereni/dvojice.tsv`
+- Test: `src/assistant/decide.rs`
+
+**Interfaces:**
+- Consumes: `rules_say(text, tools) -> String`, `pairs_do_the_same`, `TEMPLATES`, řádky z úlohy 60
+- Produces: `rules_say` vidí i kreslení, diktování a opravy diktátu (podle `task-34-impl-koncept.patch`); nové řádky v `mereni/dvojice.tsv`
+
+**Risk:** data
+**Layer:** anglictina
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/assistant/decide.rs:rules_say` a `src/mixed/templates.rs:TEMPLATES`
+**Map:**
+- `.relay/runs/2026-12-27-nastroje-kroky-grafy/logs/task-34-impl-3.log` – výpis neshod: česky TAB anglicky, pod tím výsledek obou vět
+- `.relay/runs/2026-12-27-nastroje-kroky-grafy/logs/task-34-impl-koncept.patch` a `task-34-impl-preklady.py` – doplněné `rules_say` a první překlad; z patche se bere jen `rules_say`
+**Reach:** všichni, kdo volají `to_czech`; z uvedených souborů se mění jen ty, kde pravidlo čte větu bez převodu
+**Not doing:** povely z úlohy 60, návody a zkoušky návodu (úloha 34), pravidla pro věty, které ani česky pravidlo nevyřídí
+
+**Steps:**
+- řádek výpisu, kde pravidlo zná jen českou větu → anglický vzor → stejný výsledek v `pairs_do_the_same`
+
+- [ ] **Step 1: Write the failing test**
+  - `mereni/dvojice.tsv`: přidat řádek pro každý zbylý povel z výpisu, který česky vyřídí pravidlo. Liší-li se výsledek jen obsahem, stačí sloupec obsahu; řádek o obrazovce končí `\tpohled`. Nepřirozený překlad se smí přeformulovat, ne vynechat.
+  - Musí mezi nimi být: „why did you ask Claude?“, „did I get anything important?“, „what did Petr write to me?“, „put the meeting from Petr's email in my calendar“, „open Word, put it on the left and mute“, „open Chrome and put it on the left“, „what is the computer doing“, „what's running there“, „do not disturb“, „make it shorter“, „translate it“, „translate it and shorten it“, „fix the bug in the Luna project in Claude Code“, „run Claude Code on it“, „open it in Claude Desktop“, „write to Claude to…“, „which file has the warranty for the washing machine?“, „how far along are you?“, „generate a landscape wallpaper with mountains“ (na šířku), „are you getting better?“, „press F5“, „select all and copy it“, „right click“, „switch to the tab with the mail“, „how much is that chair on the page“, „mute the sound and show numbers“, „look in the browser at the Seznam page“, „what's in the photo dovolená“, „what's on my monitors“, „send me the second screen“, „send me the left monitor“, „search the web on my phone for a vánočka recipe“, „play Queen on my phone on Spotify“, „set an alarm on my phone for seven every weekday“.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib pairs_do_the_same` → vypíše nové řádky.
+- [ ] **Step 3: Implement**
+  - Přednost má vzor v `TEMPLATES`, který dá větu, již české pravidlo už zná. Jiný soubor jen tam, kde se pravidlo čte bez převodu.
+  - Platí všechno z úloh 31 až 33: vzor pokrývá celou větu, obsah zůstane, jak zazněl, pojistky se ptají na původní větu, česká věta se nemění. „it“ odkazuje jen tam, kam česká věta slovem „ho“ nebo „to“.
+  - Povel, který něco posílá, píše do cizího programu nebo spouští Claude Code, má anglicky stejnou otázku a stejné svolení jako česky; věta pro to je v `english_guards_miss_nothing`.
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde, dosavadní řádky dvojic beze změny.
+- [ ] **Step 5: Commit** „Zbylé povely k oknům, poště, telefonu a Claudovi i anglicky“
+
+### Task 34: Návod v obou řečech, měření a verze 0.2.1
+
+Koncept zkoušek a překladů z prvního pokusu je v `.relay/runs/2026-12-27-nastroje-kroky-grafy/logs/task-34-impl-koncept.patch` a `task-34-impl-preklady.py`, zpráva v `task-34-report.md`. Anglická pravidla pro povely z návodu doplnily úlohy 60 a 61, takže zadání platí beze změny: každý povel z návodu, který česky vyřídí pravidlo, dělá anglicky totéž. Zbude-li jednotlivý povel bez pravidla, doplnit ho tady ve vzoru v `src/mixed/templates.rs`.
+
+**Files:**
+- Modify: `src/mixed/templates.rs`
 - Modify: `docs/pouzivani.md`
 - Modify: `docs/obrazovka-a-terminal.md`
 - Modify: `docs/telefon.md`

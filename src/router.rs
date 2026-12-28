@@ -2914,15 +2914,18 @@ pub mod tests {
             router.step("zavři to", &[], "d").await;
             let _ = attached("e").answer(&router, "shrň to").await;
             let _ = attached("f").answer(&router, "translate it").await;
+            let _ = attached("g").answer(&router, "rewrite it").await;
         })
         .await;
         let asked = asked.lock().unwrap();
-        assert_eq!(asked.len(), 6);
+        assert_eq!(asked.len(), 7);
         for at in [0, 1, 2, 4] {
             assert!(asked[at].contains(crate::english::ORDER), "{}", asked[at]);
         }
         assert!(asked[3].contains("napiš anglicky"), "{}", asked[3]);
-        assert!(!asked[5].contains(crate::english::ORDER), "{}", asked[5]);
+        for at in [5, 6] {
+            assert!(!asked[at].contains(crate::english::ORDER), "{}", asked[at]);
+        }
     }
 
     /// Falešný model, který vrací odpovědi popořadě.

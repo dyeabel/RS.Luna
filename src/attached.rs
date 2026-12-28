@@ -182,7 +182,7 @@ impl Attached {
         {
             return Wish::Open(link.into());
         }
-        if has(&REWRITE) || has(&["shrn", "visvetl"]) {
+        if rewrites(&words) || has(&["shrn", "visvetl"]) {
             return Wish::Ask;
         }
         if has(&["schrank", "schranc", "zkopir"]) {
@@ -332,7 +332,7 @@ pub fn is_about_file(text: &str) -> bool {
     })
 }
 
-const REWRITE: [&str; 15] = [
+const REWRITE: [&str; 13] = [
     "preloz",
     "prelozi",
     "oprav",
@@ -342,21 +342,33 @@ const REWRITE: [&str; 15] = [
     "vilepsi",
     "zjednodus",
     "translat",
-    "correct",
-    "fix",
-    "rewrit",
+    // „rewrit“ po `normalize`, které z W dělá V.
+    "revrit",
     "shorten",
     "proofread",
     "simplif",
 ];
 
+/// Chce pokyn text přeložit, opravit nebo přepsat?
+fn rewrites(words: &[String]) -> bool {
+    // „fix“ a „correct“ jen celé a jako povel: „fixní poplatek“ ani „is the total correct“ nic
+    // nepřepisují. shortcut: povel se pozná podle slova před slovesem, „complete and correct“
+    // projde jako přepis; jiný rozbor až by to někomu vadilo.
+    let before = [
+        "please", "iou", "and", "then", "to", "just", "also", "me", "luna", "luno",
+    ];
+    words.iter().enumerate().any(|(at, w)| {
+        REWRITE.iter().any(|s| w.starts_with(s))
+            || ["fix", "correct"].contains(&w.as_str())
+                && (at == 0 || before.contains(&words[at - 1].as_str()))
+    })
+}
+
 /// Dlouhý text přečte po částech a z výtahů odpoví.
 // jen česky: zadání modelu
 async fn read(router: &Router, asked: &str, text: &str) -> Option<String> {
     let letters: Vec<char> = text.chars().collect();
-    let rewrite = normalize(asked)
-        .iter()
-        .any(|w| REWRITE.iter().any(|s| w.starts_with(s)));
+    let rewrite = rewrites(&normalize(asked));
     if rewrite && letters.len() > LONGEST_REWRITE {
         return None;
     }
@@ -674,6 +686,25 @@ mod tests {
         Attached {
             text: text.into(),
             ..Attached::default()
+        }
+    }
+
+    #[test]
+    fn a_fix_is_told_from_an_adjective() {
+        for (asked, wanted) in [
+            ("Fix the typos", true),
+            ("Correct this", true),
+            ("Can you fix it?", true),
+            ("Please correct it", true),
+            ("Check it and correct it", true),
+            ("Rewrite this more politely", true),
+            ("Oprav to", true),
+            ("Jaký je ve smlouvě fixní poplatek?", false),
+            ("What is the fixed fee?", false),
+            ("Is the total correct?", false),
+            ("Is this the correct address?", false),
+        ] {
+            assert_eq!(rewrites(&normalize(asked)), wanted, "{asked}");
         }
     }
 

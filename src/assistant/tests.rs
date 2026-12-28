@@ -7485,9 +7485,15 @@ async fn answer_to_the_errand_does_not_fill_the_form() {
     s.wait_for_shown("Na jakou adresu").await;
     s.say("v sedm");
     said(&s, "Hotovo: zapsat úkol.", 1).await;
-    let sent: Vec<String> = s.api.requests().iter().map(|r| r.json().to_string()).collect();
+    let sent: Vec<String> = s
+        .api
+        .requests()
+        .iter()
+        .map(|r| r.json().to_string())
+        .collect();
     assert!(
-        sent.iter().any(|r| r.contains("Uživatel odpověděl: v sedm")),
+        sent.iter()
+            .any(|r| r.contains("Uživatel odpověděl: v sedm")),
         "{sent:?}"
     );
     let (form, _) = s.feed.form().expect("formulář zůstal");

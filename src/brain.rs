@@ -2403,7 +2403,10 @@ mod tests {
             .await;
             let given = seen.last().unwrap();
             assert!(given.starts_with("plán "), "{seen:?}");
-            assert!(given.contains("plán 2; ") || given.contains("; 2; "), "{seen:?}");
+            assert!(
+                given.contains("plán 2; ") || given.contains("; 2; "),
+                "{seen:?}"
+            );
             assert!(!given.contains("Praha"), "{seen:?}");
             assert_eq!(given.contains("Brno"), said, "{seen:?}");
         }
@@ -2580,7 +2583,10 @@ mod tests {
                 "kam": {keyword: of},
                 "kdy": {"type": "string"}}});
             let told = missing_form("t", &schema, &json!({})).unwrap_err();
-            assert_eq!(told, "Chybí údaj kam, kdy, zeptej se na něj uživatele.", "{keyword}");
+            assert_eq!(
+                told, "Chybí údaj kam, kdy, zeptej se na něj uživatele.",
+                "{keyword}"
+            );
         }
     }
 

@@ -13,6 +13,7 @@ use crate::{
 const OPENED: &str = "Vyplňte mi to v okně, nebo mi to řekněte.";
 const UNDONE: &str = "Formulář jsem zavřela, nic jsem neudělala.";
 const DROPPED: &str = "Dobře, nechám to být.";
+const WAITS: &str = "Údaje mám. Řekněte „pokračuj“.";
 /// Po této době se formulář zavře.
 const LASTS: Duration = Duration::from_secs(600);
 /// Jak dlouho se čeká, až místní model větu přiřadí k polím.
@@ -310,9 +311,15 @@ impl Assistant {
                 };
                 self.perform(Local::Do(action)).await;
             }
-            Then::Claude { answer, .. } => {
+            Then::Claude { answer, errand } => {
                 self.form_answered();
-                self.hud.set(State::Done, "Pokračuji");
+                // Úkol mezitím mohl pozastavit jiný povel, dál ho pustí až „pokračuj“.
+                let waits = errand && !self.errand.as_ref().is_some_and(|e| e.is_running());
+                if waits {
+                    self.say(WAITS);
+                }
+                self.hud
+                    .set(State::Done, if waits { WAITS } else { "Pokračuji" });
                 let _ = answer.send(FormReply::Filled(open.form));
             }
         }

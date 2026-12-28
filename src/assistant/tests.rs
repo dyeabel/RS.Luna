@@ -7272,6 +7272,28 @@ async fn field_name_beats_question_and_command() {
     s.end().await;
 }
 
+/// Úkol, který mezitím stojí, po odeslání formuláře nehlásí, že pokračuje.
+#[tokio::test]
+async fn paused_errand_says_it_waits() {
+    let s = start("formular-pozastaveny");
+    let trace = std::env::temp_dir().join(format!("luna-tests-{}-stoji", std::process::id()));
+    crate::mcp::tests::switched_on_as(&s.tools.foreign, "zkouska", "formular", &trace);
+    plans(&s, &[("zarezervovat stůl", "cizi_zkouska_rezervuj"), MUTE]);
+    tool(&s, "cizi_zkouska_rezervuj", json!({}));
+    s.say("udělej úklid");
+    in_phase(&s, PlanPhase::Offered).await;
+    s.say("ano");
+    form_where(&s, |f| f.fields.len() == 3).await;
+    s.say("kolik je hodin");
+    s.wait_for_text("Je ").await;
+    in_phase(&s, PlanPhase::Paused).await;
+    s.say("místo Praha, počet 2, kdy zítra v deset");
+    form_where(&s, |f| f.missing().is_empty()).await;
+    s.say("hotovo");
+    s.wait_for_text("Údaje mám. Řekněte „pokračuj“.").await;
+    s.end().await;
+}
+
 /// Přechod do telefonu během odpovědi formulář zavře a Claude se doptá větou.
 #[tokio::test]
 async fn move_to_phone_closes_the_form() {

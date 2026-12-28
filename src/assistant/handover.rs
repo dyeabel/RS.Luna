@@ -93,48 +93,52 @@ impl Assistant {
             return false;
         };
         self.tools.next_sentence();
-        self.said_to_move(place).await;
+        self.said_to_move(place, reply::language(text)).await;
         true
     }
 
-    /// Uživatel si o přechod řekl, slovem nebo tlačítkem.
-    pub(super) async fn said_to_move(&mut self, place: Place) {
+    /// Uživatel si o přechod řekl, slovem nebo tlačítkem. `lang` je řeč vět o přechodu, řeč
+    /// rozhovoru se nemění, práce odložená stranou si nechá svou.
+    pub(super) async fn said_to_move(&mut self, place: Place, lang: Lang) {
         self.asked.clear();
         let from = self.phone.clone();
         match (place, from) {
-            (Place::Phone, Some(_)) => {
+            (Place::Phone, Some(_)) => reply::within(lang, || {
                 self.finish(&say!("V telefonu už jsme.", "We are already on the phone."));
-            }
-            (Place::Computer, None) => {
+            }),
+            (Place::Computer, None) => reply::within(lang, || {
                 self.finish(&say!(
                     "U počítače už jsme.",
                     "We are already at the computer."
                 ));
-            }
+            }),
             (Place::Phone, None) => {
                 let Some(line) = self.phones.nearest() else {
-                    return self.finish(&say!(
-                        "Žádný telefon zatím neznám. Řekněte „spáruj telefon“ a ukážu vám kód.",
-                        "I do not know any phone yet. Say “pair the phone” and I will show you the code."
-                    ));
+                    return reply::within(lang, || {
+                        self.finish(&say!(
+                            "Žádný telefon zatím neznám. Řekněte „spáruj telefon“ a ukážu vám kód.",
+                            "I do not know any phone yet. Say “pair the phone” and I will show you the code."
+                        ));
+                    });
                 };
                 // Bez otevřené aplikace není rozhovor vidět, v telefonu počká.
-                let told = if line.is_open() {
-                    say!("Pokračujeme v telefonu.", "We continue on the phone.")
-                } else {
-                    say!(
+                let told = reply::within(lang, || match line.is_open() {
+                    true => say!("Pokračujeme v telefonu.", "We continue on the phone."),
+                    false => say!(
                         "Rozhovor čeká v telefonu, stačí v něm otevřít Lunu.",
                         "The conversation is waiting on the phone, just open Luna there."
-                    )
-                };
-                self.hand_over(Some(line), Some(&told)).await;
+                    ),
+                });
+                self.hand_over(Some(line), Some(&told), lang).await;
             }
             (Place::Computer, Some(left)) => {
-                left.say(&say!(
-                    "Pokračujeme u počítače.",
-                    "We continue at the computer."
-                ));
-                self.hand_over(None, None).await;
+                reply::within(lang, || {
+                    left.say(&say!(
+                        "Pokračujeme u počítače.",
+                        "We continue at the computer."
+                    ));
+                });
+                self.hand_over(None, None, lang).await;
                 if let Some(show) = &self.show_window {
                     show();
                 }
@@ -143,8 +147,8 @@ impl Assistant {
     }
 
     /// Další slovo má jiné místo: ukáže tam rozhovor i to, co Luna zrovna dělá nebo říká.
-    /// `told` zazní u počítače, ze kterého uživatel odchází.
-    pub(super) async fn hand_over(&mut self, to: Option<Line>, told: Option<&str>) {
+    /// `told` zazní u počítače, ze kterého uživatel odchází, v řeči `lang`.
+    pub(super) async fn hand_over(&mut self, to: Option<Line>, told: Option<&str>, lang: Lang) {
         let left = self.phone.clone();
         if left == to {
             return;
@@ -177,7 +181,7 @@ impl Assistant {
             self.switch_to(to).await;
         }
         if let Some(told) = told {
-            self.speak_here(told);
+            reply::within(lang, || self.speak_here(told));
         }
         let live = match self.store.is_anonymous() {
             true => None,
@@ -192,14 +196,14 @@ impl Assistant {
         }
         match again {
             Some(question) => self.hear(&question).await,
-            None if lost => {
+            None if lost => reply::within(lang, || {
                 self.finish(&say!(
                     "Na co jsem se ptala, už neplatí. Řekněte mi to prosím znovu.",
                     "What I asked about no longer applies. Please tell me again."
                 ));
-            }
+            }),
             None if answering => {}
-            None => {
+            None => reply::within(lang, || {
                 let place = if self.phone.is_some() {
                     say!("v telefonu", "on the phone")
                 } else {
@@ -211,7 +215,7 @@ impl Assistant {
                     str::to_string,
                 );
                 self.hud.set(State::Done, shown.trim_end_matches('.'));
-            }
+            }),
         }
     }
 

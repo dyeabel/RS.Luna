@@ -495,7 +495,8 @@ impl Assistant {
                     }
                     Some(Input::ToPhone) => {
                         if self.phone.is_none() {
-                            self.said_to_move(handover::Place::Phone).await;
+                            let lang = reply::current();
+                            self.said_to_move(handover::Place::Phone, lang).await;
                         }
                     }
                     Some(Input::Resume(talk)) => {
@@ -903,17 +904,23 @@ impl Assistant {
                 line.heard(&text);
                 self.feed.push(Kind::Phone, &text);
                 let here = self.phone.as_ref() == Some(&line);
+                let lang = reply::language(&text);
                 match handover::wanted(&text) {
-                    Some(handover::Place::Phone) if !here => self.hand_over(Some(line), None).await,
-                    Some(place) if here => self.said_to_move(place).await,
-                    _ => line.say(&say!(
-                        "U počítače už jsme.",
-                        "We are already at the computer."
-                    )),
+                    Some(handover::Place::Phone) if !here => {
+                        self.hand_over(Some(line), None, lang).await;
+                    }
+                    Some(place) if here => self.said_to_move(place, lang).await,
+                    _ => reply::within(lang, || {
+                        line.say(&say!(
+                            "U počítače už jsme.",
+                            "We are already at the computer."
+                        ));
+                    }),
                 }
             }
             Order::ToComputer if self.phone.as_ref() == Some(&line) => {
-                self.said_to_move(handover::Place::Computer).await;
+                let lang = reply::current();
+                self.said_to_move(handover::Place::Computer, lang).await;
             }
             Order::ToComputer => {}
             Order::Text(text) => {
@@ -959,7 +966,7 @@ impl Assistant {
                     && !self.store.is_anonymous()
                     && history::live(&self.tools.db).is_ok_and(|l| l == Some(id)) =>
             {
-                self.hand_over(Some(line), None).await;
+                self.hand_over(Some(line), None, reply::current()).await;
             }
             Order::Resume(id) => match history::find(&self.tools.db, id) {
                 Ok(talk) => {

@@ -8382,3 +8382,34 @@ async fn english_words_resume_and_end_the_paused_task() {
     no_plan(&s).await;
     s.end().await;
 }
+
+/// Povel k přechodu se vysloví v řeči věty, která o přechod požádala, ne té předchozí.
+#[tokio::test]
+async fn move_command_is_answered_in_its_own_language() {
+    let s = start("prechod-anglicky");
+    let (line, _events) = fake_phone("a");
+    s.phones.add(&line);
+    s.say("Continue on my phone.");
+    assert_eq!(
+        voiced(&s, "We continue on the phone").await.1,
+        Some(Lang::En)
+    );
+    s.end().await;
+
+    let s = start("prechod-cesky-po-anglicku");
+    let (line, mut events) = fake_phone("a");
+    s.phones.add(&line);
+    s.say("what time is it");
+    voiced(&s, "It is ").await;
+    s.say("pokračuj v telefonu");
+    assert_eq!(voiced(&s, "Pokračujeme v telefonu").await.1, Some(Lang::Cs));
+    told(&mut events, "rozhovor").await;
+    s.phone(&line, Order::Text("what time is it".into()));
+    told(&mut events, "jarvis").await;
+    s.phone(&line, Order::Text("pokračuj na počítači".into()));
+    assert_eq!(
+        told(&mut events, "jarvis").await["text"],
+        "Pokračujeme u počítače."
+    );
+    s.end().await;
+}

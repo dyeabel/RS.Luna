@@ -670,12 +670,26 @@ fn file_name(said: String) -> Option<String> {
     const NOT_FILES: &[&str] = &[
         "file", "it", "this", "that", "tab", "tabs", "window", "windows",
     ];
+    // Anglicky stojí druh i za jménem: „the photos folder“.
+    const EITHER_END: &[&str] = &[
+        "folder",
+        "folders",
+        "directory",
+        "app",
+        "application",
+        "program",
+    ];
     let (first, rest) = said.split_once(' ').unwrap_or((&said, ""));
     let first = first.to_lowercase();
     if first == "file" && !rest.is_empty() {
         return Some(format!("soubor {rest}"));
     }
-    let other = NOT_FILES.contains(&first.as_str()) || KINDS.iter().any(|(k, _)| *k == first);
+    let last = said.rsplit(' ').next().unwrap_or_default().to_lowercase();
+    let other = NOT_FILES.contains(&first.as_str())
+        || [&first, &last]
+            .iter()
+            .any(|w| EITHER_END.contains(&w.as_str()))
+        || KINDS.iter().any(|(k, _)| *k == first);
     (!other).then_some(said)
 }
 
@@ -961,6 +975,15 @@ mod tests {
             "move this to the trash",
             "move that tab to the desktop",
             "rename the file to faktura",
+            "rename the folder účty to faktury",
+            "put the folder Stará in the bin",
+            "move the folder photos to documents",
+            "put the directory Stará in the bin",
+            "move the app Spotify to the desktop",
+            "move the application Spotify to the desktop",
+            "put the program Spotify in the bin",
+            "put the photos folder in the bin",
+            "move the Spotify app to the desktop",
         ] {
             let found = local::find(text, &tools);
             assert!(

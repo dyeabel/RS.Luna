@@ -1,0 +1,544 @@
+//! Úkol na víc kroků uvnitř rozhovoru: souhlas s plánem, pauza, stop, otázky a záznam pro
+//! případ, že ho Luna nedokončí. Kroky provádí [`Brain::run_plan`].
+
+use std::{collections::BTreeSet, sync::atomic::Ordering};
+
+use serde::{Deserialize, Serialize};
+
+use super::*;
+use crate::{
+    feed::{self, PlanPhase},
+    plan::{Gate, OFFER, Phase, Plan, State as StepState},
+};
+
+/// Pod tímhle jménem leží v databázi záznam o rozdělaném úkolu.
+pub(super) const SAVED: &str = "rozdelany_ukol";
+const PAUSED_SAID: &str = "Úkol jsem pozastavila. Řekněte „pokračuj“, nebo „ukonči úkol“.";
+const WAITS: &str = "Úkol čeká na vaši odpověď.";
+const DROPPED: &str = "Dobře, nechám to být.";
+const BUSY: &str = "Nejdřív dodělám rozdělaný úkol, nebo řekněte „ukonči úkol“.";
+const AT_PHONE: &str = "Tenhle úkol se potvrzuje v telefonu.";
+
+type Run = JoinHandle<(Plan, Option<String>, BTreeSet<String>)>;
+
+/// Nabídnutý nebo běžící úkol. Najednou je jen jeden.
+pub(super) struct Errand {
+    pub plan: Plan,
+    gate: Gate,
+    /// Prázdné, dokud plán čeká na souhlas.
+    run: Option<Run>,
+    events: mpsc::UnboundedReceiver<Event>,
+    pub work: Work,
+    /// Otevřená otázka na údaj.
+    ask: Option<oneshot::Sender<String>>,
+    /// Znění poslední otázky na svolení, kterou úkol položil.
+    consent: Option<String>,
+    /// Kam úkol patří: telefon, ze kterého přišel, nebo počítač.
+    pub phone: Option<Line>,
+    offered: tokio::time::Instant,
+    /// Zaznělo už, že úkol stojí?
+    told: bool,
+    note: String,
+    /// Ukončil ho uživatel, čeká se jen na doběhnutí.
+    ending: bool,
+    tools: Arc<Tools>,
+    feed: Feed,
+}
+
+impl Errand {
+    pub fn is_started(&self) -> bool {
+        self.run.is_some()
+    }
+
+    /// Běží, tedy není pozastavený, skončený ani jen nabídnutý.
+    pub fn is_running(&self) -> bool {
+        self.is_started() && self.gate.phase() == Phase::Run
+    }
+
+    /// Řádek v přehledu prací, dokud úkol trvá.
+    pub fn shown_work(&self) -> Option<&Work> {
+        (self.is_started() && !self.ending).then_some(&self.work)
+    }
+
+    fn publish(&self) {
+        let phase = match () {
+            () if !self.is_started() => PlanPhase::Offered,
+            () if self.gate.phase() == Phase::Run => PlanPhase::Running,
+            () => PlanPhase::Paused,
+        };
+        let steps = self.plan.steps.iter();
+        self.feed.set_plan((!self.ending).then(|| feed::Plan {
+            id: self.plan.id,
+            work: self.work.id,
+            steps: steps.map(|s| (s.what.clone(), s.state.clone())).collect(),
+            phase,
+            note: self.note.clone(),
+        }));
+    }
+}
+
+impl Drop for Errand {
+    fn drop(&mut self) {
+        self.gate.end();
+        if let Some(run) = &self.run {
+            run.abort();
+        }
+        self.tools.plan_open.store(false, Ordering::Relaxed);
+        self.feed.set_plan(None);
+    }
+}
+
+/// Další událost běžícího úkolu. `None`, když doběhl.
+pub(super) async fn next_event(errand: &mut Option<Errand>) -> Option<Event> {
+    match errand {
+        Some(errand) if errand.is_started() => errand.events.recv().await,
+        _ => std::future::pending().await,
+    }
+}
+
+/// Záznam o rozdělaném úkolu: co uživatel chtěl a jak daleko to je.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    veta: String,
+    kroky: Vec<(String, Stav)>,
+    cas: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
+enum Stav {
+    Ceka,
+    Bezi,
+    Hotovo,
+    Neovereno,
+    Nepovedlo,
+}
+
+fn saved_state(state: &StepState) -> Stav {
+    match state {
+        StepState::Waiting => Stav::Ceka,
+        StepState::Running => Stav::Bezi,
+        StepState::Done => Stav::Hotovo,
+        StepState::Unverified => Stav::Neovereno,
+        // Důvod může nést cizí text, do záznamu nepatří.
+        StepState::Failed(_) => Stav::Nepovedlo,
+    }
+}
+
+fn words(text: &str) -> Vec<String> {
+    let mut words = normalize(text);
+    words.retain(|w| !["luno", "luna", "prosim", "uz"].contains(&w.as_str()));
+    words
+}
+
+/// „Pokračuj“, i „pokračuj v úkolu“.
+pub(super) fn is_go(text: &str) -> bool {
+    let words = words(text);
+    let rest = ["v", "s", "ukol", "ukolu", "ukolem", "dal", "ted", "tak"];
+    words.split_first().is_some_and(|(first, others)| {
+        ["pokracuj", "pokracujte"].contains(&first.as_str())
+            && others.iter().all(|w| rest.contains(&w.as_str()))
+    })
+}
+
+/// „Stop“, „přestaň“, „ukonči úkol“. „Zastav hudbu“ sem nepatří.
+fn is_end(text: &str) -> bool {
+    const VERBS: &[&str] = &[
+        "stop",
+        "stopni",
+        "prestan",
+        "prestante",
+        "ukonci",
+        "ukoncete",
+        "zrus",
+        "zruste",
+        "zastav",
+        "zastavte",
+    ];
+    const REST: &[&str] = &[
+        "to", "s", "tim", "ten", "tenhle", "cely", "ukol", "ukolu", "praci",
+    ];
+    words(text).split_first().is_some_and(|(first, others)| {
+        VERBS.contains(&first.as_str()) && others.iter().all(|w| REST.contains(&w.as_str()))
+    })
+}
+
+impl Assistant {
+    /// Claude nabídl plán.
+    pub(super) fn offer_plan(&mut self, plan: Plan) {
+        self.turn = None;
+        self.chore = None;
+        if self.errand.as_ref().is_some_and(Errand::is_started) {
+            return self.say(BUSY);
+        }
+        // Starý musí zmizet dřív, jeho zahození by smazalo údaje nového.
+        self.errand = None;
+        self.tools.plan_open.store(true, Ordering::Relaxed);
+        let offer = plan.offer();
+        let work = Work::new(Chore::Plan, &format!("Úkol: {}", plan.asked));
+        let errand = Errand {
+            plan,
+            gate: Gate::default(),
+            run: None,
+            events: nothing(),
+            work,
+            ask: None,
+            consent: None,
+            phone: self.phone.clone(),
+            offered: tokio::time::Instant::now(),
+            told: false,
+            note: String::new(),
+            ending: false,
+            tools: Arc::clone(&self.tools),
+            feed: self.feed.clone(),
+        };
+        errand.publish();
+        self.errand = Some(errand);
+        if self.phone.is_none()
+            && let Some(show) = &self.show_window
+        {
+            show();
+        }
+        self.tell_errand(self.phone.clone(), &offer);
+    }
+
+    /// Nabídka, na kterou uživatel nestihl odpovědět, zmizí.
+    pub(super) fn expire_offer(&mut self) {
+        let old = |e: &Errand| !e.is_started() && e.offered.elapsed() >= OFFER;
+        if self.errand.as_ref().is_some_and(old) {
+            self.errand = None;
+        }
+    }
+
+    /// Nabídku nahradila jiná odpověď Clauda.
+    pub(super) fn drop_offer(&mut self) {
+        if self.errand.as_ref().is_some_and(|e| !e.is_started()) {
+            self.errand = None;
+        }
+    }
+
+    /// Řekne a ukáže tam, kam úkol patří.
+    fn tell_errand(&self, phone: Option<Line>, text: &str) {
+        println!("Luna: {text}");
+        self.tools.db.record("Luna", text);
+        self.feed.answer(text, false, false);
+        match &phone {
+            Some(phone) => phone.say(text),
+            None => self.speak_here(text),
+        }
+        if phone == self.phone {
+            self.hud.set(State::Done, text);
+        }
+    }
+
+    async fn start_errand(&mut self) {
+        let Some(brain) = self.claim_brain().await else {
+            return;
+        };
+        let task = brain.for_plan();
+        drop(brain);
+        let router = self.router.clone();
+        let Some(errand) = &mut self.errand else {
+            return;
+        };
+        let (events, received) = mpsc::unbounded_channel();
+        errand.events = received;
+        errand.work.since = Instant::now();
+        let (plan, gate) = (errand.plan.clone(), errand.gate.clone());
+        errand.run = Some(tokio::spawn(task.run_plan(plan, router, gate, events)));
+        errand.publish();
+        self.hud.set(State::Working, "Pouštím se do toho");
+    }
+
+    /// Otázka na svolení, kterou úkol položil a která pořád čeká, už neplatí.
+    fn drop_consent(&mut self) {
+        let asked = self.errand.as_ref().and_then(|e| e.consent.as_ref());
+        if asked == Some(&self.pending) && self.waiting.take().is_some() {
+            self.feed.settled();
+            self.hud.set(State::Idle, "");
+        }
+    }
+
+    /// Úkol stojí. Do telefonu to řekne, u počítače je to jen u plánu.
+    fn errand_paused(&mut self, note: &str) {
+        let Some(errand) = &mut self.errand else {
+            return;
+        };
+        errand.ask = None;
+        if !errand.told {
+            errand.told = true;
+            errand.note = note.into();
+            if let Some(phone) = &errand.phone {
+                phone.say(PAUSED_SAID);
+            }
+        }
+        errand.publish();
+    }
+
+    /// Jiný povel nebo jiné místo úkol pozastaví.
+    pub(super) fn pause_errand(&mut self) {
+        let Some(errand) = self.errand.as_ref().filter(|e| e.is_running()) else {
+            return;
+        };
+        errand.gate.pause();
+        self.drop_consent();
+        self.errand_paused(PAUSED_SAID);
+    }
+
+    fn go_errand(&mut self) {
+        let phone = self.phone.clone();
+        let Some(errand) = &mut self.errand else {
+            return;
+        };
+        if errand.ending || errand.gate.phase() != Phase::Paused {
+            return;
+        }
+        errand.phone = phone;
+        errand.told = false;
+        errand.note.clear();
+        errand.gate.go();
+        errand.publish();
+        self.hud.set(State::Working, "Pokračuji v úkolu");
+    }
+
+    /// Ukončí ho uživatel. Co je hotové, zazní, až běh skončí.
+    pub(super) fn end_errand(&mut self) {
+        if self.errand.as_ref().is_some_and(|e| !e.is_started()) {
+            self.errand = None;
+            return self.tell_errand(self.phone.clone(), DROPPED);
+        }
+        self.drop_consent();
+        let Some(errand) = &mut self.errand else {
+            return;
+        };
+        errand.ending = true;
+        errand.ask = None;
+        errand.gate.end();
+        errand.publish();
+        self.erase_saved();
+    }
+
+    /// Nový rozhovor nebo anonymní režim: úkol končí bez hlášení a nic po něm nezůstane.
+    pub(super) fn forget_errand(&mut self) {
+        self.drop_consent();
+        self.errand = None;
+        self.erase_saved();
+    }
+
+    fn erase_saved(&self) {
+        if let Err(e) = self.tools.db.erase(SAVED) {
+            crate::problem!("rozdělaný úkol: {e:#}");
+        }
+    }
+
+    fn save_errand(&self) {
+        let Some(errand) = self.errand.as_ref().filter(|e| !e.ending) else {
+            return;
+        };
+        if self.tools.db.is_anonymous() {
+            return;
+        }
+        let steps = errand.plan.steps.iter();
+        let saved = Saved {
+            veta: errand.plan.asked.clone(),
+            kroky: steps
+                .map(|s| (s.what.clone(), saved_state(&s.state)))
+                .collect(),
+            cas: Now::local().stamp(),
+        };
+        if let Err(e) = self.tools.db.save(SAVED, &[saved]) {
+            crate::problem!("rozdělaný úkol: {e:#}");
+        }
+    }
+
+    /// Po startu řekne, který úkol se minule nedokončil. Nic neprovádí.
+    pub(super) fn tell_unfinished(&mut self) {
+        if self.errand.is_some() {
+            return;
+        }
+        let saved: Vec<Saved> = self.tools.db.load(SAVED).unwrap_or_else(|e| {
+            crate::problem!("rozdělaný úkol: {e:#}");
+            Vec::new()
+        });
+        self.erase_saved();
+        let Some(saved) = saved.into_iter().next() else {
+            return;
+        };
+        let part = |lead: &str, wanted: &[Stav]| {
+            let steps = saved.kroky.iter().filter(|(_, s)| wanted.contains(s));
+            let steps: Vec<&str> = steps
+                .map(|(what, _)| what.trim().trim_end_matches('.'))
+                .collect();
+            match steps.is_empty() {
+                true => String::new(),
+                false => format!(" {lead}: {}.", steps.join("; ")),
+            }
+        };
+        let told = format!(
+            "Minule jsem nedokončila úkol {}.{}{}{}",
+            saved.veta.trim().trim_end_matches('.'),
+            part("Hotové je", &[Stav::Hotovo]),
+            part("Neověřeno", &[Stav::Bezi, Stav::Neovereno]),
+            part("Zbývá", &[Stav::Ceka, Stav::Nepovedlo]),
+        );
+        self.tell_errand(None, &told);
+    }
+
+    /// Slova o úkolu a odpověď na jeho otázku. Jiná věta běžící úkol pozastaví a jde dál
+    /// obvyklou cestou. `dialog`: věta patří otázce zavírané aplikace.
+    pub(super) async fn errand_hears(&mut self, text: &str, dialog: bool) -> bool {
+        let Some(errand) = &mut self.errand else {
+            return false;
+        };
+        let started = errand.is_started();
+        if !dialog && is_end(text) {
+            errand.phone.clone_from(&self.phone);
+            self.end_errand();
+            return true;
+        }
+        if !started {
+            // Souhlas a úprava platí jen tam, kde nabídka zazněla.
+            if dialog || errand.phone != self.phone {
+                return false;
+            }
+            if is_consent(text) {
+                self.start_errand().await;
+                return true;
+            }
+            if guard::is_refusal(text) || is_negated(text) && words(text).len() <= 4 {
+                self.end_errand();
+                return true;
+            }
+            let Some(said) = errand.plan.edit(text) else {
+                return false;
+            };
+            if errand.plan.steps.is_empty() {
+                self.errand = None;
+            } else {
+                errand.offered = tokio::time::Instant::now();
+                errand.publish();
+            }
+            self.tell_errand(self.phone.clone(), &said);
+            return true;
+        }
+        if !dialog && is_go(text) {
+            self.go_errand();
+            return true;
+        }
+        if let Some(answer) = errand.ask.take().filter(|a| !a.is_closed())
+            && !dialog
+            && local::find(text, &self.tools).is_none()
+            && !guard::is_command(text)
+        {
+            let _ = answer.send(text.into());
+            self.hud.set(State::Working, "Pokračuji v úkolu");
+            return true;
+        }
+        self.pause_errand();
+        false
+    }
+
+    /// Tlačítko v okně.
+    pub(super) async fn on_plan_order(&mut self, order: PlanOrder) {
+        let (PlanOrder::Start(id) | PlanOrder::Go(id) | PlanOrder::End(id)) = order;
+        let Some(errand) = self.errand.as_ref().filter(|e| e.plan.id == id) else {
+            return;
+        };
+        let (started, at_phone) = (errand.is_started(), errand.phone.is_some());
+        if at_phone && !matches!(order, PlanOrder::End(_)) {
+            self.feed.answer(AT_PHONE, false, false);
+            return self.speak_here(AT_PHONE);
+        }
+        self.switch_to(None).await;
+        match order {
+            PlanOrder::End(_) => self.end_errand(),
+            PlanOrder::Start(_) if !started => self.start_errand().await,
+            PlanOrder::Go(_) if started => self.go_errand(),
+            _ => {}
+        }
+    }
+
+    /// Událost běžícího úkolu; `None`, když doběhl.
+    pub(super) async fn on_errand_event(&mut self, event: Option<Event>) {
+        let Some(event) = event else {
+            return self.finish_errand().await;
+        };
+        let Some(errand) = &mut self.errand else {
+            return;
+        };
+        let phone = errand.phone.clone();
+        // Otázka, která čekala ve frontě, zatímco se úkol pozastavil, se po „pokračuj“ položí
+        // znovu. Zahozená odpověď je ticho.
+        let runs = errand.is_running();
+        match event {
+            Event::Step { plan } => {
+                errand.plan = plan;
+                errand.publish();
+                self.save_errand();
+            }
+            Event::Confirm { ref answer, .. } if !runs || answer.is_closed() => {}
+            Event::Confirm { ref question, .. } => {
+                errand.consent = Some(question.clone());
+                if self.phone != phone {
+                    self.place(phone);
+                }
+                self.confirm(event);
+            }
+            Event::Ask { question, answer } if runs && !answer.is_closed() => {
+                errand.ask = Some(answer);
+                if phone.is_none() {
+                    self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
+                }
+                self.tell_errand(phone, &question);
+            }
+            Event::Paused(_) if errand.gate.phase() == Phase::Paused => {
+                self.errand_paused(WAITS);
+                // Výsledek jiného povelu na ukazateli zůstane.
+                if matches!(self.hud.state(), State::Confirm | State::Working) {
+                    self.hud.set(State::Idle, "");
+                }
+            }
+            Event::Working(what) if runs && self.phone == phone => {
+                self.hud.set(State::Working, what);
+            }
+            Event::Sentence(text) => self.tell_errand(phone, &text),
+            Event::Told { shown, .. } => self.tell_errand(phone, &shown),
+            _ => {}
+        }
+    }
+
+    async fn finish_errand(&mut self) {
+        let Some(mut errand) = self.errand.take() else {
+            return;
+        };
+        let Some(run) = errand.run.take() else {
+            return;
+        };
+        let (plan, why) = match run.await {
+            Ok((plan, why, sources)) => {
+                if let Some(brain) = self.brain.clone()
+                    && !sources.is_empty()
+                {
+                    // Zámek může držet odložená otázka, hlavní smyčka na ni nečeká.
+                    match brain.clone().try_lock_owned() {
+                        Ok(mut brain) => brain.add_sources(sources),
+                        Err(_) => {
+                            // bez odpovědi: jen poznámka, odkud v rozhovoru jsou cizí texty
+                            tokio::spawn(async move { brain.lock().await.add_sources(sources) });
+                        }
+                    }
+                }
+                (plan, why)
+            }
+            Err(e) => {
+                self.fail(&format!("úkol: {e}"));
+                (errand.plan.clone(), Some("vnitřní chyba".to_string()))
+            }
+        };
+        let whole = plan.steps.iter().all(|s| s.state != StepState::Waiting);
+        // Po dlouhé pauze záznam zůstane, po startu se ohlásí.
+        if errand.ending || why.is_some() || whole {
+            self.erase_saved();
+        }
+        self.tell_errand(errand.phone.clone(), &plan.report(why.as_deref()));
+    }
+}

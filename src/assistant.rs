@@ -10,6 +10,7 @@ mod clipboard_tests;
 mod decide;
 mod dictation;
 mod entry;
+mod errand;
 mod handover;
 mod hear;
 mod idle;
@@ -107,6 +108,10 @@ pub enum Input {
     Stop,
     /// Zastavit jednu dlouhou práci, viz [`crate::feed::Work`].
     StopWork(u64),
+    /// Tlačítko v okně u úkolu na víc kroků.
+    Plan(PlanOrder),
+    /// Po startu: ohlásit úkol, který se minule nedokončil.
+    Unfinished,
     /// Uživatel změnil hlas a chce ho slyšet.
     TryVoice,
     /// Hlídač Luny po pádu znovu spustil. Nese důvod.
@@ -115,6 +120,14 @@ pub enum Input {
     End,
     /// Skončit hned.
     Quit,
+}
+
+/// Číslo je [`crate::feed::Plan::id`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlanOrder {
+    Start(u64),
+    Go(u64),
+    End(u64),
 }
 
 /// Jedna otázka s odpovědí, kterou zná rozhovor.
@@ -139,6 +152,8 @@ pub struct Assistant {
     pub games: Games,
     turn: Option<JoinHandle<Result<()>>>,
     waiting: Option<oneshot::Sender<bool>>,
+    /// Úkol na víc kroků, nabídnutý nebo běžící.
+    errand: Option<errand::Errand>,
     /// Na čekající otázku nestačí „ano“.
     firm: bool,
     /// Znění otázky, která čeká na souhlas.
@@ -291,6 +306,7 @@ impl Assistant {
             games,
             turn: None,
             waiting: None,
+            errand: None,
             firm: false,
             question: String::new(),
             about: Vec::new(),
@@ -466,6 +482,8 @@ impl Assistant {
                         #[cfg(all(windows, not(test)))]
                         crate::tray::notify(notice);
                     }
+                    Some(Input::Plan(order)) => self.on_plan_order(order).await,
+                    Some(Input::Unfinished) => self.tell_unfinished(),
                     Some(Input::Quit) => return Ok(()),
                     Some(Input::End) | None => ending = true,
                 },
@@ -497,6 +515,7 @@ impl Assistant {
                         self.asked = full;
                     }
                     Event::AskingClaude(why) => {
+                        self.drop_offer();
                         self.chore = None;
                         self.feed.drop_draft();
                         if let Some(running) = &mut self.running {
@@ -599,29 +618,29 @@ impl Assistant {
                         self.acted = true;
                         self.hud.set(State::Working, what);
                     }
-                    // Úkol po krocích zatím nikdo nespouští. Zahozená otázka je ticho.
-                    Event::Planned(_) | Event::Step { .. } | Event::Paused(_) | Event::Ask { .. } => {}
+                    Event::Planned(plan) => self.offer_plan(plan),
+                    // Tyhle posílá jen běžící úkol svým kanálem. Zahozená otázka je ticho.
+                    Event::Step { .. } | Event::Paused(_) | Event::Ask { .. } => {}
                     // Na otázku, která propadla, dokud práce běžela stranou, už nemá kdo čekat.
                     Event::Confirm { answer, .. } if answer.is_closed() => {}
-                    Event::Confirm { shown, note, question, detail, firm, about, answer } => {
-                        self.tools.hide_numbers();
-                        self.waiting = Some(answer);
-                        self.firm = firm;
-                        self.ask(&question, detail.as_deref(), about.iter().any(Scope::can_last), firm);
-                        self.about = about;
-                        self.pending = question;
-                        self.hud.set(State::Confirm, &shown);
-                        self.question = note;
-                    }
+                    Event::Confirm { .. } => self.confirm(event),
                 },
+                // Události úkolu počkají, až nic jiného neodpovídá a neptá se.
+                event = errand::next_event(&mut self.errand), if self.turn.is_none()
+                    && self.waiting.is_none()
+                    && self.game_question.is_none()
+                    && !self.is_choosing()
+                    && !self.ear.is_user_talking() => self.on_errand_event(event).await,
                 _ = tick.tick() => {
                     self.tick().await;
                     self.tell_phone();
+                    self.expire_offer();
                     self.show_works();
                     self.resume().await;
                     self.watch_trial().await;
                     let busy = self.turn.is_some()
                         || !self.asides.is_empty()
+                        || self.errand.as_ref().is_some_and(errand::Errand::is_running)
                         || self.speaker.as_ref().is_some_and(Speaker::is_busy);
                     if ending && !busy && self.answers.is_empty() {
                         return Ok(());
@@ -629,6 +648,31 @@ impl Assistant {
                 }
             }
         }
+    }
+
+    /// Zeptá se na svolení a počká na odpověď.
+    fn confirm(&mut self, event: Event) {
+        let Event::Confirm {
+            shown,
+            note,
+            question,
+            detail,
+            firm,
+            about,
+            answer,
+        } = event
+        else {
+            return;
+        };
+        self.tools.hide_numbers();
+        self.waiting = Some(answer);
+        self.firm = firm;
+        let can_last = about.iter().any(Scope::can_last);
+        self.ask(&question, detail.as_deref(), can_last, firm);
+        self.about = about;
+        self.pending = question;
+        self.hud.set(State::Confirm, &shown);
+        self.question = note;
     }
 
     /// Povel přišel odjinud než minule. Otázka platí jen tam, kde zazněla, jinak by „ano“
@@ -658,6 +702,9 @@ impl Assistant {
 
     /// Kam patří odpovědi.
     fn place(&mut self, phone: Option<Line>) {
+        if self.errand.as_ref().is_some_and(|e| e.phone != phone) {
+            self.pause_errand();
+        }
         self.shared_screens = None;
         if let Some(left) = std::mem::replace(&mut self.phone, phone) {
             left.settled();
@@ -732,6 +779,10 @@ impl Assistant {
             return;
         }
         self.cancel_turn().await;
+        // Ztišení úkol neukončí.
+        if !talking {
+            self.end_errand();
+        }
         self.tools.hide_numbers();
         self.choice = None;
         self.dictation = None;
@@ -814,6 +865,13 @@ impl Assistant {
                     self.choice = None;
                     self.tools.cancel_power();
                     self.hud.set(State::Idle, "");
+                }
+                if self
+                    .errand
+                    .as_ref()
+                    .is_some_and(|e| e.phone.as_ref() == Some(&line))
+                {
+                    self.end_errand();
                 }
             }
         }
@@ -972,6 +1030,10 @@ impl Assistant {
     /// Celá myšlenka, pokud věta navazuje na přerušenou otázku. `None`, když má Luna jen
     /// počkat. `follows`: věta zazněla bez oslovení uprostřed rozhovoru.
     fn continued(&mut self, text: String, follows: bool) -> Option<String> {
+        // „Pokračuj“ patří úkolu, na přerušenou otázku nenavazuje.
+        if self.errand.is_some() && errand::is_go(&text) {
+            return Some(text);
+        }
         let cut = self
             .cut_short
             .take()
@@ -1049,6 +1111,7 @@ impl Assistant {
 
     async fn begin_again(&mut self) {
         self.make_way().await;
+        self.forget_errand();
         self.forget_conversation().await;
         history::begin(&self.tools.db, None);
         if let Some(phone) = &self.phone {
@@ -1118,6 +1181,7 @@ impl Assistant {
             return self.finish(&format!("Anonymní režim už je {state}."));
         }
         self.make_way().await;
+        self.forget_errand();
         if on {
             self.store.set_anonymous(true);
             self.feed.hide_from_now();

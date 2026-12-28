@@ -914,6 +914,7 @@ fn assistant(args: Assist) -> Result<()> {
         if let Some(why) = args.po_padu {
             let _ = restarted.send(Input::Restarted(why));
         }
+        let _ = restarted.send(Input::Unfinished);
         let mut assistant =
             Assistant::new(tools, brain, speaker, hud, store, spending, router, games);
         assistant.ear = ear;

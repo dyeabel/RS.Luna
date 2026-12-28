@@ -40,6 +40,8 @@ pub enum Chore {
     Claude,
     /// Čeká se, až telefon potvrdí budík nebo časovač.
     Phone,
+    /// Úkol na víc kroků.
+    Plan,
 }
 
 impl Chore {
@@ -54,6 +56,7 @@ impl Chore {
             Self::Week => "chystám týdenní souhrn",
             Self::Claude => "přemýšlím s Claudem",
             Self::Phone => "čekám na telefon",
+            Self::Plan => "dělám na úkolu",
         }
     }
 
@@ -72,6 +75,7 @@ impl Chore {
             Self::Week => &["souhrn", "tidenni"],
             Self::Claude => &["claud", "otazk", "nepremisl", "premisl"],
             Self::Phone => &[],
+            Self::Plan => &["ukol"],
         }
     }
 }
@@ -344,6 +348,7 @@ impl Assistant {
     fn works(&self) -> Vec<&Work> {
         let mut all: Vec<&Work> = self.asides.iter().map(|a| &a.work).collect();
         all.extend(&self.chore);
+        all.extend(self.errand.as_ref().and_then(|e| e.shown_work()));
         all.sort_by_key(|w| w.since);
         all
     }
@@ -372,6 +377,11 @@ impl Assistant {
                     ..shown(&work)
                 },
             ));
+        }
+        if let Some(errand) = &self.errand
+            && let Some(work) = errand.shown_work()
+        {
+            all.push((errand.phone.clone(), shown(work)));
         }
         for (phone, _) in &all {
             if let Some(phone) = phone
@@ -404,7 +414,12 @@ impl Assistant {
     /// Telefon smí zastavit jen práci, o kterou si řekl.
     pub(super) async fn stop_work_of(&mut self, line: &Line, id: u64) {
         let aside = self.asides.iter().find(|a| a.work.id == id);
-        let owner = aside.map_or(self.phone.as_ref(), |a| a.phone.as_ref());
+        let errand = self.errand.as_ref().filter(|e| e.work.id == id);
+        let owner = match (aside, errand) {
+            (Some(aside), _) => aside.phone.as_ref(),
+            (None, Some(errand)) => errand.phone.as_ref(),
+            (None, None) => self.phone.as_ref(),
+        };
         if owner == Some(line) {
             self.stop_work(id).await;
         }
@@ -415,6 +430,8 @@ impl Assistant {
         if let Some(at) = self.asides.iter().position(|a| a.work.id == id) {
             let note = self.asides.remove(at).note();
             self.history.retain(|e| e.answer != note);
+        } else if self.errand.as_ref().is_some_and(|e| e.work.id == id) {
+            self.end_errand();
         } else if self.chore.as_ref().map_or(0, |w| w.id) == id && self.turn.is_some() {
             self.cancel_turn().await;
             self.hud.set(State::Idle, "");

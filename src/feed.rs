@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex, MutexGuard},
 };
 
-use crate::clock::Now;
+use crate::{clock::Now, plan};
 
 const MOST: usize = 500;
 /// Kolik posledních obrázků zůstane v paměti. Na disku jsou všechny.
@@ -81,6 +81,25 @@ pub struct Work {
     pub seconds: u64,
 }
 
+/// Úkol na víc kroků, jak ho ukazuje okno.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub id: u64,
+    /// `id` řádku úkolu v [`Work`].
+    pub work: u64,
+    pub steps: Vec<(String, plan::State)>,
+    pub phase: PlanPhase,
+    /// Proč úkol stojí.
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlanPhase {
+    Offered,
+    Running,
+    Paused,
+}
+
 #[derive(Default)]
 struct Inner {
     entries: VecDeque<Entry>,
@@ -93,6 +112,7 @@ struct Inner {
     question: Option<Question>,
     questions: u64,
     works: Vec<Work>,
+    plan: Option<Plan>,
 }
 
 impl Inner {
@@ -124,6 +144,14 @@ impl Feed {
 
     pub fn working(&self) -> Vec<Work> {
         self.lock().works.clone()
+    }
+
+    pub fn set_plan(&self, plan: Option<Plan>) {
+        self.lock().plan = plan;
+    }
+
+    pub fn plan(&self) -> Option<Plan> {
+        self.lock().plan.clone()
     }
 
     pub fn push(&self, kind: Kind, text: &str) {

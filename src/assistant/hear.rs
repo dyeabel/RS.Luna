@@ -23,7 +23,8 @@ impl Assistant {
             None | Some(Whose::Owner) => return false,
             Some(whose) => whose,
         };
-        let asked = self.waiting.is_some() || self.game_question.is_some();
+        let offered = self.errand.as_ref().is_some_and(|e| !e.is_started());
+        let asked = self.waiting.is_some() || self.game_question.is_some() || offered;
         let allows = asked && self.agrees(text) || !asked && self.tools.is_dialog_reply(text);
         if !allows {
             return false;
@@ -81,6 +82,7 @@ impl Assistant {
         }
         if let Some(said) = number {
             self.start_anew(spoken, started).await;
+            self.pause_errand();
             self.correcting = None;
             self.router.count(false);
             self.asked = text.to_string();
@@ -89,6 +91,7 @@ impl Assistant {
         self.tools.hide_numbers();
         if let Some((answer, choice, asked)) = chosen {
             self.start_anew(spoken, started).await;
+            self.pause_errand();
             return self.choose(answer, choice, asked);
         }
         let completed = self
@@ -170,6 +173,9 @@ impl Assistant {
             });
         }
         self.start_anew(spoken, started).await;
+        if self.errand_hears(text, reply.is_some()).await {
+            return;
+        }
 
         if let Some(reply) = reply {
             self.asked = text.to_string();

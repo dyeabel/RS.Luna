@@ -4,10 +4,13 @@ use anthropic::{
 };
 use serde_json::json;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::*;
 use crate::files::tests::Trial;
 use crate::phone::{Opened, tests::fake_phone};
 use crate::router::tests::slow_talker;
+use crate::{feed::PlanPhase, plan};
 use crate::{
     games::tests::{Log, fake_games},
     router::tests::{fake_model, fake_model_with, slow_model},
@@ -26,6 +29,8 @@ struct Setup {
     ear: Ear,
     feed: Feed,
     phones: Phones,
+    /// Kolikrát Luna otevřela okno.
+    windows: Arc<AtomicUsize>,
     running: JoinHandle<Result<()>>,
 }
 
@@ -57,7 +62,7 @@ fn start_on(name: &str, model: Option<u16>) -> Setup {
     let (games, front, pressed) = fake_games(name, store.clone());
     front.lock().unwrap().push("explorer.exe".into());
     let (input, inputs) = mpsc::unbounded_channel();
-    let assistant = Assistant::new(
+    let mut assistant = Assistant::new(
         Arc::clone(&tools),
         Some(brain),
         None,
@@ -67,6 +72,11 @@ fn start_on(name: &str, model: Option<u16>) -> Setup {
         router,
         games,
     );
+    let windows = Arc::new(AtomicUsize::new(0));
+    let opened = Arc::clone(&windows);
+    assistant.show_window = Some(Box::new(move || {
+        opened.fetch_add(1, Ordering::Relaxed);
+    }));
     Setup {
         api,
         fake,
@@ -79,6 +89,7 @@ fn start_on(name: &str, model: Option<u16>) -> Setup {
         ear: assistant.ear.clone(),
         feed: assistant.feed.clone(),
         phones: assistant.phones.clone(),
+        windows,
         running: tokio::spawn(assistant.run(inputs)),
     }
 }
@@ -5390,5 +5401,582 @@ async fn step_by_step_without_claude_stays_as_today() {
     s.wait_for_shown("přihlášení ke Claude neplatí").await;
     assert!(s.tools.agenda.all().is_empty());
     assert!(s.fake.0.lock().unwrap().is_empty());
+    s.end().await;
+}
+
+fn tool(s: &Setup, name: &str, input: serde_json::Value) {
+    let call = BetaToolUseBlockParam::builder()
+        .id("toolu_1")
+        .name(name)
+        .input(input)
+        .build();
+    s.api.push_message_stream(BetaMessage::mock([call]));
+}
+
+/// Volání nástroje a konec kroku.
+fn tool_step(s: &Setup, name: &str, input: serde_json::Value) {
+    tool(s, name, input);
+    s.api.push_message_stream(BetaMessage::mock("Hotovo."));
+}
+
+/// Odpověď Clauda s plánem; kroky jsou dvojice popisu a nástroje.
+fn plans(s: &Setup, steps: &[(&str, &str)]) {
+    let steps: Vec<_> = steps
+        .iter()
+        .map(|(what, tool)| json!({"what": what, "tool": tool}))
+        .collect();
+    tool(s, "plan_task", json!({"steps": steps}));
+}
+
+fn quiet(s: &Setup) {
+    tool_step(s, "volume", json!({"change": "mute"}));
+}
+
+const MUTE: (&str, &str) = ("ztlumit zvuk", "volume");
+const LOUDER: (&str, &str) = ("přidat zvuk", "volume");
+const ASK_STEP: (&str, &str) = ("zapsat úkol", "add_task");
+const PAUSED_SAID: &str = "Úkol jsem pozastavila. Řekněte „pokračuj“, nebo „ukonči úkol“.";
+const AT_PHONE: &str = "Tenhle úkol se potvrzuje v telefonu.";
+
+/// Druhý krok se zeptá na údaj.
+fn asking_plan(s: &Setup) {
+    plans(s, &[MUTE, ASK_STEP]);
+    quiet(s);
+}
+
+fn asks(s: &Setup) {
+    tool(
+        s,
+        "ask_user",
+        json!({"question": "Na jakou adresu to mám připravit?"}),
+    );
+}
+
+fn done(s: &Setup) -> Vec<String> {
+    s.fake.0.lock().unwrap().clone()
+}
+
+fn times(s: &Setup, text: &str) -> usize {
+    s.feed
+        .entries()
+        .iter()
+        .filter(|e| e.text.contains(text))
+        .count()
+}
+
+async fn until(what: &str, mut is: impl FnMut() -> bool) {
+    for _ in 0..300 {
+        if is() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("nedočkal jsem se: {what}");
+}
+
+async fn said(s: &Setup, text: &str, count: usize) {
+    let what = format!("{text} {count}×, záznam: {:?}", s.feed.entries());
+    until(&what, || times(s, text) >= count).await;
+}
+
+async fn in_phase(s: &Setup, phase: PlanPhase) -> crate::feed::Plan {
+    until(&format!("{phase:?}"), || {
+        s.feed.plan().is_some_and(|p| p.phase == phase)
+    })
+    .await;
+    s.feed.plan().unwrap()
+}
+
+async fn no_plan(s: &Setup) {
+    until("konec úkolu", || {
+        s.feed.plan().is_none() && !s.tools.plan_open.load(Ordering::Relaxed)
+    })
+    .await;
+}
+
+/// Posune hodiny o `time`, jako by uživatel mlčel.
+async fn pass(time: Duration) {
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    tokio::time::pause();
+    tokio::time::advance(time).await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
+async fn plan_waits_for_yes() {
+    let s = start("ukol-souhlas");
+    plans(&s, &[MUTE, LOUDER]);
+    s.say("udělej úklid");
+    s.wait_for_text("Mám to na 2 kroky. První: ztlumit zvuk. Mám začít?")
+        .await;
+    let offered = in_phase(&s, PlanPhase::Offered).await;
+    assert_eq!(offered.steps.len(), 2);
+    assert_eq!(s.windows.load(Ordering::Relaxed), 1);
+    assert!(done(&s).is_empty());
+    pass(plan::OFFER + Duration::from_secs(1)).await;
+    no_plan(&s).await;
+    s.api
+        .push_message_stream(BetaMessage::mock("Nevím, co myslíte."));
+    s.say("ano");
+    s.wait_for_text("Nevím, co myslíte.").await;
+    assert!(done(&s).is_empty());
+
+    plans(&s, &[MUTE, LOUDER, ("otevřít Spotify", "open_app")]);
+    s.say("udělej úklid");
+    in_phase(&s, PlanPhase::Offered).await;
+    s.say("vynech ten druhý");
+    s.wait_for_text("Mám to na 2 kroky. První: ztlumit zvuk. Mám začít?")
+        .await;
+    assert_eq!(s.feed.plan().unwrap().steps.len(), 2);
+    s.say("ne");
+    s.wait_for_text("Dobře, nechám to být.").await;
+    no_plan(&s).await;
+
+    plans(&s, &[MUTE, LOUDER]);
+    quiet(&s);
+    tool_step(&s, "volume", json!({"change": "up"}));
+    s.say("udělej úklid");
+    in_phase(&s, PlanPhase::Offered).await;
+    s.say("ano");
+    s.wait_for_text("Neověřeno: ztlumit zvuk; přidat zvuk.")
+        .await;
+    assert_eq!(done(&s), ["volume Mute", "volume Up"]);
+    no_plan(&s).await;
+    s.end().await;
+}
+
+/// Úkol z počítače se rozběhne a stojí na otázce z druhého kroku.
+async fn start_asking(s: &Setup) -> crate::feed::Plan {
+    asking_plan(s);
+    asks(s);
+    s.say("udělej úklid");
+    in_phase(s, PlanPhase::Offered).await;
+    s.say("ano");
+    said(s, "Na jakou adresu to mám připravit?", 1).await;
+    in_phase(s, PlanPhase::Running).await
+}
+
+fn click(s: &Setup, order: PlanOrder) {
+    let _ = s.input.send(Input::Plan(order));
+}
+
+#[tokio::test]
+async fn old_or_foreign_click_does_nothing() {
+    let s = start("ukol-kliknuti");
+    let (line, mut events) = fake_phone("a");
+    plans(&s, &[MUTE, LOUDER]);
+    s.say("udělej úklid");
+    let old = in_phase(&s, PlanPhase::Offered).await;
+    plans(&s, &[MUTE, LOUDER]);
+    s.phone(&line, Order::Text("udělej úklid".into()));
+    until("nový plán", || {
+        s.feed.plan().is_some_and(|p| p.id != old.id)
+    })
+    .await;
+    let new = s.feed.plan().unwrap();
+    // Nabídka z telefonu okno na počítači neotevře.
+    assert_eq!(s.windows.load(Ordering::Relaxed), 1);
+    click(&s, PlanOrder::Start(old.id));
+    click(&s, PlanOrder::Start(new.id));
+    click(&s, PlanOrder::Go(new.id));
+    said(&s, AT_PHONE, 2).await;
+    assert_eq!(times(&s, AT_PHONE), 2);
+    assert!(done(&s).is_empty());
+    assert_eq!(s.feed.plan().unwrap().phase, PlanPhase::Offered);
+    click(&s, PlanOrder::End(old.id));
+    click(&s, PlanOrder::End(new.id));
+    said(&s, "Dobře, nechám to být.", 1).await;
+    no_plan(&s).await;
+    while events.try_recv().is_ok() {}
+    s.end().await;
+}
+
+#[tokio::test]
+async fn answer_reaches_the_plan() {
+    let s = start("ukol-odpoved");
+    start_asking(&s).await;
+    tool_step(&s, "add_task", json!({"text": "mail účetní"}));
+    s.say("ucetni@firma.cz");
+    said(&s, "Neověřeno", 1).await;
+    no_plan(&s).await;
+    // Věta šla do úkolu, běžný rozhovor s Claudem ji nedostal.
+    let sent: Vec<String> = s
+        .api
+        .requests()
+        .iter()
+        .map(|r| r.json().to_string())
+        .collect();
+    let with_answer: Vec<&String> = sent
+        .iter()
+        .filter(|r| r.contains("ucetni@firma.cz"))
+        .collect();
+    assert!(!with_answer.is_empty());
+    assert!(
+        with_answer
+            .iter()
+            .all(|r| r.contains("Uživatel odpověděl: ucetni@firma.cz")),
+        "{with_answer:?}"
+    );
+
+    let s = start("ukol-odpoved-povel");
+    start_asking(&s).await;
+    s.say("ztlum zvuk");
+    in_phase(&s, PlanPhase::Paused).await;
+    until("povel", || done(&s) == ["volume Mute", "volume Mute"]).await;
+    s.say("pokračuj");
+    said(&s, "Na jakou adresu to mám připravit?", 2).await;
+    pass(CONFIRM_TIMEOUT + Duration::from_secs(1)).await;
+    let paused = in_phase(&s, PlanPhase::Paused).await;
+    assert_eq!(paused.note, "Úkol čeká na vaši odpověď.");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn stop_ends_the_plan() {
+    for (name, way) in [
+        ("ukol-stop", "stop"),
+        ("ukol-prestan", "přestaň"),
+        ("ukol-zrus", "zruš ten úkol"),
+        ("ukol-prace", ""),
+        ("ukol-tlacitko", "!"),
+        ("ukol-klavesa", "#"),
+    ] {
+        let s = start(name);
+        let plan = start_asking(&s).await;
+        match way {
+            "" => {
+                let _ = s.input.send(Input::StopWork(plan.work));
+            }
+            "!" => click(&s, PlanOrder::End(plan.id)),
+            "#" => {
+                let _ = s.input.send(Input::Stop);
+            }
+            text => s.say(text),
+        }
+        said(
+            &s,
+            "Neověřeno: ztlumit zvuk. Neudělala jsem: zapsat úkol.",
+            1,
+        )
+        .await;
+        no_plan(&s).await;
+        assert_eq!(done(&s), ["volume Mute"], "{way}");
+        assert_eq!(s.api.requests().len(), 4, "{way}");
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn ordinary_command_pauses_the_plan() {
+    let s = start("ukol-povel");
+    let plan = start_asking(&s).await;
+    s.say("ztlum zvuk");
+    in_phase(&s, PlanPhase::Paused).await;
+    until("povel", || done(&s) == ["volume Mute", "volume Mute"]).await;
+    s.fake.0.lock().unwrap().clear();
+    s.say("vrať to");
+    until("vrácený povel", || {
+        done(&s).iter().any(|a| a.contains("Unmute"))
+    })
+    .await;
+    s.wait_for(State::Done).await;
+    let first = done(&s).len();
+    s.say("vrať to");
+    until("vrácený úkol", || done(&s).len() > first).await;
+    assert_eq!(s.feed.plan().unwrap().id, plan.id);
+    assert_eq!(s.feed.plan().unwrap().phase, PlanPhase::Paused);
+    plans(&s, &[MUTE, LOUDER]);
+    s.say("udělej další úklid");
+    said(
+        &s,
+        "Nejdřív dodělám rozdělaný úkol, nebo řekněte „ukonči úkol“.",
+        1,
+    )
+    .await;
+    assert_eq!(s.feed.plan().unwrap().id, plan.id);
+
+    let s = start("ukol-pokracuj");
+    start_asking(&s).await;
+    s.say("ztlum zvuk");
+    in_phase(&s, PlanPhase::Paused).await;
+    s.say("pokračuj");
+    said(&s, "Na jakou adresu to mám připravit?", 2).await;
+    tool_step(&s, "add_task", json!({"text": "mail účetní"}));
+    s.say("ucetni@firma.cz");
+    said(&s, "Neověřeno", 1).await;
+    no_plan(&s).await;
+}
+
+/// Úkol, jehož druhý krok potřebuje svolení.
+fn confirm_plan(s: &Setup) {
+    plans(s, &[MUTE, ("otevřít registry", "open_app")]);
+    quiet(s);
+    tool(s, "open_app", json!({"name": "registry editor"}));
+}
+
+#[tokio::test]
+async fn unanswered_question_pauses() {
+    let s = start("ukol-bez-odpovedi");
+    confirm_plan(&s);
+    s.say("udělej úklid");
+    let plan = in_phase(&s, PlanPhase::Offered).await;
+    s.say("ano");
+    s.wait_for(State::Confirm).await;
+    pass(CONFIRM_TIMEOUT + Duration::from_secs(1)).await;
+    let paused = in_phase(&s, PlanPhase::Paused).await;
+    assert_eq!(paused.note, "Úkol čeká na vaši odpověď.");
+    assert_eq!(done(&s), ["volume Mute"]);
+    click(&s, PlanOrder::Go(plan.id));
+    s.wait_for(State::Confirm).await;
+    assert_eq!(done(&s), ["volume Mute"]);
+    s.api.push_message_stream(BetaMessage::mock("Hotovo."));
+    s.say("ano");
+    until("akce", || {
+        done(&s).contains(&"app Registry Editor".to_string())
+    })
+    .await;
+    no_plan(&s).await;
+
+    let s = start("ukol-dlouho");
+    confirm_plan(&s);
+    s.say("udělej úklid");
+    in_phase(&s, PlanPhase::Offered).await;
+    s.say("ano");
+    s.wait_for(State::Confirm).await;
+    pass(CONFIRM_TIMEOUT + Duration::from_secs(1)).await;
+    in_phase(&s, PlanPhase::Paused).await;
+    pass(plan::PAUSED + Duration::from_secs(1)).await;
+    said(
+        &s,
+        "Neověřeno: ztlumit zvuk. Neudělala jsem: otevřít registry.",
+        1,
+    )
+    .await;
+    no_plan(&s).await;
+    s.end().await;
+}
+
+/// Úkol z telefonu, který po 30 s ticha stojí.
+async fn paused_from_phone(s: &Setup, line: &Line, events: &mut Events) {
+    asking_plan(s);
+    asks(s);
+    s.phone(line, Order::Text("udělej úklid".into()));
+    in_phase(s, PlanPhase::Offered).await;
+    s.phone(line, Order::Text("ano".into()));
+    heard(events, "Na jakou adresu to mám připravit?").await;
+    pass(CONFIRM_TIMEOUT + Duration::from_secs(1)).await;
+    heard(events, PAUSED_SAID).await;
+}
+
+/// Počká, až telefon dostane tuhle větu.
+async fn heard(events: &mut Events, text: &str) {
+    while told_text(events).await != text {}
+}
+
+#[tokio::test]
+async fn paused_plan_is_told_on_the_phone() {
+    let (line, mut events) = fake_phone("a");
+    let s = start("ukol-telefon");
+    paused_from_phone(&s, &line, &mut events).await;
+    assert_eq!(s.windows.load(Ordering::Relaxed), 0);
+    s.phone(&line, Order::Text("pokračuj".into()));
+    heard(&mut events, "Na jakou adresu to mám připravit?").await;
+    s.phone(&line, Order::Text("ukonči úkol".into()));
+    heard(
+        &mut events,
+        "Neověřeno: ztlumit zvuk. Neudělala jsem: zapsat úkol.",
+    )
+    .await;
+    no_plan(&s).await;
+    s.end().await;
+}
+
+#[tokio::test]
+async fn resumed_plan_moves_with_the_user() {
+    let (line, mut events) = fake_phone("a");
+    let s = start("ukol-presun");
+    let plan = start_asking(&s).await;
+    s.say("ztlum zvuk");
+    in_phase(&s, PlanPhase::Paused).await;
+    s.phone(&line, Order::Text("pokračuj".into()));
+    heard(&mut events, "Na jakou adresu to mám připravit?").await;
+    click(&s, PlanOrder::Go(plan.id));
+    said(&s, AT_PHONE, 1).await;
+    s.phone(&line, Order::Text("ukonči úkol".into()));
+    until("hlášení v telefonu", || s.feed.plan().is_none()).await;
+    loop {
+        if told_text(&mut events)
+            .await
+            .starts_with("Neověřeno: ztlumit zvuk.")
+        {
+            break;
+        }
+    }
+    s.end().await;
+}
+
+#[tokio::test]
+async fn sources_reach_the_main_brain() {
+    let (tools, _) = fake_tools("ukol-zdroje");
+    let tools = Arc::new(tools);
+    let store = tools.db.store();
+    let api = MockHttpClient::new();
+    let brain = Brain::new(
+        api.client(),
+        store.clone(),
+        Spending::in_memory(),
+        Arc::clone(&tools),
+    );
+    let (games, ..) = fake_games("ukol-zdroje", store.clone());
+    let mut a = Assistant::new(
+        Arc::clone(&tools),
+        Some(brain),
+        None,
+        Hud::off(),
+        store.clone(),
+        Spending::in_memory(),
+        Router::new(store, || false),
+        games,
+    );
+    let call = BetaToolUseBlockParam::builder()
+        .id("toolu_1")
+        .name("search_history")
+        .input(json!({"query": "faktura"}))
+        .build();
+    api.push_message_stream(BetaMessage::mock([call]));
+    api.push_message_stream(BetaMessage::mock("Hotovo."));
+    api.push_message_stream(BetaMessage::mock("Hotovo."));
+    let steps = [
+        ("projít záznam", "search_history"),
+        ("shrnout", "search_history"),
+    ];
+    let steps = steps.map(|(w, t)| (w.to_string(), t.to_string()));
+    a.offer_plan(plan::Plan::new("projdi záznam", steps.to_vec()).unwrap());
+    assert!(tools.plan_open.load(Ordering::Relaxed));
+    a.hear("ano").await;
+    while a.errand.is_some() {
+        let event = errand::next_event(&mut a.errand).await;
+        if a.errand.is_some() {
+            assert!(tools.plan_open.load(Ordering::Relaxed));
+        }
+        a.on_errand_event(event).await;
+    }
+    assert!(!tools.plan_open.load(Ordering::Relaxed));
+    let brain = a.brain.clone().unwrap();
+    assert!(brain.lock().await.is_untrusted());
+}
+
+/// Další Luna nad stejnými daty, jako po novém spuštění.
+fn start_again(tools: &Arc<Tools>) -> (mpsc::UnboundedSender<Input>, Feed, JoinHandle<Result<()>>) {
+    let store = tools.db.store();
+    let (games, ..) = fake_games("ukol-po-startu", store.clone());
+    let a = Assistant::new(
+        Arc::clone(tools),
+        None,
+        None,
+        Hud::off(),
+        store.clone(),
+        Spending::in_memory(),
+        Router::new(store, || false),
+        games,
+    );
+    let (input, inputs) = mpsc::unbounded_channel();
+    let feed = a.feed.clone();
+    (input, feed, tokio::spawn(a.run(inputs)))
+}
+
+/// Co po novém spuštění zazní na `Input::Unfinished`.
+async fn after_start(tools: &Arc<Tools>) -> Vec<String> {
+    let (input, feed, running) = start_again(tools);
+    let _ = input.send(Input::Unfinished);
+    let _ = input.send(Input::Unfinished);
+    let _ = input.send(Input::End);
+    running.await.unwrap().unwrap();
+    feed.entries().into_iter().map(|e| e.text).collect()
+}
+
+#[tokio::test]
+async fn unfinished_plan_is_told_after_a_start() {
+    const TOLD: &str = "Minule jsem nedokončila úkol udělej úklid. Hotové je: přidat úkol. \
+                        Neověřeno: zapsat adresu. Zbývá: ztlumit zvuk.";
+    let steps = [
+        ("přidat úkol", "add_task"),
+        ("zapsat adresu", "add_task"),
+        MUTE,
+    ];
+    for (name, quits) in [("ukol-pad", false), ("ukol-konec-luny", true)] {
+        let s = start(name);
+        plans(&s, &steps);
+        tool_step(&s, "add_task", json!({"text": "koupit mléko"}));
+        asks(&s);
+        s.say("udělej úklid");
+        in_phase(&s, PlanPhase::Offered).await;
+        s.say("ano");
+        said(&s, "Na jakou adresu to mám připravit?", 1).await;
+        let tools = Arc::clone(&s.tools);
+        let done_before = done(&s);
+        if quits {
+            let _ = s.input.send(Input::Quit);
+            s.running.await.unwrap().unwrap();
+        } else {
+            s.running.abort();
+            let _ = s.running.await;
+        }
+        assert!(!tools.plan_open.load(Ordering::Relaxed));
+        assert_eq!(after_start(&tools).await, [TOLD], "{name}");
+        assert_eq!(s.fake.0.lock().unwrap().clone(), done_before);
+        assert!(after_start(&tools).await.is_empty());
+    }
+
+    // Po dokončeném, ukončeném ani zahozeném úkolu nezazní nic.
+    for (name, end) in [
+        ("ukol-hotovy", "ucetni@firma.cz"),
+        ("ukol-ukonceny", "stop"),
+    ] {
+        let s = start(name);
+        start_asking(&s).await;
+        if end != "stop" {
+            tool_step(&s, "add_task", json!({"text": "mail"}));
+        }
+        s.say(end);
+        no_plan(&s).await;
+        assert!(after_start(&s.tools).await.is_empty(), "{name}");
+        s.end().await;
+    }
+    for (name, anonymous) in [
+        ("ukol-novy-rozhovor", false),
+        ("ukol-zapnuta-anonymita", true),
+    ] {
+        let s = start(name);
+        start_asking(&s).await;
+        let _ = s.input.send(match anonymous {
+            true => Input::Anonymous(true),
+            false => Input::NewConversation,
+        });
+        no_plan(&s).await;
+        assert!(after_start(&s.tools).await.is_empty(), "{name}");
+        assert_eq!(times(&s, "Neověřeno"), 0, "{name}");
+        s.end().await;
+    }
+
+    let s = start("ukol-zahozeny");
+    plans(&s, &[MUTE, LOUDER]);
+    s.say("udělej úklid");
+    in_phase(&s, PlanPhase::Offered).await;
+    s.say("ne");
+    no_plan(&s).await;
+    assert!(after_start(&s.tools).await.is_empty());
+    s.end().await;
+
+    let s = start("ukol-anonymne");
+    s.tools.db.store().set_anonymous(true);
+    start_asking(&s).await;
+    assert!(
+        s.tools
+            .db
+            .load::<serde_json::Value>(errand::SAVED)
+            .unwrap()
+            .is_empty()
+    );
     s.end().await;
 }

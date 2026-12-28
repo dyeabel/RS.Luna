@@ -8651,6 +8651,21 @@ async fn an_errand_keeps_the_language_of_its_request() {
     s.end().await;
 }
 
+
+/// „No“ na otázku hry je odpověď, ne nová česká žádost.
+#[tokio::test]
+async fn typed_no_keeps_the_language_of_a_game_question() {
+    let s = start("ne-hra-anglicky");
+    s.front.lock().unwrap().pop();
+    crate::reply::within(Lang::En, || {
+        let at = Now::local().stamp() - 5;
+        add_routine_at(&s, "katapultuj se", at, crate::when::Repeat::Denne);
+    });
+    s.wait_for(State::Confirm).await;
+    s.say("No.");
+    assert_eq!(voiced(&s, "leave it").await.1, Some(Lang::En));
+    s.end().await;
+}
 /// Příloha beze slov řeč rozhovoru nemění.
 #[tokio::test]
 async fn a_wordless_share_keeps_the_language() {

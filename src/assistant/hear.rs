@@ -242,7 +242,11 @@ impl Assistant {
 
         // Řeč odpovědi mění jen nová žádost. Souhlas, číslo, výběr, doplněný čas, tlačítko ani
         // odpověď na otázku ji nemění a rutina ji má ze záznamu.
-        if completed.is_none() && reply.is_none() && !keeps_language {
+        let answers_game = game
+            && (is_consent(text)
+                || crate::engine::is_confirmation(text)
+                || crate::consent::is_refusal(text));
+        if completed.is_none() && reply.is_none() && !keeps_language && !answers_game {
             reply::set(reply::language(text));
         }
 

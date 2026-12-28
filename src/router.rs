@@ -2709,6 +2709,26 @@ pub mod tests {
         assert!(other.contains("Lock"), "{other}");
     }
 
+    #[tokio::test]
+    async fn chart_columns_come_from_the_model() {
+        let answers = vec![
+            r#"{"druh":"kolac","nadpis":"Tržby","jednotka":"Kč","popisky":2,"hodnoty":[3]}"#,
+            r#"{"druh":"cary","nadpis":"Tržby","jednotka":"Kč","popisky":2,"hodnoty":[4]}"#,
+        ];
+        let router = Router::connected(Store::in_memory(), fake_model_with(answers));
+        let table = Table::from_text("rok;měsíc;tržby\n2026;leden;5").unwrap();
+        let pick = ChartPick {
+            kind: Kind::Pie,
+            title: "Tržby".into(),
+            unit: "Kč".into(),
+            labels: 1,
+            values: vec![2],
+        };
+        assert_eq!(router.chart("graf", &table).await, Some(pick));
+        // Sloupec, který v tabulce není.
+        assert_eq!(router.chart("graf", &table).await, None);
+    }
+
     /// Falešný model, kterému odpověď na dotaz se slovem `slow` chvíli trvá.
     pub fn slow_model(slow: &'static str, delay: Duration, answer: &'static str) -> u16 {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

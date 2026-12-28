@@ -6379,8 +6379,22 @@ async fn own_data_need_no_claude() {
         .filter(|e| e.kind == crate::feed::Kind::Picture)
         .collect();
     assert_eq!(old[0].text, title);
-    // Soubor je jen v náhradním zařízení, z historie tu proto obrázek nemusí být.
-    assert!(old[0].picture.as_ref().is_none_or(|p| p.about.is_empty()));
+    // Uložený soubor je jen v náhradním zařízení, proto ještě záznam se skutečným.
+    let files = give_files(&s.fake, "graf-vlastni", &["stazene/graf.png"]);
+    let path = files.0.join("stazene/graf.png");
+    std::fs::write(&path, &*picture.png).unwrap();
+    let path = path.to_string_lossy();
+    s.tools
+        .db
+        .record_shown(now, crate::history::PICTURE, &title, Some(&path));
+    let talks = crate::history::talks(&s.tools.db, "").unwrap();
+    let opened: Vec<_> = talks
+        .iter()
+        .flat_map(|t| crate::history::read(&s.tools.db, t).unwrap())
+        .filter_map(|e| e.picture)
+        .collect();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].about, "");
     s.end().await;
 }
 

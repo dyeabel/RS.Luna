@@ -888,7 +888,12 @@ impl Assistant {
         match order {
             Order::With(text, attached) => {
                 self.switch_to(Some(line.clone())).await;
-                line.heard_with(&text, &attached);
+                // Sdílení beze slov se na telefonu ukáže otázkou, kterou za uživatele doplní program.
+                let shown = match text.is_empty() {
+                    true => attached.question(),
+                    false => &text,
+                };
+                line.heard_with(shown, &attached);
                 self.hear_with(text, attached).await;
             }
             Order::Text(text) if handover::wanted(&text).is_some() => {

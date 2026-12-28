@@ -8696,6 +8696,8 @@ async fn a_wordless_share_keeps_the_language() {
         ..Attached::default()
     };
     s.phone(&line, Order::With(String::new(), file));
+    let heard = told(&mut events, "vy").await;
+    assert_eq!(heard["text"], "Ulož to do počítače");
     let said = told_text(&mut events).await;
     assert!(said.contains("Downloads"), "{said}");
     s.end().await;

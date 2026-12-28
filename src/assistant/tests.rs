@@ -8234,3 +8234,40 @@ async fn conversion_question_is_czech_after_english() {
     let _ = s.input.send(Input::Stop);
     s.end().await;
 }
+
+/// Pokyny zkoušky jsou v řeči věty, která ji začala, ne v řeči zkoušené věty.
+#[tokio::test]
+async fn trial_keeps_the_language_it_was_started_in() {
+    let s = start("zkouska-rec");
+    let shown = async |part: &str| {
+        for _ in 0..800 {
+            if s.feed.entries().iter().any(|e| e.text.starts_with(part)) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("chybí „{part}“: {:?}", s.feed.entries());
+    };
+    s.say("začni zkoušku");
+    shown("1 z 15").await;
+    for next in 2..=14 {
+        s.say("dál");
+        shown(&format!("{next} z 15")).await;
+    }
+    s.say("Luna, what time is it?");
+    assert_eq!(voiced(&s, "Rychle a trochu").await.1, Some(Lang::Cs));
+    s.say("konec zkoušky");
+    assert_eq!(voiced(&s, "Konec zkoušky").await.1, Some(Lang::Cs));
+    s.end().await;
+
+    let s = start("zkouska-rec-anglicky");
+    s.say("Start a voice test.");
+    assert_eq!(voiced(&s, "Let's start").await.1, Some(Lang::En));
+    assert_eq!(voiced(&s, "Sentence 1.").await.1, Some(Lang::En));
+    // Česká věta zkoušky řeč pokynů nemění.
+    s.say("kolik je hodin");
+    assert_eq!(voiced(&s, "Sentence 2.").await.1, Some(Lang::En));
+    s.say("end the test");
+    assert_eq!(voiced(&s, "The test is over").await.1, Some(Lang::En));
+    s.end().await;
+}

@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::feed::Entry;
-use crate::reply::Text;
+use crate::reply::{self, Text};
 
 /// Kam se zapisuje, co vyšlo a co ne. Leží vedle nastavení.
 const REPORT: &str = "zkouska.md";
@@ -170,6 +170,8 @@ struct Outcome {
 
 /// Rozdělaná zkouška.
 pub(super) struct Trial {
+    /// Řeč věty, která zkoušku začala. Zkoušené věty ji na pokynech nemění.
+    lang: Lang,
     at: usize,
     done: Vec<Outcome>,
     heard: Vec<String>,
@@ -203,18 +205,27 @@ fn control(text: &str) -> Option<Control> {
     })
 }
 
-/// „Začni zkoušku“, „pojďme na společnou zkoušku“.
-pub(super) fn wanted(text: &str) -> bool {
-    let words = normalize(text);
+/// Řeč zkoušky podle zadání, které ji začalo. [`reply::language`] „start a voice test“ za
+/// angličtinu nepovažuje.
+fn started_in(text: &str) -> Lang {
     // Anglicky jen celá věta: „udělej test“ zkoušku nezačíná.
     const ENGLISH: &[&str] = &[
         "start a voice test",
         "start the voice test",
         "start voice test",
     ];
-    if ENGLISH.contains(&words.join(" ").as_str()) {
+    match ENGLISH.contains(&normalize(text).join(" ").as_str()) {
+        true => Lang::En,
+        false => Lang::Cs,
+    }
+}
+
+/// „Začni zkoušku“, „pojďme na společnou zkoušku“.
+pub(super) fn wanted(text: &str) -> bool {
+    if started_in(text) == Lang::En {
         return true;
     }
+    let words = normalize(text);
     let has = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
     const TRIAL: &[&str] = &["zkousku", "zkouska", "zkouseni"];
     const GO: &[&str] = &[
@@ -297,7 +308,7 @@ impl Assistant {
             if !wanted(text) {
                 return false;
             }
-            self.start_trial().await;
+            self.start_trial(started_in(text)).await;
             return true;
         }
         match control(text) {
@@ -337,7 +348,7 @@ impl Assistant {
         true
     }
 
-    async fn start_trial(&mut self) {
+    async fn start_trial(&mut self, lang: Lang) {
         // Vlastní rozhovor, aby se zkouška nepletla do toho, o čem byla řeč.
         self.begin_again().await;
         self.feed.clear();
@@ -345,6 +356,7 @@ impl Assistant {
             show();
         }
         self.trial = Some(Trial {
+            lang,
             at: 0,
             done: Vec::new(),
             heard: Vec::new(),
@@ -354,12 +366,14 @@ impl Assistant {
             asked_at: Instant::now(),
             calm_since: None,
         });
-        self.tell(&say!(
-            "Začínáme. Větu vždycky najdete v okně, řekněte ji nahlas. Pomůže i dál, znovu, \
-             to bylo špatně nebo konec zkoušky.",
-            "Let's start. You will always find the sentence in the window, say it aloud. \
-             You can also say next, again, that was wrong or end the test."
-        ));
+        reply::within(lang, || {
+            self.tell(&say!(
+                "Začínáme. Větu vždycky najdete v okně, řekněte ji nahlas. Pomůže i dál, znovu, \
+                 to bylo špatně nebo konec zkoušky.",
+                "Let's start. You will always find the sentence in the window, say it aloud. \
+                 You can also say next, again, that was wrong or end the test."
+            ));
+        });
         self.next_task().await;
     }
 
@@ -373,10 +387,16 @@ impl Assistant {
     /// Ukáže další větu, nebo zkoušku uzavře.
     async fn next_task(&mut self) {
         self.make_way().await;
-        let Some(trial) = &mut self.trial else { return };
-        let Some(task) = TASKS.get(trial.at) else {
+        let Some(trial) = &self.trial else { return };
+        if trial.at >= TASKS.len() {
             return self.end_trial().await;
-        };
+        }
+        reply::within(trial.lang, || self.show_task());
+    }
+
+    fn show_task(&mut self) {
+        let Some(trial) = &mut self.trial else { return };
+        let task = &TASKS[trial.at];
         let count = TASKS.len();
         let shown = say!(
             "{} z {count}: {}{}",
@@ -482,10 +502,15 @@ impl Assistant {
             return;
         };
         self.make_way().await;
+        reply::within(trial.lang, || self.sum_up(&trial));
+    }
+
+    /// Uloží zápis a řekne, jak zkouška dopadla.
+    fn sum_up(&mut self, trial: &Trial) {
         let good = trial.done.iter().filter(|o| o.mark == Mark::Good).count();
         let now = Now::local();
         // Zápis je česky, ať se o zkoušku řeklo jakkoli.
-        let text = crate::reply::within(Lang::Cs, || {
+        let text = reply::within(Lang::Cs, || {
             report(
                 &trial.done,
                 &format!("{} {}", now.day_and_month(), now.time()),

@@ -348,6 +348,10 @@ impl Dialog {
                 };
                 names.iter().find(same).cloned().map(Reply::Button)
             }
+            // Odmítnutí se do políčka se jménem nenapíše.
+            Question::Name if fresh && REFUSES_NAME.contains(&plain.as_str()) => {
+                Some(Reply::Cancel)
+            }
             Question::Name if fresh => file_name_from(text).map(Reply::Name),
             Question::Name => None,
         }
@@ -373,6 +377,16 @@ fn czech_reply(plain: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
+
+/// Čím se na otázku na jméno souboru neodpoví jménem. „neukladej“ je i „don't save it“.
+const REFUSES_NAME: &[&str] = &[
+    "cancel that",
+    "cancel it",
+    "forget it",
+    "stop",
+    "neukladej",
+    "neukladej to",
+];
 
 const YES_WORDS: &[&str] = &[
     "ano",
@@ -436,12 +450,19 @@ fn file_name_from(text: &str) -> Option<String> {
             let w = normalize(w).concat();
             [
                 "luno", "uloz", "jmenuj", "pojmenuj", "nazvi", "treba", "bude", "at", "se",
-                "jmenuje", "ho", "to", "jako", "prosim", "jmenovat",
+                "jmenuje", "ho", "to", "jako", "prosim", "jmenovat", "please",
             ]
             .contains(&w.as_str())
         })
         .count();
-    let name: String = words[skipped..]
+    // Anglický úvod se bere jen celý, „Save“ může být i jméno.
+    let rest = normalize(&words[skipped..].join(" "));
+    let lead = ["save it as", "save as", "call it", "name it", "save it"]
+        .iter()
+        .map(|phrase| phrase.split(' ').collect::<Vec<_>>())
+        .find(|phrase| rest.len() >= phrase.len() && phrase.iter().zip(&rest).all(|(a, b)| a == b))
+        .map_or(0, |phrase| phrase.len());
+    let name: String = words[skipped + lead..]
         .join(" ")
         .chars()
         .filter(|c| !c.is_control() && !r#"\/:*?"<>|„“"#.contains(*c))
@@ -640,6 +661,28 @@ mod tests {
         assert_eq!(choice.reply("Yes.", true), button("Yes"));
         assert_eq!(choice.reply("No.", true), button("No"));
         assert_eq!(choice.reply("Save.", true), button("Save"));
+        let name = dialog(Question::Name);
+        for (text, said) in [
+            ("Save it as Shopping list.", Some("Shopping list")),
+            ("Save as Shopping list.", Some("Shopping list")),
+            ("Please call it Shopping list.", Some("Shopping list")),
+            ("Name it Shopping list.", Some("Shopping list")),
+            ("Save it.", None),
+        ] {
+            let wanted = said.map(|s| Reply::Name(s.into()));
+            assert_eq!(name.reply(text, true), wanted, "{text}");
+        }
+        for text in [
+            "Cancel that.",
+            "Cancel it.",
+            "Forget it.",
+            "Stop.",
+            "Don't save it.",
+            "Discard it.",
+            "Neukládej to.",
+        ] {
+            assert_eq!(name.reply(text, true), Some(Reply::Cancel), "{text}");
+        }
     }
 
     #[test]

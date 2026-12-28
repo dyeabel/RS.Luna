@@ -1215,6 +1215,14 @@ pub(crate) mod tests {
                                 pong["result"], refused["error"]["code"]
                             )));
                         }
+                        // Vrátí, co dostal; rezervace „nikam“ se nepovede.
+                        "formular" if name == "rezervuj" => {
+                            let got = &message["params"]["arguments"];
+                            reply(json!({
+                                "content": [{"type": "text", "text": got.to_string()}],
+                                "isError": got["misto"] == "nikam",
+                            }));
+                        }
                         _ => reply(json!({
                             "content": [
                                 {"type": "text", "text": message["params"]["arguments"]["text"]},

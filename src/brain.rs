@@ -1703,6 +1703,8 @@ impl Brain {
     ) -> BetaToolResultBlockParam {
         let mut input = serde_json::json!(call.input);
         let mut filled = false;
+        // Co uživatel vyplnil, by jinak dostal jen program a Claude by to nevěděl.
+        let mut told = String::new();
         let (offer, input) = loop {
             if !self.go_on().await {
                 return call.error_result("Úkol skončil.");
@@ -1721,6 +1723,13 @@ impl Brain {
                     Ok(Some(form)) => match self.ask_form(form, events).await {
                         Ok(form) => {
                             fill_input(&mut input, &offer.tool.schema, &form);
+                            let given = form.fields.iter().filter_map(|f| {
+                                f.value.as_ref()?;
+                                Some((f.key.clone(), input.get(&f.key)?.clone()))
+                            });
+                            let given = serde_json::Value::Object(given.collect()).to_string();
+                            let given = server.hide(&given);
+                            told = format!("Uživatel ve formuláři vyplnil: {given}\n");
                             filled = true;
                             continue;
                         }
@@ -1787,7 +1796,7 @@ impl Brain {
                 {
                     *job.check.lock().unwrap() = Some(Check::Unknown);
                 }
-                let text = format!("{FOREIGN_REPLY}\n{}", reply.text);
+                let text = format!("{told}{FOREIGN_REPLY}\n{}", reply.text);
                 match reply.failed {
                     true => call.error_result(text),
                     false => call.result(text),
@@ -1796,7 +1805,7 @@ impl Brain {
             // I v chybě může být text programu.
             Err(e) => {
                 let said = mcp::shorten(format!("{e:#}"), 2000, "…");
-                call.error_result(format!("{FOREIGN_REPLY}\n{said}"))
+                call.error_result(format!("{told}{FOREIGN_REPLY}\n{said}"))
             }
         }
     }
@@ -2350,6 +2359,34 @@ mod tests {
             assert!(given.contains("plán 2; ") || given.contains("; 2; "), "{seen:?}");
             assert!(!given.contains("Praha"), "{seen:?}");
             assert_eq!(given.contains("Brno"), said, "{seen:?}");
+        }
+    }
+
+    /// Program údaje z formuláře dostane a Claude se je dozví, i když se volání nepovede.
+    #[tokio::test]
+    async fn filled_values_reach_the_program_and_claude() {
+        let (api, mut brain, _) = setup("formular-udaje");
+        booking(&brain, "formular-udaje");
+        for place in ["Praha", "nikam"] {
+            uses(&api, "cizi_zkouska_rezervuj", json!({"misto": place}));
+            form_asked(&mut brain, |mut form| {
+                set(&mut form, &[("pocet", "2"), ("kdy", "zítra v deset")]);
+                FormReply::Filled(form)
+            })
+            .await;
+            let sent = request(&api, api.requests().len() - 1);
+            let messages = sent["messages"].as_array().unwrap();
+            let result = messages.last().unwrap()["content"][0].clone();
+            let text = result["content"].to_string();
+            // Údaje od uživatele stojí před cizím textem, ne v něm.
+            let (ours, theirs) = text.split_once(FOREIGN_REPLY).unwrap();
+            assert!(ours.contains("Uživatel ve formuláři vyplnil:"), "{text}");
+            for got in [ours, theirs] {
+                assert!(got.contains(place), "{text}");
+                assert!(got.contains("T10:00:00"), "{text}");
+                assert!(got.contains("pocet"), "{text}");
+            }
+            assert_eq!(result["is_error"] == true, place == "nikam", "{result}");
         }
     }
 

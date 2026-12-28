@@ -6545,6 +6545,19 @@ async fn sent_table_becomes_a_chart() {
     wait(4).await;
     s.phone(&line, Order::With("udělej z ní graf".into(), sent()));
     wait(5).await;
+    // S přiloženou tabulkou jsou „výdaje“ ty z ní, ne útrata za Claude.
+    s.spending.add(0.5);
+    s.phone(&line, Order::With("udělej graf výdajů".into(), sent()));
+    wait(6).await;
+    assert_eq!(shown_chart(&s).unwrap().title, "tržby");
+    // Fotka vlastním datům nepřekáží.
+    let photo = Attached {
+        photos: vec![vec![0xFF, 0xD8]],
+        ..Attached::default()
+    };
+    s.phone(&line, Order::With("ukaž graf útraty".into(), photo));
+    wait(7).await;
+    assert!(shown_chart(&s).unwrap().title.contains("Útrata"));
     assert!(s.api.requests().is_empty());
     s.end().await;
 }

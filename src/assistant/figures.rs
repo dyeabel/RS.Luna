@@ -321,6 +321,12 @@ fn gather(
             .ok_or_else(|| NO_DATA.to_string())
     };
     match (&wish.source, attached) {
+        // S přiloženou tabulkou jde o její čísla, i když věta zní jako o vlastních.
+        (Source::Spending | Source::Habits | Source::Time | Source::Tasks, Some(attached))
+            if table_file(attached).is_some() =>
+        {
+            sent(attached)
+        }
         (Source::Spending, _) => own(spending(tools)),
         (Source::Habits, _) => own(habits(tools)),
         (Source::Time, _) => own(time(tools, text)),

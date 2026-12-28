@@ -731,6 +731,7 @@ impl Assistant {
             self.pause_errand();
         }
         self.shared_screens = None;
+        self.leave_form();
         if let Some(left) = std::mem::replace(&mut self.phone, phone) {
             left.settled();
             left.state(State::Idle, "", "");

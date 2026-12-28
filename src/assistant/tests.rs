@@ -7260,6 +7260,23 @@ async fn field_name_beats_question_and_command() {
     s.end().await;
 }
 
+/// Přechod do telefonu během odpovědi formulář zavře a Claude se doptá větou.
+#[tokio::test]
+async fn move_to_phone_closes_the_form() {
+    let s = start("formular-presun");
+    let (line, _events) = fake_phone("a");
+    s.phones.add(&line);
+    booking_form(&s, "presun").await;
+    s.api
+        .push_message_stream(BetaMessage::mock("Kolik vás bude?"));
+    s.phone(&line, Order::Text("pokračuj v telefonu".into()));
+    no_form(&s).await;
+    s.wait_for_text("Kolik vás bude?").await;
+    let sent = s.api.requests().last().unwrap().json()["messages"].to_string();
+    assert!(sent.contains("Formulář teď ukázat nejde."), "{sent}");
+    s.end().await;
+}
+
 #[tokio::test]
 async fn question_for_claude_closes_his_form() {
     let s = start("formular-nova-otazka");

@@ -158,6 +158,16 @@ impl Assistant {
         }
     }
 
+    /// Rozhovor odchází jinam, formulář za ním nejde. Claude se na údaje doptá větou.
+    pub(super) fn leave_form(&mut self) {
+        let Some(open) = self.form.take() else { return };
+        self.feed.set_form(None);
+        self.form_answered();
+        if let Then::Claude { answer, .. } = open.then {
+            let _ = answer.send(FormReply::InWords);
+        }
+    }
+
     pub(super) fn close_errand_form(&mut self) {
         let errands = |o: &Open| matches!(o.then, Then::Claude { errand: true, .. });
         if self.form.as_ref().is_some_and(errands) {

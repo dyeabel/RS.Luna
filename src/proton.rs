@@ -125,7 +125,7 @@ impl Proton {
     pub fn set_mail(&self, user: &str, password: &str, port: u16) -> Result<()> {
         let login = mail::Login::new(user, password, port)?;
         self.change(|a| a.posta = Some(login))?;
-        self.status.lock().unwrap().mail = "Zkouším přihlášení".into();
+        self.status.lock().unwrap().mail = "Zkouším přihlášení".into(); // jen česky: okno, převede úloha 53
         self.untried.store(true, Ordering::Relaxed);
         Ok(())
     }
@@ -175,9 +175,9 @@ impl Proton {
                 let said = match mail::unread(&login, 1).await {
                     Ok(found) => {
                         proton.trust(&login, &found.print);
-                        "Pošta je připojená".into()
+                        "Pošta je připojená".into() // jen česky: okno, převede úloha 53
                     }
-                    Err(e) => format!("Nejde to: {e:#}"),
+                    Err(e) => format!("Nejde to: {e:#}"), // jen česky: okno, převede úloha 53
                 };
                 if proton.login().is_some() {
                     proton.status.lock().unwrap().mail = said;
@@ -197,11 +197,11 @@ impl Proton {
         let (said, wait) = match done {
             Ok(()) => {
                 let at = Now::local().time();
-                (format!("Staženo v {at}, událostí: {count}"), REFRESH)
+                (format!("Staženo v {at}, událostí: {count}"), REFRESH) // jen česky: okno, převede úloha 53
             }
             Err(e) => {
                 crate::problem!("kalendář z Protonu: {e:#}");
-                (format!("Nejde to: {e:#}"), RETRY)
+                (format!("Nejde to: {e:#}"), RETRY) // jen česky: okno, převede úloha 53
             }
         };
         self.status.lock().unwrap().calendar = said;
@@ -223,7 +223,11 @@ fn checked(link: &str) -> Result<&str> {
     let url = Url::parse(link).ok().filter(is_proton);
     ensure!(
         url.is_some(),
-        "tohle není odkaz na kalendář z Protonu, má začínat https://calendar.proton.me"
+        crate::reply::Text(
+            "tohle není odkaz na kalendář z Protonu, má začínat https://calendar.proton.me",
+            "this is not a Proton calendar link, it should start with https://calendar.proton.me"
+        )
+        .now()
     );
     Ok(link)
 }
@@ -239,8 +243,13 @@ async fn fetch(link: &str) -> Result<Vec<Event>> {
         .build()?;
     // Odkaz je tajný a chyba by ho vypsala.
     let quiet = |e: reqwest::Error| match e.status() {
-        Some(status) => anyhow::anyhow!("Proton odpověděl {}", status.as_u16()),
-        None => anyhow::anyhow!(e.without_url()).context("Proton není dostupný"),
+        Some(status) => anyhow::anyhow!(crate::say!(
+            "Proton odpověděl {}",
+            "Proton answered {}",
+            status.as_u16()
+        )),
+        None => anyhow::anyhow!(e.without_url())
+            .context(crate::reply::Text("Proton není dostupný", "Proton is not available").now()),
     };
     let answer = http.get(checked(link)?).send().await.map_err(quiet)?;
     let mut answer = answer.error_for_status().map_err(quiet)?;
@@ -248,12 +257,17 @@ async fn fetch(link: &str) -> Result<Vec<Event>> {
     while let Some(chunk) = answer.chunk().await.map_err(quiet)? {
         data.extend_from_slice(&chunk);
         if data.len() > LARGEST {
-            bail!("kalendář je moc velký");
+            bail!(crate::reply::Text("kalendář je moc velký", "the calendar is too big").now());
         }
     }
-    let text = String::from_utf8(data).context("odpověď není kalendář")?;
+    let text = String::from_utf8(data).context(
+        crate::reply::Text("odpověď není kalendář", "the response is not a calendar").now(),
+    )?;
     // Stránka s chybou by jinak smazala, co už je stažené.
-    ensure!(text.contains("BEGIN:VCALENDAR"), "odpověď není kalendář");
+    ensure!(
+        text.contains("BEGIN:VCALENDAR"),
+        crate::reply::Text("odpověď není kalendář", "the response is not a calendar").now()
+    );
     Ok(crate::ics::read(&text, crate::clock::local_of))
 }
 

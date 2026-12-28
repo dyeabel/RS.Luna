@@ -40,6 +40,7 @@ pub struct Read {
     to: String,
 }
 
+// jen česky: zadání modelu
 pub const GRAMMAR: &str = r#"root ::= "{\"nazev\":\"" [A-ZÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ] [^"\\\n<>{}@]{2,80} "\",\"den\":\"" day? "\",\"od\":\"" time? "\",\"do\":\"" time? "\"}"
 day ::= "20" [0-9] [0-9] "-" [01] [0-9] "-" [0-3] [0-9]
 time ::= [0-2] [0-9] ":" [0-5] [0-9]"#;
@@ -106,6 +107,7 @@ pub fn wanted(text: &str, recent: bool) -> Option<Plan> {
 }
 
 /// Den, kdy zpráva přišla, a dny po něm. Data model sám počítat neumí.
+// jen česky: zadání modelu
 pub fn asked(sent: i64, letter: &str, text: &str) -> String {
     const NAMES: [&str; 7] = [
         "neděle",
@@ -169,15 +171,23 @@ impl Read {
             (Kind::Event, Some(slot)) => {
                 let when = day_words(slot.day, now);
                 let time = slot.clock.map_or(String::new(), |c| {
-                    format!(" v {}", Now::from_stamp(slot.day * DAY + c).time())
+                    crate::say!(
+                        " v {}",
+                        " at {}",
+                        Now::from_stamp(slot.day * DAY + c).time()
+                    )
                 });
-                let question = format!("Mám zapsat do kalendáře {when}{time}: {name}?");
+                let question = crate::say!(
+                    "Mám zapsat do kalendáře {when}{time}: {name}?",
+                    "Should I add to the calendar {when}{time}: {name}?"
+                );
                 (Action::Calendar(Change::Add(slot.event(&name))), question)
             }
             (Kind::Event, None) => (
                 Action::AddTask(name.clone()),
-                format!(
-                    "Žádný příští termín v mailu nevidím. Mám z něj zapsat aspoň úkol: {name}?"
+                crate::say!(
+                    "Žádný příští termín v mailu nevidím. Mám z něj zapsat aspoň úkol: {name}?",
+                    "I see no upcoming date in the mail. Should I at least add a task from it: {name}?"
                 ),
             ),
             (Kind::Task, Some(slot)) => {
@@ -186,12 +196,15 @@ impl Read {
                 let when = day_words(slot.day, now);
                 (
                     Action::AddTask(text),
-                    format!("Mám zapsat úkol: {name}, termín {when}?"),
+                    crate::say!(
+                        "Mám zapsat úkol: {name}, termín {when}?",
+                        "Should I add a task: {name}, due {when}?"
+                    ),
                 )
             }
             (Kind::Task, None) => (
                 Action::AddTask(name.clone()),
-                format!("Mám zapsat úkol: {name}?"),
+                crate::say!("Mám zapsat úkol: {name}?", "Should I add a task: {name}?"),
             ),
         }
     }
@@ -208,7 +221,7 @@ pub async fn work(
     let recent = tools.proton.recent().filter(|_| plan.this);
     let (letter, text) = match (recent, tools.proton.login()) {
         (Some(recent), _) => recent,
-        (None, None) => return say(NOT_CONNECTED.into()),
+        (None, None) => return say(NOT_CONNECTED.now().into()),
         (None, Some(login)) => {
             let _ = events.send(Event::Long(
                 Chore::Mail,
@@ -219,10 +232,22 @@ pub async fn work(
                     tools.proton.trust(&login, &print);
                     match letter {
                         Some(found) => found,
-                        None => return say("Takový mail nevidím.".into()),
+                        None => {
+                            return say(crate::reply::Text(
+                                "Takový mail nevidím.",
+                                "I see no such mail.",
+                            )
+                            .now()
+                            .into());
+                        }
                     }
                 }
-                Err(e) => return say(format!("K poště se teď nedostanu: {e:#}.")),
+                Err(e) => {
+                    return say(crate::say!(
+                        "K poště se teď nedostanu: {e:#}.",
+                        "I cannot get to the mail now: {e:#}."
+                    ));
+                }
             }
         }
     };
@@ -230,12 +255,21 @@ pub async fn work(
     let sent = letter.sent.unwrap_or(now.stamp().div_euclid(DAY));
     let asked = asked(sent, &letter.spoken(), &shortened(&text, FOR_MODEL));
     let Some(read) = router.plan_from_mail(&asked).await else {
-        return say("Z toho mailu jsem to nevyčetla.".into());
+        return say(crate::reply::Text(
+            "Z toho mailu jsem to nevyčetla.",
+            "I could not get that from the mail.",
+        )
+        .now()
+        .into());
     };
     let (action, question) = read.action(plan.kind, now);
     // Název mohl podstrčit odesílatel, proto má být slyšet, kdo jím je.
-    let question = format!("Mail, odesílatel {}. {question}", letter.from);
-    let note = "(zeptala jsem se, jestli mám z mailu něco zapsat)".to_string();
+    let question = crate::say!(
+        "Mail, odesílatel {}. {question}",
+        "Mail from {}. {question}",
+        letter.from
+    );
+    let note = "(zeptala jsem se, jestli mám z mailu něco zapsat)".to_string(); // jen česky: poznámka pro Clauda
     if !crate::steps::agreed(events, &question, note, false, Vec::new()).await {
         return vec![Event::Local(Local::Silence)];
     }
@@ -246,10 +280,15 @@ pub async fn work(
     });
     let said = match done.await {
         Ok(Ok(said)) => said,
-        Ok(Err(e)) => format!("Nepovedlo se to zapsat: {e:#}."),
-        Err(_) => "Nepovedlo se to zapsat.".into(),
+        Ok(Err(e)) => crate::say!(
+            "Nepovedlo se to zapsat: {e:#}.",
+            "I could not save it: {e:#}."
+        ),
+        Err(_) => crate::reply::Text("Nepovedlo se to zapsat.", "I could not save it.")
+            .now()
+            .into(),
     };
-    let note = "(zapsala jsem úkol nebo událost z mailu)".into();
+    let note = "(zapsala jsem úkol nebo událost z mailu)".into(); // jen česky: poznámka pro Clauda
     vec![Event::Local(Local::Private {
         said,
         note,

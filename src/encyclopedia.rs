@@ -29,7 +29,7 @@ impl Topic {
     /// Tak, jak ho napsal místní model, viz `model/clanek.txt`.
     pub fn read(text: &str) -> Option<Self> {
         let line = |start: &str| text.lines().find_map(|l| l.trim().strip_prefix(start));
-        let title = line("článek:")?.trim().trim_matches(['„', '“', '"']);
+        let title = line("článek:")?.trim().trim_matches(['„', '“', '"']); // jen česky: odpověď a zadání modelu
         let sane = (2..=80).contains(&title.chars().count());
         sane.then(|| Self {
             title: title.into(),
@@ -78,7 +78,10 @@ async fn ask(http: &reqwest::Client, query: &[(&str, &str)]) -> Result<Value> {
     ];
     all.extend_from_slice(query);
     let url = reqwest::Url::parse_with_params(API, &all)?;
-    let answer = http.get(url).send().await.context("Wikipedie neodpovídá")?;
+    let answer =
+        http.get(url).send().await.context(
+            crate::reply::Text("Wikipedie neodpovídá", "Wikipedia is not responding").now(),
+        )?;
     Ok(answer.error_for_status()?.json().await?)
 }
 
@@ -265,7 +268,7 @@ fn pick(text: &str, facts: &[String], topic: &Topic) -> String {
     }
     let chosen = lines.iter().zip(&taken).filter(|(_, t)| **t);
     let chosen: Vec<&str> = chosen.map(|(l, _)| *l).collect();
-    let all = format!("{}\n\nÚdaje:\n{facts}", chosen.join("\n"));
+    let all = format!("{}\n\nÚdaje:\n{facts}", chosen.join("\n")); // jen česky: odpověď a zadání modelu
     all.chars().take(TEXT + 1500).collect()
 }
 

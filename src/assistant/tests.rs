@@ -8448,3 +8448,40 @@ async fn nothing_to_convert_keeps_the_language() {
     })
     .await;
 }
+
+/// Chybové věty po anglickém povelu zazní anglicky.
+#[tokio::test]
+async fn errors_are_english_too() {
+    // Záložka okna se do části 8 jmenuje česky.
+    let english = |said: &str| {
+        assert!(
+            !crate::reply::tests::czech_left(said, &["Přehled"]),
+            "{said}"
+        )
+    };
+
+    let s = start("chyby-limit-anglicky");
+    s.spending.add(100.0);
+    s.say("tell me a joke");
+    s.wait_for(State::Error).await;
+    assert!(s.hud.text().contains("limit"), "{}", s.hud.text());
+    english(&s.hud.text());
+    s.end().await;
+
+    let s = start("chyby-posta-anglicky");
+    s.say("do I have any new mail");
+    let said = voiced(&s, "Proton").await.0;
+    english(&said);
+    s.end().await;
+
+    let s = start("chyby-soubor-anglicky");
+    s.say("delete the file zzyzx");
+    let said = voiced(&s, "zzyzx").await.0;
+    english(&said);
+    s.end().await;
+
+    // Chybějící soubor místního modelu.
+    let router = Router::new(Store::in_memory(), || false);
+    let found = crate::reply::scope(Lang::En, router.meaning()).await;
+    english(&found.err().expect("bez souboru modelu").to_string());
+}

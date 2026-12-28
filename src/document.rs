@@ -76,7 +76,10 @@ fn plain(data: &[u8]) -> Result<String> {
         // Starší české soubory.
         Err(_) => encoding_rs::WINDOWS_1250.decode(data),
     };
-    ensure!(!text.contains('\0'), "tenhle soubor číst neumím");
+    ensure!(
+        !text.contains('\0'),
+        crate::reply::Text("tenhle soubor číst neumím", "I cannot read this file").now()
+    );
     Ok(text.into_owned())
 }
 
@@ -121,9 +124,13 @@ fn drawn(data: &[u8]) -> Result<(Vec<Vec<u8>>, usize)> {
     writer.StoreAsync()?.join()?;
     writer.DetachStream()?;
     stream.Seek(0)?;
-    let document = PdfDocument::LoadFromStreamAsync(&stream)?
-        .join()
-        .context("PDF je poškozené nebo na heslo")?;
+    let document = PdfDocument::LoadFromStreamAsync(&stream)?.join().context(
+        crate::reply::Text(
+            "PDF je poškozené nebo na heslo",
+            "the PDF is damaged or password protected",
+        )
+        .now(),
+    )?;
     let all = document.PageCount()? as usize;
     let mut pages = Vec::new();
     for at in 0..all.min(MOST_PAGES) {
@@ -137,13 +144,22 @@ fn drawn(data: &[u8]) -> Result<(Vec<Vec<u8>>, usize)> {
         reader.ReadBytes(&mut png)?;
         pages.push(crate::sight::decode(&png)?.png);
     }
-    ensure!(!pages.is_empty(), "PDF nemá žádnou stranu");
+    ensure!(
+        !pages.is_empty(),
+        crate::reply::Text("PDF nemá žádnou stranu", "the PDF has no pages").now()
+    );
     Ok((pages, all))
 }
 
 #[cfg(not(windows))]
 fn drawn(_: &[u8]) -> Result<(Vec<Vec<u8>>, usize)> {
-    bail!("PDF bez textu umím číst jen ve Windows")
+    bail!(
+        crate::reply::Text(
+            "PDF bez textu umím číst jen ve Windows",
+            "I can read a PDF without text only on Windows"
+        )
+        .now()
+    )
 }
 
 /// Text ze souborů XML uvnitř dokumentu Office nebo LibreOffice.
@@ -156,7 +172,10 @@ fn marked(data: &[u8], wanted: impl Fn(&str) -> bool) -> Result<String> {
         .collect();
     // „slide10“ patří až za „slide9“.
     names.sort_by_key(|n| (n.len(), n.clone()));
-    ensure!(!names.is_empty(), "dokument je poškozený");
+    ensure!(
+        !names.is_empty(),
+        crate::reply::Text("dokument je poškozený", "the document is damaged").now()
+    );
     let mut text = String::new();
     for name in names {
         let mut xml = String::new();
@@ -171,12 +190,16 @@ fn marked(data: &[u8], wanted: impl Fn(&str) -> bool) -> Result<String> {
 }
 
 fn unpack(data: &[u8]) -> Result<zip::ZipArchive<Cursor<&[u8]>>> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(data)).context("dokument je poškozený")?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(data))
+        .context(crate::reply::Text("dokument je poškozený", "the document is damaged").now())?;
     let mut size = 0;
     for at in 0..archive.len() {
         size += archive.by_index_raw(at)?.size();
     }
-    ensure!(size < LARGEST_UNPACKED, "dokument je moc velký");
+    ensure!(
+        size < LARGEST_UNPACKED,
+        crate::reply::Text("dokument je moc velký", "the document is too big").now()
+    );
     Ok(archive)
 }
 
@@ -227,8 +250,11 @@ fn table(data: &[u8]) -> Result<String> {
     if data.starts_with(b"PK") {
         unpack(data)?;
     }
-    let mut book = calamine::open_workbook_auto_from_rs(Cursor::new(data))
-        .map_err(|_| anyhow::anyhow!("tabulka je poškozená"))?;
+    let mut book = calamine::open_workbook_auto_from_rs(Cursor::new(data)).map_err(|_| {
+        anyhow::anyhow!(
+            crate::reply::Text("tabulka je poškozená", "the spreadsheet is damaged").now()
+        )
+    })?;
     let mut out = String::new();
     for name in book.sheet_names() {
         let Ok(sheet) = book.worksheet_range(&name) else {
@@ -250,7 +276,7 @@ fn table(data: &[u8]) -> Result<String> {
         }
     }
     if out.is_empty() {
-        bail!("tabulka je prázdná");
+        bail!(crate::reply::Text("tabulka je prázdná", "the spreadsheet is empty").now());
     }
     Ok(out)
 }
@@ -259,14 +285,21 @@ fn table(data: &[u8]) -> Result<String> {
 pub fn cells(name: &str, data: &[u8]) -> Result<Table> {
     let end = name.rsplit('.').next().unwrap_or_default().to_lowercase();
     if matches!(end.as_str(), "csv" | "tsv") {
-        return Table::from_text(&plain(data)?).context("tabulka je prázdná");
+        return Table::from_text(&plain(data)?)
+            .context(crate::reply::Text("tabulka je prázdná", "the spreadsheet is empty").now());
     }
-    ensure!(TABLES.contains(&end.as_str()), "to není tabulka");
+    ensure!(
+        TABLES.contains(&end.as_str()),
+        crate::reply::Text("to není tabulka", "this is not a spreadsheet").now()
+    );
     if data.starts_with(b"PK") {
         unpack(data)?;
     }
-    let mut book = calamine::open_workbook_auto_from_rs(Cursor::new(data))
-        .map_err(|_| anyhow::anyhow!("tabulka je poškozená"))?;
+    let mut book = calamine::open_workbook_auto_from_rs(Cursor::new(data)).map_err(|_| {
+        anyhow::anyhow!(
+            crate::reply::Text("tabulka je poškozená", "the spreadsheet is damaged").now()
+        )
+    })?;
     for name in book.sheet_names() {
         let Ok(sheet) = book.worksheet_range(&name) else {
             continue;
@@ -284,7 +317,7 @@ pub fn cells(name: &str, data: &[u8]) -> Result<Table> {
         let rows = sheet.rows().map(|row| row.iter().map(read).collect());
         return Ok(Table::new(rows.collect()));
     }
-    bail!("tabulka je prázdná")
+    bail!(crate::reply::Text("tabulka je prázdná", "the spreadsheet is empty").now())
 }
 
 fn cell(value: &calamine::Data) -> String {

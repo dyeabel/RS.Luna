@@ -58,6 +58,7 @@ const OFFERED: &[(&str, bool)] = &[
     ("media", false),
 ];
 
+// jen česky: popis pro Claudovo okno
 const ABOUT: &str = "Luna je česká hlasová asistentka na tomto počítači. Drží uživateli úkoly, \
     návyky, projekty, měření času, poznámky a připomínky a umí otevírat aplikace a soubory. \
     Zapisuj česky. Citlivější akci si Luna nechá potvrdit od uživatele sama.";
@@ -105,7 +106,11 @@ async fn handle(call: Call, tools: &Arc<Tools>, inputs: &mpsc::UnboundedSender<I
     let done = async {
         ensure!(
             OFFERED.iter().any(|(name, _)| *name == call.name),
-            "tenhle nástroj Claude Desktop použít nesmí"
+            crate::reply::Text(
+                "tenhle nástroj Claude Desktop použít nesmí",
+                "Claude Desktop must not use this tool"
+            )
+            .now()
         );
         let action = Action::from_call(&call.name, &call.input)?;
         let (judge, judged) = (Arc::clone(tools), action.clone());
@@ -114,7 +119,10 @@ async fn handle(call: Call, tools: &Arc<Tools>, inputs: &mpsc::UnboundedSender<I
         if let Rule::Ask(question) | Rule::Firm(question) = &rule {
             let (answer, reply) = oneshot::channel();
             let asking = Asking {
-                question: format!("Žádá o to Claude Desktop. {question}"),
+                question: crate::say!(
+                    "Žádá o to Claude Desktop. {question}",
+                    "Claude Desktop is asking for this. {question}"
+                ),
                 note: action.consent_note(question),
                 firm: matches!(rule, Rule::Firm(_)),
                 answer,
@@ -122,7 +130,11 @@ async fn handle(call: Call, tools: &Arc<Tools>, inputs: &mpsc::UnboundedSender<I
             let _ = inputs.send(Input::Desktop(asking));
             ensure!(
                 reply.await == Ok(true),
-                "uživatel to nepovolil, nebo Luna právě dělala něco jiného"
+                crate::reply::Text(
+                    "uživatel to nepovolil, nebo Luna právě dělala něco jiného",
+                    "the user did not allow it, or Luna was doing something else"
+                )
+                .now()
             );
         }
         let tools = Arc::clone(tools);
@@ -134,7 +146,7 @@ async fn handle(call: Call, tools: &Arc<Tools>, inputs: &mpsc::UnboundedSender<I
             failed: false,
         },
         Err(e) => Answer {
-            text: format!("Nepovedlo se: {e:#}"),
+            text: crate::say!("Nepovedlo se: {e:#}", "It failed: {e:#}"),
             failed: true,
         },
     }
@@ -153,7 +165,7 @@ async fn talk(
     let answer = match serde_json::from_str(&line) {
         Ok(call) => handle(call, &tools, &inputs).await,
         Err(e) => Answer {
-            text: format!("nesrozumitelné volání: {e}"),
+            text: crate::say!("nesrozumitelné volání: {e}", "unintelligible call: {e}"),
             failed: true,
         },
     };
@@ -243,8 +255,13 @@ async fn pass_on(call: Call) -> Result<Answer> {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             Err(_) => anyhow::bail!(
-                "Luna neběží, nebo má propojení s Claude Desktop vypnuté. Zapíná se v okně Luny, \
-                 záložka Přehled."
+                crate::reply::Text(
+                    "Luna neběží, nebo má propojení s Claude Desktop vypnuté. Zapíná se v okně \
+                     Luny, záložka Přehled.",
+                    "Luna is not running, or its connection with Claude Desktop is off. Turn it on \
+                     in Luna's window, on the Přehled tab."
+                )
+                .now()
             ),
         }
     };
@@ -254,7 +271,8 @@ async fn pass_on(call: Call) -> Result<Answer> {
     pipe.write_all(line.as_bytes()).await?;
     let mut answer = String::new();
     pipe.read_line(&mut answer).await?;
-    serde_json::from_str(&answer).context("Luna neodpověděla")
+    serde_json::from_str(&answer)
+        .context(crate::reply::Text("Luna neodpověděla", "Luna did not answer").now())
 }
 
 /// Nástroje ve tvaru MCP.
@@ -420,11 +438,21 @@ pub fn open(tools: &Tools, text: &str) -> Result<String> {
     let link = link(text);
     if link.len() <= LONGEST_LINK {
         tools.open_link(&link)?;
-        return Ok("Máte to připravené v Claudovi, stačí odeslat.".into());
+        return Ok(crate::reply::Text(
+            "Máte to připravené v Claudovi, stačí odeslat.",
+            "It is ready for you in Claude, just send it.",
+        )
+        .now()
+        .into());
     }
     tools.run(&Action::Copy(text.into()))?;
     tools.open_link("claude://claude.ai/new")?;
-    Ok("Je to dlouhé, tak je to ve schránce. V Claudovi to vložte.".into())
+    Ok(crate::reply::Text(
+        "Je to dlouhé, tak je to ve schránce. V Claudovi to vložte.",
+        "It is long, so it is in the clipboard. Paste it into Claude.",
+    )
+    .now()
+    .into())
 }
 
 /// „Pošli to do Clauda“, „otevři to v Claude Desktop“ = `Some(None)`, poslední odpověď.

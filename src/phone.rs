@@ -581,10 +581,23 @@ impl Phones {
     pub fn open(dir: &Path) -> Result<Self> {
         let dir = dir.join("telefon");
         let known = match std::fs::read(dir.join("telefony.json")) {
-            Ok(data) => serde_json::from_slice(&data)
-                .context("seznam telefonů telefony.json je poškozený")?,
+            Ok(data) => serde_json::from_slice(&data).context(
+                crate::reply::Text(
+                    "seznam telefonů telefony.json je poškozený",
+                    "the phone list telefony.json is damaged",
+                )
+                .now(),
+            )?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(e).context("seznam telefonů nejde přečíst"),
+            Err(e) => {
+                return Err(e).context(
+                    crate::reply::Text(
+                        "seznam telefonů nejde přečíst",
+                        "the phone list cannot be read",
+                    )
+                    .now(),
+                );
+            }
         };
         Ok(Self(Arc::new(Inner {
             dir: Some(dir),
@@ -604,7 +617,13 @@ impl Phones {
         std::fs::create_dir_all(dir)?;
         let (file, new) = (dir.join("telefony.json"), dir.join("telefony.tmp"));
         std::fs::write(&new, serde_json::to_vec_pretty(known)?)?;
-        std::fs::rename(&new, &file).context("seznam telefonů nejde uložit")
+        std::fs::rename(&new, &file).context(
+            crate::reply::Text(
+                "seznam telefonů nejde uložit",
+                "the phone list cannot be saved",
+            )
+            .now(),
+        )
     }
 
     pub fn problem(&self) -> Option<String> {
@@ -773,7 +792,12 @@ fn digest(data: &[u8]) -> String {
 
 fn secret<const N: usize>() -> Result<String> {
     let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).map_err(|e| anyhow!("systém nedal náhodná čísla: {e}"))?;
+    getrandom::fill(&mut bytes).map_err(|e| {
+        anyhow!(crate::say!(
+            "systém nedal náhodná čísla: {e}",
+            "the system gave no random numbers: {e}"
+        ))
+    })?;
     Ok(hex(&bytes))
 }
 
@@ -890,8 +914,14 @@ impl Server {
                             *self.phones.0.problem.lock().unwrap() = Some(format!("{e:#}"));
                             if !known {
                                 crate::problem!("spojení s telefonem: {e:#}");
-                                self.hud
-                                    .set(State::Error, "Spojení s telefonem nejde zapnout");
+                                self.hud.set(
+                                    State::Error,
+                                    crate::reply::Text(
+                                        "Spojení s telefonem nejde zapnout",
+                                        "The phone connection cannot be turned on",
+                                    )
+                                    .now(),
+                                );
                             }
                         }
                     }
@@ -905,9 +935,14 @@ impl Server {
     }
 
     async fn listen(&self, place: Place) -> Result<Tasks> {
-        let listener = TcpListener::bind(place)
-            .await
-            .with_context(|| format!("na {}:{} nejde čekat", place.0, place.1))?;
+        let listener = TcpListener::bind(place).await.with_context(|| {
+            crate::say!(
+                "na {}:{} nejde čekat",
+                "cannot listen on {}:{}",
+                place.0,
+                place.1
+            )
+        })?;
         self.serve(listener, false)
     }
 
@@ -968,12 +1003,9 @@ impl Server {
 
     /// `away` jsou dveře pro tunel, jinak se čeká na domácí síť.
     fn serve(&self, listener: TcpListener, away: bool) -> Result<Tasks> {
-        let dir = self
-            .phones
-            .0
-            .dir
-            .as_deref()
-            .context("chybí složka s daty")?;
+        let dir = self.phones.0.dir.as_deref().context(
+            crate::reply::Text("chybí složka s daty", "the data folder is missing").now(),
+        )?;
         let (cert, key) = identity(dir)?;
         let mut tls = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
             .with_safe_default_protocol_versions()?
@@ -982,7 +1014,13 @@ impl Server {
                 vec![CertificateDer::from(cert)],
                 PrivatePkcs8KeyDer::from(key).into(),
             )
-            .context("certifikát ve složce data/telefon je poškozený")?;
+            .context(
+                crate::reply::Text(
+                    "certifikát ve složce data/telefon je poškozený",
+                    "the certificate in data/telefon is damaged",
+                )
+                .now(),
+            )?;
         tls.alpn_protocols = vec![b"http/1.1".to_vec()];
         let (ready, accepted) = mpsc::channel(8);
         let tls = TlsAcceptor::from(Arc::new(tls));
@@ -1034,14 +1072,17 @@ impl Server {
 
     /// Ukáže na obrazovce QR kód. Zmizí po spárování, kliknutí nebo vypršení.
     pub fn show_code(&self) -> Result<()> {
-        let dir = self
-            .phones
-            .0
-            .dir
-            .as_deref()
-            .context("chybí složka s daty")?;
+        let dir = self.phones.0.dir.as_deref().context(
+            crate::reply::Text("chybí složka s daty", "the data folder is missing").now(),
+        )?;
         let ip = match self.store.get().telefon_adresa {
-            Ipv4Addr::UNSPECIFIED => own_address().context("počítač není v domácí síti")?,
+            Ipv4Addr::UNSPECIFIED => own_address().context(
+                crate::reply::Text(
+                    "počítač není v domácí síti",
+                    "the computer is not on the home network",
+                )
+                .now(),
+            )?,
             chosen => chosen,
         };
         let (cert, _) = identity(dir)?;
@@ -1057,7 +1098,8 @@ impl Server {
         if let Some(file) = std::env::var_os("LUNA_KOD_DO_SOUBORU") {
             return Ok(std::fs::write(file, link)?);
         }
-        let qr = qrcode::QrCode::new(link.as_bytes()).map_err(|e| anyhow!("QR kód: {e}"))?;
+        let qr = qrcode::QrCode::new(link.as_bytes())
+            .map_err(|e| anyhow!(crate::say!("QR kód: {e}", "QR code: {e}")))?;
         let modules = qr
             .to_colors()
             .iter()
@@ -1237,7 +1279,7 @@ impl FromRequestParts<Server> for Paired {
         if !server.store.get().telefon {
             return Err(refuse(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "spojení je vypnuté",
+                crate::reply::Text("spojení je vypnuté", "the connection is off").now(),
             ));
         }
         let line = parts
@@ -1245,7 +1287,12 @@ impl FromRequestParts<Server> for Paired {
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok()?.strip_prefix("Bearer "))
             .and_then(|key| server.phones.by_key(key))
-            .ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "telefon není spárovaný"))?;
+            .ok_or_else(|| {
+                refuse(
+                    StatusCode::UNAUTHORIZED,
+                    crate::reply::Text("telefon není spárovaný", "the phone is not paired").now(),
+                )
+            })?;
         let here = parts
             .headers
             .get(OPENS_HERE)
@@ -1272,28 +1319,47 @@ async fn pair(
     Json(asked): Json<Pair>,
 ) -> Response {
     if visitor.is_away() {
-        return refuse(StatusCode::FORBIDDEN, "párovat jde jen doma");
+        return refuse(
+            StatusCode::FORBIDDEN,
+            crate::reply::Text("párovat jde jen doma", "pairing works only at home").now(),
+        );
     }
     if !server.store.get().telefon {
-        return refuse(StatusCode::SERVICE_UNAVAILABLE, "spojení je vypnuté");
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            crate::reply::Text("spojení je vypnuté", "the connection is off").now(),
+        );
     }
     match server.phones.pair(&asked.kod, &asked.jmeno) {
         Ok(Some((key, name))) => {
-            server
-                .hud
-                .set(State::Done, &format!("Spárován telefon {name}"));
+            server.hud.set(
+                State::Done,
+                &crate::say!("Spárován telefon {name}", "Phone {name} is paired"),
+            );
             #[cfg(all(windows, not(test)))]
-            crate::tray::notify(&format!(
-                "Spárován telefon {name}. Odebrat ho můžete v okně Luny."
+            crate::tray::notify(&crate::say!(
+                "Spárován telefon {name}. Odebrat ho můžete v okně Luny.",
+                "Phone {name} is paired. You can remove it in Luna's window."
             ));
             Json(json!({ "klic": key })).into_response()
         }
-        Ok(None) => refuse(StatusCode::FORBIDDEN, "kód neplatí, ukažte si nový"),
+        Ok(None) => refuse(
+            StatusCode::FORBIDDEN,
+            crate::reply::Text(
+                "kód neplatí, ukažte si nový",
+                "the code is not valid, show a new one",
+            )
+            .now(),
+        ),
         Err(e) => {
             crate::problem!("párování telefonu: {e:#}");
             refuse(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "telefon se nepodařilo uložit",
+                crate::reply::Text(
+                    "telefon se nepodařilo uložit",
+                    "the phone could not be saved",
+                )
+                .now(),
             )
         }
     }
@@ -1352,7 +1418,10 @@ async fn messages(
 async fn plan(Paired(line): Paired) -> Response {
     match line.0.plan.lock().unwrap().clone() {
         Some(plan) => Json(plan).into_response(),
-        None => refuse(StatusCode::SERVICE_UNAVAILABLE, "plán ještě není"),
+        None => refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            crate::reply::Text("plán ještě není", "there is no plan yet").now(),
+        ),
     }
 }
 
@@ -1363,7 +1432,14 @@ async fn came_home(
     Shared(server): Shared<Server>,
 ) -> Response {
     if visitor.is_away() {
-        return refuse(StatusCode::FORBIDDEN, "z internetu nikdo domů nepřišel");
+        return refuse(
+            StatusCode::FORBIDDEN,
+            crate::reply::Text(
+                "z internetu nikdo domů nepřišel",
+                "nobody comes home over the internet",
+            )
+            .now(),
+        );
     }
     match server.tools.reminders.came_home(Now::local()) {
         Ok(said) => Json(json!({ "pripominky": said })).into_response(),
@@ -1383,7 +1459,14 @@ async fn say(
 ) -> Response {
     let text = said.text.trim();
     if text.is_empty() || text.chars().count() > LONGEST_TEXT {
-        return refuse(StatusCode::BAD_REQUEST, "text je prázdný nebo moc dlouhý");
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            crate::reply::Text(
+                "text je prázdný nebo moc dlouhý",
+                "the text is empty or too long",
+            )
+            .now(),
+        );
     }
     server.send(line, Order::Text(text.into())).into_response()
 }
@@ -1465,7 +1548,10 @@ async fn picture(
     let old = || crate::history::picture(&server.tools.db, i64::try_from(id).ok()?);
     match new.or_else(old) {
         Some(data) => ([(header::CONTENT_TYPE, "image/png")], data).into_response(),
-        None => refuse(StatusCode::NOT_FOUND, "obrázek už nemám"),
+        None => refuse(
+            StatusCode::NOT_FOUND,
+            crate::reply::Text("obrázek už nemám", "I no longer have the picture").now(),
+        ),
     }
 }
 
@@ -1497,7 +1583,10 @@ async fn attachment(
         Err(e) => return refuse(StatusCode::BAD_REQUEST, &format!("{e:#}")),
     };
     if sent.soubory.len() > attached::MOST_FILES {
-        return refuse(StatusCode::BAD_REQUEST, "souborů je moc najednou");
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            crate::reply::Text("souborů je moc najednou", "too many files at once").now(),
+        );
     }
     let files = sent.soubory.iter();
     let files = match files.map(|f| attached::file(&f.jmeno, &f.data)).collect() {
@@ -1513,10 +1602,16 @@ async fn attachment(
     let text = sent.text.trim();
     let long = |text: &str, most| text.chars().count() > most;
     if long(text, LONGEST_TEXT) || long(&attached.text, attached::LONGEST_TEXT) {
-        return refuse(StatusCode::BAD_REQUEST, "text je moc dlouhý");
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            crate::reply::Text("text je moc dlouhý", "the text is too long").now(),
+        );
     }
     if attached == Attached::default() {
-        return refuse(StatusCode::BAD_REQUEST, "příloha je prázdná");
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            crate::reply::Text("příloha je prázdná", "the attachment is empty").now(),
+        );
     }
     let text = if text.is_empty() {
         attached.question()
@@ -1555,9 +1650,16 @@ async fn transcript(Paired(line): Paired, Shared(server): Shared<Server>, wav: B
 
 async fn transcribe(line: &Line, server: &Server, wav: Bytes) -> Result<Option<String>, Response> {
     if wav.get(..4) != Some(b"RIFF") || wav.get(8..12) != Some(b"WAVE") {
-        return Err(refuse(StatusCode::BAD_REQUEST, "nahrávka není WAV"));
+        return Err(refuse(
+            StatusCode::BAD_REQUEST,
+            crate::reply::Text("nahrávka není WAV", "the recording is not a WAV").now(),
+        ));
     }
-    line.state(State::Working, "Přepisuji", "");
+    line.state(
+        State::Working,
+        crate::reply::Text("Přepisuji", "Transcribing").now(),
+        "",
+    );
     let hex = Arc::clone(&server.hex);
     let heard = crate::reply::spawn_blocking(move || crate::wake::transcribe_wav(&hex, &wav)).await;
     match heard {
@@ -1567,10 +1669,21 @@ async fn transcribe(line: &Line, server: &Server, wav: Bytes) -> Result<Option<S
             Ok(None)
         }
         Ok(Err(e)) => {
-            line.state(State::Error, "Přepis řeči nefunguje", "");
+            line.state(
+                State::Error,
+                crate::reply::Text(
+                    "Přepis řeči nefunguje",
+                    "Speech transcription does not work",
+                )
+                .now(),
+                "",
+            );
             Err(refuse(StatusCode::SERVICE_UNAVAILABLE, &format!("{e:#}")))
         }
-        Err(_) => Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, "vnitřní chyba")),
+        Err(_) => Err(refuse(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            crate::reply::Text("vnitřní chyba", "internal error").now(),
+        )),
     }
 }
 
@@ -1581,10 +1694,16 @@ async fn sound(
     Url(id): Url<u64>,
 ) -> Response {
     let Some((text, lang)) = line.text_of(id) else {
-        return refuse(StatusCode::NOT_FOUND, "zprávu už nemám");
+        return refuse(
+            StatusCode::NOT_FOUND,
+            crate::reply::Text("zprávu už nemám", "I no longer have the message").now(),
+        );
     };
     let Some(voice) = &server.voice else {
-        return refuse(StatusCode::SERVICE_UNAVAILABLE, "hlas je vypnutý");
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            crate::reply::Text("hlas je vypnutý", "the voice is off").now(),
+        );
     };
     record(voice, &text, lang, 1).await
 }
@@ -1601,10 +1720,16 @@ async fn sentence(
     let Some((parts, text, lang)) =
         parts.and_then(|(p, lang)| Some((p.len(), p.into_iter().nth(part)?, lang)))
     else {
-        return refuse(StatusCode::NOT_FOUND, "zprávu už nemám");
+        return refuse(
+            StatusCode::NOT_FOUND,
+            crate::reply::Text("zprávu už nemám", "I no longer have the message").now(),
+        );
     };
     let Some(voice) = &server.voice else {
-        return refuse(StatusCode::SERVICE_UNAVAILABLE, "hlas je vypnutý");
+        return refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            crate::reply::Text("hlas je vypnutý", "the voice is off").now(),
+        );
     };
     record(voice, &text, lang, parts).await
 }
@@ -1617,7 +1742,10 @@ async fn record(voice: &Narrator, text: &str, lang: Option<Lang>, parts: usize) 
     ];
     match voice.record(text, lang).await {
         Some(wav) => (headers, wav).into_response(),
-        None => refuse(StatusCode::SERVICE_UNAVAILABLE, "hlas nefunguje"),
+        None => refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            crate::reply::Text("hlas nefunguje", "the voice does not work").now(),
+        ),
     }
 }
 

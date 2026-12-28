@@ -28,6 +28,7 @@ use crate::{
     clock::{self, Now},
     matcher::{bare, normalize, word_similarity},
     proton::PORT,
+    reply::Text,
     router::Router,
     sight::base64,
     tools::Tools,
@@ -35,8 +36,11 @@ use crate::{
 
 pub mod planning;
 
-pub(crate) const NOT_CONNECTED: &str = "Poštu zatím nemám připojenou. Připojíte ji v mém okně, na záložce \
-    Přehled v kartě Proton.";
+pub(crate) const NOT_CONNECTED: Text = Text(
+    "Poštu zatím nemám připojenou. Připojíte ji v mém okně, na záložce Přehled v kartě Proton.",
+    "I do not have your mail connected yet. Connect it in my window, on the Přehled tab, in the \
+     Proton card.",
+);
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// Kolik posledních zpráv se prohledá podle odesílatele.
 const RECENT: u32 = 100;
@@ -74,12 +78,16 @@ impl Login {
         let (user, password) = (user.trim(), password.trim());
         ensure!(
             !user.is_empty() && !password.is_empty(),
-            "chybí jméno nebo heslo"
+            Text("chybí jméno nebo heslo", "the name or password is missing").now()
         );
         let plain = |s: &str| s.chars().all(|c| c.is_ascii() && !c.is_ascii_control());
         ensure!(
             plain(user) && plain(password),
-            "jméno a heslo opište z Bridge, z údajů pro IMAP"
+            Text(
+                "jméno a heslo opište z Bridge, z údajů pro IMAP",
+                "copy the name and password from Bridge, from the IMAP details"
+            )
+            .now()
         );
         Ok(Self {
             jmeno: user.into(),
@@ -162,7 +170,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
                 .take(LARGEST as u64)
                 .read_until(b'\n', &mut line)
                 .await?;
-            ensure!(line.ends_with(b"\n"), "Bridge ukončil spojení");
+            ensure!(
+                line.ends_with(b"\n"),
+                Text("Bridge ukončil spojení", "Bridge closed the connection").now()
+            );
             let line = String::from_utf8_lossy(&line);
             let line = line.trim_end_matches(['\r', '\n']);
             reply.text += line;
@@ -173,7 +184,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
             let Some(size) = size else {
                 return Ok(reply);
             };
-            ensure!(size + reply.data.len() <= LARGEST, "odpověď je moc velká");
+            ensure!(
+                size + reply.data.len() <= LARGEST,
+                Text("odpověď je moc velká", "the response is too big").now()
+            );
             let from = reply.data.len();
             reply.data.resize(from + size, 0);
             self.stream.read_exact(&mut reply.data[from..]).await?;
@@ -212,9 +226,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
                 return match (ok, ask) {
                     // OK dřív, než zpráva odešla, nic neuložilo.
                     (true, _) if literal.is_none() => Ok(all),
-                    (_, Ask::Append(_)) => bail!("Bridge koncept nepřijal."),
-                    (_, Ask::Login(_)) => bail!("Bridge přihlášení odmítl, zkontrolujte heslo"),
-                    _ => bail!("Bridge požadavek odmítl"),
+                    (_, Ask::Append(_)) => bail!(
+                        Text(
+                            "Bridge koncept nepřijal.",
+                            "Bridge did not accept the draft."
+                        )
+                        .now()
+                    ),
+                    (_, Ask::Login(_)) => bail!(
+                        Text(
+                            "Bridge přihlášení odmítl, zkontrolujte heslo",
+                            "Bridge refused the login, check the password"
+                        )
+                        .now()
+                    ),
+                    _ => bail!(Text("Bridge požadavek odmítl", "Bridge refused the request").now()),
                 };
             }
             if reply.text.starts_with('+')
@@ -225,7 +251,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
                 continue;
             }
             size += reply.text.len() + reply.data.len();
-            ensure!(size <= LARGEST, "odpověď je moc velká");
+            ensure!(
+                size <= LARGEST,
+                Text("odpověď je moc velká", "the response is too big").now()
+            );
             all.push(reply);
         }
     }
@@ -293,15 +322,38 @@ type Secure = tokio_rustls::client::TlsStream<TcpStream>;
 async fn connect(login: &Login) -> Result<(Session<Secure>, String)> {
     let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, login.port))
         .await
-        .map_err(|_| anyhow!("Proton Mail Bridge neběží nebo má jiný port"))?;
+        .map_err(|_| {
+            anyhow!(
+                Text(
+                    "Proton Mail Bridge neběží nebo má jiný port",
+                    "Proton Mail Bridge is not running or uses another port"
+                )
+                .now()
+            )
+        })?;
     let mut session = Session::new(stream);
     let hello = tokio::time::timeout(Duration::from_secs(5), session.reply()).await;
-    let hello = hello.map_err(|_| anyhow!("v Bridge zvolte pro IMAP připojení STARTTLS"))??;
-    ensure!(hello.text.starts_with("* OK"), "na tom portu není pošta");
+    let hello = hello.map_err(|_| {
+        anyhow!(
+            Text(
+                "v Bridge zvolte pro IMAP připojení STARTTLS",
+                "choose STARTTLS for the IMAP connection in Bridge"
+            )
+            .now()
+        )
+    })??;
+    ensure!(
+        hello.text.starts_with("* OK"),
+        Text(
+            "na tom portu není pošta",
+            "there is no mail server on that port"
+        )
+        .now()
+    );
     session.ask(&Ask::StartTls).await?;
     ensure!(
         session.stream.buffer().is_empty(),
-        "Bridge poslal nečekaná data"
+        Text("Bridge poslal nečekaná data", "Bridge sent unexpected data").now()
     );
     let provider = Arc::new(aws_lc_rs::default_provider());
     let config = ClientConfig::builder_with_provider(Arc::clone(&provider))
@@ -316,12 +368,12 @@ async fn connect(login: &Login) -> Result<(Session<Secure>, String)> {
     let secure = TlsConnector::from(Arc::new(config))
         .connect(name, session.stream.into_inner())
         .await
-        .context("Bridge má jiný certifikát než dřív, uložte přihlášení v nastavení znovu")?;
+        .context(Text("Bridge má jiný certifikát než dřív, uložte přihlášení v nastavení znovu", "Bridge has a different certificate than before, save the login in the settings again").now())?;
     let certs = secure.get_ref().1.peer_certificates();
     let print = certs
         .and_then(|c| c.first())
         .map(print_of)
-        .context("Bridge nemá certifikát")?;
+        .context(Text("Bridge nemá certifikát", "Bridge has no certificate").now())?;
     let mut session = Session::new(secure);
     session.ask(&Ask::Login(login)).await?;
     Ok((session, print))
@@ -348,7 +400,11 @@ impl Letter {
             uid: reply.uid()?,
             from: clean(name),
             address: address.into(),
-            subject: clean(message.subject().unwrap_or("bez předmětu")),
+            subject: clean(
+                message
+                    .subject()
+                    .unwrap_or(Text("bez předmětu", "no subject").now()),
+            ),
             sent: message
                 .date()
                 .map(|d| Now::days(d.year.into(), d.month.into(), d.day.into())),
@@ -370,7 +426,7 @@ pub struct Found {
 
 async fn limited<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
     let done = tokio::time::timeout(TIMEOUT, work).await;
-    done.unwrap_or_else(|_| bail!("Bridge neodpovídá"))
+    done.unwrap_or_else(|_| bail!(Text("Bridge neodpovídá", "Bridge is not responding").now()))
 }
 
 fn letters(replies: &[Reply]) -> Vec<Letter> {
@@ -549,16 +605,32 @@ fn part(headers: &str, data: &[u8]) -> String {
 
 /// Celý koncept jako zpráva MIME.
 fn message(login: &Login, draft: &Draft) -> Result<Vec<u8>> {
-    ensure!(is_address(&draft.to), "Adresa příjemce není platná.");
+    ensure!(
+        is_address(&draft.to),
+        Text(
+            "Adresa příjemce není platná.",
+            "The recipient address is not valid."
+        )
+        .now()
+    );
     ensure!(
         draft
             .file
             .as_ref()
             .is_none_or(|(_, data)| data.len() <= ATTACHMENT),
-        "Příloha je na mail moc velká, vejde se 18 MB."
+        Text(
+            "Příloha je na mail moc velká, vejde se 18 MB.",
+            "The attachment is too big for an e-mail, up to 18 MB fits."
+        )
+        .now()
     );
     let mut random = [0; 16];
-    getrandom::fill(&mut random).map_err(|e| anyhow!("systém nedal náhodná čísla: {e}"))?;
+    getrandom::fill(&mut random).map_err(|e| {
+        anyhow!(crate::say!(
+            "systém nedal náhodná čísla: {e}",
+            "the system gave no random numbers: {e}"
+        ))
+    })?;
     let random: String = random.iter().map(|b| format!("{b:02x}")).collect();
     // Jméno ze souboru s nastavením nesmí přidat vlastní řádek.
     let from: String = login.jmeno.chars().filter(|c| !c.is_control()).collect();
@@ -609,7 +681,7 @@ pub async fn save_draft(login: &Login, draft: &Draft) -> Result<String> {
     let message = message(login, draft)?;
     let (mut session, print) = limited(connect(login)).await?;
     let saved = tokio::time::timeout(SAVING, session.append(&message)).await;
-    saved.map_err(|_| anyhow!("Bridge neodpovídá"))??;
+    saved.map_err(|_| anyhow!(Text("Bridge neodpovídá", "Bridge is not responding").now()))??;
     let _ = limited(session.ask(&Ask::Logout)).await;
     Ok(print)
 }
@@ -799,9 +871,17 @@ pub fn meant(text: &str) -> Wish {
 
 fn how_many(count: usize) -> String {
     match count {
-        1 => "Máte jeden nepřečtený mail".into(),
-        2..=4 => format!("Máte {count} nepřečtené maily"),
-        _ => format!("Máte {count} nepřečtených mailů"),
+        1 => Text("Máte jeden nepřečtený mail", "You have one unread mail")
+            .now()
+            .into(),
+        2..=4 => crate::say!(
+            "Máte {count} nepřečtené maily",
+            "You have {count} unread mails"
+        ),
+        _ => crate::say!(
+            "Máte {count} nepřečtených mailů",
+            "You have {count} unread mails"
+        ),
     }
 }
 
@@ -816,7 +896,7 @@ fn shortened(text: &str, most: usize) -> String {
 /// Odpověď na otázku k poště. `None`, když o poštu nešlo.
 pub async fn answer(tools: &Tools, router: &Router, wish: &Wish) -> Option<String> {
     let Some(login) = tools.proton.login() else {
-        return wish.is_sure().then(|| NOT_CONNECTED.into());
+        return wish.is_sure().then(|| NOT_CONNECTED.now().into());
     };
     let done = match wish {
         Wish::New | Wish::Important => unread(&login, 15)
@@ -835,7 +915,12 @@ pub async fn answer(tools: &Tools, router: &Router, wish: &Wish) -> Option<Strin
         Ok(done) => done,
         // Bez slova o poště by chyba Bridge byla nečekaná.
         Err(_) if matches!(wish, Wish::Said(_)) => return None,
-        Err(e) => return Some(format!("K poště se teď nedostanu: {e:#}.")),
+        Err(e) => {
+            return Some(crate::say!(
+                "K poště se teď nedostanu: {e:#}.",
+                "I cannot get to the mail now: {e:#}."
+            ));
+        }
     };
     tools.proton.trust(&login, &print);
     if let Some(found) = found {
@@ -844,16 +929,29 @@ pub async fn answer(tools: &Tools, router: &Router, wish: &Wish) -> Option<Strin
     let Some((letter, text)) = letter else {
         return match wish {
             Wish::Said(_) => None,
-            Wish::Read(Some(name)) | Wish::Sum(Some(name)) => Some(format!(
-                "Od „{name}“ mezi posledními sto maily nic nevidím."
+            Wish::Read(Some(name)) | Wish::Sum(Some(name)) => Some(crate::say!(
+                "Od „{name}“ mezi posledními sto maily nic nevidím.",
+                "I see nothing from “{name}” among the last hundred mails."
             )),
-            _ => Some("Schránka je prázdná.".into()),
+            _ => Some(
+                Text("Schránka je prázdná.", "The inbox is empty.")
+                    .now()
+                    .into(),
+            ),
         };
     };
     tools.proton.remember(&letter, &text);
-    let lead = format!("{}, předmět {}.", letter.from, letter.subject);
+    let lead = crate::say!(
+        "{}, předmět {}.",
+        "{}, subject {}.",
+        letter.from,
+        letter.subject
+    );
     if text.is_empty() {
-        return Some(format!("{lead} Text v něm nevidím."));
+        return Some(crate::say!(
+            "{lead} Text v něm nevidím.",
+            "{lead} I see no text in it."
+        ));
     }
     let sum = match wish {
         Wish::Read(_) => None,
@@ -868,19 +966,26 @@ pub async fn answer(tools: &Tools, router: &Router, wish: &Wish) -> Option<Strin
 async fn said_unread(router: &Router, found: &Found, important: bool) -> String {
     let all = &found.letters;
     if all.is_empty() {
-        return "Žádný nepřečtený mail nemáte.".into();
+        return Text("Žádný nepřečtený mail nemáte.", "You have no unread mail.")
+            .now()
+            .into();
     }
     if important {
         let list: Vec<String> = all.iter().map(Letter::spoken).collect();
         return match router.important_mails(&list).await {
-            Some(picked) if picked.is_empty() => format!(
+            Some(picked) if picked.is_empty() => crate::say!(
                 "{}, ale nic z toho nevypadá důležitě.",
+                "{}, but none of it looks important.",
                 how_many(found.count)
             ),
             Some(picked) => {
                 let picked = picked.iter().filter_map(|i| all.get(*i));
                 let picked: Vec<String> = picked.map(Letter::spoken).collect();
-                format!("Důležitě vypadá: {}.", picked.join("; "))
+                crate::say!(
+                    "Důležitě vypadá: {}.",
+                    "This looks important: {}.",
+                    picked.join("; ")
+                )
             }
             None => plain_list(found),
         };
@@ -891,7 +996,7 @@ async fn said_unread(router: &Router, found: &Found, important: bool) -> String 
 fn plain_list(found: &Found) -> String {
     let list: Vec<String> = found.letters.iter().take(6).map(Letter::spoken).collect();
     let lead = match found.count > list.len() {
-        true => ". Nejnovější:",
+        true => Text(". Nejnovější:", ". The newest:").now(),
         false => ":",
     };
     format!("{}{lead} {}.", how_many(found.count), list.join("; "))

@@ -53,7 +53,7 @@ impl std::fmt::Debug for Attached {
         let (files, photos) = (self.files.len(), self.photos.len());
         write!(
             f,
-            "Attached({files} souborů, {photos} fotek, {length} znaků)"
+            "Attached({files} souborů, {photos} fotek, {length} znaků)" // jen česky: jen pro ladění
         )
     }
 }
@@ -98,6 +98,7 @@ impl Attached {
     }
 
     /// Věta, kterou uživatel nemusel říkat, protože je z přílohy jasná.
+    // jen česky: věta za uživatele, čte ji rozpoznávání
     pub fn question(&self) -> &'static str {
         if !self.files.is_empty() {
             let reads = self.files.iter().all(|f| document::is_readable(&f.name));
@@ -162,12 +163,15 @@ impl Attached {
         for file in std::mem::take(&mut self.files) {
             let name = file.name.clone();
             let read = crate::reply::spawn_blocking(move || document::read(&file.name, &file.data));
-            let read = tokio::time::timeout(READING, read)
-                .await
-                .context("čtení trvá moc dlouho")???;
+            let read = tokio::time::timeout(READING, read).await.context(
+                crate::reply::Text("čtení trvá moc dlouho", "reading takes too long").now(),
+            )???;
             if let Some(all) = read.all_pages {
                 let pages = read.pages.len();
-                self.partial = format!("Viděla jsem jen první {pages} strany z {all}.");
+                self.partial = crate::say!(
+                    "Viděla jsem jen první {pages} strany z {all}.",
+                    "I only saw the first {pages} pages of {all}."
+                );
             }
             self.scanned |= !read.pages.is_empty() && name.to_lowercase().ends_with(".pdf");
             self.photos.extend(read.pages);
@@ -180,16 +184,26 @@ impl Attached {
         }
         if self.photos.len() > document::MOST_PAGES {
             self.photos.truncate(document::MOST_PAGES);
-            self.partial = "Všechno se mi najednou nevešlo, viděla jsem jen začátek.".into();
+            self.partial = crate::reply::Text(
+                "Všechno se mi najednou nevešlo, viděla jsem jen začátek.",
+                "It did not all fit at once, I only saw the beginning.",
+            )
+            .now()
+            .into();
         }
         self.text = self.text.trim().into();
         if let Some((end, _)) = self.text.char_indices().nth(LONGEST_TEXT) {
             self.text.truncate(end);
-            self.partial = "Je to moc dlouhé, přečetla jsem jen začátek.".into();
+            self.partial = crate::reply::Text(
+                "Je to moc dlouhé, přečetla jsem jen začátek.",
+                "It is too long, I only read the beginning.",
+            )
+            .now()
+            .into();
         }
         ensure!(
             !self.photos.is_empty() || !self.text.is_empty(),
-            "nic v tom není"
+            crate::reply::Text("nic v tom není", "there is nothing in it").now()
         );
         Ok(())
     }
@@ -225,7 +239,7 @@ impl Attached {
         router.loaded().await;
         if self.photos.is_empty() {
             let read = read(router, asked, &self.text).await;
-            return read.ok_or("místní model text nezpracoval");
+            return read.ok_or("místní model text nezpracoval"); // jen česky: důvod předání Claudovi
         }
         let text = match &paper {
             Some(paper) => format!("{}\n{paper}", self.text).trim().to_string(),
@@ -234,17 +248,17 @@ impl Attached {
         // Ze skenu stačí přepsaný text, je přesnější než pohled na stranu.
         if self.scanned && paper.is_some() {
             let read = read(router, asked, &text).await;
-            return read.ok_or("místní model text nezpracoval");
+            return read.ok_or("místní model text nezpracoval"); // jen česky: důvod předání Claudovi
         }
         // Bez obrázků by model odpověděl jen podle přiloženého textu.
         if !router.can_see() {
-            return Err("místní model teď fotky nevidí");
+            return Err("místní model teď fotky nevidí"); // jen česky: důvod předání Claudovi
         }
         if text.chars().count() > PART {
-            return Err("textu k fotkám je na místní model moc");
+            return Err("textu k fotkám je na místní model moc"); // jen česky: důvod předání Claudovi
         }
         let seen = router.see(&photos, &text, asked).await;
-        seen.ok_or("místní model to z fotky nepoznal")
+        seen.ok_or("místní model to z fotky nepoznal") // jen česky: důvod předání Claudovi
     }
 }
 
@@ -288,6 +302,7 @@ const REWRITE: [&str; 8] = [
 ];
 
 /// Dlouhý text přečte po částech a z výtahů odpoví.
+// jen česky: zadání modelu
 async fn read(router: &Router, asked: &str, text: &str) -> Option<String> {
     let letters: Vec<char> = text.chars().collect();
     let rewrite = normalize(asked)
@@ -315,9 +330,16 @@ async fn read(router: &Router, asked: &str, text: &str) -> Option<String> {
         }
     }
     if notes.is_empty() {
-        return Some("O tom v tom textu nic není.".into());
+        return Some(
+            crate::reply::Text(
+                "O tom v tom textu nic není.",
+                "The text says nothing about that.",
+            )
+            .now()
+            .into(),
+        );
     }
-    let order = format!("Text jsou poznámky z jednotlivých částí jednoho dokumentu. {asked}");
+    let order = format!("Text jsou poznámky z jednotlivých částí jednoho dokumentu. {asked}"); // jen česky: zadání modelu
     router.rework(&order, &notes.join("\n\n")).await
 }
 
@@ -362,7 +384,12 @@ impl Resolve for OnlyPublic {
                 .filter(|a| is_public(a.ip()))
                 .collect();
             if found.is_empty() {
-                return Err("adresa není na internetu".into());
+                return Err(crate::reply::Text(
+                    "adresa není na internetu",
+                    "the address is not on the internet",
+                )
+                .now()
+                .into());
             }
             Ok(Box::new(found.into_iter()) as Addrs)
         })
@@ -372,10 +399,17 @@ impl Resolve for OnlyPublic {
 /// Stáhne stránku a vrátí její text.
 pub async fn page(link: &str) -> Result<String> {
     let url = Url::parse(link)?;
-    ensure!(is_allowed(&url), "adresa není na internetu");
+    ensure!(
+        is_allowed(&url),
+        crate::reply::Text(
+            "adresa není na internetu",
+            "the address is not on the internet"
+        )
+        .now()
+    );
     let follow = redirect::Policy::custom(|to| match to.previous().len() {
         0..=5 if is_allowed(to.url()) => to.follow(),
-        _ => to.error("nečekané přesměrování"),
+        _ => to.error(crate::reply::Text("nečekané přesměrování", "unexpected redirect").now()),
     });
     let http = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
@@ -393,12 +427,15 @@ pub async fn page(link: &str) -> Result<String> {
         .unwrap_or("text/html")
         .to_lowercase();
     let is_html = kind.contains("html");
-    ensure!(is_html || kind.starts_with("text/plain"), "není to stránka");
+    ensure!(
+        is_html || kind.starts_with("text/plain"),
+        crate::reply::Text("není to stránka", "it is not a web page").now()
+    );
     let mut data = Vec::new();
     while let Some(chunk) = answer.chunk().await? {
         data.extend_from_slice(&chunk);
         if data.len() > LARGEST_PAGE {
-            bail!("stránka je moc velká");
+            bail!(crate::reply::Text("stránka je moc velká", "the page is too big").now());
         }
     }
     let data = String::from_utf8_lossy(&data);
@@ -408,7 +445,14 @@ pub async fn page(link: &str) -> Result<String> {
         data.into()
     };
     // Stránky, které vykreslí až skript, mají v souboru jen pár slov.
-    ensure!(text.chars().count() >= 200, "na stránce není čitelný text");
+    ensure!(
+        text.chars().count() >= 200,
+        crate::reply::Text(
+            "na stránce není čitelný text",
+            "there is no readable text on the page"
+        )
+        .now()
+    );
     Ok(text.chars().take(LONGEST_TEXT).collect())
 }
 
@@ -534,14 +578,20 @@ pub(crate) fn entities(text: &str) -> String {
 /// Fotky z požadavku telefonu. Nic jiného než JPEG se dál nepustí.
 pub fn photos(encoded: &[String]) -> Result<Vec<Vec<u8>>> {
     use base64::{Engine, prelude::BASE64_STANDARD};
-    ensure!(encoded.len() <= MOST_PHOTOS, "fotek je moc najednou");
+    ensure!(
+        encoded.len() <= MOST_PHOTOS,
+        crate::reply::Text("fotek je moc najednou", "too many photos at once").now()
+    );
     encoded
         .iter()
         .map(|photo| {
             let data = BASE64_STANDARD
                 .decode(photo)
-                .context("fotka je poškozená")?;
-            ensure!(data.starts_with(&[0xFF, 0xD8, 0xFF]), "fotka není JPEG");
+                .context(crate::reply::Text("fotka je poškozená", "the photo is damaged").now())?;
+            ensure!(
+                data.starts_with(&[0xFF, 0xD8, 0xFF]),
+                crate::reply::Text("fotka není JPEG", "the photo is not a JPEG").now()
+            );
             Ok(data)
         })
         .collect()
@@ -551,8 +601,11 @@ pub fn file(name: &str, encoded: &str) -> Result<File> {
     use base64::{Engine, prelude::BASE64_STANDARD};
     let data = BASE64_STANDARD
         .decode(encoded)
-        .context("soubor je poškozený")?;
-    ensure!(!data.is_empty(), "soubor je prázdný");
+        .context(crate::reply::Text("soubor je poškozený", "the file is damaged").now())?;
+    ensure!(
+        !data.is_empty(),
+        crate::reply::Text("soubor je prázdný", "the file is empty").now()
+    );
     let name = crate::places::file_name(name);
     Ok(File { name, data })
 }

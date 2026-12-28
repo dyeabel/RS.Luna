@@ -25,6 +25,7 @@ const SIGNED_IN: Duration = Duration::from_secs(600);
 /// Jak dlouho platí naposledy jmenovaný projekt.
 const SAME_PROJECT: Duration = Duration::from_secs(3600);
 
+// jen česky: zadání modelu
 const PROMPT: &str = "Odpovídáš přes hlasovou asistentku Lunu. Piš česky, uživateli vykej a začni \
      jednou až dvěma větami, které odpověď shrnou, ty se přečtou nahlas. Kód piš do bloků \
      Markdownu. Soubory jen čteš a měnit je nemůžeš, úpravy proto ukaž jako kód a napiš, kam patří. \
@@ -71,7 +72,14 @@ pub struct Work {
 /// Kde je `claude.exe`.
 fn program() -> Result<PathBuf> {
     // Testy nesmí spustit skutečný program na účet uživatele.
-    ensure!(!cfg!(test), "Claude Code v testech není");
+    ensure!(
+        !cfg!(test),
+        crate::reply::Text(
+            "Claude Code v testech není",
+            "there is no Claude Code in tests"
+        )
+        .now()
+    );
     let home = std::env::home_dir().unwrap_or_default();
     let path = std::env::var_os("PATH").unwrap_or_default();
     std::env::split_paths(&path)
@@ -81,7 +89,13 @@ fn program() -> Result<PathBuf> {
         ])
         .map(|dir| dir.join("claude.exe"))
         .find(|p| p.is_file())
-        .context("Claude Code v počítači nevidím")
+        .context(
+            crate::reply::Text(
+                "Claude Code v počítači nevidím",
+                "I cannot find Claude Code on this computer",
+            )
+            .now(),
+        )
 }
 
 /// Proměnné, které by Claude Code přepnuly na jiný účet nebo jinou službu.
@@ -166,7 +180,11 @@ async fn listen(
                 let key = source.to_lowercase().contains("key");
                 ensure!(
                     paid || !key,
-                    "Claude Code by jel přes placené API, tak jsem ho zastavila"
+                    crate::reply::Text(
+                        "Claude Code by jel přes placené API, tak jsem ho zastavila",
+                        "Claude Code would use the paid API, so I stopped it"
+                    )
+                    .now()
                 );
             }
             Some("stream_event") => {
@@ -183,7 +201,9 @@ async fn listen(
                 let said = message["result"].as_str().unwrap_or_default().trim();
                 if message["is_error"] == true || said.is_empty() {
                     let why = if said.is_empty() {
-                        message["subtype"].as_str().unwrap_or("bez odpovědi")
+                        message["subtype"]
+                            .as_str()
+                            .unwrap_or(crate::reply::Text("bez odpovědi", "no answer").now())
                     } else {
                         said
                     };
@@ -194,7 +214,13 @@ async fn listen(
             _ => {}
         }
     }
-    bail!("Claude Code skončil bez odpovědi")
+    bail!(
+        crate::reply::Text(
+            "Claude Code skončil bez odpovědi",
+            "Claude Code ended without an answer"
+        )
+        .now()
+    )
 }
 
 async fn run(
@@ -212,20 +238,31 @@ async fn run(
     let mut child = tokio::process::Command::from(command)
         .kill_on_drop(true)
         .spawn()
-        .context("Claude Code nejde spustit")?;
-    let mut input = child.stdin.take().context("Claude Code neposlouchá")?;
-    let output = child.stdout.take().context("Claude Code nic nepíše")?;
+        .context(
+            crate::reply::Text("Claude Code nejde spustit", "Claude Code cannot be started").now(),
+        )?;
+    let mut input = child.stdin.take().context(
+        crate::reply::Text("Claude Code neposlouchá", "Claude Code is not listening").now(),
+    )?;
+    let output = child.stdout.take().context(
+        crate::reply::Text("Claude Code nic nepíše", "Claude Code writes nothing").now(),
+    )?;
     let talk = async {
         // Když skončí dřív, důvod řekne výstup.
         let _ = input.write_all(prompt.as_bytes()).await;
         drop(input);
         listen(BufReader::new(output), paid, written).await
     };
-    tokio::time::timeout(TIMEOUT, talk)
-        .await
-        .context("Claude Code neodpověděl včas")?
+    tokio::time::timeout(TIMEOUT, talk).await.context(
+        crate::reply::Text(
+            "Claude Code neodpověděl včas",
+            "Claude Code did not answer in time",
+        )
+        .now(),
+    )?
 }
 
+// jen česky: zadání modelu
 fn question(asked: &str, code: Option<&str>, talk: &Talk) -> String {
     let mut out = String::new();
     for (question, answer) in &talk.coding {
@@ -274,10 +311,16 @@ impl ClaudeCode {
         let mut status = tokio::process::Command::from(status);
         let done =
             tokio::time::timeout(Duration::from_secs(20), status.kill_on_drop(true).output());
-        let done = done.await.context("Claude Code neodpovídá")??;
+        let done = done.await.context(
+            crate::reply::Text("Claude Code neodpovídá", "Claude Code is not responding").now(),
+        )??;
         ensure!(
             is_subscription(&String::from_utf8_lossy(&done.stdout)),
-            "Claude Code není přihlášený k předplatnému"
+            crate::reply::Text(
+                "Claude Code není přihlášený k předplatnému",
+                "Claude Code is not signed in to a subscription"
+            )
+            .now()
         );
         *self.signed_in.lock().unwrap() = Some(Instant::now());
         Ok(())
@@ -323,20 +366,37 @@ impl ClaudeCode {
                 if home.is_dir() {
                     home
                 } else {
-                    std::env::home_dir().context("nevím, ve které složce ho otevřít")?
+                    std::env::home_dir().context(
+                        crate::reply::Text(
+                            "nevím, ve které složce ho otevřít",
+                            "I do not know which folder to open it in",
+                        )
+                        .now(),
+                    )?
                 }
             }
             None if settings.vyvoj_slozka.trim().is_empty() => {
-                bail!("v nastavení chybí složka s vašimi projekty")
+                bail!(
+                    crate::reply::Text(
+                        "v nastavení chybí složka s vašimi projekty",
+                        "the folder with your projects is missing in the settings"
+                    )
+                    .now()
+                )
             }
-            None => bail!("řekněte i název projektu"),
+            None => bail!(
+                crate::reply::Text("řekněte i název projektu", "say the project name too").now()
+            ),
         };
         tools.open_claude_code(&folder, task)?;
         Ok(if task.is_empty() {
-            "Claude Code je otevřený.".into()
+            crate::reply::Text("Claude Code je otevřený.", "Claude Code is open.")
+                .now()
+                .into()
         } else {
-            format!(
+            crate::say!(
                 "Zadala jsem to Claude Code v projektu {}. Úpravy schválíte v jeho okně.",
+                "I passed it to Claude Code in the project {}. Approve the changes in its window.",
                 name(&folder)
             )
         })
@@ -366,7 +426,9 @@ pub fn window(folder: &Path, task: &str) -> Result<()> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE);
     }
-    command.spawn().context("Claude Code nejde spustit")?;
+    command.spawn().context(
+        crate::reply::Text("Claude Code nejde spustit", "Claude Code cannot be started").now(),
+    )?;
     Ok(())
 }
 

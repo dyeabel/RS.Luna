@@ -334,7 +334,7 @@ fn project(home: &Path, text: &str) -> Option<PathBuf> {
 fn cut(text: &str, most: usize) -> String {
     let mut out: String = text.chars().take(most).collect();
     if out.len() < text.len() {
-        out += "\n… (dál zkráceno)";
+        out += "\n… (dál zkráceno)"; // jen česky: zadání modelu a poznámka do záznamu
     }
     out
 }
@@ -379,12 +379,21 @@ fn from_project(home: &Path, text: &str) -> Result<Option<Material>> {
             [file] => file,
             [file, ..] if project.is_some() => file,
             _ if project.is_none() && !about => return Ok(None),
-            [] => bail!("soubor {wanted} v projektech nevidím"),
-            _ => bail!("souborů {wanted} je víc, řekněte i název projektu"),
+            [] => bail!(crate::say!(
+                "soubor {wanted} v projektech nevidím",
+                "I cannot find the file {wanted} in the projects"
+            )),
+            _ => bail!(crate::say!(
+                "souborů {wanted} je víc, řekněte i název projektu",
+                "there are several files {wanted}, say the project name too"
+            )),
         };
         ensure!(
             file.metadata()?.len() <= LARGEST,
-            "soubor {wanted} je moc velký"
+            crate::say!(
+                "soubor {wanted} je moc velký",
+                "the file {wanted} is too big"
+            )
         );
         let code = String::from_utf8_lossy(&std::fs::read(file)?).into_owned();
         return Ok(Some(Material {
@@ -410,7 +419,7 @@ fn from_project(home: &Path, text: &str) -> Result<Option<Material>> {
         }
     }
     Ok(Some(Material {
-        from: format!("přehled projektu {}", name(&root)),
+        from: format!("přehled projektu {}", name(&root)), // jen česky: zadání modelu a poznámka do záznamu
         text: cut(&out, MOST),
         in_project: true,
     }))
@@ -478,8 +487,8 @@ pub fn material(tools: &Tools, text: &str) -> Result<Option<Material>> {
     }
     let marked = tools.selected(false).ok().flatten().map(|s| s.text);
     let (from, text) = match marked.filter(|t| !t.trim().is_empty()) {
-        Some(text) => ("označený text", text),
-        None => ("schránka", tools.copied(false)?),
+        Some(text) => ("označený text", text), // jen česky: zadání modelu a poznámka do záznamu
+        None => ("schránka", tools.copied(false)?), // jen česky: zadání modelu a poznámka do záznamu
     };
     Ok((!text.trim().is_empty()).then(|| Material {
         from: from.into(),
@@ -507,8 +516,12 @@ pub fn aloud(answer: &str) -> String {
     let whole = crate::markdown::spoken(answer);
     let rest = whole.chars().count() > said.chars().count() + 5 || answer.contains("```");
     match (said.is_empty(), rest) {
-        (true, _) => "Máte to napsané.".into(),
-        (false, true) => said + " Zbytek máte napsaný.",
+        (true, _) => crate::reply::Text("Máte to napsané.", "I have written it for you.")
+            .now()
+            .into(),
+        (false, true) => {
+            said + crate::reply::Text(" Zbytek máte napsaný.", " The rest is written out.").now()
+        }
         (false, false) => said,
     }
 }

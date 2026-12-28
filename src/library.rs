@@ -115,7 +115,15 @@ fn papers(folder: &Path) -> Result<Vec<Paper>> {
         let inside = match std::fs::read_dir(&folder) {
             Ok(inside) => inside,
             // Nedostupná složka nesmí vypadat jako prázdná, otisky by se zahodily.
-            Err(e) if first => return Err(e).context("složku s dokumenty nejde přečíst"),
+            Err(e) if first => {
+                return Err(e).context(
+                    crate::reply::Text(
+                        "složku s dokumenty nejde přečíst",
+                        "the folder with documents cannot be read",
+                    )
+                    .now(),
+                );
+            }
             Err(_) => continue,
         };
         first = false;
@@ -209,10 +217,21 @@ fn likeness(a: &[u8], b: &[u8]) -> f32 {
     both as f32 / ((left as f32).sqrt() * (right as f32).sqrt()).max(1e-9)
 }
 
+// jen česky: zadání modelu
+const ONLY_FILES: &str =
+    "Odpověz jen podle těch souborů a řekni, ve kterém to je. Když to v nich není, řekni to.";
+
 /// Projde složku a doplní otisky nových a změněných dokumentů. Vrátí, kolik jich zbývá.
 pub async fn refresh(db: &Db, router: &Router) -> Result<usize> {
     let settings = db.store().get();
-    ensure!(is_on(&settings), "hledání v dokumentech je vypnuté");
+    ensure!(
+        is_on(&settings),
+        crate::reply::Text(
+            "hledání v dokumentech je vypnuté",
+            "searching in documents is off"
+        )
+        .now()
+    );
     let folder = PathBuf::from(&settings.dokumenty_slozka);
     let found = crate::reply::spawn_blocking(move || papers(&folder)).await??;
     let known: HashMap<String, i64> = {
@@ -324,7 +343,9 @@ pub async fn search(db: &Db, router: &Router, query: &str, most: usize) -> Resul
     let mut model = router.meaning().await?;
     let asked = format!("task: search result | query: {query}");
     let asked = model.vectors(&[asked]).await?;
-    let asked = small(asked.first().context("model nevrátil otisk")?);
+    let asked = small(asked.first().context(
+        crate::reply::Text("model nevrátil otisk", "the model returned no embedding").now(),
+    )?);
     let mut best: HashMap<String, Found> = HashMap::new();
     {
         let db = db.lock();
@@ -354,9 +375,17 @@ pub async fn answer(db: &Db, router: &Router, query: &str) -> Result<String> {
     if found.is_empty() {
         let any = refresh(db, router).await? == 0;
         return Ok(if any {
-            "Ve složce s dokumenty nic nemám."
+            crate::reply::Text(
+                "Ve složce s dokumenty nic nemám.",
+                "I have nothing in the documents folder.",
+            )
+            .now()
         } else {
-            "Dokumenty si teprve procházím, zkuste to za chvíli."
+            crate::reply::Text(
+                "Dokumenty si teprve procházím, zkuste to za chvíli.",
+                "I am still going through the documents, try again in a moment.",
+            )
+            .now()
         }
         .into());
     }
@@ -381,20 +410,25 @@ pub async fn answer(db: &Db, router: &Router, query: &str) -> Result<String> {
     let names: Vec<String> = found.iter().map(|f| name(Path::new(&f.path))).collect();
     let others = match &names[1..] {
         [] => String::new(),
-        more => format!(" Podobné jsou ještě {}.", more.join(" a ")),
+        more => crate::say!(
+            " Podobné jsou ještě {}.",
+            " Similar ones are {}.",
+            more.join(crate::reply::Text(" a ", " and ").now())
+        ),
     };
     router.wake();
-    let asked = format!(
-        "{query}\n(Odpověz jen podle těch souborů a řekni, ve kterém to je. Když to v nich \
-         není, řekni to.)"
-    );
+    let asked = format!("{query}\n({ONLY_FILES})");
     let attached = Attached {
         text,
         ..Attached::default()
     };
     Ok(match attached.answer(router, &asked).await {
         Ok(said) => said,
-        Err(_) => format!("Nejblíž je soubor {}.{others}", names[0]),
+        Err(_) => crate::say!(
+            "Nejblíž je soubor {}.{others}",
+            "The closest one is the file {}.{others}",
+            names[0]
+        ),
     })
 }
 

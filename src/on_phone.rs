@@ -96,11 +96,22 @@ impl Open {
     /// Co na to Luna řekne. U budíku, časovače a seznamu až po potvrzení z telefonu.
     pub fn said(&self) -> String {
         match self {
-            Self::Link(_) => "Otevírám to v telefonu.".into(),
-            Self::App(name) => format!("Otevírám v telefonu {name}."),
-            Self::Play { what, .. } if what.is_empty() => "Pouštím hudbu v telefonu.".into(),
-            Self::Play { what, .. } => format!("Pouštím v telefonu {what}."),
-            Self::Key(_) => "Dobře.".into(),
+            Self::Link(_) => Text("Otevírám to v telefonu.", "Opening it on the phone.")
+                .now()
+                .into(),
+            Self::App(name) => crate::say!(
+                "Otevírám v telefonu {name}.",
+                "Opening {name} on the phone."
+            ),
+            Self::Play { what, .. } if what.is_empty() => {
+                Text("Pouštím hudbu v telefonu.", "Playing music on the phone.")
+                    .now()
+                    .into()
+            }
+            Self::Play { what, .. } => {
+                crate::say!("Pouštím v telefonu {what}.", "Playing {what} on the phone.")
+            }
+            Self::Key(_) => Text("Dobře.", "All right.").now().into(),
             Self::Alarm {
                 hour, minute, days, ..
             } => {
@@ -109,25 +120,45 @@ impl Open {
                 let at = day * DAY + i64::from(*hour) * 3600 + i64::from(*minute) * 60;
                 let at = Now::from_stamp(at);
                 match days {
-                    0 => format!("Budík v telefonu je nastavený na {}.", at.time()),
+                    0 => crate::say!(
+                        "Budík v telefonu je nastavený na {}.",
+                        "The phone alarm is set for {}.",
+                        at.time()
+                    ),
                     _ => {
                         let when = when::describe(at.stamp(), Repeat::on_days(*days), at);
-                        format!("Budík v telefonu je nastavený: {when}.")
+                        crate::say!(
+                            "Budík v telefonu je nastavený: {when}.",
+                            "The phone alarm is set: {when}."
+                        )
                     }
                 }
             }
             Self::Timer { seconds } => {
-                format!("Časovač v telefonu běží, zazní za {}.", spoken(*seconds))
+                crate::say!(
+                    "Časovač v telefonu běží, zazní za {}.",
+                    "The phone timer is running, it will ring in {}.",
+                    spoken(*seconds)
+                )
             }
-            Self::Alarms => "Otevřela jsem budíky v telefonu, zrušit se musí tam.".into(),
+            Self::Alarms => Text(
+                "Otevřela jsem budíky v telefonu, zrušit se musí tam.",
+                "I opened the alarms on the phone, you have to cancel there.",
+            )
+            .now()
+            .into(),
         }
     }
 
     /// Proč se to v telefonu nestalo, i s tím, co kvůli tomu není nastavené.
     pub fn refused(&self, why: &str) -> String {
         let undone = match self {
-            Self::Alarm { .. } => " Budík jsem nenastavila.",
-            Self::Timer { .. } => " Časovač jsem nenastavila.",
+            Self::Alarm { .. } => {
+                Text(" Budík jsem nenastavila.", " I did not set the alarm.").now()
+            }
+            Self::Timer { .. } => {
+                Text(" Časovač jsem nenastavila.", " I did not set the timer.").now()
+            }
             _ => "",
         };
         format!("{}.{undone}", why.trim().trim_end_matches('.'))
@@ -136,30 +167,60 @@ impl Open {
     /// Aplikace je v telefonu na pozadí a přání v ní čeká na ťuknutí.
     pub fn waiting(&self) -> &'static str {
         match self {
-            Self::Alarm { .. } => "V telefonu čeká oznámení, budík se nastaví, až na něj ťuknete.",
-            Self::Timer { .. } => "V telefonu čeká oznámení, časovač se spustí, až na něj ťuknete.",
-            _ => "V telefonu čeká oznámení, otevřete to ťuknutím.",
+            Self::Alarm { .. } => Text(
+                "V telefonu čeká oznámení, budík se nastaví, až na něj ťuknete.",
+                "A notification is waiting on the phone, the alarm is set once you tap it.",
+            )
+            .now(),
+            Self::Timer { .. } => Text(
+                "V telefonu čeká oznámení, časovač se spustí, až na něj ťuknete.",
+                "A notification is waiting on the phone, the timer starts once you tap it.",
+            )
+            .now(),
+            _ => Text(
+                "V telefonu čeká oznámení, otevřete to ťuknutím.",
+                "A notification is waiting on the phone, tap it to open.",
+            )
+            .now(),
         }
     }
 
     /// Telefon není ve spojení.
     pub fn unreachable(&self) -> String {
         let undone = match self {
-            Self::Alarm { .. } => ", budík jsem nenastavila",
-            Self::Timer { .. } => ", časovač jsem nenastavila",
+            Self::Alarm { .. } => {
+                Text(", budík jsem nenastavila", ", I did not set the alarm").now()
+            }
+            Self::Timer { .. } => {
+                Text(", časovač jsem nenastavila", ", I did not set the timer").now()
+            }
             _ => "",
         };
-        format!("Telefon není připojený{undone}. Otevřete v něm Lunu a řekněte mi to znovu.")
+        crate::say!(
+            "Telefon není připojený{undone}. Otevřete v něm Lunu a řekněte mi to znovu.",
+            "The phone is not connected{undone}. Open Luna on it and tell me again."
+        )
     }
 
     /// Telefon včas neodpověděl.
     pub fn unsure(&self) -> String {
         let look = match self {
-            Self::Alarm { .. } => " Podívejte se do něj, jestli je budík nastavený.",
-            Self::Timer { .. } => " Podívejte se do něj, jestli časovač běží.",
+            Self::Alarm { .. } => Text(
+                " Podívejte se do něj, jestli je budík nastavený.",
+                " Check on it whether the alarm is set.",
+            )
+            .now(),
+            Self::Timer { .. } => Text(
+                " Podívejte se do něj, jestli časovač běží.",
+                " Check on it whether the timer is running.",
+            )
+            .now(),
             _ => "",
         };
-        format!("Telefon mi to nepotvrdil.{look}")
+        crate::say!(
+            "Telefon mi to nepotvrdil.{look}",
+            "The phone did not confirm it.{look}"
+        )
     }
 
     /// Proč to nejde vzít zpátky.
@@ -529,7 +590,7 @@ fn find(text: &str, here: bool) -> Option<Open> {
         "otevri", "otevrit", "spust", "spustit", "zapni", "ukaz", "jdi", "prejdi", "nacti",
     ]) {
         after(&mut at, &["mi", "prosim", "tam"]);
-        let order = format!("otevři {}", raw[at..].join(" "));
+        let order = format!("otevři {}", raw[at..].join(" ")); // jen česky: věta k rozpoznání
         if let Some(url) = web_page(&order) {
             return Some(Open::Link(url));
         }

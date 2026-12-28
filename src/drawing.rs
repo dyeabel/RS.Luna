@@ -257,8 +257,8 @@ impl Prompt {
             (!found.is_empty()).then(|| found.to_string())
         };
         Some(Self {
-            czech: line("česky:")?,
-            english: line("anglicky:")?,
+            czech: line("česky:")?,      // jen česky: odpověď modelu
+            english: line("anglicky:")?, // jen česky: odpověď modelu
             main: Vec::new(),
         })
     }
@@ -313,7 +313,7 @@ impl Change {
             let found = found.trim();
             (!found.is_empty()).then(|| found.to_string())
         };
-        let czech = || line("česky:").map(|c| c.trim_end_matches('.').to_string());
+        let czech = || line("česky:").map(|c| c.trim_end_matches('.').to_string()); // jen česky: odpověď modelu
         match text.lines().next()?.trim() {
             "úprava" => Some(Self::Edit(Prompt {
                 czech: czech()?,
@@ -374,14 +374,18 @@ fn stage(line: &str) -> Option<String> {
     let (done, all) = counts.trim().split_once('/')?;
     let (done, all): (u32, u32) = (done.parse().ok()?, all.parse().ok()?);
     if speed.contains("B/s") {
-        return Some(format!("načítám model, {} %", done * 100 / all.max(1)));
+        return Some(crate::say!(
+            "načítám model, {} %",
+            "loading the model, {} %",
+            done * 100 / all.max(1)
+        ));
     }
     if !speed.contains("s/it") && !speed.contains("it/s") {
         return None;
     }
     Some(match done == all {
-        true => "dokončuji".into(),
-        false => format!("krok {done} z {all}"),
+        true => crate::reply::Text("dokončuji", "finishing").now().into(),
+        false => crate::say!("krok {done} z {all}", "step {done} of {all}"),
     })
 }
 
@@ -398,7 +402,13 @@ pub fn is_on(settings: &Settings) -> bool {
 }
 
 fn inside(folder: &Path) -> Result<Vec<PathBuf>> {
-    let files = std::fs::read_dir(folder).context("složku s modelem na obrázky nejde přečíst")?;
+    let files = std::fs::read_dir(folder).context(
+        crate::reply::Text(
+            "složku s modelem na obrázky nejde přečíst",
+            "the folder with the image model cannot be read",
+        )
+        .now(),
+    )?;
     Ok(files.flatten().map(|f| f.path()).collect())
 }
 
@@ -412,12 +422,31 @@ fn find(files: &[PathBuf], part: &str) -> Option<PathBuf> {
 }
 
 fn files(settings: &Settings) -> Result<Files> {
-    ensure!(is_on(settings), "v nastavení chybí model na obrázky");
+    ensure!(
+        is_on(settings),
+        crate::reply::Text(
+            "v nastavení chybí model na obrázky",
+            "no image model is set in the settings"
+        )
+        .now()
+    );
     let program = PathBuf::from(&settings.obrazky_program);
-    ensure!(program.is_file(), "soubor {} neexistuje", program.display());
+    ensure!(
+        program.is_file(),
+        crate::say!(
+            "soubor {} neexistuje",
+            "the file {} does not exist",
+            program.display()
+        )
+    );
     let inside = inside(Path::new(&settings.obrazky_slozka))?;
     let find = |part: &str, what: &str| {
-        find(&inside, part).with_context(|| format!("ve složce s modelem na obrázky chybí {what}"))
+        find(&inside, part).with_context(|| {
+            crate::say!(
+                "ve složce s modelem na obrázky chybí {what}",
+                "{what} is missing in the folder with the image model"
+            )
+        })
     };
     Ok(Files {
         program,
@@ -475,10 +504,21 @@ pub async fn edit(
     let folder = Path::new(&settings.obrazky_upravy);
     let model = inside(folder)?;
     let model = |part: &str| {
-        find(&model, part).with_context(|| format!("ve složce s modelem na úpravy chybí {part}"))
+        find(&model, part).with_context(|| {
+            crate::say!(
+                "ve složce s modelem na úpravy chybí {part}",
+                "{part} is missing in the folder with the editing model"
+            )
+        })
     };
     let base = Picture(std::env::temp_dir().join(format!("luna-predloha-{seed}.png")));
-    std::fs::write(&base.0, picture).context("předlohu nejde uložit")?;
+    std::fs::write(&base.0, picture).context(
+        crate::reply::Text(
+            "předlohu nejde uložit",
+            "the source picture cannot be saved",
+        )
+        .now(),
+    )?;
     let mut command = std::process::Command::new(&files.program);
     command
         .arg("--diffusion-model")
@@ -501,9 +541,10 @@ async fn run(
     seed: u32,
     progress: &Progress,
 ) -> Result<Vec<u8>> {
-    progress.set("čekám na grafickou kartu");
+    progress
+        .set(crate::reply::Text("čekám na grafickou kartu", "waiting for the graphics card").now());
     let _card = router.lend_card().await?;
-    progress.set("načítám model");
+    progress.set(crate::reply::Text("načítám model", "loading the model").now());
     let out = Picture(std::env::temp_dir().join(format!("luna-obrazek-{seed}.png")));
     command
         .arg("--llm")
@@ -527,7 +568,13 @@ async fn run(
     let mut child = tokio::process::Command::from(command)
         .kill_on_drop(true)
         .spawn()
-        .context("program na obrázky nejde spustit")?;
+        .context(
+            crate::reply::Text(
+                "program na obrázky nejde spustit",
+                "the image program cannot be started",
+            )
+            .now(),
+        )?;
     let mut said = child.stdout.take();
     let drawing = async {
         // Výpis se musí číst až do konce, jinak by se program o plnou rouru zastavil.
@@ -550,13 +597,20 @@ async fn run(
         }
         child.wait().await
     };
-    let done = tokio::time::timeout(TIMEOUT, drawing)
-        .await
-        .context("kreslení trvá moc dlouho")??;
+    let done = tokio::time::timeout(TIMEOUT, drawing).await.context(
+        crate::reply::Text("kreslení trvá moc dlouho", "drawing takes too long").now(),
+    )??;
     if !done.success() {
-        bail!("program na obrázky skončil chybou, asi chybí paměť karty");
+        bail!(
+            crate::reply::Text(
+                "program na obrázky skončil chybou, asi chybí paměť karty",
+                "the image program failed, the card is probably out of memory"
+            )
+            .now()
+        );
     }
-    std::fs::read(&out.0).context("obrázek se neuložil")
+    std::fs::read(&out.0)
+        .context(crate::reply::Text("obrázek se neuložil", "the picture was not saved").now())
 }
 
 /// Rozdělaný obrázek, který v dočasné složce nesmí zůstat.
@@ -585,7 +639,11 @@ pub fn name(what: &str) -> String {
         words.pop();
     }
     let short = words.join(" ");
-    let short = if short.is_empty() { "obrázek" } else { &short };
+    let short = if short.is_empty() {
+        crate::reply::Text("obrázek", "picture").now()
+    } else {
+        &short
+    };
     debug_assert!(Path::new(short).components().count() == 1);
     format!("Luna {short}.png")
 }

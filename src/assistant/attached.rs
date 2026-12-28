@@ -23,7 +23,10 @@ impl Assistant {
             } else {
                 sight::wanted(text) == Some(sight::Source::Clipboard)
             };
-        (asks && at.elapsed() < REMEMBERED && self.waiting.is_none()).then(|| attached.clone())
+        (asks && at.elapsed() < REMEMBERED && self.waiting.is_none()).then(|| Attached {
+            remembered: true,
+            ..attached.clone()
+        })
     }
 
     /// Pošle do telefonu poslední nakreslený obrázek.

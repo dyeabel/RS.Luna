@@ -293,7 +293,9 @@ pub(super) async fn on_figure(
     attached: Option<&Attached>,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Option<Vec<Event>> {
-    if attached.is_none() && changes_diagram(tools, text, talk) {
+    // Na dřív poslanou přílohu se věta jen odkazuje, poslední obrázek jde dál upravovat.
+    let fresh = attached.is_some_and(|a| !a.remembered);
+    if !fresh && changes_diagram(tools, text, talk) {
         let (tools, text, events) = (Arc::clone(tools), text.to_string(), events.clone());
         let done = tokio::task::spawn_blocking(move || turn_diagram(&tools, &text, &events));
         return done.await.unwrap_or_else(|e| Some(say(failed(e))));
@@ -311,7 +313,7 @@ pub(super) async fn on_figure(
         .filter(|w| {
             w.source != Source::Said
                 || said_values(text).is_empty()
-                || attached.is_some() && said_values(text).len() > 1
+                || fresh && said_values(text).len() > 1
                 || !into_graph(&normalize(text))
                 || !changes_chart(tools, text, talk)
         })
@@ -326,7 +328,7 @@ pub(super) async fn on_figure(
             return Some(say(NO_CHART));
         }
         // S přílohou věta mluví o ní, poslední graf nechá být.
-        if attached.is_some() || !changes_chart(tools, text, talk) {
+        if fresh || !changes_chart(tools, text, talk) {
             return None;
         }
         let (tools, text, events) = (Arc::clone(tools), text.to_string(), events.clone());
@@ -435,6 +437,11 @@ fn gather(
             if has_table(attached) =>
         {
             sent(attached)
+        }
+        (Source::Named(name), Some(attached))
+            if attached.remembered && names_another(tools, name, attached) =>
+        {
+            named_file(tools, name)
         }
         (Source::Spending, _) => own(spending(tools)),
         (Source::Habits, _) => own(habits(tools)),
@@ -616,6 +623,20 @@ fn named_file(tools: &Tools, name: &str) -> Result<Data, String> {
     let file = path.file_name().unwrap_or_default().to_string_lossy();
     let which = format!("Beru otevřený soubor {file}, jeho naposledy uloženou podobu.");
     read_file(&path, which)
+}
+
+/// Jmenuje věta uživatelův soubor, a ne dřív poslanou přílohu?
+fn names_another(tools: &Tools, name: &str, attached: &Attached) -> bool {
+    let sent: Vec<_> = attached
+        .files
+        .iter()
+        .map(|f| crate::files::File {
+            path: f.name.clone().into(),
+            place: String::new(),
+        })
+        .collect();
+    crate::files::matching(&sent, name).is_empty()
+        && !crate::files::matching(&tables(tools), name).is_empty()
 }
 
 /// Přiložený soubor s tabulkou.

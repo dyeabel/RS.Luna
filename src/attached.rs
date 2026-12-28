@@ -43,6 +43,8 @@ pub struct Attached {
     pub text: String,
     /// Co se nepřečetlo celé. Uživatel to má vědět.
     pub partial: String,
+    /// Přišla s dřívější větou, tahle se na ni jen ptá.
+    pub remembered: bool,
 }
 
 impl std::fmt::Debug for Attached {

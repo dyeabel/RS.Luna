@@ -115,9 +115,10 @@ pub(super) fn planning(text: &str) -> Option<Local> {
         && let [_, others @ ..] = &wording::split_names(what)[..]
         && others.iter().any(|w| w.starts_with("na "))
     {
-        return Some(Local::Say(
-            "Měřit umím jen jednu věc najednou. Kterou?".into(),
-        ));
+        return Some(Local::Say(say!(
+            "Měřit umím jen jednu věc najednou. Kterou?",
+            "I can track only one thing at a time. Which one?"
+        )));
     }
     // „Nepřidávej úkol“; název „nezapomenout na…“ ale vadit nesmí.
     let refuses = w
@@ -180,6 +181,7 @@ fn time_in(words: &[&str], alarm: bool, now: Now) -> Option<Option<Moved>> {
         when::Found::At(at) if at.repeat != when::Repeat::Jednou => return None,
         // Hodina bez dne nechá věci její den a čte se jako u jmenovaného dne.
         when::Found::At(_) if found.day.is_none() && found.clock.is_some() => {
+            // jen česky: čte se znovu jako čas
             match when::details(&format!("zítra {said}"), now, alarm).found {
                 when::Found::At(at) => Some(Moved::Clock(at.at.rem_euclid(DAY))),
                 _ => return None,
@@ -328,18 +330,21 @@ fn moved(w: &Words, now: Now, calendar: impl FnOnce() -> Option<Local>) -> Optio
         let calendar = (kind == Kind::Event && !w.is(end, &["o"])).then(calendar);
         return calendar
             .flatten()
-            .or_else(|| ask("Na kdy to mám odložit?", sentence()));
+            .or_else(|| ask(TO_WHEN.now(), sentence()));
     };
     // Úkol hodinu nemá, v tu hodinu se tedy připomene.
     let remind = |at| Action::Remind {
         at,
-        text: format!("úkol {name}"),
+        text: say!("úkol {name}", "task {name}"),
         repeat: when::Repeat::Jednou,
         home: false,
     };
     let action = match (kind, to) {
         (Kind::Task, _) if name.is_empty() => {
-            return Some(Local::Say("Který úkol mám odložit?".into()));
+            return Some(Local::Say(say!(
+                "Který úkol mám odložit?",
+                "Which task should I postpone?"
+            )));
         }
         (Kind::Task, Some(Moved::At(at))) => remind(at),
         (Kind::Task, Some(Moved::Clock(clock))) => {
@@ -354,20 +359,20 @@ fn moved(w: &Words, now: Now, calendar: impl FnOnce() -> Option<Local>) -> Optio
             let day = Now::from_stamp(day);
             Action::EditTask {
                 task: name,
-                change: format!("termín {}. {}. {}", day.day, day.month, day.year),
+                change: format!("termín {}. {}. {}", day.day, day.month, day.year), // jen česky: čte `edit_id`
             }
         }
         // Úkol hodinu nemá, s ní se bude připomínat.
         (Kind::Task, Some(Moved::By(by))) if by != 0 && by % DAY == 0 => {
-            let earlier = if by < 0 { " dřív" } else { "" };
+            let earlier = if by < 0 { " dřív" } else { "" }; // jen česky: změnu čte `edit_id`
             Action::EditTask {
                 task: name,
-                change: format!("termín o {} dní{earlier}", (by / DAY).abs()),
+                change: format!("termín o {} dní{earlier}", (by / DAY).abs()), // jen česky: čte `edit_id`
             }
         }
         // Připomínka za hodinu by byla pravý opak toho, co zaznělo.
         (Kind::Task, Some(Moved::By(by))) if by < 0 => {
-            return ask("Na kdy to mám odložit?", without_time(&name));
+            return ask(TO_WHEN.now(), without_time(&name));
         }
         // Na den nebo hodinu událost přesouvá kalendář.
         (Kind::Event, Some(Moved::By(by))) => {
@@ -387,12 +392,15 @@ fn moved(w: &Words, now: Now, calendar: impl FnOnce() -> Option<Local>) -> Optio
             words.push(&name);
             let query = words.join(" ").trim().to_string();
             if query.is_empty() {
-                return Some(Local::Say("Kterou událost mám odložit?".into()));
+                return Some(Local::Say(say!(
+                    "Kterou událost mám odložit?",
+                    "Which event should I move?"
+                )));
             }
             Action::Calendar(Ask::Shift(query, by, day))
         }
         (Kind::Reminder | Kind::Alarm | Kind::Routine, None) => {
-            return ask("Ten čas už minul. Na kdy to má být?", without_time(&name));
+            return ask(super::agenda::PAST.now(), without_time(&name));
         }
         (Kind::Routine, Some(to)) => Action::MoveRoutine { which: name, to },
         (Kind::Reminder | Kind::Alarm, Some(to)) => {
@@ -401,7 +409,7 @@ fn moved(w: &Words, now: Now, calendar: impl FnOnce() -> Option<Local>) -> Optio
                 reminders::day_named(w.at(i)).or_else(|| picks(i).then(|| w.raw[i]))
             });
             let mut which: Vec<&str> = chosen.collect();
-            which.extend((kind == Kind::Alarm).then_some("budík"));
+            which.extend((kind == Kind::Alarm).then_some("budík")); // jen česky: hledá se jako slovo
             which.push(&name);
             Action::MoveReminder {
                 which: which.join(" ").trim().to_string(),
@@ -412,6 +420,8 @@ fn moved(w: &Words, now: Now, calendar: impl FnOnce() -> Option<Local>) -> Optio
     };
     Some(Local::Do(action))
 }
+
+const TO_WHEN: Text = Text("Na kdy to mám odložit?", "When should I move it to?");
 
 /// Změna nebo smazání úkolu, který věta jmenuje hned za slovesem.
 pub(super) fn change(text: &str) -> Option<Local> {
@@ -443,7 +453,7 @@ fn task(w: &Words) -> Option<Action> {
                 .iter()
                 .any(|s| word.starts_with(s))
             {
-                extra += ", důležité";
+                extra += ", důležité"; // jen česky: čte se znovu jako povel
             } else {
                 return None;
             }
@@ -490,7 +500,8 @@ pub(super) fn empty_task(head: &[&str]) -> Option<Local> {
         true => super::ADD_IMPORTANT_TASK,
         false => super::ADD_TASK,
     };
-    let mut local = Local::form(About::Task, "Jaký úkol mám přidat?", sentence.into());
+    let question = Text("Jaký úkol mám přidat?", "What task should I add?").now();
+    let mut local = Local::form(About::Task, question, sentence.into());
     if let Local::Form { form, .. } = &mut local {
         let field = form.fields.iter_mut().find(|f| f.key == "dulezity");
         if let Some(field) = field.filter(|_| important) {
@@ -564,8 +575,8 @@ fn change_task(w: &Words) -> Option<Action> {
         let last = w.at(w.plain.len() - 1);
         let is = w.at(w.plain.len() - 2) == "je";
         let change = match last {
-            "nespecha" => "nespěchá",
-            "dulezite" | "duleziti" | "urgentni" | "nalehavi" if is => "důležité",
+            "nespecha" => "nespěchá", // jen česky: změnu čte `edit_id`
+            "dulezite" | "duleziti" | "urgentni" | "nalehavi" if is => "důležité", // jen česky: totéž
             _ => return None,
         };
         let to = w.plain.len() - 1 - usize::from(is);
@@ -695,6 +706,7 @@ fn project(w: &Words) -> Option<Action> {
 
 fn time(w: &Words) -> Option<Action> {
     use tracking::Ask;
+    // jen česky: slova k rozpoznání
     let start = [
         "začni měřit čas na",
         "začni měřit čas",
@@ -711,7 +723,7 @@ fn time(w: &Words) -> Option<Action> {
     ];
     let started = start.iter().find_map(|p| {
         w.starts(p)
-            .map(|at| (at, p.contains("čas") || p.contains("pracovat")))
+            .map(|at| (at, p.contains("čas") || p.contains("pracovat"))) // jen česky: slova k rozpoznání
     });
     if let Some((at, sure)) = started {
         // „Spusť měření rychlosti internetu“ o čase není.
@@ -726,6 +738,7 @@ fn time(w: &Words) -> Option<Action> {
             .iter()
             .any(|p| w.starts(p).is_some_and(|n| n == w.plain.len()))
     };
+    // jen česky: slova k rozpoznání
     if whole(&[
         "přestaň měřit",
         "přestaň měřit čas",
@@ -740,6 +753,7 @@ fn time(w: &Words) -> Option<Action> {
     ]) {
         return Some(Action::Time(Ask::Stop));
     }
+    // jen česky: slova k rozpoznání
     if whole(&[
         "co teď měříš",
         "co měříš",

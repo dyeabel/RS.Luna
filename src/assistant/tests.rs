@@ -7912,7 +7912,11 @@ async fn own_notices_stay_czech_after_english() {
     s.say("what time is it");
     until("druhá odpověď", || {
         let voiced = s.voiced.lock().unwrap();
-        voiced.iter().filter(|(t, _)| t.starts_with("Je ")).count() == 2
+        voiced
+            .iter()
+            .filter(|(t, _)| t.starts_with("It is "))
+            .count()
+            == 2
     })
     .await;
     let before = s.voiced.lock().unwrap().len();

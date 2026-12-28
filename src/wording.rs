@@ -7,6 +7,7 @@ use crate::{
     guard::is_form_of,
     matcher::{is_harmless, normalize},
     reminders::{covers, day_named, position},
+    reply::{self, Lang, Text},
     tasks,
     week::count,
     when::{self, Part, Repeat},
@@ -105,35 +106,55 @@ pub fn kind_of(word: &str) -> Option<(Kind, bool)> {
 }
 
 impl Kind {
-    /// Čtvrtý pád: jeden, dva až čtyři, pět a víc.
-    fn forms(self) -> [&'static str; 3] {
-        match self {
-            Self::Reminder => ["připomínku", "připomínky", "připomínek"],
-            Self::Alarm => ["budík", "budíky", "budíků"],
-            Self::Task => ["úkol", "úkoly", "úkolů"],
-            Self::Habit => ["návyk", "návyky", "návyků"],
-            Self::Routine => ["rutinu", "rutiny", "rutin"],
-            Self::Project => ["projekt", "projekty", "projektů"],
-            Self::Note => ["poznámku", "poznámky", "poznámek"],
-            Self::Event => ["událost", "události", "událostí"],
-            Self::Timer => ["časovač", "časovače", "časovačů"],
-            Self::Watch => ["hlídání", "hlídání", "hlídání"],
-        }
+    /// Čtvrtý pád: jeden, dva až čtyři, pět a víc. Anglicky jeden a víc.
+    fn forms(self) -> [Text; 3] {
+        let [one, few, many, en_one, en_many] = match self {
+            // jen česky: tvary obou řečí, spojí je `Text` níž
+            Self::Reminder => [
+                "připomínku",
+                "připomínky",
+                "připomínek",
+                "reminder",
+                "reminders",
+            ],
+            // jen česky: tvary obou řečí
+            Self::Alarm => ["budík", "budíky", "budíků", "alarm", "alarms"],
+            // jen česky: tvary obou řečí
+            Self::Task => ["úkol", "úkoly", "úkolů", "task", "tasks"],
+            // jen česky: tvary obou řečí
+            Self::Habit => ["návyk", "návyky", "návyků", "habit", "habits"],
+            // jen česky: tvary obou řečí
+            Self::Routine => ["rutinu", "rutiny", "rutin", "routine", "routines"],
+            // jen česky: tvary obou řečí
+            Self::Project => ["projekt", "projekty", "projektů", "project", "projects"],
+            // jen česky: tvary obou řečí
+            Self::Note => ["poznámku", "poznámky", "poznámek", "note", "notes"],
+            // jen česky: tvary obou řečí
+            Self::Event => ["událost", "události", "událostí", "event", "events"],
+            // jen česky: tvary obou řečí
+            Self::Timer => ["časovač", "časovače", "časovačů", "timer", "timers"],
+            // jen česky: tvary obou řečí
+            Self::Watch => ["hlídání", "hlídání", "hlídání", "watch", "watches"],
+        };
+        [Text(one, en_one), Text(few, en_many), Text(many, en_many)]
     }
 
     pub fn accusative(self) -> &'static str {
-        self.forms()[0]
+        self.forms()[0].now()
     }
 
     /// „připomínky“, „úkoly“
     pub fn plural(self) -> &'static str {
-        self.forms()[1]
+        self.forms()[1].now()
     }
 
     /// „1 připomínku“, „3 úkoly“, „5 událostí“
     pub fn count(self, n: usize) -> String {
         let [one, few, many] = self.forms();
-        count(n, one, few, many)
+        match reply::current() {
+            Lang::Cs => count(n, one.0, few.0, many.0),
+            Lang::En => reply::count(n, one.1, many.1),
+        }
     }
 }
 
@@ -268,7 +289,8 @@ pub fn is_infinitive(word: &str) -> bool {
     let lower = lower.trim_matches(|c: char| !c.is_alphanumeric());
     let word = normalize(word).concat();
     let ends = |all: &[&str]| all.iter().any(|end| word.ends_with(end));
-    if lower == "být" {
+    // jen česky: slovo k rozpoznání
+    if ["být"].contains(&lower) {
         return true;
     }
     ends(&["ct", "rici", "moci", "peci"])
@@ -583,7 +605,7 @@ impl Selection {
                 Some(i) => found.picked.push(*i),
                 None => found.missing.push(match order {
                     Order::At(at) => format!("{}.", at + 1),
-                    Order::Last(_) => "poslední".into(),
+                    Order::Last(_) => Text("poslední", "last").now().into(),
                 }),
             }
         }

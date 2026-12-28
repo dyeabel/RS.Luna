@@ -6,6 +6,8 @@ use crate::{
     agenda,
     matcher::normalize,
     reminders,
+    reply::{self, Lang, Text},
+    say,
     tasks::{Filter, Hit, Task, Unit, pick, today},
     when::{self, Repeat},
     wording::{self, Entry, Kind, Order, Selection, Verb},
@@ -83,14 +85,16 @@ impl Listing {
 /// „Na pátek žádnou připomínku nemáte.“
 pub(crate) fn nothing_on(day: i64, what: &str, now: Now) -> String {
     let at = Now::from_stamp(day * DAY);
+    let on = Text("", "on ").now();
+    let comma = Text("", ",").now();
     let said = match day - today(now) {
-        0 => "dnes".into(),
-        1 => "zítra".into(),
-        2 => "pozítří".into(),
-        3..=6 => at.weekday_4().to_string(),
-        _ => format!("{} {}", at.weekday_4(), at.day_and_month()),
+        0 => Text("dnes", "today").now().into(),
+        1 => Text("zítra", "tomorrow").now().into(),
+        2 => Text("pozítří", "the day after tomorrow").now().into(),
+        3..=6 => format!("{on}{}", at.weekday_4()),
+        _ => format!("{on}{}{comma} {}", at.weekday_4(), at.day_and_month()),
     };
-    format!("Na {said} {what} nemáte.")
+    say!("Na {said} {what} nemáte.", "You have no {what} {said}.")
 }
 
 fn named(kind: Kind, name: String) -> Item {
@@ -315,14 +319,23 @@ impl Tools {
         let routines = self.items(Kind::Routine, now).len();
         let mut parts = Vec::new();
         if tasks > 0 {
-            let forms = ["opakovaný úkol", "opakované úkoly", "opakovaných úkolů"];
-            let [one, few, many] = forms;
-            parts.push(crate::week::count(tasks, one, few, many));
+            parts.push(match reply::current() {
+                Lang::Cs => {
+                    // jen česky: anglické tvary jsou v druhé větvi
+                    let forms = ["opakovaný úkol", "opakované úkoly", "opakovaných úkolů"];
+                    let [one, few, many] = forms;
+                    crate::week::count(tasks, one, few, many)
+                }
+                Lang::En => reply::count(tasks, "repeating task", "repeating tasks"),
+            });
         }
         if routines > 0 {
             parts.push(Kind::Routine.count(routines));
         }
-        (!parts.is_empty()).then(|| format!("Kromě toho máte {}.", parts.join(" a ")))
+        (!parts.is_empty()).then(|| {
+            let parts = parts.join(Text(" a ", " and ").now());
+            say!("Kromě toho máte {parts}.", "You also have {parts}.")
+        })
     }
 
     /// Připomínky nebo budíky, které věta chce. Bez dne a opakování všechny.
@@ -363,20 +376,34 @@ impl Tools {
         self.mention(shown.iter().map(|i| i.id.clone()).collect());
         self.note_listed(asked.kind, shown);
         let (many, no, regular, one) = match is_alarm {
-            true => ("budíky", "žádný", "pravidelný ", "budík"),
-            false => ("připomínky", "žádnou", "pravidelnou ", "připomínku"),
+            true => (
+                Text("budíky", "alarms"),
+                Text("žádný", ""),
+                Text("pravidelný ", "repeating "),
+                Text("budík", "alarms"),
+            ),
+            false => (
+                Text("připomínky", "reminders"),
+                Text("žádnou", ""),
+                Text("pravidelnou ", "repeating "),
+                Text("připomínku", "reminders"),
+            ),
         };
+        let (many, one) = (many.now(), one.now());
         let mut said = match (asked.day, asked.repeating) {
             _ if !all.is_empty() => {
                 let said = all.iter().map(|i| i.said.clone()).collect();
                 reminders::enumerate(&agenda::capital(many), said)
             }
             (Some(day), repeating) => {
-                let regular = if repeating { regular } else { "" };
-                nothing_on(day, &format!("{no} {regular}{one}"), now)
+                let regular = if repeating { regular.now() } else { "" };
+                let no = no.now();
+                // Anglické „no“ je už ve větě, `no` je tam prázdné.
+                let what = format!("{no} {regular}{one}");
+                nothing_on(day, what.trim_start(), now)
             }
-            (None, true) => format!("Pravidelné {many} nemáte."),
-            (None, false) => format!("Žádné {many} nemáte."),
+            (None, true) => say!("Pravidelné {many} nemáte.", "You have no repeating {many}."),
+            (None, false) => say!("Žádné {many} nemáte.", "You have no {many}."),
         };
         // Počty platí pro všechny dny, k jednomu nepatří.
         if !is_alarm
@@ -399,51 +426,82 @@ const ELSEWHERE: [Kind; 6] = [
     Kind::Project,
 ];
 
-/// Jeden druh v češtině.
+/// Jeden druh v obou řečech.
 struct Words {
-    one: &'static str,
-    /// Sedmý pád po „mezi“.
-    among: &'static str,
+    one: Text,
+    /// Sedmý pád po „mezi“, anglicky množné číslo.
+    among: Text,
     female: bool,
 }
 
 fn words(kind: Kind) -> Words {
     let (one, among, female) = match kind {
-        Kind::Reminder => ("připomínka", "připomínkami", true),
-        Kind::Alarm => ("budík", "budíky", false),
-        Kind::Task => ("úkol", "úkoly", false),
-        Kind::Habit => ("návyk", "návyky", false),
-        Kind::Routine => ("rutina", "rutinami", true),
-        Kind::Project => ("projekt", "projekty", false),
-        Kind::Note => ("poznámka", "poznámkami", true),
-        Kind::Event => ("událost", "událostmi", true),
-        Kind::Timer => ("časovač", "časovači", false),
-        Kind::Watch => ("hlídání", "hlídáními", false),
+        Kind::Reminder => (
+            Text("připomínka", "reminder"),
+            Text("připomínkami", "reminders"),
+            true,
+        ),
+        Kind::Alarm => (Text("budík", "alarm"), Text("budíky", "alarms"), false),
+        Kind::Task => (Text("úkol", "task"), Text("úkoly", "tasks"), false),
+        Kind::Habit => (Text("návyk", "habit"), Text("návyky", "habits"), false),
+        Kind::Routine => (
+            Text("rutina", "routine"),
+            Text("rutinami", "routines"),
+            true,
+        ),
+        Kind::Project => (
+            Text("projekt", "project"),
+            Text("projekty", "projects"),
+            false,
+        ),
+        Kind::Note => (Text("poznámka", "note"), Text("poznámkami", "notes"), true),
+        Kind::Event => (Text("událost", "event"), Text("událostmi", "events"), true),
+        Kind::Timer => (Text("časovač", "timer"), Text("časovači", "timers"), false),
+        Kind::Watch => (
+            Text("hlídání", "watch"),
+            Text("hlídáními", "watches"),
+            false,
+        ),
     };
     Words { one, among, female }
 }
 
 impl Words {
     fn it(&self) -> &'static str {
-        if self.female { "ji" } else { "ho" }
+        if self.female {
+            Text("ji", "it").now()
+        } else {
+            Text("ho", "it").now()
+        }
     }
 }
 
 /// „První připomínka je zavolat mámě, zítra v 8:00. Mám ji smazat?“
 fn ordinal_question(deed: Deed, order: Order, item: &Item) -> String {
-    const ORDINALS: [(&str, &str); 5] = [
-        ("První", "První"),
-        ("Druhý", "Druhá"),
-        ("Třetí", "Třetí"),
-        ("Čtvrtý", "Čtvrtá"),
-        ("Pátý", "Pátá"),
+    // Tvar pro mužský a ženský rod, anglický je stejný.
+    const ORDINALS: [(Text, Text); 5] = [
+        (Text("První", "first"), Text("První", "first")),
+        (Text("Druhý", "second"), Text("Druhá", "second")),
+        (Text("Třetí", "third"), Text("Třetí", "third")),
+        (Text("Čtvrtý", "fourth"), Text("Čtvrtá", "fourth")),
+        (Text("Pátý", "fifth"), Text("Pátá", "fifth")),
     ];
     let kind = words(item.kind);
-    let number = match order {
-        Order::Last(_) => "Poslední".into(),
+    let number: String = match order {
+        Order::Last(_) => Text("Poslední", "last").now().into(),
         Order::At(at) => match ORDINALS.get(at) {
-            Some((he, she)) => if kind.female { she } else { he }.to_string(),
-            None => format!("{}.", at + 1),
+            Some((he, she)) => if kind.female { she } else { he }.now().into(),
+            None => {
+                let n = at + 1;
+                let end = match (n % 10, n % 100) {
+                    (_, 11..=13) => "th",
+                    (1, _) => "st",
+                    (2, _) => "nd",
+                    (3, _) => "rd",
+                    _ => "th",
+                };
+                say!("{n}.", "{n}{end}")
+            }
         },
     };
     let when = match item.when.as_str() {
@@ -451,41 +509,52 @@ fn ordinal_question(deed: Deed, order: Order, item: &Item) -> String {
         when => format!(", {when}"),
     };
     let verb = match deed {
-        Deed::Remove => "smazat",
-        Deed::Done => "odškrtnout",
-    };
-    format!(
-        "{number} {} je {}{when}. Mám {} {verb}?",
-        kind.one,
-        item.entry.name,
-        kind.it()
+        Deed::Remove => Text("smazat", "delete"),
+        Deed::Done => Text("odškrtnout", "tick off"),
+    }
+    .now();
+    let (one, name, it) = (kind.one.now(), &item.entry.name, kind.it());
+    say!(
+        "{number} {one} je {name}{when}. Mám {it} {verb}?",
+        "The {number} {one} is {name}{when}. Should I {verb} {it}?"
     )
 }
 
-/// Druh položky, jak ho Luna řekne.
-fn noun(item: &Item) -> &'static str {
+/// Druh položky, jak ho Luna řekne po „je to“. Anglicky s členem.
+fn noun(item: &Item) -> String {
     let repeats = item.entry.repeats.is_some_and(|r| r != Repeat::Jednou);
     match item.kind {
-        Kind::Task if repeats => "opakovaný úkol",
-        kind => words(kind).one,
+        Kind::Task if repeats => Text("opakovaný úkol", "a repeating task").now().into(),
+        kind => {
+            let one = words(kind).one.now();
+            let article = if one.starts_with(['a', 'e']) {
+                "an"
+            } else {
+                "a"
+            };
+            say!("{one}", "{article} {one}")
+        }
     }
 }
 
 /// „číst a běhat“
 fn joined(items: &[Item]) -> String {
     let names: Vec<&str> = items.iter().map(|i| i.entry.name.as_str()).collect();
-    names.join(" a ")
+    names.join(Text(" a ", " and ").now())
 }
 
 /// „Splnil jsem návyk“, ale je to úkol: jiný druh se nezamlčí a napřed se zeptá.
 fn habit_is_task(items: &[Item]) -> Option<String> {
     let task = items.iter().find(|i| i.kind == Kind::Task)?;
     let ask = match items {
-        [_] => "Mám ho odškrtnout?".to_string(),
-        _ => format!("Mám odškrtnout {}?", joined(items)),
+        [_] => say!("Mám ho odškrtnout?", "Should I tick it off?"),
+        _ => say!("Mám odškrtnout {}?", "Should I tick off {}?", joined(items)),
     };
-    let name = &task.entry.name;
-    Some(format!("Návyk {name} nemám, je to {}. {ask}", noun(task)))
+    let (name, noun) = (&task.entry.name, noun(task));
+    Some(say!(
+        "Návyk {name} nemám, je to {noun}. {ask}",
+        "I have no habit {name}, it is {noun}. {ask}"
+    ))
 }
 
 /// Vybrané položky a věty o tom, co vybrat nešlo.
@@ -534,13 +603,19 @@ fn position_said(which: &str, count: usize) -> Option<usize> {
 }
 
 fn not_that_many(count: usize) -> String {
-    format!("Tolik jich není, mám {count}.")
+    say!(
+        "Tolik jich není, mám {count}.",
+        "There are not that many, I have {count}."
+    )
 }
 
 /// „vajíčka, nebo těsto“
 fn either(names: &[&str]) -> String {
     match names {
-        [first @ .., last] if !first.is_empty() => format!("{}, nebo {last}", first.join(", ")),
+        [first @ .., last] if !first.is_empty() => {
+            let first = first.join(", ");
+            say!("{first}, nebo {last}", "{first}, or {last}")
+        }
         _ => names.join(", "),
     }
 }
@@ -623,8 +698,16 @@ impl Tools {
         }
         let words = words(kind);
         if seen_gone {
-            let that = if words.female { "Ta" } else { "Ten" };
-            picked.missing.push(format!("{that} už mezi nimi není."));
+            let that = if words.female {
+                Text("Ta", "That one")
+            } else {
+                Text("Ten", "That one")
+            }
+            .now();
+            picked.missing.push(say!(
+                "{that} už mezi nimi není.",
+                "{that} is not among them any more."
+            ));
         }
         if !said.order.is_empty() && said.names.is_empty() {
             if !found.missing.is_empty() {
@@ -634,17 +717,19 @@ impl Tools {
         } else {
             for name in found.missing {
                 let name = agenda::capital(&name);
-                let among = words.among;
-                picked
-                    .missing
-                    .push(format!("{name} jsem mezi {among} nenašla."));
+                let among = words.among.now();
+                picked.missing.push(say!(
+                    "{name} jsem mezi {among} nenašla.",
+                    "I did not find {name} among the {among}."
+                ));
             }
         }
         for name in found.unclear {
             picked.here = true;
-            picked
-                .missing
-                .push(format!("Na „{name}“ jich sedí víc, řekněte přesněji."));
+            picked.missing.push(say!(
+                "Na „{name}“ jich sedí víc, řekněte přesněji.",
+                "Several match “{name}”, please be more specific."
+            ));
         }
         picked
     }
@@ -679,8 +764,10 @@ impl Tools {
             if item.foreign {
                 here = true;
                 let name = &item.entry.name;
-                let proton = "je v kalendáři Protonu, změníte ji prosím tam";
-                missing.push(format!("„{name}“ {proton}."));
+                missing.push(say!(
+                    "„{name}“ je v kalendáři Protonu, změníte ji prosím tam.",
+                    "“{name}” is in the Proton calendar, please change it there."
+                ));
             }
             !item.foreign
         });
@@ -715,11 +802,13 @@ impl Tools {
         }
         if items.is_empty() && missing.is_empty() {
             let such = if words(kind).female {
-                "Takovou"
+                Text("Takovou", "")
             } else {
-                "Takový"
-            };
-            missing.push(format!("{such} {} nemám.", kind.accusative()));
+                Text("Takový", "")
+            }
+            .0;
+            let what = kind.accusative();
+            missing.push(say!("{such} {what} nemám.", "I have no such {what}."));
         }
         let ask = self.batch_question(kind, which, &said, &items, from_list);
         Action::Batch(Batch {
@@ -737,8 +826,13 @@ impl Tools {
         if names.is_empty() {
             match &all[..] {
                 [_] => picked.items = all,
-                [] => picked.missing.push("Žádnou rutinu nemám.".into()),
-                _ => picked.missing.push("Rutin je víc, řekněte kterou.".into()),
+                [] => picked
+                    .missing
+                    .push(say!("Žádnou rutinu nemám.", "I have no routine.")),
+                _ => picked.missing.push(say!(
+                    "Rutin je víc, řekněte kterou.",
+                    "There are several routines, tell me which one."
+                )),
             }
             return picked;
         }
@@ -759,13 +853,17 @@ impl Tools {
                     let item = all.iter().find(|i| i.id == id && fresh);
                     picked.items.extend(item.cloned());
                 }
-                [] => picked.missing.push(format!(
+                [] => picked.missing.push(say!(
                     "{} jsem mezi rutinami nenašla.",
+                    "I did not find {} among the routines.",
                     agenda::capital(name)
                 )),
                 _ => {
                     picked.here = true;
-                    let more = format!("Na „{name}“ jich sedí víc, řekněte přesněji.");
+                    let more = say!(
+                        "Na „{name}“ jich sedí víc, řekněte přesněji.",
+                        "Several match “{name}”, please be more specific."
+                    );
                     picked.missing.push(more);
                 }
             }
@@ -784,9 +882,21 @@ impl Tools {
         let first = items.first()?;
         let schuzky =
             kind == Kind::Event && normalize(which).iter().any(|w| w.starts_with("schuz"));
-        let many = if schuzky { "schůzky" } else { kind.plural() };
-        let regular = if said.repeating { "pravidelné " } else { "" };
-        let all = format!("Smažu {regular}{many}, celkem {}. Můžu?", items.len());
+        let many = if schuzky {
+            Text("schůzky", "meetings").now()
+        } else {
+            kind.plural()
+        };
+        let regular = if said.repeating {
+            Text("pravidelné ", "repeating ").now()
+        } else {
+            ""
+        };
+        let count = items.len();
+        let all = say!(
+            "Smažu {regular}{many}, celkem {count}. Můžu?",
+            "I will delete {regular}{many}, {count} in total. May I?"
+        );
         if let Some(order) = said.order.first()
             && !from_list
         {
@@ -799,7 +909,13 @@ impl Tools {
             return Some(all);
         }
         // S návykem zmizí i historie splněných dnů.
-        (kind == Kind::Habit).then(|| format!("Smažu návyky {} i s historií. Můžu?", joined(items)))
+        (kind == Kind::Habit).then(|| {
+            say!(
+                "Smažu návyky {} i s historií. Můžu?",
+                "I will delete the habits {} including their history. May I?",
+                joined(items)
+            )
+        })
     }
 
     /// Odškrtnutí, na které nestačí jeden úkol nebo návyk. `None` nechá akci, jak je.
@@ -860,7 +976,11 @@ impl Tools {
                 _ if from_list => None,
                 ([item], Some(order)) => Some(ordinal_question(Deed::Done, *order, item)),
                 ([], _) => None,
-                _ => Some(format!("Mám odškrtnout {}?", joined(&items))),
+                _ => Some(say!(
+                    "Mám odškrtnout {}?",
+                    "Should I tick off {}?",
+                    joined(&items)
+                )),
             };
             return Some(done(items, missing, ask));
         }
@@ -898,12 +1018,18 @@ impl Tools {
                 let name = agenda::capital(&names[..taken].join(" a "));
                 match found.pop() {
                     None => {
-                        let among = self::words(kinds[0]).among;
-                        missing.push(format!("{name} jsem mezi {among} nenašla."));
+                        let among = self::words(kinds[0]).among.now();
+                        missing.push(say!(
+                            "{name} jsem mezi {among} nenašla.",
+                            "I did not find {name} among the {among}."
+                        ));
                     }
                     Some(_) if !found.is_empty() => {
                         unclear = true;
-                        missing.push(format!("{name} je úkol i návyk."));
+                        missing.push(say!(
+                            "{name} je úkol i návyk.",
+                            "{name} is both a task and a habit."
+                        ));
                     }
                     // Stejná věc podruhé se neodškrtne, opakovaný úkol by přeskočil termín.
                     Some(item) if items.iter().any(|i| i.kind == item.kind && i.id == item.id) => {}
@@ -949,7 +1075,10 @@ impl Tools {
                 (!same).then_some(action)
             }
             [_, _] => {
-                let which = "Je to úkol i návyk. Který myslíte?".to_string();
+                let which = say!(
+                    "Je to úkol i návyk. Který myslíte?",
+                    "It is both a task and a habit. Which one do you mean?"
+                );
                 Some(done(Vec::new(), vec![which], None))
             }
             _ => without(),
@@ -1000,12 +1129,12 @@ impl Tools {
                 }
             })
             .next()?;
-        let ask = format!(
-            "{} {} nemám, je to {}. Mám {} smazat?",
-            agenda::capital(own.accusative()),
-            item.entry.name,
-            noun(&item),
-            words(item.kind).it()
+        let (name, noun, it) = (&item.entry.name, noun(&item), words(item.kind).it());
+        let what = own.accusative();
+        let cs_what = agenda::capital(what);
+        let ask = say!(
+            "{cs_what} {name} nemám, je to {noun}. Mám {it} smazat?",
+            "I have no {what} {name}, it is {noun}. Should I delete {it}?"
         );
         Some(Action::Batch(Batch {
             deed: Deed::Remove,
@@ -1029,7 +1158,7 @@ impl Tools {
     pub(super) fn cancel_timer(&self, which: &str, now: Now) -> Result<String> {
         let all = self.items(Kind::Timer, now);
         if all.is_empty() {
-            return Ok("Žádný časovač neběží.".into());
+            return Ok(say!("Žádný časovač neběží.", "No timer is running."));
         }
         let names: Vec<&str> = all.iter().map(|i| i.entry.name.as_str()).collect();
         let exact = all.iter().position(|i| i.id == which);
@@ -1044,7 +1173,10 @@ impl Tools {
             [] if place.is_some() => return Ok(not_that_many(all.len())),
             [] => {
                 let running = names.join(", ");
-                return Ok(format!("Časovač na {which} neběží. Běží {running}."));
+                return Ok(say!(
+                    "Časovač na {which} neběží. Běží {running}.",
+                    "No {which} timer is running. Running: {running}."
+                ));
             }
             _ => {
                 // Stejně pojmenované rozliší zbývající čas.
@@ -1058,11 +1190,19 @@ impl Tools {
                         }
                     })
                     .collect();
-                return Ok(format!("Který časovač mám zrušit, {}?", either(&among)));
+                let among = either(&among);
+                return Ok(say!(
+                    "Který časovač mám zrušit, {among}?",
+                    "Which timer should I cancel, {among}?"
+                ));
             }
         };
         self.timers.cancel_one(&all[at].id)?;
-        Ok(format!("Časovač {} je zrušený.", names[at]))
+        let name = names[at];
+        Ok(say!(
+            "Časovač {name} je zrušený.",
+            "The {name} timer is cancelled."
+        ))
     }
 
     /// Totéž pro hlídání.
@@ -1070,7 +1210,7 @@ impl Tools {
         let names = self.watches.names();
         let all: Vec<&str> = names.iter().map(String::as_str).collect();
         if all.is_empty() {
-            return Ok("Nic nehlídám.".into());
+            return Ok(say!("Nic nehlídám.", "I am not watching anything."));
         }
         let wanted = normalize(which);
         let place = position_said(which, all.len());
@@ -1089,15 +1229,26 @@ impl Tools {
             // Stejná hlídání od sebe nerozeznat, tak skončí jedno z nich.
             [at, ref more @ ..] if more.iter().all(|m| all[*m] == all[at]) => {
                 self.watches.cancel_one(all[at])?;
-                Ok(format!("Dobře, {} už nehlídám.", all[at]))
+                let name = all[at];
+                Ok(say!(
+                    "Dobře, {name} už nehlídám.",
+                    "Okay, I am no longer watching {name}."
+                ))
             }
             [] if place.is_some() => Ok(not_that_many(all.len())),
-            [] => Ok(format!(
+            [] => Ok(say!(
                 "{} nehlídám. Hlídám {}.",
+                "I am not watching {}. I am watching {}.",
                 agenda::capital(which),
                 all.join(", ")
             )),
-            _ => Ok(format!("Které hlídání mám zrušit, {}?", either(&all))),
+            _ => {
+                let either = either(&all);
+                Ok(say!(
+                    "Které hlídání mám zrušit, {either}?",
+                    "Which watch should I cancel, {either}?"
+                ))
+            }
         }
     }
 
@@ -1109,8 +1260,12 @@ impl Tools {
             let name = item.entry.name.clone();
             let mut all = self.by_ids(item.kind, now).into_iter();
             let Some(there) = all.find(|i| i.id == item.id) else {
-                let among = words(item.kind).among;
-                told.push(format!("{} už mezi {among} není.", agenda::capital(&name)));
+                let among = words(item.kind).among.now();
+                told.push(say!(
+                    "{} už mezi {among} není.",
+                    "{} is not among the {among} any more.",
+                    agenda::capital(&name)
+                ));
                 continue;
             };
             let result = match batch.deed {
@@ -1122,18 +1277,26 @@ impl Tools {
                     // Z řady mizí jen ten výskyt, ať to nezní, že je pryč celá.
                     if there.kind == Kind::Event && there.entry.repeats.is_some() {
                         let series = agenda::capital(&name);
-                        told.push(format!("{series} se opakuje, zrušila jsem jen ten den."));
+                        told.push(say!(
+                            "{series} se opakuje, zrušila jsem jen ten den.",
+                            "{series} repeats, I cancelled only that day."
+                        ));
                     }
                     done.push(name);
                 }
-                Err(e) => told.push(format!("{} nejde: {e:#}.", agenda::capital(&name))),
+                Err(e) => told.push(say!(
+                    "{} nejde: {e:#}.",
+                    "{} failed: {e:#}.",
+                    agenda::capital(&name)
+                )),
             }
         }
         if !done.is_empty() {
             let lead = match batch.deed {
-                Deed::Remove => "Smazáno",
-                Deed::Done => "Hotovo",
-            };
+                Deed::Remove => Text("Smazáno", "Deleted"),
+                Deed::Done => Text("Hotovo", "Done"),
+            }
+            .now();
             let names = done.join(", ");
             told.insert(0, format!("{lead}: {}.", names.trim_end_matches('.')));
         }
@@ -1161,12 +1324,18 @@ impl Tools {
             }
             Kind::Note => self.notes.remove(&item.id)?,
             Kind::Event => {
-                let (uid, start) = item.id.rsplit_once(' ').context("událost bez času")?;
+                let (uid, start) = item
+                    .id
+                    .rsplit_once(' ')
+                    .with_context(|| say!("událost bez času", "an event without a time"))?;
                 // Z řady zmizí jen ten jeden výskyt.
                 let whole = item.entry.repeats.is_none();
                 self.agenda.cancel(uid, start.parse()?, whole)?;
             }
-            Kind::Timer | Kind::Watch => bail!("tohle jednotlivě mazat neumím"),
+            Kind::Timer | Kind::Watch => bail!(say!(
+                "tohle jednotlivě mazat neumím",
+                "I cannot delete this one by one"
+            )),
         }
         Ok(())
     }
@@ -1180,7 +1349,7 @@ impl Tools {
                 let ask = crate::habits::Ask::Mark(item.entry.name.clone());
                 self.habits.ask(&ask, now)?;
             }
-            _ => bail!("tohle odškrtnout nejde"),
+            _ => bail!(say!("tohle odškrtnout nejde", "this cannot be ticked off")),
         }
         Ok(())
     }
@@ -1221,10 +1390,10 @@ impl Tools {
             });
         let Some(same) = same else { return };
         let other = words(same.kind);
-        let question = format!(
-            "Stejně se jmenuje i {}. Mám {} smazat taky?",
-            other.one,
-            other.it()
+        let (one, it) = (other.one.now(), other.it());
+        let question = say!(
+            "Stejně se jmenuje i {one}. Mám {it} smazat taky?",
+            "The {one} has the same name. Should I delete {it} too?"
         );
         let yes = Action::Batch(Batch {
             deed: Deed::Remove,

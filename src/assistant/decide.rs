@@ -1470,7 +1470,7 @@ async fn meant(router: &Router, tools: &Tools, mut local: Local) -> Option<Local
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{habits, projects, tools::Volume, tools::tests::fake_tools, tracking};
     use std::{collections::HashSet, path::Path};
@@ -1687,6 +1687,131 @@ mod tests {
         }
         assert!(sentences.len() >= 556, "vět je jen {}", sentences.len());
         assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// Otázka a výsledek, které na větu přijdou. Model ani obrazovky se neptají.
+    fn answers(text: &str, tools: &Arc<Tools>) -> Vec<String> {
+        let run = |action: Action| -> Vec<String> {
+            let (actions, guesses) = match tools.settle(vec![action], Vec::new()) {
+                Ok(settled) => settled,
+                Err(choice) => return vec![choice.question()],
+            };
+            let mut said = Vec::new();
+            for (at, action) in actions.iter().enumerate() {
+                if guesses.iter().any(|(guessed, _)| *guessed == at) {
+                    said.extend(action.guess_question());
+                }
+                if let Action::Batch(batch) = action {
+                    said.extend(batch.ask.clone());
+                }
+                said.push(tools.run(action).unwrap_or_else(|e| format!("{e:#}")));
+            }
+            said
+        };
+        match local::find(text, tools) {
+            Some(Local::Say(said)) => vec![said],
+            Some(Local::Private { said, .. } | Local::Events { said, .. }) => vec![said],
+            Some(Local::AskWhen { question, .. }) => vec![question.into()],
+            Some(Local::Form { form, question, .. }) => {
+                let names = form.fields.into_iter().map(|f| f.name);
+                [question.into(), form.title]
+                    .into_iter()
+                    .chain(names)
+                    .collect()
+            }
+            Some(Local::Offer { said, offer }) => vec![said, offer.question],
+            Some(Local::Do(action)) => run(action),
+            Some(Local::All(actions)) => actions.into_iter().flat_map(run).collect(),
+            Some(Local::Routine(crate::routines::Request::Speak)) => {
+                vec![tools.routines.spoken(crate::clock::Now::local())]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Anglické věty, na které přišla česká otázka nebo výsledek. Řádky jsou anglická věta
+    /// a její obsah ze sady dvojic.
+    pub(crate) fn english_answers(rows: &[(String, String)]) -> Vec<String> {
+        const NAMES: &[&str] = &[
+            "koupit mléko",
+            "zalít kytky",
+            "zavolat účetní",
+            "zavolat účetní do pátku",
+            "vzít léky",
+            "zavolat mámě",
+            "vynést koš",
+            "účetní",
+            "Zubař",
+            "zubař",
+            "číst",
+            "běhat",
+            "řekni počasí",
+            "otevři Teams",
+            "Porada",
+            "Schůzka s Petrem",
+            "žárovky",
+            "poradu",
+            // Názvy, které vzniknou ze slov věty.
+            "New website do konce března",
+            "Nový web",
+            "schůzku s Petr",
+            "budíček",
+        ];
+        let mut wrong = Vec::new();
+        for (at, (english, content)) in rows.iter().enumerate() {
+            if ["model", "pohled"].contains(&content.as_str()) {
+                continue;
+            }
+            let tools = audit_tools(&format!("odpovedi-{at}"));
+            let said = crate::reply::within(crate::reply::Lang::En, || answers(english, &tools));
+            if said
+                .iter()
+                .any(|s| crate::reply::tests::czech_left(s, NAMES))
+            {
+                wrong.push(format!("{english}\n  {said:?}"));
+            }
+        }
+        wrong
+    }
+
+    #[test]
+    fn lists_answer_in_english() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let read = |path: &str| std::fs::read_to_string(format!("{root}/{path}")).unwrap();
+        let audit = read("docs/relay/specs/2026-12-27-proverka-anglictiny.md");
+        // Čísla jsou řádky prověrky. 146, 147 a 162 skládá `tools/perform.rs`, 163, 172 a 193
+        // se ptají s počtem.
+        let wanted: Vec<&str> = audit
+            .lines()
+            .enumerate()
+            .map(|(at, line)| (at + 1, line))
+            .filter(|(at, _)| (123..=193).contains(at) || (229..=231).contains(at))
+            .filter(|(at, _)| ![146, 147, 162, 163, 172, 193].contains(at))
+            .filter_map(|(_, line)| line.split('|').nth(4))
+            .map(|english| english.trim().trim_start_matches('>'))
+            .collect();
+        let pairs = read("mereni/dvojice.tsv");
+        let rows: Vec<(String, String)> = pairs
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| {
+                let mut cells = line.split('\t').skip(1);
+                let english = cells.next()?;
+                let content = cells.next().unwrap_or_default();
+                wanted
+                    .contains(&english)
+                    .then(|| (english.into(), content.into()))
+            })
+            .collect();
+        assert!(rows.len() > 50, "{}", rows.len());
+        let wrong = english_answers(&rows);
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+
+        let tools = audit_tools("ukol-anglicky");
+        let said = crate::reply::within(crate::reply::Lang::En, || {
+            answers("add a task buy milk", &tools)
+        });
+        assert_eq!(said, ["Task added: buy milk."]);
     }
 
     /// Sada `mereni/dvojice.tsv`: anglická věta udělá totéž co česká.

@@ -3539,7 +3539,9 @@ fn plan_without_a_way_back_says_so() {
     let (tools, fake) = fake_tools("ukol-bez-cesty");
     told_and_done(&tools, &fake, Action::Volume(Volume::Up));
     let never = "co udělal cizí nástroj, vrátit neumím";
-    tools.undo.push_to_plan(3, Step::Never(never));
+    tools
+        .undo
+        .push_to_plan(3, Step::Never(crate::reply::Text(never, never)));
     let (said, done) = told_and_done(&tools, &fake, Action::Undo);
     assert_eq!(said, format!("Tohle vrátit nejde, {never}."));
     assert!(done.is_empty(), "{done:?}");

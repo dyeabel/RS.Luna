@@ -1,5 +1,6 @@
 //! Které jméno uživatel myslel, když ho přepis řeči napsal jinak, a kdy se na něj zeptat.
 
+use crate::{reply::Text, say};
 use std::path::Path;
 
 use super::*;
@@ -37,7 +38,12 @@ impl Candidate {
 
     fn file(file: &File) -> Self {
         Self {
-            label: format!("{} ze složky {}", filing::name_of(&file.path), file.place),
+            label: say!(
+                "{} ze složky {}",
+                "{} from the folder {}",
+                filing::name_of(&file.path),
+                file.place
+            ),
             value: file.path.to_string_lossy().into_owned(),
             place: file.place.clone(),
         }
@@ -115,24 +121,43 @@ impl Choice {
         if self.is_of_reminders() {
             let offered = self.offered();
             let lead = match offered.len() < self.names.len() {
-                true => "Je jich víc, nejbližší jsou",
-                false => "Je jich víc",
-            };
+                true => Text(
+                    "Je jich víc, nejbližší jsou",
+                    "There are several, the closest are",
+                ),
+                false => Text("Je jich víc", "There are several"),
+            }
+            .now();
             let names: Vec<String> = offered.iter().map(name).collect();
             let verb = match self.actions[self.at] {
-                Action::MoveReminder { .. } => "odložit",
-                _ => "zrušit",
-            };
-            return format!("{lead}: {}. Kterou mám {verb}?", names.join("; "));
+                Action::MoveReminder { .. } => Text("odložit", "postpone"),
+                _ => Text("zrušit", "cancel"),
+            }
+            .now();
+            let names = names.join("; ");
+            return say!(
+                "{lead}: {names}. Kterou mám {verb}?",
+                "{lead}: {names}. Which one should I {verb}?"
+            );
         }
         match &self.names[..] {
             [] => String::new(),
-            [only] => format!("Myslel jste {}?", name(only)),
+            [only] => say!("Myslel jste {}?", "Did you mean {}?", name(only)),
             // Všechny mají řečená slova v popisku, žádný není přeslech.
             [a, b, ..] if self.kind == Sort::Element && !is_slip(self.kind, &self.heard, a) => {
-                format!("Vidím jich víc: {}; {}. Kterou myslíte?", name(a), name(b))
+                say!(
+                    "Vidím jich víc: {}; {}. Kterou myslíte?",
+                    "I see several: {}; {}. Which one do you mean?",
+                    name(a),
+                    name(b)
+                )
             }
-            [a, b, ..] => format!("Myslel jste {}, nebo {}?", name(a), name(b)),
+            [a, b, ..] => say!(
+                "Myslel jste {}, nebo {}?",
+                "Did you mean {}, or {}?",
+                name(a),
+                name(b)
+            ),
         }
     }
 
@@ -286,23 +311,42 @@ impl Action {
         let short = |name: &str| screen::short(name, 60);
         Some(match self {
             Self::EditTask { task, change } if deletes(change) => {
-                format!("Mám smazat úkol {task}?")
+                say!(
+                    "Mám smazat úkol {task}?",
+                    "Should I delete the task {task}?"
+                )
             }
-            Self::Habit(habits::Ask::Remove(name)) => format!("Mám smazat návyk {name}?"),
-            Self::CancelReminder(name) => format!("Mám zrušit připomínku {name}?"),
-            Self::Project(projects::Ask::Remove(name)) => format!("Mám smazat projekt {name}?"),
+            Self::Habit(habits::Ask::Remove(name)) => {
+                say!(
+                    "Mám smazat návyk {name}?",
+                    "Should I delete the habit {name}?"
+                )
+            }
+            Self::CancelReminder(name) => say!(
+                "Mám zrušit připomínku {name}?",
+                "Should I cancel the reminder {name}?"
+            ),
+            Self::Project(projects::Ask::Remove(name)) => say!(
+                "Mám smazat projekt {name}?",
+                "Should I delete the project {name}?"
+            ),
             Self::Tab(Tabs::Close(Some(Which::Named(name)))) => {
-                format!("Mám zavřít záložku {}?", short(name))
+                say!(
+                    "Mám zavřít záložku {}?",
+                    "Should I close the tab {}?",
+                    short(name)
+                )
             }
             Self::Click(Target::Named(name)) if screen::risk(name) >= screen::Risk::Commits => {
-                format!("Mám kliknout na „{}“?", short(name))
+                say!("Mám kliknout na „{}“?", "Should I click “{}”?", short(name))
             }
             Self::Write {
                 field: Some(Target::Named(name)),
                 text,
                 submit: true,
-            } => format!(
+            } => say!(
                 "Mám do pole „{}“ napsat: {} a odeslat?",
+                "Should I type into the field “{}”: {} and send it?",
                 short(name),
                 screen::short(text, 200)
             ),

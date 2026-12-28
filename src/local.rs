@@ -15,7 +15,8 @@ use crate::{
     form::{self, Field, Form},
     matcher::{is_courtesy, is_negated, normalize, says, says_whole},
     reminders::{self, Request},
-    routines,
+    reply::Text,
+    routines, say,
     settings::Style,
     tools::{
         Action, Item, Listing, MediaKey, Offer, PageKey, Place, Power, Resolved, Screen, Tabs,
@@ -34,15 +35,15 @@ pub enum About {
 }
 
 /// Za tuhle větu se připojí odpověď na „Jaký úkol mám přidat?“.
-pub const ADD_TASK: &str = "přidej úkol";
+pub const ADD_TASK: &str = "přidej úkol"; // jen česky: věta se čte znovu jako povel
 /// Totéž, když už zaznělo, že je důležitý.
-pub const ADD_IMPORTANT_TASK: &str = "přidej důležitý úkol";
+pub const ADD_IMPORTANT_TASK: &str = "přidej důležitý úkol"; // jen česky: věta se čte znovu jako povel
 
 impl Local {
     pub(crate) fn form(about: About, question: &'static str, sentence: String) -> Local {
-        let field = |key: &str, name: &str, kind: form::Kind, required| Field {
+        let field = |key: &str, name: Text, kind: form::Kind, required| Field {
             key: key.into(),
-            name: name.into(),
+            name: name.now().into(),
             kind,
             required,
             value: None,
@@ -50,32 +51,42 @@ impl Local {
         let text = form::Kind::Text;
         let (title, fields) = match about {
             About::Event => (
-                "Nová událost",
+                Text("Nová událost", "New event"),
                 vec![
-                    field("nazev", "Název", text.clone(), true),
-                    field("kdy", "Kdy", form::Kind::When, true),
-                    field("misto", "Místo", text, false),
-                    field("delka", "Délka v minutách", form::Kind::Number, false),
+                    field("nazev", Text("Název", "Title"), text.clone(), true),
+                    field("kdy", Text("Kdy", "When"), form::Kind::When, true),
+                    field("misto", Text("Místo", "Place"), text, false),
+                    field(
+                        "delka",
+                        Text("Délka v minutách", "Length in minutes"),
+                        form::Kind::Number,
+                        false,
+                    ),
                 ],
             ),
             About::Reminder => (
-                "Nová připomínka",
+                Text("Nová připomínka", "New reminder"),
                 vec![
-                    field("co", "Co", text, true),
-                    field("kdy", "Kdy", form::Kind::When, true),
+                    field("co", Text("Co", "What"), text, true),
+                    field("kdy", Text("Kdy", "When"), form::Kind::When, true),
                 ],
             ),
             About::Task => (
-                "Nový úkol",
+                Text("Nový úkol", "New task"),
                 vec![
-                    field("nazev", "Název", text, true),
-                    field("termin", "Termín", form::Kind::When, false),
-                    field("dulezity", "Důležitý", form::Kind::YesNo, false),
+                    field("nazev", Text("Název", "Title"), text, true),
+                    field("termin", Text("Termín", "Due"), form::Kind::When, false),
+                    field(
+                        "dulezity",
+                        Text("Důležitý", "Important"),
+                        form::Kind::YesNo,
+                        false,
+                    ),
                 ],
             ),
         };
         Local::Form {
-            form: Form::new(title, fields).expect("pevná pole"),
+            form: Form::new(title.now(), fields).expect("pevná pole"), // jen česky: chyba programu
             about,
             question,
             sentence,
@@ -343,7 +354,9 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     })
 }
 
+// jen česky: slova k rozpoznání
 const REGRETS: &[&str] = &["to jsem nechtěl", "to jsem nechtěla", "to bylo špatně"];
+// jen česky: slova k rozpoznání
 const FORGET_THAT: &[&str] = &["to o mně zapomeň", "tohle o mně zapomeň"];
 
 /// Co na přepis řeknou pevná pravidla při doladění na hlas. Povely, které mažou z paměti,
@@ -377,7 +390,10 @@ fn clock_later(text: &str, now: Now) -> Option<String> {
         .iter()
         .flat_map(|w| normalize(w))
         .all(|w| known.contains(&w.as_str()));
-    clear.then(|| format!("Bude {}.", Now::from_stamp(when.at).time()))
+    clear.then(|| {
+        let time = Now::from_stamp(when.at).time();
+        say!("Bude {time}.", "It will be {time}.")
+    })
 }
 
 /// „To si nepamatuj“: ve větě není nic jiného. „Nepamatuju si heslo“ příkaz není.
@@ -403,6 +419,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     let media = |k| Some(Local::Do(Action::Media(k)));
 
     // Anglické „stop“ jen jako celá věta, „stop the music“ je hudba.
+    // jen česky: slova k rozpoznání
     if any(&["ticho", "přestaň", "buď zticha", "mlč"])
         || normalize(text) == ["stop"]
         || crate::wake::is_goodbye(text)
@@ -424,6 +441,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if let Some(text) = crate::desktop::wanted(text) {
         return Some(Local::ToClaudeApp(text));
     }
+    // jen česky: slova k rozpoznání
     if any(&["to není pravda zeptej se clauda"])
         || crate::guard::for_claude(text).is_some_and(|q| q.is_empty())
     {
@@ -456,6 +474,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     }
     for (phrases, on) in [
         (
+            // jen česky: slova k rozpoznání
             &[
                 "vypni ranní přehled",
                 "neříkej mi ráno přehled",
@@ -463,6 +482,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
             ][..],
             false,
         ),
+        // jen česky: slova k rozpoznání
         (&["zapni ranní přehled", "říkej mi ráno přehled"], true),
     ] {
         if any(phrases) {
@@ -493,20 +513,23 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
             return Some(Local::Do(Action::CancelWatch(which)));
         }
         Some(watch::Request::Then) => {
-            return Some(Local::Say(
+            return Some(Local::Say(say!(
                 "Nic odloženého sama neprovedu, ale ozvat se umím. Řekněte třeba: \
-                 řekni mi, až se to stáhne."
-                    .into(),
-            ));
+                 řekni mi, až se to stáhne.",
+                "I will not do anything later on my own, but I can let you know. Say for example: \
+                 let me know when the download is done."
+            )));
         }
         None => {}
     }
+    // jen česky: slova k rozpoznání
     if any(&["nová konverzace", "nový rozhovor", "začni znovu"]) {
         return Some(Local::NewConversation);
     }
     if is_pairing(text) {
         return Some(Local::PairPhone);
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "kolik jsem utratil",
         "kolik jsi utratil",
@@ -516,6 +539,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Spending);
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "jak rychle odpovídáš",
         "jak dlouho ti trvá odpověď",
@@ -524,6 +548,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Say(tools.pace.spoken(Now::local())));
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "co šlo přes clauda",
         "co šlo do clauda",
@@ -550,6 +575,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if let Some(ask) = crate::stopwatch::request(text) {
         return Some(Local::Do(Action::Stopwatch(ask)));
     }
+    // jen česky: slova k rozpoznání
     if whole(&[
         "zruš všechny připomínky",
         "smaž všechny připomínky",
@@ -564,6 +590,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     for (topic, phrases) in [
         (
             Topic::Disks,
+            // jen česky: slova k rozpoznání
             &[
                 "kolik mám místa na disku",
                 "kolik je místa na disku",
@@ -572,6 +599,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         ),
         (
             Topic::Windows,
+            // jen česky: slova k rozpoznání
             &[
                 "co mám otevřené",
                 "co mám spuštěné",
@@ -581,6 +609,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         ),
         (
             Topic::Hardware,
+            // jen česky: slova k rozpoznání
             &[
                 "co mám za počítač",
                 "kolik mám ramky",
@@ -592,6 +621,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         ),
         (
             Topic::Habits,
+            // jen česky: slova k rozpoznání
             &[
                 "co nejčastěji otevírám",
                 "jaké aplikace používám nejčastěji",
@@ -605,6 +635,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     for (what, phrases) in [
         (
             Screen::Desktop,
+            // jen česky: slova k rozpoznání
             &[
                 "ukaž plochu",
                 "schovej všechna okna",
@@ -614,10 +645,12 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         ),
         (
             Screen::Lock,
+            // jen česky: slova k rozpoznání
             &["zamkni počítač", "zamkni obrazovku", "zamkni to"],
         ),
         (
             Screen::Screenshot,
+            // jen česky: slova k rozpoznání
             &[
                 "udělej snímek obrazovky",
                 "vyfoť obrazovku",
@@ -629,6 +662,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
             return Some(Local::Do(Action::Screen(what)));
         }
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "vyhodnoť rozhovor",
         "vyhodnoť rozhovory",
@@ -640,6 +674,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::LookBack);
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "zkontroluj se",
         "zkontroluj sama sebe",
@@ -658,6 +693,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::CheckUp);
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "co ses naučil",
         "co ses naučila",
@@ -667,6 +703,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Do(Action::SpeakLearned));
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "co o mně víš",
         "co všechno o mně víš",
@@ -683,7 +720,10 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         // Co uživatel nadiktoval sám, se maže až po dotazu.
         return Some(match tools.memory.facts().ok().and_then(|mut f| f.pop()) {
             Some(fact) => Local::Do(Action::Forget(fact)),
-            None => Local::Say("V paměti o vás nic nemám.".into()),
+            None => Local::Say(say!(
+                "V paměti o vás nic nemám.",
+                "I have nothing about you in my memory."
+            )),
         });
     }
     if let Some(phrase) = after_verb(text, &["zapomen", "smaz", "zrus"], &["muj", "naucenou"])
@@ -694,20 +734,27 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         return Some(if tools.learned.knows(phrase) {
             Local::Do(Action::ForgetCommand(phrase.into()))
         } else {
-            Local::Say(format!("Povel „{phrase}“ neznám."))
+            Local::Say(say!(
+                "Povel „{phrase}“ neznám.",
+                "I do not know the command “{phrase}”."
+            ))
         });
     }
     if let Some(word) = after_verb(text, &["zapomen", "smaz", "zrus"], &["muj", "ten"])
         && let Some(word) = word
-            .strip_prefix("přeslech ")
+            .strip_prefix("přeslech ") // jen česky: slovo k rozpoznání
             .or_else(|| word.strip_prefix("preslech "))
     {
         return Some(if tools.learned.has_slip(word) {
             Local::Do(Action::ForgetSlip(word.into()))
         } else {
-            Local::Say(format!("Přeslech „{word}“ v paměti nemám."))
+            Local::Say(say!(
+                "Přeslech „{word}“ v paměti nemám.",
+                "I do not have the mishearing “{word}” in my memory."
+            ))
         });
     }
+    // jen česky: slova k rozpoznání
     if whole(&[
         "zapomeň naučené povely",
         "zapomeň co ses naučil",
@@ -718,6 +765,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if any(REGRETS) && tools.learned.has_fresh() {
         return Some(Local::Do(Action::Regret));
     }
+    // jen česky: slova k rozpoznání
     if whole(&[
         "smaž záznam",
         "vymaž záznam",
@@ -727,6 +775,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Do(Action::ClearLog));
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "zálohuj paměť",
         "zálohuj se",
@@ -738,12 +787,14 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Do(Action::BackUp));
     }
+    // jen česky: slova k rozpoznání
     if any(&["co mám v plánu", "co mám naplánováno"]) {
         return Some(Local::Do(Action::SpeakReminders));
     }
     if let Some(local) = listing(text, tools, Now::local()) {
         return Some(local);
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "vypni počítač",
         "vypni pc",
@@ -752,11 +803,16 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Do(Action::Power(Power::Shutdown)));
     }
+    // jen česky: slova k rozpoznání
     if any(&["restartuj počítač", "restartuj pc", "restartuj windows"]) {
         return Some(Local::Do(Action::Power(Power::Restart)));
     }
+    // jen česky: slova k rozpoznání
     if any(&["zruš vypnutí", "zruš vypínání", "zruš restart"]) {
-        return Some(Local::Say("Žádné vypnutí neběží.".into()));
+        return Some(Local::Say(say!(
+            "Žádné vypnutí neběží.",
+            "No shutdown is pending."
+        )));
     }
     // Dřív než aplikace, „vypni bluetooth“ by jinak hledalo program.
     if let Some(action) = window::find(text).or_else(|| settings::find(text)) {
@@ -819,6 +875,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if !is_chain && let Some(local) = guessed(text, tools, Now::local()) {
         return Some(local);
     }
+    // jen česky: slova k rozpoznání
     if any(&["kolik zbývá", "kolik zbývá času", "kolik zbývá na časovači"]) {
         return Some(Local::Do(Action::TimerStatus));
     }
@@ -828,6 +885,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if let Some(answer) = crate::day::name_day_answer(text, Now::local()) {
         return Some(Local::Say(answer));
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "dobré ráno",
         "ranní přehled",
@@ -841,6 +899,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     }
     for (phrases, tomorrow) in [
         (
+            // jen česky: slova k rozpoznání
             &[
                 "jaké bude počasí",
                 "jaké je počasí",
@@ -854,6 +913,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
             false,
         ),
         (
+            // jen česky: slova k rozpoznání
             &[
                 "jaké bude zítra počasí",
                 "počasí na zítra",
@@ -873,6 +933,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     }
     for (phrases, action) in [
         (
+            // jen česky: slova k rozpoznání
             &[
                 "mluv stručně",
                 "buď stručný",
@@ -883,10 +944,12 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
             Action::SetStyle(Style::Strucny),
         ),
         (
+            // jen česky: slova k rozpoznání
             &["mluv normálně", "mluv jako majordom", "buď zase normální"],
             Action::SetStyle(Style::Majordom),
         ),
         (
+            // jen česky: slova k rozpoznání
             &[
                 "mluv uvolněně",
                 "buď vtipný",
@@ -898,14 +961,17 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
             Action::SetStyle(Style::Kamarad),
         ),
         (
+            // jen česky: slova k rozpoznání
             &["vypni upozornění", "neupozorňuj mě", "neozývej se sám"],
             Action::SetAlerts(false),
         ),
         (
+            // jen česky: slova k rozpoznání
             &["zapni upozornění", "upozorňuj mě"],
             Action::SetAlerts(true),
         ),
         (
+            // jen česky: slova k rozpoznání
             &["neoslovuj mě", "přestaň mě oslovovat"],
             Action::SetAddress(String::new()),
         ),
@@ -914,6 +980,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
             return Some(Local::Do(action));
         }
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "jak se zlepšuješ",
         "zlepšuješ se",
@@ -921,7 +988,7 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return Some(Local::Say(match tools.db.progress(Now::local()) {
             Ok(answer) => answer,
-            Err(e) => format!("Nejde to zjistit: {e:#}"),
+            Err(e) => say!("Nejde to zjistit: {e:#}", "I cannot find that out: {e:#}"),
         }));
     }
     if !is_chain && let Some(local) = planning::planning(text) {
@@ -935,14 +1002,17 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     if let Some(said) = clock_later(text, Now::local()) {
         return Some(Local::Say(said));
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "kolik je hodin",
         "kolik je",
         "kolik máme hodin",
         "řekni mi čas",
     ]) {
-        return Some(Local::Say(format!("Je {}.", Now::local().time())));
+        let time = Now::local().time();
+        return Some(Local::Say(say!("Je {time}.", "It is {time}.")));
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "jaké je dnes datum",
         "kolikátého je",
@@ -950,11 +1020,13 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
         "co je dnes za den",
         "jaký je dnes den",
     ]) {
-        return Some(Local::Say(format!("Dnes je {}.", Now::local().date())));
+        let date = Now::local().date();
+        return Some(Local::Say(say!("Dnes je {date}.", "Today is {date}.")));
     }
     if let Some(change) = loudness(text) {
         return volume(change);
     }
+    // jen česky: slova k rozpoznání
     if any(&[
         "pauza",
         "dej pauzu",
@@ -966,12 +1038,15 @@ fn find_czech(text: &str, tools: &Tools) -> Option<Local> {
     ]) {
         return media(MediaKey::PlayPause);
     }
+    // jen česky: slova k rozpoznání
     if any(&["další skladba", "další písnička", "přeskoč skladbu"]) {
         return media(MediaKey::Next);
     }
+    // jen česky: slova k rozpoznání
     if any(&["předchozí skladba", "předchozí písnička"]) {
         return media(MediaKey::Previous);
     }
+    // jen česky: slova k rozpoznání
     if any(&["stav systému", "jak je na tom počítač", "stav počítače"]) {
         return Some(Local::Do(Action::SystemStatus));
     }
@@ -998,7 +1073,7 @@ fn listing(text: &str, tools: &Tools, now: Now) -> Option<Local> {
     Some(match asked.kind {
         Kind::Event => return agenda::list(&asked, text, tools, now),
         Kind::Reminder if is_bare => Local::Do(Action::SpeakReminders),
-        Kind::Alarm if is_bare => Local::Do(Action::ListReminders("budíky".into())),
+        Kind::Alarm if is_bare => Local::Do(Action::ListReminders("budíky".into())), // jen česky: povel
         Kind::Reminder | Kind::Alarm => Local::Do(Action::ListReminders(sentence)),
         Kind::Task if is_bare => Local::Do(Action::SpeakTasks),
         Kind::Task => {
@@ -1044,7 +1119,8 @@ fn on_reminder(request: Request, text: &str, now: Now) -> Local {
         }),
         // Bez textu i času: na dvě věci se ptá formulář.
         Request::AskWhen { question, sentence }
-            if sentence.trim() == "připomeň mi" && question == crate::reminders::WHEN.now() =>
+            if sentence.trim() == "připomeň mi" // jen česky: slova k rozpoznání
+                && question == crate::reminders::WHEN.now() =>
         {
             Local::form(About::Reminder, question, sentence)
         }
@@ -1073,13 +1149,16 @@ fn converts_routines(text: &str) -> bool {
 /// „Připomeň mi každý měsíc zaplatit nájem“: připomínka tohle opakování neumí, úkol ano.
 fn as_task(question: &str, sentence: &str, text: &str, now: Now) -> Option<Local> {
     let said = question.strip_suffix(crate::reminders::WHEN_THEN.now())?;
-    let what = sentence.strip_prefix("připomeň mi ")?;
+    let what = sentence.strip_prefix("připomeň mi ")?; // jen česky: slova k rozpoznání
     let task = crate::tasks::with_date(what, text, now);
     let read = crate::tasks::read(&task, now);
     (!what.trim().is_empty() && read.every.is_some()).then(|| Local::Offer {
         said: said.into(),
         offer: Offer {
-            question: "Mám z toho udělat opakovaný úkol? Nebo řekněte, kdy se mám ozvat.".into(),
+            question: say!(
+                "Mám z toho udělat opakovaný úkol? Nebo řekněte, kdy se mám ozvat.",
+                "Should I make it a repeating task? Or tell me when to remind you."
+            ),
             yes: vec![Action::AddTask(task)],
             unfinished: Some(sentence.into()),
         },
@@ -1147,7 +1226,7 @@ fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
     let text = text.trim_end_matches(',');
     let new = wording::creating(text).filter(|new| new.is_clear)?;
     // Všechna slovesa přidání znamenají totéž, pravidla dál čekají „přidej“.
-    let head = format!("přidej {}", raw[new.verb + 1..=new.kind_at].join(" "));
+    let head = format!("přidej {}", raw[new.verb + 1..=new.kind_at].join(" ")); // jen česky: povel
     let rest = tidy(&raw[new.kind_at + 1..]);
     let lead = new.lead.join(" ");
     let ahead = !lead.is_empty();
@@ -1176,8 +1255,8 @@ fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
         Kind::Reminder | Kind::Alarm => {
             let rest = with_lead(rest, " ");
             let start = match new.kind {
-                Kind::Alarm => "nastav budík",
-                _ => "přidej připomínku",
+                Kind::Alarm => "nastav budík", // jen česky: povel
+                _ => "přidej připomínku",      // jen česky: povel
             };
             let many = new.many || new.kind == Kind::Alarm;
             if many && let Some(local) = several_reminders(start, &rest, now) {
@@ -1197,7 +1276,7 @@ fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
             // „Přidej připomínky na pátek“ neříká, co připomenout.
             let is_empty = |r: &Request| match r {
                 Request::Set { text, .. } => text.is_empty(),
-                Request::AskWhen { sentence, .. } => sentence.trim() == "připomeň mi",
+                Request::AskWhen { sentence, .. } => sentence.trim() == "připomeň mi", // jen česky: povel
             };
             let request = read(&text).filter(|r| {
                 !rest.is_empty() && !(repeats && once(r)) && !(new.many && is_empty(r))
@@ -1337,7 +1416,10 @@ fn timer(text: &str, rest: &str, now: Now) -> Option<Local> {
 const MOST_TIMES: usize = 5;
 
 fn too_many() -> Option<Local> {
-    let said = format!("Najednou jich založím nejvýš {MOST_TIMES}.");
+    let said = say!(
+        "Najednou jich založím nejvýš {MOST_TIMES}.",
+        "I can create at most {MOST_TIMES} of them at once."
+    );
     Some(Local::Say(said))
 }
 
@@ -1416,8 +1498,8 @@ fn several_events(head: &str, rest: &str, new: &wording::Creating, now: Now) -> 
         return None;
     }
     let one = match head.contains("sch") {
-        true => "přidej schůzku",
-        false => "přidej událost",
+        true => "přidej schůzku",  // jen česky: povel
+        false => "přidej událost", // jen česky: povel
     };
     let head = if new.many { one } else { head };
     // Další časy téže události, nebo další události.
@@ -1468,7 +1550,7 @@ fn guessed(text: &str, tools: &Tools, now: Now) -> Option<Local> {
     match found.found {
         when::Found::At(w) if w.repeat == when::Repeat::Jednou => return None,
         when::Found::At(_) if found.timed => {
-            let text = format!("připomeň mi {text}");
+            let text = format!("připomeň mi {text}"); // jen česky: povel
             let request = reminders::request(&text, tools.reminders.last(), now)?;
             return Some(on_reminder(request, &text, now));
         }
@@ -1677,7 +1759,7 @@ fn removal(text: &str, tools: &Tools, now: Now, is_chain: bool) -> Option<Local>
         Kind::Routine => return one.and_then(|_| remove(kind)),
         Kind::Note => return (!sel.names.is_empty()).then(|| remove(kind)).flatten(),
         Kind::Event => {
-            let sentence = format!("zruš {which}");
+            let sentence = format!("zruš {which}"); // jen česky: povel
             return (!sel.names.is_empty())
                 .then(|| agenda::agenda(&sentence, tools, now))
                 .flatten();
@@ -2094,10 +2176,16 @@ fn anonymous(text: &str, is_on: bool) -> Option<Local> {
             return Some(Local::Anonymous(false));
         }
         if !has(ON) && words.iter().any(|w| ASK.contains(&w.as_str())) {
-            return Some(Local::Say(format!(
-                "Anonymní režim je {}. Když je zapnutý, neukládám, co říkáte, a neučím se z toho. \
-                 Těžší otázky ale dál posílám Claudovi.",
-                if is_on { "zapnutý" } else { "vypnutý" }
+            let state = match is_on {
+                true => Text("zapnutý", "on"),
+                false => Text("vypnutý", "off"),
+            }
+            .now();
+            return Some(Local::Say(say!(
+                "Anonymní režim je {state}. Když je zapnutý, neukládám, co říkáte, a neučím se z \
+                 toho. Těžší otázky ale dál posílám Claudovi.",
+                "Incognito mode is {state}. When it is on, I do not store what you say and I do not \
+                 learn from it. I still send harder questions to Claude."
             )));
         }
         return (!is_negated(text)).then_some(Local::Anonymous(true));
@@ -2127,7 +2215,10 @@ fn courtesy(text: &str, tools: &Tools) -> Option<String> {
     let settings = tools.db.store().get();
     let friend = settings.styl == Style::Kamarad;
     let now = Now::local();
-    let pick = |list: &[&str]| list[now.stamp().unsigned_abs() as usize % list.len()].to_string();
+    let pick = |list: &[Text]| {
+        let at = now.stamp().unsigned_abs() as usize % list.len();
+        list[at].now().to_string()
+    };
     if is(&[
         "diki",
         "dik",
@@ -2142,17 +2233,23 @@ fn courtesy(text: &str, tools: &Tools) -> Option<String> {
     ]) {
         return Some(pick(if friend {
             &[
-                "Není zač, účet pošlu později.",
-                "Rádo se stalo.",
-                "Od toho tu jsem. A od hlídání časovačů.",
-                "Maličkost.",
+                Text(
+                    "Není zač, účet pošlu později.",
+                    "No problem, I will send the bill later.",
+                ),
+                Text("Rádo se stalo.", "You are welcome."),
+                Text(
+                    "Od toho tu jsem. A od hlídání časovačů.",
+                    "That is what I am here for. And for watching timers.",
+                ),
+                Text("Maličkost.", "It was nothing."),
             ]
         } else {
             &[
-                "Rádo se stalo.",
-                "Není zač.",
-                "K službám.",
-                "Bylo mi potěšením.",
+                Text("Rádo se stalo.", "You are welcome."),
+                Text("Není zač.", "Not at all."),
+                Text("K službám.", "At your service."),
+                Text("Bylo mi potěšením.", "It was my pleasure."),
             ]
         }));
     }
@@ -2167,15 +2264,30 @@ fn courtesy(text: &str, tools: &Tools) -> Option<String> {
     ]) {
         return Some(pick(if friend {
             &[
-                "Výborně, všechna jádra běží a nikdo mě zatím nerestartoval.",
-                "Skvěle. Teplota v normě, nálada taky.",
-                "Nemůžu si stěžovat, tuhle funkci mi nikdo nenaprogramoval.",
+                Text(
+                    "Výborně, všechna jádra běží a nikdo mě zatím nerestartoval.",
+                    "Great, all cores are running and nobody has restarted me yet.",
+                ),
+                Text(
+                    "Skvěle. Teplota v normě, nálada taky.",
+                    "Fine. Temperature is normal, and so is my mood.",
+                ),
+                Text(
+                    "Nemůžu si stěžovat, tuhle funkci mi nikdo nenaprogramoval.",
+                    "I cannot complain, nobody has programmed that feature into me.",
+                ),
             ]
         } else {
             &[
-                "Děkuji za optání, všechny systémy běží.",
-                "Výborně, děkuji. Co pro vás mohu udělat?",
-                "Bez závad, děkuji.",
+                Text(
+                    "Děkuji za optání, všechny systémy běží.",
+                    "Thank you for asking, all systems are running.",
+                ),
+                Text(
+                    "Výborně, děkuji. Co pro vás mohu udělat?",
+                    "Very well, thank you. What can I do for you?",
+                ),
+                Text("Bez závad, děkuji.", "No faults, thank you."),
             ]
         }));
     }
@@ -2191,10 +2303,11 @@ fn courtesy(text: &str, tools: &Tools) -> Option<String> {
         "jsem tu",
     ]) {
         let hello = match now.hour {
-            18.. | 0..=3 => "Dobrý večer",
-            4..=9 => "Dobré ráno",
-            _ => "Dobrý den",
-        };
+            18.. | 0..=3 => Text("Dobrý večer", "Good evening"),
+            4..=9 => Text("Dobré ráno", "Good morning"),
+            _ => Text("Dobrý den", "Hello"),
+        }
+        .now();
         let name = settings.osloveni.trim();
         let name = if name.is_empty() {
             String::new()
@@ -2204,10 +2317,13 @@ fn courtesy(text: &str, tools: &Tools) -> Option<String> {
         // Navázat na minule, když je na co.
         let last = tools.db.topics().ok().and_then(|t| t.into_iter().next());
         return Some(match last {
-            Some(last) => format!(
-                "{hello}{name}. Naposledy jsme řešili: {}.",
-                last.trim_end_matches(['.', '?', ' '])
-            ),
+            Some(last) => {
+                let topic = last.trim_end_matches(['.', '?', ' ']);
+                say!(
+                    "{hello}{name}. Naposledy jsme řešili: {topic}.",
+                    "{hello}{name}. Last time we talked about: {topic}."
+                )
+            }
             None => format!("{hello}{name}."),
         });
     }
@@ -2412,14 +2528,21 @@ fn tab(text: &str) -> Option<Local> {
         }
         // Které dvě, uživatel neřekl, tak se Luna nejdřív zeptá.
         let spoken = match many {
-            2 => "dvě záložky",
-            3 => "tři záložky",
-            4 => "čtyři záložky",
-            _ => "záložek",
-        };
+            2 => Text("dvě záložky", "two tabs"),
+            3 => Text("tři záložky", "three tabs"),
+            4 => Text("čtyři záložky", "four tabs"),
+            _ => Text("záložek", "tabs"),
+        }
+        .now();
         let question = match many {
-            2..=4 => format!("Mám zavřít poslední {spoken}?"),
-            n => format!("Mám zavřít posledních {n} {spoken}?"),
+            2..=4 => say!(
+                "Mám zavřít poslední {spoken}?",
+                "Should I close the last {spoken}?"
+            ),
+            n => say!(
+                "Mám zavřít posledních {n} {spoken}?",
+                "Should I close the last {n} {spoken}?"
+            ),
         };
         return Some(Local::Offer {
             said: String::new(),
@@ -2750,8 +2873,8 @@ pub(crate) fn web_page(text: &str) -> Option<String> {
     let said = original(text, named.split(' ').count(), false).to_lowercase();
     let host = said
         .trim_start_matches("https://")
-        .replace(" tečka ", ".")
-        .replace(" pomlčka ", "-");
+        .replace(" tečka ", ".") // jen česky: slovo k rozpoznání
+        .replace(" pomlčka ", "-"); // jen česky: slovo k rozpoznání
     let mut parts: Vec<&str> = host.split(['.', ' ']).collect();
     let end = parts.pop()?;
     let known = [

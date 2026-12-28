@@ -1628,7 +1628,10 @@ impl Tools {
             self.undo.push(if self.is_installed(name) {
                 Step::Do(Action::OpenApp(name.into()))
             } else {
-                Step::Never("aplikaci nemám v nabídce Start")
+                Step::Never(Text(
+                    "aplikaci nemám v nabídce Start",
+                    "I do not have the application in the Start menu",
+                ))
             });
         }
         match closed {

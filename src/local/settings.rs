@@ -92,7 +92,7 @@ fn output(text: &str, words: &[String]) -> Option<Action> {
     }
     let name = said_name(text, &name.join(" "))?;
     Some(Action::Output(match windows_settings::form(&name) {
-        Some(Form::Headphones) => "sluchátka".into(),
+        Some(Form::Headphones) => "sluchátka".into(), // jen česky: jméno, podle kterého se hledá
         Some(Form::Speakers) => "reproduktory".into(),
         _ => name,
     }))

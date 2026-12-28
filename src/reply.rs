@@ -568,11 +568,6 @@ pub(crate) mod tests {
         "keys",
         "learned",
         "library",
-        "local",
-        "local/agenda",
-        "local/planning",
-        "local/settings",
-        "local/window",
         "mail",
         "mail/planning",
         "markdown",
@@ -602,20 +597,15 @@ pub(crate) mod tests {
         "terminal",
         "tools",
         "tools/filing",
-        "tools/items",
         "tools/look",
         "tools/perform",
-        "tools/undoing",
-        "tools/which",
         "translating",
         "tunnel",
         "uia",
-        "undo",
         "vault",
         "voiceprint",
         "window",
         "windows_settings",
-        "wording",
     ];
 
     /// Soubory, které anglické věty nepotřebují, a proč. `*` na konci bere i podsložku.
@@ -805,8 +795,11 @@ pub(crate) mod tests {
                     } else {
                         ""
                     };
+                    // Značka na řádku před seznamem vyjme celý seznam.
+                    let listed = punct(i, '[') && marked.contains(&(line - 1));
                     let free = matches!(macro_name, "say" | "problem" | "note" | "println")
-                        || i >= 1 && word(i - 1) == "Text";
+                        || i >= 1 && word(i - 1) == "Text"
+                        || listed;
                     open.push(free || open.last() == Some(&true));
                 }
                 Token::Punct(')' | ']' | '}') => {
@@ -960,6 +953,14 @@ pub(crate) mod tests {
                 "Žába",
                 "čáp",
             ];
+            fn e() {
+                // jen česky: zkouška
+                if any(&[
+                    "Žába",
+                ]) {
+                    say("Želva");
+                }
+            }
             fn d(c: char) -> &'static str {
                 let _ = (c == '"', say!("Ano, {x}.", "Yes, {x}."), crate::note!("Šum"));
                 let _ = "Řeč"; // jen česky: zkouška
@@ -978,7 +979,7 @@ pub(crate) mod tests {
             .iter()
             .map(|(line, text)| (*line, text.as_str()))
             .collect();
-        assert_eq!(found, [(2, "Žába"), (12, "Done.")]);
+        assert_eq!(found, [(2, "Žába"), (14, "Želva"), (20, "Done.")]);
         assert_eq!(modules, ["tests"]);
     }
 

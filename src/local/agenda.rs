@@ -93,6 +93,7 @@ fn title(words: &[String]) -> String {
     let text = kept.join(" ");
     let text = text.trim_matches(['.', ',', '!', '?', ' ', '„', '“']);
     let mut words: Vec<&str> = text.split(' ').collect();
+    // jen česky: slova k rozpoznání
     let forms = [
         ("schuzku", "schůzka"),
         ("poradu", "porada"),
@@ -119,7 +120,7 @@ fn title(words: &[String]) -> String {
 }
 
 fn read(said: String) -> Option<Local> {
-    let note = "(přečetla jsem kalendář)".into();
+    let note = "(přečetla jsem kalendář)".into(); // jen česky: poznámka pro záznam a Clauda
     Some(Local::Private {
         said,
         note,
@@ -127,14 +128,22 @@ fn read(said: String) -> Option<Local> {
     })
 }
 
-pub const WHAT: &str = "Co mám do kalendáře zapsat?";
+pub const WHAT: Text = Text(
+    "Co mám do kalendáře zapsat?",
+    "What should I put in the calendar?",
+);
+
+pub(super) const PAST: Text = Text(
+    "Ten čas už minul. Na kdy to má být?",
+    "That time has already passed. When should it be?",
+);
 
 /// Přidá událost ze slov uživatele, i když je poznal až model.
 pub fn new_event(text: &str, now: Now) -> Option<Local> {
     let (timing, rest) = timing(text, now);
     let name = title(&rest);
     let ask = |question| {
-        let sentence = format!("přidej do kalendáře {name}");
+        let sentence = format!("přidej do kalendáře {name}"); // jen česky: povel
         Some(Local::AskWhen { question, sentence })
     };
     match timing {
@@ -145,18 +154,20 @@ pub fn new_event(text: &str, now: Now) -> Option<Local> {
             let one = matches!(timing, Timing::At(_)) || crate::learned::refers_back(text);
             Some(match one {
                 true => Local::AskWhen {
-                    question: WHAT,
+                    question: WHAT.now(),
                     sentence,
                 },
-                false => Local::form(About::Event, WHAT, sentence),
+                false => Local::form(About::Event, WHAT.now(), sentence),
             })
         }
         Timing::At(slot) => Some(Local::Do(Action::Calendar(Ask::Add(slot.event(&name))))),
-        Timing::Past => ask("Ten čas už minul. Na kdy to má být?"),
-        Timing::Unsupported => {
-            ask("Tohle opakování neumím, jen každý den, týden, měsíc nebo rok. Na kdy to má být?")
-        }
-        Timing::Missing => ask("Na kdy to má být?"),
+        Timing::Past => ask(PAST.now()),
+        Timing::Unsupported => ask(Text(
+            "Tohle opakování neumím, jen každý den, týden, měsíc nebo rok. Na kdy to má být?",
+            "I cannot repeat it like that, only daily, weekly, monthly or yearly. When should it be?",
+        )
+        .now()),
+        Timing::Missing => ask(crate::reminders::WHEN.now()),
     }
 }
 
@@ -215,16 +226,21 @@ pub(super) fn list(asked: &Listing, text: &str, tools: &Tools, now: Now) -> Opti
     };
     items.retain(|item| item.entry.repeats.is_some());
     let (many, one) = match plain(text).iter().any(|w| w.starts_with("schuz")) {
-        true => ("schůzky", "schůzku"),
-        false => ("události", "událost"),
+        true => (Text("schůzky", "meetings"), Text("schůzku", "meetings")),
+        false => (Text("události", "events"), Text("událost", "events")),
     };
+    let (many, one) = (many.now(), one.now());
     let said = match asked.day {
         _ if !items.is_empty() => {
             let said = items.iter().map(|i| i.said.clone()).collect();
-            reminders::enumerate(&format!("Pravidelné {many}"), said)
+            reminders::enumerate(&say!("Pravidelné {many}", "Repeating {many}"), said)
         }
-        Some(day) => nothing_on(day, &format!("žádnou pravidelnou {one}"), now),
-        None => format!("Pravidelné {many} nemáte."),
+        Some(day) => nothing_on(
+            day,
+            &say!("žádnou pravidelnou {one}", "repeating {one}"),
+            now,
+        ),
+        None => say!("Pravidelné {many} nemáte.", "You have no repeating {many}."),
     };
     items.truncate(reminders::SPOKEN);
     Some(Local::Events { said, items })
@@ -245,11 +261,13 @@ fn read_range(from: i64, to: i64, tools: &Tools, now: Now) -> Local {
                 true => String::new(),
                 false => format!("{} ", day_words(at.div_euclid(DAY), now)),
             };
-            format!("{day}v {} {what}", Now::from_stamp(at).time())
+            let time = Now::from_stamp(at).time();
+            say!("{day}v {time} {what}", "{day}at {time} {what}")
         })
         .collect();
     if !reminders.is_empty() {
-        said += &format!(" Připomínky: {}.", reminders.join("; "));
+        let list = reminders.join("; ");
+        said += &say!(" Připomínky: {list}.", " Reminders: {list}.");
     }
     Local::Events { said, items }
 }
@@ -379,14 +397,25 @@ pub(super) fn agenda(text: &str, tools: &Tools, now: Now) -> Option<Local> {
             let day = day_words(item.start.div_euclid(DAY), now);
             let time = match item.all_day {
                 true => String::new(),
-                false => format!(" v {}", Now::from_stamp(item.start).time()),
+                false => {
+                    let time = Now::from_stamp(item.start).time();
+                    say!(" v {time}", " at {time}")
+                }
             };
-            return read(format!("{} máte {day}{time}.", item.title()));
+            let title = item.title();
+            return read(say!(
+                "{title} máte {day}{time}.",
+                "You have {title} {day}{time}."
+            ));
         }
         if !(calendar || event) {
             return None;
         }
-        return read(format!("V kalendáři „{}“ nevidím.", tidy(&name)));
+        let name = tidy(&name);
+        return read(say!(
+            "V kalendáři „{name}“ nevidím.",
+            "I do not see “{name}” in the calendar."
+        ));
     }
     let asks = [
         "co", "jake", "jaki", "jaka", "mam", "mame", "precti", "ukaz", "kolik", "je", "vipis",

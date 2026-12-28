@@ -15,6 +15,7 @@ use std::{
 use crate::{
     files,
     matcher::normalize,
+    reply::Text,
     settings::Settings,
     tools::{Action, FileAsk, Volume},
     windows_settings::Level,
@@ -127,7 +128,7 @@ pub enum Step {
     /// Vlastní povel, který uživatel naučil.
     Command(String),
     /// Vrátit to nejde a proč.
-    Never(&'static str),
+    Never(Text),
 }
 
 /// Kroky jednoho povelu, nebo celého úkolu na víc kroků.
@@ -271,40 +272,91 @@ impl Undo {
 }
 
 /// Proč se po akci nic nevrátí. `None` u těch, které nic nemění nebo si krok zapíší samy.
-pub fn never(action: &Action) -> Option<&'static str> {
+pub fn never(action: &Action) -> Option<Text> {
     use Action as A;
     match action {
         A::OpenUrl(_)
         | A::WebSearch(_)
         | A::OpenFolder(_)
         | A::OpenFile(_)
-        | A::File(FileAsk::Open { .. }) => Some("co jsem otevřela, zavřete prosím sami"),
-        A::Screen(crate::tools::Screen::Lock) => Some("počítač odemknete jen vy"),
-        A::Screen(crate::tools::Screen::Screenshot) => Some("snímek už je uložený v obrázcích"),
-        A::Click(_) | A::ClickAt { .. } | A::RightClick(_) => Some("kliknutí vzít zpátky neumím"),
-        A::Write { .. } | A::WriteHere { .. } => {
-            Some("napsaný text vrátíte v tom okně klávesami Ctrl+Z")
-        }
-        A::PressKey(_) | A::KeyForClaude(_) | A::Keys(_) => {
-            Some("stisk klávesy vzít zpátky neumím")
-        }
-        A::Shortcut(_) => Some("změnu v okně vrátíte slovy „vrať to v okně“"),
-        A::Drag { .. } => Some("přetažení vzít zpátky neumím"),
+        | A::File(FileAsk::Open { .. }) => Some(Text(
+            "co jsem otevřela, zavřete prosím sami",
+            "please close what I opened yourself",
+        )),
+        A::Screen(crate::tools::Screen::Lock) => Some(Text(
+            "počítač odemknete jen vy",
+            "only you can unlock the computer",
+        )),
+        A::Screen(crate::tools::Screen::Screenshot) => Some(Text(
+            "snímek už je uložený v obrázcích",
+            "the screenshot is already saved in Pictures",
+        )),
+        A::Click(_) | A::ClickAt { .. } | A::RightClick(_) => Some(Text(
+            "kliknutí vzít zpátky neumím",
+            "I cannot take back a click",
+        )),
+        A::Write { .. } | A::WriteHere { .. } => Some(Text(
+            "napsaný text vrátíte v tom okně klávesami Ctrl+Z",
+            "you can take back the typed text in that window with Ctrl+Z",
+        )),
+        A::PressKey(_) | A::KeyForClaude(_) | A::Keys(_) => Some(Text(
+            "stisk klávesy vzít zpátky neumím",
+            "I cannot take back a key press",
+        )),
+        A::Shortcut(_) => Some(Text(
+            "změnu v okně vrátíte slovy „vrať to v okně“",
+            "you can revert the change in the window by saying “undo it in the window”",
+        )),
+        A::Drag { .. } => Some(Text(
+            "přetažení vzít zpátky neumím",
+            "I cannot take back a drag",
+        )),
         A::Tab(crate::tools::Tabs::List) | A::File(_) => None,
-        A::Tab(_) | A::TabForClaude(_) => Some("přepnutou záložku vrátit neumím"),
-        A::Copy(_) => Some("co bylo ve schránce předtím, nevím"),
-        A::Command { .. } | A::Terminal { .. } | A::StopTerminal => {
-            Some("příkaz už proběhl a jeho následky neznám")
-        }
-        A::Uninstall(_) => Some("odinstalovaný program se musí nainstalovat znovu"),
-        A::ClearLog => Some("smazaný záznam je pryč"),
-        A::ForgetLearned => Some("naučené povely jsou smazané"),
-        A::ForgetCommand(_) | A::ForgetSlip(_) | A::Regret => Some("povel mě prosím naučte znovu"),
-        A::Watch(_) => Some("hlídání zrušíte slovy „zruš hlídání“"),
-        A::CancelWatches | A::CancelWatch(_) => Some("o hlídání si prosím řekněte znovu"),
-        A::Power(_) => Some("počítač už se vypíná"),
-        A::EndFocus => Some("odložená oznámení už zazněla, řekněte si o soustředění znovu"),
-        A::BackUp => Some("záloha je hotová a nic nemění"),
+        A::Tab(_) | A::TabForClaude(_) => Some(Text(
+            "přepnutou záložku vrátit neumím",
+            "I cannot switch the tab back",
+        )),
+        A::Copy(_) => Some(Text(
+            "co bylo ve schránce předtím, nevím",
+            "I do not know what was in the clipboard before",
+        )),
+        A::Command { .. } | A::Terminal { .. } | A::StopTerminal => Some(Text(
+            "příkaz už proběhl a jeho následky neznám",
+            "the command has already run and I do not know its effects",
+        )),
+        A::Uninstall(_) => Some(Text(
+            "odinstalovaný program se musí nainstalovat znovu",
+            "an uninstalled program has to be installed again",
+        )),
+        A::ClearLog => Some(Text("smazaný záznam je pryč", "the deleted log is gone")),
+        A::ForgetLearned => Some(Text(
+            "naučené povely jsou smazané",
+            "the learned commands are deleted",
+        )),
+        A::ForgetCommand(_) | A::ForgetSlip(_) | A::Regret => Some(Text(
+            "povel mě prosím naučte znovu",
+            "please teach me the command again",
+        )),
+        A::Watch(_) => Some(Text(
+            "hlídání zrušíte slovy „zruš hlídání“",
+            "you can cancel the watch by saying “stop watching”",
+        )),
+        A::CancelWatches | A::CancelWatch(_) => Some(Text(
+            "o hlídání si prosím řekněte znovu",
+            "please ask me to watch again",
+        )),
+        A::Power(_) => Some(Text(
+            "počítač už se vypíná",
+            "the computer is already shutting down",
+        )),
+        A::EndFocus => Some(Text(
+            "odložená oznámení už zazněla, řekněte si o soustředění znovu",
+            "the postponed notifications have already sounded, ask for focus again",
+        )),
+        A::BackUp => Some(Text(
+            "záloha je hotová a nic nemění",
+            "the backup is done and changes nothing",
+        )),
         A::OpenApp(_)
         | A::Focus(_)
         | A::CloseApp(_)
@@ -491,7 +543,7 @@ mod tests {
         assert!(undo.take().is_none());
         for _ in 0..30 {
             undo.begin();
-            undo.push(Step::Never("x"));
+            undo.push(Step::Never(Text("x", "x")));
         }
         assert_eq!(std::iter::from_fn(|| undo.take()).count(), MOST);
     }

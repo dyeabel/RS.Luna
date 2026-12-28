@@ -96,7 +96,7 @@ impl Assistant {
         self.tools.undo.begin();
         self.tools
             .undo
-            .push(Step::Never("co se otevřelo v telefonu, zavřete tam"));
+            .push(Step::Never(crate::on_phone::OPENED_THERE));
         if !phone.open(&open) {
             self.fail("telefon není připojený");
         }

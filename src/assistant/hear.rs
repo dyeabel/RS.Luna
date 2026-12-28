@@ -608,9 +608,10 @@ impl Assistant {
             Reply::Pressed(name) => {
                 crate::note!("Hra: {name}");
                 self.tools.undo.begin();
-                self.tools
-                    .undo
-                    .push(Step::Never("co se stalo ve hře, vrátíte jen tam"));
+                self.tools.undo.push(Step::Never(crate::reply::Text(
+                    "co se stalo ve hře, vrátíte jen tam",
+                    "what happened in the game can be taken back only there",
+                )));
                 self.tools.db.record("hra", &name);
                 self.hud.set(State::Done, &name);
             }
@@ -705,7 +706,7 @@ impl Assistant {
             }
             // „Přidej to do kalendáře“, které rozhovor nedoplnil: chybí název i čas.
             Local::AskWhen { question, sentence }
-                if question == local::agenda::WHAT && !has_time(&sentence) =>
+                if question == local::agenda::WHAT.now() && !has_time(&sentence) =>
             {
                 let form = Local::form(local::About::Event, question, sentence);
                 Box::pin(self.perform(form)).await

@@ -15,6 +15,7 @@ use crate::{
     undo::{self, Change, Step},
     wording::Kind,
 };
+use crate::{reply::Text, say};
 
 /// Jak to vypadalo před akcí.
 pub(super) struct Before {
@@ -31,6 +32,8 @@ pub(super) struct Before {
     /// Soubor se čte jen u dávky, jiná akce poznámky nemaže.
     notes: Option<Vec<String>>,
 }
+
+const UNCHANGED: Text = Text("soubor se nezměnil", "the file has not changed");
 
 impl Tools {
     pub(super) fn before(&self, action: &Action) -> Before {
@@ -187,12 +190,16 @@ impl Tools {
         };
         match action {
             Action::OpenApp(name) => match self.find_app(name) {
-                Ok(app) => fits(self.device.is_running(&app.name), "aplikace neběží"),
+                Ok(app) => fits(
+                    self.device.is_running(&app.name),
+                    Text("aplikace neběží", "the application is not running").now(),
+                ),
                 Err(_) => Check::Unknown,
             },
             Action::CloseApp(name) => {
                 let name = self.closable(name).unwrap_or_else(|| name.clone());
-                fits(!self.device.is_running(&name), "aplikace pořád běží")
+                let why = Text("aplikace pořád běží", "the application is still running").now();
+                fits(!self.device.is_running(&name), why)
             }
             Action::File(FileAsk::Rename { .. } | FileAsk::Move { .. }) => {
                 let moved = steps.iter().find_map(|s| match s {
@@ -200,14 +207,28 @@ impl Tools {
                     _ => None,
                 });
                 let Some(files::Moved { from, to }) = moved else {
-                    return fits(false, "soubor se nezměnil");
+                    return fits(false, UNCHANGED.now());
                 };
                 // Po změně jen velikosti písmen najde Windows soubor pod oběma názvy.
                 let same =
                     from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
                 match (to.exists(), same || !from.exists()) {
-                    (false, _) => fits(false, "soubor na novém místě není"),
-                    (true, gone) => fits(gone, "soubor je pořád i na starém místě"),
+                    (false, _) => fits(
+                        false,
+                        Text(
+                            "soubor na novém místě není",
+                            "the file is not at the new place",
+                        )
+                        .now(),
+                    ),
+                    (true, gone) => fits(
+                        gone,
+                        Text(
+                            "soubor je pořád i na starém místě",
+                            "the file is still at the old place too",
+                        )
+                        .now(),
+                    ),
                 }
             }
             Action::File(FileAsk::Recycle { .. }) => {
@@ -216,11 +237,21 @@ impl Tools {
                     _ => None,
                 });
                 let Some(files::Recycled { from, bin }) = binned else {
-                    return fits(false, "soubor se nezměnil");
+                    return fits(false, UNCHANGED.now());
                 };
                 match (bin.exists(), !from.exists()) {
-                    (false, _) => fits(false, "soubor v koši není"),
-                    (true, gone) => fits(gone, "soubor je pořád na původním místě"),
+                    (false, _) => fits(
+                        false,
+                        Text("soubor v koši není", "the file is not in the bin").now(),
+                    ),
+                    (true, gone) => fits(
+                        gone,
+                        Text(
+                            "soubor je pořád na původním místě",
+                            "the file is still at its original place",
+                        )
+                        .now(),
+                    ),
                 }
             }
             Action::Batch(batch) => self.check_batch(batch, steps),
@@ -231,38 +262,56 @@ impl Tools {
                     | Action::EditTask { .. }
                     | Action::Attach { .. } => (
                         |s| matches!(s, Step::Tasks(_)),
-                        "v úkolech se nic nezměnilo",
+                        Text("v úkolech se nic nezměnilo", "nothing changed in the tasks"),
                     ),
                     Action::Remind { .. }
                     | Action::CancelReminder(_)
                     | Action::CancelReminders
                     | Action::MoveReminder { .. } => (
                         |s| matches!(s, Step::Reminders(_)),
-                        "v připomínkách se nic nezměnilo",
+                        Text(
+                            "v připomínkách se nic nezměnilo",
+                            "nothing changed in the reminders",
+                        ),
                     ),
                     Action::Calendar(ask) if !matches!(ask, crate::agenda::Ask::Export) => (
                         |s| matches!(s, Step::Agenda(_)),
-                        "v kalendáři se nic nezměnilo",
+                        Text(
+                            "v kalendáři se nic nezměnilo",
+                            "nothing changed in the calendar",
+                        ),
                     ),
                     Action::Habit(ask) if !matches!(ask, crate::habits::Ask::List) => (
                         |s| matches!(s, Step::Habits(_)),
-                        "v návycích se nic nezměnilo",
+                        Text(
+                            "v návycích se nic nezměnilo",
+                            "nothing changed in the habits",
+                        ),
                     ),
                     Action::CancelRoutines
                     | Action::ConvertRoutines
                     | Action::CancelRoutine(_)
                     | Action::MoveRoutine { .. } => (
                         |s| matches!(s, Step::Routines(_)),
-                        "v rutinách se nic nezměnilo",
+                        Text(
+                            "v rutinách se nic nezměnilo",
+                            "nothing changed in the routines",
+                        ),
                     ),
                     Action::Time(crate::tracking::Ask::Start(_) | crate::tracking::Ask::Stop) => (
                         |s| matches!(s, Step::Time(_)),
-                        "v měření času se nic nezměnilo",
+                        Text(
+                            "v měření času se nic nezměnilo",
+                            "nothing changed in the time tracking",
+                        ),
                     ),
-                    Action::Note(_) => (|s| matches!(s, Step::Note(_)), "poznámka nepřibyla"),
+                    Action::Note(_) => (
+                        |s| matches!(s, Step::Note(_)),
+                        Text("poznámka nepřibyla", "no note was added"),
+                    ),
                     _ => return Check::Unknown,
                 };
-                fits(steps.iter().any(added), why)
+                fits(steps.iter().any(added), why.now())
             }
         }
     }
@@ -307,20 +356,25 @@ impl Tools {
                 .sum();
             if removed < count {
                 let among = match kind {
-                    Kind::Task => "v úkolech",
-                    Kind::Habit => "v návycích",
-                    Kind::Reminder => "v připomínkách",
-                    Kind::Routine => "v rutinách",
-                    Kind::Event => "v kalendáři",
-                    Kind::Project => "v projektech",
-                    Kind::Note => "v poznámkách",
+                    Kind::Task => Text("v úkolech", "in the tasks"),
+                    Kind::Habit => Text("v návycích", "in the habits"),
+                    Kind::Reminder => Text("v připomínkách", "in the reminders"),
+                    Kind::Routine => Text("v rutinách", "in the routines"),
+                    Kind::Event => Text("v kalendáři", "in the calendar"),
+                    Kind::Project => Text("v projektech", "in the projects"),
+                    Kind::Note => Text("v poznámkách", "in the notes"),
                     Kind::Alarm | Kind::Timer | Kind::Watch => return Check::Unknown,
                 };
-                return Check::Differs(format!("{among} se nic nezměnilo"));
+                let among = among.now();
+                return Check::Differs(say!("{among} se nic nezměnilo", "nothing changed {among}"));
             }
         }
         match wanted.is_empty() {
-            true => Check::Differs("nebylo co změnit".into()),
+            true => Check::Differs(
+                Text("nebylo co změnit", "there was nothing to change")
+                    .now()
+                    .into(),
+            ),
             false => Check::Fits,
         }
     }
@@ -328,14 +382,17 @@ impl Tools {
     /// Vrátí poslední povel a řekne, co se stalo.
     pub(super) fn take_back(&self) -> Result<String> {
         let Some(steps) = self.undo.take() else {
-            return Ok("Za poslední hodinu jsem nic nezměnila, není co vracet.".into());
+            return Ok(say!(
+                "Za poslední hodinu jsem nic nezměnila, není co vracet.",
+                "I have not changed anything in the last hour, there is nothing to undo."
+            ));
         };
         // Vracení samo se nezapisuje, další „vrať to“ jde o krok dál do minulosti.
         let mut again = Vec::new();
         let result = self.undo.quietly(|| {
             let mut said: Vec<String> = Vec::new();
             let mut problems = Vec::new();
-            let mut nevers: Vec<&str> = Vec::new();
+            let mut nevers: Vec<Text> = Vec::new();
             for step in steps {
                 // Důvody zazní nakonec jednou větou.
                 if let Step::Never(why) = step {
@@ -352,7 +409,12 @@ impl Tools {
                 }
             }
             if !nevers.is_empty() {
-                said.push(format!("Tohle vrátit nejde, {}.", nevers.join("; ")));
+                let why: Vec<&str> = nevers.iter().map(Text::now).collect();
+                let why = why.join("; ");
+                said.push(say!(
+                    "Tohle vrátit nejde, {why}.",
+                    "This cannot be undone, {why}."
+                ));
             }
             if problems.is_empty() {
                 return Ok(said.join(" "));
@@ -361,8 +423,9 @@ impl Tools {
                 return Err(problems.remove(0));
             }
             let why: Vec<String> = problems.iter().map(|e| format!("{e:#}")).collect();
-            bail!(Told(format!(
+            bail!(Told(say!(
                 "{} Všechno se ale vrátit nepovedlo: {}.",
+                "{} But not everything could be undone: {}.",
                 said.join(" "),
                 why.join("; ")
             )))
@@ -377,21 +440,27 @@ impl Tools {
 
     /// Vrátí jeden krok. Do `again` dá ten, který příště vyjít může.
     fn back(&self, step: Step, again: &mut Vec<Step>) -> Result<String> {
-        let late = |kept: bool, back: &str| {
+        let late = |kept: bool, back: Text| {
             if kept {
-                back.to_string()
+                back
             } else {
-                "Vrátit už to nejde, čas mezitím uplynul.".into()
+                Text(
+                    "Vrátit už to nejde, čas mezitím uplynul.",
+                    "It cannot be undone any more, the time has already passed.",
+                )
             }
+            .now()
+            .to_string()
         };
+        let learned_again = || say!("Už si to zase pamatuji.", "I remember it again.");
         Ok(match step {
             Step::Do(Action::Screen(what)) => {
                 self.device.screen(what)?;
-                "Okna jsou zpátky.".into()
+                say!("Okna jsou zpátky.", "The windows are back.")
             }
             Step::Do(Action::Media(key)) => {
                 self.device.media(key)?;
-                "Přehrávání jsem vrátila.".into()
+                say!("Přehrávání jsem vrátila.", "I restored the playback.")
             }
             Step::Do(action) => self.perform(&action)?,
             Step::Sound {
@@ -402,21 +471,34 @@ impl Tools {
                 for action in undo::sound(app.as_deref(), percent, muted) {
                     self.perform(&action)?;
                 }
-                let whose = app.map_or("Hlasitost".into(), |a| format!("{a}: hlasitost"));
-                let quiet = if muted { " a zvuk je vypnutý" } else { "" };
-                format!("{whose} je zpátky na {percent} procentech{quiet}.")
+                let whose = app.map_or_else(
+                    || say!("Hlasitost", "Volume"),
+                    |a| say!("{a}: hlasitost", "{a}: volume"),
+                );
+                let quiet = if muted {
+                    Text(" a zvuk je vypnutý", " and the sound is muted").now()
+                } else {
+                    ""
+                };
+                say!(
+                    "{whose} je zpátky na {percent} procentech{quiet}.",
+                    "{whose} is back at {percent} percent{quiet}."
+                )
             }
             Step::Output { id, name } => {
                 self.device.set_output(&id)?;
-                format!("Zvuk jde zpátky do {name}.")
+                say!("Zvuk jde zpátky do {name}.", "Sound goes to {name} again.")
             }
             Step::Brightness(levels) => {
                 self.device.set_brightness(&levels)?;
-                "Jas je zpátky, jak byl.".into()
+                say!(
+                    "Jas je zpátky, jak byl.",
+                    "The brightness is back as it was."
+                )
             }
             Step::Window(spot) => {
                 self.device.put_back(&spot)?;
-                "Okno je zpátky, jak bylo.".into()
+                say!("Okno je zpátky, jak bylo.", "The window is back as it was.")
             }
             Step::Moved(moved) => {
                 let done = files::back(&moved);
@@ -428,76 +510,124 @@ impl Tools {
             }
             Step::Tasks(change) => {
                 self.tasks.put_back(&change)?;
-                "Úkoly jsou zpátky, jak byly.".into()
+                say!(
+                    "Úkoly jsou zpátky, jak byly.",
+                    "The tasks are back as they were."
+                )
             }
             Step::Habits(change) => {
                 self.habits.put_back(&change)?;
-                "Návyky jsou zpátky, jak byly.".into()
+                say!(
+                    "Návyky jsou zpátky, jak byly.",
+                    "The habits are back as they were."
+                )
             }
             Step::Agenda(change) => {
                 self.agenda.put_back(&change)?;
-                "Kalendář je zpátky, jak byl.".into()
+                say!(
+                    "Kalendář je zpátky, jak byl.",
+                    "The calendar is back as it was."
+                )
             }
             Step::Projects(change) => {
                 self.projects.put_back(&change)?;
-                "Projekty jsou zpátky, jak byly.".into()
+                say!(
+                    "Projekty jsou zpátky, jak byly.",
+                    "The projects are back as they were."
+                )
             }
             Step::Time(change) => {
                 self.tracking.put_back(&change)?;
-                "Měření času je zpátky, jak bylo.".into()
+                say!(
+                    "Měření času je zpátky, jak bylo.",
+                    "The time tracking is back as it was."
+                )
             }
             Step::Reminders(change) => {
                 let kept = self.reminders.put_back(&change, Now::local())?;
-                late(kept, "Připomínky jsou zpátky, jak byly.")
+                late(
+                    kept,
+                    Text(
+                        "Připomínky jsou zpátky, jak byly.",
+                        "The reminders are back as they were.",
+                    ),
+                )
             }
             Step::Timers(change) => late(
                 self.timers.put_back(&change),
-                "Časovače jsou zpátky, jak byly.",
+                Text(
+                    "Časovače jsou zpátky, jak byly.",
+                    "The timers are back as they were.",
+                ),
             ),
             Step::Stopwatch(change) => {
                 self.stopwatch.put_back(&change)?;
-                "Stopky jsou zpátky, jak byly.".into()
+                say!(
+                    "Stopky jsou zpátky, jak byly.",
+                    "The stopwatch is back as it was."
+                )
             }
             Step::Routines(change) => {
                 let kept = self.routines.put_back(&change, Now::local())?;
-                late(kept, "Rutiny jsou zpátky, jak byly.")
+                late(
+                    kept,
+                    Text(
+                        "Rutiny jsou zpátky, jak byly.",
+                        "The routines are back as they were.",
+                    ),
+                )
             }
             Step::Setting(change) => {
                 self.db.store().change(|s| change(s))?;
-                "Nastavení je zpátky.".into()
+                say!("Nastavení je zpátky.", "The settings are back.")
             }
             Step::Learned(fact) => {
                 self.memory.forget(&fact)?;
-                "Zase jsem to zapomněla.".into()
+                say!("Zase jsem to zapomněla.", "I have forgotten it again.")
             }
             Step::Forgotten(fact) => {
                 self.memory.remember(&fact, &[])?;
-                "Už si to zase pamatuji.".into()
+                learned_again()
             }
             Step::ForgottenHeard(fact) => {
                 self.memory.restore_from_talk(&fact)?;
-                "Už si to zase pamatuji.".into()
+                learned_again()
             }
             Step::ForgottenWish(fact) => {
                 self.memory.remember_wish(&fact)?;
-                "Už si to zase pamatuji.".into()
+                learned_again()
             }
             Step::Note(text) => {
                 if self.notes.drop_last(&text)? {
-                    "Poznámka je smazaná.".into()
+                    say!("Poznámka je smazaná.", "The note is deleted.")
                 } else {
-                    "Poznámku už na konci souboru nevidím, nechávám ji být.".into()
+                    say!(
+                        "Poznámku už na konci souboru nevidím, nechávám ji být.",
+                        "I no longer see the note at the end of the file, I am leaving it alone."
+                    )
                 }
             }
             Step::Notes(change) => {
                 self.notes.put_back(&change)?;
-                "Poznámky jsou zpátky, jak byly.".into()
+                say!(
+                    "Poznámky jsou zpátky, jak byly.",
+                    "The notes are back as they were."
+                )
             }
             Step::Command(phrase) => {
                 self.learned.forget(&phrase)?;
-                format!("Povel „{phrase}“ je pryč.")
+                say!(
+                    "Povel „{phrase}“ je pryč.",
+                    "The command “{phrase}” is gone."
+                )
             }
-            Step::Never(why) => format!("Tohle vrátit nejde, {why}."),
+            Step::Never(why) => {
+                let why = why.now();
+                say!(
+                    "Tohle vrátit nejde, {why}.",
+                    "This cannot be undone, {why}."
+                )
+            }
         })
     }
 }

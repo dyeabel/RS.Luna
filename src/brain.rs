@@ -26,6 +26,7 @@ use tokio::sync::{MutexGuard, mpsc, oneshot, watch};
 use crate::assistant::figures;
 use crate::chart::{Figure, Shown};
 use crate::diagram::Diagram;
+use crate::reply::Text;
 use crate::{
     attached::{self, Attached},
     clock::Now,
@@ -1368,7 +1369,10 @@ impl Brain {
                 self.tools
                     .db
                     .record("akce Clauda", "Uložený koncept mailu v Protonu.");
-                self.never_back("koncept v Protonu smažete sám, mazat tam neumím");
+                self.never_back(Text(
+                    "koncept v Protonu smažete sám, mazat tam neumím",
+                    "delete the draft in Proton yourself, I cannot delete there",
+                ));
                 if let Some(job) = &self.job {
                     // Uložení potvrdil server.
                     *job.check.lock().unwrap() = Some(Check::Fits);
@@ -1380,7 +1384,7 @@ impl Brain {
     }
 
     /// Zapíše, že tohle „vrať to“ vrátit neumí.
-    fn never_back(&self, why: &'static str) {
+    fn never_back(&self, why: Text) {
         match &self.job {
             Some(job) => self.tools.undo.push_to_plan(job.id, Step::Never(why)),
             None => {
@@ -1840,7 +1844,10 @@ impl Brain {
         self.tools.db.record("akce Clauda", &note);
         // Co program jen čte, mimo úkol vracet netřeba.
         if self.job.is_some() || !offer.tool.cte {
-            self.never_back("co udělal cizí nástroj, vrátit neumím");
+            self.never_back(Text(
+                "co udělal cizí nástroj, vrátit neumím",
+                "I cannot undo what an external tool did",
+            ));
         }
         match self.tools.foreign.call(&offer, &input).await {
             Ok(reply) => {

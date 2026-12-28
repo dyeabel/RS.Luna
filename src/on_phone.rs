@@ -3,6 +3,7 @@
 //! Platí jen pro telefon, ze kterého zazněly. Luna mu pošle, co má udělat, a otevře to
 //! aplikace v telefonu sama.
 
+use crate::reply::Text;
 use serde_json::{Value, json};
 
 use crate::{
@@ -162,14 +163,25 @@ impl Open {
     }
 
     /// Proč to nejde vzít zpátky.
-    pub fn never(&self) -> &'static str {
+    pub fn never(&self) -> Text {
         match self {
-            Self::Alarm { .. } => "budík v telefonu zrušíte v Hodinách",
-            Self::Timer { .. } => "časovač v telefonu zrušíte v Hodinách",
-            _ => "co se otevřelo v telefonu, zavřete tam",
+            Self::Alarm { .. } => Text(
+                "budík v telefonu zrušíte v Hodinách",
+                "you cancel the phone alarm in the Clock app",
+            ),
+            Self::Timer { .. } => Text(
+                "časovač v telefonu zrušíte v Hodinách",
+                "you cancel the phone timer in the Clock app",
+            ),
+            _ => OPENED_THERE,
         }
     }
 }
+
+pub const OPENED_THERE: Text = Text(
+    "co se otevřelo v telefonu, zavřete tam",
+    "close what was opened on the phone there",
+);
 
 /// Zdvořilosti, kterými povel smí začínat.
 const POLITE: &[&str] = &["luno", "luna", "prosim", "mi", "tedi", "muzes", "tak", "a"];

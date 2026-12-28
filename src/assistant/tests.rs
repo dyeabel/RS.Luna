@@ -13,7 +13,7 @@ use crate::router::tests::slow_talker;
 use crate::{feed::PlanPhase, plan};
 use crate::{
     games::tests::{Log, fake_games},
-    router::tests::{fake_model, fake_model_with, slow_model},
+    router::tests::{fake_model, fake_model_with, fake_talker, slow_model},
     tools::tests::{Fake, fake_tools, files_in, give_files},
 };
 
@@ -6897,7 +6897,8 @@ async fn diagram_is_drawn_changed_and_copied() {
 #[tokio::test]
 async fn completed_follow_up_is_a_diagram() {
     // Místní model doplní „a ještě tiskárnu“ na povel k úpravě diagramu.
-    let s = start_with("diagram-navazani", Some(" přidej do diagramu tiskárnu"));
+    let model = fake_talker("{}", " přidej do diagramu tiskárnu");
+    let s = start_on("diagram-navazani", Some(model));
     s.api
         .push_message_stream(diagram_call(&["Router", "Počítač"]));
     draws(&s, "nakresli diagram domácí sítě", 1).await;
@@ -6912,11 +6913,12 @@ async fn completed_follow_up_is_a_diagram() {
 
 #[tokio::test]
 async fn completed_follow_up_is_a_chart() {
-    let s = start_with("graf-navazani", Some(" ukaž graf návyků"));
+    let model = fake_talker("{}", " ukaž graf návyků");
+    let s = start_on("graf-navazani", Some(model));
     anna_habit(&s);
     s.spending.add(0.5);
     draws(&s, "ukaž graf útraty", 1).await;
-    draws(&s, "a co návyky", 2).await;
+    draws(&s, "a teď to druhé", 2).await;
     assert!(shown_chart(&s).unwrap().title.contains("návyků"));
     s.end().await;
 }

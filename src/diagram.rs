@@ -368,29 +368,13 @@ impl Diagram {
             if link.from == link.to {
                 continue;
             }
-            let detour = placed.detours.iter().find(|d| d.0 == i);
             let points = self.route(i, &placed);
             sheet.line(&points);
             if self.shape != Shape::Net {
                 sheet.arrow(points[points.len() - 2], points[points.len() - 1]);
             }
             if !link.text.is_empty() {
-                let middle = |p: (f32, f32), q: (f32, f32)| ((p.0 + q.0) / 2.0, (p.1 + q.1) / 2.0);
-                let at = match detour {
-                    Some(&(_, off)) => {
-                        // Popisky svislých oklik vedle sebe by se překryly, každý je níž.
-                        let lower = match self.wide {
-                            true => 0.0,
-                            false => (off / DETOUR - 1.0) * 28.0,
-                        };
-                        let (x, y) = middle(points[2], points[3]);
-                        (x, y + lower)
-                    }
-                    None if self.shape == Shape::Net => middle(points[0], points[1]),
-                    // Poslední úsek je krátký a popisek by zakryl šipku, patří do ohybu.
-                    None => points[2],
-                };
-                labels.push((&link.text, at));
+                labels.push((&link.text, self.label_at(i, &placed)));
             }
         }
         for (node, &(x, y)) in self.nodes.iter().zip(&placed.boxes) {
@@ -404,6 +388,47 @@ impl Diagram {
             .map
             .encode_png()
             .context("Diagram nejde uložit do PNG.")
+    }
+
+    /// Kam patří popisek spoje `i`, ať ho nepřekryje jiný a on nezakryje šipku.
+    fn label_at(&self, i: usize, placed: &Placed) -> (f32, f32) {
+        let points = self.route(i, placed);
+        let part =
+            |p: (f32, f32), q: (f32, f32), t: f32| (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t);
+        let detour = |n: usize| placed.detours.iter().find(|d| d.0 == n);
+        match detour(i) {
+            Some(&(_, off)) => {
+                // Popisky svislých oklik vedle sebe by se překryly, každý je níž.
+                let lower = match self.wide {
+                    true => 0.0,
+                    false => (off / DETOUR - 1.0) * 28.0,
+                };
+                let (x, y) = part(points[2], points[3], 0.5);
+                (x, y + lower)
+            }
+            None if self.shape == Shape::Net => part(points[0], points[1], 0.5),
+            None => {
+                let to = self.links[i].to;
+                let shared = self.links.iter().enumerate().any(|(n, l)| {
+                    l.to == to
+                        && l.from != to
+                        && n != i
+                        && !l.text.is_empty()
+                        && detour(n).is_none()
+                });
+                // Poslední úsek je krátký a popisek by zakryl šipku, patří do ohybu. Sdílí-li
+                // ohyb víc popisků, má každý svůj kus příčky blíž ke zdroji.
+                let (x, y) = match shared {
+                    true => part(points[1], points[2], 0.35),
+                    false => points[2],
+                };
+                // Na šířku šipka míří vodorovně, popisek je nad čarou.
+                match self.wide {
+                    true => (x, y - 20.0),
+                    false => (x, y),
+                }
+            }
+        }
     }
 
     /// Lomená čára spoje `i`. Postup a strom vedou mezerami mezi vrstvami, vazby přímo.
@@ -621,6 +646,7 @@ pub fn may_change(text: &str, last: &Diagram, just_shown: bool) -> bool {
         "vimente",
         "vimenit",
     ];
+    // Tahle slovesa chtějí nový diagram, i když v jeho tématu je „spojit“.
     // Celá slova, „sestavu“ ani „vytvoření“ povelem nejsou.
     const NEW: [&str; 10] = [
         "nakresli",
@@ -938,6 +964,51 @@ mod tests {
                     });
                     if crosses {
                         wrong.push((case, wide, link.from, link.to));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[test]
+    fn link_labels_are_apart_and_off_the_arrow() {
+        let four = [("a", "A"), ("b", "B"), ("c", "C"), ("d", "D")];
+        let crossed = [("a", "c"), ("b", "c"), ("a", "d"), ("b", "d")];
+        let seven: Vec<String> = (0..8).map(|i| i.to_string()).collect();
+        let nodes: Vec<_> = seven.iter().map(|i| (i.as_str(), i.as_str())).collect();
+        let children: Vec<_> = seven[1..].iter().map(|i| ("0", i.as_str())).collect();
+        let cases = [
+            input("flow", &four, &crossed),
+            input("flow", &four, &[("a", "c"), ("b", "c"), ("c", "d")]),
+            input("tree", &nodes, &children),
+        ];
+        let mut wrong = Vec::new();
+        for (case, call) in cases.iter().enumerate() {
+            for wide in [false, true] {
+                let mut diagram = Diagram::from_call(call).unwrap();
+                diagram.wide = wide;
+                diagram.links.iter_mut().for_each(|l| l.text = "ano".into());
+                let placed = diagram.placed();
+                let spots: Vec<_> = (0..diagram.links.len())
+                    .map(|i| diagram.label_at(i, &placed))
+                    .collect();
+                for (i, &(x, y)) in spots.iter().enumerate() {
+                    for (j, &(u, v)) in spots.iter().enumerate().skip(i + 1) {
+                        // Krátký popisek je asi 40 × 24 bodů.
+                        if (x - u).abs() < 40.0 && (y - v).abs() < 24.0 {
+                            wrong.push((case, wide, "popisky", i, j));
+                        }
+                    }
+                    // Nejširší popisek má 190 bodů, hrot šipky je dlouhý i široký 12.
+                    let (tx, ty) = *diagram.route(i, &placed).last().unwrap();
+                    let (long, half) = match wide {
+                        true => ((tx - 12.0, tx), (ty - 6.0, ty + 6.0)),
+                        false => ((tx - 6.0, tx + 6.0), (ty - 12.0, ty)),
+                    };
+                    let over_x = x - 95.0 < long.1 && x + 95.0 > long.0;
+                    if over_x && y - 12.0 < half.1 && y + 12.0 > half.0 {
+                        wrong.push((case, wide, "šipka", i, i));
                     }
                 }
             }

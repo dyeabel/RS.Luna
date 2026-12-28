@@ -66,7 +66,7 @@ impl Report {
             new => crate::say!(
                 " Beru si z toho: {}",
                 " What I take from it: {}",
-                new.join(" ")
+                new.iter().map(|n| told(n)).collect::<Vec<_>>().join(" ")
             ),
         };
         if !self.nejde.is_empty() {
@@ -77,6 +77,22 @@ impl Report {
             );
         }
         said
+    }
+}
+
+/// Poučení se ukládá česky, ohlédnutí běží mimo rozhovor. Naučený povel se do řeči
+/// odpovědi přeloží až při hlášení.
+fn told(item: &str) -> String {
+    let pair = item
+        .strip_prefix('„')
+        .and_then(|rest| rest.strip_suffix("“."))
+        .and_then(|rest| rest.split_once("“ znamená „")); // jen česky: uložené poučení
+    match pair {
+        Some((first, second)) => crate::say!(
+            "„{first}“ znamená „{second}“.",
+            "“{first}” means “{second}”."
+        ),
+        None => item.into(),
     }
 }
 
@@ -427,10 +443,8 @@ pub async fn look_back(tools: &Tools, router: &Router) -> Result<Option<Report>>
                 Some(true) if tools.learned.learn(first, actions)? => {
                     let first = first.trim_end_matches(['.', '!', '?']);
                     let second = second.trim_end_matches(['.', '!', '?']);
-                    report.nove.push(crate::say!(
-                        "„{first}“ znamená „{second}“.",
-                        "“{first}” means “{second}”."
-                    ));
+                    // jen česky: uložené poučení, překládá ho `told`
+                    report.nove.push(format!("„{first}“ znamená „{second}“."));
                     continue;
                 }
                 Some(_) => {}

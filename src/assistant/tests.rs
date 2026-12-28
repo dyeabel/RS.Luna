@@ -1405,6 +1405,34 @@ async fn luna_learns_from_a_second_try() {
     s.end().await;
 }
 
+/// Ohlédnutí běží česky, hlášení, o které si uživatel řekl anglicky, je anglické celé.
+#[tokio::test]
+async fn english_review_tells_what_was_learned_in_english() {
+    let s = start_with("pouceni-anglicky", Some("ANO"));
+    for (kind, text) in [
+        ("uživatel", "Otevři můj prohlížeč."),
+        ("chyba", "na tohle potřebuji Claude"),
+        ("uživatel", "Otevři Chrome."),
+        ("akce", "Otevírám Google Chrome."),
+    ] {
+        s.tools.db.record(kind, text);
+    }
+    s.say("review our conversations");
+    let (said, lang) = voiced(&s, "What I take from it").await;
+    assert!(
+        said.ends_with("“Otevři můj prohlížeč” means “Otevři Chrome”."),
+        "{said}"
+    );
+    assert_eq!(lang, Some(Lang::En));
+    // Do záznamu a do okna jde poučení česky.
+    let reports: Vec<Report> = s.tools.db.load(reflection::REPORTS).unwrap();
+    assert_eq!(
+        reports[0].nove,
+        ["„Otevři můj prohlížeč“ znamená „Otevři Chrome“."]
+    );
+    s.end().await;
+}
+
 #[tokio::test]
 async fn user_teaches_corrects_and_asks_what_was_learned() {
     let s = start("uceni");

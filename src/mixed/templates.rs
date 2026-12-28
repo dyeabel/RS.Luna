@@ -290,6 +290,11 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
         "add|create|make|set (a|an) reminder (for) {t} to|about {x}",
         "připomeň mi {t} {x}",
     ),
+    // Bez textu, „for Friday at three“ by jinak byl text „Friday“.
+    (
+        "add|create|make|set (a|an) reminder for|on {t}",
+        "připomeň mi {t}",
+    ),
     (
         "add|create|make|set (a|an) reminder to|about|for {x} {t}",
         "připomeň mi {t} {x}",
@@ -306,6 +311,11 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     (
         "postpone|snooze|move|reschedule (the|my) {x} reminder to {t}",
         "odlož připomínku {x} na {t}",
+    ),
+    // „For Friday“ a „for seven“ jsou čas, ne název.
+    (
+        "delete|remove|cancel (the|my) reminder {w}",
+        "zruš připomínku na {t}",
     ),
     (
         "delete|remove|cancel (the|my) reminder about|for|to {x}",
@@ -662,6 +672,9 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("delete|remove (the|my) {k} {s}", "smaž {k} {s}"),
     ("cancel (the|my) {k} {s}", "zruš {k} {s}"),
     ("clear (all) (of) (the|my) {k}", "smaž všechny {k}"),
+    // Den za „for“ jde do přívlastku: „smaž dnešní úkoly“.
+    ("delete|remove (the|my) {k} for {y}", "smaž {y} {k}"),
+    ("cancel (the|my) {k} for {y}", "zruš {y} {k}"),
     // Den a hodina za druhem nejsou název.
     ("delete|remove (the|my) {k} {t}", "smaž {k} {t}"),
     ("cancel (the|my) {k} {t}", "zruš {k} {t}"),
@@ -891,8 +904,17 @@ fn file_name(said: String) -> Option<String> {
         || [&first, &last]
             .iter()
             .any(|w| EITHER_END.contains(&w.as_str()))
-        || KINDS.iter().any(|(k, _)| *k == first);
+        || KINDS.iter().any(|(k, _)| *k == first || *k == last);
     (!other).then_some(said)
+}
+
+/// Jen přívlastek nebo počet, jménem položky být nemůže.
+fn is_qualifier(said: &str) -> bool {
+    const SETS: &[&str] = &["old", "new", "completed", "done", "finished", "next"];
+    let words = english::plain(&said.split_whitespace().collect::<Vec<_>>());
+    words
+        .iter()
+        .all(|w| SETS.contains(&w.as_str()) || english::number(std::slice::from_ref(w)).is_some())
 }
 
 /// Druh, který má vlastní povely. Schůzky a události ne.
@@ -998,6 +1020,38 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
     if undated {
         return None;
     }
+    let value_of = |name: &str| {
+        let found = captured.iter().find(|(n, _)| *n == name);
+        found.map(|(_, value)| value.as_str())
+    };
+    // „Delete old tasks“ není úkol jménem „old“, o takové sadě rozhodne model.
+    if pattern.ends_with("{x} {k}") && (many || value_of("{x}").is_some_and(is_qualifier))
+        || pattern.ends_with("{k} {x}") && value_of("{x}").is_some_and(is_qualifier)
+    {
+        return None;
+    }
+    // „For today“ za druhem, které den číst neumí.
+    if pattern.ends_with("{k} {x}")
+        && value_of("{x}")
+            .and_then(|x| x.strip_prefix("for "))
+            .is_some_and(|day| english::when(&[day]).is_some())
+    {
+        return None;
+    }
+    // „For an hour“ je doba, ta by spustila časovač.
+    if pattern.ends_with("reminder for|on {t}")
+        && value_of("{t}").is_some_and(|t| t.starts_with("na "))
+    {
+        return None;
+    }
+    // Den sám není text připomínky ani název události.
+    if ["připomeň mi", "přidej do kalendáře"]
+        .iter()
+        .any(|order| czech.starts_with(order))
+        && value_of("{x}").is_some_and(english::is_date)
+    {
+        return None;
+    }
     let listed = many || czech.starts_with("odškrtni");
     let names_file = ["přejmenuj {x}", "přesuň {x}", "dej {x} do koše"]
         .iter()
@@ -1005,6 +1059,7 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
     let mut out = czech.to_string();
     for (name, value) in captured {
         let value = match name {
+            "{y}" if pattern.ends_with("for {y}") => english::when(&[&format!("{value}'s")])?,
             // Připomínka smí mít v textu víc povelů, jinde by druhý povel zmizel v názvu.
             "{x}" | "{y}" if !czech.starts_with("připomeň") && said.orders_more(&value) => {
                 return None;
@@ -1282,6 +1337,8 @@ mod tests {
             "move the application Spotify to the desktop",
             "put the program Spotify in the bin",
             "put the photos folder in the bin",
+            "put the milk task in the bin",
+            "move the shopping note to documents",
             "move the Spotify app to the desktop",
         ] {
             let found = local::find(text, &tools);
@@ -1595,6 +1652,90 @@ mod tests {
             let wanted = find(plain);
             assert!(wanted.is_some(), "{plain}");
             assert_eq!(find(polite), wanted, "{polite}");
+        }
+    }
+
+    #[test]
+    fn a_day_is_not_the_text_of_a_reminder_or_event() {
+        for (said, czech) in [
+            (
+                "set a reminder for Friday at three",
+                "připomeň mi v pátek v 3:00",
+            ),
+            (
+                "set a reminder for next Monday at nine",
+                "připomeň mi příští pondělí v 9:00",
+            ),
+            (
+                "set a reminder for Saturday at 5 pm",
+                "připomeň mi v sobotu v 17:00",
+            ),
+        ] {
+            assert_eq!(find(said).as_deref(), Some(czech), "{said}");
+        }
+        for said in [
+            "set a reminder for an hour",
+            "set a reminder for the 5th of May at nine",
+            "add an event for Monday at ten",
+            "add an event on Friday at seven",
+        ] {
+            assert_eq!(find(said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_qualifier_is_not_a_name() {
+        for said in [
+            "delete old tasks",
+            "delete new tasks",
+            "delete completed tasks",
+            "delete two tasks",
+            "delete the old reminders",
+            "delete the shopping tasks",
+        ] {
+            assert_eq!(find(said), None, "{said}");
+        }
+        assert_eq!(
+            find("delete the milk task").as_deref(),
+            Some("smaž úkol milk")
+        );
+    }
+
+    #[test]
+    fn for_a_day_is_not_a_name() {
+        let tools = probe("mazani-na-den");
+        for (english, czech) in [
+            ("cancel my reminder for Friday", "zruš připomínku na pátek"),
+            ("cancel my reminder for seven", "zruš připomínku na 7"),
+            ("delete my tasks for today", "smaž dnešní úkoly"),
+            (
+                "delete my reminders for tomorrow",
+                "smaž zítřejší připomínky",
+            ),
+        ] {
+            let found = local::find(english, &tools);
+            assert!(found.is_some(), "{english}");
+            assert_eq!(found, local::find(czech, &tools), "{english}");
+        }
+    }
+
+    #[test]
+    fn create_and_make_record_like_add_and_set() {
+        let tools = probe("zalozit-jako-pridat");
+        for (said, same) in [
+            (
+                "create a meeting with Petr tomorrow at two",
+                "add a meeting with Petr tomorrow at two",
+            ),
+            (
+                "create a task pay rent by Friday",
+                "add a task pay rent by Friday",
+            ),
+            ("make an alarm at seven", "set an alarm at seven"),
+        ] {
+            let found = local::find(said, &tools);
+            assert!(found.is_some(), "{said}");
+            assert_eq!(found, local::find(same, &tools), "{said}");
         }
     }
 

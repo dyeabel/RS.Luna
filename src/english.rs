@@ -486,7 +486,19 @@ pub fn is_risky(text: &str) -> bool {
     // Ani „create a project … by the end of March“ nic nedělá hned, je to termín.
     // Rutina, kterou české povely nezaloží („every month“), by zbyla na model, a ten ji udělá hned.
     let records = template.is_some_and(|czech| {
-        czech.starts_with("založ projekt")
+        // Tyhle jen zapisují, „create“ a „make“ tak platí jako „add“ a „set“.
+        [
+            "přidej úkol",
+            "přidej důležitý úkol",
+            "přidej návyk",
+            "přidej do kalendáře",
+            "připomeň",
+            "nastav budík",
+            "poznamenej si",
+            "založ projekt",
+        ]
+        .iter()
+        .any(|order| czech.starts_with(order))
             || czech.starts_with("každ")
                 && matches!(
                     crate::routines::request(&czech, crate::clock::Now::local()),

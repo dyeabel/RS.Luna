@@ -460,6 +460,7 @@ mod tests {
             ("z toho koláče udělej čáry", Kind::Lines),
             ("udělej z toho koláč", Kind::Pie),
             ("udělej z toho koláč, ne sloupce", Kind::Pie),
+            ("místo koláče udělej z toho sloupce", Kind::Bars),
         ];
         let wrong: Vec<_> = cases
             .iter()

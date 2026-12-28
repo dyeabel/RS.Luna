@@ -78,12 +78,13 @@ pub fn kind_in(words: &[String]) -> Option<Kind> {
         before.next().is_some_and(|w| by.contains(&w))
     };
     let target = named.iter().find(|k| led(k.0, &["na"]));
-    let kept = || {
-        named
-            .iter()
-            .find(|k| !led(k.0, &["z", "ze", "misto", "ne"]))
-    };
-    target.or_else(kept).or(named.first()).map(|k| k.1)
+    let kept = |by: &[&str]| named.iter().find(|k| !led(k.0, by));
+    target
+        .or_else(|| kept(&["z", "ze", "misto", "ne"]))
+        // „Místo koláče udělej z toho sloupce“: odmítnutý je jen ten po „místo“.
+        .or_else(|| kept(&["misto", "ne"]))
+        .or(named.first())
+        .map(|k| k.1)
 }
 
 /// Stojí kousek před slovem s některým z těch začátků některá z těch předložek?

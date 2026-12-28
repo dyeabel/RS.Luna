@@ -1768,6 +1768,28 @@ mod tests {
                 Action::Tab(crate::tools::Tabs::Close(None)),
             ),
             (
+                "close this browser tab",
+                Action::Tab(crate::tools::Tabs::Close(None)),
+            ),
+            (
+                "close the browser tab",
+                Action::Tab(crate::tools::Tabs::Close(None)),
+            ),
+            (
+                "close the current browser tab",
+                Action::Tab(crate::tools::Tabs::Close(None)),
+            ),
+            (
+                "close that YouTube tab",
+                Action::Tab(crate::tools::Tabs::Close(Some(crate::tools::Which::Named(
+                    "YouTube".into(),
+                )))),
+            ),
+            (
+                "close that last tab",
+                Action::Tab(crate::tools::Tabs::Close(Some(crate::tools::Which::Last))),
+            ),
+            (
                 "click on Přihlásit",
                 Action::Click(Target::Named("Přihlásit".into())),
             ),

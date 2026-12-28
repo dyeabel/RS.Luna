@@ -303,14 +303,20 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("go to (the|my) {x} tab", "přepni na záložku {x}"),
     ("go to {x}", "přepni na {x}"),
     (
-        "close (the|this|that|my) (current|active) tab",
+        "close (the|this|that|my) (current|active) (browser) tab",
         "zavři záložku",
     ),
-    ("close (the) next tab", "zavři další záložku"),
-    ("close (the) previous tab", "zavři předchozí záložku"),
-    ("close (the) other|all tab", "zavři ostatní záložku"),
-    ("close (the) {s} tab", "zavři {s} záložku"),
-    ("close (the|my) {x} tab", "zavři záložku {x}"),
+    ("close (the|this|that|my) next tab", "zavři další záložku"),
+    (
+        "close (the|this|that|my) previous tab",
+        "zavři předchozí záložku",
+    ),
+    (
+        "close (the|this|that|my) other|all tab",
+        "zavři ostatní záložku",
+    ),
+    ("close (the|this|that|my) {s} tab", "zavři {s} záložku"),
+    ("close (the|this|that|my) {x} tab", "zavři záložku {x}"),
     // Klikání, psaní a zkratky
     ("right click (on) (the) {x}", "klikni pravým na {x}"),
     ("click (on) (the) {s} result", "klikni na {s} výsledek"),

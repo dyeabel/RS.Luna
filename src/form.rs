@@ -404,6 +404,17 @@ impl Form {
             .max_by_key(|(_, length)| *length)
     }
 
+    /// Začíná věta názvem pole a za ním rovnou údajem? „Co koupit“ ano, „co je to“ ne.
+    pub fn leads_with_field(&self, text: &str) -> bool {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let from = words.iter().position(|w| !filler(w)).unwrap_or(words.len());
+        let words = &words[from..];
+        self.named(words).is_some_and(|(_, length)| {
+            let next = words.get(length).map(|w| plain(w));
+            next.is_some_and(|w| !["je", "jsou", "bude", "to"].contains(&w.as_str()))
+        })
+    }
+
     /// Jediné nevyplněné pole „Kdy“; jen to vezme čas bez názvu.
     fn empty_when(&self) -> Option<usize> {
         let mut times = self

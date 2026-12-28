@@ -7213,6 +7213,30 @@ async fn form_does_not_swallow_commands() {
     s.end().await;
 }
 
+/// Věta, která začíná názvem pole, vyplní formulář, i když vypadá jako otázka nebo povel.
+#[tokio::test]
+async fn field_name_beats_question_and_command() {
+    let s = start("formular-nazev-pole");
+    s.say("přidej událost do kalendáře");
+    form_titled(&s, "Nová událost").await;
+    s.say("kdy zítra v deset");
+    form_where(&s, |f| !f.shown("kdy").is_empty()).await;
+    s.say("název zavolat mámě");
+    form_where(&s, |f| f.shown("nazev") == "Zavolat mámě").await;
+    s.say("nastav připomínku");
+    form_titled(&s, "Nová připomínka").await;
+    s.say("co koupit mléko");
+    form_where(&s, |f| f.shown("co") == "Koupit mléko").await;
+    // Otázka, která stejným slovem jen začíná, jde dál.
+    s.api
+        .push_message_stream(BetaMessage::mock("Rostliny tak vyrábějí cukr."));
+    s.say("co je to fotosyntéza");
+    s.wait_for_text("Rostliny tak vyrábějí cukr.").await;
+    let (form, _) = s.feed.form().expect("formulář zůstal");
+    assert_eq!(form.shown("co"), "Koupit mléko");
+    s.end().await;
+}
+
 #[tokio::test]
 async fn question_for_claude_closes_his_form() {
     let s = start("formular-nova-otazka");

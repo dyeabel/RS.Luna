@@ -202,10 +202,14 @@ impl Assistant {
         let Some(open) = &self.form else { return false };
         let mut form = open.form.clone();
         let now = Now::local();
-        let other = guard::is_command(text)
-            || guard::is_question(text)
-            || local::find(text, &self.tools).is_some();
-        let heard = if other {
+        let known = local::find(text, &self.tools).is_some();
+        let looks = guard::is_command(text) || guard::is_question(text);
+        // „Kdy zítra v deset“ a „název zavolat mámě“ jako otázka a povel jen vypadají.
+        let named =
+            !known && looks && !text.trim_end().ends_with('?') && form.leads_with_field(text);
+        let heard = if named {
+            form.hear(text, now)
+        } else if known || looks {
             // Z povelu se bere jen odeslání a zavření, jinak by čas z něj vyplnil pole.
             match form.hear(text, now) {
                 heard @ (Heard::Submit | Heard::Close) => heard,

@@ -23,6 +23,9 @@ use anthropic::{
 use anyhow::{Result, bail};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::assistant::figures;
+use crate::chart::{Figure, Shown};
+use crate::diagram::Diagram;
 use crate::{
     attached::{self, Attached},
     clock::Now,
@@ -41,8 +44,8 @@ use crate::{
     sight,
     spending::{self, Meter, Spending},
     tools::{
-        ASK_USER, Action, Choice, FINISH, FileCall, PLAN_TASK, Tools, ask_tool, asked_question,
-        definitions, file_definitions, plan_steps, plan_tool,
+        ASK_USER, Action, Choice, DRAW_DIAGRAM, FINISH, FileCall, PLAN_TASK, Tools, ask_tool,
+        asked_question, definitions, diagram_tool, file_definitions, plan_steps, plan_tool,
     },
     undo::Step,
 };
@@ -284,6 +287,8 @@ pub struct Brain {
     pub earlier: String,
     /// Celé znění věty, která navazuje na předchozí, jak ji pochopil místní model.
     pub meant: Option<String>,
+    /// Věta chce diagram nebo jeho úpravu, Claude k ní dostane `draw_diagram`.
+    pub diagram: bool,
     /// Fotky nebo text z telefonu, které uživatel dovolil s touhle větou ukázat.
     pub attached: Option<Attached>,
     /// Navazuje se na starší rozhovor, ve kterém mohl být cizí text.
@@ -321,6 +326,7 @@ impl Brain {
             missed: Vec::new(),
             earlier: String::new(),
             meant: None,
+            diagram: false,
             attached: None,
             reopened: false,
             drafts: mail::DRAFTS_VERIFIED,
@@ -370,6 +376,7 @@ impl Brain {
             missed: Vec::new(),
             earlier: String::new(),
             meant: None,
+            diagram: false,
             attached: None,
             reopened: false,
             drafts: self.drafts,
@@ -408,6 +415,7 @@ impl Brain {
         let result = self.answer(text, events).await;
         // Sem se přerušený dotaz nedostane, takže značka zůstane pro příští zprávu.
         self.interrupted = false;
+        self.diagram = false;
         result
     }
 
@@ -472,6 +480,18 @@ impl Brain {
         if crate::english::is_english(text) {
             note += &format!(" {}", crate::english::ORDER);
         }
+        if self.diagram {
+            let shown = self.tools.figure.lock().unwrap();
+            if let Some(Figure::Diagram(last)) = shown.as_ref().map(|s| &s.figure)
+                && crate::diagram::may_change(text, last, true)
+            {
+                note += &format!(
+                    " Uprav dosavadní diagram (shape {}) a pošli ho celý:\n{}",
+                    format!("{:?}", last.shape).to_lowercase(),
+                    last.mermaid()
+                );
+            }
+        }
         let said = format!("[{}, {}.{note}]\n{text}", now.date(), now.time());
         let mut turn = vec![match self.attached.take() {
             None => BetaMessageParam::user(said),
@@ -524,10 +544,24 @@ impl Brain {
                     let mut results: Vec<BetaContentBlockParam> = Vec::new();
                     let mut spoken = Vec::new();
                     let mut finish = false;
+                    let mut drawn = None;
                     for call in &calls {
                         if call.name == FINISH {
                             finish = true;
                             results.push(call.result("předáno").into());
+                            continue;
+                        }
+                        if call.name == DRAW_DIAGRAM && self.diagram {
+                            match Diagram::from_call(&serde_json::json!(call.input)) {
+                                Ok(diagram) => {
+                                    drawn = Some(diagram);
+                                    results.push(call.result("Diagram jsem ukázala.").into());
+                                }
+                                Err(e) => {
+                                    results.push(call.error_result(format!("{e:#}")).into());
+                                    spoken.push(None);
+                                }
+                            }
                             continue;
                         }
                         if call.name == PLAN_TASK {
@@ -545,6 +579,18 @@ impl Brain {
                         spoken.push(sentence);
                     }
                     turn.push(BetaMessageParam::user(results));
+                    // Diagram je celá odpověď, další dotaz nejde.
+                    if let Some(diagram) = drawn {
+                        self.messages.append(&mut turn);
+                        self.missed.clear();
+                        self.told.extend(facts);
+                        self.last_used = Instant::now();
+                        for sentence in spoken.into_iter().flatten() {
+                            let _ = events.send(Event::Sentence(sentence));
+                        }
+                        self.show_diagram(diagram, events).await;
+                        return Ok(());
+                    }
                     // Prostý povel s hotovým výsledkem nepotřebuje druhý placený dotaz.
                     finish |= silent && calls.len() == 1 && guard::is_plain_command(text);
                     let spoken: Option<Vec<String>> = spoken.into_iter().collect();
@@ -552,7 +598,7 @@ impl Brain {
                         && let Some(spoken) = spoken
                         && !(spoken.is_empty() && silent)
                     {
-                        if step == 0 && !self.is_untrusted() {
+                        if step == 0 && !self.is_untrusted() && !self.diagram {
                             self.learn(meant.as_deref().unwrap_or(text), &calls);
                         }
                         for sentence in spoken {
@@ -569,6 +615,7 @@ impl Brain {
                 Some(BetaStopReason::EndTurn) => {
                     if step == 0
                         && !self.is_untrusted()
+                        && !self.diagram
                         && self.game.is_none()
                         && self.store.get().uceni
                     {
@@ -629,6 +676,9 @@ impl Brain {
             .fallbacks(BetaFallbacksParam::Default)
             .add_tool(BetaWebSearchTool20260318::new().max_uses(3));
         let mut tools = definitions();
+        if self.diagram {
+            tools.push(diagram_tool());
+        }
         match self.job {
             None => tools.push(plan_tool(self.drafts)),
             Some(_) => {
@@ -694,6 +744,27 @@ impl Brain {
             job.budget.lock().unwrap().spent(cost);
         }
         Ok(reply)
+    }
+
+    /// Nová úprava zachová, jestli byl diagram na šířku.
+    async fn show_diagram(&self, mut diagram: Diagram, events: &mpsc::UnboundedSender<Event>) {
+        if let Some(Shown {
+            figure: Figure::Diagram(last),
+            ..
+        }) = &*self.tools.figure.lock().unwrap()
+        {
+            diagram.wide = last.wide;
+        }
+        let (tools, out) = (Arc::clone(&self.tools), events.clone());
+        let done = tokio::task::spawn_blocking(move || figures::put_diagram(&tools, diagram, &out));
+        let said = match done.await {
+            Ok(Ok(said) | Err(said)) => said,
+            Err(e) => {
+                crate::problem!("diagram: {e}");
+                "Diagram se nepodařilo nakreslit.".into()
+            }
+        };
+        let _ = events.send(Event::Sentence(said));
     }
 
     /// Příště tuhle větu vyřídí program bez Clauda.

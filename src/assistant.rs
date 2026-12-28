@@ -11,7 +11,7 @@ mod decide;
 mod dictation;
 mod entry;
 mod errand;
-mod figures;
+pub(crate) mod figures;
 mod handover;
 mod hear;
 mod idle;

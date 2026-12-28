@@ -30,6 +30,7 @@ pub mod desktop;
 pub mod detail;
 pub mod dev;
 pub mod device;
+pub mod diagram;
 pub mod dialog;
 pub mod dictionary;
 pub mod document;

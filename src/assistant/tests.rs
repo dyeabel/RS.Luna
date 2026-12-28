@@ -1,6 +1,6 @@
 use anthropic::{
     transport::mock::MockHttpClient,
-    types::beta::messages::{BetaMessage, BetaToolUseBlockParam},
+    types::beta::messages::{BetaContentBlockParam, BetaMessage, BetaToolUseBlockParam},
 };
 use serde_json::json;
 
@@ -6305,8 +6305,10 @@ async fn draws(s: &Setup, text: &str, count: usize) -> crate::feed::Picture {
 
 fn shown_chart(s: &Setup) -> Option<crate::chart::Chart> {
     let shown = s.tools.figure.lock().unwrap().clone()?;
-    let crate::chart::Figure::Chart(chart) = shown.figure;
-    Some(chart)
+    match shown.figure {
+        crate::chart::Figure::Chart(chart) => Some(chart),
+        crate::chart::Figure::Diagram(_) => None,
+    }
 }
 
 fn records(s: &Setup) -> String {
@@ -6725,5 +6727,111 @@ async fn open_file_is_the_longest_name_in_the_title() {
     *s.fake.11.lock().unwrap() = "muj-rozpocet.csv - Excel".into();
     draws(&s, "udělej z té tabulky graf", 1).await;
     assert_eq!(shown_chart(&s).unwrap().labels, ["otevřené"]);
+    s.end().await;
+}
+
+fn diagram_call(nodes: &[&str]) -> BetaMessage {
+    let all: Vec<_> = nodes
+        .iter()
+        .map(|text| json!({"id": text, "text": text}))
+        .collect();
+    let links: Vec<_> = nodes[1..]
+        .iter()
+        .map(|text| json!({"from": nodes[0], "to": text}))
+        .collect();
+    let input = json!({"shape": "net", "title": "Domácí síť", "nodes": all, "links": links});
+    let call = json!({"type": "tool_use", "id": "toolu_1", "name": "draw_diagram", "input": input});
+    let text = json!({"type": "text", "text": "Hned to bude."});
+    let blocks: Vec<BetaContentBlockParam> = [text, call]
+        .into_iter()
+        .map(|b| serde_json::from_value(b).unwrap())
+        .collect();
+    BetaMessage::mock(blocks)
+}
+
+fn request_tools(s: &Setup, at: usize) -> String {
+    s.api.requests()[at].json()["tools"].to_string()
+}
+
+#[tokio::test]
+async fn diagram_is_drawn_changed_and_copied() {
+    let s = start("diagram");
+    s.api
+        .push_message_stream(diagram_call(&["Router", "Počítač"]));
+    let picture = draws(&s, "nakresli diagram domácí sítě", 1).await;
+    assert!(picture.about.contains("Router"), "{}", picture.about);
+    assert_eq!(s.api.requests().len(), 1);
+    assert!(request_tools(&s, 0).contains("draw_diagram"));
+    assert!(is_told(&s, "Domácí síť: 2 prvky."));
+
+    let added = ["Router", "Počítač", "Tiskárna"];
+    s.api.push_message_stream(diagram_call(&added));
+    draws(&s, "přidej tam tiskárnu", 2).await;
+    let asked = s.api.requests()[1].json();
+    let last = asked["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .to_string();
+    assert!(last.contains("flowchart TD"), "{last}");
+    assert!(last.contains("Počítač"), "{last}");
+
+    let renamed = ["Brána", "Počítač", "Tiskárna"];
+    s.api.push_message_stream(diagram_call(&renamed));
+    draws(&s, "přejmenuj router na bránu", 3).await;
+    assert_eq!(s.api.requests().len(), 3);
+    assert!(!is_told(&s, "soubor"));
+
+    draws(&s, "otoč to na šířku", 4).await;
+    s.say("zkopíruj ten diagram jako text");
+    s.wait_for_text("Diagram je ve schránce").await;
+    assert_eq!(s.api.requests().len(), 3);
+    let copied = s.fake.2.lock().unwrap().clone();
+    assert!(copied.starts_with("flowchart LR"), "{copied}");
+    assert!(copied.contains("Brána"), "{copied}");
+    assert!(
+        s.tools
+            .learned
+            .own("nakresli diagram domácí sítě")
+            .is_none()
+    );
+    s.end().await;
+}
+
+#[tokio::test]
+async fn diagram_comes_before_other_rules() {
+    let s = start("diagram-pred");
+    hippo(&s);
+    s.api
+        .push_message_stream(diagram_call(&["Router", "Počítač"]));
+    draws(&s, "nakresli diagram domácí sítě", 1).await;
+    assert!(request_tools(&s, 0).contains("draw_diagram"));
+    assert!(s.tools.drawn.lock().unwrap().is_none());
+    assert!(!is_told(&s, "Kreslím"));
+    s.end().await;
+}
+
+#[tokio::test]
+async fn ordinary_question_has_no_diagram_tool() {
+    let s = start("diagram-ne");
+    let questions = [
+        ("kdo napsal drama RUR", "Karel Čapek."),
+        ("co je to diagram", "Nákres vztahů."),
+    ];
+    for (at, (question, answer)) in questions.into_iter().enumerate() {
+        s.api.push_message_stream(BetaMessage::mock(answer));
+        s.say(question);
+        s.wait_for_text(answer).await;
+        let tools = request_tools(&s, at);
+        assert!(!tools.contains("draw_diagram"), "{question}");
+    }
+    s.api
+        .push_message_stream(diagram_call(&["Router", "Počítač"]));
+    draws(&s, "nakresli diagram domácí sítě", 1).await;
+    s.say("přidej úkol koupit mléko");
+    s.wait_for_text("mléko").await;
+    assert_eq!(s.tools.tasks.all().len(), 1);
+    assert_eq!(s.api.requests().len(), 3);
     s.end().await;
 }

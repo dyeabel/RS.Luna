@@ -142,6 +142,8 @@ děje. Rizikové aplikace se poznají podle názvu a souboru, neznámý nástroj
   ho v nastavení, ze záloh zmizí, až je nahradí novější.
 - **Claude dostane vždy** text věty, dosavadní rozhovor, související fakta z paměti a název
   hry v popředí, pokud má profil.
+- **Tabulka, ze které kreslíte graf,** ke Claudovi nejde, sloupce z ní vybírá program v počítači.
+  **Popis diagramu** ano: Claude sestaví jeho prvky a spoje, při úpravě dostane i ty dosavadní.
 - **Claude dostane, když si o to řekne,** poznámky, připomínky, části záznamu, vybavení
   počítače a názvy otevřených programů (titulky oken ne).
 - **Claude dostane od cizích nástrojů** s každou otázkou názvy a popisy těch zapnutých a po vašem

@@ -89,6 +89,7 @@ pub(super) fn is_for_model(tools: &Tools, said: &str) -> bool {
         || wants_plan(tools, text)
         || terminal::said(text).is_some()
         || crate::chart::wanted(text).is_some()
+        || crate::diagram::wanted(text)
         || crate::drawing::wanted(text).is_some()
         || sight::inside(text).is_some()
         || crate::mail::wanted(text).is_some()
@@ -128,6 +129,9 @@ pub(super) async fn decide(
     }
     if let Some(done) = figures::on_figure(tools, text, talk, None, events).await {
         return Ok(done);
+    }
+    if figures::wants_diagram(tools, text, talk) {
+        return Err("diagram popíše Claude");
     }
     if let Some(wish) = crate::drawing::wanted(text) {
         return draw(router, tools, wish, talk, events).await;

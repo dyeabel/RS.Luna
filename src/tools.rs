@@ -72,8 +72,8 @@ use crate::{
 
 use calls::check_typed;
 pub use calls::{
-    ASK_USER, FileCall, PLAN_TASK, ask_tool, asked_question, definitions, file_definitions,
-    plan_steps, plan_tool,
+    ASK_USER, DRAW_DIAGRAM, FileCall, PLAN_TASK, ask_tool, asked_question, definitions,
+    diagram_tool, file_definitions, plan_steps, plan_tool,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -853,7 +853,7 @@ pub struct Tools {
     /// Místní modely na hledání v záznamu a paměti podle významu.
     pub meaning: std::sync::OnceLock<crate::router::Router>,
     pub drawn: Mutex<Option<crate::drawing::Drawn>>,
-    /// Poslední graf, ruší se navzájem s [`Tools::drawn`].
+    /// Poslední graf nebo diagram, ruší se navzájem s [`Tools::drawn`].
     pub figure: Mutex<Option<crate::chart::Shown>>,
     /// Útrata, kterou počítá Claude, pro graf.
     pub spending: OnceLock<crate::spending::Spending>,

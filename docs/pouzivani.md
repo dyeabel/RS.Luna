@@ -555,6 +555,27 @@ nahradí ten opravený.
 Slovník vychází z českého [Wikislovníku](https://cs.wiktionary.org) ve zpracování
 [kaikki.org](https://kaikki.org), licence CC BY-SA 4.0.
 
+## Grafy a diagramy
+
+**Graf** nakreslí Luna sama z čísel v počítači: „ukaž graf útraty“, „graf návyků“, „graf měření
+času za tenhle týden“, „graf splněných úkolů“. Nebo z vašich: „graf: leden 5, únor 7“, „udělej
+z té tabulky graf“ (soubor otevřený v popředí), „graf z tabulky rozpočet“, „graf ze schránky“
+a ze souboru nebo textu s tabulkou poslaného z telefonu. Z otevřeného a jmenovaného souboru
+platí jeho **naposledy uložená podoba**.
+
+- **Úpravy**: „udělej z toho koláč“, „otoč to na výšku“, „přidej tam březen 300“.
+- **Kopie**: „zkopíruj ten graf“ dá obrázek do schránky.
+
+**Diagram** postupu, vazeb nebo strom popíše Claude a Luna ho rozmístí a nakreslí: „nakresli
+diagram domácí sítě“, „udělej schéma, jak probíhá reklamace“. Vejde se do něj nejvýš 30 prvků.
+
+- **Úpravy**: „přidej tam tiskárnu“, „přejmenuj router na bránu“, „spoj router s počítačem“.
+  Dělá je znovu Claude. Když mezitím byla řeč o něčem jiném, řekněte „do toho diagramu“.
+- **Otočení a kopie** zvládne Luna sama: „otoč to na šířku“, „zkopíruj ten diagram“ (obrázek),
+  „zkopíruj ten diagram jako text“ (zápis Mermaid).
+
+Obojí se uloží do stažených souborů a zůstane v rozhovoru.
+
 ## Překlady
 
 „Přelož to“ u označeného textu, schránky, textu nebo skenu z telefonu. Cizí text jde do češtiny, český

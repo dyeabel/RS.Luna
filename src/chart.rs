@@ -8,6 +8,7 @@ pub mod data;
 
 use std::sync::Arc;
 
+use crate::diagram::Diagram;
 use crate::hud::{draw_text, fit, load_font, rounded, width};
 use crate::matcher::{is_negated, normalize};
 
@@ -15,6 +16,7 @@ use crate::matcher::{is_negated, normalize};
 #[derive(Debug, Clone)]
 pub enum Figure {
     Chart(Chart),
+    Diagram(Diagram),
 }
 
 /// Poslední ukázaný obrázek z dat.
@@ -81,20 +83,16 @@ pub fn led_by(words: &[String], stems: &[&str], before: &[&str]) -> bool {
 pub const CLIPBOARD: [&str; 2] = ["schrank", "schranc"];
 
 /// Slovesa povelu ke grafu. Do jména souboru nepatří.
-const COMMAND: [&str; 17] = [
+pub(crate) const COMMAND: [&str; 17] = [
     "ukaz", "udelej", "udelat", "vitvor", "vikresli", "nakresli", "namaluj", "sestav", "priprav",
     "zobraz", "dej", "hod", "chci", "chtel", "potrebuj", "muzes", "mohla",
 ];
 
-/// Je věta povelem ke grafu? Vrací druh, který jmenuje; odkud vzít čísla, neřeší.
-pub fn ordered(text: &str) -> Option<Option<Kind>> {
-    let words = normalize(text);
+/// Co se učí nebo zapisuje na potom, se nekreslí, i když je v tom o kreslení řeč.
+pub(crate) fn later(text: &str, words: &[String]) -> bool {
     let has = |any: &[&str]| words.iter().any(|w| any.iter().any(|s| w.starts_with(s)));
     let is = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
-    let kind = kind_in(&words);
-    let asks = is(&GRAPH) || kind.is_some() && is(&["z", "ze"]);
-    // Co se učí nebo zapisuje na potom, se nekreslí, i když je v tom o grafu řeč.
-    let later = has(&[
+    has(&[
         "pripomen",
         "pripomink",
         "poznam",
@@ -104,14 +102,44 @@ pub fn ordered(text: &str) -> Option<Option<Kind>> {
         "zapis",
         "zaloz",
     ]) || is(&["ukol"])
-        || led_by(&words, &["ukol"], &["do"])
+        || led_by(words, &["ukol"], &["do"])
         // „Upozorni mě“, „vzbuď mě“ a „dej mi vědět“ jsou taky připomínky.
         || has(&["upozorn"])
         || is(&["dej", "dejte"]) && has(&["vedet"])
         || crate::reminders::is_alarm(text)
-        || crate::learned::lesson(text).is_some();
+        || crate::learned::lesson(text).is_some()
+}
+
+/// Mluví věta o úkolu, kalendáři nebo jiné věci než o grafu a diagramu?
+pub(crate) fn is_other_kind(words: &[String]) -> bool {
+    const OTHER: [&str; 9] = [
+        "ukol",
+        "kalendar",
+        "udalost",
+        "pripomink",
+        "poznamk",
+        "navik",
+        "projekt",
+        "soubor",
+        "seznam",
+    ];
+    words.iter().any(|w| OTHER.iter().any(|s| w.starts_with(s)))
+}
+
+/// Je věta povelem ke grafu? Vrací druh, který jmenuje; odkud vzít čísla, neřeší.
+pub fn ordered(text: &str) -> Option<Option<Kind>> {
+    let words = normalize(text);
+    let has = |any: &[&str]| words.iter().any(|w| any.iter().any(|s| w.starts_with(s)));
+    let is = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
+    let kind = kind_in(&words);
+    let asks = is(&GRAPH) || kind.is_some() && is(&["z", "ze"]);
     let leads = words.first().is_some_and(|w| w == "graf");
-    if !asks || !leads && !has(&COMMAND) || later || is_negated(text) || has(&["funkc"]) {
+    if !asks
+        || !leads && !has(&COMMAND)
+        || later(text, &words)
+        || is_negated(text)
+        || has(&["funkc"])
+    {
         return None;
     }
     Some(kind)

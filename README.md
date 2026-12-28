@@ -19,6 +19,7 @@ počítač**, Claude pomáhá jen s tím, na co místní model nestačí.
 | **Plán** | „přidej důležitý úkol poslat nabídku do pátku“ · „začni měřit čas na faktury“ · „jak jsem na tom s návyky?“ |
 | **Kalendář a pošta** | „co mám zítra v plánu?“ · „mám v pátek volno?“ · „přišlo mi něco důležitého?“ ([Proton](docs/pouzivani.md#proton-calendar-a-proton-mail)) |
 | **Obrázky** | „nakresli draka nad Prahou“ · „přidej mu brýle“ · „udělej z toho noc“ |
+| **Grafy a diagramy** | „ukaž graf útraty“ · „udělej z té tabulky graf“ · „nakresli diagram domácí sítě“ ([víc](docs/pouzivani.md#grafy-a-diagramy)) |
 | **Fakta** | „kolik váží hroch?“ · „kdy zemřel Karel Čapek?“ podle české Wikipedie |
 | **Úkoly na víc kroků** | „najdi poslední fakturu od elektrárny, přejmenuj ji podle data“ ukáže [plán](docs/pouzivani.md#úkoly-na-více-kroků) a začne, až souhlasíte |
 | **Rutiny** | „každý všední den v osm mi řekni počasí a úkoly“ |

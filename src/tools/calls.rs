@@ -338,6 +338,15 @@ struct DraftInput {
     file: Option<usize>,
 }
 
+pub const DRAW_DIAGRAM: &str = "draw_diagram";
+
+/// Obsah diagramu, do [`definitions`] nepatří: dostane ho jen věta, která o diagram stojí.
+pub fn diagram_tool() -> BetaTool {
+    BetaTool::for_type::<crate::diagram::Input>(DRAW_DIAGRAM).description(
+        "Obsah diagramu. Rozmístění a kreslení udělá Luna. Nejvýš 30 prvků, texty krátké.",
+    )
+}
+
 pub const PLAN_TASK: &str = "plan_task";
 pub const ASK_USER: &str = "ask_user";
 

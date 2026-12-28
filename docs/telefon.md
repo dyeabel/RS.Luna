@@ -135,6 +135,8 @@ zůstane ve stažených souborech. V telefonu je jen do příštího spuštění
 Dokud Luna kreslí nebo dělá něco dlouhého, je nad mikrofonem řádek s průběhem a křížkem na zastavení.
 Telefon vidí jen práce, o které si sám řekl.
 
+[Grafy a diagramy](pouzivani.md#grafy-a-diagramy) přijdou do telefonu také jako obrázek.
+
 ### Snímky obrazovek
 
 Je to **vypnuté**. Zapnete to jen u počítače, v Nastavení v kartě **Telefon** volbou **Posílat

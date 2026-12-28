@@ -200,8 +200,10 @@ impl Assistant {
         self.note_claude();
         // Práci po krocích nesmí vzít naučený povel ani pravidla.
         let planned = decide::wants_plan(&self.tools, text);
-        // O grafu se rozhodne dřív než naučený povel a pravidla.
-        let figure = figures::takes(&self.tools, text, &self.last_talk());
+        // O grafu a diagramu se rozhodne dřív než naučený povel a pravidla.
+        let last = self.last_talk();
+        let figure = figures::takes(&self.tools, text, &last)
+            || figures::wants_diagram(&self.tools, text, &last);
         let own = match figure {
             true => None,
             false => self.tools.learned.own(text),
@@ -297,6 +299,7 @@ impl Assistant {
             self.brain.clone(),
         );
         let game = self.games.playing();
+        let diagram = figures::wants_diagram(&self.tools, &text, &self.last_talk());
         let over_limit = self.spending.is_over(self.store.get().limit_mesicne);
         self.turn = Some(tokio::spawn(async move {
             let mut meant = None;
@@ -338,6 +341,8 @@ impl Assistant {
                     }
                     // Místní model by si minulost vymyslel.
                     Err("potřebuje projít záznam")
+                } else if diagram {
+                    Err("diagram popíše Claude")
                 } else if let Some(done) =
                     decide::on_drawn(&router, &tools, &text, &talk, &events).await
                 {
@@ -391,6 +396,7 @@ impl Assistant {
                     brain.missed = untold;
                     brain.earlier = untold_earlier;
                     brain.meant = meant;
+                    brain.diagram = diagram;
                     return brain.ask(&text, &events).await;
                 }
                 None => Event::Refused {
@@ -526,7 +532,9 @@ impl Assistant {
             return;
         }
         let text = guard::after_no(text).unwrap_or(text);
-        if figures::takes(&self.tools, text, &self.last_talk())
+        let last = self.last_talk();
+        if figures::takes(&self.tools, text, &last)
+            || figures::wants_diagram(&self.tools, text, &last)
             || self.tools.learned.own(text).is_some()
             || local::find(text, &self.tools).is_some()
             || self.phone.is_some() && crate::doing::wanted(text, true)

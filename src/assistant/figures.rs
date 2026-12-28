@@ -1,4 +1,4 @@
-//! Graf na přání: odkud vzít čísla, ukázat ho a dál upravovat.
+//! Graf a diagram na přání: odkud vzít čísla, ukázat obrázek a dál ho upravovat.
 
 use std::time::SystemTime;
 
@@ -7,7 +7,9 @@ use crate::attached::Attached;
 use crate::chart::{
     self, Chart, Figure, Kind as Graph, Series, Shown, Source, Wish,
     data::{Cell, Table, said_values},
+    is_other_kind,
 };
+use crate::diagram::{self, Diagram};
 use crate::tracking::Range;
 
 /// Co z grafu cizích čísel zůstane v rozhovoru.
@@ -20,27 +22,17 @@ const DAY: i64 = 86400;
 const DAYS: i64 = 30;
 const FILES: [&str; 6] = ["xlsx", "xlsm", "xls", "ods", "csv", "tsv"];
 
-/// Mluví věta o úkolu, kalendáři nebo jiné věci než o grafu?
-pub(super) fn is_other_kind(words: &[String]) -> bool {
-    const OTHER: [&str; 9] = [
-        "ukol",
-        "kalendar",
-        "udalost",
-        "pripomink",
-        "poznamk",
-        "navik",
-        "projekt",
-        "soubor",
-        "seznam",
-    ];
-    words.iter().any(|w| OTHER.iter().any(|s| w.starts_with(s)))
-}
-
 /// Byla poslední odpověď v rozhovoru o grafu?
 pub(super) fn just_shown(tools: &Tools, talk: &Talk) -> bool {
     let shown = tools.figure.lock().unwrap();
     talk.history.last().is_some_and(|(_, answer)| {
-        answer == NOTE || shown.as_ref().is_some_and(|s| *answer == s.said)
+        // Před ohlášením mohl Claude ještě něco říct.
+        let said = |s: &Shown| {
+            answer
+                .trim_end()
+                .ends_with(crate::markdown::plain(&s.said).trim())
+        };
+        answer == NOTE || shown.as_ref().is_some_and(said)
     })
 }
 
@@ -67,6 +59,40 @@ fn is_order(text: &str, words: &[String]) -> bool {
         && crate::learned::lesson(text).is_none()
 }
 
+fn has_chart(tools: &Tools) -> bool {
+    let shown = tools.figure.lock().unwrap();
+    matches!(shown.as_ref().map(|s| &s.figure), Some(Figure::Chart(_)))
+}
+
+fn diagram_shown(tools: &Tools) -> Option<Diagram> {
+    match tools.figure.lock().unwrap().as_ref()?.figure {
+        Figure::Diagram(ref diagram) => Some(diagram.clone()),
+        Figure::Chart(_) => None,
+    }
+}
+
+/// Otočí nebo zkopíruje věta poslední diagram? To Claude nepotřebuje.
+pub(super) fn changes_diagram(tools: &Tools, text: &str, talk: &Talk) -> bool {
+    let words = normalize(text);
+    let turns = words
+        .iter()
+        .any(|w| w.starts_with("visku") || w.starts_with("sirku"));
+    diagram_shown(tools).is_some()
+        && is_order(text, &words)
+        && (turns || copies(&words))
+        && (words.iter().any(|w| diagram::names(w))
+            || words.iter().any(|w| w == "to") && just_shown(tools, talk))
+}
+
+/// Má Claude k větě popsat diagram? Jediné místo, které to rozhoduje.
+pub(super) fn wants_diagram(tools: &Tools, text: &str, talk: &Talk) -> bool {
+    let change = || {
+        diagram_shown(tools)
+            .is_some_and(|last| diagram::may_change(text, &last, just_shown(tools, talk)))
+    };
+    !changes_diagram(tools, text, talk) && (diagram::wanted(text) || change())
+}
+
 /// Upravuje nebo kopíruje věta poslední graf?
 pub(super) fn changes_chart(tools: &Tools, text: &str, talk: &Talk) -> bool {
     const CHANGE: [&str; 13] = [
@@ -77,10 +103,7 @@ pub(super) fn changes_chart(tools: &Tools, text: &str, talk: &Talk) -> bool {
     let changes = words
         .iter()
         .any(|w| CHANGE.iter().any(|s| w.starts_with(s)));
-    if tools.figure.lock().unwrap().is_none()
-        || !is_order(text, &words)
-        || !(changes || copies(&words))
-    {
+    if !has_chart(tools) || !is_order(text, &words) || !(changes || copies(&words)) {
         return false;
     }
     let to_it = words.iter().any(|w| ["tam", "to"].contains(&w.as_str()))
@@ -97,15 +120,15 @@ pub(super) fn changes_chart(tools: &Tools, text: &str, talk: &Talk) -> bool {
 /// „Zkopíruj ten graf“, když žádný není.
 fn misses_chart(tools: &Tools, text: &str) -> bool {
     let words = normalize(text);
-    tools.figure.lock().unwrap().is_none()
-        && is_order(text, &words)
-        && names_graph(&words)
-        && copies(&words)
+    !has_chart(tools) && is_order(text, &words) && names_graph(&words) && copies(&words)
 }
 
 /// Patří věta grafu? Pak ji nesmí vzít naučený povel, pravidla ani kreslení.
 pub(super) fn takes(tools: &Tools, text: &str, talk: &Talk) -> bool {
-    chart::wanted(text).is_some() || changes_chart(tools, text, talk) || misses_chart(tools, text)
+    chart::wanted(text).is_some()
+        || changes_chart(tools, text, talk)
+        || changes_diagram(tools, text, talk)
+        || misses_chart(tools, text)
 }
 
 fn say(text: impl Into<String>) -> Vec<Event> {
@@ -123,8 +146,9 @@ fn told(said: String, private: bool) -> Event {
     })
 }
 
-/// Nakreslí obrázek, uloží ho do stažených a ukáže v rozhovoru. `said`: co k němu dodat.
-pub(super) fn present(
+/// Nakreslí obrázek, uloží ho do stažených a ukáže v rozhovoru. Vrací větu, kterou ho
+/// ohlásit, chyba je věta pro uživatele. `said`: co k němu dodat.
+pub(crate) fn put(
     tools: &Arc<Tools>,
     figure: Figure,
     title: &str,
@@ -132,13 +156,16 @@ pub(super) fn present(
     said: String,
     private: bool,
     events: &mpsc::UnboundedSender<Event>,
-) -> Vec<Event> {
-    let Figure::Chart(chart) = &figure;
+) -> Result<String, String> {
     // Nadpis z cizích čísel je jejich obsah, do záznamu ani do jména souboru nesmí.
     let title = if private { "graf" } else { title };
-    let png = match chart.draw() {
+    let (png, kind) = match &figure {
+        Figure::Chart(chart) => (chart.draw(), "Graf"),
+        Figure::Diagram(diagram) => (diagram.draw(), "Diagram"),
+    };
+    let png = match png {
         Ok(png) => Arc::new(png),
-        Err(e) => return say(format!("Graf nakreslit nejde: {e:#}.")),
+        Err(e) => return Err(format!("{kind} nakreslit nejde: {e:#}.")),
     };
     let saved = tools.save(&crate::drawing::name(title), &png);
     let said = match &saved {
@@ -159,7 +186,71 @@ pub(super) fn present(
         said: said.clone(),
         private,
     });
-    vec![told(said, private)]
+    Ok(said)
+}
+
+/// [`put`] i s ohlášením.
+fn present(
+    tools: &Arc<Tools>,
+    figure: Figure,
+    title: &str,
+    about: String,
+    said: String,
+    private: bool,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Vec<Event> {
+    match put(tools, figure, title, about, said, private, events) {
+        Ok(said) => vec![told(said, private)],
+        Err(e) => say(e),
+    }
+}
+
+/// Ukáže diagram. Vrací větu k ohlášení.
+pub(crate) fn put_diagram(
+    tools: &Arc<Tools>,
+    diagram: Diagram,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Result<String, String> {
+    let title = match diagram.title.is_empty() {
+        true => "diagram".to_string(),
+        false => diagram.title.clone(),
+    };
+    let (about, said) = (diagram.described(), diagram.spoken());
+    let figure = Figure::Diagram(diagram);
+    put(tools, figure, &title, about, said, false, events)
+}
+
+/// Otočení nebo kopie posledního diagramu.
+fn turn_diagram(
+    tools: &Arc<Tools>,
+    text: &str,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Option<Vec<Event>> {
+    let shown = tools.figure.lock().unwrap().clone()?;
+    let Figure::Diagram(mut diagram) = shown.figure else {
+        return None;
+    };
+    let words = normalize(text);
+    let has = |any: &[&str]| words.iter().any(|w| any.iter().any(|s| w.starts_with(s)));
+    if copies(&words) {
+        // „Jako text“ je Mermaid, jinak obrázek.
+        let (done, said) = match has(&["text", "mermaid", "kod"]) {
+            true => (
+                tools.copy(&diagram.mermaid()),
+                "Diagram je ve schránce jako Mermaid.",
+            ),
+            false => (tools.copy_picture(&shown.png), "Diagram je ve schránce."),
+        };
+        return Some(say(match done {
+            Ok(()) => said.into(),
+            Err(e) => format!("Do schránky to nejde: {e:#}."),
+        }));
+    }
+    diagram.wide = has(&["sirku"]);
+    Some(match put_diagram(tools, diagram, events) {
+        Ok(said) => vec![told(said, false)],
+        Err(e) => say(e),
+    })
 }
 
 /// Zkontroluje meze grafu a ukáže ho.
@@ -202,6 +293,11 @@ pub(super) async fn on_figure(
     attached: Option<&Attached>,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Option<Vec<Event>> {
+    if attached.is_none() && changes_diagram(tools, text, talk) {
+        let (tools, text, events) = (Arc::clone(tools), text.to_string(), events.clone());
+        let done = tokio::task::spawn_blocking(move || turn_diagram(&tools, &text, &events));
+        return done.await.unwrap_or_else(|e| Some(say(failed(e))));
+    }
     // „Udělej z toho koláč“ bez přílohy je úprava, stejně jako jedna hodnota „do grafu“.
     // Z přílohy bez tabulky kreslit není z čeho, „co je na grafu z roku 2024“ se ptá na ni.
     let wish = chart::wanted(text)
@@ -276,7 +372,9 @@ fn change(
             Err(e) => format!("Do schránky to nejde: {e:#}."),
         }));
     }
-    let Figure::Chart(mut chart) = shown.figure;
+    let Figure::Chart(mut chart) = shown.figure else {
+        return None;
+    };
     let has = |any: &[&str]| words.iter().any(|w| any.iter().any(|s| w.starts_with(s)));
     let mut changed = false;
     if let Some(kind) = chart::kind_in(&words) {

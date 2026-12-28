@@ -34,7 +34,7 @@ use crate::{
     mail,
     markdown::Pieces,
     mcp,
-    plan::{self, Budget, Check, Gate, Plan, State},
+    plan::{self, Budget, Check, Gate, Phase, Plan, State},
     policy::Rule,
     router::Router,
     settings::Store,
@@ -795,6 +795,12 @@ impl Brain {
         on
     }
 
+    /// Stojí úkol? Co se posoudilo nebo povolilo před pauzou, po ní neplatí.
+    fn is_held(&self) -> bool {
+        let job = self.job.as_ref();
+        job.is_some_and(|job| job.gate.phase() != Phase::Run)
+    }
+
     /// Počká na odpověď. `None` je ticho.
     async fn waited<T>(&self, reply: oneshot::Receiver<T>, limit: Duration) -> Option<T> {
         if let Some(job) = &self.job {
@@ -881,6 +887,9 @@ impl Brain {
         }
         // Po pauze se akce, pravidlo i otázka berou znovu z dnešního stavu.
         let action = loop {
+            if !self.go_on().await {
+                return (call.error_result("Úkol skončil."), None);
+            }
             let action = match self.action_of(call) {
                 Ok(action) => action,
                 Err(e) => return (call.error_result(format!("{e:#}")), None),
@@ -951,11 +960,11 @@ impl Brain {
                     Agreed::No => return (call.error_result(NOT_ALLOWED), None),
                 }
             }
-            break action;
+            // Mezi posouzením a provedením nesmí být pauza.
+            if !self.is_held() {
+                break action;
+            }
         };
-        if !self.go_on().await {
-            return (call.error_result("Úkol skončil."), None);
-        }
         let _ = events.send(Event::Working("Pracuji"));
         let tools = Arc::clone(&self.tools);
         let moves = action.takes_control();
@@ -1098,6 +1107,9 @@ impl Brain {
             return call.error_result("Koncept mailu zatím uložit neumíš.");
         }
         let (login, draft) = loop {
+            if !self.go_on().await {
+                return call.error_result("Úkol skončil.");
+            }
             let input = serde_json::json!(call.input);
             let (to, subject, text, file) = match self.tools.file_call(&call.name, &input) {
                 Some(Ok(FileCall::Draft {
@@ -1147,7 +1159,7 @@ impl Brain {
             });
             let limit = CONFIRM_TIMEOUT + spoken(&question);
             match self.agreed(reply, limit, &question, events).await {
-                Agreed::Yes => {
+                Agreed::Yes if !self.is_held() => {
                     let draft = mail::Draft {
                         to,
                         subject,
@@ -1156,13 +1168,10 @@ impl Brain {
                     };
                     break (login, draft);
                 }
-                Agreed::Again => {}
+                Agreed::Yes | Agreed::Again => {}
                 Agreed::No => return call.error_result(NOT_ALLOWED),
             }
         };
-        if !self.go_on().await {
-            return call.error_result("Úkol skončil.");
-        }
         let _ = events.send(Event::Working("Pracuji"));
         match mail::save_draft(&login, &draft).await {
             Ok(print) => {
@@ -1476,6 +1485,9 @@ impl Brain {
         events: &mpsc::UnboundedSender<Event>,
     ) -> BetaToolResultBlockParam {
         let (offer, input) = loop {
+            if !self.go_on().await {
+                return call.error_result("Úkol skončil.");
+            }
             let Some(offer) = self.offered(&call.name) else {
                 return call.error_result("Takový nástroj nemám.");
             };
@@ -1517,11 +1529,10 @@ impl Brain {
                     Agreed::No => return call.error_result(NOT_ALLOWED),
                 }
             }
-            break (offer, input);
+            if !self.is_held() {
+                break (offer, input);
+            }
         };
-        if !self.go_on().await {
-            return call.error_result("Úkol skončil.");
-        }
         let note = mcp::label(&offer);
         let _ = events.send(Event::Working("Pracuji"));
         self.tools.db.record("akce Clauda", &note);
@@ -2167,7 +2178,7 @@ mod tests {
     }
 
     use crate::{
-        plan::{Gate, Plan, State},
+        plan::{Gate, Phase, Plan, State},
         router::{Router, tests::fake_model_with},
         tools::tests::give_files,
     };
@@ -2860,6 +2871,48 @@ mod tests {
         let mut given = plan();
         given.given = vec!["ucetni@example.com".into()];
         assert_eq!(carried(&brain, given, false).await.2, [question]);
+    }
+
+    #[tokio::test]
+    async fn yes_before_a_pause_is_asked_again() {
+        let (api, brain, fake) = draft_brain("plan-pauza-souhlas");
+        let trial = give_files(&fake, "plan-pauza-souhlas", &["stazene/faktura.pdf"]);
+        brain.tools.find_for_claude("faktura").unwrap();
+        let trace = foreign(&brain, "plan-pauza");
+        for (tool, input) in [
+            ("recycle_file", json!({"file": 1})),
+            ("cizi_zkouska_zapis", json!({})),
+            ("save_draft", draft("ucetni@example.com")),
+        ] {
+            calls(&api, tool, input);
+            let gate = Gate::default();
+            let mut questions = 0;
+            let mut plan = a_plan(&[("udělat", tool)]);
+            plan.given = vec!["ucetni@example.com".into()];
+            let task = brain.for_plan();
+            let (_, why, _) = work(&brain, task, plan, gate.clone(), |event| {
+                let Event::Confirm { answer, .. } = event else {
+                    return;
+                };
+                assert_eq!(gate.phase(), Phase::Run, "{tool}: otázka během pauzy");
+                questions += 1;
+                // Souhlas dorazí spolu s pauzou. Po ní už neplatí.
+                if questions == 1 {
+                    gate.pause();
+                    let gate = gate.clone();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        gate.go();
+                    });
+                }
+                let _ = answer.send(questions == 1);
+            })
+            .await;
+            assert_eq!(questions, 2, "{tool}");
+            assert_eq!(why.as_deref(), Some(REFUSED_WHY), "{tool}");
+        }
+        assert_eq!(crate::tools::tests::files_in(&trial).len(), 1);
+        let _ = std::fs::remove_file(&trace);
     }
 
     #[tokio::test]

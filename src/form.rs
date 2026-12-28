@@ -132,6 +132,26 @@ pub fn is_secret_name(name: &str) -> bool {
             && starts(&["sms", "bezpec", "overov", "pristup", "secur", "verif"])
 }
 
+/// Obyčejný „klíč“ je od dveří. Tajný je až s přívlastkem nebo před tím, co jako klíč vypadá.
+fn is_door_key(words: &[&str], at: usize) -> bool {
+    if !["klic", "key"].map(plain).contains(&plain(words[at])) {
+        return false;
+    }
+    // „API klíč“, „tajný klíč“, „klíč k API“
+    let near = &words[at.saturating_sub(1)..words.len().min(at + 3)];
+    let qualified = near.iter().map(|w| plain(w)).any(|w| {
+        ["api", "pristup", "tajn", "soukrom", "privat", "access"]
+            .iter()
+            .any(|q| w.starts_with(q))
+    });
+    let looks_like_key = words[at + 1..].iter().any(|w| {
+        w.chars().count() >= 6
+            && w.chars().any(|c| c.is_ascii_digit())
+            && w.chars().any(char::is_alphabetic)
+    });
+    !qualified && !looks_like_key
+}
+
 /// Je v textu číslo karty nebo účtu, klíč, nebo vyslovené heslo?
 fn is_secret_value(text: &str) -> bool {
     let text = text.trim();
@@ -151,12 +171,18 @@ fn is_secret_value(text: &str) -> bool {
         .map(|p| p.split_whitespace().collect())
         .collect();
     let told = pieces.iter().enumerate().any(|(i, words)| {
+        // „PIN, 1234“: čárka údaj od jeho názvu neoddělí.
+        let next = pieces.get(i + 1).into_iter().flatten().take(2);
+        let mut said: Vec<&str> = words.iter().chain(next).copied().collect();
+        for at in 0..words.len() {
+            if is_door_key(&said, at) {
+                said[at] = "";
+            }
+        }
         (1..=words.len())
-            .find(|n| is_secret_name(&words[..*n].join(" ")))
+            .find(|n| is_secret_name(&said[..*n].join(" ")))
             .is_some_and(|n| {
-                // „PIN, 1234“: čárka údaj od jeho názvu neoddělí.
-                let next = pieces.get(i + 1).into_iter().flatten().take(2);
-                words[n..].iter().chain(next).any(|w| {
+                said[n..].iter().any(|w| {
                     w.chars().any(|c| c.is_ascii_digit())
                         || *w == "="
                         || ["je", "zni", "is"].contains(&plain(w).as_str())
@@ -663,6 +689,33 @@ mod tests {
         assert_eq!(f.hear("telefon 777 123 456", now()), filled(&["Telefon"]));
         assert_eq!(f.shown("telefon"), "777 123 456");
         assert!(!format!("{f:?}").contains("777"));
+    }
+
+    #[test]
+    fn door_key_is_not_a_secret() {
+        let fields = || vec![field("Název", Kind::Text), field("Místo", Kind::Text)];
+        let mut f = Form::new("x", fields()).unwrap();
+        for said in ["název předat klíč v 10", "místo klíč je pod rohožkou"] {
+            assert!(matches!(f.hear(said, now()), Heard::Filled(_)), "{said}");
+        }
+        f.set("název", "Vyzvednout klíč od bytu v 8", now())
+            .unwrap();
+        let mut prefilled = fields();
+        prefilled[0].value = Some(Value::Text("Vyzvednout klíč od bytu v 8".into()));
+        assert!(Form::new("x", prefilled).is_ok());
+        // S přívlastkem, nebo před tím, co vypadá jako klíč, tajný je.
+        for said in [
+            "API klíč je abcdef",
+            "klíč k API je abcdef",
+            "přístupový klíč, je abcdef",
+            "tajný klíč 1234",
+            "soukromý klíč je abcdef",
+            "private key is abcdef",
+            "klíč k wifi je Pes123",
+            "klíč, Pes123abc je to",
+        ] {
+            assert_eq!(f.hear(said, now()), Heard::Secret, "{said}");
+        }
     }
 
     #[test]

@@ -140,9 +140,11 @@ fn is_door_key(words: &[&str], at: usize) -> bool {
     // „API klíč“, „tajný klíč“, „klíč k API“
     let near = &words[at.saturating_sub(1)..words.len().min(at + 3)];
     let qualified = near.iter().map(|w| plain(w)).any(|w| {
-        ["api", "pristup", "tajn", "soukrom", "privat", "access"]
-            .iter()
-            .any(|q| w.starts_with(q))
+        [
+            "api", "pristup", "tajn", "soukrom", "privat", "access", "bezpec", "secur", "sifr",
+        ]
+        .iter()
+        .any(|q| w.starts_with(q))
     });
     let looks_like_key = words[at + 1..].iter().any(|w| {
         w.chars().count() >= 6
@@ -773,6 +775,9 @@ mod tests {
             "tajný klíč 1234",
             "soukromý klíč je abcdef",
             "private key is abcdef",
+            "bezpečnostní klíč sítě je kocourek",
+            "šifrovací klíč je abcdef",
+            "security key is abcdef",
             "klíč k wifi je Pes123",
             "klíč, Pes123abc je to",
         ] {

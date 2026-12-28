@@ -16,7 +16,8 @@ use crate::{
 
 const LONGEST: Duration = Duration::from_secs(15);
 /// Spuštění bez hlasu je úmysl, ne chyba.
-pub const QUIET: &str = "spuštěná jsem bez hlasu";
+pub const QUIET: crate::reply::Text =
+    crate::reply::Text("spuštěná jsem bez hlasu", "I was started without a voice");
 
 /// Čtyřgigabajtový model se z pomalejšího disku čte i půl minuty.
 const LOADING: Duration = Duration::from_secs(60);
@@ -94,14 +95,22 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
         let checked = crate::reply::spawn_blocking(move || hex.check());
         Some(match timeout(LONGEST, checked).await {
             Ok(Ok(done)) => done.map_err(|e| format!("{e:#}")),
-            _ => Err("Hex neodpovídá".into()),
+            _ => Err(
+                crate::reply::Text("Hex neodpovídá", "Hex is not responding")
+                    .now()
+                    .into(),
+            ),
         })
     };
     let posted = async {
         let login = tools.proton.login()?;
         Some(match timeout(LONGEST, mail::unread(&login, 1)).await {
             Ok(done) => done.map(drop).map_err(|e| format!("{e:#}")),
-            Err(_) => Err("Bridge neodpovídá".into()),
+            Err(_) => Err(
+                crate::reply::Text("Bridge neodpovídá", "Bridge is not responding")
+                    .now()
+                    .into(),
+            ),
         })
     };
     let coded = async {
@@ -118,41 +127,75 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
     };
     let (written, posted, coded, model) = tokio::join!(written, posted, coded, model(&s, &router));
     let mut all = vec![microphone(&s, &ear.microphone(), ear.silent_for())];
-    all.extend(written.map(|done| match done {
-        Ok(()) => good("Přepis řeči", "Hex běží a má model"),
-        Err(e) => bad("Přepis řeči", e, "Spusťte Hex, bez něj vám nerozumím."),
+    all.extend(written.map(|done| {
+        match done {
+            Ok(()) => good(
+                crate::reply::Text("Přepis řeči", "Speech transcription").now(),
+                crate::reply::Text("Hex běží a má model", "Hex is running and has a model").now(),
+            ),
+            Err(e) => bad(
+                crate::reply::Text("Přepis řeči", "Speech transcription").now(),
+                e,
+                crate::reply::Text(
+                    "Spusťte Hex, bez něj vám nerozumím.",
+                    "Start Hex, I do not understand you without it.",
+                )
+                .now(),
+            ),
+        }
     }));
     all.push(match voice {
-        _ if !s.hlas => off("Můj hlas", "vypnutý v nastavení"),
-        None => good("Můj hlas", "mluví"),
-        Some(e) if e == QUIET => off("Můj hlas", QUIET),
+        _ if !s.hlas => off(
+            crate::reply::Text("Můj hlas", "My voice").now(),
+            crate::reply::Text("vypnutý v nastavení", "turned off in settings").now(),
+        ),
+        None => good(
+            crate::reply::Text("Můj hlas", "My voice").now(),
+            crate::reply::Text("mluví", "speaking").now(),
+        ),
+        Some(e) if e == QUIET.0 || e == QUIET.1 => off(
+            crate::reply::Text("Můj hlas", "My voice").now(),
+            QUIET.now(),
+        ),
         Some(e) => bad(
-            "Můj hlas",
+            crate::reply::Text("Můj hlas", "My voice").now(),
             e,
-            "Zkuste v nastavení vybrat hlas znovu nebo mě restartujte.",
+            crate::reply::Text(
+                "Zkuste v nastavení vybrat hlas znovu nebo mě restartujte.",
+                "Try choosing the voice again in settings, or restart me.",
+            )
+            .now(),
         ),
     });
     all.push(model);
     all.push(files(&s));
     all.push(match claude {
-        Some(Ok(())) => good("Claude", "připojený"),
+        Some(Ok(())) => good("Claude", crate::reply::Text("připojený", "connected").now()),
         Some(Err(e)) => bad(
             "Claude",
             e,
-            "Místní povely fungují dál. Zkontrolujte internet a přihlášení.",
+            crate::reply::Text(
+                "Místní povely fungují dál. Zkontrolujte internet a přihlášení.",
+                "Local commands still work. Check the internet and the sign-in.",
+            )
+            .now(),
         ),
         None => bad(
             "Claude",
-            "nejsem k němu přihlášená",
-            "Místní povely fungují i bez něj, přihlášení popisuje návod k instalaci.",
+            crate::reply::Text("nejsem k němu přihlášená", "I am not signed in to it").now(),
+            crate::reply::Text(
+                "Místní povely fungují i bez něj, přihlášení popisuje návod k instalaci.",
+                "Local commands work without it, the installation guide describes signing in.",
+            )
+            .now(),
         ),
     });
     all.extend(coded.map(|done| match done {
-        Ok(()) => good("Claude Code", "přihlášený k předplatnému"),
+        Ok(()) => good("Claude Code", crate::reply::Text("přihlášený k předplatnému", "signed in to the subscription").now()),
         Err(e) => bad(
             "Claude Code",
             e,
-            "V terminálu spusťte claude auth login. Do té doby jde programování přes placené API.",
+            crate::reply::Text("V terminálu spusťte claude auth login. Do té doby jde programování přes placené API.", "Run claude auth login in a terminal. Until then programming goes through the paid API.").now(),
         ),
     }));
     all.push(phone(&s, &phones));
@@ -161,21 +204,38 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
         &tools.proton.status().calendar,
     ));
     all.push(match posted {
-        None => off("Pošta z Protonu", "nepřipojená"),
-        Some(Ok(())) => good("Pošta z Protonu", "připojená"),
+        None => off(
+            crate::reply::Text("Pošta z Protonu", "Proton Mail").now(),
+            crate::reply::Text("nepřipojená", "not connected").now(),
+        ),
+        Some(Ok(())) => good(
+            crate::reply::Text("Pošta z Protonu", "Proton Mail").now(),
+            crate::reply::Text("připojená", "connected").now(),
+        ),
         Some(Err(e)) => bad(
-            "Pošta z Protonu",
+            crate::reply::Text("Pošta z Protonu", "Proton Mail").now(),
             e,
-            "Spusťte Proton Mail Bridge, případně poštu v Přehledu připojte znovu.",
+            crate::reply::Text(
+                "Spusťte Proton Mail Bridge, případně poštu v Přehledu připojte znovu.",
+                "Start Proton Mail Bridge, or connect the mail again in Overview.",
+            )
+            .now(),
         ),
     });
     all.push(match tools.backup.status() {
-        _ if s.zaloh == 0 => off("Záloha", "vypnutá v nastavení"),
-        Ok(text) => good("Záloha", text),
+        _ if s.zaloh == 0 => off(
+            crate::reply::Text("Záloha", "Backup").now(),
+            crate::reply::Text("vypnutá v nastavení", "turned off in settings").now(),
+        ),
+        Ok(text) => good(crate::reply::Text("Záloha", "Backup").now(), text),
         Err(e) => bad(
-            "Záloha",
+            crate::reply::Text("Záloha", "Backup").now(),
             e,
-            "Zkontrolujte v nastavení složku na zálohy a řekněte: zálohuj paměť.",
+            crate::reply::Text(
+                "Zkontrolujte v nastavení složku na zálohy a řekněte: zálohuj paměť.",
+                "Check the backup folder in settings and say: zálohuj paměť.",
+            )
+            .now(),
         ),
     });
     #[cfg(windows)]
@@ -188,28 +248,55 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
 }
 
 fn microphone(s: &Settings, state: &Microphone, silent: Duration) -> Finding {
-    let about = "Mikrofon";
+    let about = crate::reply::Text("Mikrofon", "Microphone").now();
     match state {
-        _ if !s.poslouchat_osloveni => off(about, "poslouchám jen s drženou klávesou"),
-        Microphone::Works if silent < MUTE => good(about, "slyším"),
+        _ if !s.poslouchat_osloveni => off(
+            about,
+            crate::reply::Text(
+                "poslouchám jen s drženou klávesou",
+                "I listen only while the key is held",
+            )
+            .now(),
+        ),
+        Microphone::Works if silent < MUTE => {
+            good(about, crate::reply::Text("slyším", "I can hear").now())
+        }
         Microphone::Works => bad(
             about,
-            "je připojený, ale nejde z něj žádný zvuk",
-            "Nejspíš je ztlumený, zkontrolujte tlačítko na něm a nastavení zvuku ve Windows.",
+            crate::reply::Text(
+                "je připojený, ale nejde z něj žádný zvuk",
+                "it is connected, but no sound comes from it",
+            )
+            .now(),
+            crate::reply::Text(
+                "Nejspíš je ztlumený, zkontrolujte tlačítko na něm a nastavení zvuku ve Windows.",
+                "It is probably muted, check its button and the sound settings in Windows.",
+            )
+            .now(),
         ),
         Microphone::Broken(e) => bad(
             about,
             e.clone(),
-            "Připojte ho nebo ho ve Windows nastavte jako výchozí a povolte k němu přístup.",
+            crate::reply::Text(
+                "Připojte ho nebo ho ve Windows nastavte jako výchozí a povolte k němu přístup.",
+                "Connect it, or set it as the default in Windows and allow access to it.",
+            )
+            .now(),
         ),
-        Microphone::Off => off(about, "zatím neposlouchám"),
+        Microphone::Off => off(
+            about,
+            crate::reply::Text("zatím neposlouchám", "I am not listening yet").now(),
+        ),
     }
 }
 
 async fn model(s: &Settings, router: &Router) -> Finding {
-    let about = "Místní model";
+    let about = crate::reply::Text("Místní model", "Local model").now();
     if !router.is_enabled() {
-        return off(about, "vypnutý v nastavení");
+        return off(
+            about,
+            crate::reply::Text("vypnutý v nastavení", "turned off in settings").now(),
+        );
     }
     let start = Instant::now();
     router.wake();
@@ -218,104 +305,156 @@ async fn model(s: &Settings, router: &Router) -> Finding {
     }
     match router.phase() {
         Phase::Ready if router.is_small() && !s.mistni_model_maly.is_empty() => {
-            good(about, "běží menší, na větší teď není na kartě dost místa")
+            good(about, crate::reply::Text("běží menší, na větší teď není na kartě dost místa", "a smaller one is running, there is not enough room on the card for the larger one now").now())
         }
-        Phase::Ready => good(about, "běží"),
+        Phase::Ready => good(about, crate::reply::Text("běží", "running").now()),
         // Ve hře nebo když kartu potřebuje jiný program, se schválně nenačítá.
-        Phase::Off => off(about, "teď není v paměti karty"),
+        Phase::Off => off(about, crate::reply::Text("teď není v paměti karty", "it is not in the card memory now").now()),
         Phase::Loading | Phase::Failed => bad(
             about,
-            "nejde načíst",
-            "Zavřete programy, které zabírají grafickou kartu, a zkuste to za minutu znovu.",
+            crate::reply::Text("nejde načíst", "it cannot be loaded").now(),
+            crate::reply::Text("Zavřete programy, které zabírají grafickou kartu, a zkuste to za minutu znovu.", "Close the programs that take up the graphics card and try again in a minute.").now(),
         ),
     }
 }
 
 /// Soubory modelů mohl někdo přesunout, pozná se to jinak až při použití.
 fn files(s: &Settings) -> Finding {
-    let about = "Soubory modelů";
+    let about = crate::reply::Text("Soubory modelů", "Model files").now();
     let missing: Vec<&str> = [
-        ("běžný model", &s.mistni_model_soubor),
-        ("program pro modely", &s.mistni_model_server),
-        ("popis obrázků", &s.mistni_model_obraz),
-        ("menší model", &s.mistni_model_maly),
-        ("vývoj", &s.mistni_model_vyvoj),
-        ("čtení skenů", &s.cteni_model),
-        ("čtení skenů", &s.cteni_obraz),
-        ("klikání", &s.klikani_model),
-        ("klikání", &s.klikani_obraz),
-        ("překlady", &s.preklad_model),
-        ("hledání podle významu", &s.hledani_model),
-        ("kreslení", &s.obrazky_program),
-        ("kreslení", &s.obrazky_slozka),
-        ("úpravy obrázků", &s.obrazky_upravy),
+        (
+            crate::reply::Text("běžný model", "the regular model").now(),
+            &s.mistni_model_soubor,
+        ),
+        (
+            crate::reply::Text("program pro modely", "the model server").now(),
+            &s.mistni_model_server,
+        ),
+        (
+            crate::reply::Text("popis obrázků", "picture description").now(),
+            &s.mistni_model_obraz,
+        ),
+        (
+            crate::reply::Text("menší model", "the smaller model").now(),
+            &s.mistni_model_maly,
+        ),
+        (
+            crate::reply::Text("vývoj", "development").now(),
+            &s.mistni_model_vyvoj,
+        ),
+        (
+            crate::reply::Text("čtení skenů", "reading scans").now(),
+            &s.cteni_model,
+        ),
+        (
+            crate::reply::Text("čtení skenů", "reading scans").now(),
+            &s.cteni_obraz,
+        ),
+        (
+            crate::reply::Text("klikání", "clicking").now(),
+            &s.klikani_model,
+        ),
+        (
+            crate::reply::Text("klikání", "clicking").now(),
+            &s.klikani_obraz,
+        ),
+        (
+            crate::reply::Text("překlady", "translations").now(),
+            &s.preklad_model,
+        ),
+        (
+            crate::reply::Text("hledání podle významu", "search by meaning").now(),
+            &s.hledani_model,
+        ),
+        (
+            crate::reply::Text("kreslení", "drawing").now(),
+            &s.obrazky_program,
+        ),
+        (
+            crate::reply::Text("kreslení", "drawing").now(),
+            &s.obrazky_slozka,
+        ),
+        (
+            crate::reply::Text("úpravy obrázků", "picture editing").now(),
+            &s.obrazky_upravy,
+        ),
     ]
     .into_iter()
     .filter(|(_, path)| !path.is_empty() && !Path::new(path).exists())
     .map(|(name, _)| name)
     .collect();
     if missing.is_empty() {
-        return good(about, "všechny na svém místě");
+        return good(
+            about,
+            crate::reply::Text("všechny na svém místě", "all in place").now(),
+        );
     }
     let mut names = missing;
     names.dedup();
     bad(
         about,
-        format!("chybí {}", names.join(", ")),
-        "Připojte disk, na kterém jsou, nebo v nastavení opravte cestu.",
+        crate::say!("chybí {}", "missing: {}", names.join(", ")),
+        crate::reply::Text(
+            "Připojte disk, na kterém jsou, nebo v nastavení opravte cestu.",
+            "Connect the drive they are on, or fix the path in settings.",
+        )
+        .now(),
     )
 }
 
 fn phone(s: &Settings, phones: &Phones) -> Finding {
-    let about = "Telefon";
+    let about = crate::reply::Text("Telefon", "Phone").now();
     if !s.telefon {
-        return off(about, "spojení je vypnuté");
+        return off(
+            about,
+            crate::reply::Text("spojení je vypnuté", "the connection is off").now(),
+        );
     }
     if let Some(e) = phones.problem() {
         return bad(
             about,
             e,
-            "Port nejspíš drží jiný program, v nastavení telefonu zvolte jiný.",
+            crate::reply::Text("Port nejspíš drží jiný program, v nastavení telefonu zvolte jiný.", "Another program is probably holding the port, choose another one in the phone settings.").now(),
         );
     }
     let away = s.telefon_mimo_domov && crate::vpn::find().is_none();
     match phones.list().len() {
-        0 => off(about, "žádný není spárovaný"),
+        0 => off(about, crate::reply::Text("žádný není spárovaný", "none is paired").now()),
         _ if away => bad(
             about,
-            "doma funguje, ale mimo domov se nepřipojí, VPN na počítači neběží",
-            "Zapněte ji, nebo v Přehledu vypněte „I mimo domov“.",
+            crate::reply::Text("doma funguje, ale mimo domov se nepřipojí, VPN na počítači neběží", "it works at home, but will not connect away from home, the VPN is not running on the computer").now(),
+            crate::reply::Text("Zapněte ji, nebo v Přehledu vypněte „I mimo domov“.", "Turn it on, or turn off “I mimo domov” in Overview.").now(),
         ),
         _ if let crate::tunnel::State::Failed(e) = phones.tunnel() => bad(
             about,
-            format!("doma funguje, ale z internetu ne: {e}"),
-            "Zkontrolujte na počítači Tailscale, nebo v Přehledu vypněte „Z internetu bez VPN“.",
+            crate::say!("doma funguje, ale z internetu ne: {e}", "it works at home, but not from the internet: {e}"),
+            crate::reply::Text("Zkontrolujte na počítači Tailscale, nebo v Přehledu vypněte „Z internetu bez VPN“.", "Check Tailscale on the computer, or turn off “Z internetu bez VPN” in Overview.").now(),
         ),
         _ if let crate::tunnel::State::Allow(_) = phones.tunnel() => bad(
             about,
-            "doma funguje, z internetu ještě ne, Funnel není povolený",
-            "V Přehledu u telefonu klikněte na „Povolit Funnel“.",
+            crate::reply::Text("doma funguje, z internetu ještě ne, Funnel není povolený", "it works at home, not from the internet yet, Funnel is not allowed").now(),
+            crate::reply::Text("V Přehledu u telefonu klikněte na „Povolit Funnel“.", "In Overview, next to the phone, click “Povolit Funnel”.").now(),
         ),
         n => good(
             about,
-            format!("spojení je zapnuté, spárovaných telefonů: {n}"),
+            crate::say!("spojení je zapnuté, spárovaných telefonů: {n}", "the connection is on, paired phones: {n}"),
         ),
     }
 }
 
 fn calendar(is_set: bool, status: &str) -> Finding {
-    let about = "Kalendář z Protonu";
+    let about = crate::reply::Text("Kalendář z Protonu", "Proton Calendar").now();
     match status.strip_prefix("Nejde to: ") {
-        _ if !is_set => off(about, "nepřipojený"),
+        _ if !is_set => off(about, crate::reply::Text("nepřipojený", "not connected").now()),
         Some(e) => bad(
             about,
             e,
-            "Události ze zálohy zůstávají. Jestli jste odkaz v Protonu zrušili, vložte v Přehledu nový.",
+            crate::reply::Text("Události ze zálohy zůstávají. Jestli jste odkaz v Protonu zrušili, vložte v Přehledu nový.", "Events from the backup remain. If you cancelled the link in Proton, paste a new one in Overview.").now(),
         ),
         None => good(
             about,
             if status.is_empty() {
-                "připojený"
+                crate::reply::Text("připojený", "connected").now()
             } else {
                 status
             },
@@ -327,15 +466,28 @@ fn calendar(is_set: bool, status: &str) -> Finding {
 fn disks(all: impl Iterator<Item = (char, u64, u64)>) -> Finding {
     let low: Vec<String> = all
         .filter(|(_, free, total)| *free < 10 * GB && free * 20 < *total)
-        .map(|(letter, free, _)| format!("na disku {letter} zbývá {} GB", free / GB))
+        .map(|(letter, free, _)| {
+            crate::say!(
+                "na disku {letter} zbývá {} GB",
+                "{} GB left on drive {letter}",
+                free / GB
+            )
+        })
         .collect();
     if low.is_empty() {
-        return good("Místo na discích", "stačí");
+        return good(
+            crate::reply::Text("Místo na discích", "Disk space").now(),
+            crate::reply::Text("stačí", "enough").now(),
+        );
     }
     bad(
-        "Místo na discích",
+        crate::reply::Text("Místo na discích", "Disk space").now(),
         low.join(", "),
-        "Uvolněte místo, jinak se nemusí uložit záloha ani obrázky.",
+        crate::reply::Text(
+            "Uvolněte místo, jinak se nemusí uložit záloha ani obrázky.",
+            "Free up some space, otherwise the backup and pictures may not be saved.",
+        )
+        .now(),
     )
 }
 
@@ -367,17 +519,30 @@ pub fn spoken(all: &[Finding]) -> String {
         })
         .collect();
     let count = match wrong.len() {
-        0 => return "Prošla jsem všechno a funguju, jak mám.".into(),
-        1 => "Jedna věc nefunguje.".to_string(),
-        n @ 2..=4 => format!("{n} věci nefungují."),
-        n => format!("{n} věcí nefunguje."),
+        0 => {
+            return crate::reply::Text(
+                "Prošla jsem všechno a funguju, jak mám.",
+                "I checked everything and I work as I should.",
+            )
+            .now()
+            .into();
+        }
+        1 => crate::reply::Text("Jedna věc nefunguje.", "One thing is not working.")
+            .now()
+            .to_string(),
+        n @ 2..=4 => crate::say!("{n} věci nefungují.", "{n} things are not working."),
+        n => crate::say!("{n} věcí nefunguje.", "{n} things are not working."),
     };
     let mut said = count;
     for (f, advice) in wrong.iter().take(MOST) {
         said += &format!(" {}: {}. {advice}", f.about, f.text.trim_end_matches('.'));
     }
     if wrong.len() > MOST {
-        said += " Zbytek najdete v okně.";
+        said += crate::reply::Text(
+            " Zbytek najdete v okně.",
+            " You will find the rest in the window.",
+        )
+        .now();
     }
     said
 }

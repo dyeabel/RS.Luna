@@ -158,7 +158,7 @@ impl Assistant {
                 self.waiting = Some(answer);
                 self.speak(&say!(
                     "Na tohle potřebuji slovo souhlasím.",
-                    "For this one, please say I agree."
+                    "For this I need the words “I agree”."
                 ));
                 self.hud.set(
                     State::Confirm,

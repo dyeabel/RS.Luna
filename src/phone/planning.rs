@@ -106,7 +106,10 @@ pub fn change(tools: &Tools, change: Change, now: Now) -> Result<String> {
         Change::Hotovo { id, den } => {
             let all = tools.tasks.filtered(&Filter::default(), now);
             let same = all.iter().any(|t| t.od == id && t.termin == den);
-            ensure!(same, "úkol se mezitím změnil");
+            ensure!(
+                same,
+                crate::say!("úkol se mezitím změnil", "the task changed in the meantime")
+            );
             tools.tasks.finish(id, now)
         }
         Change::Navyk(id) => {
@@ -118,13 +121,16 @@ pub fn change(tools: &Tools, change: Change, now: Now) -> Result<String> {
         Change::Pridej(text) => {
             ensure!(
                 text.chars().count() <= LONGEST_TEXT,
-                "úkol je příliš dlouhý"
+                crate::say!("úkol je příliš dlouhý", "the task is too long")
             );
             tools.tasks.add(text.trim())
         }
         Change::Mer(what) if what.trim().is_empty() => {
             if tools.tracking.running().is_none() {
-                bail!("teď se nic neměří");
+                bail!(crate::say!(
+                    "teď se nic neměří",
+                    "nothing is being timed now"
+                ));
             }
             tools.tracking.ask(&Ask::Stop, now)
         }
@@ -161,7 +167,7 @@ async fn answer(server: Server, asked: Option<Change>) -> Response {
         Ok(Err(e)) => refuse(StatusCode::CONFLICT, &format!("{e:#}")),
         Err(_) => refuse(
             StatusCode::INTERNAL_SERVER_ERROR,
-            "plán se nepodařilo přečíst",
+            crate::reply::Text("plán se nepodařilo přečíst", "the plan could not be read").now(),
         ),
     }
 }

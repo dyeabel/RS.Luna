@@ -5,7 +5,10 @@ use anyhow::{Result, bail};
 use super::{Chart, Kind, Series};
 use crate::matcher::normalize;
 
-const NO_NUMBERS: &str = "V tabulce nejsou žádná čísla.";
+const NO_NUMBERS: crate::reply::Text = crate::reply::Text(
+    "V tabulce nejsou žádná čísla.",
+    "There are no numbers in the table.",
+);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Cell {
@@ -34,6 +37,7 @@ impl Cell {
     }
 }
 
+// jen česky: jednotky v datech uživatele
 const UNITS: [&str; 8] = ["Kč", "KČ", "kč", "CZK", "EUR", "USD", "€", "$"];
 
 /// „1 234,50 Kč“, „1.234,50“, „12 %“, „−5“ i „(5)“.
@@ -176,7 +180,7 @@ pub fn said_values(text: &str) -> Vec<(String, f64)> {
             }
             // Jednotka za číslem a spojka do názvu nepatří.
             None if name.is_empty()
-                && ["a", "kč", "korun", "koruny", "procent", "%"]
+                && ["a", "kč", "korun", "koruny", "procent", "%"] // jen česky: slova v datech uživatele
                     .contains(&word.to_lowercase().as_str()) =>
             {
                 after_value &= !comma;
@@ -305,7 +309,7 @@ impl Table {
             }
         }
         if series.iter().all(|s| s.values.iter().all(Option::is_none)) {
-            bail!(NO_NUMBERS);
+            bail!(NO_NUMBERS.now());
         }
         Ok(Chart {
             kind: pick.kind,
@@ -324,7 +328,7 @@ fn split(line: &str, mark: char) -> Vec<String> {
     let mut quoted = false;
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
-        let cell = cells.last_mut().expect("aspoň jedna buňka tu je");
+        let cell = cells.last_mut().expect("aspoň jedna buňka tu je"); // jen česky: nemůže nastat
         match c {
             '"' if quoted && chars.peek() == Some(&'"') => {
                 chars.next();

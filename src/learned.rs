@@ -397,35 +397,55 @@ impl Learned {
         let list = |all: Vec<String>, what: &str| {
             (!all.is_empty()).then(|| {
                 let shown = all[..all.len().min(3)].join(", ");
-                format!("{what}: {}, třeba {shown}.", all.len())
+                crate::say!(
+                    "{what}: {}, třeba {shown}.",
+                    "{what}: {}, for example {shown}.",
+                    all.len()
+                )
             })
         };
         let nicknames: Vec<_> = {
             let list = self.nicknames.lock().unwrap();
             list.iter()
-                .map(|(n, app)| format!("„{n}“ je {app}"))
+                .map(|(n, app)| crate::say!("„{n}“ je {app}", "“{n}” is {app}"))
                 .collect()
         };
         let slips: Vec<_> = {
             let list = self.slips.lock().unwrap();
             let newest = list.iter().rev();
             newest
-                .map(|(heard, meant)| format!("„{heard}“ je {meant}"))
+                .map(|(heard, meant)| crate::say!("„{heard}“ je {meant}", "“{heard}” is {meant}"))
                 .collect()
         };
         let name_slips: Vec<_> = {
             let list = self.name_slips.lock().unwrap();
             let newest = list.iter().rev();
             newest
-                .map(|s| format!("„{}“ je {}", s.slyseno, s.jmeno))
+                .map(|s| crate::say!("„{}“ je {}", "“{}” is {}", s.slyseno, s.jmeno))
                 .collect()
         };
         [
-            list(slips, "Opravené přeslechy"),
-            list(name_slips, "Přeslechnutá jména"),
-            list(named(true), "Povely od vás"),
-            list(named(false), "Věty odkoukané od Clauda"),
-            list(nicknames, "Přezdívky aplikací"),
+            list(
+                slips,
+                crate::reply::Text("Opravené přeslechy", "Corrected mishearings").now(),
+            ),
+            list(
+                name_slips,
+                crate::reply::Text("Přeslechnutá jména", "Misheard names").now(),
+            ),
+            list(
+                named(true),
+                crate::reply::Text("Povely od vás", "Commands from you").now(),
+            ),
+            list(
+                named(false),
+                crate::reply::Text("Věty odkoukané od Clauda", "Sentences learned from Claude")
+                    .now(),
+            ),
+            list(
+                nicknames,
+                crate::reply::Text("Přezdívky aplikací", "App nicknames").now(),
+            ),
         ]
         .into_iter()
         .flatten()

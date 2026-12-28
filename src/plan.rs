@@ -81,7 +81,10 @@ impl Plan {
     pub fn new(asked: &str, steps: Vec<(String, String)>) -> Result<Plan> {
         ensure!(
             (1..=MOST_STEPS).contains(&steps.len()),
-            "úkol musí mít 1 až {MOST_STEPS} kroků"
+            crate::say!(
+                "úkol musí mít 1 až {MOST_STEPS} kroků",
+                "a task must have 1 to {MOST_STEPS} steps"
+            )
         );
         let step = |(what, tool)| Step {
             what,
@@ -103,11 +106,15 @@ impl Plan {
         let form = match count {
             1 => "krok",
             2..=4 => "kroky",
-            _ => "kroků",
+            _ => "kroků", // jen česky: český tvar
         };
+        let steps = crate::reply::count(count, "step", "steps");
         let first = self.steps.first().map_or("", |s| trimmed(&s.what));
         let left = self.left_out.map_or(String::new(), |l| format!("{l} "));
-        format!("Mám to na {count} {form}. První: {first}. {left}Mám začít?")
+        crate::say!(
+            "Mám to na {count} {form}. První: {first}. {left}Mám začít?",
+            "I have {steps} for this. First: {first}. {left}Should I start?"
+        )
     }
 
     /// Co se povedlo a co ne. `why` říká, proč úkol skončil dřív.
@@ -123,19 +130,34 @@ impl Plan {
             .steps
             .iter()
             .filter_map(|s| match &s.state {
-                State::Failed(why) => {
-                    Some(format!("{}, protože {}", trimmed(&s.what), trimmed(why)))
-                }
+                State::Failed(why) => Some(crate::say!(
+                    "{}, protože {}",
+                    "{}, because {}",
+                    trimmed(&s.what),
+                    trimmed(why)
+                )),
                 _ => None,
             })
             .collect();
         [
-            why.map(|why| format!("Končím, {}.", trimmed(why))),
-            part("Hotovo", list(&[State::Done])),
+            why.map(|why| crate::say!("Končím, {}.", "I am stopping, {}.", trimmed(why))),
+            part(
+                crate::reply::Text("Hotovo", "Done").now(),
+                list(&[State::Done]),
+            ),
             // Přerušený krok mohl něco udělat.
-            part("Neověřeno", list(&[State::Running, State::Unverified])),
-            part("Nepovedlo se", failed.iter().map(String::as_str).collect()),
-            part("Neudělala jsem", list(&[State::Waiting])),
+            part(
+                crate::reply::Text("Neověřeno", "Not verified").now(),
+                list(&[State::Running, State::Unverified]),
+            ),
+            part(
+                crate::reply::Text("Nepovedlo se", "Failed").now(),
+                failed.iter().map(String::as_str).collect(),
+            ),
+            part(
+                crate::reply::Text("Neudělala jsem", "Not done").now(),
+                list(&[State::Waiting]),
+            ),
             self.left_out.map(String::from),
         ]
         .into_iter()
@@ -202,7 +224,12 @@ impl Plan {
             stays
         });
         Some(if self.steps.is_empty() {
-            "Pak už nezbyl žádný krok, nechám to být.".into()
+            crate::reply::Text(
+                "Pak už nezbyl žádný krok, nechám to být.",
+                "No step was left after that, I will leave it.",
+            )
+            .now()
+            .into()
         } else {
             self.offer()
         })
@@ -325,11 +352,20 @@ impl Budget {
             .since
             .map_or(Duration::ZERO, |s| now.saturating_duration_since(s));
         if self.asks >= MOST_ASKS {
-            Some("došly mi dotazy na Clauda")
+            Some(
+                crate::reply::Text(
+                    "došly mi dotazy na Clauda",
+                    "I have run out of questions for Claude",
+                )
+                .now(),
+            )
         } else if self.worked + running >= WORK {
-            Some("trvá to přes 15 minut")
+            Some(crate::reply::Text("trvá to přes 15 minut", "it has taken over 15 minutes").now())
         } else if self.dollars >= MOST_DOLLARS {
-            Some("úkol už stál dolar")
+            Some(
+                crate::reply::Text("úkol už stál dolar", "the task has already cost a dollar")
+                    .now(),
+            )
         } else {
             None
         }

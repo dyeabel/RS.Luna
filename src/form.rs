@@ -17,15 +17,23 @@ use crate::{
     terminal, when,
 };
 
-pub const SECRET: &str = "Hesla, čísla karet a klíče do formuláře nepatří. Zadejte je v mém \
-                          nastavení nebo přímo v té aplikaci.";
+pub const SECRET: crate::reply::Text = crate::reply::Text(
+    "Hesla, čísla karet a klíče do formuláře nepatří. Zadejte je v mém \
+                          nastavení nebo přímo v té aplikaci.",
+    "Passwords, card numbers and keys do not belong in a form. Enter them in my settings.",
+);
 const PROMPT: &str = include_str!("../model/formular.txt");
 const MOST_FIELDS: usize = 6;
 /// Po této době formulář neplatí.
 const LASTS: Duration = Duration::from_secs(600);
-const BAD_TIME: &str = "Tomu času nerozumím.";
-const BAD_NUMBER: &str = "Tomu číslu nerozumím.";
-const BAD_CHOICE: &str = "Takovou možnost tu nemám.";
+const BAD_TIME: crate::reply::Text =
+    crate::reply::Text("Tomu času nerozumím.", "I do not understand that time.");
+const BAD_NUMBER: crate::reply::Text =
+    crate::reply::Text("Tomu číslu nerozumím.", "I do not understand that number.");
+const BAD_CHOICE: crate::reply::Text = crate::reply::Text(
+    "Takovou možnost tu nemám.",
+    "I do not have that option here.",
+);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
@@ -252,8 +260,11 @@ fn moment(raw: &str, now: Now, past: bool) -> Result<(Value, Vec<String>)> {
     }
     let slot = match timing {
         Timing::At(slot) if slot.repeat.is_none() => slot,
-        Timing::Past => bail!("Ten čas už minul."),
-        _ => bail!(BAD_TIME),
+        Timing::Past => bail!(crate::say!(
+            "Ten čas už minul.",
+            "That time has already passed."
+        )),
+        _ => bail!(BAD_TIME.now()),
     };
     let at = slot.start();
     let timed = slot.clock.is_some();
@@ -261,7 +272,10 @@ fn moment(raw: &str, now: Now, past: bool) -> Result<(Value, Vec<String>)> {
         true => at <= now.stamp(),
         false => slot.day < now.stamp().div_euclid(DAY),
     };
-    ensure!(past || !gone, "Ten čas už minul.");
+    ensure!(
+        past || !gone,
+        crate::say!("Ten čas už minul.", "That time has already passed.")
+    );
     let length = slot.length;
     Ok((Value::When { at, timed, length }, rest))
 }
@@ -307,19 +321,22 @@ fn choice(options: &[String], raw: &str) -> Option<usize> {
 fn read(kind: &Kind, raw: &str, now: Now, past: bool) -> Result<Value> {
     Ok(match kind {
         Kind::Text => Value::Text(raw.into()),
-        Kind::Number => Value::Number(number(raw).ok_or_else(|| anyhow!(BAD_NUMBER))?),
+        Kind::Number => Value::Number(number(raw).ok_or_else(|| anyhow!(BAD_NUMBER.now()))?),
         Kind::When => {
             let (value, rest) = moment(raw, now, past)?;
-            ensure!(rest.is_empty(), BAD_TIME);
+            ensure!(rest.is_empty(), BAD_TIME.now());
             value
         }
         Kind::Choice(options) => {
-            Value::Choice(choice(options, raw).ok_or_else(|| anyhow!(BAD_CHOICE))?)
+            Value::Choice(choice(options, raw).ok_or_else(|| anyhow!(BAD_CHOICE.now()))?)
         }
         Kind::YesNo => match plain(raw).as_str() {
             "ano" | "jo" | "jasne" => Value::Yes(true),
             "ne" => Value::Yes(false),
-            _ => bail!("Odpovězte prosím ano, nebo ne."),
+            _ => bail!(crate::say!(
+                "Odpovězte prosím ano, nebo ne.",
+                "Please answer yes or no."
+            )),
         },
     })
 }
@@ -368,10 +385,13 @@ impl Form {
         static LAST: AtomicU64 = AtomicU64::new(0);
         ensure!(
             (1..=MOST_FIELDS).contains(&fields.len()),
-            "Formulář má mít jedno až šest polí."
+            crate::say!(
+                "Formulář má mít jedno až šest polí.",
+                "A form should have one to six fields."
+            )
         );
         for field in &fields {
-            ensure!(!field.is_secret(), SECRET);
+            ensure!(!field.is_secret(), SECRET.now());
         }
         Ok(Form {
             id: LAST.fetch_add(1, Ordering::Relaxed) + 1,
@@ -395,9 +415,14 @@ impl Form {
             .fields
             .iter_mut()
             .find(|f| f.key == key)
-            .ok_or_else(|| anyhow!("Takové pole tu není."))?;
+            .ok_or_else(|| {
+                anyhow!(crate::say!(
+                    "Takové pole tu není.",
+                    "There is no such field here."
+                ))
+            })?;
         let raw = raw.trim();
-        ensure!(!is_secret_value(raw), SECRET);
+        ensure!(!is_secret_value(raw), SECRET.now());
         field.value = match raw {
             "" => None,
             raw => Some(read(&field.kind, raw, now, self.past)?),
@@ -419,7 +444,7 @@ impl Form {
                 let day = date(&t);
                 // Bez „ráno“ by tři hodiny byly odpoledne.
                 let early = if (1..7).contains(&t.hour) {
-                    " ráno"
+                    " ráno" // jen česky: čte ji zpátky set
                 } else {
                     ""
                 };
@@ -481,7 +506,7 @@ impl Form {
             let asks_in_english = ["what", "when"].map(plain).contains(&first);
             next.is_some_and(|w| {
                 !["je", "jsou", "bude", "to", "is", "are"].contains(&w.as_str())
-                    && !(asks && ["víš", "si", "mám", "dělá"].map(plain).contains(&w))
+                    && !(asks && ["víš", "si", "mám", "dělá"].map(plain).contains(&w)) // jen česky: slova k rozpoznání
                     && !(asks_in_english && ["do", "does", "did"].contains(&w.as_str()))
             })
         })
@@ -658,6 +683,7 @@ impl Form {
     }
 
     /// Jako [`Self::hear`], a když pravidla nic nenajdou, zeptá se místního modelu.
+    // jen česky: zadání modelu
     pub async fn hear_with(&mut self, router: &Router, text: &str, now: Now) -> Heard {
         let heard = self.hear(text, now);
         if heard != Heard::Nothing || !router.is_enabled() {
@@ -905,7 +931,7 @@ mod tests {
         ] {
             assert!(is_secret_name(name), "{name}");
             let error = Form::new("x", vec![field(name, Kind::Text)]).unwrap_err();
-            assert_eq!(error.to_string(), SECRET, "{name}");
+            assert_eq!(error.to_string(), SECRET.0, "{name}");
             // Klíč pole prozradí totéž co název.
             let mut hidden = field("Údaj", Kind::Text);
             hidden.key = name.into();
@@ -932,7 +958,7 @@ mod tests {
                 assert_eq!(f.hear(&said, now()), Heard::Secret, "{said}");
             }
             let error = f.set("poznámka", value, now()).unwrap_err();
-            assert_eq!(error.to_string(), SECRET);
+            assert_eq!(error.to_string(), SECRET.0);
             assert_eq!(f.fields[0].value, None);
             let mut prefilled = field("Poznámka", Kind::Text);
             prefilled.value = Some(Value::Text(value.into()));

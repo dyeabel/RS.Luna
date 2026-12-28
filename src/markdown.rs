@@ -315,8 +315,18 @@ fn flat(text: &str, speak: bool) -> String {
         out.push(match block {
             Block::Odstavec { radek } | Block::Citace { radek } => join(radek, speak),
             Block::Nadpis { radek } | Block::Polozka { radek, .. } => closed(join(radek, speak)),
-            Block::Kod { .. } if speak => "Kód vidíte v rozhovoru.".into(),
-            Block::Tabulka { .. } if speak => "Tabulku vidíte v rozhovoru.".into(),
+            Block::Kod { .. } if speak => crate::reply::Text(
+                "Kód vidíte v rozhovoru.",
+                "You can see the code in the conversation.",
+            )
+            .now()
+            .into(),
+            Block::Tabulka { .. } if speak => crate::reply::Text(
+                "Tabulku vidíte v rozhovoru.",
+                "You can see the table in the conversation.",
+            )
+            .now()
+            .into(),
             Block::Kod { text } => text.split_whitespace().collect::<Vec<_>>().join(" "),
             Block::Tabulka { radky } => {
                 let rows = radky.iter().map(|row| {

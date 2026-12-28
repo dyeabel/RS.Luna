@@ -92,7 +92,11 @@ mod os {
         };
         // SAFETY: předává se jeden platný INPUT a jeho skutečná velikost.
         if unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) } != 1 {
-            bail!("Windows stisk odmítl: {}", std::io::Error::last_os_error());
+            bail!(crate::say!(
+                "Windows stisk odmítl: {}",
+                "Windows refused the key press: {}",
+                std::io::Error::last_os_error()
+            ));
         }
         Ok(())
     }
@@ -147,7 +151,10 @@ mod os {
             let scan = u32::from(key.scan) | if key.extended { 0xE000 } else { 0 };
             // SAFETY: funkce jen převádí číslo podle rozložení klávesnice.
             match unsafe { MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX) } {
-                0 => bail!("tuhle klávesu Windows nezná"),
+                0 => bail!(crate::say!(
+                    "tuhle klávesu Windows nezná",
+                    "Windows does not know this key"
+                )),
                 vk => Ok(Self(vk as i32)),
             }
         }
@@ -170,12 +177,18 @@ mod os {
         false
     }
     pub fn press(_: &[Key], _: Duration) -> Result<()> {
-        bail!("stisk kláves zatím umí jen Windows")
+        bail!(crate::say!(
+            "stisk kláves zatím umí jen Windows",
+            "key presses work only on Windows so far"
+        ))
     }
     pub struct PushToTalk;
     impl PushToTalk {
         pub fn new(_: Key) -> Result<Self> {
-            bail!("poslech zatím umí jen Windows")
+            bail!(crate::say!(
+                "poslech zatím umí jen Windows",
+                "listening works only on Windows so far"
+            ))
         }
         pub fn is_down(&self) -> bool {
             false

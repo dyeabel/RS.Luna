@@ -108,7 +108,10 @@ pub fn parse_key(name: &str) -> Result<Key> {
         "PAGEDOWN" => ext(0x51),
         "INSERT" => ext(0x52),
         "DELETE" => ext(0x53),
-        _ => bail!("neznámá klávesa „{name}“"),
+        _ => bail!(crate::say!(
+            "neznámá klávesa „{name}“",
+            "unknown key “{name}”"
+        )),
     })
 }
 
@@ -118,20 +121,26 @@ pub fn parse_chord(text: &str) -> Result<Vec<Key>> {
     let keys = text.split('+').map(parse_key).collect::<Result<Vec<_>>>()?;
     for (i, key) in keys.iter().enumerate() {
         if keys[..i].contains(key) {
-            bail!("klávesa se v „{text}“ opakuje");
+            bail!(crate::say!(
+                "klávesa se v „{text}“ opakuje",
+                "a key repeats in “{text}”"
+            ));
         }
         if i + 1 < keys.len() && !key.is_modifier() {
-            bail!("v „{text}“ musí být modifikátory před hlavní klávesou");
+            bail!(crate::say!(
+                "v „{text}“ musí být modifikátory před hlavní klávesou",
+                "in “{text}” the modifiers must come before the main key"
+            ));
         }
     }
     Ok(keys)
 }
 
-/// Jak se klávesa jmenuje česky.
+/// Jak se klávesa jmenuje.
 pub fn key_name(key: &str) -> &str {
     match key {
-        "RCtrl" => "Pravý Ctrl",
-        "RShift" => "Pravý Shift",
+        "RCtrl" => crate::reply::Text("Pravý Ctrl", "Right Ctrl").now(),
+        "RShift" => crate::reply::Text("Pravý Shift", "Right Shift").now(),
         "ScrollLock" => "Scroll Lock",
         other => other,
     }

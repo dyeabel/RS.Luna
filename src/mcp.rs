@@ -50,8 +50,14 @@ const RISKY_CZECH: &str =
 const RISKY_FIRST: &str = "post order share reply forward clear cancel mail email";
 const RISKY_FIRST_CZECH: &str = "sdilej odpovez";
 
-const ANONYMOUS: &str = "V anonymním režimu nic neukládám.";
-const ONLY_LOCAL: &str = "Umím jen programy na tomhle počítači, službu na internetu ne.";
+const ANONYMOUS: crate::reply::Text = crate::reply::Text(
+    "V anonymním režimu nic neukládám.",
+    "I save nothing in anonymous mode.",
+);
+const ONLY_LOCAL: crate::reply::Text = crate::reply::Text(
+    "Umím jen programy na tomhle počítači, službu na internetu ne.",
+    "I can only use programs on this computer, not a service on the internet.",
+);
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -80,10 +86,16 @@ impl Server {
         env: Vec<(String, String)>,
     ) -> Result<Self> {
         let (name, command) = (name.trim(), command.trim());
-        ensure!(!name.is_empty(), "Chybí název.");
+        ensure!(
+            !name.is_empty(),
+            crate::say!("Chybí název.", "The name is missing.")
+        );
         ensure!(
             !command.is_empty(),
-            "Chybí příkaz, kterým se program spouští."
+            crate::say!(
+                "Chybí příkaz, kterým se program spouští.",
+                "The command that starts the program is missing."
+            )
         );
         Ok(Self {
             nazev: name.into(),
@@ -107,7 +119,13 @@ impl Server {
                 c => part.get_or_insert_default().push(c),
             }
         }
-        ensure!(!quoted, "V příkazu chybí druhá uvozovka.");
+        ensure!(
+            !quoted,
+            crate::say!(
+                "V příkazu chybí druhá uvozovka.",
+                "The second quote is missing in the command."
+            )
+        );
         parts.extend(part);
         let mut parts = parts.into_iter();
         let command = parts.next().unwrap_or_default();
@@ -117,15 +135,19 @@ impl Server {
     /// Nastavení ve tvaru `mcpServers`, jak ho má Claude Desktop, i bez obalu.
     pub fn from_config(json: &str) -> Result<Vec<Self>> {
         // Chybu rozboru nepřidávat, mohla by ocitovat klíč.
-        let all: Value = serde_json::from_str(json)
-            .ok()
-            .context("Tohle není platné nastavení v JSON.")?;
+        let all: Value = serde_json::from_str(json).ok().context(crate::say!(
+            "Tohle není platné nastavení v JSON.",
+            "This is not a valid JSON setting."
+        ))?;
         let all = all.get("mcpServers").unwrap_or(&all);
         let all = all.as_object().filter(|all| !all.is_empty());
         let one = |(name, entry): (&String, &Value)| {
-            ensure!(entry.get("url").is_none(), ONLY_LOCAL);
+            ensure!(entry.get("url").is_none(), ONLY_LOCAL.now());
             let text = |value: &Value| {
-                let text = value.as_str().context("V nastavení má být text.")?;
+                let text = value.as_str().context(crate::say!(
+                    "V nastavení má být text.",
+                    "The setting should contain text."
+                ))?;
                 anyhow::Ok(text.to_string())
             };
             let args = entry["args"].as_array().into_iter().flatten();
@@ -138,10 +160,13 @@ impl Server {
                     .collect::<Result<_>>()?,
             )
         };
-        all.context("V nastavení není žádný program.")?
-            .iter()
-            .map(one)
-            .collect()
+        all.context(crate::say!(
+            "V nastavení není žádný program.",
+            "There is no program in the setting."
+        ))?
+        .iter()
+        .map(one)
+        .collect()
     }
 
     /// Jen jméno souboru, bez cesty a argumentů.
@@ -393,7 +418,10 @@ pub fn is_risky(name: &str) -> bool {
                 'ž' => 'z',
                 c => c,
             });
-            words.last_mut().expect("aspoň jedno slovo").extend(plain);
+            words
+                .last_mut()
+                .expect("aspoň jedno slovo") // jen česky: nemůže nastat
+                .extend(plain);
         }
     }
     words.retain(|word| !word.is_empty());
@@ -459,6 +487,7 @@ fn pairs(path: &str, value: &Value, all: &mut Vec<(String, String)>) {
 }
 
 /// Popis nástroje, jak ho dostane Claude.
+// jen česky: popis pro Claude
 pub fn purpose(server: &str, about: &str) -> String {
     let all = format!("Cizí nástroj z programu {server}: {about}");
     shorten(all, 1023, "…")
@@ -506,13 +535,21 @@ fn data(
 /// Všechny údaje, se kterými se nástroj spustí, k otázce.
 pub fn detail(input: &Value) -> Option<String> {
     let clean = |text: &str| text.chars().filter(|&c| c == '\n' || !hidden(c)).collect();
-    Some(data(input, clean, "\n", SHOWN_DATA, "… (zkráceno)")).filter(|all| !all.is_empty())
+    Some(data(
+        input,
+        clean,
+        "\n",
+        SHOWN_DATA,
+        crate::reply::Text("… (zkráceno)", "… (shortened)").now(),
+    ))
+    .filter(|all| !all.is_empty())
 }
 
 /// „Nástroj x z programu y.“ Do záznamu nic dalšího nejde.
 pub fn label(offer: &Offer) -> String {
-    format!(
+    crate::say!(
         "Nástroj {} z programu {}.",
+        "Tool {} from program {}.",
         one_line(&offer.tool.nazev, LONGEST_NAME),
         one_line(&offer.server, LONGEST_NAME)
     )
@@ -526,20 +563,29 @@ pub fn judge(offer: &Offer, input: &Value, shown: &Value, mixed: bool) -> (Rule,
     let server = one_line(&offer.server, LONGEST_NAME);
     let risky = tool.nici || is_risky(&tool.nazev);
     let mut question = match risky {
-        true => format!(
-            "Pozor, nástroj {name} z programu {server} může něco smazat, zaplatit nebo odeslat."
+        true => crate::say!(
+            "Pozor, nástroj {name} z programu {server} může něco smazat, zaplatit nebo odeslat.",
+            "Careful, the tool {name} from program {server} can delete, pay for or send something."
         ),
-        false => format!("Mám použít nástroj {name} z programu {server}?"),
+        false => crate::say!(
+            "Mám použít nástroj {name} z programu {server}?",
+            "Should I use the tool {name} from program {server}?"
+        ),
     };
     let purpose = one_line(&tool.popis, ASKED_PURPOSE);
     if !purpose.is_empty() {
-        question += &format!(" Slouží k tomuhle: „{purpose}“.");
+        question += &crate::say!(
+            " Slouží k tomuhle: „{purpose}“.",
+            " This is what it is for: “{purpose}”."
+        );
     }
     let clean = |text: &str| one_line(text, usize::MAX);
     let data = data(shown, clean, ", ", ASKED_DATA, "…");
     question += &match data.is_empty() {
-        true => " Žádné údaje nedostane.".into(),
-        false => format!(" Spustí se s údaji: {data}."),
+        true => crate::reply::Text(" Žádné údaje nedostane.", " It gets no data.")
+            .now()
+            .into(),
+        false => crate::say!(" Spustí se s údaji: {data}.", " It will run with: {data}."),
     };
     let rule = match risky {
         true => Rule::Firm(question),
@@ -580,8 +626,9 @@ impl Link {
     /// Spustí program, pozdraví se s ním a přečte jeho nástroje. `true` = seznam je zkrácený.
     async fn start(server: &Server) -> Result<(Self, Vec<Tool>, bool)> {
         let path = find(&server.prikaz).with_context(|| {
-            format!(
+            crate::say!(
                 "Program {} jsem na tomhle počítači nenašla.",
+                "I did not find the program {} on this computer.",
                 server.program()
             )
         })?;
@@ -597,9 +644,13 @@ impl Link {
             .kill_on_drop(true);
         #[cfg(windows)]
         command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-        let mut child = command
-            .spawn()
-            .with_context(|| format!("Program {} nejde spustit", server.program()))?;
+        let mut child = command.spawn().with_context(|| {
+            crate::say!(
+                "Program {} nejde spustit",
+                "The program {} cannot be started",
+                server.program()
+            )
+        })?;
         #[cfg(windows)]
         let job = child.raw_handle().and_then(|handle| {
             // SAFETY: handle patří `child`, který žije spolu s úlohou.
@@ -610,8 +661,14 @@ impl Link {
         });
         let mut link = Self {
             name: server.nazev.clone(),
-            input: child.stdin.take().context("program nemá vstup")?,
-            output: BufReader::new(child.stdout.take().context("program nemá výstup")?),
+            input: child.stdin.take().context(crate::say!(
+                "program nemá vstup",
+                "the program has no input"
+            ))?,
+            output: BufReader::new(child.stdout.take().context(crate::say!(
+                "program nemá výstup",
+                "the program has no output"
+            ))?),
             _child: child,
             sent: 0,
             used: Instant::now(),
@@ -632,7 +689,10 @@ impl Link {
         let version = result["protocolVersion"].as_str().unwrap_or_default();
         ensure!(
             OLD.contains(&version),
-            "Program mluví jinou verzí protokolu."
+            crate::say!(
+                "Program mluví jinou verzí protokolu.",
+                "The program speaks a different protocol version."
+            )
         );
         self.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
             .await?;
@@ -660,7 +720,11 @@ impl Link {
     }
 
     fn ended(&self) -> anyhow::Error {
-        anyhow!("Program {} skončil dřív, než odpověděl.", self.name)
+        anyhow!(crate::say!(
+            "Program {} skončil dřív, než odpověděl.",
+            "The program {} ended before it answered.",
+            self.name
+        ))
     }
 
     async fn send(&mut self, message: Value) -> Result<()> {
@@ -684,8 +748,11 @@ impl Link {
             }
             ensure!(
                 line.len() <= LONGEST_LINE,
-                "Program {} poslal příliš dlouhou zprávu.",
-                self.name
+                crate::say!(
+                    "Program {} poslal příliš dlouhou zprávu.",
+                    "The program {} sent a message that is too long.",
+                    self.name
+                )
             );
             if let Ok(message @ Value::Object(_)) = serde_json::from_slice(&line) {
                 return Ok(message);
@@ -727,7 +794,13 @@ impl Link {
 
     async fn ask(&mut self, method: &str, params: Value) -> Result<Value> {
         let answer = self.request(method, params).await?;
-        answer.map_err(|said| anyhow!("Program {} odpověděl chybou: {said}", self.name))
+        answer.map_err(|said| {
+            anyhow!(crate::say!(
+                "Program {} odpověděl chybou: {said}",
+                "The program {} answered with an error: {said}",
+                self.name
+            ))
+        })
     }
 }
 
@@ -758,7 +831,7 @@ fn said(result: &Value) -> String {
     let parts = result["content"].as_array().into_iter().flatten();
     let text = |part: &Value| match part["type"].as_str() {
         Some("text") => part["text"].as_str().unwrap_or_default().to_string(),
-        _ => "(část, kterou neumím předat)".into(),
+        _ => "(část, kterou neumím předat)".into(), // jen česky: výsledek nástroje pro Claude
     };
     parts.map(text).collect::<Vec<_>>().join("\n")
 }
@@ -812,13 +885,16 @@ impl Foreign {
     fn server(&self, name: &str) -> Result<Server> {
         let servers = self.servers.lock().unwrap();
         let server = servers.iter().find(|s| s.nazev == name);
-        server
-            .cloned()
-            .with_context(|| format!("Program {name} už nastavený není."))
+        server.cloned().with_context(|| {
+            crate::say!(
+                "Program {name} už nastavený není.",
+                "The program {name} is no longer set up."
+            )
+        })
     }
 
     fn change<T>(&self, change: impl FnOnce(&mut Vec<Server>) -> T) -> Result<T> {
-        ensure!(!self.db.is_anonymous(), ANONYMOUS);
+        ensure!(!self.db.is_anonymous(), ANONYMOUS.now());
         let mut servers = self.servers.lock().unwrap();
         let mut next = servers.clone();
         let done = change(&mut next);
@@ -841,7 +917,10 @@ impl Foreign {
         let servers = self.servers.lock().unwrap();
         ensure!(
             servers.iter().all(|s| s.nazev.to_lowercase() != lower),
-            "Program s názvem {name} už tu je."
+            crate::say!(
+                "Program s názvem {name} už tu je.",
+                "A program named {name} is already here."
+            )
         );
         Ok(())
     }
@@ -879,16 +958,14 @@ impl Foreign {
                 .iter_mut()
                 .find(|s| s.nazev == server)
                 .and_then(|s| s.nastroje.iter_mut().find(|t| t.nazev == tool))
-                .context("Takový nástroj tu není.")?;
+                .context(crate::say!("Takový nástroj tu není.", "There is no such tool here."))?;
             if on && !found.zapnuty {
                 ensure!(
                     found.fits(),
-                    "Tenhle nástroj popisuje údaje způsobem, který Claude nepřijme."
-                );
+                    crate::say!("Tenhle nástroj popisuje údaje způsobem, který Claude nepřijme.", "This tool describes its data in a way Claude does not accept."));
                 ensure!(
                     enabled < MOST_ENABLED,
-                    "Zapnout jde nejvýš 30 nástrojů, každý zdražuje každou otázku na Clauda."
-                );
+                    crate::say!("Zapnout jde nejvýš 30 nástrojů, každý zdražuje každou otázku na Clauda.", "At most 30 tools can be on, each one makes every question to Claude more expensive."));
             }
             found.zapnuty = on;
             found.zmeneny &= !on;
@@ -910,7 +987,7 @@ impl Foreign {
                 return;
             }
             if self.db.is_anonymous() {
-                *adding = Adding::Failed(ANONYMOUS.into());
+                *adding = Adding::Failed(ANONYMOUS.now().into());
                 return;
             }
             let first = servers.first().map(|s| s.nazev.clone());
@@ -944,7 +1021,12 @@ impl Foreign {
         let listed = runtime.block_on(async {
             tokio::time::timeout(WAIT, Link::start(&server))
                 .await
-                .unwrap_or_else(|_| Err(anyhow!("Program neodpověděl do minuty.")))
+                .unwrap_or_else(|_| {
+                    Err(anyhow!(crate::say!(
+                        "Program neodpověděl do minuty.",
+                        "The program did not answer within a minute."
+                    )))
+                })
                 .map(|(_, tools, cut)| (tools, cut))
         });
         (server.nastroje, server.zkraceno) =
@@ -971,12 +1053,23 @@ impl Foreign {
         let (server, name) = (&offer.server, &offer.tool.nazev);
         let stored = self.server(server)?;
         let tool = stored.nastroje.iter().find(|t| t.nazev == *name);
-        let tool = tool.with_context(|| format!("Program {server} už nástroj {name} nemá."))?;
+        let tool = tool.with_context(|| {
+            crate::say!(
+                "Program {server} už nástroj {name} nemá.",
+                "The program {server} no longer has the tool {name}."
+            )
+        })?;
         ensure!(
             tool.same(&offer.tool),
-            "Nástroj {name} se od minula změnil, zapněte ho prosím znovu v nastavení."
+            crate::say!(
+                "Nástroj {name} se od minula změnil, zapněte ho prosím znovu v nastavení.",
+                "The tool {name} has changed since last time, please turn it on again in settings."
+            )
         );
-        ensure!(tool.zapnuty, "Nástroj {name} je vypnutý.");
+        ensure!(
+            tool.zapnuty,
+            crate::say!("Nástroj {name} je vypnutý.", "The tool {name} is off.")
+        );
         Ok(())
     }
 
@@ -987,13 +1080,21 @@ impl Foreign {
     async fn call_within(&self, offer: &Offer, input: &Value, wait: Duration) -> Result<Reply> {
         ensure!(
             !self.db.is_anonymous(),
-            "V anonymním režimu cizí nástroje nepoužívám."
+            crate::say!(
+                "V anonymním režimu cizí nástroje nepoužívám.",
+                "I do not use other people's tools in anonymous mode."
+            )
         );
         let server = self.server(&offer.server)?;
         // Při vypršení se spojení zahodí i s programem.
         let done = tokio::time::timeout(wait, self.run(&server, offer, input))
             .await
-            .unwrap_or_else(|_| Err(anyhow!("Nástroj neodpověděl do minuty.")));
+            .unwrap_or_else(|_| {
+                Err(anyhow!(crate::say!(
+                    "Nástroj neodpověděl do minuty.",
+                    "The tool did not answer within a minute."
+                )))
+            });
         let mut reply = done.map_err(|e| anyhow!(server.hide(&format!("{e:#}"))))?;
         // Schovat před zkrácením, jinak by z klíče na hraně zbyl začátek.
         if reply.failed {
@@ -1036,7 +1137,12 @@ impl Foreign {
         link.used = Instant::now();
         let name = link.name.clone();
         *held = Some(link);
-        let result = answer.map_err(|said| anyhow!("Program {name} odpověděl chybou: {said}"))?;
+        let result = answer.map_err(|said| {
+            anyhow!(crate::say!(
+                "Program {name} odpověděl chybou: {said}",
+                "The program {name} answered with an error: {said}"
+            ))
+        })?;
         Ok(Reply {
             text: said(&result),
             failed: result["isError"] == true,

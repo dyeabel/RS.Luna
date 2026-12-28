@@ -162,7 +162,7 @@ fn together(phrase: &str, spoken: &[&str]) -> Option<usize> {
 pub fn lines(entries: &[Entry]) -> String {
     entries
         .iter()
-        .map(|e| format!("Slovník: {} = {}\n", e.base, e.meanings.join(" / ")))
+        .map(|e| format!("Slovník: {} = {}\n", e.base, e.meanings.join(" / "))) // jen česky: zadání modelu
         .collect()
 }
 

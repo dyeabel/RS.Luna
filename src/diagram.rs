@@ -108,21 +108,35 @@ struct Placed {
 impl Diagram {
     /// Diagram z volání `draw_diagram`. Chyba je odpověď pro Clauda.
     pub fn from_call(input: &Value) -> Result<Diagram> {
-        let input: Input = serde_json::from_value(input.clone()).context("neplatné parametry")?;
+        let input: Input = serde_json::from_value(input.clone())
+            .context(crate::say!("neplatné parametry", "invalid parameters"))?;
         if input.nodes.is_empty() {
-            bail!("Diagram nemá žádný prvek.");
+            bail!(crate::say!(
+                "Diagram nemá žádný prvek.",
+                "The diagram has no element."
+            ));
         }
         if input.nodes.len() > MAX_NODES {
-            bail!("Nejvýš {MAX_NODES} prvků, sluč je.");
+            bail!(crate::say!(
+                "Nejvýš {MAX_NODES} prvků, sluč je.",
+                "At most {MAX_NODES} elements, merge them."
+            ));
         }
         let mut nodes: Vec<Node> = Vec::new();
         for node in input.nodes {
             let text = one_line(&node.text);
             if text.is_empty() {
-                bail!("Každý prvek musí mít text.");
+                bail!(crate::say!(
+                    "Každý prvek musí mít text.",
+                    "Every element must have a text."
+                ));
             }
             if nodes.iter().any(|n| n.id == node.id) {
-                bail!("Dva prvky mají stejné id „{}“.", node.id);
+                bail!(crate::say!(
+                    "Dva prvky mají stejné id „{}“.",
+                    "Two elements have the same id “{}”.",
+                    node.id
+                ));
             }
             nodes.push(Node {
                 id: node.id,
@@ -132,7 +146,12 @@ impl Diagram {
         }
         let at = |id: &str| {
             let found = nodes.iter().position(|n| n.id == id);
-            found.with_context(|| format!("Spoj vede na neznámé id „{id}“."))
+            found.with_context(|| {
+                crate::say!(
+                    "Spoj vede na neznámé id „{id}“.",
+                    "A link leads to the unknown id “{id}”."
+                )
+            })
         };
         let mut links = Vec::new();
         for link in input.links {
@@ -353,11 +372,17 @@ impl Diagram {
         let scale = placed.scale;
         let side = |v: f32| (v * scale).ceil().min(MAX_SIDE) as u32;
         let map = Pixmap::new(side(w), side(h));
-        let mut map = map.context("Obrázek diagramu nejde založit.")?;
+        let mut map = map.context(crate::say!(
+            "Obrázek diagramu nejde založit.",
+            "The diagram picture cannot be created."
+        ))?;
         map.fill(Color::WHITE);
         let mut sheet = Sheet {
             map,
-            font: load_font().context("Chybí písmo pro diagram.")?,
+            font: load_font().context(crate::say!(
+                "Chybí písmo pro diagram.",
+                "The font for the diagram is missing."
+            ))?,
             scale,
         };
         if !self.title.is_empty() {
@@ -384,10 +409,10 @@ impl Diagram {
         for (text, at) in labels {
             sheet.label(text, at);
         }
-        sheet
-            .map
-            .encode_png()
-            .context("Diagram nejde uložit do PNG.")
+        sheet.map.encode_png().context(crate::say!(
+            "Diagram nejde uložit do PNG.",
+            "The diagram cannot be saved as PNG."
+        ))
     }
 
     /// Kam patří popisek spoje `i`, ať ho nepřekryje jiný a on nezakryje šipku.
@@ -526,20 +551,38 @@ impl Diagram {
 
     /// Věta k přečtení nahlas.
     pub fn spoken(&self) -> String {
-        let count = crate::week::count(self.nodes.len(), "prvek", "prvky", "prvků");
+        let n = self.nodes.len();
+        let count = match crate::reply::current() {
+            crate::reply::Lang::Cs => crate::week::count(n, "prvek", "prvky", "prvků"), // jen česky: český počet
+            crate::reply::Lang::En => crate::reply::count(n, "element", "elements"),
+        };
         format!("{}: {count}.", self.name())
     }
 
     /// Popis diagramu s prvky a spoji.
     pub fn described(&self) -> String {
         let (kind, verb) = match self.shape {
-            Shape::Flow => ("Postup", "vede na"),
-            Shape::Net => ("Vazby", "je spojeno s"),
-            Shape::Tree => ("Strom", "má pod sebou"),
+            Shape::Flow => (
+                crate::reply::Text("Postup", "Process").now(),
+                crate::reply::Text("vede na", "leads to").now(),
+            ),
+            Shape::Net => (
+                crate::reply::Text("Vazby", "Relations").now(),
+                crate::reply::Text("je spojeno s", "is connected to").now(),
+            ),
+            Shape::Tree => (
+                crate::reply::Text("Strom", "Tree").now(),
+                crate::reply::Text("má pod sebou", "has under it").now(),
+            ),
         };
         let nodes: Vec<&str> = self.nodes.iter().map(|n| n.text.as_str()).collect();
-        let head = format!("{kind} {}", self.title);
-        let mut all = format!("{}. Prvky: {}.", head.trim_end(), nodes.join(", "));
+        let head = crate::say!("{kind} {}", "{kind} {}", self.title);
+        let mut all = crate::say!(
+            "{}. Prvky: {}.",
+            "{}. Elements: {}.",
+            head.trim_end(),
+            nodes.join(", ")
+        );
         for link in &self.links {
             let (from, to) = (nodes[link.from], nodes[link.to]);
             let label = match link.text.is_empty() {
@@ -557,7 +600,10 @@ fn check_tree(count: usize, links: &[Link]) -> Result<()> {
     let mut parent = vec![None; count];
     for link in links {
         if parent[link.to].replace(link.from).is_some() {
-            bail!("Ve stromu má každý prvek nejvýš jednoho rodiče.");
+            bail!(crate::say!(
+                "Ve stromu má každý prvek nejvýš jednoho rodiče.",
+                "In a tree every element has at most one parent."
+            ));
         }
     }
     for start in 0..count {
@@ -567,7 +613,10 @@ fn check_tree(count: usize, links: &[Link]) -> Result<()> {
         }
         // Po tolika krocích nahoru zbývá někdo jen v kruhu.
         if at.is_some() {
-            bail!("Strom nesmí mít cyklus.");
+            bail!(crate::say!(
+                "Strom nesmí mít cyklus.",
+                "A tree must not have a cycle."
+            ));
         }
     }
     Ok(())

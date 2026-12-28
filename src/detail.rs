@@ -43,7 +43,12 @@ pub async fn find(router: &Router, name: &str, data: Vec<u8>, what: What) -> Res
     let name = name.to_string();
     let read = crate::reply::spawn_blocking(move || document::read(&name, &data)).await?;
     // Chyba čtečky může citovat obsah souboru.
-    let document = read.map_err(|_| anyhow!("dokument se přečíst nepovedlo"))?;
+    let document = read.map_err(|_| {
+        anyhow!(crate::say!(
+            "dokument se přečíst nepovedlo",
+            "the document could not be read"
+        ))
+    })?;
     let mut unread = document.all_pages.is_some();
     let mut text = document.text;
     if !document.pages.is_empty() {
@@ -59,7 +64,7 @@ pub async fn find(router: &Router, name: &str, data: Vec<u8>, what: What) -> Res
     }
     let (parts, whole) = parts(&text);
     for part in parts {
-        let said = format!("Údaj: {}\nDokument: {part}\n->", what.asked());
+        let said = format!("Údaj: {}\nDokument: {part}\n->", what.asked()); // jen česky: zadání modelu
         let answer = match router.pick(PROMPT, &said).await {
             Ok(Some(answer)) => answer,
             Ok(None) => return Ok(Found::NoModel),
@@ -158,6 +163,7 @@ fn stands(line: &str, span: &str) -> impl Iterator<Item = usize> {
 }
 
 impl What {
+    // jen česky: zadání modelu
     fn asked(self) -> &'static str {
         match self {
             Self::Date => "datum vystavení",
@@ -239,7 +245,7 @@ fn date(span: &str) -> Option<String> {
 
 /// První číslo, u kterého stojí měna, jako „1234,50 Kč“.
 fn amount(span: &str) -> Option<String> {
-    const CURRENCIES: [&str; 9] = ["Kč", "CZK", "EUR", "€", "USD", "$", "GBP", "£", "PLN"];
+    const CURRENCIES: [&str; 9] = ["Kč", "CZK", "EUR", "€", "USD", "$", "GBP", "£", "PLN"]; // jen česky: měny v dokumentu
     let chars: Vec<char> = span.chars().collect();
     let digit = |at: usize| chars.get(at).is_some_and(char::is_ascii_digit);
     let digits = |from: usize| (from..).take_while(|at| digit(*at)).count();
@@ -299,7 +305,7 @@ fn amount(span: &str) -> Option<String> {
         let before = text(0, at - usize::from(minus));
         let named = currency(after.trim_start(), true)
             .or_else(|| currency(before.trim_end_matches([' ', ':', '(', ')']), false))
-            .or_else(|| dash.then(|| "Kč".into()));
+            .or_else(|| dash.then(|| "Kč".into())); // jen česky: měna z dokumentu
         if let Some(named) = named {
             let sign = if minus { "-" } else { "" };
             return Some(format!("{sign}{whole} {named}"));

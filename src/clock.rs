@@ -173,11 +173,19 @@ impl Now {
             .split(['-', ' ', ':', 'T'])
             .map(str::parse)
             .collect::<Result<_, _>>()
-            .with_context(|| format!("„{text}“ není datum a čas"))?;
+            .with_context(|| {
+                crate::say!(
+                    "„{text}“ není datum a čas",
+                    "“{text}” is not a date and time"
+                )
+            })?;
         let (&[year, month, day, hour, minute] | &[year, month, day, hour, minute, _]) =
             parts.as_slice()
         else {
-            anyhow::bail!("„{text}“ není datum a čas")
+            anyhow::bail!(crate::say!(
+                "„{text}“ není datum a čas",
+                "“{text}” is not a date and time"
+            ))
         };
         let second = parts.get(5).copied().unwrap_or(0);
         ensure!(
@@ -187,7 +195,10 @@ impl Now {
                 && hour < 24
                 && minute < 60
                 && second < 60,
-            "„{text}“ není platné datum a čas"
+            crate::say!(
+                "„{text}“ není platné datum a čas",
+                "“{text}” is not a valid date and time"
+            )
         );
         Ok(Self::from_stamp(
             Self::days(year.into(), month, day) * DAY

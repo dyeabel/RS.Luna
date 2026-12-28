@@ -61,7 +61,7 @@ fn list(tools: &Tools, search: &str, now: Now) -> Result<Value> {
     let shown = all.iter().take(TALKS).map(|talk| {
         let (at, age) = (Now::from_stamp(talk.until), history::age(talk, now));
         let when = match age {
-            "Dnes" | "Včera" => at.time(),
+            "Dnes" | "Včera" | "Today" | "Yesterday" => at.time(), // jen česky: popisky stáří
             _ if at.year == now.year => at.day_and_month(),
             _ => format!("{} {}", at.day_and_month(), at.year),
         };
@@ -153,7 +153,10 @@ fn change(server: &Server, line: Line, change: Change) -> Result<Value> {
 
 async fn work(job: impl FnOnce() -> Result<Value> + Send + 'static) -> Response {
     let done = crate::reply::spawn_blocking(job).await;
-    match done.context("historie se nepodařila přečíst") {
+    match done.context(crate::say!(
+        "historie se nepodařila přečíst",
+        "the history could not be read"
+    )) {
         Ok(Ok(all)) => Json(all).into_response(),
         Ok(Err(e)) | Err(e) => refuse(StatusCode::CONFLICT, &format!("{e:#}")),
     }

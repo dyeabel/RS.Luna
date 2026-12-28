@@ -512,45 +512,7 @@ pub(crate) mod tests {
     }
 
     /// Soubory, které ještě čekají na převod.
-    const LEFT: &[&str] = &[
-        "assistant/entry",
-        "assistant/errand",
-        "assistant/figures",
-        "assistant/filling",
-        "backup",
-        "chart",
-        "chart/data",
-        "checkup",
-        "clock",
-        "context",
-        "db",
-        "detail",
-        "diagram",
-        "dictionary",
-        "form",
-        "guard",
-        "handoffs",
-        "hex",
-        "history",
-        "input",
-        "keys",
-        "learned",
-        "markdown",
-        "mcp",
-        "memory",
-        "phone/past",
-        "phone/planning",
-        "plan",
-        "profile",
-        "recollect",
-        "reflection",
-        "speech",
-        "supertonic",
-        "translating",
-        "tunnel",
-        "vault",
-        "voiceprint",
-    ];
+    const LEFT: &[&str] = &[];
 
     /// Soubory, které anglické věty nepotřebují, a proč. `*` na konci bere i podsložku.
     const CZECH_ONLY: &[(&str, &str)] = &[

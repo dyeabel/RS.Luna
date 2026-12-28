@@ -57,14 +57,20 @@ fn command(program: &PathBuf, args: &[&str]) -> Command {
 fn name(status: &Value) -> Result<String> {
     ensure!(
         status["BackendState"] == "Running",
-        "Tailscale na počítači není přihlášený nebo je vypnutý"
+        crate::say!(
+            "Tailscale na počítači není přihlášený nebo je vypnutý",
+            "Tailscale on the computer is not signed in or is turned off"
+        )
     );
     let name = status["Self"]["DNSName"].as_str().unwrap_or_default();
     let name = name.trim_end_matches('.').to_lowercase();
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.';
     ensure!(
         name.contains('.') && name.chars().all(plain),
-        "Tailscale nedal počítači jméno, zapněte v něm MagicDNS"
+        crate::say!(
+            "Tailscale nedal počítači jméno, zapněte v něm MagicDNS",
+            "Tailscale gave the computer no name, turn on MagicDNS in it"
+        )
     );
     Ok(name)
 }
@@ -95,12 +101,21 @@ fn read(from: impl AsyncRead + Unpin + Send + 'static, lines: mpsc::Sender<Strin
 
 /// Vede spojení z internetu na `port` tohoto počítače. Vrátí se, jen když to přestane jít.
 pub async fn open(port: u16, tell: impl Fn(State)) -> Result<Infallible> {
-    let program = program().context("na počítači není Tailscale")?;
+    let program = program().context(crate::say!(
+        "na počítači není Tailscale",
+        "there is no Tailscale on the computer"
+    ))?;
     let status = command(&program, &["status", "--json"]).output();
     let status = tokio::time::timeout(Duration::from_secs(15), status)
         .await
-        .context("Tailscale neodpovídá")??;
-    let status = serde_json::from_slice(&status.stdout).context("Tailscale na počítači neběží")?;
+        .context(crate::say!(
+            "Tailscale neodpovídá",
+            "Tailscale is not responding"
+        ))??;
+    let status = serde_json::from_slice(&status.stdout).context(crate::say!(
+        "Tailscale na počítači neběží",
+        "Tailscale is not running on the computer"
+    ))?;
     let address = format!("{}:{PORT}", name(&status)?);
 
     let (from, to) = (format!("--tcp={PORT}"), format!("tcp://127.0.0.1:{port}"));
@@ -118,11 +133,26 @@ pub async fn open(port: u16, tell: impl Fn(State)) -> Result<Infallible> {
     let _job = match job {
         Some(Ok(job)) => job,
         // Kdyby Luna spadla, zůstala by cesta otevřená. To radši žádná.
-        _ => bail!("Tailscale nejde svázat s Lunou"),
+        _ => bail!(crate::say!(
+            "Tailscale nejde svázat s Lunou",
+            "Tailscale cannot be tied to Luna"
+        )),
     };
     let (lines, mut said) = mpsc::channel(16);
-    read(child.stdout.take().context("chybí výstup")?, lines.clone());
-    read(child.stderr.take().context("chybí výstup")?, lines);
+    read(
+        child
+            .stdout
+            .take()
+            .context(crate::say!("chybí výstup", "the output is missing"))?,
+        lines.clone(),
+    );
+    read(
+        child
+            .stderr
+            .take()
+            .context(crate::say!("chybí výstup", "the output is missing"))?,
+        lines,
+    );
     let mut last = String::new();
     while let Some(line) = said.recv().await {
         if let Some(state) = understand(&line, &address) {
@@ -133,7 +163,10 @@ pub async fn open(port: u16, tell: impl Fn(State)) -> Result<Infallible> {
         }
     }
     let _ = child.wait().await;
-    bail!("Tailscale Funnel skončil: {last}")
+    bail!(crate::say!(
+        "Tailscale Funnel skončil: {last}",
+        "Tailscale Funnel ended: {last}"
+    ))
 }
 
 #[cfg(test)]

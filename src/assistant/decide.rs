@@ -1878,6 +1878,8 @@ pub(crate) mod tests {
             "otevři Teams",
             // Co stojí v okně, na webu a mezi aplikacemi.
             "Přihlásit",
+            "Obrázek",
+            "Koš",
             "Nový soubor",
             "vánočka",
             "Stará hra",

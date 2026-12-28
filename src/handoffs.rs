@@ -93,6 +93,7 @@ pub fn overview(db: &Db, now: Now, weeks: usize) -> Result<Overview> {
 }
 
 /// Co s tím jde udělat, aby to příště Claude dostat nemusel.
+// jen česky: okno, klíče jsou důvody ze záznamu
 pub fn advice(why: &str) -> Option<Advice> {
     Some(match why {
         "nejasný povel"
@@ -117,6 +118,7 @@ pub fn advice(why: &str) -> Option<Advice> {
 }
 
 /// Začátek věty, kterou se povel naučí. Zbytek dopíše uživatel.
+// jen česky: okno
 pub fn lesson(said: &str) -> String {
     format!(
         "Když řeknu „{}“, ",
@@ -133,11 +135,135 @@ pub fn short(text: &str) -> String {
     format!("{}…", kept.trim_end())
 }
 
+/// Důvody předání v obou řečech. V záznamu jsou česky, přeloží se až při vyslovení.
+const REASONS: &[crate::reply::Text] = &[
+    crate::reply::Text("nejasný povel", "an unclear command"),
+    crate::reply::Text("složitější povel", "a more complex command"),
+    crate::reply::Text("víc úkolů najednou", "several tasks at once"),
+    crate::reply::Text(
+        "aplikaci v nabídce Start nevidím",
+        "I do not see the app in the Start menu",
+    ),
+    crate::reply::Text(
+        "potřebuje internet nebo víc kroků",
+        "it needs the internet or more steps",
+    ),
+    crate::reply::Text("místní model je vypnutý", "the local model is off"),
+    crate::reply::Text(
+        "odpovědi má na starosti Claude",
+        "answers are handled by Claude",
+    ),
+    crate::reply::Text("místní model selhal", "the local model failed"),
+    crate::reply::Text(
+        "místní model není v paměti karty",
+        "the local model is not in the card memory",
+    ),
+    crate::reply::Text("minule jsem se v tom spletla", "I got it wrong last time"),
+    crate::reply::Text("místní model si není jistý", "the local model is not sure"),
+    crate::reply::Text("potřebuje vidět obrazovku", "it needs to see the screen"),
+    crate::reply::Text(
+        "místní model tvrdil, že to neumím",
+        "the local model said I cannot do it",
+    ),
+    crate::reply::Text(
+        "rada zasahující do systému",
+        "advice that changes the system",
+    ),
+    crate::reply::Text("dlouhá odpověď", "a long answer"),
+    crate::reply::Text("má se text zpracovat", "a text is to be processed"),
+    crate::reply::Text("úkol na více kroků", "a task with more steps"),
+    crate::reply::Text(
+        "příkaz pro terminál připraví Claude",
+        "Claude prepares terminal commands",
+    ),
+    crate::reply::Text("diagram popíše Claude", "Claude describes the diagram"),
+    crate::reply::Text(
+        "stránka není otevřená, najde ji Claude",
+        "the page is not open, Claude finds it",
+    ),
+    crate::reply::Text(
+        "ve Wikipedii jsem to nenašla",
+        "I did not find it in Wikipedia",
+    ),
+    crate::reply::Text("Claude Code neodpověděl", "Claude Code did not answer"),
+    crate::reply::Text(
+        "místní model na vývoj neodpověděl",
+        "the local development model did not answer",
+    ),
+    crate::reply::Text(
+        "obrázek se nepodařilo získat",
+        "the picture could not be obtained",
+    ),
+    crate::reply::Text(
+        "místní model to z obrázku nepoznal",
+        "the local model could not tell from the picture",
+    ),
+    crate::reply::Text("text se nepodařilo přečíst", "the text could not be read"),
+    crate::reply::Text(
+        "text ve schránce je na místní model dlouhý",
+        "the clipboard text is too long for the local model",
+    ),
+    crate::reply::Text(
+        "místní model text nezpracoval",
+        "the local model did not process the text",
+    ),
+    crate::reply::Text(
+        "text se nepodařilo přepsat",
+        "the text could not be rewritten",
+    ),
+    crate::reply::Text(
+        "výsledek se nepodařilo dát do schránky",
+        "the result could not be put in the clipboard",
+    ),
+    crate::reply::Text("přál jste si to", "you asked for it"),
+    crate::reply::Text("odpověď na jeho otázku", "an answer to its question"),
+    crate::reply::Text("potřebuje projít záznam", "the records need to be searched"),
+    crate::reply::Text(
+        "místní model teď fotky nevidí",
+        "the local model cannot see photos now",
+    ),
+    crate::reply::Text(
+        "textu k fotkám je na místní model moc",
+        "too much text with the photos for the local model",
+    ),
+    crate::reply::Text(
+        "místní model to z fotky nepoznal",
+        "the local model could not tell from the photo",
+    ),
+    crate::reply::Text("příloha z telefonu", "an attachment from the phone"),
+    crate::reply::Text(
+        "na snímku to místní model nevidí",
+        "the local model does not see it in the screenshot",
+    ),
+    crate::reply::Text(
+        "kroky v okně umějí jen levé tlačítko",
+        "steps in a window can only use the left button",
+    ),
+    crate::reply::Text("okno se nepodařilo přečíst", "the window could not be read"),
+    crate::reply::Text(
+        "místní model se v okně zasekl",
+        "the local model got stuck in the window",
+    ),
+    crate::reply::Text(
+        "na místní model je to moc kroků",
+        "too many steps for the local model",
+    ),
+];
+
+fn reason(why: &str) -> &str {
+    REASONS.iter().find(|r| r.0 == why).map_or(why, |r| r.now())
+}
+
 /// „Proč se ptáš Clauda?“ Odpovídá za poslední týden.
 pub fn spoken(db: &Db, now: Now) -> Result<String> {
     let week = overview(db, now, 1)?;
     if week.total == 0 {
-        return Ok("Poslední týden jsem si se vším poradila bez Clauda.".into());
+        return Ok(crate::reply::Text(
+            "Poslední týden jsem si se vším poradila bez Clauda.",
+            "Last week I managed everything without Claude.",
+        )
+        .now()
+        .into());
     }
     let list: Vec<_> = week
         .reasons
@@ -145,8 +271,15 @@ pub fn spoken(db: &Db, now: Now) -> Result<String> {
         .take(3)
         .map(|r| {
             let example = r.examples.first();
-            let example = example.map(|(text, _)| format!(", třeba „{}“", short(text)));
-            format!("{}krát {}{}", r.count, r.why, example.unwrap_or_default())
+            let example = example
+                .map(|(text, _)| crate::say!(", třeba „{}“", ", for example “{}”", short(text)));
+            crate::say!(
+                "{}krát {}{}",
+                "{}× {}{}",
+                r.count,
+                reason(&r.why),
+                example.unwrap_or_default()
+            )
         })
         .collect();
     let more = match week
@@ -154,11 +287,16 @@ pub fn spoken(db: &Db, now: Now) -> Result<String> {
         .iter()
         .any(|r| advice(&r.why) == Some(Advice::Teach))
     {
-        true => " Nejasné povely mě můžete naučit, jsou v okně na záložce Přehled.",
+        true => crate::reply::Text(
+            " Nejasné povely mě můžete naučit, jsou v okně na záložce Přehled.",
+            " You can teach me the unclear commands, they are in the window on the Přehled tab.",
+        )
+        .now(),
         false => "",
     };
-    Ok(format!(
+    Ok(crate::say!(
         "Za poslední týden jste řekl {} vět a Claude pomáhal {}krát. {}.{more}",
+        "In the last week you said {} sentences and Claude helped {}×. {}.{more}",
         week.sentences,
         week.total,
         list.join("; ")

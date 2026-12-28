@@ -1816,7 +1816,7 @@ impl Brain {
         let fields = missing_of(call);
         let secret = |f: &Field| is_secret_name(&f.name) || is_secret_name(&f.key);
         if fields.iter().any(secret) {
-            return call.error_result(SECRET);
+            return call.error_result(SECRET.now());
         }
         if fields.len() < 2 {
             return call.error_result("Zeptej se na to větou."); // jen česky: zadání modelu
@@ -2519,7 +2519,7 @@ mod tests {
         uses(&api, "cizi_zkouska_prihlas", json!({}));
         let seen = form_asked(&mut brain, |_| FormReply::Closed).await;
         assert!(seen.is_empty(), "{seen:?}");
-        assert!(last_messages(&api).contains(SECRET));
+        assert!(last_messages(&api).contains(SECRET.0));
     }
 
     #[tokio::test]

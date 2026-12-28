@@ -213,7 +213,7 @@ impl Tools {
         *offer = Some(Offer {
             question: say!(
                 "Mám vás na to {v} {hour}:{minute:02} i upozornit?",
-                "Should I also remind you about it at {hour}:{minute:02}?"
+                "Should I also remind you at {hour}:{minute:02}?"
             ),
             yes: vec![remind],
             unfinished: None,

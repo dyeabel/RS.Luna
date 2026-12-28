@@ -307,9 +307,9 @@ impl Assistant {
             voice: speaker.map_or_else(
                 || {
                     let why = if self.quiet {
-                        crate::checkup::QUIET
+                        crate::checkup::QUIET.now()
                     } else {
-                        "nejde spustit"
+                        crate::reply::Text("nejde spustit", "it cannot be started").now()
                     };
                     Some(why.into())
                 },

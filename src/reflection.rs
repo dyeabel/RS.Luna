@@ -46,15 +46,35 @@ pub struct Report {
 impl Report {
     pub fn sentence(&self) -> String {
         let mut said = match self.vet {
-            0 => return "Od minula jsme spolu nemluvili.".into(),
-            n => format!("Prošla jsem {}.", sentences(n)),
+            0 => {
+                return crate::reply::Text(
+                    "Od minula jsme spolu nemluvili.",
+                    "We have not talked since last time.",
+                )
+                .now()
+                .into();
+            }
+            n => crate::say!("Prošla jsem {}.", "I went through {}.", sentences(n)),
         };
         said += &match self.nove.as_slice() {
-            [] => " Nic nového k zapamatování jsem nenašla.".to_string(),
-            new => format!(" Beru si z toho: {}", new.join(" ")),
+            [] => crate::reply::Text(
+                " Nic nového k zapamatování jsem nenašla.",
+                " I found nothing new to remember.",
+            )
+            .now()
+            .to_string(),
+            new => crate::say!(
+                " Beru si z toho: {}",
+                " What I take from it: {}",
+                new.join(" ")
+            ),
         };
         if !self.nejde.is_empty() {
-            said += &format!(" Nepovedlo se mi: {}.", self.nejde.join(", "));
+            said += &crate::say!(
+                " Nepovedlo se mi: {}.",
+                " I failed at: {}.",
+                self.nejde.join(", ")
+            );
         }
         said
     }
@@ -62,9 +82,11 @@ impl Report {
 
 pub fn sentences(n: usize) -> String {
     match n {
-        1 => "jednu větu".into(),
-        2..=4 => format!("{n} věty"),
-        _ => format!("{n} vět"),
+        1 => crate::reply::Text("jednu větu", "one sentence")
+            .now()
+            .into(),
+        2..=4 => crate::say!("{n} věty", "{n} sentences"),
+        _ => crate::say!("{n} vět", "{n} sentences"),
     }
 }
 
@@ -256,6 +278,24 @@ async fn pick(
     Ok(Some(found))
 }
 
+/// Anglické protějšky „nevidím, nerozumím, neznám, neumím“.
+fn refuses_in_english(text: &str) -> bool {
+    const REFUSALS: [&str; 8] = [
+        "don't see",
+        "do not see",
+        "don't understand",
+        "do not understand",
+        "don't know",
+        "do not know",
+        "can't do",
+        "cannot do",
+    ];
+    let said = normalize(text).join(" ");
+    REFUSALS
+        .iter()
+        .any(|r| said.contains(&normalize(r).join(" ")))
+}
+
 /// Povel, který se nepovedl, a co uživatel řekl vzápětí, když se to pak povedlo.
 #[derive(Debug, PartialEq)]
 struct Failure<'a> {
@@ -265,8 +305,8 @@ struct Failure<'a> {
 
 fn failures(events: &[Entry]) -> Vec<Failure<'_>> {
     let turns: Vec<&[Entry]> = events
-        .chunk_by(|_, next| next.kind != "uživatel")
-        .filter(|turn| turn[0].kind == "uživatel")
+        .chunk_by(|_, next| next.kind != "uživatel") // jen česky: druh události
+        .filter(|turn| turn[0].kind == "uživatel") // jen česky: druh události
         .collect();
     let acted = |turn: &[Entry]| {
         let done = |e: &Entry| e.kind.starts_with("akce") && !e.text.starts_with("Nepovedlo se");
@@ -281,7 +321,8 @@ fn failures(events: &[Entry]) -> Vec<Failure<'_>> {
                 e.kind == "chyba"
                     || e.text.starts_with("Nepovedlo se")
                     || (["Luna", "Jarvis"].contains(&e.kind.as_str())
-                        && guard::has(&e.text, &["nevidim", "nerozum", "neznam", "neumim"]))
+                        && (guard::has(&e.text, &["nevidim", "nerozum", "neznam", "neumim"])
+                            || refuses_in_english(&e.text)))
             })
     };
     let mut found = Vec::new();
@@ -342,7 +383,7 @@ pub async fn look_back(tools: &Tools, router: &Router) -> Result<Option<Report>>
     let Some((last, events)) = db.since(mark, EVENTS)? else {
         return Ok(Some(report));
     };
-    let by_user = events.iter().filter(|e| e.kind == "uživatel");
+    let by_user = events.iter().filter(|e| e.kind == "uživatel"); // jen česky: druh události
     let said: Vec<String> = by_user.map(|e| e.text.clone()).collect();
     report.vet = said.len();
 
@@ -362,7 +403,10 @@ pub async fn look_back(tools: &Tools, router: &Router) -> Result<Option<Report>>
                 Some(true) if tools.learned.learn(first, actions)? => {
                     let first = first.trim_end_matches(['.', '!', '?']);
                     let second = second.trim_end_matches(['.', '!', '?']);
-                    report.nove.push(format!("„{first}“ znamená „{second}“."));
+                    report.nove.push(crate::say!(
+                        "„{first}“ znamená „{second}“.",
+                        "“{first}” means “{second}”."
+                    ));
                     continue;
                 }
                 Some(_) => {}
@@ -490,5 +534,21 @@ mod tests {
             },
         ];
         assert_eq!(failures(&events), expected);
+    }
+
+    #[test]
+    fn english_history_counts_the_same() {
+        let event = |at, kind: &str, text: &str| Entry {
+            at,
+            kind: kind.into(),
+            text: text.into(),
+        };
+        for refusal in ["Tomu nerozumím.", "I don't understand that."] {
+            let events = [
+                event(0, "uživatel", "Open the thing."),
+                event(1, "Luna", refusal),
+            ];
+            assert_eq!(failures(&events).len(), 1, "{refusal}");
+        }
     }
 }

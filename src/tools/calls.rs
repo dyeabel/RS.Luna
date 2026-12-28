@@ -481,7 +481,7 @@ pub fn missing_form(title: &str, schema: &Value, input: &Value) -> Result<Option
         .iter()
         .any(|key| is_secret_name(key) || is_secret_name(&name(key)))
     {
-        return Err(SECRET.into());
+        return Err(SECRET.now().into());
     }
     let names: Vec<String> = missing.iter().map(|key| name(key)).collect();
     let ask = || {

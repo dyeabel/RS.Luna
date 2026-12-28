@@ -73,11 +73,15 @@ impl Memory {
         let text = match std::fs::read_to_string(path) {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e).with_context(|| format!("paměť {}", path.display())),
+            Err(e) => {
+                return Err(e)
+                    .with_context(|| crate::say!("paměť {}", "memory {}", path.display()));
+            }
         };
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
-            self.remember(line, &[])
-                .with_context(|| format!("převod paměti, „{line}“"))?;
+            self.remember(line, &[]).with_context(|| {
+                crate::say!("převod paměti, „{line}“", "converting memory, “{line}”")
+            })?;
         }
         std::fs::rename(path, path.with_extension("prevedeno.txt"))?;
         Ok(())
@@ -186,15 +190,24 @@ impl Memory {
     /// Zapamatuje si fakt a propojí ho s těmi, se kterými sdílí slova, a s `related`.
     pub fn remember(&self, fact: &str, related: &[String]) -> Result<()> {
         let fact = fact.split_whitespace().collect::<Vec<_>>().join(" ");
-        ensure!(!fact.is_empty(), "není co si pamatovat");
+        ensure!(
+            !fact.is_empty(),
+            crate::say!("není co si pamatovat", "there is nothing to remember")
+        );
         ensure!(
             fact.chars().count() <= MAX_LENGTH,
-            "příliš dlouhé, nejvýš {MAX_LENGTH} znaků"
+            crate::say!(
+                "příliš dlouhé, nejvýš {MAX_LENGTH} znaků",
+                "too long, at most {MAX_LENGTH} characters"
+            )
         );
         let mut db = self.0.lock();
         let db = db.transaction()?;
         let count: i64 = db.query_row("SELECT count(*) FROM facts", [], |r| r.get(0))?;
-        ensure!(count < MAX_FACTS, "paměť je plná");
+        ensure!(
+            count < MAX_FACTS,
+            crate::say!("paměť je plná", "the memory is full")
+        );
         let mut linked = matching(&db, &fact, AUTO_LINKS)?;
         for other in related {
             linked.extend(find(&db, other)?);
@@ -203,7 +216,8 @@ impl Memory {
             "INSERT OR IGNORE INTO facts(at, text) VALUES (?1, ?2)",
             params![Now::local().stamp(), fact],
         )?;
-        let id = find(&db, &fact)?.context("fakt se neuložil")?;
+        let id =
+            find(&db, &fact)?.context(crate::say!("fakt se neuložil", "the fact was not saved"))?;
         for other in linked.into_iter().filter(|other| *other != id) {
             db.execute(
                 "INSERT OR IGNORE INTO links(a, b) VALUES (?1, ?2)",
@@ -220,7 +234,13 @@ impl Memory {
             .0
             .lock()
             .execute("DELETE FROM facts WHERE text = ?1", [fact.trim()])?;
-        ensure!(removed > 0, "takový fakt v paměti není");
+        ensure!(
+            removed > 0,
+            crate::say!(
+                "takový fakt v paměti není",
+                "there is no such fact in memory"
+            )
+        );
         Ok(())
     }
 

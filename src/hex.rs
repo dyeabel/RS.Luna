@@ -111,7 +111,10 @@ impl Hex {
     pub fn check(&self) -> Result<()> {
         let out = self.run(&["status", "--json"])?;
         ok(&out)?;
-        check_status(&serde_json::from_slice(&out.stdout).context("nečekaná odpověď Hexu")?)
+        check_status(&serde_json::from_slice(&out.stdout).context(crate::say!(
+            "nečekaná odpověď Hexu",
+            "unexpected answer from Hex"
+        ))?)
     }
 
     pub fn is_installed(&self) -> bool {
@@ -123,8 +126,9 @@ impl Hex {
     pub fn has_model(&self) -> Result<bool> {
         let out = self.run(&["status", "--json"])?;
         ok(&out)?;
-        let status: serde_json::Value =
-            serde_json::from_slice(&out.stdout).context("nečekaná odpověď Hexu")?;
+        let status: serde_json::Value = serde_json::from_slice(&out.stdout).context(
+            crate::say!("nečekaná odpověď Hexu", "unexpected answer from Hex"),
+        )?;
         Ok(status["model"]["installed"] != false)
     }
 
@@ -148,8 +152,14 @@ impl Hex {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status()
-            .context("Hex nejde spustit")?;
-        ensure!(status.success(), "Hex se nepodařilo spustit ({status})");
+            .context(crate::say!("Hex nejde spustit", "Hex cannot be started"))?;
+        ensure!(
+            status.success(),
+            crate::say!(
+                "Hex se nepodařilo spustit ({status})",
+                "Hex could not be started ({status})"
+            )
+        );
         Ok(())
     }
 
@@ -194,7 +204,7 @@ impl Hex {
     pub fn teach(&self, terms: &[String]) -> Result<()> {
         for term in terms {
             ok(&self.run(&["vocabulary", "add", term])?)
-                .with_context(|| format!("výraz „{term}“"))?;
+                .with_context(|| crate::say!("výraz „{term}“", "the term “{term}”"))?;
         }
         ok(&self.run(&["settings", "set", "vocabulary_boost", "strong"])?)
     }
@@ -206,25 +216,33 @@ impl Hex {
     fn wait(&self, args: &[impl AsRef<OsStr>], limit: Duration) -> Result<Output> {
         shell::finish(Command::new(&self.exe).args(args), limit)
             .with_context(|| {
-                format!(
+                crate::say!(
                     "Hex nejde spustit ({}). Je nainstalovaný?",
+                    "Hex cannot be started ({}). Is it installed?",
                     self.exe.display()
                 )
             })?
-            .context("Hex neodpovídá, zkuste ho ukončit a znovu spustit")
+            .context(crate::say!(
+                "Hex neodpovídá, zkuste ho ukončit a znovu spustit",
+                "Hex is not responding, try closing it and starting it again"
+            ))
     }
 }
 
 fn check_status(status: &serde_json::Value) -> Result<()> {
     let model = &status["model"];
     if model["installed"] == false {
-        bail!(
+        bail!(crate::say!(
             "Hex ještě nemá stažený model řeči {}",
+            "Hex has not downloaded the speech model {} yet",
             model["name"].as_str().unwrap_or("?")
-        );
+        ));
     }
     if status["listener"]["running"] == false {
-        bail!("Hex neposlouchá, zapněte ho v jeho okně nebo u hodin");
+        bail!(crate::say!(
+            "Hex neposlouchá, zapněte ho v jeho okně nebo u hodin",
+            "Hex is not listening, turn it on in its window or in the tray"
+        ));
     }
     Ok(())
 }
@@ -232,12 +250,16 @@ fn check_status(status: &serde_json::Value) -> Result<()> {
 fn ok(out: &Output) -> Result<()> {
     match out.status.code() {
         Some(0) => Ok(()),
-        Some(NOT_RUNNING) => bail!("Hex neběží, nejdřív ho spusťte"),
-        code => bail!(
+        Some(NOT_RUNNING) => bail!(crate::say!(
+            "Hex neběží, nejdřív ho spusťte",
+            "Hex is not running, start it first"
+        )),
+        code => bail!(crate::say!(
             "Hex skončil s kódem {}: {}",
+            "Hex ended with code {}: {}",
             code.map_or("?".into(), |c| c.to_string()),
             String::from_utf8_lossy(&out.stderr).trim()
-        ),
+        )),
     }
 }
 

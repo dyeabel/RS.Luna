@@ -33,12 +33,17 @@ const MAX_SHOWN: usize = 40_000;
 const LISTED: usize = 5;
 const SPOKEN: usize = 120;
 /// Druh události: věta, kterou musel dostat Claude, a proč.
+// jen česky: druh události v záznamu
 pub const HANDOFF: &str = "proč Claude";
 /// Které události zazněly v rozhovoru. Vedle nich je v záznamu, co a proč se dělo.
+// jen česky: dotaz do záznamu
 const SPOKEN_KINDS: &str = "e.kind IN ('uživatel', 'Luna', 'Claude', 'obrázek')";
 /// Čím [`Db::snippet`] ohraničí nalezené slovo. V běžném textu tyhle znaky nejsou.
 pub(crate) const MARKED: (char, char) = ('\u{1}', '\u{2}');
-const NOTHING: &str = "V záznamu o tom nic nemám.";
+const NOTHING: crate::reply::Text = crate::reply::Text(
+    "V záznamu o tom nic nemám.",
+    "I have nothing about that in the records.",
+);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -75,8 +80,11 @@ impl Db {
             None => {
                 ensure!(
                     !path.exists() || is_plain(path)?,
-                    "Chybí klíč {}. Zadejte záchranný klíč příkazem „luna klic“",
-                    key_file.display()
+                    crate::say!(
+                        "Chybí klíč {}. Zadejte záchranný klíč příkazem „luna klic“",
+                        "The key {} is missing. Enter the recovery key with the command “luna klic”",
+                        key_file.display()
+                    )
                 );
                 let key = Key::random()?;
                 key.save(&key_file)?;
@@ -84,16 +92,18 @@ impl Db {
             }
         };
         if is_plain(path)? {
-            encrypt(path, &key).with_context(|| format!("šifrování {}", path.display()))?;
+            encrypt(path, &key)
+                .with_context(|| crate::say!("šifrování {}", "encrypting {}", path.display()))?;
         }
         let db = unlock(path, &key)?;
         db.query_row("PRAGMA journal_mode=WAL", [], |_| Ok(()))?;
-        Self::with(db, store, Some(key)).with_context(|| format!("záznam {}", path.display()))
+        Self::with(db, store, Some(key))
+            .with_context(|| crate::say!("záznam {}", "records {}", path.display()))
     }
 
     pub fn in_memory(store: Store) -> Self {
-        let db = Connection::open_in_memory().expect("databáze v paměti");
-        Self::with(db, store, None).expect("databáze v paměti")
+        let db = Connection::open_in_memory().expect("databáze v paměti"); // jen česky: nemůže nastat
+        Self::with(db, store, None).expect("databáze v paměti") // jen česky: nemůže nastat
     }
 
     /// Klíč, kterým je databáze zašifrovaná.
@@ -103,7 +113,10 @@ impl Db {
 
     /// Zapíše celou databázi zašifrovanou do nového souboru a ověří ji.
     pub fn copy_to(&self, path: &Path) -> Result<()> {
-        let key = self.key.as_ref().context("databáze není na disku")?;
+        let key = self.key.as_ref().context(crate::say!(
+            "databáze není na disku",
+            "the database is not on disk"
+        ))?;
         export(&self.lock(), path, key)?;
         check(path, key)
     }
@@ -289,7 +302,7 @@ impl Db {
     /// Věty nebo fakta, které ještě nemají otisk významu, nejnovější první.
     pub(crate) fn without_meaning(&self, kind: &str, most: usize) -> Result<Vec<(i64, String)>> {
         let from = match kind {
-            "zaznam" => "events WHERE kind = 'uživatel' AND",
+            "zaznam" => "events WHERE kind = 'uživatel' AND", // jen česky: dotaz do záznamu
             _ => "facts WHERE",
         };
         let db = self.db.lock().unwrap();
@@ -402,8 +415,12 @@ impl Db {
             found = self.search("", range, 200)?;
         }
         // Otázky na minulost jsou v záznamu také a nic neříkají.
-        found.retain(|e| e.kind != HANDOFF && !is_recall(&e.text) && !e.text.starts_with(NOTHING));
-        let by_user = |e: &Entry| e.kind == "uživatel";
+        found.retain(|e| {
+            e.kind != HANDOFF
+                && !is_recall(&e.text)
+                && ![NOTHING.0, NOTHING.1].iter().any(|n| e.text.starts_with(n))
+        });
+        let by_user = |e: &Entry| e.kind == "uživatel"; // jen česky: druh události
         let wanted: Vec<_> = found
             .iter()
             .filter(|e| by_user(e) != any(&["jsi", "jste"]))
@@ -414,7 +431,7 @@ impl Db {
             wanted
         };
         let Some(newest) = chosen.first() else {
-            return Ok(Some(NOTHING.into()));
+            return Ok(Some(NOTHING.now().into()));
         };
         let said = |e: &Entry| {
             let mut text: String = e.text.chars().take(SPOKEN).collect();
@@ -426,7 +443,12 @@ impl Db {
         };
         let at = |e: &Entry| when::describe(e.at, Repeat::Jednou, now);
         if any(&["kdi", "naposledi"]) {
-            return Ok(Some(format!("Naposledy {}: {}.", at(newest), said(newest))));
+            return Ok(Some(crate::say!(
+                "Naposledy {}: {}.",
+                "Last {}: {}.",
+                at(newest),
+                said(newest)
+            )));
         }
         // Od nejstarší, den se řekne jen jednou.
         let mut day = String::new();
@@ -436,9 +458,11 @@ impl Db {
             .rev()
             .map(|e| {
                 let full = at(e);
-                let (this, time) = full.rsplit_once(" v").unwrap_or(("", &full));
+                let (this, time) = full
+                    .rsplit_once(crate::reply::Text(" v", " at").now())
+                    .unwrap_or(("", &full));
                 let when = if this == day {
-                    format!("v{time}")
+                    crate::say!("v{time}", "at{time}")
                 } else {
                     full.clone()
                 };
@@ -448,7 +472,10 @@ impl Db {
             .collect();
         let more = match chosen.len().saturating_sub(LISTED) {
             0 => String::new(),
-            n => format!(" Předtím je v záznamu ještě {n}."),
+            n => crate::say!(
+                " Předtím je v záznamu ještě {n}.",
+                " There are {n} more before that in the records."
+            ),
         };
         let mut text = format!("{}.{more}", list.join(", "));
         if let Some(first) = text.chars().next() {
@@ -480,17 +507,18 @@ impl Db {
     }
 
     /// Které aplikace uživatel přes Lunu otevírá nejčastěji.
+    // jen česky: dotaz a česká předpona v záznamu
     pub fn favourite_apps(&self) -> Result<Vec<(String, i64)>> {
         let db = self.db.lock().unwrap();
+        // Stejná aplikace otevřená česky i anglicky je jedna, předpony mají 9 a 8 znaků.
         let mut select = db.prepare_cached(
-            "SELECT text, count(*) AS n FROM events WHERE text LIKE 'Otevírám %'
-                 AND kind LIKE 'akce%' GROUP BY text ORDER BY n DESC, max(id) DESC LIMIT 5",
+            "SELECT rtrim(substr(text, CASE WHEN text LIKE 'Opening %' THEN 9 ELSE 10 END), '.')
+                 AS app, count(*) AS n FROM events
+                 WHERE (text LIKE 'Otevírám %' OR text LIKE 'Opening %') AND kind LIKE 'akce%'
+                 GROUP BY app ORDER BY n DESC, max(id) DESC LIMIT 5",
         )?;
         let rows = select.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
-        let mut found = rows.collect::<Result<Vec<_>, _>>()?;
-        for (text, _) in &mut found {
-            *text = text["Otevírám ".len()..].trim_end_matches('.').to_string();
-        }
+        let found = rows.collect::<Result<Vec<_>, _>>()?;
         Ok(found)
     }
 
@@ -532,31 +560,47 @@ impl Db {
                 100_000,
             )?;
             let count = |kind: &str| all.iter().filter(|e| e.kind == kind).count();
-            let said = count("uživatel");
+            let said = count("uživatel"); // jen česky: druh události
             let alone = said.saturating_sub(count(HANDOFF));
             Ok((said > 0).then(|| (alone * 100 / said, said)))
         };
         // Právě vyslovená otázka má čas `now`, do intervalu se nepočítá.
         Ok(match (share(7, 0)?, share(14, 7)?) {
-            (None, _) => "Za poslední týden nemám co hodnotit.".into(),
+            (None, _) => crate::reply::Text(
+                "Za poslední týden nemám co hodnotit.",
+                "I have nothing to rate for the last week.",
+            )
+            .now()
+            .into(),
             (Some((new, said)), None) => {
-                format!("Za poslední týden jsem bez Clauda zvládla {new} procent z {said} vět.")
+                crate::say!(
+                    "Za poslední týden jsem bez Clauda zvládla {new} procent z {said} vět.",
+                    "In the last week I handled {new} percent of {said} sentences without Claude."
+                )
             }
             (Some((new, said)), Some((old, _))) => {
                 let trend = match new.cmp(&old) {
-                    std::cmp::Ordering::Greater => "zlepšuji se",
-                    std::cmp::Ordering::Equal => "držím se",
-                    std::cmp::Ordering::Less => "o něco hůř",
+                    std::cmp::Ordering::Greater => {
+                        crate::reply::Text("zlepšuji se", "I am getting better").now()
+                    }
+                    std::cmp::Ordering::Equal => {
+                        crate::reply::Text("držím se", "I am holding steady").now()
+                    }
+                    std::cmp::Ordering::Less => {
+                        crate::reply::Text("o něco hůř", "a little worse").now()
+                    }
                 };
-                format!(
+                crate::say!(
                     "Za poslední týden jsem bez Clauda zvládla {new} procent z {said} vět, \
-                     týden předtím {old} procent. Takže {trend}."
+                     týden předtím {old} procent. Takže {trend}.",
+                    "In the last week I handled {new} percent of {said} sentences without Claude, {old} percent the week before. So {trend}."
                 )
             }
         })
     }
 
     /// Co uživatel řekl a co z toho dostal Claude, nejnovější první.
+    // jen česky: dotaz do záznamu
     pub fn asked_since(&self, from: i64) -> Result<Vec<Entry>> {
         let db = self.db.lock().unwrap();
         let mut select = db.prepare_cached(
@@ -584,7 +628,8 @@ impl Db {
             })
             .optional()?;
         json.map_or(Ok(Vec::new()), |json| {
-            serde_json::from_str(&json).with_context(|| format!("databáze, {name}"))
+            serde_json::from_str(&json)
+                .with_context(|| crate::say!("databáze, {name}", "database, {name}"))
         })
     }
 
@@ -650,19 +695,20 @@ fn is_plain(path: &Path) -> Result<bool> {
     match std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut start)) {
         Ok(()) => Ok(&start == b"SQLite format 3\0"),
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::UnexpectedEof) => Ok(false),
-        Err(e) => Err(e).with_context(|| format!("databáze {}", path.display())),
+        Err(e) => Err(e).with_context(|| crate::say!("databáze {}", "database {}", path.display())),
     }
 }
 
 /// Otevře databázi klíčem. Špatný klíč se pozná až prvním čtením.
 pub fn unlock(path: &Path, key: &Key) -> Result<Connection> {
-    let db = Connection::open(path).with_context(|| format!("databáze {}", path.display()))?;
+    let db = Connection::open(path)
+        .with_context(|| crate::say!("databáze {}", "database {}", path.display()))?;
     db.execute_batch(&format!("PRAGMA key = {};", key.sql()))?;
     db.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))
         .with_context(|| {
-            format!(
+            crate::say!(
                 "Databázi {} nejde odemknout, je poškozená nebo k ní patří jiný klíč. \
-                 Ze zálohy ji vrátí příkaz „luna obnov“",
+                 Ze zálohy ji vrátí příkaz „luna obnov“", "The database {} cannot be unlocked, it is damaged or belongs to another key. The command “luna obnov” restores it from a backup",
                 path.display()
             )
         })?;
@@ -671,7 +717,10 @@ pub fn unlock(path: &Path, key: &Key) -> Result<Connection> {
 
 /// Zkopíruje otevřenou databázi do nového zašifrovaného souboru.
 fn export(db: &Connection, path: &Path, key: &Key) -> Result<()> {
-    let name = path.to_str().context("cesta k databázi není text")?;
+    let name = path.to_str().context(crate::say!(
+        "cesta k databázi není text",
+        "the database path is not text"
+    ))?;
     db.execute(&format!("ATTACH ?1 AS kopie KEY {}", key.sql()), [name])?;
     let done = db.query_row("SELECT sqlcipher_export('kopie')", [], |_| Ok(()));
     let closed = db.execute_batch("DETACH kopie");
@@ -683,7 +732,13 @@ fn export(db: &Connection, path: &Path, key: &Key) -> Result<()> {
 pub fn check(path: &Path, key: &Key) -> Result<()> {
     let db = unlock(path, key)?;
     let found: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
-    ensure!(found == "ok", "kopie databáze je poškozená: {found}");
+    ensure!(
+        found == "ok",
+        crate::say!(
+            "kopie databáze je poškozená: {found}",
+            "the database copy is damaged: {found}"
+        )
+    );
     Ok(())
 }
 
@@ -696,7 +751,13 @@ fn encrypt(path: &Path, key: &Key) -> Result<()> {
     let old = Connection::open(path)?;
     // Zapíše i věty, které zatím čekají v pomocném souboru, a zruší ho.
     let mode: String = old.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
-    ensure!(mode == "delete", "databázi má otevřenou jiný program");
+    ensure!(
+        mode == "delete",
+        crate::say!(
+            "databázi má otevřenou jiný program",
+            "another program has the database open"
+        )
+    );
     let count = |db: &Connection| -> Result<Vec<i64>> {
         let mut tables = db.prepare(
             "SELECT name FROM sqlite_master WHERE type = 'table'
@@ -713,7 +774,10 @@ fn encrypt(path: &Path, key: &Key) -> Result<()> {
     export(&old, &new, key)?;
     check(&new, key)?;
     let copied = unlock(&new, key)?;
-    ensure!(count(&old)? == count(&copied)?, "v kopii něco chybí");
+    ensure!(
+        count(&old)? == count(&copied)?,
+        crate::say!("v kopii něco chybí", "something is missing in the copy")
+    );
     drop((old, copied));
     std::fs::rename(&new, path)?;
     Ok(())
@@ -1077,8 +1141,8 @@ mod tests {
                 "Co jsem chtěl odinstalovat?",
                 "Dnes v 9:00 „Odinstaluj Skype“.",
             ),
-            ("Co jsme říkali o autě?", NOTHING),
-            ("Co jsme dělali minulý týden?", NOTHING),
+            ("Co jsme říkali o autě?", NOTHING.0),
+            ("Co jsme dělali minulý týden?", NOTHING.0),
         ] {
             assert_eq!(ask(question).as_deref(), Some(answer), "{question}");
         }
@@ -1213,5 +1277,36 @@ mod tests {
         let refused = Db::open(&path, store).err().unwrap().to_string();
         assert!(refused.contains("záchranný klíč"), "{refused}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn english_history_counts_the_same() {
+        use crate::reply::{Lang, within};
+
+        let db = Db::in_memory(Store::in_memory());
+        db.record("akce", "Otevírám Spotify.");
+        db.record("akce", "Opening Spotify.");
+        assert_eq!(db.favourite_apps().unwrap(), [("Spotify".to_string(), 2)]);
+
+        // Dřívější „o tom nic nemám“ se jako nález nevrátí v žádné řeči.
+        let now = Now::local();
+        let old = |text: &str| Entry {
+            at: now.stamp() - 60,
+            kind: "Luna".into(),
+            text: text.into(),
+        };
+        let meant = vec![
+            old("V záznamu o tom nic nemám."),
+            old("I have nothing about that in the records."),
+        ];
+        for (lang, nothing) in [
+            (Lang::Cs, "V záznamu o tom nic nemám."),
+            (Lang::En, "I have nothing about that in the records."),
+        ] {
+            let found = within(lang, || {
+                db.recall_with("co jsme říkali o autě", now, meant.clone())
+            });
+            assert_eq!(found.unwrap().unwrap(), nothing);
+        }
     }
 }

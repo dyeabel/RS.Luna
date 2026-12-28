@@ -122,15 +122,35 @@ impl Profile {
     }
 
     pub fn load(path: &Path) -> Result<Self> {
-        let text = std::fs::read_to_string(path)
-            .with_context(|| format!("nejde přečíst profil {}", path.display()))?;
-        Self::parse(&text).with_context(|| format!("chyba v profilu {}", path.display()))
+        let text = std::fs::read_to_string(path).with_context(|| {
+            crate::say!(
+                "nejde přečíst profil {}",
+                "the profile {} cannot be read",
+                path.display()
+            )
+        })?;
+        Self::parse(&text).with_context(|| {
+            crate::say!(
+                "chyba v profilu {}",
+                "error in the profile {}",
+                path.display()
+            )
+        })
     }
 
     pub fn parse(text: &str) -> Result<Self> {
         let raw: RawProfile = toml::from_str(text)?;
-        ensure!(!raw.hra.procesy.is_empty(), "hra.procesy nesmí být prázdné");
-        ensure!(!raw.akce.is_empty(), "profil nemá žádnou akci");
+        ensure!(
+            !raw.hra.procesy.is_empty(),
+            crate::say!(
+                "hra.procesy nesmí být prázdné",
+                "hra.procesy must not be empty"
+            )
+        );
+        ensure!(
+            !raw.akce.is_empty(),
+            crate::say!("profil nemá žádnou akci", "the profile has no action")
+        );
 
         let mut actions: Vec<Action> = Vec::new();
         // Stejná fráze u dvou povelů by znamenala hádání, který se má provést.
@@ -139,16 +159,20 @@ impl Profile {
         for a in raw.akce {
             ensure!(
                 actions.iter().all(|b| b.id != a.id),
-                "akce „{}“ je tu dvakrát",
-                a.id
+                crate::say!(
+                    "akce „{}“ je tu dvakrát",
+                    "the action “{}” is here twice",
+                    a.id
+                )
             );
             let keys = parse_chord(&a.klavesy).with_context(|| format!("akce „{}“", a.id))?;
             let is_toggle = a.typ == RawKind::Prepinac;
             if !is_toggle && !(a.zapnout.is_empty() && a.vypnout.is_empty()) {
-                bail!(
+                bail!(crate::say!(
                     "akce „{}“: zapnout/vypnout patří jen k typ = \"prepinac\"",
+                    "the action “{}”: zapnout/vypnout belong only to typ = \"prepinac\"",
                     a.id
-                );
+                ));
             }
 
             let mut phrases = Vec::new();
@@ -161,11 +185,18 @@ impl Profile {
                     let tokens = normalize(&text);
                     ensure!(
                         !tokens.is_empty(),
-                        "akce „{}“: prázdná fráze „{text}“",
-                        a.id
+                        crate::say!(
+                            "akce „{}“: prázdná fráze „{text}“",
+                            "the action “{}”: empty phrase “{text}”",
+                            a.id
+                        )
                     );
                     if let Some(other) = seen.insert(tokens.clone(), a.id.clone()) {
-                        bail!("fráze „{text}“ je u akce „{}“ i „{other}“", a.id);
+                        bail!(crate::say!(
+                            "fráze „{text}“ je u akce „{}“ i „{other}“",
+                            "the phrase “{text}” belongs to both action “{}” and “{other}”",
+                            a.id
+                        ));
                     }
                     phrases.push(Phrase {
                         text,
@@ -174,7 +205,14 @@ impl Profile {
                     });
                 }
             }
-            ensure!(!phrases.is_empty(), "akce „{}“ nemá žádnou frázi", a.id);
+            ensure!(
+                !phrases.is_empty(),
+                crate::say!(
+                    "akce „{}“ nemá žádnou frázi",
+                    "the action “{}” has no phrase",
+                    a.id
+                )
+            );
 
             actions.push(Action {
                 label: a.popis.unwrap_or_else(|| a.id.clone()),

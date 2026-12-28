@@ -20,11 +20,15 @@ pub const PAUSE: i64 = 30 * 60;
 /// Z kolika posledních vět se seznam skládá.
 const LOOKED: usize = 20_000;
 /// Druh události s nakresleným obrázkem. Vedle popisu je cesta k souboru.
+// jen česky: druh události v záznamu
 pub const PICTURE: &str = "obrázek";
 /// Kde uživatel začal novou konverzaci nebo navázal na starší, viz [`Db::load`].
 pub(crate) const STARTS: &str = "zacatky_rozhovoru";
 const NAME: usize = 60;
 /// Události, ze kterých se rozhovor skládá. `?1` je [`PICTURE`].
+// jen česky: druh události
+const USER: &str = "uživatel";
+// jen česky: dotaz do záznamu
 const SPOKEN: &str = "(kind IN ('uživatel', 'Luna', 'Claude', ?1)
     OR kind = 'akce' AND text NOT LIKE 'Nepovedlo se%')";
 
@@ -166,7 +170,7 @@ pub fn talks(db: &Db, query: &str) -> Result<Vec<Talk>> {
         if let Some(part) = talk.parts.last_mut() {
             part.1 = id;
         }
-        if kind == "uživatel" {
+        if kind == USER {
             talk.said += 1;
             if talk.name.is_empty() {
                 talk.name = name(&text);
@@ -245,7 +249,7 @@ fn read_part(db: &Db, (from, to): (i64, i64)) -> Result<Vec<Entry>> {
         let (text, shown): (String, Option<String>) = (r.get(3)?, r.get(4)?);
         let mut entry = Entry {
             kind: match kind.as_str() {
-                "uživatel" => Kind::User,
+                "uživatel" => Kind::User, // jen česky: druh události
                 PICTURE => Kind::Picture,
                 _ => Kind::Luna,
             },
@@ -277,7 +281,10 @@ fn read_part(db: &Db, (from, to): (i64, i64)) -> Result<Vec<Entry>> {
 /// Rozhovor podle [`Talk::id`].
 pub fn find(db: &Db, id: i64) -> Result<Talk> {
     let found = talks(db, "")?.into_iter().find(|t| t.id() == id);
-    found.context("ten rozhovor už tu není")
+    found.context(crate::say!(
+        "ten rozhovor už tu není",
+        "that conversation is not here any more"
+    ))
 }
 
 /// Událost, ze které je obrázek přečtený funkcí [`read`].
@@ -349,7 +356,12 @@ pub fn show_last(db: &Db, feed: &Feed) {
             };
             let mut all = vec![note(from.date(), from.time())];
             all.extend(entries);
-            all.push(note("Znovu spuštěno".into(), Now::local().time()));
+            all.push(note(
+                crate::reply::Text("Znovu spuštěno", "Restarted")
+                    .now()
+                    .into(),
+                Now::local().time(),
+            ));
             all.extend(now);
             feed.restore(all);
         }
@@ -410,7 +422,7 @@ pub fn forget(db: &Db, talk: &Talk) -> Result<()> {
 /// Nadpis skupiny v seznamu.
 pub fn group(talk: &Talk, now: Now) -> &'static str {
     match talk.pinned {
-        true => "Připnuté",
+        true => crate::reply::Text("Připnuté", "Pinned").now(),
         false => age(talk, now),
     }
 }
@@ -419,11 +431,11 @@ pub fn group(talk: &Talk, now: Now) -> &'static str {
 pub fn age(talk: &Talk, now: Now) -> &'static str {
     let day = |at: i64| at.div_euclid(crate::clock::DAY);
     match day(now.stamp()) - day(talk.until) {
-        ..=0 => "Dnes",
-        1 => "Včera",
-        2..=6 => "Posledních 7 dní",
-        7..=29 => "Posledních 30 dní",
-        _ => "Starší",
+        ..=0 => crate::reply::Text("Dnes", "Today").now(),
+        1 => crate::reply::Text("Včera", "Yesterday").now(),
+        2..=6 => crate::reply::Text("Posledních 7 dní", "Last 7 days").now(),
+        7..=29 => crate::reply::Text("Posledních 30 dní", "Last 30 days").now(),
+        _ => crate::reply::Text("Starší", "Older").now(),
     }
 }
 

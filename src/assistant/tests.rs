@@ -7365,12 +7365,12 @@ async fn secret_said_at_the_form_is_not_recorded() {
     s.say("přidej událost do kalendáře");
     form_titled(&s, "Nová událost").await;
     s.say("místo heslo je Pes123");
-    s.wait_for_text(crate::form::SECRET).await;
+    s.wait_for_text(crate::form::SECRET.0).await;
     let found = s.tools.db.search("Pes123", None, 10).unwrap();
     assert!(found.is_empty(), "{found:?}");
     let (form, note) = s.feed.form().unwrap();
     assert_eq!(form.shown("misto"), "");
-    assert_eq!(note, crate::form::SECRET);
+    assert_eq!(note, crate::form::SECRET.0);
     s.end().await;
 }
 
@@ -8484,4 +8484,57 @@ async fn errors_are_english_too() {
     let router = Router::new(Store::in_memory(), || false);
     let found = crate::reply::scope(Lang::En, router.meaning()).await;
     english(&found.err().expect("bez souboru modelu").to_string());
+}
+
+/// Celý rozhovor po anglickém povelu jde anglicky.
+#[tokio::test]
+async fn whole_talk_is_english() {
+    let english = |said: &str| {
+        assert!(
+            !crate::reply::tests::czech_left(said, &["Stará hra", "stará hra"]),
+            "{said}"
+        )
+    };
+
+    let s = start("cely-rozhovor-anglicky");
+    s.say("add a task take out the trash every Monday at eight");
+    english(&voiced(&s, "Should I also remind you at 8:00?").await.0);
+    s.say("yes");
+    voiced(&s, "I will remind you").await;
+    s.say("uninstall the program stará hra");
+    s.wait_for(State::Confirm).await;
+    s.say("yes");
+    voiced(&s, "For this I need the words “I agree”.").await;
+    s.say("cancel");
+    s.say("undo that");
+    voiced(&s, "back as they were").await;
+    for (said, lang) in s.voiced.lock().unwrap().iter() {
+        english(said);
+        assert_eq!(*lang, Some(Lang::En), "{said}");
+    }
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.end().await;
+}
+
+/// Každá anglická věta ze sady dvojic dostane anglickou odpověď.
+#[test]
+fn every_pair_answers_in_english() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/mereni/dvojice.tsv");
+    let set = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let rows: Vec<(String, String)> = set
+        .lines()
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|line| {
+            let mut cells = line.split('\t').skip(1);
+            let english = cells.next().expect("anglická věta");
+            (english.into(), cells.next().unwrap_or_default().into())
+        })
+        .collect();
+    // Odpověď o discích skládá z živého počítače a písmeno „Z“ by zkouška četla jako češtinu.
+    let rows: Vec<_> = rows
+        .into_iter()
+        .filter(|(english, _)| english != "how much disk space do I have")
+        .collect();
+    let wrong = super::decide::tests::english_answers(&rows);
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
 }

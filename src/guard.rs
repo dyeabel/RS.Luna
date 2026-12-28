@@ -309,6 +309,7 @@ fn is_verbless_next(rest: &str) -> bool {
 
 /// Je slovo, jak zaznělo, rozkaz? Na rozdíl od [`is_order`] i takový, který Luna neumí
 /// („vyluxuj“), a ne podstatné jméno, které tak vypadá jen bez háčků a čárek („výběr“).
+// jen česky: slova k rozpoznání
 fn is_imperative(said: &str) -> bool {
     const NOUNS: &[&str] = &["výběr", "nápis", "zápis", "hod", "posun", "přesun"];
     let lower = said.to_lowercase();

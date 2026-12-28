@@ -13,12 +13,28 @@ use crate::{
 
 /// Pod tímhle jménem leží v databázi záznam o rozdělaném úkolu.
 pub(super) const SAVED: &str = "rozdelany_ukol";
-const PAUSED_SAID: &str = "Úkol jsem pozastavila. Řekněte „pokračuj“, nebo „ukonči úkol“.";
-const WAITS: &str = "Úkol čeká na vaši odpověď.";
-const DROPPED: &str = "Dobře, nechám to být.";
-const BUSY: &str = "Nejdřív dodělám rozdělaný úkol, nebo řekněte „ukonči úkol“.";
-const ENDING: &str = "Předchozí úkol ještě končí. Řekněte to prosím za chvíli znovu.";
-const AT_PHONE: &str = "Tenhle úkol se potvrzuje v telefonu.";
+const PAUSED_SAID: crate::reply::Text = crate::reply::Text(
+    "Úkol jsem pozastavila. Řekněte „pokračuj“, nebo „ukonči úkol“.",
+    "I paused the task. Say “continue”, or “end the task”.",
+);
+const WAITS: crate::reply::Text = crate::reply::Text(
+    "Úkol čeká na vaši odpověď.",
+    "The task is waiting for your answer.",
+);
+const DROPPED: crate::reply::Text =
+    crate::reply::Text("Dobře, nechám to být.", "All right, I will leave it.");
+const BUSY: crate::reply::Text = crate::reply::Text(
+    "Nejdřív dodělám rozdělaný úkol, nebo řekněte „ukonči úkol“.",
+    "I will finish the task in progress first, or say “end the task”.",
+);
+const ENDING: crate::reply::Text = crate::reply::Text(
+    "Předchozí úkol ještě končí. Řekněte to prosím za chvíli znovu.",
+    "The previous task is still finishing. Please say it again in a moment.",
+);
+const AT_PHONE: crate::reply::Text = crate::reply::Text(
+    "Tenhle úkol se potvrzuje v telefonu.",
+    "This task is confirmed on the phone.",
+);
 
 type Run = JoinHandle<(Plan, Option<String>, BTreeSet<String>)>;
 
@@ -216,13 +232,16 @@ impl Assistant {
         self.turn = None;
         self.chore = None;
         if let Some(old) = self.errand.as_ref().filter(|e| e.is_started()) {
-            return self.say(if old.ending { ENDING } else { BUSY });
+            return self.say(if old.ending { ENDING.now() } else { BUSY.now() });
         }
         // Starý musí zmizet dřív, jeho zahození by smazalo údaje nového.
         self.errand = None;
         self.tools.plan_open.store(true, Ordering::Relaxed);
         let offer = plan.offer();
-        let work = Work::new(Chore::Plan, &format!("Úkol: {}", plan.asked));
+        let work = Work::new(
+            Chore::Plan,
+            &crate::say!("Úkol: {}", "Task: {}", plan.asked),
+        );
         let errand = Errand {
             plan,
             gate: Gate::default(),
@@ -296,7 +315,10 @@ impl Assistant {
             task.run_plan(plan, router, gate, events),
         ));
         errand.publish();
-        self.hud.set(State::Working, "Pouštím se do toho");
+        self.hud.set(
+            State::Working,
+            crate::reply::Text("Pouštím se do toho", "Getting started").now(),
+        );
     }
 
     /// Čeká otázka na svolení, kterou položil úkol?
@@ -330,7 +352,7 @@ impl Assistant {
             errand.told = true;
             errand.note = note.into();
             if let Some(phone) = &errand.phone {
-                phone.say(PAUSED_SAID);
+                phone.say(PAUSED_SAID.now());
             }
         }
         errand.publish();
@@ -343,7 +365,7 @@ impl Assistant {
         };
         errand.gate.pause();
         self.drop_consent();
-        self.errand_paused(PAUSED_SAID);
+        self.errand_paused(PAUSED_SAID.now());
     }
 
     fn go_errand(&mut self) {
@@ -359,14 +381,17 @@ impl Assistant {
         errand.note.clear();
         errand.gate.go();
         errand.publish();
-        self.hud.set(State::Working, "Pokračuji v úkolu");
+        self.hud.set(
+            State::Working,
+            crate::reply::Text("Pokračuji v úkolu", "Continuing the task").now(),
+        );
     }
 
     /// Ukončí ho uživatel. Co je hotové, zazní, až běh skončí.
     pub(super) fn end_errand(&mut self) {
         if self.errand.as_ref().is_some_and(|e| !e.is_started()) {
             self.errand = None;
-            return self.tell_errand(self.phone.clone(), DROPPED);
+            return self.tell_errand(self.phone.clone(), DROPPED.now());
         }
         self.drop_consent();
         self.close_errand_form();
@@ -437,12 +462,22 @@ impl Assistant {
                 false => format!(" {lead}: {}.", steps.join("; ")),
             }
         };
-        let told = format!(
+        let told = crate::say!(
             "Minule jsem nedokončila úkol {}.{}{}{}",
+            "Last time I did not finish the task {}.{}{}{}",
             saved.veta.trim().trim_end_matches('.'),
-            part("Hotové je", &[SavedState::Done]),
-            part("Neověřeno", &[SavedState::Running, SavedState::Unverified]),
-            part("Zbývá", &[SavedState::Waiting, SavedState::Failed]),
+            part(
+                crate::reply::Text("Hotové je", "Done").now(),
+                &[SavedState::Done]
+            ),
+            part(
+                crate::reply::Text("Neověřeno", "Not verified").now(),
+                &[SavedState::Running, SavedState::Unverified]
+            ),
+            part(
+                crate::reply::Text("Zbývá", "Left").now(),
+                &[SavedState::Waiting, SavedState::Failed]
+            ),
         );
         self.tell_errand(None, &told);
     }
@@ -508,7 +543,10 @@ impl Assistant {
             && !guard::is_command(text)
         {
             let _ = answer.send(text.into());
-            self.hud.set(State::Working, "Pokračuji v úkolu");
+            self.hud.set(
+                State::Working,
+                crate::reply::Text("Pokračuji v úkolu", "Continuing the task").now(),
+            );
             return true;
         }
         // „Jak jsi daleko?“ úkol nezastaví, odpoví na to `tells_works`.
@@ -526,8 +564,8 @@ impl Assistant {
         };
         let (started, at_phone) = (errand.is_started(), errand.phone.is_some());
         if at_phone && !matches!(order, PlanOrder::End(_)) {
-            self.feed.answer(AT_PHONE, false, false);
-            return self.speak_here(AT_PHONE);
+            self.feed.answer(AT_PHONE.now(), false, false);
+            return self.speak_here(AT_PHONE.now());
         }
         // Před přesunem rozhovoru, ten by úkol pozastavil a telefonu nabídl „pokračuj“.
         if started && matches!(order, PlanOrder::End(_)) {
@@ -578,7 +616,14 @@ impl Assistant {
                     self.place(phone);
                 }
                 if self.claude_form(form, answer, true) {
-                    self.tell_errand(None, "Vyplňte mi to v okně, nebo mi to řekněte.");
+                    self.tell_errand(
+                        None,
+                        crate::reply::Text(
+                            "Vyplňte mi to v okně, nebo mi to řekněte.",
+                            "Fill it in for me in the window, or tell me.",
+                        )
+                        .now(),
+                    );
                 }
             }
             Event::Ask { question, answer } if runs && !answer.is_closed() => {
@@ -591,7 +636,7 @@ impl Assistant {
                 self.tell_errand(phone, &question);
             }
             Event::Paused(_) if errand.gate.phase() == Phase::Paused => {
-                self.errand_paused(WAITS);
+                self.errand_paused(WAITS.now());
                 // Výsledek jiného povelu na ukazateli zůstane.
                 if matches!(self.hud.state(), State::Confirm | State::Working) {
                     self.hud.set(State::Idle, "");
@@ -632,8 +677,15 @@ impl Assistant {
                 (plan, why)
             }
             Err(e) => {
-                self.fail(&format!("úkol: {e}"));
-                (errand.plan.clone(), Some("vnitřní chyba".to_string()))
+                self.fail(&crate::say!("úkol: {e}", "task: {e}"));
+                (
+                    errand.plan.clone(),
+                    Some(
+                        crate::reply::Text("vnitřní chyba", "internal error")
+                            .now()
+                            .to_string(),
+                    ),
+                )
             }
         };
         let whole = plan.steps.iter().all(|s| s.state != StepState::Waiting);

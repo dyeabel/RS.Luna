@@ -122,12 +122,13 @@ impl Backup {
 
     fn write(&self, now: Now) -> Result<()> {
         let _working = self.working.lock().unwrap();
-        let (data, folder) = self
-            .data()
-            .zip(self.folder())
-            .context("není co zálohovat, data nejsou na disku")?;
-        std::fs::create_dir_all(&folder)
-            .with_context(|| format!("složka záloh {}", folder.display()))?;
+        let (data, folder) = self.data().zip(self.folder()).context(crate::say!(
+            "není co zálohovat, data nejsou na disku",
+            "there is nothing to back up, the data is not on disk"
+        ))?;
+        std::fs::create_dir_all(&folder).with_context(|| {
+            crate::say!("složka záloh {}", "backup folder {}", folder.display())
+        })?;
         let new = folder.join("rozdelana");
         if new.exists() {
             remove(&new)?;
@@ -137,7 +138,7 @@ impl Backup {
         for file in OTHERS {
             if data.join(file).exists() {
                 std::fs::copy(data.join(file), new.join(file))
-                    .with_context(|| format!("záloha {file}"))?;
+                    .with_context(|| crate::say!("záloha {file}", "backup {file}"))?;
             }
         }
         let done = folder.join(name(now));
@@ -179,13 +180,19 @@ impl Backup {
             return Err(problem.clone());
         }
         Ok(match self.kept() {
-            None if self.folder().is_some() => "Zjišťuji.".into(),
+            None if self.folder().is_some() => {
+                crate::reply::Text("Zjišťuji.", "Checking.").now().into()
+            }
             Some(Kept {
                 last: Some(day),
                 count,
                 ..
-            }) => format!("Poslední {}, celkem {count}.", spoken(&day)),
-            _ => "Zatím žádná.".into(),
+            }) => crate::say!(
+                "Poslední {}, celkem {count}.",
+                "The last one {}, {count} in total.",
+                spoken(&day)
+            ),
+            _ => crate::reply::Text("Zatím žádná.", "None yet.").now().into(),
         })
     }
 
@@ -254,12 +261,15 @@ fn remove(dir: &Path) -> Result<()> {
     for file in std::iter::once(DATABASE).chain(OTHERS) {
         match std::fs::remove_file(dir.join(file)) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                return Err(e).with_context(|| format!("stará záloha {}", dir.display()));
+                return Err(e).with_context(|| {
+                    crate::say!("stará záloha {}", "old backup {}", dir.display())
+                });
             }
             _ => {}
         }
     }
-    std::fs::remove_dir(dir).with_context(|| format!("stará záloha {}", dir.display()))
+    std::fs::remove_dir(dir)
+        .with_context(|| crate::say!("stará záloha {}", "old backup {}", dir.display()))
 }
 
 /// Vrátí databázi ze zálohy. Dosavadní soubory nesmaže, odloží je do složky, kterou vrátí.
@@ -271,7 +281,14 @@ pub fn restore(
     ask: impl FnOnce() -> Result<String>,
 ) -> Result<PathBuf> {
     let copy = from.join(DATABASE);
-    ensure!(copy.is_file(), "v {} záloha není", from.display());
+    ensure!(
+        copy.is_file(),
+        crate::say!(
+            "v {} záloha není",
+            "there is no backup in {}",
+            from.display()
+        )
+    );
     let key = match Key::load(&from.join(vault::FILE)) {
         Ok(Some(key)) => key,
         _ => Key::parse(&ask()?)?,
@@ -280,13 +297,23 @@ pub fn restore(
     // Stará databáze se odsune, až když je nová celá na stejném disku.
     std::fs::create_dir_all(data)?;
     let new = data.join("jarvis.db.obnova");
-    std::fs::copy(&copy, &new).with_context(|| format!("kopie zálohy do {}", data.display()))?;
+    std::fs::copy(&copy, &new).with_context(|| {
+        crate::say!(
+            "kopie zálohy do {}",
+            "copying the backup to {}",
+            data.display()
+        )
+    })?;
     let aside = data.join(format!("pred-obnovou-{}", now.stamp()));
     std::fs::create_dir_all(&aside)?;
     for file in [DATABASE, "jarvis.db-wal", "jarvis.db-shm", vault::FILE] {
         if data.join(file).exists() {
-            std::fs::rename(data.join(file), aside.join(file))
-                .with_context(|| format!("{file} používá jiný program, ukončete Lunu"))?;
+            std::fs::rename(data.join(file), aside.join(file)).with_context(|| {
+                crate::say!(
+                    "{file} používá jiný program, ukončete Lunu",
+                    "{file} is in use by another program, close Luna"
+                )
+            })?;
         }
     }
     std::fs::rename(&new, data.join(DATABASE))?;
@@ -305,9 +332,16 @@ pub fn replace_key(data: &Path, typed: &str) -> Result<()> {
     let key = Key::parse(typed)?;
     let database = data.join(DATABASE);
     if !database.exists() {
-        bail!("databáze {} neexistuje", database.display());
+        bail!(crate::say!(
+            "databáze {} neexistuje",
+            "the database {} does not exist",
+            database.display()
+        ));
     }
-    db::unlock(&database, &key).context("tento klíč k databázi nepatří")?;
+    db::unlock(&database, &key).context(crate::say!(
+        "tento klíč k databázi nepatří",
+        "this key does not belong to the database"
+    ))?;
     key.save(&data.join(vault::FILE))
 }
 

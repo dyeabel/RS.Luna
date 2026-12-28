@@ -21,7 +21,8 @@ impl fmt::Debug for Key {
 impl Key {
     pub fn random() -> Result<Self> {
         let mut bytes = [0; 32];
-        getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("náhodný klíč: {e}"))?;
+        getrandom::fill(&mut bytes)
+            .map_err(|e| anyhow::anyhow!(crate::say!("náhodný klíč: {e}", "random key: {e}")))?;
         Ok(Self(bytes))
     }
 
@@ -30,15 +31,20 @@ impl Key {
         let sealed = match std::fs::read(path) {
             Ok(sealed) => sealed,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e).with_context(|| format!("klíč {}", path.display())),
+            Err(e) => {
+                return Err(e).with_context(|| crate::say!("klíč {}", "key {}", path.display()));
+            }
         };
         let bytes = dpapi(&sealed, false).with_context(|| {
-            format!(
-                "Klíč {} patří jinému účtu Windows. Zadejte záchranný klíč příkazem „luna klic“",
+            crate::say!(
+                "Klíč {} patří jinému účtu Windows. Zadejte záchranný klíč příkazem „luna klic“", "The key {} belongs to another Windows account. Enter the recovery key with the command “luna klic”",
                 path.display()
             )
         })?;
-        let bytes = bytes.try_into().ok().context("klíč má špatnou délku")?;
+        let bytes = bytes.try_into().ok().context(crate::say!(
+            "klíč má špatnou délku",
+            "the key has the wrong length"
+        ))?;
         Ok(Some(Self(bytes)))
     }
 
@@ -46,7 +52,7 @@ impl Key {
     pub fn save(&self, path: &Path) -> Result<()> {
         let new = path.with_extension("tmp");
         std::fs::write(&new, dpapi(&self.0, true)?)?;
-        std::fs::rename(new, path).with_context(|| format!("klíč {}", path.display()))
+        std::fs::rename(new, path).with_context(|| crate::say!("klíč {}", "key {}", path.display()))
     }
 
     /// Záchranný klíč opsaný člověkem. Mezery, pomlčky a velikost písmen nevadí.
@@ -56,10 +62,16 @@ impl Key {
             .filter(|c| !c.is_whitespace() && *c != '-')
             .map(|c| c.to_digit(16).map(|d| d as u8))
             .collect::<Option<_>>()
-            .context("záchranný klíč má jen číslice a písmena a až f")?;
+            .context(crate::say!(
+                "záchranný klíč má jen číslice a písmena a až f",
+                "the recovery key has only digits and the letters a to f"
+            ))?;
         ensure!(
             digits.len() == 64,
-            "záchranný klíč má 16 skupin po 4 znacích"
+            crate::say!(
+                "záchranný klíč má 16 skupin po 4 znacích",
+                "the recovery key has 16 groups of 4 characters"
+            )
         );
         let mut bytes = [0; 32];
         for (byte, pair) in bytes.iter_mut().zip(digits.as_chunks::<2>().0) {

@@ -13,11 +13,23 @@ use crate::diagram::{self, Diagram};
 use crate::tracking::Range;
 
 /// Co z grafu cizích čísel zůstane v rozhovoru.
-const NOTE: &str = "(ukázala jsem graf)";
-const NO_CHART: &str = "Žádný graf tu teď nemám.";
-const NO_DATA: &str = "Zatím k tomu nemám žádná data.";
-const NO_TABLE: &str = "V popředí nevidím tabulku, kterou bych mohla přečíst.";
-const HOW_TO_SAY: &str = "Kolik je čeho? Řekněte mi třeba „graf: leden 5, únor 7“.";
+const NOTE: crate::reply::Text = crate::reply::Text("(ukázala jsem graf)", "(I showed a chart)");
+const NO_CHART: crate::reply::Text = crate::reply::Text(
+    "Žádný graf tu teď nemám.",
+    "I have no chart here right now.",
+);
+const NO_DATA: crate::reply::Text = crate::reply::Text(
+    "Zatím k tomu nemám žádná data.",
+    "I have no data for that yet.",
+);
+const NO_TABLE: crate::reply::Text = crate::reply::Text(
+    "V popředí nevidím tabulku, kterou bych mohla přečíst.",
+    "I do not see a table in the foreground that I could read.",
+);
+const HOW_TO_SAY: crate::reply::Text = crate::reply::Text(
+    "Kolik je čeho? Řekněte mi třeba „graf: leden 5, únor 7“.",
+    "How much of what? Tell me for example “chart: January 5, February 7”.",
+);
 const DAY: i64 = 86400;
 const DAYS: i64 = 30;
 const FILES: [&str; 6] = ["xlsx", "xlsm", "xls", "ods", "csv", "tsv"];
@@ -32,7 +44,7 @@ pub(super) fn just_shown(tools: &Tools, talk: &Talk) -> bool {
                 .trim_end()
                 .ends_with(crate::markdown::plain(&s.said).trim())
         };
-        answer == NOTE || shown.as_ref().is_some_and(said)
+        answer == NOTE.0 || answer == NOTE.1 || shown.as_ref().is_some_and(said)
     })
 }
 
@@ -140,7 +152,7 @@ fn told(said: String, private: bool) -> Event {
     Event::Local(match private {
         true => Local::Private {
             said,
-            note: NOTE.into(),
+            note: NOTE.now().into(),
             content: false,
         },
         false => Local::Say(said),
@@ -161,17 +173,25 @@ pub(crate) fn put(
     // Nadpis z cizích čísel je jejich obsah, do záznamu ani do jména souboru nesmí.
     let title = if private { "graf" } else { title };
     let (png, kind) = match &figure {
-        Figure::Chart(chart) => (chart.draw(), "Graf"),
+        Figure::Chart(chart) => (chart.draw(), crate::reply::Text("Graf", "Chart").now()),
         Figure::Diagram(diagram) => (diagram.draw(), "Diagram"),
     };
     let png = match png {
         Ok(png) => Arc::new(png),
-        Err(e) => return Err(format!("{kind} nakreslit nejde: {e:#}.")),
+        Err(e) => {
+            return Err(crate::say!(
+                "{kind} nakreslit nejde: {e:#}.",
+                "{kind} cannot be drawn: {e:#}."
+            ));
+        }
     };
     let saved = tools.save(&crate::drawing::name(title), &png);
     let said = match &saved {
         Ok(_) => said,
-        Err(e) => format!("{said} Uložit ho ale nejde: {e:#}."),
+        Err(e) => crate::say!(
+            "{said} Uložit ho ale nejde: {e:#}.",
+            "{said} But it cannot be saved: {e:#}."
+        ),
     };
     let _ = events.send(Event::Picture {
         what: title.into(),
@@ -238,13 +258,27 @@ fn turn_diagram(
         let (done, said) = match has(&["text", "mermaid", "kod"]) {
             true => (
                 tools.copy(&diagram.mermaid()),
-                "Diagram je ve schránce jako Mermaid.",
+                crate::reply::Text(
+                    "Diagram je ve schránce jako Mermaid.",
+                    "The diagram is in the clipboard as Mermaid.",
+                )
+                .now(),
             ),
-            false => (tools.copy_picture(&shown.png), "Diagram je ve schránce."),
+            false => (
+                tools.copy_picture(&shown.png),
+                crate::reply::Text(
+                    "Diagram je ve schránce.",
+                    "The diagram is in the clipboard.",
+                )
+                .now(),
+            ),
         };
         return Some(say(match done {
             Ok(()) => said.into(),
-            Err(e) => format!("Do schránky to nejde: {e:#}."),
+            Err(e) => crate::say!(
+                "Do schránky to nejde: {e:#}.",
+                "It cannot be copied to the clipboard: {e:#}."
+            ),
         }));
     }
     diagram.wide = has(&["sirku"]);
@@ -326,7 +360,7 @@ pub(super) async fn on_figure(
         });
     let Some(wish) = wish else {
         if misses_chart(tools, text) {
-            return Some(say(NO_CHART));
+            return Some(say(NO_CHART.now()));
         }
         // S přílohou věta mluví o ní, poslední graf nechá být.
         if fresh || !changes_chart(tools, text, talk) {
@@ -360,7 +394,12 @@ pub(super) async fn on_figure(
 
 fn failed(e: tokio::task::JoinError) -> String {
     crate::problem!("graf: {e}");
-    "Graf se nepodařilo nakreslit.".into()
+    crate::reply::Text(
+        "Graf se nepodařilo nakreslit.",
+        "I could not draw the chart.",
+    )
+    .now()
+    .into()
 }
 
 /// Úprava nebo kopie posledního grafu.
@@ -373,8 +412,13 @@ fn change(
     let words = normalize(text);
     if copies(&words) {
         return Some(say(match tools.copy_picture(&shown.png) {
-            Ok(()) => "Graf je ve schránce.".into(),
-            Err(e) => format!("Do schránky to nejde: {e:#}."),
+            Ok(()) => crate::reply::Text("Graf je ve schránce.", "The chart is in the clipboard.")
+                .now()
+                .into(),
+            Err(e) => crate::say!(
+                "Do schránky to nejde: {e:#}.",
+                "It cannot be copied to the clipboard: {e:#}."
+            ),
         }));
     }
     let Figure::Chart(mut chart) = shown.figure else {
@@ -430,7 +474,7 @@ fn gather(
     let own = |chart: Option<Chart>| {
         chart
             .map(|c| Data::Ready(c, false))
-            .ok_or_else(|| NO_DATA.to_string())
+            .ok_or_else(|| NO_DATA.now().to_string())
     };
     match (&wish.source, attached) {
         // S přiloženou tabulkou jde o její čísla, i když věta zní jako o vlastních.
@@ -450,7 +494,13 @@ fn gather(
         (Source::Tasks, _) => own(tasks(tools)),
         (Source::Clipboard, _) => {
             let copied = tools.copied(false).map_err(|e| format!("{e:#}."))?;
-            let table = pasted_table(&copied).ok_or("Ve schránce nevidím tabulku.")?;
+            let table = pasted_table(&copied).ok_or(
+                crate::reply::Text(
+                    "Ve schránce nevidím tabulku.",
+                    "I do not see a table in the clipboard.",
+                )
+                .now(),
+            )?;
             Ok(Data::Table(table, None))
         }
         (Source::Said, _) if said.len() > 1 => {
@@ -461,7 +511,7 @@ fn gather(
         (_, Some(attached)) => sent(attached),
         (Source::OpenFile, None) => open_file(tools),
         (Source::Named(name), None) => named_file(tools, name),
-        (Source::Said | Source::Attached, None) => Err(HOW_TO_SAY.into()),
+        (Source::Said | Source::Attached, None) => Err(HOW_TO_SAY.now().into()),
     }
 }
 
@@ -502,7 +552,7 @@ fn spending(tools: &Tools) -> Option<Chart> {
         let label = day.map_or(key, |d| format!("{}. {}.", d.day, d.month));
         (label, (dollars * 100.0).round() / 100.0)
     });
-    let title = "Útrata za Claude po dnech";
+    let title = crate::reply::Text("Útrata za Claude po dnech", "Claude spending by day").now();
     counted(Graph::Lines, title, "$", points.collect())
 }
 
@@ -516,8 +566,17 @@ fn habits(tools: &Tools) -> Option<Chart> {
         let done = h.dny.iter().filter(|d| month.contains(*d)).count();
         (h.nazev, done as f64)
     });
-    let title = "Splněné dny návyků za 30 dnů";
-    counted(Graph::Bars, title, "dnů", points.collect())
+    let title = crate::reply::Text(
+        "Splněné dny návyků za 30 dnů",
+        "Habit days done in the last 30 days",
+    )
+    .now();
+    counted(
+        Graph::Bars,
+        title,
+        crate::reply::Text("dnů", "days").now(),
+        points.collect(),
+    )
 }
 
 fn time(tools: &Tools, text: &str) -> Option<Chart> {
@@ -533,7 +592,11 @@ fn time(tools: &Tools, text: &str) -> Option<Chart> {
     let now = Now::local();
     let totals = tools.tracking.totals(range.start(now), now).into_iter();
     let points = totals.map(|(what, seconds)| (what, (seconds as f64 / 36.0).round() / 100.0));
-    let title = format!("Čas podle činnosti, {}", range.name().to_lowercase());
+    let title = crate::say!(
+        "Čas podle činnosti, {}",
+        "Time by activity, {}",
+        range.name().to_lowercase()
+    );
     counted(Graph::Bars, &title, "h", points.collect())
 }
 
@@ -544,7 +607,7 @@ fn tasks(tools: &Tools) -> Option<Chart> {
         let count = done.iter().filter(|d| d.kdy.div_euclid(DAY) == day).count();
         (format!("{}. {}.", at.day, at.month), count as f64)
     });
-    let title = "Splněné úkoly po dnech";
+    let title = crate::reply::Text("Splněné úkoly po dnech", "Tasks done by day").now();
     counted(Graph::Lines, title, "", points.collect())
 }
 
@@ -555,7 +618,10 @@ fn read_file(path: &std::path::Path, tail: String) -> Result<Data, String> {
         .and_then(|data| crate::document::cells(&name, &data));
     match table {
         Ok(table) => Ok(Data::Table(table, Some(tail))),
-        Err(e) => Err(format!("Tabulku se nepodařilo přečíst: {e:#}.")),
+        Err(e) => Err(crate::say!(
+            "Tabulku se nepodařilo přečíst: {e:#}.",
+            "I could not read the table: {e:#}."
+        )),
     }
 }
 
@@ -579,11 +645,14 @@ fn tables(tools: &Tools) -> Vec<crate::files::File> {
     files
 }
 
-const SAVED: &str = "Beru naposledy uloženou podobu.";
+const SAVED: crate::reply::Text = crate::reply::Text(
+    "Beru naposledy uloženou podobu.",
+    "I am taking the last saved version.",
+);
 
 fn open_file(tools: &Tools) -> Result<Data, String> {
-    let path = front_file(tools).ok_or(NO_TABLE)?;
-    read_file(&path, SAVED.into())
+    let path = front_file(tools).ok_or(NO_TABLE.now())?;
+    read_file(&path, SAVED.now().into())
 }
 
 /// Soubor, jehož jméno je v titulku okna vepředu.
@@ -617,12 +686,21 @@ fn front_file(tools: &Tools) -> Option<std::path::PathBuf> {
 fn named_file(tools: &Tools, name: &str) -> Result<Data, String> {
     let files = tables(tools);
     if let Some(at) = crate::files::matching(&files, name).first() {
-        return read_file(&files[*at].path, SAVED.into());
+        return read_file(&files[*at].path, SAVED.now().into());
     }
     // Co nesedí na žádný soubor, bývá slovo z věty: platí otevřený a řekne se který.
-    let path = front_file(tools).ok_or("Takovou tabulku jsem nenašla.")?;
+    let path = front_file(tools).ok_or(
+        crate::reply::Text(
+            "Takovou tabulku jsem nenašla.",
+            "I did not find such a table.",
+        )
+        .now(),
+    )?;
     let file = path.file_name().unwrap_or_default().to_string_lossy();
-    let which = format!("Beru otevřený soubor {file}, jeho naposledy uloženou podobu.");
+    let which = crate::say!(
+        "Beru otevřený soubor {file}, jeho naposledy uloženou podobu.",
+        "I am taking the open file {file}, as last saved."
+    );
     read_file(&path, which)
 }
 
@@ -681,7 +759,13 @@ fn sent(attached: &Attached) -> Result<Data, String> {
         Some(file) => crate::document::cells(&file.name, &file.data).ok(),
         None => text_table(&attached.text),
     };
-    let table = table.ok_or("V tom, co jste poslal, nevidím tabulku.")?;
+    let table = table.ok_or(
+        crate::reply::Text(
+            "V tom, co jste poslal, nevidím tabulku.",
+            "I do not see a table in what you sent.",
+        )
+        .now(),
+    )?;
     Ok(Data::Table(table, None))
 }
 
@@ -690,12 +774,23 @@ async fn from_table(tools: &Tools, asked: &str, table: &Table) -> Result<Chart, 
     let fallback = table.default_pick();
     let numbers = |row: &Vec<Cell>| row.iter().any(|c| matches!(c, Cell::Number(_)));
     if !table.rows.iter().any(numbers) {
-        return Err("V tabulce nejsou žádná čísla.".into());
+        return Err(crate::reply::Text(
+            "V tabulce nejsou žádná čísla.",
+            "There are no numbers in the table.",
+        )
+        .now()
+        .into());
     }
     let pick = match tools.meaning.get() {
         Some(router) => router.chart(asked, table).await,
         None => None,
     };
-    let pick = pick.or(fallback).ok_or("V tabulce nejsou žádná čísla.")?;
+    let pick = pick.or(fallback).ok_or(
+        crate::reply::Text(
+            "V tabulce nejsou žádná čísla.",
+            "There are no numbers in the table.",
+        )
+        .now(),
+    )?;
     table.chart(&pick).map_err(|e| e.to_string())
 }

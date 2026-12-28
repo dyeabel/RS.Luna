@@ -75,7 +75,7 @@ pub fn target(order: &str, text: &str) -> Option<&'static str> {
 fn is_czech(text: &str) -> bool {
     let letters = text.chars().filter(|c| c.is_alphabetic()).count();
     let ours = text.to_lowercase();
-    let ours = ours.chars().filter(|c| "ěščřžýůďťň".contains(*c)).count();
+    let ours = ours.chars().filter(|c| "ěščřžýůďťň".contains(*c)).count(); // jen česky: písmena češtiny
     ours * 60 >= letters.max(1)
 }
 

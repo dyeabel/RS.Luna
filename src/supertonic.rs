@@ -104,7 +104,10 @@ fn open(dir: &Path) -> Result<Environment> {
     } else {
         "libonnxruntime.so"
     });
-    ensure!(library.is_file(), "chybí {}", library.display());
+    ensure!(
+        library.is_file(),
+        crate::say!("chybí {}", "{} is missing", library.display())
+    );
     ort::init_from(&library)
         .map_err(|e| anyhow!("{e}"))?
         // Sestavení od Microsoftu jinak hlásí údaje o použití.
@@ -186,7 +189,10 @@ impl Supertonic {
                 .map_err(|e| anyhow!("{e}"))?;
             data[0] / speed
         };
-        ensure!((0.0..120.0).contains(&seconds), "nesmyslná délka {seconds}");
+        ensure!(
+            (0.0..120.0).contains(&seconds),
+            crate::say!("nesmyslná délka {seconds}", "nonsensical length {seconds}")
+        );
 
         let encoded = {
             let out = self

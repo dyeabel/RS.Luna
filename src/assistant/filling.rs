@@ -10,10 +10,20 @@ use crate::{
     when::Repeat,
 };
 
-const OPENED: &str = "Vyplňte mi to v okně, nebo mi to řekněte.";
-const UNDONE: &str = "Formulář jsem zavřela, nic jsem neudělala.";
-const DROPPED: &str = "Dobře, nechám to být.";
-const WAITS: &str = "Údaje mám. Řekněte „pokračuj“.";
+const OPENED: crate::reply::Text = crate::reply::Text(
+    "Vyplňte mi to v okně, nebo mi to řekněte.",
+    "Fill it in for me in the window, or tell me.",
+);
+const UNDONE: crate::reply::Text = crate::reply::Text(
+    "Formulář jsem zavřela, nic jsem neudělala.",
+    "I closed the form and did nothing.",
+);
+const DROPPED: crate::reply::Text =
+    crate::reply::Text("Dobře, nechám to být.", "All right, I will leave it.");
+const WAITS: crate::reply::Text = crate::reply::Text(
+    "Údaje mám. Řekněte „pokračuj“.",
+    "I have the details. Say “continue”.",
+);
 /// Po této době se formulář zavře.
 const LASTS: Duration = Duration::from_secs(600);
 /// Jak dlouho se čeká, až místní model větu přiřadí k polím.
@@ -100,7 +110,7 @@ fn action_of(about: About, form: &Form) -> Option<Action> {
                 parts.push(said);
             }
             if matches!(value("dulezity"), Some(Value::Yes(true))) {
-                parts.push("důležité".into());
+                parts.push("důležité".into()); // jen česky: slovo pro rozbor úkolu
             }
             Action::AddTask(parts.join(", "))
         }
@@ -120,7 +130,7 @@ impl Assistant {
             return self.ask_when(question, sentence);
         }
         self.open_form(form, Then::Local(about));
-        self.finish(OPENED);
+        self.finish(OPENED.now());
     }
 
     /// Formulář, na který čeká Claude. `false`: tady ho ukázat nejde.
@@ -185,9 +195,9 @@ impl Assistant {
     }
 
     pub(super) fn tell_form_closed(&mut self) {
-        self.tools.db.record("Luna", UNDONE);
-        self.say(UNDONE);
-        self.hud.set(State::Done, UNDONE);
+        self.tools.db.record("Luna", UNDONE.now());
+        self.say(UNDONE.now());
+        self.hud.set(State::Done, UNDONE.now());
     }
 
     /// Zavře formulář, na který už nikdo nečeká, a ten, který vypršel.
@@ -209,9 +219,9 @@ impl Assistant {
     }
 
     pub(super) fn refuse_secret(&mut self) {
-        self.show_form(SECRET);
-        self.say(SECRET);
-        self.hud.set(State::Done, SECRET);
+        self.show_form(SECRET.now());
+        self.say(SECRET.now());
+        self.hud.set(State::Done, SECRET.now());
     }
 
     /// Patří věta formuláři? Jiný povel a otázka jdou obvyklou cestou. `dialog`: je to i
@@ -276,7 +286,7 @@ impl Assistant {
                 }
                 self.show_form("");
                 self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
-                let said = format!("Mám: {}.", names.join(", "));
+                let said = crate::say!("Mám: {}.", "I have: {}.", names.join(", "));
                 self.hud.set(State::Done, &said);
             }
             Heard::Submit => self.submit_form(spoken, started, text.into()).await,
@@ -321,7 +331,7 @@ impl Assistant {
             missing.push("Kdy");
         }
         if !missing.is_empty() {
-            let missing = format!("Ještě chybí: {}.", missing.join(", "));
+            let missing = crate::say!("Ještě chybí: {}.", "Still missing: {}.", missing.join(", "));
             self.show_form(&missing);
             self.say(&missing);
             return self.hud.set(State::Done, &missing);
@@ -348,10 +358,16 @@ impl Assistant {
                 // Úkol mezitím mohl pozastavit jiný povel, dál ho pustí až „pokračuj“.
                 let waits = errand && !self.errand.as_ref().is_some_and(|e| e.is_running());
                 if waits {
-                    self.say(WAITS);
+                    self.say(WAITS.now());
                 }
-                self.hud
-                    .set(State::Done, if waits { WAITS } else { "Pokračuji" });
+                self.hud.set(
+                    State::Done,
+                    if waits {
+                        WAITS.now()
+                    } else {
+                        crate::reply::Text("Pokračuji", "Continuing").now()
+                    },
+                );
                 let _ = answer.send(FormReply::Filled(open.form));
             }
         }
@@ -363,9 +379,9 @@ impl Assistant {
         self.feed.set_form(None);
         self.form_answered();
         match open.then {
-            Then::Local(_) => self.finish(DROPPED),
+            Then::Local(_) => self.finish(DROPPED.now()),
             Then::Claude { answer, .. } => {
-                self.hud.set(State::Done, DROPPED);
+                self.hud.set(State::Done, DROPPED.now());
                 let _ = answer.send(FormReply::Closed);
             }
         }

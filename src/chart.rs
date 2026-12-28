@@ -300,12 +300,18 @@ impl Chart {
         let mut notes = Vec::new();
         let count = self.labels.len();
         if count > MAX_VALUES {
-            notes.push(format!("Je toho {count}, ukazuji prvních {MAX_VALUES}."));
+            notes.push(crate::say!(
+                "Je toho {count}, ukazuji prvních {MAX_VALUES}.",
+                "There are {count}, showing the first {MAX_VALUES}."
+            ));
             self.labels.truncate(MAX_VALUES);
         }
         let count = self.series.len();
         if count > MAX_SERIES {
-            notes.push(format!("Řad je {count}, ukazuji první {MAX_SERIES}."));
+            notes.push(crate::say!(
+                "Řad je {count}, ukazuji první {MAX_SERIES}.",
+                "There are {count} series, showing the first {MAX_SERIES}."
+            ));
             self.series.truncate(MAX_SERIES);
         }
         for series in &mut self.series {
@@ -317,7 +323,10 @@ impl Chart {
         }
         let values: Vec<f64> = self.points().map(|p| p.2).collect();
         if values.is_empty() {
-            bail!("V datech nejsou žádná čísla.");
+            bail!(crate::say!(
+                "V datech nejsou žádná čísla.",
+                "There are no numbers in the data."
+            ));
         }
         if self.kind == Kind::Pie
             && (self.series.len() > 1
@@ -326,7 +335,14 @@ impl Chart {
                 || values.iter().sum::<f64>() == 0.0)
         {
             self.kind = Kind::Bars;
-            notes.push("Na koláč to není, ukazuji sloupce.".into());
+            notes.push(
+                crate::reply::Text(
+                    "Na koláč to není, ukazuji sloupce.",
+                    "This does not suit a pie, showing bars.",
+                )
+                .now()
+                .into(),
+            );
         }
         let note = (!notes.is_empty()).then(|| notes.join(" "));
         Ok((self, note))
@@ -363,16 +379,26 @@ impl Chart {
         let most = points.iter().min_by(|a, b| b.2.total_cmp(&a.2));
         let least = points.iter().min_by(|a, b| a.2.total_cmp(&b.2));
         let (Some(most), Some(least)) = (most, least) else {
-            return "V datech nejsou žádná čísla.".into();
+            return crate::reply::Text(
+                "V datech nejsou žádná čísla.",
+                "There are no numbers in the data.",
+            )
+            .now()
+            .into();
         };
         let say =
             |p: &(&str, &str, f64)| format!("{}, {}", self.place(p.0, p.1), self.with_unit(p.2));
         let words = if points.len() == 1 {
             say(most)
         } else if most.2 == least.2 {
-            format!("všude {}", self.with_unit(most.2))
+            crate::say!("všude {}", "{} everywhere", self.with_unit(most.2))
         } else {
-            format!("nejvíc {}, nejmíň {}", say(most), say(least))
+            crate::say!(
+                "nejvíc {}, nejmíň {}",
+                "most {}, least {}",
+                say(most),
+                say(least)
+            )
         };
         if self.title.is_empty() {
             format!("{words}.")
@@ -384,9 +410,9 @@ impl Chart {
     /// Popis grafu se všemi hodnotami.
     pub fn described(&self) -> String {
         let kind = match self.kind {
-            Kind::Bars => "Sloupcový",
-            Kind::Lines => "Čárový",
-            Kind::Pie => "Koláčový",
+            Kind::Bars => crate::reply::Text("Sloupcový", "Bar").now(),
+            Kind::Lines => crate::reply::Text("Čárový", "Line").now(),
+            Kind::Pie => crate::reply::Text("Koláčový", "Pie").now(),
         };
         let values: Vec<String> = self
             .points()
@@ -394,18 +420,24 @@ impl Chart {
                 format!("{}: {}", self.place(label, series), self.with_unit(v))
             })
             .collect();
-        let head = format!("{kind} graf {}", self.title);
+        let head = crate::say!("{kind} graf {}", "{kind} chart {}", self.title);
         format!("{}. {}.", head.trim_end(), values.join("; "))
     }
 
     /// Nakreslí graf do PNG.
     pub fn draw(&self) -> Result<Vec<u8>> {
         let (w, h) = if self.tall { (900, 1200) } else { (1200, 750) };
-        let mut map = Pixmap::new(w, h).context("Obrázek grafu nejde založit.")?;
+        let mut map = Pixmap::new(w, h).context(crate::say!(
+            "Obrázek grafu nejde založit.",
+            "The chart picture cannot be created."
+        ))?;
         map.fill(Color::WHITE);
         let mut sheet = Sheet {
             map,
-            font: load_font().context("Chybí písmo pro graf.")?,
+            font: load_font().context(crate::say!(
+                "Chybí písmo pro graf.",
+                "The font for the chart is missing."
+            ))?,
         };
         let w = w as f32;
         sheet.text(&self.title, w / 2.0, 60.0, 26.0, 0.5, w - 80.0);
@@ -413,7 +445,10 @@ impl Chart {
             Kind::Pie => self.draw_pie(&mut sheet),
             Kind::Bars | Kind::Lines => self.draw_axes(&mut sheet),
         }
-        sheet.map.encode_png().context("Graf nejde uložit do PNG.")
+        sheet.map.encode_png().context(crate::say!(
+            "Graf nejde uložit do PNG.",
+            "The chart cannot be saved as PNG."
+        ))
     }
 
     fn draw_axes(&self, sheet: &mut Sheet) {

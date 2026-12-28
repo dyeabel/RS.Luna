@@ -59,6 +59,7 @@ pub fn adds(text: &str) -> bool {
 }
 
 /// Rozhovor a věta tak, jak je čeká `model/navaznost.txt`.
+// jen česky: zadání modelu
 pub fn question(text: &str, history: &[(String, String)]) -> String {
     let mut out = String::new();
     for (said, answer) in &history[history.len().saturating_sub(EXCHANGES)..] {

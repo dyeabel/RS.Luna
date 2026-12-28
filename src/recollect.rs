@@ -31,6 +31,7 @@ const ROUND: Duration = Duration::from_secs(120);
 
 /// Běžná témata. Všechny krátké dotazy mají v otisku něco společného a to by jinak
 /// přebilo, čím se liší.
+// jen česky: témata pro model
 const COMMON: &[&str] = &[
     "jídlo",
     "práce",
@@ -190,7 +191,10 @@ pub async fn search(
     // Model otisků už potřeba není a paměť se hodí jinde.
     drop(model);
     centred(&mut asked);
-    let asked = asked.first().context("model nevrátil otisk")?;
+    let asked = asked.first().context(crate::say!(
+        "model nevrátil otisk",
+        "the model returned no embedding"
+    ))?;
     let (ids, vectors): (Vec<i64>, Vec<Vec<f32>>) = db
         .meanings(of.id(), range)?
         .into_iter()

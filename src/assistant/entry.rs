@@ -25,19 +25,22 @@ pub fn read_voice(hex: Hex, store: Store, ear: Ear, tx: mpsc::UnboundedSender<In
     });
     let store_key = store.clone();
     let key = move || PushToTalk::new(parse_key(&store_key.get().klavesa).ok()?).ok();
-    vital("klávesa pro mluvení", move || {
-        listen(
-            &hex,
-            key,
-            || store.is_anonymous(),
-            |v| {
-                match v {
-                    Voice::KeyDown => ear.key(true),
-                    Voice::Transcribing | Voice::Called => {}
-                    _ => ear.key(false),
-                }
-                tx.send(Input::Voice(v)).is_ok()
-            },
-        );
-    });
+    vital(
+        crate::reply::Text("klávesa pro mluvení", "push-to-talk key").now(),
+        move || {
+            listen(
+                &hex,
+                key,
+                || store.is_anonymous(),
+                |v| {
+                    match v {
+                        Voice::KeyDown => ear.key(true),
+                        Voice::Transcribing | Voice::Called => {}
+                        _ => ear.key(false),
+                    }
+                    tx.send(Input::Voice(v)).is_ok()
+                },
+            );
+        },
+    );
 }

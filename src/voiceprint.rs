@@ -25,6 +25,7 @@ const SILENT: f32 = 0.05;
 /// Pod tímhle jménem je otisk v databázi.
 pub const LIST: &str = "hlas";
 /// Věty, které uživatel přečte. Dohromady v nich zazní skoro všechny české hlásky.
+// jen česky: věty k přečtení v okně, část 8
 const SENTENCES: &[&str] = &[
     "Dneska ráno svítilo slunce, tak jsme šli na dlouhou procházku kolem řeky.",
     "Prosím tě, najdi mi na internetu recept na svíčkovou a pošli ho do telefonu.",
@@ -140,23 +141,30 @@ impl Reading {
         let print = match print {
             Ok(print) => print,
             Err(e) => {
-                self.trouble =
-                    format!("Vaše věta je v pořádku, ale poznávání hlasu nefunguje: {e:#}");
+                self.trouble = crate::say!(
+                    "Vaše věta je v pořádku, ale poznávání hlasu nefunguje: {e:#}",
+                    "Your sentence is fine, but voice recognition does not work: {e:#}"
+                );
                 return false;
             }
         };
         let seconds = print.as_ref().map_or(0.0, |p| p.seconds);
         let Some(print) = print.filter(|_| seconds >= ENOUGH) else {
             let heard = format!("{seconds:.1}").replace('.', ",");
-            self.trouble = format!(
-                "Zatím jsem slyšela jen {heard} s řeči. Pokračujte, nebo větu přečtěte znovu a blíž k mikrofonu."
+            self.trouble = crate::say!(
+                "Zatím jsem slyšela jen {heard} s řeči. Pokračujte, nebo větu přečtěte znovu a blíž k mikrofonu.",
+                "So far I have heard only {heard} s of speech. Continue, or read the sentence again and closer to the microphone."
             );
             return true;
         };
         let so_far = common(self.prints.iter().map(|p| p.voice.as_slice()));
         if !self.prints.is_empty() && likeness(&so_far, &print.voice) < SAME {
-            self.trouble =
-                "Tahle věta zněla jinak než ty předchozí. Přečtěte ji prosím znovu.".into();
+            self.trouble = crate::reply::Text(
+                "Tahle věta zněla jinak než ty předchozí. Přečtěte ji prosím znovu.",
+                "This sentence sounded different from the previous ones. Please read it again.",
+            )
+            .now()
+            .into();
             return false;
         }
         self.trouble.clear();
@@ -185,7 +193,10 @@ pub struct Print {
 impl Model {
     /// `library`: složka, ve které je `onnxruntime.dll`.
     pub fn load(file: &Path, library: &Path) -> Result<Self> {
-        ensure!(file.is_file(), "chybí {}", file.display());
+        ensure!(
+            file.is_file(),
+            crate::say!("chybí {}", "{} is missing", file.display())
+        );
         let environment = crate::supertonic::environment(library)?;
         let session = Session::builder(&environment)
             .map_err(|e| anyhow!("{e}"))?
@@ -219,7 +230,10 @@ impl Model {
             .map_err(|e| anyhow!("{e}"))?;
         let (_, voice) = out
             .get("embs")
-            .context("model nevrátil otisk")?
+            .context(crate::say!(
+                "model nevrátil otisk",
+                "the model returned no embedding"
+            ))?
             .try_extract_tensor::<f32>()
             .map_err(|e| anyhow!("{e}"))?;
         Ok(Some(Print {

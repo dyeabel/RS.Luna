@@ -287,14 +287,18 @@ impl Voices {
             match Supertonic::load(&dir) {
                 Ok(mut voice) => {
                     // První výpočet je pomalejší, ať na něj uživatel nečeká.
-                    let _ = voice.synthesize("Dobrý den.", "cs", &s.hlas_jmeno, 1.0);
+                    let _ = voice.synthesize("Dobrý den.", "cs", &s.hlas_jmeno, 1.0); // jen česky: zahřátí hlasu
                     self.neural = Some(voice);
                     self.broken = None;
                 }
                 Err(e) => {
                     // Stejnou chybu stačí ukázat jednou.
                     if self.broken.as_ref().is_none_or(|(d, _)| *d != dir) {
-                        self.report(format!("hlas {} nejde načíst: {e:#}", s.hlas_jmeno));
+                        self.report(crate::say!(
+                            "hlas {} nejde načíst: {e:#}",
+                            "the voice {} cannot be loaded: {e:#}",
+                            s.hlas_jmeno
+                        ));
                     }
                     self.broken = Some((dir, Instant::now()));
                     return None;
@@ -584,7 +588,10 @@ mod os {
                 }))
             };
             let Some(czech) = find("cs")? else {
-                bail!("ve Windows chybí český hlas (Nastavení › Čas a jazyk › Řeč)");
+                bail!(crate::say!(
+                    "ve Windows chybí český hlas (Nastavení › Čas a jazyk › Řeč)",
+                    "Windows has no Czech voice (Nastavení › Čas a jazyk › Řeč)"
+                ));
             };
             synth.SetVoice(&czech)?;
             Ok(Self {
@@ -610,7 +617,8 @@ mod os {
                 .synth
                 .SynthesizeTextToStreamAsync(&HSTRING::from(text))?
                 .join()?;
-            let size = u32::try_from(stream.Size()?).context("příliš dlouhý text")?;
+            let size = u32::try_from(stream.Size()?)
+                .context(crate::say!("příliš dlouhý text", "the text is too long"))?;
             let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
             reader.LoadAsync(size)?.join()?;
             let mut wav = vec![0; size as usize];
@@ -639,7 +647,10 @@ mod os {
     pub struct Voice;
     impl Voice {
         pub fn new() -> anyhow::Result<Self> {
-            anyhow::bail!("hlas zatím umí jen Windows")
+            anyhow::bail!(crate::say!(
+                "hlas zatím umí jen Windows",
+                "the voice works only on Windows so far"
+            ))
         }
         pub fn synthesize(&self, _: &str, _: bool, _: f64, _: f64) -> anyhow::Result<Vec<u8>> {
             Ok(Vec::new())
@@ -648,7 +659,8 @@ mod os {
     pub fn play(_: &[u8], _: impl Fn() -> bool) {}
 }
 
-#[cfg(all(test, windows))]
+#[cfg(windows)]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -42,7 +42,20 @@ pub enum Said {
 /// „Sedm“, „klikni pravým na sedm“, „přetáhni tři na Koš“. Platí jen celá věta, „sedm minut“
 /// číslo štítku není.
 pub fn said(text: &str) -> Option<Said> {
-    crate::mixed::either(text, read)
+    crate::mixed::either(&ten_as_digits(text), read)
+}
+
+/// „Click ten“ by převod změnil na „klikni na ten“, a to je české ukazovací zájmeno. Desítka
+/// za anglickým „click“ a „drag“ proto jde dál číslicí.
+fn ten_as_digits(text: &str) -> String {
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    let plain = english::plain(&raw);
+    if !plain.iter().any(|w| w == "click" || w == "drag") {
+        return text.into();
+    }
+    let words = raw.iter().zip(&plain);
+    let words = words.map(|(raw, plain)| if plain == "ten" { "10" } else { raw });
+    words.collect::<Vec<_>>().join(" ")
 }
 
 fn read(text: &str) -> Option<Said> {
@@ -297,11 +310,23 @@ mod tests {
                 Said::Drag(End::Number(3), End::Number(7)),
             ),
             ("hide numbers", Said::Hide),
+            // Převod by z „ten“ udělal český zájmeno a desítka by se ztratila.
+            ("click ten", Said::Click(10)),
+            ("Click ten.", Said::Click(10)),
+            ("right click ten", Said::RightClick(10)),
+            (
+                "drag ten to seven",
+                Said::Drag(End::Number(10), End::Number(7)),
+            ),
+            (
+                "drag seven to ten",
+                Said::Drag(End::Number(7), End::Number(10)),
+            ),
         ] {
             assert_eq!(said(text), Some(expected), "{text}");
         }
         // Samotné „ten“ je i české ukazovací zájmeno.
-        for text in ["seven minutes", "ten", "don't click seven"] {
+        for text in ["seven minutes", "ten", "don't click seven", "klikni na ten"] {
             assert_eq!(said(text), None, "{text}");
         }
     }

@@ -238,8 +238,8 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("cancel (the|my) {k} {x}", "zruš {k} {x}"),
     ("delete|remove (the|my) {x} {k}", "smaž {k} {x}"),
     ("cancel (the|my) {x} {k}", "zruš {k} {x}"),
-    ("delete|remove (the|my) {k}", "smaž {k}"),
-    ("cancel (the|my) {k}", "zruš {k}"),
+    ("delete|remove (the|my|a|an) {k}", "smaž {k}"),
+    ("cancel (the|my|a|an) {k}", "zruš {k}"),
     ("show (me) (the|my) to-do|todo list", "jaké mám úkoly"),
     ("list|show|read (me) (the|my) {k}", "jaké mám {k}"),
     ("tell me my {k}", "jaké mám {k}"),
@@ -347,7 +347,11 @@ impl Said<'_> {
                 }
                 let content = self.raw[i..j].join(" ");
                 let content = content.trim_matches([',', '.', ':', ';', '!', '?', ' ']);
-                (!content.is_empty())
+                // Samý člen není jméno: „delete the reminder“ nehledá „the“.
+                let named = self.plain[i..j]
+                    .iter()
+                    .any(|w| !["a", "an", "the", "my"].contains(&w.as_str()));
+                (named && !content.is_empty())
                     .then(|| capture(token, content.into(), j))
                     .flatten()
             }),
@@ -620,6 +624,22 @@ mod tests {
                 "{text}: {czech:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_bare_kind_has_no_name() {
+        for (said, czech) in [
+            ("delete the reminder", "smaž připomínku"),
+            ("delete a reminder", "smaž připomínku"),
+            ("delete an alarm", "smaž budík"),
+            ("delete the task", "smaž úkol"),
+            ("remove my task", "smaž úkol"),
+            ("cancel the reminder", "zruš připomínku"),
+            ("cancel a meeting", "zruš schůzku"),
+        ] {
+            assert_eq!(find(said).as_deref(), Some(czech), "{said}");
+        }
+        assert_eq!(find("set the task to high priority"), None);
     }
 
     #[test]

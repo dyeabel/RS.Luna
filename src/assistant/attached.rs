@@ -322,6 +322,7 @@ impl Assistant {
         self.said.clear();
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
+        let queue = self.queue.clone();
         let (router, brain, tools) = (
             self.router.clone(),
             self.brain.clone(),
@@ -418,7 +419,7 @@ impl Assistant {
                 }
             }
             let _ = events.send(Event::AskingClaude("příloha z telefonu"));
-            let mut brain = brain.lock().await;
+            let mut brain = queue.lock(&brain).await;
             brain.attached = Some(attached);
             brain.ask(&asked, &events).await
         }));

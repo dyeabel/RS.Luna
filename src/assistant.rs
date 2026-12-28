@@ -149,6 +149,8 @@ pub struct Assistant {
     pub tools: Arc<Tools>,
     /// Bez přístupu ke Claude fungují jen místní povely.
     pub brain: Option<Arc<Mutex<Brain>>>,
+    /// Věty, které na Claude čekají.
+    queue: brain::Queue,
     pub speaker: Option<Speaker>,
     pub hud: Hud,
     pub store: Store,
@@ -300,12 +302,14 @@ impl Assistant {
         router: Router,
         games: Games,
     ) -> Self {
+        let queue = brain.as_ref().map(|b| b.queue.clone()).unwrap_or_default();
         let brain = brain.map(|b| Arc::new(Mutex::new(b)));
         let _ = tools.meaning.set(router.clone());
         let _ = tools.spending.set(spending.clone());
         Self {
             tools,
             brain,
+            queue,
             speaker,
             hud,
             store,
@@ -634,6 +638,8 @@ impl Assistant {
                         self.hud.set(State::Working, what);
                     }
                     Event::Planned(plan) => self.offer_plan(plan),
+                    // Mozek na formulář nepočkal, za ním už čekala další věta.
+                    Event::Form { answer, .. } if answer.is_closed() => {}
                     Event::Form { form, answer } => {
                         if self.claude_form(form, answer, false) {
                             let label = "Čekám na vyplnění formuláře";

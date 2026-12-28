@@ -321,10 +321,11 @@ impl Assistant {
             true => String::new(),
             false => self.earlier.text(),
         };
-        let (router, tools, brain) = (
+        let (router, tools, brain, queue) = (
             self.router.clone(),
             Arc::clone(&self.tools),
             self.brain.clone(),
+            self.queue.clone(),
         );
         let game = self.games.playing();
         let diagram = figures::wants_diagram(&self.tools, &text, &self.last_talk());
@@ -426,7 +427,7 @@ impl Assistant {
                 },
                 Some(brain) => {
                     let _ = events.send(Event::AskingClaude(why));
-                    let mut brain = brain.lock().await;
+                    let mut brain = queue.lock(&brain).await;
                     brain.game = game;
                     brain.missed = untold;
                     brain.earlier = untold_earlier;

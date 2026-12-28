@@ -1063,6 +1063,10 @@ fn read_time(text: &str, at: bool, by: bool, phrase: bool) -> Option<Timed> {
 pub fn choice(text: &str) -> Option<String> {
     let mut words = words(text);
     words.retain(|w| !["please", "luna", "luno", "the"].contains(&w.as_str()));
+    // „Cancel the second one“: holé „cancel“ a „yes“ mají svůj význam.
+    if words.len() > 1 && ["cancel", "delete", "remove", "yes"].contains(&words[0].as_str()) {
+        words.remove(0);
+    }
     // „The second one“ ano, v „number one“ je to samo číslo.
     if words.len() > 1 && words.last().is_some_and(|w| w == "one") && words != ["number", "one"] {
         words.pop();
@@ -1086,6 +1090,52 @@ pub fn choice(text: &str) -> Option<String> {
             format!("číslo {n}")
         }
         _ => return None,
+    })
+}
+
+/// Krátká odpověď na výběr bez anglických slov okolo: „The Gmail one.“ → „Gmail“, „At nine.“ →
+/// „v 9:00“. `None`, když není co ubrat, nebo je to otázka či zápor.
+pub fn short_answer(text: &str) -> Option<String> {
+    const AROUND: &[&str] = &[
+        "yes", "the", "that", "one", "please", "tab", "option", "reminder", "about",
+    ];
+    const NOT: &[&str] = &["no", "not", "don't", "dont"];
+    if text.trim_end().ends_with('?') || words(text).iter().any(|w| NOT.contains(&w.as_str())) {
+        return None;
+    }
+    // Čas napřed, ať z „at one“ zůstane hodina.
+    let timed = time(text);
+    let raw: Vec<&str> = timed
+        .as_ref()
+        .map_or(text, |t| &t.text)
+        .split_whitespace()
+        .collect();
+    let said = plain(&raw);
+    let kept: Vec<&str> = (0..raw.len())
+        .filter(|&i| {
+            // „Number one“ je číslo.
+            !AROUND.contains(&said[i].as_str())
+                || said[i] == "one" && i > 0 && said[i - 1] == "number"
+        })
+        .map(|i| raw[i])
+        .collect();
+    let short = kept.join(" ");
+    (!short.is_empty() && short != text).then_some(short)
+}
+
+/// Jen den nebo datum bez dalších slov: „For Monday“, „the 5th of May“.
+pub(crate) fn is_date(text: &str) -> bool {
+    const AROUND: &[&str] = &["for", "on", "next", "this", "the", "of"];
+    let read = Reader {
+        plain: plain(&text.split_whitespace().collect::<Vec<_>>()),
+    };
+    (0..read.plain.len()).all(|i| {
+        let word = read.at(i);
+        AROUND.contains(&word)
+            || DAYS.iter().any(|(d, ..)| *d == word)
+            || MONTHS.iter().any(|(m, _)| *m == word)
+            || read.ordinal(i).is_some()
+            || read.number(i).is_some()
     })
 }
 

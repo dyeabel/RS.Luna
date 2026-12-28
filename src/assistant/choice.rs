@@ -158,6 +158,15 @@ pub(super) fn answer_reminder(text: &str, names: &[Candidate], fits: &[usize]) -
 
 /// Co věta odpovídá na čekající výběr.
 fn answer_to(text: &str, choice: &Choice, tools: &Tools) -> Answer {
+    match answer_as_said(text, choice, tools) {
+        // „The Gmail one“, „at nine“
+        Answer::Other => crate::english::short_answer(text)
+            .map_or(Answer::Other, |short| answer_as_said(&short, choice, tools)),
+        found => found,
+    }
+}
+
+fn answer_as_said(text: &str, choice: &Choice, tools: &Tools) -> Answer {
     if !choice.is_of_reminders() {
         return answer(text, &choice.names);
     }
@@ -365,6 +374,67 @@ mod tests {
             answer_reminder("kolik je hodin", &four, &[2]),
             Answer::Other
         );
+    }
+
+    #[test]
+    fn short_english_answers_pick_too() {
+        let (tools, _) = crate::tools::tests::fake_tools("vyber-anglicky");
+        let now = Now::local();
+        for (hours, text) in [(1, "dentist"), (3, "milk")] {
+            let at = (now.stamp().div_euclid(86_400) + 1) * 86_400 + (8 + hours) * 3600;
+            tools
+                .reminders
+                .add(at, text, crate::when::Repeat::Jednou, false, now)
+                .unwrap();
+        }
+        let choice = |kind, labels: [&str; 2], values: [String; 2]| Choice {
+            actions: vec![Action::CancelReminder(String::new())],
+            guesses: Vec::new(),
+            at: 0,
+            slot: 0,
+            kind,
+            heard: String::new(),
+            names: labels
+                .into_iter()
+                .zip(values)
+                .map(|(label, value)| Candidate {
+                    label: label.into(),
+                    value,
+                    place: String::new(),
+                })
+                .collect(),
+        };
+        let ids: Vec<String> = tools.reminders.all().iter().map(|r| r.id()).collect();
+        let reminders = choice(
+            Sort::Reminder,
+            ["dentist", "milk"],
+            [ids[0].clone(), ids[1].clone()],
+        );
+        assert!(reminders.is_of_reminders());
+        for (text, wanted) in [
+            ("Cancel the second one.", Answer::Pick(1)),
+            ("Delete all of them.", Answer::All),
+            ("Cancel both.", Answer::All),
+            ("Yes, the first one.", Answer::Pick(0)),
+            ("The dentist one.", Answer::Pick(0)),
+            ("The one about milk.", Answer::Pick(1)),
+            ("At nine.", Answer::Pick(0)),
+            ("The one at eleven.", Answer::Pick(1)),
+            ("Eleven o'clock.", Answer::Pick(1)),
+        ] {
+            assert_eq!(answer_to(text, &reminders, &tools), wanted, "{text}");
+        }
+        let names = ["Gmail", "Calendar"];
+        let tabs = choice(Sort::Tab, names, names.map(String::from));
+        for (text, wanted) in [
+            ("The Gmail one.", Answer::Pick(0)),
+            ("The second tab.", Answer::Pick(1)),
+            ("Yes, the calendar.", Answer::Pick(1)),
+            ("Not the Gmail one.", Answer::Other),
+            ("Is it the Gmail one?", Answer::Other),
+        ] {
+            assert_eq!(answer_to(text, &tabs, &tools), wanted, "{text}");
+        }
     }
 
     /// Výběr z jediného jména podle zvuku nabízí text, ne připomínku.

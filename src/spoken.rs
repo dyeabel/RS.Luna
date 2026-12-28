@@ -213,7 +213,7 @@ pub fn in_words(text: &str) -> String {
         }
         if matches!(c, '$' | '€')
             && digit_after
-            && let Some((words, next)) = money_first(&chars, at, &out)
+            && let Some((words, next)) = money_first(&chars, at, |moved| number(moved, 0, &out))
         {
             out.push_str(&words);
             at = next;
@@ -247,11 +247,7 @@ pub fn in_words(text: &str) -> String {
         }
         at += 1;
     }
-    let mut text = out.split_whitespace().collect::<Vec<_>>().join(" ");
-    for mark in [",", ".", "!", "?", ";", ":"] {
-        text = text.replace(&format!(" {mark}"), mark);
-    }
-    text
+    tidy(&out)
 }
 
 const EN_ONES: [&str; 20] = [
@@ -337,23 +333,13 @@ pub fn in_english_words(text: &str) -> String {
             continue;
         }
         // „$20“ se čte „twenty dollars“.
-        if matches!(c, '$' | '€') && digit_after {
-            let mut end = at + 1;
-            while chars.get(end).is_some_and(|c| {
-                c.is_ascii_digit()
-                    || matches!(c, ',' | '.')
-                        && chars.get(end + 1).is_some_and(char::is_ascii_digit)
-            }) {
-                end += 1;
-            }
-            let mut moved: Vec<char> = chars[at + 1..end].to_vec();
-            moved.push(c);
-            let (words, used) = english_number(&moved, 0);
-            if used == moved.len() {
-                out.push_str(&words);
-                at = end;
-                continue;
-            }
+        if matches!(c, '$' | '€')
+            && digit_after
+            && let Some((words, next)) = money_first(&chars, at, |moved| english_number(moved, 0))
+        {
+            out.push_str(&words);
+            at = next;
+            continue;
         }
         match c {
             '-' if digit_after && !before.is_some_and(char::is_alphanumeric) => {
@@ -365,13 +351,20 @@ pub fn in_english_words(text: &str) -> String {
             '÷' => out.push_str(" divided by "),
             '&' => out.push_str(" and "),
             '~' | '≈' => out.push_str(" about "),
-            '*' if digit_after => out.push_str(" times "),
+            '*' if digit_after || before == Some(' ') && chars.get(at + 1) == Some(&' ') => {
+                out.push_str(" times ");
+            }
             '*' | '`' | '_' | '#' => {}
             '/' if digit_after => out.push_str(" over "),
             c => out.push(c),
         }
         at += 1;
     }
+    tidy(&out)
+}
+
+/// Přebytečné mezery po přepsaných značkách.
+fn tidy(out: &str) -> String {
     let mut text = out.split_whitespace().collect::<Vec<_>>().join(" ");
     for mark in [",", ".", "!", "?", ";", ":"] {
         text = text.replace(&format!(" {mark}"), mark);
@@ -552,7 +545,11 @@ fn spell(word: &str) -> Option<String> {
     Some(letters?.join(" "))
 }
 
-fn money_first(chars: &[char], at: usize, said: &str) -> Option<(String, usize)> {
+fn money_first(
+    chars: &[char],
+    at: usize,
+    number: impl FnOnce(&[char]) -> (String, usize),
+) -> Option<(String, usize)> {
     let mut end = at + 1;
     while chars.get(end).is_some_and(|c| {
         c.is_ascii_digit()
@@ -562,7 +559,7 @@ fn money_first(chars: &[char], at: usize, said: &str) -> Option<(String, usize)>
     }
     let mut moved: Vec<char> = chars[at + 1..end].to_vec();
     moved.push(chars[at]);
-    let (words, used) = number(&moved, 0, said);
+    let (words, used) = number(&moved);
     (used == moved.len()).then_some((words, end))
 }
 
@@ -1017,6 +1014,7 @@ mod tests {
             ("10–15 min", "ten to fifteen minutes"),
             ("Code 0042", "Code zero zero four two"),
             ("2 × 3 = 6", "two times three equals six"),
+            ("a * b", "a times b"),
             ("5 men, 5 m", "five men, five meters"),
             (
                 "The 1st and 22nd, 20th",

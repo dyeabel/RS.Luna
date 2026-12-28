@@ -980,6 +980,7 @@ pub(crate) fn stems(query: &str) -> Vec<String> {
         "muzes",
         "rekni",
         "mne",
+        "the",
     ];
     query
         .split(|c: char| !c.is_alphanumeric())
@@ -993,7 +994,18 @@ pub(crate) fn stems(query: &str) -> Vec<String> {
                 _ => 4,
             };
             let stem: String = w.chars().take((length - ending).max(3)).collect();
-            format!("\"{stem}\"*")
+            // V záznamu může být i anglická věta se stejným slovesem.
+            let english: &[&str] = match normalize(w).concat().as_str() {
+                "otevrel" | "otevrela" => &["open"],
+                "spustil" | "spustila" => &["start", "launch"],
+                _ => &[],
+            };
+            let any = std::iter::once(stem.as_str()).chain(english.iter().copied());
+            let any: Vec<String> = any.map(|s| format!("\"{s}\"*")).collect();
+            match any.len() {
+                1 => any.concat(),
+                _ => format!("({})", any.join(" OR ")),
+            }
         })
         .collect()
 }
@@ -1041,6 +1053,45 @@ mod tests {
         let english = "what did we talk about yesterday";
         assert!(is_recall(english));
         assert_eq!(db.recall(english, now()).unwrap(), czech);
+    }
+
+    #[test]
+    fn english_question_finds_english_records() {
+        for (records, asked, found, other) in [
+            (
+                [
+                    ("2026-12-22 09:00", "open the calculator"),
+                    ("2026-12-23 09:00", "turn off the lights"),
+                ],
+                "when did I last open the calculator",
+                "open the calculator",
+                "lights",
+            ),
+            (
+                [
+                    ("2026-12-23 09:00", "open Spotify"),
+                    ("2026-12-23 10:00", "close Spotify"),
+                ],
+                "when did I last open Spotify",
+                "open Spotify",
+                "close",
+            ),
+        ] {
+            let db = Db::in_memory(Store::in_memory());
+            for (time, text) in records {
+                db.record_at(Now::parse(time).unwrap().stamp(), "uživatel", text);
+            }
+            let said = db.recall(asked, now()).unwrap().unwrap();
+            assert!(said.contains(found) && !said.contains(other), "{said}");
+        }
+    }
+
+    #[test]
+    fn czech_question_finds_the_english_record_too() {
+        let db = sample();
+        db.record_at(now().stamp() - 60, "uživatel", "open Discord");
+        let said = db.recall("kdy jsem naposledy otevřel Discord", now());
+        assert!(said.unwrap().unwrap().contains("open Discord"));
     }
 
     fn sample() -> Db {

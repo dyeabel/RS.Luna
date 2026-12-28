@@ -121,35 +121,35 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ),
     // Kalendář
     (
-        "add|schedule|create|make|set (a|an) event {x} to (the|my) calendar {w}",
+        "add|schedule|create|make|set (up) (a|an) (new) event {x} to (the|my) calendar {w}",
         "přidej do kalendáře {t} {x}",
     ),
     (
-        "add|schedule|create|make|set (a|an) event {x} {w}",
+        "add|schedule|create|make|set (up) (a|an) (new) event {x} {w}",
         "přidej do kalendáře {t} {x}",
     ),
     (
-        "add|schedule|create|make|set (a|an) {m} to (the|my) calendar {w}",
+        "add|schedule|create|make|set (up) (a|an) (new) {m} to (the|my) calendar {w}",
         "přidej do kalendáře {t} {m}",
     ),
     (
-        "add|schedule|create|make|set (a|an) {m} {w}",
+        "add|schedule|create|make|set (up) (a|an) (new) {m} {w}",
         "přidej do kalendáře {t} {m}",
     ),
     (
-        "add|schedule|create|make|set (a|an) {m} {x} to (the|my) calendar {w}",
+        "add|schedule|create|make|set (up) (a|an) (new) {m} {x} to (the|my) calendar {w}",
         "přidej do kalendáře {t} {m} {x}",
     ),
     (
-        "add|schedule|create|make|set (a|an) {m} {x} {w}",
+        "add|schedule|create|make|set (up) (a|an) (new) {m} {x} {w}",
         "přidej do kalendáře {t} {m} {x}",
     ),
     (
-        "add|schedule|create|make|set (a|an) {x} {m} to (the|my) calendar {w}",
+        "add|schedule|create|make|set (up) (a|an) {x} {m} to (the|my) calendar {w}",
         "přidej do kalendáře {t} {x} {m}",
     ),
     (
-        "add|schedule|create|make|set (a|an) {x} {m} {w}",
+        "add|schedule|create|make|set (up) (a|an) {x} {m} {w}",
         "přidej do kalendáře {t} {x} {m}",
     ),
     (
@@ -389,7 +389,9 @@ impl Said<'_> {
 
     /// „Dentist appointment“ je název, „an alarm for the meeting“ schůzku nezakládá.
     fn is_modifier(&self, i: usize, j: usize) -> bool {
-        const LINKS: &[&str] = &["for", "to", "before", "after", "about", "of", "at", "the"];
+        const LINKS: &[&str] = &[
+            "for", "to", "before", "after", "about", "of", "at", "a", "an", "the",
+        ];
         !self.plain[i..j]
             .iter()
             .any(|w| LINKS.contains(&w.as_str()) || is_kind(w))
@@ -641,6 +643,26 @@ mod tests {
             (
                 "add an event drinks for two at seven",
                 "přidej do kalendáře v 7:00 drinks for two",
+            ),
+            (
+                "set up a meeting tomorrow at two",
+                "přidej do kalendáře zítra v 2:00 meeting",
+            ),
+            (
+                "set up an appointment on Friday",
+                "přidej do kalendáře v pátek appointment",
+            ),
+            (
+                "set up a dentist appointment on Friday",
+                "přidej do kalendáře v pátek dentist appointment",
+            ),
+            (
+                "schedule a new meeting tomorrow",
+                "přidej do kalendáře zítra meeting",
+            ),
+            (
+                "add a new event concert on Friday",
+                "přidej do kalendáře v pátek concert",
             ),
         ] {
             assert_eq!(find(said).as_deref(), Some(czech), "{said}");

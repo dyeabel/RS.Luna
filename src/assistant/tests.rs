@@ -6640,3 +6640,23 @@ async fn one_value_is_added_to_the_chart() {
     );
     s.end().await;
 }
+
+#[tokio::test]
+async fn open_file_is_the_longest_name_in_the_title() {
+    let s = start("graf-jmeno");
+    let names = ["dokumenty/rozpocet.csv", "dokumenty/muj-rozpocet.csv"];
+    let files = give_files(&s.fake, "graf-jmeno", &names);
+    let write = |name: &str, label: &str, age: u64| {
+        let path = files.0.join(name);
+        std::fs::write(&path, format!("co;kolik\n{label};5\n")).unwrap();
+        let changed = std::time::SystemTime::now() - Duration::from_secs(age);
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(changed).unwrap();
+    };
+    write("dokumenty/rozpocet.csv", "cizí", 0);
+    write("dokumenty/muj-rozpocet.csv", "otevřené", 3600);
+    *s.fake.11.lock().unwrap() = "muj-rozpocet.csv - Excel".into();
+    draws(&s, "udělej z té tabulky graf", 1).await;
+    assert_eq!(shown_chart(&s).unwrap().labels, ["otevřené"]);
+    s.end().await;
+}

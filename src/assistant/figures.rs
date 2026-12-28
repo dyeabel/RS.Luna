@@ -462,9 +462,11 @@ fn open_file(tools: &Tools) -> Result<Data, String> {
             .unwrap_or_default()
     };
     // Celé jméno s příponou je jistější než jen jeho začátek.
+    // „rozpocet.csv“ je i koncem „muj-rozpocet.csv“, platí delší jméno.
     let full = files
         .iter()
-        .find(|f| title.contains(&lower(f.path.file_name())));
+        .filter(|f| title.contains(&lower(f.path.file_name())))
+        .min_by_key(|f| std::cmp::Reverse(lower(f.path.file_name()).len()));
     let stem = || {
         files.iter().find(|f| {
             let stem = lower(f.path.file_stem());

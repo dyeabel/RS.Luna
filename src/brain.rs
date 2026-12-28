@@ -2480,6 +2480,49 @@ mod tests {
         assert_eq!(told, "Chybí údaj misto, zeptej se na něj uživatele.");
     }
 
+    /// Objekt popsaný odkazem nemá `type`, textové pole by z něj udělalo řetězec.
+    #[test]
+    fn referenced_value_gets_no_form() {
+        for keyword in ["$ref", "anyOf", "oneOf", "allOf"] {
+            let of = match keyword {
+                "$ref" => json!("#/$defs/adresa"),
+                _ => json!([{"type": "object"}]),
+            };
+            let schema = json!({"required": ["kam", "kdy"], "properties": {
+                "kam": {keyword: of},
+                "kdy": {"type": "string"}}});
+            let told = missing_form("t", &schema, &json!({})).unwrap_err();
+            assert_eq!(told, "Chybí údaj kam, kdy, zeptej se na něj uživatele.", "{keyword}");
+        }
+    }
+
+    /// Každý druh pole se do volání zapíše v typu, který schéma chce.
+    #[test]
+    fn filled_values_have_the_types_of_the_schema() {
+        let schema = json!({"required": ["pocet", "den", "kdy", "trida", "okno"], "properties": {
+            "pocet": {"type": "integer"},
+            "den": {"type": "string", "format": "date"},
+            "kdy": {"type": "string", "format": "date-time"},
+            "trida": {"enum": [1, 2]},
+            "okno": {"type": "boolean"}}});
+        let mut input = json!({"jiny": "zůstane"});
+        let mut form = missing_form("t", &schema, &input).unwrap().unwrap();
+        let values = [
+            ("pocet", "3"),
+            ("den", "1. 3. 2030"),
+            ("kdy", "2. 3. 2030 v 15:30"),
+            ("trida", "2"),
+            ("okno", "ano"),
+        ];
+        set(&mut form, &values);
+        fill_input(&mut input, &schema, &form);
+        assert_eq!(
+            input,
+            json!({"jiny": "zůstane", "pocet": 3, "den": "2030-03-01",
+                "kdy": "2030-03-02T15:30:00", "trida": 2, "okno": true})
+        );
+    }
+
     #[test]
     fn filled_secret_looking_value_is_not_in_the_form() {
         let text = |title: &str| json!({"type": "string", "title": title});

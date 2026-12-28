@@ -490,7 +490,12 @@ pub fn missing_form(title: &str, schema: &Value, input: &Value) -> Result<Option
             names.join(", ")
         )
     };
-    let nested = |key: &&str| ["object", "array"].contains(&type_of(property(key)));
+    // Odkaz a výčet tvarů typ neřeknou, může za nimi být i objekt.
+    let nested = |key: &&str| {
+        let keywords = ["$ref", "anyOf", "oneOf", "allOf"];
+        ["object", "array"].contains(&type_of(property(key)))
+            || keywords.iter().any(|k| property(key).get(k).is_some())
+    };
     if !(2..=6).contains(&missing.len()) || missing.iter().any(nested) {
         return Err(ask());
     }

@@ -1402,6 +1402,9 @@ impl Brain {
                         *changed |= wrote;
                         let promised =
                             call.name == tool || tool == "window" && on_screen(&call.name);
+                        // Přečtení okna není práce v něm a nezdar před ním neruší.
+                        let only_read = tool == "window"
+                            && ["read_screen", "look_at_screen"].contains(&call.name.as_str());
                         *looked |= call.name == "value_from_document";
                         // Chybějící údaj doplnil uživatel.
                         let answered =
@@ -1415,7 +1418,9 @@ impl Brain {
                                 });
                             }
                             Some(_) => {}
-                            None if promised || answered => (ran, error) = (true, None),
+                            None if promised && !only_read || answered => {
+                                (ran, error) = (true, None)
+                            }
                             None => {}
                         }
                         match check {
@@ -2450,6 +2455,27 @@ mod tests {
         };
         let ((plan, why, _), ()) = tokio::join!(run, listen);
         assert_eq!((why, states(&plan)), (None, vec![State::Done]));
+    }
+
+    #[tokio::test]
+    async fn work_in_a_window_is_never_done() {
+        let (api, brain, fake) = setup("plan-okno");
+        *fake.1.lock().unwrap() = crate::screen::sample();
+        step(&api, "read_screen", json!({}));
+        let plan = a_plan(&[("vyplnit", "window")]);
+        let (plan, why, _) = carried(&brain, plan, true).await;
+        assert_eq!((why, states(&plan)), (None, vec![State::Unverified]));
+
+        // Pohled na okno neruší nezdar kliknutí před ním.
+        let (api, brain, fake) = setup("plan-okno-nezdar");
+        *fake.1.lock().unwrap() = crate::screen::sample();
+        calls(&api, "click", json!({"number": 4}));
+        step(&api, "read_screen", json!({}));
+        says(&api, "Nejde to.");
+        let plan = a_plan(&[("kliknout", "window")]);
+        let (plan, why, _) = carried(&brain, plan, true).await;
+        let why = why.expect("kliknutí se nepovedlo");
+        assert_eq!(states(&plan), [State::Failed(why)]);
     }
 
     #[tokio::test(start_paused = true)]

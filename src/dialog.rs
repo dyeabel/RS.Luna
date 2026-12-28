@@ -236,7 +236,7 @@ impl Dialog {
         match &self.question {
             Question::Save => say!(
                 "{app} má neuložené změny. Mám je uložit, zahodit, nebo nechat okno otevřené?",
-                "{app} has unsaved changes. Should I save them, discard them, or keep the window open?"
+                "{app} has unsaved work. Should I save it, discard it, or keep it open?"
             ),
             Question::Name => say!(
                 "Jak se má nový soubor jmenovat?",
@@ -590,6 +590,23 @@ mod tests {
         assert_eq!(choice.reply("Ne.", true), button("No"));
         assert_eq!(choice.reply("Zkusit znovu.", true), button("Retry"));
         assert_eq!(choice.reply("Zesil.", true), None);
+    }
+
+    #[test]
+    fn save_question_offers_only_answers_it_understands() {
+        let save = dialog(Question::Save);
+        for (lang, start) in [(Lang::Cs, "Mám je "), (Lang::En, "Should I ")] {
+            let asked = reply::within(lang, || save.sentence());
+            let (_, offered) = asked.split_once(start).unwrap();
+            let replies: Vec<_> = offered
+                .trim_end_matches('?')
+                .split(", ")
+                .map(|o| o.trim_start_matches("nebo ").trim_start_matches("or "))
+                .map(|o| save.reply(o, false))
+                .collect();
+            let all = [Reply::Save, Reply::Discard, Reply::Cancel].map(Some);
+            assert_eq!(replies, all, "{asked}");
+        }
     }
 
     #[test]

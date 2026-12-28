@@ -6159,3 +6159,25 @@ async fn routine_waits_while_the_plan_asks() {
     let _ = s.input.send(Input::Quit);
     s.running.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn click_ends_the_phone_plan_without_offering_to_go_on() {
+    let (line, mut events) = fake_phone("a");
+    let s = start("ukol-konec-z-okna");
+    asking_plan(&s);
+    asks(&s);
+    s.phone(&line, Order::Text("udělej úklid".into()));
+    let plan = in_phase(&s, PlanPhase::Offered).await;
+    s.phone(&line, Order::Text("ano".into()));
+    heard(&mut events, "Na jakou adresu to mám připravit?").await;
+    click(&s, PlanOrder::End(plan.id));
+    loop {
+        let text = told_text(&mut events).await;
+        assert_ne!(text, PAUSED_SAID);
+        if text.starts_with("Neověřeno: ztlumit zvuk.") {
+            break;
+        }
+    }
+    no_plan(&s).await;
+    s.end().await;
+}

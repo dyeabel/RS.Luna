@@ -490,6 +490,10 @@ impl Assistant {
             self.feed.answer(AT_PHONE, false, false);
             return self.speak_here(AT_PHONE);
         }
+        // Před přesunem rozhovoru, ten by úkol pozastavil a telefonu nabídl „pokračuj“.
+        if started && matches!(order, PlanOrder::End(_)) {
+            return self.end_errand();
+        }
         self.switch_to(None).await;
         match order {
             PlanOrder::End(_) => self.end_errand(),

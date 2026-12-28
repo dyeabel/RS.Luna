@@ -481,6 +481,40 @@ impl Device for Fake {
     }
 }
 
+#[test]
+fn english_watches_are_named_in_english() {
+    use crate::{
+        reply::{Lang, within},
+        watch::{Download, Object},
+    };
+
+    let (tools, fake) = fake_tools("hlidani-anglicky");
+    *fake.5.lock().unwrap() = vec![Download {
+        path: "film.crdownload".into(),
+        modified: std::time::SystemTime::now(),
+    }];
+    within(Lang::En, || {
+        for object in [Object::Download, Object::Program("Spotify".into())] {
+            let device = tools.device.as_ref();
+            tools.watches.start(&object, device, false).unwrap();
+        }
+        assert_eq!(
+            tools.cancel_watch("").unwrap(),
+            "Which watch should I cancel, the download, or the program Spotify?"
+        );
+        assert_eq!(
+            tools.cancel_watch("the download").unwrap(),
+            "Okay, I am no longer watching the download."
+        );
+        assert_eq!(
+            super::calls::check_typed("file: x")
+                .unwrap_err()
+                .to_string(),
+            "I do not type such text into a window"
+        );
+    });
+}
+
 pub fn fake_tools(name: &str) -> (Tools, Fake) {
     let path = std::env::temp_dir()
         .join(format!("luna-test-{}-{name}", std::process::id()))

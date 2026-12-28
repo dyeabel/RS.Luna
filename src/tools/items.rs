@@ -236,8 +236,12 @@ impl Tools {
                 .collect()
             }
             Kind::Watch => {
-                let all = self.watches.names().into_iter();
-                all.map(|name| named(kind, name)).collect()
+                let all = self.watches.named().into_iter();
+                all.map(|(key, said)| Item {
+                    said,
+                    ..named(kind, key)
+                })
+                .collect()
             }
         }
     }
@@ -1207,8 +1211,8 @@ impl Tools {
 
     /// Totéž pro hlídání.
     pub(super) fn cancel_watch(&self, which: &str) -> Result<String> {
-        let names = self.watches.names();
-        let all: Vec<&str> = names.iter().map(String::as_str).collect();
+        let watches = self.watches.named();
+        let all: Vec<&str> = watches.iter().map(|(_, said)| said.as_str()).collect();
         if all.is_empty() {
             return Ok(say!("Nic nehlídám.", "I am not watching anything."));
         }
@@ -1218,17 +1222,20 @@ impl Tools {
             Some(at) => vec![at],
             None => (0..all.len())
                 .filter(|at| {
-                    let name = normalize(all[*at]);
-                    wanted
-                        .iter()
-                        .all(|w| name.iter().any(|n| crate::matcher::same_word(w, n)))
+                    let (key, said) = &watches[*at];
+                    [key, said].iter().any(|name| {
+                        let name = normalize(name);
+                        wanted
+                            .iter()
+                            .all(|w| name.iter().any(|n| crate::matcher::same_word(w, n)))
+                    })
                 })
                 .collect(),
         };
         match hits[..] {
             // Stejná hlídání od sebe nerozeznat, tak skončí jedno z nich.
             [at, ref more @ ..] if more.iter().all(|m| all[*m] == all[at]) => {
-                self.watches.cancel_one(all[at])?;
+                self.watches.cancel_one(&watches[at].0)?;
                 let name = all[at];
                 Ok(say!(
                     "Dobře, {name} už nehlídám.",

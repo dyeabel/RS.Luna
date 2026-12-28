@@ -278,9 +278,17 @@ impl Watches {
         std::mem::take(&mut self.done.lock().unwrap())
     }
 
+    #[cfg(test)]
     pub fn names(&self) -> Vec<String> {
+        self.named().into_iter().map(|(key, _)| key).collect()
+    }
+
+    /// Klíč pro [`Self::cancel_one`] a název v řeči odpovědi.
+    pub fn named(&self) -> Vec<(String, String)> {
         let list = self.list.lock().unwrap();
-        list.iter().map(|w| w.what.name()).collect()
+        list.iter()
+            .map(|w| (w.what.name(), w.what.watched()))
+            .collect()
     }
 
     pub fn spoken(&self) -> String {

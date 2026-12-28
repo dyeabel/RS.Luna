@@ -203,9 +203,14 @@ pub(super) async fn on_figure(
     events: &mpsc::UnboundedSender<Event>,
 ) -> Option<Vec<Event>> {
     // „Udělej z toho koláč“ bez přílohy je úprava, stejně jako jedna hodnota „do grafu“.
-    // Fotka tabulku nemá, „z toho grafu“ je u ní otázka na fotku.
+    // Z přílohy bez tabulky kreslit není z čeho, „co je na grafu z roku 2024“ se ptá na ni.
     let wish = chart::wanted(text)
-        .filter(|w| w.source != Source::Attached || attached.is_some_and(has_table))
+        .filter(|w| match w.source {
+            Source::Attached => attached.is_some_and(has_table),
+            Source::OpenFile | Source::Named(_) => attached.is_none_or(has_table),
+            Source::Said => attached.is_none_or(has_table) || said_values(text).len() > 1,
+            _ => true,
+        })
         .filter(|w| {
             w.source != Source::Said
                 || said_values(text).len() != 1

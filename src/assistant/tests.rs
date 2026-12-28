@@ -6592,6 +6592,9 @@ async fn sent_table_becomes_a_chart() {
         ("udělej z toho koláč", &photo),
         ("můžeš mi z toho grafu říct, co roste", &line_of_text),
         ("můžeš mi z toho grafu říct, co roste", &article),
+        ("můžeš mi říct, co je na grafu z roku 2024", &photo),
+        ("můžeš mi říct, co je na grafu v té tabulce", &photo),
+        ("udělej graf z tabulky prodeje", &photo),
     ] {
         let done = figures::on_figure(&s.tools, text, &talk, Some(attached), &events).await;
         assert!(done.is_none(), "{text} {}", attached.text);

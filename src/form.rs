@@ -154,6 +154,19 @@ fn is_door_key(words: &[&str], at: usize) -> bool {
     !qualified && !looks_like_key
 }
 
+/// Hodina nebo den za „v“ či „do“: „změnit heslo v 10“ údaj neprozrazuje.
+fn is_time(words: &[&str], at: usize) -> bool {
+    let short = |w: &str| {
+        w.trim_end_matches(['.', '!', '?'])
+            .split(['.', ':'])
+            .all(|n| (1..=2).contains(&n.len()) && n.chars().all(|c| c.is_ascii_digit()))
+    };
+    // Před „12.“ v „od 24. 12.“ stojí předložka o slovo dál.
+    let preposition = words[..=at].iter().rposition(|w| !short(w));
+    short(words[at])
+        && preposition.is_some_and(|i| ["v", "ve", "do", "od"].contains(&plain(words[i]).as_str()))
+}
+
 /// Je v textu číslo karty nebo účtu, klíč, nebo vyslovené heslo?
 fn is_secret_value(text: &str) -> bool {
     let text = text.trim();
@@ -184,8 +197,8 @@ fn is_secret_value(text: &str) -> bool {
         (1..=words.len())
             .find(|n| is_secret_name(&said[..*n].join(" ")))
             .is_some_and(|n| {
-                said[n - 1..].iter().any(|w| {
-                    w.chars().any(|c| c.is_ascii_digit())
+                said.iter().enumerate().skip(n - 1).any(|(at, w)| {
+                    w.chars().any(|c| c.is_ascii_digit()) && !is_time(&said, at)
                         || *w == "="
                         || ["je", "zni", "is"].contains(&plain(w).as_str())
                 })
@@ -202,6 +215,7 @@ fn is_secret_value(text: &str) -> bool {
             })
             .collect();
         words[at - 2].chars().any(|c| c.is_ascii_digit())
+            && !is_time(&words, at - 2)
             && ["je", "zni", "is"].contains(&plain(words[at - 1]).as_str())
             && is_secret_name(&name.join(" "))
     });
@@ -802,6 +816,29 @@ mod tests {
             "klíč k wifi je Pes123",
             "klíč, Pes123abc je to",
         ] {
+            assert_eq!(f.hear(said, now()), Heard::Secret, "{said}");
+        }
+    }
+
+    #[test]
+    fn time_is_not_a_secret() {
+        let mut f = Form::new("x", vec![field("Název", Kind::Text)]).unwrap();
+        for said in [
+            "název změnit heslo v 10",
+            "název změnit PIN v 10:30.",
+            "název v 10 je reset hesla",
+        ] {
+            assert_eq!(f.hear(said, now()), filled(&["Název"]), "{said}");
+        }
+        for said in [
+            "Změnit heslo do 5. ledna",
+            "Změnit heslo od 24. 12.",
+            "Změnit heslo do 5.1.",
+        ] {
+            f.set("název", said, now()).unwrap();
+        }
+        // Delší číslo hodina ani den není.
+        for said in ["PIN v 1234", "heslo do 12 a 345"] {
             assert_eq!(f.hear(said, now()), Heard::Secret, "{said}");
         }
     }

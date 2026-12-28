@@ -10,6 +10,8 @@ use super::*;
 use crate::{
     agenda,
     files::{self, File, Trouble},
+    matcher::normalize,
+    tasks,
 };
 
 /// Kolik posledních čísel souborů se pamatuje.
@@ -106,10 +108,14 @@ impl Tools {
     /// Soubory podle slov z názvu jako očíslovaný seznam bez cest, od nejnovějšího.
     pub fn find_for_claude(&self, query: &str) -> Result<String> {
         let files = self.user_files().map_err(told)?;
-        let hits = files::matching(&files, query);
+        // Ne [`files::matching`]: přesné jméno by schovalo novější soubor, který slova také má.
+        let wanted = normalize(query);
+        let hits = files.iter().filter(|file| {
+            !wanted.is_empty() && tasks::covers(&wanted, &normalize(&name_of(&file.path)))
+        });
         let mut numbered = self.numbered_files.lock().unwrap();
         let mut lines = Vec::new();
-        for file in hits.into_iter().take(20).map(|at| &files[at]) {
+        for file in hits.take(20) {
             numbered.last += 1;
             let number = numbered.last;
             let name = name_of(&file.path);

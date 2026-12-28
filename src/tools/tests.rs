@@ -3271,6 +3271,16 @@ fn claude_sees_names_only() {
 
     let none = tools.find_for_claude("smlouva").unwrap();
     assert_eq!(none, "Žádný takový soubor ve složkách uživatele není.");
+    assert_eq!(tools.find_for_claude(" ").unwrap(), none);
+
+    // Přesné jméno neschová novější soubor, „poslední faktura“ by jinak byla ta stará.
+    let names = ["dokumenty/faktura elektrárna.pdf", "dokumenty/faktura.pdf"];
+    let _trial = give_files(&fake, "clauda-presne", &names);
+    let found = tools.find_for_claude("faktura").unwrap();
+    assert_eq!(
+        found,
+        "22. faktura elektrárna.pdf (Dokumenty)\n23. faktura.pdf (Dokumenty)"
+    );
 }
 
 #[test]

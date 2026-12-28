@@ -73,7 +73,7 @@ use crate::{
 use calls::check_typed;
 pub use calls::{
     ASK_USER, DRAW_DIAGRAM, FileCall, PLAN_TASK, ask_tool, asked_question, definitions,
-    diagram_tool, file_definitions, plan_steps, plan_tool,
+    diagram_tool, file_definitions, fill_input, missing_form, plan_missing, plan_steps, plan_tool,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

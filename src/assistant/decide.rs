@@ -58,6 +58,7 @@ pub(super) fn by_rules(full: &str, tools: &Tools) -> Option<Local> {
                 | Local::Doing
                 | Local::Say(_)
                 | Local::AskWhen { .. }
+                | Local::Form { .. }
                 | Local::Offer { .. }
                 | Local::Private { .. }
                 | Local::Events { .. }

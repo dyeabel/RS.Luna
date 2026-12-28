@@ -123,6 +123,8 @@ fn read(said: String) -> Option<Local> {
     Some(Local::Private { said, note })
 }
 
+pub const WHAT: &str = "Co mám do kalendáře zapsat?";
+
 /// Přidá událost ze slov uživatele, i když je poznal až model.
 pub fn new_event(text: &str, now: Now) -> Option<Local> {
     let (timing, rest) = timing(text, now);
@@ -132,10 +134,19 @@ pub fn new_event(text: &str, now: Now) -> Option<Local> {
         Some(Local::AskWhen { question, sentence })
     };
     match timing {
-        _ if name.is_empty() => Some(Local::AskWhen {
-            question: "Co mám do kalendáře zapsat?",
-            sentence: text.trim_end_matches(['.', '!']).to_string(),
-        }),
+        // Chybí název i čas: na dvě věci se ptá formulář.
+        _ if name.is_empty() => {
+            let sentence = text.trim_end_matches(['.', '!']).to_string();
+            // „Dej to do kalendáře“ může název najít v rozhovoru, formulář otevře až on.
+            let one = matches!(timing, Timing::At(_)) || crate::learned::refers_back(text);
+            Some(match one {
+                true => Local::AskWhen {
+                    question: WHAT,
+                    sentence,
+                },
+                false => Local::form(About::Event, WHAT, sentence),
+            })
+        }
         Timing::At(slot) => Some(Local::Do(Action::Calendar(Ask::Add(slot.event(&name))))),
         Timing::Past => ask("Ten čas už minul. Na kdy to má být?"),
         Timing::Unsupported => {

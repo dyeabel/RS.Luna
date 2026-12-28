@@ -462,6 +462,38 @@ fn task(w: &Words) -> Option<Action> {
     change_task(w).or_else(|| list_tasks(w))
 }
 
+/// „Přidej nový úkol“: chybí název i termín. `head`: slova před slovem „úkol“. Jiný přívlastek
+/// než důležitost formulář neumí, takovou větu vyřídí někdo jiný.
+pub(super) fn empty_task(head: &[&str]) -> Option<Local> {
+    let head = head.join(" ");
+    let w = Words::new(&head);
+    let mut important = false;
+    for word in &w.plain {
+        let word = word.as_str();
+        if ["dulezit", "urgentn", "nalehav"]
+            .iter()
+            .any(|s| word.starts_with(s))
+        {
+            important = true;
+        } else if !ADD.contains(&word)
+            && ![
+                "si", "me", "novi", "mezi", "do", "mi", "jeste", "nastav", "udelej",
+            ]
+            .contains(&word)
+        {
+            return None;
+        }
+    }
+    let mut local = Local::form(About::Task, "Jaký úkol mám přidat?", super::ADD_TASK.into());
+    if let Local::Form { form, .. } = &mut local {
+        let field = form.fields.iter_mut().find(|f| f.key == "dulezity");
+        if let Some(field) = field.filter(|_| important) {
+            field.value = Some(crate::form::Value::Yes(true));
+        }
+    }
+    Some(local)
+}
+
 fn change_task(w: &Words) -> Option<Action> {
     let w = &w.without_repeating();
     // „Připoj k úkolu účetní soubor faktura“, „přilož fakturu k úkolu účetní“

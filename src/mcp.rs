@@ -1134,6 +1134,17 @@ pub(crate) mod tests {
         ];
         let last = if changed { "novy" } else { "zmizi" };
         tools.push(tool(last, "Další", &object, json!({})));
+        if mode == "formular" {
+            let booking = json!({"type": "object", "required": ["misto", "pocet", "kdy"],
+                "properties": {
+                    "misto": {"type": "string", "title": "Místo"},
+                    "pocet": {"type": "integer", "title": "Počet"},
+                    "kdy": {"type": "string", "title": "Kdy", "format": "date-time"}}});
+            let login = json!({"type": "object", "required": ["password"],
+                "properties": {"password": {"type": "string"}}});
+            tools.push(tool("rezervuj", "Zarezervuje", &booking, json!({})));
+            tools.push(tool("prihlas", "Přihlásí", &login, json!({})));
+        }
         tools
     }
 
@@ -1279,7 +1290,12 @@ pub(crate) mod tests {
 
     /// Zkušební program pod jménem `name` se všemi nástroji zapnutými, pro zkoušky jinde.
     pub(crate) fn switched_on(foreign: &Arc<Foreign>, name: &str, trace: &Path) {
-        let env = json!({MODE: "ok", TRACE: trace, "KLIC": KEY});
+        switched_on_as(foreign, name, "ok", trace);
+    }
+
+    /// Jako [`switched_on`]; „formular“ přidá nástroje s povinnými údaji.
+    pub(crate) fn switched_on_as(foreign: &Arc<Foreign>, name: &str, mode: &str, trace: &Path) {
+        let env = json!({MODE: mode, TRACE: trace, "KLIC": KEY});
         let server = config(name, &[], env);
         assert_eq!(added(foreign, server), Adding::Added(name.into()));
         switch_all(foreign);

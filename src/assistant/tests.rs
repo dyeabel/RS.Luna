@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 use crate::files::tests::Trial;
+use crate::form::Form;
 use crate::phone::{Opened, tests::fake_phone};
 use crate::router::tests::slow_talker;
 use crate::{feed::PlanPhase, plan};
@@ -6984,5 +6985,252 @@ async fn ordinary_question_has_no_diagram_tool() {
     s.wait_for_text("mléko").await;
     assert_eq!(s.tools.tasks.all().len(), 1);
     assert_eq!(s.api.requests().len(), 3);
+    s.end().await;
+}
+
+const FILL: &str = "Vyplňte mi to v okně, nebo mi to řekněte.";
+
+#[tokio::test]
+async fn two_missing_pieces_open_a_form() {
+    let s = start("formular-otevrit");
+    for (at, said) in [
+        "přidej událost do kalendáře",
+        "nastav připomínku",
+        "přidej nový úkol",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.say(said);
+        for _ in 0..200 {
+            if s.windows.load(Ordering::Relaxed) == at + 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(s.windows.load(Ordering::Relaxed), at + 1, "{said}");
+        s.wait_for_text(FILL).await;
+    }
+    s.say("přidej do kalendáře schůzka s Petrem");
+    s.wait_for_text("Na kdy to má být?").await;
+    s.end().await;
+}
+
+/// Počká, až formulář splní podmínku.
+async fn form_where(s: &Setup, ready: impl Fn(&Form) -> bool) -> Form {
+    for _ in 0..300 {
+        if let Some((form, _)) = s.feed.form()
+            && ready(&form)
+        {
+            return form;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("formulář: {:?}, ukazatel: {}", s.feed.form(), s.hud.text());
+}
+
+async fn form_titled(s: &Setup, title: &str) -> Form {
+    form_where(s, |f| f.title == title).await
+}
+
+async fn no_form(s: &Setup) {
+    for _ in 0..300 {
+        if s.feed.form().is_none() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("formulář zůstal: {:?}", s.feed.form());
+}
+
+fn form_set(s: &Setup, id: u64, key: &str, raw: &str) {
+    let (key, raw) = (key.into(), raw.into());
+    let _ = s.input.send(Input::Form(FormInput::Set { id, key, raw }));
+}
+
+fn submit(s: &Setup, id: u64) {
+    let _ = s.input.send(Input::Form(FormInput::Submit(id)));
+}
+
+async fn events_count(s: &Setup, count: usize) {
+    for _ in 0..300 {
+        if s.tools.agenda.all().len() == count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!(
+        "událostí: {:?}, ukazatel {}, {:?}",
+        s.tools.agenda.all(),
+        s.hud.text(),
+        s.feed.entries()
+    );
+}
+
+#[tokio::test]
+async fn sentence_that_refers_back_opens_no_form() {
+    for (name, completion) in [
+        (
+            "formular-navazani",
+            " přidej do kalendáře porada v pátek v deset",
+        ),
+        ("formular-nedoplneno", " ="),
+    ] {
+        let s = start_on(name, Some(fake_talker("{}", completion)));
+        s.say("zapiš si poznámku porada je v pátek v deset");
+        s.wait_for(State::Done).await;
+        s.say("přidej to do kalendáře");
+        if completion == " =" {
+            form_titled(&s, "Nová událost").await;
+        } else {
+            events_count(&s, 1).await;
+            assert!(s.feed.form().is_none());
+        }
+        s.end().await;
+    }
+}
+
+#[tokio::test]
+async fn phone_is_asked_in_sentences() {
+    let s = start("formular-telefon");
+    let (line, mut events) = fake_phone("a");
+    s.phone(&line, Order::Text("přidej událost do kalendáře".into()));
+    assert_eq!(told_text(&mut events).await, "Co mám do kalendáře zapsat?");
+    s.phone(&line, Order::Text("přidej nový úkol".into()));
+    assert_eq!(told_text(&mut events).await, "Jaký úkol mám přidat?");
+    s.phone(&line, Order::Text("koupit mléko do pátku".into()));
+    told_text(&mut events).await;
+    let tasks = s.tools.tasks.all();
+    assert_eq!(tasks.len(), 1);
+    assert!(tasks[0].termin.is_some(), "{tasks:?}");
+    assert_eq!(s.windows.load(Ordering::Relaxed), 0);
+    assert!(s.feed.form().is_none());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn form_is_filled_by_voice_and_mouse() {
+    let s = start("formular-vyplneni");
+    s.say("přidej událost do kalendáře");
+    let id = form_titled(&s, "Nová událost").await.id;
+    s.say("název porada, v pátek v deset");
+    form_where(&s, |f| f.missing().is_empty()).await;
+    form_set(&s, id, "misto", "zasedačka");
+    s.say("hotovo");
+    events_count(&s, 1).await;
+    let event = &s.tools.agenda.all()[0];
+    assert_eq!(
+        (event.nazev.as_str(), event.misto.as_str()),
+        ("Porada", "zasedačka")
+    );
+    no_form(&s).await;
+
+    s.say("přidej událost do kalendáře");
+    let id = form_titled(&s, "Nová událost").await.id;
+    form_set(&s, id, "nazev", "oběd");
+    s.say("hotovo");
+    s.wait_for_text("Ještě chybí: Kdy.").await;
+    s.say("zruš to");
+    no_form(&s).await;
+    assert_eq!(s.tools.agenda.all().len(), 1);
+
+    s.say("přidej nový úkol");
+    let id = form_titled(&s, "Nový úkol").await.id;
+    s.say("název koupit mléko");
+    form_where(&s, |f| f.missing().is_empty()).await;
+    form_set(&s, id, "termin", "zítra");
+    form_set(&s, id, "dulezity", "ano");
+    submit(&s, id);
+    for _ in 0..300 {
+        if !s.tools.tasks.all().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let task = s.tools.tasks.all().remove(0);
+    assert_eq!(task.text, "Koupit mléko");
+    let tomorrow = Now::local().stamp().div_euclid(86_400) + 1;
+    assert_eq!(task.termin, Some(tomorrow));
+    assert_eq!(task.priorita, crate::tasks::Priority::Vysoka);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn only_one_form_and_ten_minutes() {
+    let s = start("formular-jeden");
+    s.say("přidej událost do kalendáře");
+    let first = form_titled(&s, "Nová událost").await.id;
+    s.say("nastav připomínku");
+    let second = form_titled(&s, "Nová připomínka").await.id;
+    assert_ne!(first, second);
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(601)).await;
+    tokio::time::resume();
+    no_form(&s).await;
+    s.wait_for_text("Formulář jsem zavřela, nic jsem neudělala.")
+        .await;
+    submit(&s, second);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(s.tools.reminders.all().is_empty());
+    s.end().await;
+}
+
+fn tool_call(name: &str, input: serde_json::Value) -> BetaMessage {
+    BetaMessage::mock([BetaToolUseBlockParam::builder()
+        .id("toolu_1")
+        .name(name)
+        .input(input)
+        .build()])
+}
+
+/// Claude zavolá cizí nástroj bez povinných údajů a počká se na formulář.
+async fn booking_form(s: &Setup, name: &str) -> Form {
+    let trace = std::env::temp_dir().join(format!("luna-tests-{}-{name}", std::process::id()));
+    crate::mcp::tests::switched_on_as(&s.tools.foreign, "zkouska", "formular", &trace);
+    s.api
+        .push_message_stream(tool_call("cizi_zkouska_rezervuj", json!({})));
+    s.say("zarezervuj mi stůl přes zkoušku");
+    form_where(s, |f| f.fields.len() == 3).await
+}
+
+#[tokio::test]
+async fn form_does_not_swallow_commands() {
+    let s = start("formular-povely");
+    booking_form(&s, "povely").await;
+    s.say("kolik je hodin");
+    s.wait_for_text("Je ").await;
+    assert!(s.feed.form().is_some());
+    s.api
+        .push_message_stream(BetaMessage::mock("Zarezervováno."));
+    s.say("místo Praha, počet 2, kdy zítra v deset");
+    form_where(&s, |f| f.missing().is_empty()).await;
+    s.say("hotovo");
+    s.wait_for(State::Confirm).await;
+    s.say("souhlasím");
+    s.wait_for_text("Zarezervováno.").await;
+    let sent = s.api.requests().last().unwrap().json()["messages"].to_string();
+    assert!(sent.contains("Odpověď cizího nástroje"), "{sent}");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn question_for_claude_closes_his_form() {
+    let s = start("formular-nova-otazka");
+    booking_form(&s, "nova-otazka").await;
+    s.api
+        .push_message_stream(BetaMessage::mock("Rostliny tak vyrábějí cukr."));
+    s.say("co je to fotosyntéza");
+    s.wait_for_text("Rostliny tak vyrábějí cukr.").await;
+    no_form(&s).await;
+    let undone = "Formulář jsem zavřela, nic jsem neudělala.";
+    assert!(s.feed.entries().iter().any(|e| e.text == undone));
+
+    s.say("přidej událost do kalendáře");
+    let local = form_titled(&s, "Nová událost").await.id;
+    s.api
+        .push_message_stream(BetaMessage::mock("Protože se světlo rozptyluje."));
+    s.say("proč je nebe modré");
+    s.wait_for_text("Protože se světlo rozptyluje.").await;
+    assert_eq!(s.feed.form().map(|(f, _)| f.id), Some(local));
     s.end().await;
 }

@@ -504,7 +504,7 @@ impl App {
         let said = format!("přidej do kalendáře {text}");
         match crate::local::agenda::new_event(&said, Now::local()) {
             Some(Local::Do(action)) => self.act(action),
-            Some(Local::AskWhen { question, .. }) => {
+            Some(Local::AskWhen { question, .. } | Local::Form { question, .. }) => {
                 self.plan.told = Some((question.into(), false));
                 // Rozepsané nezmizí, stačí doplnit den.
                 self.plan.text[View::Agenda as usize] = text.into();

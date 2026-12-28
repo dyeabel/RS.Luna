@@ -12,6 +12,7 @@ mod dictation;
 mod entry;
 mod errand;
 pub(crate) mod figures;
+mod filling;
 mod handover;
 mod hear;
 mod idle;
@@ -84,6 +85,7 @@ pub use aside::Chore;
 use aside::Work;
 use decide::*;
 pub use entry::{read_lines, read_voice};
+pub use filling::FormInput;
 
 pub enum Input {
     Voice(Voice),
@@ -111,6 +113,8 @@ pub enum Input {
     StopWork(u64),
     /// Tlačítko v okně u úkolu na víc kroků.
     Plan(PlanOrder),
+    /// Co uživatel udělal s formulářem v okně.
+    Form(FormInput),
     /// Po startu: ohlásit úkol, který se minule nedokončil.
     Unfinished,
     /// Uživatel změnil hlas a chce ho slyšet.
@@ -153,6 +157,8 @@ pub struct Assistant {
     pub games: Games,
     turn: Option<JoinHandle<Result<()>>>,
     waiting: Option<oneshot::Sender<bool>>,
+    /// Otevřený formulář, viz [`filling`].
+    form: Option<filling::Open>,
     /// Úkol na víc kroků, nabídnutý nebo běžící.
     errand: Option<errand::Errand>,
     /// Na čekající otázku nestačí „ano“.
@@ -308,6 +314,7 @@ impl Assistant {
             games,
             turn: None,
             waiting: None,
+            form: None,
             errand: None,
             firm: false,
             question: String::new(),
@@ -420,7 +427,7 @@ impl Assistant {
                             continue;
                         }
                         // Okno příkazové řádky si může uživatel ukládat.
-                        if !self.store.is_anonymous() {
+                        if !self.store.is_anonymous() && !self.is_form_secret(&text) {
                             println!("Vy: {text}");
                         }
                         self.feed.push(Kind::User, &text);
@@ -485,6 +492,7 @@ impl Assistant {
                         crate::tray::notify(notice);
                     }
                     Some(Input::Plan(order)) => self.on_plan_order(order).await,
+                    Some(Input::Form(input)) => self.on_form(input).await,
                     Some(Input::Unfinished) => self.tell_unfinished(),
                     Some(Input::Quit) => return Ok(()),
                     Some(Input::End) | None => ending = true,
@@ -518,6 +526,11 @@ impl Assistant {
                     }
                     Event::AskingClaude(why) => {
                         self.drop_offer();
+                        // Odložený Claude čeká na formulář a drží zámek.
+                        if self.drop_form_aside() {
+                            self.close_form();
+                            self.tell_form_closed();
+                        }
                         self.chore = None;
                         self.feed.drop_draft();
                         if let Some(running) = &mut self.running {
@@ -621,6 +634,14 @@ impl Assistant {
                         self.hud.set(State::Working, what);
                     }
                     Event::Planned(plan) => self.offer_plan(plan),
+                    Event::Form { form, answer } => {
+                        if self.claude_form(form, answer, false) {
+                            let label = "Čekám na vyplnění formuláře";
+                            self.chore = Some(Work::new(Chore::Form, label));
+                            self.say("Vyplňte mi to v okně, nebo mi to řekněte.");
+                            self.hud.set(State::Working, label);
+                        }
+                    }
                     // Tyhle posílá jen běžící úkol svým kanálem. Zahozená otázka je ticho.
                     Event::Step { .. } | Event::Paused(_) | Event::Ask { .. } => {}
                     // Na otázku, která propadla, dokud práce běžela stranou, už nemá kdo čekat.
@@ -637,6 +658,7 @@ impl Assistant {
                     self.tick().await;
                     self.tell_phone();
                     self.expire_offer();
+                    self.expire_form();
                     self.show_works();
                     self.resume().await;
                     self.watch_trial().await;
@@ -684,6 +706,7 @@ impl Assistant {
             return;
         }
         self.tools.hide_numbers();
+        self.close_form();
         self.dictation = None;
         if self.waiting.is_some() {
             let missed = format!("bez odpovědi: {}", self.question);
@@ -1015,7 +1038,10 @@ impl Assistant {
             return;
         }
         while let Ok(event) = self.answers.try_recv() {
-            self.acted |= matches!(event, Event::Working(_) | Event::Confirm { .. });
+            self.acted |= matches!(
+                event,
+                Event::Working(_) | Event::Confirm { .. } | Event::Form { .. }
+            );
         }
         let said = std::mem::take(&mut self.said);
         self.cut_short = (!self.asked.is_empty()).then(|| CutShort {
@@ -1116,6 +1142,7 @@ impl Assistant {
     }
 
     async fn begin_again(&mut self) {
+        self.close_form();
         self.make_way().await;
         self.forget_errand();
         self.forget_conversation().await;
@@ -1127,6 +1154,7 @@ impl Assistant {
 
     /// Vrátí se ke staršímu rozhovoru: ukáže ho a další věta na něj navazuje.
     async fn reopen(&mut self, talk: &history::Talk) {
+        self.close_form();
         self.make_way().await;
         let entries = match history::read(&self.tools.db, talk) {
             Ok(entries) => entries,
@@ -1186,6 +1214,7 @@ impl Assistant {
             let state = if on { "zapnutý" } else { "vypnutý" };
             return self.finish(&format!("Anonymní režim už je {state}."));
         }
+        self.close_form();
         self.make_way().await;
         self.forget_errand();
         if on {

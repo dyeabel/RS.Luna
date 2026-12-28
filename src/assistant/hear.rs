@@ -56,6 +56,10 @@ impl Assistant {
         if text.trim().is_empty() {
             return self.settle();
         }
+        // Dřív než záznam: tajný údaj do něj nesmí.
+        if self.is_form_secret(text) {
+            return self.refuse_secret();
+        }
         self.tools.next_sentence();
         // „Pošli to podrobněji“ po jiné větě už snímky nemyslí.
         let shared = self.shared_screens.take();
@@ -102,7 +106,12 @@ impl Assistant {
             .filter(|(sentence, at)| {
                 let alarm = crate::reminders::is_alarm(sentence);
                 let known = when::find(text, Now::local(), alarm).0;
-                at.elapsed() < REPLY_WINDOW && known != when::Found::Nothing
+                // Na „Jaký úkol mám přidat?“ se odpovídá i bez času.
+                let task = sentence == local::ADD_TASK
+                    && !guard::is_command(text)
+                    && !is_negated(text)
+                    && local::find(text, &self.tools).is_none();
+                at.elapsed() < REPLY_WINDOW && (task || known != when::Found::Nothing)
             })
             .map(|(sentence, _)| format!("{sentence} {text}"));
         let text = completed.as_deref().unwrap_or(text);
@@ -175,6 +184,10 @@ impl Assistant {
                 false => format!("Dobře, nebudu se ptát, když budu: {}.", allowed.join("; ")),
             });
         }
+        // Za čekající otázkou: „souhlasím“ patří jí.
+        if self.form_hears(text, spoken, started).await {
+            return;
+        }
         self.start_anew(spoken, started).await;
         if self
             .errand_hears(text, reply.is_some(), game, consent)
@@ -235,7 +248,11 @@ impl Assistant {
         let follows = learned::refers_back(text) && self.router.is_enabled();
         let fresh = !self.history.is_empty() && self.last_exchange.elapsed() < FORGET_HISTORY;
         let (local, fallback) = match local {
-            Some(Local::AskWhen { .. } | Local::Offer { .. }) if follows && fresh => (None, local),
+            Some(Local::AskWhen { .. } | Local::Offer { .. } | Local::Form { .. })
+                if follows && fresh =>
+            {
+                (None, local)
+            }
             local => (local, None),
         };
         self.tools.notice_app(text);
@@ -464,7 +481,7 @@ impl Assistant {
     }
 
     /// Uvolní místo nové větě.
-    async fn start_anew(&mut self, spoken: Option<Spoken>, started: Instant) {
+    pub(super) async fn start_anew(&mut self, spoken: Option<Spoken>, started: Instant) {
         self.make_way().await;
         self.said.clear();
         self.asked.clear();
@@ -663,7 +680,20 @@ impl Assistant {
                 self.tools.db.record("Luna", &note);
                 self.announce_as(&said, note);
             }
+            // „Přidej to do kalendáře“, které rozhovor nedoplnil: chybí název i čas.
+            Local::AskWhen { question, sentence }
+                if question == local::agenda::WHAT && !has_time(&sentence) =>
+            {
+                let form = Local::form(local::About::Event, question, sentence);
+                Box::pin(self.perform(form)).await
+            }
             Local::AskWhen { question, sentence } => self.ask_when(question, sentence),
+            Local::Form {
+                form,
+                about,
+                question,
+                sentence,
+            } => self.start_form(form, about, question, sentence),
             Local::Offer { said, offer } => {
                 // Nabídka po přehledu přichází bez vlastní věty.
                 if !said.is_empty() {
@@ -1049,6 +1079,11 @@ impl Assistant {
             }
         }
     }
+}
+
+fn has_time(sentence: &str) -> bool {
+    let timing = crate::agenda::timing(sentence, Now::local()).0;
+    matches!(timing, crate::agenda::Timing::At(_))
 }
 
 /// Zastaví zbylé akce, když úloha, která na ně čeká, skončí.

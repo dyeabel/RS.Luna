@@ -12,6 +12,7 @@ use crate::terminal::Said;
 use crate::{
     clock::Now,
     dialog, focus,
+    form::{self, Field, Form},
     matcher::{is_courtesy, is_negated, normalize, says, says_whole},
     reminders::{self, Request},
     routines,
@@ -24,8 +25,72 @@ use crate::{
     wording::{self, Kind, Selection},
 };
 
+/// Co se z vyplněného formuláře udělá.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum About {
+    Event,
+    Reminder,
+    Task,
+}
+
+/// Za tuhle větu se připojí odpověď na „Jaký úkol mám přidat?“.
+pub const ADD_TASK: &str = "přidej úkol";
+
+impl Local {
+    pub(crate) fn form(about: About, question: &'static str, sentence: String) -> Local {
+        let field = |key: &str, name: &str, kind: form::Kind, required| Field {
+            key: key.into(),
+            name: name.into(),
+            kind,
+            required,
+            value: None,
+        };
+        let text = form::Kind::Text;
+        let (title, fields) = match about {
+            About::Event => (
+                "Nová událost",
+                vec![
+                    field("nazev", "Název", text.clone(), true),
+                    field("kdy", "Kdy", form::Kind::When, true),
+                    field("misto", "Místo", text, false),
+                    field("delka", "Délka v minutách", form::Kind::Number, false),
+                ],
+            ),
+            About::Reminder => (
+                "Nová připomínka",
+                vec![
+                    field("co", "Co", text, true),
+                    field("kdy", "Kdy", form::Kind::When, true),
+                ],
+            ),
+            About::Task => (
+                "Nový úkol",
+                vec![
+                    field("nazev", "Název", text, true),
+                    field("termin", "Termín", form::Kind::When, false),
+                    field("dulezity", "Důležitý", form::Kind::YesNo, false),
+                ],
+            ),
+        };
+        Local::Form {
+            form: Form::new(title, fields).expect("pevná pole"),
+            about,
+            question,
+            sentence,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Local {
+    /// Chybí dva a víc údajů. `question` a `sentence` jako v [`Local::AskWhen`], platí tam,
+    /// kde formulář ukázat nejde.
+    Form {
+        form: Form,
+        about: About,
+        question: &'static str,
+        sentence: String,
+    },
     Say(String),
     /// „Co se děje na počítači“: programy hned, popis obrazovek potom.
     Doing,
@@ -968,6 +1033,12 @@ fn on_reminder(request: Request, text: &str, now: Now) -> Local {
             repeat,
             home,
         }),
+        // Bez textu i času: na dvě věci se ptá formulář.
+        Request::AskWhen { question, sentence }
+            if sentence.trim() == "připomeň mi" && question == "Na kdy to má být?" =>
+        {
+            Local::form(About::Reminder, question, sentence)
+        }
         Request::AskWhen { question, sentence } => {
             as_task(question, &sentence, text, now).unwrap_or(Local::AskWhen { question, sentence })
         }
@@ -1128,6 +1199,9 @@ fn create(text: &str, tools: &Tools, now: Now) -> Option<Local> {
         // Založí ho rutina, viz [`routines::request`].
         Kind::Task if crate::tasks::has_more_days(text, now) => None,
         Kind::Task | Kind::Habit | Kind::Project if is_change(raw[new.verb], &rest) => None,
+        Kind::Task if !ahead && !new.many && rest.is_empty() => {
+            planning::empty_task(&raw[..new.kind_at])
+        }
         Kind::Note | Kind::Task | Kind::Habit | Kind::Project if !is_later && !rest.is_empty() => {
             // „Mléko a chleba, nákupy“: za hotovým výčtem je i samotné slovo kategorie.
             let last = rest

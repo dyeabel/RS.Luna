@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::{
+    clock::Now,
     detail::What,
+    form::{self, Field, Form, SECRET, is_secret_name},
     habits, projects,
     tracking::{self, Range},
 };
@@ -359,8 +361,179 @@ struct PlanStepInput {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct MissingInput {
+    /// Krátký klíč údaje bez mezer
+    key: String,
+    /// Název pole pro uživatele, česky
+    name: String,
+    /// text, number, when, choice nebo yes_no
+    kind: String,
+    /// Možnosti u choice
+    #[serde(default)]
+    options: Vec<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct TaskPlanInput {
     steps: Vec<PlanStepInput>,
+    /// Dva až šest údajů, bez kterých plán nejde sestavit
+    #[serde(default)]
+    missing: Vec<MissingInput>,
+}
+
+/// Údaje, na které se `plan_task` ptá formulářem.
+pub fn plan_missing(input: &Value) -> Vec<Field> {
+    let plan: Option<TaskPlanInput> = serde_json::from_value(input.clone()).ok();
+    let missing = plan.map(|p| p.missing).unwrap_or_default();
+    let field = |m: MissingInput| Field {
+        kind: match m.kind.as_str() {
+            "number" => form::Kind::Number,
+            "when" => form::Kind::When,
+            "choice" if !m.options.is_empty() => form::Kind::Choice(m.options),
+            "yes_no" => form::Kind::YesNo,
+            _ => form::Kind::Text,
+        },
+        key: m.key,
+        name: m.name,
+        required: true,
+        value: None,
+    };
+    missing.into_iter().map(field).collect()
+}
+
+/// Typ vlastnosti; u `["string", "null"]` ten první skutečný.
+fn type_of(property: &Value) -> &str {
+    let listed = property["type"].as_array().into_iter().flatten();
+    let mut listed = listed.filter_map(Value::as_str).filter(|t| *t != "null");
+    let one = property["type"].as_str().or_else(|| listed.next());
+    one.unwrap_or("string")
+}
+
+fn kind_of(property: &Value) -> form::Kind {
+    if let Some(options) = property["enum"].as_array() {
+        let shown = |o: &Value| o.as_str().map_or_else(|| o.to_string(), String::from);
+        return form::Kind::Choice(options.iter().map(shown).collect());
+    }
+    match type_of(property) {
+        "number" | "integer" => form::Kind::Number,
+        "boolean" => form::Kind::YesNo,
+        _ if ["date", "date-time"]
+            .map(Some)
+            .contains(&property["format"].as_str()) =>
+        {
+            form::Kind::When
+        }
+        _ => form::Kind::Text,
+    }
+}
+
+/// Hodnota od Clauda jako předvyplnění.
+fn prefill(property: &Value, given: &Value) -> Option<form::Value> {
+    if let Some(options) = property["enum"].as_array() {
+        return options
+            .iter()
+            .position(|o| o == given)
+            .map(form::Value::Choice);
+    }
+    match kind_of(property) {
+        form::Kind::Text => given.as_str().map(|t| form::Value::Text(t.into())),
+        form::Kind::Number => given.as_f64().map(form::Value::Number),
+        form::Kind::YesNo => given.as_bool().map(form::Value::Yes),
+        // shortcut: datum od Clauda se neukazuje a zůstane, jak ho poslal; až bude čtení ISO.
+        form::Kind::When | form::Kind::Choice(_) => None,
+    }
+}
+
+/// Formulář pro povinné údaje, které cizímu nástroji chybí. `Ok(None)`: nechybí nic.
+/// `Err` je odpověď pro Clauda, formulář se neotevře.
+pub fn missing_form(title: &str, schema: &Value, input: &Value) -> Result<Option<Form>, String> {
+    let required = schema["required"].as_array().into_iter().flatten();
+    let required: Vec<&str> = required.filter_map(Value::as_str).collect();
+    let property = |key: &str| &schema["properties"][key];
+    let name = |key: &str| property(key)["title"].as_str().unwrap_or(key).to_string();
+    let missing: Vec<&str> = required
+        .iter()
+        .copied()
+        .filter(|key| input[*key].is_null())
+        .collect();
+    if missing.is_empty() {
+        return Ok(None);
+    }
+    if missing
+        .iter()
+        .any(|key| is_secret_name(key) || is_secret_name(&name(key)))
+    {
+        return Err(SECRET.into());
+    }
+    let names: Vec<String> = missing.iter().map(|key| name(key)).collect();
+    let ask = || {
+        format!(
+            "Chybí údaj {}, zeptej se na něj uživatele.",
+            names.join(", ")
+        )
+    };
+    let nested = |key: &&str| ["object", "array"].contains(&type_of(property(key)));
+    if !(2..=6).contains(&missing.len()) || missing.iter().any(nested) {
+        return Err(ask());
+    }
+    // Vedle chybějících se vejdou nanejvýš tolik předvyplněných.
+    let mut spare = 6 - missing.len();
+    let mut fields = Vec::new();
+    for key in required {
+        let value = match input[key].is_null() {
+            true => None,
+            false => match prefill(property(key), &input[key]) {
+                Some(value) if spare > 0 => {
+                    spare -= 1;
+                    Some(value)
+                }
+                _ => continue,
+            },
+        };
+        fields.push(Field {
+            key: key.into(),
+            name: name(key),
+            kind: kind_of(property(key)),
+            required: true,
+            value,
+        });
+    }
+    Form::new(title, fields)
+        .map(Some)
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Zapíše vyplněné údaje do volání nástroje. Co uživatel nezměnil, zůstane od Clauda.
+pub fn fill_input(input: &mut Value, schema: &Value, form: &Form) {
+    if !input.is_object() {
+        *input = Value::Object(Default::default());
+    }
+    for field in &form.fields {
+        let property = &schema["properties"][&field.key];
+        let Some(value) = &field.value else {
+            continue;
+        };
+        if prefill(property, &input[&field.key]).as_ref() == Some(value) {
+            continue;
+        }
+        input[&field.key] = match value {
+            form::Value::Text(text) => text.as_str().into(),
+            form::Value::Number(n) if type_of(property) == "integer" && n.fract() == 0.0 => {
+                (*n as i64).into()
+            }
+            form::Value::Number(n) => (*n).into(),
+            form::Value::When { at, .. } => {
+                let t = Now::from_stamp(*at);
+                let day = format!("{:04}-{:02}-{:02}", t.year, t.month, t.day);
+                match property["format"] == "date" {
+                    true => day.into(),
+                    false => format!("{day}T{:02}:{:02}:00", t.hour, t.minute).into(),
+                }
+            }
+            form::Value::Choice(at) => property["enum"][at].clone(),
+            form::Value::Yes(yes) => (*yes).into(),
+        };
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -378,7 +551,8 @@ pub fn plan_tool(drafts: bool) -> BetaTool {
     let purpose = format!(
         "Úkol, který potřebuje dva a víc navazujících kroků, které něco mění. Nic neprováděj, \
          jen vrať kroky, nejvýš 10. Čtení, otázky, jednu změnu a práci v jednom okně dělej bez \
-         plánu. tool je název nástroje, kterým se krok splní: některý z tvých, i cizi_*, window \
+         plánu. Chybí-li ti k plánu dva a víc údajů od uživatele, uveď je v missing a steps \
+         nech prázdné; údaje dostaneš a plan_task zavoláš znovu. tool je název nástroje, kterým se krok splní: některý z tvých, i cizi_*, window \
          pro práci v okně, nebo find_file (najít soubor), rename_file (přejmenovat), move_file \
          (přesunout), recycle_file (dát do koše), value_from_document (datum, částka nebo číslo \
          faktury z dokumentu){end}"

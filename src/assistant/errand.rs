@@ -355,6 +355,7 @@ impl Assistant {
             return self.tell_errand(self.phone.clone(), DROPPED);
         }
         self.drop_consent();
+        self.close_errand_form();
         let Some(errand) = &mut self.errand else {
             return;
         };
@@ -368,6 +369,7 @@ impl Assistant {
     /// Nový rozhovor nebo anonymní režim: úkol končí bez hlášení a nic po něm nezůstane.
     pub(super) fn forget_errand(&mut self) {
         self.drop_consent();
+        self.close_errand_form();
         self.errand = None;
         self.erase_saved();
     }
@@ -551,6 +553,19 @@ impl Assistant {
                     self.place(phone);
                 }
                 self.confirm(event);
+            }
+            // I pozastavený úkol: zahozený formulář by ho ukončil.
+            Event::Form { form, answer } if !errand.ending && !answer.is_closed() => {
+                if phone.is_some() {
+                    let _ = answer.send(crate::brain::FormReply::InWords);
+                    return;
+                }
+                if self.phone != phone {
+                    self.place(phone);
+                }
+                if self.claude_form(form, answer, true) {
+                    self.tell_errand(None, "Vyplňte mi to v okně, nebo mi to řekněte.");
+                }
             }
             Event::Ask { question, answer } if runs && !answer.is_closed() => {
                 errand.ask = Some(answer);

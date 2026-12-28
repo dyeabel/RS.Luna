@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex, MutexGuard},
 };
 
-use crate::{clock::Now, plan};
+use crate::{clock::Now, form::Form, plan};
 
 const MOST: usize = 500;
 /// Kolik posledních obrázků zůstane v paměti. Na disku jsou všechny.
@@ -115,6 +115,8 @@ struct Inner {
     questions: u64,
     works: Vec<Work>,
     plan: Option<Plan>,
+    /// Otevřený formulář a hláška pod ním.
+    form: Option<(Form, String)>,
 }
 
 impl Inner {
@@ -154,6 +156,14 @@ impl Feed {
 
     pub fn plan(&self) -> Option<Plan> {
         self.lock().plan.clone()
+    }
+
+    pub fn set_form(&self, form: Option<(Form, String)>) {
+        self.lock().form = form;
+    }
+
+    pub fn form(&self) -> Option<(Form, String)> {
+        self.lock().form.clone()
     }
 
     pub fn push(&self, kind: Kind, text: &str) {

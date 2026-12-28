@@ -42,6 +42,8 @@ pub enum Chore {
     Phone,
     /// Úkol na víc kroků.
     Plan,
+    /// Claude čeká, až uživatel vyplní formulář.
+    Form,
 }
 
 impl Chore {
@@ -57,6 +59,7 @@ impl Chore {
             Self::Claude => "přemýšlím s Claudem",
             Self::Phone => "čekám na telefon",
             Self::Plan => "dělám na úkolu",
+            Self::Form => "čekám na formulář",
         }
     }
 
@@ -76,6 +79,7 @@ impl Chore {
             Self::Claude => &["claud", "otazk", "nepremisl", "premisl"],
             Self::Phone => &[],
             Self::Plan => &["ukol"],
+            Self::Form => &["formular"],
         }
     }
 }
@@ -255,6 +259,29 @@ impl Assistant {
         // Čtení nebo pošta si ke Claudovi došly až stranou. Kreslení ho nepotřebuje nikdy.
         self.asides.retain(|a| a.work.chore == Chore::Drawing);
         Some(brain.lock_owned().await)
+    }
+
+    /// Zahodí odloženou práci, která čeká na formulář.
+    pub(super) fn drop_form_aside(&mut self) -> bool {
+        let waits = |a: &Aside| a.work.chore == Chore::Form;
+        let Some(at) = self.asides.iter().position(waits) else {
+            return false;
+        };
+        let note = self.asides.remove(at).note();
+        self.history.retain(|e| e.answer != note);
+        true
+    }
+
+    /// Formulář už nikdo nevyplňuje, práce zase jen přemýšlí.
+    pub(super) fn form_answered(&mut self) {
+        self.chore.take_if(|w| w.chore == Chore::Form);
+        for aside in &mut self.asides {
+            if aside.work.chore == Chore::Form {
+                let note = aside.note();
+                self.history.retain(|e| e.answer != note);
+                aside.work = Work::new(Chore::Claude, "Ptám se Clauda");
+            }
+        }
     }
 
     /// Uvolní místo další větě. Dlouhá práce pokračuje stranou, ostatní končí.

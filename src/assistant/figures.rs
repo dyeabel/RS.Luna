@@ -204,7 +204,6 @@ pub(super) async fn on_figure(
 ) -> Option<Vec<Event>> {
     // „Udělej z toho koláč“ bez přílohy je úprava, stejně jako jedna hodnota „do grafu“.
     // Fotka tabulku nemá, „z toho grafu“ je u ní otázka na fotku.
-    let has_table = |a: &Attached| table_file(a).is_some() || Table::from_text(&a.text).is_some();
     let wish = chart::wanted(text)
         .filter(|w| w.source != Source::Attached || attached.is_some_and(has_table))
         .filter(|w| {
@@ -519,11 +518,28 @@ fn table_file(attached: &Attached) -> Option<&crate::attached::File> {
     })
 }
 
+/// Vložený text je tabulka jen s aspoň dvěma stejně širokými řádky a číslem, čárka ve větě nestačí.
+fn text_table(text: &str) -> Option<Table> {
+    let table = Table::from_text(text)?;
+    let head = (!table.head.is_empty()).then_some(table.head.len());
+    let widths: Vec<usize> = head
+        .into_iter()
+        .chain(table.rows.iter().map(Vec::len))
+        .collect();
+    let width = table.columns();
+    let even = widths.len() > 1 && width > 1 && widths.iter().all(|w| *w == width);
+    (even && (0..width).any(|c| table.has_numbers(c))).then_some(table)
+}
+
+fn has_table(attached: &Attached) -> bool {
+    table_file(attached).is_some() || text_table(&attached.text).is_some()
+}
+
 /// Tabulka z toho, co přišlo z telefonu.
 fn sent(attached: &Attached) -> Result<Data, String> {
     let table = match table_file(attached) {
         Some(file) => crate::document::cells(&file.name, &file.data).ok(),
-        None => Table::from_text(&attached.text),
+        None => text_table(&attached.text),
     };
     let table = table.ok_or("V tom, co jste poslal, nevidím tabulku.")?;
     Ok(Data::Table(table, None))

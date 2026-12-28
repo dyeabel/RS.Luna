@@ -6580,12 +6580,21 @@ async fn sent_table_becomes_a_chart() {
     // Otázka na graf z fotky patří fotce, ne grafu, který už je.
     let talk = Talk::default();
     let (events, _rest) = mpsc::unbounded_channel();
-    for text in [
-        "můžeš mi z toho grafu říct, co roste",
-        "udělej z toho koláč",
+    let prose = |text: &str| Attached {
+        text: text.into(),
+        ..Attached::default()
+    };
+    // Čárka ve větě ani desetinná z ní tabulku nedělají.
+    let line_of_text = prose("Inflace vzrostla o 12,5 %");
+    let article = prose("Inflace vzrostla o 12,5 %\nDál už to neporoste.");
+    for (text, attached) in [
+        ("můžeš mi z toho grafu říct, co roste", &photo),
+        ("udělej z toho koláč", &photo),
+        ("můžeš mi z toho grafu říct, co roste", &line_of_text),
+        ("můžeš mi z toho grafu říct, co roste", &article),
     ] {
-        let done = figures::on_figure(&s.tools, text, &talk, Some(&photo), &events).await;
-        assert!(done.is_none(), "{text}");
+        let done = figures::on_figure(&s.tools, text, &talk, Some(attached), &events).await;
+        assert!(done.is_none(), "{text} {}", attached.text);
     }
     assert!(s.api.requests().is_empty());
     s.end().await;

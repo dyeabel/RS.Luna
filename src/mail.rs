@@ -1,6 +1,7 @@
-//! Čtení pošty přes Proton Mail Bridge na tomhle počítači.
+//! Pošta přes Proton Mail Bridge na tomhle počítači.
 //!
-//! Umí jen číst: jiné příkazy než v [`Ask`] poslat nejde a označit zprávu za přečtenou taky ne.
+//! Čte a umí uložit nový koncept: jiné příkazy než v [`Ask`] poslat nejde, takže nic neodešle,
+//! nesmaže, nepřesune a neoznačí za přečtené.
 //! Obsah zpráv zpracovává jen místní model, ke Claudovi ani do záznamu nejde.
 
 use std::{fmt, net::Ipv4Addr, sync::Arc, time::Duration};
@@ -24,16 +25,17 @@ use tokio_rustls::{
 };
 
 use crate::{
-    clock::Now,
-    matcher::{normalize, word_similarity},
+    clock::{self, Now},
+    matcher::{bare, normalize, word_similarity},
     proton::PORT,
     router::Router,
+    sight::base64,
     tools::Tools,
 };
 
 pub mod planning;
 
-const NOT_CONNECTED: &str = "Poštu zatím nemám připojenou. Připojíte ji v mém okně, na záložce \
+pub(crate) const NOT_CONNECTED: &str = "Poštu zatím nemám připojenou. Připojíte ji v mém okně, na záložce \
     Přehled v kartě Proton.";
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// Kolik posledních zpráv se prohledá podle odesílatele.
@@ -44,6 +46,12 @@ const LARGEST: usize = 8 << 20;
 /// Kolik znaků zprávy dostane model a kolik se přečte nahlas.
 const FOR_MODEL: usize = 8000;
 const ALOUD: usize = 1500;
+/// Jak dlouho se čeká, než Bridge koncept uloží.
+const SAVING: Duration = Duration::from_secs(120);
+/// Největší příloha konceptu.
+const ATTACHMENT: usize = 18 << 20;
+/// Jestli Bridge koncept s přílohou při zkoušce s uživatelem opravdu přijal.
+pub const DRAFTS_VERIFIED: bool = false;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Login {
@@ -92,6 +100,8 @@ enum Ask<'a> {
     /// Hlavičky, podle pořadí nebo podle trvalých čísel.
     Headers(String, bool),
     Body(u32),
+    /// Nový koncept o tolika bajtech. Jediný zápis do schránky.
+    Append(usize),
     Logout,
 }
 
@@ -110,6 +120,7 @@ impl Ask<'_> {
                 if *by_uid { "UID " } else { "" }
             ),
             Self::Body(uid) => format!("UID FETCH {uid} (UID BODY.PEEK[]<0.{PART}>)"),
+            Self::Append(size) => format!("APPEND \"Drafts\" (\\Draft \\Seen) {{{size}}}"),
             Self::Logout => "LOGOUT".into(),
         }
     }
@@ -169,12 +180,28 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
         }
     }
 
+    async fn send(&mut self, data: &[u8]) -> Result<()> {
+        self.stream.get_mut().write_all(data).await?;
+        self.stream.get_mut().flush().await?;
+        Ok(())
+    }
+
     async fn ask(&mut self, ask: &Ask<'_>) -> Result<Vec<Reply>> {
+        self.exchange(ask, None).await
+    }
+
+    /// Zpráva odejde, až když si o ni server řekne řádkem „+“.
+    async fn append(&mut self, message: &[u8]) -> Result<()> {
+        let ask = Ask::Append(message.len());
+        self.exchange(&ask, Some(message)).await?;
+        Ok(())
+    }
+
+    async fn exchange(&mut self, ask: &Ask<'_>, mut literal: Option<&[u8]>) -> Result<Vec<Reply>> {
         self.count += 1;
         let tag = format!("a{} ", self.count);
         let line = format!("{tag}{}\r\n", ask.line());
-        self.stream.get_mut().write_all(line.as_bytes()).await?;
-        self.stream.get_mut().flush().await?;
+        self.send(line.as_bytes()).await?;
         let mut all = Vec::new();
         let mut size = 0;
         loop {
@@ -183,10 +210,19 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Session<S> {
                 // Odpověď serveru může opakovat, co dostal, takže se nevypisuje.
                 let ok = done.to_ascii_uppercase().starts_with("OK");
                 return match (ok, ask) {
-                    (true, _) => Ok(all),
+                    // OK dřív, než zpráva odešla, nic neuložilo.
+                    (true, _) if literal.is_none() => Ok(all),
+                    (_, Ask::Append(_)) => bail!("Bridge koncept nepřijal."),
                     (_, Ask::Login(_)) => bail!("Bridge přihlášení odmítl, zkontrolujte heslo"),
                     _ => bail!("Bridge požadavek odmítl"),
                 };
+            }
+            if reply.text.starts_with('+')
+                && let Some(data) = literal.take()
+            {
+                self.send(data).await?;
+                self.send(b"\r\n").await?;
+                continue;
             }
             size += reply.text.len() + reply.data.len();
             ensure!(size <= LARGEST, "odpověď je moc velká");
@@ -405,6 +441,177 @@ async fn newest(login: &Login, from: Option<&str>) -> Result<(Option<(Letter, St
         Ok((Some((letter, text)), print))
     })
     .await
+}
+
+/// Nový koncept. Luna ho jen uloží, odeslat ho musí uživatel.
+pub struct Draft {
+    pub to: String,
+    pub subject: String,
+    pub text: String,
+    /// Jméno a obsah přílohy.
+    pub file: Option<(String, Vec<u8>)>,
+}
+
+/// Jedna holá adresa, nic, co by šlo v hlavičce číst jinak.
+pub fn is_address(text: &str) -> bool {
+    let Some((name, domain)) = text.split_once('@') else {
+        return false;
+    };
+    let plain = |c: char| c.is_ascii_graphic() && !"()<>[]:;,\\\"@".contains(c);
+    let label = |l: &str| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    text.len() <= 254
+        && !name.is_empty()
+        && name.chars().all(plain)
+        && domain.contains('.')
+        && domain.split('.').all(label)
+}
+
+/// Zazněla adresa v některém z textů, i hláskovaná?
+pub fn is_said(address: &str, texts: &[String]) -> bool {
+    let fold = |s: &str| s.to_lowercase().chars().map(bare).collect::<String>();
+    let address = fold(address);
+    texts.iter().any(|text| {
+        let words = fold(text).split_whitespace().collect::<Vec<_>>().join(" ");
+        let spelled = words.replace(" zavinac ", "@").replace(" tecka ", ".");
+        spelled
+            .split_whitespace()
+            // Tečky a závorky kolem jsou z věty, „_“, „+“ a „-“ už jsou jiná adresa.
+            .any(|w| {
+                w.trim_matches(|c: char| !c.is_alphanumeric() && !"_+-".contains(c)) == address
+            })
+    })
+}
+
+/// Text hlavičky podle RFC 2047, po kouscích do 75 znaků a vždy na jednom řádku.
+fn encoded(text: &str) -> String {
+    let words = text.split(|c: char| c.is_whitespace() || c.is_control());
+    let line = words
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut pieces = vec![String::new()];
+    for c in line.chars() {
+        // 45 bajtů je v base64 60 znaků a s obalem 72.
+        if pieces.last().is_some_and(|p| p.len() + c.len_utf8() > 45) {
+            pieces.push(String::new());
+        }
+        if let Some(piece) = pieces.last_mut() {
+            piece.push(c);
+        }
+    }
+    let words = pieces.iter().filter(|p| !p.is_empty());
+    let words = words.map(|p| format!("=?UTF-8?B?{}?=", base64(p.as_bytes())));
+    words.collect::<Vec<_>>().join("\r\n ")
+}
+
+/// Parametr se jménem přílohy. Dlouhé jméno se dělí podle RFC 2231.
+fn filename(name: &str) -> String {
+    let mut pieces = vec![String::new()];
+    for c in name.chars() {
+        let mut written = String::new();
+        for b in c.encode_utf8(&mut [0; 4]).bytes() {
+            match b {
+                b'.' | b'-' | b'_' => written.push(b.into()),
+                b if b.is_ascii_alphanumeric() => written.push(b.into()),
+                b => written += &format!("%{b:02X}"),
+            }
+        }
+        if pieces.last().is_some_and(|p| p.len() + written.len() > 60) {
+            pieces.push(String::new());
+        }
+        if let Some(piece) = pieces.last_mut() {
+            *piece += &written;
+        }
+    }
+    if let [whole] = &pieces[..] {
+        return format!("filename*=UTF-8''{whole}");
+    }
+    let parts = pieces.iter().enumerate().map(|(i, piece)| {
+        let charset = if i == 0 { "UTF-8''" } else { "" };
+        format!("filename*{i}*={charset}{piece}")
+    });
+    parts.collect::<Vec<_>>().join(";\r\n ")
+}
+
+/// Hlavičky a tělo jedné části v base64.
+fn part(headers: &str, data: &[u8]) -> String {
+    let mut all = format!("{headers}Content-Transfer-Encoding: base64\r\n\r\n");
+    let body = base64(data);
+    let mut rest = body.as_str();
+    while !rest.is_empty() {
+        let (line, next) = rest.split_at(rest.len().min(76));
+        all += line;
+        all += "\r\n";
+        rest = next;
+    }
+    all
+}
+
+/// Celý koncept jako zpráva MIME.
+fn message(login: &Login, draft: &Draft) -> Result<Vec<u8>> {
+    ensure!(is_address(&draft.to), "Adresa příjemce není platná.");
+    ensure!(
+        draft
+            .file
+            .as_ref()
+            .is_none_or(|(_, data)| data.len() <= ATTACHMENT),
+        "Příloha je na mail moc velká, vejde se 18 MB."
+    );
+    let mut random = [0; 16];
+    getrandom::fill(&mut random).map_err(|e| anyhow!("systém nedal náhodná čísla: {e}"))?;
+    let random: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    // Jméno ze souboru s nastavením nesmí přidat vlastní řádek.
+    let from: String = login.jmeno.chars().filter(|c| !c.is_control()).collect();
+    let now = Now::from_stamp(clock::utc());
+    let day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][usize::from(now.weekday)];
+    let month = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ][usize::from(now.month) - 1];
+    let mut all = format!(
+        "From: {from}\r\nTo: {}\r\nSubject: {}\r\n\
+         Date: {day}, {} {month} {} {:02}:{:02}:{:02} +0000\r\n\
+         Message-ID: <{random}@luna.local>\r\nMIME-Version: 1.0\r\n",
+        draft.to,
+        encoded(&draft.subject),
+        now.day,
+        now.year,
+        now.hour,
+        now.minute,
+        now.second,
+    );
+    let lines = draft.text.replace("\r\n", "\n").replace('\n', "\r\n");
+    let text = part(
+        "Content-Type: text/plain; charset=utf-8\r\n",
+        lines.as_bytes(),
+    );
+    match &draft.file {
+        None => all += &text,
+        Some((name, data)) => {
+            // Pomlčka v base64 není, takže se hranice v obsahu neobjeví.
+            let edge = format!("luna-{random}");
+            let headers = format!(
+                "Content-Type: application/octet-stream\r\n\
+                 Content-Disposition: attachment;\r\n {}\r\n",
+                filename(name)
+            );
+            all += &format!(
+                "Content-Type: multipart/mixed; boundary=\"{edge}\"\r\n\r\n\
+                 --{edge}\r\n{text}--{edge}\r\n{}--{edge}--\r\n",
+                part(&headers, data)
+            );
+        }
+    }
+    Ok(all.into_bytes())
+}
+
+/// Uloží nový koncept. Vrátí otisk certifikátu, se kterým spojení proběhlo.
+pub async fn save_draft(login: &Login, draft: &Draft) -> Result<String> {
+    let message = message(login, draft)?;
+    let (mut session, print) = limited(connect(login)).await?;
+    let saved = tokio::time::timeout(SAVING, session.append(&message)).await;
+    saved.map_err(|_| anyhow!("Bridge neodpovídá"))??;
+    let _ = limited(session.ask(&Ask::Logout)).await;
+    Ok(print)
 }
 
 /// „od Petra“, „od pana Nováka“, „z Alzy“
@@ -700,19 +907,13 @@ mod tests {
     fn only_reading_can_be_asked_for() {
         let login = Login::new("jan@proton.me", "a\"b\\c", 0).unwrap();
         assert_eq!(login.port, PORT);
-        for ask in [
-            Ask::StartTls,
-            Ask::Login(&login),
-            Ask::Examine,
-            Ask::Unread,
-            Ask::Headers("1:5".into(), false),
-            Ask::Headers("7".into(), true),
-            Ask::Body(7),
-            Ask::Logout,
-        ] {
+        for ask in every_ask(&login) {
             let line = ask.line();
             let verb = line.trim_start_matches("UID ").split(' ').next().unwrap();
-            let known = ["STARTTLS", "LOGIN", "EXAMINE", "SEARCH", "FETCH", "LOGOUT"];
+            // Jediný zápis je nový koncept.
+            let known = [
+                "STARTTLS", "LOGIN", "EXAMINE", "SEARCH", "FETCH", "APPEND", "LOGOUT",
+            ];
             assert!(known.contains(&verb), "{line}");
             // BODY bez PEEK by zprávu označil za přečtenou.
             assert_eq!(
@@ -727,6 +928,186 @@ mod tests {
         );
         // Příkaz navíc nejde propašovat ani přes heslo.
         assert!(Login::new("jan", "x\r\na2 DELETE INBOX", 0).is_err());
+    }
+
+    fn every_ask(login: &Login) -> [Ask<'_>; 9] {
+        [
+            Ask::StartTls,
+            Ask::Login(login),
+            Ask::Examine,
+            Ask::Unread,
+            Ask::Headers("1:5".into(), false),
+            Ask::Headers("7".into(), true),
+            Ask::Body(7),
+            Ask::Append(12),
+            Ask::Logout,
+        ]
+    }
+
+    fn draft(file: Option<(&str, Vec<u8>)>) -> Draft {
+        Draft {
+            to: "ucetni@firma.cz".into(),
+            subject: "Faktura za elektřinu".into(),
+            text: "Dobrý den,\nposílám fakturu.".into(),
+            file: file.map(|(name, data)| (name.into(), data)),
+        }
+    }
+
+    fn assert_mail_lines(message: &[u8]) {
+        let text = std::str::from_utf8(message).unwrap();
+        for line in text.split_inclusive('\n') {
+            let line = line.strip_suffix("\r\n").expect("konec řádku je CRLF");
+            assert!(line.len() <= 998 && !line.contains('\r'), "{line}");
+        }
+    }
+
+    #[test]
+    fn draft_is_a_valid_message() {
+        let login = Login::new("jan@proton.me", "heslo", 0).unwrap();
+        let bytes: Vec<u8> = (0..=255).cycle().take(5000).collect();
+        let long = format!("{}.pdf", "Účetní závěrka ".repeat(16));
+        for name in ["Faktura č. 5.pdf", &long] {
+            let written = message(&login, &draft(Some((name, bytes.clone())))).unwrap();
+            assert_mail_lines(&written);
+            let read = MessageParser::default().parse(&written).unwrap();
+            let to = read.to().and_then(|a| a.first()).and_then(|m| m.address());
+            assert_eq!(to, Some("ucetni@firma.cz"));
+            let from = read
+                .from()
+                .and_then(|a| a.first())
+                .and_then(|m| m.address());
+            assert_eq!(from, Some("jan@proton.me"));
+            assert_eq!(read.subject(), Some("Faktura za elektřinu"));
+            assert!(read.date().is_some() && read.message_id().is_some());
+            let text = read.body_text(0).unwrap().replace("\r\n", "\n");
+            assert_eq!(text, "Dobrý den,\nposílám fakturu.");
+            let attached = read.attachments().next().unwrap();
+            assert_eq!(attached.attachment_name(), Some(name));
+            assert_eq!(*attached.decoded(), bytes[..]);
+        }
+        // Bez přílohy je to prostý text.
+        let written = message(&login, &draft(None)).unwrap();
+        assert_mail_lines(&written);
+        let read = MessageParser::default().parse(&written).unwrap();
+        assert_eq!(read.attachments().len(), 0);
+        let text = read.body_text(0).unwrap().replace("\r\n", "\n");
+        assert_eq!(text, "Dobrý den,\nposílám fakturu.");
+    }
+
+    #[test]
+    fn address_and_headers_cannot_smuggle_anything() {
+        assert!(is_address("ucetni@firma.cz"));
+        assert!(is_address("jan.novak+faktury@pod-firma.co.uk"));
+        for bad in [
+            "a@b.cz\r\nBcc: x@y.cz",
+            "a@b.cz, c@d.cz",
+            "bez zavinace",
+            "a@b.cz>",
+            "a@@b.cz",
+            "@b.cz",
+            "a@b",
+            "a@.cz",
+            "účetní@firma.cz",
+            "",
+        ] {
+            assert!(!is_address(bad), "{bad}");
+        }
+        let login = Login::new("jan@proton.me", "heslo", 0).unwrap();
+        let mut bad = draft(None);
+        bad.to = "a@b.cz\r\nBcc: x@y.cz".into();
+        assert!(message(&login, &bad).is_err());
+        let mut sly = draft(None);
+        sly.subject = format!("Ahoj\r\nBcc: x@y.cz {}", "dlouhý předmět ".repeat(20));
+        let written = message(&login, &sly).unwrap();
+        assert_mail_lines(&written);
+        for line in std::str::from_utf8(&written).unwrap().lines() {
+            assert!(!line.starts_with("Bcc") && line.len() <= 85, "{line}");
+        }
+        let read = MessageParser::default().parse(&written).unwrap();
+        assert!(read.bcc().is_none());
+        let subject = read.subject().unwrap();
+        assert!(
+            subject.starts_with("Ahoj Bcc: x@y.cz dlouhý předmět"),
+            "{subject}"
+        );
+        assert!(!subject.contains(['\r', '\n']));
+        let big = draft(Some(("a.bin", vec![0; (18 << 20) + 1])));
+        let e = message(&login, &big).unwrap_err().to_string();
+        assert_eq!(e, "Příloha je na mail moc velká, vejde se 18 MB.");
+        assert!(message(&login, &draft(Some(("a.bin", vec![0; 18 << 20])))).is_ok());
+    }
+
+    #[test]
+    fn spoken_address_is_recognised() {
+        let said = |text: &str| is_said("ucetni@firma.cz", &[text.to_string()]);
+        for text in [
+            "pošli to na Ucetni@firma.cz.",
+            "účetní zavináč firma tečka cz",
+            "Účetní Zavináč Firma Tečka CZ.",
+            "napiš na <ucetni@firma.cz>, prosím",
+        ] {
+            assert!(said(text), "{text}");
+        }
+        for text in [
+            "napiš účetní",
+            "pošli to na xucetni@firma.cz",
+            "ucetni@firma.cz.evil.com",
+            "na _ucetni@firma.cz",
+            "",
+        ] {
+            assert!(!said(text), "{text}");
+        }
+        let texts = ["ahoj".to_string(), "na ucetni@firma.cz".to_string()];
+        assert!(is_said("ucetni@firma.cz", &texts));
+        // „y“ a „i“ jsou v adrese dvě různé adresy.
+        assert!(!is_said("ucetny@firma.cz", &texts));
+    }
+
+    #[tokio::test]
+    async fn only_a_new_draft_can_be_written() {
+        let login = Login::new("jan@proton.me", "heslo", 0).unwrap();
+        for ask in every_ask(&login) {
+            let line = ask.line();
+            for verb in ["STORE", "EXPUNGE", "DELETE", "COPY", "MOVE"] {
+                assert!(!line.contains(verb), "{line}");
+            }
+        }
+        let (port, work) = bridge(2).await;
+        let mut login = Login::new("jan", "heslo", port).unwrap();
+        login.otisk = save_draft(&login, &draft(None)).await.unwrap();
+        assert_eq!(login.otisk.len(), 64);
+        let mut full = Login::new("plno", "heslo", port).unwrap();
+        full.otisk = login.otisk.clone();
+        let e = save_draft(&full, &draft(None)).await.unwrap_err();
+        assert_eq!(e.to_string(), "Bridge koncept nepřijal.");
+        let said = work.await.unwrap();
+        let writes: Vec<&String> = said.iter().filter(|a| a.starts_with("APPEND")).collect();
+        assert_eq!(writes.len(), 1, "{said:?}");
+        assert!(
+            writes[0].starts_with("APPEND \"Drafts\" (\\Draft \\Seen) {"),
+            "{writes:?}"
+        );
+        // Zpráva dorazila celá.
+        let message = said.iter().find(|a| a.starts_with("From: ")).unwrap();
+        assert!(writes[0].ends_with(&format!("{{{}}}", message.len())));
+        let read = MessageParser::default().parse(message.as_bytes()).unwrap();
+        assert_eq!(read.subject(), Some("Faktura za elektřinu"));
+    }
+
+    #[tokio::test]
+    #[ignore = "uloží koncept do skutečného Protonu"]
+    async fn bridge_takes_a_draft_with_attachment() {
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("chybí {name}"));
+        let port = var("LUNA_BRIDGE_PORT").parse().unwrap();
+        let (user, password) = (var("LUNA_BRIDGE_JMENO"), var("LUNA_BRIDGE_HESLO"));
+        let login = Login::new(&user, &password, port).unwrap();
+        let trial = Draft {
+            to: user.clone(),
+            subject: "Zkouška Luny".into(),
+            text: "Koncept od Luny s přílohou. Můžete ho smazat.".into(),
+            file: Some(("zkouška.txt".into(), "Příloha ze zkoušky.".into())),
+        };
+        save_draft(&login, &trial).await.unwrap();
     }
 
     #[test]
@@ -812,6 +1193,8 @@ mod tests {
         let work = tokio::spawn(async move {
             let mut said = Vec::new();
             for _ in 0..sessions {
+                // Účet „plno“ koncept odmítne.
+                let mut full = false;
                 let (stream, _) = listener.accept().await.unwrap();
                 let mut stream = BufReader::new(stream);
                 stream
@@ -838,7 +1221,25 @@ mod tests {
                         let size = data.len();
                         format!("* 3 FETCH (BODY[] {{{size}}}\r\n{data} UID 42)\r\n")
                     };
+                    full |= ask.starts_with("LOGIN \"plno\"");
                     let answer = match ask {
+                        a if a.starts_with("APPEND") && full => {
+                            let answer = format!("{tag} NO [TRYCREATE] no such mailbox\r\n");
+                            stream.get_mut().write_all(answer.as_bytes()).await.unwrap();
+                            continue;
+                        }
+                        a if a.starts_with("APPEND") => {
+                            let size = a.rsplit_once('{').unwrap().1.trim_end_matches('}');
+                            let mut data = vec![0; size.parse().unwrap()];
+                            stream.get_mut().write_all(b"+ Ready\r\n").await.unwrap();
+                            stream.get_mut().flush().await.unwrap();
+                            stream.read_exact(&mut data).await.unwrap();
+                            let mut end = String::new();
+                            stream.read_line(&mut end).await.unwrap();
+                            assert_eq!(end, "\r\n");
+                            said.push(String::from_utf8(data).unwrap());
+                            String::new()
+                        }
                         a if a.contains("SEARCH") => "* SEARCH 42 7\r\n".into(),
                         a if a.contains("HEADER") => fetched(head),
                         a if a.contains("FETCH") => fetched(LETTER),

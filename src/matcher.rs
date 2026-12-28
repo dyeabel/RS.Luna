@@ -59,27 +59,34 @@ pub enum Match {
     None,
 }
 
+/// Malé písmeno bez háčku a čárky.
+pub(crate) fn bare(c: char) -> char {
+    match c {
+        // Vícejazyčný model občas píše polsky (zasuń, wypnij, znowu).
+        'á' | 'ä' | 'ą' => 'a',
+        'č' | 'ć' => 'c',
+        'ď' => 'd',
+        'é' | 'ě' | 'ę' => 'e',
+        'í' => 'i',
+        'ý' => 'y',
+        'ľ' | 'ĺ' | 'ł' => 'l',
+        'ň' | 'ń' => 'n',
+        'ó' | 'ô' | 'ö' => 'o',
+        'ř' | 'ŕ' => 'r',
+        'š' | 'ś' => 's',
+        'ť' => 't',
+        'ú' | 'ů' | 'ü' => 'u',
+        'ž' | 'ź' | 'ż' => 'z',
+        _ => c,
+    }
+}
+
 /// Malá písmena bez diakritiky a interpunkce, `y` jako `i`, číslovky jako číslice.
 pub fn normalize(text: &str) -> Vec<String> {
     let cleaned: String = text
         .to_lowercase()
         .chars()
-        .map(|c| match c {
-            // Vícejazyčný model občas píše polsky (zasuń, wypnij, znowu).
-            'á' | 'ä' | 'ą' => 'a',
-            'č' | 'ć' => 'c',
-            'ď' => 'd',
-            'é' | 'ě' | 'ę' => 'e',
-            'í' => 'i',
-            'ý' => 'y',
-            'ľ' | 'ĺ' | 'ł' => 'l',
-            'ň' | 'ń' => 'n',
-            'ó' | 'ô' | 'ö' => 'o',
-            'ř' | 'ŕ' => 'r',
-            'š' | 'ś' => 's',
-            'ť' => 't',
-            'ú' | 'ů' | 'ü' => 'u',
-            'ž' | 'ź' | 'ż' => 'z',
+        .map(|c| match bare(c) {
             'а'..='я' | 'є' | 'і' | 'ї' | 'ґ' => from_cyrillic(c),
             c if c.is_alphanumeric() => c,
             _ => ' ',

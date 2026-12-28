@@ -25,8 +25,9 @@ impl Assistant {
         };
         let offered = self.errand.as_ref().is_some_and(|e| !e.is_started());
         let asked = self.waiting.is_some() || self.game_question.is_some() || offered;
-        let allows = asked && self.agrees(text) || !asked && self.tools.is_dialog_reply(text);
-        if !allows {
+        // Zavíraná aplikace dostane odpověď, kdykoli nečeká otázka na svolení, i vedle nabídky.
+        let dialog = self.waiting.is_none() && self.tools.is_dialog_reply(text);
+        if !dialog && !(asked && self.agrees(text)) {
             return false;
         }
         self.tools.db.record("uživatel", text);
@@ -39,7 +40,7 @@ impl Assistant {
                 "Tohle smíte povolit jen vy a hlas mi nesedí. \
                  Jestli jste to vy, podržte {key} a řekněte to znovu."
             ),
-            _ if asked => "Z krátkého slova vás po hlase nepoznám. \
+            _ if !dialog => "Z krátkého slova vás po hlase nepoznám. \
                            Řekněte prosím: Souhlasím, Luno, udělej to."
                 .to_string(),
             _ => "Z krátkého slova vás po hlase nepoznám. Řekněte to prosím celou větou.".into(),

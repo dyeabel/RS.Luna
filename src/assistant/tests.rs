@@ -6064,3 +6064,29 @@ async fn only_a_whole_refusal_drops_the_offer() {
         s.end().await;
     }
 }
+
+#[tokio::test]
+async fn offered_plan_does_not_open_the_dialog_to_strangers() {
+    let (mut a, _api, fake) = offering("ukol-cizi-dialog");
+    *fake.1.lock().unwrap() = chrome_page(&["Další"]);
+    fake.4.lock().unwrap().push(crate::dialog::Question::Save);
+    a.tools.run(&Action::CloseApp("Spotify".into())).unwrap();
+    let (line, mut events) = fake_phone("a");
+    a.phone = Some(line);
+    a.spoken = Some(Spoken {
+        ended: Instant::now(),
+        written: Duration::ZERO,
+        whose: Some(Whose::Other),
+    });
+    assert!(a.is_doubtful("neukládej"));
+    // Rada nesmí vést ke spuštění nabídnutého plánu.
+    a.spoken = Some(Spoken {
+        ended: Instant::now(),
+        written: Duration::ZERO,
+        whose: Some(Whose::Unsure),
+    });
+    while events.try_recv().is_ok() {}
+    assert!(a.is_doubtful("neukládej"));
+    let hint = told_text(&mut events).await;
+    assert!(hint.contains("celou větou"), "{hint}");
+}

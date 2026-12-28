@@ -2,35 +2,35 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use relay:execute to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Luna přestane plést úkoly, návyky, připomínky a rutiny, neztratí povel ani data kvůli špatně přečtené větě, řekne, co se děje na počítači, a všechny povely z pravidel zvládne česky i anglicky a na anglický povel i anglicky odpoví. Potom se naučí používat cizí místní programy přes MCP, udělat úkol na víc kroků s kontrolou po každém kroku, ukázat graf nebo diagram a doptat se formulářem.
+**Goal:** Luna přestane plést úkoly, návyky, připomínky a rutiny, neztratí povel ani data kvůli špatně přečtené větě, řekne, co se děje na počítači, a všechny povely z pravidel zvládne česky i anglicky a na anglický povel i anglicky odpoví. Potom se naučí používat cizí místní programy přes MCP, udělat úkol na víc kroků s kontrolou po každém kroku, ukázat graf nebo diagram a doptat se formulářem. Souhlas s cizím nástrojem, který sahá ven, platí jen pro stejné údaje. Aplikace na počítači i v telefonu má češtinu a angličtinu.
 
-**Architecture:** Rozpoznání věty jen čte, změny dělá provedení akce. Slovesa, druhy a výběr položek má jeden společný modul `wording.rs`, anglická věta se převede na český povel v `mixed.rs` a jde stejnými pravidly. Každá nová schopnost má vlastní modul s jádrem bez okna a bez sítě (`mcp.rs`, `plan.rs`, `chart.rs`, `diagram.rs`, `form.rs`), které rozhoduje pevnými pravidly: Claude a místní model jen navrhují obsah, o souhlasu, ověření a výpočtech rozhoduje program. Úkol na více kroků běží mimo běžný rozhovor s vlastní kopií `Brain`, aby šel pozastavit, zastavit a vrátit naráz. Věty programu mají obě řeči vedle sebe v makru `say!` (`reply.rs`), řeč rozhovoru nese úloha tokio a položky, které se ozvou samy, si ji pamatují.
+**Architecture:** Rozpoznání věty jen čte, změny dělá provedení akce. Slovesa, druhy a výběr položek má jeden společný modul `wording.rs`, anglická věta se převede na český povel v `mixed.rs` a jde stejnými pravidly. Každá nová schopnost má vlastní modul s jádrem bez okna a bez sítě (`mcp.rs`, `plan.rs`, `chart.rs`, `diagram.rs`, `form.rs`), které rozhoduje pevnými pravidly: Claude a místní model jen navrhují obsah, o souhlasu, ověření a výpočtech rozhoduje program. Úkol na více kroků běží mimo běžný rozhovor s vlastní kopií `Brain`, aby šel pozastavit, zastavit a vrátit naráz. Věty programu mají obě řeči vedle sebe v makru `say!` (`reply.rs`), řeč rozhovoru nese úloha tokio a položky, které se ozvou samy, si ji pamatují. Jazyk aplikace je zvláštní nastavení, kreslení okna běží v `reply::within` s ním. Telefon má texty v `res/values` a `res/values-cs`.
 
-**Tech Stack:** Rust 2024 (crate `luna` 0.2.0, po části 6, která běží poslední, 0.2.1), tokio, eframe/egui 0.38, tiny-skia 0.12, ab_glyph 0.2, calamine 0.40, rusqlite (SQLCipher), anthropic 0.5 (`MockHttpClient`), windows-sys 0.61, sysinfo. Žádná nová závislost.
+**Tech Stack:** Rust 2024 (crate `luna` 0.2.0, po části 6 0.2.1), tokio, eframe/egui 0.38, tiny-skia 0.12, ab_glyph 0.2, calamine 0.40, rusqlite (SQLCipher), anthropic 0.5 (`MockHttpClient`), windows-sys 0.61, sysinfo. Žádná nová závislost.
 
 **Spec:** `docs/relay/specs/2026-12-27-nastroje-kroky-grafy-design.md` (části 1 až 4), `docs/relay/specs/2026-12-27-oprava-pripominek-a-ukolu-design.md` (části 5 a 6). Podklady částí 5 a 6: `docs/relay/specs/2026-12-27-proverka-povelu.md` a `docs/relay/specs/2026-12-27-proverka-anglictiny.md`.
 
 **Run:** stop: gate · limit-5h: 90 · advisor: off
 
-**Pořadí běhu:** část 5, 1, 2, 3, 4, 6. Nejdřív úlohy 16 až 29, pak 1 až 15, nakonec angličtina 30 až 33, 35 až 45 a 34. Čísla úloh se nemění. Rozhodl uživatel 27. 12. 2026: „angličtinu nech nakonec, upřednostni funkčnosti“.
+**Pořadí běhu:** část 5, 1, 2, 3, 4, 7, 6, 8. Nejdřív úlohy 16 až 29, pak 1 až 15, pak 51, pak angličtina 30 až 33, 35 až 45 a 34, nakonec aplikace anglicky 52 až 58. Čísla úloh se nemění. Rozhodl uživatel 27. 12. 2026: „angličtinu nech nakonec, upřednostni funkčnosti“.
 
-**Proč víc než 12 úloh:** návrhy mají pět samostatně použitelných částí a každá sahá do jiné vrstvy (pravidla, jádro, Claude, rozhovor, okno), sloučené úlohy by nešlo zkontrolovat odděleně.
+**Proč víc než 12 úloh:** návrhy mají osm samostatně použitelných částí a každá sahá do jiné vrstvy (pravidla, jádro, Claude, rozhovor, okno), sloučené úlohy by nešlo zkontrolovat odděleně.
 
 ## Global Constraints
 
-- Pořadí běhu: část 5, 1, 2, 3, 4, 6. Úlohy 1 až 29 píšou věty jen česky a `reply.rs` ani `say!` nepoužívají, vzniknou až v části 6.
+- Pořadí běhu: část 5, 1, 2, 3, 4, 7, 6, 8. Úlohy 1 až 29 a 51 píšou věty jen česky a `reply.rs` ani `say!` nepoužívají, vzniknou až v části 6.
 - „Žádná nová závislost.“ Smí přibýt jen `features` u `windows` a `windows-sys`.
 - „Zkoušky nesahají na živý počítač, cizí server v nich hraje malý zkušební program.“ Zařízení zastupuje `fake_tools`, Clauda `MockHttpClient`, místní model `fake_model_with`. Test, který potřebuje živý počítač, je `#[ignore]` a pouští se jen s vědomím uživatele.
 - „Uživatelova Luna se nezastavuje, sestavuje se do `E:/Jarvis/target`.“ Ukončovat jen programy, které agent sám spustil.
-- „Vydání telefonu, sloučení do `main` a vydání na GitHubu jen na výslovný pokyn.“ Instalátor sestavuje řídicí relace, úlohy ho nesestavují.
+- „Vydání telefonu, sloučení do `main` a vydání na GitHubu jen na výslovný pokyn.“ Instalátor sestavuje řídicí relace, úlohy ho nesestavují. Po části 6 se Luna u uživatele nevyměňuje, až po části 8.
 - Komentáře česky, názvy v kódu anglicky, uložená pole česky jako v `Account` a `Login`. Do logu jen `crate::problem!` a `crate::note!`.
 - Luna o sobě mluví v ženském rodě a uživateli vyká, uživatel je muž. Věty v uvozovkách se přebírají doslova.
 - Klíče, hesla, obsah tabulek, dokumentů a odpovědí nástrojů nejdou do `nastaveni.toml`, logu ani záznamu. Přihlašovací údaje uživatele agent nečte a `data/nastaveni.toml` nemění.
 - V anonymním režimu se nic neukládá a cizí nástroje jsou vypnuté.
 - `local::find` nic nemění. Co mění data, je `Action` a provádí ji `Tools::run`.
-- Od úlohy 35 má každá věta, kterou Luna řekne nebo ukáže v rozhovoru, obě řeči: `say!(česky, anglicky)` nebo konstanta `Text`. Platí i pro věty a soubory z úloh 1 až 29: do `LEFT` je dá úloha 35 a co z nich úlohy 37 až 44 nepřevedou, převede úloha 45, anglické znění podle smyslu. Hlídá to `every_reply_has_english`. Kde vzniká odpověď, používá se `reply::spawn` a `reply::spawn_blocking` místo holých, každá jiná úloha nebo vlákno nese značku `// bez odpovědi: <důvod>`. Hlídá to `replies_keep_their_language_across_tasks` v celém `src`. Česky zůstává okno, nastavení, log a texty pro Clauda a místní model.
+- Od úlohy 35 má každá věta, kterou Luna řekne nebo ukáže v rozhovoru, obě řeči: `say!(česky, anglicky)` nebo konstanta `Text`. Platí i pro věty a soubory z úloh 1 až 29: do `LEFT` je dá úloha 35 a co z nich úlohy 37 až 44 nepřevedou, převede úloha 45, anglické znění podle smyslu. Hlídá to `every_reply_has_english`. Kde vzniká odpověď, používá se `reply::spawn` a `reply::spawn_blocking` místo holých, každá jiná úloha nebo vlákno nese značku `// bez odpovědi: <důvod>`. Hlídá to `replies_keep_their_language_across_tasks` v celém `src`. Česky zůstává log, návody a texty pro Clauda a místní model. Okno, nastavení, ukazatel, nabídka u hodin, upozornění Windows a průvodce dostanou angličtinu v části 8 podle nastavení „Jazyk aplikace“, do té doby zůstávají česky.
 - Soubory s CRLF zůstanou CRLF: `README.md`, `src/gui.rs`, `src/gui/wizard.rs`, `src/setup/download.rs`, `src/setup/place.rs`, `src/speech.rs`, `docs/instalace.md`.
-- Dosavadní testy projdou beze změny očekávání, kromě `mail.rs:only_reading_can_be_asked_for` (úloha 4) a `local.rs:misheard_name_can_be_forgotten` (úloha 16). Spadne-li jiný, opravuje se pravidlo, ne očekávání.
+- Dosavadní testy projdou beze změny očekávání, kromě `mail.rs:only_reading_can_be_asked_for` (úloha 4), `local.rs:misheard_name_can_be_forgotten` (úloha 16), `PozadiTest.popisPraniRekneCoSeStane` (úloha 57) a `PrilohyTest.souborSePopise` (úloha 58). V úloze 51 se mění jen volání `judge`, ne očekávání. Spadne-li jiný, opravuje se pravidlo, ne očekávání.
 - Po každé úloze: `cargo clippy --all-targets --target-dir E:/Jarvis/target` bez varování, `cargo fmt --check` bez výstupu, commit s českou zprávou bez zmínky o AI a řádek do „Deníku“ na konci `.local/PROGRESS.md` (soubor je mimo git).
 - Měření na konci části: sady bez čísla v `mereni/README.md` (`povely-kalendar.tsv`, `povely-provoz.tsv`, nová `povely-druhy.tsv`) změřit jednou na výchozím commitu `dd83780` a porovnávat s tím. Výchozí čísla změří úloha 26 ze samostatného stromu gitu.
 - Když `sh .local/klid.sh` skončí chybou, třeba protože běží uživatelova Luna, žádný program se neukončuje. Měření se vynechá, chybějící číslo se zapíše do „Deníku“ v `.local/PROGRESS.md` a řekne se v závěrečné zprávě.
@@ -52,6 +52,11 @@
 11. „Yes“ zazní mimo otázku, z cizího hlasu nebo u otázky, kde nestačí „ano“ → nic se neprovede (úloha 30, `english_yes_outside_a_question_runs_nothing`, `firm_question_needs_i_agree`, `english_consent_needs_the_voice_of_the_user`).
 12. Anglický povel s českým jménem („delete the reminder koš“, „delete the reminders koš and léky“) → odpověď je anglicky a celou ji přečte anglický hlas. České sloveso nebo druh („delete připomínku koš“) znamená odpověď česky (úloha 35, `language_follows_the_sentence`, a úloha 36, `english_sentence_with_a_czech_name_stays_english`).
 13. Opakovaná připomínka se odloží a Luna se restartuje → ozve se jednou v novém čase, v původním ne a řada běží dál (úloha 23, `postponed_once_survives_a_restart`).
+14. Cizí čtecí nástroj, který sahá na internet, dostane po „už se neptej“ jiné údaje → Luna se zeptá znovu (úloha 51, `lasting_consent_ends_with_other_input`).
+15. Aktualizace na počítači s anglickými Windows → okno zůstane česky (úloha 52, `application_language_is_chosen_once`).
+16. České okno a anglická otázka, nebo naopak → otázka má řeč věty, tlačítka jazyk aplikace, souhlas funguje oběma (úloha 54, `frame_and_content_keep_their_own_language`).
+17. Anglicky založená připomínka přijde do telefonu → ohlásí se jednou, jde vypnout i zrušit jako česká (úloha 57, `phone_knows_reminders_in_both_languages`, `PozadiTest` a `PozvankaTest`).
+18. Přepnutí jazyka v telefonu s rozepsanou větou a přílohou → nic se neztratí (mechanismus v úloze 57, zkouší část `anglicky` v úloze 58).
 
 ## Dependencies
 
@@ -100,12 +105,21 @@
 - Task 43 ← Task 29 (`assistant/screens.rs`), Task 33 (diktování anglicky), Task 37 (pravidla překladu), Task 42
 - Task 44 ← Task 33, Task 37 (pravidla překladu), Task 41, Task 43
 - Task 45 ← Task 32, Task 33, Task 37 (pravidla překladu), Task 39 (uses `english_answers`), Task 40 až 44
+- Task 51 ← Task 1, Task 2, Task 3 (mění `judge` a karty nástrojů), Task 15 (zmínka o formulářích)
+- Task 30 ← Task 51 (pořadí běhu)
+- Task 52 ← Task 34, Task 35 (uses `reply`), Task 45 (`LEFT` je prázdný)
+- Task 53 ← Task 52 (uses `Settings.jazyk`, `WINDOW`)
+- Task 54 ← Task 53 (uses `texts_in`)
+- Task 55 ← Task 52 (uses `settings::language`), Task 54 (pořadí, stejný `src/reply.rs`)
+- Task 56 ← Task 36 (řeč vlastních hlášení), Task 54, Task 55
+- Task 57 ← Task 36, Task 37 (anglické věty připomínek), Task 56
+- Task 58 ← Task 57, Task 54 (uses `offered_sentences_work_in_english`)
 
 ## Coverage
 
 1. A1 přidání názvem a příkazem nebo vložením `mcpServers`, zkušební spuštění → Task 1, Task 3
 2. A2 přepínač u nástroje, nové vypnuté, nejvýš 30 zapnutých → Task 1, Task 3
-3. A3 souhlas podle druhu, rizikový název má přednost, „už se neptej“ do konce rozhovoru → Task 2
+3. A3 souhlas podle druhu, rizikový název má přednost, „už se neptej“ do konce rozhovoru → Task 2, u nástroje, který sahá ven, jen pro stejné údaje → Task 51
 4. A4 odpověď je cizí text, popis nástroje pravidla neobejde → Task 2
 5. A5 „Odpověď nástroje dostane Claude“, v anonymním režimu vypnuté → Task 2, Task 3
 6. A6 start při prvním použití, konec po 10 minutách, 60 sekund, 20 000 znaků → Task 1, Task 2
@@ -157,12 +171,12 @@
 52. Assumption 5 (obrázek, i v telefonu) → Task 11, Task 12
 53. Assumption 6 (formulář od dvou údajů, 10 minut) → Task 13, Task 14
 54. Assumption 7 (Claude vidí názvy, obsah jen místní model) → Task 5, Task 7
-55. Assumption 8 („už se neptej“ do konce rozhovoru) → Task 2
+55. Assumption 8 („už se neptej“ do konce rozhovoru) → Task 2, u nástroje, který sahá ven, jen pro stejné údaje → Task 51
 56. Assumption 9 (jedno okno bez plánu) → Task 7
 57. Assumption 10 (pozastavení nejdéle 30 minut) → Task 6, Task 8
 58. Assumption 11 (z uložené podoby souboru) → Task 11
 59. Assumption 12 (graf do schránky je nový kód) → Task 11
-60. Povinnost repozitáře: návody a README popisují nové chování → Task 3, Task 4, Task 9, Task 12, Task 15, Task 26, Task 28, Task 29, Task 30, Task 34, Task 24
+60. Povinnost repozitáře: návody a README popisují nové chování → Task 3, Task 4, Task 9, Task 12, Task 15, Task 26, Task 28, Task 29, Task 30, Task 34, Task 24, Task 51, Task 58
 61. Povinnost repozitáře: sady v `mereni/` nevyjdou hůř → Task 3, Task 9, Task 12, Task 15, Task 34
 62. Povinnost uživatele: zápis do `.local/PROGRESS.md` po každém kroku → všechny úlohy (Global Constraints)
 63. Příklad úspěchu „Najdi poslední fakturu od elektrárny, přejmenuj ji podle data a připrav mail účetní.“ → Task 7 (jde ke Claudovi, příloha po přejmenování), Task 8 (tři kroky a „ano“)
@@ -231,6 +245,14 @@
 126. Oprava G16 tři špatné věty → Task 31 („cancel the meeting with Petr“), Task 32 (záložka, „click on“)
 127. Oprava G17 mimo `mixed.rs` → Task 33
 128. Oprava G18 dialogy a výběr z nabídky → Task 30
+129. Souhlas s cizím čtecím nástrojem pro jakékoli údaje jen s `openWorldHint: false`, změna značky se pozná, staré nástroje bezpečně → Task 51
+130. Zmínka o formulářích v anglickém README a jeho anglický úvodní obrázek → Task 51, obrázky z anglické aplikace → Task 58
+131. Jazyk aplikace: stávající česky, nová podle Windows, změna v průvodci i v nastavení hned → Task 52, Task 53, Task 55
+132. Okno a všechny záložky → Task 53, Task 54; ukazatel, nabídka, upozornění Windows → Task 52; průvodce a odinstalace → Task 55
+133. Jazyk okna nezávislý na řeči odpovědí → pravidla na začátku části 8, Task 52, Task 54
+134. Telefon podle svého jazyka, přepínač v nastavení → Task 57, Task 58
+135. Kontrola nepřeložených textů, údajů a délky → Task 52 až 56 (počítač), Task 57, Task 58 (telefon)
+136. Log a návody česky, krátká poznámka o nastavení → Task 56, Task 58
 
 ## KNOWN-ISSUES
 
@@ -267,13 +289,21 @@
 - Schopnosti z částí 1 až 4 (cizí nástroje, plán, grafy, formuláře) mají pevná pravidla jen česky. Anglickou větu o nich dostane model nebo Claude. Zadání mluví o povelech, které Luna umí teď.
 - Sada z prověrky zkouší jen pevná pravidla. Místní model, Claude a přepis řeči se měří zvlášť.
 - Úloha delší než 40 neprázdných řádků: všechny kromě 3, 9, 10, 15, 19, 25, 26, 34 a 37 až 41. Nesou přesné věty, meze, podpisy a mapu kódu, které implementátor jinak nezjistí. Úlohy 17 až 24 sahají do stejných souborů, rozdělené jsou proto, aby šlo jednu vrátit bez ostatních. Úlohy 37 až 45 dělí stovky vět podle souborů, aby šly zkontrolovat po částech.
-- Plán je delší než dvojnásobek návrhů. Pět částí má vlastní pravidla souhlasu a každá úloha musí být srozumitelná sama.
+- Plán je delší než dvojnásobek návrhů. Osm částí má vlastní pravidla souhlasu a každá úloha musí být srozumitelná sama.
 - Předpoklad, který návrh neřeší: verze 0.2.1. V zadání není, vychází z opravné části (úloha 34).
 - Anglické hlášení se neověřilo poslechem. Když neuronový hlas neběží a Windows nemají anglický hlas, přečte anglickou větu český.
-- Co Luna řekne sama od sebe bez předchozího povelu (baterie, disk, dlouhé sezení, ranní přehled, události z kalendáře, konec soustředění), zůstává česky. Tlačítka, okno a popisky na ukazateli také.
-- Prověrka po anglickém povelu přečte důvod chyby kalendáře z Protonu česky, protože ho bere ze stavu, který ukazuje okno (úlohy 44 a 45).
+- Co Luna řekne sama od sebe bez předchozího povelu (baterie, disk, dlouhé sezení, ranní přehled, události z kalendáře, konec soustředění), zůstává česky do části 8, pak má jazyk aplikace (úloha 56). Tlačítka, okno a popisky na ukazateli také.
+- Prověrka po anglickém povelu přečte důvod chyby kalendáře z Protonu česky, protože ho bere ze stavu, který ukazuje okno (úlohy 44 a 45). Po úlohách 53 a 56 je ten důvod v jazyce aplikace, ne vždy česky.
 - Další odložení téže opakované položky posune už odložený výskyt, druhý vedle něj nevznikne (úloha 23).
 - Z dokumentu se čte nejvýš 5 úseků po 8000 znacích, u delšího Luna řekne, že ho nepřečetla celý (úloha 5).
+- Že nástroj nesahá ven, tvrdí jeho program. Lživou značku Luna nepozná (úloha 51).
+- Po víc souhlasech s různými údaji téhož nástroje je v nastavení víc stejných řádků povolení. Údaje v nich schválně nejsou (úloha 51).
+- Kdo má telefon v angličtině, uvidí po aktualizaci aplikaci anglicky, dokud ji nepřepne. Vychází z pravidla „telefon podle svého jazyka“.
+- Dlaždici, widget a systémové výběry souborů a data popisuje Android jazykem telefonu, ne volbou v aplikaci.
+- Popis v `nastaveni.toml`, log a důvody chyb z knihoven se nepřekládají. Důvod uvnitř věty proto může být v jiném jazyce než věta.
+- Zástupce v nabídce Start má jazyk zvolený při instalaci.
+- Anglické texty nezkontroloval rodilý mluvčí.
+- Úlohy 51 až 58 mají přes 40 řádků kvůli seznamu souborů, mapě a přesným větám.
 
 ---
 
@@ -2059,7 +2089,7 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 
 ## Part 6: Angličtina
 
-Tahle část běží poslední, po části 4. Zkušební data jsou stejná jako v části 5. Čísla řádků v mapách posunuly předchozí části, hledat podle jména.
+Tahle část běží po části 7. Zkušební data jsou stejná jako v části 5. Čísla řádků v mapách posunuly předchozí části, hledat podle jména.
 
 ### Task 30: Anglické pojistky a svolení
 
@@ -2338,9 +2368,9 @@ Tahle část běží poslední, po části 4. Zkušební data jsou stejná jako 
 **Interfaces:**
 - Consumes: `english::{is_english, is_czech}`, `wording::{is, kind_of}` (česká slovesa a druhy), `mixed::english_verbs()`, `mixed::templates::find(text) -> Option<String>`
 - Produces (v `crate::reply`):
-  - `enum Lang { Cs, En }` (výchozí `Cs`, serde); `current() -> Lang` (mimo rozhovor `Cs`), `set(lang: Lang)`, `within<R>(lang: Lang, work: impl FnOnce() -> R) -> R`, `async scope<F: Future>(lang: Lang, work: F) -> F::Output`, `spawn(future) -> JoinHandle`, `spawn_blocking(work) -> JoinHandle` (obě nesou současnou řeč)
+  - `enum Lang { Cs, En }` (výchozí `Cs`, serde, `#[serde(rename_all = "lowercase")]`); `current() -> Lang` (mimo rozhovor `Cs`), `set(lang: Lang)`, `within<R>(lang: Lang, work: impl FnOnce() -> R) -> R`, `async scope<F: Future>(lang: Lang, work: F) -> F::Output`, `spawn(future) -> JoinHandle`, `spawn_blocking(work) -> JoinHandle` (obě nesou současnou řeč)
   - `language(text: &str) -> Lang`
-  - makro `say!("česky {x}", "English {x}") -> String`; `struct Text(pub &'static str, pub &'static str)`, `Text::now(&self) -> &'static str`; `count(n: usize, one: &str, many: &str) -> String`
+  - makro `say!("česky {x}", "English {x}") -> String`; `struct Text(pub &'static str, pub &'static str)` (`Clone, Copy, PartialEq`), `Text::now(&self) -> &'static str`; `count(n: usize, one: &str, many: &str) -> String`
   - `spoken::in_english_words(text: &str) -> String`
   - testovací seznamy `LEFT` (soubory, které ještě čekají na převod) a `CZECH_ONLY` (soubor a důvod); značka `// jen česky: <důvod>`
 
@@ -2822,7 +2852,7 @@ Tahle část běží poslední, po části 4. Zkušební data jsou stejná jako 
 
 - [ ] **Step 1: Write the failing test** soubory z Files, které jsou v `LEFT`, z něj odebrat, `every_reply_has_english` vypíše jejich věty. K tomu `src/assistant/tests.rs` `errors_are_english_too`: vyčerpaný limit, chybějící místní model, nepřipojená pošta a nenalezený soubor po anglickém povelu anglicky.
 - [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib errors_are_english_too` → chyba je česky; `every_reply_has_english` vypíše věty těchto souborů.
-- [ ] **Step 3: Implement** podle pravidel překladu v úloze 37 (Step 3). Stav v `proton.rs` zůstává česky (`// jen česky: okno`), důvody ve `Verdict::Claude`, `brain::TAKEN`, zadání modelů a popisy nástrojů také.
+- [ ] **Step 3: Implement** podle pravidel překladu v úloze 37 (Step 3). Stav v `proton.rs` zůstává česky (`// jen česky: okno, převede úloha 53`), důvody ve `Verdict::Claude`, `brain::TAKEN`, zadání modelů a popisy nástrojů také.
 - [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde.
 - [ ] **Step 5: Commit** „Pošta, telefon, dokumenty a chyby Clauda i anglicky“
 
@@ -2921,10 +2951,10 @@ Tahle část běží poslední, po části 4. Zkušební data jsou stejná jako 
 - `docs/telefon.md:117-204` – přechod, obrázky, soubory, otevírání, budík
 - `docs/relay/specs/2026-12-27-proverka-anglictiny.md:5-276` – všechny dvojice, zdroj anglických vět do návodu
 - `mereni/README.md:114-126` – kapitola „Celé věty anglicky“ a jak se obě anglické sady měří
-- `README.md:11-28` – tabulka schopností (CRLF)
+- `README.md:26-60` – anglicky; poznámka `> [!NOTE]` nahoře a tabulka „What Luna can do“ (CRLF); věta o svolení je na 139-140
 - `Cargo.toml:3` – `version = "0.2.0"`
 **Reach:** tři návody, dva soubory s verzí; `manual_promises_only_what_works` čte stejnou tabulku i s novým sloupcem
-**Not doing:** sestavení instalátoru a vydání (dělá řídicí relace), anglický překlad návodu, měření se skutečným hlasem
+**Not doing:** sestavení instalátoru a vydání (dělá řídicí relace), anglický překlad návodu, měření se skutečným hlasem, překlad README a návrat jeho české podoby, řeč okna (část 8)
 
 **Steps:**
 - příklad v návodu → anglická podoba vedle → zkouška, že obě dělají totéž
@@ -2934,7 +2964,582 @@ Tahle část běží poslední, po části 4. Zkušební data jsou stejná jako 
   - `manual_has_both_languages`: každý povel v uvozovkách v `docs/pouzivani.md`, `docs/obrazovka-a-terminal.md` a `docs/telefon.md`, tedy všechny příklady v tabulkách včetně tabulky zkratek, v odrážkách i v kapitolách, má řádek v `mereni/dvojice.tsv` a jeho anglická podoba stojí v návodu u něj (sloupec „Anglicky“ nebo závorka). Výjimkou jsou `ANSWERS`. Povel z `FOR_MODEL` anglickou podobu mít musí, ale výsledek se nezkouší. Vypíše všechny chybějící najednou.
   - `every_audited_pair_is_kept`: `mereni/dvojice.tsv` obsahuje aspoň všech 266 řádků prověrky (řádky 7-272; odpovědi na 273-276 zkouší úloha 30); řádek `model` jen tam, kde pravidla neumí ani českou větu.
 - [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib manual_has_both_languages` → sloupec chybí.
-- [ ] **Step 3: Update docs** sloupec „Anglicky“ a závorky; v kapitole „Celá věta anglicky“ místo věty o krátkých hlášeních (`docs/pouzivani.md:167`): „Po anglickém povelu jsou anglicky i otázky a hlášení, nahlas i v rozhovoru. Česká věta je zase česky. Připomínka se ozve řečí, kterou jste ji založili. Okno a nastavení zůstávají česky.“ `README.md`: v tabulce schopností zmínka „česky i anglicky“ a řádek o dění na počítači.
+- [ ] **Step 3: Update docs** sloupec „Anglicky“ a závorky; v kapitole „Celá věta anglicky“ místo věty o krátkých hlášeních (`docs/pouzivani.md:167`): „Po anglickém povelu jsou anglicky i otázky a hlášení, nahlas i v rozhovoru. Česká věta je zase česky. Připomínka se ozve řečí, kterou jste ji založili.“ `README.md` je anglicky. Nepřekládat, nevracet českou podobu, měnit jen tohle, CRLF zůstane:
+  - (a) v poznámce nahoře místo celého textu od `Luna's window, voice and documentation are in Czech.` po `such as “souhlasím” (I agree).`: `Luna's window and documentation are in Czech. Her replies follow your sentence: an English command gets English questions and answers, a Czech one gets Czech. Permission works in both, for example “souhlasím” or “I agree”.` Odkaz pod ní zůstane.
+  - (b) ve větě `Shutting down, paying or deleting in a window needs the full word “souhlasím”.` přidat za “souhlasím” `or “I agree”`.
+  - (c) jeden řádek tabulky: `| **What's going on** | describe what is on your screens and what the computer is doing | „co se děje na počítači?“<br><sub>what is happening on my computer?</sub> |`
 - [ ] **Step 4: Bump the version** `Cargo.toml` a balíček `luna` v `Cargo.lock` na `0.2.1`, jiné balíčky beze změny.
 - [ ] **Step 5: Run the tests and measure** `cargo test --target-dir E:/Jarvis/target` → projde. Pak `cargo build --target-dir E:/Jarvis/target`, do vlastní dočasné složky zkopírovat jen `data/nastaveni.toml`, `sh .local/klid.sh` (při chybě platí Global Constraints), `python mereni/cela-cesta.py E:/Jarvis/target/debug/luna.exe <slozka>` se všemi `mereni/povely*.tsv` kromě `povely-prosinec.tsv`; pro ni `LUNA_DATA` na tu složku, `LUNA_VETY` na `mereni/povely-prosinec.tsv` a `cargo test --target-dir E:/Jarvis/target --lib speech_is_understood -- --ignored --nocapture` → 28 z 28. `anglicky-ladeni.tsv` a `anglicky-kontrola.tsv` stejným postupem jako v `mereni/README.md:114-126`. Nic nižšího než dosud, `povely-druhy.tsv` vyšší než na `dd83780`. Čísla a věta, že skutečný anglický hlas se neměřil, do `mereni/README.md`.
 - [ ] **Step 6: Commit** „Povely česky i anglicky v návodu a verze 0.2.1“
+
+## Part 7: Dozor nad cizími nástroji, které sahají ven
+
+### Task 51: „Už se neptej“ jen pro stejné údaje, když nástroj neřekne, že zůstává v počítači
+
+**Files:**
+- Modify: `src/mcp.rs`
+- Modify: `src/consent.rs`
+- Modify: `src/brain.rs`
+- Modify: `src/gui/toolbox.rs`
+- Modify: `docs/bezpecnost.md`
+- Modify: `docs/pouzivani.md`
+- Modify: `README.md`
+- Modify: `assets/uvod.png`
+- Test: `src/mcp.rs`
+- Test: `src/brain.rs`
+
+**Interfaces:**
+- Consumes: `mcp::{Tool, Offer, judge}`, `consent::Scope`, `Server::hide_in(&Value) -> Value`, `Tools::pass(Rule, Scope) -> (Rule, Scope)`
+- Produces:
+  - `Tool.mistni: Option<bool>` se `#[serde(default)]`: `Some(true)` = program výslovně řekl `openWorldHint: false`, `Some(false)` = neřekl, `None` = nástroj uložený před touhle změnou
+  - `mcp::judge(offer: &Offer, input: &Value, shown: &Value, mixed: bool) -> (Rule, Scope)`: `input` jsou skutečné údaje pro rozsah souhlasu, `shown` údaje bez klíčů pro otázku
+  - `Scope::foreign_with(server: &str, tool: &str, input: &Value) -> Scope`: jen pro stejné údaje
+
+**Risk:** data
+**Layer:** souhlas
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/consent.rs:Scope::foreign`, `src/mcp.rs:Tool::same`
+**Map:**
+- `src/mcp.rs:281-339` – `Tool`, `Tool::read` (čte `annotations`), `Tool::same` (porovnává popis, schéma, `cte`, `nici`)
+- `src/mcp.rs:514-544` – `judge`; rozsah se rozhoduje v posledním `match`
+- `src/mcp.rs:945-970` – `listed` (porovná nový seznam s uloženým), `usable` (věta „se od minula změnil“)
+- `src/mcp.rs:1104-1149` – zkušební program, seznam nástrojů podle režimu; `ready` 1279, `switched_on_as` 1305, `listed_tool` 1313, `consent_depends_on_the_tool` 1323, `changed_tool_is_switched_off` 1687
+- `src/consent.rs:143-217` – `Grant` (`key` soukromý, `what` se říká nahlas a ukazuje v nastavení), `Scope`, `Scope::foreign`; `covering` 453 hledá podle `key`, `allow` 467
+- `src/brain.rs:1746-1824` – `run_foreign`: `masked`, volání `judge` a `pass`; `foreign_text_cannot_approve_anything` 2871
+- `src/gui/toolbox.rs:340-440` – `Tool { .. }` ve zkouškách, přibude pole
+- `docs/bezpecnost.md:47` – řádek tabulky; odstavec „Cizí nástroje“ je na 125-129
+- `docs/pouzivani.md:735-748` – kdy se Luna zeptá
+- `README.md:41` – řádek „**Planning**“ (CRLF)
+**Reach:** každé volání `mcp::judge` (i ve zkouškách), každé `Tool { .. }`, dva návody, README, úvodní obrázek `assets/uvod.png` (jen výměna souboru)
+**Not doing:** vlastní přepínač v okně, trvalý souhlas, omezení sítě cizího programu, překlad README nebo návrat jeho české podoby
+
+**Steps:**
+- `tools/list` → značka `openWorldHint` → rozsah „tenhle nástroj“, nebo „tenhle nástroj se stejnými údaji“
+- uložený nástroj bez značky → ptá se jako nástroj, který ven sahá → při dalším spuštění programu se značka doplní
+
+- [ ] **Step 1: Write the failing test**
+  - Zkušební program dostane režim `mistni`: jako `ok`, jen `ozvena` má `{"readOnlyHint": true, "openWorldHint": false}`. Režim `ok` zůstane bez značky.
+  - `src/mcp.rs` `consent_covers_only_the_same_input`: čtecí nástroj bez značky i s `openWorldHint: true` má `can_last()`, rozsah pro `{"a": 1}` se nerovná rozsahu pro `{"a": 2}`; s `openWorldHint: false` se rovnají. Značka jiná než `false` (`null`, `"false"`, `0`) se bere jako chybějící. Dva vstupy lišící se jen skrytým klíčem mají stejnou otázku, ale různý rozsah.
+  - `src/mcp.rs` `changed_world_mark_switches_the_tool_off`: nástroj uložený jako `Some(false)`, který teď hlásí `openWorldHint: false`, i opačně, skončí větou „Nástroj ozvena se od minula změnil, zapněte ho prosím znovu v nastavení.“, je vypnutý a má `zmeneny`.
+  - `src/mcp.rs` `tool_saved_before_the_mark_still_works`: uložený JSON bez `mistni` se načte jako `None`, zapnutý nástroj se zavolá, nevypne se a po spuštění programu má `Some(..)`.
+  - `src/brain.rs` `lasting_consent_ends_with_other_input`: režim `ok`: po „souhlasím a už se neptej“ se stejný vstup neptá, jiný ano, a souhlas s druhým nezruší první; režim `mistni` (přes `switched_on_as`): jiný vstup se neptá.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib consent_covers_only_the_same_input` → oba rozsahy jsou stejné.
+- [ ] **Step 3: Implement**
+  - `read`: `mistni: Some(marks["openWorldHint"] == false)`. `same`: značky se porovnají, jen když jsou obě `Some`.
+  - `judge`: rozsah má dál jen nástroj, který čte, není rizikový a není `mixed`. `Some(true)` → `Scope::foreign`, jinak `Scope::foreign_with`. Značka nic jiného nemění, rizikový název má přednost.
+  - `foreign_with`: klíč `mcp:{server}:{tool}:{údaje jako JSON}`, popis „používat nástroj {tool} z programu {server} se stejnými údaji“. Údaje nesmí do popisu, logu ani záznamu, klíč žije jen v paměti jako dnes.
+  - `run_foreign` předá `&input` i `&masked`.
+- [ ] **Step 4: Update docs**
+  - `docs/bezpecnost.md:47`: „souhlasím a už se neptej“ platí do konce rozhovoru pro tentýž nástroj se stejnými údaji; s jakýmikoli údaji jen u nástroje, o kterém jeho program říká, že nesahá mimo počítač. K „ověřit to Luna neumí“ v odstavci „Cizí nástroje“ přidat i tuhle značku a větu, proč se ptá: údaje pro nástroj, který sahá ven, by mohly odnést, co se Claude v rozhovoru dozvěděl.
+  - `docs/pouzivani.md`, kapitola „Cizí nástroje“: jedna odrážka „Když jste řekl „a už se neptej“ a Luna se zeptá znovu, chce Claude nástroj použít s jinými údaji.“
+  - `README.md`, řádek `| **Planning**`: prostřední sloupec `reminders, tasks, habits, projects and time tracking` dostane na konec `; a short [form](docs/pouzivani.md#formulář) asks for missing details`. CRLF zůstane.
+  - `assets/uvod.png`: přepsat hotovým anglickým obrázkem `.local/uvod-en.png` beze změny (`cp .local/uvod-en.png assets/uvod.png`), popis obrázku v README už anglicky je.
+- [ ] **Step 5: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde; `foreign_text_cannot_approve_anything` beze změny, protože volá se stejnými údaji.
+- [ ] **Step 6: Commit** „Trvalý souhlas s cizím nástrojem jen pro stejné údaje“
+
+## Part 8: Aplikace v angličtině
+
+Tahle část běží po části 6. Úlohy 52 až 56 jsou počítač, 57 a 58 telefon. Nejdřív doběhne `cargo`, teprve potom gradle, a po něm emulátor.
+
+**Čím se řídí řeč textu (platí pro celou část):**
+
+1. **Obsah rozhovoru** má řeč věty, na kterou Luna odpovídá, tak jak ji zavedla část 6: text otázky, název formuláře a jeho polí, kroky plánu, chyba nahlas, druhý řádek ukazatele, „Pracuji“ (`Event::Working`). Do okna i telefonu přijde hotový a okno ho nepřekládá.
+2. **Rám kolem něj** má jazyk aplikace: tlačítka, nadpisy karet, stavy kroků, „(povinné)“, nápovědy v polích, štítek a zdroj na ukazateli, nabídka u hodin, nastavení, průvodce.
+3. **Co vznikne kliknutím v okně** má jazyk aplikace, i chyba té akce a řeč připomínky nebo úkolu. Kliknutí v telefonu má řeč telefonu.
+4. Už ukázaný text se po přepnutí nepřekládá, platí to i pro popis uděleného povolení. Výjimkou jsou poznámky a chyby z `note!` a `problem!`, které mají obě znění u sebe.
+5. Co Luna řekne sama, bez věty uživatele, má jazyk aplikace. Položka s vlastní řečí (`jazyk` z úlohy 36) ho přebije.
+6. Údaje (uložená „ano“ a „ne“, klíče, názvy tabulek a souborů) se nepřekládají. Log, návody v `docs/` a poznámky v `nastaveni.toml` zůstávají česky.
+
+### Task 52: Jazyk aplikace, ukazatel, nabídka u hodin a upozornění Windows
+
+**Files:**
+- Modify: `src/reply.rs`
+- Modify: `src/settings.rs`
+- Modify: `src/main.rs`
+- Modify: `src/hud.rs`
+- Modify: `src/tray.rs`
+- Modify: `src/gui.rs`
+- Modify: `src/assistant.rs`
+- Modify: `src/assistant/attached.rs`
+- Modify: `src/assistant/choice.rs`
+- Modify: `src/assistant/hear.rs`
+- Modify: `src/assistant/screens.rs`
+- Modify: `src/games.rs`
+- Modify: `src/brain.rs`
+- Modify: `src/phone.rs`
+- Test: `src/reply.rs`
+- Test: `src/settings.rs`
+- Test: `src/hud.rs`
+- Test: `src/tray.rs`
+
+**Interfaces:**
+- Consumes: `reply::{Lang, Text, current, within}`, `say!`, `CZECH_ONLY`, `czech_left`
+- Produces:
+  - `Settings.jazyk: Lang`, v souboru `jazyk = "cs"` nebo `jazyk = "en"`, výchozí `Cs`
+  - `reply::from_windows(id: u16) -> Lang`, `reply::of_windows() -> Lang`
+  - `settings::language(file: &Path) -> Lang`: soubor je → jeho `jazyk`, nečitelný nebo bez řádku → `Cs`; soubor není → `of_windows()`
+  - `Text` má `Clone, Copy, PartialEq, Debug`; `Hud::source(&self, source: Text)`
+  - ve zkouškách `reply.rs` seznam `WINDOW` a zkoušky `window_texts_have_english` a `pairs_carry_the_same_data`; značky `// stejně: <důvod>` a `// jiné údaje: <důvod>`
+
+**Risk:** ui
+**Layer:** jazyk
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/reply.rs:{say!, Text, within}` (úloha 35), `src/gui.rs:pick`
+**Map:**
+- `src/settings.rs:101-260` – `Settings`, výchozí hodnoty, `parse`, `merge`; `to_toml` 338; `Store::open` 585 chybějící soubor založí s výchozími hodnotami
+- `src/main.rs:233-300` – `in_window` (volá `startup_failed`), `install`, `wizard`, `main`; `assistant` 732 (`Store::open` na 761), další `Store::open` na 306 a 659
+- `src/hud.rs:56-70` – `State::label`; `Hud::source` 165, `render` 284 („· anonymně“), `show_code` 572, `code_card` 584, `show_numbers` 706, `window::run` 759 čte nastavení při každém kreslení
+- `src/tray.rs:52-135` – `Item`, `menu(&Settings)`, `startup_failed`; `run` 159 (hlášky o nastavení na ukazatel), `notify` 292
+- `Hud::source` volají `src/assistant.rs:546-577`, `src/assistant/attached.rs:40-320`, `src/assistant/choice.rs:198`, `src/assistant/hear.rs:305-630`, `src/assistant/screens.rs:183`, `src/games.rs:101`
+- `notify` volají `src/assistant.rs:496`, `src/assistant/idle.rs:160` (text připomínky, nechat), `src/brain.rs:1108`, `src/phone.rs:1256`
+- `src/gui.rs:472-850` – `choices`; `logic` 1434, `whole` 1465
+**Reach:** `Settings` ve zkouškách se skládá přes `Default`, nový řádek projde i `defaults_and_awkward_text_round_trip`; `State::label` čte i `src/gui/talk.rs`
+**Not doing:** texty okna (úlohy 53 a 54), průvodce (55), poznámky a řeč vlastních hlášení (56), jiný jazyk než čeština a angličtina
+
+**Steps:**
+- `nastaveni.toml` nebo jazyk Windows → `Lang` aplikace → `within` kolem kreslení → text v jednom jazyce
+- přepnutí v nastavení → uložení → ukazatel a nabídka jsou hned v novém jazyce
+
+- [ ] **Step 1: Write the failing test**
+  - `settings.rs` `application_language_is_chosen_once`: soubor bez `jazyk` → `Cs`; `jazyk = "en"` → `En`; rozbitý soubor → `Cs`; hodnota „de“ se odmítne jako jiné chyby v souboru. `reply.rs`: `from_windows(0x0405)` a `from_windows(0x041b)` → `Cs`, `0x0409`, `0x0809` a `0x0407` → `En`. Žádná zkouška nesmí záviset na jazyku Windows, kde běží.
+  - `hud.rs` `label_follows_the_application_not_the_sentence`: s `jazyk = En` má ukazatel anglický štítek a zdroj, i když je druhý řádek česky, a naopak. Každý štítek všech stavů, i s „· anonymně“ a nejdelším zdrojem, se v obou jazycích vejde na šířku `WIDTH - 90` bez zkrácení.
+  - `tray.rs` `menu_speaks_the_chosen_language`: `menu` s `Cs` má dosavadní texty, s `En` žádné české slovo (`czech_left`) a stejný počet položek a příkazů.
+  - `reply.rs` `window_texts_have_english`: v souborech z `WINDOW` (zatím `hud`, `tray`) je každý textový literál mimo zkoušky, který má diakritiku, začíná velkým písmenem nebo obsahuje mezeru mezi slovy, v `say!`, `Text`, `note!`, `problem!`, nebo má značku `// jen česky: <důvod>` či `// stejně: <důvod>`. Vlastní jména (Luna, Claude, Claude Code, Hex, Proton, Windows) jsou v krátkém seznamu. Soubor nesmí být zároveň ve `WINDOW` a `CZECH_ONLY`.
+  - `reply.rs` `pairs_carry_the_same_data`: v celém `src` mají obě znění `say!` a `Text` stejnou množinu `{údajů}`; formát za dvojtečkou se nesrovnává.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib application_language_is_chosen_once` → pole chybí.
+- [ ] **Step 3: Implement**
+  - Řádek do `to_toml` s poznámkou „# Jazyk aplikace: cs nebo en. Odpovědi se řídí řečí vaší věty.“
+  - `from_windows`: hlavní jazyk je `id & 0x3ff`; `0x05` (čeština) a `0x1b` (slovenština) → `Cs`, ostatní `En`. `of_windows` volá `windows::Win32::Globalization::GetUserDefaultUILanguage() -> u16`, část `Win32_Globalization` už je v `Cargo.toml` zapnutá.
+  - `main.rs`: jazyk se zjistí před `Store::open`. Když soubor nebyl, hned po založení se zapíše `jazyk`. Platí pro všechna tři místa. `Store::open` sám zůstane beze změny. Práce v `in_window` běží v `within(jazyk, ..)`, aby byla v jazyce aplikace i chyba při startu.
+  - `render`, `code_card`, `show_code`, `show_numbers`, `menu` a obsluha nabídky běží v `within(store.get().jazyk, ..)`; `logic` a `whole` v `gui.rs` také. Změna jazyka ukazatel překreslí.
+  - `notify` dostane u tří volajících (restart, příkaz ke schválení, spárovaný telefon) text složený v jazyce aplikace.
+  - Řádek „Jazyk aplikace“ / „App language“ nahoře v obecné části nastavení, `pick` s možnostmi „Čeština“ a „English“, obě vždy ve svém jazyce. Nápověda „Odpovědi se řídí řečí vaší věty.“ / „Replies follow the language you speak.“
+  - Dosavadní české texty se jen přesunou do dvojic, nemění se.
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde, očekávání dosavadních zkoušek beze změny.
+- [ ] **Step 5: Commit** „Jazyk aplikace: ukazatel, nabídka u hodin a upozornění i anglicky“
+
+### Task 53: Hlavní okno, nastavení, paměť a přehled anglicky
+
+**Files:**
+- Modify: `src/reply.rs`
+- Modify: `src/gui.rs`
+- Modify: `src/settings.rs`
+- Modify: `src/proton.rs`
+- Modify: `src/checkup.rs`
+- Test: `src/gui.rs`
+- Test: `src/proton.rs`
+- Test: `src/checkup.rs`
+
+**Interfaces:**
+- Consumes: `Settings.jazyk`, `reply::{within, Text, count}`, `say!`, `WINDOW`, `czech_left`
+- Produces:
+  - `proton::Progress { Idle, Downloading, Trying, Connected, Failed(String), Downloaded { at: String, count: usize } }`, `Progress::said(&self) -> String`; `proton::Status { calendar: Progress, mail: Progress }`
+  - ve zkouškách `gui.rs` `pub fn texts_in(app: &mut App, ctx: &egui::Context, size: egui::Vec2) -> Vec<Seen>`, `struct Seen { text: String, rect: egui::Rect, clip: egui::Rect }`; vrací i oříznuté texty. `SAME: &[&str]` = texty stejné v obou jazycích
+
+**Risk:** ui
+**Layer:** okno
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/gui.rs` zkoušky `fake_parts`, `Hand`, `seen` v `long_question_keeps_the_buttons_in_sight`
+**Map:**
+- `src/gui.rs:390-900` – `side`, `settings`, `choices`, `permissions` (851), `guide`
+- `src/gui.rs:902-1170` – `store` („Neuloženo: …“), `memory`, `backup`, `lessons`, `pace`, `handoffs`
+- `src/gui.rs:1173-1430` – `overview`, `tunnel`, `proton` (stav porovnává s prázdným textem), `report`
+- `src/gui.rs:1434-1870` – `logic`, `whole`, `styles`, `claude_model`, `voice_name`, `corner_name`, `tuning`, `recognition`, `row`, `toggle`, `pick`
+- `src/gui.rs:2039-2330` – zkoušky; `window_is_painted` kreslí snímky
+- `src/settings.rs:254-310` – věty chyb v `merge`, okno je ukazuje
+- `src/proton.rs:44-205` – `Status`, `set_calendar`, `set_mail`, `tick`, `fetched`
+- `src/checkup.rs:161` – prověrka čte stav Protonu, na 308 odřezává „Nejde to: “; zkouška 443
+**Reach:** `src/gui.rs` má CRLF; stav Protonu čte okno a prověrka
+**Not doing:** záložky Rozhovor a Plán, formulář a cizí nástroje (úloha 54), poznámky z `note!` a `problem!` (56), rozložení okna kromě míst, kde se anglický text nevejde
+
+**Steps:**
+- text v `gui.rs` → `say!` nebo `Text` → soubor přejde z `CZECH_ONLY` do `WINDOW`
+- každá záložka v obou jazycích → seznam viděných textů → nic českého v angličtině a nic uříznutého
+
+- [ ] **Step 1: Write the failing test**
+  - `gui.rs` a `settings.rs` přesunout z `CZECH_ONLY` do `WINDOW`; `window_texts_have_english` vypíše jejich texty.
+  - `gui.rs` `every_tab_speaks_english`: nad `fake_parts` vykreslí Nastavení (všechny jeho karty), Paměť a Přehled s `Cs` a `En`; anglicky nesmí být text, který zůstal stejný a není v `SAME` nebo v datech zkoušky, ani české slovo (`czech_left`).
+  - `gui.rs` `switching_the_language_shows_at_once`: po výběru „English“ má další snímek „Settings“, uložené nastavení `En` a otevřená záložka i rozepsaný text zůstanou.
+  - `gui.rs` `english_fits_the_window`: 720×460, oba jazyky: každé tlačítko a název řádku je uvnitř své plochy, nic vodorovně nepřesahuje.
+  - `checkup.rs`: stav `Failed("Proton není dostupný")` je chyba a prověrka řekne jen důvod.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib window_texts_have_english` → vypíše texty `gui.rs`.
+- [ ] **Step 3: Implement**
+  - Překlad podle pravidel v úloze 37 (Step 3). Anglické názvy: Conversation, Plan, Settings, Memory, Overview. Počty přes `count`.
+  - Texty, které si okno drží v mezipaměti (`refresh`), se skládají při kreslení, ne při načtení.
+  - Vlákna spuštěná z okna dostanou jazyk přes `within`. Moduly, které okno volá (záloha, poučení, tunel), mají obě řeči z části 6.
+  - Rozpoznávací slova, která okno ukazuje („Luno“), zůstanou česky se značkou.
+  - Když se anglický text nevejde, přednost má kratší překlad, pak zalomení nápovědy. Šířky se nemění.
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde. Snímky z `window_is_painted` (`#[ignore]`, potřebuje živý počítač) jen s vědomím uživatele, jinak napsat, že se vzhled neprohlédl.
+- [ ] **Step 5: Commit** „Okno Luny, nastavení a přehled i anglicky“
+
+### Task 54: Rozhovor, formulář, plán a cizí nástroje v okně anglicky
+
+**Files:**
+- Modify: `src/reply.rs`
+- Modify: `src/gui/talk.rs`
+- Modify: `src/gui/filling.rs`
+- Modify: `src/gui/planning.rs`
+- Modify: `src/gui/toolbox.rs`
+- Modify: `src/mcp.rs`
+- Modify: `src/assistant.rs`
+- Modify: `mereni/dvojice.tsv`
+- Test: `src/gui/talk.rs`
+- Test: `src/gui/filling.rs`
+- Test: `src/gui/planning.rs`
+- Test: `src/gui/toolbox.rs`
+- Test: `src/assistant/decide.rs`
+
+**Interfaces:**
+- Consumes: `texts_in`, `Seen`, `SAME` z `gui.rs` (úloha 53), `WINDOW`, `czech_left`, `rules_say(text, tools) -> String`
+- Produces: `talk::EXAMPLES: [Text; 4]` (nabízené věty na prázdné obrazovce), `assistant::ANEW: Text` („Začínáme znovu.“); zkouška `offered_sentences_work_in_english`
+
+**Risk:** ui
+**Layer:** okno
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** pomocná `Window` ve zkouškách `talk.rs`, `filling.rs` a `toolbox.rs`, `planning::sample`
+**Map:**
+- `src/gui/talk.rs:56-90` – stavy kroků; `past` 134, `row_menu` 271, `talk` 397 (`greets` na 423 porovnává „Začínáme znovu.“), `offer` 501, `picture` 543, `welcome` 573, `works` 614, `errand` 647, `question` 709, `typing` 757, `state` 857, `bubble` 915
+- `src/gui/filling.rs:45-224` – „(povinné)“, nápověda „třeba v pátek v deset“, „Vyberte“, „Nevybráno“, „nevyplněno“; `ano` a `ne` na 181 jsou údaje pro formulář
+- `src/gui/planning.rs:104-960` – `by_hand` a `act` (změny z okna), `filters`, `tasks`, `editing`, `agenda`, `habits`, `projects`, `time`, `figure`, `calendar`, `badges`, `sample`
+- `src/gui/toolbox.rs:47-250` – `toolbox`, `new_tools` („Nejde to: …“ na 153), `server`, `given`
+- `src/mcp.rs:546-560` – `Adding`, výsledek přidávání pro okno
+- `src/assistant.rs:1147` – jediné místo, kde „Začínáme znovu.“ vzniká
+**Reach:** text otázky, formuláře a kroků přichází hotový; `src/form.rs` čte datum v obou řečech podle části 6
+**Not doing:** překlad obsahu rozhovoru, poznámek z `note!` a `problem!` (úloha 56), názvů, které zadal uživatel, názvu a popisu cizího nástroje
+
+**Steps:**
+- otázka nebo formulář v řeči věty + tlačítka v jazyce aplikace → jedna karta, obě řeči na svém místě
+- nabízená anglická věta → pravidla → stejný výsledek jako u české
+
+- [ ] **Step 1: Write the failing test**
+  - Čtyři soubory v `src/gui/` přesunout do `WINDOW`; `window_texts_have_english` vypíše jejich texty.
+  - `talk.rs` `frame_and_content_keep_their_own_language`: s oknem `En` a českou otázkou „Mám smazat koš?“ je otázka česky a tlačítka „I agree“, „I agree, and don't ask again“, „No“; s oknem `Cs` a anglickou otázkou naopak. Kliknutí pošle stejné `Input::Answer`. Plán a jeho stavy stejně.
+  - `talk.rs`: prázdná obrazovka se pozná po obou zněních `ANEW`.
+  - `filling.rs` `english_form_accepts_its_own_hint`: nápověda u data je „e.g. Friday at ten“ a `Form::set` tenhle text přijme; přepínač dál posílá „ano“ a „ne“.
+  - `planning.rs` `plan_tab_speaks_english`: nad `sample` všechny pohledy bez českého slova mimo data zkoušky a bez ořezu v 720×460; připomínka založená v anglickém okně má `En`.
+  - `toolbox.rs`: chyba přidání je v jazyce okna, ze kterého se přidávalo.
+  - `decide.rs` `offered_sentences_work_in_english`: pro každou větu z `EXAMPLES` dá `rules_say` u obou znění stejný výsledek.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib window_texts_have_english` → vypíše texty záložek.
+- [ ] **Step 3: Implement**
+  - Překlad podle pravidel v úloze 37 (Step 3). Zákaz slova „agree“ v otázce platí pro mluvené věty, tlačítka ho mít smějí a návod v kartě zní „or answer out loud“.
+  - `by_hand` a `act` běží v jazyce aplikace, ten platí i pro řeč založené položky. Vlákno přidávání nástroje dostane jazyk přes `within`.
+  - `EXAMPLES`: „What's on my plan today?“, „How is the computer doing?“, „Draw a hippo in winter“, „What can you do?“. Když některou pravidla neznají, upravit anglické znění podle `mereni/dvojice.tsv`, případně přidat řádek; pravidla neměnit.
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde.
+- [ ] **Step 5: Commit** „Rozhovor, formulář a plán v okně i anglicky“
+
+### Task 55: Průvodce, instalace a odinstalace anglicky
+
+**Files:**
+- Modify: `src/reply.rs`
+- Modify: `src/gui/wizard.rs`
+- Modify: `src/setup.rs`
+- Modify: `src/setup/catalog.rs`
+- Modify: `src/setup/download.rs`
+- Modify: `src/setup/place.rs`
+- Modify: `src/main.rs`
+- Test: `src/gui/wizard.rs`
+- Test: `src/setup/download.rs`
+
+**Interfaces:**
+- Consumes: `settings::language(file: &Path) -> Lang`, `Settings.jazyk`, `reply::within`, `WINDOW`, `czech_left`
+- Produces: `download::State.doing: Text`; `place::refusal(home: &Path) -> Option<Text>`; `Part::name(self) -> Text`, `Part::about(self) -> Text`
+
+**Risk:** ui
+**Layer:** pruvodce
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** zkoušky `machine`, `wizard`, `draw`, `click` ve `src/gui/wizard.rs`
+**Map:**
+- `src/gui/wizard.rs:46-122` – `Step::name`, `Job::start` (holé vlákno); `open` 179, `size` 212, `minutes` 222
+- `src/gui/wizard.rs:231-310` – `Wizard::new`: `is_new`, `draft`, `before`; `settle` 498 zapíše `draft` do nového souboru, `whole` 529 (`id_salt` podle názvu kroku), `steps` 573, `controls` 601, `welcome` 771 až `done` 1351
+- `src/gui/wizard.rs:1527-1665` – `Uninstaller`, `open_uninstaller`; okno 620×440, nejméně 520×380
+- `src/gui/wizard.rs:1671-1850` – zkoušky; `whole_guide_can_be_clicked_through`, `sizes_and_times_are_readable`
+- `src/setup/catalog.rs:63-95` – `name`, `about`
+- `src/setup/download.rs:27-93` – `State.doing`, `problem`, `Progress::doing`; `start` 201 pouští vlákno
+- `src/setup/place.rs:36-50` – `refusal`; popis zástupce 119, `register` 134, `uninstall` 201, `move_out` 270
+- `src/main.rs:251-290` – `install`, `wizard`, `open_uninstaller`
+**Reach:** `src/gui/wizard.rs`, `src/setup/download.rs` a `src/setup/place.rs` mají CRLF; `sizes_and_times_are_readable` beze změny
+**Not doing:** sestavení instalátoru, texty licencí modelů, jazyk už založeného zástupce po pozdějším přepnutí
+
+**Steps:**
+- nová instalace → jazyk Windows → první stránka s výběrem → celý průvodce hned ve zvoleném jazyce → zápis do `nastaveni.toml`
+
+- [ ] **Step 1: Write the failing test**
+  - Soubory z Files (kromě `main.rs` a `reply.rs`) přesunout do `WINDOW`; `window_texts_have_english` vypíše jejich texty.
+  - `wizard.rs` `new_guide_starts_in_the_given_language`: nová složka a předaný jazyk `En` → první stránka anglicky; výběr „Čeština“ ji hned přepne; po dokončení má `nastaveni.toml` `jazyk = "cs"`. Existující soubor bez `jazyk` → česky a po uložení `cs`.
+  - `wizard.rs` `whole_guide_speaks_english`: všechny kroky a odinstalátor ve všech jeho stavech bez českého slova (`czech_left`), tlačítka celá uvnitř okna v 960×720 i v nejmenší velikosti (odinstalátor 520×380), oba jazyky.
+  - `wizard.rs`: `size` a `minutes` v `En` s tečkou („1.5 GB“), v `Cs` beze změny.
+  - `download.rs`: chyba z vlákna je v jazyce, ve kterém se stahování spustilo.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib new_guide_starts_in_the_given_language` → průvodce je česky.
+- [ ] **Step 3: Implement**
+  - `Wizard::new` dostane jazyk jako údaj (`main.rs` ho vezme ze `settings::language`), zkoušky ho předají samy. Když je `is_new`, jde do `draft.jazyk`. `whole` běží v `within(self.draft.jazyk, ..)`. Výběr jazyka je nahoře na první stránce, stejný jako v nastavení.
+  - `id_salt` podle čísla kroku, ne názvu, aby se po přepnutí neztratila poloha.
+  - `Job::start` a vlákno v `download::start` předají jazyk přes `within`.
+  - Odinstalátor přečte jazyk z `data/nastaveni.toml` v domovské složce jednou při otevření, dřív než něco smaže.
+  - Titulky oken podle jazyka při otevření: „Luna – průvodce nastavením“ / „Luna – setup guide“, „Odinstalace Luny“ / „Uninstall Luna“. Popis zástupce „Hlasová asistentka“ / „Voice assistant“ podle jazyka při instalaci.
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde. `real_installation_runs` a `guide_is_painted` nepouštět bez vědomí uživatele.
+- [ ] **Step 5: Commit** „Průvodce a odinstalace i anglicky“
+
+### Task 56: Poznámky a chyby v obou jazycích, vlastní hlášení v jazyce aplikace
+
+**Files:**
+- Modify: `src/feed.rs`
+- Modify: `src/reply.rs`
+- Modify: `src/alerts.rs`
+- Modify: `src/assistant.rs`
+- Modify: `src/assistant/attached.rs`
+- Modify: `src/assistant/decide.rs`
+- Modify: `src/assistant/dictation.rs`
+- Modify: `src/assistant/errand.rs`
+- Modify: `src/assistant/figures.rs`
+- Modify: `src/assistant/hear.rs`
+- Modify: `src/assistant/idle.rs`
+- Modify: `src/assistant/recap.rs`
+- Modify: `src/assistant/screens.rs`
+- Modify: `src/attached.rs`
+- Modify: `src/brain.rs`
+- Modify: `src/closing.rs`
+- Modify: `src/db.rs`
+- Modify: `src/desktop.rs`
+- Modify: `src/dictionary.rs`
+- Modify: `src/duck.rs`
+- Modify: `src/files.rs`
+- Modify: `src/focus.rs`
+- Modify: `src/form.rs`
+- Modify: `src/games.rs`
+- Modify: `src/gui.rs`
+- Modify: `src/gui/talk.rs`
+- Modify: `src/hands.rs`
+- Modify: `src/history.rs`
+- Modify: `src/hud.rs`
+- Modify: `src/library.rs`
+- Modify: `src/main.rs`
+- Modify: `src/mcp.rs`
+- Modify: `src/morning.rs`
+- Modify: `src/pace.rs`
+- Modify: `src/phone.rs`
+- Modify: `src/phone/visitor.rs`
+- Modify: `src/proton.rs`
+- Modify: `src/reminders.rs`
+- Modify: `src/router.rs`
+- Modify: `src/routines.rs`
+- Modify: `src/scan.rs`
+- Modify: `src/setup/download.rs`
+- Modify: `src/speech.rs`
+- Modify: `src/spending.rs`
+- Modify: `src/steps.rs`
+- Modify: `src/timers.rs`
+- Modify: `src/tools.rs`
+- Modify: `src/tools/items.rs`
+- Modify: `src/tools/look.rs`
+- Modify: `src/tools/perform.rs`
+- Modify: `src/tools/which.rs`
+- Modify: `src/tray.rs`
+- Modify: `src/wake.rs`
+- Modify: `src/watchdog.rs`
+- Test: `src/feed.rs`
+- Test: `src/reply.rs`
+- Test: `src/assistant/tests.rs`
+
+**Interfaces:**
+- Consumes: `Settings.jazyk`, `reply::{current, within}`, `say!`
+- Produces:
+  - `problem!("česky {e:#}"; "English {e:#}")` a `note!(..; ..)`; údaje jen v závorkách v textu. Jednoduchý tvar `problem!("{e:#}")` smí mít jen text bez písmen mimo závorky.
+  - `feed::Entry.english: Option<String>`, `Entry::shown(&self) -> &str` (podle `reply::current()`, bez anglického znění česky)
+
+**Risk:** logic
+**Layer:** poznamky
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/feed.rs:problem!`, `src/feed.rs:note!`
+**Map:**
+- `src/feed.rs:52-61` – `Entry`; `add` 173 (stejná chyba po sobě se zahodí), makra 368-386
+- 149 použití v 51 souborech, nejvíc `src/router.rs` (23), `src/assistant/decide.rs` (11), `src/assistant/hear.rs` (9), `src/main.rs` (8), `src/gui.rs`, `src/gui/talk.rs` a `src/assistant/idle.rs` (po 7). Přesný seznam dá hledání `(problem|note)!\(` v `src`
+- `src/gui/talk.rs:915-957` – `bubble`, kreslí záznam
+- `src/history.rs:246-350` – skládá `Entry` ze starších rozhovorů
+- `src/assistant.rs:926-990` – `alert`, `greet`
+- `src/assistant/idle.rs:86-160` – tik: `proton.tick`, `greet`, `alert`, `upcoming`, `due`; `look_back` 318
+**Reach:** každé použití obou maker; `feed::Entry { .. }` skládá `src/feed.rs`, `src/history.rs` a zkoušky; `src/gui.rs`, `src/setup/download.rs` a `src/speech.rs` mají CRLF
+**Not doing:** překlad logu, starších rozhovorů v databázi a vnitřních důvodů chyb knihoven
+
+**Steps:**
+- jedno volání makra → log česky a záznam v obou jazycích → okno ukáže ten podle nastavení
+- hlášení bez věty uživatele → jazyk aplikace → nahlas i na ukazateli
+
+- [ ] **Step 1: Write the failing test**
+  - `feed.rs` `note_is_logged_in_czech_and_shown_in_both`: záznam má obě znění, `shown()` v `within(En, ..)` anglické, jinak české; stejná chyba po sobě se dál zahodí; poznámka ze starší historie se ukáže, jak byla uložená.
+  - `reply.rs`: `every_reply_has_english` a `pairs_carry_the_same_data` přestanou makra vynechávat a vypíší všechna místa.
+  - `assistant/tests.rs` `own_notices_follow_the_application`: s `jazyk = En` jsou baterie, ranní přehled, událost z kalendáře a konec soustředění anglicky a s řečí `En`, česky založená připomínka ve stejném tiku zůstane `Cs`. `own_notices_stay_czech_after_english` projde beze změny.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib note_is_logged_in_czech` → tvar makra neexistuje.
+- [ ] **Step 3: Implement**
+  - Makro složí obě znění hned, vytiskne jen české. Do logu nesmí přibýt žádný údaj, který v něm dnes není.
+  - Převést všechna použití. Důvod v `{e:#}` je v řeči, ve které vznikl, a zůstane tak v obou zněních.
+  - Co úloha 36 pustila ve `within(Cs, ..)` a `set(Cs)` (`alert`, `tools.due`, `upcoming`, `proton.tick`, `look_back`, `greet`), dostane `store.get().jazyk`. `morning` a `alerts` přejdou z `CZECH_ONLY` na `say!`. Ukázka hlasu z okna má jazyk aplikace.
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde. V `CZECH_ONLY` zůstanou jen slova k rozpoznání, zadání modelů a soubory, které uživateli nic neukazují; důvod u každého.
+- [ ] **Step 5: Commit** „Poznámky v okně a vlastní hlášení v jazyce aplikace“
+
+### Task 57: Telefon: jazyk aplikace, nastavení, oznámení a řeč pro počítač
+
+**Files:**
+- Create: `android/app/src/main/res/values/texty.xml`
+- Create: `android/app/src/main/res/values-cs/texty.xml`
+- Create: `android/app/src/main/java/io/github/dyeabel/jarvis/Jazyk.kt`
+- Create: `android/app/src/test/java/io/github/dyeabel/jarvis/JazykTest.kt`
+- Modify: `android/app/src/main/res/values/hodnoty.xml`
+- Modify: `android/app/build.gradle.kts`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Volby.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Vzhled.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/NastaveniActivity.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Upozorneni.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Pozadi.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Zpravy.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Spojeni.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Domov.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/HistorieActivity.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/PlanActivity.kt`
+- Modify: `android/app/src/test/java/io/github/dyeabel/jarvis/PozadiTest.kt`
+- Modify: `android/app/src/test/java/io/github/dyeabel/jarvis/PozvankaTest.kt`
+- Modify: `src/phone.rs`
+- Test: `src/phone.rs`
+
+**Interfaces:**
+- Consumes: `reply::{Lang, scope}`, anglické věty připomínek a časovačů z úloh 36 a 37
+- Produces (v `Jazyk.kt`):
+  - `enum class Jazyk { TELEFON, CS, EN }`, `Volby.jazyk: Jazyk` (výchozí `TELEFON`), `fun jeCesky(volba: Jazyk, telefon: String): Boolean`
+  - `fun Context.vJazyce(): Context`; `data class Veta(val id: Int, val udaje: List<Any> = emptyList())` a `fun Context.slozVetu(veta: Veta): String`
+  - `Obrazovka.veta(id: Int, vararg udaje: Any): String`
+  - `Spojeni(pocitac: Pocitac, jazyk: () -> String, otviratTady: () -> Boolean = { false })`, posílá hlavičku `X-Jazyk: cs` nebo `en`; `Spojeni.sparuj(pozvanka, jazyk)`
+  - `Odmitnuto(stav: Int, duvod: String, veta: Veta? = null)`; `fun Context.proc(chyba: Throwable): String`
+
+**Risk:** ui
+**Layer:** telefon
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `Volby.podoba` a `Obrazovka.prekresliPriZmene` (překreslení po změně vzhledu), `src/phone.rs:guard`
+**Map:**
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Volby.kt:47-106` – uložené výčty přes `vyber`, `podoba`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Vzhled.kt:37-123` – `Motiv`, `Odstin` (`jmeno`), `Obrazovka`, `pripravBarvy`; `otevri` 157, `nabidka` 224, `dotaz` 231, `okno` 246, `moznostiRozhovoru` 262, `prejmenuj` 278
+- `android/app/src/main/java/io/github/dyeabel/jarvis/NastaveniActivity.kt:64-340` – `ukaz` a sekce; `nejblizsi` 171, `vyber` 313
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Upozorneni.kt:57-60` – `novyPlan` pozná připomínku podle „Připomínka: “; oznámení 195-330, `zalozKanal` 312, `PRIPOMINKA` 352, `Dohled` 393
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Pozadi.kt:25-97` – `ZMESKANA`, `uzZaznelo`, `jePripominka`, `popisPrani`; `prekresli` 162
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Spojeni.kt:23-26` – `Odmitnuto`, `Nedostupna`; `zavolej` 118 s hlavičkami, `stary` 214, `sparuj` 292, `proc` 304
+- `Spojeni(` staví `Domov.kt:47`, `HistorieActivity.kt:72` a `272`, `MainActivity.kt:174`, `PlanActivity.kt:68`, `Upozorneni.kt:405` a `415`, `Zpravy.kt:95`, `Spojeni.kt:296`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt:190` – text `Odmitnuto` se bere přímo z `message`, stejně na 332, 383 a 577
+- `android/app/src/test/java/io/github/dyeabel/jarvis/PozadiTest.kt:98-144` – poznání připomínek a `popisPrani`
+- `android/app/src/test/java/io/github/dyeabel/jarvis/PozvankaTest.kt:58-100` – `novyPlan`, zrušení odložené připomínky
+- `src/phone.rs:91-99` – názvy hlaviček; `routes` 979, `refuse` 1170, `guard` 1176, `pair` 1239
+- `src/reminders.rs:604-677` – věty připomínek, které telefon poznává; časovač je v `src/timers.rs:53`
+**Reach:** starší aplikace hlavičku neposílá → `Cs`; starší počítač ji nezná a nevadí mu; dlaždici, widget a systémové výběry popisuje Android jazykem telefonu
+**Not doing:** ostatní obrazovky (úloha 58), nová knihovna (AppCompat), `LocaleManager` (až od Androidu 13), vydání a podepsání, jiné jazyky
+
+**Steps:**
+- volba nebo jazyk telefonu → kontext s jazykem → `R.string` → text; změna → překreslení bez ztráty rozepsaného
+- požadavek s `X-Jazyk` → `reply::scope` → chyby, úkoly i historie v řeči telefonu
+- anglická připomínka z počítače → stejné zacházení jako s „Připomínka: “
+
+- [ ] **Step 1: Write the failing test**
+  - `JazykTest` `telefonUrciJazyk`: `TELEFON` s „cs“ a „sk“ → česky, „en“, „de“ a „“ → anglicky; `CS` a `EN` jazyk telefonu přebijí.
+  - `JazykTest` `textyMajiObePodoby`: `values/texty.xml` a `values-cs/texty.xml` mají stejná jména a u každého stejné značky `%1$s`, `%2$d`; množná čísla mají česky `one`, `few`, `other`, anglicky `one`, `other`. Žádný anglický text nemá českou diakritiku.
+  - `PozadiTest` a `PozvankaTest`: dosavadní české případy zůstanou, přibudou stejné anglické (připomínka, zmeškaná, časovač, opožděný časovač, zrušení odložené v `novyPlan`). `popisPrani` nově vrací `Veta?`; očekávání se mění na `Veta(R.string.prani_budik, listOf("7:05"))` a `Veta(R.string.prani_aplikace, listOf("Mapy"))`.
+  - `src/phone.rs` `phone_knows_reminders_in_both_languages`: z `Pozadi.kt` a `Upozorneni.kt` (`include_str!`) přečte začátky a ověří, že jimi začínají skutečné věty z `reminders.rs` a `timers.rs` v `within(Cs, ..)` i `within(En, ..)`.
+  - `src/phone.rs` `request_answers_in_the_language_of_the_phone`: `/ukoly` a odmítnutý požadavek s `x-jazyk: en` anglicky, bez hlavičky a s neznámou hodnotou česky; zpráva rozhovoru svou řeč nemění.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib request_answers_in_the_language_of_the_phone` → odpověď je česky.
+- [ ] **Step 3: Implement**
+  - Výchozí `values` je anglicky, `values-cs` česky, takže telefon v jiném jazyce dostane angličtinu. `app` má `translatable="false"`; `mluvit` a `mluvit_popis` přejdou do `texty.xml`.
+  - `vJazyce`: `createConfigurationContext` jen s `setLocale` a `fontScale = 0f`, aby platila velikost písma telefonu. Jazyk telefonu z `Resources.getSystem()`. `attachBaseContext` nepoužít, zmrazil by tmavý režim a otočení. `Obrazovka` obnoví kontext v `pripravBarvy`; `podoba` obsahuje i jazyk telefonu, obrazovka se tak překreslí sama a rozepsaná věta, přílohy i rozhovor zůstanou.
+  - `Upozorneni` si kontext obalí sám při každém textu. Po přepnutí: `Pozadi.prekresli` a znovu založit už existující kanály, tím se jen přejmenují.
+  - `Motiv` a `Odstin` mají místo textu číslo řetězce. `Odmitnuto` nese text z počítače, vlastní důvody telefonu nese `veta`; všechna místa, která braly `message`, jdou přes `proc`.
+  - Sekce „Vzhled“: řádek „Jazyk aplikace“ / „App language“ s možnostmi „Podle telefonu“ / „Same as phone“, „Čeština“, „English“.
+  - V `build.gradle.kts` `bundle { language { enableSplit = false } }`, jinak by Google Play dodal jen jazyk telefonu a přepínač by neměl z čeho brát.
+  - Počítač: `guard` spustí celý požadavek v `reply::scope`, hlavička `x-jazyk`. Jestli spárování jde mimo `guard`, přečte si řeč samo.
+  - Poznávané začátky vět jsou v Kotlinu na jednom místě se značkou `// protokol`. Liší-li se anglický časovač číslem uprostřed, smí to být výraz `Regex`; věty v Rustu se kvůli tomu nemění.
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde. Až skončí: `powershell -NoProfile -File Z:/RS.Jarvis/.local/telefon/sestav.ps1 -Ukoly "testDebugUnitTest lintDebug assembleDebug"` s výstupem do souboru; prošlo jen tehdy, když je poslední řádek `konec 0`. Pak ukončit jen vlastní procesy gradle, které mají v záznamu `currentDir=Z:\RS.Jarvis`.
+- [ ] **Step 5: Commit** „Telefon: jazyk aplikace, nastavení a oznámení i anglicky“
+
+### Task 58: Telefon: ostatní obrazovky, kontrola nepřeložených textů a návody
+
+**Files:**
+- Modify: `android/app/src/main/res/values/texty.xml`
+- Modify: `android/app/src/main/res/values-cs/texty.xml`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/HistorieActivity.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/PlanActivity.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Rozhovor.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Prilohy.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Otevirani.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Zpravy.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Udalost.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Obrazky.kt`
+- Modify: `android/app/src/main/java/io/github/dyeabel/jarvis/Mluvit.kt`
+- Modify: `android/app/build.gradle.kts`
+- Modify: `android/zkouska/zkouska.py`
+- Modify: `android/app/src/test/java/io/github/dyeabel/jarvis/JazykTest.kt`
+- Modify: `android/app/src/test/java/io/github/dyeabel/jarvis/PrilohyTest.kt`
+- Modify: `android/app/src/test/java/io/github/dyeabel/jarvis/UdalostTest.kt`
+- Modify: `docs/pouzivani.md`
+- Modify: `docs/instalace.md`
+- Modify: `docs/telefon.md`
+- Modify: `README.md`
+- Modify: `src/hud.rs`
+- Modify: `src/gui.rs`
+- Modify: `src/gui/wizard.rs`
+- Modify: `assets/uvod.png`
+- Modify: `assets/okno.png`
+- Modify: `assets/pruvodce.png`
+- Test: `src/assistant/decide.rs`
+
+**Interfaces:**
+- Consumes: `Obrazovka.veta`, `Veta`, `Context.slozVetu`, `Context.vJazyce`, `Context.proc`, `jeCesky`, `Volby.jazyk`, `rules_say`, `offered_sentences_work_in_english`
+- Produces: `napady(prilohy: List<Priloha>): List<Int>` (čísla řetězců `napad_*`), `velikost(bajtu: Int, jazyk: Locale): String`, `LocalDate.slovy(jazyk: Locale)`
+
+**Risk:** ui
+**Layer:** telefon
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** mechanismus z úlohy 57
+**Map:**
+- `android/app/src/main/java/io/github/dyeabel/jarvis/MainActivity.kt:180-620` – stavy spojení, chyby, mikrofon, spárování; `uvod` 622, `hovor` 669, `psani` 744, `ukazFrontu` 952, `pridat` 992, přílohy 1106-1220, `napoveda` 1223, `ukazOtazku` 1270 (tlačítka „Potvrzuji“ a „Ano“ na 1291)
+- `android/app/src/main/java/io/github/dyeabel/jarvis/HistorieActivity.kt:85-330` – seznam rozhovorů, prázdný stav
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Rozhovor.kt:79-200` – bublina, obrázky
+- `android/app/src/main/java/io/github/dyeabel/jarvis/PlanActivity.kt:88-420` – kalendář, úprava události, úkoly, návyky, projekty
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Prilohy.kt:80-130` – `PrilisVelky`, `velikost`, `napady`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Otevirani.kt:47-150` – `klavesa` a důvody, které jdou i do počítače
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Zpravy.kt:246` – `prani`
+- `android/app/src/main/java/io/github/dyeabel/jarvis/Udalost.kt:13-113` – `Opakovani`, formát dne s pevnou češtinou (`DEN`), hodina `H:mm`
+- `android/app/build.gradle.kts:35-39` – `lint`, poznámka „jen česky“
+- `android/zkouska/zkouska.py:331-392` – `spust`, `sparuj`; `pm clear` je na 382, 390, 1304 a 1330, `CASTI` 1637
+- `docs/pouzivani.md:78-100` – „Okno Luny“
+- `docs/instalace.md:7-37` – „Průvodce“; „Nastavení“ je na 182
+- `docs/telefon.md:284-295` – „Nastavení v telefonu“
+- `src/hud.rs:1290-1341` – `pictures_for_readme`: s `LUNA_OBRAZKY` uloží stavy ukazatele, bez ní hned skončí
+- `src/gui.rs:2304` – `window_is_painted` (`#[ignore]`, `LUNA_OKNO`); `assets/okno.png` je jeho `rozhovor.png`, 1120×760
+- `src/gui/wizard.rs:1920` – `guide_is_painted` (`#[ignore]`, `LUNA_OKNO`); `assets/pruvodce.png` je jeho `pruvodce-2.png` (výběr součástí), 960×720
+**Reach:** `docs/instalace.md`, `README.md`, `src/gui.rs` a `src/gui/wizard.rs` mají CRLF; `assets/pruvodce.png` ukazuje i `docs/instalace.md`; obrázky `assets/stav-*.png` v českém návodu zůstanou české; `.github/workflows/android.yml` pouští stejné zkoušky
+**Not doing:** překlad návodů, vydání telefonu, GitHubu a instalátoru, zvýšení verze, vnitřní výjimky, které uživatel nevidí
+
+**Steps:**
+- text v Kotlinu → `R.string` v obou jazycích → zkouška zdrojů bez nálezu
+- hotová aplikace → emulátor česky celý průchod, anglicky krátký → snímky k prohlédnutí
+- anglická aplikace → zkoušky, které kreslí obrázky → tři obrázky v README
+
+- [ ] **Step 1: Write the failing test**
+  - `JazykTest` `zadnyTextNezustalVKodu`: projde `src/main/java/**/*.kt` a vypíše literály s českou diakritikou, nebo s velkým písmenem na začátku a dalším slovem. Výjimky: řádek s `Log.`, se značkou `// vnitřní: <důvod>` nebo `// protokol`. Totéž hledá natvrdo psaný `android:text` a `contentDescription` v `res/layout`.
+  - `PrilohyTest`: `velikost` dostane `Locale`, české očekávání beze změny, anglicky s tečkou; `napady` vrací čísla řetězců.
+  - `UdalostTest`: den v obou jazycích, česky ve stejné podobě jako dnes („pátek 2. 1. 2026“).
+  - `offered_sentences_work_in_english` v `src/assistant/decide.rs` navíc přečte `napad_*` z obou `texty.xml` (`include_str!`) a ověří, že `rules_say` dá obou zněním stejný výsledek.
+- [ ] **Step 2: Run it to make sure it fails** gradle s `-Ukoly "testDebugUnitTest"` (postup v kroku 6) → `zadnyTextNezustalVKodu` vypíše texty obrazovek. `cargo` přitom neběží.
+- [ ] **Step 3: Implement**
+  - Převést zbylé texty. Nabízené věty se posílají v jazyce aplikace, protože je uživatel vidí jako svou větu; počítač na ně odpoví stejnou řečí. „Potvrzuji“ je anglicky „I agree“, „Ano“ je „Yes“.
+  - Počty přes `plurals`. Den anglicky ve tvaru `EEEE, d MMMM yyyy`, hodina `H:mm` v obou jazycích.
+  - Důvody z `Otevirani` a `prani`, které jdou do počítače, jsou v jazyce aplikace, stejné, jaké ukáže telefon.
+  - V `lint` opravit poznámku; `MissingTranslation`, `ExtraTranslation` a `StringFormatMatches` nevypínat, díky `warningsAsErrors` zastaví sestavení. `SetTextI18n` nechat vypnuté, hlídá to `zadnyTextNezustalVKodu`.
+  - Tlačítka a štítky se smějí zalomit, pevná šířka ani jeden řádek pro ně nezůstane.
+  - `pictures_for_readme`, `window_is_painted` a `guide_is_painted`: s `LUNA_JAZYK=en` kreslí s `jazyk = En` a s anglickými ukázkovými větami, bez ní přesně to, co dnes. Mění se jen zkoušky. Věty ukazatele: “run git status in the terminal”, “Should I run git status?”, “Done, the result is in the terminal.”
+- [ ] **Step 4: Emulator script** `zkouska.py`: společná `vymaz(jazyk="CS")` = `pm clear` a zápis `shared_prefs/jarvis.xml` s volbou `jazyk`, použít místo všech čtyř `pm clear`. Tím dosavadní části hledají české texty na telefonu v jakémkoli jazyce. Nová část `anglicky` v `CASTI`: spárovat s `EN`, projít hlavní obrazovku, otázku s tlačítky, plán, historii a nastavení, s rozepsanou větou a přílohou přepnout na češtinu a zpět, vše při `font_scale 1.3` a šířce 320 dp; na obrazovce nesmí být české slovo mimo zprávy zkoušky a rozepsané musí zůstat. Na konci vrátit `font_scale` i šířku.
+- [ ] **Step 5: Update docs**
+  - `docs/pouzivani.md` u „Nastavení“: „**Jazyk aplikace** přepne okno, ukazatel, nabídku u hodin a upozornění mezi češtinou a angličtinou. Odpovědí se netýká, ty se řídí řečí vaší věty. Co Luna řekne sama, třeba o baterii, má jazyk aplikace.“
+  - `docs/instalace.md` u průvodce: „Jazyk se nastaví podle Windows a jde změnit na první stránce.“ `docs/telefon.md`: odrážka „**Jazyk aplikace:** podle telefonu, čeština nebo angličtina.“
+  - `README.md`: v poznámce nahoře místo věty `Luna's window and documentation are in Czech.` (napsala ji úloha 34): `The Windows and Android apps are available in Czech and English. The documentation is in Czech.` Nic jiného v README neměnit.
+- [ ] **Step 6: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde. Až skončí: `LUNA_ZMENSIT=1` a `powershell -NoProfile -File Z:/RS.Jarvis/.local/telefon/sestav.ps1 -Ukoly "testDebugUnitTest lintDebug assembleDebug assembleRelease"` s výstupem do souboru → poslední řádek `konec 0`. Ukončit vlastní gradle a teprve pak na vlastním emulátoru (AVD `jarvis`, port 5580, postup v `.local/PROGRESS.md`) pustit celý `zkouska.py` a prohlédnout snímky z části `anglicky`. Když emulátor spustit nejde, napsat to do „Deníku“ a do závěrečné zprávy. `android/podepis.ps1` nepouštět.
+- [ ] **Step 7: Regenerate the README pictures** až skončí emulátor, do vlastní dočasné složky, příkazy pro Git Bash:
+  - `assets/uvod.png`: `LUNA_JAZYK=en LUNA_OBRAZKY=<slozka> cargo test --target-dir E:/Jarvis/target --lib pictures_for_readme`. Zkouška kreslí jen ukazatele, celý obrázek skládá Pillow stejně jako konec `.local/luna/uvod.py` (mimo git, začátek skriptu nepouštět, píše český text): v anglickém `assets/uvod.png` z úlohy 51 zamalovat barvou pozadí z bodu (1200, 100) plochu 1400-2340 × 40-815 a vložit `posloucha.png`, `premysli.png`, `potvrdit.png` a `mluvi.png`, každý bez průhledného okraje, zvětšený 836/559krát, na x 1432 a y 58, 253, 448 a 643. Levá strana a rozměr 2400×860 zůstanou.
+  - `assets/okno.png` a `assets/pruvodce.png`: `LUNA_JAZYK=en LUNA_OKNO=<slozka> cargo test --target-dir E:/Jarvis/target --lib window_is_painted -- --ignored` a totéž s `guide_is_painted`. Vzít `rozhovor.png` a `pruvodce-2.png`, rozměry zůstanou 1120×760 a 960×720. Obě zkoušky otevřou okno mimo obrazovku, pouštět jen s vědomím uživatele. Bez něj nechat oba dosavadní obrázky a napsat to do „Deníku“ a do závěrečné zprávy.
+  - Všechny tři prohlédnout: žádné české slovo, nic uříznutého, žádný osobní údaj, a sedí k nim popisy (`alt`) v README.
+- [ ] **Step 8: Commit** „Telefon celý i anglicky a návod k jazyku aplikace“

@@ -6661,7 +6661,10 @@ async fn remembered_table_gives_way_to_a_named_file() {
     };
     s.phone(&line, Order::With("udělej z té tabulky graf".into(), sent));
     wait(1).await;
-    s.phone(&line, Order::Text("otoč ten graf z tabulky na výšku".into()));
+    s.phone(
+        &line,
+        Order::Text("otoč ten graf z tabulky na výšku".into()),
+    );
     wait(2).await;
     assert!(shown_chart(&s).unwrap().tall);
     // Jméno přílohy znamená přílohu, i když má počítač podobný soubor.
@@ -6812,7 +6815,8 @@ async fn open_file_with_a_hidden_extension_is_the_longest_name() {
         // Kratší jméno je vždycky novější.
         let age = Duration::from_secs(3600 * (at as u64 % 2));
         let file = std::fs::File::options().write(true).open(path).unwrap();
-        file.set_modified(std::time::SystemTime::now() - age).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age)
+            .unwrap();
     }
     for (count, title, label) in [
         (1, "prodeje – kopie - Excel", "soubor 1"),

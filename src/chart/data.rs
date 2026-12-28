@@ -440,7 +440,10 @@ mod tests {
             .iter()
             .filter_map(|(text, want)| {
                 let got = said_values(text);
-                let same = got.iter().map(|(l, v)| (l.as_str(), *v)).eq(want.iter().copied());
+                let same = got
+                    .iter()
+                    .map(|(l, v)| (l.as_str(), *v))
+                    .eq(want.iter().copied());
                 (!same).then_some((text, got))
             })
             .collect();

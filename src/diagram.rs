@@ -880,7 +880,12 @@ mod tests {
         let seven: Vec<String> = (0..8).map(|i| i.to_string()).collect();
         let nodes: Vec<_> = seven.iter().map(|i| (i.as_str(), i.as_str())).collect();
         let children: Vec<_> = seven[1..].iter().map(|i| ("0", i.as_str())).collect();
-        let steps = [("s", "Start"), ("c", "Ověření"), ("f", "Oprava"), ("d", "Hotovo")];
+        let steps = [
+            ("s", "Start"),
+            ("c", "Ověření"),
+            ("f", "Oprava"),
+            ("d", "Hotovo"),
+        ];
         let back = [("s", "c"), ("c", "f"), ("c", "d"), ("f", "c"), ("s", "d")];
         let cases = [
             input("tree", &nodes, &children),

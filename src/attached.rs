@@ -341,6 +341,13 @@ const REWRITE: [&str; 15] = [
     "zkrat",
     "vilepsi",
     "zjednodus",
+    "translat",
+    "correct",
+    "fix",
+    "rewrit",
+    "shorten",
+    "proofread",
+    "simplif",
 ];
 
 /// Dlouhý text přečte po částech a z výtahů odpoví.
@@ -353,8 +360,14 @@ async fn read(router: &Router, asked: &str, text: &str) -> Option<String> {
     if rewrite && letters.len() > LONGEST_REWRITE {
         return None;
     }
+    // Anglická odpověď se musí říct, překlad a opravu určuje sám pokyn.
+    let english = if rewrite {
+        String::new()
+    } else {
+        crate::router::reply_order()
+    };
     if letters.len() <= PART {
-        return router.rework(asked, text).await;
+        return router.rework(&format!("{asked}{english}"), text).await;
     }
     if letters.len() > PART * PARTS {
         return None;
@@ -381,7 +394,8 @@ async fn read(router: &Router, asked: &str, text: &str) -> Option<String> {
             .into(),
         );
     }
-    let order = format!("Text jsou poznámky z jednotlivých částí jednoho dokumentu. {asked}"); // jen česky: zadání modelu
+    let order =
+        format!("Text jsou poznámky z jednotlivých částí jednoho dokumentu. {asked}{english}"); // jen česky: zadání modelu
     router.rework(&order, &notes.join("\n\n")).await
 }
 

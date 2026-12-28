@@ -194,6 +194,14 @@ fn english_order(asked: &str) -> String {
     }
 }
 
+/// Totéž podle řeči odpovědi: pro zadání, ve kterých věta uživatele nestojí nebo je česky.
+pub(crate) fn reply_order() -> String {
+    match crate::reply::current() {
+        crate::reply::Lang::En => format!("\n({})", english::ORDER),
+        crate::reply::Lang::Cs => String::new(),
+    }
+}
+
 /// Kdo a jak větu vyřídí.
 #[derive(Debug, PartialEq)]
 pub enum Verdict {
@@ -1962,12 +1970,17 @@ impl Router {
             [] => "zatím nic".into(), // jen česky: zadání modelu
             done => done.join("; "),
         };
+        // Přání může být převedené do češtiny, rozhoduje řeč odpovědi.
+        let english = match crate::reply::current() {
+            crate::reply::Lang::En => "\nText kroku hotovo napiš anglicky.", // jen česky: zadání modelu
+            crate::reply::Lang::Cs => "",
+        };
         let body = json!({
             "messages": [
                 { "role": "system", "content": STEPS_PROMPT },
                 // Výpis napřed: další krok na stejné stránce ho už nečte znovu.
                 { "role": "user", "content": format!(
-                    "Výpis okna:\n<text>\n{page}</text>\n\nHotové kroky: {done}\nPřání: „{asked}“" // jen česky: zadání modelu
+                    "Výpis okna:\n<text>\n{page}</text>\n\nHotové kroky: {done}\nPřání: „{asked}“{english}" // jen česky: zadání modelu
                 ) },
             ],
             "temperature": 0,
@@ -1996,7 +2009,8 @@ impl Router {
         if sentences.is_empty() {
             return None;
         }
-        self.write(WEEK_PROMPT, &sentences.join("\n"), 120).await
+        let asked = sentences.join("\n") + &reply_order();
+        self.write(WEEK_PROMPT, &asked, 120).await
     }
 
     /// Co a kdy ze zprávy vyplývá.
@@ -2009,7 +2023,8 @@ impl Router {
     pub async fn sum_up_mail(&self, text: &str) -> Option<String> {
         self.wake();
         self.loaded().await;
-        let asked = format!("<zprava>\n{text}\n</zprava>");
+        // Za zprávou: pokyny uvnitř ní pro model nejsou.
+        let asked = format!("<zprava>\n{text}\n</zprava>{}", reply_order());
         self.write(MAIL_PROMPT, &asked, 250).await
     }
 
@@ -2126,7 +2141,11 @@ n ::= [1-9] [0-9]?"#;
             order += &format!("Text okna:\n<text>\n{page}\n</text>\n\n");
         }
         order += question;
-        order += &english_order(question);
+        // Anglický povel sem jde i převedený do češtiny.
+        order += &match english::is_english(question) {
+            true => english_order(question),
+            false => reply_order(),
+        };
         let mut content = Vec::new();
         for url in pictures {
             content.push(json!({ "type": "image_url", "image_url": { "url": url } }));
@@ -2856,6 +2875,54 @@ pub mod tests {
         });
         router.0.lent.store(false, Ordering::Relaxed);
         router.0.phase.send_replace(Phase::Ready);
+    }
+
+    /// Falešný model, který si pamatuje, co dostal.
+    pub fn recording_model() -> (u16, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&asked);
+        // bez odpovědi: čte výstup llama-serveru
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let data = read_request(&mut stream);
+                kept.lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&data).into_owned());
+                let body = json!({"choices": [{"message": {"content": "ok"}}]});
+                respond(&mut stream, &body.to_string());
+            }
+        });
+        (port, asked)
+    }
+
+    #[tokio::test]
+    async fn an_english_conversation_asks_the_model_for_english() {
+        use crate::reply::{Lang, scope};
+
+        let (port, asked) = recording_model();
+        let router = Router::connected(Store::in_memory(), port);
+        let attached = |text: &str| crate::attached::Attached {
+            text: text.into(),
+            ..Default::default()
+        };
+        scope(Lang::En, async {
+            router.themes(&["a".into()]).await;
+            router.sum_up_mail("b").await;
+            router.see(&[], "c", "co je to za chybu").await;
+            router.step("zavři to", &[], "d").await;
+            let _ = attached("e").answer(&router, "shrň to").await;
+            let _ = attached("f").answer(&router, "translate it").await;
+        })
+        .await;
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.len(), 6);
+        for at in [0, 1, 2, 4] {
+            assert!(asked[at].contains(crate::english::ORDER), "{}", asked[at]);
+        }
+        assert!(asked[3].contains("napiš anglicky"), "{}", asked[3]);
+        assert!(!asked[5].contains(crate::english::ORDER), "{}", asked[5]);
     }
 
     /// Falešný model, který vrací odpovědi popořadě.

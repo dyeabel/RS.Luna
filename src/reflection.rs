@@ -278,22 +278,46 @@ async fn pick(
     Ok(Some(found))
 }
 
-/// Anglické protějšky „nevidím, nerozumím, neznám, neumím“.
+/// Anglické protějšky „nevidím, nerozumím, neznám, neumím“, tak jak je Luna opravdu říká.
+/// Samotné „I cannot“ sem nepatří, „I cannot complain“ nic neodmítá.
 fn refuses_in_english(text: &str) -> bool {
-    const REFUSALS: [&str; 8] = [
+    const REFUSALS: [&str; 30] = [
         "don't see",
         "do not see",
+        "can't see",
+        "cannot see",
+        "no longer see",
+        "see no",
+        "see nothing",
+        "see neither",
+        "is not among",
         "don't understand",
         "do not understand",
         "don't know",
         "do not know",
+        "unknown",
         "can't do",
         "cannot do",
+        "cannot cancel",
+        "cannot put",
+        "cannot repeat",
+        "cannot read",
+        "cannot describe",
+        "cannot find",
+        "cannot prepare",
+        "cannot delete",
+        "cannot undo",
+        "cannot take back",
+        "cannot switch",
+        "can't convert",
+        "can't open",
+        "can't tell",
     ];
-    let said = normalize(text).join(" ");
+    // Na celá slova, „see no“ není v „see now“.
+    let said = format!(" {} ", normalize(text).join(" "));
     REFUSALS
         .iter()
-        .any(|r| said.contains(&normalize(r).join(" ")))
+        .any(|r| said.contains(&format!(" {} ", normalize(r).join(" "))))
 }
 
 /// Povel, který se nepovedl, a co uživatel řekl vzápětí, když se to pak povedlo.
@@ -543,12 +567,35 @@ mod tests {
             kind: kind.into(),
             text: text.into(),
         };
-        for refusal in ["Tomu nerozumím.", "I don't understand that."] {
+        let count = |answer| {
             let events = [
                 event(0, "uživatel", "Open the thing."),
-                event(1, "Luna", refusal),
+                event(1, "Luna", answer),
             ];
-            assert_eq!(failures(&events).len(), 1, "{refusal}");
+            failures(&events).len()
+        };
+        for refusal in [
+            "Tomu nerozumím.",
+            "I don't understand that.",
+            "I cannot cancel a timer on the phone, cancel it in the Clock app.",
+            "I cannot put the step “dance” into the command.",
+            "I cannot repeat it like that, only daily, weekly, monthly or yearly. When should it be?",
+            "I cannot repeat a reminder like this, only every day. When should I remind you?",
+            "I can’t see the screen from here.",
+            "I cannot see your files.",
+            "I see no such mail.",
+            "I see nothing from “Eva” among the last hundred mails.",
+            "I see neither a command in a terminal nor a download.",
+        ] {
+            assert_eq!(count(refusal), 1, "{refusal}");
+        }
+        // Český protějšek se za nezdar nepočítá.
+        for answer in [
+            "I cannot complain, thank you.",
+            "I see now.",
+            "I don't seem to mind.",
+        ] {
+            assert_eq!(count(answer), 0, "{answer}");
         }
     }
 }

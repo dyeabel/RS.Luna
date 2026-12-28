@@ -859,6 +859,13 @@ mod tests {
             "připomeň mi zítra, že by 10 lístků stačilo",
             "připomeň mi v pátek že by 3 dny stačily",
             "zapni play station",
+            "klik na dveřích",
+            "kil mouky je dost",
+            "svíce na stole",
+            "kvit jsme",
+            "start závodu je zítra",
+            "play off začíná",
+            "klik",
         ] {
             moved.extend(to_czech(text).map(|czech| format!("{text} → {czech}")));
         }

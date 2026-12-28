@@ -13,6 +13,7 @@ use crate::{
 pub(super) const REMEMBERED: Duration = Duration::from_secs(10 * 60);
 /// Jak dlouho se čeká, až telefon přání potvrdí.
 const CONFIRMED_IN: Duration = Duration::from_secs(5);
+const READING: reply::Text = reply::Text("Čtu si to", "Reading it");
 
 impl Assistant {
     /// Příloha, na kterou se věta ptá, i když ji tentokrát nemá u sebe.
@@ -364,8 +365,8 @@ impl Assistant {
         }
         self.router.wake();
         self.hud.source("");
-        self.hud
-            .set(State::Working, &say!("Čtu si to", "Reading it"));
+        // Stejně jako u [`Event::Long`] níž, ať ukazatel nepřeskakuje mezi řečmi.
+        self.hud.set(State::Working, READING.0);
         self.said.clear();
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
@@ -378,10 +379,7 @@ impl Assistant {
         let over_limit = self.spending.is_over(self.store.get().limit_mesicne);
         let talk = self.last_talk();
         self.turn = Some(crate::reply::spawn(async move {
-            let _ = events.send(Event::Long(
-                Chore::Text,
-                crate::reply::Text("Čtu si to", "Reading it"),
-            ));
+            let _ = events.send(Event::Long(Chore::Text, READING));
             // Čtení přílohy soubory spotřebuje, graf z nich ale potřebuje buňky.
             let files = attached.files.clone();
             // „Zeptej se Clauda, co je to za kytku“ je samo svolením.

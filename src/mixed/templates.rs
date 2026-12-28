@@ -323,6 +323,10 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
         "napiš do vyhledávání {x}",
     ),
     ("read me this|the page", "přečti mi tuhle stránku"),
+    (
+        "save (the|my) calendar to (a) file",
+        "ulož kalendář do souboru",
+    ),
     ("save it", "ulož to"),
     ("copy that|this|it", "zkopíruj to"),
     ("paste it|that", "vlož to"),

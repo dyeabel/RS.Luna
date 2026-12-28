@@ -1076,10 +1076,12 @@ impl Assistant {
             return;
         }
         let found = self.tools.conversions();
+        if found.is_empty() {
+            return;
+        }
         // Ptá se sama od sebe, česky, a otázka se skládá až po tomhle.
         reply::set(Lang::Cs);
         let question = match found.as_slice() {
-            [] => return,
             [(_, actions)] => {
                 let what = match actions.first() {
                     Some(Action::Habit(_)) => say!("návyk", "a habit"),

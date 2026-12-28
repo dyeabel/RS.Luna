@@ -8413,3 +8413,38 @@ async fn move_command_is_answered_in_its_own_language() {
     );
     s.end().await;
 }
+
+/// Rutina, ze které úkol udělat nejde, řeč rozhovoru nemění.
+#[tokio::test]
+async fn nothing_to_convert_keeps_the_language() {
+    let (tools, _) = fake_tools("prevod-nic");
+    let store = tools.db.store();
+    let (games, front, _) = fake_games("prevod-nic", store.clone());
+    front.lock().unwrap().push("explorer.exe".into());
+    let mut a = Assistant::new(
+        Arc::new(tools),
+        None,
+        None,
+        Hud::off(),
+        store.clone(),
+        Spending::in_memory(),
+        Router::new(store, || false),
+        games,
+    );
+    let plan = crate::routines::Plan {
+        at: tomorrow_at(9),
+        repeat: crate::when::Repeat::Denne,
+        sentence: "přidej úkol vynést koš a ztlum zvuk".into(),
+    };
+    a.tools.routines.add(plan, Now::local()).unwrap();
+    assert!(!a.tools.routines.misplaced().is_empty());
+    assert!(a.tools.conversions().is_empty());
+    // Bez klidu by se neptala vůbec a zkouška by nic neřekla.
+    a.hud.set(State::Idle, "");
+    assert!(!a.is_quiet());
+    crate::reply::scope(Lang::En, async {
+        a.offer_conversion();
+        assert_eq!(crate::reply::current(), Lang::En);
+    })
+    .await;
+}

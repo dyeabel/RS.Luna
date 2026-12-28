@@ -2,7 +2,7 @@
 //! český povel, takže platí stejná pravidla a stejné otázky. Obsah (`{x}`) zůstává doslova.
 //!
 //! Zápis vzoru: `a|b` jedno z nich, `(a|b)` nepovinné slovo, `{k}` druh, `{s}` výběr, `{t}`
-//! čas, `{m}` „meeting“ nebo „appointment“ (zůstane v názvu), `{x}` a `{y}` obsah. Vzor musí
+//! čas, `{w}` čas, před kterým smí stát „for“, `{m}` „meeting“ nebo „appointment“ (zůstane v názvu), `{x}` a `{y}` obsah. Vzor musí
 //! pokrýt celou větu a platí první, který sedí. `{t}` hned za obsahem musí mít vlastní
 //! anglické slovo („on Friday“, „at nine“), holý den a doba patří k obsahu.
 
@@ -121,35 +121,35 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ),
     // Kalendář
     (
-        "add|schedule|create|make|set (a|an) event {x} to (the|my) calendar {t}",
+        "add|schedule|create|make|set (a|an) event {x} to (the|my) calendar {w}",
         "přidej do kalendáře {t} {x}",
     ),
     (
-        "add|schedule|create|make|set (a|an) event {x} {t}",
+        "add|schedule|create|make|set (a|an) event {x} {w}",
         "přidej do kalendáře {t} {x}",
     ),
     (
-        "add|schedule|create|make|set (a|an) {m} to (the|my) calendar {t}",
+        "add|schedule|create|make|set (a|an) {m} to (the|my) calendar {w}",
         "přidej do kalendáře {t} {m}",
     ),
     (
-        "add|schedule|create|make|set (a|an) {m} {t}",
+        "add|schedule|create|make|set (a|an) {m} {w}",
         "přidej do kalendáře {t} {m}",
     ),
     (
-        "add|schedule|create|make|set (a|an) {m} {x} to (the|my) calendar {t}",
+        "add|schedule|create|make|set (a|an) {m} {x} to (the|my) calendar {w}",
         "přidej do kalendáře {t} {m} {x}",
     ),
     (
-        "add|schedule|create|make|set (a|an) {m} {x} {t}",
+        "add|schedule|create|make|set (a|an) {m} {x} {w}",
         "přidej do kalendáře {t} {m} {x}",
     ),
     (
-        "add|schedule|create|make|set (a|an) {x} {m} to (the|my) calendar {t}",
+        "add|schedule|create|make|set (a|an) {x} {m} to (the|my) calendar {w}",
         "přidej do kalendáře {t} {x} {m}",
     ),
     (
-        "add|schedule|create|make|set (a|an) {x} {m} {t}",
+        "add|schedule|create|make|set (a|an) {x} {m} {w}",
         "přidej do kalendáře {t} {x} {m}",
     ),
     (
@@ -336,11 +336,21 @@ impl Said<'_> {
                 .rev()
                 .find_map(|j| capture(token, english::when(&self.raw[i..j])?, j)),
             // „A meeting reminder“ není schůzka.
+            // „For an hour“ je doba, „for Friday at three“ čas s „for“ navíc.
+            "{w}" => (i + 1..=len).rev().find_map(|j| {
+                let when = english::when(&self.raw[i..j]).or_else(|| {
+                    (self.at(i) == "for")
+                        .then(|| english::when(&self.raw[i + 1..j]))
+                        .flatten()
+                })?;
+                capture("{t}", when, j)
+            }),
             "{m}" => (["meeting", "appointment"].contains(&self.at(i)) && !is_kind(self.at(i + 1)))
                 .then(|| capture(token, self.at(i).into(), i + 1))
                 .flatten(),
             "{x}" | "{y}" => (i + 1..=len).find_map(|j| {
-                if rest.first() == Some(&"{t}") && !self.is_time_apart(j)
+                if rest.first() == Some(&"{t}") && !self.is_time_apart(j, false)
+                    || rest.first() == Some(&"{w}") && !self.is_time_apart(j, true)
                     || rest.first() == Some(&"{m}") && !self.is_modifier(i, j)
                 {
                     return None;
@@ -365,9 +375,12 @@ impl Said<'_> {
 
     /// Je za obsahem od slova `j` opravdu čas? „Study for two days“ a „buy a ticket for
     /// Friday“ jsou celé obsah: za „for“ a „until“, holý den ani doba bez vlastního slova.
-    fn is_time_apart(&self, j: usize) -> bool {
+    fn is_time_apart(&self, j: usize, led_by_for: bool) -> bool {
         let bound = |k| ["for", "until"].contains(&self.at(k));
-        let from = self.skip(j);
+        let mut from = self.skip(j);
+        if led_by_for && self.at(from) == "for" {
+            from += 1;
+        }
         from < self.raw.len()
             && !bound(from)
             && !bound(j - 1)
@@ -608,6 +621,26 @@ mod tests {
             (
                 "create a meeting about budget on Monday at ten",
                 "přidej do kalendáře v pondělí v 10:00 meeting about budget",
+            ),
+            (
+                "schedule a meeting for Friday at three",
+                "přidej do kalendáře v pátek v 3:00 meeting",
+            ),
+            (
+                "add an appointment for Friday at three",
+                "přidej do kalendáře v pátek v 3:00 appointment",
+            ),
+            (
+                "add an event concert for Friday at seven",
+                "přidej do kalendáře v pátek v 7:00 concert",
+            ),
+            (
+                "schedule a meeting for tomorrow at two",
+                "přidej do kalendáře zítra v 2:00 meeting",
+            ),
+            (
+                "add an event drinks for two at seven",
+                "přidej do kalendáře v 7:00 drinks for two",
             ),
         ] {
             assert_eq!(find(said).as_deref(), Some(czech), "{said}");

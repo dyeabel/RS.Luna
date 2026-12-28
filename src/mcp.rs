@@ -241,17 +241,33 @@ fn without_logins(text: &str) -> String {
         let web = ["http", "https", "ws", "wss", "ftp"]
             .iter()
             .any(|web| scheme.ends_with(web));
-        let ends = |c: char| matches!(c, '/' | '?' | '#') || web && c == '\\';
         let word = &text[start..end];
-        let host = &word[..word.find(ends).unwrap_or(word.len())];
-        let sign = host.rfind('@').map(|at| start + at).or_else(|| {
-            // Lomítko v hesle: za dvojtečkou pak není číslo portu. Adresa IPv6 má dvojteček víc.
-            let (_, port) = host.split_once(':')?;
-            let port = port.chars().all(|c| c.is_ascii_digit());
-            last.filter(|&at| at >= start && !port && !host.starts_with('['))
-        });
-        from = match sign {
-            Some(sign) => {
+        // Zavináč za přihlášením, když jméno serveru končí některým z `ends`.
+        let sign = |ends: &[char]| {
+            let host = &word[..word.find(ends).unwrap_or(word.len())];
+            host.rfind('@').map(|at| start + at).or_else(|| {
+                // Lomítko v hesle: za dvojtečkou pak není číslo portu. IPv6 má dvojteček víc.
+                let (_, port) = host.split_once(':')?;
+                let port = port.chars().all(|c| c.is_ascii_digit());
+                last.filter(|&at| at >= start && !port && !host.starts_with('['))
+            })
+        };
+        const PATH: &[char] = &['/', '?', '#'];
+        // Co skrýt: odkud a po který zavináč.
+        let masked = match sign(if web { &['/', '?', '#', '\\'] } else { PATH }) {
+            Some(sign) => Some((start, sign)),
+            // DOMÉNA\jméno:heslo@ u proxy: skryje se jen heslo, ať je vidět, kam se půjde.
+            None if web => sign(PATH).and_then(|sign| {
+                let login = &text[start..sign];
+                let domain = login.find('\\')?;
+                let colon = domain + login[domain..].find(':')?;
+                Some((start + colon + 1, sign))
+            }),
+            None => None,
+        };
+        from = match masked {
+            Some((secret, sign)) => {
+                out.push_str(&text[start..secret]);
                 out.push('…');
                 sign
             }
@@ -1487,6 +1503,25 @@ pub(crate) mod tests {
             "Viz\nhttps://evil.com\\@github.com/x",
         ] {
             assert_eq!(server.hide(shown), shown);
+        }
+        // Heslo k proxy s doménou se skryje, doména, jméno i to, kam se půjde, zůstanou.
+        for (typed, shown) in [
+            (
+                "http://FIRMA\\petr:tajne@proxy:8080",
+                "http://FIRMA\\petr:…@proxy:8080",
+            ),
+            (
+                "http://FIRMA\\petr:ta/jne@proxy",
+                "http://FIRMA\\petr:…@proxy",
+            ),
+            (
+                "https://evil.com\\a:b@github.com",
+                "https://evil.com\\a:…@github.com",
+            ),
+            // Zpětné lomítko v hesle bez domény.
+            ("http://petr:ta\\jne@proxy", "http://…@proxy"),
+        ] {
+            assert_eq!(server.hide(typed), shown);
         }
         // Jinde je lomítko s doménou součást přihlášení.
         assert_eq!(

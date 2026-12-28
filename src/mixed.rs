@@ -429,7 +429,7 @@ pub fn to_czech(text: &str) -> Option<String> {
         return Some(czech);
     }
     // Převedená věta už je česká a anglická hodina by se v ní nepoznala.
-    let timed = is_timed(text).then(|| english::time(text)).flatten();
+    let timed = is_timed(text).then(|| english::word_time(text)).flatten();
     let text = timed.as_ref().map_or(text, |t| &t.text);
     let (raw, plain) = split(text);
     // Příkaz do terminálu se bere doslova, delší řeč není povel.

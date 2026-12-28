@@ -812,12 +812,19 @@ impl Reader {
 /// V české větě bez anglického povelu jen nezaměnitelné obraty: „že by 10 lístků“ hodina není.
 pub fn time(text: &str) -> Option<Timed> {
     let free = !is_czech_sentence(text);
-    read_time(text, free, free)
+    read_time(text, free, free, true)
+}
+
+/// [`time`] pro větu, ve které za časem stojí i obsah: „until six“, „by Friday“ ani „twice a
+/// week“ v něm nepřepisuje.
+pub(crate) fn word_time(text: &str) -> Option<Timed> {
+    let free = !is_czech_sentence(text);
+    read_time(text, free, free, false)
 }
 
 /// Má se kvůli anglickým slovům počkat? Jen pro pojistky: „at ten“ platí i v české větě.
 pub fn waits(text: &str) -> bool {
-    read_time(text, true, !is_czech_sentence(text)).is_some_and(|t| t.waits)
+    read_time(text, true, !is_czech_sentence(text), true).is_some_and(|t| t.waits)
 }
 
 fn is_czech_sentence(text: &str) -> bool {
@@ -828,7 +835,7 @@ fn is_czech_sentence(text: &str) -> bool {
 pub(crate) fn when(words: &[&str]) -> Option<String> {
     let text = words.join(" ");
     let text = text.trim_end_matches([',', '.', '!', '?']);
-    if let Some(timed) = read_time(text, true, true)
+    if let Some(timed) = read_time(text, true, true, true)
         && timed.whole
     {
         return Some(timed.text);
@@ -868,7 +875,8 @@ pub(crate) fn plain(raw: &[&str]) -> Vec<String> {
 }
 
 /// `at`: smí „at“ stát kdekoli, ne jen hned za anglickým dnem. `by`: smí „by“ znamenat hodinu.
-fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
+/// `phrase`: čte se celý čas, viz [`phrase_time`].
+fn read_time(text: &str, at: bool, by: bool, phrase: bool) -> Option<Timed> {
     let raw: Vec<&str> = text.split_whitespace().collect();
     let read = Reader { plain: plain(&raw) };
     let day = |i: usize| {
@@ -905,24 +913,25 @@ fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
             "in" => read.span(i + 1).map(|(t, n)| (t, n + 1, true)),
             "at" if !at && !after_time => None,
             "by" if !by => None,
-            "by" if (next, read.at(i + 2), read.at(i + 3)) == ("the", "end", "of")
+            "by" if phrase
+                && (next, read.at(i + 2), read.at(i + 3)) == ("the", "end", "of")
                 && read.month(i + 4).is_some() =>
             {
                 read.month(i + 4)
                     .map(|m| (format!("do konce {m}"), 5, true))
             }
-            "by" if day_at(i + 1).is_some() => {
+            "by" if phrase && day_at(i + 1).is_some() => {
                 day_at(i + 1).map(|d| (format!("do {}", DAY_FORMS[d].0), 2, true))
             }
             // Doba a konec nejsou odklad.
-            "until" if at => read.clock(i + 1).map(|(t, n)| {
+            "until" if at && phrase => read.clock(i + 1).map(|(t, n)| {
                 let t = match t.as_str() {
                     "o půlnoci" => "půlnoci",
                     t => t.split_once(' ').map_or(t, |(_, hour)| hour),
                 };
                 (format!("do {t}"), n + 1, false)
             }),
-            "for" if at => read.span(i + 1).and_then(|(t, n)| {
+            "for" if at && phrase => read.span(i + 1).and_then(|(t, n)| {
                 let t = t.strip_prefix("za ")?;
                 let one = match t {
                     "1 sekund" => "sekundu",
@@ -936,16 +945,17 @@ fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
                 Some((format!("na {one}"), n + 1, false))
             }),
             // V české větě jsou tahle slova z obsahu: „send Monday's report“.
-            "tomorrow's" if at => Some(("zítřejší".into(), 1, false)),
-            "today's" if at => Some(("dnešní".into(), 1, false)),
-            _ if at && day_at_owned(i).is_some() => {
+            "tomorrow's" if at && phrase => Some(("zítřejší".into(), 1, false)),
+            "today's" if at && phrase => Some(("dnešní".into(), 1, false)),
+            _ if at && phrase && day_at_owned(i).is_some() => {
                 day_at_owned(i).map(|d| (DAY_FORMS[d].1.into(), 1, false))
             }
-            "once" | "twice" if at && (next, read.at(i + 2)) == ("a", "week") => {
+            "once" | "twice" if at && phrase && (next, read.at(i + 2)) == ("a", "week") => {
                 let times = if word == "once" { "jednou" } else { "dvakrát" };
                 Some((format!("{times} týdně"), 3, false))
             }
             _ if at
+                && phrase
                 && read.number(i).is_some_and(|(_, n)| {
                     (read.at(i + n), read.at(i + n + 1), read.at(i + n + 2))
                         == ("times", "a", "week")
@@ -966,6 +976,7 @@ fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
                 })
             }
             _ if at
+                && phrase
                 && read
                     .number(i)
                     .is_some_and(|(_, n)| read.at(i + n) == "o'clock") =>
@@ -989,7 +1000,7 @@ fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
             }
             "this" if part(next).is_some() => Some(("dnes".into(), 1, true)),
             "on" if day(i + 1).is_some() => day(i + 1).map(|d| (d.1.into(), 2, true)),
-            "next" if at && next == "week" => Some(("příští týden".into(), 2, true)),
+            "next" if at && phrase && next == "week" => Some(("příští týden".into(), 2, true)),
             "next" if day(i + 1).is_some() => day(i + 1).map(|d| {
                 (
                     format!("příští {}", d.1.split_once(' ').unwrap().1),
@@ -1172,6 +1183,32 @@ mod tests {
             "Spotify",
         ] {
             assert!(!is_english(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn time_words_inside_a_reminder_stay() {
+        for (said, kept) in [
+            (
+                "remind me on Friday that the shop is open until six",
+                "until six",
+            ),
+            (
+                "remind me tomorrow that I swim twice a week",
+                "twice a week",
+            ),
+            (
+                "remind me at five that the offer ends next week",
+                "next week",
+            ),
+            ("remind me that the invoice is due by Friday", "by Friday"),
+            (
+                "remind me tomorrow that the parking is paid for two hours",
+                "for two hours",
+            ),
+        ] {
+            let czech = crate::mixed::to_czech(said).unwrap();
+            assert!(czech.contains(kept), "{said}: {czech}");
         }
     }
 

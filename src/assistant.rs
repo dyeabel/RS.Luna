@@ -1277,11 +1277,19 @@ impl Assistant {
         self.history = known
             .into_iter()
             .map(|(question, answer)| {
-                // Záznam údaj nemá, obrázek se pozná podle jména, pod kterým se kreslil.
+                // Záznam údaj nemá, obrázek se pozná podle jména, jak ho Luna ohlašuje.
                 let drawn = self.tools.drawn.lock().unwrap();
-                let pictured = drawn
-                    .as_ref()
-                    .is_some_and(|d| answer.contains(&d.prompt.czech));
+                let pictured = drawn.as_ref().is_some_and(|d| {
+                    let name = &d.prompt.czech;
+                    [
+                        format!("„{name}“"),
+                        format!("“{name}”"),
+                        format!("obrázek: {name}"), // jen česky: tvar ze záznamu
+                        format!("picture: {name}"),
+                    ]
+                    .iter()
+                    .any(|announced| answer.contains(announced))
+                });
                 Exchange {
                     question,
                     answer,

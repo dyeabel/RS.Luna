@@ -8292,3 +8292,49 @@ async fn button_keeps_the_language_of_a_game_question() {
     assert_eq!(voiced(&s, "leave it").await.1, Some(Lang::En));
     s.end().await;
 }
+
+/// Po otevření staršího rozhovoru je obrázek jen odpověď, která ho jménem ohlásila.
+#[tokio::test]
+async fn reopened_answer_is_a_picture_only_when_announced() {
+    let (tools, _) = fake_tools("obrazek-otevreny");
+    let (tools, store) = (Arc::new(tools), Store::in_memory());
+    let (games, ..) = fake_games("obrazek-otevreny", store.clone());
+    *tools.drawn.lock().unwrap() = Some(crate::drawing::Drawn {
+        prompt: crate::drawing::Prompt {
+            czech: "hroch".into(),
+            english: "A hippo".into(),
+            main: Vec::new(),
+        },
+        size: (1024, 1024),
+        picture: None,
+    });
+    let answers = [
+        ("Dospělý hroch váží 1500 kg.", false),
+        ("Hotovo, obrázek „hroch“ máte otevřený.", true),
+        ("Done, the picture “hroch” is open.", true),
+        ("Kreslím obrázek: hroch. Krok 3 z 8.", true),
+        ("Drawing a picture: hroch.", true),
+    ];
+    for (answer, _) in answers {
+        tools.db.record("uživatel", "a co dál");
+        tools.db.record("Luna", answer);
+    }
+    let talk = crate::history::talks(&tools.db, "").unwrap().remove(0);
+    let mut a = Assistant::new(
+        tools,
+        None,
+        None,
+        Hud::off(),
+        store.clone(),
+        Spending::in_memory(),
+        Router::new(store, || false),
+        games,
+    );
+    a.reopen(&talk).await;
+    let pictured: Vec<_> = a
+        .history
+        .iter()
+        .map(|e| (e.answer.as_str(), e.pictured))
+        .collect();
+    assert_eq!(pictured, answers);
+}

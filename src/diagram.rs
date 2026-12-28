@@ -408,24 +408,30 @@ impl Diagram {
             }
             None if self.shape == Shape::Net => part(points[0], points[1], 0.5),
             None => {
-                let to = self.links[i].to;
-                let shared = self.links.iter().enumerate().any(|(n, l)| {
-                    l.to == to
-                        && l.from != to
-                        && n != i
-                        && !l.text.is_empty()
-                        && detour(n).is_none()
-                });
-                // Poslední úsek je krátký a popisek by zakryl šipku, patří do ohybu. Sdílí-li
-                // ohyb víc popisků, má každý svůj kus příčky blíž ke zdroji.
-                let (x, y) = match shared {
-                    true => part(points[1], points[2], 0.35),
-                    false => points[2],
+                let (from, to) = (self.links[i].from, self.links[i].to);
+                let others: Vec<usize> = (0..self.links.len())
+                    .filter(|&n| n != i && self.links[n].to == to && self.links[n].from != to)
+                    .collect();
+                let straight = points[1] == points[2];
+                // Poslední úsek je krátký a popisek by zakryl šipku, patří do ohybu. Vede-li ohybem
+                // i jiná čára, má popisek svůj kus příčky blíž ke zdroji, bez příčky úsek pod ním.
+                let (x, y) = match (others.is_empty(), straight) {
+                    (true, _) => points[2],
+                    (false, false) => part(points[1], points[2], 0.35),
+                    (false, true) => part(points[0], points[1], 0.5),
                 };
-                // Na šířku šipka míří vodorovně, popisek je nad čarou.
-                match self.wide {
-                    true => (x, y - 20.0),
-                    false => (x, y),
+                // Na šířku šipka míří vodorovně, popisek je nad čarou. Na krátkém úseku pod
+                // zdrojem ho čáry, které přicházejí jen shora, posunou pod ni.
+                let below = straight
+                    && !others.is_empty()
+                    && others.iter().all(|&n| {
+                        detour(n).is_none()
+                            && placed.boxes[self.links[n].from].1 < placed.boxes[from].1
+                    });
+                match (self.wide, below) {
+                    (true, false) => (x, y - 20.0),
+                    (true, true) => (x, y + 20.0),
+                    (false, _) => (x, y),
                 }
             }
         }
@@ -978,23 +984,53 @@ mod tests {
         let seven: Vec<String> = (0..8).map(|i| i.to_string()).collect();
         let nodes: Vec<_> = seven.iter().map(|i| (i.as_str(), i.as_str())).collect();
         let children: Vec<_> = seven[1..].iter().map(|i| ("0", i.as_str())).collect();
+        // Do „d“ vedou dvě čáry a popisek má jen jedna, u řetězu je druhá okliková.
+        let joined = [("a", "b"), ("a", "c"), ("b", "d"), ("c", "d")];
+        let chain = [("a", "b"), ("b", "c"), ("a", "c")];
+        let all = |call: Value| (call, vec!["ano"; 7]);
         let cases = [
-            input("flow", &four, &crossed),
-            input("flow", &four, &[("a", "c"), ("b", "c"), ("c", "d")]),
-            input("tree", &nodes, &children),
+            all(input("flow", &four, &crossed)),
+            all(input("flow", &four, &[("a", "c"), ("b", "c"), ("c", "d")])),
+            all(input("tree", &nodes, &children)),
+            (
+                input("flow", &four, &joined),
+                vec!["ano", "ne", "", "poslat rovnou"],
+            ),
+            (
+                input("flow", &four[..3], &chain),
+                vec!["", "poslat rovnou", ""],
+            ),
         ];
         let mut wrong = Vec::new();
-        for (case, call) in cases.iter().enumerate() {
+        for (case, (call, texts)) in cases.iter().enumerate() {
             for wide in [false, true] {
                 let mut diagram = Diagram::from_call(call).unwrap();
                 diagram.wide = wide;
-                diagram.links.iter_mut().for_each(|l| l.text = "ano".into());
+                for (link, text) in diagram.links.iter_mut().zip(texts) {
+                    link.text = text.to_string();
+                }
                 let placed = diagram.placed();
                 let spots: Vec<_> = (0..diagram.links.len())
-                    .map(|i| diagram.label_at(i, &placed))
+                    .filter(|&i| !diagram.links[i].text.is_empty())
+                    .map(|i| (i, diagram.label_at(i, &placed)))
                     .collect();
-                for (i, &(x, y)) in spots.iter().enumerate() {
-                    for (j, &(u, v)) in spots.iter().enumerate().skip(i + 1) {
+                for (at, &(i, (x, y))) in spots.iter().enumerate() {
+                    // Popisek nesmí ležet na jiné čáře do téhož prvku, četl by se jako její.
+                    for (j, other) in diagram.links.iter().enumerate() {
+                        let crossed = j != i
+                            && other.to == diagram.links[i].to
+                            && diagram.route(j, &placed).windows(2).any(|pair| {
+                                let ((x1, y1), (x2, y2)) = (pair[0], pair[1]);
+                                x1.min(x2) < x + 47.0
+                                    && x1.max(x2) > x - 47.0
+                                    && y1.min(y2) < y + 12.0
+                                    && y1.max(y2) > y - 12.0
+                            });
+                        if crossed {
+                            wrong.push((case, wide, "cizí čára", i, j));
+                        }
+                    }
+                    for &(j, (u, v)) in &spots[at + 1..] {
                         // Krátký popisek je asi 40 × 24 bodů.
                         if (x - u).abs() < 40.0 && (y - v).abs() < 24.0 {
                             wrong.push((case, wide, "popisky", i, j));

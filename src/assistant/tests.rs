@@ -6457,9 +6457,15 @@ async fn last_chart_is_changed_and_copied() {
     assert_eq!(pictures(&s).len(), 4);
     assert_eq!(shown_chart(&s).unwrap().labels.len(), 3);
 
-    // Obrázek hrocha nakreslený po grafu.
-    hippo(&s);
-    *s.tools.figure.lock().unwrap() = None;
+    // Po grafu se kreslí obrázek hrocha, graf tím přestává platit.
+    let missing = |settings: &mut crate::settings::Settings| {
+        settings.obrazky_program = "Z:/nikde/sd-cli.exe".into();
+        settings.obrazky_slozka = "Z:/nikde".into();
+    };
+    s.tools.db.store().change(missing).unwrap();
+    s.say("nakresli hrocha");
+    s.wait_for_text("Nakreslit to nejde").await;
+    assert!(shown_chart(&s).is_none());
     claude_answers(&s);
     s.say("udělej z toho koláč");
     s.wait_for_text("Claude").await;
@@ -6586,12 +6592,16 @@ async fn sent_table_becomes_a_chart() {
         text: text.into(),
         ..Attached::default()
     };
+    let decimals = prose("Jídlo 1250,50 Kč\nNájem 15000,00 Kč");
     // Čárka ve větě ani desetinná z ní tabulku nedělají.
     let line_of_text = prose("Inflace vzrostla o 12,5 %");
     let article = prose("Inflace vzrostla o 12,5 %\nDál už to neporoste.");
     for (text, attached) in [
         ("můžeš mi z toho grafu říct, co roste", &photo),
         ("udělej z toho koláč", &photo),
+        ("udělej z toho grafu koláč", &photo),
+        // Desetinné čárky nejsou sloupce tabulky.
+        ("udělej z té tabulky graf", &decimals),
         ("můžeš mi z toho grafu říct, co roste", &line_of_text),
         ("můžeš mi z toho grafu říct, co roste", &article),
         ("můžeš mi říct, co je na grafu z roku 2024", &photo),
@@ -6607,6 +6617,60 @@ async fn sent_table_becomes_a_chart() {
     wait(8).await;
     assert_eq!(shown_chart(&s).unwrap().title, "tržby");
     assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn decimal_commas_in_the_clipboard_are_no_table() {
+    let s = start("graf-desetinna");
+    *s.fake.2.lock().unwrap() = "1250,50\n980,20\n455,90".into();
+    s.say("graf ze schránky");
+    s.wait_for_text("Ve schránce nevidím tabulku.").await;
+    assert!(pictures(&s).is_empty());
+    // Čárka za názvem sloupce odděluje.
+    *s.fake.2.lock().unwrap() = "měsíc,tržby\nleden,5\núnor,7".into();
+    draws(&s, "graf ze schránky", 1).await;
+    assert_eq!(shown_chart(&s).unwrap().labels, ["leden", "únor"]);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn remembered_table_gives_way_to_a_named_file() {
+    let s = start("graf-pamatovana");
+    let (line, _events) = fake_phone("a");
+    let names = ["dokumenty/rozpocet.csv", "dokumenty/prodeje-2024.csv"];
+    let files = give_files(&s.fake, "graf-pamatovana", &names);
+    for name in names {
+        std::fs::write(files.0.join(name), "co;kolik\nz počítače;5\n").unwrap();
+    }
+    let sent = Attached {
+        files: vec![crate::attached::File {
+            name: "prodeje.xlsx".into(),
+            data: workbook(&[["měsíc", "tržby"], ["leden", "5"], ["únor", "7"]]),
+        }],
+        ..Attached::default()
+    };
+    let wait = async |count: usize| {
+        for _ in 0..300 {
+            if pictures(&s).len() >= count && s.hud.state() == State::Done {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("chybí obrázek {count}, je „{}“", s.hud.text());
+    };
+    s.phone(&line, Order::With("udělej z té tabulky graf".into(), sent));
+    wait(1).await;
+    s.phone(&line, Order::Text("otoč ten graf z tabulky na výšku".into()));
+    wait(2).await;
+    assert!(shown_chart(&s).unwrap().tall);
+    // Jméno přílohy znamená přílohu, i když má počítač podobný soubor.
+    s.phone(&line, Order::Text("udělej graf z tabulky prodeje".into()));
+    wait(3).await;
+    assert_eq!(shown_chart(&s).unwrap().labels, ["leden", "únor"]);
+    s.phone(&line, Order::Text("udělej graf z tabulky rozpočet".into()));
+    wait(4).await;
+    assert_eq!(shown_chart(&s).unwrap().labels, ["z počítače"]);
     s.end().await;
 }
 
@@ -6707,6 +6771,8 @@ async fn one_value_is_added_to_the_chart() {
         shown_chart(&s).unwrap().labels,
         ["leden", "únor", "březen", "duben", "květen"]
     );
+    draws(&s, "dej do grafu červen 300 a červenec 200", 5).await;
+    assert_eq!(shown_chart(&s).unwrap().labels.len(), 7);
     s.end().await;
 }
 
@@ -6727,6 +6793,35 @@ async fn open_file_is_the_longest_name_in_the_title() {
     *s.fake.11.lock().unwrap() = "muj-rozpocet.csv - Excel".into();
     draws(&s, "udělej z té tabulky graf", 1).await;
     assert_eq!(shown_chart(&s).unwrap().labels, ["otevřené"]);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn open_file_with_a_hidden_extension_is_the_longest_name() {
+    let s = start("graf-kopie");
+    let names = [
+        "dokumenty/prodeje.csv",
+        "dokumenty/prodeje – kopie.csv",
+        "dokumenty/rozpocet.csv",
+        "dokumenty/rozpocet - 2025.csv",
+    ];
+    let files = give_files(&s.fake, "graf-kopie", &names);
+    for (at, name) in names.iter().enumerate() {
+        let path = files.0.join(name);
+        std::fs::write(&path, format!("co;kolik\nsoubor {at};5\n")).unwrap();
+        // Kratší jméno je vždycky novější.
+        let age = Duration::from_secs(3600 * (at as u64 % 2));
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - age).unwrap();
+    }
+    for (count, title, label) in [
+        (1, "prodeje – kopie - Excel", "soubor 1"),
+        (2, "Rozpocet - 2025 - Excel", "soubor 3"),
+    ] {
+        *s.fake.11.lock().unwrap() = title.into();
+        draws(&s, "udělej z té tabulky graf", count).await;
+        assert_eq!(shown_chart(&s).unwrap().labels, [label], "{title}");
+    }
     s.end().await;
 }
 

@@ -7925,3 +7925,70 @@ async fn own_notices_stay_czech_after_english() {
     assert_eq!(morning.1, Some(Lang::Cs), "{}", morning.0);
     s.end().await;
 }
+
+/// Text delší, než aby ho Luna po úpravě řekla: zazní jen věta, že je ve schránce.
+const LONG_FIXED: &str = "Dobrý den, posílám fakturu za minulý měsíc a k ní i přehled všech \
+     odpracovaných hodin. Prosím o její úhradu do konce příštího týdne na účet, který je \
+     uvedený v záhlaví. Děkuji.";
+
+#[tokio::test]
+async fn resumed_work_keeps_its_language() {
+    for (order, other, part, lang) in [
+        (
+            "oprav text ve schránce",
+            "what time is it",
+            "výsledek máte ve schránce",
+            Lang::Cs,
+        ),
+        (
+            "translate this into czech",
+            "kolik je hodin",
+            "Přepsala jsem to",
+            Lang::En,
+        ),
+    ] {
+        let port = slow_model(SLOW, Duration::from_millis(700), LONG_FIXED);
+        let s = start_on(&format!("rec-stranou-{lang:?}"), Some(port));
+        let text = format!("{SLOW} fakturu.");
+        *s.fake.2.lock().unwrap() = text.clone();
+        // Anglický povel přepisuje označený text, česká práce bere schránku.
+        if lang == Lang::En {
+            *s.fake.7.lock().unwrap() = Some(crate::clipboard::Selected {
+                window: 1,
+                text,
+                editable: true,
+            });
+        }
+        s.say(order);
+        s.wait_for_state_text(State::Working, "Pracuji s textem")
+            .await;
+        s.say(other);
+        assert_eq!(voiced(&s, part).await.1, Some(lang), "{order}");
+        s.end().await;
+    }
+}
+
+/// Věta s přílohou odloží práci dřív, než rozhovor přejde na její řeč.
+#[tokio::test]
+async fn work_set_aside_by_an_attachment_keeps_its_language() {
+    let port = slow_model(SLOW, Duration::from_millis(700), LONG_FIXED);
+    let s = start_on("rec-stranou-priloha", Some(port));
+    let change = |s: &mut crate::settings::Settings| s.mistni_model_obraz = "m.gguf".into();
+    s.tools.db.store().change(change).unwrap();
+    *s.fake.2.lock().unwrap() = format!("{SLOW} fakturu.");
+    let (line, mut events) = fake_phone("a");
+    s.phone(&line, Order::Text("oprav text ve schránce".into()));
+    s.wait_for_state_text(State::Working, "Pracuji s textem")
+        .await;
+    s.phone(&line, Order::With("what is this".into(), photo()));
+    let lang = |message: &serde_json::Value| line.text_of(id_of(message)).unwrap().1;
+    // Nejdřív odpověď na přílohu, po ní odložená práce.
+    told(&mut events, "jarvis").await;
+    let done = told(&mut events, "jarvis").await;
+    assert!(
+        done["text"].as_str().unwrap().contains("ve schránce"),
+        "{done}"
+    );
+    assert_eq!(lang(&done), Some(Lang::Cs));
+    s.end().await;
+}

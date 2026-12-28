@@ -265,7 +265,6 @@ impl Assistant {
 
     /// Věta s přílohou. Odpovídá místní model, Claude jen po svolení.
     pub(super) async fn hear_with(&mut self, text: String, mut attached: Attached) {
-        crate::reply::set(crate::reply::language(&text));
         self.tools.next_sentence();
         // Ani po větě s přílohou už „pošli to podrobněji“ snímky nemyslí.
         self.shared_screens = None;
@@ -291,6 +290,8 @@ impl Assistant {
             self.tools.db.record("souhlas", &missed);
         }
         self.make_way().await;
+        // Až teď: odložené práci zůstává řeč jejího povelu.
+        crate::reply::set(crate::reply::language(&text));
         self.said.clear();
         self.asked = text.clone();
         self.by_claude = false;

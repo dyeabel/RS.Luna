@@ -139,6 +139,8 @@ pub(super) struct Aside {
     by_claude: bool,
     by_claude_code: bool,
     pub(super) phone: Option<Line>,
+    /// Řeč povelu, kterým práce začala.
+    lang: crate::reply::Lang,
 }
 
 impl Aside {
@@ -316,6 +318,7 @@ impl Assistant {
             by_claude: self.by_claude,
             by_claude_code: self.by_claude_code,
             phone: self.phone.clone(),
+            lang: crate::reply::current(),
         };
         // Další věta na práci může navazovat, i když ještě není hotová.
         self.asked.clone_from(&aside.asked);
@@ -360,6 +363,7 @@ impl Assistant {
         }
         let mut aside = self.asides.remove(ready.unwrap_or(self.asides.len() - 1));
         self.switch_to(aside.phone.take()).await;
+        crate::reply::set(aside.lang);
         let note = aside.note();
         if let Some(at) = self.history.iter().rposition(|e| e.answer == note) {
             self.history.remove(at);

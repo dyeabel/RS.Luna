@@ -45,8 +45,9 @@ pub(super) fn just_shown(tools: &Tools, talk: &Talk) -> bool {
 }
 
 fn copies(words: &[String]) -> bool {
-    const COPY: [&str; 5] = ["kopiruj", "zkopiruj", "skopiruj", "schrank", "schranc"];
+    const COPY: [&str; 3] = ["kopiruj", "zkopiruj", "skopiruj"];
     words.iter().any(|w| COPY.iter().any(|s| w.starts_with(s)))
+        || chart::led_by(words, &chart::CLIPBOARD, &["do"])
 }
 
 fn names_graph(words: &[String]) -> bool {

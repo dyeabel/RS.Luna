@@ -6572,3 +6572,23 @@ async fn empty_own_data_are_said() {
     );
     s.end().await;
 }
+
+#[tokio::test]
+async fn chart_goes_to_the_clipboard_and_is_not_read_from_it() {
+    let s = start("graf-schranka");
+    draws(&s, "graf: leden 5, únor 7", 1).await;
+    s.say("dej ten graf do schránky");
+    s.wait_for_text("Graf je ve schránce.").await;
+    let png = s.tools.figure.lock().unwrap().clone().unwrap().png;
+    assert_eq!(*s.fake.12.lock().unwrap(), *png);
+    assert_eq!(pictures(&s).len(), 1);
+
+    s.fake.12.lock().unwrap().clear();
+    draws(&s, "udělej z toho grafu koláč", 2).await;
+    *s.fake.2.lock().unwrap() = "Dobrý den".into();
+    claude_answers(&s);
+    s.say("přečti mi to, co mám ve schránce");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(s.fake.12.lock().unwrap().is_empty(), "{}", s.hud.text());
+    s.end().await;
+}

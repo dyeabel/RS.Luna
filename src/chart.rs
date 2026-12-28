@@ -67,6 +67,19 @@ pub fn kind_in(words: &[String]) -> Option<Kind> {
     words.iter().find_map(|w| kind_of(w))
 }
 
+/// Stojí kousek před slovem s některým z těch začátků některá z těch předložek?
+/// Ze schránky se čte, do schránky se dává.
+pub fn led_by(words: &[String], stems: &[&str], before: &[&str]) -> bool {
+    words.iter().enumerate().any(|(at, word)| {
+        stems.iter().any(|s| word.starts_with(s))
+            && words[at.saturating_sub(2)..at]
+                .iter()
+                .any(|w| before.contains(&w.as_str()))
+    })
+}
+
+pub const CLIPBOARD: [&str; 2] = ["schrank", "schranc"];
+
 /// Chce věta nakreslit graf, a z čeho?
 pub fn wanted(text: &str) -> Option<Wish> {
     const GRAPH: [&str; 5] = ["graf", "grafu", "grafy", "grafem", "grafe"];
@@ -91,7 +104,7 @@ pub fn wanted(text: &str) -> Option<Wish> {
     });
     let source = if graph && data::said_values(text).len() > 1 {
         Source::Said
-    } else if has(&["schrank", "schranc"]) {
+    } else if led_by(&words, &CLIPBOARD, &["z", "ze", "v", "ve"]) {
         Source::Clipboard
     } else if let Some(at) = table {
         match name_after(&words[at + 1..]) {

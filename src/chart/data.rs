@@ -351,6 +351,18 @@ mod tests {
         ] {
             assert_eq!(wanted(text), None, "{text}");
         }
+        // „Do schránky“ se graf dává, čte se jen „ze schránky“.
+        assert_eq!(source("graf ze schránky"), Some(Source::Clipboard));
+        assert_eq!(
+            source("udělej graf z toho, co mám ve schránce"),
+            Some(Source::Clipboard)
+        );
+        for text in [
+            "dej ten graf do schránky",
+            "můžeš ten graf dát do mé schránky",
+        ] {
+            assert_eq!(wanted(text), None, "{text}");
+        }
         assert_eq!(
             said_values("graf: leden 5 000, únor 7,5"),
             [("leden".to_string(), 5000.0), ("únor".to_string(), 7.5)]

@@ -529,14 +529,7 @@ fn drop_list(said: &mut Said, from: usize) {
 /// Celá anglická věta → český povel s nedotčeným obsahem.
 pub fn find(text: &str) -> Option<String> {
     let raw: Vec<&str> = text.split_whitespace().collect();
-    let plain = raw
-        .iter()
-        .map(|w| {
-            w.trim_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase()
-                .replace('’', "'")
-        })
-        .collect();
+    let plain = english::plain(&raw);
     let mut said = Said { raw, plain };
     while said.plain.last().is_some_and(|w| w == "please") {
         said.raw.pop();

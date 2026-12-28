@@ -762,7 +762,8 @@ pub(crate) fn when(words: &[&str]) -> Option<String> {
     (taken == len).then(|| format!("na {span}"))
 }
 
-fn plain(raw: &[&str]) -> Vec<String> {
+/// Slova malými písmeny a bez interpunkce na krajích.
+pub(crate) fn plain(raw: &[&str]) -> Vec<String> {
     raw.iter()
         .map(|w| {
             w.trim_matches(|c: char| !c.is_alphanumeric())

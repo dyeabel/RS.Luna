@@ -343,7 +343,9 @@ fn begins_dictation(text: &str) -> Option<Option<String>> {
 pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     // Co je v mailu, se musí nejdřív přečíst.
     let recent = tools.proton.recent().is_some();
-    if crate::mail::planning::wanted(text, recent).is_some() {
+    // Anglickou prosbu o úkol nebo událost ze zprávy pozná až český převod.
+    let converted = crate::mixed::templates::find(text);
+    if crate::mail::planning::wanted(converted.as_deref().unwrap_or(text), recent).is_some() {
         return None;
     }
     // Co platí tak, jak to zaznělo, se nepřekládá. Aplikace se může jmenovat anglicky.

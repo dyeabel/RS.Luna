@@ -737,10 +737,7 @@ impl Agenda {
                     "“{title}” is in the Proton calendar, please change it there"
                 ))
             }
-            [] => bail!(say!(
-                "událost „{query}“ v kalendáři nevidím",
-                "I don't see the event “{query}” in the calendar"
-            )),
+            [] => bail!(missing(query)),
             _ => {
                 let names: Vec<String> = mine
                     .iter()
@@ -1057,6 +1054,23 @@ fn warning(item: &Item, minutes: i64) -> String {
         place => format!(", {}", place.replace('\n', ", ")),
     };
     format!("{when} {}{place}.", item.title())
+}
+
+/// „Schůzku“ dosadil převod anglické věty, anglické odpovědi do uvozovek nepatří.
+fn missing(query: &str) -> String {
+    let rest = query.strip_prefix("schůzku").map(str::trim_start); // jen česky: slovo z převodu
+    // „Schůzku s Petr“ je celá z převodu i se spojkou, ta zůstane, jak je.
+    let named = rest.filter(|r| !r.starts_with("s ")).unwrap_or(query);
+    if named.is_empty() {
+        return say!(
+            "událost „{query}“ v kalendáři nevidím",
+            "I don't see that meeting in the calendar"
+        );
+    }
+    say!(
+        "událost „{query}“ v kalendáři nevidím",
+        "I don't see the event “{named}” in the calendar"
+    )
 }
 
 fn matches(wanted: &[String], name: &str) -> bool {

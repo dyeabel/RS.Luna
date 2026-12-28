@@ -291,3 +291,48 @@ zruš ten obrázek	cancel that picture
 přestaň kreslit	stop drawing	
 na čem pracuješ?	what are you working on?	
 co se děje na počítači	what's happening on my computer	
+# Úkoly, návyky, projekty, připomínky, rutiny, hlídání, kalendář a časovače z návodu.
+nastav časovač na vajíčka na pět minut	set a five minute timer for the eggs	the eggs=vajíčka
+zruš časovač na vajíčka	cancel the eggs timer	eggs=vajíčka
+přesuň schůzku na středu	move the meeting to Wednesday	
+přidej úkoly koupit chleba a zaplatit nájem	add tasks buy bread and pay the rent	buy bread=koupit chleba;pay the rent=zaplatit nájem
+každý den v osm vzít léky	every day at eight take my pills	take my pills=vzít léky
+každé pondělí vynést koš	every Monday take out the trash	take out the trash=vynést koš
+přidej úkol vynést koš každé pondělí v osm	add a task take out the trash every Monday at eight	take out the trash=vynést koš;v 8:00=v osm
+přidej návyky cvičit a meditovat	add habits exercise and meditate	exercise=cvičit;meditate=meditovat
+založ projekty Dům a Auto	create projects Dům and Auto	
+smaž úkoly koupit mléko a zalít kytky	delete the tasks buy milk and water the plants	buy milk=koupit mléko;water the plants=zalít kytky
+poslat výkaz každý pátek, důležité, kategorie práce, projekt Web	send the report every Friday, important, category work, project Web	send the report=poslat výkaz
+přidej úkol poslat výkaz do středy	add a task send the report by Wednesday	send the report=poslat výkaz
+přilož fakturu k úkolu účetní	attach the invoice to the task účetní	invoice=fakturu
+přidej úkol poslat výkaz za minulý měsíc každý měsíc	add a task send the report for last month every month	send the report for last month=poslat výkaz za minulý měsíc
+přidej úkol každé pondělí vynést koš střídavě Petr, Jana a Eva	add a task take out the trash every Monday, taking turns Petr, Jana and Eva	take out the trash=vynést koš
+důležité úkoly na dnes	what important tasks do I have for today	
+úkoly k projektu Web	tasks for the project Web	
+opakované úkoly s přílohou	recurring tasks with an attachment	
+porada v pondělí od devíti do jedenácti, dej to do kalendáře	meeting on Monday from nine to eleven, put it in my calendar	Meeting=Porada
+dej do kalendáře dovolenou od 28. do 30. prosince	add to my calendar a holiday from December 28 to 30	Holiday=Dovolená
+porada každé pondělí a středu v devět, dej to do kalendáře	meeting every Monday and Wednesday at nine, put it in my calendar	Meeting=Porada
+dej do kalendáře zubaře za týden v pátek v osm	add a dentist appointment to my calendar a week on Friday at eight	Dentist appointment=Zubař
+jaké mám schůzky tento týden	what meetings do I have for this week	
+zruš zubaře	cancel my dentist appointment	schůzku dentist=zubaře
+odlož schůzku o hodinu	postpone the meeting by an hour	
+zruš poradu v pondělí	cancel the meeting on Monday	schůzku=poradu
+dej schůzku z mailu od Petra do kalendáře	put the meeting from Petr's email in my calendar	"Petr"="Petra"
+upozorni mě, až se v okně objeví instalace dokončena	notify me when installation complete appears in the window	installation complete=instalace dokončena
+až se to stáhne, vypni počítač	when the download is done, shut down the computer	
+každý všední den v osm mi řekni počasí a úkoly.	every weekday at eight tell me the weather and my tasks	
+každý den v sedm večer ztlum zvuk a otevři Spotify.	every day at seven pm mute the sound and open Spotify	
+každé pondělí a středu v devět otevři Teams.	every Monday and Wednesday at nine open Teams	
+připomeň mi v pátek ve tři zubaře	remind me on Friday at three about the dentist	the dentist=zubaře
+připomeň mi 24. prosince v osm dárky	remind me on December 24 at eight about the presents	the presents=dárky
+připomeň mi za týden v pátek v osm fakturu	remind me about the invoice a week on Friday at eight	the invoice=fakturu
+připomeň mi každý pracovní den v sedm léky	remind me every weekday at seven about my pills	"pills"="léky"
+připomeň mi každé pondělí a středu v osm cvičení	remind me about exercise every Monday and Wednesday at eight	exercise=cvičení
+zruš tu připomínku na zítra v osm	delete the reminder about tomorrow at eight	
+jaké mám dnes připomínky	what are my reminders for today	jaké mám připomínky na dnes=jaké mám dnes připomínky
+jaké mám pravidelné připomínky	what recurring reminders do I have	
+připomeň mi, až přijdu domů, …	remind me when I get home to …	
+přidej událost do kalendáře	add an event to my calendar	
+dej mi to do kalendáře	put it in my calendar	
+připomeň mi, až přijdu domů, že mám zalít kytky	remind me when I get home to water the plants	water the plants=zalít kytky

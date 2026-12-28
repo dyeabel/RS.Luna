@@ -142,6 +142,15 @@ impl Attached {
         if has(&["not", "don't", "dont", "never"]) || rest.len() > 9 {
             return Wish::Ask;
         }
+        // Výtah, překlad ani vysvětlení nejsou sdílený text sám.
+        let derived = |w: &&str| {
+            ["summar", "translat", "expla"]
+                .iter()
+                .any(|stem| w.starts_with(stem))
+        };
+        if rest.iter().any(derived) || rewrites(&normalize(text)) {
+            return Wish::Ask;
+        }
         let note = has(&["note", "notes"]);
         let clipboard = has(&["clipboard"]);
         let aside = note || clipboard;
@@ -760,6 +769,10 @@ mod tests {
             (&note, "what does the note say?", Wish::Ask),
             (&photo, "what is in the photo?", Wish::Ask),
             (&photo, "save it to notes", Wish::Ask),
+            (&note, "save a summary of this to my notes", Wish::Ask),
+            (&note, "add a short summary to the notes", Wish::Ask),
+            (&note, "copy a summary of it", Wish::Ask),
+            (&note, "copy an explanation of it", Wish::Ask),
         ] {
             assert_eq!(attached.wish(said), wish, "{said}");
         }

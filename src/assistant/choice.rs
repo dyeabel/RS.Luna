@@ -105,9 +105,12 @@ fn reminder_words(text: &str) -> (Vec<&str>, bool) {
     let mut words: Vec<&str> = text.split_whitespace().collect();
     words.retain(|raw| !["", "mi", "tuhle", "tuto"].contains(&plain(raw).as_str()));
     words.retain(|raw| !POLITE.contains(&plain(raw).as_str()));
-    let verb = words
-        .first()
-        .is_some_and(|w| reminders::CANCEL.contains(&plain(w).as_str()));
+    // Anglické „cancel“ jen před dalšími slovy: samotné zůstává odmítnutím.
+    let many = words.len() > 1;
+    let verb = words.first().map(|w| plain(w)).is_some_and(|w| {
+        reminders::CANCEL.contains(&w.as_str())
+            || many && ["cancel", "delete", "remove"].contains(&w.as_str())
+    });
     words.drain(..usize::from(verb));
     let named = words.first().is_some_and(|w| plain(w) == "pripominku");
     words.drain(..usize::from(named));
@@ -421,6 +424,9 @@ mod tests {
             ("At nine.", Answer::Pick(0)),
             ("The one at eleven.", Answer::Pick(1)),
             ("Eleven o'clock.", Answer::Pick(1)),
+            ("Cancel the dentist one.", Answer::Pick(0)),
+            ("Cancel the one at nine.", Answer::Pick(0)),
+            ("Cancel.", Answer::No),
         ] {
             assert_eq!(answer_to(text, &reminders, &tools), wanted, "{text}");
         }

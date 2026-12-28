@@ -1899,6 +1899,7 @@ pub(crate) mod tests {
             "Schůzka s Petrem",
             "žárovky",
             "poradu",
+            "Dům",
             // Soubory zkušebního počítače a jejich složka.
             "faktura březen",
             "faktura",
@@ -2102,10 +2103,10 @@ pub(crate) mod tests {
                 cells[1],
                 cells.get(2).copied().unwrap_or_default(),
             );
-            let wanted = rules_say(czech, &tools).await;
-            let mut said = rules_say(english, &tools).await;
+            let wanted = unstamped(rules_say(czech, &tools).await);
+            let mut said = unstamped(rules_say(english, &tools).await);
             // „Za hodinu“: mezi oběma větami mohla přeskočit sekunda.
-            let after = rules_say(czech, &tools).await;
+            let after = unstamped(rules_say(czech, &tools).await);
             let fits = match content {
                 "model" => wanted == "-" && said == "-",
                 _ => {
@@ -2123,6 +2124,42 @@ pub(crate) mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    /// Formulář nese pořadí a okamžik vzniku, ty se mezi dvěma větami liší.
+    fn unstamped(said: String) -> String {
+        let said = match said.split_once("Form { id: ") {
+            Some((before, after)) => {
+                let rest = after.split_once(", ").map_or("", |(_, rest)| rest);
+                format!("{before}Form {{ {rest}")
+            }
+            None => said,
+        };
+        match said.split_once("created: Instant {") {
+            Some((before, after)) => {
+                let rest = after.split_once('}').map_or("", |(_, rest)| rest);
+                format!("{before}created{rest}")
+            }
+            None => said,
+        }
+    }
+
+    #[tokio::test]
+    async fn this_is_not_a_task_name() {
+        let tools = audit_tools("ukol-z-toho");
+        for english in ["make a task from it", "make a task from that email"] {
+            let said = rules_say(english, &tools).await;
+            assert!(!said.contains("AddTask"), "{english}: {said}");
+            // Hned po přečtení e-mailu udělá totéž co česká věta.
+            let czech = crate::mixed::to_czech(english).unwrap_or_else(|| english.into());
+            let wanted = crate::mail::planning::wanted("udělej z toho úkol", true);
+            assert!(wanted.is_some());
+            assert_eq!(
+                crate::mail::planning::wanted(&czech, true),
+                wanted,
+                "{english}"
+            );
+        }
     }
 
     fn audit_tools(name: &str) -> Arc<Tools> {

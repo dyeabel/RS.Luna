@@ -291,6 +291,7 @@ const VERBS: &[&str] = &[
     "ask",
     "talk",
     "replace",
+    "attach",
 ];
 
 /// Za „and“ bývají z názvu a z obsahu: „Google Chrome“, „go to the post office“.
@@ -315,6 +316,7 @@ const LOOSE_VERBS: &[&str] = &[
     "ask",
     "talk",
     "replace",
+    "attach",
 ];
 
 /// Začíná těmito slovy další povel? U [`LOOSE_VERBS`] jen celý pevný („go back a track“).
@@ -423,6 +425,8 @@ pub fn is_risky(text: &str) -> bool {
             // „When I say …“ nic nedělá hned a „when did I last …“ se jen ptá.
             "když řeknu",
             "kdy jsem naposledy",
+            // Na tohle Luna jen odpoví, že nic odloženého sama neprovede.
+            "až se to stáhne",
         ]
         .iter()
         .any(|wish| czech.starts_with(wish))
@@ -471,7 +475,16 @@ pub fn is_risky(text: &str) -> bool {
         let rest: Vec<&str> = all[from..].iter().map(String::as_str).collect();
         starts_order(&rest)
     };
+    // „Every day at seven mute the sound and open Spotify“ je celé jedna rutina.
+    let routine = template.as_deref().is_some_and(|czech| {
+        czech.starts_with("každ")
+            && matches!(
+                crate::routines::request(czech, crate::clock::Now::local()),
+                Some(crate::routines::Request::Add(_))
+            )
+    });
     let joined = !one_close
+        && !routine
         && (1..words.len())
             .any(|i| is(i, &["and", "then"]) && ordered(&words[..i]) && follows(i + 1));
     // Co má počkat, nesmí se stát hned: „in five minutes shut down the computer“.
@@ -492,6 +505,8 @@ pub fn is_risky(text: &str) -> bool {
             "přidej důležitý úkol",
             "přidej návyk",
             "přidej do kalendáře",
+            "dej do kalendáře",
+            "dej mi to do kalendáře",
             "připomeň",
             "nastav budík",
             "poznamenej si",
@@ -499,11 +514,8 @@ pub fn is_risky(text: &str) -> bool {
         ]
         .iter()
         .any(|order| czech.starts_with(order))
-            || czech.starts_with("každ")
-                && matches!(
-                    crate::routines::request(&czech, crate::clock::Now::local()),
-                    Some(crate::routines::Request::Add(_))
-                )
+            || czech.ends_with("dej to do kalendáře")
+            || routine
     });
     let delayed =
         !later && !records && (is_put_off(all) || if named { in_a_span(all) } else { waits(text) });
@@ -779,6 +791,33 @@ impl Reader {
         }
     }
 
+    /// „from December 28 to 30“
+    fn dates(&self, i: usize) -> Option<(String, usize)> {
+        let day = |i| self.ordinal(i).or_else(|| self.number(i));
+        let month = self.month(i + 1)?;
+        let (first, len) = day(i + 2)?;
+        let to = i + 2 + len;
+        if !["to", "until"].contains(&self.at(to)) {
+            return None;
+        }
+        let (last, n) = day(to + 1)?;
+        Some((format!("od {first}. do {last}. {month}"), to + 1 + n - i))
+    }
+
+    /// „from nine to eleven“. Jen za dnem: „rate films from one to ten“ hodiny nejsou.
+    fn hours(&self, i: usize) -> Option<(String, usize)> {
+        let to = (i + 2..i + 5).find(|&j| ["to", "until", "till"].contains(&self.at(j)))?;
+        // „Nine to eleven“ by celé četlo jako za devět minut jedenáct.
+        let start = Reader {
+            plain: self.plain.get(i + 1..to)?.to_vec(),
+        };
+        let (from, taken) = start.clock(0)?;
+        let (till, n) = self.clock(to + 1)?;
+        let from = from.strip_prefix("v ")?;
+        let till = till.strip_prefix("v ")?;
+        (taken == to - i - 1).then(|| (format!("od {from} do {till}"), to + 1 + n - i))
+    }
+
     /// Doba za „in“: „half an hour“, „twenty minutes“, „an hour and a half“
     fn span(&self, i: usize) -> Option<(String, usize)> {
         let unit = |w: &str| {
@@ -997,6 +1036,13 @@ fn read_time(text: &str, at: bool, by: bool, phrase: bool) -> Option<Timed> {
             }
             "at" if next == "night" => Some(("večer".into(), 2, true)),
             "at" | "by" => read.clock(i + 1).map(|(t, n)| (t, n + 1, true)),
+            "a" if phrase && (next, read.at(i + 2)) == ("week", "on") => {
+                day(i + 3).map(|d| (format!("za týden {}", d.1), 4, true))
+            }
+            "from" if at && phrase => read
+                .dates(i)
+                .or_else(|| after_time.then(|| read.hours(i)).flatten())
+                .map(|(t, n)| (t, n, true)),
             "tomorrow" => Some(("zítra".into(), 1, true)),
             "today" => Some(("dnes".into(), 1, false)),
             "tonight" => Some(("dnes večer".into(), 1, true)),
@@ -1031,7 +1077,26 @@ fn read_time(text: &str, at: bool, by: bool, phrase: bool) -> Option<Timed> {
                 "morning" | "afternoon" | "evening" | "night" => {
                     part(next).map(|p| (format!("každý den {p}"), 2, true))
                 }
-                _ => day(i + 1).map(|d| (d.2.into(), 2, true)),
+                _ => day(i + 1).map(|d| {
+                    let (mut said, mut end) = (vec![d.2.to_string()], i + 2);
+                    // „Every Monday and Wednesday“, „every Monday, Wednesday and Friday“
+                    loop {
+                        let joint = usize::from(read.at(end) == "and");
+                        let listed = joint == 1 || raw[end - 1].ends_with(',');
+                        let Some(next) = listed.then(|| day(end + joint)).flatten() else {
+                            break;
+                        };
+                        let bare = next.1.split_once(' ').map_or(next.1, |(_, day)| day);
+                        said.push(bare.into());
+                        end += joint + 1;
+                    }
+                    let last = said.pop().unwrap_or_default();
+                    let days = match said.is_empty() {
+                        true => last,
+                        false => format!("{} a {last}", said.join(", ")),
+                    };
+                    (days, end - i, true)
+                }),
             },
             // „on December 24th“, „on the 24th of December“
             "on" => {
@@ -1511,6 +1576,8 @@ mod tests {
             "what", "what's", "how", "am", "when", "i", "overdue", "whose", "louder", "quieter",
             "full", "next", "previous", "brightness", "system", "don't", "dont", "do", "end",
             "will", "good", "weekly", "new", "ask", "be", "talk", "my", "quiet", "that's", "right",
+            // Výpisy a schůzka řečená jménem, jako „overdue“.
+            "tasks", "recurring", "repeating", "meeting", "appointment",
         ];
         use crate::mixed::templates::{INNER, TEMPLATES};
         for (pattern, _) in TEMPLATES.iter().chain(INNER) {

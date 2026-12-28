@@ -44,6 +44,23 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
         "make|create|add (a|an) event|meeting|appointment from|of (the) last|latest email|mail",
         "udělej z posledního mailu událost",
     ),
+    // „Z toho“ a „z toho e-mailu“ nejsou název úkolu.
+    (
+        "make|create|add (a|an) task from|of it|this|that",
+        "udělej z toho úkol",
+    ),
+    (
+        "make|create|add (a|an) task out of it|this|that",
+        "udělej z toho úkol",
+    ),
+    (
+        "make|create|add (a|an) event|meeting|appointment from|of it|this|that",
+        "udělej z toho událost",
+    ),
+    (
+        "put (the) meeting|appointment from {p} email|mail in|into|on (my|the) calendar",
+        "dej schůzku z mailu od {p} do kalendáře",
+    ),
     // Telefon
     ("pair (my|the) phone", "spáruj telefon"),
     ("open {x} on (my|the) phone", "otevři v telefonu {x}"),
@@ -203,6 +220,33 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("when did i last open {x}", "kdy jsem naposledy otevřel {x}"),
     // Úkoly
     (
+        "add|create|make (the|my) (new) tasks {x}",
+        "přidej úkoly {x}",
+    ),
+    (
+        "what important tasks do i have for {t}",
+        "důležité úkoly na {t}",
+    ),
+    ("what important tasks do i have", "důležité úkoly"),
+    ("tasks for (the) project {x}", "úkoly k projektu {x}"),
+    (
+        "recurring|repeating tasks with (an) attachment",
+        "opakované úkoly s přílohou",
+    ),
+    (
+        "attach (the|my) {x} to (the|my) task {y}",
+        "přilož {x} k úkolu {y}",
+    ),
+    // Vlastnosti úkolu za názvem, bez nich by se opakování ztratilo v názvu.
+    (
+        "send {x} {t} important category work project {y}",
+        "přidej úkol send {x} {t}, důležité, kategorie práce, projekt {y}",
+    ),
+    (
+        "add|create|make (a|an|the|my) (new) task (to) {x} {t} taking turns {y}",
+        "přidej úkol {t} {x} střídavě {y}",
+    ),
+    (
         "add|create|make (a|an|the|my) (new) important task (to) {x} {t}",
         "přidej důležitý úkol {x} {t}",
     ),
@@ -237,6 +281,14 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("overdue tasks", "úkoly po termínu"),
     ("what work tasks do i have", "jaké mám pracovní úkoly"),
     // Návyky, projekty, měření, poznámky
+    (
+        "add|create|make (the|my) (new) habits {x}",
+        "přidej návyky {x}",
+    ),
+    (
+        "add|create|make|start (the|my) (new) projects {x}",
+        "založ projekty {x}",
+    ),
     (
         "add|create|make (a|an|the|my) (new) habit {x} {t}",
         "přidej návyk {x} {t}",
@@ -275,6 +327,14 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ),
     ("make|take (a|an) note {x}", "poznamenej si {x}"),
     // Připomínky
+    (
+        "what recurring|repeating reminders do i have",
+        "jaké mám pravidelné připomínky",
+    ),
+    (
+        "delete|remove|cancel (the|my) reminder about {t}",
+        "zruš připomínku na {t}",
+    ),
     (
         "remind me when i get home to|about {x}",
         "připomeň mi až přijdu domů {x}",
@@ -322,6 +382,42 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
         "zruš připomínku {x}",
     ),
     // Kalendář
+    (
+        "add (a|an) event to|in|into (my|the) calendar",
+        "přidej událost do kalendáře",
+    ),
+    (
+        "put it in|into|on (my|the) calendar",
+        "dej mi to do kalendáře",
+    ),
+    (
+        "meeting {t} put it in|into|on (my|the) calendar",
+        "meeting {t}, dej to do kalendáře",
+    ),
+    (
+        "appointment {t} put it in|into|on (my|the) calendar",
+        "appointment {t}, dej to do kalendáře",
+    ),
+    (
+        "add to (my|the) calendar (a|an) {x} {t}",
+        "dej do kalendáře {x} {t}",
+    ),
+    (
+        "what meetings|appointments do i have (for) this week",
+        "jaké mám schůzky tento týden",
+    ),
+    (
+        "what meetings|appointments do i have (for) next week",
+        "jaké mám schůzky příští týden",
+    ),
+    (
+        "move|reschedule|postpone (the|my) meeting|appointment to {t}",
+        "přesuň schůzku na {t}",
+    ),
+    (
+        "move|reschedule|postpone (the|my) meeting|appointment by {t}",
+        "odlož schůzku o {t}",
+    ),
     (
         "add|schedule|create|make|set (up) (a|an) (new) event {x} to (the|my) calendar {w}",
         "přidej do kalendáře {t} {x}",
@@ -384,6 +480,11 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ),
     // Časovače, budíky, stopky
     (
+        "set|start|create|make (a|an|the) {t} timer for {x}",
+        "nastav časovač na {x} {t}",
+    ),
+    ("cancel|stop (the|my) {x} timer", "zruš časovač na {x}"),
+    (
         "set|start|create|make (a|an|the) timer {t}",
         "nastav časovač {t}",
     ),
@@ -409,6 +510,14 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("what's on (the) stopwatch", "kolik je na stopkách"),
     ("what is on (the) stopwatch", "kolik je na stopkách"),
     // Hlídání
+    (
+        "tell|let|notify me (know) when {x} appears in|on (the) window",
+        "upozorni mě, až se v okně objeví {x}",
+    ),
+    (
+        "when (the) download (is) done|finished|finishes shut down (the|my) computer|pc",
+        "až se to stáhne, vypni počítač",
+    ),
     (
         "tell|let|notify me (know) when (the) build (is) finishes|completes|done",
         "řekni mi, až doběhne sestavení",
@@ -696,8 +805,17 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
 /// Povely, které smí stát za „every …“, a samy se jinde po slovech převádějí.
 pub(crate) const INNER: &[(&str, &str)] = &[
     ("tell me the weather", "řekni počasí"),
+    ("tell me the weather and (my) tasks", "řekni počasí a úkoly"),
     ("mute (the) sound|volume", "ztlum zvuk"),
     ("open {x}", "otevři {x}"),
+];
+
+/// Domácí úkony za „every …“. Obsah zůstává, jak zazněl; jiná slova si vezme model.
+const CHORES: &[&str] = &[
+    "take out {x}",
+    "take my|the {x}",
+    "water (my|the) {x}",
+    "feed (my|the) {x}",
 ];
 
 const KINDS: &[(&str, &str)] = &[
@@ -1044,15 +1162,39 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
     {
         return None;
     }
+    // „The old timer“ ani „five minute timer“ se podle názvu nehledají.
+    if pattern.ends_with("{x} timer")
+        && value_of("{x}").is_some_and(|x| {
+            is_qualifier(x)
+                || english::choice(x).is_some()
+                || english::when(&x.split_whitespace().collect::<Vec<_>>()).is_some()
+        })
+    {
+        return None;
+    }
+    // Odložit „o“ jde jen o dobu, „by Friday“ to není.
+    if czech.ends_with("o {t}")
+        && !value_of("{t}").is_some_and(|t| t.starts_with("na ") || t.starts_with("za "))
+    {
+        return None;
+    }
     // Den sám není text připomínky ani název události.
-    if ["připomeň mi", "přidej do kalendáře"]
+    if ["připomeň mi", "přidej do kalendáře", "dej do kalendáře"]
         .iter()
         .any(|order| czech.starts_with(order))
         && value_of("{x}").is_some_and(english::is_date)
     {
         return None;
     }
-    let listed = many || czech.starts_with("odškrtni");
+    let listed = many
+        || [
+            "odškrtni",
+            "přidej úkoly",
+            "přidej návyky",
+            "založ projekty",
+        ]
+        .iter()
+        .any(|order| czech.starts_with(order));
     let names_file = ["přejmenuj {x}", "přesuň {x}", "dej {x} do koše"]
         .iter()
         .any(|order| czech.starts_with(order));
@@ -1081,6 +1223,7 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
             // „File“ je druh, ne část jména, a „it“ ani „task“ soubor není.
             "{x}" if names_file => file_name(value)?,
             "{x}" if listed => value.replace(" and ", " a "),
+            "{y}" if czech.ends_with("střídavě {y}") => value.replace(" and ", " a "),
             // „Druhou záložku“, ale „druhý výsledek“.
             "{s}" if czech.ends_with("výsledek") || czech.ends_with("odkaz") => {
                 match value.strip_suffix("ou") {
@@ -1091,10 +1234,20 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
             // Čeština čte „do 3“, ne „do 3:00“.
             "{t}" if czech.starts_with("neruš") => value.replace(":00", ""),
             // „Odlož úkol na“ a „v pátek“ dají „na pátek“.
-            "{t}" if czech.contains("na {t}") => ["na ", "ve ", "v "]
-                .iter()
-                .find_map(|lead| value.strip_prefix(lead))
-                .map_or(value.clone(), str::to_string),
+            "{t}" if czech.contains("na {t}") => {
+                let value = ["na ", "ve ", "v "]
+                    .iter()
+                    .find_map(|lead| value.strip_prefix(lead))
+                    .map_or(value.clone(), str::to_string);
+                // Připomínka se hledá podle hodiny, jak ji říká čeština: „zítra v 8“.
+                match czech.starts_with("zruš připomínku") {
+                    true => value.replace(":00", ""),
+                    false => value,
+                }
+            }
+            "{t}" if czech.ends_with("o {t}") => value
+                .split_once(' ')
+                .map_or(value.clone(), |(_, span)| span.to_string()),
             _ => value,
         };
         out = out.replace(name, &value);
@@ -1216,9 +1369,52 @@ pub fn find(text: &str) -> Option<String> {
     // „Every weekday at eight tell me the weather“: čas a za ním povel se vzorem.
     (from + 2..said.raw.len()).rev().find_map(|to| {
         let time = english::when(&said.raw[from..to])?;
-        let inner = matching(&said, to, TEMPLATES).or_else(|| matching(&said, to, INNER))?;
-        Some(format!("{time} {inner}"))
+        let whole = matching(&said, to, TEMPLATES).or_else(|| matching(&said, to, INNER));
+        match whole.or_else(|| commands(&said.raw[to..])) {
+            Some(inner) => Some(format!("{time} {inner}")),
+            None => chore(&said, to, &time),
+        }
     })
+}
+
+/// „Mute the sound and open Spotify“: každý povel se převede sám, a to všechny, nebo žádný.
+fn commands(raw: &[&str]) -> Option<String> {
+    let plain = english::plain(raw);
+    let mut orders = Vec::new();
+    let mut start = 0;
+    for end in 1..=raw.len() {
+        let joint = end + 1 < raw.len()
+            && ["and", "then"].contains(&plain[end].as_str())
+            && english::is_verb(raw[end + 1]);
+        if joint || end == raw.len() {
+            let said = Said {
+                raw: raw[start..end].to_vec(),
+                plain: plain[start..end].to_vec(),
+            };
+            orders.push(matching(&said, 0, TEMPLATES).or_else(|| matching(&said, 0, INNER))?);
+            start = end + 1;
+        }
+    }
+    (orders.len() > 1).then(|| orders.join(" a "))
+}
+
+/// „Every day at eight take my pills“ je s hodinou připomínka, bez ní opakovaný úkol.
+fn chore(said: &Said, from: usize, time: &str) -> Option<String> {
+    CHORES
+        .iter()
+        .find_map(|pattern| apply(said, from, pattern, "{x}"))?;
+    let rest = said.raw[from..].join(" ");
+    let rest = rest.trim_end_matches(['.', '!']);
+    let clock = time.chars().any(|c| c.is_ascii_digit())
+        || ["poledne", "půlnoci"].iter().any(|w| time.ends_with(w));
+    if clock {
+        return Some(format!("připomeň me {time} to {rest}"));
+    }
+    // Ráno a večer bez hodiny neumí ani úkol, ani připomínka.
+    let daypart = ["ráno", "odpoledne", "večer"]
+        .iter()
+        .any(|w| time.ends_with(w));
+    (!daypart).then(|| format!("přidej úkol {time} {rest}"))
 }
 
 #[cfg(test)]
@@ -1737,6 +1933,29 @@ mod tests {
             assert!(found.is_some(), "{said}");
             assert_eq!(found, local::find(same, &tools), "{said}");
         }
+    }
+
+    #[test]
+    fn days_stay_out_of_content() {
+        let tools = probe("dny-mimo-obsah");
+        let done = |text: &str| match local::find(text, &tools) {
+            Some(local::Local::Do(Action::Remind {
+                at, text, repeat, ..
+            })) => (at, text, repeat),
+            other => panic!("{text}: {other:?}"),
+        };
+        let (week, ..) = done("připomeň mi za týden v pátek v osm fakturu");
+        for said in [
+            "remind me a week on Friday at eight about the invoice",
+            "remind me about the invoice a week on Friday at eight",
+        ] {
+            let (at, text, _) = done(said);
+            assert_eq!((at, text.as_str()), (week, "the invoice"), "{said}");
+        }
+        let (_, _, days) = done("připomeň mi každé pondělí a středu v osm cvičení");
+        let (_, text, repeat) =
+            done("remind me every Monday and Wednesday at eight about exercise");
+        assert_eq!((text.as_str(), repeat), ("exercise", days));
     }
 
     #[test]

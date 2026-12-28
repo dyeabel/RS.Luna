@@ -52,6 +52,8 @@ pub(super) struct Errand {
     consent: Option<String>,
     /// Kam úkol patří: telefon, ze kterého přišel, nebo počítač.
     pub phone: Option<Line>,
+    /// Řeč žádosti, v ní úkol mluví, i když se mezitím mluvilo jinak.
+    lang: reply::Lang,
     offered: tokio::time::Instant,
     /// Zaznělo už, že úkol stojí?
     told: bool,
@@ -252,6 +254,7 @@ impl Assistant {
             ask: None,
             consent: None,
             phone: self.phone.clone(),
+            lang: reply::current(),
             offered: tokio::time::Instant::now(),
             told: false,
             note: String::new(),
@@ -286,12 +289,19 @@ impl Assistant {
 
     /// Řekne a ukáže tam, kam úkol patří.
     fn tell_errand(&self, phone: Option<Line>, text: &str) {
+        self.show_errand(phone, text, true);
+    }
+
+    /// `ours`: věta programu. Claudovu čte hlas podle textu.
+    fn show_errand(&self, phone: Option<Line>, text: &str, ours: bool) {
         println!("Luna: {text}");
         self.tools.db.record("Luna", text);
         self.feed.answer(text, false, false);
         match &phone {
-            Some(phone) => phone.say(text),
-            None => self.speak_here(text),
+            Some(phone) if ours => phone.say(text),
+            Some(phone) => phone.replay(text),
+            None if ours => self.speak_here(text),
+            None => self.speak_model(text),
         }
         if phone == self.phone {
             self.hud.set(State::Done, text);
@@ -312,9 +322,9 @@ impl Assistant {
         errand.events = received;
         errand.work.since = Instant::now();
         let (plan, gate) = (errand.plan.clone(), errand.gate.clone());
-        errand.run = Some(crate::reply::spawn(
-            task.run_plan(plan, router, gate, events),
-        ));
+        errand.run = Some(reply::within(errand.lang, || {
+            reply::spawn(task.run_plan(plan, router, gate, events))
+        }));
         errand.publish();
         self.hud.set(
             State::Working,
@@ -353,7 +363,7 @@ impl Assistant {
             errand.told = true;
             errand.note = note.into();
             if let Some(phone) = &errand.phone {
-                phone.say(PAUSED_SAID.now());
+                reply::within(errand.lang, || phone.say(PAUSED_SAID.now()));
             }
         }
         errand.publish();
@@ -586,6 +596,11 @@ impl Assistant {
         let Some(event) = event else {
             return self.finish_errand().await;
         };
+        let lang = self.errand.as_ref().map_or_else(reply::current, |e| e.lang);
+        reply::within(lang, || self.errand_event(event));
+    }
+
+    fn errand_event(&mut self, event: Event) {
         let Some(errand) = &mut self.errand else {
             return;
         };
@@ -634,7 +649,7 @@ impl Assistant {
                     // Podle `said` se poslouchá i po domluvení, jako v `ask_when`.
                     self.said.clone_from(&question);
                 }
-                self.tell_errand(phone, &question);
+                self.show_errand(phone, &question, false);
             }
             Event::Paused(_) if errand.gate.phase() == Phase::Paused => {
                 self.errand_paused(WAITS.now());
@@ -646,7 +661,8 @@ impl Assistant {
             Event::Working(what) if runs && self.phone == phone => {
                 self.hud.set(State::Working, what);
             }
-            Event::Sentence(text) => self.tell_errand(phone, &text),
+            Event::Sentence(text) => self.show_errand(phone, &text, false),
+            Event::Program(text) => self.tell_errand(phone, &text),
             Event::Told { shown, .. } => self.tell_errand(phone, &shown),
             _ => {}
         }
@@ -694,7 +710,9 @@ impl Assistant {
         if errand.ending || why.is_some() || whole {
             self.erase_saved();
         }
-        self.tell_errand(errand.phone.clone(), &plan.report(why.as_deref()));
+        reply::within(errand.lang, || {
+            self.tell_errand(errand.phone.clone(), &plan.report(why.as_deref()));
+        });
     }
 }
 

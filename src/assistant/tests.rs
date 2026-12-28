@@ -8605,3 +8605,48 @@ fn every_pair_answers_in_english() {
     let wrong = super::decide::tests::english_answers(&rows);
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
 }
+
+
+/// Co po Claudovi říká program, čte hlas řeči rozhovoru.
+#[tokio::test]
+async fn a_program_sentence_after_claude_keeps_the_language() {
+    let s = start("claude-program-anglicky");
+    let call = |id: &str, name: &str, input: serde_json::Value| {
+        BetaToolUseBlockParam::builder()
+            .id(id)
+            .name(name)
+            .input(input)
+            .build()
+    };
+    s.api.push_message_stream(BetaMessage::mock([
+        call("toolu_1", "add_task", json!({"text": "vynést koš"})),
+        call("toolu_2", "finish", json!({})),
+    ]));
+    s.say("could you sort my evening out");
+    assert_eq!(voiced(&s, "vynést koš").await.1, Some(Lang::En));
+    s.end().await;
+}
+
+/// Úkol si drží řeč své žádosti, Claudova otázka se čte svou.
+#[tokio::test]
+async fn an_errand_keeps_the_language_of_its_request() {
+    let s = start("ukol-rec-anglicky");
+    plans(&s, &[MUTE, LOUDER]);
+    quiet(&s);
+    quiet(&s);
+    s.say("could you sort my evening out");
+    in_phase(&s, PlanPhase::Offered).await;
+    // Česká věta mezitím řeč úkolu nemění.
+    s.say("ano");
+    assert_eq!(voiced(&s, "Not verified:").await.1, Some(Lang::En));
+    s.end().await;
+
+    let s = start("ukol-otazka-anglicky");
+    asking_plan(&s);
+    asks(&s);
+    s.say("could you sort my evening out");
+    in_phase(&s, PlanPhase::Offered).await;
+    s.say("yes");
+    assert_eq!(voiced(&s, "Na jakou adresu").await.1, None);
+    s.end().await;
+}

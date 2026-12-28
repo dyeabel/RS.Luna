@@ -387,14 +387,24 @@ impl Line {
         self.reply_reading(piece, &markdown::spoken(piece), who, follows);
     }
 
+    /// Jako [`Self::reply`] pro větu programu, hlas ji čte v řeči rozhovoru.
+    pub fn reply_here(&self, piece: &str, who: &str, follows: bool) {
+        let read = markdown::spoken(piece);
+        self.reply_in(piece, &read, who, follows, Some(reply::current()));
+    }
+
     /// Jako [`Self::reply`], ale nahlas zazní jen `read`.
     pub fn reply_reading(&self, piece: &str, read: &str, who: &str, follows: bool) {
+        self.reply_in(piece, read, who, follows, None);
+    }
+
+    fn reply_in(&self, piece: &str, read: &str, who: &str, follows: bool, lang: Option<Lang>) {
         let breaks = piece.len() - piece.trim_start_matches('\n').len();
         let message = json!({
             "typ": "jarvis", "text": markdown::plain(piece), "cist": read,
             "kdo": who, "dal": follows, "novy": breaks, "bloky": markdown::parse(piece),
         });
-        self.keep_message(message, None);
+        self.keep_message(message, lang);
     }
 
     /// Připomínka nebo časovač.

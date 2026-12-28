@@ -159,6 +159,8 @@ pub struct Outcome {
 pub enum Event {
     /// Věta nebo jiný celý kus odpovědi i s formátováním, viz [`crate::markdown::Pieces`].
     Sentence(String),
+    /// Věta programu, čte ji hlas řeči rozhovoru, ne ten podle textu.
+    Program(String),
     Working(&'static str),
     /// Řekne se a ukáže hned, do záznamu nejde. Zbytek odpovědi teprve přijde.
     Told {
@@ -687,7 +689,7 @@ impl Brain {
                         self.told.extend(facts);
                         self.last_used = Instant::now();
                         for sentence in spoken.into_iter().flatten() {
-                            let _ = events.send(Event::Sentence(sentence));
+                            let _ = events.send(Event::Program(sentence));
                         }
                         self.show_diagram(diagram, events).await;
                         return Ok(());
@@ -703,7 +705,7 @@ impl Brain {
                             self.learn(meant.as_deref().unwrap_or(text), &calls);
                         }
                         for sentence in spoken {
-                            let _ = events.send(Event::Sentence(sentence));
+                            let _ = events.send(Event::Program(sentence));
                         }
                         self.messages.append(&mut turn);
                         self.missed.clear();
@@ -890,7 +892,7 @@ impl Brain {
                 .into()
             }
         };
-        let _ = events.send(Event::Sentence(said));
+        let _ = events.send(Event::Program(said));
     }
 
     /// Příště tuhle větu vyřídí program bez Clauda.
@@ -1940,7 +1942,9 @@ impl Brain {
                         "The response of the tool {} was too long, I used only its beginning.",
                         offer.tool.nazev
                     );
-                    self.say(events, cut);
+                    if self.job.is_none() {
+                        let _ = events.send(Event::Program(cut));
+                    }
                 }
                 if let Some(job) = &self.job
                     && !reply.failed
@@ -2164,7 +2168,7 @@ mod tests {
             let mut said = Vec::new();
             while let Some(event) = rx.recv().await {
                 match event {
-                    Event::Sentence(s) => said.push(s),
+                    Event::Sentence(s) | Event::Program(s) => said.push(s),
                     Event::Confirm {
                         question, answer, ..
                     } => {
@@ -3207,7 +3211,7 @@ mod tests {
                 said.push(format!("? {question}"));
                 let _ = answer.send(consent);
             }
-            Event::Sentence(s) => said.push(s),
+            Event::Sentence(s) | Event::Program(s) => said.push(s),
             _ => {}
         })
         .await;

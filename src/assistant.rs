@@ -547,17 +547,8 @@ impl Assistant {
                 },
                 // Dokud uživatel mluví, nic se neřekne ani neudělá. Třeba větu ještě dokončí.
                 Some(event) = self.answers.recv(), if !self.ear.is_user_talking() => match event {
-                    Event::Sentence(text) => {
-                        let follows = !self.said.is_empty();
-                        let plain = markdown::plain(&text);
-                        println!("Luna: {plain}");
-                        self.feed.reply(&text, self.by_claude, follows);
-                        self.said += &format!("{plain} ");
-                        match &self.phone {
-                            Some(phone) => phone.reply(&text, &self.model_shown(), follows),
-                            None => self.speak_model(&markdown::spoken(&text)),
-                        }
-                    }
+                    Event::Sentence(text) => self.piece(&text, false),
+                    Event::Program(text) => self.piece(&text, true),
                     Event::Told { shown, said } => {
                         println!("Luna: {shown}");
                         self.feed.answer(&shown, false, false);
@@ -1418,6 +1409,21 @@ impl Assistant {
     }
 
     /// Věta programu, řekne se řečí odpovědi.
+    /// Kus odpovědi. Větu programu čte hlas řeči rozhovoru, text modelu hlas podle textu.
+    fn piece(&mut self, text: &str, ours: bool) {
+        let follows = !self.said.is_empty();
+        let plain = markdown::plain(text);
+        println!("Luna: {plain}");
+        self.feed.reply(text, self.by_claude, follows);
+        self.said += &format!("{plain} ");
+        match &self.phone {
+            Some(phone) if ours => phone.reply_here(text, &self.model_shown(), follows),
+            Some(phone) => phone.reply(text, &self.model_shown(), follows),
+            None if ours => self.speak_here(&markdown::spoken(text)),
+            None => self.speak_model(&markdown::spoken(text)),
+        }
+    }
+
     fn speak_here(&self, text: &str) {
         let lang = reply::current();
         #[cfg(test)]

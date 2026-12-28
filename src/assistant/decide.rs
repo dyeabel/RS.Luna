@@ -767,7 +767,7 @@ async fn draw(
                 "Drawing a picture: {}.",
                 prompt.czech
             );
-            let _ = events.send(Event::Sentence(sentence));
+            let _ = events.send(Event::Program(sentence));
             (prompt, wish.size)
         }
     };
@@ -823,7 +823,7 @@ async fn draw(
                 "Na obrázku není to, co na něm má být, kreslím ho znovu.",
                 "The picture does not show what it should, I am drawing it again."
             );
-            let _ = events.send(Event::Sentence(sentence));
+            let _ = events.send(Event::Program(sentence));
         }
     }
     let what = &drawn.prompt.czech;
@@ -943,7 +943,7 @@ pub(super) async fn on_drawn(
         "Editing the picture: {}",
         order.czech
     );
-    let _ = events.send(Event::Sentence(format!("{label}.")));
+    let _ = events.send(Event::Program(format!("{label}.")));
     let _ = events.send(Event::Drawing(label, progress.clone()));
     let say = |text: String| Some(vec![Event::Local(Local::Say(text))]);
     let edit = crate::drawing::edit(

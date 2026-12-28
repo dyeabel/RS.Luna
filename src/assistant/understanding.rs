@@ -50,7 +50,7 @@ async fn path(router: &Router, tools: &Arc<Tools>, text: &str) -> String {
             Some(Event::Local(local)) => shown(local),
             _ => {
                 let said = events.iter().filter_map(|e| match e {
-                    Event::Sentence(s) => Some(s.as_str()),
+                    Event::Sentence(s) | Event::Program(s) => Some(s.as_str()),
                     _ => None,
                 });
                 format!("odpoved {}", said.collect::<Vec<_>>().join(" "))

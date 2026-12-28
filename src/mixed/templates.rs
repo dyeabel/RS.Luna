@@ -254,7 +254,6 @@ pub(crate) const INNER: &[(&str, &str)] = &[
     ("tell me the weather", "řekni počasí"),
     ("mute (the) sound|volume", "ztlum zvuk"),
     ("open {x}", "otevři {x}"),
-    ("remind me to|about {x}", "připomeň mi {x}"),
 ];
 
 const KINDS: &[(&str, &str)] = &[

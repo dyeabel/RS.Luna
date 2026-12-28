@@ -1745,6 +1745,18 @@ mod tests {
                 Action::Tab(crate::tools::Tabs::Close(None)),
             ),
             (
+                "close that tab",
+                Action::Tab(crate::tools::Tabs::Close(None)),
+            ),
+            (
+                "close the current tab",
+                Action::Tab(crate::tools::Tabs::Close(None)),
+            ),
+            (
+                "close the active tab",
+                Action::Tab(crate::tools::Tabs::Close(None)),
+            ),
+            (
                 "click on Přihlásit",
                 Action::Click(Target::Named("Přihlásit".into())),
             ),

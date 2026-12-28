@@ -301,8 +301,10 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("go to (the) previous tab", "přepni na předchozí záložku"),
     ("go to (the) {s} tab", "přepni na {s} záložku"),
     ("go to (the|my) {x} tab", "přepni na záložku {x}"),
-    ("close (the|this|my|current) tab", "zavři záložku"),
-    ("close (the) current tab", "zavři záložku"),
+    (
+        "close (the|this|that|my) (current|active) tab",
+        "zavři záložku",
+    ),
     ("close (the) next tab", "zavři další záložku"),
     ("close (the) previous tab", "zavři předchozí záložku"),
     ("close (the) other|all tab", "zavři ostatní záložku"),

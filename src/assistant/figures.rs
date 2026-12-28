@@ -307,9 +307,11 @@ pub(super) async fn on_figure(
             Source::Said => attached.is_none_or(has_table) || said_values(text).len() > 1,
             _ => true,
         })
+        // „Do grafu“ se hodnoty přidávají, s čerstvou přílohou jen jedna.
         .filter(|w| {
             w.source != Source::Said
-                || said_values(text).len() != 1
+                || said_values(text).is_empty()
+                || attached.is_some() && said_values(text).len() > 1
                 || !into_graph(&normalize(text))
                 || !changes_chart(tools, text, talk)
         })

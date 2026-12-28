@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     clock::Now,
     db::{Db, Entry, HANDOFF},
-    guard,
+    english, guard,
     learned::{self, Known},
     local::{self, Local},
     matcher::{normalize, word_similarity},
@@ -369,9 +369,7 @@ fn failures(events: &[Entry]) -> Vec<Failure<'_>> {
     for (i, turn) in turns.iter().enumerate() {
         let said = turn[0].text.as_str();
         // Výpadek Clauda nebo modelu není chyba v pochopení povelu.
-        let outage = turn
-            .iter()
-            .any(|e| e.kind == HANDOFF && !guard::is_command(said));
+        let outage = turn.iter().any(|e| e.kind == HANDOFF && !is_order(said));
         if !failed(turn) || outage {
             continue;
         }
@@ -384,9 +382,24 @@ fn failures(events: &[Entry]) -> Vec<Failure<'_>> {
     found
 }
 
+/// Povel česky i anglicky, anglická věta je v záznamu, jak zazněla.
+fn is_order(said: &str) -> bool {
+    let words: Vec<&str> = said.split_whitespace().collect();
+    guard::is_command(said) || english::starts_order(&words)
+}
+
+/// [`learned::refers_back`] i pro „open it“.
+fn points_back(said: &str) -> bool {
+    let english = ["it", "that", "them", "this", "again"];
+    learned::refers_back(said)
+        || normalize(said)
+            .iter()
+            .any(|w| english.contains(&w.as_str()))
+}
+
 /// Akce, kterou druhý pokus znamená pokaždé. Vypnutí počítače se takhle neučí.
 fn meaning(said: &str, tools: &Tools) -> Option<Vec<Action>> {
-    if !guard::is_command(said) || learned::refers_back(said) {
+    if !is_order(said) || points_back(said) {
         return None;
     }
     let actions = match tools.learned.own(said) {
@@ -407,7 +420,7 @@ fn meaning(said: &str, tools: &Tools) -> Option<Vec<Action>> {
 /// Mohla první věta být totéž? Musí to být povel nebo zkomolenina druhé věty.
 fn is_second_try(first: &str, second: &str) -> bool {
     let (a, b) = (normalize(first), normalize(second));
-    guard::is_command(first)
+    is_order(first)
         || a.iter()
             .any(|x| x.len() > 3 && b.iter().any(|y| word_similarity(x, y) > 0.0))
 }
@@ -435,7 +448,7 @@ pub async fn look_back(tools: &Tools, router: &Router) -> Result<Option<Report>>
     };
     for failure in failures(&events) {
         let (first, second) = (failure.said, failure.then);
-        if let Some(second) = second.filter(|s| is_second_try(first, s))
+        if let Some(second) = second.filter(|s| !points_back(first) && is_second_try(first, s))
             && let Some(actions) = meaning(second, tools)
         {
             match router.is_same(first, second).await? {
@@ -450,7 +463,7 @@ pub async fn look_back(tools: &Tools, router: &Router) -> Result<Option<Report>>
             }
         }
         let said = format!("„{}“", first.trim_end_matches(['.', '!', '?']));
-        if guard::is_command(first) && !report.nejde.contains(&said) {
+        if is_order(first) && !report.nejde.contains(&said) {
             report.nejde.push(said);
         }
     }

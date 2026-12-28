@@ -1405,6 +1405,31 @@ async fn luna_learns_from_a_second_try() {
     s.end().await;
 }
 
+#[tokio::test]
+async fn luna_learns_from_a_second_try_in_english() {
+    let s = start_with("pouceni-z-anglictiny", Some("ANO"));
+    for (kind, text) in [
+        ("uživatel", "Open my browser."),
+        ("chyba", "na tohle potřebuji Claude"),
+        ("uživatel", "Open Chrome."),
+        ("akce", "Otevírám Google Chrome."),
+        ("uživatel", "Open the flux capacitor."),
+        ("chyba", "na tohle potřebuji Claude"),
+        ("uživatel", "Open it."),
+        ("chyba", "na tohle potřebuji Claude"),
+        ("uživatel", "Open Chrome."),
+        ("akce", "Otevírám Google Chrome."),
+    ] {
+        s.tools.db.record(kind, text);
+    }
+    s.say("vyhodnoť rozhovory");
+    s.wait_for_text("„Open my browser“ znamená „Open Chrome“")
+        .await;
+    s.wait_for_text("flux capacitor").await;
+    assert!(!s.tools.learned.knows("Open it."));
+    s.end().await;
+}
+
 /// Ohlédnutí běží česky, hlášení, o které si uživatel řekl anglicky, je anglické celé.
 #[tokio::test]
 async fn english_review_tells_what_was_learned_in_english() {

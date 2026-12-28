@@ -52,9 +52,14 @@ impl Engine {
         // Jakákoli jiná věta čekající akci zruší.
         if let Some((plan, asked)) = self.pending.take()
             && now.duration_since(asked) <= CONFIRM_WINDOW
-            && is_confirmation(text)
         {
-            return Outcome::Press(plan);
+            if is_confirmation(text) {
+                return Outcome::Press(plan);
+            }
+            // Anglický zápor [`find`] nezná, věta by šla dál k modelu.
+            if crate::consent::is_english_refusal(text) {
+                return Outcome::Cancelled;
+            }
         }
 
         let (hit, force) = match find(&self.profile, text) {
@@ -224,6 +229,13 @@ mod tests {
             e.handle("ano", now + Duration::from_secs(9)),
             Outcome::Unknown
         );
+
+        for no in ["No.", "Cancel."] {
+            e.handle("katapultuj se", now);
+            assert_eq!(e.handle(no, now), Outcome::Cancelled, "{no}");
+            assert_eq!(e.handle("ano", now), Outcome::Unknown);
+            assert_eq!(e.handle(no, now), Outcome::Unknown, "bez otázky");
+        }
 
         // opakovaný povel není potvrzení
         e.handle("katapultuj se", now);

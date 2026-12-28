@@ -931,8 +931,20 @@ fn matches(wanted: &[String], name: &str) -> bool {
         name.iter().any(|t| {
             word_similarity(w, t) > 0.0
                 || (w.len() >= 4 && t.len() >= 4 && w.get(..4) == t.get(..4))
+                || both_languages(w, t)
         })
     })
+}
+
+/// „Schůzka s Petrem“ i „Meeting with Petr“: slova po [`normalize`].
+fn both_languages(a: &str, b: &str) -> bool {
+    let meeting = |w: &str| {
+        ["schuzk", "schuzek", "meeting", "appointment"]
+            .iter()
+            .any(|stem| w.starts_with(stem))
+    };
+    let with = |w: &str| ["s", "se", "vith"].contains(&w);
+    meeting(a) && meeting(b) || with(a) && with(b)
 }
 
 /// „zítra ve 14:00“, „každé pondělí v 9:00“, „od pondělí 28. prosince do středy 30. prosince“

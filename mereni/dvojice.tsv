@@ -1,0 +1,78 @@
+# Stejná věta česky a anglicky: česky, anglicky, obsah (anglicky=česky, prázdné = stejný výsledek,
+# „model“ = obě mlčí, „pohled“ = pohled na obrazovku).
+přidej úkol koupit mléko	add a task buy milk	buy milk=koupit mléko
+přidej úkol koupit mléko	add buy milk to my to-do list	buy milk=koupit mléko
+přidej důležitý úkol zavolat účetní do pátku	add an important task call the accountant by Friday	call the accountant=zavolat účetní
+jaké mám úkoly	what are my tasks	
+jaké mám úkoly	show my to-do list	
+jaké mám pracovní úkoly	what work tasks do I have	
+odškrtni účetní	tick off účetní	
+odškrtni účetní	mark the účetní task as done	
+smaž úkol účetní	delete the task účetní	
+odlož úkol účetní na zítra	postpone the task účetní to tomorrow	
+nastav úkolu účetní vysokou prioritu	set the účetní task to high priority	
+úkoly po termínu	overdue tasks	
+přidej návyk běhat třikrát týdně	add a habit run three times a week	run=běhat
+splnil jsem návyk běhat	I did my habit běhat	
+jak jsem na tom s návyky	how are my habits	
+založ projekt Nový web do konce března	create a project New website by the end of March	New website=Nový web
+jak je na tom projekt Nový web	how is the project Nový web going	
+přiřaď úkol účetní k projektu Nový web	assign the task účetní to the project Nový web	
+začni měřit čas na faktury	start tracking time on invoices	invoices=faktury
+přestaň měřit	stop tracking	
+kolik času jsem dnes strávil na fakturách	how much time did I spend on invoices today	invoices=fakturách
+přečti poznámky	read my notes	
+jaké mám poznámky	what notes do I have	
+poznamenej si koupit žárovky	make a note buy light bulbs	model
+poznamenej si koupit žárovky	take a note: buy light bulbs	model
+přidej do kalendáře schůzku s Petrem v úterý ve dvě	add a meeting with Petr to my calendar on Tuesday at two	Meeting with Petr=Schůzka s Petrem
+naplánuj schůzku s Janou zítra v půl třetí	schedule a meeting with Jana tomorrow at half past two	Meeting with Jana=Schůzka s Janou
+co mám příští týden v kalendáři	what's on my calendar next week	
+co mám zítra v plánu	what's my schedule tomorrow	
+co mám zítra v plánu	what do I have tomorrow	
+mám v pátek volno?	am I free on Friday?	
+kdy mám zubaře	when is my zubař appointment	
+přesuň schůzku s Petrem na pátek	move the meeting with Petr to Friday	schůzku s Petr"=schůzku s Petrem"
+zruš schůzku s Petrem	cancel the meeting with Petr	schůzku s Petr"=schůzku s Petrem"
+každý všední den v osm mi řekni počasí	every weekday at eight tell me the weather	
+každý den v sedm večer ztlum zvuk	every day at seven pm mute the sound	
+každé pondělí v devět otevři Teams	every Monday at nine open Teams	
+jaké mám rutiny	what are my routines	
+jaké mám rutiny	list my routines	
+zruš rutinu s počasím	cancel the weather routine	
+zruš všechny rutiny	delete all routines	
+zítra v osm mi připomeň zubaře	remind me tomorrow at eight about the dentist	the dentist=zubaře
+připomeň mi za hodinu vypnout troubu	remind me in an hour to turn off the oven	turn off the oven=vypnout troubu
+každé pondělí ve tři mi připomeň poradu	remind me every Monday at three about the meeting	the meeting=poradu
+jaké mám připomínky	what are my reminders	
+jaké mám připomínky	list my reminders	
+přečti připomínky	read my reminders	
+zruš připomínku na zubaře	cancel the zubař reminder	zubar"=zubare"
+zruš připomínku na zubaře	delete the reminder about zubař	zubar"=zubare"
+smaž všechny připomínky	delete all reminders	
+zruš tu druhou	cancel the second one	
+připomeň mi až přijdu domů zalít kytky	remind me when I get home to water the plants	water the plants=zalít kytky
+nastav časovač na deset minut	set a timer for ten minutes	
+nastav časovač na deset minut	start a 10 minute timer	
+dej mi vědět za dvacet minut	let me know in twenty minutes	
+kolik zbývá	how much time is left	
+zruš časovač	cancel the timer	
+zruš časovač	stop the timer	
+nastav budík na sedm	set an alarm for seven	
+vzbuď mě v šest třicet	wake me up at six thirty	
+zruš mi budík na sedm	cancel my seven o'clock alarm	
+spusť stopky	start the stopwatch	
+kolik je na stopkách	what's on the stopwatch	
+zastav stopky	stop the stopwatch	
+pokračuj ve stopkách	resume the stopwatch	
+vynuluj stopky	reset the stopwatch	
+řekni mi, až doběhne sestavení	tell me when the build finishes	
+ozvi se, až se to stáhne	let me know when the download is done	
+upozorni mě, až skončí Spotify	notify me when Spotify closes	
+co hlídáš?	what are you watching?	
+přestaň hlídat	stop watching	
+vrať to zpátky	undo that	
+vrať to zpátky	undo	
+zruš poslední změnu	undo the last change	
+odlož připomínku koš na úterý v devět	postpone the reminder koš to Tuesday at nine	
+odlož rutinu počasí na zítra v deset	postpone the routine počasí to tomorrow at ten	

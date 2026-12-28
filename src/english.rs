@@ -394,7 +394,12 @@ pub fn is_risky(text: &str) -> bool {
         && all
             .iter()
             .any(|w| NAMED.contains(&w.trim_end_matches("'s").trim_end_matches('s')));
-    let delayed = !later && (is_put_off(all) || if named { in_a_span(all) } else { waits(text) });
+    // „Every day at seven mute the sound“ nic nedělá hned, zakládá rutinu.
+    // Ani „create a project … by the end of March“ nic nedělá hned, je to termín.
+    let records = crate::mixed::templates::find(text)
+        .is_some_and(|czech| czech.starts_with("každ") || czech.starts_with("založ projekt"));
+    let delayed =
+        !later && !records && (is_put_off(all) || if named { in_a_span(all) } else { waits(text) });
     let conditional = !later
         && (0..words.len()).any(|i| is(i, &["when", "if", "until", "once", "unless", "after"]));
     negative || joined || delayed || conditional
@@ -435,6 +440,8 @@ pub fn is_question(text: &str) -> bool {
 pub struct Timed {
     pub text: String,
     pub waits: bool,
+    /// Čas pokryl všechna slova.
+    pub whole: bool,
 }
 
 const DAYS: [(&str, &str, &str); 7] = [
@@ -459,6 +466,16 @@ const MONTHS: [(&str, &str); 12] = [
     ("october", "října"),
     ("november", "listopadu"),
     ("december", "prosince"),
+];
+/// Dny po „do“ a jako přívlastek, v pořadí [`DAYS`].
+const DAY_FORMS: [(&str, &str); 7] = [
+    ("pondělí", "pondělní"),
+    ("úterý", "úterní"),
+    ("středy", "středeční"),
+    ("čtvrtka", "čtvrteční"),
+    ("pátku", "páteční"),
+    ("soboty", "sobotní"),
+    ("neděle", "nedělní"),
 ];
 const ONES: [&str; 20] = [
     "zero",
@@ -517,6 +534,31 @@ const ORDINALS: [&str; 31] = [
     "thirty-first",
 ];
 
+/// Číslo a kolik slov zabralo: „25“, „twenty five“, „twenty-five“.
+pub(crate) fn number(words: &[String]) -> Option<(u32, usize)> {
+    let at = |i: usize| words.get(i).map_or("", String::as_str);
+    let word = at(0);
+    if let Ok(n) = word.parse() {
+        return Some((n, 1));
+    }
+    if let Some(n) = ONES.iter().position(|o| *o == word) {
+        return Some((n as u32, 1));
+    }
+    let (tens, rest) = word.split_once('-').unwrap_or((word, ""));
+    let tens = (TENS.iter().position(|t| *t == tens)? as u32 + 2) * 10;
+    let unit = |w: &str| {
+        ONES[1..10]
+            .iter()
+            .position(|o| *o == w)
+            .map(|n| n as u32 + 1)
+    };
+    Some(match (unit(rest), unit(at(1))) {
+        (Some(unit), _) => (tens + unit, 1),
+        (None, Some(unit)) if rest.is_empty() => (tens + unit, 2),
+        _ => (tens, 1),
+    })
+}
+
 struct Reader {
     /// Slova malými písmeny a bez interpunkce.
     plain: Vec<String>,
@@ -527,28 +569,8 @@ impl Reader {
         self.plain.get(i).map_or("", String::as_str)
     }
 
-    /// Číslo a kolik slov zabralo: „25“, „twenty five“, „twenty-five“.
     fn number(&self, i: usize) -> Option<(u32, usize)> {
-        let word = self.at(i);
-        if let Ok(n) = word.parse() {
-            return Some((n, 1));
-        }
-        if let Some(n) = ONES.iter().position(|o| *o == word) {
-            return Some((n as u32, 1));
-        }
-        let (tens, rest) = word.split_once('-').unwrap_or((word, ""));
-        let tens = (TENS.iter().position(|t| *t == tens)? as u32 + 2) * 10;
-        let unit = |w: &str| {
-            ONES[1..10]
-                .iter()
-                .position(|o| *o == w)
-                .map(|n| n as u32 + 1)
-        };
-        Some(match (unit(rest), unit(self.at(i + 1))) {
-            (Some(unit), _) => (tens + unit, 1),
-            (None, Some(unit)) if rest.is_empty() => (tens + unit, 2),
-            _ => (tens, 1),
-        })
+        number(self.plain.get(i..)?)
     }
 
     /// „24th“, „the 24th of“, „twenty fourth“
@@ -701,22 +723,61 @@ fn is_czech_sentence(text: &str) -> bool {
     is_czech(text) && !crate::mixed::starts_in_english(text)
 }
 
+/// Celý úsek je čas: česky. Umí i holý den („Friday at nine“), „for seven“ a „10 minute“.
+pub(crate) fn when(words: &[&str]) -> Option<String> {
+    let text = words.join(" ");
+    let text = text.trim_end_matches([',', '.', '!', '?']);
+    if let Some(timed) = read_time(text, true, true)
+        && timed.whole
+    {
+        return Some(timed.text);
+    }
+    let read = Reader {
+        plain: plain(&text.split_whitespace().collect::<Vec<_>>()),
+    };
+    let len = read.plain.len();
+    if let Some(day) = DAYS.iter().position(|(d, ..)| *d == read.at(0)) {
+        let day = DAYS[day].1.to_string();
+        let rest: Vec<&str> = text.split_whitespace().skip(1).collect();
+        return match rest.is_empty() {
+            true => Some(day),
+            false => Some(format!("{day} {}", when(&rest)?)),
+        };
+    }
+    if read.at(0) == "for" {
+        let (clock, taken) = read.clock(1)?;
+        let clock = clock.strip_prefix("v ")?;
+        let clock = clock.strip_suffix(":00").unwrap_or(clock);
+        return (taken + 1 == len).then(|| format!("na {clock}"));
+    }
+    let (span, taken) = read.span(0)?;
+    let span = span.strip_prefix("za ")?;
+    (taken == len).then(|| format!("na {span}"))
+}
+
+fn plain(raw: &[&str]) -> Vec<String> {
+    raw.iter()
+        .map(|w| {
+            w.trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase()
+                .replace('’', "'")
+        })
+        .collect()
+}
+
 /// `at`: smí „at“ stát kdekoli, ne jen hned za anglickým dnem. `by`: smí „by“ znamenat hodinu.
 fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
     let raw: Vec<&str> = text.split_whitespace().collect();
-    let read = Reader {
-        plain: raw
-            .iter()
-            .map(|w| {
-                w.trim_matches(|c: char| !c.is_alphanumeric())
-                    .to_lowercase()
-                    .replace('’', "'")
-            })
-            .collect(),
-    };
+    let read = Reader { plain: plain(&raw) };
     let day = |i: usize| {
         DAYS.iter()
             .find(|(d, ..)| *d == read.at(i).trim_end_matches('s'))
+    };
+    let day_at = |i: usize| DAYS.iter().position(|(d, ..)| *d == read.at(i));
+    // „Monday's“
+    let day_at_owned = |i: usize| {
+        let day = read.at(i).strip_suffix("'s")?;
+        DAYS.iter().position(|(d, ..)| *d == day)
     };
     let part = |w: &str| {
         Some(match w {
@@ -729,6 +790,7 @@ fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
     };
     let mut out: Vec<String> = Vec::new();
     let mut waits = false;
+    let mut left = false;
     // Předchozí slovo patřilo k anglickému času: „tomorrow at nine“
     let mut after_time = false;
     let mut i = 0;
@@ -741,6 +803,69 @@ fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
             "in" => read.span(i + 1).map(|(t, n)| (t, n + 1, true)),
             "at" if !at && !after_time => None,
             "by" if !by => None,
+            "by" if (next, read.at(i + 2), read.at(i + 3)) == ("the", "end", "of")
+                && read.month(i + 4).is_some() =>
+            {
+                read.month(i + 4)
+                    .map(|m| (format!("do konce {m}"), 5, true))
+            }
+            "by" if day_at(i + 1).is_some() => {
+                day_at(i + 1).map(|d| (format!("do {}", DAY_FORMS[d].0), 2, true))
+            }
+            // Doba a konec nejsou odklad.
+            "until" if at => read.clock(i + 1).map(|(t, n)| {
+                let t = match t.as_str() {
+                    "o půlnoci" => "půlnoci",
+                    t => t.split_once(' ').map_or(t, |(_, hour)| hour),
+                };
+                (format!("do {t}"), n + 1, false)
+            }),
+            "for" if at => read.span(i + 1).and_then(|(t, n)| {
+                let t = t.strip_prefix("za ")?;
+                let one = match t {
+                    "1 sekund" => "sekundu",
+                    "1 minut" => "minutu",
+                    "1 hodin" => "hodinu",
+                    "1 dní" => "den",
+                    "1 týdnů" => "týden",
+                    "1 měsíců" => "měsíc",
+                    t => t,
+                };
+                Some((format!("na {one}"), n + 1, false))
+            }),
+            "tomorrow's" => Some(("zítřejší".into(), 1, false)),
+            "today's" => Some(("dnešní".into(), 1, false)),
+            _ if day_at_owned(i).is_some() => {
+                day_at_owned(i).map(|d| (DAY_FORMS[d].1.into(), 1, false))
+            }
+            "once" | "twice" if (next, read.at(i + 2)) == ("a", "week") => {
+                let times = if word == "once" { "jednou" } else { "dvakrát" };
+                Some((format!("{times} týdně"), 3, false))
+            }
+            _ if read.number(i).is_some_and(|(_, n)| {
+                (read.at(i + n), read.at(i + n + 1), read.at(i + n + 2)) == ("times", "a", "week")
+            }) =>
+            {
+                read.number(i).map(|(count, n)| {
+                    let count = match count {
+                        1 => "jednou".into(),
+                        2 => "dvakrát".into(),
+                        3 => "třikrát".into(),
+                        4 => "čtyřikrát".into(),
+                        5 => "pětkrát".into(),
+                        6 => "šestkrát".into(),
+                        7 => "sedmkrát".into(),
+                        n => format!("{n}krát"),
+                    };
+                    (format!("{count} týdně"), n + 3, false)
+                })
+            }
+            _ if read
+                .number(i)
+                .is_some_and(|(_, n)| read.at(i + n) == "o'clock") =>
+            {
+                read.clock(i).map(|(t, n)| (t, n, false))
+            }
             "at" if next == "night" => Some(("večer".into(), 2, true)),
             "at" | "by" => read.clock(i + 1).map(|(t, n)| (t, n + 1, true)),
             "tomorrow" => Some(("zítra".into(), 1, true)),
@@ -758,6 +883,7 @@ fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
             }
             "this" if part(next).is_some() => Some(("dnes".into(), 1, true)),
             "on" if day(i + 1).is_some() => day(i + 1).map(|d| (d.1.into(), 2, true)),
+            "next" if next == "week" => Some(("příští týden".into(), 2, true)),
             "next" if day(i + 1).is_some() => day(i + 1).map(|d| {
                 (
                     format!("příští {}", d.1.split_once(' ').unwrap().1),
@@ -805,13 +931,15 @@ fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
                 i += taken;
             }
             None => {
+                left = true;
                 out.push(raw[i].into());
                 i += 1;
             }
         }
     }
     let text = out.join(" ");
-    (text != raw.join(" ")).then_some(Timed { text, waits })
+    let whole = !left;
+    (text != raw.join(" ")).then_some(Timed { text, waits, whole })
 }
 
 /// Anglická odpověď na výběr jako česká: „the second one“ → „druhou“.
@@ -968,6 +1096,16 @@ mod tests {
             ("on the twenty fourth of December", "24. prosince"),
             ("tomorrow morning", "zítra ráno"),
             ("the day after tomorrow", "pozítří"),
+            ("by Friday", "do pátku"),
+            ("by the end of March", "do konce března"),
+            ("until three", "do 3:00"),
+            ("for an hour", "na hodinu"),
+            ("for ten minutes", "na 10 minut"),
+            ("three times a week", "třikrát týdně"),
+            ("tomorrow's", "zítřejší"),
+            ("Monday's", "pondělní"),
+            ("seven o'clock", "v 7:00"),
+            ("at 7 p.m.", "v 19:00"),
         ] {
             assert_eq!(time(text).map(|t| t.text).as_deref(), Some(expected));
         }
@@ -1134,6 +1272,17 @@ mod tests {
     fn every_english_verb_is_guarded() {
         for verb in crate::mixed::english_verbs() {
             assert!(VERBS.contains(&verb), "{verb}");
+        }
+        // Vzor začíná povelem, otázkou, nebo oznámením o sobě.
+        const OTHER: &[&str] = &["what", "what's", "how", "am", "when", "i", "overdue"];
+        use crate::mixed::templates::{INNER, TEMPLATES};
+        for (pattern, _) in TEMPLATES.iter().chain(INNER) {
+            for first in pattern.split(' ').next().unwrap().split('|') {
+                assert!(
+                    OTHER.contains(&first) || VERBS.contains(&first),
+                    "{pattern}"
+                );
+            }
         }
     }
 

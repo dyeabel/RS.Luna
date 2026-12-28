@@ -4,7 +4,9 @@
 //! slovesa. Tady se rozkazovací slovo převede na české dřív, než je na řadě někdo další.
 //! Mění se jen povel, nikdy obsah: v „napiš Petrovi, ať closne ticket“ se nesahá na nic.
 
-use crate::{english, guard, matcher::normalize};
+use crate::{english, guard, matcher::normalize, wording};
+
+pub(crate) mod templates;
 
 /// Anglický povel, jak ho říkají Češi.
 struct Verb {
@@ -259,6 +261,9 @@ const DICTATES: &[&str] = &[
     "najd", "zapamat", "pamat", "preloz", "rekn", "rikej", "zavol", "odpov", "pridej", "zadej",
 ];
 
+/// „Add úkol“, „delete připomínku“: anglické sloveso, jen když za ním stojí český druh.
+const MIXED: &[(&str, &str)] = &[("add", "přidej"), ("delete", "smaž")];
+
 /// Slova před povelem: „Hele, můžeš mi prosím…“, „could you please…“
 const LEAD: &[&str] = &[
     "luno", "luna", "hei", "hele", "tak", "no", "jo", "ok", "okei", "okai", "dobre", "ted", "hned",
@@ -411,6 +416,9 @@ pub fn to_czech(text: &str) -> Option<String> {
     if let Some(mended) = mend(text) {
         return Some(mended);
     }
+    if let Some(czech) = templates::find(text) {
+        return Some(czech);
+    }
     // Převedená věta už je česká a anglická hodina by se v ní nepoznala.
     let timed = is_timed(text).then(|| english::time(text)).flatten();
     let text = timed.as_ref().map_or(text, |t| &t.text);
@@ -492,6 +500,10 @@ fn clause(raw: &[&str], plain: &[String], out: &mut Vec<String>, changed: &mut b
         word[at..].into()
     };
     let mut rest = 0;
+    let object = plain[1..].iter().find(|w| !LOOSE.contains(&w.as_str()));
+    let mixed = MIXED.iter().find(|(english, _)| {
+        first == english && object.is_some_and(|w| wording::kind_of(w).is_some())
+    });
     let phrase = PHRASES.iter().find(|(english, _)| {
         let words: Vec<&str> = english.split(' ').collect();
         plain.len() >= words.len() && words.iter().zip(plain).all(|(a, b)| a == b)
@@ -499,7 +511,16 @@ fn clause(raw: &[&str], plain: &[String], out: &mut Vec<String>, changed: &mut b
     let found = verb_of(raw, plain)
         // „Klikni na první výsledek“ už české je.
         .filter(|v| v.whole.is_some() || normalize(v.czech).first() != Some(first));
-    if let Some((english, czech)) = phrase {
+    if let Some((_, czech)) = mixed {
+        rest = 1;
+        out.push(format!("{czech}{}", ending(raw[0])));
+        *changed = true;
+        // Za českým „přidej“ je nadiktovaný obsah.
+        if *czech == "přidej" {
+            out.extend(raw[rest..].iter().map(|w| w.to_string()));
+            return true;
+        }
+    } else if let Some((english, czech)) = phrase {
         rest = english.split(' ').count();
         out.push(format!("{czech}{}", ending(raw[rest - 1])));
         *changed = true;
@@ -560,6 +581,15 @@ fn clause(raw: &[&str], plain: &[String], out: &mut Vec<String>, changed: &mut b
         match czech {
             Some("") => *changed = true,
             Some(czech) => {
+                // „Smaž ten reminder“ → „smaž tu připomínku“.
+                if czech.ends_with('u')
+                    && let Some(last) = out.last_mut()
+                    && let Some((_, feminine)) = [("ten", "tu"), ("tenhle", "tuhle")]
+                        .iter()
+                        .find(|(masculine, _)| last == masculine)
+                {
+                    *last = (*feminine).into();
+                }
                 out.push(format!("{czech}{}", ending(said)));
                 *changed = true;
             }
@@ -760,6 +790,96 @@ mod tests {
             "spusť YouTube Music",
         ] {
             assert_eq!(to_czech(text), None, "{text}");
+        }
+    }
+
+    /// Slova, která zná čeština i angličtina (prověrka angličtiny), se v české větě nehnou.
+    #[test]
+    fn shared_words_leave_czech_alone() {
+        for (said, czech) in [
+            ("mute", Some("ztlum zvuk")),
+            ("play", Some("pusť hudbu")),
+            ("pause", Some("pozastav hudbu")),
+            ("dej next", Some("dej další")),
+            ("skip", Some("další skladba")),
+        ] {
+            assert_eq!((said, to_czech(said).as_deref()), (said, czech));
+        }
+        let mut moved = Vec::new();
+        for text in [
+            "list je na stole",
+            "dej mi ten list",
+            "most přes Vltavu",
+            "ukaž most",
+            "plan je hotový",
+            "jaký je plan",
+            "pole na heslo",
+            "klikni do pole",
+            "set ručníků",
+            "kup set ručníků",
+            "do to the",
+            "dej to do",
+            "on a ona",
+            "on je doma",
+            "a den je dlouhý",
+            "dobrý den",
+            "start",
+            "start je v deset",
+            "kde je start",
+            "lok vody",
+            "close up",
+            "test",
+            "spusť test",
+            "film",
+            "pusť film",
+            "otevři film",
+            "den",
+            "to do",
+            "stop",
+            "next",
+            "menu",
+            "open source",
+            "on air",
+            "pozor na psa",
+            "kup mléko do kafe",
+            "on to set",
+            "přidej úkol list rodičům",
+            "přidej úkol test do matiky",
+            "přidej úkol koupit set na čaj",
+            "připomeň mi film v osm",
+            "zítra v osm mi připomeň start závodu",
+            "zapiš si plan B",
+            "poznamenej si most",
+            "otevři Word a film",
+            "zavři most",
+            "najdi soubor pole",
+            "mám test v pátek",
+            "stop je na rohu",
+            "zítra v osm mi připomeň, že by 5 lidí mělo přijít",
+            "připomeň mi zítra, že by 10 lístků stačilo",
+            "připomeň mi v pátek že by 3 dny stačily",
+            "zapni play station",
+        ] {
+            moved.extend(to_czech(text).map(|czech| format!("{text} → {czech}")));
+        }
+        assert!(moved.is_empty(), "{}", moved.join("\n"));
+    }
+
+    #[test]
+    fn mixed_sentences_know_new_words() {
+        let tools = crate::tools::tests::probe("smisene-vety");
+        for (said, czech) in [
+            (
+                "smaž ten reminder na zubaře",
+                "smaž tu připomínku na zubaře",
+            ),
+            ("add úkol koupit mléko", "přidej úkol koupit mléko"),
+            ("ukaž moje tasky", "ukaž moje úkoly"),
+            ("delete připomínku koš", "smaž připomínku koš"),
+        ] {
+            let wanted = crate::local::find(czech, &tools);
+            assert!(wanted.is_some(), "{czech}");
+            assert_eq!(crate::local::find(said, &tools), wanted, "{said}");
         }
     }
 }

@@ -360,10 +360,9 @@ mod tests {
         // Věty, na kterých se Luna měří, chtějí něco jiného.
         let sets = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/mereni")).unwrap();
         let sets = sets.map(|f| f.unwrap().path());
-        // `pravidla.tsv` měřicí sada není, má všechny povely, i soustředění a vracení.
-        for file in sets
-            .filter(|f| f.extension().is_some_and(|e| e == "tsv") && !f.ends_with("pravidla.tsv"))
-        {
+        // `pravidla.tsv` a `dvojice.tsv` měřicí sady nejsou, mají všechny povely, i vracení.
+        let rules = |f: &std::path::Path| f.ends_with("pravidla.tsv") || f.ends_with("dvojice.tsv");
+        for file in sets.filter(|f| f.extension().is_some_and(|e| e == "tsv") && !rules(f)) {
             for line in std::fs::read_to_string(&file).unwrap().lines() {
                 let text = line.split('\t').next().unwrap();
                 assert_eq!(request(text, now), None, "{text}");

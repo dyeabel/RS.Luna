@@ -1621,6 +1621,128 @@ mod tests {
         assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
     }
 
+    /// Sada `mereni/dvojice.tsv`: anglická věta udělá totéž co česká.
+    #[tokio::test]
+    async fn pairs_do_the_same() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/mereni/dvojice.tsv");
+        let set = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let tools = audit_tools("dvojice");
+        let mut wrong = Vec::new();
+        for line in set.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let cells: Vec<&str> = line.split('\t').collect();
+            let (czech, english, content) = (
+                cells[0],
+                cells[1],
+                cells.get(2).copied().unwrap_or_default(),
+            );
+            let wanted = rules_say(czech, &tools).await;
+            let mut said = rules_say(english, &tools).await;
+            let fits = match content {
+                "model" => wanted == "-" && said == "-",
+                _ => {
+                    for pair in content.split(';') {
+                        if let Some((from, to)) = pair.split_once('=') {
+                            said = said.replace(from, to);
+                        }
+                    }
+                    said == wanted
+                }
+            };
+            if !fits {
+                wrong.push(format!("{czech}\t{english}\n  cz {wanted}\n  en {said}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    fn audit_tools(name: &str) -> Arc<Tools> {
+        let tools = crate::tools::tests::probe(name);
+        crate::tools::tests::add_coming_dentist(&tools);
+        tools
+    }
+
+    #[tokio::test]
+    async fn selection_works_in_english() {
+        let tools = audit_tools("vyber-anglicky");
+        let mut wrong = Vec::new();
+        for (english, czech) in [
+            (
+                "delete the first two reminders",
+                "smaž první dvě připomínky",
+            ),
+            ("delete reminder number two", "smaž připomínku číslo dvě"),
+            ("delete the last task", "smaž poslední úkol"),
+            ("delete Monday's reminder", "smaž pondělní připomínku"),
+            ("delete tomorrow's meetings", "smaž zítřejší schůzky"),
+            (
+                "delete the reminders koš and léky",
+                "smaž připomínky koš a léky",
+            ),
+            (
+                "delete all recurring reminders",
+                "smaž všechny opakované připomínky",
+            ),
+            ("tick off mléko and kytky", "odškrtni mléko a kytky"),
+            (
+                "what are my reminders for tomorrow",
+                "jaké mám připomínky na zítra",
+            ),
+            ("delete all reminders", "smaž všechny připomínky"),
+            ("remove all reminders", "smaž všechny připomínky"),
+            ("clear my reminders", "smaž všechny připomínky"),
+        ] {
+            let wanted = rules_say(czech, &tools).await;
+            let said = rules_say(english, &tools).await;
+            if said != wanted || wanted == "-" {
+                wrong.push(format!("{english}\n  cz {wanted}\n  en {said}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    #[tokio::test]
+    async fn meeting_with_petr_is_found() {
+        let tools = audit_tools("schuzka-s-petrem");
+        for text in [
+            "přidej do kalendáře schůzku s Petrem zítra ve dvě",
+            "add a meeting with Petr to my calendar tomorrow at three",
+        ] {
+            let Some(Local::Do(action)) = local::find(text, &tools) else {
+                panic!("{text}");
+            };
+            tools.run(&action).unwrap();
+        }
+        let said = local::find("cancel the meeting with Petr", &tools);
+        let Some(Local::Do(Action::Calendar(crate::agenda::Ask::Remove(query, None)))) = said
+        else {
+            panic!("{said:?}");
+        };
+        let found = tools.agenda.find(&query, Now::local());
+        let names: Vec<&str> = found.iter().map(|i| i.title()).collect();
+        for name in ["Schůzka s Petrem", "Meeting with Petr"] {
+            assert!(names.contains(&name), "{query}: {names:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn postponing_works_in_english() {
+        let tools = audit_tools("odklad-anglicky");
+        for (english, czech) in [
+            (
+                "postpone the reminder koš to Tuesday at nine",
+                "odlož připomínku koš na úterý v devět",
+            ),
+            (
+                "postpone the routine počasí to tomorrow at ten",
+                "odlož rutinu počasí na zítra v deset",
+            ),
+        ] {
+            let wanted = rules_say(czech, &tools).await;
+            assert_ne!(wanted, "-", "{czech}");
+            assert_eq!(rules_say(english, &tools).await, wanted, "{english}");
+        }
+    }
+
     fn setup(name: &str) -> (Arc<Tools>, Router) {
         let (tools, _) = fake_tools(name);
         let app = |name: &str| crate::apps::App {

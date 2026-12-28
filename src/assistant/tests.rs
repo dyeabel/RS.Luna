@@ -8666,6 +8666,21 @@ async fn typed_no_keeps_the_language_of_a_game_question() {
     assert_eq!(voiced(&s, "leave it").await.1, Some(Lang::En));
     s.end().await;
 }
+
+/// Rozhodnutí udělané dopředu mluví řečí věty, ne té předchozí.
+#[tokio::test]
+async fn a_decision_made_ahead_speaks_the_language_of_the_sentence() {
+    let s = start_on("domysleni-rec", Some(fake_model(r#"datum"}"#)));
+    s.say("what time is it");
+    voiced(&s, "It is").await;
+    let text = "tak mi ten kalendářní údaj prozraď";
+    let _ = s.input.send(Input::Voice(Voice::KeyDown));
+    let _ = s.input.send(Input::Voice(Voice::Likely(text.into())));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let _ = s.input.send(Input::Voice(Voice::Text(text.into())));
+    assert_eq!(voiced(&s, "Dnes je").await.1, Some(Lang::Cs));
+    s.end().await;
+}
 /// Příloha beze slov řeč rozhovoru nemění.
 #[tokio::test]
 async fn a_wordless_share_keeps_the_language() {

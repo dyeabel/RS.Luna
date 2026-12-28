@@ -632,6 +632,8 @@ impl Assistant {
         if answers || self.is_dictating() || self.turn.is_some() {
             return;
         }
+        // Model skládá odpověď už teď, v řeči, kterou pak nastaví `hear`.
+        let lang = reply::language(text);
         let text = guard::after_no(text).unwrap_or(text);
         let last = self.last_talk();
         if figures::takes(&self.tools, text, &last)
@@ -647,15 +649,17 @@ impl Assistant {
         self.let_go();
         let talk = self.talk(text);
         if decide::may_follow(text, &talk) {
-            return self.router.complete_ahead(text, talk);
+            return reply::within(lang, || self.router.complete_ahead(text, talk));
         }
         self.note_claude();
         if !decide::is_for_model(&self.tools, text) {
             return self.router.forget_ahead();
         }
         // `decide` se ptá na stejnou podobu věty.
-        self.router
-            .think_ahead(&crate::mixed::for_model(text), talk);
+        reply::within(lang, || {
+            self.router
+                .think_ahead(&crate::mixed::for_model(text), talk);
+        });
     }
 
     /// Ukáže výsledek herního povelu. Povedený stisk je vidět ve hře, tak o něm nemluví.

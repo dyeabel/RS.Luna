@@ -183,9 +183,10 @@ fn is_end(text: &str) -> bool {
         "zastav",
         "zastavte",
         "end",
+        "cancel",
     ];
     const REST: &[&str] = &[
-        "to", "s", "tim", "ten", "tenhle", "cely", "ukol", "ukolu", "praci", "the", "task",
+        "to", "s", "tim", "ten", "tenhle", "cely", "ukol", "ukolu", "praci", "the", "task", "it",
     ];
     words(text).split_first().is_some_and(|(first, others)| {
         VERBS.contains(&first.as_str()) && others.iter().all(|w| REST.contains(&w.as_str()))
@@ -694,5 +695,18 @@ impl Assistant {
             self.erase_saved();
         }
         self.tell_errand(errand.phone.clone(), &plan.report(why.as_deref()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_task_is_ended_by_cancel() {
+        for text in ["Cancel.", "Cancel the task.", "cancel it"] {
+            assert!(is_end(text), "{text}");
+        }
+        assert!(!is_end("cancel the reminder"));
     }
 }

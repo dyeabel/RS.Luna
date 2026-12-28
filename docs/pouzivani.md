@@ -519,6 +519,7 @@ ptá i jindy, třeba na přejmenování souboru, se zeptá i uvnitř úkolu, viz
 
 **Pauza.** „Počkej“, jiný povel nebo otázka bez odpovědi úkol pozastaví. V okně je pak napsané,
 proč stojí. Řekněte „pokračuj“, nebo klikněte na **Pokračovat**. Po půl hodině pauzy úkol skončí.
+V pauze můžete na myš i klávesnici, úkol tím neskončí. Otázka „jak jsi daleko?“ úkol nezastaví.
 
 **Konec.** „Stop“, „přestaň“, „ukonči úkol“ nebo tlačítko **Zastavit**, u pozastaveného úkolu
 **Ukončit**. Skončí i tehdy, když během práce v okně sáhnete na myš nebo klávesnici. Co už je

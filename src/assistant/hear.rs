@@ -117,6 +117,7 @@ impl Assistant {
             None => self.corrected(text),
         };
         let text = corrected.as_deref().unwrap_or(text);
+        let consent = self.errand_asks_consent();
         // Dokončená věta je nový povel, i kdyby v ní bylo „ne“. Otázku zahodí [`make_way`].
         if corrected.is_none()
             && completed.is_none()
@@ -175,7 +176,10 @@ impl Assistant {
             });
         }
         self.start_anew(spoken, started).await;
-        if self.errand_hears(text, reply.is_some(), game).await {
+        if self
+            .errand_hears(text, reply.is_some(), game, consent)
+            .await
+        {
             return;
         }
 

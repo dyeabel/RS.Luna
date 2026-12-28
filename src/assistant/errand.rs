@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, sync::atomic::Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use super::*;
+use super::{aside::asks_about_work, *};
 use crate::{
     feed::{self, PlanPhase},
     plan::{Gate, OFFER, Phase, Plan, State as StepState},
@@ -291,10 +291,16 @@ impl Assistant {
         self.hud.set(State::Working, "Pouštím se do toho");
     }
 
+    /// Čeká otázka na svolení, kterou položil úkol?
+    pub(super) fn errand_asks_consent(&self) -> bool {
+        let asked = self.errand.as_ref().and_then(|e| e.consent.as_ref());
+        asked == Some(&self.pending) && self.waiting.is_some()
+    }
+
     /// Otázka na svolení, kterou úkol položil a která pořád čeká, už neplatí.
     fn drop_consent(&mut self) {
-        let asked = self.errand.as_ref().and_then(|e| e.consent.as_ref());
-        if asked == Some(&self.pending) && self.waiting.take().is_some() {
+        if self.errand_asks_consent() {
+            self.waiting = None;
             self.feed.settled();
             self.hud.set(State::Idle, "");
         }
@@ -427,8 +433,14 @@ impl Assistant {
 
     /// Slova o úkolu a odpověď na jeho otázku. Jiná věta běžící úkol pozastaví a jde dál
     /// obvyklou cestou. `dialog`: věta patří otázce zavírané aplikace. `game`: čekala otázka
-    /// hry.
-    pub(super) async fn errand_hears(&mut self, text: &str, dialog: bool, game: bool) -> bool {
+    /// hry. `consent`: úkol čekal na svolení a tahle věta otázku zahodila.
+    pub(super) async fn errand_hears(
+        &mut self,
+        text: &str,
+        dialog: bool,
+        game: bool,
+        consent: bool,
+    ) -> bool {
         let Some(errand) = &mut self.errand else {
             return false;
         };
@@ -472,6 +484,8 @@ impl Assistant {
             self.go_errand();
             return true;
         }
+        // Zjistí se před `take`, ten otázku na údaj zahodí, i když věta odpovědí není.
+        let asking = errand.is_asking();
         if let Some(answer) = errand.ask.take().filter(|a| !a.is_closed())
             && !dialog
             && local::find(text, &self.tools).is_none()
@@ -481,7 +495,10 @@ impl Assistant {
             self.hud.set(State::Working, "Pokračuji v úkolu");
             return true;
         }
-        self.pause_errand();
+        // „Jak jsi daleko?“ úkol nezastaví, odpoví na to `tells_works`.
+        if dialog || consent || asking || asks_about_work(text).is_none() {
+            self.pause_errand();
+        }
         false
     }
 

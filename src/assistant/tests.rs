@@ -6118,6 +6118,43 @@ async fn wait_pauses_the_running_plan() {
 }
 
 #[tokio::test]
+async fn progress_question_does_not_stop_the_plan() {
+    let said = |a: &Assistant| a.feed.entries().pop().unwrap().text;
+    let paused = "Úkol: udělej úklid. Je pozastavený, řekněte „pokračuj“, nebo „ukonči úkol“.";
+
+    let (mut a, _api, _) = offering("ukol-jak-daleko");
+    a.hear("ano").await;
+    for text in ["jak jsi daleko?", "na čem pracuješ?"] {
+        a.hear(text).await;
+        assert!(a.errand.as_ref().unwrap().is_running(), "{text}");
+        assert!(said(&a).starts_with("Úkol: udělej úklid."), "{}", said(&a));
+        assert!(!said(&a).contains("pozastavený"), "{}", said(&a));
+    }
+    // Pozastavený úkol se nevydává za běžící.
+    a.pause_errand();
+    a.hear("jak jsi daleko?").await;
+    assert_eq!(said(&a), paused);
+
+    // Otázku na svolení jiná věta zahodí a úkol pak stojí, to se musí říct hned.
+    let (mut a, _api, _) = offering("ukol-jak-daleko-svoleni");
+    a.hear("ano").await;
+    let (answer, _reply) = oneshot::channel();
+    a.on_errand_event(Some(Event::Confirm {
+        shown: "Smím?".into(),
+        note: "zkouška".into(),
+        question: "Smím?".into(),
+        detail: None,
+        firm: false,
+        about: Vec::new(),
+        answer,
+    }))
+    .await;
+    a.hear("jak jsi daleko?").await;
+    assert!(!a.errand.as_ref().unwrap().is_running());
+    assert_eq!(said(&a), paused);
+}
+
+#[tokio::test]
 async fn game_question_is_not_taken_for_the_offer() {
     for (i, (answer, pressed)) in [("ano", &["LShift+Delete"][..]), ("ne", &[])]
         .into_iter()

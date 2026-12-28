@@ -178,7 +178,7 @@ fn is_stop(text: &str, chore: Chore, about: bool) -> bool {
 
 /// Ptá se uživatel, co Luna dělá? `Some(true)`: jistě, i když nic neběží. `Some(false)`:
 /// jen když nějaká práce běží, jinak věta mluví o něčem jiném.
-fn asks_about_work(text: &str) -> Option<bool> {
+pub(super) fn asks_about_work(text: &str) -> Option<bool> {
     let words = normalize(text);
     let words: Vec<&str> = words
         .iter()
@@ -456,6 +456,16 @@ impl Assistant {
         (!all.is_empty()).then(|| format!("Já právě {}.", crate::doing::listed(&all)))
     }
 
+    /// Pozastavený úkol se nevydává za běžící a zazní, jak v něm pokračovat.
+    fn told_work(&self, work: &Work) -> String {
+        let paused = self.errand.as_ref().filter(|e| !e.is_running());
+        if paused.is_none_or(|e| e.work.id != work.id) {
+            return work.told();
+        }
+        let label = &work.label;
+        format!("{label}. Je pozastavený, řekněte „pokračuj“, nebo „ukonči úkol“.")
+    }
+
     /// „Na čem pracuješ?“, „jak je na tom ten obrázek?“
     pub(super) fn tells_works(&mut self, text: &str) -> bool {
         let works = self.works();
@@ -465,9 +475,9 @@ impl Assistant {
         let said = match works[..] {
             [] if !sure => return false,
             [] => "Teď na ničem nepracuji.".into(),
-            [work] => work.told(),
+            [work] => self.told_work(work),
             _ => {
-                let all: Vec<String> = works.iter().map(|w| w.told()).collect();
+                let all: Vec<String> = works.iter().map(|w| self.told_work(w)).collect();
                 let count = works.len() as u64;
                 let what = plural(count, "věci", "věcech", "věcech");
                 format!("Dělám na {count} {what}. {}", all.join(" "))

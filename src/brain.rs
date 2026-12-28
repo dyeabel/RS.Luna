@@ -560,9 +560,6 @@ impl Brain {
         if plan::is_wanted(text) {
             note += " Uživatel chce plán, použij plan_task."; // jen česky: zadání modelu
         }
-        if crate::english::is_english(text) {
-            note += &format!(" {}", crate::english::ORDER);
-        }
         if self.diagram {
             let shown = self.tools.figure.lock().unwrap();
             let changes = |last: &Diagram| {
@@ -785,10 +782,14 @@ impl Brain {
         }
         let messages: Vec<_> = self.messages.iter().chain(turn).cloned().collect();
         let offers = self.tools.foreign.enabled();
-        let system = match offers.is_empty() {
+        let mut system = match offers.is_empty() {
             true => self.system.clone(),
             false => format!("{}\n\n{FOREIGN}", self.system),
         };
+        // Řeč odpovědi platí pro každý dotaz, i pro kroky úkolu.
+        if reply::current() == Lang::En {
+            system = format!("{system}\n\n{}", crate::english::ORDER);
+        }
         let mut params = MessageCreateParams::new(self.model.as_str(), messages, 16000)
             .system(system.as_str())
             .output_config(BetaOutputConfig::new().effort(BetaEffortLevel::Low))
@@ -923,7 +924,13 @@ impl Brain {
             return Ok(None);
         }
         if !action.is_first_look() {
-            bail!("vepředu je jiné okno, nejdřív ho přečti přes read_screen nebo look_at_screen"); // jen česky: zadání modelu
+            bail!(
+                Text(
+                    "vepředu je jiné okno, nejdřív ho přečti přes read_screen nebo look_at_screen",
+                    "another window is in front, read it first with read_screen or look_at_screen"
+                )
+                .now()
+            );
         }
         let scope = Scope::seeing(&app);
         // K oknu, které uživatel v tomhle rozhovoru už povolil, se jde vrátit bez ptaní.
@@ -1325,15 +1332,28 @@ impl Brain {
         // jen česky: zadání modelu
         match found {
             Ok(detail::Found::Value(value)) => call.result(format!("{label} v dokumentu: {value}")),
-            Ok(detail::Found::Missing) => {
-                call.error_result("V dokumentu to není, zeptej se uživatele.") // jen česky: zadání modelu
-            }
+            Ok(detail::Found::Missing) => call.error_result(
+                Text(
+                    "V dokumentu to není, zeptej se uživatele.",
+                    "It is not in the document, ask the user.",
+                )
+                .now(),
+            ),
             Ok(detail::Found::PartlyRead) => call.error_result(
-                "V přečteném začátku dokumentu to není, celý jsem ho nepřečetla. \
-                 Zeptej se uživatele.",
+                Text(
+                    "V přečteném začátku dokumentu to není, celý jsem ho nepřečetla. \
+                     Zeptej se uživatele.",
+                    "It is not in the start of the document that I read, I did not read it all. \
+                     Ask the user.",
+                )
+                .now(),
             ),
             Ok(detail::Found::NoModel) => call.error_result(
-                "Dokument teď přečíst neumím, místní model neběží. Zeptej se uživatele.", // jen česky: zadání modelu
+                Text(
+                    "Dokument teď přečíst neumím, místní model neběží. Zeptej se uživatele.",
+                    "I cannot read the document now, the local model is not running. Ask the user.",
+                )
+                .now(),
             ),
             Err(e) => call.error_result(format!("{e:#}")),
         }
@@ -1347,11 +1367,17 @@ impl Brain {
         events: &mpsc::UnboundedSender<Event>,
     ) -> BetaToolResultBlockParam {
         if !self.drafts {
-            return call.error_result("Koncept mailu zatím uložit neumíš."); // jen česky: zadání modelu
+            return call.error_result(
+                Text(
+                    "Koncept mailu zatím uložit neumíš.",
+                    "You cannot save a mail draft yet.",
+                )
+                .now(),
+            );
         }
         let (login, draft) = loop {
             if !self.go_on().await {
-                return call.error_result("Úkol skončil."); // jen česky: zadání modelu
+                return call.error_result(Text("Úkol skončil.", "The task has ended.").now());
             }
             let input = serde_json::json!(call.input);
             let (to, subject, text, file) = match self.tools.file_call(&call.name, &input) {
@@ -1368,7 +1394,13 @@ impl Brain {
             said.extend(self.given.lock().unwrap().iter().cloned());
             said.extend(self.tools.memory.facts().unwrap_or_default());
             if !(mail::is_address(&to) && mail::is_said(&to, &said)) {
-                return call.error_result("Tuhle adresu uživatel neřekl, zeptej se ho na ni."); // jen česky: zadání modelu
+                return call.error_result(
+                    Text(
+                        "Tuhle adresu uživatel neřekl, zeptej se ho na ni.",
+                        "The user did not say this address, ask them for it.",
+                    )
+                    .now(),
+                );
             }
             let Some(login) = self.tools.proton.login() else {
                 return call.error_result(mail::NOT_CONNECTED.now());
@@ -3437,6 +3469,52 @@ mod tests {
             let why = why.unwrap_or_else(|| panic!("čtení nezdar neruší: {input}"));
             assert_eq!(states(&plan), [State::Failed(why)]);
         }
+    }
+
+    /// I anglická věta, která na angličtinu nevypadá, a kroky úkolu.
+    #[tokio::test]
+    async fn english_conversation_tells_claude_to_answer_in_english() {
+        use crate::reply::{Lang, scope};
+
+        let (api, mut brain, _) = setup("claude-anglicky");
+        says(&api, "Done.");
+        let (tx, _rx) = mpsc::unbounded_channel();
+        scope(Lang::En, brain.ask("Find cheap flights to London", &tx))
+            .await
+            .unwrap();
+        step(&api, "volume", json!({"change": "mute"}));
+        scope(
+            Lang::En,
+            carried(&brain, a_plan(&[("mute", "volume")]), true),
+        )
+        .await;
+        let requests = api.requests();
+        assert_eq!(requests.len(), 3);
+        for request in &requests {
+            let system = request.json()["system"].to_string();
+            assert!(system.contains(crate::english::ORDER), "{system}");
+        }
+    }
+
+    /// Důvod, proč krok nevyšel, zazní v hlášení řečí úkolu.
+    #[tokio::test]
+    async fn a_failed_step_gives_its_reason_in_english() {
+        use crate::reply::{Lang, scope};
+
+        let (api, brain, fake) = setup("plan-udaj-anglicky");
+        let _trial = give_files(&fake, "plan-udaj-anglicky", &["stazene/faktura.txt"]);
+        brain.tools.find_for_claude("faktura").unwrap();
+        for _ in 0..2 {
+            step(
+                &api,
+                "value_from_document",
+                json!({"file": 1, "what": "date"}),
+            );
+        }
+        let plan = a_plan(&[("find the date", "value_from_document")]);
+        let (_, why, _) = scope(Lang::En, carried(&brain, plan, true)).await;
+        let why = why.expect("bez modelu se údaj nepřečte");
+        assert!(!crate::reply::tests::czech_left(&why, &[]), "{why}");
     }
 
     #[tokio::test]

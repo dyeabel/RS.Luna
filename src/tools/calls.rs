@@ -354,7 +354,7 @@ pub const ASK_USER: &str = "ask_user";
 
 #[derive(Deserialize, JsonSchema)]
 struct PlanStepInput {
-    /// Co krok udělá, krátce a česky
+    /// Co krok udělá, krátce a řečí uživatele
     what: String,
     /// Název nástroje, kterým se krok splní
     tool: String,
@@ -364,7 +364,7 @@ struct PlanStepInput {
 struct MissingInput {
     /// Krátký klíč údaje bez mezer
     key: String,
-    /// Název pole pro uživatele, česky
+    /// Název pole pro uživatele, jeho řečí
     name: String,
     /// text, number, when, choice nebo yes_no
     kind: String,

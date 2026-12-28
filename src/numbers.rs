@@ -46,15 +46,28 @@ pub fn said(text: &str) -> Option<Said> {
 }
 
 /// „Click ten“ by převod změnil na „klikni na ten“, a to je české ukazovací zájmeno. Desítka
-/// za anglickým „click“ a „drag“ proto jde dál číslicí.
+/// na místě čísla za anglickým „click“ a „drag“ proto jde dál číslicí, uvnitř delšího jména
+/// („Top Ten“) zůstává slovem.
 fn ten_as_digits(text: &str) -> String {
     let raw: Vec<&str> = text.split_whitespace().collect();
     let plain = english::plain(&raw);
-    if !plain.iter().any(|w| w == "click" || w == "drag") {
-        return text.into();
-    }
-    let words = raw.iter().zip(&plain);
-    let words = words.map(|(raw, plain)| if plain == "ten" { "10" } else { raw });
+    let drag = plain.iter().any(|w| w == "drag");
+    // Je slovo na místě `i` celý cíl kliknutí nebo celý konec přetažení?
+    let whole = |i: usize| {
+        let mut before = plain[..i].iter().rev().map(String::as_str);
+        let starts = match before.find(|w| !["the", "on", "button"].contains(w)) {
+            Some("click" | "drag") => true,
+            Some("to" | "onto") => drag,
+            _ => false,
+        };
+        let after = ["to", "onto", "button", "please", "luna"];
+        starts && plain.get(i + 1).is_none_or(|w| after.contains(&w.as_str()))
+    };
+    let words = raw.iter().enumerate();
+    let words = words.map(|(i, &raw)| match plain[i] == "ten" && whole(i) {
+        true => "10",
+        false => raw,
+    });
     words.collect::<Vec<_>>().join(" ")
 }
 
@@ -322,9 +335,19 @@ mod tests {
                 "drag seven to ten",
                 Said::Drag(End::Number(7), End::Number(10)),
             ),
+            ("click on the ten", Said::Click(10)),
+            ("click ten please", Said::Click(10)),
         ] {
             assert_eq!(said(text), Some(expected), "{text}");
         }
+        // „Ten“ uvnitř delšího jména zůstává slovem.
+        match said("drag three to Top Ten") {
+            Some(Said::Drag(End::Number(3), End::Name(name))) => {
+                assert_eq!(name.to_lowercase(), "top ten");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(said("click Top Ten"), None);
         // Samotné „ten“ je i české ukazovací zájmeno.
         for text in ["seven minutes", "ten", "don't click seven", "klikni na ten"] {
             assert_eq!(said(text), None, "{text}");

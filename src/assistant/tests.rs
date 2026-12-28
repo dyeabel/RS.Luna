@@ -7127,6 +7127,27 @@ async fn phone_is_asked_in_sentences() {
     s.end().await;
 }
 
+/// Povel s časem po otázce na úkol se splní, úkol z něj nevznikne.
+#[tokio::test]
+async fn command_with_time_is_not_the_asked_task() {
+    let s = start("formular-povel-s-casem");
+    let (line, mut events) = fake_phone("a");
+    s.phone(&line, Order::Text("přidej nový úkol".into()));
+    assert_eq!(told_text(&mut events).await, "Jaký úkol mám přidat?");
+    let said = "připomeň mi zítra v pět zavolat mámě";
+    s.phone(&line, Order::Text(said.into()));
+    until("připomínka", || !s.tools.reminders.all().is_empty()).await;
+    assert!(s.tools.tasks.all().is_empty(), "{:?}", s.tools.tasks.all());
+    // Den před infinitivem z odpovědi povel nedělá.
+    s.phone(&line, Order::Text("přidej nový úkol".into()));
+    until("otázka", || times(&s, "Jaký úkol mám přidat?") == 2).await;
+    s.phone(&line, Order::Text("v pátek zavolat mámě".into()));
+    until("úkol", || !s.tools.tasks.all().is_empty()).await;
+    let tasks = s.tools.tasks.all();
+    assert!(tasks[0].termin.is_some(), "{tasks:?}");
+    s.end().await;
+}
+
 #[tokio::test]
 async fn form_is_filled_by_voice_and_mouse() {
     let s = start("formular-vyplneni");

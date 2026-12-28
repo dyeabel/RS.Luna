@@ -1096,7 +1096,11 @@ pub(super) fn check_typed(text: &str) -> Result<()> {
         !["javascript:", "data:", "vbscript:", "file:"]
             .iter()
             .any(|s| start.starts_with(s)),
-        "takový text do okna nepíšu"
+        crate::reply::Text(
+            "takový text do okna nepíšu",
+            "I do not type such text into a window"
+        )
+        .now()
     );
     Ok(())
 }

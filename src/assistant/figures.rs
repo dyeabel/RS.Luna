@@ -134,6 +134,8 @@ pub(super) fn present(
     events: &mpsc::UnboundedSender<Event>,
 ) -> Vec<Event> {
     let Figure::Chart(chart) = &figure;
+    // Nadpis z cizích čísel je jejich obsah, do záznamu ani do jména souboru nesmí.
+    let title = if private { "graf" } else { title };
     let png = match chart.draw() {
         Ok(png) => Arc::new(png),
         Err(e) => return say(format!("Graf nakreslit nejde: {e:#}.")),

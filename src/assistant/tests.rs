@@ -6398,6 +6398,11 @@ async fn table_never_reaches_claude() {
     *s.fake.11.lock().unwrap() = "rozpocet.csv - Excel".into();
     draws(&s, "udělej z té tabulky graf", 1).await;
     assert!(is_told(&s, "Beru naposledy uloženou podobu."));
+    // Nadpis je záhlaví sloupce, do záznamu ani do jména souboru nesmí.
+    assert_eq!(pictures(&s).pop().unwrap().text, "graf");
+    let saved = s.fake.0.lock().unwrap().join(";");
+    assert!(!saved.contains("částka"), "{saved}");
+    assert!(!records(&s).contains("částka"), "{}", records(&s));
     // Slovo z věty není jméno souboru, platí otevřený a řekne se který.
     draws(&s, "udělej z té tabulky graf výdajů", 2).await;
     assert!(is_told(&s, "Beru otevřený soubor rozpocet.csv"));

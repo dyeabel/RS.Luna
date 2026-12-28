@@ -7287,6 +7287,21 @@ async fn question_without_mark_does_not_fill_a_field() {
     s.end().await;
 }
 
+#[tokio::test]
+async fn far_due_date_keeps_its_year() {
+    let s = start("formular-vzdaleny-termin");
+    let year = Now::local().year + 3;
+    s.say("přidej nový úkol");
+    let id = form_titled(&s, "Nový úkol").await.id;
+    form_set(&s, id, "nazev", "obnovit pas");
+    form_set(&s, id, "termin", &format!("5. 1. {year}"));
+    submit(&s, id);
+    until("úkol", || !s.tools.tasks.all().is_empty()).await;
+    let task = s.tools.tasks.all().remove(0);
+    assert_eq!(task.termin, Some(Now::days(year.into(), 1, 5)), "{task:?}");
+    s.end().await;
+}
+
 /// „Zruš to“ patří otázce, která zazněla až po formuláři.
 #[tokio::test]
 async fn closing_words_go_to_the_newer_question() {

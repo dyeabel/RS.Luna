@@ -90,7 +90,14 @@ fn action_of(about: About, form: &Form) -> Option<Action> {
             // Čárka v názvu by z jeho konce udělala vlastnost.
             let mut parts = vec![text("nazev")?.replace(',', " ")];
             if let Some((at, _)) = when("termin") {
-                parts.push(Now::from_stamp(at).day_and_month());
+                let (day, today) = (Now::from_stamp(at), Now::local());
+                // Bez roku se čte nejbližší takový den.
+                let next = today.year + u16::from((day.month, day.day) < (today.month, today.day));
+                let mut said = day.day_and_month();
+                if day.year != next {
+                    said += &format!(" {}", day.year);
+                }
+                parts.push(said);
             }
             if matches!(value("dulezity"), Some(Value::Yes(true))) {
                 parts.push("důležité".into());

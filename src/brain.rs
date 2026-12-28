@@ -1273,16 +1273,19 @@ impl Brain {
                 }
                 order = format!("{lead}\n{order}");
             }
-            let mut changed = false;
+            let (mut changed, mut looked) = (false, false);
             let mut failed = None;
             for _ in 0..2 {
                 match self
-                    .attempt(order, &tool, &mut changed, hands, events)
+                    .attempt(order, &tool, &mut changed, &mut looked, hands, events)
                     .await
                 {
                     Ok(Ok(state)) => {
-                        self.set_state(plan, at, state, events);
-                        failed = None;
+                        // Pokus, který nic neudělal, nezdar z předchozího neruší.
+                        if state.is_some() || failed.is_none() {
+                            self.set_state(plan, at, state.unwrap_or(State::Unverified), events);
+                            failed = None;
+                        }
                         break;
                     }
                     Ok(Err(why)) => {
@@ -1341,20 +1344,21 @@ impl Brain {
         Ok(())
     }
 
-    /// Jeden pokus o krok. `Ok(Err)` je nezdar, který se smí zkusit jinak, `Err` konec úkolu.
+    /// Jeden pokus o krok. `Ok(Err)` je nezdar, který se smí zkusit jinak, `Err` konec úkolu
+    /// a `Ok(Ok(None))` pokus, který nic neudělal.
     async fn attempt(
         &mut self,
         order: String,
         tool: &str,
         changed: &mut bool,
+        looked: &mut bool,
         hands: &Hands,
         events: &mpsc::UnboundedSender<Event>,
-    ) -> Result<Result<State, String>, Option<String>> {
+    ) -> Result<Result<Option<State>, String>, Option<String>> {
         self.messages.push(BetaMessageParam::user(order));
         // Proběhl slíbený nástroj, nešlo něco ověřit a co se nepovedlo.
-        let (mut ran, mut unknown) = (false, false);
+        let (mut ran, mut unknown, mut wrote) = (false, false, false);
         let (mut error, mut differs) = (None, None);
-        let mut looked = false;
         let mut finished = false;
         let mut steps = MAX_STEPS;
         for step in 0..SCREEN_STEPS {
@@ -1394,13 +1398,14 @@ impl Brain {
                         // Cizí text přijde i s chybou.
                         self.add_sources(foreign.iter().map(foreign_source).collect());
                         self.note_names(call, &result);
-                        *changed |= check.is_some();
+                        wrote |= check.is_some();
+                        *changed |= wrote;
                         let promised =
                             call.name == tool || tool == "window" && on_screen(&call.name);
-                        looked |= call.name == "value_from_document";
+                        *looked |= call.name == "value_from_document";
                         // Chybějící údaj doplnil uživatel.
                         let answered =
-                            call.name == ASK_USER && tool == "value_from_document" && looked;
+                            call.name == ASK_USER && tool == "value_from_document" && *looked;
                         match failure {
                             Some(why) if promised => {
                                 // Text cizího programu se uživateli neříká.
@@ -1447,8 +1452,8 @@ impl Brain {
         }
         Ok(match differs.or(error) {
             Some(why) => Err(why),
-            None if ran && !unknown => Ok(State::Done),
-            None => Ok(State::Unverified),
+            None if ran && !unknown => Ok(Some(State::Done)),
+            None => Ok((ran || wrote).then_some(State::Unverified)),
         })
     }
 
@@ -2382,6 +2387,69 @@ mod tests {
         let (plan, why, _) = carried(&brain, plan, true).await;
         assert_eq!(why, None);
         assert_eq!(states(&plan), [State::Done, State::Done]);
+    }
+
+    #[tokio::test]
+    async fn retry_that_does_nothing_keeps_the_failure() {
+        // Chyba nástroje, rozdíl po ověření a nenalezený soubor, po nich už jen text.
+        for (tool, input, reason) in [
+            ("open_app", json!({"name": "blender"}), "blender"),
+            (
+                "open_app",
+                json!({"name": "Google Chrome"}),
+                "aplikace neběží",
+            ),
+            (
+                "find_file",
+                json!({"query": "xylofon"}),
+                "žádný takový soubor",
+            ),
+        ] {
+            let (api, brain, fake) = setup("plan-vzdala");
+            let _trial = give_files(&fake, "plan-vzdala", &["stazene/faktura.pdf"]);
+            step(&api, tool, input);
+            says(&api, "To udělat nejde.");
+            step(&api, "add_task", json!({"text": "koupit mléko"}));
+            let plan = a_plan(&[("první", tool), ("úkol", "add_task")]);
+            let (plan, why, _) = carried(&brain, plan, true).await;
+            let why = why.expect(reason);
+            assert_eq!(states(&plan), [State::Failed(why.clone()), State::Waiting]);
+            assert!(why.to_lowercase().contains(reason), "{why}");
+        }
+
+        // Druhý pokus, který něco změnil jiným nástrojem, zůstává neověřený.
+        let (api, brain, _) = setup("plan-jinak");
+        step(&api, "open_app", json!({"name": "blender"}));
+        step(&api, "add_task", json!({"text": "nainstalovat blender"}));
+        let plan = a_plan(&[("otevřít", "open_app")]);
+        let (plan, why, _) = carried(&brain, plan, true).await;
+        assert_eq!((why, states(&plan)), (None, vec![State::Unverified]));
+    }
+
+    #[tokio::test]
+    async fn value_asked_for_on_the_second_try_counts() {
+        let (api, brain, fake) = setup("plan-udaj-znovu");
+        let _trial = give_files(&fake, "plan-udaj-znovu", &["stazene/faktura.txt"]);
+        brain.tools.find_for_claude("faktura").unwrap();
+        let model = Router::connected(brain.tools.db.store(), fake_model_with(vec!["NENI"]));
+        step(
+            &api,
+            "value_from_document",
+            json!({"file": 1, "what": "date"}),
+        );
+        step(&api, "ask_user", json!({"question": "Jaké je datum?"}));
+        let plan = a_plan(&[("zjistit datum", "value_from_document")]);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let run = brain.for_plan().run_plan(plan, model, Gate::default(), tx);
+        let listen = async {
+            while let Some(event) = rx.recv().await {
+                if let Event::Ask { answer, .. } = event {
+                    let _ = answer.send("čtrnáctého prosince".into());
+                }
+            }
+        };
+        let ((plan, why, _), ()) = tokio::join!(run, listen);
+        assert_eq!((why, states(&plan)), (None, vec![State::Done]));
     }
 
     #[tokio::test(start_paused = true)]

@@ -34,9 +34,10 @@ impl Cell {
     }
 }
 
+const UNITS: [&str; 8] = ["Kč", "KČ", "kč", "CZK", "EUR", "USD", "€", "$"];
+
 /// „1 234,50 Kč“, „1.234,50“, „12 %“, „−5“ i „(5)“.
 fn number(text: &str) -> Option<f64> {
-    const UNITS: [&str; 8] = ["Kč", "KČ", "kč", "CZK", "EUR", "USD", "€", "$"];
     let mut rest = text.trim();
     let negated = rest.starts_with('(') && rest.ends_with(')');
     if negated {
@@ -79,55 +80,113 @@ fn number(text: &str) -> Option<f64> {
     Some(if minus || negated { -value } else { value })
 }
 
+/// „Tisíc“ a „milion“ hned za hodnotou ji násobí.
+fn multiplier(word: &str) -> Option<f64> {
+    let word = normalize(word).concat();
+    if word.starts_with("tisic") || word == "tis" {
+        Some(1e3)
+    } else {
+        word.starts_with("milion").then_some(1e6)
+    }
+}
+
 /// Řečené dvojice název a číslo: „leden 5, únor 7“.
 pub fn said_values(text: &str) -> Vec<(String, f64)> {
-    const LEAD: [&str; 21] = [
-        "ukaz", "ukazat", "udelej", "vitvor", "vikresli", "nakresli", "pridej", "dopln", "jeste",
-        "tam", "mi", "graf", "z", "ze", "dej", "do", "k", "tomu", "to", "toho", "prosim",
+    const LEAD: [&str; 16] = [
+        "pridej", "dopln", "jeste", "tam", "mi", "z", "ze", "do", "k", "tomu", "to", "toho",
+        "prosim", "bich", "bis", "mohl",
     ];
+    const MARKS: [char; 7] = [',', ';', '.', '!', '?', ':', '='];
+    let lead = |word: &str| {
+        let word = normalize(word).concat();
+        LEAD.contains(&word.as_str())
+            || super::GRAPH.contains(&word.as_str())
+            || super::kind_of(&word).is_some()
+            // „Hodiny“ nejsou „hoď“: koncovka smí mít nejvýš dvě písmena.
+            || super::COMMAND
+                .iter()
+                .any(|s| word.starts_with(s) && word.len() <= s.len() + 2)
+    };
+    // Dvojtečka patří do dvojice, jen když před ní stojí název a za ní číslo, jinak uvozuje.
     let (body, marked) = match text.split_once(':') {
-        Some((_, body)) => (body, true),
-        None => (text, false),
+        Some((head, rest))
+            if !rest
+                .trim_start()
+                .starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '−')
+                || head.split_whitespace().all(lead) =>
+        {
+            (rest, true)
+        }
+        _ => (text, false),
     };
     let tokens: Vec<&str> = body.split_whitespace().collect();
-    let bare = |t: &str| t.trim_end_matches([',', ';', '.', '!', '?']).to_string();
-    let lead = |t: &&&str| {
-        let word = normalize(t).concat();
-        LEAD.contains(&word.as_str()) || super::kind_of(&word).is_some() || word == "grafu"
+    let bare = |t: &str| {
+        t.trim_start_matches([':', '='])
+            .trim_end_matches(MARKS)
+            .to_string()
+    };
+    // Další skupina tisíců: tři číslice, za nimi nejvýš desetinná část nebo jednotka.
+    let grouped = |next: &str| {
+        let next = bare(next);
+        let digits = next.bytes().take_while(u8::is_ascii_digit).count();
+        let rest = &next[digits..];
+        digits == 3
+            && (rest.is_empty() || rest.starts_with(',') || rest == "%" || UNITS.contains(&rest))
     };
     let skip = match marked {
         true => 0,
-        false => tokens.iter().take_while(lead).count(),
+        false => tokens.iter().take_while(|t| lead(t)).count(),
     };
-    let mut pairs = Vec::new();
+    let mut pairs: Vec<(String, f64)> = Vec::new();
     let mut name: Vec<String> = Vec::new();
+    // Stojí slovo hned za hodnotou? Pak je to její násobek nebo jednotka.
+    let mut after_value = false;
     let mut at = skip;
     while at < tokens.len() {
         let mut word = bare(tokens[at]);
-        let mut ended = word.len() < tokens[at].len();
-        // „5 000“ je jedno číslo.
-        while !ended
-            && word.bytes().all(|b| b.is_ascii_digit() || b == b' ')
+        let mut last = tokens[at];
+        // „5 000“ i „1 234,50“ je jedno číslo.
+        while !last.ends_with(MARKS)
             && !word.is_empty()
+            && word.bytes().all(|b| b.is_ascii_digit() || b == b' ')
             && let Some(next) = tokens.get(at + 1)
-            && bare(next).len() == 3
-            && bare(next).bytes().all(|b| b.is_ascii_digit())
+            && grouped(next)
         {
             word = format!("{word} {}", bare(next));
-            ended = bare(next).len() < next.len();
+            last = next;
             at += 1;
         }
         at += 1;
+        if word.is_empty() {
+            continue;
+        }
+        let comma = last.ends_with([',', ';']);
         match number(&word) {
             Some(value) if !name.is_empty() => {
                 pairs.push((std::mem::take(&mut name).join(" "), value));
+                after_value = !comma;
             }
-            Some(_) => {}
+            // Číslo před názvem by ostatní hodnoty posunulo, radši žádné.
+            Some(_) => return Vec::new(),
+            None if after_value && let Some(times) = multiplier(&word) => {
+                if let Some((_, value)) = pairs.last_mut() {
+                    *value *= times;
+                }
+                after_value = !comma;
+            }
             // Jednotka za číslem a spojka do názvu nepatří.
             None if name.is_empty()
                 && ["a", "kč", "korun", "koruny", "procent", "%"]
-                    .contains(&word.to_lowercase().as_str()) => {}
-            None => name.push(word),
+                    .contains(&word.to_lowercase().as_str()) =>
+            {
+                after_value &= !comma;
+            }
+            // Jiné slovo, kterým za hodnotou končí její část, je taky jednotka.
+            None if after_value && (comma || at == tokens.len()) => after_value = false,
+            None => {
+                name.push(word);
+                after_value = false;
+            }
         }
     }
     pairs
@@ -327,6 +386,65 @@ mod tests {
         let got = drawn("co,kolik\njídlo,100\nnájem,10\njídlo,50");
         let want = [("jídlo", Some(150.0)), ("nájem", Some(10.0))];
         assert_eq!(got, want.map(|(l, v)| (l.to_string(), v)));
+    }
+
+    #[test]
+    fn said_values_are_read_whole() {
+        let cases: [(&str, &[(&str, f64)]); 13] = [
+            (
+                "graf: leden 1 234,50, únor 2 000",
+                &[("leden", 1234.5), ("únor", 2000.0)],
+            ),
+            (
+                "graf: leden 1 000Kč, únor 5",
+                &[("leden", 1000.0), ("únor", 5.0)],
+            ),
+            (
+                "graf: leden 12 tisíc, únor 900",
+                &[("leden", 12000.0), ("únor", 900.0)],
+            ),
+            (
+                "graf leden 2 miliony únor 900",
+                &[("leden", 2e6), ("únor", 900.0)],
+            ),
+            (
+                "graf Praha 12 lidí, Brno 8 lidí",
+                &[("Praha", 12.0), ("Brno", 8.0)],
+            ),
+            (
+                "graf leden: 5, únor: 7, březen: 9",
+                &[("leden", 5.0), ("únor", 7.0), ("březen", 9.0)],
+            ),
+            (
+                "graf tržeb: leden 5, únor 7",
+                &[("leden", 5.0), ("únor", 7.0)],
+            ),
+            (
+                "chci graf leden 5, únor 7",
+                &[("leden", 5.0), ("únor", 7.0)],
+            ),
+            (
+                "můžeš mi udělat graf leden 5 únor 7",
+                &[("leden", 5.0), ("únor", 7.0)],
+            ),
+            ("chtěl bych graf leden 5", &[("leden", 5.0)]),
+            (
+                "graf hodiny 5, minuty 7",
+                &[("hodiny", 5.0), ("minuty", 7.0)],
+            ),
+            // Hodnota před názvem by posunula všechny ostatní.
+            ("graf: 10 mužů, 15 žen, 3 děti", &[]),
+            ("udělej graf: 5 jablek, 3 hrušky, 2 švestky", &[]),
+        ];
+        let wrong: Vec<_> = cases
+            .iter()
+            .filter_map(|(text, want)| {
+                let got = said_values(text);
+                let same = got.iter().map(|(l, v)| (l.as_str(), *v)).eq(want.iter().copied());
+                (!same).then_some((text, got))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     #[test]

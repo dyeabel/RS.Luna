@@ -440,6 +440,8 @@ impl Brain {
     /// Zpracuje jednu větu uživatele. Zahození této future rozhovor nepoškodí,
     /// historie se doplní až po dokončené odpovědi.
     pub async fn ask(&mut self, text: &str, events: &mpsc::UnboundedSender<Event>) -> Result<()> {
+        // Po zahozené odpovědi by vyplněné údaje prošly i k další větě.
+        self.given.get_mut().unwrap().clear();
         let result = self.answer(text, events).await;
         // Sem se přerušený dotaz nedostane, takže značka zůstane pro příští zprávu.
         self.interrupted = false;
@@ -2346,6 +2348,38 @@ mod tests {
             assert!(!given.contains("Praha"), "{seen:?}");
             assert_eq!(given.contains("Místo: Brno"), said, "{seen:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn cancelled_answer_keeps_no_filled_values() {
+        let (api, mut brain, _) = setup("formular-zruseno");
+        booking(&brain, "formular-zruseno");
+        calls(&api, "cizi_zkouska_rezervuj", json!({}));
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let cut = async {
+            while let Some(event) = rx.recv().await {
+                match event {
+                    Event::Form { mut form, answer } => {
+                        let values = [("misto", "Brno"), ("pocet", "2"), ("kdy", "zítra")];
+                        set(&mut form, &values);
+                        let _ = answer.send(FormReply::Filled(form));
+                    }
+                    // Uživatel místo souhlasu řekl něco jiného, odpověď se zahodí.
+                    Event::Confirm { answer, .. } => return Some(answer),
+                    _ => {}
+                }
+            }
+            None
+        };
+        let asked = tokio::select! {
+            _ = brain.ask("zarezervuj stůl", &tx) => None,
+            asked = cut => asked,
+        };
+        assert!(asked.is_some());
+
+        plan_call(&api, &["add_task", "add_task"]);
+        let seen = form_asked(&mut brain, |_| FormReply::Closed).await;
+        assert_eq!(seen, ["plán "]);
     }
 
     fn missing_plan(api: &MockHttpClient) {

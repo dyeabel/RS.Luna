@@ -546,12 +546,24 @@ pub fn wanted(text: &str) -> bool {
     let Some(at) = words.iter().position(|w| names(w)) else {
         return false;
     };
-    let ordered = words
-        .iter()
-        .any(|w| chart::COMMAND.iter().chain(&MORE).any(|s| w.starts_with(s)));
+    let starts = |any: &[&str]| words.iter().any(|w| any.iter().any(|s| w.starts_with(s)));
+    let ordered = starts(&chart::COMMAND) || starts(&MORE);
+    // „Co ukazuje ten diagram na obrazovce?“ se ptá na obrazovku, pokud nic nechce vytvořit.
+    let looks = crate::sight::wanted(text).is_some()
+        && !starts(&MORE)
+        && !starts(&["vitvor", "vikresli", "sestav", "priprav"]);
     // „Sloupcový diagram“ je graf, Claude ho tímhle nástrojem neumí.
     let graph = at > 0 && chart::kind_in(&words[at - 1..at]).is_some();
-    (at == 0 || ordered) && !graph && !chart::later(text, &words) && !is_negated(text)
+    // Za slovem „diagram“ je jeho téma, „zápis dítěte“ ani „upozornění“ nic neodkládá.
+    let reminds = words
+        .iter()
+        .any(|w| ["pripomen", "pripomente", "upozorni", "upozornete"].contains(&w.as_str()));
+    (at == 0 || ordered)
+        && !looks
+        && !graph
+        && !reminds
+        && !chart::later(text, &words[..at])
+        && !is_negated(text)
 }
 
 /// Říká věta některé slovo z textu prvku, i v jiném pádě?
@@ -869,6 +881,29 @@ mod tests {
         ] {
             assert!(!wanted(text), "{text}");
         }
+    }
+
+    #[test]
+    fn topic_words_and_screen_questions() {
+        let cases = [
+            ("udělej schéma, jak založit firmu", true),
+            ("nakresli diagram zápisu dítěte do školy", true),
+            ("nakresli diagram upozornění v monitoringu", true),
+            ("udělej diagram, jak vzniká událost v systému", true),
+            ("nakresli diagram založení firmy", true),
+            ("vytvoř diagram z toho, co je na obrazovce", true),
+            ("udělej diagram z toho, co je na obrazovce", true),
+            ("co ukazuje ten diagram na obrazovce?", false),
+            ("můžeš mi vysvětlit to schéma na obrazovce", false),
+            ("připomeň mi zítra nakreslit diagram", false),
+            ("nakresli diagram a připomeň mi to", false),
+            ("dej mi do úkolů nakreslit diagram", false),
+        ];
+        let wrong: Vec<_> = cases
+            .iter()
+            .filter(|(text, want)| wanted(text) != *want)
+            .collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
     }
 
     #[test]

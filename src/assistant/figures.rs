@@ -440,8 +440,7 @@ fn gather(
         (Source::Tasks, _) => own(tasks(tools)),
         (Source::Clipboard, _) => {
             let copied = tools.copied(false).map_err(|e| format!("{e:#}."))?;
-            let table = Table::from_text(&copied);
-            let table = table.ok_or("Ve schránce nevidím tabulku.")?;
+            let table = pasted_table(&copied).ok_or("Ve schránce nevidím tabulku.")?;
             Ok(Data::Table(table, None))
         }
         (Source::Said, _) if said.len() > 1 => {
@@ -625,9 +624,19 @@ fn table_file(attached: &Attached) -> Option<&crate::attached::File> {
     })
 }
 
+/// Text ze schránky nebo z telefonu rozdělený na sloupce. Desetinné čárky je nedělí.
+fn pasted_table(text: &str) -> Option<Table> {
+    let digit = |c: char| c.is_ascii_digit();
+    let decimal = !text.contains(['\t', ';'])
+        && text
+            .match_indices(',')
+            .all(|(at, _)| text[..at].ends_with(digit) && text[at + 1..].starts_with(digit));
+    Table::from_text(text).filter(|_| !decimal)
+}
+
 /// Vložený text je tabulka jen s aspoň dvěma stejně širokými řádky a číslem, čárka ve větě nestačí.
 fn text_table(text: &str) -> Option<Table> {
-    let table = Table::from_text(text)?;
+    let table = pasted_table(text)?;
     let head = (!table.head.is_empty()).then_some(table.head.len());
     let widths: Vec<usize> = head
         .into_iter()

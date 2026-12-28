@@ -15,6 +15,7 @@ pub mod backup;
 pub mod brain;
 pub mod calc;
 pub mod card;
+pub mod chart;
 pub mod checkup;
 pub mod claude_code;
 pub mod clipboard;

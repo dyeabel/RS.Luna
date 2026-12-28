@@ -192,7 +192,7 @@ fn current(shown: &Mutex<Shown>) -> Shown {
     shown.clone()
 }
 
-fn load_font() -> Option<FontVec> {
+pub(crate) fn load_font() -> Option<FontVec> {
     ["segoeui.ttf", "arial.ttf"].iter().find_map(|name| {
         let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
         FontVec::try_from_vec(std::fs::read(format!(r"{dir}\Fonts\{name}")).ok()?).ok()
@@ -471,7 +471,7 @@ fn render(
     map
 }
 
-fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> tiny_skia::Path {
+pub(crate) fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> tiny_skia::Path {
     let r = r.min(w / 2.0).min(h / 2.0);
     // Kubická aproximace čtvrtkruhu.
     let k = r * 0.5523;
@@ -512,13 +512,13 @@ fn arc(cx: f32, cy: f32, r: f32, start: f32, sweep: f32) -> tiny_skia::Path {
     p.finish().unwrap()
 }
 
-fn width(font: &FontVec, text: &str, size: f32) -> f32 {
+pub(crate) fn width(font: &FontVec, text: &str, size: f32) -> f32 {
     let font = font.as_scaled(PxScale::from(size * 1.33));
     text.chars().map(|c| font.h_advance(font.glyph_id(c))).sum()
 }
 
 /// Zkrátí text, aby se vešel. U dlouhé věty je důležitý začátek.
-fn fit(font: &FontVec, text: &str, size: f32, room: f32) -> String {
+pub(crate) fn fit(font: &FontVec, text: &str, size: f32, room: f32) -> String {
     if width(font, text, size) <= room {
         return text.to_string();
     }
@@ -530,7 +530,7 @@ fn fit(font: &FontVec, text: &str, size: f32, room: f32) -> String {
 }
 
 #[expect(clippy::too_many_arguments, reason = "jen vnitřní kreslicí pomůcka")]
-fn draw_text(
+pub(crate) fn draw_text(
     map: &mut Pixmap,
     font: &FontVec,
     text: &str,

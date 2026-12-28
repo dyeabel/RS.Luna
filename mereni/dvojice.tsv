@@ -32,6 +32,9 @@ co mám zítra v plánu	what's my schedule tomorrow
 co mám zítra v plánu	what do I have tomorrow	
 mám v pátek volno?	am I free on Friday?	
 kdy mám zubaře	when is my zubař appointment	
+přidej do kalendáře koncert v pátek v sedm	add an event concert on Friday at seven	Concert=Koncert
+naplánuj schůzku zítra ve dvě	schedule a meeting tomorrow at two	Meeting=Schůzka
+přidej do kalendáře zubaře v pátek	add a dentist appointment on Friday	Dentist appointment=Zubař
 přesuň schůzku s Petrem na pátek	move the meeting with Petr to Friday	schůzku s Petr"=schůzku s Petrem"
 zruš schůzku s Petrem	cancel the meeting with Petr	schůzku s Petr"=schůzku s Petrem"
 každý všední den v osm mi řekni počasí	every weekday at eight tell me the weather	

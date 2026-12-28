@@ -2,9 +2,9 @@
 //! český povel, takže platí stejná pravidla a stejné otázky. Obsah (`{x}`) zůstává doslova.
 //!
 //! Zápis vzoru: `a|b` jedno z nich, `(a|b)` nepovinné slovo, `{k}` druh, `{s}` výběr, `{t}`
-//! čas, `{x}` a `{y}` obsah. Vzor musí pokrýt celou větu a platí první, který sedí. `{t}`
-//! hned za obsahem musí mít vlastní anglické slovo („on Friday“, „at nine“), holý den a doba
-//! patří k obsahu.
+//! čas, `{m}` „meeting“ nebo „appointment“ (zůstane v názvu), `{x}` a `{y}` obsah. Vzor musí
+//! pokrýt celou větu a platí první, který sedí. `{t}` hned za obsahem musí mít vlastní
+//! anglické slovo („on Friday“, „at nine“), holý den a doba patří k obsahu.
 
 use crate::english;
 
@@ -121,20 +121,36 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ),
     // Kalendář
     (
-        "add|schedule|create|make|set (a|an) meeting with {x} to (the|my) calendar {t}",
-        "přidej do kalendáře {t} meeting with {x}",
+        "add|schedule|create|make|set (a|an) event {x} to (the|my) calendar {t}",
+        "přidej do kalendáře {t} {x}",
     ),
     (
-        "add|schedule|create|make|set (a|an) meeting with {x} {t}",
-        "přidej do kalendáře {t} meeting with {x}",
+        "add|schedule|create|make|set (a|an) event {x} {t}",
+        "přidej do kalendáře {t} {x}",
     ),
     (
-        "add|schedule|create|make|set (a|an) appointment with {x} to (the|my) calendar {t}",
-        "přidej do kalendáře {t} appointment with {x}",
+        "add|schedule|create|make|set (a|an) {m} to (the|my) calendar {t}",
+        "přidej do kalendáře {t} {m}",
     ),
     (
-        "add|schedule|create|make|set (a|an) appointment with {x} {t}",
-        "přidej do kalendáře {t} appointment with {x}",
+        "add|schedule|create|make|set (a|an) {m} {t}",
+        "přidej do kalendáře {t} {m}",
+    ),
+    (
+        "add|schedule|create|make|set (a|an) {m} {x} to (the|my) calendar {t}",
+        "přidej do kalendáře {t} {m} {x}",
+    ),
+    (
+        "add|schedule|create|make|set (a|an) {m} {x} {t}",
+        "přidej do kalendáře {t} {m} {x}",
+    ),
+    (
+        "add|schedule|create|make|set (a|an) {x} {m} to (the|my) calendar {t}",
+        "přidej do kalendáře {t} {x} {m}",
+    ),
+    (
+        "add|schedule|create|make|set (a|an) {x} {m} {t}",
+        "přidej do kalendáře {t} {x} {m}",
     ),
     (
         "move|reschedule|postpone (the|my) meeting|appointment with {x} to {t}",
@@ -320,8 +336,14 @@ impl Said<'_> {
             "{t}" => (i + 1..=len)
                 .rev()
                 .find_map(|j| capture(token, english::when(&self.raw[i..j])?, j)),
+            // „A meeting reminder“ není schůzka.
+            "{m}" => (["meeting", "appointment"].contains(&self.at(i)) && !is_kind(self.at(i + 1)))
+                .then(|| capture(token, self.at(i).into(), i + 1))
+                .flatten(),
             "{x}" | "{y}" => (i + 1..=len).find_map(|j| {
-                if rest.first() == Some(&"{t}") && !self.is_time_apart(j) {
+                if rest.first() == Some(&"{t}") && !self.is_time_apart(j)
+                    || rest.first() == Some(&"{m}") && !self.is_modifier(i, j)
+                {
                     return None;
                 }
                 let content = self.raw[i..j].join(" ");
@@ -349,6 +371,14 @@ impl Said<'_> {
             && english::time(&self.raw[from..].join(" ")).is_some()
     }
 
+    /// „Dentist appointment“ je název, „an alarm for the meeting“ schůzku nezakládá.
+    fn is_modifier(&self, i: usize, j: usize) -> bool {
+        const LINKS: &[&str] = &["for", "to", "before", "after", "about", "of", "at", "the"];
+        !self.plain[i..j]
+            .iter()
+            .any(|w| LINKS.contains(&w.as_str()) || is_kind(w))
+    }
+
     /// Stojí v obsahu od slova `from` další povel? „Smaž úkol a otevři Spotify.“
     fn orders_more(&self, content: &str) -> bool {
         let words: Vec<&str> = content.split_whitespace().collect();
@@ -356,6 +386,13 @@ impl Said<'_> {
             ["and", "then"].contains(&w[0].to_lowercase().as_str()) && english::is_verb(w[1])
         })
     }
+}
+
+/// Druh, který má vlastní povely. Schůzky a události ne.
+fn is_kind(word: &str) -> bool {
+    KINDS.iter().any(|(english, czech)| {
+        *english == word && !["schůz", "událos"].iter().any(|s| czech.starts_with(s))
+    })
 }
 
 /// Číslo slovem, jak ho říká česká věta: „první dvě“, „číslo dvě“.
@@ -542,6 +579,46 @@ mod tests {
                 find(text).is_some_and(|czech| czech.ends_with("practice for an hour")),
                 "{text}: {:?}",
                 find(text)
+            );
+        }
+    }
+
+    #[test]
+    fn calendar_takes_events_and_meetings_without_with() {
+        for (said, czech) in [
+            (
+                "add an event concert on Friday at seven",
+                "přidej do kalendáře v pátek v 7:00 concert",
+            ),
+            (
+                "schedule a meeting tomorrow at two",
+                "přidej do kalendáře zítra v 2:00 meeting",
+            ),
+            (
+                "add an appointment to my calendar on Friday",
+                "přidej do kalendáře v pátek appointment",
+            ),
+            (
+                "add a dentist appointment on Friday",
+                "přidej do kalendáře v pátek dentist appointment",
+            ),
+            (
+                "create a meeting about budget on Monday at ten",
+                "přidej do kalendáře v pondělí v 10:00 meeting about budget",
+            ),
+        ] {
+            assert_eq!(find(said).as_deref(), Some(czech), "{said}");
+        }
+        // Budík ani časovač kvůli schůzce schůzkou nejsou.
+        for text in [
+            "set an alarm for the meeting tomorrow at nine",
+            "set a timer for the meeting in five minutes",
+            "set a meeting reminder tomorrow at nine",
+        ] {
+            let czech = find(text);
+            assert!(
+                !czech.as_deref().is_some_and(|c| c.contains("do kalendáře")),
+                "{text}: {czech:?}"
             );
         }
     }

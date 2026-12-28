@@ -337,6 +337,9 @@ mod tests {
             ),
             ("click on the ten", Said::Click(10)),
             ("click ten please", Said::Click(10)),
+            ("seventy two", Said::Click(72)),
+            ("click eighty", Said::Click(80)),
+            ("ninety nine", Said::Click(99)),
         ] {
             assert_eq!(said(text), Some(expected), "{text}");
         }

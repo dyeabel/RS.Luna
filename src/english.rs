@@ -594,7 +594,9 @@ const ONES: [&str; 20] = [
     "eighteen",
     "nineteen",
 ];
-const TENS: [&str; 5] = ["twenty", "thirty", "forty", "fifty", "sixty"];
+const TENS: [&str; 8] = [
+    "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+];
 const ORDINALS: [&str; 31] = [
     "first",
     "second",
@@ -734,7 +736,11 @@ impl Reader {
             let len = start - i + len + 1 + n;
             return match way {
                 "past" => half(hour, minutes, len),
-                _ => half(if hour == 1 { 12 } else { hour - 1 }, 60 - minutes, len),
+                _ => half(
+                    if hour == 1 { 12 } else { hour - 1 },
+                    60_u32.checked_sub(minutes)?,
+                    len,
+                ),
             };
         }
         // „7:30pm“ i „7pm“

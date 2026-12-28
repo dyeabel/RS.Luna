@@ -202,7 +202,34 @@ impl Drop for Aside {
 /// Chce uživatel zastavit práci? `about`: řeč je o ní, takže stačí „zruš to“. Samotné „dost“
 /// nebo „pšt“ Lunu jen ztiší.
 pub(super) fn is_stop(text: &str, chore: Chore, about: bool) -> bool {
+    let english = english_stop(text);
+    let text = english.unwrap_or(text);
     crate::mixed::either(text, |said| stops(said, chore, about).then_some(())).is_some()
+}
+
+/// Celé anglické věty, které práci zastaví. „Don't stop searching“ mezi nimi není a „stop it“
+/// se jinde čte jako pauza hudby.
+// jen česky: povel pro pravidla níž
+fn english_stop(text: &str) -> Option<&'static str> {
+    let mut words = crate::english::plain(&text.split_whitespace().collect::<Vec<_>>());
+    words.retain(|w| !["please", "luna", "luno"].contains(&w.as_str()));
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let (verb, rest) = words.split_first()?;
+    if !["stop", "cancel"].contains(verb) {
+        return None;
+    }
+    let what = match rest {
+        ["the" | "that" | "this" | "my", what] => what,
+        [what] => what,
+        _ => return None,
+    };
+    Some(match *what {
+        "searching" | "search" => "zruš hledání",
+        "translating" | "translation" => "zruš překlad",
+        "it" | "that" | "this" => "zruš to",
+        "everything" | "all" => "zruš všechno",
+        _ => return None,
+    })
 }
 
 fn stops(text: &str, chore: Chore, about: bool) -> bool {
@@ -618,7 +645,8 @@ impl Assistant {
             // „Zruš to“ patří tomu, o čem byla řeč naposledy.
             .rposition(|a| is_stop(text, a.work.chore, last == Some(a.note())));
         let Some(at) = found else { return false };
-        let all = normalize(text).iter().any(|w| w == "vsechno");
+        let said = english_stop(text).unwrap_or(text);
+        let all = normalize(said).iter().any(|w| w == "vsechno");
         let gone = match all {
             true => std::mem::take(&mut self.asides),
             false => vec![self.asides.remove(at)],
@@ -706,6 +734,25 @@ mod tests {
             "Jak dlouho ještě budeš kreslit ten obrázek",
         ] {
             assert!(!is_stop(text, Chore::Drawing, true), "{text}");
+        }
+    }
+
+    #[test]
+    fn every_work_is_stopped_in_english() {
+        for (text, chore) in [
+            ("stop searching", Chore::Documents),
+            ("Cancel the search.", Chore::Documents),
+            ("cancel that translation", Chore::Text),
+            ("stop translating, please", Chore::Text),
+        ] {
+            assert!(is_stop(text, chore, false), "{text}");
+        }
+        for text in ["cancel it", "Stop that.", "cancel everything"] {
+            assert!(is_stop(text, Chore::Documents, true), "{text}");
+            assert!(!is_stop(text, Chore::Documents, false), "{text}");
+        }
+        for text in ["don't stop searching", "do not cancel it"] {
+            assert!(!is_stop(text, Chore::Documents, true), "{text}");
         }
     }
 

@@ -1273,6 +1273,9 @@ impl Brain {
                 }
                 order = format!("{lead}\n{order}");
             }
+            // Systémový pokyn slibuje na začátku zprávy datum, bez něj by Claude den hádal.
+            let now = Now::local();
+            order = format!("[{}, {}.]\n{order}", now.date(), now.time());
             let (mut changed, mut looked) = (false, false);
             let mut failed = None;
             for _ in 0..2 {
@@ -2671,6 +2674,9 @@ mod tests {
         plan.given = vec!["pro účetní".into(), "do pátku".into()];
         carried(&brain, plan, true).await;
         let sent = request(&api, 0)["messages"][0].to_string();
+        // Bez data by Claude den v připomínce hádal.
+        let today = format!("[{}, ", Now::local().date());
+        assert!(sent.contains(&today), "{today}: {sent}");
         for part in [
             "Celé přání uživatele: „srovnej faktury“.",
             "pro účetní",

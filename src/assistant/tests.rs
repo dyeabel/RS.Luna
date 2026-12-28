@@ -7190,6 +7190,34 @@ async fn day_without_hour_lasts_the_whole_day() {
     s.end().await;
 }
 
+/// Rozsah a délka řečené ve formuláři platí stejně jako ve větě.
+#[tokio::test]
+async fn length_said_in_the_form_is_kept() {
+    let s = start("formular-delka");
+    // `same`: kolik událostí s touhle délkou v kalendáři po kroku je.
+    for (count, when, minutes, lasts, same) in [
+        (1, "zítra od devíti do jedenácti", "", 7200, 1),
+        (2, "zítra v deset na dvě hodiny", "", 7200, 2),
+        (3, "od 28. do 30. ledna", "", 3 * crate::clock::DAY, 1),
+        // Vyplněná délka má před rozsahem přednost.
+        (4, "zítra od devíti do jedenácti", "30", 1800, 1),
+    ] {
+        s.say("přidej událost do kalendáře");
+        let id = form_titled(&s, "Nová událost").await.id;
+        form_set(&s, id, "nazev", "porada");
+        s.say(&format!("kdy {when}"));
+        form_where(&s, |f| !f.shown("kdy").is_empty()).await;
+        form_set(&s, id, "delka", minutes);
+        submit(&s, id);
+        events_count(&s, count).await;
+        no_form(&s).await;
+        let events = s.tools.agenda.all();
+        let found = events.iter().filter(|e| e.konec - e.zacatek == lasts);
+        assert_eq!(found.count(), same, "{when}: {events:?}");
+    }
+    s.end().await;
+}
+
 #[tokio::test]
 async fn only_one_form_and_ten_minutes() {
     let s = start("formular-jeden");

@@ -40,7 +40,12 @@ pub enum Kind {
 pub enum Value {
     Text(String),
     Number(f64),
-    When { at: i64, timed: bool },
+    /// `length` v sekundách, jen když zazněla: „od devíti do jedenácti“, „na dvě hodiny“.
+    When {
+        at: i64,
+        timed: bool,
+        length: Option<i64>,
+    },
     Choice(usize),
     Yes(bool),
 }
@@ -242,7 +247,8 @@ fn moment(raw: &str, now: Now) -> Result<(Value, Vec<String>)> {
         false => slot.day < now.stamp().div_euclid(DAY),
     };
     ensure!(!past, "Ten čas už minul.");
-    Ok((Value::When { at, timed }, rest))
+    let length = slot.length;
+    Ok((Value::When { at, timed, length }, rest))
 }
 
 fn number(raw: &str) -> Option<f64> {
@@ -365,18 +371,25 @@ impl Form {
         match (&field.value, &field.kind) {
             (Some(Value::Text(text)), _) => text.clone(),
             (Some(Value::Number(n)), _) => n.to_string().replace('.', ","),
-            (Some(Value::When { at, timed }), _) => {
+            (Some(Value::When { at, timed, length }), _) => {
                 let t = Now::from_stamp(*at);
-                let day = format!("{}. {}. {}", t.day, t.month, t.year);
+                let date = |t: &Now| format!("{}. {}. {}", t.day, t.month, t.year);
+                let day = date(&t);
                 // Bez „ráno“ by tři hodiny byly odpoledne.
                 let early = if (1..7).contains(&t.hour) {
                     " ráno"
                 } else {
                     ""
                 };
-                match timed {
-                    true => format!("{day} v {}{early}", t.time()),
-                    false => day,
+                match (timed, length) {
+                    (true, None) => format!("{day} v {}{early}", t.time()),
+                    (true, Some(length)) => {
+                        format!("{day} v {}{early} na {} minut", t.time(), length / 60)
+                    }
+                    (false, Some(length)) if *length > DAY => {
+                        format!("od {day} do {}", date(&Now::from_stamp(at + length - DAY)))
+                    }
+                    (false, _) => day,
                 }
             }
             (Some(Value::Choice(at)), Kind::Choice(options)) => {
@@ -735,7 +748,16 @@ mod tests {
     #[test]
     fn shown_time_can_be_set_again() {
         let mut f = form();
-        for said in ["zítra ve tři ráno", "zítra", "zítra v 15:30"] {
+        for said in [
+            "zítra ve tři ráno",
+            "zítra",
+            "zítra v 15:30",
+            "zítra od devíti do jedenácti",
+            "zítra od 8:00 do 22:00",
+            "zítra v deset na dvě hodiny",
+            "zítra od 3:00 ráno na 90 minut",
+            "od 28. do 30. ledna",
+        ] {
             f.set("kdy", said, now()).unwrap();
             let value = f.fields[1].value.clone();
             f.set("kdy", &f.shown("kdy"), now()).unwrap();

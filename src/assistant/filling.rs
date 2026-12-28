@@ -54,19 +54,19 @@ fn action_of(about: About, form: &Form) -> Option<Action> {
         _ => None,
     };
     let when = |key: &str| match value(key) {
-        Some(Value::When { at, timed }) => Some((*at, *timed)),
+        Some(Value::When { at, timed, length }) => Some((*at, *timed, *length)),
         _ => None,
     };
     Some(match about {
         About::Event => {
-            let (start, timed) = when("kdy")?;
-            // Bez hodiny je to celý den a délka se, stejně jako u věty, nebere.
+            let (start, timed, said) = when("kdy")?;
+            // Vyplněná délka platí před tou z času. Bez hodiny je to celý den a „Délka
+            // v minutách“ se, stejně jako u věty, nebere.
             let length = match value("delka") {
-                _ if !timed => DAY,
-                Some(Value::Number(minutes)) if *minutes >= 1.0 => {
+                Some(Value::Number(minutes)) if timed && *minutes >= 1.0 => {
                     (*minutes as i64).saturating_mul(60)
                 }
-                _ => 3600,
+                _ => said.unwrap_or(if timed { 3600 } else { DAY }),
             };
             Action::Calendar(agenda::Ask::Add(crate::ics::Event {
                 nazev: text("nazev")?,
@@ -78,7 +78,7 @@ fn action_of(about: About, form: &Form) -> Option<Action> {
             }))
         }
         About::Reminder => {
-            let (at, _) = when("kdy")?;
+            let (at, ..) = when("kdy")?;
             Action::Remind {
                 at,
                 text: text("co")?,
@@ -89,7 +89,7 @@ fn action_of(about: About, form: &Form) -> Option<Action> {
         About::Task => {
             // Čárka v názvu by z jeho konce udělala vlastnost.
             let mut parts = vec![text("nazev")?.replace(',', " ")];
-            if let Some((at, _)) = when("termin") {
+            if let Some((at, ..)) = when("termin") {
                 let (day, today) = (Now::from_stamp(at), Now::local());
                 // Bez roku se čte nejbližší takový den.
                 let next = today.year + u16::from((day.month, day.day) < (today.month, today.day));

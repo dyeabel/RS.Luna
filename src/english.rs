@@ -409,7 +409,9 @@ pub fn is_refusal(text: &str) -> bool {
         _ => return false,
     };
     rest.len() <= 5
-        && rest.first().is_some_and(|w| VERBS.contains(&w.as_str()))
+        && rest
+            .first()
+            .is_some_and(|w| w != "forget" && VERBS.contains(&w.as_str()))
         && rest.iter().filter(|w| VERBS.contains(&w.as_str())).count() == 1
 }
 
@@ -1066,6 +1068,15 @@ mod tests {
         }
         assert!(is_refusal("don't close Spotify"));
         assert!(!is_refusal("don't close it but open Word"));
+        // „Nezapomeň“ je prosba, ne zákaz.
+        for text in [
+            "Don't forget the milk",
+            "don't forget to buy milk",
+            "please don't forget that I am vegetarian",
+            "never forget my birthday",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
         assert!(is_question("when did the war end"));
         assert!(!is_question("when it ends close it"));
         assert!(!is_question("do Brna"));

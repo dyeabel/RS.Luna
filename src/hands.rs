@@ -147,6 +147,15 @@ impl Hands {
     pub fn take(&self) {
         self.state.lock().unwrap().taken = true;
     }
+
+    /// Stisk tlačítka myši; na rozdíl od [`Hands::take`] se počítá, jen když se dotyk hlídá.
+    #[cfg(test)]
+    pub fn press(&self) {
+        self.state
+            .lock()
+            .unwrap()
+            .see(Touch::Press, Instant::now());
+    }
 }
 
 /// Hlídá, jestli uživatel mezi dvěma nadiktovanými větami sám nesáhl do textu.

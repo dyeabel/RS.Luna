@@ -801,6 +801,20 @@ impl Brain {
         job.is_some_and(|job| job.gate.phase() != Phase::Run)
     }
 
+    /// Počká na `work`. Když mezitím přijde pauza, uživatel smí na myš a úkol tím neskončí.
+    async fn resting<T>(&self, hands: &Hands, work: impl Future<Output = T>) -> T {
+        let Some(job) = &self.job else {
+            return work.await;
+        };
+        tokio::pin!(work);
+        tokio::select! {
+            biased;
+            () = job.gate.paused() => hands.rest(),
+            done = &mut work => return done,
+        }
+        work.await
+    }
+
     /// Počká na odpověď. `None` je ticho.
     async fn waited<T>(&self, reply: oneshot::Receiver<T>, limit: Duration) -> Option<T> {
         if let Some(job) = &self.job {
@@ -987,7 +1001,12 @@ impl Brain {
             Some(hold) => hold(Box::new(work)),
             None => work(),
         });
-        match done.await {
+        let done = done.await;
+        // Během akce se dotyk počítá. Po ní a během pauzy už ne.
+        if self.is_held() {
+            hands.rest();
+        }
+        match done {
             Ok(Err(_)) if moves && hands.taken() => (call.error_result(TAKEN), None),
             Ok(Ok((result, check))) => {
                 if let Some(job) = &self.job
@@ -1381,7 +1400,8 @@ impl Brain {
                 return Err(Some(crate::hands::YOURS.into()));
             }
             self.may_ask().await?;
-            let mut reply = match self.request(&[], events).await {
+            let request = self.request(&[], events);
+            let mut reply = match self.resting(hands, request).await {
                 Ok(reply) => reply,
                 Err(e) => return Err(Some(format!("{e:#}"))),
             };
@@ -2913,6 +2933,49 @@ mod tests {
         }
         assert_eq!(crate::tools::tests::files_in(&trial).len(), 1);
         let _ = std::fs::remove_file(&trace);
+    }
+
+    #[tokio::test]
+    async fn hand_during_a_pause_does_not_take_over() {
+        let (_, brain, fake) = setup("plan-pauza-ruka");
+        let mut task = brain.for_plan();
+        let gate = Gate::default();
+        task.job = Some(Job {
+            id: 1,
+            asked: String::new(),
+            given: Mutex::default(),
+            router: Router::new(brain.tools.db.store(), || false),
+            gate: gate.clone(),
+            budget: Mutex::new(Budget::new(Instant::now())),
+            stop: Mutex::default(),
+            check: Mutex::default(),
+        });
+        let (events, mut rx) = mpsc::unbounded_channel();
+        let hands = Hands::watch(true);
+        // Po kliknutí se dotyk počítá dál. „Počkej“ přijde, když se čeká na Clauda.
+        hands.arm();
+        task.resting(&hands, async {
+            gate.pause();
+            tokio::task::yield_now().await;
+            hands.press();
+        })
+        .await;
+        assert!(!hands.taken(), "dotyk během dotazu");
+
+        // „Počkej“ přijde během akce, ta doběhne.
+        gate.go();
+        hands.arm();
+        // Zkušební zařízení Chrome za běžící nehlásí, takže akce chvíli trvá.
+        let reply = call("open_app", json!({"name": "Google Chrome"}));
+        let open = reply.tool_uses().next().unwrap().clone();
+        let pause = async {
+            while !matches!(rx.recv().await, Some(Event::Working(_))) {}
+            gate.pause();
+        };
+        tokio::join!(task.run_tool(&open, "", &hands, &events), pause);
+        assert!(!done(&fake).is_empty(), "aplikace se neotevřela");
+        hands.press();
+        assert!(!hands.taken(), "dotyk po akci");
     }
 
     #[tokio::test]

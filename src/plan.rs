@@ -393,6 +393,13 @@ impl Gate {
         }
     }
 
+    /// Počká, až úkol bude stát pauzou.
+    pub async fn paused(&self) {
+        let mut seen = self.0.subscribe();
+        // Odesílatel žije v `self`, čekání chybou neskončí.
+        let _ = seen.wait_for(|at| matches!(at, At::Paused(_))).await;
+    }
+
     /// Počká přes pauzu. `false`, když úkol skončil.
     pub async fn pass(&self) -> bool {
         let mut seen = self.0.subscribe();

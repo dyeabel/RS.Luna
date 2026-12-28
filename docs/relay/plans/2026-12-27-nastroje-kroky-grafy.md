@@ -6,23 +6,23 @@
 
 **Architecture:** Rozpoznání věty jen čte, změny dělá provedení akce. Slovesa, druhy a výběr položek má jeden společný modul `wording.rs`, anglická věta se převede na český povel v `mixed.rs` a jde stejnými pravidly. Každá nová schopnost má vlastní modul s jádrem bez okna a bez sítě (`mcp.rs`, `plan.rs`, `chart.rs`, `diagram.rs`, `form.rs`), které rozhoduje pevnými pravidly: Claude a místní model jen navrhují obsah, o souhlasu, ověření a výpočtech rozhoduje program. Úkol na více kroků běží mimo běžný rozhovor s vlastní kopií `Brain`, aby šel pozastavit, zastavit a vrátit naráz. Věty programu mají obě řeči vedle sebe v makru `say!` (`reply.rs`), řeč rozhovoru nese úloha tokio a položky, které se ozvou samy, si ji pamatují. Jazyk aplikace je zvláštní nastavení, kreslení okna běží v `reply::within` s ním. Telefon má texty v `res/values` a `res/values-cs`.
 
-**Tech Stack:** Rust 2024 (crate `luna` 0.2.0, po části 6 0.2.1), tokio, eframe/egui 0.38, tiny-skia 0.12, ab_glyph 0.2, calamine 0.40, rusqlite (SQLCipher), anthropic 0.5 (`MockHttpClient`), windows-sys 0.61, sysinfo. Žádná nová závislost.
+**Tech Stack:** Rust 2024 (crate `luna` 0.2.0, po části 9 0.2.1), tokio, eframe/egui 0.38, tiny-skia 0.12, ab_glyph 0.2, calamine 0.40, rusqlite (SQLCipher), anthropic 0.5 (`MockHttpClient`), windows-sys 0.61, sysinfo. Žádná nová závislost.
 
 **Spec:** `docs/relay/specs/2026-12-27-nastroje-kroky-grafy-design.md` (části 1 až 4), `docs/relay/specs/2026-12-27-oprava-pripominek-a-ukolu-design.md` (části 5 a 6). Podklady částí 5 a 6: `docs/relay/specs/2026-12-27-proverka-povelu.md` a `docs/relay/specs/2026-12-27-proverka-anglictiny.md`.
 
 **Run:** stop: gate · limit-5h: 90 · advisor: off
 
-**Pořadí běhu:** část 5, 1, 2, 3, 4, 7, 6, 8. Nejdřív úlohy 16 až 29, pak 1 až 15, pak 51, pak angličtina 30 až 33, 35 až 45 a 34, nakonec aplikace anglicky 52 až 58. Čísla úloh se nemění. Rozhodl uživatel 27. 12. 2026: „angličtinu nech nakonec, upřednostni funkčnosti“.
+**Pořadí běhu:** část 5, 1, 2, 3, 4, 7, 6, 9, 8. Nejdřív úlohy 16 až 29, pak 1 až 15, pak 51, pak angličtina 30 až 33, 35 až 45, pak její zbytek 62 až 64, nakonec aplikace anglicky 52 až 58. Čísla úloh se nemění. Rozhodl uživatel 27. 12. 2026: „angličtinu nech nakonec, upřednostni funkčnosti“.
 
 **Proč víc než 12 úloh:** návrhy mají osm samostatně použitelných částí a každá sahá do jiné vrstvy (pravidla, jádro, Claude, rozhovor, okno), sloučené úlohy by nešlo zkontrolovat odděleně.
 
 ## Global Constraints
 
-- Pořadí běhu: část 5, 1, 2, 3, 4, 7, 6, 8. Úlohy 1 až 29 a 51 píšou věty jen česky a `reply.rs` ani `say!` nepoužívají, vzniknou až v části 6.
+- Pořadí běhu: část 5, 1, 2, 3, 4, 7, 6, 9, 8. Úlohy 1 až 29 a 51 píšou věty jen česky a `reply.rs` ani `say!` nepoužívají, vzniknou až v části 6.
 - „Žádná nová závislost.“ Smí přibýt jen `features` u `windows` a `windows-sys`.
 - „Zkoušky nesahají na živý počítač, cizí server v nich hraje malý zkušební program.“ Zařízení zastupuje `fake_tools`, Clauda `MockHttpClient`, místní model `fake_model_with`. Test, který potřebuje živý počítač, je `#[ignore]` a pouští se jen s vědomím uživatele.
 - „Uživatelova Luna se nezastavuje, sestavuje se do `E:/Jarvis/target`.“ Ukončovat jen programy, které agent sám spustil.
-- „Vydání telefonu, sloučení do `main` a vydání na GitHubu jen na výslovný pokyn.“ Instalátor sestavuje řídicí relace, úlohy ho nesestavují. Po části 6 se Luna u uživatele nevyměňuje, až po části 8.
+- „Vydání telefonu, sloučení do `main` a vydání na GitHubu jen na výslovný pokyn.“ Instalátor sestavuje řídicí relace, úlohy ho nesestavují. Po částech 6 a 9 se Luna u uživatele nevyměňuje, až po části 8.
 - Komentáře česky, názvy v kódu anglicky, uložená pole česky jako v `Account` a `Login`. Do logu jen `crate::problem!` a `crate::note!`.
 - Luna o sobě mluví v ženském rodě a uživateli vyká, uživatel je muž. Věty v uvozovkách se přebírají doslova.
 - Klíče, hesla, obsah tabulek, dokumentů a odpovědí nástrojů nejdou do `nastaveni.toml`, logu ani záznamu. Přihlašovací údaje uživatele agent nečte a `data/nastaveni.toml` nemění.
@@ -93,9 +93,9 @@
 - Task 31 ← Task 17, Task 19 až 25 (společná pravidla), Task 26 (uses `rules_say`), Task 30 (pojistky)
 - Task 32 ← Task 28 (uses `doing::wanted`), Task 31 (uses `mixed::templates`, `english::number`)
 - Task 33 ← Task 27, Task 28, Task 29 (uses `doing::wanted`, `screens::wanted`), Task 31 (uses `mixed::templates`, `english::number`)
-- Task 60 ← Task 31, Task 33, Task 45
-- Task 61 ← Task 60 (stejný `templates.rs`)
-- Task 34 ← Task 26, Task 31, Task 32, Task 33, Task 39 (uses `english_answers`), Task 45, Task 60, Task 61 (anglická pravidla povelů z návodu)
+- Task 62 ← Task 31, Task 33, Task 45
+- Task 63 ← Task 62 (stejný `templates.rs`)
+- Task 64 ← Task 26, Task 31, Task 32, Task 33, Task 39 (uses `english_answers`), Task 45, Task 62, Task 63 (anglická pravidla povelů z návodu)
 - Task 35 ← Task 17 (uses `wording::{is, kind_of}`), Task 18, Task 30 (uses `mixed::english_verbs`), Task 31 (uses `templates::find`)
 - Task 36 ← Task 20, Task 23, Task 24, Task 28, Task 29, Task 35 (uses `reply`)
 - Task 37 ← Task 16 až 25 (jejich věty), Task 36
@@ -109,7 +109,7 @@
 - Task 45 ← Task 32, Task 33, Task 37 (pravidla překladu), Task 39 (uses `english_answers`), Task 40 až 44
 - Task 51 ← Task 1, Task 2, Task 3 (mění `judge` a karty nástrojů), Task 15 (zmínka o formulářích)
 - Task 30 ← Task 51 (pořadí běhu)
-- Task 52 ← Task 34, Task 35 (uses `reply`), Task 45 (`LEFT` je prázdný)
+- Task 52 ← Task 64, Task 35 (uses `reply`), Task 45 (`LEFT` je prázdný)
 - Task 53 ← Task 52 (uses `Settings.jazyk`, `WINDOW`)
 - Task 54 ← Task 53 (uses `texts_in`)
 - Task 55 ← Task 52 (uses `settings::language`), Task 54 (pořadí, stejný `src/reply.rs`)
@@ -178,8 +178,8 @@
 57. Assumption 10 (pozastavení nejdéle 30 minut) → Task 6, Task 8
 58. Assumption 11 (z uložené podoby souboru) → Task 11
 59. Assumption 12 (graf do schránky je nový kód) → Task 11
-60. Povinnost repozitáře: návody a README popisují nové chování → Task 3, Task 4, Task 9, Task 12, Task 15, Task 26, Task 28, Task 29, Task 30, Task 34, Task 24, Task 51, Task 58
-61. Povinnost repozitáře: sady v `mereni/` nevyjdou hůř → Task 3, Task 9, Task 12, Task 15, Task 34
+60. Povinnost repozitáře: návody a README popisují nové chování → Task 3, Task 4, Task 9, Task 12, Task 15, Task 26, Task 28, Task 29, Task 30, Task 64, Task 24, Task 51, Task 58
+61. Povinnost repozitáře: sady v `mereni/` nevyjdou hůř → Task 3, Task 9, Task 12, Task 15, Task 64
 62. Povinnost uživatele: zápis do `.local/PROGRESS.md` po každém kroku → všechny úlohy (Global Constraints)
 63. Příklad úspěchu „Najdi poslední fakturu od elektrárny, přejmenuj ji podle data a připrav mail účetní.“ → Task 7 (jde ke Claudovi, příloha po přejmenování), Task 8 (tři kroky a „ano“)
 64. Oprava A1 rozhoduje slovo, které uživatel řekl → Task 20
@@ -198,7 +198,7 @@
 77. Oprava B8 „smaž všechny pravidelné připomínky“ s počtem → Task 22
 78. Oprava B9 „vrať to“ vrátí víc položek naráz → Task 22
 79. Oprava C nabídka převodu rutin, jednou, jde vrátit → Task 25
-80. Oprava D zadání modelu a sady → Task 26, Task 34
+80. Oprava D zadání modelu a sady → Task 26, Task 64
 81. Oprava E1 věty o dění na počítači → Task 28
 82. Oprava E2 pořadí odpovědi → Task 28
 83. Oprava E3 nejvýš čtyři věty, do pěti programů → Task 28
@@ -229,17 +229,17 @@
 108. Oprava F14 sada z prověrky a hlídání návodu → Task 26
 109. „Každá věta HIGH a MEDIUM z prověrky je zkouška, která před opravou padá“ → Task 16 až 24, úplnost hlídá Task 26
 110. Zkušební věty „Beze změny“ → Task 20 (`kinds_stay_what_they_were`)
-111. Oprava G1 každý povel z návodů i anglicky → Task 31, Task 32, Task 33, povely, které v prověrce chybí, Task 32 a Task 33, zbylá pravidla Task 60 a Task 61, úplnost Task 34
+111. Oprava G1 každý povel z návodů i anglicky → Task 31, Task 32, Task 33, povely, které v prověrce chybí, Task 32 a Task 33, zbylá pravidla Task 62 a Task 63, úplnost Task 64
 112. Oprava G2 jedna pravidla pro obě řeči → Task 31 (převod na český povel), Task 33 (`mixed::either`)
 113. Oprava G3 obsah se nepřekládá → Task 31, Task 32
 114. Oprava G4 rozdělení druhů → Task 31
 115. Oprava G5 svolení anglicky → Task 30
 116. Oprava G6 pojistky anglicky → Task 30
 117. Oprava G7 smíšené věty → Task 18, Task 31
-118. Oprava G8 česká věta nedopadne hůř → Task 18, Task 31, měření Task 34
-119. Oprava G9 „Ano, i hlášení“: po anglickém povelu i otázky a hlášení anglicky, nahlas i v okně → Task 35 až 45, návod Task 34
-120. Oprava G10 dvojice v `mereni/`, zkouška návodu, sloupec „Anglicky“ → Task 31 (soubor), Task 34
-121. Oprava G11 skutečný hlas se neměřil → KNOWN-ISSUES, Task 34 (zápis do `mereni/README.md`)
+118. Oprava G8 česká věta nedopadne hůř → Task 18, Task 31, měření Task 64
+119. Oprava G9 „Ano, i hlášení“: po anglickém povelu i otázky a hlášení anglicky, nahlas i v okně → Task 35 až 45, návod Task 64
+120. Oprava G10 dvojice v `mereni/`, zkouška návodu, sloupec „Anglicky“ → Task 31 (soubor), Task 64
+121. Oprava G11 skutečný hlas se neměřil → KNOWN-ISSUES, Task 64 (zápis do `mereni/README.md`)
 122. Oprava G12 česká věta se nečte jako anglická → Task 18
 123. Oprava G13 zdvořilost nevadí → Task 31
 124. Oprava G14 číslovky a jednotky anglicky → Task 31, Task 32
@@ -292,7 +292,7 @@
 - Sada z prověrky zkouší jen pevná pravidla. Místní model, Claude a přepis řeči se měří zvlášť.
 - Úloha delší než 40 neprázdných řádků: všechny kromě 3, 9, 10, 15, 19, 25, 26, 34 a 37 až 41. Nesou přesné věty, meze, podpisy a mapu kódu, které implementátor jinak nezjistí. Úlohy 17 až 24 sahají do stejných souborů, rozdělené jsou proto, aby šlo jednu vrátit bez ostatních. Úlohy 37 až 45 dělí stovky vět podle souborů, aby šly zkontrolovat po částech.
 - Plán je delší než dvojnásobek návrhů. Osm částí má vlastní pravidla souhlasu a každá úloha musí být srozumitelná sama.
-- Předpoklad, který návrh neřeší: verze 0.2.1. V zadání není, vychází z opravné části (úloha 34).
+- Předpoklad, který návrh neřeší: verze 0.2.1. V zadání není, vychází z opravné části (úloha 64).
 - Anglické hlášení se neověřilo poslechem. Když neuronový hlas neběží a Windows nemají anglický hlas, přečte anglickou větu český.
 - Co Luna řekne sama od sebe bez předchozího povelu (baterie, disk, dlouhé sezení, ranní přehled, události z kalendáře, konec soustředění), zůstává česky do části 8, pak má jazyk aplikace (úloha 56). Tlačítka, okno a popisky na ukazateli také.
 - Prověrka po anglickém povelu přečte důvod chyby kalendáře z Protonu česky, protože ho bere ze stavu, který ukazuje okno (úlohy 44 a 45). Po úlohách 53 a 56 je ten důvod v jazyce aplikace, ne vždy česky.
@@ -1903,7 +1903,7 @@ Tahle část běží první. Zkušební „teď“ je v ní neděle 27. 12. 2026
 - `src/mixed.rs:524-534` – první sloupec každé sady nesmí být zkomolený povel
 - `mereni/README.md:114-126` – jak se zapisují výsledky sady
 **Reach:** tři testy, které procházejí celou složku `mereni`: `src/sight.rs:852`, `src/mixed.rs:524` a `src/dev.rs:575` (`ordinary_sentences_stay_ordinary` čte první sloupec každé sady)
-**Not doing:** anglické dvojice (úloha 34), nová pravidla pro věty LOW
+**Not doing:** anglické dvojice (úloha 64), nová pravidla pro věty LOW
 
 **Steps:**
 - věty z prověrky → očekávaný výsledek po opravě → sada a zkouška, která vypíše všechny neshody
@@ -2925,7 +2925,11 @@ Tahle část běží po části 7. Zkušební data jsou stejná jako v části 5
 - [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde, `LEFT` je prázdný.
 - [ ] **Step 5: Commit** „Po anglickém povelu mluví Luna anglicky celá“
 
-### Task 60: Zbylé anglické povely: úkoly, připomínky, kalendář a rutiny
+## Part 9: Zbytek angličtiny
+
+Tahle část běží hned po části 6 a před částí 8. Je zvlášť, aby se už zkontrolovaná část 6 nekontrolovala znovu.
+
+### Task 62: Zbylé anglické povely: úkoly, připomínky, kalendář a rutiny
 
 **Files:**
 - Modify: `src/mixed/templates.rs`
@@ -2954,10 +2958,10 @@ Tahle část běží po části 7. Zkušební data jsou stejná jako v části 5
 **Exists already?** `src/mixed/templates.rs:TEMPLATES` a `src/assistant/decide.rs:pairs_do_the_same` (úloha 31)
 **Map:**
 - `.relay/runs/2026-12-27-nastroje-kroky-grafy/logs/task-34-impl-3.log` – výpis neshod: česky TAB anglicky, pod tím výsledek obou vět
-- `.relay/runs/2026-12-27-nastroje-kroky-grafy/logs/task-34-impl-preklady.py` a `task-34-impl-koncept.patch` – první překlad všech povelů z návodu; jen ke čtení, `rules_say` doplněné o kreslení a diktát patří úloze 61, zkoušky návodu úloze 34
+- `.relay/runs/2026-12-27-nastroje-kroky-grafy/logs/task-34-impl-preklady.py` a `task-34-impl-koncept.patch` – první překlad všech povelů z návodu; jen ke čtení, `rules_say` doplněné o kreslení a diktát patří úloze 63, zkoušky návodu úloze 64
 - `.relay/runs/2026-12-27-nastroje-kroky-grafy/reviews/skeptic-part-6-91.md` a `skeptic-part-6-92.md` – dva otevřené nálezy z prověrky části 6
 **Reach:** všichni, kdo volají `to_czech`; sdílený text v telefonu (`src/assistant/attached.rs`)
-**Not doing:** překlad obsahu, návody (úloha 34), okna, pošta, kreslení, telefon a Claude (úloha 61)
+**Not doing:** překlad obsahu, návody (úloha 64), okna, pošta, kreslení, telefon a Claude (úloha 63)
 
 **Steps:**
 - řádek výpisu, kde pravidlo zná jen českou větu → anglický vzor → stejný výsledek v `pairs_do_the_same`
@@ -2977,7 +2981,7 @@ Tahle část běží po části 7. Zkušební data jsou stejná jako v části 5
 - [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde, dosavadní řádky dvojic beze změny.
 - [ ] **Step 5: Commit** „Zbylé povely k úkolům, připomínkám a kalendáři i anglicky“
 
-### Task 61: Zbylé anglické povely: okna, pohled, pošta, telefon, kreslení a Claude
+### Task 63: Zbylé anglické povely: okna, pohled, pošta, telefon, kreslení a Claude
 
 **Files:**
 - Modify: `src/mixed/templates.rs`
@@ -3004,7 +3008,7 @@ Tahle část běží po části 7. Zkušební data jsou stejná jako v části 5
 - Test: `src/assistant/decide.rs`
 
 **Interfaces:**
-- Consumes: `rules_say(text, tools) -> String`, `pairs_do_the_same`, `TEMPLATES`, řádky z úlohy 60
+- Consumes: `rules_say(text, tools) -> String`, `pairs_do_the_same`, `TEMPLATES`, řádky z úlohy 62
 - Produces: `rules_say` vidí i kreslení, diktování a opravy diktátu (podle `task-34-impl-koncept.patch`); nové řádky v `mereni/dvojice.tsv`
 
 **Risk:** data
@@ -3015,7 +3019,7 @@ Tahle část běží po části 7. Zkušební data jsou stejná jako v části 5
 - `.relay/runs/2026-12-27-nastroje-kroky-grafy/logs/task-34-impl-3.log` – výpis neshod: česky TAB anglicky, pod tím výsledek obou vět
 - `.relay/runs/2026-12-27-nastroje-kroky-grafy/logs/task-34-impl-koncept.patch` a `task-34-impl-preklady.py` – doplněné `rules_say` a první překlad; z patche se bere jen `rules_say`
 **Reach:** všichni, kdo volají `to_czech`; z uvedených souborů se mění jen ty, kde pravidlo čte větu bez převodu
-**Not doing:** povely z úlohy 60, návody a zkoušky návodu (úloha 34), pravidla pro věty, které ani česky pravidlo nevyřídí
+**Not doing:** povely z úlohy 62, návody a zkoušky návodu (úloha 64), pravidla pro věty, které ani česky pravidlo nevyřídí
 
 **Steps:**
 - řádek výpisu, kde pravidlo zná jen českou větu → anglický vzor → stejný výsledek v `pairs_do_the_same`
@@ -3031,9 +3035,9 @@ Tahle část běží po části 7. Zkušební data jsou stejná jako v části 5
 - [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde, dosavadní řádky dvojic beze změny.
 - [ ] **Step 5: Commit** „Zbylé povely k oknům, poště, telefonu a Claudovi i anglicky“
 
-### Task 34: Návod v obou řečech, měření a verze 0.2.1
+### Task 64: Návod v obou řečech, měření a verze 0.2.1
 
-Koncept zkoušek a překladů z prvního pokusu je v `.relay/runs/2026-12-27-nastroje-kroky-grafy/logs/task-34-impl-koncept.patch` a `task-34-impl-preklady.py`, zpráva v `task-34-report.md`. Anglická pravidla pro povely z návodu doplnily úlohy 60 a 61, takže zadání platí beze změny: každý povel z návodu, který česky vyřídí pravidlo, dělá anglicky totéž. Zbude-li jednotlivý povel bez pravidla, doplnit ho tady ve vzoru v `src/mixed/templates.rs`.
+Koncept zkoušek a překladů z prvního pokusu je v `.relay/runs/2026-12-27-nastroje-kroky-grafy/logs/task-34-impl-koncept.patch` a `task-34-impl-preklady.py`, zpráva v `task-34-report.md`. Anglická pravidla pro povely z návodu doplnily úlohy 62 a 63, takže zadání platí beze změny: každý povel z návodu, který česky vyřídí pravidlo, dělá anglicky totéž. Zbude-li jednotlivý povel bez pravidla, doplnit ho tady ve vzoru v `src/mixed/templates.rs`.
 
 **Files:**
 - Modify: `src/mixed/templates.rs`
@@ -3150,7 +3154,7 @@ Koncept zkoušek a překladů z prvního pokusu je v `.relay/runs/2026-12-27-nas
 
 ## Part 8: Aplikace v angličtině
 
-Tahle část běží po části 6. Úlohy 52 až 56 jsou počítač, 57 a 58 telefon. Nejdřív doběhne `cargo`, teprve potom gradle, a po něm emulátor.
+Tahle část běží po částech 6 a 9. Úlohy 52 až 56 jsou počítač, 57 a 58 telefon. Nejdřív doběhne `cargo`, teprve potom gradle, a po něm emulátor.
 
 **Čím se řídí řeč textu (platí pro celou část):**
 
@@ -3647,7 +3651,7 @@ Tahle část běží po části 6. Úlohy 52 až 56 jsou počítač, 57 a 58 tel
 - [ ] **Step 5: Update docs**
   - `docs/pouzivani.md` u „Nastavení“: „**Jazyk aplikace** přepne okno, ukazatel, nabídku u hodin a upozornění mezi češtinou a angličtinou. Odpovědí se netýká, ty se řídí řečí vaší věty. Co Luna řekne sama, třeba o baterii, má jazyk aplikace.“
   - `docs/instalace.md` u průvodce: „Jazyk se nastaví podle Windows a jde změnit na první stránce.“ `docs/telefon.md`: odrážka „**Jazyk aplikace:** podle telefonu, čeština nebo angličtina.“
-  - `README.md`: v poznámce nahoře místo věty `Luna's window and documentation are in Czech.` (napsala ji úloha 34): `The Windows and Android apps are available in Czech and English. The documentation is in Czech.` Nic jiného v README neměnit.
+  - `README.md`: v poznámce nahoře místo věty `Luna's window and documentation are in Czech.` (napsala ji úloha 64): `The Windows and Android apps are available in Czech and English. The documentation is in Czech.` Nic jiného v README neměnit.
 - [ ] **Step 6: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde. Až skončí: `LUNA_ZMENSIT=1` a `powershell -NoProfile -File Z:/RS.Jarvis/.local/telefon/sestav.ps1 -Ukoly "testDebugUnitTest lintDebug assembleDebug assembleRelease"` s výstupem do souboru → poslední řádek `konec 0`. Ukončit vlastní gradle a teprve pak na vlastním emulátoru (AVD `jarvis`, port 5580, postup v `.local/PROGRESS.md`) pustit celý `zkouska.py` a prohlédnout snímky z části `anglicky`. Když emulátor spustit nejde, napsat to do „Deníku“ a do závěrečné zprávy. `android/podepis.ps1` nepouštět.
 - [ ] **Step 7: Regenerate the README pictures** až skončí emulátor, do vlastní dočasné složky, příkazy pro Git Bash:
   - `assets/uvod.png`: `LUNA_JAZYK=en LUNA_OBRAZKY=<slozka> cargo test --target-dir E:/Jarvis/target --lib pictures_for_readme`. Zkouška kreslí jen ukazatele, celý obrázek skládá Pillow stejně jako konec `.local/luna/uvod.py` (mimo git, začátek skriptu nepouštět, píše český text): v anglickém `assets/uvod.png` z úlohy 51 zamalovat barvou pozadí z bodu (1200, 100) plochu 1400-2340 × 40-815 a vložit `posloucha.png`, `premysli.png`, `potvrdit.png` a `mluvi.png`, každý bez průhledného okraje, zvětšený 836/559krát, na x 1432 a y 58, 253, 448 a 643. Levá strana a rozměr 2400×860 zůstanou.

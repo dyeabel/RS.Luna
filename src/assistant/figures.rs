@@ -332,7 +332,7 @@ fn gather(
     match (&wish.source, attached) {
         // S přiloženou tabulkou jde o její čísla, i když věta zní jako o vlastních.
         (Source::Spending | Source::Habits | Source::Time | Source::Tasks, Some(attached))
-            if table_file(attached).is_some() =>
+            if has_table(attached) =>
         {
             sent(attached)
         }

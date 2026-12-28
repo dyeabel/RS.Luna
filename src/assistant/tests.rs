@@ -6599,6 +6599,11 @@ async fn sent_table_becomes_a_chart() {
         let done = figures::on_figure(&s.tools, text, &talk, Some(attached), &events).await;
         assert!(done.is_none(), "{text} {}", attached.text);
     }
+    // Text s tabulkou má přednost před útratou stejně jako soubor.
+    let pasted = prose("měsíc;tržby\nleden;5\núnor;7");
+    s.phone(&line, Order::With("udělej graf výdajů".into(), pasted));
+    wait(8).await;
+    assert_eq!(shown_chart(&s).unwrap().title, "tržby");
     assert!(s.api.requests().is_empty());
     s.end().await;
 }

@@ -7449,6 +7449,34 @@ async fn paused_errand_says_it_waits() {
     s.end().await;
 }
 
+/// Čas v odpovědi na otázku úkolu patří úkolu, ne poli „Kdy“ otevřeného formuláře.
+#[tokio::test]
+async fn answer_to_the_errand_does_not_fill_the_form() {
+    let s = start("formular-odpoved-ukolu");
+    s.say("přidej událost do kalendáře");
+    form_titled(&s, "Nová událost").await;
+    asking_plan(&s);
+    asks(&s);
+    tool_step(&s, "add_task", json!({"text": "oběd"}));
+    s.say("udělej úklid");
+    in_phase(&s, PlanPhase::Offered).await;
+    s.say("ano");
+    s.wait_for_shown("Na jakou adresu").await;
+    s.say("v sedm");
+    said(&s, "Hotovo: zapsat úkol.", 1).await;
+    let sent: Vec<String> = s.api.requests().iter().map(|r| r.json().to_string()).collect();
+    assert!(
+        sent.iter().any(|r| r.contains("Uživatel odpověděl: v sedm")),
+        "{sent:?}"
+    );
+    let (form, _) = s.feed.form().expect("formulář zůstal");
+    assert_eq!(form.shown("kdy"), "");
+    // Se jménem pole věta formuláři patří.
+    s.say("kdy zítra v sedm");
+    form_where(&s, |f| !f.shown("kdy").is_empty()).await;
+    s.end().await;
+}
+
 /// Přechod do telefonu během odpovědi formulář zavře a Claude se doptá větou.
 #[tokio::test]
 async fn move_to_phone_closes_the_form() {

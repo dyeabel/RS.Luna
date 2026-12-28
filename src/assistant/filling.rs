@@ -261,6 +261,13 @@ impl Assistant {
                 self.hud.set(State::Done, &why);
             }
             Heard::Submit | Heard::Close if newer => return false,
+            // Odpověď na otázku úkolu patří úkolu, i když v ní je čas.
+            Heard::Filled(_)
+                if self.errand.as_ref().is_some_and(errand::Errand::is_asking)
+                    && !form.leads_with_field(text) =>
+            {
+                return false;
+            }
             Heard::Secret => self.refuse_secret(),
             Heard::Filled(names) => {
                 if let Some(open) = &mut self.form {

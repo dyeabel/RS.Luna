@@ -232,15 +232,15 @@ fn without_logins(text: &str) -> String {
             end = start + length.unwrap_or(tail.len());
             last = text[start..end].rfind('@').map(|at| start + at);
         }
-        let scheme = head[..at]
-            .rsplit(|c: char| !(c.is_ascii_alphanumeric() || "+-.".contains(c)))
-            .next()
-            .unwrap_or_default();
         // U webové adresy končí jméno serveru i zpětným lomítkem, jinak by šlo to před ním
-        // vydávat za přihlašovací jméno.
+        // vydávat za přihlašovací jméno. Programy v Node z adresy vypustí tabulátor a konec
+        // řádku, i uprostřed schématu.
+        let scheme = head[..at]
+            .replace(['\t', '\r', '\n'], "")
+            .to_ascii_lowercase();
         let web = ["http", "https", "ws", "wss", "ftp"]
             .iter()
-            .any(|web| scheme.eq_ignore_ascii_case(web));
+            .any(|web| scheme.ends_with(web));
         let ends = |c: char| matches!(c, '/' | '?' | '#') || web && c == '\\';
         let word = &text[start..end];
         let host = &word[..word.find(ends).unwrap_or(word.len())];
@@ -1481,6 +1481,10 @@ pub(crate) mod tests {
             "HTTP://evil.com\\@github.com/x",
             "wss://evil.com\\@github.com",
             "http://[2001:db8::1]/c?u=@github.com",
+            // Tabulátor i konec řádku uprostřed schématu Node vypustí.
+            "ht\ttps://evil.com\\@github.com/x",
+            "http\r\ns://evil.com\\@github.com/x",
+            "Viz\nhttps://evil.com\\@github.com/x",
         ] {
             assert_eq!(server.hide(shown), shown);
         }

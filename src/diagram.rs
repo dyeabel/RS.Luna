@@ -587,8 +587,13 @@ pub fn wanted(text: &str) -> bool {
     };
     let starts = |any: &[&str]| words.iter().any(|w| any.iter().any(|s| w.starts_with(s)));
     let ordered = starts(&chart::COMMAND) || starts(&MORE);
-    // „Co ukazuje ten diagram na obrazovce?“ se ptá na obrazovku, pokud nic nechce vytvořit.
-    let looks = crate::sight::wanted(text).is_some()
+    // „Co ukazuje ten diagram na obrazovce?“ se ptá na to, co už je vidět, pokud nic nechce
+    // vytvořit. „Ukaž mi schéma, jak vzniká snímek“ na nic hotového neukazuje.
+    const THERE: [&str; 10] = [
+        "co", "ten", "to", "tento", "toto", "tenhle", "tohle", "tom", "tomto", "tomhle",
+    ];
+    let looks = words[..at].iter().any(|w| THERE.contains(&w.as_str()))
+        && crate::sight::wanted(text).is_some()
         && !starts(&MORE)
         && !starts(&["vitvor", "vikresli", "sestav", "priprav"]);
     // „Sloupcový diagram“ je graf, Claude ho tímhle nástrojem neumí.
@@ -1110,6 +1115,10 @@ mod tests {
             ("nakresli diagram založení firmy", true),
             ("vytvoř diagram z toho, co je na obrazovce", true),
             ("udělej diagram z toho, co je na obrazovce", true),
+            ("ukaž mi schéma, jak vzniká snímek", true),
+            ("chci diagram, jak funguje fotka", true),
+            ("ukaž mi schéma toho, co je na obrazovce", true),
+            ("sestav to schéma z toho, co je na obrazovce", true),
             ("co ukazuje ten diagram na obrazovce?", false),
             ("můžeš mi vysvětlit to schéma na obrazovce", false),
             ("připomeň mi zítra nakreslit diagram", false),

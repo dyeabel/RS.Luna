@@ -808,6 +808,11 @@ mod tests {
             (phrase.as_str(), meaning(&rest).as_deref()),
             ("kompík", Some("Discord"))
         );
+        let (phrase, rest) = lesson("When I say browser, I mean Chrome").unwrap();
+        assert_eq!(
+            (phrase.as_str(), meaning(&rest).as_deref()),
+            ("browser", Some("Chrome"))
+        );
         for text in [
             "když prší, otevři Spotify",
             "řeknu ti to zítra",

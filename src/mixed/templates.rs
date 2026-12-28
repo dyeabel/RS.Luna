@@ -1104,9 +1104,19 @@ fn lesson(said: &Said, from: usize) -> Option<String> {
     }
     let orders: Vec<String> = orders
         .iter()
-        .map(|words| words.join(" "))
-        .filter(|order| !order.is_empty())
-        .map(|order| crate::mixed::to_czech(&order).unwrap_or(order))
+        .filter(|words| !words.is_empty())
+        .map(|words| match words[..] {
+            // „I mean Chrome“ není povel, ale jméno aplikace, viz [`crate::learned::meaning`].
+            [i, mean, ref name @ ..]
+                if i.eq_ignore_ascii_case("i") && mean.eq_ignore_ascii_case("mean") =>
+            {
+                format!("myslím tím {}", name.join(" "))
+            }
+            _ => {
+                let order = words.join(" ");
+                crate::mixed::to_czech(&order).unwrap_or(order)
+            }
+        })
         .collect();
     (!phrase.is_empty() && !orders.is_empty())
         .then(|| format!("když řeknu {phrase}, {}", orders.join(" a ")))

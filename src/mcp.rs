@@ -208,14 +208,20 @@ impl Server {
 
 /// Z každé adresy `schema://jméno:heslo@` odstraní jméno a heslo.
 fn without_logins(text: &str) -> String {
-    let (mut out, mut rest) = (String::new(), text);
-    while let Some(at) = rest.find("://") {
-        let (head, tail) = rest.split_at(at + 3);
+    let (mut out, mut from) = (String::new(), 0);
+    // Konec slova a poslední zavináč v něm se hledají jednou za slovo. Text plný adres bez mezer
+    // by se jinak četl pořád dokola.
+    let (mut end, mut last) = (0, None);
+    while let Some(at) = text[from..].find("://") {
+        let start = from + at + 3;
+        let head = &text[from..start];
         out.push_str(head);
-        let word = tail
-            .find(|c: char| c.is_whitespace() || c == '"')
-            .unwrap_or(tail.len());
-        let word = &tail[..word];
+        if start > end {
+            let tail = &text[start..];
+            let length = tail.find(|c: char| c.is_whitespace() || c == '"');
+            end = start + length.unwrap_or(tail.len());
+            last = text[start..end].rfind('@').map(|at| start + at);
+        }
         let scheme = head[..at]
             .rsplit(|c: char| !(c.is_ascii_alphanumeric() || "+-.".contains(c)))
             .next()
@@ -226,22 +232,23 @@ fn without_logins(text: &str) -> String {
             .iter()
             .any(|web| scheme.eq_ignore_ascii_case(web));
         let ends = |c: char| matches!(c, '/' | '?' | '#') || web && c == '\\';
+        let word = &text[start..end];
         let host = &word[..word.find(ends).unwrap_or(word.len())];
-        let sign = host.rfind('@').or_else(|| {
+        let sign = host.rfind('@').map(|at| start + at).or_else(|| {
             // Lomítko v hesle: za dvojtečkou pak není číslo portu. Adresa IPv6 má dvojteček víc.
             let (_, port) = host.split_once(':')?;
             let port = port.chars().all(|c| c.is_ascii_digit());
-            word.rfind('@').filter(|_| !port && !host.starts_with('['))
+            last.filter(|&at| at >= start && !port && !host.starts_with('['))
         });
-        rest = match sign {
+        from = match sign {
             Some(sign) => {
                 out.push('…');
-                &tail[sign..]
+                sign
             }
-            None => tail,
+            None => start,
         };
     }
-    out + rest
+    out + &text[from..]
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1449,6 +1456,21 @@ pub(crate) mod tests {
             "smb://…@nas/x"
         );
         assert_eq!(server.hide("http://u:p@[::1]/x"), "http://…@[::1]/x");
+    }
+
+    /// Chybu od cizího serveru plnou adres nesmí Luna číst minuty, zastavit by ji nešlo.
+    #[test]
+    fn many_addresses_are_read_once() {
+        let text = "://x:a".repeat(20_000);
+        let start = Instant::now();
+        assert_eq!(without_logins(&text), text);
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(2), "{took:?}");
+        // Adresy v jednom slově se skryjí všechny.
+        assert_eq!(
+            without_logins("x://a.cz/,y://u:heslo@h z://p:q/r@s"),
+            "x://a.cz/,y://…@h z://…@s"
+        );
     }
 
     #[test]

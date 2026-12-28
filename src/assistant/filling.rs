@@ -103,7 +103,8 @@ fn action_of(about: About, form: &Form) -> Option<Action> {
                 let (day, today) = (Now::from_stamp(at), Now::local());
                 // Bez roku se čte nejbližší takový den.
                 let next = today.year + u16::from((day.month, day.day) < (today.month, today.day));
-                let mut said = day.day_and_month();
+                // Rozbor úkolu zná jen české měsíce.
+                let mut said = reply::within(Lang::Cs, || day.day_and_month());
                 if day.year != next {
                     said += &format!(" {}", day.year);
                 }
@@ -384,5 +385,36 @@ impl Assistant {
                 let _ = answer.send(FormReply::Closed);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::form::{self, Field};
+
+    #[test]
+    fn a_date_of_a_task_form_stays_czech_in_english() {
+        let field = |key: &str, kind| Field {
+            key: key.into(),
+            name: key.into(),
+            kind,
+            required: false,
+            value: None,
+        };
+        let mut form = Form::new(
+            "Task",
+            vec![
+                field("nazev", form::Kind::Text),
+                field("termin", form::Kind::When),
+            ],
+        )
+        .unwrap();
+        let now = Now::local();
+        form.set("nazev", "koš", now).unwrap();
+        form.set("termin", "zítra", now).unwrap();
+        let cs = action_of(About::Task, &form);
+        let en = reply::within(Lang::En, || action_of(About::Task, &form));
+        assert_eq!(en, cs);
     }
 }

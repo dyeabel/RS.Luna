@@ -900,6 +900,32 @@ mod tests {
     }
 
     #[test]
+    fn a_day_is_not_a_sender() {
+        let mail = |said: &str| to_czech(said).and_then(|c| crate::mail::wanted(&c));
+        for text in [
+            "summarize today's mail",
+            "summarize yesterday's email",
+            "summarize Monday's mail",
+            "read me the email from yesterday",
+            "read the mail from today",
+            "summarize the mail from this morning",
+            "read me the mail from last week",
+        ] {
+            assert_eq!(mail(text), None, "{text}");
+        }
+        // Jméno s dnem uvnitř zůstává odesílatel.
+        for (text, czech) in [
+            ("summarize Peter's mail", "shrň mi mail od Peter"),
+            (
+                "read me the mail from Morning Brew",
+                "přečti mail od Morning Brew",
+            ),
+        ] {
+            assert_eq!(to_czech(text).as_deref(), Some(czech), "{text}");
+        }
+    }
+
+    #[test]
     fn either_keeps_the_guards() {
         // Pravidlo, které chytí jen český převod.
         let converted = |said: &str| either(said, |t| (t != said).then(|| t.to_string()));

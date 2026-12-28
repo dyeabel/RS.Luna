@@ -902,6 +902,36 @@ fn is_kind(word: &str) -> bool {
     })
 }
 
+/// Den nebo doba místo odesílatele: „today's mail“, „the mail from last week“. Takovou poštu
+/// pravidlo najít neumí, větu si vezme model. Rozhoduje poslední slovo, „Morning Brew“ je jméno.
+fn is_day(said: &str) -> bool {
+    const DAYS: &[&str] = &[
+        "today",
+        "yesterday",
+        "tonight",
+        "tomorrow",
+        "morning",
+        "afternoon",
+        "evening",
+        "night",
+        "days",
+        "week",
+        "weeks",
+        "weekend",
+        "month",
+        "year",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ];
+    let last = said.rsplit(' ').next().unwrap_or_default();
+    DAYS.contains(&last.to_lowercase().as_str())
+}
+
 /// Číslo slovem, jak ho říká česká věta: „první dvě“, „číslo dvě“.
 fn counted(number: u32) -> Option<&'static str> {
     const WORDS: [&str; 10] = [
@@ -967,6 +997,7 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
             "{x}" | "{y}" if !czech.starts_with("připomeň") && said.orders_more(&value) => {
                 return None;
             }
+            "{x}" | "{p}" if czech.contains(" mail od ") && is_day(&value) => return None,
             // „Open Spotify and close Word“ jsou dva povely, ne dvě aplikace.
             "{y}" if pattern.contains("and {y}") => {
                 let words: Vec<&str> = value.split_whitespace().collect();

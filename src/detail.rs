@@ -124,19 +124,27 @@ fn splits(before: &str, after: &str) -> bool {
         }
     };
     let (second, then) = (back.next(), ahead.next());
-    // Tisíce po třech: „11 234“.
-    let thousands = |left: &str, right: &str| {
-        let head = left.chars().rev().take_while(char::is_ascii_digit).count();
-        let tail = right.chars().take_while(char::is_ascii_digit).count();
-        (1..=3).contains(&head) && tail == 3
-    };
     last.is_alphanumeric() && first.is_alphanumeric()
         || joins(last, second, Some(first))
         || joins(first, Some(last), then)
         // Znaménko minus.
         || last == '-' && matches!(second, None | Some(' ')) && first.is_ascii_digit()
-        || before.strip_suffix(' ').is_some_and(|left| thousands(left, after))
-        || after.strip_prefix(' ').is_some_and(|right| thousands(before, right))
+        || thousands(before, after)
+}
+
+/// Leží hranice uvnitř tisíců psaných s mezerou: „11 234“?
+fn thousands(before: &str, after: &str) -> bool {
+    let grouped = |left: &str, right: &str| {
+        let head = left.chars().rev().take_while(char::is_ascii_digit).count();
+        let tail = right.chars().take_while(char::is_ascii_digit).count();
+        (1..=3).contains(&head) && tail == 3
+    };
+    before
+        .strip_suffix(' ')
+        .is_some_and(|left| grouped(left, after))
+        || after
+            .strip_prefix(' ')
+            .is_some_and(|right| grouped(before, right))
 }
 
 /// Stojí úsek v textu aspoň jednou celý, ne uříznutý uprostřed slova nebo čísla?
@@ -247,7 +255,8 @@ fn amount(span: &str) -> Option<String> {
             && (chars[at - 1].is_alphanumeric()
                 || chars[at - 1] == '/'
                 || matches!(chars[at - 1], '.' | ',') && at > 1 && digit(at - 2));
-        if !digit(at) || joined {
+        // Zbytek tisíců po přeskočeném začátku („Celkem1 234“) není číslo.
+        if !digit(at) || joined || thousands(&text(0, at), &text(at, chars.len())) {
             at += 1;
             continue;
         }
@@ -401,6 +410,8 @@ mod tests {
             (What::Amount, "-250 Kč", Some("-250 Kč")),
             (What::Amount, "2 ks po 12,5 Kč", Some("12,5 Kč")),
             (What::Amount, "celkem 1234", None),
+            // Popisek přilepený k číslu: zbytek tisíců není částka.
+            (What::Amount, "Celkem1 234,50 Kč", None),
             (What::InvoiceNumber, "č.: FV-2026_17.", Some("FV-2026_17")),
             (What::InvoiceNumber, "smaž2 vše", None),
         ] {

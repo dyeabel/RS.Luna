@@ -110,7 +110,8 @@ impl Assistant {
                 // infinitivem a povel to není; rozkaz „vrať“ končí na „ť“.
                 let first = text.split_whitespace().next().unwrap_or_default();
                 let infinitive = first.trim_end_matches(',').ends_with(['t', 'T']);
-                let task = sentence == local::ADD_TASK
+                let task = [local::ADD_TASK, local::ADD_IMPORTANT_TASK]
+                    .contains(&sentence.as_str())
                     && (infinitive || !guard::is_command(text))
                     && !is_negated(text)
                     && local::find(text, &self.tools).is_none();

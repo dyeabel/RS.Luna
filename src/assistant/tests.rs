@@ -7110,6 +7110,18 @@ async fn phone_is_asked_in_sentences() {
     told_text(&mut events).await;
     let tasks = s.tools.tasks.all();
     assert!(tasks.iter().any(|t| t.text == "zavolat mámě"), "{tasks:?}");
+    // Důležitost z věty nezmizí s formulářem, který telefon neukáže.
+    s.phone(&line, Order::Text("přidej důležitý úkol".into()));
+    assert_eq!(told_text(&mut events).await, "Jaký úkol mám přidat?");
+    s.phone(&line, Order::Text("zaplatit daně".into()));
+    told_text(&mut events).await;
+    let tasks = s.tools.tasks.all();
+    let taxes = tasks.iter().find(|t| t.text == "zaplatit daně");
+    assert_eq!(
+        taxes.map(|t| t.priorita),
+        Some(crate::tasks::Priority::Vysoka),
+        "{tasks:?}"
+    );
     assert_eq!(s.windows.load(Ordering::Relaxed), 0);
     assert!(s.feed.form().is_none());
     s.end().await;

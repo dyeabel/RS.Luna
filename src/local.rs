@@ -35,6 +35,8 @@ pub enum About {
 
 /// Za tuhle větu se připojí odpověď na „Jaký úkol mám přidat?“.
 pub const ADD_TASK: &str = "přidej úkol";
+/// Totéž, když už zaznělo, že je důležitý.
+pub const ADD_IMPORTANT_TASK: &str = "přidej důležitý úkol";
 
 impl Local {
     pub(crate) fn form(about: About, question: &'static str, sentence: String) -> Local {

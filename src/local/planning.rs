@@ -484,7 +484,11 @@ pub(super) fn empty_task(head: &[&str]) -> Option<Local> {
             return None;
         }
     }
-    let mut local = Local::form(About::Task, "Jaký úkol mám přidat?", super::ADD_TASK.into());
+    let sentence = match important {
+        true => super::ADD_IMPORTANT_TASK,
+        false => super::ADD_TASK,
+    };
+    let mut local = Local::form(About::Task, "Jaký úkol mám přidat?", sentence.into());
     if let Local::Form { form, .. } = &mut local {
         let field = form.fields.iter_mut().find(|f| f.key == "dulezity");
         if let Some(field) = field.filter(|_| important) {

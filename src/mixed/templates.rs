@@ -301,6 +301,7 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("go to (the) previous tab", "přepni na předchozí záložku"),
     ("go to (the) {s} tab", "přepni na {s} záložku"),
     ("go to (the|my) {x} tab", "přepni na záložku {x}"),
+    ("go to {x}", "přepni na {x}"),
     (
         "close (the|this|that|my) (current|active) tab",
         "zavři záložku",
@@ -874,6 +875,11 @@ mod tests {
                 "Turn Off The Lights".into()
             )))
         );
+    }
+
+    #[test]
+    fn go_to_switches_to_the_app() {
+        assert_eq!(find("go to Word").as_deref(), Some("přepni na Word"));
     }
 
     #[test]

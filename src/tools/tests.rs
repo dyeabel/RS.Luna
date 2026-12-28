@@ -46,6 +46,10 @@ pub struct Fake(
     pub Arc<Mutex<Panel>>,
     /// Složky uživatele v dočasném adresáři, viz [`give_files`].
     pub Arc<Mutex<Vec<files::Place>>>,
+    /// Titulek okna vepředu.
+    pub Arc<Mutex<String>>,
+    /// Obrázek ve schránce.
+    pub Arc<Mutex<Vec<u8>>>,
 );
 
 #[derive(Default)]
@@ -224,6 +228,13 @@ impl Device for Fake {
     fn copy(&self, text: &str) -> Result<()> {
         *self.2.lock().unwrap() = text.into();
         self.log("copy".into())
+    }
+    fn copy_picture(&self, png: &[u8]) -> Result<()> {
+        *self.12.lock().unwrap() = png.into();
+        self.log("copy picture".into())
+    }
+    fn front_title(&self) -> Result<String> {
+        Ok(self.11.lock().unwrap().clone())
     }
     fn selected(&self, all: bool) -> Result<Option<Selected>> {
         self.log(format!("selected {all}"))?;

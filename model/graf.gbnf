@@ -1,0 +1,4 @@
+root ::= "{\"druh\":\"" ("sloupce" | "cary" | "kolac") "\",\"nadpis\":" nadpis ",\"jednotka\":" jednotka ",\"popisky\":" cislo ",\"hodnoty\":[" cislo (", " cislo){0,3} "]}"
+nadpis ::= "\"" [^"\\\x00-\x1F]{1,60} "\""
+jednotka ::= "\"" [^"\\\x00-\x1F]{0,12} "\""
+cislo ::= [1-9] [0-9]?

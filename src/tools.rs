@@ -853,6 +853,10 @@ pub struct Tools {
     /// Místní modely na hledání v záznamu a paměti podle významu.
     pub meaning: std::sync::OnceLock<crate::router::Router>,
     pub drawn: Mutex<Option<crate::drawing::Drawn>>,
+    /// Poslední graf, ruší se navzájem s [`Tools::drawn`].
+    pub figure: Mutex<Option<crate::chart::Shown>>,
+    /// Útrata, kterou počítá Claude, pro graf.
+    pub spending: OnceLock<crate::spending::Spending>,
     pub db: Db,
     apps: OnceLock<Vec<App>>,
     /// Nainstalované programy, jak je viděla pravidla při otázce.
@@ -945,6 +949,8 @@ impl Tools {
             claude_code: Default::default(),
             meaning: Default::default(),
             drawn: Mutex::default(),
+            figure: Mutex::default(),
+            spending: OnceLock::new(),
             db,
             apps: OnceLock::new(),
             programs: Mutex::default(),
@@ -1561,6 +1567,14 @@ impl Tools {
 
     pub fn copy(&self, text: &str) -> Result<()> {
         self.device.copy(text)
+    }
+
+    pub fn copy_picture(&self, png: &[u8]) -> Result<()> {
+        self.device.copy_picture(png)
+    }
+
+    pub fn front_title(&self) -> Result<String> {
+        self.device.front_title()
     }
 
     /// Uloží soubor do stažených a vrátí jeho cestu.

@@ -6284,3 +6284,291 @@ async fn phone_stops_only_its_own_plan() {
         assert!(a.feed.plan().is_none(), "vlastní úkol");
     }
 }
+
+fn pictures(s: &Setup) -> Vec<crate::feed::Entry> {
+    let mut all = s.feed.entries();
+    all.retain(|e| e.kind == crate::feed::Kind::Picture);
+    all
+}
+
+/// Řekne větu a počká na `count`-tý obrázek v rozhovoru i na odpověď k němu.
+async fn draws(s: &Setup, text: &str, count: usize) -> crate::feed::Picture {
+    s.say(text);
+    for _ in 0..300 {
+        if pictures(s).len() >= count && s.hud.state() == State::Done {
+            return pictures(s).pop().unwrap().picture.unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("„{text}“ nic nenakreslilo, je „{}“", s.hud.text());
+}
+
+fn shown_chart(s: &Setup) -> Option<crate::chart::Chart> {
+    let shown = s.tools.figure.lock().unwrap().clone()?;
+    let crate::chart::Figure::Chart(chart) = shown.figure;
+    Some(chart)
+}
+
+fn records(s: &Setup) -> String {
+    let all = s.tools.db.search("", None, 99).unwrap();
+    all.into_iter().map(|e| e.text + "\n").collect()
+}
+
+fn hippo(s: &Setup) {
+    *s.tools.drawn.lock().unwrap() = Some(crate::drawing::Drawn {
+        prompt: crate::drawing::Prompt {
+            czech: "hroch".into(),
+            english: "a hippo".into(),
+            main: Vec::new(),
+        },
+        size: (64, 64),
+        picture: Some(Arc::new(vec![1, 2, 3])),
+    });
+}
+
+fn anna_habit(s: &Setup) {
+    let now = Now::local();
+    let new = crate::habits::Ask::New("cvičení".into());
+    s.tools.habits.ask(&new, now).unwrap();
+    let mark = crate::habits::Ask::Mark("cvičení".into());
+    s.tools.habits.ask(&mark, now).unwrap();
+}
+
+#[tokio::test]
+async fn chart_comes_before_other_rules() {
+    let s = start("graf-pred");
+    anna_habit(&s);
+    s.spending.add(0.5);
+    s.tools
+        .learned
+        .teach("ukaž graf útraty", vec![Action::OpenApp("Spotify".into())])
+        .unwrap();
+    draws(&s, "ukaž graf návyků", 1).await;
+    assert!(s.tools.figure.lock().unwrap().is_some());
+    assert!(!is_told(&s, "Návyky:"));
+    hippo(&s);
+    draws(&s, "ukaž graf útraty", 2).await;
+    assert!(s.tools.drawn.lock().unwrap().is_none());
+    assert!(shown_chart(&s).unwrap().title.contains("Útrata"));
+    let done = s.fake.0.lock().unwrap().join(";");
+    assert!(!done.contains("Spotify"), "{done}");
+    s.end().await;
+}
+
+#[tokio::test]
+async fn own_data_need_no_claude() {
+    let s = start("graf-vlastni");
+    let now = Now::local().stamp();
+    let start = crate::tracking::Ask::Start("psaní".into());
+    let at = Now::from_stamp(now - 5400);
+    s.tools.tracking.ask(&start, at).unwrap();
+    let stop = crate::tracking::Ask::Stop;
+    s.tools.tracking.ask(&stop, Now::from_stamp(now)).unwrap();
+    let picture = draws(&s, "ukaž graf měření času za tenhle týden", 1).await;
+    assert!(s.api.requests().is_empty());
+    assert!(picture.about.contains("psaní"), "{}", picture.about);
+    assert!(picture.about.contains(" h"), "{}", picture.about);
+    let title = pictures(&s).pop().unwrap().text;
+    assert!(!title.contains("psaní"), "{title}");
+    assert!(records(&s).contains(&title));
+    assert!(!records(&s).contains(&picture.about));
+    let talk = crate::history::talks(&s.tools.db, "").unwrap().remove(0);
+    let shown = crate::history::read(&s.tools.db, &talk).unwrap();
+    let old: Vec<_> = shown
+        .iter()
+        .filter(|e| e.kind == crate::feed::Kind::Picture)
+        .collect();
+    assert_eq!(old[0].text, title);
+    // Soubor je jen v náhradním zařízení, z historie tu proto obrázek nemusí být.
+    assert!(old[0].picture.as_ref().is_none_or(|p| p.about.is_empty()));
+    s.end().await;
+}
+
+#[tokio::test]
+async fn table_never_reaches_claude() {
+    let s = start("graf-tabulka");
+    let files = give_files(&s.fake, "graf-tabulka", &["dokumenty/rozpocet.csv"]);
+    let path = files.0.join("dokumenty/rozpocet.csv");
+    std::fs::write(path, "měsíc;částka\nleden;48213\núnor;39127\n").unwrap();
+    *s.fake.11.lock().unwrap() = "Poznámkový blok".into();
+    s.say("udělej z té tabulky graf");
+    s.wait_for_text("V popředí nevidím tabulku, kterou bych mohla přečíst.")
+        .await;
+    assert!(pictures(&s).is_empty());
+    *s.fake.11.lock().unwrap() = "rozpocet.csv - Excel".into();
+    draws(&s, "udělej z té tabulky graf", 1).await;
+    assert!(is_told(&s, "Beru naposledy uloženou podobu."));
+    claude_answers(&s);
+    s.say("kdo napsal drama RUR");
+    s.wait_for_text("Claude").await;
+    let sent = s.api.requests()[0].json().to_string() + &records(&s);
+    for number in ["48213", "48 213", "39127", "39 127"] {
+        assert!(!sent.contains(number), "{number}");
+    }
+    s.end().await;
+}
+
+#[tokio::test]
+async fn last_chart_is_changed_and_copied() {
+    let s = start("graf-uprava");
+    let first = draws(&s, "graf: leden 5, únor 7", 1).await;
+    assert!(first.about.contains("leden: 5; únor: 7"), "{}", first.about);
+    draws(&s, "udělej z toho koláč", 2).await;
+    assert_eq!(shown_chart(&s).unwrap().kind, crate::chart::Kind::Pie);
+    draws(&s, "otoč to na výšku", 3).await;
+    assert!(shown_chart(&s).unwrap().tall);
+    draws(&s, "přidej tam březen 300", 4).await;
+    assert_eq!(shown_chart(&s).unwrap().labels, ["leden", "únor", "březen"]);
+    s.say("zkopíruj ten graf");
+    s.wait_for_text("Graf je ve schránce.").await;
+    let png = s.tools.figure.lock().unwrap().clone().unwrap().png;
+    assert_eq!(*s.fake.12.lock().unwrap(), *png);
+
+    s.say("přidej úkol koupit mléko");
+    s.wait_for_text("mléko").await;
+    assert_eq!(s.tools.tasks.all().len(), 1);
+    s.say("přidej do kalendáře poradu zítra v deset");
+    s.wait_for_text("Porada").await;
+    assert_eq!(s.tools.agenda.all().len(), 1);
+    assert_eq!(pictures(&s).len(), 4);
+    assert_eq!(shown_chart(&s).unwrap().labels.len(), 3);
+
+    // Obrázek hrocha nakreslený po grafu.
+    hippo(&s);
+    *s.tools.figure.lock().unwrap() = None;
+    claude_answers(&s);
+    s.say("udělej z toho koláč");
+    s.wait_for_text("Claude").await;
+    assert_eq!(pictures(&s).len(), 4);
+    s.end().await;
+}
+
+#[tokio::test]
+async fn anonymous_chart_is_forgotten() {
+    let s = start("graf-anonym");
+    s.say("Zapni anonymní režim.");
+    s.wait_for_text("zapnutý").await;
+    draws(&s, "graf: leden 5, únor 7", 1).await;
+    s.say("Vypni anonymní režim.");
+    s.wait_for_text("zapomněl").await;
+    s.say("zkopíruj ten graf");
+    s.wait_for_text("Žádný graf tu teď nemám.").await;
+    assert!(s.fake.12.lock().unwrap().is_empty());
+    s.end().await;
+}
+
+/// Sešit s jedním listem, texty vložené přímo do buněk.
+fn workbook(rows: &[[&str; 2]]) -> Vec<u8> {
+    use std::io::Write;
+    let cell = |value: &str| match value.parse::<f64>() {
+        Ok(number) => format!("<c><v>{number}</v></c>"),
+        Err(_) => format!("<c t=\"inlineStr\"><is><t>{value}</t></is></c>"),
+    };
+    let rows: String = rows
+        .iter()
+        .map(|row| format!("<row>{}</row>", row.map(cell).concat()))
+        .collect();
+    let office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let parts = [
+        (
+            "_rels/.rels",
+            format!(
+                "<Relationships><Relationship Id=\"r1\" Type=\"{office}/officeDocument\" \
+                 Target=\"xl/workbook.xml\"/></Relationships>"
+            ),
+        ),
+        (
+            "xl/workbook.xml",
+            format!(
+                "<workbook xmlns:r=\"{office}\"><sheets>\
+                 <sheet name=\"List1\" sheetId=\"1\" r:id=\"r1\"/></sheets></workbook>"
+            ),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            format!(
+                "<Relationships><Relationship Id=\"r1\" Type=\"{office}/worksheet\" \
+                 Target=\"worksheets/sheet1.xml\"/></Relationships>"
+            ),
+        ),
+        (
+            "xl/worksheets/sheet1.xml",
+            format!("<worksheet><sheetData>{rows}</sheetData></worksheet>"),
+        ),
+    ];
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, text) in parts {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+#[tokio::test]
+async fn sent_table_becomes_a_chart() {
+    let s = start("graf-telefon");
+    let (line, _events) = fake_phone("a");
+    let sent = || Attached {
+        files: vec![crate::attached::File {
+            name: "prodeje.xlsx".into(),
+            data: workbook(&[["měsíc", "tržby"], ["leden", "5"], ["únor", "7"]]),
+        }],
+        ..Attached::default()
+    };
+    let wait = async |count: usize| {
+        for _ in 0..300 {
+            if pictures(&s).len() >= count && s.hud.state() == State::Done {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("chybí obrázek {count}, je „{}“", s.hud.text());
+    };
+    s.phone(
+        &line,
+        Order::With("udělej z té tabulky koláč".into(), sent()),
+    );
+    wait(1).await;
+    assert_eq!(shown_chart(&s).unwrap().kind, crate::chart::Kind::Pie);
+    s.phone(&line, Order::Text("udělej z toho sloupce".into()));
+    wait(2).await;
+    assert_eq!(shown_chart(&s).unwrap().kind, crate::chart::Kind::Bars);
+    let asked = "zeptej se Clauda a udělej z té tabulky graf";
+    s.phone(&line, Order::With(asked.into(), sent()));
+    wait(3).await;
+    assert!(s.api.requests().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn empty_own_data_are_said() {
+    let s = start("graf-prazdno");
+    let none = "Zatím k tomu nemám žádná data.";
+    for text in [
+        "ukaž graf útraty",
+        "ukaž graf návyků",
+        "ukaž graf splněných úkolů",
+        "ukaž graf měření času",
+    ] {
+        s.say(text);
+        s.wait_for_text(none).await;
+        s.say("kolikátého je dnes");
+        s.wait_for_text("Dnes je").await;
+    }
+    s.spending.add(0.0);
+    s.say("ukaž graf útraty");
+    s.wait_for_text(none).await;
+    assert!(pictures(&s).is_empty());
+
+    s.spending.add(0.25);
+    let picture = draws(&s, "ukaž graf útraty", 1).await;
+    // Počítá se teprve od dneška, starší dny v grafu nejsou.
+    assert_eq!(
+        shown_chart(&s).unwrap().labels.len(),
+        1,
+        "{}",
+        picture.about
+    );
+    s.end().await;
+}

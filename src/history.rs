@@ -263,6 +263,7 @@ fn read_part(db: &Db, (from, to): (i64, i64)) -> Result<Vec<Entry>> {
                     id: usize::MAX - id as usize,
                     png: png.into(),
                     path,
+                    about: String::new(),
                 });
             }
             (_, Some(shown)) => (entry.text, entry.formatted) = (shown, true),

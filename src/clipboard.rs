@@ -146,7 +146,7 @@ pub fn job(text: &str, fresh: bool) -> Option<Job> {
 mod win {
     use std::{ptr, thread::sleep, time::Duration};
 
-    use anyhow::{Result, bail, ensure};
+    use anyhow::{Context, Result, bail, ensure};
     use windows_sys::{
         Win32::{
             Foundation::GlobalFree,
@@ -257,6 +257,50 @@ mod win {
         Ok(())
     }
 
+    /// Bez hlavičky souboru, jak obrázek chtějí starší programy.
+    const DIB: u32 = 8;
+
+    /// Obrázek PNG tak, aby ho vzaly nové i starší programy.
+    pub fn write_picture(png: &[u8]) -> Result<()> {
+        let map = tiny_skia::Pixmap::decode_png(png).context("obrázek nejde přečíst")?;
+        let (width, height) = (map.width(), map.height());
+        // BITMAPINFOHEADER: velikost, šířka, výška, jedna rovina, 32 bitů, zbytek nuly.
+        let mut dib = Vec::new();
+        for field in [40, width, height, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
+            dib.extend_from_slice(&field.to_le_bytes());
+        }
+        // Řádky jdou odspodu a barvy v pořadí modrá, zelená, červená.
+        for row in map.data().chunks_exact(width as usize * 4).rev() {
+            for pixel in row.as_chunks::<4>().0 {
+                dib.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+            }
+        }
+        // SAFETY: jméno je řetězec ukončený nulou.
+        let own = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+        let _open = Open::new()?;
+        // SAFETY: schránka je otevřená tímto vláknem.
+        unsafe { EmptyClipboard() };
+        for (format, data) in [(own, png), (DIB, &dib[..])] {
+            // SAFETY: přidělená paměť má velikost dat a po úspěchu patří schránce.
+            unsafe {
+                let memory = GlobalAlloc(GMEM_MOVEABLE, data.len());
+                ensure!(!memory.is_null(), "na obrázek nezbyla paměť");
+                let target = GlobalLock(memory).cast::<u8>();
+                if target.is_null() {
+                    GlobalFree(memory);
+                    bail!("na obrázek nezbyla paměť");
+                }
+                ptr::copy_nonoverlapping(data.as_ptr(), target, data.len());
+                GlobalUnlock(memory);
+                if SetClipboardData(format, memory).is_null() {
+                    GlobalFree(memory);
+                    bail!("do schránky se nepodařilo zapsat");
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Zkopíruje, co je v okně vepředu označené.
     pub fn copy_selection() -> Result<()> {
         // SAFETY: bez parametrů.
@@ -282,6 +326,21 @@ mod win {
 
         use super::*;
 
+        #[test]
+        #[ignore = "přepíná stanici oken celého procesu"]
+        fn picture_reaches_the_clipboard() {
+            // SAFETY: stanice beze jména a s výchozími právy, platí do konce procesu.
+            unsafe {
+                let station = CreateWindowStationW(ptr::null(), 0, 0x37F, ptr::null());
+                assert!(!station.is_null());
+                assert!(SetProcessWindowStation(station) != 0);
+            }
+            let map = tiny_skia::Pixmap::new(3, 2).unwrap();
+            write_picture(&map.encode_png().unwrap()).unwrap();
+            // SAFETY: jen dotaz na formát.
+            assert!(unsafe { IsClipboardFormatAvailable(DIB) } != 0);
+        }
+
         /// Schránka patří stanici oken. S vlastní stanicí se té uživatelovy nedotkne,
         /// platí ale pro celý proces, takže se test pouští samostatně.
         #[test]
@@ -301,7 +360,7 @@ mod win {
 }
 
 #[cfg(windows)]
-pub use win::{copy_selection, open, read, write};
+pub use win::{copy_selection, open, read, write, write_picture};
 
 #[cfg(test)]
 mod tests {

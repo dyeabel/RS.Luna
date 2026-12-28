@@ -136,6 +136,24 @@ impl Spending {
         }
     }
 
+    /// Útrata po jednotlivých dnech za posledních `days` dní, nejdřív od dne, od kterého
+    /// se po dnech počítá.
+    pub fn days(&self, days: i64, now: Now) -> Vec<(String, f64)> {
+        let inner = self.0.lock().unwrap();
+        let Some(first) = inner.months.keys().find(|k| is_day(k)) else {
+            return Vec::new();
+        };
+        (0..days)
+            .rev()
+            .map(|back| day(Now::from_stamp(now.stamp() - back * DAY)))
+            .filter(|key| key >= first)
+            .map(|key| {
+                let dollars = inner.months.get(&key).copied().unwrap_or(0.0);
+                (key, dollars)
+            })
+            .collect()
+    }
+
     pub fn add(&self, dollars: f64) {
         let mut inner = self.0.lock().unwrap();
         let now = Now::local();

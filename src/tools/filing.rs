@@ -101,7 +101,7 @@ impl Tools {
     }
 
     /// Dokumenty ve složkách uživatele, naposledy změněný první.
-    pub(super) fn user_files(&self) -> Result<Vec<File>, Trouble> {
+    pub(crate) fn user_files(&self) -> Result<Vec<File>, Trouble> {
         files::all(&self.places())
     }
 

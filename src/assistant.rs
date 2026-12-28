@@ -11,6 +11,7 @@ mod decide;
 mod dictation;
 mod entry;
 mod errand;
+mod figures;
 mod handover;
 mod hear;
 mod idle;
@@ -295,6 +296,7 @@ impl Assistant {
     ) -> Self {
         let brain = brain.map(|b| Arc::new(Mutex::new(b)));
         let _ = tools.meaning.set(router.clone());
+        let _ = tools.spending.set(spending.clone());
         Self {
             tools,
             brain,
@@ -582,12 +584,12 @@ impl Assistant {
                             ..Work::new(Chore::Drawing, &label)
                         });
                     }
-                    Event::Picture { what, png, path } => {
+                    Event::Picture { what, png, path, about } => {
                         let at = Now::local().stamp();
                         self.tools
                             .db
                             .record_shown(at, history::PICTURE, &what, path.as_deref());
-                        self.feed.picture(&what, &png, path);
+                        self.feed.picture(&what, &png, path, about);
                         if let Some(phone) = &self.phone {
                             phone.picture(&what, &png);
                         }
@@ -1198,6 +1200,7 @@ impl Assistant {
             // Výsledek práce z anonymního režimu by se už zapsal.
             self.asides.clear();
             *self.tools.drawn.lock().unwrap() = None;
+            *self.tools.figure.lock().unwrap() = None;
             self.forget_conversation().await;
             self.tools.forget_last_app();
             self.store.set_anonymous(false);

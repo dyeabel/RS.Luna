@@ -200,8 +200,14 @@ impl Assistant {
         self.note_claude();
         // Práci po krocích nesmí vzít naučený povel ani pravidla.
         let planned = decide::wants_plan(&self.tools, text);
-        let local = match self.tools.learned.own(text) {
-            _ if planned => None,
+        // O grafu se rozhodne dřív než naučený povel a pravidla.
+        let figure = figures::takes(&self.tools, text, &self.last_talk());
+        let own = match figure {
+            true => None,
+            false => self.tools.learned.own(text),
+        };
+        let local = match own {
+            _ if planned || figure => None,
             Some(actions) => Some(Local::All(actions)),
             // V „když řeknu…, otevři…“ se nic otevírat nemá.
             None if lesson => None,
@@ -294,6 +300,14 @@ impl Assistant {
         let over_limit = self.spending.is_over(self.store.get().limit_mesicne);
         self.turn = Some(tokio::spawn(async move {
             let mut meant = None;
+            if !forced
+                && let Some(done) = figures::on_figure(&tools, &text, &talk, None, &events).await
+            {
+                for event in done {
+                    let _ = events.send(event);
+                }
+                return Ok(());
+            }
             let why = if forced {
                 // Programování jde na předplatné, i když si uživatel o Clauda řekne.
                 if let Some(done) = decide::for_claude_code(&tools, &text, &talk, &events).await {
@@ -448,6 +462,16 @@ impl Assistant {
         self.running = Some(Running::new(spoken, started));
     }
 
+    /// Jen poslední výměna, podle ní se pozná věta o právě ukázaném grafu.
+    pub(super) fn last_talk(&self) -> Talk {
+        let last = self.history.last();
+        let pair = last.map(|e| (e.question.clone(), e.answer.clone()));
+        Talk {
+            history: pair.into_iter().collect(),
+            ..Talk::default()
+        }
+    }
+
     /// Co má místní model o větě a rozhovoru vědět.
     fn talk(&self, text: &str) -> Talk {
         let coding = &self.history[self.history.len().saturating_sub(2)..];
@@ -501,7 +525,8 @@ impl Assistant {
             return;
         }
         let text = guard::after_no(text).unwrap_or(text);
-        if self.tools.learned.own(text).is_some()
+        if figures::takes(&self.tools, text, &self.last_talk())
+            || self.tools.learned.own(text).is_some()
             || local::find(text, &self.tools).is_some()
             || self.phone.is_some() && crate::doing::wanted(text, true)
             || crate::on_phone::clock(text, false, Now::local()).is_some()

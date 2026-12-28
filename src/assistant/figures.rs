@@ -1,0 +1,498 @@
+//! Graf na přání: odkud vzít čísla, ukázat ho a dál upravovat.
+
+use std::time::SystemTime;
+
+use super::*;
+use crate::attached::Attached;
+use crate::chart::{
+    self, Chart, Figure, Kind as Graph, Series, Shown, Source, Wish,
+    data::{Cell, Table, said_values},
+};
+use crate::tracking::Range;
+
+/// Co z grafu cizích čísel zůstane v rozhovoru.
+const NOTE: &str = "(ukázala jsem graf)";
+const NO_CHART: &str = "Žádný graf tu teď nemám.";
+const NO_DATA: &str = "Zatím k tomu nemám žádná data.";
+const NO_TABLE: &str = "V popředí nevidím tabulku, kterou bych mohla přečíst.";
+const HOW_TO_SAY: &str = "Kolik je čeho? Řekněte mi třeba „graf: leden 5, únor 7“.";
+const DAY: i64 = 86400;
+const DAYS: i64 = 30;
+const FILES: [&str; 6] = ["xlsx", "xlsm", "xls", "ods", "csv", "tsv"];
+
+/// Mluví věta o úkolu, kalendáři nebo jiné věci než o grafu?
+pub(super) fn is_other_kind(words: &[String]) -> bool {
+    const OTHER: [&str; 9] = [
+        "ukol",
+        "kalendar",
+        "udalost",
+        "pripomink",
+        "poznamk",
+        "navik",
+        "projekt",
+        "soubor",
+        "seznam",
+    ];
+    words.iter().any(|w| OTHER.iter().any(|s| w.starts_with(s)))
+}
+
+/// Byla poslední odpověď v rozhovoru o grafu?
+pub(super) fn just_shown(tools: &Tools, talk: &Talk) -> bool {
+    let shown = tools.figure.lock().unwrap();
+    talk.history.last().is_some_and(|(_, answer)| {
+        answer == NOTE || shown.as_ref().is_some_and(|s| *answer == s.said)
+    })
+}
+
+fn copies(words: &[String]) -> bool {
+    const COPY: [&str; 5] = ["kopiruj", "zkopiruj", "skopiruj", "schrank", "schranc"];
+    words.iter().any(|w| COPY.iter().any(|s| w.starts_with(s)))
+}
+
+fn names_graph(words: &[String]) -> bool {
+    words.iter().any(|w| w.starts_with("graf") && w.len() < 7)
+}
+
+/// Věta, která může být úprava nebo kopie něčeho ukázaného.
+fn is_order(text: &str, words: &[String]) -> bool {
+    !text.trim_end().ends_with('?') && words.len() <= 25 && !is_other_kind(words)
+}
+
+/// Upravuje nebo kopíruje věta poslední graf?
+pub(super) fn changes_chart(tools: &Tools, text: &str, talk: &Talk) -> bool {
+    const CHANGE: [&str; 13] = [
+        "zmen", "uprav", "prepni", "predelej", "udelej", "dej", "pridej", "dopln", "otoc",
+        "prehod", "odeber", "odstran", "smaz",
+    ];
+    let words = normalize(text);
+    let changes = words
+        .iter()
+        .any(|w| CHANGE.iter().any(|s| w.starts_with(s)));
+    if tools.figure.lock().unwrap().is_none()
+        || !is_order(text, &words)
+        || !(changes || copies(&words))
+    {
+        return false;
+    }
+    let to_it = words.iter().any(|w| ["tam", "to"].contains(&w.as_str()))
+        || words.windows(2).any(|w| {
+            matches!(
+                (w[0].as_str(), w[1].as_str()),
+                ("z", "toho") | ("k", "tomu")
+            )
+        })
+        || chart::kind_in(&words).is_some();
+    names_graph(&words) || to_it && just_shown(tools, talk)
+}
+
+/// „Zkopíruj ten graf“, když žádný není.
+fn misses_chart(tools: &Tools, text: &str) -> bool {
+    let words = normalize(text);
+    tools.figure.lock().unwrap().is_none()
+        && is_order(text, &words)
+        && names_graph(&words)
+        && copies(&words)
+}
+
+/// Patří věta grafu? Pak ji nesmí vzít naučený povel, pravidla ani kreslení.
+pub(super) fn takes(tools: &Tools, text: &str, talk: &Talk) -> bool {
+    chart::wanted(text).is_some() || changes_chart(tools, text, talk) || misses_chart(tools, text)
+}
+
+fn say(text: impl Into<String>) -> Vec<Event> {
+    vec![Event::Local(Local::Say(text.into()))]
+}
+
+/// Ohlásí výsledek. Co vychází z cizích čísel, do záznamu nejde.
+fn told(said: String, private: bool) -> Event {
+    Event::Local(match private {
+        true => Local::Private {
+            said,
+            note: NOTE.into(),
+        },
+        false => Local::Say(said),
+    })
+}
+
+/// Nakreslí obrázek, uloží ho do stažených a ukáže v rozhovoru. `said`: co k němu dodat.
+pub(super) fn present(
+    tools: &Arc<Tools>,
+    figure: Figure,
+    title: &str,
+    about: String,
+    said: String,
+    private: bool,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Vec<Event> {
+    let Figure::Chart(chart) = &figure;
+    let png = match chart.draw() {
+        Ok(png) => Arc::new(png),
+        Err(e) => return say(format!("Graf nakreslit nejde: {e:#}.")),
+    };
+    let saved = tools.save(&crate::drawing::name(title), &png);
+    let said = match &saved {
+        Ok(_) => said,
+        Err(e) => format!("{said} Uložit ho ale nejde: {e:#}."),
+    };
+    let _ = events.send(Event::Picture {
+        what: title.into(),
+        png: Arc::clone(&png),
+        path: saved.ok(),
+        about,
+    });
+    // Platí vždycky jen poslední obrázek.
+    *tools.drawn.lock().unwrap() = None;
+    *tools.figure.lock().unwrap() = Some(Shown {
+        figure,
+        png,
+        said: said.clone(),
+        private,
+    });
+    vec![told(said, private)]
+}
+
+/// Zkontroluje meze grafu a ukáže ho.
+fn show(
+    tools: &Arc<Tools>,
+    chart: Chart,
+    saved: bool,
+    private: bool,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Vec<Event> {
+    let (chart, note) = match chart.checked() {
+        Ok(checked) => checked,
+        Err(e) => return say(e.to_string()),
+    };
+    let mut said: Vec<String> = note.into_iter().collect();
+    said.push(chart.spoken());
+    if saved {
+        said.push("Beru naposledy uloženou podobu.".into());
+    }
+    let title = match chart.title.is_empty() {
+        true => "graf".to_string(),
+        false => chart.title.clone(),
+    };
+    let about = chart.described();
+    let said = said.join(" ");
+    present(
+        tools,
+        Figure::Chart(chart),
+        &title,
+        about,
+        said,
+        private,
+        events,
+    )
+}
+
+/// Vyřídí větu o grafu. `None`, když žádná taková není.
+pub(super) async fn on_figure(
+    tools: &Arc<Tools>,
+    text: &str,
+    talk: &Talk,
+    attached: Option<&Attached>,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Option<Vec<Event>> {
+    // „Udělej z toho koláč“ bez přílohy je úprava.
+    let wish = chart::wanted(text).filter(|w| w.source != Source::Attached || attached.is_some());
+    let Some(wish) = wish else {
+        if misses_chart(tools, text) {
+            return Some(say(NO_CHART));
+        }
+        if !changes_chart(tools, text, talk) {
+            return None;
+        }
+        let (tools, text, events) = (Arc::clone(tools), text.to_string(), events.clone());
+        let done = tokio::task::spawn_blocking(move || change(&tools, &text, &events));
+        return done.await.unwrap_or_else(|e| Some(say(failed(e))));
+    };
+    let gathered = {
+        let (tools, text, wish) = (Arc::clone(tools), text.to_string(), wish.clone());
+        let attached = attached.cloned();
+        tokio::task::spawn_blocking(move || gather(&tools, &wish, &text, attached.as_ref()))
+    };
+    let (mut chart, saved, private) = match gathered.await {
+        Ok(Ok(Data::Ready(chart, private))) => (chart, false, private),
+        Ok(Ok(Data::Table(table, saved))) => match from_table(tools, text, &table).await {
+            Ok(chart) => (chart, saved, true),
+            Err(e) => return Some(say(e)),
+        },
+        Ok(Err(e)) => return Some(say(e)),
+        Err(e) => return Some(say(failed(e))),
+    };
+    if let Some(kind) = wish.kind {
+        chart.kind = kind;
+    }
+    let (tools, events) = (Arc::clone(tools), events.clone());
+    let done = tokio::task::spawn_blocking(move || show(&tools, chart, saved, private, &events));
+    Some(done.await.unwrap_or_else(|e| say(failed(e))))
+}
+
+fn failed(e: tokio::task::JoinError) -> String {
+    crate::problem!("graf: {e}");
+    "Graf se nepodařilo nakreslit.".into()
+}
+
+/// Úprava nebo kopie posledního grafu.
+fn change(
+    tools: &Arc<Tools>,
+    text: &str,
+    events: &mpsc::UnboundedSender<Event>,
+) -> Option<Vec<Event>> {
+    let shown = tools.figure.lock().unwrap().clone()?;
+    let words = normalize(text);
+    if copies(&words) {
+        return Some(say(match tools.copy_picture(&shown.png) {
+            Ok(()) => "Graf je ve schránce.".into(),
+            Err(e) => format!("Do schránky to nejde: {e:#}."),
+        }));
+    }
+    let Figure::Chart(mut chart) = shown.figure;
+    let has = |any: &[&str]| words.iter().any(|w| any.iter().any(|s| w.starts_with(s)));
+    let mut changed = false;
+    if let Some(kind) = chart::kind_in(&words) {
+        chart.kind = kind;
+        changed = true;
+    }
+    if has(&["visku", "sirku"]) {
+        chart.tall = has(&["visku"]);
+        changed = true;
+    }
+    if has(&["pridej", "dopln"]) {
+        for (label, value) in said_values(text) {
+            add(&mut chart, label, value);
+            changed = true;
+        }
+    }
+    changed.then(|| show(tools, chart, false, shown.private, events))
+}
+
+/// Přidá hodnotu do první řady, stejný popisek sečte.
+fn add(chart: &mut Chart, label: String, value: f64) {
+    let same = |l: &String| normalize(l) == normalize(&label);
+    let at = chart.labels.iter().position(same).unwrap_or_else(|| {
+        chart.labels.push(label);
+        chart.series.iter_mut().for_each(|s| s.values.push(None));
+        chart.labels.len() - 1
+    });
+    if let Some(series) = chart.series.first_mut() {
+        *series.values[at].get_or_insert(0.0) += value;
+    }
+}
+
+enum Data {
+    /// Graf a jestli jsou čísla z něčího textu.
+    Ready(Chart, bool),
+    /// Tabulka, ze které se teprve vybírá, a jestli je z uloženého souboru.
+    Table(Table, bool),
+}
+
+/// Sežene čísla. Chyba je věta pro uživatele.
+fn gather(
+    tools: &Tools,
+    wish: &Wish,
+    text: &str,
+    attached: Option<&Attached>,
+) -> Result<Data, String> {
+    let said = said_values(text);
+    let own = |chart: Option<Chart>| {
+        chart
+            .map(|c| Data::Ready(c, false))
+            .ok_or_else(|| NO_DATA.to_string())
+    };
+    match (&wish.source, attached) {
+        (Source::Spending, _) => own(spending(tools)),
+        (Source::Habits, _) => own(habits(tools)),
+        (Source::Time, _) => own(time(tools, text)),
+        (Source::Tasks, _) => own(tasks(tools)),
+        (Source::Clipboard, _) => {
+            let copied = tools.copied(false).map_err(|e| format!("{e:#}."))?;
+            let table = Table::from_text(&copied);
+            let table = table.ok_or("Ve schránce nevidím tabulku.")?;
+            Ok(Data::Table(table, false))
+        }
+        (Source::Said, _) if said.len() > 1 => {
+            let (labels, values) = said.into_iter().map(|(l, v)| (l, Some(v))).unzip();
+            let chart = plain(Graph::Bars, "", "", labels, values);
+            Ok(Data::Ready(chart, false))
+        }
+        (_, Some(attached)) => sent(attached),
+        (Source::OpenFile, None) => open_file(tools),
+        (Source::Named(name), None) => named_file(tools, name),
+        (Source::Said | Source::Attached, None) => Err(HOW_TO_SAY.into()),
+    }
+}
+
+/// Graf s jednou řadou.
+fn plain(
+    kind: Graph,
+    title: &str,
+    unit: &str,
+    labels: Vec<String>,
+    values: Vec<Option<f64>>,
+) -> Chart {
+    Chart {
+        kind,
+        title: title.into(),
+        unit: unit.into(),
+        labels,
+        series: vec![Series {
+            name: String::new(),
+            values,
+        }],
+        tall: false,
+    }
+}
+
+/// Graf z vlastních dat. `None`, když není co ukázat nebo jsou samé nuly.
+fn counted(kind: Graph, title: &str, unit: &str, points: Vec<(String, f64)>) -> Option<Chart> {
+    if points.iter().all(|p| p.1 == 0.0) {
+        return None;
+    }
+    let (labels, values) = points.into_iter().map(|(l, v)| (l, Some(v))).unzip();
+    Some(plain(kind, title, unit, labels, values))
+}
+
+fn spending(tools: &Tools) -> Option<Chart> {
+    let days = tools.spending.get()?.days(DAYS, Now::local());
+    let points = days.into_iter().map(|(key, dollars)| {
+        let day = Now::parse(&format!("{key} 00:00"));
+        let label = day.map_or(key, |d| format!("{}. {}.", d.day, d.month));
+        (label, (dollars * 100.0).round() / 100.0)
+    });
+    let title = "Útrata za Claude po dnech";
+    counted(Graph::Lines, title, "$", points.collect())
+}
+
+fn today() -> i64 {
+    Now::local().stamp().div_euclid(DAY)
+}
+
+fn habits(tools: &Tools) -> Option<Chart> {
+    let month = today() - DAYS + 1..=today();
+    let points = tools.habits.all().into_iter().map(|h| {
+        let done = h.dny.iter().filter(|d| month.contains(*d)).count();
+        (h.nazev, done as f64)
+    });
+    let title = "Splněné dny návyků za 30 dnů";
+    counted(Graph::Bars, title, "dnů", points.collect())
+}
+
+fn time(tools: &Tools, text: &str) -> Option<Chart> {
+    let words = normalize(text);
+    let has = |start: &str| words.iter().any(|w| w.starts_with(start));
+    let range = if has("dnes") {
+        Range::Dnes
+    } else if has("mesic") {
+        Range::Mesic
+    } else {
+        Range::Tyden
+    };
+    let now = Now::local();
+    let totals = tools.tracking.totals(range.start(now), now).into_iter();
+    let points = totals.map(|(what, seconds)| (what, (seconds as f64 / 36.0).round() / 100.0));
+    let title = format!("Čas podle činnosti, {}", range.name().to_lowercase());
+    counted(Graph::Bars, &title, "h", points.collect())
+}
+
+fn tasks(tools: &Tools) -> Option<Chart> {
+    let done = tools.tasks.done_list();
+    let points = (today() - DAYS + 1..=today()).map(|day| {
+        let at = Now::from_stamp(day * DAY);
+        let count = done.iter().filter(|d| d.kdy.div_euclid(DAY) == day).count();
+        (format!("{}. {}.", at.day, at.month), count as f64)
+    });
+    let title = "Splněné úkoly po dnech";
+    counted(Graph::Lines, title, "", points.collect())
+}
+
+fn read_file(path: &std::path::Path) -> Result<Data, String> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let table = std::fs::read(path)
+        .map_err(anyhow::Error::from)
+        .and_then(|data| crate::document::cells(&name, &data));
+    match table {
+        Ok(table) => Ok(Data::Table(table, true)),
+        Err(e) => Err(format!("Tabulku se nepodařilo přečíst: {e:#}.")),
+    }
+}
+
+/// Uživatelovy soubory s tabulkou, od nejnovějšího.
+fn tables(tools: &Tools) -> Vec<crate::files::File> {
+    let mut files = match tools.user_files() {
+        Ok(files) => files,
+        Err(_) => return Vec::new(),
+    };
+    files.retain(|f| {
+        let end = f
+            .path
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase());
+        end.is_some_and(|end| FILES.contains(&end.as_str()))
+    });
+    files.sort_by_cached_key(|f| {
+        let changed = f.path.metadata().and_then(|m| m.modified());
+        std::cmp::Reverse(changed.unwrap_or(SystemTime::UNIX_EPOCH))
+    });
+    files
+}
+
+/// Soubor, jehož jméno je v titulku okna vepředu.
+fn open_file(tools: &Tools) -> Result<Data, String> {
+    let title = tools.front_title().unwrap_or_default().to_lowercase();
+    let files = tables(tools);
+    let lower = |part: Option<&std::ffi::OsStr>| {
+        part.map(|p| p.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    // Celé jméno s příponou je jistější než jen jeho začátek.
+    let full = files
+        .iter()
+        .find(|f| title.contains(&lower(f.path.file_name())));
+    let stem = || {
+        files.iter().find(|f| {
+            let stem = lower(f.path.file_stem());
+            let rest = title.strip_prefix(&stem);
+            rest.is_some_and(|r| r.is_empty() || r.starts_with(" - ") || r.starts_with(" – "))
+        })
+    };
+    let file = full.or_else(stem).ok_or(NO_TABLE)?;
+    read_file(&file.path)
+}
+
+fn named_file(tools: &Tools, name: &str) -> Result<Data, String> {
+    let files = tables(tools);
+    let found = crate::files::matching(&files, name);
+    let at = found.first();
+    let at = at.ok_or("Takovou tabulku jsem nenašla.")?;
+    read_file(&files[*at].path)
+}
+
+/// Tabulka z toho, co přišlo z telefonu.
+fn sent(attached: &Attached) -> Result<Data, String> {
+    let file = attached.files.iter().find(|f| {
+        let end = f.name.rsplit('.').next().unwrap_or_default().to_lowercase();
+        FILES.contains(&end.as_str())
+    });
+    let table = match file {
+        Some(file) => crate::document::cells(&file.name, &file.data).ok(),
+        None => Table::from_text(&attached.text),
+    };
+    let table = table.ok_or("V tom, co jste poslal, nevidím tabulku.")?;
+    Ok(Data::Table(table, false))
+}
+
+/// Sloupce vybere místní model, bez něj pevné pravidlo.
+async fn from_table(tools: &Tools, asked: &str, table: &Table) -> Result<Chart, String> {
+    let fallback = table.default_pick();
+    let numbers = |row: &Vec<Cell>| row.iter().any(|c| matches!(c, Cell::Number(_)));
+    if !table.rows.iter().any(numbers) {
+        return Err("V tabulce nejsou žádná čísla.".into());
+    }
+    let pick = match tools.meaning.get() {
+        Some(router) => router.chart(asked, table).await,
+        None => None,
+    };
+    let pick = pick.or(fallback).ok_or("V tabulce nejsou žádná čísla.")?;
+    table.chart(&pick).map_err(|e| e.to_string())
+}

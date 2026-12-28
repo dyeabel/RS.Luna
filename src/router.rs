@@ -24,6 +24,10 @@ use tokio::sync::watch;
 
 use crate::{
     card,
+    chart::{
+        Kind,
+        data::{Cell, ChartPick, Table},
+    },
     clock::Now,
     dictionary,
     drawing::{Change, Prompt},
@@ -57,6 +61,8 @@ const LABEL_PROMPT: &str = include_str!("../model/napis.txt");
 const CONTROL_PROMPT: &str = include_str!("../model/prvek.txt");
 const ABOUT_PROMPT: &str = include_str!("../model/souvisi.txt");
 const SAME_PROMPT: &str = include_str!("../model/totez.txt");
+const CHART_PROMPT: &str = include_str!("../model/graf.txt");
+const CHART_GRAMMAR: &str = include_str!("../model/graf.gbnf");
 const STEPS_PROMPT: &str = include_str!("../model/kroky.txt");
 const STEPS_GRAMMAR: &str = include_str!("../model/kroky.gbnf");
 const PLAN_PROMPT: &str = include_str!("../model/platno.txt");
@@ -1839,6 +1845,63 @@ impl Router {
         let answer = self.complete(port, &body, ANSWER_TIMEOUT).await;
         *self.0.last_used.lock().unwrap() = Instant::now();
         Ok(Some(answer?.0))
+    }
+
+    /// Které sloupce tabulky ukázat. `None`, když model neběží nebo vybral nesmysl.
+    pub async fn chart(&self, asked: &str, table: &Table) -> Option<ChartPick> {
+        let cells = |row: &[Cell]| {
+            let shown = row.iter().map(|c| match c {
+                Cell::Empty => String::new(),
+                Cell::Text(text) => text.chars().take(40).collect(),
+                Cell::Number(value) => value.to_string(),
+            });
+            shown.collect::<Vec<_>>().join(" | ")
+        };
+        let head: Vec<String> = (0..table.columns())
+            .map(|i| {
+                format!(
+                    "{}: {}",
+                    i + 1,
+                    table.head.get(i).map_or("", String::as_str)
+                )
+            })
+            .collect();
+        let rows: Vec<String> = table.rows.iter().take(5).map(|r| cells(r)).collect();
+        let said = format!(
+            "Sloupce: {}\nŘádky:\n{}\n\nUživatel řekl: {asked}",
+            head.join(", "),
+            rows.join("\n")
+        );
+        let answer = self.pick_with(CHART_PROMPT, &said, CHART_GRAMMAR).await;
+        let answer: Value = serde_json::from_str(&answer.ok()??).ok()?;
+        let column = |value: &Value| {
+            let number = usize::try_from(value.as_u64()?).ok()?.checked_sub(1)?;
+            (number < table.columns()).then_some(number)
+        };
+        let labels = column(&answer["popisky"])?;
+        let values = answer["hodnoty"].as_array()?.iter().map(column);
+        let values: Vec<usize> = values.collect::<Option<_>>()?;
+        if values.is_empty()
+            || values.contains(&labels)
+            || !values.iter().all(|v| table.has_numbers(*v))
+        {
+            return None;
+        }
+        let text = |key: &str, most: usize| -> String {
+            let text = answer[key].as_str().unwrap_or_default();
+            text.chars().take(most).collect()
+        };
+        Some(ChartPick {
+            kind: match answer["druh"].as_str()? {
+                "kolac" => Kind::Pie,
+                "cary" => Kind::Lines,
+                _ => Kind::Bars,
+            },
+            title: text("nadpis", 60),
+            unit: text("jednotka", 12),
+            labels,
+            values,
+        })
     }
 
     /// Další krok k přání v okně, které popisuje `page`. `None`, když model neodpověděl.

@@ -2528,7 +2528,7 @@ pub mod tests {
             *remote.query.lock().unwrap() = Some(String::new());
             shot("nabidka");
             feed.push(Kind::User, "Nakresli hrocha v řece");
-            feed.picture("hroch v řece", &Arc::new(picture), path);
+            feed.picture("hroch v řece", &Arc::new(picture), path, String::new());
             feed.answer("Hotovo, tady je obrázek.", false, false);
             *remote.wanted.lock().unwrap() = Some(Tab::Talk);
             shot("obrazek");

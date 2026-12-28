@@ -73,6 +73,10 @@ pub trait Device: Send + Sync {
     /// Text ze schránky, případně nejdřív zkopírovaný z označení v okně vepředu.
     fn copied(&self, selection: bool) -> Result<String>;
     fn copy(&self, text: &str) -> Result<()>;
+    /// Dá obrázek PNG do schránky.
+    fn copy_picture(&self, png: &[u8]) -> Result<()>;
+    /// Titulek okna vepředu. Prázdný u vlastního okna.
+    fn front_title(&self) -> Result<String>;
     /// Označený text v okně vepředu. `all`: nejdřív označit celé pole, ve kterém je kurzor.
     fn selected(&self, all: bool) -> Result<Option<Selected>>;
     /// Vloží text místo toho, co bylo označené. Výsledek zůstane i ve schránce.
@@ -178,6 +182,9 @@ mod win {
     };
     use windows::core::Interface;
     use windows_sys::Win32::System::{Diagnostics::Debug::MessageBeep, Shutdown::LockWorkStation};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    };
     use windows_sys::Win32::UI::{
         Input::KeyboardAndMouse::{
             INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VK_CONTROL,
@@ -453,6 +460,26 @@ mod win {
 
         fn copy(&self, text: &str) -> Result<()> {
             crate::clipboard::write(text)
+        }
+
+        fn copy_picture(&self, png: &[u8]) -> Result<()> {
+            crate::clipboard::write_picture(png)
+        }
+
+        fn front_title(&self) -> Result<String> {
+            let mut text = [0u16; 512];
+            let mut pid = 0;
+            // SAFETY: vyrovnávací paměť má ohlášenou velikost, zaniklé okno vrátí nulu.
+            let length = unsafe {
+                let window = GetForegroundWindow();
+                GetWindowThreadProcessId(window, &mut pid);
+                // Název vlastního okna Windows berou zprávou oknu, to by mohlo čekat.
+                if pid == std::process::id() {
+                    return Ok(String::new());
+                }
+                GetWindowTextW(window, text.as_mut_ptr(), text.len() as i32)
+            };
+            Ok(String::from_utf16_lossy(&text[..length.max(0) as usize]))
         }
 
         fn selected(&self, all: bool) -> Result<Option<Selected>> {

@@ -173,6 +173,8 @@ pub enum Event {
     Drawing(String, crate::drawing::Progress),
     /// Hotový obrázek a co na něm je. Do telefonu se pošle, u počítače už je otevřený.
     Picture {
+        /// Popis s hodnotami, prázdný: popisem je `what`.
+        about: String,
         what: String,
         png: std::sync::Arc<Vec<u8>>,
         path: Option<String>,

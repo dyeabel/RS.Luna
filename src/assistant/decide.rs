@@ -88,6 +88,7 @@ pub(super) fn is_for_model(tools: &Tools, said: &str) -> bool {
     let by_words = guard::is_refusal(text)
         || wants_plan(tools, text)
         || terminal::said(text).is_some()
+        || crate::chart::wanted(text).is_some()
         || crate::drawing::wanted(text).is_some()
         || sight::inside(text).is_some()
         || crate::mail::wanted(text).is_some()
@@ -124,6 +125,9 @@ pub(super) async fn decide(
         Some(Said::Look) => return on_picture(router, tools, text, None, events).await,
         Some(Said::Prepare) => return Err("příkaz pro terminál připraví Claude"),
         _ => {}
+    }
+    if let Some(done) = figures::on_figure(tools, text, talk, None, events).await {
+        return Ok(done);
     }
     if let Some(wish) = crate::drawing::wanted(text) {
         return draw(router, tools, wish, talk, events).await;
@@ -730,6 +734,7 @@ async fn draw(
         picture: None,
     };
     *tools.drawn.lock().unwrap() = Some(drawn.clone());
+    *tools.figure.lock().unwrap() = None;
     let settings = tools.db.store().get();
     let main = drawn.prompt.main.clone();
     let mut english = drawn.prompt.english.clone();
@@ -804,6 +809,7 @@ async fn show(
         what: what.into(),
         png: Arc::clone(picture),
         path: saved.as_ref().ok().cloned(),
+        about: String::new(),
     });
     let path = saved.map_err(|e| format!("Obrázek je hotový, ale uložit ho nejde: {e:#}."))?;
     // U počítače nikdo nesedí, obrázek je v telefonu.

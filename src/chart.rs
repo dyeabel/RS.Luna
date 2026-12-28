@@ -4,7 +4,146 @@ use ab_glyph::FontVec;
 use anyhow::{Context, Result, bail};
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
+pub mod data;
+
+use std::sync::Arc;
+
 use crate::hud::{draw_text, fit, load_font, rounded, width};
+use crate::matcher::{is_negated, normalize};
+
+/// Obrázek z dat, který jde dál upravovat.
+#[derive(Debug, Clone)]
+pub enum Figure {
+    Chart(Chart),
+}
+
+/// Poslední ukázaný obrázek z dat.
+#[derive(Debug, Clone)]
+pub struct Shown {
+    pub figure: Figure,
+    pub png: Arc<Vec<u8>>,
+    /// Věta, kterou se obrázek ohlásil.
+    pub said: String,
+    /// Čísla jsou z uživatelovy tabulky, do záznamu a ke Claudovi nesmí.
+    pub private: bool,
+}
+
+/// Odkud vzít čísla.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Source {
+    Spending,
+    Habits,
+    Time,
+    Tasks,
+    OpenFile,
+    Named(String),
+    Clipboard,
+    Said,
+    Attached,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wish {
+    pub source: Source,
+    pub kind: Option<Kind>,
+}
+
+/// Druh grafu podle jednoho slova po [`normalize`].
+fn kind_of(word: &str) -> Option<Kind> {
+    let starts = |any: &[&str]| any.iter().any(|s| word.starts_with(s));
+    if starts(&["kolac"]) {
+        Some(Kind::Pie)
+    } else if starts(&["sloupc", "sloupec", "sloupk"]) {
+        Some(Kind::Bars)
+    } else if starts(&["carov", "spojnic"]) || ["cari", "carou", "caru", "cara"].contains(&word) {
+        Some(Kind::Lines)
+    } else {
+        None
+    }
+}
+
+/// Druh grafu, který věta jmenuje.
+pub fn kind_in(words: &[String]) -> Option<Kind> {
+    words.iter().find_map(|w| kind_of(w))
+}
+
+/// Chce věta nakreslit graf, a z čeho?
+pub fn wanted(text: &str) -> Option<Wish> {
+    const GRAPH: [&str; 5] = ["graf", "grafu", "grafy", "grafem", "grafe"];
+    const COMMAND: [&str; 17] = [
+        "ukaz", "udelej", "udelat", "vitvor", "vikresli", "nakresli", "namaluj", "sestav",
+        "priprav", "zobraz", "dej", "hod", "chci", "chtel", "potrebuj", "muzes", "mohla",
+    ];
+    let words = normalize(text);
+    let has = |any: &[&str]| words.iter().any(|w| any.iter().any(|s| w.starts_with(s)));
+    let is = |any: &[&str]| words.iter().any(|w| any.contains(&w.as_str()));
+    let graph = is(&GRAPH);
+    let kind = kind_in(&words);
+    let leads = words.first().is_some_and(|w| w == "graf");
+    let asks = graph || kind.is_some() && is(&["z", "ze"]);
+    if !asks || !leads && !has(&COMMAND) || is_negated(text) || has(&["funkc"]) {
+        return None;
+    }
+    let table = words.iter().position(|w| {
+        ["tabul", "soubor", "sesit", "excel"]
+            .iter()
+            .any(|s| w.starts_with(s))
+    });
+    let source = if graph && data::said_values(text).len() > 1 {
+        Source::Said
+    } else if has(&["schrank", "schranc"]) {
+        Source::Clipboard
+    } else if let Some(at) = table {
+        match name_after(&words[at + 1..]) {
+            name if name.is_empty() => Source::OpenFile,
+            name => Source::Named(name),
+        }
+    } else if has(&["utrat", "vidaj"]) {
+        Source::Spending
+    } else if has(&["navik", "zvik"]) {
+        Source::Habits
+    } else if has(&["mereni"]) || is(&["cas", "casu"]) {
+        Source::Time
+    } else if has(&["ukol"]) {
+        Source::Tasks
+    } else if is(&["toho", "priloh", "prilohi"]) {
+        Source::Attached
+    } else if graph && (leads || text.chars().any(|c| c.is_ascii_digit())) {
+        Source::Said
+    } else {
+        return None;
+    };
+    Some(Wish { source, kind })
+}
+
+/// Co po slově „tabulka“ zbývá, je jméno souboru.
+fn name_after(words: &[String]) -> String {
+    const OTHER: [&str; 17] = [
+        "graf",
+        "grafu",
+        "v",
+        "ve",
+        "popredi",
+        "co",
+        "mam",
+        "otevrenou",
+        "otevrene",
+        "otevreneho",
+        "ted",
+        "jako",
+        "a",
+        "mi",
+        "prosim",
+        "na",
+        "visku",
+    ];
+    let rest: Vec<&str> = words
+        .iter()
+        .map(String::as_str)
+        .filter(|w| !OTHER.contains(w) && kind_of(w).is_none())
+        .collect();
+    rest.join(" ")
+}
 
 const MAX_VALUES: usize = 50;
 const MAX_SERIES: usize = 4;

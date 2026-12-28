@@ -7,6 +7,8 @@ use std::io::{Cursor, Read};
 use anyhow::{Context, Result, bail, ensure};
 use calamine::Reader;
 
+use crate::chart::data::{Cell, Table};
+
 /// Kolik stran bez textu (třeba naskenovaných) se ukáže modelu jako obrázky.
 pub const MOST_PAGES: usize = 4;
 /// Dokument Office je zabalený, rozbalený může být mnohonásobně větší.
@@ -251,6 +253,38 @@ fn table(data: &[u8]) -> Result<String> {
         bail!("tabulka je prázdná");
     }
     Ok(out)
+}
+
+/// Buňky první neprázdné tabulky, pro graf.
+pub fn cells(name: &str, data: &[u8]) -> Result<Table> {
+    let end = name.rsplit('.').next().unwrap_or_default().to_lowercase();
+    if matches!(end.as_str(), "csv" | "tsv") {
+        return Table::from_text(&plain(data)?).context("tabulka je prázdná");
+    }
+    ensure!(TABLES.contains(&end.as_str()), "to není tabulka");
+    if data.starts_with(b"PK") {
+        unpack(data)?;
+    }
+    let mut book = calamine::open_workbook_auto_from_rs(Cursor::new(data))
+        .map_err(|_| anyhow::anyhow!("tabulka je poškozená"))?;
+    for name in book.sheet_names() {
+        let Ok(sheet) = book.worksheet_range(&name) else {
+            continue;
+        };
+        if sheet.is_empty() {
+            continue;
+        }
+        let read = |value: &calamine::Data| match value {
+            calamine::Data::Empty => Cell::Empty,
+            calamine::Data::Int(number) => Cell::Number(*number as f64),
+            calamine::Data::Float(number) => Cell::Number(*number),
+            calamine::Data::String(text) => Cell::read(text),
+            other => Cell::Text(cell(other)),
+        };
+        let rows = sheet.rows().map(|row| row.iter().map(read).collect());
+        return Ok(Table::new(rows.collect()));
+    }
+    bail!("tabulka je prázdná")
 }
 
 fn cell(value: &calamine::Data) -> String {

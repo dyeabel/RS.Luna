@@ -546,7 +546,10 @@ impl App {
         let size = size * (PICTURE / size.max_elem()).min(1.0);
         let image = egui::Image::new((ready.id(), size))
             .corner_radius(14)
-            .alt_text(&entry.text);
+            .alt_text(match picture.about.is_empty() {
+                true => &entry.text,
+                false => &picture.about,
+            });
         let shown = ui.add(image.sense(egui::Sense::click()));
         if let Some(path) = &picture.path {
             let shown = shown

@@ -325,8 +325,11 @@ impl Assistant {
             Arc::clone(&self.tools),
         );
         let over_limit = self.spending.is_over(self.store.get().limit_mesicne);
+        let talk = self.last_talk();
         self.turn = Some(tokio::spawn(async move {
             let _ = events.send(Event::Long(Chore::Text, "Čtu si to".into()));
+            // Čtení přílohy soubory spotřebuje, graf z nich ale potřebuje buňky.
+            let files = attached.files.clone();
             // „Zeptej se Clauda, co je to za kytku“ je samo svolením.
             let forced = guard::for_claude(&text);
             let asked = match &forced {
@@ -346,6 +349,19 @@ impl Assistant {
                         _ => "Tohle přečíst neumím. Můžu to uložit nebo otevřít na počítači.",
                     },
                 });
+                return Ok(());
+            }
+            // Graf se kreslí tady, i když si uživatel řekl o Clauda: tabulku nedostane.
+            let whole = Attached {
+                files,
+                ..attached.clone()
+            };
+            if let Some(done) =
+                figures::on_figure(&tools, &text, &talk, Some(&whole), &events).await
+            {
+                for event in done {
+                    let _ = events.send(event);
+                }
                 return Ok(());
             }
             if forced.is_none() {

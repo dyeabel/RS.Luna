@@ -32,6 +32,8 @@ pub struct Picture {
     pub png: Arc<Vec<u8>>,
     /// Kde leží, když se ho podařilo uložit.
     pub path: Option<String>,
+    /// Popis obrázku, u grafu i s hodnotami. Prázdný: popisem je text položky.
+    pub about: String,
 }
 
 impl PartialEq for Picture {
@@ -197,13 +199,18 @@ impl Feed {
         inner.entries.iter().skip(old).cloned().collect()
     }
 
-    pub fn picture(&self, what: &str, png: &Arc<Vec<u8>>, path: Option<String>) {
+    pub fn picture(&self, what: &str, png: &Arc<Vec<u8>>, path: Option<String>, about: String) {
         self.push(Kind::Picture, what);
         let mut inner = self.lock();
         let id = inner.count;
         if let Some(last) = inner.entries.back_mut() {
             let png = Arc::clone(png);
-            last.picture = Some(Picture { id, png, path });
+            last.picture = Some(Picture {
+                id,
+                png,
+                path,
+                about,
+            });
         }
         let shown = inner.entries.iter_mut().rev();
         let old = shown.filter(|e| e.picture.is_some()).skip(PICTURES);
@@ -411,7 +418,7 @@ mod tests {
         let feed = Feed::default();
         feed.answer("Kreslím.", false, false);
         for i in 0..=PICTURES {
-            feed.picture(&format!("hroch {i}"), &Arc::default(), None);
+            feed.picture(&format!("hroch {i}"), &Arc::default(), None, String::new());
         }
         feed.answer("Hotovo.", false, true);
         let entries = feed.entries();

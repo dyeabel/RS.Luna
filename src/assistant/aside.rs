@@ -579,6 +579,7 @@ impl Assistant {
         let Some(sure) = asks_about_work(text) else {
             return false;
         };
+        let drawing = works.iter().any(|w| w.is_drawing());
         let said = match works[..] {
             [] if !sure => return false,
             [] => say!(
@@ -602,6 +603,8 @@ impl Assistant {
             }
         };
         self.asked = text.into();
+        // I odpověď, jak daleko kreslení je, mluví o obrázku.
+        self.pictured = drawing;
         self.finish(&said);
         true
     }

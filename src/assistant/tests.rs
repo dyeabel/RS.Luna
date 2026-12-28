@@ -8182,3 +8182,36 @@ async fn sent_after_a_sentence_during_the_check(name: &str, between: &str, heard
 async fn picture_survives_a_sentence_during_its_check() {
     sent_after_a_sentence_during_the_check("obrazek-mezi", "kolik je hodin", "Je ").await;
 }
+
+/// I odpověď, jak daleko kreslení je, mluví o obrázku.
+#[cfg(windows)]
+#[tokio::test]
+async fn progress_of_a_drawing_speaks_of_the_picture() {
+    let name = "obrazek-postup";
+    const HIPPO: &str = "úprava\nčesky: hroch\nanglicky: A hippo";
+    let port = slow_model(HIPPO, Duration::ZERO, HIPPO);
+    let mut router = None;
+    let keep = |a: &mut Assistant| router = Some(a.router.clone());
+    let s = start_prepared(name, Some(port), keep);
+    let router = router.unwrap();
+    let (program, folder) = fake_painter(name);
+    let painter = |s: &mut crate::settings::Settings| {
+        s.obrazky_program = program;
+        s.obrazky_slozka = folder.clone();
+        s.obrazky_upravy = folder;
+    };
+    s.tools.db.store().change(painter).unwrap();
+    s.say("nakresli hrocha");
+    while router.phase() == crate::router::Phase::Ready {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let card = router.lend_card().await.unwrap();
+    s.wait_for_shown("kontroluji").await;
+    s.say("jak je na tom ten obrázek?");
+    voiced(&s, "Kreslím obrázek: hroch. Kontroluji").await;
+    // Kreslení ještě běží, „ho“ je obrázek z odpovědi o postupu.
+    s.say("pošli mi ho do telefonu");
+    voiced(&s, "Telefon s aplikací").await;
+    drop(card);
+    s.end().await;
+}

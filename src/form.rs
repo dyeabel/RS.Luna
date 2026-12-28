@@ -329,6 +329,11 @@ fn filler(word: &str) -> bool {
     ["a", "luno", "prosim", ""].contains(&plain(word).as_str())
 }
 
+/// Spojka, která před dalším názvem pole dělí údaje.
+fn joins(word: &str) -> bool {
+    ["a", "and"].contains(&plain(word).as_str())
+}
+
 /// Úsek bez slov, která k údaji nepatří.
 fn trimmed<'a, 'b>(mut words: &'b [&'a str]) -> &'b [&'a str] {
     while words.first().is_some_and(|w| filler(w)) {
@@ -464,17 +469,20 @@ impl Form {
     }
 
     /// Začíná věta názvem pole a za ním rovnou údajem? „Co koupit“ ano, „co je to“ ne
-    /// a po „co“ a „kdy“ ani „co víš o Praze“.
+    /// a po „co“ a „kdy“ ani „co víš o Praze“. Anglicky stejně.
     pub fn leads_with_field(&self, text: &str) -> bool {
         let words: Vec<&str> = text.split_whitespace().collect();
         let from = words.iter().position(|w| !filler(w)).unwrap_or(words.len());
         let words = &words[from..];
         self.named(words).is_some_and(|(_, length)| {
             let next = words.get(length).map(|w| plain(w));
-            let asks = ["co", "kdy"].map(plain).contains(&plain(words[0]));
+            let first = plain(words[0]);
+            let asks = ["co", "kdy"].map(plain).contains(&first);
+            let asks_in_english = ["what", "when"].map(plain).contains(&first);
             next.is_some_and(|w| {
-                !["je", "jsou", "bude", "to"].contains(&w.as_str())
+                !["je", "jsou", "bude", "to", "is", "are"].contains(&w.as_str())
                     && !(asks && ["víš", "si", "mám", "dělá"].map(plain).contains(&w))
+                    && !(asks_in_english && ["do", "does", "did"].contains(&w.as_str()))
             })
         })
     }
@@ -510,7 +518,7 @@ impl Form {
         };
         let mut rest = Vec::new();
         for i in at + 1..words.len() {
-            let and = plain(words[i]) == "a" && self.named(&words[i + 1..]).is_some();
+            let and = joins(words[i]) && self.named(&words[i + 1..]).is_some();
             if and || self.named(&words[i..]).is_some() {
                 break;
             }
@@ -524,12 +532,13 @@ impl Form {
                 .is_ok_and(|(_, left)| left.iter().all(|w| filler(w)))
     }
 
-    /// Úseky věty. Dělí je čárka, před dalším názvem pole konec věty a „a“, a konec věty před časem.
+    /// Úseky věty. Dělí je čárka, před dalším názvem pole konec věty a „a“ nebo „and“, a konec
+    /// věty před časem.
     fn parts<'a>(&self, text: &'a str, now: Now) -> Vec<Vec<&'a str>> {
         let words: Vec<&str> = text.split_whitespace().collect();
         let mut parts = vec![Vec::new()];
         for (i, word) in words.iter().enumerate() {
-            if plain(word) == "a" && self.named(&words[i + 1..]).is_some() {
+            if joins(word) && self.named(&words[i + 1..]).is_some() {
                 parts.push(Vec::new());
                 continue;
             }
@@ -552,7 +561,7 @@ impl Form {
         let mut said = &words[length..];
         while said
             .first()
-            .is_some_and(|w| ["je", "bude", "jsou", ""].contains(&plain(w).as_str()))
+            .is_some_and(|w| ["je", "bude", "jsou", "is", "are", ""].contains(&plain(w).as_str()))
         {
             said = &said[1..];
         }
@@ -794,6 +803,56 @@ mod tests {
         let heard = f.hear("název porada 24. 12. v deset", now());
         assert_eq!(heard, filled(&["Název"]));
         assert_eq!(f.shown("název"), "Porada 24. 12. v deset");
+    }
+
+    /// Anglické názvy polí: „is“ a „are“ do údaje nepatří a „and“ před dalším názvem dělí.
+    #[test]
+    fn english_names_skip_linking_words_and_split_on_and() {
+        let form = || {
+            Form::new(
+                "New event",
+                vec![
+                    field("Title", Kind::Text),
+                    field("When", Kind::When),
+                    field("Place", Kind::Text),
+                ],
+            )
+            .unwrap()
+        };
+        let mut f = form();
+        let heard = f.hear("title is buy milk and when is tomorrow at ten", now());
+        assert_eq!(heard, filled(&["Title", "When"]));
+        assert_eq!(f.shown("title"), "Buy milk");
+        assert_eq!(f.shown("when"), "24. 12. 2026 v 10:00");
+        assert_eq!(f.hear("Place are the stairs.", now()), filled(&["Place"]));
+        assert_eq!(f.shown("place"), "The stairs");
+        // Čas za tečkou, za kterým přes „and“ pokračuje další pole.
+        let mut f = form();
+        let heard = f.hear("title standup. Tomorrow at ten and place office", now());
+        assert_eq!(heard, filled(&["Title", "When", "Place"]));
+        assert_eq!(f.shown("title"), "Standup");
+    }
+
+    /// Anglická otázka, která začíná názvem pole, do něj nepatří, stejně jako česká.
+    #[test]
+    fn english_question_does_not_lead_with_a_field() {
+        let fields = vec![field("What", Kind::Text), field("When", Kind::When)];
+        let f = Form::new("New reminder", fields).unwrap();
+        for said in [
+            "what is the weather",
+            "what are you doing",
+            "what do you know about Prague",
+            "what does it cost",
+            "when did the war end",
+        ] {
+            assert!(!f.leads_with_field(said), "{said}");
+        }
+        for said in ["what call the bank", "when tomorrow at ten"] {
+            assert!(f.leads_with_field(said), "{said}");
+        }
+        // „Do“ je v české větě předložka, ne anglické tázací sloveso.
+        let czech = Form::new("x", vec![field("Co", Kind::Text)]).unwrap();
+        assert!(czech.leads_with_field("co do kufru"));
     }
 
     #[test]

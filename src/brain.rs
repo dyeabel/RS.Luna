@@ -715,6 +715,8 @@ impl Brain {
         if let Some((question, firm)) = question {
             let question = server.hide(&question);
             let (answer, reply) = oneshot::channel();
+            // Lhůta běží od poslání otázky a tuhle Luna teprve říká, asi 12 znaků za vteřinu.
+            let spoken = Duration::from_secs(question.chars().count() as u64 / 12);
             let _ = events.send(Event::Confirm {
                 shown: question.clone(),
                 note: note.clone(),
@@ -725,7 +727,7 @@ impl Brain {
                 answer,
             });
             if !matches!(
-                tokio::time::timeout(CONFIRM_TIMEOUT, reply).await,
+                tokio::time::timeout(CONFIRM_TIMEOUT + spoken, reply).await,
                 Ok(Ok(true))
             ) {
                 return call.error_result("Uživatel akci nepovolil.");
@@ -1196,6 +1198,43 @@ mod tests {
         let sent = api.requests().last().unwrap().json()["messages"].to_string();
         assert!(sent.contains("Takový nástroj nemám."), "{sent}");
         let _ = std::fs::remove_file(&trace);
+    }
+
+    /// Otázku s údaji Luna říká desítky vteřin, čas na odpověď nesmí doběhnout dřív.
+    #[tokio::test(start_paused = true)]
+    async fn long_foreign_question_waits_for_the_speech() {
+        let (api, mut brain, _) = setup("cizi-cekani");
+        let trace = foreign(&brain, "cekani");
+        uses(
+            &api,
+            "cizi_zkouska_ozvena",
+            json!({"text": "a ".repeat(200)}),
+        );
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let listener = tokio::spawn(async move {
+            let mut waited = None;
+            while let Some(event) = rx.recv().await {
+                if let Event::Confirm {
+                    question,
+                    mut answer,
+                    ..
+                } = event
+                {
+                    assert!(question.chars().count() > 280, "{question}");
+                    let from = tokio::time::Instant::now();
+                    answer.closed().await;
+                    waited = Some(from.elapsed());
+                }
+            }
+            waited.unwrap()
+        });
+        brain.ask("zkus ozvěnu", &tx).await.unwrap();
+        drop(tx);
+        // Přes 280 znaků je aspoň 23 vteřin řeči a pak celých 30 na odpověď.
+        let waited = listener.await.unwrap();
+        assert!(waited >= Duration::from_secs(53), "{waited:?}");
+        assert!(waited < Duration::from_secs(120), "{waited:?}");
+        assert!(!trace.exists());
     }
 
     #[tokio::test]

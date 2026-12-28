@@ -117,6 +117,48 @@ impl Attached {
     }
 
     pub fn wish(&self, text: &str) -> Wish {
+        match self.czech_wish(text) {
+            Wish::Ask => self.english_wish(text),
+            wish => wish,
+        }
+    }
+
+    /// Anglické prosby jen celé od slovesa, „what does the note say“ nic neukládá. Jen tady,
+    /// ať se „save it“ jinde nepřevádí.
+    fn english_wish(&self, text: &str) -> Wish {
+        let words = crate::english::plain(&text.split_whitespace().collect::<Vec<_>>());
+        let polite = [
+            "please", "can", "could", "you", "luna", "luno", "and", "now",
+        ];
+        let mut words = words
+            .iter()
+            .map(String::as_str)
+            .skip_while(|w| polite.contains(w));
+        let Some(verb) = words.next() else {
+            return Wish::Ask;
+        };
+        let rest: Vec<&str> = words.collect();
+        let has = |any: &[&str]| rest.iter().any(|w| any.contains(w));
+        if has(&["not", "don't", "dont", "never"]) || rest.len() > 9 {
+            return Wish::Ask;
+        }
+        let note = has(&["note", "notes"]);
+        let clipboard = has(&["clipboard"]);
+        let aside = note || clipboard;
+        let file = !self.photos.is_empty() || !self.files.is_empty();
+        match (verb, self.link()) {
+            ("open", _) if file && !aside => Wish::Show,
+            ("save" | "store" | "download" | "keep", _) if file && !aside => Wish::Save,
+            _ if file => Wish::Ask,
+            ("open" | "show" | "play", Some(link)) if !aside => Wish::Open(link.into()),
+            ("copy", _) => Wish::Copy,
+            ("put", _) if clipboard => Wish::Copy,
+            ("save" | "add" | "put" | "write", _) if note => Wish::Note,
+            _ => Wish::Ask,
+        }
+    }
+
+    fn czech_wish(&self, text: &str) -> Wish {
         let words = normalize(text);
         let has = |starts: &[&str]| {
             let known = |w: &String| starts.iter().any(|s| w.starts_with(s));
@@ -277,20 +319,20 @@ pub fn kind(photo: &[u8]) -> &'static str {
 /// Mluví věta o souboru nebo textu, který uživatel poslal před chvílí?
 pub fn is_about_file(text: &str) -> bool {
     let words = normalize(text);
-    let inside = ["v", "ve", "z", "ze", "podle"];
+    let inside = ["v", "ve", "z", "ze", "podle", "in", "from"];
     let named = [
-        "soubor", "dokument", "pdf", "tabul", "text", "clank", "clanc", "smlouv", "priloh",
+        "soubor", "dokument", "pdf", "tabul", "text", "clank", "clanc", "smlouv", "priloh", "file",
+        "document", "table", "article", "contract", "attach",
     ];
+    let is_named = |w: &String| named.iter().any(|n| w.starts_with(n));
     words.iter().enumerate().any(|(at, word)| {
-        inside.contains(&word.as_str())
-            && words[at + 1..]
-                .iter()
-                .take(2)
-                .any(|w| named.iter().any(|n| w.starts_with(n)))
+        inside.contains(&word.as_str()) && words[at + 1..].iter().take(2).any(is_named)
+            // „What does the file say“
+            || is_named(word) && words.get(at + 1).is_some_and(|w| w == "sai" || w == "sais")
     })
 }
 
-const REWRITE: [&str; 8] = [
+const REWRITE: [&str; 15] = [
     "preloz",
     "prelozi",
     "oprav",
@@ -662,6 +704,17 @@ mod tests {
             (&pdf, "otevři to na počítači", Wish::Show),
             (&pdf, "ulož mi to do počítače", Wish::Save),
             (&song, song.question(), Wish::Save),
+            (&photo, "save it", Wish::Save),
+            (&photo, "Save it to the computer.", Wish::Save),
+            (&pdf, "open it on the computer", Wish::Show),
+            (&link, "Can you open it?", open()),
+            (&note, "copy that", Wish::Copy),
+            (&note, "put it in the computer's clipboard", Wish::Copy),
+            (&note, "Save it to notes.", Wish::Note),
+            (&note, "don't copy that", Wish::Ask),
+            (&note, "what does the note say?", Wish::Ask),
+            (&photo, "what is in the photo?", Wish::Ask),
+            (&photo, "save it to notes", Wish::Ask),
         ] {
             assert_eq!(attached.wish(said), wish, "{said}");
         }
@@ -673,10 +726,17 @@ mod tests {
             "a co je v tom souboru o ceně?",
             "Kolik je podle smlouvy pokuta",
             "najdi v tabulce Brno",
+            "what does the file say about the price?",
+            "find Brno in the table",
         ] {
             assert!(is_about_file(text), "{text}");
         }
-        for text in ["najdi soubor smlouva", "kolik je hodin", "otevři dokumenty"] {
+        for text in [
+            "najdi soubor smlouva",
+            "kolik je hodin",
+            "otevři dokumenty",
+            "open my documents",
+        ] {
             assert!(!is_about_file(text), "{text}");
         }
     }

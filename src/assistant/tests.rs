@@ -7103,6 +7103,13 @@ async fn phone_is_asked_in_sentences() {
     let tasks = s.tools.tasks.all();
     assert_eq!(tasks.len(), 1);
     assert!(tasks[0].termin.is_some(), "{tasks:?}");
+    // Infinitiv na začátku odpovědi není povel, i když jako povel začíná.
+    s.phone(&line, Order::Text("přidej nový úkol".into()));
+    assert_eq!(told_text(&mut events).await, "Jaký úkol mám přidat?");
+    s.phone(&line, Order::Text("zavolat mámě".into()));
+    told_text(&mut events).await;
+    let tasks = s.tools.tasks.all();
+    assert!(tasks.iter().any(|t| t.text == "zavolat mámě"), "{tasks:?}");
     assert_eq!(s.windows.load(Ordering::Relaxed), 0);
     assert!(s.feed.form().is_none());
     s.end().await;

@@ -106,9 +106,12 @@ impl Assistant {
             .filter(|(sentence, at)| {
                 let alarm = crate::reminders::is_alarm(sentence);
                 let known = when::find(text, Now::local(), alarm).0;
-                // Na „Jaký úkol mám přidat?“ se odpovídá i bez času.
+                // Na „Jaký úkol mám přidat?“ se odpovídá i bez času. „Zavolat mámě“ začíná
+                // infinitivem a povel to není; rozkaz „vrať“ končí na „ť“.
+                let first = text.split_whitespace().next().unwrap_or_default();
+                let infinitive = first.trim_end_matches(',').ends_with(['t', 'T']);
                 let task = sentence == local::ADD_TASK
-                    && !guard::is_command(text)
+                    && (infinitive || !guard::is_command(text))
                     && !is_negated(text)
                     && local::find(text, &self.tools).is_none();
                 at.elapsed() < REPLY_WINDOW && (task || known != when::Found::Nothing)

@@ -6116,3 +6116,27 @@ async fn wait_pauses_the_running_plan() {
     assert!(a.errand.as_ref().unwrap().is_running());
     assert_eq!(kept.try_recv(), Err(oneshot::error::TryRecvError::Empty));
 }
+
+#[tokio::test]
+async fn game_question_is_not_taken_for_the_offer() {
+    for (i, (answer, pressed)) in [("ano", &["LShift+Delete"][..]), ("ne", &[])]
+        .into_iter()
+        .enumerate()
+    {
+        let s = start(&format!("ukol-hra-{i}"));
+        plans(&s, &[MUTE, LOUDER]);
+        s.say("udělej úklid");
+        in_phase(&s, PlanPhase::Offered).await;
+        s.front.lock().unwrap().pop();
+        s.say("katapultuj se");
+        s.wait_for(State::Confirm).await;
+        s.say(answer);
+        s.wait_for(State::Done).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let phase = s.feed.plan().map(|p| p.phase);
+        assert_eq!(phase, Some(PlanPhase::Offered), "{answer}");
+        assert_eq!(*s.pressed.lock().unwrap(), pressed, "{answer}");
+        assert!(done(&s).is_empty(), "{answer}");
+        s.end().await;
+    }
+}

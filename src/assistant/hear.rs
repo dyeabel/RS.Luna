@@ -75,7 +75,8 @@ impl Assistant {
         let text = fixed.as_deref().unwrap_or(text);
         self.look_back_at = Some(Instant::now() + QUIET);
         self.look_back_by.get_or_insert(Instant::now() + REGULARLY);
-        self.game_question = None;
+        // „Ano“ po „…, opravdu?“ patří hře, ne nabídnutému úkolu.
+        let game = self.game_question.take().is_some();
         let expected = self.expects_until.take();
         // Cokoli řečeného během odpočtu vypnutí zastaví.
         if self.tools.cancel_power() {
@@ -174,7 +175,7 @@ impl Assistant {
             });
         }
         self.start_anew(spoken, started).await;
-        if self.errand_hears(text, reply.is_some()).await {
+        if self.errand_hears(text, reply.is_some(), game).await {
             return;
         }
 

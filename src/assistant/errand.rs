@@ -420,8 +420,9 @@ impl Assistant {
     }
 
     /// Slova o úkolu a odpověď na jeho otázku. Jiná věta běžící úkol pozastaví a jde dál
-    /// obvyklou cestou. `dialog`: věta patří otázce zavírané aplikace.
-    pub(super) async fn errand_hears(&mut self, text: &str, dialog: bool) -> bool {
+    /// obvyklou cestou. `dialog`: věta patří otázce zavírané aplikace. `game`: čekala otázka
+    /// hry.
+    pub(super) async fn errand_hears(&mut self, text: &str, dialog: bool, game: bool) -> bool {
         let Some(errand) = &mut self.errand else {
             return false;
         };
@@ -433,7 +434,7 @@ impl Assistant {
         }
         if !started {
             // Souhlas a úprava platí jen tam, kde nabídka zazněla.
-            if dialog || errand.phone != self.phone {
+            if dialog || game || errand.phone != self.phone {
                 return false;
             }
             if is_consent(text) {

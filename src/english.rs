@@ -313,10 +313,32 @@ const NAMED: &[&str] = &[
 
 /// „later“, „before“, „in a minute“, „in a while“: odklad, který český čas nezná.
 fn is_put_off(words: &[String]) -> bool {
-    words.iter().any(|w| w == "later" || w == "before")
-        || words
-            .windows(3)
-            .any(|w| w[0] == "in" && w[1] == "a" && (w[2] == "minute" || w[2] == "while"))
+    words.iter().any(|w| w == "later" || w == "before") || in_a_moment(words)
+}
+
+fn in_a_moment(words: &[String]) -> bool {
+    words
+        .windows(3)
+        .any(|w| w[0] == "in" && w[1] == "a" && (w[2] == "minute" || w[2] == "while"))
+}
+
+/// Anglický odklad za českým povelem. „later“ se čte jen na konci a za hraním a hledáním
+/// se nečte ani „before“, uprostřed věty bývají z názvu.
+fn is_put_off_after_czech(text: &str, words: &[String]) -> bool {
+    const POLITE: &[&str] = &["please", "prosím", "prosim", "luna", "luno"];
+    let last = words.iter().rfind(|w| !POLITE.contains(&w.as_str()));
+    let titled = || {
+        crate::matcher::normalize(text).iter().any(|w| {
+            [
+                "pust", "poust", "prehraj", "zahraj", "hraj", "najd", "hled", "vihled",
+            ]
+            .iter()
+            .any(|verb| w.starts_with(verb))
+        })
+    };
+    last.is_some_and(|w| w == "later")
+        || in_a_moment(words)
+        || words.iter().any(|w| w == "before") && !titled()
 }
 
 /// „in five minutes“: doba od teď, odklad i u jmenované položky.
@@ -331,8 +353,7 @@ fn in_a_span(words: &[String]) -> bool {
 pub fn is_risky(text: &str) -> bool {
     let words = words(text);
     // „Zavři Spotify at ten“: povel je český, odklad anglický.
-    let later_at_end = words.last().is_some_and(|w| w == "later");
-    if crate::guard::acts_now(text) && (waits(text) || later_at_end) {
+    if crate::guard::acts_now(text) && (waits(text) || is_put_off_after_czech(text, &words)) {
         return true;
     }
     let all = &words[..];
@@ -1068,6 +1089,10 @@ mod tests {
             "vypni počítač in five minutes",
             "zavři Spotify at ten",
             "zamkni počítač later",
+            "zamkni počítač later please",
+            "zamkni počítač later, Luno",
+            "vypni počítač in a while",
+            "zavři Spotify before the meeting",
             "cancel the alarm in five minutes",
             "delete the reminder later",
         ] {
@@ -1083,6 +1108,14 @@ mod tests {
             "don't remember",
         ] {
             assert_eq!(is_risky(text), text == "don't remember", "{text}");
+        }
+        // Za českým hraním a hledáním je „before“ z názvu.
+        for text in [
+            "pusť Before You Go",
+            "najdi písničku Before Sunrise",
+            "zavři Spotify please",
+        ] {
+            assert!(!is_risky(text), "{text}");
         }
     }
 

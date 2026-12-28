@@ -238,6 +238,8 @@ impl Assistant {
             || self.is_choosing()
             || self.is_dictating()
             || self.hud.state() == State::Listening
+            // Věta rutiny by úkolu posloužila jako odpověď uživatele.
+            || self.errand.as_ref().is_some_and(errand::Errand::is_asking)
             // Každá věta vypínání ruší, rutina to udělat nesmí.
             || self.tools.is_powering_off()
             || self.speaker.as_ref().is_some_and(Speaker::is_busy);

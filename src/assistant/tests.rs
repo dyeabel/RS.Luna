@@ -6140,3 +6140,22 @@ async fn game_question_is_not_taken_for_the_offer() {
         s.end().await;
     }
 }
+
+#[tokio::test]
+async fn routine_waits_while_the_plan_asks() {
+    let s = start("ukol-rutina");
+    start_asking(&s).await;
+    let sent = s.api.requests().len();
+    let plan = routines::Plan {
+        at: Now::local().stamp() - 5,
+        repeat: crate::when::Repeat::Denne,
+        sentence: "řekni vtip".into(),
+    };
+    s.tools.routines.add(plan, Now::local()).unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // Věta rutiny není uživatelova odpověď.
+    assert_eq!(s.api.requests().len(), sent);
+    assert_eq!(s.feed.plan().unwrap().phase, PlanPhase::Running);
+    let _ = s.input.send(Input::Quit);
+    s.running.await.unwrap().unwrap();
+}

@@ -8608,7 +8608,6 @@ fn every_pair_answers_in_english() {
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
 }
 
-
 /// Co po Claudovi říká program, čte hlas řeči rozhovoru.
 #[tokio::test]
 async fn a_program_sentence_after_claude_keeps_the_language() {
@@ -8653,7 +8652,6 @@ async fn an_errand_keeps_the_language_of_its_request() {
     s.end().await;
 }
 
-
 /// „No“ na otázku hry je odpověď, ne nová česká žádost.
 #[tokio::test]
 async fn typed_no_keeps_the_language_of_a_game_question() {
@@ -8683,6 +8681,7 @@ async fn a_decision_made_ahead_speaks_the_language_of_the_sentence() {
     assert_eq!(voiced(&s, "Dnes je").await.1, Some(Lang::Cs));
     s.end().await;
 }
+
 /// Příloha beze slov řeč rozhovoru nemění.
 #[tokio::test]
 async fn a_wordless_share_keeps_the_language() {

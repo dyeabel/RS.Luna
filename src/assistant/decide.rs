@@ -1593,7 +1593,11 @@ fn on_screen(place: &str) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::{habits, projects, tools::Volume, tools::tests::fake_tools, tracking};
-    use std::{collections::HashSet, path::Path};
+    use std::{
+        collections::HashSet,
+        path::Path,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
 
     #[tokio::test]
     async fn each_monitor_is_described_alone() {
@@ -1912,7 +1916,11 @@ pub(crate) mod tests {
                 continue;
             }
             // Jméno podle věty: zkoušky běží souběžně a adresář souborů nesmí být společný.
+            // I počítadlo: tutéž větu zkouší víc testů najednou.
+            static CALL: AtomicUsize = AtomicUsize::new(0);
+            let call = CALL.fetch_add(1, Ordering::Relaxed);
             let name = english.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+            let name = format!("{name}-{call}");
             let (tools, fake) = crate::tools::tests::probe_with_fake(&format!("odpovedi-{name}"));
             crate::tools::tests::add_coming_dentist(&tools);
             let files = [

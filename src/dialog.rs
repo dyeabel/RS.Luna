@@ -456,12 +456,14 @@ fn file_name_from(text: &str) -> Option<String> {
         })
         .count();
     // Anglický úvod se bere jen celý, „Save“ může být i jméno.
-    let rest = normalize(&words[skipped..].join(" "));
-    let lead = ["save it as", "save as", "call it", "name it", "save it"]
-        .iter()
-        .map(|phrase| phrase.split(' ').collect::<Vec<_>>())
-        .find(|phrase| rest.len() >= phrase.len() && phrase.iter().zip(&rest).all(|(a, b)| a == b))
-        .map_or(0, |phrase| phrase.len());
+    // Počítá se v napsaných slovech: „call.it“ je jedno slovo, ale dvě po `normalize`.
+    let lead = (1..=(words.len() - skipped).min(4))
+        .rev()
+        .find(|&n| {
+            let said = normalize(&words[skipped..skipped + n].join(" ")).join(" ");
+            ["save it as", "save as", "call it", "name it", "save it"].contains(&said.as_str())
+        })
+        .unwrap_or(0);
     let name: String = words[skipped + lead..]
         .join(" ")
         .chars()
@@ -668,6 +670,9 @@ mod tests {
             ("Please call it Shopping list.", Some("Shopping list")),
             ("Name it Shopping list.", Some("Shopping list")),
             ("Save it.", None),
+            ("call.it", None),
+            ("name-it", None),
+            ("call.it shopping list", Some("shopping list")),
         ] {
             let wanted = said.map(|s| Reply::Name(s.into()));
             assert_eq!(name.reply(text, true), wanted, "{text}");

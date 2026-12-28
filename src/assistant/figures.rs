@@ -54,6 +54,11 @@ fn names_graph(words: &[String]) -> bool {
     words.iter().any(|w| w.starts_with("graf") && w.len() < 7)
 }
 
+/// „Do grafu“, „do toho grafu“: hodnota patří do grafu, který už je.
+fn into_graph(words: &[String]) -> bool {
+    chart::led_by(words, &["graf"], &["do"])
+}
+
 /// Věta, která může být úprava nebo kopie něčeho ukázaného.
 fn is_order(text: &str, words: &[String]) -> bool {
     !text.trim_end().ends_with('?')
@@ -197,8 +202,15 @@ pub(super) async fn on_figure(
     attached: Option<&Attached>,
     events: &mpsc::UnboundedSender<Event>,
 ) -> Option<Vec<Event>> {
-    // „Udělej z toho koláč“ bez přílohy je úprava.
-    let wish = chart::wanted(text).filter(|w| w.source != Source::Attached || attached.is_some());
+    // „Udělej z toho koláč“ bez přílohy je úprava, stejně jako jedna hodnota „do grafu“.
+    let wish = chart::wanted(text)
+        .filter(|w| w.source != Source::Attached || attached.is_some())
+        .filter(|w| {
+            w.source != Source::Said
+                || said_values(text).len() != 1
+                || !into_graph(&normalize(text))
+                || !changes_chart(tools, text, talk)
+        });
     let Some(wish) = wish else {
         if misses_chart(tools, text) {
             return Some(say(NO_CHART));
@@ -262,7 +274,7 @@ fn change(
         chart.tall = has(&["visku"]);
         changed = true;
     }
-    if has(&["pridej", "dopln"]) {
+    if has(&["pridej", "dopln"]) || into_graph(&words) {
         for (label, value) in said_values(text) {
             add(&mut chart, label, value);
             changed = true;

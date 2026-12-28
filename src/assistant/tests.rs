@@ -6626,3 +6626,17 @@ async fn planned_work_is_not_taken_by_a_chart() {
     assert!(pictures(&s).is_empty());
     s.end().await;
 }
+
+#[tokio::test]
+async fn one_value_is_added_to_the_chart() {
+    let s = start("graf-pridat");
+    draws(&s, "graf: leden 5, únor 7", 1).await;
+    draws(&s, "přidej k tomu březen 300", 2).await;
+    draws(&s, "přidej do toho grafu duben 2", 3).await;
+    draws(&s, "dej do grafu květen 1", 4).await;
+    assert_eq!(
+        shown_chart(&s).unwrap().labels,
+        ["leden", "únor", "březen", "duben", "květen"]
+    );
+    s.end().await;
+}

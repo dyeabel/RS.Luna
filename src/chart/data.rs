@@ -81,9 +81,9 @@ fn number(text: &str) -> Option<f64> {
 
 /// Řečené dvojice název a číslo: „leden 5, únor 7“.
 pub fn said_values(text: &str) -> Vec<(String, f64)> {
-    const LEAD: [&str; 16] = [
+    const LEAD: [&str; 21] = [
         "ukaz", "ukazat", "udelej", "vitvor", "vikresli", "nakresli", "pridej", "dopln", "jeste",
-        "tam", "mi", "graf", "z", "ze", "dej", "do",
+        "tam", "mi", "graf", "z", "ze", "dej", "do", "k", "tomu", "to", "toho", "prosim",
     ];
     let (body, marked) = match text.split_once(':') {
         Some((_, body)) => (body, true),

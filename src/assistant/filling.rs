@@ -59,10 +59,13 @@ fn action_of(about: About, form: &Form) -> Option<Action> {
     Some(match about {
         About::Event => {
             let (start, timed) = when("kdy")?;
+            // Bez hodiny je to celý den a délka se, stejně jako u věty, nebere.
             let length = match value("delka") {
-                Some(Value::Number(minutes)) if *minutes >= 1.0 => (*minutes as i64) * 60,
-                _ if timed => 3600,
-                _ => DAY,
+                _ if !timed => DAY,
+                Some(Value::Number(minutes)) if *minutes >= 1.0 => {
+                    (*minutes as i64).saturating_mul(60)
+                }
+                _ => 3600,
             };
             Action::Calendar(agenda::Ask::Add(crate::ics::Event {
                 nazev: text("nazev")?,

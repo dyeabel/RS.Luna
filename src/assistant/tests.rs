@@ -7156,6 +7156,22 @@ async fn form_is_filled_by_voice_and_mouse() {
 }
 
 #[tokio::test]
+async fn day_without_hour_lasts_the_whole_day() {
+    let s = start("formular-cely-den");
+    s.say("přidej událost do kalendáře");
+    let id = form_titled(&s, "Nová událost").await.id;
+    form_set(&s, id, "nazev", "dovolená");
+    form_set(&s, id, "kdy", "zítra");
+    form_set(&s, id, "delka", "60");
+    submit(&s, id);
+    events_count(&s, 1).await;
+    let event = &s.tools.agenda.all()[0];
+    assert!(event.cely_den);
+    assert_eq!(event.konec - event.zacatek, crate::clock::DAY);
+    s.end().await;
+}
+
+#[tokio::test]
 async fn only_one_form_and_ten_minutes() {
     let s = start("formular-jeden");
     s.say("přidej událost do kalendáře");

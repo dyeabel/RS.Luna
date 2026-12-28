@@ -385,7 +385,11 @@ fn timer(words: &[String], now: Now) -> Option<ClockWish> {
 /// Co má věta otevřít v telefonu. `here`: uživatel chce odkazy a hudbu v telefonu, i když
 /// místo neřekne.
 pub fn wanted(text: &str, here: bool) -> Option<Open> {
-    crate::mixed::either(text, |said| find(said, here))
+    find(text, here).or_else(|| {
+        let open = find(&crate::mixed::to_czech(text)?, here)?;
+        // „Play Before You Go“: slova v názvu skladby nejsou odklad ani podmínka.
+        (matches!(open, Open::Play { .. }) || !crate::english::is_risky(text)).then_some(open)
+    })
 }
 
 fn find(text: &str, here: bool) -> Option<Open> {
@@ -969,6 +973,32 @@ mod tests {
             Open::Key(MediaKey::PlayPause).message()["text"],
             "play_pause"
         );
+    }
+
+    #[test]
+    fn words_of_a_title_do_not_put_music_off() {
+        for title in [
+            "Before You Go",
+            "See You Later",
+            "Until I Found You",
+            "Tomorrow Never Dies",
+        ] {
+            let play = Open::Play {
+                what: title.into(),
+                app: None,
+            };
+            assert_eq!(
+                wanted(&format!("play {title}"), true),
+                Some(play),
+                "{title}"
+            );
+        }
+        for text in [
+            "open seznam.cz on my phone at ten",
+            "don't play Before You Go on my phone",
+        ] {
+            assert_eq!(wanted(text, true), None, "{text}");
+        }
     }
 
     #[test]

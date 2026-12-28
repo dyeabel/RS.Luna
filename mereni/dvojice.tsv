@@ -150,6 +150,12 @@ přejmenuj fakturu na faktura březen	rename the invoice to invoice March	invoic
 přesuň fakturu do dokumentů	move the invoice to documents	invoice=fakturu
 přesuň soubor faktura do složky účty	move the file faktura to the účty folder	
 smaž soubor faktura	delete the file faktura	
+přejmenuj soubor faktura na faktura březen	rename the file faktura to faktura březen	
+přesuň soubor faktura do dokumentů	move the file faktura to documents	
+dej soubor faktura do koše	put the file faktura in the bin	
+přejmenuj úkol účetní na daně	rename the task účetní to daně	model
+hoď připomínku koš do koše	put the reminder koš in the bin	model
+dej to do koše	put it in the bin	model
 dej fakturu do koše	put the invoice in the bin	invoice=fakturu
 dej fakturu do koše	move the invoice to the trash	invoice=fakturu
 najdi na webu recept na vánočku	search the web for a vánočka recipe	a vánočka recipe=recept na vánočku

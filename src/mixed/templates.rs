@@ -652,6 +652,20 @@ impl Said<'_> {
     }
 }
 
+/// Obsah povelu o souboru jako český název: „the file faktura“ je „soubor faktura“.
+fn file_name(said: String) -> Option<String> {
+    const NOT_FILES: &[&str] = &[
+        "file", "it", "this", "that", "tab", "tabs", "window", "windows",
+    ];
+    let (first, rest) = said.split_once(' ').unwrap_or((&said, ""));
+    let first = first.to_lowercase();
+    if first == "file" && !rest.is_empty() {
+        return Some(format!("soubor {rest}"));
+    }
+    let other = NOT_FILES.contains(&first.as_str()) || KINDS.iter().any(|(k, _)| *k == first);
+    (!other).then_some(said)
+}
+
 /// Druh, který má vlastní povely. Schůzky a události ne.
 fn is_kind(word: &str) -> bool {
     KINDS.iter().any(|(english, czech)| {
@@ -714,6 +728,9 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
         return None;
     }
     let listed = many || czech.starts_with("odškrtni");
+    let names_file = ["přejmenuj {x}", "přesuň {x}", "dej {x} do koše"]
+        .iter()
+        .any(|order| czech.starts_with(order));
     let mut out = czech.to_string();
     for (name, value) in captured {
         let value = match name {
@@ -730,6 +747,8 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
             {
                 return None;
             }
+            // „File“ je druh, ne část jména, a „it“ ani „task“ soubor není.
+            "{x}" if names_file => file_name(value)?,
             "{x}" if listed => value.replace(" and ", " a "),
             // „Druhou záložku“, ale „druhý výsledek“.
             "{s}" if czech.ends_with("výsledek") || czech.ends_with("odkaz") => {
@@ -884,6 +903,43 @@ mod tests {
     #[test]
     fn go_to_switches_to_the_app() {
         assert_eq!(find("go to Word").as_deref(), Some("přepni na Word"));
+    }
+
+    #[test]
+    fn a_file_template_takes_only_a_file() {
+        for (said, czech) in [
+            (
+                "rename the file faktura to faktura březen",
+                "přejmenuj soubor faktura na faktura březen",
+            ),
+            (
+                "move the file faktura to documents",
+                "přesuň soubor faktura do dokumentů",
+            ),
+            (
+                "put the file faktura in the bin",
+                "dej soubor faktura do koše",
+            ),
+        ] {
+            assert_eq!(find(said).as_deref(), Some(czech), "{said}");
+        }
+        let tools = probe("jen-soubor");
+        for text in [
+            "rename the task účetní to taxes",
+            "rename the project Nový web to Web",
+            "put the reminder koš in the bin",
+            "move the note nákup to documents",
+            "put it in the bin",
+            "move this to the trash",
+            "move that tab to the desktop",
+            "rename the file to faktura",
+        ] {
+            let found = local::find(text, &tools);
+            assert!(
+                !matches!(found, Some(local::Local::Do(Action::File(_)))),
+                "{text}: {found:?}"
+            );
+        }
     }
 
     #[test]

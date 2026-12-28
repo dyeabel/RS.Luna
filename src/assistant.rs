@@ -1413,7 +1413,6 @@ impl Assistant {
         self.model().unwrap_or_else(|| "bez modelu".into())
     }
 
-    /// Věta programu, řekne se řečí odpovědi.
     /// Kus odpovědi. Větu programu čte hlas řeči rozhovoru, text modelu hlas podle textu.
     fn piece(&mut self, text: &str, ours: bool) {
         let follows = !self.said.is_empty();
@@ -1429,6 +1428,7 @@ impl Assistant {
         }
     }
 
+    /// Věta programu, řekne se řečí odpovědi.
     fn speak_here(&self, text: &str) {
         let lang = reply::current();
         #[cfg(test)]

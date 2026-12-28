@@ -56,7 +56,10 @@ fn names_graph(words: &[String]) -> bool {
 
 /// Věta, která může být úprava nebo kopie něčeho ukázaného.
 fn is_order(text: &str, words: &[String]) -> bool {
-    !text.trim_end().ends_with('?') && words.len() <= 25 && !is_other_kind(words)
+    !text.trim_end().ends_with('?')
+        && words.len() <= 25
+        && !is_other_kind(words)
+        && crate::learned::lesson(text).is_none()
 }
 
 /// Upravuje nebo kopíruje věta poslední graf?

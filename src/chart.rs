@@ -94,7 +94,20 @@ pub fn wanted(text: &str) -> Option<Wish> {
     let kind = kind_in(&words);
     let leads = words.first().is_some_and(|w| w == "graf");
     let asks = graph || kind.is_some() && is(&["z", "ze"]);
-    if !asks || !leads && !has(&COMMAND) || is_negated(text) || has(&["funkc"]) {
+    // Co se učí nebo zapisuje na potom, se nekreslí, i když je v tom o grafu řeč.
+    let later = has(&[
+        "pripomen",
+        "pripomink",
+        "poznam",
+        "kalendar",
+        "udalost",
+        "pridej",
+        "zapis",
+        "zaloz",
+    ]) || is(&["ukol"])
+        || led_by(&words, &["ukol"], &["do"])
+        || crate::learned::lesson(text).is_some();
+    if !asks || !leads && !has(&COMMAND) || later || is_negated(text) || has(&["funkc"]) {
         return None;
     }
     let table = words.iter().position(|w| {

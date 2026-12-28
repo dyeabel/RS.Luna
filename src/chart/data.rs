@@ -363,6 +363,18 @@ mod tests {
         ] {
             assert_eq!(wanted(text), None, "{text}");
         }
+        for text in [
+            "připomeň mi zítra udělat graf výdajů",
+            "přidej úkol udělat graf útraty",
+            "udělej mi úkol ukázat graf útraty",
+            "dej mi do úkolů udělat graf útraty",
+            "udělej si poznámku, že mám udělat graf výdajů",
+            "když řeknu přehled, ukaž graf návyků",
+        ] {
+            assert_eq!(wanted(text), None, "{text}");
+        }
+        assert_eq!(source("ukaž graf splněných úkolů"), Some(Source::Tasks));
+        assert_eq!(source("ukaž graf návyků"), Some(Source::Habits));
         assert_eq!(
             said_values("graf: leden 5 000, únor 7,5"),
             [("leden".to_string(), 5000.0), ("únor".to_string(), 7.5)]

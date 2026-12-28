@@ -6592,3 +6592,37 @@ async fn chart_goes_to_the_clipboard_and_is_not_read_from_it() {
     assert!(s.fake.12.lock().unwrap().is_empty(), "{}", s.hud.text());
     s.end().await;
 }
+
+#[tokio::test]
+async fn sentence_for_later_draws_nothing() {
+    let s = start("graf-na-potom");
+    s.spending.add(0.5);
+    anna_habit(&s);
+    s.say("připomeň mi zítra udělat graf výdajů");
+    s.wait_for_text("graf výdajů").await;
+    assert_eq!(s.tools.reminders.all().len(), 1);
+    s.say("přidej úkol udělat graf útraty");
+    s.wait_for_text("graf útraty").await;
+    assert_eq!(s.tools.tasks.all().len(), 1);
+    s.say("když řeknu přehled, ukaž graf návyků");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(pictures(&s).is_empty(), "{}", s.hud.text());
+
+    // Ani úprava ukázaného grafu lekci nevezme.
+    draws(&s, "graf: leden 5, únor 7", 1).await;
+    s.say("když řeknu přehled, udělej z toho koláč");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(pictures(&s).len(), 1, "{}", s.hud.text());
+    s.end().await;
+}
+
+#[tokio::test]
+async fn planned_work_is_not_taken_by_a_chart() {
+    let s = start("graf-plan");
+    s.spending.add(0.5);
+    claude_answers(&s);
+    s.say("udělej to postupně a ukaž graf útraty");
+    s.wait_for_text("Claude").await;
+    assert!(pictures(&s).is_empty());
+    s.end().await;
+}

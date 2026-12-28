@@ -301,6 +301,7 @@ impl Assistant {
         self.turn = Some(tokio::spawn(async move {
             let mut meant = None;
             if !forced
+                && !planned
                 && let Some(done) = figures::on_figure(&tools, &text, &talk, None, &events).await
             {
                 for event in done {

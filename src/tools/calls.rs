@@ -444,6 +444,23 @@ fn prefill(property: &Value, given: &Value) -> Option<form::Value> {
     }
 }
 
+/// Smí být údaj podle schématu null?
+fn allows_null(property: &Value) -> bool {
+    let null_type = |of: &Value| {
+        let kind = &of["type"];
+        kind == "null"
+            || kind
+                .as_array()
+                .is_some_and(|k| k.iter().any(|k| k == "null"))
+    };
+    let branches = ["anyOf", "oneOf"].into_iter();
+    let mut branches = branches.filter_map(|of| property[of].as_array()).flatten();
+    let listed = property["enum"].as_array();
+    null_type(property)
+        || branches.any(null_type)
+        || listed.is_some_and(|e| e.contains(&Value::Null))
+}
+
 /// Formulář pro povinné údaje, které cizímu nástroji chybí. `Ok(None)`: nechybí nic.
 /// `Err` je odpověď pro Clauda, formulář se neotevře.
 pub fn missing_form(title: &str, schema: &Value, input: &Value) -> Result<Option<Form>, String> {
@@ -451,11 +468,12 @@ pub fn missing_form(title: &str, schema: &Value, input: &Value) -> Result<Option
     let required: Vec<&str> = required.filter_map(Value::as_str).collect();
     let property = |key: &str| &schema["properties"][key];
     let name = |key: &str| property(key)["title"].as_str().unwrap_or(key).to_string();
-    let missing: Vec<&str> = required
-        .iter()
-        .copied()
-        .filter(|key| input[*key].is_null())
-        .collect();
+    // Null, který schéma povoluje, je vyplněný údaj.
+    let lacks = |key: &str| {
+        let null = |given: &Value| given.is_null() && !allows_null(property(key));
+        input.get(key).is_none_or(null)
+    };
+    let missing: Vec<&str> = required.iter().copied().filter(|key| lacks(key)).collect();
     if missing.is_empty() {
         return Ok(None);
     }
@@ -480,8 +498,10 @@ pub fn missing_form(title: &str, schema: &Value, input: &Value) -> Result<Option
     let mut spare = 6 - missing.len();
     let mut fields = Vec::new();
     for key in required {
-        let value = match input[key].is_null() {
+        let value = match lacks(key) {
             true => None,
+            // Povolený null se do formuláře nedává.
+            false if input[key].is_null() => continue,
             false => match prefill(property(key), &input[key]) {
                 Some(value) if spare > 0 => {
                     spare -= 1;

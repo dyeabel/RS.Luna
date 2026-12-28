@@ -2382,6 +2382,31 @@ mod tests {
         assert_eq!(seen, ["plán "]);
     }
 
+    #[test]
+    fn allowed_null_is_not_a_missing_value() {
+        let schema = json!({"required": ["cursor", "filtr", "razeni", "stav"], "properties": {
+            "cursor": {"type": ["string", "null"]},
+            "filtr": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "razeni": {"oneOf": [{"type": "null"}, {"type": "string"}]},
+            "stav": {"enum": ["nový", null]}}});
+        let nulls = json!({"cursor": null, "filtr": null, "razeni": null, "stav": null});
+        assert!(matches!(missing_form("t", &schema, &nulls), Ok(None)));
+
+        let schema = json!({"required": ["cursor", "stav", "misto", "kdy"], "properties": {
+            "cursor": {"type": ["string", "null"]},
+            "stav": {"enum": ["nový", null]},
+            "misto": {"type": "string"},
+            "kdy": {"type": "string"}}});
+        let form = missing_form("t", &schema, &json!({"cursor": null, "stav": null}));
+        let form = form.unwrap().unwrap();
+        let keys: Vec<&str> = form.fields.iter().map(|f| f.key.as_str()).collect();
+        assert_eq!(keys, ["misto", "kdy"]);
+        // Kde schéma null nepovoluje, údaj chybí.
+        let given = json!({"cursor": "a", "stav": "nový", "misto": null, "kdy": "zítra"});
+        let told = missing_form("t", &schema, &given).unwrap_err();
+        assert_eq!(told, "Chybí údaj misto, zeptej se na něj uživatele.");
+    }
+
     fn missing_plan(api: &MockHttpClient) {
         let field = |key: &str, name: &str| json!({"key": key, "name": name, "kind": "text"});
         let missing = [field("adresa", "Adresa"), field("predmet", "Předmět")];

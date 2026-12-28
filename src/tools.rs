@@ -641,7 +641,8 @@ impl Action {
                 | Self::Tab(Tabs::List)
                 | Self::TabForClaude(Tabs::List)
                 | Self::Habit(crate::habits::Ask::List)
-                | Self::Project(crate::projects::Ask::List)
+                | Self::Project(crate::projects::Ask::List | crate::projects::Ask::Status(_))
+                | Self::Time(crate::tracking::Ask::Now | crate::tracking::Ask::Report { .. })
                 | Self::TimerStatus
                 | Self::SystemStatus
                 | Self::Computer(_)

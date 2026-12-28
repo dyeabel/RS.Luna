@@ -2462,6 +2462,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn read_of_the_planner_is_not_a_change() {
+        for input in [
+            json!({"what": "time_today"}),
+            json!({"what": "project_status", "name": "web"}),
+        ] {
+            let (api, brain, _) = setup("plan-prehled");
+            step(&api, "open_app", json!({"name": "blender"}));
+            step(&api, "planner", input.clone());
+            let plan = a_plan(&[("otevřít", "open_app")]);
+            let (plan, why, _) = carried(&brain, plan, true).await;
+            let why = why.unwrap_or_else(|| panic!("čtení nezdar neruší: {input}"));
+            assert_eq!(states(&plan), [State::Failed(why)]);
+        }
+    }
+
+    #[tokio::test]
     async fn value_asked_for_on_the_second_try_counts() {
         let (api, brain, fake) = setup("plan-udaj-znovu");
         let _trial = give_files(&fake, "plan-udaj-znovu", &["stazene/faktura.txt"]);

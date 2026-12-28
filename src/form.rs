@@ -408,14 +408,19 @@ impl Form {
             .max_by_key(|(_, length)| *length)
     }
 
-    /// Začíná věta názvem pole a za ním rovnou údajem? „Co koupit“ ano, „co je to“ ne.
+    /// Začíná věta názvem pole a za ním rovnou údajem? „Co koupit“ ano, „co je to“ ne
+    /// a po „co“ a „kdy“ ani „co víš o Praze“.
     pub fn leads_with_field(&self, text: &str) -> bool {
         let words: Vec<&str> = text.split_whitespace().collect();
         let from = words.iter().position(|w| !filler(w)).unwrap_or(words.len());
         let words = &words[from..];
         self.named(words).is_some_and(|(_, length)| {
             let next = words.get(length).map(|w| plain(w));
-            next.is_some_and(|w| !["je", "jsou", "bude", "to"].contains(&w.as_str()))
+            let asks = ["co", "kdy"].map(plain).contains(&plain(words[0]));
+            next.is_some_and(|w| {
+                !["je", "jsou", "bude", "to"].contains(&w.as_str())
+                    && !(asks && ["víš", "si", "mám", "dělá"].map(plain).contains(&w))
+            })
         })
     }
 

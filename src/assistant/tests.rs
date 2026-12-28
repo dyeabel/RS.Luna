@@ -7272,6 +7272,21 @@ async fn field_name_beats_question_and_command() {
     s.end().await;
 }
 
+/// Otázka bez otazníku, která začíná názvem pole, do něj nepatří.
+#[tokio::test]
+async fn question_without_mark_does_not_fill_a_field() {
+    let s = start("formular-otazka-bez-otazniku");
+    s.say("nastav připomínku");
+    form_titled(&s, "Nová připomínka").await;
+    s.api
+        .push_message_stream(BetaMessage::mock("Praha je hlavní město."));
+    s.say("co víš o Praze");
+    s.wait_for_text("Praha je hlavní město.").await;
+    let (form, _) = s.feed.form().expect("formulář zůstal");
+    assert_eq!(form.shown("co"), "");
+    s.end().await;
+}
+
 /// „Zruš to“ patří otázce, která zazněla až po formuláři.
 #[tokio::test]
 async fn closing_words_go_to_the_newer_question() {

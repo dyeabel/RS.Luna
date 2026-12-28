@@ -621,8 +621,27 @@ pub fn may_change(text: &str, last: &Diagram, just_shown: bool) -> bool {
         "vimente",
         "vimenit",
     ];
-    // Tahle slovesa chtějí nový diagram, i když v jeho tématu je „spojit“.
-    const NEW: [&str; 5] = ["nakresli", "vitvor", "sestav", "navrhni", "nacrtni"];
+    // Celá slova, „sestavu“ ani „vytvoření“ povelem nejsou.
+    const NEW: [&str; 10] = [
+        "nakresli",
+        "nakreslete",
+        "vitvor",
+        "vitvorte",
+        "sestav",
+        "sestavte",
+        "navrhni",
+        "navrhnete",
+        "nacrtni",
+        "nacrtnete",
+    ];
+    // Neurčitek po slovese změny je jen název kroku („přidej krok vytvořit účet“).
+    const TO_DRAW: [&str; 5] = [
+        "nakreslit",
+        "vitvorit",
+        "sestavit",
+        "navrhnout",
+        "nacrtnout",
+    ];
     const BETWEEN: [&str; 8] = [
         "mi", "nam", "prosim", "jeste", "jeden", "jedno", "novi", "nove",
     ];
@@ -635,7 +654,11 @@ pub fn may_change(text: &str, last: &Diagram, just_shown: bool) -> bool {
         .skip(1)
         .find(|w| !BETWEEN.contains(&w.as_str()))
         .is_some_and(|w| w == "diagram" || w == "schema");
-    let new = made || words.iter().any(|w| NEW.iter().any(|s| w.starts_with(s)));
+    let asked = words
+        .iter()
+        .take_while(|w| !CHANGE.contains(&w.as_str()))
+        .any(|w| TO_DRAW.contains(&w.as_str()));
+    let new = made || asked || words.iter().any(|w| NEW.contains(&w.as_str()));
     if !changes
         || new
         || text.trim_end().ends_with('?')
@@ -1015,6 +1038,14 @@ mod tests {
             ("spojte router s počítačem", true),
             ("chtěl bych propojit router", true),
             ("udělej v tom diagramu změnu a přidej tiskárnu", true),
+            ("přidej tam další sestavu", true),
+            ("přidej tam krok vytvoření účtu", true),
+            ("přidej do diagramu krok vytvoření účtu", true),
+            ("přidej tam krok vytvořit účet", true),
+            ("můžeš mi vytvořit schéma, jak propojit router", false),
+            ("jak propojit router, nakresli mi schéma", false),
+            ("nakreslete schéma, jak propojit router", false),
+            ("vytvořte schéma, jak smazat účet", false),
         ];
         let wrong: Vec<_> = cases
             .iter()

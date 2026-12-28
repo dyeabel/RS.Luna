@@ -693,6 +693,7 @@ impl Action {
     }
 
     /// Jak se otázka na svolení zapíše. Popisky a text z okna do záznamu nepatří.
+    // jen česky: záznam
     pub fn consent_note(&self, question: &str) -> String {
         if self.is_on_screen() {
             "práce v okně".into()
@@ -777,16 +778,25 @@ impl Action {
 }
 
 /// Odpověď na „zapamatuj si“ v anonymním režimu.
-pub const NOT_SAVED: &str =
-    "V anonymním režimu si nic neukládám. Nejdřív řekněte konec anonymního režimu.";
+pub const NOT_SAVED: Text = Text(
+    "V anonymním režimu si nic neukládám. Nejdřív řekněte konec anonymního režimu.",
+    "In anonymous mode I save nothing. First say “end anonymous mode”.",
+);
 
 /// Snímky obrazovek dostane jen telefon, který si o ně řekl.
-pub const SCREENS_FROM_PHONE: &str = "Snímky posílám jen na přání z telefonu.";
+pub const SCREENS_FROM_PHONE: Text = Text(
+    "Snímky posílám jen na přání z telefonu.",
+    "I send screenshots only when the phone asks for them.",
+);
 
 /// Delší text by Claudovi jen prodražil dotaz.
 const CLIPBOARD_MAX: usize = 40_000;
-const NO_CITY: &str = "Nevím, pro které město. Řekněte třeba „moje město je Brno“. \
-     Název pak posílám jen předpovědi počasí Open-Meteo.";
+const NO_CITY: Text = Text(
+    "Nevím, pro které město. Řekněte třeba „moje město je Brno“. \
+     Název pak posílám jen předpovědi počasí Open-Meteo.",
+    "I do not know which city. Say for example “my city is Brno”. \
+     I then send the name only to the Open-Meteo weather forecast.",
+);
 
 /// Otázka, kterou Luna položí po provedeném povelu, a co udělá po „ano“.
 #[derive(Debug, Clone, PartialEq)]
@@ -1065,10 +1075,18 @@ impl Tools {
             .collect();
         let mut said = String::new();
         if !tasks.is_empty() {
-            said += &format!(" K tomu máte v úkolech: {}.", tasks.join("; "));
+            said += &say!(
+                " K tomu máte v úkolech: {}.",
+                " In your tasks about this: {}.",
+                tasks.join("; ")
+            );
         }
         if !notes.is_empty() {
-            said += &format!(" V poznámkách: {}.", notes.join("; "));
+            said += &say!(
+                " V poznámkách: {}.",
+                " In your notes: {}.",
+                notes.join("; ")
+            );
         }
         said
     }
@@ -1110,7 +1128,7 @@ impl Tools {
             .unwrap()
             .take_if(|(at, _)| at.elapsed() >= POWER_DELAY);
         due.map_or(Ok(()), |(_, power)| {
-            self.db.record("akce", &format!("Provádím: {power:?}."));
+            self.db.record("akce", &format!("Provádím: {power:?}.")); // jen česky: záznam
             self.device.power(power)
         })
     }
@@ -1258,7 +1276,10 @@ impl Tools {
         apps::find(&self.programs.lock().unwrap(), name)
             .cloned()
             .map_err(|_| {
-                anyhow::anyhow!("program „{name}“ mezi nainstalovanými nevidím, nebo jich je víc")
+                anyhow::Error::msg(say!(
+                    "program „{name}“ mezi nainstalovanými nevidím, nebo jich je víc",
+                    "I do not see the program “{name}” among the installed ones, or there are several"
+                ))
             })
     }
 
@@ -1344,36 +1365,54 @@ impl Tools {
                 };
                 return Some(say!(
                     "Pozor, smažu všechny {what}. Opravdu?",
-                    "Warning, I will delete all {what}. Are you sure?"
+                    "Careful, I will delete all {what}. Really?"
                 ));
             }
-            Action::CancelRoutines => (
-                self.routines.all().len(),
-                "Pozor, zruším všechny rutiny, celkem {}. Opravdu?",
-            ),
+            Action::CancelRoutines => {
+                let count = self.routines.all().len();
+                let question = say!(
+                    "Pozor, zruším všechny rutiny, celkem {count}. Opravdu?",
+                    "Careful, I will delete all routines, {count} in total. Really?"
+                );
+                (count, question)
+            }
             Action::ForgetLearned => {
                 // Nespočítané vědomosti nesmí zmizet bez otázky.
                 let known = self.knowledge.count().map_or(1, |n| n.max(0) as usize);
-                (
-                    self.learned.count() + known,
-                    "Pozor, zapomenu všechno, co jsem se naučila, povelů celkem {}. Opravdu?",
-                )
+                let count = self.learned.count() + known;
+                let question = say!(
+                    "Pozor, zapomenu všechno, co jsem se naučila, povelů celkem {count}. Opravdu?",
+                    "Careful, I will forget everything I have learned, {count} commands in total. Really?"
+                );
+                (count, question)
             }
-            Action::ClearLog => (
-                self.db.log_count().unwrap_or(0),
-                "Pozor, smažu celý záznam, zápisů celkem {}. Opravdu?",
-            ),
-            Action::CancelTimers => (
-                self.timers.all().len(),
-                "Zruším všechny časovače, celkem {}. Můžu?",
-            ),
-            Action::CancelWatches => (
-                self.watches.names().len(),
-                "Přestanu hlídat všechno, celkem {}. Můžu?",
-            ),
+            Action::ClearLog => {
+                let count = self.db.log_count().unwrap_or(0);
+                let question = say!(
+                    "Pozor, smažu celý záznam, zápisů celkem {count}. Opravdu?",
+                    "Careful, I will delete the whole record, {count} entries in total. Really?"
+                );
+                (count, question)
+            }
+            Action::CancelTimers => {
+                let count = self.timers.all().len();
+                let question = say!(
+                    "Zruším všechny časovače, celkem {count}. Můžu?",
+                    "I will cancel all timers, {count} in total. May I?"
+                );
+                (count, question)
+            }
+            Action::CancelWatches => {
+                let count = self.watches.names().len();
+                let question = say!(
+                    "Přestanu hlídat všechno, celkem {count}. Můžu?",
+                    "I will stop watching everything, {count} in total. May I?"
+                );
+                (count, question)
+            }
             _ => return None,
         };
-        (count > 0).then(|| question.replace("{}", &count.to_string()))
+        (count > 0).then_some(question)
     }
 
     /// Otázku, na kterou uživatel odpověděl už dřív, vynechá.
@@ -1389,7 +1428,7 @@ impl Tools {
         let known = self.grants.covering(scope);
         if let Some(what) = &known {
             self.db
-                .record("souhlas", &format!("podle povolení: {what}"));
+                .record("souhlas", &format!("podle povolení: {what}")); // jen česky: záznam
         }
         known.is_some()
     }
@@ -1500,7 +1539,11 @@ impl Tools {
     pub fn replace(&self, was: &Selected, text: &str) -> Result<()> {
         ensure!(
             !screen::is_card_or_account(text),
-            "platební údaje do okna nepíšu"
+            Text(
+                "platební údaje do okna nepíšu",
+                "I do not type payment details into a window"
+            )
+            .now()
         );
         check_typed(text)?;
         self.touching(|| self.device.replace(was, text))
@@ -1545,7 +1588,10 @@ impl Tools {
                 return Ok((name, true));
             }
         }
-        bail!("{name} se zatím neotevřelo")
+        bail!(say!(
+            "{name} se zatím neotevřelo",
+            "{name} has not opened yet"
+        ))
     }
 
     /// Počká na okno aplikace, kterou táž věta otevřela, a dá ho dopředu. `stopped`: uživatel
@@ -1563,10 +1609,16 @@ impl Tools {
         let start = Instant::now();
         while self.device.arrange(Some(name), Place::Front).is_err() {
             if start.elapsed() >= PATIENCE {
-                bail!(Told(format!("{name} se do deseti sekund neotevřel.")));
+                bail!(Told(say!(
+                    "{name} se do deseti sekund neotevřel.",
+                    "{name} did not open within ten seconds."
+                )));
             }
             std::thread::sleep(PAUSE);
-            ensure!(!stopped.load(Ordering::Relaxed), "čekání je zastavené");
+            ensure!(
+                !stopped.load(Ordering::Relaxed),
+                Text("čekání je zastavené", "the waiting is stopped").now()
+            );
         }
         Ok(())
     }
@@ -1575,7 +1627,11 @@ impl Tools {
     pub fn dictate(&self, text: &str, erase: usize, last: Option<isize>) -> Result<isize> {
         ensure!(
             !screen::is_card_or_account(text),
-            "hesla a platební údaje vyplňte prosím sám"
+            Text(
+                "hesla a platební údaje vyplňte prosím sám",
+                "please fill in passwords and payment details yourself"
+            )
+            .now()
         );
         check_typed(text)?;
         self.device.dictate(text, erase, last)
@@ -1635,9 +1691,15 @@ impl Tools {
             });
         }
         match closed {
-            Closed::Done => format!("Hotovo, {name} už neběží."),
-            Closed::Kept => format!("Dobře, okno {name} nechávám otevřené."),
-            Closed::NotRunning => format!("{name} neběží."),
+            Closed::Done => say!(
+                "Hotovo, {name} už neběží.",
+                "Done, {name} is no longer running."
+            ),
+            Closed::Kept => say!(
+                "Dobře, okno {name} nechávám otevřené.",
+                "All right, I am leaving the {name} window open."
+            ),
+            Closed::NotRunning => say!("{name} neběží.", "{name} is not running."),
             Closed::Asking(dialog) => {
                 let said = dialog.sentence();
                 *self.dialog.lock().unwrap() = Some((dialog, Instant::now(), true));

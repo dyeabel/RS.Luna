@@ -97,7 +97,7 @@ impl Tools {
         };
         // Vrácení se nezapisuje, jinak by se dalším „vrať to“ jen provedlo znovu.
         // Po odmítnutí v anonymním režimu se nic nezměnilo.
-        if result.as_ref().is_ok_and(|said| said != NOT_SAVED) && *action != Action::Undo {
+        if result.as_ref().is_ok_and(|said| said != NOT_SAVED.now()) && *action != Action::Undo {
             self.noticed(before);
         }
         // Cizímu volajícímu by na otázku neměl kdo odpovědět.
@@ -455,7 +455,7 @@ impl Tools {
 
     /// Změna z okna. Jde vrátit jako povel, v anonymním režimu se neprovede.
     pub fn by_hand<R>(&self, work: impl FnOnce(&Self) -> Result<R>) -> Result<R> {
-        ensure!(!self.db.is_anonymous(), "{NOT_SAVED}");
+        ensure!(!self.db.is_anonymous(), "{}", NOT_SAVED.now());
         self.undo.begin();
         let before = self.before(&Action::SpeakTasks);
         let done = work(self)?;
@@ -524,7 +524,7 @@ impl Tools {
     pub(crate) fn perform(&self, action: &Action) -> Result<String> {
         Ok(match action {
             // Telefon zná jen rozhovor, ten je posílá sám.
-            Action::SendScreens { .. } => bail!(SCREENS_FROM_PHONE),
+            Action::SendScreens { .. } => bail!(SCREENS_FROM_PHONE.now()),
             Action::Remember(..)
             | Action::Note(_)
             | Action::Remind { .. }
@@ -557,7 +557,7 @@ impl Tools {
             | Action::SetCity(_)
                 if self.db.is_anonymous() =>
             {
-                NOT_SAVED.into()
+                NOT_SAVED.now().into()
             }
             Action::OpenApp(name) => {
                 let app = self.find_app(name)?;
@@ -988,7 +988,7 @@ impl Tools {
                 let home = self.db.store().get().mesto;
                 let city = city.clone().unwrap_or(home);
                 if city.trim().is_empty() {
-                    return Ok(NO_CITY.into());
+                    return Ok(NO_CITY.now().into());
                 }
                 self.device.weather(&city, *tomorrow)?.spoken(*tomorrow)
             }

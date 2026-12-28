@@ -270,7 +270,7 @@ impl Assistant {
     pub(super) fn look_back_now(&mut self) {
         let settings = self.store.get();
         if settings.anonymni {
-            return self.finish(NOT_SAVED);
+            return self.finish(NOT_SAVED.now());
         }
         if !(settings.uceni && settings.zaznam && settings.mistni_model) {
             return self.finish("Učení, záznam nebo místní model máte v nastavení vypnuté.");

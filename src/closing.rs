@@ -33,7 +33,8 @@ use windows_sys::Win32::{
 use crate::{
     dialog::{self, Dialog, Question, Reply},
     matcher::normalize,
-    uia,
+    reply::Text,
+    say, uia,
 };
 
 /// Jak dlouho mají aplikace na uklizení po zavření oken.
@@ -234,9 +235,9 @@ pub fn open_programs() -> Vec<String> {
 /// Jméno programu, jak se o něm mluví, podle jména souboru bez přípony.
 pub fn program_name(stem: &str) -> String {
     match stem.to_lowercase().as_str() {
-        "explorer" => "Průzkumník".into(),
-        "systemsettings" => "Nastavení".into(),
-        "windowsterminal" => "Terminál".into(),
+        "explorer" => Text("Průzkumník", "Explorer").now().into(),
+        "systemsettings" => Text("Nastavení", "Settings").now().into(),
+        "windowsterminal" => Text("Terminál", "Terminal").now().into(),
         "msedge" => "Edge".into(),
         "code" => "Visual Studio Code".into(),
         "winword" => "Word".into(),
@@ -546,11 +547,17 @@ pub fn kill(name: &str) -> Result<Closed> {
         if windows.is_empty() {
             return Ok(Closed::NotRunning);
         }
-        bail!("{name} drží plochu Windows, natvrdo ho neukončím");
+        bail!(say!(
+            "{name} drží plochu Windows, natvrdo ho neukončím",
+            "{name} runs the Windows desktop, I will not force it to close"
+        ));
     }
     doomed.retain(|pid| !is_critical(*pid));
     if doomed.is_empty() {
-        bail!("{name} patří k Windows a jeho konec by je shodil");
+        bail!(say!(
+            "{name} patří k Windows a jeho konec by je shodil",
+            "{name} is part of Windows and ending it would bring Windows down"
+        ));
     }
     let mut system = System::new()?;
     system.refresh_processes_specifics(
@@ -607,7 +614,13 @@ fn close_elevated(name: &str) -> Result<Closed> {
         )
     };
     if (code as isize) <= 32 {
-        bail!("Windows povolení nedostaly");
+        bail!(
+            Text(
+                "Windows povolení nedostaly",
+                "Windows did not get the permission"
+            )
+            .now()
+        );
     }
     let start = Instant::now();
     while start.elapsed() < SAVING {
@@ -616,7 +629,10 @@ fn close_elevated(name: &str) -> Result<Closed> {
             return Ok(Closed::Done);
         }
     }
-    bail!("{name} se pořád nezavřel, jeho okno teď musíte zavřít sami")
+    bail!(say!(
+        "{name} se pořád nezavřel, jeho okno teď musíte zavřít sami",
+        "{name} has still not closed, you have to close its window yourself now"
+    ))
 }
 
 /// Odpoví na otázku a počká, co bude dál. Může přijít další.

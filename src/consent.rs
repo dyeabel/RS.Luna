@@ -19,6 +19,8 @@ use crate::{
     agenda, habits,
     matcher::{is_negated, normalize},
     projects,
+    reply::{self, Lang, Text},
+    say,
     screen::{address, short},
     shell,
     terminal::Place,
@@ -221,26 +223,41 @@ enum Life {
 pub struct Grant {
     /// Podle čeho se pozná, že jde o totéž.
     key: String,
-    /// Co Luna smí, v infinitivu.
+    /// Co Luna smí, v infinitivu. Česky pro okno a záznam, [`Grant::said`] pro odpověď.
     pub what: String,
+    english: String,
     life: Life,
 }
 
 impl Grant {
-    fn run(key: String, what: String) -> Option<Self> {
-        let life = Life::Run;
-        Some(Self { key, what, life })
+    fn run(key: String, what: impl Fn() -> String) -> Option<Self> {
+        Self::new(key, what, Life::Run)
     }
 
-    fn talk(key: impl Into<String>, what: impl Into<String>) -> Option<Self> {
+    fn talk(key: impl Into<String>, what: impl Fn() -> String) -> Option<Self> {
+        Self::new(key.into(), what, Life::Talk)
+    }
+
+    /// `what` složí popis v řeči odpovědi, uloží se v obou.
+    fn new(key: String, what: impl Fn() -> String, life: Life) -> Option<Self> {
         Some(Self {
-            key: key.into(),
-            what: what.into(),
-            life: Life::Talk,
+            key,
+            what: reply::within(Lang::Cs, &what),
+            english: reply::within(Lang::En, &what),
+            life,
         })
     }
 
+    /// [`Grant::what`] v řeči odpovědi.
+    fn said(&self) -> &str {
+        match reply::current() {
+            Lang::Cs => &self.what,
+            Lang::En => &self.english,
+        }
+    }
+
     /// Do kdy platí, pro okno.
+    // jen česky: okno, angličtina přijde v části 8
     pub fn until(&self) -> &'static str {
         match self.life {
             Life::Run => "do vypnutí Luny",
@@ -263,7 +280,7 @@ impl Scope {
         self.kind.is_some()
     }
 
-    fn kind(key: impl Into<String>, what: impl Into<String>) -> Self {
+    fn kind(key: impl Into<String>, what: impl Fn() -> String) -> Self {
         Self {
             same: None,
             kind: Grant::talk(key, what),
@@ -273,85 +290,112 @@ impl Scope {
     /// Pohled Clauda do okna programu.
     pub fn seeing(app: &str) -> Self {
         Self {
-            same: Grant::talk(
-                format!("see:{app}"),
-                format!("ukazovat Claudovi okno {app}"),
-            ),
+            same: Grant::talk(format!("see:{app}"), || {
+                say!(
+                    "ukazovat Claudovi okno {app}",
+                    "show Claude the {app} window"
+                )
+            }),
             kind: None,
         }
     }
 
     pub fn attachments() -> Self {
-        Self::kind("attachments", "ukazovat Claudovi přílohy z telefonu")
+        Self::kind("attachments", || {
+            say!(
+                "ukazovat Claudovi přílohy z telefonu",
+                "show Claude the attachments from the phone"
+            )
+        })
     }
 
     /// Čtecí nástroj cizího programu. Jen na výslovné přání a do konce rozhovoru.
     pub fn foreign(server: &str, tool: &str) -> Self {
-        Self::kind(
-            format!("mcp:{server}:{tool}"),
-            format!("používat nástroj {tool} z programu {server}"),
-        )
+        Self::kind(format!("mcp:{server}:{tool}"), || {
+            say!(
+                "používat nástroj {tool} z programu {server}",
+                "use the {tool} tool of {server}"
+            )
+        })
     }
 
     /// Jako [`Scope::foreign`], ale jen pro stejné údaje. Údaje jsou jen v klíči, neříkají se
     /// ani neukazují.
     pub fn foreign_with(server: &str, tool: &str, input: &Value) -> Self {
-        Self::kind(
-            format!("mcp:{server}:{tool}:{input}"),
-            format!("používat nástroj {tool} z programu {server} se stejnými údaji"),
-        )
+        Self::kind(format!("mcp:{server}:{tool}:{input}"), || {
+            say!(
+                "používat nástroj {tool} z programu {server} se stejnými údaji",
+                "use the {tool} tool of {server} with the same data"
+            )
+        })
     }
 
     /// Klikání a psaní v okně programu. Platby a mazání se pod něj nevejdou.
     pub fn working(app: &str) -> Self {
-        Self::kind(format!("work:{app}"), format!("klikat a psát v okně {app}"))
+        Self::kind(format!("work:{app}"), || {
+            say!(
+                "klikat a psát v okně {app}",
+                "click and type in the {app} window"
+            )
+        })
     }
 
     /// V prohlížeči platí jen pro otevřený web, vedle může být pošta. Bez adresy se ptá pokaždé.
     pub fn browsing(address: Option<&str>) -> Self {
         address.and_then(host).map_or_else(Self::default, |host| {
-            Self::kind(
-                format!("work-web:{host}"),
-                format!("klikat a psát na webu {host}"),
-            )
+            Self::kind(format!("work-web:{host}"), || {
+                say!("klikat a psát na webu {host}", "click and type on {host}")
+            })
         })
     }
 
     /// `app`: aplikace, kterou akce opravdu otevře nebo zavře.
     pub fn of(action: &Action, app: Option<&str>, untrusted: bool) -> Self {
         let planning = || {
-            Self::kind(
-                "planning",
-                "zapisovat úkoly, připomínky, kalendář a poznámky",
-            )
+            Self::kind("planning", || {
+                say!(
+                    "zapisovat úkoly, připomínky, kalendář a poznámky",
+                    "write down tasks, reminders, calendar entries and notes"
+                )
+            })
         };
         match (action, app) {
             (Action::OpenApp(_), Some(app)) => Self {
-                same: Grant::run(format!("open:{app}"), format!("otevírat {app}")),
+                same: Grant::run(format!("open:{app}"), || {
+                    say!("otevírat {app}", "open {app}")
+                }),
                 kind: None,
             },
             (Action::CloseApp(_), Some(app)) => Self {
-                same: Grant::run(format!("close:{app}"), format!("zavírat {app}")),
-                kind: Grant::talk("close", "zavírat aplikace"),
+                same: Grant::run(format!("close:{app}"), || {
+                    say!("zavírat {app}", "close {app}")
+                }),
+                kind: Grant::talk("close", || say!("zavírat aplikace", "close apps")),
             },
             (Action::CloseAnd { reply, .. }, Some(app)) => {
                 if *reply == crate::dialog::Reply::Save {
                     Self {
-                        same: Grant::run(
-                            format!("save:{app}"),
-                            format!("zavírat {app} a ukládat změny"),
-                        ),
+                        same: Grant::run(format!("save:{app}"), || {
+                            say!(
+                                "zavírat {app} a ukládat změny",
+                                "close {app} and save the changes"
+                            )
+                        }),
                         kind: None,
                     }
                 } else {
                     // Pokaždé jde o jinou práci, takže jen na výslovné přání.
-                    Self::kind(
-                        format!("lose:{app}"),
-                        format!("zavírat {app} i s neuloženými změnami"),
-                    )
+                    Self::kind(format!("lose:{app}"), || {
+                        say!(
+                            "zavírat {app} i s neuloženými změnami",
+                            "close {app} even with unsaved changes"
+                        )
+                    })
                 }
             }
-            (Action::Command { command, .. }, _) => Self::command(command, "", "", untrusted),
+            (Action::Command { command, .. }, _) => {
+                Self::command(command, "", Text("", ""), untrusted)
+            }
             (Action::Volume(Volume::Set(percent)), _) => Self::loud(None, *percent),
             (
                 Action::AppVolume {
@@ -360,35 +404,52 @@ impl Scope {
                 },
                 _,
             ) => Self::loud(Some(app), *percent),
-            (Action::ReadClipboard | Action::LookAtClipboard, _) => {
-                Self::kind("clipboard", "posílat Claudovi obsah schránky")
-            }
-            (Action::ReadTerminal, _) => {
-                Self::kind("read-terminal", "ukazovat Claudovi obsah terminálu")
-            }
-            (Action::StopTerminal, _) => {
-                Self::kind("stop-terminal", "zastavovat, co běží v terminálu")
-            }
+            (Action::ReadClipboard | Action::LookAtClipboard, _) => Self::kind("clipboard", || {
+                say!(
+                    "posílat Claudovi obsah schránky",
+                    "send Claude the clipboard content"
+                )
+            }),
+            (Action::ReadTerminal, _) => Self::kind("read-terminal", || {
+                say!(
+                    "ukazovat Claudovi obsah terminálu",
+                    "show Claude what is in the terminal"
+                )
+            }),
+            (Action::StopTerminal, _) => Self::kind("stop-terminal", || {
+                say!(
+                    "zastavovat, co běží v terminálu",
+                    "stop what is running in the terminal"
+                )
+            }),
             (Action::Tab(Tabs::Close(_)) | Action::TabForClaude(Tabs::Close(_)), _) => {
-                Self::kind("tabs", "zavírat záložky")
+                Self::kind("tabs", || say!("zavírat záložky", "close tabs"))
             }
             // Dotaz i adresa odcházejí na internet, jiné znění by mohlo vynést rozhovor.
             (Action::WebSearch(query), _) => Self {
-                same: Grant::talk(
-                    format!("search:{query}"),
-                    format!("hledat na webu: {}", short(query, 80)),
-                ),
+                same: Grant::talk(format!("search:{query}"), || {
+                    say!(
+                        "hledat na webu: {}",
+                        "search the web for: {}",
+                        short(query, 80)
+                    )
+                }),
                 kind: None,
             },
             (Action::OpenUrl(url), _) => Self {
-                same: Grant::talk(
-                    format!("web:{url}"),
-                    format!("otevírat stránku {}", short(&address(url), 80)),
-                ),
+                same: Grant::talk(format!("web:{url}"), || {
+                    say!(
+                        "otevírat stránku {}",
+                        "open the page {}",
+                        short(&address(url), 80)
+                    )
+                }),
                 kind: None,
             },
             (Action::OpenFile(name), _) => Self {
-                same: Grant::talk(format!("file:{name}"), format!("otevírat soubor {name}")),
+                same: Grant::talk(format!("file:{name}"), || {
+                    say!("otevírat soubor {name}", "open the file {name}")
+                }),
                 kind: None,
             },
             (
@@ -397,10 +458,13 @@ impl Scope {
                 },
                 _,
             ) => Self {
-                same: Grant::talk(
-                    format!("weather:{city}"),
-                    format!("zjišťovat počasí pro {}", short(city, 80)),
-                ),
+                same: Grant::talk(format!("weather:{city}"), || {
+                    say!(
+                        "zjišťovat počasí pro {}",
+                        "check the weather for {}",
+                        short(city, 80)
+                    )
+                }),
                 kind: None,
             },
             (
@@ -427,11 +491,17 @@ impl Scope {
     fn loud(app: Option<&str>, percent: u8) -> Self {
         let of = app.map(|app| format!(" {app}")).unwrap_or_default();
         Self {
-            same: Grant::run(
-                format!("loud{of}:{percent}"),
-                format!("nastavit hlasitost{of} {percent} %"),
-            ),
-            kind: Grant::talk("loud", "nastavovat i vysokou hlasitost"),
+            same: Grant::run(format!("loud{of}:{percent}"), || {
+                say!(
+                    "nastavit hlasitost{} {percent} %",
+                    "set the volume{} to {percent} %",
+                    app.map(|app| say!(" {app}", " of {app}"))
+                        .unwrap_or_default()
+                )
+            }),
+            kind: Grant::talk("loud", || {
+                say!("nastavovat i vysokou hlasitost", "set even a high volume")
+            }),
         }
     }
 
@@ -442,24 +512,36 @@ impl Scope {
             Place::Front(window) => Self::command(
                 command,
                 &format!("front{window}:"),
-                " v terminálu, který máte vepředu",
+                Text(
+                    " v terminálu, který máte vepředu",
+                    " in the terminal you have in front",
+                ),
                 true,
             ),
-            Place::Own(_) | Place::New => Self::command(command, "own:", " v terminálu", untrusted),
+            Place::Own(_) | Place::New => Self::command(
+                command,
+                "own:",
+                Text(" v terminálu", " in the terminal"),
+                untrusted,
+            ),
         }
     }
 
     /// `exact`: povolit jde jen přesně tenhle příkaz, ne jemu podobné.
-    fn command(command: &str, place: &str, there: &str, exact: bool) -> Self {
+    fn command(command: &str, place: &str, there: Text, exact: bool) -> Self {
         // Zformátovat disk nebo spustit cokoli z internetu se bez otázky nesmí nikdy.
         if shell::is_fatal(command) {
             return Self::default();
         }
         let this = || {
-            Grant::run(
-                format!("{place}command:{command}"),
-                format!("spouštět{there} příkaz {}", short(command, 80)),
-            )
+            Grant::run(format!("{place}command:{command}"), || {
+                say!(
+                    "spouštět{there} příkaz {command}",
+                    "run the command {command}{there}",
+                    there = there.now(),
+                    command = short(command, 80)
+                )
+            })
         };
         // Do rozhovoru mohl příkaz podstrčit cizí text, platí tedy jen přesné znění.
         if exact {
@@ -470,17 +552,23 @@ impl Scope {
         }
         Self {
             same: if shell::only_looks(command) {
-                Grant::run(
-                    format!("{place}looking"),
-                    format!("spouštět{there} příkazy, které jen zjišťují stav"),
-                )
+                Grant::run(format!("{place}looking"), || {
+                    say!(
+                        "spouštět{} příkazy, které jen zjišťují stav",
+                        "run commands that only check the state{}",
+                        there.now()
+                    )
+                })
             } else {
                 this()
             },
-            kind: Grant::talk(
-                format!("{place}commands"),
-                format!("spouštět{there} příkazy, i když něco mění"),
-            ),
+            kind: Grant::talk(format!("{place}commands"), || {
+                say!(
+                    "spouštět{} příkazy, i když něco mění",
+                    "run commands{}, even ones that change things",
+                    there.now()
+                )
+            }),
         }
     }
 }
@@ -561,7 +649,7 @@ impl Grants {
             if let Some(grant) = grant {
                 inner.all.retain(|g| g.key != grant.key);
                 inner.all.push(grant.clone());
-                new.push(grant.what.clone());
+                new.push(grant.said().to_string());
             }
         }
         new
@@ -591,26 +679,39 @@ impl Grants {
     pub fn answer(&self, wish: &Wish) -> String {
         let all = self.all();
         let list = |all: &[Grant]| {
-            let names: Vec<_> = all.iter().map(|g| g.what.as_str()).collect();
+            let names: Vec<_> = all.iter().map(Grant::said).collect();
             names.join("; ")
         };
         match wish {
-            Wish::Ask if all.is_empty() => {
-                "Žádné povolení teď nemám, na citlivější věci se zeptám.".into()
-            }
-            Wish::Ask => format!("Bez ptaní teď smím: {}.", list(&all)),
-            Wish::Revoke(_) if all.is_empty() => {
-                "Žádné povolení nemám, na citlivější věci se ptám.".into()
-            }
+            Wish::Ask if all.is_empty() => say!(
+                "Žádné povolení teď nemám, na citlivější věci se zeptám.",
+                "I have no permission right now, I will ask about sensitive things."
+            ),
+            Wish::Ask => say!(
+                "Bez ptaní teď smím: {}.",
+                "Without asking, I may now: {}.",
+                list(&all)
+            ),
+            Wish::Revoke(_) if all.is_empty() => say!(
+                "Žádné povolení nemám, na citlivější věci se ptám.",
+                "I have no permission, I ask about sensitive things."
+            ),
             Wish::Revoke(about) => {
                 let of: Vec<Grant> = all.iter().filter(|g| is_about(g, about)).cloned().collect();
                 if about.is_empty() || of.is_empty() || of.len() == all.len() {
                     // Nejasné odvolání zruší radši víc, stojí to nejvýš jednu otázku navíc.
                     self.revoke_all();
-                    return "Všechna povolení jsou zrušená, zase se budu ptát.".into();
+                    return say!(
+                        "Všechna povolení jsou zrušená, zase se budu ptát.",
+                        "All permissions are revoked, I will ask again."
+                    );
                 }
                 of.iter().for_each(|g| self.revoke(g));
-                format!("Dobře, znovu se budu ptát, než budu: {}.", list(&of))
+                say!(
+                    "Dobře, znovu se budu ptát, než budu: {}.",
+                    "All right, I will ask again before I: {}.",
+                    list(&of)
+                )
             }
         }
     }

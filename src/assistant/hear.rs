@@ -154,7 +154,8 @@ impl Assistant {
                 let about = std::mem::take(&mut self.about);
                 let lasting = yes && is_lasting(text);
                 let allowed = match yes {
-                    true => self.tools.grants.allow(&about, lasting),
+                    // Jde jen do ukazatele a záznamu, ty jsou česky.
+                    true => reply::within(Lang::Cs, || self.tools.grants.allow(&about, lasting)),
                     false => Vec::new(),
                 };
                 self.hud.set(
@@ -649,7 +650,7 @@ impl Assistant {
                 let before = routines.all();
                 let done = match request {
                     routines::Request::Add(_) if self.tools.db.is_anonymous() => {
-                        return self.finish(NOT_SAVED);
+                        return self.finish(NOT_SAVED.now());
                     }
                     routines::Request::Add(plan) => routines.add(plan, now),
                     routines::Request::Cancel(which) => routines.cancel(&which, now),
@@ -725,7 +726,7 @@ impl Assistant {
                 }
                 self.offer(offer);
             }
-            Local::Teach { .. } if self.store.is_anonymous() => self.finish(NOT_SAVED),
+            Local::Teach { .. } if self.store.is_anonymous() => self.finish(NOT_SAVED.now()),
             Local::Teach { phrase, actions } => {
                 let named = format!("„{phrase}“");
                 let done = self.tools.learned.teach(&phrase, actions);

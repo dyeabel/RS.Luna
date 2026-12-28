@@ -122,7 +122,7 @@ impl Assistant {
             ClockWish::NoCancel => {
                 self.finish("Časovač v telefonu zrušit neumím, zrušte ho v Hodinách.");
             }
-            ClockWish::Later { .. } if self.store.is_anonymous() => self.finish(NOT_SAVED),
+            ClockWish::Later { .. } if self.store.is_anonymous() => self.finish(NOT_SAVED.now()),
             ClockWish::Later { at, label } => {
                 self.tools.undo.begin();
                 let done = self.tools.run(&Action::Remind {

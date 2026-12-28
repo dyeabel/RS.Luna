@@ -1560,7 +1560,7 @@ async fn nothing_is_kept_from_anonymous_mode() {
     s.say("kdo napsal drama RUR");
     s.wait_for_text("Čapek").await;
     let remember = Action::Remember("Nesnáší tajemství".into(), Vec::new());
-    assert_eq!(s.tools.run(&remember).unwrap(), NOT_SAVED);
+    assert_eq!(s.tools.run(&remember).unwrap(), NOT_SAVED.now());
     s.say("když řeknu tajemství, otevři Spotify");
     s.wait_for_text("nic neukládám").await;
     s.say("Vypni anonymní režim.");
@@ -7724,7 +7724,7 @@ async fn answer_keeps_the_language_of_the_command() {
     let s = start("rec-povelu");
     add_reminder(&s, "vynést koš");
     s.say("delete all reminders");
-    s.wait_for_shown("Warning, I will delete all reminders, 1 in total. Are you sure?")
+    s.wait_for_shown("Careful, I will delete all reminders, 1 in total. Really?")
         .await;
     s.say("ano");
     s.wait_for_shown("All reminders are cancelled.").await;
@@ -7739,7 +7739,7 @@ async fn answer_keeps_the_language_of_the_command() {
     // Další česká věta vrátí češtinu i po anglické.
     add_reminder(&s, "vynést koš");
     s.say("delete all reminders");
-    s.wait_for_shown("Warning, I will delete all reminders")
+    s.wait_for_shown("Careful, I will delete all reminders")
         .await;
     s.say("ne");
     s.say("smaž všechny připomínky");
@@ -7800,7 +7800,7 @@ async fn reminder_speaks_the_language_it_was_made_in() {
                 "Reminder: koš.",
                 "The one second timer finished. It was for: čaj.",
                 "has appeared in the",
-                "Warning, I will delete all reminders",
+                "Careful, I will delete all reminders",
             ],
         ),
         (

@@ -1089,14 +1089,14 @@ fn anonymous_mode_leaves_the_plan_alone() {
         Action::Project(crate::projects::Ask::Finish("web".into())),
         Action::Time(crate::tracking::Ask::Stop),
     ] {
-        assert_eq!(tools.run(&action).unwrap(), NOT_SAVED, "{action:?}");
+        assert_eq!(tools.run(&action).unwrap(), NOT_SAVED.now(), "{action:?}");
     }
     assert_eq!(tools.tasks.count(), 1);
 
     // Co se neuložilo, není hotový krok a není co vracet.
     let note = tools.run_in_plan(1, &Action::Note("mléko".into())).unwrap();
     let differs = Check::Differs("poznámka nepřibyla".into());
-    assert_eq!(note, (NOT_SAVED.into(), differs));
+    assert_eq!(note, (NOT_SAVED.now().into(), differs));
     tools
         .run_in_plan(1, &Action::SetCity("Brno".into()))
         .unwrap();
@@ -1110,7 +1110,7 @@ fn anonymous_timer_stays_anonymous() {
     tools.timers.set(1, "tajné").unwrap();
     assert_eq!(
         tools.run(&Action::SetAddress("Honzo".into())).unwrap(),
-        NOT_SAVED
+        NOT_SAVED.now()
     );
     tools.db.store().set_anonymous(false);
     std::thread::sleep(Duration::from_millis(2100));

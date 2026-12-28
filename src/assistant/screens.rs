@@ -198,7 +198,7 @@ impl Assistant {
     /// Nabídka po přehledu i věta samotná končí tady.
     pub(super) fn send_screens(&mut self, which: Which, halves: bool) {
         let Some(line) = self.phone.clone() else {
-            return self.finish(crate::tools::SCREENS_FROM_PHONE);
+            return self.finish(crate::tools::SCREENS_FROM_PHONE.now());
         };
         if !self.store.get().telefon_snimky {
             return self.finish(

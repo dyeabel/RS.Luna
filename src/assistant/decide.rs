@@ -1704,6 +1704,7 @@ pub(crate) mod tests {
                 if let Action::Batch(batch) = action {
                     said.extend(batch.ask.clone());
                 }
+                said.extend(tools.counted(action));
                 said.push(tools.run(action).unwrap_or_else(|e| format!("{e:#}")));
             }
             said
@@ -1722,6 +1723,9 @@ pub(crate) mod tests {
             Some(Local::Offer { said, offer }) => vec![said, offer.question],
             Some(Local::Do(action)) => run(action),
             Some(Local::All(actions)) => actions.into_iter().flat_map(run).collect(),
+            Some(Local::Routine(crate::routines::Request::CancelAll)) => {
+                run(Action::CancelRoutines)
+            }
             Some(Local::Routine(crate::routines::Request::Speak)) => {
                 vec![tools.routines.spoken(crate::clock::Now::local())]
             }
@@ -1774,19 +1778,47 @@ pub(crate) mod tests {
         wrong
     }
 
+    #[tokio::test]
+    async fn permission_is_shared_between_languages() {
+        use crate::{
+            consent::{self, Scope, Wish},
+            reply::{Lang, within},
+        };
+
+        let tools = audit_tools("povoleni-obe-reci");
+        let close = Action::CloseApp("Spotify".into());
+        let scope = || Scope::of(&close, Some("Spotify"), false);
+        let said = "I agree and don't ask again";
+        assert!(consent::is_consent(said) && consent::is_lasting(said));
+        within(Lang::En, || {
+            tools.grants.allow(&[scope()], true);
+            assert_eq!(
+                tools.grants.answer(&Wish::Ask),
+                "Without asking, I may now: close apps."
+            );
+        });
+        within(Lang::Cs, || {
+            assert_eq!(
+                tools.grants.answer(&Wish::Ask),
+                "Bez ptaní teď smím: zavírat aplikace."
+            );
+            let rule = crate::policy::Rule::Ask("Mám ukončit Spotify?".into());
+            assert_eq!(tools.pass(rule, scope()).0, crate::policy::Rule::Allow);
+        });
+    }
+
     #[test]
     fn lists_answer_in_english() {
         let root = env!("CARGO_MANIFEST_DIR");
         let read = |path: &str| std::fs::read_to_string(format!("{root}/{path}")).unwrap();
         let audit = read("docs/relay/specs/2026-12-27-proverka-anglictiny.md");
-        // Čísla jsou řádky prověrky. 146, 147 a 162 skládá `tools/perform.rs`, 163, 172 a 193
-        // se ptají s počtem.
+        // Čísla jsou řádky prověrky. 146, 147 a 162 skládá `tools/perform.rs`.
         let wanted: Vec<&str> = audit
             .lines()
             .enumerate()
             .map(|(at, line)| (at + 1, line))
             .filter(|(at, _)| (123..=193).contains(at) || (229..=231).contains(at))
-            .filter(|(at, _)| ![146, 147, 162, 163, 172, 193].contains(at))
+            .filter(|(at, _)| ![146, 147, 162].contains(at))
             .filter_map(|(_, line)| line.split('|').nth(4))
             .map(|english| english.trim().trim_start_matches('>'))
             .collect();
@@ -1806,6 +1838,15 @@ pub(crate) mod tests {
         assert!(rows.len() > 50, "{}", rows.len());
         let wrong = english_answers(&rows);
         assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+
+        let tools = audit_tools("vsechny-pripominky-anglicky");
+        let said = crate::reply::within(crate::reply::Lang::En, || {
+            answers("delete all reminders", &tools)
+        });
+        assert_eq!(
+            said[0],
+            "Careful, I will delete all reminders, 4 in total. Really?"
+        );
 
         let tools = audit_tools("ukol-anglicky");
         let said = crate::reply::within(crate::reply::Lang::En, || {

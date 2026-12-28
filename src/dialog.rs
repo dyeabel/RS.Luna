@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     matcher::normalize,
+    reply::{self, Lang, Text},
+    say,
     screen::{Element, Kind},
 };
 
@@ -48,6 +50,7 @@ pub enum Reply {
     Name(String),
 }
 
+// jen česky: popisky tlačítek k rozpoznání
 const SAVE: &[&str] = &[
     "Save",
     "Save all",
@@ -56,6 +59,7 @@ const SAVE: &[&str] = &[
     "Uložit vše",
     "Uložit změny",
 ];
+// jen česky: popisky tlačítek k rozpoznání
 const DISCARD: &[&str] = &[
     "Don't save",
     "Do not save",
@@ -70,10 +74,12 @@ const DISCARD: &[&str] = &[
     "Zahodit změny",
     "Zavřít bez uložení",
 ];
+// jen česky: popisky tlačítek k rozpoznání
 const CANCEL: &[&str] = &["Cancel", "Keep editing", "Zrušit", "Storno"];
 const YES: &[&str] = &["Yes", "Ano"];
 const NO: &[&str] = &["No", "Ne"];
 /// Tlačítka v záhlaví okna, která k otázce nepatří.
+// jen česky: popisky tlačítek k rozpoznání
 const FRAME: &[&str] = &[
     "Minimize",
     "Maximize",
@@ -86,7 +92,8 @@ const FRAME: &[&str] = &[
     "Nápověda",
     "Zavřít",
 ];
-/// Anglické popisky, jak je Luna řekne.
+/// Anglické popisky, jak je Luna řekne česky.
+// jen česky: popisky tlačítek k rozpoznání
 const CZECH: &[(&str, &str)] = &[
     ("Yes", "Ano"),
     ("No", "Ne"),
@@ -141,6 +148,7 @@ pub fn read(elements: &[Element], modal: bool) -> Option<Question> {
         return None;
     }
     if has(YES) && has(NO) {
+        // jen česky: hlášky cizích oken k rozpoznání
         if mentions(&["already exists", "již existuje", "už existuje"]) {
             return Some(Question::Overwrite);
         }
@@ -149,6 +157,7 @@ pub fn read(elements: &[Element], modal: bool) -> Option<Question> {
             .flatten()
             .any(|w| ["save", "ulozit"].contains(&w.as_str()));
         // „Opravdu skončit bez uložení?“ má „Ano“ naopak.
+        // jen česky: hlášky cizích oken k rozpoznání
         let reversed = mentions(&[
             "without saving",
             "will be lost",
@@ -174,7 +183,7 @@ pub fn read(elements: &[Element], modal: bool) -> Option<Question> {
         .collect();
     let mut names: Vec<String> = all.iter().filter(|n| !is(n, FRAME)).cloned().collect();
     if names.is_empty() {
-        names.extend(all.into_iter().find(|n| is(n, &["Close", "Zavřít"])));
+        names.extend(all.into_iter().find(|n| is(n, &["Close", "Zavřít"]))); // jen česky: popisky
     }
     names.dedup();
     (1..=6)
@@ -193,7 +202,7 @@ fn button(elements: &[Element], labels: &[&str]) -> Option<usize> {
 pub fn file_name(elements: &[Element]) -> Option<usize> {
     elements
         .iter()
-        .position(|e| e.kind == Kind::Field && is(&e.name, &["File name", "Název souboru"]))
+        .position(|e| e.kind == Kind::Field && is(&e.name, &["File name", "Název souboru"])) // jen česky: popisky
 }
 
 /// Které tlačítko odpovědi odpovídá.
@@ -225,31 +234,46 @@ impl Dialog {
     pub fn sentence(&self) -> String {
         let app = &self.app;
         match &self.question {
-            Question::Save => format!(
-                "{app} má neuložené změny. Mám je uložit, zahodit, nebo nechat okno otevřené?"
+            Question::Save => say!(
+                "{app} má neuložené změny. Mám je uložit, zahodit, nebo nechat okno otevřené?",
+                "{app} has unsaved changes. Should I save them, discard them, or keep the window open?"
             ),
-            Question::Name => "Jak se má nový soubor jmenovat?".into(),
-            Question::Overwrite => {
-                "Soubor s tímhle jménem už existuje. Mám ho přepsat, ano, nebo ne?".into()
-            }
+            Question::Name => say!(
+                "Jak se má nový soubor jmenovat?",
+                "What should the new file be called?"
+            ),
+            Question::Overwrite => say!(
+                "Soubor s tímhle jménem už existuje. Mám ho přepsat, ano, nebo ne?",
+                "A file with this name already exists. Should I overwrite it, or not?"
+            ),
             Question::Choice(names) => {
-                let names: Vec<&str> = names.iter().map(|n| spoken(n)).collect();
-                format!(
+                // Anglicky zůstanou popisky tlačítek, jak jsou v okně.
+                let names: Vec<&str> = match reply::current() {
+                    Lang::Cs => names.iter().map(|n| spoken(n)).collect(),
+                    Lang::En => names.iter().map(String::as_str).collect(),
+                };
+                say!(
                     "{app} se na něco ptá, podívejte se na obrazovku. Mám stisknout: {}?",
-                    names.join(", nebo ")
+                    "{app} is asking something, look at the screen. Should I press: {}?",
+                    names.join(Text(", nebo ", ", or ").now())
                 )
             }
-            Question::Stuck => format!(
+            Question::Stuck => say!(
                 "{app} zůstal otevřený a neříká proč. Mám ho ukončit natvrdo? \
-                 Neuložené změny se ztratí. Ano, nebo ne?"
+                 Neuložené změny se ztratí. Ano, nebo ne?",
+                "{app} stayed open and does not say why. Should I force it to close? \
+                 Unsaved changes will be lost."
             ),
-            Question::Hung => format!(
+            Question::Hung => say!(
                 "{app} nereaguje. Mám ho ukončit natvrdo? Neuložené změny se ztratí. \
-                 Ano, nebo ne?"
+                 Ano, nebo ne?",
+                "{app} is not responding. Should I force it to close? Unsaved changes will be lost."
             ),
-            Question::Elevated => format!(
+            Question::Elevated => say!(
                 "{app} běží jako správce. Mám požádat Windows o povolení ho zavřít? \
-                 Potvrdíte ho na obrazovce. Ano, nebo ne?"
+                 Potvrdíte ho na obrazovce. Ano, nebo ne?",
+                "{app} runs as administrator. Should I ask Windows for permission to close it? \
+                 You will approve it on the screen."
             ),
         }
     }

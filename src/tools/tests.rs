@@ -507,7 +507,12 @@ pub fn fake_tools(name: &str) -> (Tools, Fake) {
 
 /// Zkušební data plánu. „Teď“ je neděle 27. 12. 2026 v poledne.
 pub(crate) fn probe(name: &str) -> Arc<Tools> {
-    let (tools, _) = fake_tools(name);
+    probe_with_fake(name).0
+}
+
+/// Totéž i s náhradním počítačem, třeba kvůli souborům z [`give_files`].
+pub(crate) fn probe_with_fake(name: &str) -> (Arc<Tools>, Fake) {
+    let (tools, fake) = fake_tools(name);
     let at = |text: &str| Now::parse(text).unwrap();
     let now = at("2026-12-27 12:00");
     for task in [
@@ -556,7 +561,7 @@ pub(crate) fn probe(name: &str) -> Arc<Tools> {
         let ask = crate::agenda::Ask::Add(event);
         tools.agenda.ask(&ask, now).unwrap();
     }
-    Arc::new(tools)
+    (Arc::new(tools), fake)
 }
 
 /// Zubař z [`probe`] mine, věty o něm se ale poznávají podle skutečných hodin.

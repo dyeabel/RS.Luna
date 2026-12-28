@@ -1704,7 +1704,13 @@ pub(crate) mod tests {
                 if let Action::Batch(batch) = action {
                     said.extend(batch.ask.clone());
                 }
-                said.extend(tools.counted(action));
+                // Jako doopravdy: nejdřív otázka, ta u souboru i připraví jeho změnu.
+                match tools.permitted(action, false).0 {
+                    crate::policy::Rule::Allow => {}
+                    crate::policy::Rule::Ask(question) | crate::policy::Rule::Firm(question) => {
+                        said.push(question)
+                    }
+                }
                 said.push(tools.run(action).unwrap_or_else(|e| format!("{e:#}")));
             }
             said
@@ -1755,6 +1761,10 @@ pub(crate) mod tests {
             "Schůzka s Petrem",
             "žárovky",
             "poradu",
+            // Soubory zkušebního počítače a jejich složka.
+            "faktura březen",
+            "faktura",
+            "Účty",
             // Názvy, které vzniknou ze slov věty.
             "New website do konce března",
             "Nový web",
@@ -1768,11 +1778,22 @@ pub(crate) mod tests {
         let mut names = NAMES.to_vec();
         names.extend(name_day.as_deref());
         let mut wrong = Vec::new();
-        for (at, (english, content)) in rows.iter().enumerate() {
+        for (english, content) in rows {
             if ["model", "pohled"].contains(&content.as_str()) {
                 continue;
             }
-            let tools = audit_tools(&format!("odpovedi-{at}"));
+            // Jméno podle věty: zkoušky běží souběžně a adresář souborů nesmí být společný.
+            let name = english.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+            let (tools, fake) = crate::tools::tests::probe_with_fake(&format!("odpovedi-{name}"));
+            crate::tools::tests::add_coming_dentist(&tools);
+            let files = [
+                "stazene/faktura.pdf",
+                "stazene/invoice.pdf",
+                "dokumenty/Účty/smlouva.pdf",
+            ];
+            let _trial = crate::tools::tests::give_files(&fake, &name, &files);
+            // Bez Bluetooth by se na jeho vypnutí neptala.
+            fake.9.lock().unwrap().bluetooth = Some(true);
             let said = crate::reply::within(crate::reply::Lang::En, || answers(english, &tools));
             if said
                 .iter()
@@ -1850,6 +1871,38 @@ pub(crate) mod tests {
         assert!(rows.len() > 20, "{}", rows.len());
         let wrong = english_answers(&rows);
         assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+
+        // Kontrola výše hlídá jen češtinu. Tady otázky a výsledky opravdu zazní.
+        let (tools, fake) = crate::tools::tests::probe_with_fake("soubory-anglicky");
+        let files = ["stazene/faktura.pdf", "dokumenty/smlouva.pdf"];
+        let _trial = crate::tools::tests::give_files(&fake, "soubory-anglicky", &files);
+        let said =
+            |text: &str| crate::reply::within(crate::reply::Lang::En, || answers(text, &tools));
+        assert_eq!(
+            said("rename the file faktura to faktura březen"),
+            [
+                "Should I rename faktura.pdf from the folder Downloads to faktura březen.pdf?",
+                "I renamed faktura.pdf from the Downloads folder to faktura březen.pdf.",
+            ]
+        );
+        assert_eq!(
+            said("move the file faktura březen to documents"),
+            [
+                "Should I move faktura březen.pdf from the folder Downloads to the folder Documents?",
+                "I moved faktura březen.pdf from the Downloads folder to the Documents folder.",
+            ]
+        );
+        assert_eq!(
+            said("delete the file faktura březen"),
+            [
+                "Should I move faktura březen.pdf from the folder Documents to the Recycle Bin?",
+                "I moved faktura březen.pdf from the Documents folder to the Recycle Bin.",
+            ]
+        );
+        assert_eq!(
+            said("shut down the computer")[0],
+            "Careful, I will shut down the computer. Save your unsaved work first. Shall I continue?"
+        );
     }
 
     #[test]

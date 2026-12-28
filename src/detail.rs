@@ -66,7 +66,8 @@ pub async fn find(router: &Router, name: &str, data: Vec<u8>, what: What) -> Res
             Err(e) if is_down(&e) => return Ok(Found::NoModel),
             Err(e) => return Err(e),
         };
-        if let Some(value) = what.stated(&part, &answer) {
+        // Proti celému textu: část může začínat uprostřed čísla.
+        if let Some(value) = what.stated(&text, &answer) {
             return Ok(Found::Value(value));
         }
     }
@@ -107,6 +108,47 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Rozdělí hranice mezi `before` a `after` slovo nebo číslo?
+fn splits(before: &str, after: &str) -> bool {
+    let mut back = before.chars().rev();
+    let mut ahead = after.chars();
+    let (Some(last), Some(first)) = (back.next(), ahead.next()) else {
+        return false;
+    };
+    let joins = |mark, left: Option<char>, right: Option<char>| {
+        let both = |fits: fn(char) -> bool| left.is_some_and(fits) && right.is_some_and(fits);
+        match mark {
+            '.' | ',' => both(|c| c.is_ascii_digit()),
+            '/' | '-' | '_' => both(char::is_alphanumeric),
+            _ => false,
+        }
+    };
+    let (second, then) = (back.next(), ahead.next());
+    // Tisíce po třech: „11 234“.
+    let thousands = |left: &str, right: &str| {
+        let head = left.chars().rev().take_while(char::is_ascii_digit).count();
+        let tail = right.chars().take_while(char::is_ascii_digit).count();
+        (1..=3).contains(&head) && tail == 3
+    };
+    last.is_alphanumeric() && first.is_alphanumeric()
+        || joins(last, second, Some(first))
+        || joins(first, Some(last), then)
+        // Znaménko minus.
+        || last == '-' && matches!(second, None | Some(' ')) && first.is_ascii_digit()
+        || before.strip_suffix(' ').is_some_and(|left| thousands(left, after))
+        || after.strip_prefix(' ').is_some_and(|right| thousands(before, right))
+}
+
+/// Stojí úsek v textu aspoň jednou celý, ne uříznutý uprostřed slova nebo čísla?
+fn stands(line: &str, span: &str) -> bool {
+    line.char_indices().any(|(at, _)| {
+        let end = at + span.len();
+        line[at..].starts_with(span)
+            && !splits(&line[..at], &line[at..])
+            && !splits(&line[..end], &line[end..])
+    })
+}
+
 impl What {
     fn asked(self) -> &'static str {
         match self {
@@ -119,7 +161,7 @@ impl What {
     /// Údaj z úseku, který model opsal, když ten úsek v textu opravdu je.
     fn stated(self, text: &str, answer: &str) -> Option<String> {
         let span = one_line(answer.trim().trim_matches(['"', '„', '“']));
-        if span == "NENI" || !one_line(text).contains(&span) {
+        if span == "NENI" || !stands(&one_line(text), &span) {
             return None;
         }
         self.read_from(&span)
@@ -289,6 +331,51 @@ mod tests {
             let router = answering(vec![answer]);
             assert_eq!(found(&router, INVOICE, what).await, want, "{answer}");
         }
+        // Opsaný úsek začíná nebo končí uprostřed slova nebo čísla.
+        for (text, answer, what) in [
+            ("Celkem 11 234,50 Kč", "1 234,50 Kč", What::Amount),
+            ("Celkem 11 234,50 Kč", "234,50 Kč", What::Amount),
+            ("Celkem 1 234,50 Kč", ",50 Kč", What::Amount),
+            ("Vratka -250 Kč", "250 Kč", What::Amount),
+            ("K úhradě (Kč): 12 500,75", "(Kč): 12 500", What::Amount),
+            ("K úhradě (Kč): 12 500 000", "(Kč): 12 500", What::Amount),
+            ("14. 12. 2026", "4. 12. 2026", What::Date),
+            ("2026/0417", "2026/041", What::InvoiceNumber),
+            ("č. 2026/0417", "č. 2026", What::InvoiceNumber),
+            ("č. 2026/0417", "č. 2026/", What::InvoiceNumber),
+            ("č. FV-2026/17", "2026/17", What::InvoiceNumber),
+        ] {
+            let router = answering(vec![answer]);
+            let got = found(&router, text, what).await;
+            assert_eq!(got, Found::Missing, "{text} | {answer}");
+        }
+        // Celý údaj projde, i když stejný úsek stojí jinde uříznutý.
+        for (text, answer, what, want) in [
+            (
+                "Příloha č. 5 14. 12. 2026",
+                "14. 12. 2026",
+                What::Date,
+                "2026-12-14",
+            ),
+            (
+                "Faktura č.2026/0417.",
+                "2026/0417",
+                What::InvoiceNumber,
+                "2026/0417",
+            ),
+            (
+                "Celkem 12 500 Kč, záloha 500 Kč",
+                "500 Kč",
+                What::Amount,
+                "500 Kč",
+            ),
+            // Čtyřciferný rok před částkou nejsou tisíce.
+            ("Rok 2026 500 Kč", "500 Kč", What::Amount, "500 Kč"),
+        ] {
+            let router = answering(vec![answer]);
+            let got = found(&router, text, what).await;
+            assert_eq!(got, value(want), "{text} | {answer}");
+        }
         // Vypnutý model.
         let off = Router::new(Store::in_memory(), || false);
         assert_eq!(found(&off, INVOICE, What::Date).await, Found::NoModel);
@@ -336,6 +423,15 @@ mod tests {
         let router = answering(vec!["NENI", "NENI", "Faktura č. 2026/0417"]);
         let got = found(&router, &text, What::InvoiceNumber).await;
         assert_eq!(got, value("2026/0417"));
+        // Druhá část začíná uprostřed částky „11 234,50 Kč“.
+        let text = "slovo ".repeat(1198)
+            + "ab Celkem 11 234,50 Kč "
+            + &"y".repeat(489)
+            + " "
+            + &"z".repeat(1_000);
+        let router = answering(vec!["NENI", "234,50 Kč"]);
+        let got = found(&router, &text, What::Amount).await;
+        assert_eq!(got, Found::Missing);
         // Víc než pět částí se nečte.
         let router = answering(vec!["NENI"; 5]);
         let got = found(&router, &filler(60_000), What::InvoiceNumber).await;

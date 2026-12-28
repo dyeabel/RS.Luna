@@ -165,7 +165,7 @@ fn is_secret_value(text: &str) -> bool {
     // Číslo může stát uprostřed věty a s mezerami.
     let numbered = (0..words.len())
         .any(|from| (from..words.len()).any(|to| is_card_or_account(&words[from..=to].join(" "))));
-    // „Heslo je…“ a „PIN 1234“ ano, „reset hesla“ ne.
+    // „Heslo je…“, „PIN 1234“ i „PIN:1234“ ano, „reset hesla“ ne.
     let pieces: Vec<Vec<&str>> = text
         .split(',')
         .map(|p| p.split_whitespace().collect())
@@ -182,7 +182,7 @@ fn is_secret_value(text: &str) -> bool {
         (1..=words.len())
             .find(|n| is_secret_name(&said[..*n].join(" ")))
             .is_some_and(|n| {
-                said[n..].iter().any(|w| {
+                said[n - 1..].iter().any(|w| {
                     w.chars().any(|c| c.is_ascii_digit())
                         || *w == "="
                         || ["je", "zni", "is"].contains(&plain(w).as_str())
@@ -674,6 +674,9 @@ mod tests {
             "PIN 1234",
             "PIN, 1234",
             "PIN,1234",
+            "PIN:1234",
+            "PIN=1234",
+            "PIN-1234",
             "Heslo k wifi, je Pes123",
         ] {
             for said in [value.to_string(), format!("poznámka {value}.")] {

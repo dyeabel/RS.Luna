@@ -7218,6 +7218,42 @@ async fn length_said_in_the_form_is_kept() {
     s.end().await;
 }
 
+/// Tajný údaj řečený do otevřeného formuláře se nezapíše ani do záznamu.
+#[tokio::test]
+async fn secret_said_at_the_form_is_not_recorded() {
+    let s = start("formular-tajny-udaj");
+    s.say("přidej událost do kalendáře");
+    form_titled(&s, "Nová událost").await;
+    s.say("místo heslo je Pes123");
+    s.wait_for_text(crate::form::SECRET).await;
+    let found = s.tools.db.search("Pes123", None, 10).unwrap();
+    assert!(found.is_empty(), "{found:?}");
+    let (form, note) = s.feed.form().unwrap();
+    assert_eq!(form.shown("misto"), "");
+    assert_eq!(note, crate::form::SECRET);
+    s.end().await;
+}
+
+/// Odeslání starého formuláře nedělá nic s tím, který ho nahradil.
+#[tokio::test]
+async fn late_submit_does_not_touch_the_newer_form() {
+    let s = start("formular-stare-odeslani");
+    s.say("přidej událost do kalendáře");
+    let first = form_titled(&s, "Nová událost").await.id;
+    s.say("nastav připomínku");
+    let second = form_titled(&s, "Nová připomínka").await.id;
+    form_set(&s, second, "co", "koupit mléko");
+    form_set(&s, second, "kdy", "zítra v deset");
+    form_where(&s, |f| f.missing().is_empty()).await;
+    submit(&s, first);
+    let _ = s.input.send(Input::Form(FormInput::Close(first)));
+    // Další údaj projde až po obou starých tlačítkách.
+    form_set(&s, second, "co", "koupit chleba");
+    form_where(&s, |f| f.shown("co").contains("chleba")).await;
+    assert!(s.tools.reminders.all().is_empty());
+    s.end().await;
+}
+
 #[tokio::test]
 async fn only_one_form_and_ten_minutes() {
     let s = start("formular-jeden");

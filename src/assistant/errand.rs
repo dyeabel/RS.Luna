@@ -162,6 +162,37 @@ fn is_end(text: &str) -> bool {
     })
 }
 
+/// Celá věta je odmítnutí. „Zruš budík“ ani „stop hudbu“ jím nejsou.
+fn is_no(text: &str) -> bool {
+    const NO: &[&str] = &[
+        "ne",
+        "nee",
+        "nechci",
+        "nedelej",
+        "nedelejte",
+        "nic",
+        "stop",
+        "zrus",
+        "zruste",
+        "nech",
+        "nechte",
+        "nesouhlasim",
+        "nesouhlasi",
+        "nemusis",
+        "nemusite",
+        "neni",
+        "nespoustej",
+        "nezacinej",
+    ];
+    const REST: &[&str] = &[
+        "to", "tak", "jo", "no", "bit", "delat", "radsi", "radeji", "diki", "dekuju", "dekuji",
+        "moc", "treba", "potreba", "zatim", "ted", "teda",
+    ];
+    let words = words(text);
+    let no = |w: &String| NO.contains(&w.as_str());
+    words.iter().any(no) && words.iter().all(|w| no(w) || REST.contains(&w.as_str()))
+}
+
 impl Assistant {
     /// Claude nabídl plán.
     pub(super) fn offer_plan(&mut self, plan: Plan) {
@@ -404,11 +435,16 @@ impl Assistant {
                 self.start_errand().await;
                 return true;
             }
-            if guard::is_refusal(text) || is_negated(text) && words(text).len() <= 4 {
+            if is_no(text) {
                 self.end_errand();
                 return true;
             }
-            let Some(said) = errand.plan.edit(text) else {
+            let command = guard::after_no(text);
+            let Some(said) = errand.plan.edit(command.unwrap_or(text)) else {
+                // „Ne, ztlum zvuk“: nabídka padá a povel se provede.
+                if command.is_some() {
+                    self.errand = None;
+                }
                 return false;
             };
             if errand.plan.steps.is_empty() {

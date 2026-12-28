@@ -6020,3 +6020,47 @@ async fn question_of_the_plan_keeps_the_ear_open() {
     // Podle `said` se poslouchá i po domluvení, jako u `ask_when`.
     assert_eq!(a.said, "Na jakou adresu to mám připravit?");
 }
+
+#[tokio::test]
+async fn only_a_whole_refusal_drops_the_offer() {
+    for (i, text) in ["zruš budík", "stop hudbu", "zruš připomínku na mléko"]
+        .into_iter()
+        .enumerate()
+    {
+        let s = start(&format!("ukol-neodmitnuti-{i}"));
+        plans(&s, &[MUTE, LOUDER]);
+        s.say("udělej úklid");
+        in_phase(&s, PlanPhase::Offered).await;
+        s.say(text);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(times(&s, "nechám to být"), 0, "{text}");
+        assert!(s.feed.plan().is_some(), "{text}");
+        s.end().await;
+    }
+
+    // „Ne, …“ s povelem: nabídka padá a povel se provede.
+    let s = start("ukol-ne-povel");
+    plans(&s, &[MUTE, LOUDER]);
+    s.say("udělej úklid");
+    in_phase(&s, PlanPhase::Offered).await;
+    s.say("ne, ztlum zvuk");
+    until("povel", || done(&s) == ["volume Mute"]).await;
+    no_plan(&s).await;
+    assert_eq!(times(&s, "nechám to být"), 0);
+    s.end().await;
+
+    for (i, text) in ["Ne, nech to být.", "ne, zruš to", "nedělej to", "radši ne"]
+        .into_iter()
+        .enumerate()
+    {
+        let s = start(&format!("ukol-odmitnuti-{i}"));
+        plans(&s, &[MUTE, LOUDER]);
+        s.say("udělej úklid");
+        in_phase(&s, PlanPhase::Offered).await;
+        s.say(text);
+        said(&s, "Dobře, nechám to být.", 1).await;
+        no_plan(&s).await;
+        assert!(done(&s).is_empty(), "{text}");
+        s.end().await;
+    }
+}

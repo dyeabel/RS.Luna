@@ -216,9 +216,9 @@ pub struct Assistant {
     papers: crate::library::Upkeep,
     /// Dlouhá práce, kterou právě vyřizuje `turn`, a jak ji ukázat.
     chore: Option<Work>,
-    /// Dlouhé práce, které uživatel přerušil jinou větou. Běží dál.
     /// Od poslední zapsané výměny přibyl kreslený obrázek.
     pictured: bool,
+    /// Dlouhé práce, které uživatel přerušil jinou větou. Běží dál.
     asides: Vec<aside::Aside>,
     /// Telefony, které vidí nějakou práci. Až skončí, musí se to dozvědět.
     busy_phones: Vec<Line>,

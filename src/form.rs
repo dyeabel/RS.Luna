@@ -291,8 +291,8 @@ fn read(kind: &Kind, raw: &str, now: Now) -> Result<Value> {
             Value::Choice(choice(options, raw).ok_or_else(|| anyhow!(BAD_CHOICE))?)
         }
         Kind::YesNo => match plain(raw).as_str() {
-            "ano" | "jo" | "jasne" | "ies" => Value::Yes(true),
-            "ne" | "no" => Value::Yes(false),
+            "ano" | "jo" | "jasne" => Value::Yes(true),
+            "ne" => Value::Yes(false),
             _ => bail!("Odpovězte prosím ano, nebo ne."),
         },
     })
@@ -881,6 +881,9 @@ mod tests {
             ("kdy", "někdy", "Tomu času nerozumím."),
             ("důležité", "možná", "Odpovězte prosím ano, nebo ne."),
             ("priorita", "třetí", "Takovou možnost tu nemám."),
+            // „No“ znamená v hovorové češtině ano.
+            ("důležité", "no", "Odpovězte prosím ano, nebo ne."),
+            ("důležité", "yes", "Odpovězte prosím ano, nebo ne."),
             ("chybí", "x", "Takové pole tu není."),
         ] {
             let said = f.set(key, raw, now()).unwrap_err().to_string();

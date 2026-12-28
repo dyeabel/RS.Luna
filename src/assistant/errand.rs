@@ -487,6 +487,8 @@ impl Assistant {
                 errand.ask = Some(answer);
                 if phone.is_none() {
                     self.expects_until = Some(Instant::now() + ANSWER_WINDOW);
+                    // Podle `said` se poslouchá i po domluvení, jako v `ask_when`.
+                    self.said.clone_from(&question);
                 }
                 self.tell_errand(phone, &question);
             }

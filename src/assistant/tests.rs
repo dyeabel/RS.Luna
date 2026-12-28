@@ -5980,3 +5980,43 @@ async fn unfinished_plan_is_told_after_a_start() {
     );
     s.end().await;
 }
+
+/// Asistent bez hlavní smyčky s nabídnutým plánem, když se zkouší jeho vnitřek.
+fn offering(name: &str) -> (Assistant, MockHttpClient, Fake) {
+    let (tools, fake) = fake_tools(name);
+    let tools = Arc::new(tools);
+    let store = tools.db.store();
+    let api = MockHttpClient::new();
+    let brain = Brain::new(
+        api.client(),
+        store.clone(),
+        Spending::in_memory(),
+        Arc::clone(&tools),
+    );
+    let (games, ..) = fake_games(name, store.clone());
+    let mut a = Assistant::new(
+        tools,
+        Some(brain),
+        None,
+        Hud::off(),
+        store.clone(),
+        Spending::in_memory(),
+        Router::new(store, || false),
+        games,
+    );
+    let steps = [MUTE, ASK_STEP].map(|(w, t)| (w.to_string(), t.to_string()));
+    a.offer_plan(plan::Plan::new("udělej úklid", steps.to_vec()).unwrap());
+    (a, api, fake)
+}
+
+#[tokio::test]
+async fn question_of_the_plan_keeps_the_ear_open() {
+    let (mut a, _api, _) = offering("ukol-otazka-okno");
+    a.hear("ano").await;
+    let (answer, _kept) = oneshot::channel();
+    let question = "Na jakou adresu to mám připravit?".to_string();
+    a.on_errand_event(Some(Event::Ask { question, answer }))
+        .await;
+    // Podle `said` se poslouchá i po domluvení, jako u `ask_when`.
+    assert_eq!(a.said, "Na jakou adresu to mám připravit?");
+}

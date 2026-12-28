@@ -591,12 +591,16 @@ fn front_file(tools: &Tools) -> Option<std::path::PathBuf> {
         .iter()
         .filter(|f| title.contains(&lower(f.path.file_name())))
         .min_by_key(|f| std::cmp::Reverse(lower(f.path.file_name()).len()));
+    // I mezi začátky platí delší: „prodeje – kopie“ není „prodeje“.
     let stem = || {
-        files.iter().find(|f| {
-            let stem = lower(f.path.file_stem());
-            let rest = title.strip_prefix(&stem);
-            rest.is_some_and(|r| r.is_empty() || r.starts_with(" - ") || r.starts_with(" – "))
-        })
+        files
+            .iter()
+            .filter(|f| {
+                let stem = lower(f.path.file_stem());
+                let rest = title.strip_prefix(&stem);
+                rest.is_some_and(|r| r.is_empty() || r.starts_with(" - ") || r.starts_with(" – "))
+            })
+            .min_by_key(|f| std::cmp::Reverse(lower(f.path.file_stem()).len()))
     };
     full.or_else(stem).map(|f| f.path.clone())
 }

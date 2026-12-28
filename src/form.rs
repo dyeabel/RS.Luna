@@ -178,8 +178,11 @@ fn is_secret_value(text: &str) -> bool {
         .map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()))
         .collect();
     // Číslo může stát uprostřed věty a s mezerami.
-    let numbered = (0..words.len())
-        .any(|from| (from..words.len()).any(|to| is_card_or_account(&words[from..=to].join(" "))));
+    // IBAN má nejvýš 34 znaků, delší úsek slov číslem karty ani účtu být nemůže.
+    let numbered = (0..words.len()).any(|from| {
+        let mut ends = (from..words.len()).take(34);
+        ends.any(|to| is_card_or_account(&words[from..=to].join(" ")))
+    });
     // „Heslo je…“, „PIN 1234“ i „PIN:1234“ ano, „reset hesla“ ne.
     let pieces: Vec<Vec<&str>> = text
         .split(',')
@@ -194,8 +197,10 @@ fn is_secret_value(text: &str) -> bool {
                 said[at] = "";
             }
         }
-        (1..=words.len())
-            .find(|n| is_secret_name(&said[..*n].join(" ")))
+        // Delší začátek nese víc slov, takže bez shody v celku ho není proč hledat.
+        is_secret_name(&said[..words.len()].join(" "))
+            .then(|| (1..=words.len()).find(|n| is_secret_name(&said[..*n].join(" "))))
+            .flatten()
             .is_some_and(|n| {
                 said.iter().enumerate().skip(n - 1).any(|(at, w)| {
                     w.chars().any(|c| c.is_ascii_digit()) && !is_time(&said, at)
@@ -804,6 +809,21 @@ mod tests {
         assert_eq!(f.hear("telefon 777 123 456", now()), filled(&["Telefon"]));
         assert_eq!(f.shown("telefon"), "777 123 456");
         assert!(!format!("{f:?}").contains("777"));
+    }
+
+    #[test]
+    fn long_text_is_checked_in_reasonable_time() {
+        let long = "slovo ".repeat(600);
+        let started = Instant::now();
+        assert!(!is_secret_value(&long));
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        // Karta po číslicích i s mezerami se pozná pořád.
+        assert!(is_secret_value("karta 4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1"));
+        assert!(is_secret_value(&format!("{long}heslo je Pes123")));
     }
 
     #[test]

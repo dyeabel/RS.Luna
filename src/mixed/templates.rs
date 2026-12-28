@@ -1299,6 +1299,15 @@ mod tests {
             "call the bank and google the address",
             "call the bank and increase the limit",
             "call the bank and reopen the ticket",
+            "call Petr and ask about the invoice",
+            "call Petr and talk about the budget",
+            "call Petr and fix the router",
+            "call Petr and continue with the report",
+            "call Petr and replace the filter",
+            "call Petr and translate the letter",
+            "call Petr and summarize the offer",
+            "call Petr and summarise the offer",
+            "call Petr and dictate the letter",
         ] {
             assert_eq!(
                 local::find(&format!("add a task {title}"), &tools),
@@ -1318,6 +1327,7 @@ mod tests {
             "open Spotify and go back a track",
             "open Spotify and focus for an hour",
             "open Spotify and cut it",
+            "open Spotify and talk normally",
         ] {
             assert_eq!(find(text), None, "{text}");
         }

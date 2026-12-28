@@ -295,8 +295,26 @@ const VERBS: &[&str] = &[
 
 /// Za „and“ bývají z názvu a z obsahu: „Google Chrome“, „go to the post office“.
 const LOOSE_VERBS: &[&str] = &[
-    "go", "back", "google", "review", "change", "cut", "focus", "reduce", "increase", "convert",
+    "go",
+    "back",
+    "google",
+    "review",
+    "change",
+    "cut",
+    "focus",
+    "reduce",
+    "increase",
+    "convert",
     "reopen",
+    "summarize",
+    "summarise",
+    "translate",
+    "fix",
+    "dictate",
+    "continue",
+    "ask",
+    "talk",
+    "replace",
 ];
 
 /// Začíná těmito slovy další povel? U [`LOOSE_VERBS`] jen celý pevný („go back a track“).

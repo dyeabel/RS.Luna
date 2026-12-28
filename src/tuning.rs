@@ -68,14 +68,39 @@ pub type Rules = Arc<dyn Fn(&str, &str) -> Option<bool> + Send + Sync>;
 /// Začátky slov, se kterými se přepis povelem z [`LONG`] nestane a pravidla ho ani neuvidí:
 /// naučený přeslech by z běžné věty udělal povel, který maže. Zavírání a souhlas se neučí nikdy.
 const NEVER: &[&str] = &[
-    "zapomen", "nepamat", "smaz", "vimaz", "zrus", "nechte", "spatne", "zavri", "vipn", "ukonc",
-    "zabij", "odinstal", "restart", "souhlas",
+    "zapomen",
+    "nepamat",
+    "smaz",
+    "vimaz",
+    "zrus",
+    "nechte",
+    "spatne",
+    "zavri",
+    "vipn",
+    "ukonc",
+    "zabij",
+    "odinstal",
+    "restart",
+    "souhlas",
+    "agree",
+    "confirm",
+    "delete",
+    "remove",
+    "uninstall",
+    "cancel",
+    "close",
+    "quit",
+    "kill",
 ];
 
 fn is_forbidden(text: &str) -> bool {
-    normalize(text)
-        .iter()
-        .any(|w| w == "ano" || NEVER.iter().any(|n| w.starts_with(n)))
+    // „yes“ je po `normalize` „ies“.
+    let consent = |w: &str| ["ano", "ies", "sure"].contains(&w);
+    crate::consent::is_english_refusal(text)
+        || crate::consent::is_consent(text)
+        || normalize(text)
+            .iter()
+            .any(|w| consent(w) || NEVER.iter().any(|n| w.starts_with(n)))
 }
 
 /// Všechno, co má uživatel říct, a kolikrát.
@@ -395,6 +420,21 @@ impl Tuning {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn english_consent_and_deleting_are_never_tuned() {
+        for text in [
+            "yes",
+            "go ahead",
+            "nope",
+            "delete all",
+            "close it",
+            "I confirm",
+        ] {
+            assert!(is_forbidden(text), "{text}");
+        }
+        assert!(!is_forbidden("open the window"));
+    }
 
     fn say(tuning: &mut Tuning, text: &str) -> Heard {
         let text = (!text.is_empty()).then(|| text.to_string());

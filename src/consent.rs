@@ -36,9 +36,54 @@ const LASTING: &[&str] = &[
     "dal",
 ];
 
+/// Anglická slova souhlasu a jejich české protějšky. Pořadí: delší obraty napřed.
+const ENGLISH: &[(&str, &str)] = &[
+    ("don t ask me again", "neptej"),
+    ("don t ask again", "neptej"),
+    ("dont ask me again", "neptej"),
+    ("dont ask again", "neptej"),
+    ("go ahead", "ano"),
+    ("i agree", "souhlasim"),
+    ("i confirm", "souhlasim"),
+    // „Do it“ samo souhlas není, smí stát jen vedle něj.
+    ("do it", "to"),
+    // „yes“ a „always“ po [`normalize`], která z y dělá i a z w v
+    ("ies", "ano"),
+    ("sure", "ano"),
+    ("please", "prosim"),
+    ("alvais", "vzdi"),
+    ("and", "a"),
+];
+
+/// Slova věty jako z [`normalize`], anglický souhlas převedený na český.
+pub fn words(text: &str) -> Vec<String> {
+    let plain = normalize(text);
+    let mut out = Vec::new();
+    let mut rest = &plain[..];
+    while let Some(first) = rest.first() {
+        let found = ENGLISH.iter().find(|(english, _)| {
+            let mut words = rest.iter();
+            english
+                .split(' ')
+                .all(|e| words.next().is_some_and(|w| w == e))
+        });
+        match found {
+            Some((english, czech)) => {
+                out.push(czech.to_string());
+                rest = &rest[english.split(' ').count()..];
+            }
+            None => {
+                out.push(first.clone());
+                rest = &rest[1..];
+            }
+        }
+    }
+    out
+}
+
 /// Říká věta, že se Luna na tohle nemá znovu ptát?
 pub fn is_lasting(text: &str) -> bool {
-    let words = normalize(text);
+    let words = words(text);
     let has = |w: &str| words.iter().any(|x| x == w);
     ["neptej", "neptat", "vzdi", "vzdicki", "natrvalo", "porad"]
         .iter()
@@ -49,7 +94,7 @@ pub fn is_lasting(text: &str) -> bool {
 
 /// Jen dodatek k souhlasu, který už zazněl: „a příště už se neptej“.
 pub fn is_afterthought(text: &str) -> bool {
-    let words = normalize(text);
+    let words = words(text);
     is_lasting(text)
         && words.iter().all(|w| {
             LASTING.contains(&w.as_str()) || ["luno", "luna", "prosim"].contains(&w.as_str())
@@ -89,16 +134,39 @@ pub fn is_consent(text: &str) -> bool {
         "s",
         "tim",
     ];
-    let words = normalize(text);
+    let words = words(text);
     words.iter().any(|w| agrees(w))
         && words.iter().all(|w| {
             agrees(w) || polite.contains(&w.as_str()) || lasting && LASTING.contains(&w.as_str())
         })
 }
 
+/// Odmítnutí odpovědi na otázku.
+pub fn is_refusal(text: &str) -> bool {
+    is_negated(text) || is_english_refusal(text)
+}
+
+/// Celá odpověď je anglické odmítnutí. Uvnitř věty „no“ nic neznamená, česky je to vata.
+pub fn is_english_refusal(text: &str) -> bool {
+    let mut words = normalize(text);
+    words.retain(|w| !["luno", "luna", "prosim", "please"].contains(&w.as_str()));
+    [
+        "no",
+        "no thanks",
+        "nope",
+        "cancel",
+        "never mind",
+        "don t do it",
+        "dont do it",
+        "i don t agree",
+        "i dont agree",
+    ]
+    .contains(&words.join(" ").as_str())
+}
+
 /// Souhlas, který v řeči nepadne omylem.
 pub fn is_firm_consent(text: &str) -> bool {
-    normalize(text)
+    self::words(text)
         .iter()
         .any(|w| is_firm_word(w) || ["udelej", "proved"].iter().any(|p| w.starts_with(p)))
 }
@@ -116,17 +184,24 @@ pub fn cut_in(text: &str, said: &str) -> Option<String> {
         .take(3)
         .take_while(|w| {
             let word = normalize(w);
-            !word.is_empty() && !is_negated(w) && word.iter().all(|w| said.contains(w))
+            !word.is_empty() && !is_refusal(w) && word.iter().all(|w| said.contains(w))
         })
         .count();
+    // „I“ je i česká spojka, kterou Luna říká často, ale „I agree“ se trhat nesmí.
+    let i = |w: &&str| w.eq_ignore_ascii_case("i");
+    let hers = hers - usize::from(hers > 0 && i(&words[hers - 1]));
     let text = words[hers..].join(" ");
     let heard = normalize(&text);
-    if is_negated(&text) {
-        return (heard.len() <= 3 && heard.iter().any(|w| !said.contains(w))).then_some(text);
+    if is_refusal(&text) {
+        let short = heard.len() <= 3 || is_english_refusal(&text);
+        return (short && heard.iter().any(|w| !said.contains(w))).then_some(text);
     }
-    let firm: Vec<_> = heard.iter().filter(|w| is_firm_word(w)).collect();
+    let firm: Vec<_> = heard
+        .iter()
+        .filter(|w| is_firm_word(w) || ["agree", "confirm"].contains(&w.as_str()))
+        .collect();
     let is_mine = |w: &str| {
-        let stems = ["souhlas", "potvr"];
+        let stems = ["souhlas", "potvr", "agree", "confirm"];
         let stem = stems.into_iter().find(|stem| w.starts_with(stem));
         stem.is_some_and(|stem| !said.iter().any(|w| w.contains(stem)))
     };
@@ -761,6 +836,67 @@ mod tests {
         assert_eq!(cut_in("Potvrzuji.", "Odešlu potvrzení. Můžu?"), None);
         assert_eq!(cut_in("Ne.", "Ne všechno jde vrátit."), None);
         assert!(cut_in("Souhlasím.", "Odešlu potvrzení. Můžu?").is_some());
+    }
+
+    #[test]
+    fn english_yes_counts_like_ano() {
+        for text in ["Yes.", "Sure.", "Go ahead.", "Yes, please.", "Yes, do it."] {
+            assert!(is_consent(text) && !is_firm_consent(text), "{text}");
+        }
+        for text in ["I agree.", "I confirm.", "Yes, I agree."] {
+            assert!(is_consent(text) && is_firm_consent(text), "{text}");
+        }
+        let lasting = "I agree and don't ask again.";
+        assert!(is_consent(lasting) && is_lasting(lasting));
+        assert!(is_consent("Yes, always.") && is_lasting("Yes, always."));
+        assert!(is_afterthought("And don't ask me again."));
+        for text in [
+            "Yes, but tomorrow.",
+            "I don't agree.",
+            "Are you sure?",
+            "Okay.",
+            "Yeah.",
+            "Do it.",
+            "Go.",
+            "Yes or no?",
+        ] {
+            assert!(!is_consent(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn english_no_refuses() {
+        for text in [
+            "No.",
+            "No, thanks.",
+            "Nope.",
+            "Cancel.",
+            "Never mind.",
+            "Don't do it.",
+            "I don't agree.",
+        ] {
+            assert!(is_refusal(text), "{text}");
+        }
+        for text in [
+            "No problem, open Word",
+            "Cancel the timer",
+            "yes and don't ask again",
+        ] {
+            assert!(!is_refusal(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn own_english_voice_never_agrees() {
+        let warning = "Pozor, vypnu počítač a ukončím i hry. Mám pokračovat?";
+        assert_eq!(cut_in("Yes.", warning), None);
+        for text in ["I agree.", "I confirm."] {
+            assert_eq!(cut_in(text, warning).as_deref(), Some(text));
+        }
+        for text in ["No.", "I don't agree."] {
+            assert_eq!(cut_in(text, warning).as_deref(), Some(text));
+        }
+        assert_eq!(cut_in("I agree.", "Say I agree to continue."), None);
     }
 
     #[test]

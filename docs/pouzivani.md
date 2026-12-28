@@ -165,7 +165,7 @@ Anglickou větu Luna nepřekládá do češtiny a zpátky. Rozumí jí, odpoví 
 a hippo with glasses“ kreslí přímo podle anglických slov. Další česká věta je zase česky.
 
 - Krátká hlášení programu („Je 9:04.“, „Časovač na 10 minut běží.“) zůstávají česky.
-- Svolení se dává jen česky: „souhlasím“, „ano“, „potvrzuji“ nebo „ne“. Anglické „yes“ nic nespustí.
+- Svolení jde dát i anglicky, ale jen jako odpověď na otázku: „yes“, „sure“ a „go ahead“ platí jako „ano“, „I agree“ a „I confirm“ jako „souhlasím“, „no“ a „cancel“ jako „ne“.
 
 ## Povely
 

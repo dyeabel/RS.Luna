@@ -59,6 +59,10 @@ upozornění můžete skočit a nečekat na konec: „souhlasím“ i „ne“ p
 přes Lunu neplatí, protože by ho mikrofon mohl zaslechnout od ní. Ztichne a počká, až to
 zopakujete. Slovo, které v posledních 20 vteřinách řekla sama, přes její řeč neplatí nikdy.
 
+Svolení jde dát i anglicky, ale jen jako odpověď na otázku: „yes“, „sure“ a „go ahead“ platí jako
+„ano“, „I agree“ a „I confirm“ jako „souhlasím“, „no“ a „cancel“ jako „ne“. Cizí hlas anglicky nic
+nepovolí, stejně jako česky.
+
 ## Úkoly na více kroků
 
 [Úkol](pouzivani.md#úkoly-na-více-kroků) začne, až když souhlasíte s plánem. Souhlas s plánem ale

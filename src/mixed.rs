@@ -16,6 +16,8 @@ struct Verb {
     whole: Option<(&'static str, &'static [&'static str])>,
     /// Tvary, které jsou i podstatná jména: „lok vody“. Povel jsou jen s předmětem.
     noun: &'static [&'static str],
+    /// Základní tvar, jak ho vidí pojistky v `english.rs`. U komolenin prázdné.
+    english: &'static [&'static str],
 }
 
 const SOUND: &[&str] = &["zvuk", "sound", "audio", "volume", "pocitac"];
@@ -41,96 +43,142 @@ const LOOSE: &[&str] = &[
 ];
 
 const VERBS: &[Verb] = &[
-    verb(&["open", "oupn", "opn"], "otevři"),
-    verb(&["close", "clos", "klouz"], "zavři"),
-    noun(&["quit", "kvit", "kill", "kil"], "ukonči", &["kvit", "kil"]),
-    noun(&["launch", "lonc", "start"], "spusť", &["start"]),
-    noun(&["svitch", "svic"], "přepni", &["svice", "svici"]),
-    verb(&["scroll", "scrol", "skroll", "skrol"], "posuň"),
-    noun(&["click", "klik"], "klikni na", &["klik"]),
-    verb(&["search", "serc", "sercn"], "vyhledej"),
-    verb(&["uninstall", "aninstal"], "odinstaluj"),
-    verb(&["book", "bukn"], "zapiš"),
-    verb(&["cancel", "kencl", "kencel", "kancel"], "zruš"),
-    verb(&["minimiz", "minimajz", "minimaliz"], "minimalizuj"),
-    verb(&["maximiz", "maximajz", "maximaliz"], "maximalizuj"),
+    verb(&["open", "oupn", "opn"], "otevři", &["open"]),
+    verb(&["close", "clos", "klouz"], "zavři", &["close"]),
+    noun(
+        &["quit", "kvit", "kill", "kil"],
+        "ukonči",
+        &["kvit", "kil"],
+        &["quit", "kill"],
+    ),
+    noun(
+        &["launch", "lonc", "start"],
+        "spusť",
+        &["start"],
+        &["launch", "start"],
+    ),
+    noun(
+        &["svitch", "svic"],
+        "přepni",
+        &["svice", "svici"],
+        &["switch"],
+    ),
+    verb(
+        &["scroll", "scrol", "skroll", "skrol"],
+        "posuň",
+        &["scroll"],
+    ),
+    noun(&["click", "klik"], "klikni na", &["klik"], &["click"]),
+    verb(&["search", "serc", "sercn"], "vyhledej", &["search"]),
+    verb(&["uninstall", "aninstal"], "odinstaluj", &["uninstall"]),
+    verb(&["book", "bukn"], "zapiš", &["book"]),
+    verb(
+        &["cancel", "kencl", "kencel", "kancel"],
+        "zruš",
+        &["cancel"],
+    ),
+    verb(
+        &["minimiz", "minimajz", "minimaliz"],
+        "minimalizuj",
+        &["minimize"],
+    ),
+    verb(
+        &["maximiz", "maximajz", "maximaliz"],
+        "maximalizuj",
+        &["maximize"],
+    ),
     Verb {
         stems: &["mute", "mut", "zmut", "mjut", "miut", "zmjut", "zmiut"],
         czech: "ztlum",
         whole: Some(("ztlum zvuk", SOUND)),
         noun: &[],
+        english: &["mute"],
     },
     Verb {
         stems: &["unmute", "unmut", "odmut", "anmjut"],
         czech: "zapni zvuk",
         whole: Some(("zapni zvuk", SOUND)),
         noun: &[],
+        english: &["unmute"],
     },
     Verb {
         stems: &["skip"],
         czech: "přeskoč",
         whole: Some(("další skladba", SONG)),
         noun: &[],
+        english: &["skip"],
     },
     Verb {
         stems: &["pause", "pauz", "stop"],
         czech: "",
         whole: Some(("pozastav hudbu", SONG)),
         noun: &[],
+        english: &["pause", "stop"],
     },
     Verb {
         stems: &["plai"],
         czech: "pusť",
         whole: Some(("pusť hudbu", SONG)),
         noun: &[],
+        english: &["play"],
     },
     Verb {
         stems: &["screenshot", "skrinsot"],
         czech: "udělej screenshot",
         whole: Some(("udělej screenshot", COMPUTER)),
         noun: &[],
+        english: &["screenshot"],
     },
     Verb {
         stems: &["lock", "lok"],
         czech: "zamkni",
         whole: Some(("zamkni počítač", COMPUTER)),
         noun: &["lok"],
+        english: &["lock"],
     },
     Verb {
         stems: &["refresh", "refres", "reload", "reloud"],
         czech: "obnov",
         whole: Some(("obnov stránku", &["stranku", "page", "veb"])),
         noun: &[],
+        english: &["refresh", "reload"],
     },
     Verb {
         stems: &["restart", "reboot", "rebut", "ribut"],
         czech: "restartuj",
         whole: Some(("restartuj počítač", COMPUTER)),
         noun: &[],
+        english: &["restart", "reboot"],
     },
     Verb {
         stems: &["shutdovn"],
         czech: "vypni",
         whole: Some(("vypni počítač", COMPUTER)),
         noun: &[],
+        english: &["shutdown"],
     },
     // Text připomínky zůstává, jak byl řečen.
-    verb(&["remind", "rimajnd"], "připomeň"),
+    verb(&["remind", "rimajnd"], "připomeň", &["remind"]),
     // Přepis občas místo češtiny píše polsky.
-    verb(&["stlum"], "ztlum"),
-    verb(&["vipnie"], "vypni"),
-    verb(&["vlacz"], "zapni"),
-    verb(&["udzielaj"], "udělej"),
-    verb(&["otvorz"], "otevři"),
-    verb(&["votevr", "votvir"], "otevři"),
+    verb(&["stlum"], "ztlum", &[]),
+    verb(&["vipnie"], "vypni", &[]),
+    verb(&["vlacz"], "zapni", &[]),
+    verb(&["udzielaj"], "udělej", &[]),
+    verb(&["otvorz"], "otevři", &[]),
+    verb(&["votevr", "votvir"], "otevři", &[]),
 ];
 
-const fn verb(stems: &'static [&'static str], czech: &'static str) -> Verb {
+const fn verb(
+    stems: &'static [&'static str],
+    czech: &'static str,
+    english: &'static [&'static str],
+) -> Verb {
     Verb {
         stems,
         czech,
         whole: None,
         noun: &[],
+        english,
     }
 }
 
@@ -138,13 +186,20 @@ const fn noun(
     stems: &'static [&'static str],
     czech: &'static str,
     noun: &'static [&'static str],
+    english: &'static [&'static str],
 ) -> Verb {
     Verb {
         stems,
         czech,
         whole: None,
         noun,
+        english,
     }
+}
+
+/// Základní tvary všech anglických povelů, každý musí znát i pojistka.
+pub fn english_verbs() -> impl Iterator<Item = &'static str> {
+    VERBS.iter().flat_map(|v| v.english.iter().copied())
 }
 
 /// Víceslovné povely, které se z jednotlivých slov složit nedají.

@@ -1708,6 +1708,82 @@ async fn uninstall_needs_the_firm_word() {
 }
 
 #[tokio::test]
+async fn english_yes_outside_a_question_runs_nothing() {
+    let asked = |s: &Setup| {
+        let found = s.tools.db.search("", None, 99).unwrap();
+        found.iter().any(|e| e.kind == "souhlas")
+    };
+    for (i, text) in ["yes", "go ahead", "I agree"].into_iter().enumerate() {
+        let s = start(&format!("anglicke-ano-bez-otazky-{i}"));
+        s.say(text);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(s.fake.0.lock().unwrap().is_empty(), "{text}");
+        assert!(!asked(&s), "{text}");
+        s.end().await;
+    }
+    // Ani propadlá nabídka se anglickým ano neoživí.
+    let (mut a, _api, fake) = offering("anglicke-ano-po-nabidce");
+    tokio::time::pause();
+    tokio::time::advance(plan::OFFER).await;
+    tokio::time::resume();
+    a.expire_offer();
+    assert!(a.errand.is_none());
+    for text in ["yes", "go ahead", "I agree"] {
+        a.hear(text).await;
+    }
+    assert!(a.errand.is_none());
+    assert!(fake.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn firm_question_needs_i_agree() {
+    let s = start("anglicka-odinstalace");
+    s.say("odinstaluj stará hra");
+    s.wait_for(State::Confirm).await;
+    s.say("yes");
+    s.wait_for_shown("souhlasím").await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    s.say("I agree");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let expected = r"launch C:\Hry\Stará hra\unins000.exe [/x]";
+    assert_eq!(*s.fake.0.lock().unwrap(), [expected]);
+    s.end().await;
+
+    let s = start("anglicke-zruseni");
+    s.say("odinstaluj stará hra");
+    s.wait_for(State::Confirm).await;
+    s.say("cancel");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(s.fake.0.lock().unwrap().is_empty());
+    assert!(s.api.requests().is_empty());
+    assert!(records(&s).contains("nepovoleno: "), "{}", records(&s));
+    s.end().await;
+}
+
+#[tokio::test]
+async fn english_consent_needs_the_voice_of_the_user() {
+    let s = start("cizi-anglicky-souhlas");
+    let _ = s.tools.memory.remember("Pes je Rex", &[]);
+    s.api.push_message_stream(forget());
+    s.api
+        .push_message_stream(BetaMessage::mock("Jak si přejete."));
+    s.say("zapomeň na psa");
+    s.wait_for(State::Confirm).await;
+    for whose in [Whose::Other, Whose::Unsure] {
+        s.ear.hears(whose);
+        s.say("yes");
+        s.wait_for_state_text(State::Confirm, "nepoznala").await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(s.tools.memory.facts().unwrap().len(), 1);
+    }
+    s.ear.hears(Whose::Owner);
+    s.say("yes");
+    s.wait_for(State::Done).await;
+    assert!(s.tools.memory.facts().unwrap().is_empty());
+    s.end().await;
+}
+
+#[tokio::test]
 async fn reminder_without_time_is_completed_by_the_reply() {
     let s = start("pripominka");
     s.say("připomeň mi koupit mléko");
@@ -6064,6 +6140,14 @@ async fn only_a_whole_refusal_drops_the_offer() {
         assert!(done(&s).is_empty(), "{text}");
         s.end().await;
     }
+}
+
+#[tokio::test]
+async fn english_no_drops_the_offer() {
+    let (mut a, _api, fake) = offering("ukol-anglicke-ne");
+    a.hear("No, thanks.").await;
+    assert!(a.errand.is_none());
+    assert!(fake.0.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -234,7 +234,42 @@ const VERBS: &[&str] = &[
     "let",
     "notify",
     "draw",
+    "book",
+    "screenshot",
+    "shutdown",
+    "refresh",
+    "reload",
+    "resume",
+    "list",
+    "read",
+    "mark",
+    "tick",
+    "check",
+    "clear",
+    "undo",
+    "reset",
+    "postpone",
+    "snooze",
+    "reschedule",
+    "schedule",
+    "assign",
+    "track",
+    "forget",
+    "remember",
+    "press",
+    "paste",
+    "save",
+    "select",
+    "brighten",
+    "dim",
+    "lower",
+    "raise",
+    "pair",
+    "revoke",
+    "end",
+    "clean",
 ];
+
 /// Je slovo anglický povel v základním tvaru?
 pub fn is_verb(word: &str) -> bool {
     VERBS.contains(&words(word).concat().as_str())
@@ -242,18 +277,74 @@ pub fn is_verb(word: &str) -> bool {
 
 /// S těmihle je odklad v pořádku, právě kvůli němu se říkají.
 const LATER: &[&str] = &[
-    "remind", "wake", "tell", "let", "notify", "set", "start", "call", "add",
+    "remind",
+    "wake",
+    "tell",
+    "let",
+    "notify",
+    "set",
+    "start",
+    "call",
+    "add",
+    "book",
+    "show",
+    "list",
+    "read",
+    "schedule",
+    "remember",
+    "postpone",
+    "snooze",
+    "reschedule",
 ];
+
+/// Druhy položek, u kterých den a hodina v povelu určují, kterou uživatel myslí.
+const NAMED: &[&str] = &[
+    "task",
+    "reminder",
+    "meeting",
+    "event",
+    "appointment",
+    "alarm",
+    "timer",
+    "routine",
+    "habit",
+    "note",
+];
+
+/// „later“, „before“, „in a minute“, „in a while“: odklad, který český čas nezná.
+fn is_put_off(words: &[String]) -> bool {
+    words.iter().any(|w| w == "later" || w == "before")
+        || words
+            .windows(3)
+            .any(|w| w[0] == "in" && w[1] == "a" && (w[2] == "minute" || w[2] == "while"))
+}
+
+/// „in five minutes“: doba od teď, odklad i u jmenované položky.
+fn in_a_span(words: &[String]) -> bool {
+    let read = Reader {
+        plain: words.to_vec(),
+    };
+    (0..words.len()).any(|i| read.at(i) == "in" && read.span(i + 1).is_some())
+}
 
 /// Zápor, odklad, podmínka nebo víc povelů, které malý model přehlédne.
 pub fn is_risky(text: &str) -> bool {
+    let words = words(text);
     // „Zavři Spotify at ten“: povel je český, odklad anglický.
-    if crate::guard::acts_now(text) && waits(text) {
+    let later_at_end = words.last().is_some_and(|w| w == "later");
+    if crate::guard::acts_now(text) && (waits(text) || later_at_end) {
         return true;
     }
-    let words = words(text);
+    let all = &words[..];
     let is = |i: usize, any: &[&str]| words.get(i).is_some_and(|w| any.contains(&w.as_str()));
-    let ordered = |range: &[String]| range.iter().any(|w| VERBS.contains(&w.as_str()));
+    // „Next song“ je povel i bez slovesa.
+    let ordered = |range: &[String]| {
+        range.iter().any(|w| VERBS.contains(&w.as_str()))
+            || range.windows(2).any(|w| {
+                ["next", "previous"].contains(&w[0].as_str())
+                    && ["song", "track"].contains(&w[1].as_str())
+            })
+    };
     // „Remind me to buy milk and call mum“: za prvním slovesem je obsah, ne další povely.
     let first = words.iter().position(|w| VERBS.contains(&w.as_str()));
     let content = first.filter(|&i| is(i, &["remind", "add", "write", "type", "send"]));
@@ -262,14 +353,27 @@ pub fn is_risky(text: &str) -> bool {
     if !ordered(words) {
         return false;
     }
-    let negative = (0..words.len())
-        .any(|i| is(i, &["don't", "dont", "never"]) || is(i, &["do"]) && is(i + 1, &["not"]));
+    // „could you not close“, „mute the sound, not the music“, „close Spotify? no“
+    let negative = (0..words.len()).any(|i| {
+        is(i, &["don't", "dont", "never"])
+            || is(i, &["do"]) && is(i + 1, &["not"])
+            || is(i, &["not"]) && is(i + 1, VERBS)
+    }) || text
+        .split(',')
+        .skip(1)
+        .any(|part| self::words(part).first().is_some_and(|w| w == "not"))
+        || words.last().is_some_and(|w| w == "no");
     let joined = (1..words.len())
         .any(|i| is(i, &["and", "then"]) && ordered(&words[..i]) && is(i + 1, VERBS));
     // Co má počkat, nesmí se stát hned: „in five minutes shut down the computer“.
     let first = words.iter().find(|w| VERBS.contains(&w.as_str()));
     let later = first.is_some_and(|w| LATER.contains(&w.as_str()));
-    let delayed = !later && waits(text);
+    // „Delete the meeting tomorrow“: den určuje položku, odklad to není.
+    let named = first.is_some_and(|w| ["delete", "remove", "cancel", "move"].contains(&w.as_str()))
+        && all
+            .iter()
+            .any(|w| NAMED.contains(&w.trim_end_matches("'s").trim_end_matches('s')));
+    let delayed = !later && (is_put_off(all) || if named { in_a_span(all) } else { waits(text) });
     let conditional = !later
         && (0..words.len()).any(|i| is(i, &["when", "if", "until", "once", "unless", "after"]));
     negative || joined || delayed || conditional
@@ -687,6 +791,35 @@ fn read_time(text: &str, at: bool, by: bool) -> Option<Timed> {
     (text != raw.join(" ")).then_some(Timed { text, waits })
 }
 
+/// Anglická odpověď na výběr jako česká: „the second one“ → „druhou“.
+pub fn choice(text: &str) -> Option<String> {
+    let mut words = words(text);
+    words.retain(|w| !["please", "luna", "luno", "the"].contains(&w.as_str()));
+    if words.len() > 1 && words.last().is_some_and(|w| w == "one") {
+        words.pop();
+    }
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    Some(match words[..] {
+        ["first"] => "první".into(),
+        ["second"] => "druhou".into(),
+        ["third"] => "třetí".into(),
+        ["fourth"] => "čtvrtou".into(),
+        ["fifth"] => "pátou".into(),
+        ["last"] => "poslední".into(),
+        ["both"] | ["both", "of", "them"] => "obě".into(),
+        ["all"] | ["all", "of", "them"] => "všechny".into(),
+        ["neither"] | ["none"] | ["none", "of", "them"] => "žádnou".into(),
+        ["number", number] => {
+            let n = number
+                .parse()
+                .ok()
+                .or_else(|| ONES.iter().position(|o| *o == number))?;
+            format!("číslo {n}")
+        }
+        _ => return None,
+    })
+}
+
 /// „Draw me a hippo with glasses“ → „a hippo with glasses“. Prázdné: ještě jednou totéž.
 pub fn picture(text: &str) -> Option<String> {
     let raw: Vec<&str> = text.split_whitespace().collect();
@@ -914,6 +1047,49 @@ mod tests {
         assert!(is_question("when did the war end"));
         assert!(!is_question("when it ends close it"));
         assert!(!is_question("do Brna"));
+    }
+
+    #[test]
+    fn english_guards_miss_nothing() {
+        for text in [
+            "shutdown the computer at ten",
+            "shutdown the computer in five minutes",
+            "don't shutdown the computer",
+            "turn off the computer later",
+            "lock the computer later",
+            "mute before the meeting",
+            "mute the sound, not the music",
+            "don't refresh the page",
+            "could you not close Spotify",
+            "close Spotify? no",
+            "close Spotify in a minute",
+            "next song in a minute",
+            "vypni počítač in five minutes",
+            "zavři Spotify at ten",
+            "zamkni počítač later",
+            "cancel the alarm in five minutes",
+            "delete the reminder later",
+        ] {
+            assert!(is_risky(text), "{text}");
+        }
+        for text in [
+            "can you close Spotify",
+            "what are my tasks for tomorrow",
+            "delete tomorrow's reminders",
+            "move the meeting with Petr to Friday",
+            "cancel the meeting on Friday",
+            "close Spotify",
+            "don't remember",
+        ] {
+            assert_eq!(is_risky(text), text == "don't remember", "{text}");
+        }
+    }
+
+    #[test]
+    fn every_english_verb_is_guarded() {
+        for verb in crate::mixed::english_verbs() {
+            assert!(VERBS.contains(&verb), "{verb}");
+        }
     }
 
     #[test]

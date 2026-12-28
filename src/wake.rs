@@ -17,7 +17,7 @@ use std::{
 
 use crate::{
     hex::{Hex, Voice},
-    matcher::{is_negated, normalize},
+    matcher::normalize,
     pace::Spoken,
     settings::{Settings, Store},
     speech::Stage,
@@ -1532,7 +1532,8 @@ where
             let theirs = self.called.is_some() || begun == Some(Some(Whose::Other));
             let harmless = is_goodbye(&text) || is_hush(&text);
             // Na souhlas cizím hlasem Luna odpoví, že ho nebere.
-            let reply = asking && (crate::consent::is_consent(&text) || is_negated(&text));
+            let reply =
+                asking && (crate::consent::is_consent(&text) || crate::consent::is_refusal(&text));
             if whose == Some(Whose::Other) && !(theirs || harmless || reply) {
                 self.talk = self.before;
                 if self.verbose {

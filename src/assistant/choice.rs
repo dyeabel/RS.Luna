@@ -34,7 +34,9 @@ fn refuses(text: &str, rest: &[&str]) -> bool {
     let refuses = rest.iter().any(|w| {
         ["ne", "nic", "nechci", "nech"].contains(w) || w.starts_with("zadn") || *w == "ani"
     });
-    guard::is_refusal(text) || refuses && rest.iter().all(|w| no.contains(w))
+    guard::is_refusal(text)
+        || crate::consent::is_english_refusal(text)
+        || refuses && rest.iter().all(|w| no.contains(w))
 }
 
 /// Pro zkoušku návodu: rozumí otázka „kterou připomínku?“ téhle odpovědi?
@@ -51,6 +53,8 @@ pub(crate) fn is_reply(text: &str) -> bool {
 
 /// Co věta odpovídá na výběr z těchto jmen.
 pub(super) fn answer(text: &str, names: &[Candidate]) -> Answer {
+    let czech = crate::english::choice(text);
+    let text = czech.as_deref().unwrap_or(text);
     let words = normalize(text);
     let rest: Vec<&str> = words
         .iter()
@@ -81,8 +85,8 @@ pub(super) fn answer(text: &str, names: &[Candidate]) -> Answer {
         "druhi", "druha", "druhe", "druhou", "druheho", "druhem", "druhim", "druhej",
     ];
     let order = match rest[..] {
-        ["1"] => Some(0),
-        ["2"] => Some(1),
+        ["1"] | ["cislo", "1"] => Some(0),
+        ["2"] | ["cislo", "2"] => Some(1),
         [w] | [w, "moznost" | "jmeno"] if w.starts_with("prvni") => Some(0),
         [w] | [w, "moznost" | "jmeno"] if second.contains(&w) => Some(1),
         _ => None,
@@ -113,6 +117,8 @@ fn reminder_words(text: &str) -> (Vec<&str>, bool) {
 /// Co věta odpovídá na výběr z připomínek. `names` jsou ty, které zazněly, a `fits` pořadí
 /// těch, na které sedí čas nebo slova odpovědi.
 pub(super) fn answer_reminder(text: &str, names: &[Candidate], fits: &[usize]) -> Answer {
+    let czech = crate::english::choice(text);
+    let text = czech.as_deref().unwrap_or(text);
     let (words, named) = reminder_words(text);
     let query = words.join(" ");
     let plain = normalize(&query);
@@ -135,7 +141,7 @@ pub(super) fn answer_reminder(text: &str, names: &[Candidate], fits: &[usize]) -
                 _ => Answer::Again,
             };
         }
-        [w] | [w, "moznost"] => match w.parse::<usize>() {
+        [w] | [w, "moznost"] | ["cislo", w] => match w.parse::<usize>() {
             Ok(n @ 1..=5) => Some(n - 1),
             _ => reminders::position(w, names.len()),
         },
@@ -155,6 +161,8 @@ fn answer_to(text: &str, choice: &Choice, tools: &Tools) -> Answer {
     if !choice.is_of_reminders() {
         return answer(text, &choice.names);
     }
+    let czech = crate::english::choice(text);
+    let text = czech.as_deref().unwrap_or(text);
     let ids: Vec<String> = choice.names.iter().map(|n| n.value.clone()).collect();
     let query = reminder_words(text).0.join(" ");
     let fits = tools.reminders.narrow(&query, &ids, Now::local());
@@ -276,6 +284,38 @@ mod tests {
             ("odškrtni leden", Answer::Other),
         ] {
             assert_eq!(answer(text, &three), wanted, "{text}");
+        }
+    }
+
+    #[test]
+    fn choice_is_made_in_english() {
+        let name = |label: &str| Candidate {
+            label: label.into(),
+            value: label.into(),
+            place: String::new(),
+        };
+        let one = [name("Faktura leden")];
+        let two = [name("Faktura leden"), name("Faktura únor")];
+        for (text, wanted) in [
+            ("The second one.", Answer::Pick(1)),
+            ("Number two.", Answer::Pick(1)),
+            ("Neither.", Answer::No),
+            ("No.", Answer::No),
+            ("Cancel.", Answer::No),
+        ] {
+            assert_eq!(answer(text, &two), wanted, "{text}");
+        }
+        assert_eq!(answer("Yes.", &one), Answer::Pick(0));
+        for (text, wanted) in [
+            ("All of them.", Answer::All),
+            ("Both.", Answer::All),
+            ("The last one.", Answer::Pick(1)),
+            ("The second one.", Answer::Pick(1)),
+            ("Number two.", Answer::Pick(1)),
+            ("Neither.", Answer::No),
+            ("Nope.", Answer::No),
+        ] {
+            assert_eq!(answer_reminder(text, &two, &[0, 1]), wanted, "{text}");
         }
     }
 

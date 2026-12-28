@@ -256,10 +256,14 @@ impl Dialog {
 
     /// Je věta odpovědí na otázku? `fresh`: zazněla hned po ní, takže platí i holé „ano“.
     pub fn reply(&self, text: &str, fresh: bool) -> Option<Reply> {
-        let words: Vec<String> = normalize(text)
+        let mut words: Vec<String> = normalize(text)
             .into_iter()
-            .filter(|w| !["luno", "luna", "prosim", "tak", "dobre"].contains(&w.as_str()))
+            .filter(|w| !["luno", "luna", "prosim", "please", "tak", "dobre"].contains(&w.as_str()))
             .collect();
+        let said_words = words.clone();
+        if let Some(czech) = czech_reply(&words.join(" ")) {
+            words = czech.split(' ').map(String::from).collect();
+        }
         let plain = words.join(" ");
         let yes = fresh && YES_WORDS.contains(&plain.as_str());
         let no = fresh && NO_WORDS.contains(&plain.as_str());
@@ -301,7 +305,8 @@ impl Dialog {
                 }
             }
             Question::Choice(names) => {
-                let said = words
+                // Tlačítko se jmenuje, jak zaznělo, i když je anglické.
+                let said = said_words
                     .iter()
                     .filter(|w| {
                         !["stiskni", "klikni", "na", "dej", "zmackni"].contains(&w.as_str())
@@ -323,6 +328,26 @@ impl Dialog {
             Question::Name => None,
         }
     }
+}
+
+/// Celá anglická odpověď a co znamená česky.
+fn czech_reply(plain: &str) -> Option<&'static str> {
+    Some(match plain {
+        // „yes“ a „overwrite“ po `normalize`
+        "ies" | "sure" | "go ahead" => "ano",
+        "i agree" | "i confirm" => "souhlasim",
+        "no" | "no thanks" | "nope" | "never mind" => "ne",
+        "save" | "save it" => "uloz",
+        "don t save" | "dont save" | "don t save it" | "dont save it" | "discard"
+        | "discard it" => "neukladej",
+        "overvrite" | "overvrite it" => "prepis",
+        "don t overvrite" | "dont overvrite" | "don t overvrite it" | "dont overvrite it" => {
+            "neprepisuj"
+        }
+        "keep it open" | "keep open" | "leave it open" | "cancel" => "nech",
+        "force quit" | "force quit it" | "force close" => "ukonci",
+        _ => return None,
+    })
 }
 
 const YES_WORDS: &[&str] = &[
@@ -541,6 +566,39 @@ mod tests {
         assert_eq!(choice.reply("Ne.", true), button("No"));
         assert_eq!(choice.reply("Zkusit znovu.", true), button("Retry"));
         assert_eq!(choice.reply("Zesil.", true), None);
+    }
+
+    #[test]
+    fn dialogs_answer_in_english() {
+        let save = dialog(Question::Save);
+        for (text, reply) in [
+            ("Save it.", Some(Reply::Save)),
+            ("Don't save.", Some(Reply::Discard)),
+            ("Discard it.", Some(Reply::Discard)),
+            ("Yes.", Some(Reply::Save)),
+            ("No.", Some(Reply::Cancel)),
+            ("Cancel.", Some(Reply::Cancel)),
+            ("Keep it open.", Some(Reply::Cancel)),
+            ("Save my reminders.", None),
+        ] {
+            assert_eq!(save.reply(text, true), reply, "{text}");
+        }
+        let overwrite = dialog(Question::Overwrite);
+        let button = |n: &str| Some(Reply::Button(n.into()));
+        assert_eq!(overwrite.reply("Overwrite it.", true), button("Yes"));
+        assert_eq!(overwrite.reply("Don't overwrite.", true), button("No"));
+        assert_eq!(overwrite.reply("Yes, please.", true), button("Yes"));
+        let stuck = dialog(Question::Stuck);
+        assert_eq!(stuck.reply("Force quit.", false), Some(Reply::Force));
+        assert_eq!(stuck.reply("Yes.", true), Some(Reply::Force));
+        let choice = dialog(Question::Choice(vec![
+            "Yes".into(),
+            "No".into(),
+            "Save".into(),
+        ]));
+        assert_eq!(choice.reply("Yes.", true), button("Yes"));
+        assert_eq!(choice.reply("No.", true), button("No"));
+        assert_eq!(choice.reply("Save.", true), button("Save"));
     }
 
     #[test]

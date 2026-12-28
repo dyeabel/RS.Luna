@@ -175,6 +175,9 @@ fn is_end(text: &str) -> bool {
 
 /// Celá věta je odmítnutí. „Zruš budík“ ani „stop hudbu“ jím nejsou.
 fn is_no(text: &str) -> bool {
+    if crate::consent::is_english_refusal(text) {
+        return true;
+    }
     const NO: &[&str] = &[
         "ne",
         "nee",

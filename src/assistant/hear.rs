@@ -114,7 +114,7 @@ impl Assistant {
                     let first = rest.first().map_or("", String::as_str);
                     let infinitive = first.trim_end_matches(',').ends_with(['t', 'T']);
                     (infinitive || !guard::is_command(text))
-                        && !is_negated(text)
+                        && !crate::consent::is_refusal(text)
                         && local::find(text, &self.tools).is_none()
                 } else {
                     known != when::Found::Nothing
@@ -148,7 +148,7 @@ impl Assistant {
                 return;
             }
             // „Zruš povolení“ není odpověď. Otázka propadne a věta se splní níž.
-            if yes || is_negated(text) && crate::consent::wish(text).is_none() {
+            if yes || crate::consent::is_refusal(text) && crate::consent::wish(text).is_none() {
                 self.games.forget_question();
                 let about = std::mem::take(&mut self.about);
                 let lasting = yes && is_lasting(text);

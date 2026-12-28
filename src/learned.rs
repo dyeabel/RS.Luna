@@ -436,28 +436,38 @@ impl Learned {
 /// Slova, kterými se Luna ovládá a potvrzuje, nesmí znamenat nic jiného.
 fn is_reserved(text: &str) -> bool {
     let words = normalize(text);
-    words.iter().all(|w| {
-        [
-            "ano",
-            "ne",
-            "jo",
-            "ticho",
-            "stop",
-            "dost",
-            "staci",
-            "luno",
-            "luna",
-            "potvrzuji",
-            "potvrdit",
-            "souhlasim",
-            "nesouhlasim",
-            "udelej",
-            "proved",
-            "to",
-            "zrus",
-        ]
-        .contains(&w.as_str())
-    })
+    // Anglické odpovědi na otázku a slovesa mazání a zavírání.
+    crate::consent::is_consent(text)
+        || crate::consent::is_english_refusal(text)
+        || words.iter().all(|w| {
+            [
+                "ano",
+                "ne",
+                "jo",
+                "ticho",
+                "stop",
+                "dost",
+                "staci",
+                "luno",
+                "luna",
+                "potvrzuji",
+                "potvrdit",
+                "souhlasim",
+                "nesouhlasim",
+                "udelej",
+                "proved",
+                "to",
+                "zrus",
+                "delete",
+                "remove",
+                "uninstall",
+                "close",
+                "quit",
+                "kill",
+                "it",
+            ]
+            .contains(&w.as_str())
+        })
 }
 
 /// Akce tak, jak by ji zapsal místní model podle `model/gramatika.gbnf`.
@@ -619,6 +629,21 @@ pub fn correction(text: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn english_answers_are_never_taught() {
+        for text in [
+            "yes",
+            "go ahead",
+            "I agree",
+            "no thanks",
+            "never mind",
+            "delete it",
+        ] {
+            assert!(is_reserved(text), "{text}");
+        }
+        assert!(!is_reserved("close Spotify"));
+    }
     use crate::settings::Store;
 
     fn learned() -> (Db, Learned) {

@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use crate::{
-    matcher::{Candidate, Intent, Match, find, normalize},
+    matcher::{Candidate, Intent, Match, find},
     profile::Profile,
 };
 
@@ -105,7 +105,7 @@ impl Engine {
 }
 
 pub fn is_confirmation(text: &str) -> bool {
-    let words = normalize(text);
+    let words = crate::consent::words(text);
     !words.is_empty()
         // Přepis plete koncovky (potvrzuji/potvrzuje), „nepotvrzuji“ ale neprojde.
         && words.iter().all(|w| {
@@ -119,6 +119,14 @@ pub fn is_confirmation(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_is_confirmed_in_english() {
+        for text in ["Yes.", "I confirm.", "Sure."] {
+            assert!(is_confirmation(text), "{text}");
+        }
+        assert!(!is_confirmation("No."));
+    }
 
     fn engine() -> Engine {
         Engine::new(

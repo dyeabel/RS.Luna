@@ -432,6 +432,30 @@ pub(crate) mod tests {
                     a.remove_id(&event.uid).unwrap();
                 }
             }
+
+            // Jednotné číslo: jeden úkol v projektu a jedna další kolize.
+            project(projects::Ask::New("sauna".into()));
+            ok(t.add_at("order wood, projekt sauna", now));
+            let said = tools
+                .projects
+                .ask(
+                    &projects::Ask::Status("sauna".into()),
+                    t,
+                    &tools.tracking,
+                    now,
+                )
+                .unwrap();
+            assert!(said.contains(": 0 of 1 task done, 0 percent"), "{said}");
+            let at = Some(17 * 3600);
+            calendar(agenda::Ask::Add(slot(day + 3, at).event("swim")));
+            calendar(agenda::Ask::Add(slot(day + 10, at).event("swim")));
+            let mut yoga = slot(day + 3, at).event("yoga");
+            yoga.opakovat = Some(crate::ics::Rule::simple(crate::ics::Freq::Tydne));
+            let said = a.ask(&agenda::Ask::Add(yoga), now).unwrap();
+            assert!(
+                said.contains(" Within two months it happens 1 more time."),
+                "{said}"
+            );
         });
     }
 

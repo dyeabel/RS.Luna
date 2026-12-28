@@ -12,7 +12,7 @@ use crate::{
     db::Db,
     ics::{Event, Freq, Rule},
     matcher::{normalize, word_similarity},
-    reply::Text,
+    reply::{Text, count},
     say,
     undo::Change,
     when::{self, Details, Found, Repeat},
@@ -685,10 +685,13 @@ impl Agenda {
         if event.opakovat.is_some() {
             let more = match hits.count() {
                 0 => String::new(),
-                n => say!(
-                    " Do dvou měsíců se to stane ještě {n}krát.",
-                    " Within two months it happens {n} more times."
-                ),
+                n => {
+                    let times = count(n, "more time", "more times");
+                    say!(
+                        " Do dvou měsíců se to stane ještě {n}krát.",
+                        " Within two months it happens {times}."
+                    )
+                }
             };
             let words = day_words(day, now);
             let first = capital(&words);

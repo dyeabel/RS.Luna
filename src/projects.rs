@@ -7,6 +7,7 @@ use crate::{
     clock::{DAY, Now},
     db::Db,
     matcher::normalize,
+    reply::count,
     say,
     shelf::{Shelf, new_id},
     tasks::{Filter, Hit, Task, Tasks, pick, read, today},
@@ -76,9 +77,10 @@ impl Board {
             Some(part) => {
                 let (done, all) = (self.done, self.done + self.open.len());
                 let percent = (part * 100.0).round();
+                let tasks = count(all, "task", "tasks");
                 say!(
                     ": hotovo {done} z {all} úkolů, {percent} procent",
-                    ": {done} of {all} tasks done, {percent} percent"
+                    ": {done} of {tasks} done, {percent} percent"
                 )
             }
         };

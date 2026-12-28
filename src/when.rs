@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     clock::{DAY, Now},
     matcher::normalize,
+    say,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -904,26 +905,28 @@ pub fn next(at: i64, repeat: Repeat) -> i64 {
     }
 }
 
+// jen česky: anglicky je před všemi dny „every“
+const EVERY: [&str; 7] = [
+    "každou", "každé", "každé", "každou", "každý", "každý", "každou",
+];
+
 /// „zítra v 8:00“, „v pátek 25. prosince v 15:00“, „každý den v 7:00“
 pub fn describe(at: i64, repeat: Repeat, now: Now) -> String {
     let t = Now::from_stamp(at);
     let day = match (repeat, at.div_euclid(DAY) - now.stamp().div_euclid(DAY)) {
-        (Repeat::Denne, _) => "každý den".into(),
-        (Repeat::Pracovni, _) => "každý pracovní den".into(),
+        (Repeat::Denne, _) => say!("každý den", "every day"),
+        (Repeat::Pracovni, _) => say!("každý pracovní den", "every weekday"),
         (Repeat::Tydne | Repeat::Dny(_), _) => {
             let days = match repeat {
                 Repeat::Dny(days) => days,
                 _ => 1 << t.weekday,
             };
-            let every = [
-                "každou", "každé", "každé", "každou", "každý", "každý", "každou",
-            ];
             // Týden začíná pondělím.
             let days: Vec<u16> = [1, 2, 3, 4, 5, 6, 0]
                 .into_iter()
                 .filter(|d| days & 1 << d != 0)
                 .collect();
-            let lead = days.first().map_or("", |d| every[usize::from(*d)]);
+            let lead = days.first().map_or("", |d| EVERY[usize::from(*d)]);
             let names: Vec<_> = days
                 .iter()
                 .map(|d| Now { weekday: *d, ..t }.weekday_4())
@@ -931,29 +934,31 @@ pub fn describe(at: i64, repeat: Repeat, now: Now) -> String {
             let names = names.join(", ");
             // Před posledním dnem je „a“.
             let names = match names.rsplit_once(", ") {
-                Some((first, last)) => format!("{first} a {last}"),
+                Some((first, last)) => say!("{first} a {last}", "{first} and {last}"),
                 None => names,
             };
-            format!("{lead} {names}")
+            say!("{lead} {names}", "every {names}")
         }
-        (_, -1) => "včera".into(),
-        (_, 0) => "dnes".into(),
-        (_, 1) => "zítra".into(),
-        (_, 2) => "pozítří".into(),
+        (_, -1) => say!("včera", "yesterday"),
+        (_, 0) => say!("dnes", "today"),
+        (_, 1) => say!("zítra", "tomorrow"),
+        (_, 2) => say!("pozítří", "the day after tomorrow"),
         _ => {
             let lead = if matches!(t.weekday, 3 | 4) {
                 "ve"
             } else {
                 "v"
             };
-            format!("{lead} {} {}", t.weekday_4(), t.day_and_month())
+            let (weekday, date) = (t.weekday_4(), t.day_and_month());
+            say!("{lead} {weekday} {date}", "on {weekday} {date}")
         }
     };
     let lead = match t.hour {
         2..=4 | 12..=14 | 20..=23 => "ve",
         _ => "v",
     };
-    format!("{day} {lead} {}", t.time())
+    let time = t.time();
+    say!("{day} {lead} {time}", "{day} at {time}")
 }
 
 #[cfg(test)]
@@ -1407,6 +1412,53 @@ pub mod tests {
             say("2026-12-28 08:00", Repeat::Tydne),
             "každé pondělí v 8:00"
         );
+    }
+
+    #[test]
+    fn times_are_described_in_english() {
+        use crate::reply::{Lang, count, within};
+        within(Lang::En, || {
+            let say = |t: &str, r| describe(Now::parse(t).unwrap().stamp(), r, now());
+            assert_eq!(say("2026-12-24 08:00", Repeat::Jednou), "tomorrow at 8:00");
+            assert_eq!(
+                say("2026-12-28 08:00", Repeat::Tydne),
+                "every Monday at 8:00"
+            );
+            assert_eq!(
+                say("2026-12-24 09:00", Repeat::Pracovni),
+                "every weekday at 9:00"
+            );
+            assert_eq!(say("2026-12-24 07:00", Repeat::Denne), "every day at 7:00");
+            assert_eq!(say("2026-12-22 07:00", Repeat::Jednou), "yesterday at 7:00");
+            assert_eq!(say("2026-12-23 20:00", Repeat::Jednou), "today at 20:00");
+            assert_eq!(
+                say("2026-12-25 12:00", Repeat::Jednou),
+                "the day after tomorrow at 12:00"
+            );
+            assert_eq!(
+                say("2026-12-30 15:05", Repeat::Jednou),
+                "on Wednesday 30 December at 15:05"
+            );
+            assert_eq!(
+                say("2026-12-28 08:00", Repeat::Dny(0b10_1010)),
+                "every Monday, Wednesday and Friday at 8:00"
+            );
+            assert_eq!(now().date(), "Wednesday 23 December 2026");
+            assert_eq!(crate::timers::spoken(600), "10 minutes");
+            assert_eq!(crate::timers::spoken(3600), "1 hour");
+            assert_eq!(
+                crate::timers::spoken(3661),
+                "1 hour and 1 minute and 1 second"
+            );
+            assert_eq!(crate::timers::spoken(0), "0 seconds");
+            assert_eq!(count(1, "reminder", "reminders"), "1 reminder");
+            assert_eq!(count(3, "reminder", "reminders"), "3 reminders");
+            assert_eq!(crate::week::count(3, "item", "items", "items"), "3 items");
+            assert_eq!(crate::week::count(3, "one", "few", "many"), "3 many");
+            assert_eq!(crate::spending::decimal(1.25), "1.25");
+        });
+        assert_eq!(crate::week::count(3, "one", "few", "many"), "3 few");
+        assert_eq!(crate::spending::decimal(1.25), "1,25");
     }
 
     #[test]

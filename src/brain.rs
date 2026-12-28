@@ -40,6 +40,7 @@ use crate::{
     mcp,
     plan::{self, Budget, Check, Gate, Phase, Plan, State},
     policy::Rule,
+    reply::{self, Lang},
     router::Router,
     settings::Store,
     sight,
@@ -565,7 +566,8 @@ impl Brain {
                 );
             }
         }
-        let said = format!("[{}, {}.{note}]\n{text}", now.date(), now.time());
+        let date = reply::within(Lang::Cs, || now.date());
+        let said = format!("[{date}, {}.{note}]\n{text}", now.time());
         let mut turn = vec![match self.attached.take() {
             None => BetaMessageParam::user(said),
             Some(attached) => {
@@ -1471,7 +1473,8 @@ impl Brain {
             }
             // Systémový pokyn slibuje na začátku zprávy datum, bez něj by Claude den hádal.
             let now = Now::local();
-            order = format!("[{}, {}.]\n{order}", now.date(), now.time());
+            let date = reply::within(Lang::Cs, || now.date());
+            order = format!("[{date}, {}.]\n{order}", now.time());
             let (mut changed, mut looked) = (false, false);
             let mut failed = None;
             for _ in 0..2 {

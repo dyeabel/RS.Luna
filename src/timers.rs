@@ -5,7 +5,14 @@ use std::sync::Mutex;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::{clock::Now, db::Db, undo::Change};
+use crate::{
+    clock::Now,
+    db::Db,
+    reply::{self, Lang, Text},
+    say,
+    undo::Change,
+    week::count,
+};
 
 const MAX: usize = 20;
 const LONGEST: u32 = 24 * 3600;
@@ -174,24 +181,24 @@ impl Timers {
 
 /// Doba ve 4. pádě: „2 hodiny a 5 minut“.
 pub(crate) fn spoken(seconds: u32) -> String {
-    let part = |n: u32, one: &str, few: &str, many: &str| match n {
-        0 => None,
-        1 => Some(format!("1 {one}")),
-        2..=4 => Some(format!("{n} {few}")),
-        _ => Some(format!("{n} {many}")),
+    let part = |n: u32, [one, few, many, english]: [&str; 4]| {
+        (n > 0).then(|| match reply::current() {
+            Lang::Cs => count(n as usize, one, few, many),
+            Lang::En => reply::count(n as usize, english, &format!("{english}s")),
+        })
     };
     let parts: Vec<_> = [
-        part(seconds / 3600, "hodinu", "hodiny", "hodin"),
-        part(seconds / 60 % 60, "minutu", "minuty", "minut"),
-        part(seconds % 60, "sekundu", "sekundy", "sekund"),
+        part(seconds / 3600, ["hodinu", "hodiny", "hodin", "hour"]),
+        part(seconds / 60 % 60, ["minutu", "minuty", "minut", "minute"]),
+        part(seconds % 60, ["sekundu", "sekundy", "sekund", "second"]),
     ]
     .into_iter()
     .flatten()
     .collect();
     if parts.is_empty() {
-        "0 sekund".into()
+        say!("0 sekund", "0 seconds")
     } else {
-        parts.join(" a ")
+        parts.join(Text(" a ", " and ").now())
     }
 }
 

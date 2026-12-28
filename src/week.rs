@@ -9,6 +9,7 @@ use crate::{
     db::{Db, HANDOFF, is_recall},
     guard,
     matcher::normalize,
+    reply::{self, Lang},
     settings::Store,
     spending::{Spending, decimal},
     tasks::today,
@@ -160,10 +161,11 @@ pub fn planned(tools: &Tools, now: Now) -> String {
     out
 }
 
+/// Počet se slovem. Angličtina tvar pro dva až čtyři nemá, bere `many`.
 pub(crate) fn count(n: usize, one: &str, few: &str, many: &str) -> String {
     let word = match n {
         1 => one,
-        2..=4 => few,
+        2..=4 if reply::current() == Lang::Cs => few,
         _ => many,
     };
     format!("{n} {word}")

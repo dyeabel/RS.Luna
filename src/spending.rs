@@ -13,7 +13,10 @@ use std::{
 use anyhow::{Context, Result};
 use serde_json::Value;
 
-use crate::clock::{DAY, Now};
+use crate::{
+    clock::{DAY, Now},
+    reply::{self, Lang},
+};
 
 const WEB_SEARCH: f64 = 0.01;
 
@@ -225,7 +228,11 @@ fn month() -> String {
 }
 
 pub fn decimal(dollars: f64) -> String {
-    format!("{dollars:.2}").replace('.', ",")
+    let number = format!("{dollars:.2}");
+    match reply::current() {
+        Lang::Cs => number.replace('.', ","),
+        Lang::En => number,
+    }
 }
 
 /// Měří jeden dotaz. Když se dotaz přeruší, započítá při zahození aspoň odhad,

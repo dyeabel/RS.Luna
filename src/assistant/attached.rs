@@ -5,6 +5,7 @@ use crate::{
     attached::Wish,
     on_phone::{self, ClockWish, Open},
     phone::Opened,
+    reply::{self, Lang},
     when::Repeat,
 };
 
@@ -234,7 +235,8 @@ impl Assistant {
 
     /// Uloží přílohu do stažených souborů a na přání ji otevře. Vrátí, co na to říct.
     fn save(&self, attached: &Attached, open: bool) -> String {
-        let day = Now::local().date().replace(' ', "");
+        // Jméno souboru je česky i po anglickém povelu.
+        let day = reply::within(Lang::Cs, || Now::local().date()).replace(' ', "");
         let photos = attached
             .photos
             .iter()

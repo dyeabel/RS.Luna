@@ -38,6 +38,7 @@ use crate::{
     matcher::normalize,
     misheard::Slip,
     policy,
+    reply::{self, Lang},
     settings::{Settings, Store},
     steps::Step,
     tasks::Filter,
@@ -2171,7 +2172,11 @@ n ::= [1-9] [0-9]?"#;
         let now = Now::local();
         messages.push(json!({
             "role": "user",
-            "content": format!("[{}, {}]{order}\n{text}", now.date(), now.time()),
+            "content": format!(
+                "[{}, {}]{order}\n{text}",
+                reply::within(Lang::Cs, || now.date()),
+                now.time()
+            ),
         }));
         let body = json!({
             "messages": messages,

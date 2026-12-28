@@ -19,6 +19,7 @@ use crate::{
     history,
     matcher::normalize,
     reflection,
+    reply::{self, Lang},
     settings::Store,
     vault::{self, Key},
     when::{self, Repeat},
@@ -50,7 +51,8 @@ impl Entry {
     pub fn line(&self) -> String {
         let at = Now::from_stamp(self.at);
         let text: String = self.text.chars().take(300).collect();
-        format!("{} {} | {}: {text}", at.date(), at.time(), self.kind)
+        let date = reply::within(Lang::Cs, || at.date());
+        format!("{date} {} | {}: {text}", at.time(), self.kind)
     }
 }
 

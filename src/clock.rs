@@ -2,31 +2,33 @@
 
 use anyhow::{Context, Result, ensure};
 
+use crate::reply::{self, Lang, Text};
+
 /// Den v sekundách.
 pub const DAY: i64 = 86_400;
 
-const DAYS: [&str; 7] = [
-    "neděle",
-    "pondělí",
-    "úterý",
-    "středa",
-    "čtvrtek",
-    "pátek",
-    "sobota",
+const DAYS: [Text; 7] = [
+    Text("neděle", "Sunday"),
+    Text("pondělí", "Monday"),
+    Text("úterý", "Tuesday"),
+    Text("středa", "Wednesday"),
+    Text("čtvrtek", "Thursday"),
+    Text("pátek", "Friday"),
+    Text("sobota", "Saturday"),
 ];
-const MONTHS: [&str; 12] = [
-    "ledna",
-    "února",
-    "března",
-    "dubna",
-    "května",
-    "června",
-    "července",
-    "srpna",
-    "září",
-    "října",
-    "listopadu",
-    "prosince",
+const MONTHS: [Text; 12] = [
+    Text("ledna", "January"),
+    Text("února", "February"),
+    Text("března", "March"),
+    Text("dubna", "April"),
+    Text("května", "May"),
+    Text("června", "June"),
+    Text("července", "July"),
+    Text("srpna", "August"),
+    Text("září", "September"),
+    Text("října", "October"),
+    Text("listopadu", "November"),
+    Text("prosince", "December"),
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -203,20 +205,21 @@ impl Now {
 
     /// Den v týdnu ve 4. pádě: „středu“.
     pub fn weekday_4(self) -> &'static str {
-        match self.weekday % 7 {
-            0 => "neděli",
-            3 => "středu",
-            6 => "sobotu",
-            d => DAYS[usize::from(d)],
+        let day = usize::from(self.weekday % 7);
+        match (reply::current(), day) {
+            (Lang::Cs, 0) => Text("neděli", "Sunday").now(),
+            (Lang::Cs, 3) => Text("středu", "Wednesday").now(),
+            (Lang::Cs, 6) => Text("sobotu", "Saturday").now(),
+            _ => DAYS[day].now(),
         }
     }
 
     pub fn day_and_month(self) -> String {
-        format!(
-            "{}. {}",
-            self.day,
-            MONTHS[(usize::from(self.month).max(1) - 1) % 12]
-        )
+        let month = MONTHS[(usize::from(self.month).max(1) - 1) % 12].now();
+        match reply::current() {
+            Lang::Cs => format!("{}. {month}", self.day),
+            Lang::En => format!("{} {month}", self.day),
+        }
     }
 
     pub fn time(self) -> String {
@@ -226,7 +229,7 @@ impl Now {
     pub fn date(self) -> String {
         format!(
             "{} {} {}",
-            DAYS[usize::from(self.weekday) % 7],
+            DAYS[usize::from(self.weekday) % 7].now(),
             self.day_and_month(),
             self.year
         )

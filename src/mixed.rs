@@ -485,6 +485,15 @@ pub fn starts_in_english(text: &str) -> bool {
         && (!known || verb_of(&raw[at..], &plain[at..]).is_some())
 }
 
+/// Slovo hned za anglickým povelem, kterým věta po zdvořilosti začíná.
+pub(crate) fn word_after_order(text: &str) -> Option<&str> {
+    if !starts_in_english(text) {
+        return None;
+    }
+    let (raw, plain) = split(text);
+    raw.get(lead(&plain) + 1).copied()
+}
+
 /// Patří hodina ve větě k anglickému povelu, a ne k hledanému nebo psanému textu?
 fn is_timed(text: &str) -> bool {
     let (_, plain) = split(text);

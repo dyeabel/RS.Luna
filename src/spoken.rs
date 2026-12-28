@@ -254,6 +254,251 @@ pub fn in_words(text: &str) -> String {
     text
 }
 
+const EN_ONES: [&str; 20] = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+];
+const EN_TENS: [&str; 10] = [
+    "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+];
+/// Značky z [`MEASURES`] anglicky: jeden a víc.
+const EN_MEASURES: &[(&str, &str, &str)] = &[
+    ("°C", "degree Celsius", "degrees Celsius"),
+    ("°", "degree", "degrees"),
+    ("%", "percent", "percent"),
+    ("Kč", "Czech crown", "Czech crowns"),
+    ("$", "dollar", "dollars"),
+    ("€", "euro", "euros"),
+    ("km/h", "kilometer per hour", "kilometers per hour"),
+    ("m/s", "meter per second", "meters per second"),
+    ("km", "kilometer", "kilometers"),
+    ("cm", "centimeter", "centimeters"),
+    ("mm", "millimeter", "millimeters"),
+    ("m", "meter", "meters"),
+    ("kg", "kilogram", "kilograms"),
+    ("g", "gram", "grams"),
+    ("ml", "milliliter", "milliliters"),
+    ("l", "liter", "liters"),
+    ("TB", "terabyte", "terabytes"),
+    ("GB", "gigabyte", "gigabytes"),
+    ("MB", "megabyte", "megabytes"),
+    ("kB", "kilobyte", "kilobytes"),
+    ("GHz", "gigahertz", "gigahertz"),
+    ("MHz", "megahertz", "megahertz"),
+    ("Hz", "hertz", "hertz"),
+    ("kWh", "kilowatt hour", "kilowatt hours"),
+    ("kW", "kilowatt", "kilowatts"),
+    ("W", "watt", "watts"),
+    ("V", "volt", "volts"),
+    ("ms", "millisecond", "milliseconds"),
+    ("min", "minute", "minutes"),
+    ("h", "hour", "hours"),
+    ("s", "second", "seconds"),
+];
+
+/// Totéž co [`in_words`] pro anglickou větu.
+pub fn in_english_words(text: &str) -> String {
+    let text = text.replace(['\u{a0}', '\u{202f}'], " ").replace('−', "-");
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut at = 0;
+    while at < chars.len() {
+        let c = chars[at];
+        let before = at.checked_sub(1).map(|i| chars[i]);
+        let digit_after = chars.get(at + 1).is_some_and(char::is_ascii_digit);
+        if c.is_ascii_digit() {
+            if before.is_some_and(char::is_alphabetic) {
+                out.push(' ');
+            }
+            let (words, next) = english_number(&chars, at);
+            out.push_str(&words);
+            at = next;
+            if chars.get(at).is_some_and(|c| c.is_alphabetic()) {
+                out.push(' ');
+            }
+            continue;
+        }
+        // „$20“ se čte „twenty dollars“.
+        if matches!(c, '$' | '€') && digit_after {
+            let mut end = at + 1;
+            while chars.get(end).is_some_and(|c| {
+                c.is_ascii_digit()
+                    || matches!(c, ',' | '.')
+                        && chars.get(end + 1).is_some_and(char::is_ascii_digit)
+            }) {
+                end += 1;
+            }
+            let mut moved: Vec<char> = chars[at + 1..end].to_vec();
+            moved.push(c);
+            let (words, used) = english_number(&moved, 0);
+            if used == moved.len() {
+                out.push_str(&words);
+                at = end;
+                continue;
+            }
+        }
+        match c {
+            '-' if digit_after && !before.is_some_and(char::is_alphanumeric) => {
+                out.push_str("minus ");
+            }
+            '+' => out.push_str(" plus "),
+            '=' => out.push_str(" equals "),
+            '×' => out.push_str(" times "),
+            '÷' => out.push_str(" divided by "),
+            '&' => out.push_str(" and "),
+            '~' | '≈' => out.push_str(" about "),
+            '*' if digit_after => out.push_str(" times "),
+            '*' | '`' | '_' | '#' => {}
+            '/' if digit_after => out.push_str(" over "),
+            c => out.push(c),
+        }
+        at += 1;
+    }
+    let mut text = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    for mark in [",", ".", "!", "?", ";", ":"] {
+        text = text.replace(&format!(" {mark}"), mark);
+    }
+    text
+}
+
+/// Jako [`number`], anglicky.
+fn english_number(chars: &[char], at: usize) -> (String, usize) {
+    let get = |i: usize| chars.get(i).copied();
+    let mut whole = digits(chars, at);
+    let mut end = at + whole.len();
+    // „1,300,000“ je jedno číslo.
+    if whole.len() <= 3 && !whole.starts_with('0') {
+        while get(end) == Some(',') && digits(chars, end + 1).len() == 3 {
+            whole += &digits(chars, end + 1);
+            end += 4;
+        }
+    }
+    let Some(n) = whole.parse::<u64>().ok().filter(|n| {
+        *n < 1_000_000_000_000
+            && (whole.len() == 1 || !whole.starts_with('0') || get(end) == Some(':'))
+    }) else {
+        return (english_one_by_one(&whole), end);
+    };
+
+    // 22:45
+    if get(end) == Some(':') && n <= 24 {
+        let minutes = digits(chars, end + 1);
+        if minutes.len() == 2
+            && let Ok(m @ 0..60) = minutes.parse::<u64>()
+        {
+            let hour = english_cardinal(n);
+            let words = match m {
+                0 => format!("{hour} o'clock"),
+                1..10 => format!("{hour} oh {}", english_cardinal(m)),
+                _ => format!("{hour} {}", english_cardinal(m)),
+            };
+            return (words, end + 3);
+        }
+    }
+
+    // 1st, 22nd
+    let suffix: String = chars[end..].iter().take(2).collect();
+    if matches!(suffix.as_str(), "st" | "nd" | "rd" | "th")
+        && !get(end + 2).is_some_and(char::is_alphanumeric)
+    {
+        return (english_ordinal(n), end + 2);
+    }
+
+    let mut words = english_cardinal(n);
+    let fraction = digits(chars, end + 1);
+    let is_decimal = get(end) == Some('.') && !fraction.is_empty();
+    if is_decimal {
+        words += &format!(" point {}", english_one_by_one(&fraction));
+        end += 1 + fraction.len();
+    } else if matches!(get(end), Some('-' | '–'))
+        && get(end + 1).is_some_and(|c| c.is_ascii_digit())
+    {
+        let (rest, next) = english_number(chars, end + 1);
+        return (format!("{words} to {rest}"), next);
+    }
+
+    // „1990s“ nejsou sekundy.
+    if let Some((sign, next)) =
+        measure(chars, end).filter(|(sign, _)| *sign != "s" || get(end) == Some(' '))
+        && let Some((_, one, many)) = EN_MEASURES.iter().find(|(s, ..)| *s == sign)
+    {
+        let unit = if n == 1 && !is_decimal { one } else { many };
+        words += &format!(" {unit}");
+        end = next;
+    }
+    (words, end)
+}
+
+fn english_one_by_one(digits: &str) -> String {
+    digits
+        .chars()
+        .filter_map(|c| EN_ONES.get(c.to_digit(10)? as usize).copied())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn english_cardinal(n: u64) -> String {
+    for (size, name) in [
+        (1_000_000_000, "billion"),
+        (1_000_000, "million"),
+        (1000, "thousand"),
+        (100, "hundred"),
+    ] {
+        if n >= size {
+            let mut words = format!("{} {name}", english_cardinal(n / size));
+            if !n.is_multiple_of(size) {
+                words += &format!(" {}", english_cardinal(n % size));
+            }
+            return words;
+        }
+    }
+    let n = n as usize;
+    match (n / 10, n % 10) {
+        _ if n < 20 => EN_ONES[n].into(),
+        (tens, 0) => EN_TENS[tens].into(),
+        (tens, ones) => format!("{} {}", EN_TENS[tens], EN_ONES[ones]),
+    }
+}
+
+fn english_ordinal(n: u64) -> String {
+    let words = english_cardinal(n);
+    let (head, last) = words
+        .rsplit_once(' ')
+        .map_or(("", words.as_str()), |(h, l)| (h, l));
+    let last = match last {
+        "one" => "first".into(),
+        "two" => "second".into(),
+        "three" => "third".into(),
+        "five" => "fifth".into(),
+        "eight" => "eighth".into(),
+        "nine" => "ninth".into(),
+        "twelve" => "twelfth".into(),
+        tens => match tens.strip_suffix('y') {
+            Some(stem) => format!("{stem}ieth"),
+            None => format!("{tens}th"),
+        },
+    };
+    format!("{head} {last}").trim_start().into()
+}
+
 /// Zkratka po písmenech: „RTX“ → „er té iks“.
 fn spell(word: &str) -> Option<String> {
     const SPOKEN: &[&str] = &["USB", "API", "CPU", "GPU", "USA", "EU", "OSN", "SSD", "ČR"];
@@ -656,7 +901,7 @@ fn ordinal_for(n: u64, next: &str, before: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::in_words;
+    use super::{in_english_words, in_words};
 
     fn check(cases: &[(&str, &str)]) {
         for (text, expected) in cases {
@@ -747,5 +992,38 @@ mod tests {
                 "Rychlost tři celé pět kilometru za hodinu.",
             ),
         ]);
+    }
+
+    #[test]
+    fn english_numbers_are_words() {
+        for (text, expected) in [
+            ("22:45", "twenty two forty five"),
+            ("7 °C", "seven degrees Celsius"),
+            ("30 %", "thirty percent"),
+            ("10 minutes", "ten minutes"),
+            ("It is 8:00.", "It is eight o'clock."),
+            (
+                "At 8:05, 1 km away.",
+                "At eight oh five, one kilometer away.",
+            ),
+            (
+                "-3°C and 2.5 GB",
+                "minus three degrees Celsius and two point five gigabytes",
+            ),
+            (
+                "$20 or 1,300,000",
+                "twenty dollars or one million three hundred thousand",
+            ),
+            ("10–15 min", "ten to fifteen minutes"),
+            ("Code 0042", "Code zero zero four two"),
+            ("2 × 3 = 6", "two times three equals six"),
+            ("5 men, 5 m", "five men, five meters"),
+            (
+                "The 1st and 22nd, 20th",
+                "The first and twenty second, twentieth",
+            ),
+        ] {
+            assert_eq!(in_english_words(text), expected, "{text}");
+        }
     }
 }

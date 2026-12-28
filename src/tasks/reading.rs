@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     clock::{DAY, Now},
     matcher::normalize,
+    reply::{self, Lang},
     when::{self, Found},
     wording,
 };
@@ -786,8 +787,11 @@ pub fn expand(text: &str, day: i64, turn: u32) -> String {
             continue;
         };
         out += &match name.to_lowercase().as_str() {
-            "datum" => at.day_and_month(),
-            "den" => at.date().split(' ').next().unwrap_or_default().into(),
+            "datum" => reply::within(Lang::Cs, || at.day_and_month()),
+            "den" => {
+                let date = reply::within(Lang::Cs, || at.date());
+                date.split(' ').next().unwrap_or_default().into()
+            }
             "týden" | "tento týden" => format!("{}. týden", week(day)),
             "minulý týden" => format!("{}. týden", week(day - 7)),
             "měsíc" | "tento měsíc" => month(0).into(),

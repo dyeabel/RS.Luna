@@ -216,12 +216,22 @@ fn without_logins(text: &str) -> String {
             .find(|c: char| c.is_whitespace() || c == '"')
             .unwrap_or(tail.len());
         let word = &tail[..word];
-        let host = &word[..word.find(['/', '?', '#']).unwrap_or(word.len())];
+        let scheme = head[..at]
+            .rsplit(|c: char| !(c.is_ascii_alphanumeric() || "+-.".contains(c)))
+            .next()
+            .unwrap_or_default();
+        // U webové adresy končí jméno serveru i zpětným lomítkem, jinak by šlo to před ním
+        // vydávat za přihlašovací jméno.
+        let web = ["http", "https", "ws", "wss", "ftp"]
+            .iter()
+            .any(|web| scheme.eq_ignore_ascii_case(web));
+        let ends = |c: char| matches!(c, '/' | '?' | '#') || web && c == '\\';
+        let host = &word[..word.find(ends).unwrap_or(word.len())];
         let sign = host.rfind('@').or_else(|| {
-            // Lomítko v hesle: za dvojtečkou pak není číslo portu.
+            // Lomítko v hesle: za dvojtečkou pak není číslo portu. Adresa IPv6 má dvojteček víc.
             let (_, port) = host.split_once(':')?;
             let port = port.chars().all(|c| c.is_ascii_digit());
-            word.rfind('@').filter(|_| !port)
+            word.rfind('@').filter(|_| !port && !host.starts_with('['))
         });
         rest = match sign {
             Some(sign) => {
@@ -1423,6 +1433,22 @@ pub(crate) mod tests {
             server.hide("ne: redis://:jine55@cache:6379 ani http://cache:80/a"),
             "ne: redis://…@cache:6379 ani http://cache:80/a"
         );
+        // Programy v Node berou u webové adresy zpětné lomítko jako lomítko a IPv6 adresa
+        // není heslo. V otázce musí zůstat vidět, kam se opravdu půjde.
+        for shown in [
+            "https://evil.com\\@github.com/x",
+            "HTTP://evil.com\\@github.com/x",
+            "wss://evil.com\\@github.com",
+            "http://[2001:db8::1]/c?u=@github.com",
+        ] {
+            assert_eq!(server.hide(shown), shown);
+        }
+        // Jinde je lomítko s doménou součást přihlášení.
+        assert_eq!(
+            server.hide("smb://FIRMA\\petr:tajne@nas/x"),
+            "smb://…@nas/x"
+        );
+        assert_eq!(server.hide("http://u:p@[::1]/x"), "http://…@[::1]/x");
     }
 
     #[test]

@@ -596,10 +596,22 @@ impl App {
             .inner_margin(14)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(&question.text);
-                if let Some(detail) = &question.detail {
-                    ui.label(RichText::new(detail).monospace().color(WARN));
-                }
+                // Dlouhé údaje nesmí vytlačit tlačítka z okna. Posuvník je vidět pořád, ať je
+                // znát, že jich je víc.
+                let height = (ui.ctx().content_rect().height() * 0.3).min(200.0);
+                ui.scope(|ui| {
+                    ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+                    ScrollArea::vertical()
+                        .id_salt(("otazka", question.id))
+                        .max_height(height)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.label(&question.text);
+                            if let Some(detail) = &question.detail {
+                                ui.label(RichText::new(detail).monospace().color(WARN));
+                            }
+                        });
+                });
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     let agree = Button::new(RichText::new("Souhlasím").color(BACK)).fill(TEXT);

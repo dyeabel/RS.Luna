@@ -2223,6 +2223,57 @@ pub mod tests {
         assert!(hand.find("Je devět.").is_none());
     }
 
+    /// Otázka s dlouhými údaji nesmí z okna vytlačit tlačítka ani psací pole.
+    #[test]
+    fn long_question_keeps_the_buttons_in_sight() {
+        let (parts, _inputs) = fake_parts("okno-dlouha-otazka");
+        parts.feed.push(Kind::User, "zapiš to do souboru");
+        let detail = "řádek souboru\n".repeat(100);
+        let feed = parts.feed.clone();
+        feed.ask("Mám použít nástroj write_file?", Some(&detail), true, false);
+        let ctx = egui::Context::default();
+        dress(&ctx);
+        let mut app = App::new(parts, Arc::default());
+        // Nejmenší okno, na jaké se dá zmenšit.
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(720.0, 460.0));
+        let mut frame = || {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.whole(ui));
+            out.textures_delta.clear();
+            out.shapes
+        };
+        fn seen(shape: &egui::Shape, clip: egui::Rect, all: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| seen(s, clip, all)),
+                egui::Shape::Text(t) => {
+                    let first = t.pos + vec2(4.0, 4.0);
+                    if clip.contains(first) {
+                        all.push(t.galley.text().into());
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Panel si výšku srovná až během několika snímků.
+        for _ in 0..4 {
+            frame();
+        }
+        let mut all = Vec::new();
+        for shape in frame() {
+            seen(&shape.shape, shape.clip_rect.intersect(screen), &mut all);
+        }
+        for text in [
+            "Mám použít nástroj write_file?",
+            "Souhlasím a už se neptej",
+            "Napište Luně",
+        ] {
+            assert!(all.iter().any(|t| t.contains(text)), "{text}: {all:?}");
+        }
+    }
+
     #[test]
     fn start_after_sign_in_is_offered_once() {
         // Kdo ho už zapnuté má, tomu se nenabízí. „Zapnout“ by sáhlo do registru.

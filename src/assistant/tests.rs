@@ -7865,6 +7865,20 @@ async fn reminder_speaks_the_language_it_was_made_in() {
     s.end().await;
 }
 
+#[tokio::test]
+async fn english_form_names_the_missing_hour_in_english() {
+    let s = start("formular-chybi-hodina-anglicky");
+    s.say("remind me");
+    let id = form_titled(&s, "New reminder").await.id;
+    form_set(&s, id, "co", "call mom");
+    form_set(&s, id, "kdy", "zítra");
+    submit(&s, id);
+    s.wait_for_text("Still missing").await;
+    assert_eq!(s.hud.text(), "Still missing: When.");
+    assert!(s.tools.reminders.all().is_empty());
+    s.end().await;
+}
+
 /// Doplněný čas řeč nemění, ani když sám vypadá česky.
 #[tokio::test]
 async fn filled_in_time_keeps_the_language() {

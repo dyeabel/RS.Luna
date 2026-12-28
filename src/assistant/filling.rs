@@ -325,10 +325,9 @@ impl Assistant {
         let day_only = |f: &crate::form::Field| {
             f.key == "kdy" && matches!(f.value, Some(Value::When { timed: false, .. }))
         };
-        if matches!(open.then, Then::Local(About::Reminder))
-            && open.form.fields.iter().any(day_only)
-        {
-            missing.push("Kdy");
+        if matches!(open.then, Then::Local(About::Reminder)) {
+            let fields = open.form.fields.iter().filter(|f| day_only(f));
+            missing.extend(fields.map(|f| f.name.as_str()));
         }
         if !missing.is_empty() {
             let missing = crate::say!("Ještě chybí: {}.", "Still missing: {}.", missing.join(", "));

@@ -1554,6 +1554,9 @@ mod tests {
         if let Some(found) = local::find(text, tools) {
             return format!("{found:?}");
         }
+        // Víc povelů dělí `decide` až v českém znění.
+        let czech = crate::mixed::to_czech(text);
+        let text = czech.as_deref().unwrap_or(text);
         let Some(parts) = guard::split(text).or_else(|| local::both_apps(text, tools)) else {
             return "-".into();
         };
@@ -1626,7 +1629,14 @@ mod tests {
     async fn pairs_do_the_same() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/mereni/dvojice.tsv");
         let set = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
-        let tools = audit_tools("dvojice");
+        // Bez nainstalovaných aplikací by věty o nich neporovnaly nic.
+        let app = |name: &str| crate::apps::App {
+            name: name.into(),
+            id: name.into(),
+        };
+        let apps = ["Spotify", "Google Chrome", "Teams", "Word", "Excel"].map(app);
+        let tools = Arc::into_inner(audit_tools("dvojice")).unwrap();
+        let tools = Arc::new(tools.with_apps(apps.to_vec()));
         let mut wrong = Vec::new();
         for line in set.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let cells: Vec<&str> = line.split('\t').collect();
@@ -1647,7 +1657,8 @@ mod tests {
                             said = said.replace(from, to);
                         }
                     }
-                    said == wanted || said == after
+                    // „-“ na obou stranách by prošlo, i kdyby angličtině vzor chyběl.
+                    wanted != "-" && (said == wanted || said == after)
                 }
             };
             if !fits {

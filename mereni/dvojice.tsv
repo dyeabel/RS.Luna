@@ -53,7 +53,7 @@ přečti připomínky	read my reminders
 zruš připomínku na zubaře	cancel the zubař reminder	zubar"=zubare"
 zruš připomínku na zubaře	delete the reminder about zubař	zubar"=zubare"
 smaž všechny připomínky	delete all reminders	
-zruš tu druhou	cancel the second one	
+zruš tu druhou	cancel the second one	model
 připomeň mi až přijdu domů zalít kytky	remind me when I get home to water the plants	water the plants=zalít kytky
 nastav časovač na deset minut	set a timer for ten minutes	
 nastav časovač na deset minut	start a 10 minute timer	
@@ -100,14 +100,15 @@ předchozí skladba	go back a track
 spusť Spotify	start up Spotify	
 zavři Word a ulož to	close Word and save it	
 otevři Word a Excel	open Word and Excel	
+otevři Spotify a Google Chrome	open Spotify and Google Chrome	
 zavři ho	close it	model
 přepni na Word	go to Word	
 minimalizuj okno	minimise the window	
-zavři okno	close the window	
+zavři okno	close the window	model
 dej Word doleva a Excel doprava	put Word on the left and Excel on the right	
 ukaž plochu	show the desktop	
 minimalizuj všechno	minimize everything	
-celou obrazovku	full screen	
+celou obrazovku	full screen	model
 jaké mám otevřené záložky	what tabs do I have open	
 přepni na další záložku	next tab	
 přepni na třetí záložku	go to the third tab	
@@ -167,7 +168,7 @@ to si nepamatuj	don't remember that
 co ses naučil	what have you learned	
 zapomeň povel jdeme pracovat	forget the command jdeme pracovat	
 zapomeň naučené povely	forget learned commands	
-to jsem nechtěl	I didn't mean that	
+to jsem nechtěl	I didn't mean that	model
 zapomeň přeslech hrocha	forget the mishearing hrocha	
 převeď rutiny na úkoly	convert routines to tasks	
 ulož kalendář do souboru	save the calendar to a file	

@@ -915,6 +915,19 @@ mod tests {
         );
     }
 
+    /// V `mereni/dvojice.tsv` mají „model“: česká pravidla je bez rozhovoru nevyřídí.
+    #[test]
+    fn silent_rows_still_reach_the_czech_command() {
+        for (said, czech) in [
+            ("cancel the second one", "zruš tu druhou"),
+            ("close the window", "zavři okno"),
+            ("full screen", "celou obrazovku"),
+            ("I didn't mean that", "to jsem nechtěl"),
+        ] {
+            assert_eq!(find(said).as_deref(), Some(czech), "{said}");
+        }
+    }
+
     #[test]
     fn go_to_switches_to_the_app() {
         assert_eq!(find("go to Word").as_deref(), Some("přepni na Word"));
@@ -969,8 +982,6 @@ mod tests {
             "call the bank and cut the grass",
             "call the bank and focus on taxes",
             "call the bank and google the address",
-            "call the bank and increase the limit",
-            "call the bank and reopen the ticket",
             "call the bank and increase the limit",
             "call the bank and reopen the ticket",
         ] {

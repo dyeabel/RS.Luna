@@ -433,12 +433,17 @@ pub fn is_risky(text: &str) -> bool {
         .skip(1)
         .any(|part| self::words(part).first().is_some_and(|w| w == "not"))
         || words.last().is_some_and(|w| w == "no");
+    // „Close Word and save it“ je jedno zavření.
+    let one_close = template
+        .as_deref()
+        .is_some_and(|czech| czech.ends_with(" a ulož to"));
     let follows = |from: usize| {
         let rest: Vec<&str> = all[from..].iter().map(String::as_str).collect();
         starts_order(&rest)
     };
-    let joined =
-        (1..words.len()).any(|i| is(i, &["and", "then"]) && ordered(&words[..i]) && follows(i + 1));
+    let joined = !one_close
+        && (1..words.len())
+            .any(|i| is(i, &["and", "then"]) && ordered(&words[..i]) && follows(i + 1));
     // Co má počkat, nesmí se stát hned: „in five minutes shut down the computer“.
     let first = words.iter().find(|w| VERBS.contains(&w.as_str()));
     let later = first.is_some_and(|w| LATER.contains(&w.as_str()));

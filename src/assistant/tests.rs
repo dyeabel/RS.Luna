@@ -8363,3 +8363,22 @@ async fn stopped_turn_takes_its_picture_with_it() {
     a.remember("Kytka.".into(), false);
     assert!(!a.history.last().unwrap().pictured);
 }
+
+/// Co anglická odpověď o pozastaveném úkolu radí říct, to úkol opravdu rozjede a ukončí.
+#[tokio::test]
+async fn english_words_resume_and_end_the_paused_task() {
+    let s = start("ukol-anglicky");
+    start_asking(&s).await;
+    for (asked, go) in [(2, "continue"), (3, "Please continue the task.")] {
+        s.say("ztlum zvuk");
+        in_phase(&s, PlanPhase::Paused).await;
+        s.say(go);
+        said(&s, "Na jakou adresu to mám připravit?", asked).await;
+    }
+    s.say("ztlum zvuk");
+    in_phase(&s, PlanPhase::Paused).await;
+    s.say("End the task.");
+    said(&s, "Neudělala jsem: zapsat úkol.", 1).await;
+    no_plan(&s).await;
+    s.end().await;
+}

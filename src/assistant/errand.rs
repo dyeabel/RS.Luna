@@ -137,16 +137,18 @@ fn saved_state(state: &StepState) -> SavedState {
 
 fn words(text: &str) -> Vec<String> {
     let mut words = normalize(text);
-    words.retain(|w| !["luno", "luna", "prosim", "uz"].contains(&w.as_str()));
+    words.retain(|w| !["luno", "luna", "prosim", "please", "uz"].contains(&w.as_str()));
     words
 }
 
-/// „Pokračuj“, i „pokračuj v úkolu“.
+/// „Pokračuj“, i „pokračuj v úkolu“ a „continue the task“.
 pub(super) fn is_go(text: &str) -> bool {
     let words = words(text);
-    let rest = ["v", "s", "ukol", "ukolu", "ukolem", "dal", "ted", "tak"];
+    let rest = [
+        "v", "s", "ukol", "ukolu", "ukolem", "dal", "ted", "tak", "the", "task",
+    ];
     words.split_first().is_some_and(|(first, others)| {
-        ["pokracuj", "pokracujte"].contains(&first.as_str())
+        ["pokracuj", "pokracujte", "continue"].contains(&first.as_str())
             && others.iter().all(|w| rest.contains(&w.as_str()))
     })
 }
@@ -164,9 +166,10 @@ fn is_end(text: &str) -> bool {
         "zruste",
         "zastav",
         "zastavte",
+        "end",
     ];
     const REST: &[&str] = &[
-        "to", "s", "tim", "ten", "tenhle", "cely", "ukol", "ukolu", "praci",
+        "to", "s", "tim", "ten", "tenhle", "cely", "ukol", "ukolu", "praci", "the", "task",
     ];
     words(text).split_first().is_some_and(|(first, others)| {
         VERBS.contains(&first.as_str()) && others.iter().all(|w| REST.contains(&w.as_str()))

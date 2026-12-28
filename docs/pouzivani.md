@@ -164,7 +164,7 @@ Anglickou větu Luna nepřekládá do češtiny a zpátky. Rozumí jí, odpoví 
 „remind me tomorrow at nine to call the dentist“ uloží připomínku „call the dentist“, „draw me
 a hippo with glasses“ kreslí přímo podle anglických slov. Další česká věta je zase česky.
 
-- Krátká hlášení programu („Je 9:04.“, „Časovač na 10 minut běží.“) zůstávají česky.
+- Po anglickém povelu jsou anglicky i otázky a hlášení, nahlas i v rozhovoru. Česká věta je zase česky. Připomínka se ozve řečí, kterou jste ji založili.
 - Svolení jde dát i anglicky, ale jen jako odpověď na otázku: „yes“, „sure“ a „go ahead“ platí jako „ano“, „I agree“ a „I confirm“ jako „souhlasím“, „no“ a „cancel“ jako „ne“.
 
 ## Povely

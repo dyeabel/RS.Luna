@@ -285,10 +285,17 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
         let any = plain(any);
         words.iter().position(|w| any.contains(w))
     };
-    let coded = first(&[
-        "function", "script", "method", "class", "program", "query", "module", "test", "tests",
-        "loop",
-    ]);
+    // „Write a speech for my class“ programem není: slabá slova platí jen hned za „write“
+    // nebo ve větě o kódu.
+    let strong_code = plain(&["function", "script", "method", "query", "module"]);
+    let weak_code = plain(&["class", "program", "test", "tests", "loop"]);
+    let between = plain(&["a", "an", "the", "some", "me", "unit"]);
+    let coded = words.iter().enumerate().position(|(i, w)| {
+        let before = words[..i].iter().rev().find(|w| !between.contains(w));
+        strong_code.contains(w)
+            || weak_code.contains(w)
+                && (is(&["code"]) || before.is_some_and(|b| opening.contains(b)))
+    });
     // „Write an email about the test“ píše zprávu, „a function that validates an email“ program.
     let mailed = first(&["email", "mail", "message", "letter"]);
     let written = is(&["write"])
@@ -736,6 +743,9 @@ mod tests {
             "write a loop to go over the files that changed",
             "what does the new function in main.rs do",
             "what does new do in Java",
+            "write unit tests for the parser",
+            "write me a program that counts words",
+            "write the code for a class with a loop",
         ] {
             if !is_about(text, &[]) {
                 wrong.push(text);
@@ -755,6 +765,10 @@ mod tests {
             "write a message to Petr that the script is already running",
             "what time is my class",
             "what is new in Rust",
+            "write a speech for my class",
+            "write a training program for next week",
+            "write down that I have a test on Monday",
+            "write a poem about a test",
         ] {
             if is_about(text, &[]) {
                 wrong.push(text);

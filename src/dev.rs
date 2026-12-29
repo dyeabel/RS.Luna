@@ -269,18 +269,24 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
     let english_language = is(&meant.copied().collect::<Vec<_>>());
     // „This code“ nebo „my script“; „the door code“ tak nezní.
     let pointing = plain(&["this", "that", "my"]);
-    let pointable = plain(&[
-        "code", "function", "script", "method", "class", "query", "module",
-    ]);
+    // „Class“ tu chybí, „what time is my class“ je vyučování.
+    let pointable = plain(&["code", "function", "script", "method", "query", "module"]);
     let pointed = words
         .windows(2)
         .any(|w| pointing.contains(&w[0]) && pointable.contains(&w[1]));
     // „Write a function“, ale „add a task write tests“ je úkol.
+    let first = |any: &[&str]| {
+        let any = plain(any);
+        words.iter().position(|w| any.contains(w))
+    };
+    let coded = first(&[
+        "function", "script", "method", "class", "program", "query", "module", "test", "tests",
+        "loop",
+    ]);
+    // „Write an email about the test“ píše zprávu, „a function that validates an email“ program.
+    let mailed = first(&["email", "mail", "message", "letter"]);
     let written = is(&["write"])
-        && is(&[
-            "function", "script", "method", "class", "program", "query", "module", "test", "tests",
-            "loop",
-        ])
+        && coded.is_some_and(|code| mailed.is_none_or(|mail| code < mail))
         && !is(&["task", "tasks", "reminder", "note", "calendar"])
         // „Write to Petr that the script runs“ je zpráva.
         && !words.windows(2).any(|w| w == plain(&["write", "to"]));
@@ -735,6 +741,9 @@ mod tests {
             "what's new in Rust",
             "how did people react",
             "find the file invoice.txt",
+            "write an email to my boss about the test on Monday",
+            "write a message to Petr that the script is already running",
+            "what time is my class",
         ] {
             if is_about(text, &[]) {
                 wrong.push(text);

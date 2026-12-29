@@ -572,7 +572,14 @@ pub fn for_claude(text: &str) -> Option<String> {
     let asked = plain[..name]
         .iter()
         .any(|w| ["zeptej", "zeptat", "at", "nech", "pouzij", "poptej"].contains(&w.as_str()));
-    asked.then(|| words[name + 1..].join(" "))
+    // „Ask Claude“ jen na začátku po oslovení, „why did you ask Claude“ prosba není.
+    const POLITE: &[&str] = &[
+        // Po [`normalize`] je z „y“ „i“: „hey“, „you“.
+        "please", "luna", "luno", "hei", "ok", "okay", "can", "could", "would", "iou",
+    ];
+    let start = plain.iter().position(|w| !POLITE.contains(&w.as_str()))?;
+    let english = start + 1 == name && plain[start] == "ask";
+    (asked || english).then(|| words[name + 1..].join(" "))
 }
 
 /// Směr hlasitosti, když je z věty jasný. Model si ho občas splete.
@@ -1183,6 +1190,21 @@ mod tests {
         );
         assert_eq!(for_claude("zeptej se klóda").as_deref(), Some(""));
         assert_eq!(for_claude("kolik stojí Claude"), None);
+        for (said, asked) in [
+            (
+                "ask Claude what I have in the Documents folder",
+                "what I have in the Documents folder",
+            ),
+            (
+                "Luna, please ask Claude what plant this is",
+                "what plant this is",
+            ),
+            ("can you ask Claude", ""),
+        ] {
+            assert_eq!(for_claude(said).as_deref(), Some(asked), "{said}");
+        }
+        assert_eq!(for_claude("why did you ask Claude"), None);
+        assert_eq!(for_claude("did Petr ask Claude about it"), None);
     }
 
     #[test]

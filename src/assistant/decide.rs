@@ -2258,13 +2258,8 @@ pub(crate) mod tests {
             // S přílohou rozhoduje o větě ona, a co s textem, poznává se až pak.
             let meant = |text: &str| {
                 let wishes = attached.each_ref().map(|a| a.wish(text));
-                let order = crate::mixed::to_czech(text).unwrap_or_else(|| text.into());
-                let reads = (
-                    crate::scan::wants_text(&order),
-                    crate::scan::is_verbatim(&order),
-                );
-                let to = crate::translating::target(&order, "Good evening, everyone.");
-                format!("{wishes:?} {reads:?} {to:?}")
+                let reads = crate::attached::reading(text, "Good evening, everyone.");
+                format!("{wishes:?} {reads:?}")
             };
             if meant(english) != meant(czech) {
                 let (cs, en) = (meant(czech), meant(english));

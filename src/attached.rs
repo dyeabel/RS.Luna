@@ -266,23 +266,22 @@ impl Attached {
             .iter()
             .map(|p| sight::data_url(kind(p), p))
             .collect();
-        // Přepis a překlad poznávají jen české povely, model dostane větu, jak zazněla.
-        let order = crate::mixed::to_czech(asked);
-        let order = order.as_deref().unwrap_or(asked);
-        let paper = if self.scanned || !photos.is_empty() && scan::wants_text(order) {
+        // Model dostane větu, jak zazněla.
+        let (wants_text, verbatim, _) = reading(asked, "");
+        let paper = if self.scanned || !photos.is_empty() && wants_text {
             scan::read(router, &photos).await
         } else {
             None
         };
         if let Some(paper) = &paper
-            && scan::is_verbatim(order)
+            && verbatim
         {
             return Ok(paper.clone());
         }
         let written = paper.as_deref().unwrap_or(&self.text);
         if (paper.is_some() || self.photos.is_empty())
             && (1..=TRANSLATED).contains(&written.chars().count())
-            && let Some(to) = translating::target(order, written)
+            && let Some(to) = reading(asked, written).2
         {
             match router.translate(written, to).await {
                 Ok(Some(done)) => return Ok(done),
@@ -314,6 +313,18 @@ impl Attached {
         let seen = router.see(&photos, &text, asked).await;
         seen.ok_or("místní model to z fotky nepoznal") // jen česky: důvod předání Claudovi
     }
+}
+
+/// Co věta chce s textem na fotce nebo v příloze: přečíst ho, opsat slovo od slova a do jaké
+/// řeči přeložit `written`. Přepis a překlad poznávají jen české povely.
+pub(crate) fn reading(asked: &str, written: &str) -> (bool, bool, Option<&'static str>) {
+    let order = crate::mixed::to_czech(asked);
+    let order = order.as_deref().unwrap_or(asked);
+    (
+        scan::wants_text(order),
+        scan::is_verbatim(order),
+        translating::target(order, written),
+    )
 }
 
 /// Delší text by se modelu na překlady nevešel do paměti.

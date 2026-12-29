@@ -18,7 +18,7 @@ use crate::{
     keys::{Key, parse_key},
     matcher::{FILLER, normalize},
     profile::Profile,
-    reply::Text,
+    reply::{Lang, Later, Text, within},
     say,
     settings::Store,
 };
@@ -98,9 +98,12 @@ impl Games {
             loop {
                 // Sama od sebe mluví jazykem aplikace.
                 let lang = games.0.store.get().jazyk;
-                for problem in crate::reply::within(lang, || games.reload()) {
-                    crate::problem!("{problem}");
-                    hud.set(State::Error, &problem);
+                for problem in games.reload() {
+                    let [cs, en] = [Lang::Cs, Lang::En]
+                        .map(|lang| within(lang, || problem.now().to_string()));
+                    // jiné údaje: táž chyba v každé řeči
+                    crate::problem!("{cs}"; "{en}");
+                    hud.set(State::Error, &within(lang, || problem.now().to_string()));
                 }
                 if let Some(name) = games.newly_seen() {
                     crate::note!("Hra v popředí: {name}"; "Game in the foreground: {name}");
@@ -117,7 +120,7 @@ impl Games {
 
     /// Načte nové a změněné profily, vrátí popis chyb. Nezměněné hry si
     /// nechají stav přepínačů.
-    pub fn reload(&self) -> Vec<String> {
+    pub fn reload(&self) -> Vec<Later> {
         let mut files: Vec<PathBuf> = fs::read_dir(&self.0.dir)
             .into_iter()
             .flatten()
@@ -167,17 +170,20 @@ impl Games {
                         .iter()
                         .find(|p| games.iter().any(|g| g.processes.contains(p)));
                     if let Some(process) = taken {
-                        problems.push(format!(
-                            "{}: program {process} už má jiný profil", // jen česky: do logu
-                            file_name(&game.path)
-                        ));
+                        let name = file_name(&game.path);
+                        problems.push(Later::new(|| {
+                            crate::say!(
+                                "{name}: program {process} už má jiný profil",
+                                "{name}: the program {process} already has another profile"
+                            )
+                        }));
                     } else {
                         game.name = profile.name.clone();
                         game.processes = profile.processes.clone();
                         game.engine = Arc::new(Mutex::new(Engine::new(profile)));
                     }
                 }
-                Err(e) => problems.push(format!("{e:#}")),
+                Err(e) => problems.push(Later::new(|| format!("{e:#}"))),
             }
             games.push(game);
         }
@@ -357,6 +363,8 @@ pub mod tests {
         fraze = ["přibrzdi"]
     "#;
 
+    use crate::reply::{self, Lang};
+
     /// Hra s profilem, okno v popředí a záznam stisků.
     pub fn fake_games(name: &str, store: Store) -> (Games, Log, Log) {
         let dir = std::env::temp_dir().join(format!("luna-hry-{}-{name}", std::process::id()));
@@ -453,6 +461,20 @@ pub mod tests {
             Some(Reply::Failed(_))
         ));
         assert!(pressed.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn taken_program_is_told_in_english() {
+        let (games, _, _) = fake_games("zdvojena", Store::in_memory());
+        fs::write(games.0.dir.join("zdvojeny.toml"), PROFILE).unwrap();
+        let problems = games.reload();
+        let english = reply::within(Lang::En, || problems[0].to_string());
+        assert_eq!(english, "zdvojeny.toml: the program hra.exe already has another profile");
+        assert_eq!(
+            problems[0].to_string(),
+            "zdvojeny.toml: program hra.exe už má jiný profil"
+        );
+        fs::remove_dir_all(&games.0.dir).unwrap();
     }
 
     #[test]

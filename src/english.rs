@@ -1246,8 +1246,18 @@ pub(crate) fn has_unread_repeat(text: &str) -> bool {
         let word = read.at(i).trim_end_matches('s');
         DAYS.iter().any(|(day, ..)| *day == word)
             || [
-                "day", "week", "month", "year", "hour", "minute", "weekend", "weekday", "morning",
-                "afternoon", "evening", "night",
+                "day",
+                "week",
+                "month",
+                "year",
+                "hour",
+                "minute",
+                "weekend",
+                "weekday",
+                "morning",
+                "afternoon",
+                "evening",
+                "night",
             ]
             .contains(&word)
     };

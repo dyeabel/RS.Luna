@@ -483,6 +483,11 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
         "set|start|create|make (a|an|the) {t} timer for {x}",
         "nastav časovač na {x} {t}",
     ),
+    // „That timer“ není jméno, proto před vzorem se jménem.
+    (
+        "cancel|stop (the|my|that|this) (current|running) timer",
+        "zruš časovač",
+    ),
     ("cancel|stop (the|my) {x} timer", "zruš časovač na {x}"),
     (
         "set|start|create|make (a|an|the) timer {t}",
@@ -492,7 +497,6 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
         "set|start|create|make (a|an) {t} timer",
         "nastav časovač {t}",
     ),
-    ("cancel|stop (the|my) timer", "zruš časovač"),
     ("let me know {t}", "dej mi vědět {t}"),
     ("how much time is left", "kolik zbývá"),
     (
@@ -2014,6 +2018,22 @@ mod tests {
         assert_eq!(
             find("add to my calendar a one to one with Petr tomorrow").as_deref(),
             Some("dej do kalendáře one to one with Petr zítra")
+        );
+    }
+
+    #[test]
+    fn that_timer_is_not_a_name() {
+        for said in [
+            "cancel that timer",
+            "cancel this timer",
+            "stop the current timer",
+            "stop my running timer",
+        ] {
+            assert_eq!(find(said).as_deref(), Some("zruš časovač"), "{said}");
+        }
+        assert_eq!(
+            find("cancel the eggs timer").as_deref(),
+            Some("zruš časovač na eggs")
         );
     }
 

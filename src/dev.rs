@@ -145,8 +145,14 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
         "verification",
     ]);
     // Co je nového, ví internet, ne místní model.
+    // „What's new“ je novinka, „what does the new function do“ ne.
+    let said = format!(" {} ", words.join(" "));
+    let new = ["what is new", "what s new", "whats new"]
+        .iter()
+        .any(|p| said.contains(&format!(" {} ", normalize(p).join(" "))));
     let news = starts(&["nejnovejs", "novink", "latest", "newest"])
-        || is(&["new", "news"]) && is(&["what"])
+        || new
+        || is(&["news"]) && is(&["what"])
         || starts(&["verz"]) && is(&["jaka", "ktera", "kdi", "posledni", "aktualni"]);
     if other_code || news {
         return false;
@@ -726,6 +732,8 @@ mod tests {
             "write a loop that prints ten numbers",
             "write a Python decorator that logs calls",
             "write a function that validates an email",
+            "what does the new function in main.rs do",
+            "what does new do in Java",
         ] {
             if !is_about(text, &[]) {
                 wrong.push(text);
@@ -744,6 +752,7 @@ mod tests {
             "write an email to my boss about the test on Monday",
             "write a message to Petr that the script is already running",
             "what time is my class",
+            "what is new in Rust",
         ] {
             if is_about(text, &[]) {
                 wrong.push(text);

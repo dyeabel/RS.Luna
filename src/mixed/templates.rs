@@ -1463,7 +1463,7 @@ fn drop_list(said: &mut Said, from: usize) {
     }
     let kind = (from + 1..said.raw.len())
         .find(|&i| !["a", "an", "the", "my", "new", "important"].contains(&said.at(i)));
-    let Some(task) = kind.filter(|&i| said.at(i) == "task") else {
+    let Some(task) = kind.filter(|&i| ["task", "tasks"].contains(&said.at(i))) else {
         return;
     };
     let list = (task + 1..said.raw.len()).find_map(|i| {
@@ -2318,6 +2318,14 @@ mod tests {
         assert_eq!(
             find("put the meeting from Petr's email in my calendar").as_deref(),
             Some("dej schůzku z mailu od Petr do kalendáře")
+        );
+    }
+
+    #[test]
+    fn a_to_do_list_stays_out_of_plural_tasks() {
+        assert_eq!(
+            find("add tasks milk and bread to my to-do list").as_deref(),
+            Some("přidej úkoly milk a bread")
         );
     }
 

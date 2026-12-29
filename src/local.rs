@@ -3189,7 +3189,7 @@ pub(crate) mod tests {
             "## Rutiny",
             "## Připomínky",
         ];
-        let manual = include_str!("../docs/pouzivani.md").replace('\r', "");
+        let manual = include_str!("../docs/cs/pouzivani.md").replace('\r', "");
         let mut examples = Vec::new();
         for chapter in CHAPTERS {
             let start = manual.find(&format!("\n{chapter}\n")).expect(chapter);
@@ -3330,19 +3330,31 @@ pub(crate) mod tests {
                 english.entry(czech.to_lowercase()).or_default().push(said);
             }
         }
+        // Název českého návodu, český a anglický text.
         let manuals = [
-            ("pouzivani.md", include_str!("../docs/pouzivani.md")),
+            (
+                "pouzivani.md",
+                include_str!("../docs/cs/pouzivani.md"),
+                include_str!("../docs/using-luna.md"),
+            ),
             (
                 "obrazovka-a-terminal.md",
-                include_str!("../docs/obrazovka-a-terminal.md"),
+                include_str!("../docs/cs/obrazovka-a-terminal.md"),
+                include_str!("../docs/screen-and-terminal.md"),
             ),
-            ("telefon.md", include_str!("../docs/telefon.md")),
+            (
+                "telefon.md",
+                include_str!("../docs/cs/telefon.md"),
+                include_str!("../docs/phone.md"),
+            ),
         ];
         let lower = |list: &[&str]| list.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>();
         let (answers, others) = (lower(ANSWERS), lower(NOT_COMMANDS));
         let mut left = others.clone();
         let mut wrong = Vec::new();
-        for (name, manual) in manuals {
+        for (name, manual, guide) in manuals {
+            let guide = guide.split_whitespace().collect::<Vec<_>>().join(" ");
+            let guide = guide.to_lowercase();
             for block in blocks(manual) {
                 let text = block.split_whitespace().collect::<Vec<_>>().join(" ");
                 let small = text.to_lowercase();
@@ -3358,6 +3370,9 @@ pub(crate) mod tests {
                         None => wrong.push(format!("{name}: bez dvojice: {said}")),
                         Some(all) if !all.iter().any(|e| small.contains(e)) => {
                             wrong.push(format!("{name}: chybí anglicky: {said} {all:?}"));
+                        }
+                        Some(all) if !all.iter().any(|e| guide.contains(e.trim_matches('*'))) => {
+                            wrong.push(format!("{name}: chybí v anglickém návodu: {said} {all:?}"));
                         }
                         Some(_) => {}
                     }

@@ -1,4 +1,4 @@
-[← Zpět na úvod](../README.md)
+[← Zpět na úvod](../../README.md)
 
 # Povely pro hry
 

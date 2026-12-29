@@ -1,4 +1,4 @@
-[← Zpět na úvod](../README.md)
+[← Zpět na úvod](../../README.md)
 
 # Paměť, učení a anonymní režim
 

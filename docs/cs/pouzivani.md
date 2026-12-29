@@ -1,4 +1,4 @@
-[← Zpět na úvod](../README.md)
+[← Zpět na úvod](../../README.md)
 
 # Používání
 
@@ -120,14 +120,14 @@ vždycky.
 
 | Ukazatel | Vzhled | Stav |
 |---|---|---|
-| <img src="../assets/stav-ceka.png" height="18" alt=""> | tlumený srpek měsíce | připravená, čeká na oslovení |
-| <img src="../assets/stav-rozhovor.png" height="18" alt=""> | zelený srpek s hvězdou | rozhovor trvá, mluvte bez oslovení |
-| <img src="../assets/stav-posloucha.png" height="36" alt=""> | zelený srpek v prstenci, „Poslouchám“ | slyšela své jméno nebo držíte klávesu |
-| <img src="../assets/stav-premysli.png" height="36" alt=""> | srpek a točící se kruh, „Přemýšlím“ | přepis nebo čekání na odpověď, ukazuje, co slyšela |
-| <img src="../assets/stav-mluvi.png" height="36" alt=""> | modré sloupky, „Luna“ | mluví |
-| <img src="../assets/stav-potvrdit.png" height="36" alt=""> | oranžový srpek, „Řekněte: souhlasím / ne“ | čeká na svolení, nejdéle 30 s |
-| <img src="../assets/stav-hotovo.png" height="36" alt=""> | zelená fajfka | hotovo |
-| <img src="../assets/stav-chyba.png" height="36" alt=""> | červený vykřičník | chyba s důvodem |
+| <img src="../../assets/stav-ceka.png" height="18" alt=""> | tlumený srpek měsíce | připravená, čeká na oslovení |
+| <img src="../../assets/stav-rozhovor.png" height="18" alt=""> | zelený srpek s hvězdou | rozhovor trvá, mluvte bez oslovení |
+| <img src="../../assets/stav-posloucha.png" height="36" alt=""> | zelený srpek v prstenci, „Poslouchám“ | slyšela své jméno nebo držíte klávesu |
+| <img src="../../assets/stav-premysli.png" height="36" alt=""> | srpek a točící se kruh, „Přemýšlím“ | přepis nebo čekání na odpověď, ukazuje, co slyšela |
+| <img src="../../assets/stav-mluvi.png" height="36" alt=""> | modré sloupky, „Luna“ | mluví |
+| <img src="../../assets/stav-potvrdit.png" height="36" alt=""> | oranžový srpek, „Řekněte: souhlasím / ne“ | čeká na svolení, nejdéle 30 s |
+| <img src="../../assets/stav-hotovo.png" height="36" alt=""> | zelená fajfka | hotovo |
+| <img src="../../assets/stav-chyba.png" height="36" alt=""> | červený vykřičník | chyba s důvodem |
 
 Slovo „hra“, „místně“ nebo „Claude“ za stavem říká, kdo větu vyřídil.
 
@@ -535,7 +535,7 @@ hotové, zůstane.
 Čekání na vás se do času nepočítá. Když na mez narazí, skončí a řekne, co stihl.
 
 **„Vrať to“ (*undo that*)** po úkolu vrátí všechny jeho kroky naráz. Co vrátit nejde, řekne, stejně jako
-u [jiných povelů](#vrať-to-zpátky).
+u [jiných povelů](#vrať-to-zpátky-undo-that).
 
 Najednou běží jen jeden úkol. Když se Luna uprostřed vypne, po spuštění řekne, co je hotové a co
 zbývá, ale sama nepokračuje.

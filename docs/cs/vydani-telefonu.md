@@ -44,7 +44,7 @@ nefunguje, stahuje ji Obchod Play, který tam není.
    trvat i několik hodin.
 
 Před prvním nahráním si rozmyslete jméno balíčku `io.github.dyeabel.jarvis`
-([build.gradle.kts](../android/app/build.gradle.kts)). Později už změnit nejde.
+([build.gradle.kts](../../android/app/build.gradle.kts)). Později už změnit nejde.
 
 ## Služba na popředí
 

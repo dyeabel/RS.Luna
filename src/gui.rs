@@ -3786,7 +3786,7 @@ pub mod tests {
             (
                 0,
                 "potřebuje internet nebo víc kroků",
-                "Jaké jsou dnes zprávy?",
+                said("Jaké jsou dnes zprávy?", "What is in the news today?"),
             ),
             (
                 1,

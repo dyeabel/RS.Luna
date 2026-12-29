@@ -1,4 +1,4 @@
-[← Zpět na úvod](../README.md)
+[← Zpět na úvod](../../README.md)
 
 # Instalace a nastavení
 
@@ -10,7 +10,7 @@ Spusťte `Luna-instalace.exe`. Je to jediný soubor, nepotřebuje Rust, OpenSSL 
 Sestavíte ho příkazem `.\instalace\sestav.ps1`, výsledek je v `target\Luna-instalace.exe`.
 
 <p align="center">
-  <img src="../assets/pruvodce.png" alt="Průvodce nastavením: výběr součástí s velikostmi a licencemi." width="80%">
+  <img src="../../assets/pruvodce.png" alt="Průvodce nastavením: výběr součástí s velikostmi a licencemi." width="80%">
 </p>
 
 | Krok | Co se v něm děje |

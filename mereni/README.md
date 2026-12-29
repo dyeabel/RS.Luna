@@ -1,62 +1,62 @@
-# Výběr lokálního modelu
+# Choosing the local model
 
-Lokální model má z volně řečené věty vybrat jednu akci, nebo ji předat Claudovi.
-Měřeno 23. 12. 2026 na RTX 4070, llama.cpp b13666 (Vulkan), teplota 0, výstup
-vynucený gramatikou `model/gramatika.gbnf`.
+The local model has to pick one action from a freely spoken sentence, or pass it on to Claude.
+Measured on 23 December 2026 on an RTX 4070, llama.cpp b13666 (Vulkan), temperature 0, output
+forced by the grammar `model/gramatika.gbnf`.
 
-Rozhodující je sada `povely-nove.tsv`. Vznikla před úpravou zadání a zadání se
-podle ní neladilo.
+The set `povely-nove.tsv` is the deciding one. It was made before the prompt was edited and the prompt
+was not tuned against it.
 
-| Nové věty (55) | Gemma 4 E4B QAT Q4_0 | Qwen 3.5 4B Q4_K_M |
+| New sentences (55) | Gemma 4 E4B QAT Q4_0 | Qwen 3.5 4B Q4_K_M |
 |---|---|---|
-| správně celkem | **49** | 43 |
-| místní povely správně (z 35) | **32** | 23 |
-| zbytečně předáno Claudovi | 3 | 8 |
-| špatná akce | 3 | 4 |
-| medián / nejhorší čas | 125 / 234 ms | 141 / 251 ms |
-| paměť karty | 3,1 GB | 3,2 GB |
+| correct overall | **49** | 43 |
+| local commands correct (of 35) | **32** | 23 |
+| passed to Claude needlessly | 3 | 8 |
+| wrong action | 3 | 4 |
+| median / worst time | 125 / 234 ms | 141 / 251 ms |
+| graphics card memory | 3.1 GB | 3.2 GB |
 
-Na sadě `povely.tsv` s původním zadáním vyšlo 69 a 61 z 80, místní povely 40
-a 31 z 50. Sady jsou malé, rozdíl pár vět nic neznamená.
+On the set `povely.tsv` with the original prompt the result was 69 and 61 of 80, local commands 40
+and 31 of 50. The sets are small, a difference of a few sentences means nothing.
 
-**Vybraný model: Gemma 4 E4B.** Její špatné akce jsou zápor, dva úkoly najednou
-a odložená akce („za hodinu ztiš zvuk“). Ty musí zachytit program.
+**Chosen model: Gemma 4 E4B.** Its wrong actions are a negation, two tasks at once
+and a delayed action (“za hodinu ztiš zvuk”, *turn the sound down in an hour*). The program has to catch those.
 
 ```powershell
 python mereni/porovnej.py mereni/povely-nove.tsv <llama-server.exe> <model.gguf>
 ```
 
-## Celá cesta s pojistkami
+## The whole path with safeguards
 
-`cela-cesta.py` měří Gemmu tak, jak ji používá Luna, tedy s pojistkami
-z `src/guard.rs`. Pevné povely se neměří, ty vyřizuje program předem.
+`cela-cesta.py` measures Gemma the way Luna uses it, that is with the safeguards
+from `src/guard.rs`. Fixed commands are not measured, the program handles those earlier.
 
-| Sada | první měření | po opravách |
+| Set | first measurement | after fixes |
 |---|---|---|
-| `povely.tsv` (80) | 78, špatná akce 2 | 79, špatná akce 1 |
-| `povely-nove.tsv` (55) | 51, špatná akce 0 | 51, špatná akce 0 |
-| `povely-kontrola.tsv` (39) | 36, špatná akce 2 | 38, špatná akce 0 |
+| `povely.tsv` (80) | 78, wrong action 2 | 79, wrong action 1 |
+| `povely-nove.tsv` (55) | 51, wrong action 0 | 51, wrong action 0 |
+| `povely-kontrola.tsv` (39) | 36, wrong action 2 | 38, wrong action 0 |
 
-Pojistky vznikly podle chyb v prvních dvou sadách. Nezkreslený odhad proto dává
-jen první měření sady `povely-kontrola.tsv`. Její dvě špatné akce („uber na
-hlasitosti“ zesílilo, „v osm večer mě vzbuď“ nastavilo 24 h) jsou opravené,
-takže ani ta už pro další odhad neplatí.
+The safeguards were made from the mistakes in the first two sets. So only the first measurement of the set
+`povely-kontrola.tsv` gives an unbiased estimate. Its two wrong actions (“uber na
+hlasitosti”, *turn the volume down*, turned it up; “v osm večer mě vzbuď”, *wake me at eight in the evening*, set 24 h) are fixed,
+so it no longer counts for another estimate either.
 
-Zbylá „špatná akce“ je „otewři krom“. Tahle sada hledání aplikací neměří, asistent
-podle zvuku Chrome najde.
+The remaining “wrong action” is “otewři krom” (*open Chrome*, misspelt). This set does not measure app search, the assistant
+finds Chrome by sound.
 
 ```powershell
 python mereni/cela-cesta.py target/release/luna.exe data mereni/povely-nove.tsv
 ```
 
-## Další sady (24. 12. 2026)
+## More sets (24 December 2026)
 
-Přibyly s novými akcemi. Zadání modelu se podle nich upravovalo, takže čísla
-popisují dnešní stav, ne odhad pro nové věty.
+Added with new actions. The model prompt was adjusted against them, so the numbers
+describe today's state, not an estimate for new sentences.
 
-Zadání je pro oba modely stejné. Každý se měří samostatně na klidné kartě.
+The prompt is the same for both models. Each is measured on its own on an idle card.
 
-| Sada | Gemma 4 12B | Gemma 4 E4B |
+| Set | Gemma 4 12B | Gemma 4 E4B |
 |---|---|---|
 | `povely.tsv` (80) | 80 | 79 |
 | `povely-kontrola.tsv` (39) | 39 | 37 |
@@ -67,43 +67,43 @@ Zadání je pro oba modely stejné. Každý se měří samostatně na klidné ka
 | `povely-pocitac.tsv` (12) | 12 | 12 |
 | `povely-pripominky.tsv` (22) | 21 | 22 |
 | `povely-navazujici.tsv` (9) | 8 | 8 |
-| `povely-prosinec.tsv` (28, přes `speech_is_understood`) | 28 | neměřeno |
-| otázky zodpovězené místně (30) | 28 | 24 |
-| otázky správně předané Claudovi (22) | 21 | 20 |
-| jeden povel | asi 0,55 s | asi 0,2 s |
-| psaní odpovědi | 53 tokenů/s | 120 tokenů/s |
-| paměť karty | 7,5 GB | 3 GB |
+| `povely-prosinec.tsv` (28, via `speech_is_understood`) | 28 | not measured |
+| questions answered locally (30) | 28 | 24 |
+| questions correctly passed to Claude (22) | 21 | 20 |
+| one command | about 0.55 s | about 0.2 s |
+| writing an answer | 53 tokens/s | 120 tokens/s |
+| graphics card memory | 7.5 GB | 3 GB |
 
-Kroky v okně měří `kroky.py` na smyšlených výpisech ze složky `okna`:
+Steps in a window are measured by `kroky.py` on made-up window listings from the `okna` folder:
 
 ```powershell
 python mereni/kroky.py target/release/luna.exe data
 ```
 
-Gemma 4 12B vybrala správný krok ve 29 z 30 případů, průměrně za 0,6 s a na dlouhé stránce
-do 3 s. Slabé je počítání pořadí na nepřehledném seznamu („klikni na třetí článek“).
+Gemma 4 12B picked the right step in 29 of 30 cases, on average in 0.6 s and on a long page
+within 3 s. Its weak point is counting positions in a cluttered list (“klikni na třetí článek”, *click the third article*).
 
-U otázek se měří, kdo odpověděl, ne jestli je odpověď pravdivá. Větší model píše
-lepší češtinou, menší je rychlejší.
+For questions it is measured who answered, not whether the answer is true. The bigger model writes
+better Czech, the smaller one is faster.
 
-## Hovorová čeština a angličtina (24. 12. 2026)
+## Colloquial Czech and English (24 December 2026)
 
-`cestina-ladeni.tsv` a `cestina-kontrola.tsv` měří celou cestu věty: pevné povely, převod
-anglických sloves, hledání aplikací i model. Každá věta se zkouší napsaná a pak tak, jak ji
-Hex přepsal ze dvou umělých hlasů. Hlasy čtou anglická slova česky, skutečná řeč mikrofonem
-může dopadnout jinak.
+`cestina-ladeni.tsv` and `cestina-kontrola.tsv` measure the whole path of a sentence: fixed commands, conversion
+of English verbs, app search and the model. Each sentence is tried typed and then as
+Hex transcribed it from two artificial voices. The voices read English words the Czech way, real speech into a microphone
+may turn out differently.
 
-| Sada | Před úpravou, 12B | Po úpravě, 12B | Po úpravě, E4B |
+| Set | Before the change, 12B | After the change, 12B | After the change, E4B |
 |---|---|---|---|
-| ladicí, napsané (60) | 52 | 60 | 60 |
-| ladicí, přepisy řeči (88) | 66 | 80 | 78 |
-| kontrolní, napsané (45) | 33 | 45 | 45 |
-| kontrolní, přepisy řeči (65) | 38 | 51 | 49 |
+| tuning, typed (60) | 52 | 60 | 60 |
+| tuning, speech transcripts (88) | 66 | 80 | 78 |
+| control, typed (45) | 33 | 45 | 45 |
+| control, speech transcripts (65) | 38 | 51 | 49 |
 
-Poslední úpravy už vycházely i z chyb kontrolní sady. Nezkreslený odhad pro nové věty dávají
-jen měření, která jim předcházela: 71 → 87 ze 110, z toho napsané 33 → 42 ze 45.
-Zbylé chyby jsou skoro všechny přepisy, ve kterých se slovo úplně ztratilo („Přepni zpátky
-do vodu“ místo „do Wordu“).
+The last changes were also based on mistakes in the control set. An unbiased estimate for new sentences comes
+only from the measurements before them: 71 → 87 of 110, of which typed 33 → 42 of 45.
+The remaining mistakes are almost all transcripts in which a word was lost completely (“Přepni zpátky
+do vodu” instead of “do Wordu”, *switch back to Word*).
 
 ```powershell
 python mereni/namluv.py target/release/luna.exe data <pracovni-slozka> mereni/cestina-kontrola.tsv
@@ -111,95 +111,95 @@ $env:LUNA_DATA = "data"; $env:LUNA_VETY = "<pracovni-slozka>/cestina-kontrola-pr
 cargo test --lib speech_is_understood -- --ignored --nocapture
 ```
 
-## Celé věty anglicky (26. 12. 2026)
+## Whole sentences in English (26 December 2026)
 
-`anglicky-ladeni.tsv` (47) a `anglicky-kontrola.tsv` (25) hlídají, že anglická věta zůstane
-anglicky celou cestou: text připomínky, odpověď i zadání obrázku se do češtiny nepřekládá.
+`anglicky-ladeni.tsv` (47) and `anglicky-kontrola.tsv` (25) check that an English sentence stays
+English all the way: the reminder text, the answer and the picture request are not translated into Czech.
 
-| | předtím | teď |
+| | before | now |
 |---|---|---|
-| správně (72) | 62 | 70 |
+| correct (72) | 62 | 70 |
 
-Předtím se nerozuměl čas v připomínkách, „shut down the computer at ten“ vypínalo hned a všechny
-odpovědi byly česky. Zbylé dvě věty dostane Claude („when the download finishes let me know“).
+Before, the time in reminders was not understood, “shut down the computer at ten” shut it down at once and all
+answers were in Czech. The remaining two sentences go to Claude (“when the download finishes let me know”).
 
-Hlas: anglické věty namluvené hlasem F5 přepsal Hex slovo od slova. Přepínač jazyka u přepisu
-nic nemění, model si ho pozná sám.
+Voice: Hex transcribed English sentences spoken by the F5 voice word for word. The language switch of the transcription
+changes nothing, the model recognises the language itself.
 
-## Přepis řeči (25. 12. 2026)
+## Speech transcription (25 December 2026)
 
-54 vět z `prepis.tsv` namluvily tři umělé hlasy, k nahrávkám se přidala ozvěna pokoje a šum
-větráku. Skutečný hlas může dopadnout jinak, pořadí modelů ale napoví.
+54 sentences from `prepis.tsv` were spoken by three artificial voices, room echo and fan noise were added
+to the recordings. A real voice may turn out differently, but the order of the models is a hint.
 
-| Model v Hexu | chybných slov | vět bez chyby (162) |
+| Model in Hex | wrong words | sentences without a mistake (162) |
 |---|---|---|
-| Parakeet v3 (používá se) | 8,3 % | 109 |
-| Whisper large v3 turbo | 8,5 % | 106 |
-| Orukeet | 8,9 % | 109 |
-| Parakeet Ultra | 9,7 % | 106 |
-| český Whisper turbo, prázdný slovník | 11,3 % | 101 |
-| Qwen3-ASR 1.7B | 19,9 % | 68 |
+| Parakeet v3 (in use) | 8.3 % | 109 |
+| Whisper large v3 turbo | 8.5 % | 106 |
+| Orukeet | 8.9 % | 109 |
+| Parakeet Ultra | 9.7 % | 106 |
+| Czech Whisper turbo, empty dictionary | 11.3 % | 101 |
+| Qwen3-ASR 1.7B | 19.9 % | 68 |
 
-Velký český Whisper (jeden hlas, 54 vět, prázdný slovník) měl 5,9 % a 41 vět bez chyby,
-Parakeet na stejných nahrávkách 7,3 % a 36 vět. Potřebuje ale víc paměti karty, než vedle Gemmy zbývá, a prázdný slovník Hexu:
-se 131 výrazy vracejí české Whispery jen tečku a velký Whisper si vymýšlí.
-Canary a Nemotron 3.5 Hex nenačte. Hex tedy zůstal a přeslechy opravuje Luna.
+The big Czech Whisper (one voice, 54 sentences, empty dictionary) had 5.9 % and 41 sentences without a mistake,
+Parakeet on the same recordings 7.3 % and 36 sentences. But it needs more card memory than is left next to Gemma, and Hex's dictionary empty:
+with 131 terms the Czech Whispers return only a full stop and the big Whisper makes things up.
+Hex cannot load Canary or Nemotron 3.5. So Hex stayed and Luna fixes the mishearings.
 
-## Přeslechy
+## Mishearings
 
-Slova z přání na obrázek, která nejsou v českém slovníku Windows, smí místní model nahradit
-jen podobně znějícími slovy, která existují (`src/spelling.rs`, `model/preslech.txt`).
-`obrazky.tsv` jsou přání z téhož přepisu, každé ze dvou hlasů.
+Words from a picture request that are not in the Czech Windows dictionary may be replaced by the local model
+only with similar-sounding words that exist (`src/spelling.rs`, `model/preslech.txt`).
+`obrazky.tsv` holds requests from the same transcription, each from two voices.
 
-| Poznaná přání na obrázek | bez opravy | s opravou |
+| Recognised picture requests | without the fix | with the fix |
 |---|---|---|
-| špatně slyšená (36) | 16 | 29 |
-| správně slyšená (39) | 35 | 37 |
-| z toho kontrolní sada (38) | 28 | 35 |
+| misheard (36) | 16 | 29 |
+| heard correctly (39) | 35 | 37 |
+| of which control set (38) | 28 | 35 |
 
-U otázek (`otazky-preslechy.tsv`, 14) oprava nepomohla (8 bez ní, 7 s ní) a některé
-správné kazila („rachovina“ → „rakovina“, „RUR“ → „rubriky“), takže se u nich nepoužívá.
+For questions (`otazky-preslechy.tsv`, 14) the fix did not help (8 without it, 7 with it) and it spoilt some
+correct ones (“rachovina” → “rakovina”, “RUR” → “rubriky”), so it is not used for them.
 
-## Názvy v obrázcích, kontrola a úpravy (26. 12. 2026)
+## Names in pictures, checking and edits (26 December 2026)
 
-„Hroch“ se do anglického zadání překládal jako „wild boar“. Model teď dostane ke každému slovu
-překlad ze slovníku (`src/dictionary.rs`, vyrábí ho `slovnik.py`) a chybějící podstatné jméno
-si Luna vyžádá znovu. `nameti.tsv` je 90 přání, na kontrolní části se nic neladilo.
+“Hroch” (*hippo*) was translated into the English prompt as “wild boar”. The model now gets a dictionary translation for each
+word (`src/dictionary.rs`, built by `slovnik.py`) and Luna asks again for a missing noun.
+`nameti.tsv` holds 90 requests, nothing was tuned on the control part.
 
-| Správně přeložený námět | bez slovníku (48) | se slovníkem (48) | kontrola (42) |
+| Subject translated correctly | without dictionary (48) | with dictionary (48) | control (42) |
 |---|---|---|---|
 | Gemma 4 12B | 37 | 48 | 40 |
 | Gemma 4 E4B | 23 | 48 | 38 |
 
-Hotový obrázek kontroluje Gemma 12B otázkou na anglický název. Na 13 obrázcích se správným
-i cizím názvem se mýlila dvakrát z 26 a obojí byl opravdu nepovedený obrázek (rorýs, halapartna).
+Gemma 12B checks the finished picture by asking about the English name. On 13 pictures with the right
+and a wrong name it was mistaken twice out of 26, and both were pictures that really had failed (a swift, a halberd).
 
-`upravy.tsv` jsou věty po hotovém obrázku. Jestli jde o úpravu, nové kreslení, nebo o obrázek vůbec
-nejde, poznala Gemma 12B ve všech 8 ladicích a 21 z 22 kontrolních.
+`upravy.tsv` holds sentences after a finished picture. Gemma 12B told whether it is an edit, a new drawing or not about the picture
+at all in all 8 tuning and 21 of 22 control ones.
 
-## Fakta (26. 12. 2026)
+## Facts (26 December 2026)
 
-`fakta.tsv`: otázky s ověřenou odpovědí a osm vět, kvůli kterým se hledat nemá (nehledalo se kvůli
-žádné). Ze 42 otázek odpověděla Gemma 12B podle Wikipedie na 34 správně a na žádnou špatně, osm
-přenechala Claudovi. Bez Wikipedie tvrdila, že hroch váží sto kilo.
+`fakta.tsv`: questions with a verified answer and eight sentences for which nothing should be searched (nothing was searched for
+any of them). Of 42 questions Gemma 12B answered 34 correctly from Wikipedia and none wrongly, eight
+it left to Claude. Without Wikipedia it claimed that a hippo weighs a hundred kilos.
 
-Každou odpověď si ještě sama zkontroluje, jestli je to opravdu odpověď na tu otázku. Bez kontroly jich
-bylo správně 37, ale začátek stavby Národního divadla určila podle žádosti o povolení. Příbuzný
-článek zkouší, jen když první o věci mlčí. Po odmítnuté odpovědi by to jen zhoršil.
-Wikipedie rychlý sled dotazů odmítá, proto měření mezi otázkami čeká.
+It also checks each answer itself to see whether it really answers that question. Without the check
+37 were correct, but it dated the start of the National Theatre's construction by the permit application. It tries a related
+article only when the first one is silent about the matter. After a rejected answer that would only make things worse.
+Wikipedia rejects a quick run of queries, so the measurement waits between questions.
 
-## Navazující věty
+## Follow-up sentences
 
-`rozhovory-*.tsv`: věta po předchozím rozhovoru a slova, která v doplněné větě musí a nesmí být.
-Na kontrolní sadě se zadání neladilo až na jednu poslední úpravu, po které stoupla z 27 na 28.
+`rozhovory-*.tsv`: a sentence after a previous conversation and the words that must and must not be in the completed sentence.
+The prompt was not tuned on the control set except for one last change, after which it rose from 27 to 28.
 
-| Sada | navazující doplněné správně | samostatné beze změny |
+| Set | follow-ups completed correctly | standalone left unchanged |
 |---|---|---|
-| ladicí | 33 z 33 | 11 z 12 |
-| kontrolní | 28 z 28 | 12 z 12 |
-| opravy („ne, hrocha“) | 12 z 12 | 1 z 3, „ne, to je dobré“ pak zachytí pravidlo |
+| tuning | 33 of 33 | 11 of 12 |
+| control | 28 of 28 | 12 of 12 |
+| corrections (“ne, hrocha”, *no, a hippo*) | 12 of 12 | 1 of 3, “ne, to je dobré” (*no, that is fine*) is then caught by a rule |
 
-Doplnění trvá asi půl vteřiny a běží už během čekání, jestli jste domluvili.
+Completion takes about half a second and already runs while waiting to see whether you have finished speaking.
 
 ```powershell
 python mereni/navaznost.py target/release/luna.exe <slozka-data>
@@ -210,44 +210,44 @@ python mereni/fakta.py target/release/luna.exe <slozka-data>
 python mereni/navaznost.py target/release/luna.exe <slozka-data> mereni/opravy.tsv
 ```
 
-## Druhy, kalendář a provoz: výchozí čísla (27. 12. 2026)
+## Kinds, calendar and operation: baseline numbers (27 December 2026)
 
-Změřeno sestavením z commitu `dd83780` (před opravou povelů) se sadami z dnešního stromu. S tímhle se
-porovnává konec části.
+Measured with a build from commit `dd83780` (before the command fix) with the sets from today's tree. The end of the part
+is compared against this.
 
-| Sada | jak | výchozí |
+| Set | how | baseline |
 |---|---|---|
-| `povely-kalendar.tsv` | `cela-cesta.py` | 8 z 9, špatná akce 0 |
-| `povely-druhy.tsv` | `cela-cesta.py` | 12 z 23, špatná akce 5 |
-| `povely-provoz.tsv` | zkouška `speech_is_understood` | 17 z 19 |
+| `povely-kalendar.tsv` | `cela-cesta.py` | 8 of 9, wrong action 0 |
+| `povely-druhy.tsv` | `cela-cesta.py` | 12 of 23, wrong action 5 |
+| `povely-provoz.tsv` | test `speech_is_understood` | 17 of 19 |
 
-`povely-provoz.tsv` má tvar pro `speech_is_understood` (`LUNA_VETY`), skript `cela-cesta.py` ji neumí.
-`povely-druhy.tsv` jsou věty bez slova „úkol“ a „připomeň“, druh u nich rozhoduje model. `pravidla.tsv`
-se neměří: hlídá ji zkouška `rules_match_the_audit` s ostatními.
+`povely-provoz.tsv` has the format for `speech_is_understood` (`LUNA_VETY`), the script `cela-cesta.py` cannot read it.
+`povely-druhy.tsv` holds sentences without the words “úkol” (*task*) and “připomeň” (*remind*), the model decides their kind. `pravidla.tsv`
+is not measured: the test `rules_match_the_audit` watches it with the others.
 
-## Povely česky i anglicky (29. 12. 2026, verze 0.2.1)
+## Commands in Czech and English (29 December 2026, version 0.2.1)
 
-Sestavení s anglickými pravidly pro povely z návodu, menší model, klidná karta.
+A build with English rules for the commands from the guide, the smaller model, an idle card.
 
-| Sada | správně |
+| Set | correct |
 |---|---|
-| `povely.tsv` | 78 z 80, špatná akce 2 |
-| `povely-kontrola.tsv` | 38 z 39 |
-| `povely-nove.tsv` | 54 z 55 |
-| `povely-kalendar.tsv` | 9 z 9 (výchozí 8), špatná akce 0 |
-| `povely-druhy.tsv` | 13 z 23 (výchozí 12), špatná akce 0 (výchozí 5) |
-| `povely-okna.tsv` | 19 z 21 |
-| `povely-obrazovka.tsv` | 8 z 10 |
-| `povely-den.tsv` | 10 z 11 |
-| `povely-pocitac.tsv` | 12 z 12 |
-| `povely-pripominky.tsv` | 20 z 22 |
-| `povely-navazujici.tsv` | 9 z 9 |
-| `povely-prosinec.tsv` (`speech_is_understood`) | 27 z 28 |
-| `povely-provoz.tsv` (`speech_is_understood`) | 16 z 19 |
-| `anglicky-ladeni.tsv` a `anglicky-kontrola.tsv` | 70 ze 72 |
+| `povely.tsv` | 78 of 80, wrong action 2 |
+| `povely-kontrola.tsv` | 38 of 39 |
+| `povely-nove.tsv` | 54 of 55 |
+| `povely-kalendar.tsv` | 9 of 9 (baseline 8), wrong action 0 |
+| `povely-druhy.tsv` | 13 of 23 (baseline 12), wrong action 0 (baseline 5) |
+| `povely-okna.tsv` | 19 of 21 |
+| `povely-obrazovka.tsv` | 8 of 10 |
+| `povely-den.tsv` | 10 of 11 |
+| `povely-pocitac.tsv` | 12 of 12 |
+| `povely-pripominky.tsv` | 20 of 22 |
+| `povely-navazujici.tsv` | 9 of 9 |
+| `povely-prosinec.tsv` (`speech_is_understood`) | 27 of 28 |
+| `povely-provoz.tsv` (`speech_is_understood`) | 16 of 19 |
+| `anglicky-ladeni.tsv` and `anglicky-kontrola.tsv` | 70 of 72 |
 
-`prosinec` čeká u „Přestaň hlídat“ zrušení všech hlídání, pravidlo od části 5 zruší jedno. V `provoz`
-se proti výchozím 17 z 19 liší jen „Co se teď děje na počítači?“, na to dnes odpovídá popis počítače.
-Obě čísla jsou stejná jako po části 4.
+`prosinec` expects “Přestaň hlídat” (*stop watching*) to cancel all watches, the rule from part 5 cancels one. In `provoz`
+the only difference from the baseline 17 of 19 is “Co se teď děje na počítači?” (*what is happening on the computer now?*), which is now answered by a description of the computer.
+Both numbers are the same as after part 4.
 
-Skutečný anglický hlas se neměřil, anglické sady jsou napsané věty.
+Real English speech was not measured, the English sets are typed sentences.

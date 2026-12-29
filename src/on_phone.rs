@@ -459,6 +459,10 @@ fn timer(words: &[String], now: Now) -> Option<ClockWish> {
 /// místo neřekne.
 pub fn wanted(text: &str, here: bool) -> Option<Open> {
     find(text, here).or_else(|| {
+        // „On the computer“: po převodu už by místo nešlo poznat.
+        if without_place(text).1 == Some(false) {
+            return None;
+        }
         let open = find(&crate::mixed::to_czech(text)?, here)?;
         // „Play Before You Go“: slova v názvu skladby nejsou odklad ani podmínka.
         (matches!(open, Open::Play { .. }) || !crate::english::is_risky(text)).then_some(open)
@@ -954,6 +958,14 @@ mod tests {
         }
         let app = Some(Open::App("časovač".into()));
         assert_eq!(wanted("otevři v telefonu časovač", false), app);
+    }
+
+    #[test]
+    fn the_computer_stays_the_computer_in_english() {
+        for text in ["play Queen on the computer", "play Queen on my computer"] {
+            assert_eq!(wanted(text, true), None, "{text}");
+        }
+        assert!(wanted("play Queen on my phone", true).is_some());
     }
 
     /// Hodiny znají jen hodinu a minutu. Zaokrouhlený dolů by zazněl až zítra.

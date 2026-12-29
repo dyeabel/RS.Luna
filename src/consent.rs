@@ -223,7 +223,7 @@ enum Life {
 pub struct Grant {
     /// Podle čeho se pozná, že jde o totéž.
     key: String,
-    /// Co Luna smí, v infinitivu. Česky pro okno a záznam, [`Grant::said`] pro odpověď.
+    /// Co Luna smí, v infinitivu. Česky pro záznam, [`Grant::said`] pro odpověď a okno.
     pub what: String,
     english: String,
     life: Life,
@@ -249,7 +249,7 @@ impl Grant {
     }
 
     /// [`Grant::what`] v řeči odpovědi.
-    fn said(&self) -> &str {
+    pub fn said(&self) -> &str {
         match reply::current() {
             Lang::Cs => &self.what,
             Lang::En => &self.english,
@@ -257,12 +257,12 @@ impl Grant {
     }
 
     /// Do kdy platí, pro okno.
-    // jen česky: okno, angličtina přijde v části 8
     pub fn until(&self) -> &'static str {
         match self.life {
-            Life::Run => "do vypnutí Luny",
-            Life::Talk => "do konce rozhovoru",
+            Life::Run => reply::Text("do vypnutí Luny", "until Luna is turned off"),
+            Life::Talk => reply::Text("do konce rozhovoru", "until the end of the conversation"),
         }
+        .now()
     }
 }
 

@@ -16,6 +16,7 @@ use crate::{
     input::PushToTalk,
     keys::parse_key,
     reply::{self, Lang},
+    say,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +73,7 @@ impl Style {
     }
 
     /// Malému modelu každý pokyn navíc kazí češtinu, výchozí poloha se proto obejde bez něj.
+    // jen česky: pokyn pro místní model
     pub fn local_order(self) -> &'static str {
         match self {
             Self::Strucny | Self::Majordom => "",
@@ -85,6 +87,7 @@ impl Style {
     }
 
     /// Pokyn pro Clauda.
+    // jen česky: pokyn pro Clauda
     pub fn order(self) -> &'static str {
         match self {
             Self::Strucny => "Mluv co nejstručněji a čistě věcně, bez humoru.",
@@ -98,7 +101,7 @@ impl Style {
 }
 
 /// Hlas dodávaný s Windows. Ostatní názvy patří hlasům Supertonic.
-pub const WINDOWS_VOICE: &str = "Jakub";
+pub const WINDOWS_VOICE: &str = "Jakub"; // stejně: název hlasu
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -185,7 +188,7 @@ impl Default for Settings {
         Self {
             anonymni: false,
             jazyk: Lang::Cs,
-            klavesa: "RCtrl".into(),
+            klavesa: "RCtrl".into(), // stejně: název klávesy
             poslouchat_osloveni: true,
             spoustet_hex: true,
             rozhovor_sekund: 30,
@@ -210,7 +213,7 @@ impl Default for Settings {
             uceni: true,
             wikipedie: true,
             upozorneni: true,
-            soustredeni_ztlumit: "Discord, Slack, WhatsApp, Telegram, Signal".into(),
+            soustredeni_ztlumit: "Discord, Slack, WhatsApp, Telegram, Signal".into(), // stejně: názvy aplikací
             ranni_prehled: true,
             zaznam: true,
             zaznam_dni: 365,
@@ -275,39 +278,69 @@ impl Settings {
         }
         ensure!(
             (0.5..=3.0).contains(&s.rychlost_reci),
-            "rychlost_reci musí být 0.5 až 3"
+            reply::Text(
+                "rychlost_reci musí být 0.5 až 3",
+                "rychlost_reci must be 0.5 to 3"
+            )
+            .now()
         );
         let supertonic = matches!(s.hlas_jmeno.as_bytes(), [b'M' | b'F', b'1'..=b'5']);
         ensure!(
             supertonic || s.hlas_jmeno == WINDOWS_VOICE,
-            "hlas_jmeno musí být Jakub, M1 až M5 nebo F1 až F5"
+            reply::Text(
+                "hlas_jmeno musí být Jakub, M1 až M5 nebo F1 až F5",
+                "hlas_jmeno must be Jakub, M1 to M5 or F1 to F5"
+            )
+            .now()
         );
         ensure!(
             (0.0..=2.0).contains(&s.vyska_hlasu),
-            "vyska_hlasu musí být 0 až 2"
+            reply::Text("vyska_hlasu musí být 0 až 2", "vyska_hlasu must be 0 to 2").now()
         );
         ensure!(
             (0.5..=3.0).contains(&s.hud_velikost),
-            "hud_velikost musí být 0.5 až 3"
+            reply::Text(
+                "hud_velikost musí být 0.5 až 3",
+                "hud_velikost must be 0.5 to 3"
+            )
+            .now()
         );
         ensure!(
             s.rozhovor_sekund <= 600,
-            "rozhovor_sekund musí být 0 až 600"
+            reply::Text(
+                "rozhovor_sekund musí být 0 až 600",
+                "rozhovor_sekund must be 0 to 600"
+            )
+            .now()
         );
         ensure!(
             (0.0..=5.0).contains(&s.pauza_sekund),
-            "pauza_sekund musí být 0 až 5"
+            reply::Text(
+                "pauza_sekund musí být 0 až 5",
+                "pauza_sekund must be 0 to 5"
+            )
+            .now()
         );
-        ensure!(!s.model.trim().is_empty(), "model nesmí být prázdný");
+        ensure!(
+            !s.model.trim().is_empty(),
+            reply::Text("model nesmí být prázdný", "model must not be empty").now()
+        );
         ensure!(
             (0.0..=10_000.0).contains(&s.limit_mesicne),
-            "limit_mesicne musí být 0 až 10000"
+            reply::Text(
+                "limit_mesicne musí být 0 až 10000",
+                "limit_mesicne must be 0 to 10000"
+            )
+            .now()
         );
         ensure!(
             s.osloveni.chars().count() <= 40,
-            "osloveni je příliš dlouhé"
+            reply::Text("osloveni je příliš dlouhé", "osloveni is too long").now()
         );
-        ensure!(s.mesto.chars().count() <= 60, "mesto je příliš dlouhé");
+        ensure!(
+            s.mesto.chars().count() <= 60,
+            reply::Text("mesto je příliš dlouhé", "mesto is too long").now()
+        );
         Ok(s)
     }
 
@@ -342,6 +375,7 @@ impl Settings {
             .unwrap_or(set)
     }
 
+    // jen česky: vysvětlivky v souboru
     fn to_toml(&self) -> String {
         let text = |s: &str| toml::Value::String(s.into()).to_string();
         format!(
@@ -660,7 +694,9 @@ impl Store {
             }
             let tmp = path.with_extension("tmp");
             fs::write(&tmp, text)?;
-            fs::rename(&tmp, &path).context("nastavení nejde uložit")?;
+            fs::rename(&tmp, &path).context(
+                reply::Text("nastavení nejde uložit", "the settings cannot be saved").now(),
+            )?;
             inner.seen = modified(&path);
         }
         inner.settings = next;
@@ -681,7 +717,7 @@ impl Inner {
         let settings = self
             .settings
             .merge(&text)
-            .with_context(|| format!("chyba v {}", path.display()));
+            .with_context(|| say!("chyba v {}", "an error in {}", path.display()));
         // Stejnou chybu stačí ohlásit jednou, změna z okna by ale soubor přepsala.
         match settings {
             Ok(settings) => {

@@ -8,6 +8,7 @@ use crate::{
     hex::Hex,
     mail,
     phone::Phones,
+    proton::Progress,
     router::{Phase, Router},
     settings::Settings,
     tools::Tools,
@@ -423,17 +424,17 @@ fn phone(s: &Settings, phones: &Phones) -> Finding {
         _ if away => bad(
             about,
             crate::reply::Text("doma funguje, ale mimo domov se nepřipojí, VPN na počítači neběží", "it works at home, but will not connect away from home, the VPN is not running on the computer").now(),
-            crate::reply::Text("Zapněte ji, nebo v Přehledu vypněte „I mimo domov“.", "Turn it on, or turn off “I mimo domov” in Overview.").now(),
+            crate::reply::Text("Zapněte ji, nebo v Přehledu vypněte „I mimo domov“.", "Turn it on, or turn off “Away from home too” in Overview.").now(),
         ),
         _ if let crate::tunnel::State::Failed(e) = phones.tunnel() => bad(
             about,
             crate::say!("doma funguje, ale z internetu ne: {e}", "it works at home, but not from the internet: {e}"),
-            crate::reply::Text("Zkontrolujte na počítači Tailscale, nebo v Přehledu vypněte „Z internetu bez VPN“.", "Check Tailscale on the computer, or turn off “Z internetu bez VPN” in Overview.").now(),
+            crate::reply::Text("Zkontrolujte na počítači Tailscale, nebo v Přehledu vypněte „Z internetu bez VPN“.", "Check Tailscale on the computer, or turn off “From the internet without a VPN” in Overview.").now(),
         ),
         _ if let crate::tunnel::State::Allow(_) = phones.tunnel() => bad(
             about,
             crate::reply::Text("doma funguje, z internetu ještě ne, Funnel není povolený", "it works at home, not from the internet yet, Funnel is not allowed").now(),
-            crate::reply::Text("V Přehledu u telefonu klikněte na „Povolit Funnel“.", "In Overview, next to the phone, click “Povolit Funnel”.").now(),
+            crate::reply::Text("V Přehledu u telefonu klikněte na „Povolit Funnel“.", "In Overview, next to the phone, click “Allow Funnel”.").now(),
         ),
         n => good(
             about,
@@ -442,23 +443,17 @@ fn phone(s: &Settings, phones: &Phones) -> Finding {
     }
 }
 
-fn calendar(is_set: bool, status: &str) -> Finding {
+fn calendar(is_set: bool, status: &Progress) -> Finding {
     let about = crate::reply::Text("Kalendář z Protonu", "Proton Calendar").now();
-    match status.strip_prefix("Nejde to: ") {
+    match status {
         _ if !is_set => off(about, crate::reply::Text("nepřipojený", "not connected").now()),
-        Some(e) => bad(
+        Progress::Failed(e) => bad(
             about,
             e,
             crate::reply::Text("Události ze zálohy zůstávají. Jestli jste odkaz v Protonu zrušili, vložte v Přehledu nový.", "Events from the backup remain. If you cancelled the link in Proton, paste a new one in Overview.").now(),
         ),
-        None => good(
-            about,
-            if status.is_empty() {
-                crate::reply::Text("připojený", "connected").now()
-            } else {
-                status
-            },
-        ),
+        Progress::Idle => good(about, crate::reply::Text("připojený", "connected").now()),
+        status => good(about, status.said()),
     }
 }
 
@@ -609,9 +604,15 @@ mod tests {
         });
         assert_eq!(lost.text, "chybí klikání");
 
-        assert!(!is_bad(calendar(false, "")));
-        assert!(!is_bad(calendar(true, "Staženo v 10:00, událostí: 3")));
-        assert!(is_bad(calendar(true, "Nejde to: Proton není dostupný")));
+        let downloaded = Progress::Downloaded {
+            at: "10:00".into(),
+            count: 3,
+        };
+        assert!(!is_bad(calendar(false, &Progress::Idle)));
+        assert!(!is_bad(calendar(true, &downloaded)));
+        let failed = calendar(true, &Progress::Failed("Proton není dostupný".into()));
+        assert_eq!(failed.text, "Proton není dostupný");
+        assert!(is_bad(failed));
         assert!(!is_bad(disks([('Z', 23 * GB, 500 * GB)].into_iter())));
         assert!(!is_bad(disks([('D', 8 * GB, 100 * GB)].into_iter())));
         assert!(is_bad(disks([('Z', 3 * GB, 500 * GB)].into_iter())));

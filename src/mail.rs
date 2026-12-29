@@ -38,7 +38,7 @@ pub mod planning;
 
 pub(crate) const NOT_CONNECTED: Text = Text(
     "Poštu zatím nemám připojenou. Připojíte ji v mém okně, na záložce Přehled v kartě Proton.",
-    "I do not have your mail connected yet. Connect it in my window, on the Přehled tab, in the \
+    "I do not have your mail connected yet. Connect it in my window, on the Overview tab, in the \
      Proton card.",
 );
 const TIMEOUT: Duration = Duration::from_secs(30);

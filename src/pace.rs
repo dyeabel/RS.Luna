@@ -23,10 +23,7 @@ const KEPT: usize = 300;
 /// Z méně vět by čísla nic neříkala.
 const ENOUGH: usize = 5;
 const DAYS: i64 = 7;
-const WAITING: Text = Text(
-    "čekám, jestli jste domluvili",
-    "waiting to see if you had finished",
-);
+const WAITING: Text = Text("čekám, jestli jste domluvili", "waiting for you to finish");
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -267,10 +264,11 @@ impl Report {
 impl Who {
     pub fn name(self) -> &'static str {
         match self {
-            Who::Pevne => "pevný povel",   // jen česky: okno, část 8
-            Who::Mistni => "místní model", // jen česky: okno, část 8
-            Who::Claude => "Claude",
+            Who::Pevne => Text("pevný povel", "fixed command"),
+            Who::Mistni => Text("místní model", "local model"),
+            Who::Claude => Text("Claude", "Claude"),
         }
+        .now()
     }
 
     fn spoken(self) -> &'static str {

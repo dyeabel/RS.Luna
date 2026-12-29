@@ -8,6 +8,7 @@ use crate::{
     clock::{DAY, Now},
     db::{Db, HANDOFF},
     matcher::normalize,
+    reply::Text,
 };
 
 /// Kolik týdnů zpátky přehled v okně ukazuje.
@@ -21,7 +22,7 @@ const SHOWN: usize = 90;
 pub enum Advice {
     /// Povel jde naučit větou „když řeknu…“.
     Teach,
-    Note(&'static str),
+    Note(Text),
 }
 
 #[derive(Debug, PartialEq)]
@@ -93,35 +94,42 @@ pub fn overview(db: &Db, now: Now, weeks: usize) -> Result<Overview> {
 }
 
 /// Co s tím jde udělat, aby to příště Claude dostat nemusel.
-// jen česky: okno, klíče jsou důvody ze záznamu
+// jen česky: klíče jsou důvody ze záznamu, rady mají obě řeči
 pub fn advice(why: &str) -> Option<Advice> {
     Some(match why {
         "nejasný povel"
         | "složitější povel"
         | "víc úkolů najednou"
         | "aplikaci v nabídce Start nevidím" => Advice::Teach,
-        "potřebuje internet nebo víc kroků" => {
-            Advice::Note("Čerstvé zprávy a hledání na webu umí jen Claude.")
-        }
-        "místní model je vypnutý" => Advice::Note("Místní model zapnete v Nastavení."),
-        "odpovědi má na starosti Claude" => {
-            Advice::Note("V Nastavení jde povolit, aby odpovídal i místní model.")
-        }
-        "místní model selhal" | "místní model není v paměti karty" => {
-            Advice::Note("Když se to opakuje, řekněte „zkontroluj se“.")
-        }
-        "minule jsem se v tom spletla" => {
-            Advice::Note("Opravili jste mě, tak se na to rovnou ptám Clauda.")
-        }
+        "potřebuje internet nebo víc kroků" => Advice::Note(Text(
+            "Čerstvé zprávy a hledání na webu umí jen Claude.",
+            "Only Claude can get fresh news and search the web.",
+        )),
+        "místní model je vypnutý" => Advice::Note(Text(
+            "Místní model zapnete v Nastavení.",
+            "Turn on the local model in Settings.",
+        )),
+        "odpovědi má na starosti Claude" => Advice::Note(Text(
+            "V Nastavení jde povolit, aby odpovídal i místní model.",
+            "In Settings you can let the local model answer too.",
+        )),
+        "místní model selhal" | "místní model není v paměti karty" => Advice::Note(Text(
+            "Když se to opakuje, řekněte „zkontroluj se“.",
+            "If it keeps happening, say “check yourself”.",
+        )),
+        "minule jsem se v tom spletla" => Advice::Note(Text(
+            "Opravili jste mě, tak se na to rovnou ptám Clauda.",
+            "You corrected me, so I ask Claude about it right away.",
+        )),
         _ => return None,
     })
 }
 
 /// Začátek věty, kterou se povel naučí. Zbytek dopíše uživatel.
-// jen česky: okno
 pub fn lesson(said: &str) -> String {
-    format!(
+    crate::say!(
         "Když řeknu „{}“, ",
+        "When I say “{}”, ",
         said.trim_end_matches(['.', '!', '?', ' '])
     )
 }
@@ -265,7 +273,8 @@ const REASONS: &[crate::reply::Text] = &[
     crate::steps::BROKEN,
 ];
 
-fn reason(why: &str) -> &str {
+/// Důvod předání v současné řeči.
+pub fn reason(why: &str) -> &str {
     REASONS.iter().find(|r| r.0 == why).map_or(why, |r| r.now())
 }
 
@@ -304,7 +313,7 @@ pub fn spoken(db: &Db, now: Now) -> Result<String> {
     {
         true => crate::reply::Text(
             " Nejasné povely mě můžete naučit, jsou v okně na záložce Přehled.",
-            " You can teach me the unclear commands, they are in the window on the Přehled tab.",
+            " You can teach me the unclear commands, they are in the window on the Overview tab.",
         )
         .now(),
         false => "",
@@ -407,6 +416,11 @@ mod tests {
             (phrase.as_str(), rest.as_str()),
             ("Hoď to tam", "otevři Discord")
         );
+        let start = crate::reply::within(crate::reply::Lang::En, || lesson("Hoď to tam."));
+        let taught = learned::lesson(&format!("{start}open Discord"));
+        let (phrase, rest) = taught.unwrap();
+        assert_eq!(phrase, "Hoď to tam");
+        assert!(rest.ends_with("Discord"), "{rest}");
         assert_eq!(short(&"a".repeat(200)).chars().count(), SHOWN + 1);
     }
 }

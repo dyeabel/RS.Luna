@@ -19,6 +19,8 @@ use crate::{
     db::Db,
     ics::Event,
     mail::{self, Letter},
+    reply::{self, Text},
+    say,
     tools::Tools,
 };
 
@@ -39,11 +41,51 @@ pub struct Account {
     pub posta: Option<mail::Login>,
 }
 
-/// Jak na tom propojení je, pro okno s nastavením.
+/// Jak na tom jedna část propojení je.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Progress {
+    #[default]
+    Idle,
+    Downloading,
+    Trying,
+    Connected,
+    /// Důvod v jazyce aplikace.
+    Failed(String),
+    /// Kdy se kalendář stáhl a kolik v něm bylo událostí.
+    Downloaded {
+        at: String,
+        count: usize,
+    },
+}
+
+impl Progress {
+    /// Stav slovy, prázdný, dokud se nic nedělo.
+    pub fn said(&self) -> String {
+        match self {
+            Self::Idle => String::new(),
+            Self::Downloading => Text("Stahuji", "Downloading").now().into(),
+            Self::Trying => Text("Zkouším přihlášení", "Trying to sign in").now().into(),
+            Self::Connected => Text("Pošta je připojená", "The mail is connected")
+                .now()
+                .into(),
+            Self::Failed(why) => say!("Nejde to: {why}", "It does not work: {why}"),
+            Self::Downloaded { at, count } => {
+                let events = reply::count(*count, "event", "events");
+                // jiné údaje: anglický počet má tvar jednotného čísla
+                say!(
+                    "Staženo v {at}, událostí: {count}",
+                    "Downloaded at {at}, {events}"
+                )
+            }
+        }
+    }
+}
+
+/// Jak na tom propojení je, pro okno s nastavením a prověrku.
 #[derive(Clone, Default)]
 pub struct Status {
-    pub calendar: String,
-    pub mail: String,
+    pub calendar: Progress,
+    pub mail: Progress,
 }
 
 pub struct Proton {
@@ -111,27 +153,27 @@ impl Proton {
     pub fn set_calendar(&self, link: &str) -> Result<()> {
         let link = checked(link)?;
         self.change(|a| a.kalendar = link.into())?;
-        self.status.lock().unwrap().calendar = "Stahuji".into();
+        self.status.lock().unwrap().calendar = Progress::Downloading;
         *self.next.lock().unwrap() = Instant::now();
         Ok(())
     }
 
     /// Zapomene odkaz. Stažené události smaže volající.
     pub fn forget_calendar(&self) -> Result<()> {
-        self.status.lock().unwrap().calendar.clear();
+        self.status.lock().unwrap().calendar = Progress::Idle;
         self.change(|a| a.kalendar.clear())
     }
 
     pub fn set_mail(&self, user: &str, password: &str, port: u16) -> Result<()> {
         let login = mail::Login::new(user, password, port)?;
         self.change(|a| a.posta = Some(login))?;
-        self.status.lock().unwrap().mail = "Zkouším přihlášení".into(); // jen česky: okno, převede úloha 53
+        self.status.lock().unwrap().mail = Progress::Trying;
         self.untried.store(true, Ordering::Relaxed);
         Ok(())
     }
 
     pub fn forget_mail(&self) -> Result<()> {
-        self.status.lock().unwrap().mail.clear();
+        self.status.lock().unwrap().mail = Progress::Idle;
         self.change(|a| a.posta = None)
     }
 
@@ -175,9 +217,9 @@ impl Proton {
                 let said = match mail::unread(&login, 1).await {
                     Ok(found) => {
                         proton.trust(&login, &found.print);
-                        "Pošta je připojená".into() // jen česky: okno, převede úloha 53
+                        Progress::Connected
                     }
-                    Err(e) => format!("Nejde to: {e:#}"), // jen česky: okno, převede úloha 53
+                    Err(e) => Progress::Failed(format!("{e:#}")),
                 };
                 if proton.login().is_some() {
                     proton.status.lock().unwrap().mail = said;
@@ -197,11 +239,11 @@ impl Proton {
         let (said, wait) = match done {
             Ok(()) => {
                 let at = Now::local().time();
-                (format!("Staženo v {at}, událostí: {count}"), REFRESH) // jen česky: okno, převede úloha 53
+                (Progress::Downloaded { at, count }, REFRESH)
             }
             Err(e) => {
                 crate::problem!("kalendář z Protonu: {e:#}");
-                (format!("Nejde to: {e:#}"), RETRY) // jen česky: okno, převede úloha 53
+                (Progress::Failed(format!("{e:#}")), RETRY)
             }
         };
         self.status.lock().unwrap().calendar = said;

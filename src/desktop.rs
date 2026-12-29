@@ -259,7 +259,7 @@ async fn pass_on(call: Call) -> Result<Answer> {
                     "Luna neběží, nebo má propojení s Claude Desktop vypnuté. Zapíná se v okně \
                      Luny, záložka Přehled.",
                     "Luna is not running, or its connection with Claude Desktop is off. Turn it on \
-                     in Luna's window, on the Přehled tab."
+                     in Luna's window, on the Overview tab."
                 )
                 .now()
             ),

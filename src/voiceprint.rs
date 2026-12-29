@@ -13,6 +13,8 @@ use anyhow::{Context, Result, anyhow, ensure};
 use ort::{session::Session, value::Tensor};
 use serde::{Deserialize, Serialize};
 
+use crate::reply::Text;
+
 /// Model zná jen tuhle frekvenci.
 const RATE: usize = 16_000;
 const WINDOW: usize = 400;
@@ -24,15 +26,32 @@ const SILENT: f32 = 0.05;
 
 /// Pod tímhle jménem je otisk v databázi.
 pub const LIST: &str = "hlas";
-/// Věty, které uživatel přečte. Dohromady v nich zazní skoro všechny české hlásky.
-// jen česky: věty k přečtení v okně, část 8
-const SENTENCES: &[&str] = &[
-    "Dneska ráno svítilo slunce, tak jsme šli na dlouhou procházku kolem řeky.",
-    "Prosím tě, najdi mi na internetu recept na svíčkovou a pošli ho do telefonu.",
-    "Zítra odpoledne mám schůzku, připomeň mi, ať vyrazím o půl hodiny dřív.",
-    "Při práci mi hraje hudba, ale nesmí být moc nahlas.",
-    "Příští týden pojedeme na hory, jestli tam bude ležet dost sněhu.",
-    "Zavři prohlížeč, ulož rozdělaný dokument a potom vypni monitor.",
+/// Věty, které uživatel přečte. Dohromady v nich zazní skoro všechny hlásky.
+const SENTENCES: &[Text] = &[
+    Text(
+        "Dneska ráno svítilo slunce, tak jsme šli na dlouhou procházku kolem řeky.",
+        "This morning the sun was shining, so we went for a long walk along the river.",
+    ),
+    Text(
+        "Prosím tě, najdi mi na internetu recept na svíčkovou a pošli ho do telefonu.",
+        "Please find me a recipe for roast beef on the internet and send it to my phone.",
+    ),
+    Text(
+        "Zítra odpoledne mám schůzku, připomeň mi, ať vyrazím o půl hodiny dřív.",
+        "I have a meeting tomorrow afternoon, remind me to leave half an hour early.",
+    ),
+    Text(
+        "Při práci mi hraje hudba, ale nesmí být moc nahlas.",
+        "I like to have music playing while I work, but it must not be too loud.",
+    ),
+    Text(
+        "Příští týden pojedeme na hory, jestli tam bude ležet dost sněhu.",
+        "Next week we are going to the mountains, if there is enough snow up there.",
+    ),
+    Text(
+        "Zavři prohlížeč, ulož rozdělaný dokument a potom vypni monitor.",
+        "Close the browser, save the unfinished document and then turn off the screen.",
+    ),
 ];
 /// Kratší čtení hlas dost nepopíše.
 const ENOUGH: f32 = 1.5;
@@ -123,7 +142,7 @@ impl Reading {
 
     /// Co má uživatel přečíst teď. `None`, když je hotovo.
     pub fn wanted(&self) -> Option<&'static str> {
-        SENTENCES.get(self.at()).copied()
+        SENTENCES.get(self.at()).map(Text::now)
     }
 
     pub fn silent(&self) -> Duration {

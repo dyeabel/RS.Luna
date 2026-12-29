@@ -210,15 +210,16 @@ impl Games {
     }
 
     /// Řádek do přehledu.
-    // jen česky: okno, část 8
     pub fn status(&self) -> String {
         if let Some(name) = &*self.0.last.lock().unwrap() {
-            return format!("  poslední hra: {name}");
+            return crate::say!("  poslední hra: {name}", "  last game: {name}");
         }
         let games = self.0.games.lock().unwrap();
         match games.iter().filter(|g| !g.processes.is_empty()).count() {
-            0 => "  žádný profil hry".into(),
-            n => format!("  počet profilů: {n}"),
+            0 => crate::reply::Text("  žádný profil hry", "  no game profile")
+                .now()
+                .into(),
+            n => crate::say!("  počet profilů: {n}", "  number of profiles: {n}"),
         }
     }
 

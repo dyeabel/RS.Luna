@@ -37,9 +37,11 @@ use crate::{
     pace::seconds,
     phone::Server,
     problem,
+    proton::Progress,
     reflection::{self, Report},
-    reply::{self, Lang},
+    reply::{self, Lang, Text},
     router::{Phase, Router},
+    say,
     settings::{Corner, Settings, Store, Style, WINDOWS_VOICE},
     spending::{Spending, decimal},
     tools::Tools,
@@ -136,12 +138,17 @@ impl Window {
         *self.shared.wanted.lock().unwrap() = Some(tab);
         if !std::mem::replace(&mut *self.shared.started.lock().unwrap(), true) {
             let (parts, shared) = (self.parts.clone(), Arc::clone(&self.shared));
+            let lang = parts.store.get().jazyk;
             // bez odpovědi: okno
             std::thread::spawn(move || {
                 let hud = parts.hud.clone();
                 if let Err(e) = run(parts, shared, options()) {
                     problem!("okno Luny: {e}");
-                    hud.set(State::Error, "Okno se nepodařilo otevřít");
+                    let text = Text(
+                        "Okno se nepodařilo otevřít",
+                        "The window could not be opened",
+                    );
+                    hud.set(State::Error, reply::within(lang, || text.now()));
                 }
             });
         } else if let Some(ctx) = &*self.shared.ctx.lock().unwrap() {
@@ -185,7 +192,7 @@ fn run(parts: Parts, shared: Arc<Shared>, options: eframe::NativeOptions) -> efr
 
 /// Písmo z Windows a barvy podle ukazatele v rohu.
 fn dress(ctx: &egui::Context) {
-    let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+    let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into()); // stejně: složka Windows
     let mut fonts = FontDefinitions::default();
     let mut names = Vec::new();
     let mut load = |name: &str, names: &mut Vec<String>| {
@@ -270,10 +277,7 @@ struct Slow {
     at: Option<Instant>,
     startup: bool,
     facts: Vec<String>,
-    learned: Vec<String>,
     lessons: Vec<Report>,
-    /// Kdy byla poslední záloha, nebo proč se nepovedla.
-    backup: Option<Result<String, String>>,
 }
 
 /// Rozepsané údaje k Protonu. Do nastavení nepatří, tam by zůstaly nešifrované.
@@ -366,8 +370,6 @@ impl App {
             at: Some(Instant::now()),
             startup: autostart::is_on(),
             facts: self.parts.tools.memory.facts().unwrap_or_default(),
-            learned: self.parts.tools.learned.overview(),
-            backup: Some(self.parts.tools.backup.status()),
             lessons: self
                 .parts
                 .tools
@@ -402,14 +404,28 @@ impl App {
         });
         ui.add_space(8.0);
         ui.spacing_mut().item_spacing.y = 2.0;
-        if side_button(ui, icons::NEW, "Nová konverzace", false, ACCENT) {
+        if side_button(
+            ui,
+            icons::NEW,
+            Text("Nová konverzace", "New conversation").now(),
+            false,
+            ACCENT,
+        ) {
             self.begin();
         }
         let tabs = [
-            (Tab::Talk, icons::TALK, "Rozhovor"),
-            (Tab::Plan, icons::PLAN, "Plán"),
-            (Tab::Memory, icons::MEMORY, "Paměť"),
-            (Tab::Overview, icons::OVERVIEW, "Přehled"),
+            (
+                Tab::Talk,
+                icons::TALK,
+                Text("Rozhovor", "Conversation").now(),
+            ),
+            (Tab::Plan, icons::PLAN, Text("Plán", "Plan").now()),
+            (Tab::Memory, icons::MEMORY, Text("Paměť", "Memory").now()),
+            (
+                Tab::Overview,
+                icons::OVERVIEW,
+                Text("Přehled", "Overview").now(),
+            ),
         ];
         for (tab, icon, name) in tabs {
             let on = self.tab == tab && (tab != Tab::Talk || self.past.open.is_none());
@@ -431,20 +447,47 @@ impl App {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let on = self.tab == Tab::Settings;
-                if side_button(ui, icons::SETTINGS, "Nastavení", on, DIM) {
+                if side_button(
+                    ui,
+                    icons::SETTINGS,
+                    Text("Nastavení", "Settings").now(),
+                    on,
+                    DIM,
+                ) {
                     self.tab = Tab::Settings;
                 }
                 let private = self.parts.store.is_anonymous();
                 ui.horizontal(|ui| {
                     ui.add_space(6.0);
                     let mut on = private;
-                    if switch(ui, &mut on, "Anonymní režim").changed() {
+                    if switch(ui, &mut on, Text("Anonymní režim", "Private mode").now()).changed()
+                    {
                         self.parts.send(Input::Anonymous(on));
                     }
-                    ui.label(RichText::new("Anonymně").color(if private { WARN } else { DIM }))
-                        .on_hover_text("Nic z rozhovoru se neuloží a po vypnutí se zapomene.");
+                    ui.label(
+                        RichText::new(Text("Anonymně", "Private").now()).color(if private {
+                            WARN
+                        } else {
+                            DIM
+                        }),
+                    )
+                    .on_hover_text(
+                        Text(
+                            "Nic z rozhovoru se neuloží a po vypnutí se zapomene.",
+                            "Nothing from the conversation is saved, and it is forgotten when \
+                             you turn this off.",
+                        )
+                        .now(),
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if talk::icon_button(ui, icons::QUIT, 17.0, "Ukončit Lunu").clicked() {
+                        if talk::icon_button(
+                            ui,
+                            icons::QUIT,
+                            17.0,
+                            Text("Ukončit Lunu", "Quit Luna").now(),
+                        )
+                        .clicked()
+                        {
                             self.parts.send(Input::Quit);
                         }
                     });
@@ -454,10 +497,19 @@ impl App {
     }
 
     fn settings(&mut self, ui: &mut Ui) {
-        ui.heading("Nastavení");
+        ui.heading(Text("Nastavení", "Settings").now());
         let note = match &self.refused {
-            Some((_, why)) => RichText::new(format!("Neuloženo: {why}")).color(BAD),
-            None => RichText::new("Změny platí hned a ukládají se samy.").color(DIM),
+            Some((_, why)) => {
+                RichText::new(say!("Neuloženo: {why}", "Not saved: {why}")).color(BAD)
+            }
+            None => RichText::new(
+                Text(
+                    "Změny platí hned a ukládají se samy.",
+                    "Changes apply at once and save themselves.",
+                )
+                .now(),
+            )
+            .color(DIM),
         };
         ui.label(note);
         ui.add_space(4.0);
@@ -477,88 +529,162 @@ impl App {
         self.permissions(ui);
         self.toolbox(ui);
         let s = &mut self.draft;
-        card(ui, icons::MIC, "Poslouchání", |ui| {
-            toggle(
-                ui,
-                &mut s.poslouchat_osloveni,
-                "Poslouchat na „Luno“",
-                "Mikrofon zpracovává jen tento počítač.",
-            );
-            toggle(
-                ui,
-                &mut s.spoustet_hex,
-                "Spouštět i Hex",
-                "Přepisuje řeč. Když po spuštění Luny neběží, otevře ho sama.",
-            );
-            row(
-                ui,
-                "Poslouchat dál bez oslovení",
-                "Kolik sekund ticha rozhovor vydrží. Nula znamená oslovit vždy.",
-                |ui| {
-                    ui.add(
-                        Slider::new(&mut s.rozhovor_sekund, 0..=120)
-                            .step_by(5.0)
-                            .suffix(" s"),
-                    );
-                },
-            );
-            row(
-                ui,
-                "Čekat na dokončení myšlenky",
-                "Kolik sekund počkat po delší větě. Jasný povel nečeká.",
-                |ui| {
-                    ui.add(
-                        Slider::new(&mut s.pauza_sekund, 0.0..=5.0)
-                            .step_by(0.5)
-                            .suffix(" s"),
-                    );
-                },
-            );
-            toggle(
-                ui,
-                &mut s.zvuky,
-                "Cinknout na začátku a na konci",
-                "Tichý tón nahoru, když Luna začne poslouchat, a dolů, když přestane.",
-            );
-            toggle(
-                ui,
-                &mut s.zvuk_premysleni,
-                "Ťuknout, když odpověď trvá",
-                "Po sekundě čekání a pak každé čtyři sekundy, ať víte, že na ní Luna pracuje.",
-            );
-            toggle(
-                ui,
-                &mut s.ztisit_hudbu,
-                "Ztišit hudbu při rozhovoru",
-                "Když mluvíte nebo Luna odpovídá. Hovor v Teams a podobně se neztišuje.",
-            );
-            row(
-                ui,
-                "Klávesa pro mluvení",
-                "Držte ji a mluvte. Zároveň Lunu přeruší.",
-                |ui| {
-                    let names = ["RCtrl", "RShift", "F9", "F13", "ScrollLock"];
-                    let name = key_name(&s.klavesa).to_string();
-                    pick(
-                        ui,
-                        "klavesa",
-                        name,
-                        names.map(|k| (key_name(k), k.to_string())),
-                        &mut s.klavesa,
-                    );
-                },
-            );
-        });
+        card(
+            ui,
+            icons::MIC,
+            Text("Poslouchání", "Listening").now(),
+            |ui| {
+                toggle(
+                    ui,
+                    &mut s.poslouchat_osloveni,
+                    Text("Poslouchat na „Luno“", "Listen for “Luno”").now(),
+                    Text(
+                        "Mikrofon zpracovává jen tento počítač.",
+                        "Only this computer processes the microphone.",
+                    )
+                    .now(),
+                );
+                toggle(
+                    ui,
+                    &mut s.spoustet_hex,
+                    Text("Spouštět i Hex", "Start Hex too").now(),
+                    Text(
+                        "Přepisuje řeč. Když po spuštění Luny neběží, otevře ho sama.",
+                        "It transcribes speech. If it is not running when Luna starts, she \
+                         opens it.",
+                    )
+                    .now(),
+                );
+                row(
+                    ui,
+                    Text(
+                        "Poslouchat dál bez oslovení",
+                        "Keep listening without the name",
+                    )
+                    .now(),
+                    Text(
+                        "Kolik sekund ticha rozhovor vydrží. Nula znamená oslovit vždy.",
+                        "How many seconds of silence the conversation survives. Zero means \
+                         always say the name.",
+                    )
+                    .now(),
+                    |ui| {
+                        ui.add(
+                            Slider::new(&mut s.rozhovor_sekund, 0..=120)
+                                .step_by(5.0)
+                                .suffix(" s"),
+                        );
+                    },
+                );
+                row(
+                    ui,
+                    Text(
+                        "Čekat na dokončení myšlenky",
+                        "Wait for the end of a thought",
+                    )
+                    .now(),
+                    Text(
+                        "Kolik sekund počkat po delší větě. Jasný povel nečeká.",
+                        "How many seconds to wait after a longer sentence. A clear command does \
+                         not wait.",
+                    )
+                    .now(),
+                    |ui| {
+                        ui.add(
+                            Slider::new(&mut s.pauza_sekund, 0.0..=5.0)
+                                .step_by(0.5)
+                                .suffix(" s"),
+                        );
+                    },
+                );
+                toggle(
+                    ui,
+                    &mut s.zvuky,
+                    Text(
+                        "Cinknout na začátku a na konci",
+                        "Chime at the start and the end",
+                    )
+                    .now(),
+                    Text(
+                        "Tichý tón nahoru, když Luna začne poslouchat, a dolů, když přestane.",
+                        "A quiet rising tone when Luna starts listening and a falling one when \
+                         she stops.",
+                    )
+                    .now(),
+                );
+                toggle(
+                    ui,
+                    &mut s.zvuk_premysleni,
+                    Text(
+                        "Ťuknout, když odpověď trvá",
+                        "Tick when an answer takes long",
+                    )
+                    .now(),
+                    Text(
+                        "Po sekundě čekání a pak každé čtyři sekundy, ať víte, že na ní Luna \
+                         pracuje.",
+                        "After one second of waiting and then every four seconds, so you know \
+                         Luna is working on it.",
+                    )
+                    .now(),
+                );
+                toggle(
+                    ui,
+                    &mut s.ztisit_hudbu,
+                    Text(
+                        "Ztišit hudbu při rozhovoru",
+                        "Lower music during a conversation",
+                    )
+                    .now(),
+                    Text(
+                        "Když mluvíte nebo Luna odpovídá. Hovor v Teams a podobně se neztišuje.",
+                        "When you speak or Luna answers. Calls in Teams and similar apps are \
+                         not lowered.",
+                    )
+                    .now(),
+                );
+                row(
+                    ui,
+                    Text("Klávesa pro mluvení", "Push-to-talk key").now(),
+                    Text(
+                        "Držte ji a mluvte. Zároveň Lunu přeruší.",
+                        "Hold it and speak. It also interrupts Luna.",
+                    )
+                    .now(),
+                    |ui| {
+                        let names = ["RCtrl", "RShift", "F9", "F13", "ScrollLock"]; // stejně: názvy kláves
+                        let name = key_name(&s.klavesa).to_string();
+                        pick(
+                            ui,
+                            "klavesa",
+                            name,
+                            names.map(|k| (key_name(k), k.to_string())),
+                            &mut s.klavesa,
+                        );
+                    },
+                );
+            },
+        );
         tuning(ui, &self.parts, s);
         recognition(ui, &self.parts, s);
         let mut try_voice = false;
-        card(ui, icons::SPEAKER, "Hlas", |ui| {
-            toggle(ui, &mut s.hlas, "Odpovídat nahlas", "");
+        card(ui, icons::SPEAKER, Text("Hlas", "Voice").now(), |ui| {
+            toggle(
+                ui,
+                &mut s.hlas,
+                Text("Odpovídat nahlas", "Answer aloud").now(),
+                "",
+            );
             row(
                 ui,
-                "Hlas",
-                "Kromě Jakuba potřebují stažené hlasy Supertonic.",
+                Text("Hlas", "Voice").now(),
+                Text(
+                    "Kromě Jakuba potřebují stažené hlasy Supertonic.",
+                    "All except Jakub need the downloaded Supertonic voices.",
+                )
+                .now(),
                 |ui| {
+                    // stejně: názvy hlasů
                     let voices = [
                         WINDOWS_VOICE,
                         "M1",
@@ -581,7 +707,7 @@ impl App {
                     );
                 },
             );
-            row(ui, "Rychlost řeči", "", |ui| {
+            row(ui, Text("Rychlost řeči", "Speech rate").now(), "", |ui| {
                 ui.add(
                     Slider::new(&mut s.rychlost_reci, 0.5..=2.0)
                         .step_by(0.05)
@@ -591,8 +717,12 @@ impl App {
             if s.hlas_jmeno == WINDOWS_VOICE {
                 row(
                     ui,
-                    "Výška hlasu",
-                    "Nižší číslo znamená hlubší hlas.",
+                    Text("Výška hlasu", "Voice pitch").now(),
+                    Text(
+                        "Nižší číslo znamená hlubší hlas.",
+                        "A lower number means a deeper voice.",
+                    )
+                    .now(),
                     |ui| {
                         ui.add(
                             Slider::new(&mut s.vyska_hlasu, 0.0..=2.0)
@@ -602,37 +732,66 @@ impl App {
                     },
                 );
             }
-            try_voice = ui.button("Vyzkoušet hlas").clicked();
+            try_voice = ui
+                .button(Text("Vyzkoušet hlas", "Try the voice").now())
+                .clicked();
         });
-        card(ui, icons::PERSON, "O vás", |ui| {
+        card(ui, icons::PERSON, Text("O vás", "About you").now(), |ui| {
             row(
                 ui,
-                "Oslovení",
-                "Jak vás má oslovovat, prázdné znamená nijak. Platí od nové konverzace.",
+                Text("Oslovení", "Form of address").now(),
+                Text(
+                    "Jak vás má oslovovat, prázdné znamená nijak. Platí od nové konverzace.",
+                    "What Luna calls you, empty means nothing. Applies from a new \
+                     conversation.",
+                )
+                .now(),
                 |ui| {
                     ui.add(TextEdit::singleline(&mut s.osloveni).desired_width(200.0));
                 },
             );
-            row(ui, "Povaha", "Platí od nové konverzace.", |ui| {
-                styles(ui, s)
-            });
             row(
                 ui,
-                "Město pro počasí",
-                "Posílá se službě Open-Meteo, prázdné znamená počasí nehlásit.",
+                Text("Povaha", "Personality").now(),
+                Text(
+                    "Platí od nové konverzace.",
+                    "Applies from a new conversation.",
+                )
+                .now(),
+                |ui| styles(ui, s),
+            );
+            row(
+                ui,
+                Text("Město pro počasí", "City for the weather").now(),
+                Text(
+                    "Posílá se službě Open-Meteo, prázdné znamená počasí nehlásit.",
+                    "It is sent to the Open-Meteo service, empty means no weather.",
+                )
+                .now(),
                 |ui| {
                     ui.add(TextEdit::singleline(&mut s.mesto).desired_width(200.0));
                 },
             );
         });
         card(ui, icons::CLAUDE, "Claude", |ui| {
-            row(ui, "Model", "Platí od nové konverzace.", |ui| {
-                claude_model(ui, s)
-            });
             row(
                 ui,
-                "Měsíční limit",
-                "V dolarech, nula znamená bez limitu.",
+                Text("Model", "Model").now(),
+                Text(
+                    "Platí od nové konverzace.",
+                    "Applies from a new conversation.",
+                )
+                .now(),
+                |ui| claude_model(ui, s),
+            );
+            row(
+                ui,
+                Text("Měsíční limit", "Monthly limit").now(),
+                Text(
+                    "V dolarech, nula znamená bez limitu.",
+                    "In dollars, zero means no limit.",
+                )
+                .now(),
                 |ui| {
                     ui.add(
                         egui::DragValue::new(&mut s.limit_mesicne)
@@ -643,208 +802,438 @@ impl App {
                 },
             );
         });
-        card(ui, icons::CHIP, "Místní model", |ui| {
-            toggle(
-                ui,
-                &mut s.mistni_model,
-                "Používat místní model",
-                "Povely a otázky vyřizuje váš počítač zdarma.",
-            );
-            toggle(
-                ui,
-                &mut s.mistni_model_odpovida,
-                "Odpovídat na otázky",
-                "Claude pak dostane jen to, na co místní model nestačí.",
-            );
-            toggle(
-                ui,
-                &mut s.mistni_model_ve_hre,
-                "Používat i při hře",
-                "Zabírá paměť grafické karty.",
-            );
+        card(
+            ui,
+            icons::CHIP,
+            Text("Místní model", "Local model").now(),
+            |ui| {
+                toggle(
+                    ui,
+                    &mut s.mistni_model,
+                    Text("Používat místní model", "Use the local model").now(),
+                    Text(
+                        "Povely a otázky vyřizuje váš počítač zdarma.",
+                        "Your computer handles commands and questions for free.",
+                    )
+                    .now(),
+                );
+                toggle(
+                    ui,
+                    &mut s.mistni_model_odpovida,
+                    Text("Odpovídat na otázky", "Answer questions").now(),
+                    Text(
+                        "Claude pak dostane jen to, na co místní model nestačí.",
+                        "Claude then gets only what the local model cannot manage.",
+                    )
+                    .now(),
+                );
+                toggle(
+                    ui,
+                    &mut s.mistni_model_ve_hre,
+                    Text("Používat i při hře", "Use it during games too").now(),
+                    Text(
+                        "Zabírá paměť grafické karty.",
+                        "It takes up graphics card memory.",
+                    )
+                    .now(),
+                );
+                row(
+                    ui,
+                    Text("Uvolnit paměť karty", "Free the card memory").now(),
+                    Text(
+                        "Po kolika minutách nečinnosti, nula znamená nikdy.",
+                        "After how many idle minutes, zero means never.",
+                    )
+                    .now(),
+                    |ui| {
+                        ui.add(Slider::new(&mut s.mistni_model_uvolnit_po, 0..=120).suffix(" min"));
+                    },
+                );
+            },
+        );
+        card(ui, icons::WEEK, Text("Kalendář", "Calendar").now(), |ui| {
             row(
                 ui,
-                "Uvolnit paměť karty",
-                "Po kolika minutách nečinnosti, nula znamená nikdy.",
-                |ui| {
-                    ui.add(Slider::new(&mut s.mistni_model_uvolnit_po, 0..=120).suffix(" min"));
-                },
-            );
-        });
-        card(ui, icons::WEEK, "Kalendář", |ui| {
-            row(
-                ui,
-                "Upozornit předem",
-                "Kolik minut před začátkem události. Nula upozornění vypne.",
+                Text("Upozornit předem", "Remind in advance").now(),
+                Text(
+                    "Kolik minut před začátkem události. Nula upozornění vypne.",
+                    "How many minutes before an event starts. Zero turns reminders \
+                     off.",
+                )
+                .now(),
                 |ui| {
                     ui.add(Slider::new(&mut s.kalendar_predem, 0..=120).step_by(5.0));
                 },
             );
         });
-        card(ui, icons::SHIELD, "Co smí", |ui| {
-            toggle(
-                ui,
-                &mut s.terminal,
-                "Příkazy v terminálu",
-                "Každý až po vašem potvrzení.",
-            );
-            toggle(
-                ui,
-                &mut s.prevzeti_ovladani,
-                "Pustit ovládání, když sáhnu na myš",
-                "Stačí i klávesa. Luna přestane v okně klikat a psát.",
-            );
-            toggle(
-                ui,
-                &mut s.herni_povely,
-                "Herní povely",
-                "Když je vepředu hra, která má profil.",
-            );
-            toggle(
-                ui,
-                &mut s.upozorneni,
-                "Sama upozornit",
-                "Na plný disk, slabou baterii a dlouhé sezení.",
-            );
-            row(
-                ui,
-                "Ztlumit při soustředění",
-                "Komu vypnout zvuk po „hodinu se soustředím“. Názvy oddělte čárkou.",
-                |ui| {
-                    ui.add(TextEdit::singleline(&mut s.soustredeni_ztlumit).desired_width(260.0));
-                },
-            );
-            toggle(
-                ui,
-                &mut s.ranni_prehled,
-                "Ranní přehled",
-                "Řekne ho sama, když ráno poprvé usednete k počítači.",
-            );
-        });
-        card(ui, icons::LOCK, "Soukromí a učení", |ui| {
-            toggle(
-                ui,
-                &mut s.uceni,
-                "Učit se z rozhovorů",
-                "Povely, vědomosti a co o sobě řeknete.",
-            );
-            toggle(
-                ui,
-                &mut s.wikipedie,
-                "Ověřovat fakta ve Wikipedii",
-                "Ven jde jen název článku a nejvýš jedno slovo, ne vaše věta. V anonymním režimu nic.",
-            );
-            toggle(
-                ui,
-                &mut s.zaznam,
-                "Zapisovat, co se dělo",
-                "Zůstává v tomto počítači.",
-            );
-            row(
-                ui,
-                "Mazat starší záznam",
-                "Po kolika dnech, nula znamená nikdy.",
-                |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut s.zaznam_dni)
-                            .range(0..=3650)
-                            .suffix(" dní"),
-                    );
-                },
-            );
-            row(
-                ui,
-                "Denní zálohy paměti",
-                "Kolik jich držet, nula znamená nezálohovat.",
-                |ui| {
-                    ui.add(egui::DragValue::new(&mut s.zaloh).range(0..=60));
-                },
-            );
-            ui.label(RichText::new("Složka záloh, nejlépe na jiném disku").color(DIM));
-            ui.add(
-                TextEdit::singleline(&mut s.zaloha_slozka)
-                    .hint_text("data/zalohy")
-                    .desired_width(f32::INFINITY),
-            );
-        });
-        card(ui, icons::SCREEN, "Ukazatel v rohu obrazovky", |ui| {
-            toggle(ui, &mut s.hud, "Ukazovat stav", "");
-            toggle(ui, &mut s.hud_text, "I s textem", "");
-            row(ui, "Umístění", "", |ui| {
-                let corners = Corner::ALL.map(|c| (corner_name(c), c));
-                pick(
+        card(
+            ui,
+            icons::SHIELD,
+            Text("Co smí", "What Luna may do").now(),
+            |ui| {
+                toggle(
                     ui,
-                    "roh",
-                    corner_name(s.hud_umisteni),
-                    corners,
-                    &mut s.hud_umisteni,
+                    &mut s.terminal,
+                    Text("Příkazy v terminálu", "Terminal commands").now(),
+                    Text(
+                        "Každý až po vašem potvrzení.",
+                        "Each one only after you approve it.",
+                    )
+                    .now(),
                 );
-            });
-            row(ui, "Velikost", "", |ui| {
-                ui.add(Slider::new(&mut s.hud_velikost, 0.5..=3.0).step_by(0.1));
-            });
-        });
+                toggle(
+                    ui,
+                    &mut s.prevzeti_ovladani,
+                    Text(
+                        "Pustit ovládání, když sáhnu na myš",
+                        "Let go when I touch the mouse",
+                    )
+                    .now(),
+                    Text(
+                        "Stačí i klávesa. Luna přestane v okně klikat a psát.",
+                        "A key is enough too. Luna stops clicking and typing in the \
+                         window.",
+                    )
+                    .now(),
+                );
+                toggle(
+                    ui,
+                    &mut s.herni_povely,
+                    Text("Herní povely", "Game commands").now(),
+                    Text(
+                        "Když je vepředu hra, která má profil.",
+                        "When a game with a profile is in front.",
+                    )
+                    .now(),
+                );
+                toggle(
+                    ui,
+                    &mut s.upozorneni,
+                    Text("Sama upozornit", "Warn me").now(),
+                    Text(
+                        "Na plný disk, slabou baterii a dlouhé sezení.",
+                        "About a full disk, a low battery and sitting too long.",
+                    )
+                    .now(),
+                );
+                row(
+                    ui,
+                    Text("Ztlumit při soustředění", "Mute while I focus").now(),
+                    Text(
+                        "Komu vypnout zvuk po „hodinu se soustředím“. Názvy oddělte čárkou.",
+                        "Which apps to mute after “focus for an hour”. Separate the names with \
+                         commas.",
+                    )
+                    .now(),
+                    |ui| {
+                        ui.add(
+                            TextEdit::singleline(&mut s.soustredeni_ztlumit).desired_width(260.0),
+                        );
+                    },
+                );
+                toggle(
+                    ui,
+                    &mut s.ranni_prehled,
+                    Text("Ranní přehled", "Morning overview").now(),
+                    Text(
+                        "Řekne ho sama, když ráno poprvé usednete k počítači.",
+                        "Luna says it on her own when you first sit down at the computer in the \
+                         morning.",
+                    )
+                    .now(),
+                );
+            },
+        );
+        card(
+            ui,
+            icons::LOCK,
+            Text("Soukromí a učení", "Privacy and learning").now(),
+            |ui| {
+                toggle(
+                    ui,
+                    &mut s.uceni,
+                    Text("Učit se z rozhovorů", "Learn from conversations").now(),
+                    Text(
+                        "Povely, vědomosti a co o sobě řeknete.",
+                        "Commands, knowledge and what you say about yourself.",
+                    )
+                    .now(),
+                );
+                toggle(
+                    ui,
+                    &mut s.wikipedie,
+                    Text("Ověřovat fakta ve Wikipedii", "Check facts in Wikipedia").now(),
+                    Text(
+                        "Ven jde jen název článku a nejvýš jedno slovo, ne vaše věta. V \
+                         anonymním režimu nic.",
+                        "Only the article name and at most one word leave the computer, not \
+                         your sentence. In private mode nothing does.",
+                    )
+                    .now(),
+                );
+                toggle(
+                    ui,
+                    &mut s.zaznam,
+                    Text("Zapisovat, co se dělo", "Keep a history").now(),
+                    Text("Zůstává v tomto počítači.", "It stays on this computer.").now(),
+                );
+                row(
+                    ui,
+                    Text("Mazat starší záznam", "Delete older history").now(),
+                    Text(
+                        "Po kolika dnech, nula znamená nikdy.",
+                        "After how many days, zero means never.",
+                    )
+                    .now(),
+                    |ui| {
+                        let days = match s.zaznam_dni {
+                            1 => Text(" dní", " day"),
+                            _ => Text(" dní", " days"),
+                        }
+                        .now();
+                        ui.add(
+                            egui::DragValue::new(&mut s.zaznam_dni)
+                                .range(0..=3650)
+                                .suffix(days),
+                        );
+                    },
+                );
+                row(
+                    ui,
+                    Text("Denní zálohy paměti", "Daily memory backups").now(),
+                    Text(
+                        "Kolik jich držet, nula znamená nezálohovat.",
+                        "How many to keep, zero means no backups.",
+                    )
+                    .now(),
+                    |ui| {
+                        ui.add(egui::DragValue::new(&mut s.zaloh).range(0..=60));
+                    },
+                );
+                ui.label(
+                    RichText::new(
+                        Text(
+                            "Složka záloh, nejlépe na jiném disku",
+                            "Backup folder, ideally on another disk",
+                        )
+                        .now(),
+                    )
+                    .color(DIM),
+                );
+                ui.add(
+                    TextEdit::singleline(&mut s.zaloha_slozka)
+                        .hint_text("data/zalohy")
+                        .desired_width(f32::INFINITY),
+                );
+            },
+        );
+        card(
+            ui,
+            icons::SCREEN,
+            Text(
+                "Ukazatel v rohu obrazovky",
+                "Indicator in the screen corner",
+            )
+            .now(),
+            |ui| {
+                toggle(
+                    ui,
+                    &mut s.hud,
+                    Text("Ukazovat stav", "Show the state").now(),
+                    "",
+                );
+                toggle(
+                    ui,
+                    &mut s.hud_text,
+                    Text("I s textem", "With text too").now(),
+                    "",
+                );
+                row(ui, Text("Umístění", "Position").now(), "", |ui| {
+                    let corners = Corner::ALL.map(|c| (corner_name(c), c));
+                    pick(
+                        ui,
+                        "roh",
+                        corner_name(s.hud_umisteni),
+                        corners,
+                        &mut s.hud_umisteni,
+                    );
+                });
+                row(ui, Text("Velikost", "Size").now(), "", |ui| {
+                    ui.add(Slider::new(&mut s.hud_velikost, 0.5..=3.0).step_by(0.1));
+                });
+            },
+        );
         let mut startup = self.slow.startup;
-        card(ui, icons::FOLDER, "Spouštění a soubory", |ui| {
-            if toggle(
-                ui,
-                &mut startup,
-                "Spouštět po přihlášení do Windows",
-                "Poběží na pozadí, najdete ji u hodin.",
-            ) {
-                let command = startup.then_some(self.parts.startup.as_str());
-                if let Err(e) = autostart::set(command) {
-                    problem!("{e:#}");
+        card(
+            ui,
+            icons::FOLDER,
+            Text("Spouštění a soubory", "Startup and files").now(),
+            |ui| {
+                if toggle(
+                    ui,
+                    &mut startup,
+                    Text(
+                        "Spouštět po přihlášení do Windows",
+                        "Start after signing in to Windows",
+                    )
+                    .now(),
+                    Text(
+                        "Poběží na pozadí, najdete ji u hodin.",
+                        "She runs in the background, you will find her by the clock.",
+                    )
+                    .now(),
+                ) {
+                    let command = startup.then_some(self.parts.startup.as_str());
+                    if let Err(e) = autostart::set(command) {
+                        problem!("{e:#}");
+                    }
+                    self.slow.at = None;
                 }
-                self.slow.at = None;
-            }
-            toggle(
-                ui,
-                &mut s.vyvoj_claude,
-                "Na programování se ptát Claude Code",
-                "Jede na vašem předplatném, ne na placeném API. Kód, na který se ptáte, odchází do \
-                 Anthropicu. Musíte v něm být přihlášený.",
-            );
-            ui.collapsing("Cesty k modelům a hlasům", |ui| {
-                for (name, path) in [
-                    ("llama-server.exe", &mut s.mistni_model_server),
-                    ("Model (.gguf)", &mut s.mistni_model_soubor),
-                    ("Doplněk na obrázky (.gguf)", &mut s.mistni_model_obraz),
-                    (
-                        "Menší model pro plnou kartu (.gguf)",
-                        &mut s.mistni_model_maly,
-                    ),
-                    ("Model na vývoj (.gguf)", &mut s.mistni_model_vyvoj),
-                    ("Složka s vašimi projekty", &mut s.vyvoj_slozka),
-                    ("Model na čtení skenů (.gguf)", &mut s.cteni_model),
-                    ("Doplněk ke čtení skenů (.gguf)", &mut s.cteni_obraz),
-                    (
-                        "Model na klikání podle snímku (.gguf)",
-                        &mut s.klikani_model,
-                    ),
-                    (
-                        "Doplněk ke klikání podle snímku (.gguf)",
-                        &mut s.klikani_obraz,
-                    ),
-                    ("Model na překlady (.gguf)", &mut s.preklad_model),
-                    ("Složka s dokumenty k hledání", &mut s.dokumenty_slozka),
-                    (
-                        "Model na hledání v dokumentech (.gguf)",
-                        &mut s.hledani_model,
-                    ),
-                    ("Program na obrázky (sd-cli.exe)", &mut s.obrazky_program),
-                    ("Složka s modelem na obrázky", &mut s.obrazky_slozka),
-                    ("Složka s modelem na úpravy obrázků", &mut s.obrazky_upravy),
-                    ("Složka hlasů Supertonic", &mut s.hlas_slozka),
-                ] {
-                    ui.label(RichText::new(name).color(DIM));
-                    ui.add(TextEdit::singleline(path).desired_width(f32::INFINITY));
+                toggle(
+                    ui,
+                    &mut s.vyvoj_claude,
+                    Text(
+                        "Na programování se ptát Claude Code",
+                        "Ask Claude Code about programming",
+                    )
+                    .now(),
+                    Text(
+                        "Jede na vašem předplatném, ne na placeném API. Kód, na který se ptáte, \
+                         odchází do Anthropicu. Musíte v něm být přihlášený.",
+                        "It runs on your subscription, not on the paid API. The code you ask \
+                         about goes to Anthropic. You have to be signed in to it.",
+                    )
+                    .now(),
+                );
+                ui.collapsing(
+                    Text("Cesty k modelům a hlasům", "Paths to models and voices").now(),
+                    |ui| {
+                        for (name, path) in [
+                            ("llama-server.exe", &mut s.mistni_model_server),
+                            (
+                                Text("Model (.gguf)", "Model (.gguf)").now(),
+                                &mut s.mistni_model_soubor,
+                            ),
+                            (
+                                Text("Doplněk na obrázky (.gguf)", "Picture add-on (.gguf)").now(),
+                                &mut s.mistni_model_obraz,
+                            ),
+                            (
+                                Text(
+                                    "Menší model pro plnou kartu (.gguf)",
+                                    "Smaller model for a full card (.gguf)",
+                                )
+                                .now(),
+                                &mut s.mistni_model_maly,
+                            ),
+                            (
+                                Text("Model na vývoj (.gguf)", "Model for development (.gguf)")
+                                    .now(),
+                                &mut s.mistni_model_vyvoj,
+                            ),
+                            (
+                                Text("Složka s vašimi projekty", "Folder with your projects").now(),
+                                &mut s.vyvoj_slozka,
+                            ),
+                            (
+                                Text(
+                                    "Model na čtení skenů (.gguf)",
+                                    "Model for reading scans (.gguf)",
+                                )
+                                .now(),
+                                &mut s.cteni_model,
+                            ),
+                            (
+                                Text(
+                                    "Doplněk ke čtení skenů (.gguf)",
+                                    "Add-on for reading scans (.gguf)",
+                                )
+                                .now(),
+                                &mut s.cteni_obraz,
+                            ),
+                            (
+                                Text(
+                                    "Model na klikání podle snímku (.gguf)",
+                                    "Model for clicking by screenshot (.gguf)",
+                                )
+                                .now(),
+                                &mut s.klikani_model,
+                            ),
+                            (
+                                Text(
+                                    "Doplněk ke klikání podle snímku (.gguf)",
+                                    "Add-on for clicking by screenshot (.gguf)",
+                                )
+                                .now(),
+                                &mut s.klikani_obraz,
+                            ),
+                            (
+                                Text(
+                                    "Model na překlady (.gguf)",
+                                    "Model for translations (.gguf)",
+                                )
+                                .now(),
+                                &mut s.preklad_model,
+                            ),
+                            (
+                                Text(
+                                    "Složka s dokumenty k hledání",
+                                    "Folder with documents to search",
+                                )
+                                .now(),
+                                &mut s.dokumenty_slozka,
+                            ),
+                            (
+                                Text(
+                                    "Model na hledání v dokumentech (.gguf)",
+                                    "Model for searching documents (.gguf)",
+                                )
+                                .now(),
+                                &mut s.hledani_model,
+                            ),
+                            (
+                                Text(
+                                    "Program na obrázky (sd-cli.exe)",
+                                    "Program for pictures (sd-cli.exe)",
+                                )
+                                .now(),
+                                &mut s.obrazky_program,
+                            ),
+                            (
+                                Text(
+                                    "Složka s modelem na obrázky",
+                                    "Folder with the picture model",
+                                )
+                                .now(),
+                                &mut s.obrazky_slozka,
+                            ),
+                            (
+                                Text(
+                                    "Složka s modelem na úpravy obrázků",
+                                    "Folder with the picture editing model",
+                                )
+                                .now(),
+                                &mut s.obrazky_upravy,
+                            ),
+                            (
+                                Text("Složka hlasů Supertonic", "Folder with Supertonic voices")
+                                    .now(),
+                                &mut s.hlas_slozka,
+                            ),
+                        ] {
+                            ui.label(RichText::new(name).color(DIM));
+                            ui.add(TextEdit::singleline(path).desired_width(f32::INFINITY));
+                        }
+                    },
+                );
+                if ui
+                    .button(Text("Otevřít soubor s nastavením", "Open the settings file").now())
+                    .clicked()
+                {
+                    open_file(&self.parts.store);
                 }
-            });
-            if ui.button("Otevřít soubor s nastavením").clicked() {
-                open_file(&self.parts.store);
-            }
-        });
+            },
+        );
         if try_voice {
             self.parts.send(Input::TryVoice);
         }
@@ -852,20 +1241,20 @@ impl App {
 
     /// Názvy jazyků zůstávají každý ve své řeči, aby je našel i ten, kdo té druhé nerozumí.
     fn general(&mut self, ui: &mut Ui) {
-        let title = reply::Text("Obecné", "General").now();
+        let title = Text("Obecné", "General").now();
         card(ui, icons::SETTINGS, title, |ui| {
             row(
                 ui,
-                reply::Text("Jazyk aplikace", "App language").now(),
-                reply::Text(
+                Text("Jazyk aplikace", "App language").now(),
+                Text(
                     "Odpovědi se řídí řečí vaší věty.",
                     "Replies follow the language you speak.",
                 )
                 .now(),
                 |ui| {
                     let name = |lang| match lang {
-                        Lang::Cs => "Čeština",
-                        Lang::En => "English",
+                        Lang::Cs => "Čeština", // jen česky: jazyk pod svým jménem
+                        Lang::En => "English", // stejně: jazyk pod svým jménem
                     };
                     let choices = [Lang::Cs, Lang::En].map(|lang| (name(lang), lang));
                     let jazyk = &mut self.draft.jazyk;
@@ -879,51 +1268,83 @@ impl App {
     fn permissions(&mut self, ui: &mut Ui) {
         let grants = &self.parts.tools.grants;
         let all = grants.all();
-        card(ui, icons::SHIELD, "Povolení", |ui| {
-            if all.is_empty() {
-                let text = RichText::new(
-                    "Žádné. Co povolíte slovem „souhlasím“, si Luna pamatuje do vypnutí. Celý druh \
-                     akcí povolí „souhlasím a už se neptej“, a to do konce rozhovoru.",
-                );
-                ui.add(egui::Label::new(text.color(DIM)).wrap());
-                return;
-            }
-            for grant in &all {
-                row(
-                    ui,
-                    &crate::agenda::capital(&grant.what),
-                    grant.until(),
-                    |ui| {
-                        if ui.button("Odebrat").clicked() {
-                            grants.revoke(grant);
-                        }
-                    },
-                );
-            }
-            if ui.button("Zrušit všechna").clicked() {
-                grants.revoke_all();
-            }
-        });
+        card(
+            ui,
+            icons::SHIELD,
+            Text("Povolení", "Permissions").now(),
+            |ui| {
+                if all.is_empty() {
+                    let text = RichText::new(
+                        Text(
+                            "Žádné. Co povolíte slovem „souhlasím“, si Luna pamatuje do vypnutí. \
+                             Celý druh akcí povolí „souhlasím a už se neptej“, a to do konce \
+                             rozhovoru.",
+                            "None. What you allow by saying “I agree” Luna remembers until she \
+                             is turned off. “I agree and don't ask again” allows the whole kind \
+                             of action until the end of the conversation.",
+                        )
+                        .now(),
+                    );
+                    ui.add(egui::Label::new(text.color(DIM)).wrap());
+                    return;
+                }
+                for grant in &all {
+                    row(
+                        ui,
+                        &crate::agenda::capital(grant.said()),
+                        grant.until(),
+                        |ui| {
+                            if ui.button(Text("Odebrat", "Remove").now()).clicked() {
+                                grants.revoke(grant);
+                            }
+                        },
+                    );
+                }
+                if ui
+                    .button(Text("Zrušit všechna", "Remove all").now())
+                    .clicked()
+                {
+                    grants.revoke_all();
+                }
+            },
+        );
     }
 
     /// Cesta k průvodci. Otevře se zvlášť a změny z něj si Luna načte sama.
     fn guide(&mut self, ui: &mut Ui) {
-        card(ui, icons::BULB, "Průvodce nastavením", |ui| {
-            row(
-                ui,
-                "Projít všechno krok za krokem",
-                "Stáhne i další hlasy a modely, třeba na překlady nebo kreslení.",
-                |ui| {
-                    if ui.button("Otevřít průvodce").clicked() {
-                        let path = self.parts.store.path();
-                        let data = path.as_deref().and_then(std::path::Path::parent);
-                        self.report(crate::setup::open_wizard(
-                            data.unwrap_or(std::path::Path::new("data")),
-                        ));
-                    }
-                },
-            );
-        });
+        card(
+            ui,
+            icons::BULB,
+            Text("Průvodce nastavením", "Setup guide").now(),
+            |ui| {
+                row(
+                    ui,
+                    Text(
+                        "Projít všechno krok za krokem",
+                        "Go through everything step by step",
+                    )
+                    .now(),
+                    Text(
+                        "Stáhne i další hlasy a modely, třeba na překlady nebo kreslení.",
+                        "It also downloads more voices and models, for example for translations \
+                         or drawing.",
+                    )
+                    .now(),
+                    |ui| {
+                        if ui
+                            .button(Text("Otevřít průvodce", "Open the guide").now())
+                            .clicked()
+                        {
+                            let path = self.parts.store.path();
+                            let data = path.as_deref().and_then(std::path::Path::parent);
+                            self.report(crate::setup::open_wizard(
+                                data.unwrap_or(std::path::Path::new("data")),
+                            ));
+                        }
+                    },
+                );
+            },
+        );
     }
 
     /// Uloží změny, jakmile uživatel pustí myš a dopíše. Jinak převezme, co se změnilo jinde.
@@ -964,28 +1385,42 @@ impl App {
     }
 
     fn memory(&mut self, ui: &mut Ui) {
-        ui.heading("Paměť");
+        ui.heading(Text("Paměť", "Memory").now());
         ui.label(
-            RichText::new("Co o vás Luna ví a co se naučila. Je to jen v tomto počítači.")
-                .color(DIM),
+            RichText::new(
+                Text(
+                    "Co o vás Luna ví a co se naučila. Je to jen v tomto počítači.",
+                    "What Luna knows about you and what she has learned. It is only on this \
+                     computer.",
+                )
+                .now(),
+            )
+            .color(DIM),
         );
         ScrollArea::vertical()
             .id_salt("pamet")
             .auto_shrink(false)
             .show(ui, |ui| {
-                card(ui, icons::PERSON, "O vás", |ui| {
+                card(ui, icons::PERSON, Text("O vás", "About you").now(), |ui| {
                     if self.slow.facts.is_empty() {
                         ui.label(
-                            RichText::new("Zatím nic. Řekněte třeba „pamatuj si, že…“.").color(DIM),
+                            RichText::new(
+                                Text(
+                                    "Zatím nic. Řekněte třeba „pamatuj si, že…“.",
+                                    "Nothing yet. Say for example “remember that…”.",
+                                )
+                                .now(),
+                            )
+                            .color(DIM),
                         );
                     }
                     for fact in self.slow.facts.clone().iter().rev() {
                         row(ui, fact, "", |ui| {
                             let sure = self.forgetting.as_ref() == Some(fact);
                             let name = if sure {
-                                "Opravdu zapomenout?"
+                                Text("Opravdu zapomenout?", "Really forget?").now()
                             } else {
-                                "Zapomenout"
+                                Text("Zapomenout", "Forget").now()
                             };
                             if !ui.button(name).clicked() {
                                 return;
@@ -1002,50 +1437,84 @@ impl App {
                         });
                     }
                 });
-                card(ui, icons::BOLT, "Naučené povely", |ui| {
-                    if self.slow.learned.is_empty() {
-                        ui.label(
-                            RichText::new("Zatím nic. Řekněte třeba „když řeknu…, otevři…“.")
+                card(
+                    ui,
+                    icons::BOLT,
+                    Text("Naučené povely", "Learned commands").now(),
+                    |ui| {
+                        let learned = self.parts.tools.learned.overview();
+                        if learned.is_empty() {
+                            ui.label(
+                                RichText::new(
+                                    Text(
+                                        "Zatím nic. Řekněte třeba „když řeknu…, otevři…“.",
+                                        "Nothing yet. Say for example “when I say…, open…”.",
+                                    )
+                                    .now(),
+                                )
                                 .color(DIM),
-                        );
-                    }
-                    for line in &self.slow.learned {
-                        ui.label(line);
-                    }
-                });
-                card(ui, icons::BULB, "Poučení z rozhovorů", |ui| {
-                    self.lessons(ui)
-                });
+                            );
+                        }
+                        for line in &learned {
+                            ui.label(line);
+                        }
+                    },
+                );
+                card(
+                    ui,
+                    icons::BULB,
+                    Text("Poučení z rozhovorů", "Lessons from conversations").now(),
+                    |ui| self.lessons(ui),
+                );
             });
     }
 
     fn backup(&mut self, ui: &mut Ui) {
-        let (hint, color) = match &self.slow.backup {
-            Some(Err(problem)) => (problem.as_str(), BAD),
-            Some(Ok(done)) => (done.as_str(), DIM),
-            None => ("", DIM),
+        let (hint, color) = match self.parts.tools.backup.status() {
+            Err(problem) => (problem, BAD),
+            Ok(done) => (done, DIM),
         };
         ui.label(RichText::new(hint).color(color));
         let mut now = false;
         row(
             ui,
-            "Zálohovat",
-            "Jinak se zálohuje každý den samo.",
+            Text("Zálohovat", "Back up").now(),
+            Text(
+                "Jinak se zálohuje každý den samo.",
+                "Otherwise it backs up by itself every day.",
+            )
+            .now(),
             |ui| {
-                now = ui.button("Zálohovat teď").clicked();
+                now = ui
+                    .button(Text("Zálohovat teď", "Back up now").now())
+                    .clicked();
             },
         );
         if now {
-            self.say("Zálohuj paměť".into());
+            self.say(Text("Zálohuj paměť", "Back up your memory").now().into());
         }
-        let hint = "Databáze je zašifrovaná. Na jiném počítači ji odemkne jen tento klíč, \
-                    opište si ho.";
-        row(ui, "Záchranný klíč", hint, |ui| {
-            let name = if self.key_shown { "Skrýt" } else { "Ukázat" };
-            if ui.button(name).clicked() {
-                self.key_shown = !self.key_shown;
-            }
-        });
+        let hint = Text(
+            "Databáze je zašifrovaná. Na jiném počítači ji odemkne jen tento klíč, \
+             opište si ho.",
+            "The database is encrypted. On another computer only this key unlocks \
+             it, write it down.",
+        )
+        .now();
+        row(
+            ui,
+            Text("Záchranný klíč", "Rescue key").now(),
+            hint,
+            |ui| {
+                let name = if self.key_shown {
+                    Text("Skrýt", "Hide").now()
+                } else {
+                    Text("Ukázat", "Show").now()
+                };
+                if ui.button(name).clicked() {
+                    self.key_shown = !self.key_shown;
+                }
+            },
+        );
         if self.key_shown
             && let Some(key) = self.parts.tools.backup.rescue_key()
         {
@@ -1055,19 +1524,32 @@ impl App {
 
     fn lessons(&mut self, ui: &mut Ui) {
         let hint = match self.slow.lessons.last() {
-            None => "Luna si rozhovory projde po chvíli klidu, nejpozději za hodinu.".into(),
-            Some(last) => format!(
+            None => Text(
+                "Luna si rozhovory projde po chvíli klidu, nejpozději za hodinu.",
+                "Luna goes through the conversations after a quiet moment, within an \
+                 hour at the latest.",
+            )
+            .now()
+            .into(),
+            Some(last) => say!(
                 "Naposledy {} prošel {}.",
+                "Last done {}, {} reviewed.",
                 when::describe(last.at, Repeat::Jednou, Now::local()),
                 reflection::sentences(last.vet)
             ),
         };
         let mut now = false;
-        row(ui, "Vyhodnocení", &hint, |ui| {
-            now = ui.button("Vyhodnotit teď").clicked();
+        row(ui, Text("Vyhodnocení", "Review").now(), &hint, |ui| {
+            now = ui
+                .button(Text("Vyhodnotit teď", "Review now").now())
+                .clicked();
         });
         if now {
-            self.say("Vyhodnoť rozhovory".into());
+            self.say(
+                Text("Vyhodnoť rozhovory", "Review our conversations")
+                    .now()
+                    .into(),
+            );
         }
         let new = self.slow.lessons.iter().rev().flat_map(|r| &r.nove);
         for line in new.take(8) {
@@ -1082,8 +1564,15 @@ impl App {
         if !failed.is_empty() {
             ui.add_space(6.0);
             ui.label(
-                RichText::new("Tohle se nepovedlo. Naučíte mě to větou „když řeknu…, otevři…“.")
-                    .color(DIM),
+                RichText::new(
+                    Text(
+                        "Tohle se nepovedlo. Naučíte mě to větou „když řeknu…, otevři…“.",
+                        "This did not work out. Teach me with the sentence “when I say…, \
+                         open…”.",
+                    )
+                    .now(),
+                )
+                .color(DIM),
             );
             for said in failed {
                 ui.label(said);
@@ -1094,16 +1583,26 @@ impl App {
     fn pace(&self, ui: &mut Ui) {
         let dim = |text: String| RichText::new(text).color(DIM);
         let Some(report) = self.parts.tools.pace.report(Now::local()) else {
-            ui.label(dim("Zatím mám změřeno málo vět.".into()));
+            ui.label(dim(Text(
+                "Zatím mám změřeno málo vět.",
+                "I have not measured enough sentences yet.",
+            )
+            .now()
+            .into()));
             return;
         };
         for (who, wait) in &report.waits {
             row(ui, who.name(), "", |ui| {
-                ui.label(format!("obvykle {}", seconds(*wait)));
+                ui.label(say!("obvykle {}", "usually {}", seconds(*wait)));
             });
         }
         if let Some((_, most)) = report.slowest() {
-            ui.label(dim("Z čeho se čekání skládá, průměrně:".into()));
+            ui.label(dim(Text(
+                "Z čeho se čekání skládá, průměrně:",
+                "What the wait is made of, on average:",
+            )
+            .now()
+            .into()));
             for (part, wait) in &report.parts {
                 row(ui, part, "", |ui| {
                     ui.label(seconds(*wait));
@@ -1132,31 +1631,50 @@ impl App {
             self.handed = Some((Instant::now(), all.ok()));
         }
         let Some((_, Some(all))) = &self.handed else {
-            ui.label(dim("Záznam nejde přečíst.".into()));
+            ui.label(dim(Text(
+                "Záznam nejde přečíst.",
+                "The history cannot be read.",
+            )
+            .now()
+            .into()));
             return;
         };
         if all.sentences == 0 {
-            ui.label(dim("Za poslední měsíc tu nic není.".into()));
+            ui.label(dim(Text(
+                "Za poslední měsíc tu nic není.",
+                "There is nothing here for the past month.",
+            )
+            .now()
+            .into()));
             return;
         }
         if all.total == 0 {
-            ui.label("Za poslední měsíc jsem si se vším poradila sama.");
+            ui.label(
+                Text(
+                    "Za poslední měsíc jsem si se vším poradila sama.",
+                    "In the past month I managed everything on my own.",
+                )
+                .now(),
+            );
             return;
         }
-        ui.label(format!(
-            "Za poslední měsíc dostal Claude {} z {} vět.",
-            all.total, all.sentences
+        let (given, n) = (all.total, all.sentences);
+        let sentences = reply::count(n, "sentence", "sentences");
+        // jiné údaje: anglický počet má tvar jednotného čísla
+        ui.label(say!(
+            "Za poslední měsíc dostal Claude {given} z {n} vět.",
+            "In the past month Claude got {given} of {sentences}."
         ));
         let names = [
-            "před 3 týdny",
-            "před 2 týdny",
-            "minulý týden",
-            "tento týden",
+            Text("před 3 týdny", "3 weeks ago"),
+            Text("před 2 týdny", "2 weeks ago"),
+            Text("minulý týden", "last week"),
+            Text("tento týden", "this week"),
         ];
         for (name, share) in names.iter().zip(&all.weeks) {
             let Some(share) = share else { continue };
-            row(ui, name, "", |ui| {
-                ui.label(format!("{share} %"));
+            row(ui, name.now(), "", |ui| {
+                ui.label(say!("{share} %", "{share}%"));
                 ui.add(
                     ProgressBar::new(*share as f32 / 100.0)
                         .fill(ACCENT)
@@ -1168,7 +1686,14 @@ impl App {
         let mut teach = None;
         for reason in all.reasons.iter().take(6) {
             ui.add_space(6.0);
-            ui.label(RichText::new(format!("{}× {}", reason.count, reason.why)).strong());
+            ui.label(
+                RichText::new(format!(
+                    "{}× {}",
+                    reason.count,
+                    handoffs::reason(&reason.why)
+                ))
+                .strong(),
+            );
             let advice = handoffs::advice(&reason.why);
             for (text, n) in &reason.examples {
                 ui.horizontal_wrapped(|ui| {
@@ -1177,16 +1702,27 @@ impl App {
                     } else {
                         String::new()
                     };
-                    ui.label(dim(format!("„{}“{times}", handoffs::short(text))));
-                    if advice == Some(Advice::Teach) && ui.small_button("Naučit").clicked() {
+                    ui.label(dim(say!(
+                        "„{}“{times}",
+                        "“{}”{times}",
+                        handoffs::short(text)
+                    )));
+                    if advice == Some(Advice::Teach)
+                        && ui.small_button(Text("Naučit", "Teach").now()).clicked()
+                    {
                         teach = Some(handoffs::lesson(text));
                     }
                 });
             }
             match advice {
-                Some(Advice::Note(note)) => _ = ui.label(dim(note.into())),
+                Some(Advice::Note(note)) => _ = ui.label(dim(note.now().into())),
                 Some(Advice::Teach) => {
-                    ui.label(dim("Naučený povel příště vyřídím sama a hned.".into()));
+                    ui.label(dim(Text(
+                        "Naučený povel příště vyřídím sama a hned.",
+                        "Next time I will handle a learned command myself, right away.",
+                    )
+                    .now()
+                    .into()));
                 }
                 None => {}
             }
@@ -1199,102 +1735,217 @@ impl App {
     }
 
     fn overview(&mut self, ui: &mut Ui) {
-        ui.heading("Přehled");
+        ui.heading(Text("Přehled", "Overview").now());
         ScrollArea::vertical()
             .id_salt("prehled")
             .auto_shrink(false)
             .show(ui, |ui| {
                 let s = self.parts.store.get();
-                card(ui, icons::SHIELD, "Funguje všechno?", |ui| {
-                    let mut now = false;
-                    let hint = "Projde mikrofon, modely, telefon, Proton i zálohu. \
-                                Výsledek najdete v rozhovoru.";
-                    row(ui, "Kontrola", hint, |ui| {
-                        now = ui.button("Zkontrolovat").clicked();
-                    });
-                    if now {
-                        self.say("Zkontroluj se".into());
-                        self.tab = Tab::Talk;
-                    }
-                });
-                card(ui, icons::CLAUDE, "Claude tento měsíc", |ui| {
-                    let spent = self.parts.spending.this_month();
-                    if s.limit_mesicne > 0.0 {
-                        let part = (spent / s.limit_mesicne) as f32;
-                        ui.label(format!(
-                            "{} $ z {} $",
-                            decimal(spent),
-                            decimal(s.limit_mesicne)
-                        ));
-                        let color = if part > 0.8 { WARN } else { ACCENT };
-                        ui.add(
-                            ProgressBar::new(part.min(1.0))
-                                .fill(color)
-                                .desired_height(8.0),
+                card(
+                    ui,
+                    icons::SHIELD,
+                    Text("Funguje všechno?", "Is everything working?").now(),
+                    |ui| {
+                        let mut now = false;
+                        let hint = Text(
+                            "Projde mikrofon, modely, telefon, Proton i zálohu. Výsledek najdete \
+                             v rozhovoru.",
+                            "It goes through the microphone, models, phone, Proton and the \
+                             backup. You will find the result in the conversation.",
+                        )
+                        .now();
+                        row(ui, Text("Kontrola", "Check").now(), hint, |ui| {
+                            now = ui
+                                .button(Text("Zkontrolovat", "Run the check").now())
+                                .clicked();
+                        });
+                        if now {
+                            self.say(Text("Zkontroluj se", "Check yourself").now().into());
+                            self.tab = Tab::Talk;
+                        }
+                    },
+                );
+                card(
+                    ui,
+                    icons::CLAUDE,
+                    Text("Claude tento měsíc", "Claude this month").now(),
+                    |ui| {
+                        let spent = self.parts.spending.this_month();
+                        if s.limit_mesicne > 0.0 {
+                            let part = (spent / s.limit_mesicne) as f32;
+                            ui.label(say!(
+                                "{} $ z {} $",
+                                "${} of ${}",
+                                decimal(spent),
+                                decimal(s.limit_mesicne)
+                            ));
+                            let color = if part > 0.8 { WARN } else { ACCENT };
+                            ui.add(
+                                ProgressBar::new(part.min(1.0))
+                                    .fill(color)
+                                    .desired_height(8.0),
+                            );
+                        } else {
+                            ui.label(say!("{} $, bez limitu", "${}, no limit", decimal(spent)));
+                        }
+                        let (local, claude) = self.parts.router.handled();
+                        ui.label(
+                            RichText::new(say!(
+                                "Od spuštění vyřízeno {local}× místně a {claude}× přes Clauda.",
+                                "Since the start, {local}× handled locally and {claude}× by \
+                             Claude."
+                            ))
+                            .color(DIM),
                         );
-                    } else {
-                        ui.label(format!("{} $, bez limitu", decimal(spent)));
-                    }
-                    let (local, claude) = self.parts.router.handled();
+                    },
+                );
+                card(
+                    ui,
+                    icons::CLAUDE,
+                    Text("Co jde ke Claudovi a proč", "What goes to Claude and why").now(),
+                    |ui| self.handoffs(ui),
+                );
+                card(
+                    ui,
+                    icons::SPEED,
+                    Text("Jak rychle odpovídám", "How fast I answer").now(),
+                    |ui| self.pace(ui),
+                );
+                card(
+                    ui,
+                    icons::WEEK,
+                    Text("Poslední týden", "The past week").now(),
+                    |ui| {
+                        if ui
+                            .button(Text("Říct týdenní souhrn", "Say the weekly summary").now())
+                            .clicked()
+                        {
+                            self.say(Text("Týdenní souhrn", "Weekly summary").now().into());
+                        }
+                    },
+                );
+                card(
+                    ui,
+                    icons::CHIP,
+                    Text("Místní model", "Local model").now(),
+                    |ui| {
+                        let (text, color) = match self.parts.router.phase() {
+                            _ if !s.mistni_model => (Text("Vypnutý", "Off").now(), DIM),
+                            Phase::Off => (
+                                Text(
+                                    "Odpočívá, načte se při první otázce",
+                                    "Resting, it loads with the first question",
+                                )
+                                .now(),
+                                DIM,
+                            ),
+                            Phase::Loading => (
+                                Text("Načítá se do paměti karty", "Loading into the card memory")
+                                    .now(),
+                                WARN,
+                            ),
+                            Phase::Ready if self.parts.router.is_small() => (
+                                Text(
+                                    "Karta je plná, odpovídá menší model",
+                                    "The card is full, a smaller model answers",
+                                )
+                                .now(),
+                                WARN,
+                            ),
+                            Phase::Ready => (
+                                Text("Připravený v paměti karty", "Ready in the card memory").now(),
+                                ACCENT,
+                            ),
+                            Phase::Failed => (
+                                Text(
+                                    "Nejde spustit, zkontrolujte cesty v nastavení",
+                                    "It cannot be started, check the paths in settings",
+                                )
+                                .now(),
+                                BAD,
+                            ),
+                        };
+                        ui.label(RichText::new(text).color(color));
+                    },
+                );
+                card(
+                    ui,
+                    icons::BACKUP,
+                    Text("Záloha paměti", "Memory backup").now(),
+                    |ui| self.backup(ui),
+                );
+                card(
+                    ui,
+                    icons::BELL,
+                    Text(
+                        "Připomínky, časovače a hlídání",
+                        "Reminders, timers and watches",
+                    )
+                    .now(),
+                    |ui| {
+                        ui.label(self.parts.tools.reminders.spoken(Now::local()));
+                        ui.label(self.parts.tools.timers.remaining());
+                        ui.label(self.parts.tools.watches.spoken());
+                    },
+                );
+                card(ui, icons::REPEAT, Text("Rutiny", "Routines").now(), |ui| {
+                    ui.label(self.parts.tools.routines.spoken(Now::local()));
                     ui.label(
-                        RichText::new(format!(
-                            "Od spuštění vyřízeno {local}× místně a {claude}× přes Clauda."
-                        ))
+                        RichText::new(
+                            Text(
+                                "Přidáte ji třeba větou „každý všední den v osm mi řekni počasí \
+                                 a úkoly“.",
+                                "Add one for example by saying “every weekday at eight tell me \
+                                 the weather and tasks”.",
+                            )
+                            .now(),
+                        )
                         .color(DIM),
                     );
                 });
-                card(ui, icons::CLAUDE, "Co jde ke Claudovi a proč", |ui| self.handoffs(ui));
-                card(ui, icons::SPEED, "Jak rychle odpovídám", |ui| self.pace(ui));
-                card(ui, icons::WEEK, "Poslední týden", |ui| {
-                    if ui.button("Říct týdenní souhrn").clicked() {
-                        self.say("Týdenní souhrn".into());
-                    }
-                });
-                card(ui, icons::CHIP, "Místní model", |ui| {
-                    let (text, color) = match self.parts.router.phase() {
-                        _ if !s.mistni_model => ("Vypnutý", DIM),
-                        Phase::Off => ("Odpočívá, načte se při první otázce", DIM),
-                        Phase::Loading => ("Načítá se do paměti karty", WARN),
-                        Phase::Ready if self.parts.router.is_small() => {
-                            ("Karta je plná, odpovídá menší model", WARN)
-                        }
-                        Phase::Ready => ("Připravený v paměti karty", ACCENT),
-                        Phase::Failed => ("Nejde spustit, zkontrolujte cesty v nastavení", BAD),
-                    };
-                    ui.label(RichText::new(text).color(color));
-                });
-                card(ui, icons::BACKUP, "Záloha paměti", |ui| self.backup(ui));
-                card(ui, icons::BELL, "Připomínky, časovače a hlídání", |ui| {
-                    ui.label(self.parts.tools.reminders.spoken(Now::local()));
-                    ui.label(self.parts.tools.timers.remaining());
-                    ui.label(self.parts.tools.watches.spoken());
-                });
-                card(ui, icons::REPEAT, "Rutiny", |ui| {
-                    ui.label(self.parts.tools.routines.spoken(Now::local()));
-                    ui.label(
-                        RichText::new("Přidáte ji třeba větou „každý všední den v osm mi řekni počasí a úkoly“.")
-                            .color(DIM),
-                    );
-                });
-                card(ui, icons::GAME, "Hry", |ui| {
+                card(ui, icons::GAME, Text("Hry", "Games").now(), |ui| {
                     ui.label(self.parts.games.status().trim());
                 });
                 card(ui, icons::CLAUDE, "Claude Desktop", |ui| {
                     let mut on = s.claude_desktop;
-                    let hint = "Claude Desktop pak čte a zapisuje vaše úkoly, poznámky a \
-                                připomínky. Na otevření stránky nebo souboru se Luna zeptá.";
-                    if toggle(ui, &mut on, "Pustit Clauda k úkolům", hint) {
+                    let hint = Text(
+                        "Claude Desktop pak čte a zapisuje vaše úkoly, poznámky a připomínky. \
+                         Na otevření stránky nebo souboru se Luna zeptá.",
+                        "Claude Desktop then reads and writes your tasks, notes and reminders. \
+                         Luna asks before opening a page or a file.",
+                    )
+                    .now();
+                    if toggle(
+                        ui,
+                        &mut on,
+                        Text("Pustit Clauda k úkolům", "Let Claude use my tasks").now(),
+                        hint,
+                    ) {
                         self.report(self.parts.store.change(|s| s.claude_desktop = on));
                     }
                     if on {
                         ui.label(
                             RichText::new(
-                                "V Claude Desktop otevřete Settings › Developer › Edit Config, \
-                                 vložte zkopírovaný text a Clauda spusťte znovu.",
+                                Text(
+                                    "V Claude Desktop otevřete Settings › Developer › Edit \
+                                     Config, vložte zkopírovaný text a Clauda spusťte znovu.",
+                                    "In Claude Desktop open Settings › Developer › Edit Config, \
+                                     paste the copied text and restart Claude.",
+                                )
+                                .now(),
                             )
                             .color(DIM),
                         );
-                        if ui.button("Zkopírovat nastavení pro Clauda").clicked() {
+                        if ui
+                            .button(
+                                Text(
+                                    "Zkopírovat nastavení pro Clauda",
+                                    "Copy the settings for Claude",
+                                )
+                                .now(),
+                            )
+                            .clicked()
+                        {
                             match crate::desktop::config() {
                                 Ok(text) => ui.ctx().copy_text(text),
                                 Err(e) => self.report(Err(e)),
@@ -1303,35 +1954,76 @@ impl App {
                     }
                 });
                 self.proton(ui);
-                card(ui, icons::PHONE, "Telefon", |ui| {
+                card(ui, icons::PHONE, Text("Telefon", "Phone").now(), |ui| {
                     let mut on = s.telefon;
-                    if toggle(ui, &mut on, "Spojení v domácí síti", "") {
+                    if toggle(
+                        ui,
+                        &mut on,
+                        Text("Spojení v domácí síti", "Connection on the home network").now(),
+                        "",
+                    ) {
                         self.report(self.parts.store.change(|s| s.telefon = on));
                     }
                     let mut away = s.telefon_mimo_domov;
                     let hint = match (away, crate::vpn::seen()) {
-                        (false, _) => "Přes vaši vlastní VPN. Jak ji založit, je v návodu k telefonu.".into(),
-                        (true, Some(card)) => format!("Telefon se připojí na {}.", card.address),
-                        (true, None) => "Na počítači teď žádná vlastní VPN neběží.".to_string(),
+                        (false, _) => Text(
+                            "Přes vaši vlastní VPN. Jak ji založit, je v návodu k telefonu.",
+                            "Through your own VPN. The phone guide says how to set it up.",
+                        )
+                        .now()
+                        .into(),
+                        (true, Some(card)) => say!(
+                            "Telefon se připojí na {}.",
+                            "The phone connects to {}.",
+                            card.address
+                        ),
+                        (true, None) => Text(
+                            "Na počítači teď žádná vlastní VPN neběží.",
+                            "No VPN of your own is running on the computer now.",
+                        )
+                        .now()
+                        .to_string(),
                     };
-                    if toggle(ui, &mut away, "I mimo domov", &hint) {
+                    if toggle(
+                        ui,
+                        &mut away,
+                        Text("I mimo domov", "Away from home too").now(),
+                        &hint,
+                    ) {
                         self.report(self.parts.store.change(|s| s.telefon_mimo_domov = away));
                     }
                     self.tunnel(ui, &s);
                     let mut screens = s.telefon_snimky;
-                    let hint = "Na snímku je všechno, co je na monitoru, i hesla a terminál. \
-                                Telefon si obrázek podrží do dalšího spuštění aplikace.";
-                    if toggle(ui, &mut screens, "Posílat snímky obrazovky do telefonu", hint) {
+                    let hint = Text(
+                        "Na snímku je všechno, co je na monitoru, i hesla a terminál. Telefon \
+                         si obrázek podrží do dalšího spuštění aplikace.",
+                        "A screenshot shows everything on the monitor, even passwords and the \
+                         terminal. The phone keeps the picture until the app starts again.",
+                    )
+                    .now();
+                    if toggle(
+                        ui,
+                        &mut screens,
+                        Text(
+                            "Posílat snímky obrazovky do telefonu",
+                            "Send screenshots to the phone",
+                        )
+                        .now(),
+                        hint,
+                    ) {
                         self.report(self.parts.store.change(|s| s.telefon_snimky = screens));
                     }
                     for (id, name) in self.parts.phone.phones.list() {
                         row(ui, &name, "", |ui| {
-                            if ui.button("Odebrat").clicked() {
+                            if ui.button(Text("Odebrat", "Remove").now()).clicked() {
                                 self.report(self.parts.phone.phones.remove(&id));
                             }
                         });
                     }
-                    if ui.button("Spárovat telefon…").clicked() {
+                    if ui
+                        .button(Text("Spárovat telefon…", "Pair a phone…").now())
+                        .clicked()
+                    {
                         self.report(self.parts.phone.show_code());
                     }
                 });
@@ -1341,21 +2033,46 @@ impl App {
     fn tunnel(&mut self, ui: &mut Ui, s: &Settings) {
         let state = self.parts.phone.phones.tunnel();
         let hint = match &state {
-            _ if s.telefon_tunel && !s.telefon => "Nejdřív zapněte spojení v domácí síti.".into(),
-            Tunnel::Off => "Přes Tailscale Funnel. Luna pak na internetu odpovídá, pustí ale \
-                            jen spárovaný telefon."
-                .into(),
-            Tunnel::Opening => "Otevírám cestu…".into(),
-            Tunnel::Allow(_) => "Funnel je potřeba jednou povolit ve vašem účtu Tailscale.".into(),
-            Tunnel::Open(address) => format!("Telefon se připojí na {address}."),
-            Tunnel::Failed(why) => format!("Nejde to: {why}."),
+            _ if s.telefon_tunel && !s.telefon => Text(
+                "Nejdřív zapněte spojení v domácí síti.",
+                "First turn on the connection on the home network.",
+            )
+            .now()
+            .into(),
+            Tunnel::Off => Text(
+                "Přes Tailscale Funnel. Luna pak na internetu odpovídá, pustí ale jen \
+                 spárovaný telefon.",
+                "Through Tailscale Funnel. Luna then answers on the internet, but lets \
+                 in only a paired phone.",
+            )
+            .now()
+            .into(),
+            Tunnel::Opening => Text("Otevírám cestu…", "Opening the way…").now().into(),
+            Tunnel::Allow(_) => Text(
+                "Funnel je potřeba jednou povolit ve vašem účtu Tailscale.",
+                "Funnel has to be allowed once in your Tailscale account.",
+            )
+            .now()
+            .into(),
+            Tunnel::Open(address) => say!(
+                "Telefon se připojí na {address}.",
+                "The phone connects to {address}."
+            ),
+            Tunnel::Failed(why) => say!("Nejde to: {why}.", "It does not work: {why}."),
         };
         let mut on = s.telefon_tunel;
-        if toggle(ui, &mut on, "Z internetu bez VPN", &hint) {
+        if toggle(
+            ui,
+            &mut on,
+            Text("Z internetu bez VPN", "From the internet without a VPN").now(),
+            &hint,
+        ) {
             self.report(self.parts.store.change(|s| s.telefon_tunel = on));
         }
         if let Tunnel::Allow(page) = state
-            && ui.button("Povolit Funnel…").clicked()
+            && ui
+                .button(Text("Povolit Funnel…", "Allow Funnel…").now())
+                .clicked()
         {
             self.report(self.parts.tools.open_link(&page));
         }
@@ -1376,24 +2093,40 @@ impl App {
                         .desired_width(f32::INFINITY),
                 );
             };
-            ui.label("Kalendář");
+            ui.label(Text("Kalendář", "Calendar").now());
             if tools.proton.has_calendar() {
-                let said = match status.calendar.as_str() {
-                    "" => "Připojený",
-                    said => said,
+                let said = match &status.calendar {
+                    Progress::Idle => Text("Připojený", "Connected").now().into(),
+                    calendar => calendar.said(),
                 };
-                row(ui, said, "Události z Protonu Luna jen čte.", |ui| {
-                    if ui.button("Odpojit").clicked() {
-                        let done = tools.proton.forget_calendar();
-                        self.report(done.and_then(|()| tools.agenda.set_foreign(Vec::new())));
-                    }
-                });
+                row(
+                    ui,
+                    &said,
+                    Text(
+                        "Události z Protonu Luna jen čte.",
+                        "Luna only reads events from Proton.",
+                    )
+                    .now(),
+                    |ui| {
+                        if ui.button(Text("Odpojit", "Disconnect").now()).clicked() {
+                            let done = tools.proton.forget_calendar();
+                            self.report(done.and_then(|()| tools.agenda.set_foreign(Vec::new())));
+                        }
+                    },
+                );
             } else {
                 about(
                     ui,
-                    "V Proton Calendar na webu otevřete nastavení kalendáře, Share with anyone, \
-                     vytvořte odkaz s plným zobrazením a vložte ho sem. Kdo odkaz má, kalendář \
-                     přečte, Luna ho drží jen v šifrované paměti.",
+                    Text(
+                        "V Proton Calendar na webu otevřete nastavení kalendáře, Share with \
+                         anyone, vytvořte odkaz s plným zobrazením a vložte ho sem. Kdo odkaz \
+                         má, kalendář přečte, Luna ho drží jen v šifrované paměti.",
+                        "In Proton Calendar on the web open the calendar settings, Share with \
+                         anyone, create a link with full view and paste it here. Anyone with \
+                         the link can read the calendar, Luna keeps it only in encrypted \
+                         memory.",
+                    )
+                    .now(),
                 );
                 field(
                     ui,
@@ -1403,7 +2136,10 @@ impl App {
                 );
                 let ready = !self.proton.link.trim().is_empty();
                 if ui
-                    .add_enabled(ready, Button::new("Připojit kalendář"))
+                    .add_enabled(
+                        ready,
+                        Button::new(Text("Připojit kalendář", "Connect the calendar").now()),
+                    )
                     .clicked()
                 {
                     let link = std::mem::take(&mut self.proton.link);
@@ -1411,14 +2147,14 @@ impl App {
                 }
             }
             ui.add_space(8.0);
-            ui.label("Pošta");
+            ui.label(Text("Pošta", "Mail").now());
             if let Some(login) = tools.proton.login() {
-                let said = match status.mail.as_str() {
-                    "" => "Připojená",
-                    said => said,
+                let said = match &status.mail {
+                    Progress::Idle => Text("Připojená", "Connected").now().into(),
+                    mail => mail.said(),
                 };
-                row(ui, said, &login.jmeno, |ui| {
-                    if ui.button("Odpojit").clicked() {
+                row(ui, &said, &login.jmeno, |ui| {
+                    if ui.button(Text("Odpojit", "Disconnect").now()).clicked() {
                         self.report(tools.proton.forget_mail());
                     }
                 });
@@ -1426,21 +2162,41 @@ impl App {
             }
             about(
                 ui,
-                "Potřebuje spuštěný Proton Mail Bridge na tomhle počítači. Údaje pro IMAP opište \
-                 z něj, heslo je jiné než k vašemu účtu. Luna poštu jen čte a zpracuje ji místní \
-                 model, ke Claudovi nejde.",
+                Text(
+                    "Potřebuje spuštěný Proton Mail Bridge na tomhle počítači. Údaje pro \
+                     IMAP opište z něj, heslo je jiné než k vašemu účtu. Luna poštu jen čte \
+                     a zpracuje ji místní model, ke Claudovi nejde.",
+                    "It needs Proton Mail Bridge running on this computer. Copy the IMAP \
+                     details from it, the password is not the one for your account. Luna \
+                     only reads the mail and the local model processes it, it does not go \
+                     to Claude.",
+                )
+                .now(),
             );
             field(
                 ui,
                 &mut self.proton.user,
-                "Uživatelské jméno z Bridge",
+                Text("Uživatelské jméno z Bridge", "User name from Bridge").now(),
                 false,
             );
-            field(ui, &mut self.proton.password, "Heslo z Bridge", true);
-            field(ui, &mut self.proton.port, "Port IMAP, obvykle 1143", false);
+            field(
+                ui,
+                &mut self.proton.password,
+                Text("Heslo z Bridge", "Password from Bridge").now(),
+                true,
+            );
+            field(
+                ui,
+                &mut self.proton.port,
+                Text("Port IMAP, obvykle 1143", "IMAP port, usually 1143").now(),
+                false,
+            );
             let ready = !self.proton.user.is_empty() && !self.proton.password.is_empty();
             if ui
-                .add_enabled(ready, Button::new("Připojit poštu"))
+                .add_enabled(
+                    ready,
+                    Button::new(Text("Připojit poštu", "Connect the mail").now()),
+                )
                 .clicked()
             {
                 let port = self.proton.port.trim().parse().unwrap_or(0);
@@ -1475,9 +2231,14 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             if !std::mem::replace(&mut self.told_hidden, true) {
-                self.parts
-                    .hud
-                    .set(State::Done, "Běžím dál, najdete mě u hodin");
+                self.parts.hud.set(
+                    State::Done,
+                    Text(
+                        "Běžím dál, najdete mě u hodin",
+                        "Still running, you will find me by the clock",
+                    )
+                    .now(),
+                );
             }
         }
         if let Some(tab) = self.shared.wanted.lock().unwrap().take() {
@@ -1558,9 +2319,9 @@ pub fn open_file(store: &Store) {
 
 fn styles(ui: &mut Ui, s: &mut Settings) {
     let styles = [
-        ("Stručný", Style::Strucny),
-        ("Majordom", Style::Majordom),
-        ("Kamarád", Style::Kamarad),
+        (Text("Stručný", "Brief").now(), Style::Strucny),
+        (Text("Majordom", "Butler").now(), Style::Majordom),
+        (Text("Kamarád", "Friend").now(), Style::Kamarad),
     ];
     let now = styles.iter().find(|x| x.1 == s.styl).unwrap().0;
     pick(ui, "styl", now, styles, &mut s.styl);
@@ -1568,9 +2329,22 @@ fn styles(ui: &mut Ui, s: &mut Settings) {
 
 fn claude_model(ui: &mut Ui, s: &mut Settings) {
     let models = [
-        ("Sonnet 5.6 (doporučený)", "claude-sonnet-5-6"),
-        ("Opus 5.6 (chytřejší, 2× dražší)", "claude-opus-5-6"),
-        ("Haiku 5.5 (nejlevnější)", "claude-haiku-5-5"),
+        (
+            Text("Sonnet 5.6 (doporučený)", "Sonnet 5.6 (recommended)").now(),
+            "claude-sonnet-5-6",
+        ),
+        (
+            Text(
+                "Opus 5.6 (chytřejší, 2× dražší)",
+                "Opus 5.6 (smarter, 2× the price)",
+            )
+            .now(),
+            "claude-opus-5-6",
+        ),
+        (
+            Text("Haiku 5.5 (nejlevnější)", "Haiku 5.5 (cheapest)").now(),
+            "claude-haiku-5-5",
+        ),
     ];
     let now = models
         .iter()
@@ -1587,18 +2361,18 @@ fn claude_model(ui: &mut Ui, s: &mut Settings) {
 
 fn voice_name(voice: &str) -> String {
     match voice.as_bytes() {
-        [b'M', _] => format!("Mužský {voice}"),
-        [b'F', _] => format!("Ženský {voice}"),
-        _ => "Jakub z Windows".into(),
+        [b'M', _] => say!("Mužský {voice}", "Male {voice}"),
+        [b'F', _] => say!("Ženský {voice}", "Female {voice}"),
+        _ => Text("Jakub z Windows", "Jakub from Windows").now().into(),
     }
 }
 
 fn corner_name(corner: Corner) -> &'static str {
     match corner {
-        Corner::VpravoDole => "Vpravo dole",
-        Corner::VlevoDole => "Vlevo dole",
-        Corner::VpravoNahore => "Vpravo nahoře",
-        Corner::VlevoNahore => "Vlevo nahoře",
+        Corner::VpravoDole => Text("Vpravo dole", "Bottom right").now(),
+        Corner::VlevoDole => Text("Vlevo dole", "Bottom left").now(),
+        Corner::VpravoNahore => Text("Vpravo nahoře", "Top right").now(),
+        Corner::VlevoNahore => Text("Vlevo nahoře", "Top left").now(),
     }
 }
 
@@ -1635,199 +2409,329 @@ fn side_button(ui: &mut Ui, icon: Icon, name: &str, on: bool, ink: Color32) -> b
 /// Doladění poslechu na hlas uživatele.
 fn tuning(ui: &mut Ui, parts: &Parts, s: &Settings) {
     let ear = &parts.ear;
-    card(ui, icons::TUNE, "Doladit na můj hlas", |ui| {
-        let Some(now) = ear.tuning() else {
-            let mine = Mine::of(s);
-            let blocked = if !s.poslouchat_osloveni {
-                "Nejdřív zapněte poslouchání na „Luno“."
-            } else if parts.store.is_anonymous() {
-                "V anonymním režimu se nic neukládá, nejdřív ho vypněte."
-            } else {
-                ""
+    card(
+        ui,
+        icons::TUNE,
+        Text("Doladit na můj hlas", "Tune to my voice").now(),
+        |ui| {
+            let Some(now) = ear.tuning() else {
+                let mine = Mine::of(s);
+                let blocked = if !s.poslouchat_osloveni {
+                    Text(
+                        "Nejdřív zapněte poslouchání na „Luno“.",
+                        "First turn on listening for “Luno”.",
+                    )
+                    .now()
+                } else if parts.store.is_anonymous() {
+                    Text(
+                        "V anonymním režimu se nic neukládá, nejdřív ho vypněte.",
+                        "Nothing is saved in private mode, turn it off first.",
+                    )
+                    .now()
+                } else {
+                    ""
+                };
+                let hint = if blocked.is_empty() {
+                    Text(
+                        "Asi dvě minuty budete opakovat jméno, slova na konec rozhovoru a \
+                         nakonec běžné povely. Zvuk se neuloží, jen to, jak ho Hex přepsal.",
+                        "For about two minutes you repeat the name, words that end a \
+                         conversation and then common commands, all in Czech. The sound is not \
+                         saved, only how Hex transcribed it.",
+                    )
+                    .now()
+                } else {
+                    blocked
+                };
+                row(
+                    ui,
+                    Text("Naučit se, jak mluvíte", "Learn how you speak").now(),
+                    hint,
+                    |ui| {
+                        let start = Button::new(Text("Začít", "Start").now());
+                        if ui.add_enabled(blocked.is_empty(), start).clicked() {
+                            ear.stop_reading();
+                            ear.tune(crate::local::rules(Arc::clone(&parts.tools)));
+                        }
+                    },
+                );
+                if mine.is_empty() {
+                    return;
+                }
+                let mut left = mine.clone();
+                for (heard, meant) in mine.words() {
+                    ui.horizontal(|ui| {
+                        ui.label(say!(
+                            "„{heard}“ znamená „{meant}“",
+                            "“{heard}” means “{meant}”"
+                        ));
+                        if ui
+                            .small_button(Text("Zapomenout", "Forget").now())
+                            .clicked()
+                        {
+                            left.forget(heard);
+                        }
+                    });
+                }
+                if mine.wide_hiss {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            Text(
+                                "„Pšt“ pozná i podle vašeho syčení",
+                                "Recognises “Pšt” by your hiss too",
+                            )
+                            .now(),
+                        );
+                        if ui
+                            .small_button(Text("Zapomenout", "Forget").now())
+                            .clicked()
+                        {
+                            left.wide_hiss = false;
+                        }
+                    });
+                }
+                if left != mine {
+                    ear.learn(left.clone());
+                    if let Err(e) = parts.store.change(|s| left.save(s)) {
+                        problem!("doladění hlasu nejde uložit: {e:#}");
+                    }
+                }
+                return;
             };
-            let hint = if blocked.is_empty() {
-                "Asi dvě minuty budete opakovat jméno, slova na konec rozhovoru a nakonec běžné povely. Zvuk se neuloží, jen to, jak ho Hex přepsal."
-            } else {
-                blocked
+            for (say, heard) in now.results.iter().rev().take(4).rev() {
+                let (text, color) = match heard {
+                    Heard::Known => (say!("{say}: rozumím", "{say}: understood"), DIM),
+                    Heard::Learned(as_) => (
+                        say!(
+                            "{say}: slyšela jsem „{as_}“, zapamatuji si",
+                            "{say}: I heard “{as_}”, I will remember it"
+                        ),
+                        ACCENT,
+                    ),
+                    Heard::Missed(as_) if as_.is_empty() => (
+                        say!("{say}: nerozuměla jsem", "{say}: I did not understand"),
+                        WARN,
+                    ),
+                    Heard::Missed(as_) => (
+                        say!(
+                            "{say}: slyšela jsem „{as_}“, to je moc jiné",
+                            "{say}: I heard “{as_}”, that is too different"
+                        ),
+                        WARN,
+                    ),
+                };
+                ui.label(RichText::new(text).color(color));
+            }
+            let Some(wanted) = now.wanted() else {
+                let count = |f: fn(&Heard) -> bool| now.results.iter().filter(|r| f(&r.1)).count();
+                ui.label(say!(
+                    "Hotovo. Rozuměla jsem {} z {}, nově poznám {}.",
+                    "Done. I understood {} of {} and learned {} new.",
+                    count(|h| *h == Heard::Known),
+                    now.results.len(),
+                    count(|h| matches!(h, Heard::Learned(_))),
+                ));
+                if ui.button(Text("Zavřít", "Close").now()).clicked() {
+                    ear.close_tuning();
+                }
+                return;
             };
-            row(ui, "Naučit se, jak mluvíte", hint, |ui| {
-                let start = Button::new("Začít");
-                if ui.add_enabled(blocked.is_empty(), start).clicked() {
-                    ear.stop_reading();
-                    ear.tune(crate::local::rules(Arc::clone(&parts.tools)));
+            ui.label(RichText::new(say!("Řekněte: {wanted}", "Say: {wanted}")).size(24.0));
+            ui.label(
+                RichText::new(say!(
+                    "{} z {}. Luna teď na nic jiného nereaguje.",
+                    "{} of {}. Luna does not react to anything else now.",
+                    now.at() + 1,
+                    Tuning::total()
+                ))
+                .color(DIM),
+            );
+            if now.silent() > Duration::from_secs(12) {
+                ui.label(
+                    RichText::new(
+                        Text(
+                            "Nic neslyším. Běží Hex a máte zapnutý správný mikrofon?",
+                            "I hear nothing. Is Hex running and the right microphone on?",
+                        )
+                        .now(),
+                    )
+                    .color(WARN),
+                );
+            }
+            ui.horizontal(|ui| {
+                if ui.button(Text("Přeskočit", "Skip").now()).clicked() {
+                    ear.change_tuning(Tuning::skip);
+                }
+                if ui.button(Text("Ukončit", "Stop").now()).clicked() {
+                    ear.change_tuning(Tuning::stop);
                 }
             });
-            if mine.is_empty() {
-                return;
-            }
-            let mut left = mine.clone();
-            for (heard, meant) in mine.words() {
-                ui.horizontal(|ui| {
-                    ui.label(format!("„{heard}“ znamená „{meant}“"));
-                    if ui.small_button("Zapomenout").clicked() {
-                        left.forget(heard);
-                    }
-                });
-            }
-            if mine.wide_hiss {
-                ui.horizontal(|ui| {
-                    ui.label("„Pšt“ pozná i podle vašeho syčení");
-                    if ui.small_button("Zapomenout").clicked() {
-                        left.wide_hiss = false;
-                    }
-                });
-            }
-            if left != mine {
-                ear.learn(left.clone());
-                if let Err(e) = parts.store.change(|s| left.save(s)) {
-                    problem!("doladění hlasu nejde uložit: {e:#}");
-                }
-            }
-            return;
-        };
-        for (say, heard) in now.results.iter().rev().take(4).rev() {
-            let (text, color) = match heard {
-                Heard::Known => (format!("{say}: rozumím"), DIM),
-                Heard::Learned(as_) => (
-                    format!("{say}: slyšela jsem „{as_}“, zapamatuji si"),
-                    ACCENT,
-                ),
-                Heard::Missed(as_) if as_.is_empty() => (format!("{say}: nerozuměla jsem"), WARN),
-                Heard::Missed(as_) => {
-                    (format!("{say}: slyšela jsem „{as_}“, to je moc jiné"), WARN)
-                }
-            };
-            ui.label(RichText::new(text).color(color));
-        }
-        let Some(wanted) = now.wanted() else {
-            let count = |f: fn(&Heard) -> bool| now.results.iter().filter(|r| f(&r.1)).count();
-            ui.label(format!(
-                "Hotovo. Rozuměla jsem {} z {}, nově poznám {}.",
-                count(|h| *h == Heard::Known),
-                now.results.len(),
-                count(|h| matches!(h, Heard::Learned(_))),
-            ));
-            if ui.button("Zavřít").clicked() {
-                ear.close_tuning();
-            }
-            return;
-        };
-        ui.label(RichText::new(format!("Řekněte: {wanted}")).size(24.0));
-        ui.label(
-            RichText::new(format!(
-                "{} z {}. Luna teď na nic jiného nereaguje.",
-                now.at() + 1,
-                Tuning::total()
-            ))
-            .color(DIM),
-        );
-        if now.silent() > Duration::from_secs(12) {
-            ui.label(
-                RichText::new("Nic neslyším. Běží Hex a máte zapnutý správný mikrofon?")
-                    .color(WARN),
-            );
-        }
-        ui.horizontal(|ui| {
-            if ui.button("Přeskočit").clicked() {
-                ear.change_tuning(Tuning::skip);
-            }
-            if ui.button("Ukončit").clicked() {
-                ear.change_tuning(Tuning::stop);
-            }
-        });
-    });
+        },
+    );
 }
 
 /// Poznávání hlasu uživatele.
 fn recognition(ui: &mut Ui, parts: &Parts, s: &mut Settings) {
     let ear = &parts.ear;
-    card(ui, icons::VOICE, "Poznat můj hlas", |ui| {
-        if let Some(now) = ear.reading() {
-            let Some(wanted) = now.wanted() else {
-                ui.label("Ukládám otisk hlasu.");
-                return;
-            };
-            ui.label("Přečtěte nahlas, tak jak běžně mluvíte:");
-            ui.label(RichText::new(wanted).size(20.0));
-            if !now.trouble.is_empty() {
-                ui.label(RichText::new(&now.trouble).color(WARN));
-            } else if now.silent() > Duration::from_secs(20) {
-                ui.label(RichText::new("Nic neslyším. Máte zapnutý správný mikrofon?").color(WARN));
-            }
-            let at = format!("Věta {} z {}.", now.at() + 1, Reading::total());
-            ui.label(RichText::new(at).color(DIM));
-            if ui.button("Ukončit").clicked() {
-                ear.stop_reading();
-            }
-            return;
-        }
-        let model = voiceprint::model_file(&s.poznat_hlas_model, &s.mistni_model_soubor);
-        let blocked = if !model.is_file() {
-            "Chybí model na poznávání hlasu. Kde ho vzít, je v návodu k instalaci."
-        } else if !s.poslouchat_osloveni {
-            "Nejdřív zapněte poslouchání na „Luno“."
-        } else if parts.store.is_anonymous() {
-            "V anonymním režimu se nic neukládá, nejdřív ho vypněte."
-        } else {
-            ""
-        };
-        let known = ear.knows_owner();
-        let hint = match (blocked, known) {
-            ("", false) => {
-                "Přečtete šest vět. Uloží se jen číselný otisk hlasu do zašifrované databáze, zvuk ne."
-            }
-            ("", true) => "Hodí se po výměně mikrofonu, nebo když vás Luna nepoznává.",
-            _ => blocked,
-        };
-        let name = if known {
-            "Přečíst věty znovu"
-        } else {
-            "Ukázat Luně svůj hlas"
-        };
-        row(ui, name, hint, |ui| {
-            if ui
-                .add_enabled(blocked.is_empty(), Button::new("Začít"))
-                .clicked()
-            {
-                ear.close_tuning();
-                ear.read();
-            }
-        });
-        if !known {
-            return;
-        }
-        toggle(
-            ui,
-            &mut s.poznat_hlas,
-            "Bez oslovení reagovat jen na mě",
-            "Cizí hlas musí říct „Luno“ a nic nepovolí. Není to zámek, nahrávku vašeho hlasu nerozezná.",
-        );
-        if s.poznat_hlas
-            && let Some((whose, alike)) = ear.last_judged()
-        {
-            let (text, color) = match whose {
-                Whose::Owner => ("váš hlas", ACCENT),
-                Whose::Unsure => ("moc krátká, nebo nejistá", DIM),
-                Whose::Other => ("cizí hlas", WARN),
-            };
-            let text = format!("Poslední věta: {text} (podobnost {:.0} %)", alike * 100.0);
-            ui.label(RichText::new(text).color(color));
-        }
-        row(
-            ui,
-            "Zapomenout můj hlas",
-            "Smaže otisk z databáze. Ze záloh zmizí, až je nahradí novější.",
-            |ui| {
-                if ui.button("Smazat").clicked() {
-                    ear.recognise(None);
-                    s.poznat_hlas = false;
-                    if let Err(e) = parts.tools.db.erase(voiceprint::LIST) {
-                        problem!("otisk hlasu nejde smazat: {e:#}");
-                    }
+    card(
+        ui,
+        icons::VOICE,
+        Text("Poznat můj hlas", "Recognise my voice").now(),
+        |ui| {
+            if let Some(now) = ear.reading() {
+                let Some(wanted) = now.wanted() else {
+                    ui.label(Text("Ukládám otisk hlasu.", "Saving the voice print.").now());
+                    return;
+                };
+                ui.label(
+                    Text(
+                        "Přečtěte nahlas, tak jak běžně mluvíte:",
+                        "Read aloud, the way you normally speak:",
+                    )
+                    .now(),
+                );
+                ui.label(RichText::new(wanted).size(20.0));
+                if !now.trouble.is_empty() {
+                    ui.label(RichText::new(&now.trouble).color(WARN));
+                } else if now.silent() > Duration::from_secs(20) {
+                    ui.label(
+                        RichText::new(
+                            Text(
+                                "Nic neslyším. Máte zapnutý správný mikrofon?",
+                                "I hear nothing. Is the right microphone on?",
+                            )
+                            .now(),
+                        )
+                        .color(WARN),
+                    );
                 }
-            },
-        );
-    });
+                let at = say!(
+                    "Věta {} z {}.",
+                    "Sentence {} of {}.",
+                    now.at() + 1,
+                    Reading::total()
+                );
+                ui.label(RichText::new(at).color(DIM));
+                if ui.button(Text("Ukončit", "Stop").now()).clicked() {
+                    ear.stop_reading();
+                }
+                return;
+            }
+            let model = voiceprint::model_file(&s.poznat_hlas_model, &s.mistni_model_soubor);
+            let blocked = if !model.is_file() {
+                Text(
+                    "Chybí model na poznávání hlasu. Kde ho vzít, je v návodu k instalaci.",
+                    "The voice recognition model is missing. The installation guide says \
+                     where to get it.",
+                )
+                .now()
+            } else if !s.poslouchat_osloveni {
+                Text(
+                    "Nejdřív zapněte poslouchání na „Luno“.",
+                    "First turn on listening for “Luno”.",
+                )
+                .now()
+            } else if parts.store.is_anonymous() {
+                Text(
+                    "V anonymním režimu se nic neukládá, nejdřív ho vypněte.",
+                    "Nothing is saved in private mode, turn it off first.",
+                )
+                .now()
+            } else {
+                ""
+            };
+            let known = ear.knows_owner();
+            let hint = match (blocked, known) {
+                ("", false) => Text(
+                    "Přečtete šest vět. Uloží se jen číselný otisk hlasu do zašifrované \
+                     databáze, zvuk ne.",
+                    "You read six sentences. Only a numeric voice print is saved to the \
+                     encrypted database, not the sound.",
+                )
+                .now(),
+                ("", true) => Text(
+                    "Hodí se po výměně mikrofonu, nebo když vás Luna nepoznává.",
+                    "Useful after changing the microphone, or when Luna does not recognise \
+                     you.",
+                )
+                .now(),
+                _ => blocked,
+            };
+            let name = if known {
+                Text("Přečíst věty znovu", "Read the sentences again").now()
+            } else {
+                Text("Ukázat Luně svůj hlas", "Show Luna your voice").now()
+            };
+            row(ui, name, hint, |ui| {
+                if ui
+                    .add_enabled(
+                        blocked.is_empty(),
+                        Button::new(Text("Začít", "Start").now()),
+                    )
+                    .clicked()
+                {
+                    ear.close_tuning();
+                    ear.read();
+                }
+            });
+            if !known {
+                return;
+            }
+            toggle(
+                ui,
+                &mut s.poznat_hlas,
+                Text(
+                    "Bez oslovení reagovat jen na mě",
+                    "Without the name react only to me",
+                )
+                .now(),
+                Text(
+                    "Cizí hlas musí říct „Luno“ a nic nepovolí. Není to zámek, nahrávku \
+                     vašeho hlasu nerozezná.",
+                    "Another voice has to say “Luno” and cannot allow anything. It is not a \
+                     lock, it does not recognise a recording of your voice.",
+                )
+                .now(),
+            );
+            if s.poznat_hlas
+                && let Some((whose, alike)) = ear.last_judged()
+            {
+                let (text, color) = match whose {
+                    Whose::Owner => (Text("váš hlas", "your voice").now(), ACCENT),
+                    Whose::Unsure => (
+                        Text("moc krátká, nebo nejistá", "too short, or uncertain").now(),
+                        DIM,
+                    ),
+                    Whose::Other => (Text("cizí hlas", "another voice").now(), WARN),
+                };
+                let text = say!(
+                    "Poslední věta: {text} (podobnost {:.0} %)",
+                    "Last sentence: {text} ({:.0}% similar)",
+                    alike * 100.0
+                );
+                ui.label(RichText::new(text).color(color));
+            }
+            row(
+                ui,
+                Text("Zapomenout můj hlas", "Forget my voice").now(),
+                Text(
+                    "Smaže otisk z databáze. Ze záloh zmizí, až je nahradí novější.",
+                    "Deletes the print from the database. It leaves the backups once newer \
+                     ones replace them.",
+                )
+                .now(),
+                |ui| {
+                    if ui.button(Text("Smazat", "Delete").now()).clicked() {
+                        ear.recognise(None);
+                        s.poznat_hlas = false;
+                        if let Err(e) = parts.tools.db.erase(voiceprint::LIST) {
+                            problem!("otisk hlasu nejde smazat: {e:#}");
+                        }
+                    }
+                },
+            );
+        },
+    );
 }
 
 /// Popis vlevo, ovládání vpravo.
@@ -2027,9 +2931,13 @@ fn formatted(ui: &mut Ui, blocks: &[Block], id: egui::Id) {
                         ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
                             let copy =
                                 Button::image(icons::show(ui, icons::COPY, 15.0, DIM)).frame(false);
-                            let copy = ui.add(copy).on_hover_text("Zkopírovat");
+                            let copy = ui.add(copy).on_hover_text(Text("Zkopírovat", "Copy").now());
                             copy.widget_info(|| {
-                                WidgetInfo::labeled(Role::Button, true, "Zkopírovat kód")
+                                WidgetInfo::labeled(
+                                    Role::Button,
+                                    true,
+                                    Text("Zkopírovat kód", "Copy the code").now(),
+                                )
                             });
                             if copy.clicked() {
                                 ui.ctx().copy_text(text.clone());
@@ -2313,6 +3221,370 @@ pub mod tests {
             "Napište Luně",
         ] {
             assert!(all.iter().any(|t| t.contains(text)), "{text}: {all:?}");
+        }
+    }
+
+    /// Text nakreslený v okně, i ten, který je zčásti nebo celý za okrajem své plochy.
+    #[derive(Debug, Clone)]
+    pub struct Seen {
+        pub text: String,
+        pub rect: egui::Rect,
+        pub clip: egui::Rect,
+        /// Text se nevešel a končí třemi tečkami.
+        pub cut: bool,
+    }
+
+    /// Všechno, co je v okně napsané.
+    pub(super) fn texts_in(app: &mut App, ctx: &egui::Context, size: egui::Vec2) -> Vec<Seen> {
+        drawn(app, ctx, size).0
+    }
+
+    /// Texty a plochy v okně. Panely si místo srovnají až během několika snímků.
+    fn drawn(app: &mut App, ctx: &egui::Context, size: egui::Vec2) -> (Vec<Seen>, Vec<egui::Rect>) {
+        type Drawn = (Vec<Seen>, Vec<egui::Rect>);
+        fn collect(shape: &egui::Shape, clip: egui::Rect, all: &mut Drawn) {
+            match shape {
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, clip, all)),
+                egui::Shape::Rect(r) => all.1.push(r.rect),
+                egui::Shape::Text(t) => all.0.push(Seen {
+                    text: t.galley.text().into(),
+                    rect: t.galley.rect.translate(t.pos.to_vec2()),
+                    clip,
+                    cut: t.galley.elided,
+                }),
+                _ => {}
+            }
+        }
+        let mut all = Drawn::default();
+        for _ in 0..4 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.whole(ui));
+            out.textures_delta.clear();
+            all = Drawn::default();
+            for shape in out.shapes {
+                collect(&shape.shape, shape.clip_rect, &mut all);
+            }
+        }
+        all
+    }
+
+    /// Texty, které jsou v obou jazycích stejné. Porovnávají se bez čísel a znamének na krajích.
+    const SAME: &[&str] = &[
+        "Luna",
+        "Claude",
+        "Claude Desktop",
+        "Proton",
+        "Model",
+        "s",
+        "min",
+        "data/zalohy",
+        "https://calendar.proton.me",
+    ];
+
+    /// Obsah textových polí. Pole si dlouhý text posouvá samo.
+    const FIELDS: &[&str] = &[
+        "Discord, Slack, WhatsApp, Telegram, Signal",
+        "npx -y @modelcontextprotocol/server-filesystem C:\\Dokumenty",
+    ];
+
+    /// Co do okna vložila zkouška, a slova, která Luna poznává jen česky.
+    const DATA: &[&str] = &[
+        "Má rád kávu bez cukru",
+        "pracovní režim",
+        "kompík",
+        "Hoď mi to vedle",
+        "Zavři kalkulátor",
+        "Zalít kytky",
+        "„Luno“",
+        "“Luno”",
+        "Luno",
+        "Vlna",
+        "Pšt",
+        "jan@proton.me",
+        "pane",
+    ];
+
+    /// Okno s prázdnou Lunou, s Lunou plnou údajů a s rozdělaným doladěním a čtením hlasu.
+    fn scenes(name: &str) -> Vec<App> {
+        let bare = |name: String| App::new(fake_parts(&name).0, Arc::default());
+        let empty = bare(format!("{name}-prazdne"));
+
+        let mut full = bare(format!("{name}-plne"));
+        let parts = &full.parts;
+        let tools = &parts.tools;
+        let now = Now::local();
+        tools
+            .memory
+            .remember("Má rád kávu bez cukru.", &[])
+            .unwrap();
+        let close = crate::tools::Action::CloseApp("discord".into());
+        tools.learned.nickname("kompík", "Discord").unwrap();
+        tools
+            .learned
+            .teach("pracovní režim", vec![close.clone()])
+            .unwrap();
+        let scope = crate::consent::Scope::of(&close, Some("Discord"), false);
+        tools.grants.allow(std::slice::from_ref(&scope), false);
+        tools.grants.allow(&[scope], true);
+        let lesson = Report {
+            at: now.stamp(),
+            vet: 23,
+            nove: Vec::new(),
+            nejde: vec!["Zavři kalkulátor".into()],
+        };
+        tools.db.save(reflection::REPORTS, &[lesson]).unwrap();
+        for (days, why) in [
+            (0, "potřebuje internet nebo víc kroků"),
+            (1, "místní model je vypnutý"),
+            (2, "nejasný povel"),
+            (2, "nejasný povel"),
+            (9, "odpovědi má na starosti Claude"),
+            (16, "místní model selhal"),
+            (23, "minule jsem se v tom spletla"),
+        ] {
+            let at = now.stamp() - days * crate::clock::DAY;
+            tools.db.record_at(at, "uživatel", "Hoď mi to vedle");
+            let handed = format!("{why}: Hoď mi to vedle");
+            tools.db.record_at(at, crate::db::HANDOFF, &handed);
+        }
+        for kdo in [
+            Who::Pevne,
+            Who::Pevne,
+            Who::Mistni,
+            Who::Mistni,
+            Who::Claude,
+        ] {
+            tools.pace.add(Turn {
+                kdy: now.stamp(),
+                kdo,
+                proc: String::new(),
+                hlas: Some(Voiced {
+                    ticho: 510,
+                    prepis: 280,
+                    reci: 140,
+                }),
+                mysleni: 620,
+            });
+        }
+        tools
+            .reminders
+            .add(
+                now.stamp() + 7200,
+                "Zalít kytky",
+                Repeat::Jednou,
+                false,
+                now,
+            )
+            .unwrap();
+        tools
+            .proton
+            .set_calendar("https://calendar.proton.me/a")
+            .unwrap();
+        tools.proton.set_mail("jan@proton.me", "tajne", 0).unwrap();
+        parts
+            .store
+            .change(|s| {
+                s.limit_mesicne = 0.0;
+                s.claude_desktop = true;
+                s.telefon = true;
+                s.telefon_mimo_domov = true;
+                s.telefon_tunel = true;
+                s.hlas_jmeno = "F1".into();
+                s.muj_hlas.insert("vlna".into(), "Luno".into());
+                s.pst_sirsi = true;
+            })
+            .unwrap();
+        full.before = parts.store.get();
+        full.draft = full.before.clone();
+
+        let tuned = bare(format!("{name}-doladeni"));
+        let ear = &tuned.parts.ear;
+        ear.tune(crate::local::rules(Arc::clone(&tuned.parts.tools)));
+        ear.change_tuning(|t| {
+            for text in ["Luno.", "Vlna."] {
+                t.hear(&[], 16000, Some(text.into()), Instant::now());
+            }
+        });
+        let model = std::env::current_exe().unwrap().display().to_string();
+        let with_model = |app: &App| {
+            let store = &app.parts.store;
+            store
+                .change(|s| s.poznat_hlas_model = model.clone())
+                .unwrap();
+        };
+        with_model(&tuned);
+        tuned.parts.ear.read();
+
+        let mut known = bare(format!("{name}-hlas"));
+        with_model(&known);
+        known.parts.store.change(|s| s.poznat_hlas = true).unwrap();
+        known.before = known.parts.store.get();
+        known.draft = known.before.clone();
+        known
+            .parts
+            .ear
+            .recognise(Some(voiceprint::sample(1.0, 1.0).0));
+        vec![empty, full, tuned, known]
+    }
+
+    fn speak(app: &App, lang: Lang) {
+        app.parts.store.change(|s| s.jazyk = lang).unwrap();
+    }
+
+    const TABS: [Tab; 3] = [Tab::Settings, Tab::Memory, Tab::Overview];
+
+    #[test]
+    fn every_tab_speaks_english() {
+        // Tyhle části okna převede úloha 54.
+        let waiting = [include_str!("gui/talk.rs"), include_str!("gui/toolbox.rs")];
+        let waits = |text: &str| {
+            let literal = format!("\"{text}\"");
+            waiting.iter().any(|source| source.contains(&literal))
+        };
+        let ctx = egui::Context::default();
+        dress(&ctx);
+        let all = vec2(1120.0, 9000.0);
+        let mut wrong = std::collections::BTreeSet::new();
+        for mut app in scenes("okno-anglicky") {
+            for tab in TABS {
+                app.tab = tab;
+                speak(&app, Lang::Cs);
+                let czech = texts_in(&mut app, &ctx, all);
+                speak(&app, Lang::En);
+                let english = texts_in(&mut app, &ctx, all);
+                assert!(czech.len() > 15 && english.len() > 15, "{tab:?}");
+                for seen in &english {
+                    let said = DATA
+                        .iter()
+                        .fold(seen.text.clone(), |rest, data| rest.replace(data, " "));
+                    let bare = said.trim_matches(|c: char| !c.is_alphabetic());
+                    let same = czech.iter().any(|c| c.text == seen.text);
+                    let kept = SAME.contains(&bare) || FIELDS.contains(&seen.text.as_str());
+                    if bare.is_empty() || kept || waits(&seen.text) {
+                        continue;
+                    }
+                    if same || reply::tests::czech_left(&said, &[]) {
+                        wrong.insert(format!("{tab:?}: {}", seen.text));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn switching_the_language_shows_at_once() {
+        let (parts, _inputs) = fake_parts("okno-jazyk-hned");
+        let store = parts.store.clone();
+        let ctx = egui::Context::default();
+        dress(&ctx);
+        let mut app = App::new(parts, Arc::default());
+        app.tab = Tab::Settings;
+        app.text = "rozepsaná věta".into();
+        let mut hand = Hand { ctx, app };
+        let open = hand.find("Čeština").unwrap();
+        hand.click(open);
+        let english = hand.find("English").unwrap();
+        hand.click(english);
+        assert_eq!(store.get().jazyk, Lang::En);
+        let next = hand.frame(Vec::new());
+        let headings = next.iter().filter(|s| match &s.shape {
+            egui::Shape::Text(t) => t.galley.text() == "Settings",
+            _ => false,
+        });
+        assert_eq!(headings.count(), 2, "nadpis a položka v panelu");
+        assert_eq!(hand.app.tab, Tab::Settings);
+        assert_eq!(hand.app.text, "rozepsaná věta");
+    }
+
+    /// V nejužším okně se nic nepřekrývá a nepřesahuje do stran.
+    #[test]
+    fn english_fits_the_window() {
+        let ctx = egui::Context::default();
+        dress(&ctx);
+        let mut wrong = std::collections::BTreeSet::new();
+        for mut app in scenes("okno-uzke") {
+            for (lang, tab) in [Lang::Cs, Lang::En]
+                .into_iter()
+                .flat_map(|lang| TABS.map(|tab| (lang, tab)))
+            {
+                app.tab = tab;
+                speak(&app, lang);
+                // Nejmenší okno a k němu stejně široké, ve kterém jsou vidět i karty pod okrajem.
+                for size in [vec2(720.0, 460.0), vec2(720.0, 12_000.0)] {
+                    let (mut all, areas) = drawn(&mut app, &ctx, size);
+                    all.retain(|s| !s.text.trim().is_empty() && s.clip.intersects(s.rect));
+                    for (i, seen) in all.iter().enumerate() {
+                        let (rect, clip) = (seen.rect.shrink(1.0), seen.clip);
+                        let is_out = rect.left() < clip.left() || rect.right() > clip.right();
+                        if (is_out || seen.cut) && !FIELDS.contains(&seen.text.as_str()) {
+                            wrong.insert(format!("{lang:?} {tab:?} přesahuje: {}", seen.text));
+                        }
+                        // Do stran leží text v tlačítku nebo na kartě celý a ukazatele vedle něj se nedotkne.
+                        let crossed = |a: &&egui::Rect| {
+                            a.width() > 5.0
+                                && a.intersects(rect)
+                                && (a.left() > rect.left() || a.right() < rect.right())
+                        };
+                        if let Some(area) = areas.iter().find(crossed)
+                            && !FIELDS.contains(&seen.text.as_str())
+                        {
+                            wrong.insert(format!(
+                                "{lang:?} {tab:?} přes okraj plochy {area:?}: {}",
+                                seen.text
+                            ));
+                        }
+                        for other in &all[i + 1..] {
+                            if rect.intersects(other.rect.shrink(1.0)) {
+                                wrong.insert(format!(
+                                    "{lang:?} {tab:?} přes sebe: {} × {}",
+                                    seen.text, other.text
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Tlačítka mluví za uživatele. Anglická věta musí udělat totéž co česká.
+    #[test]
+    fn buttons_say_the_same_in_english() {
+        let (parts, mut inputs) = fake_parts("okno-tlacitka");
+        let mut app = App::new(parts, Arc::default());
+        app.tab = Tab::Overview;
+        let ctx = egui::Context::default();
+        dress(&ctx);
+        let mut hand = Hand { ctx, app };
+        let mut press = |lang, tab, button: &str| {
+            speak(&hand.app, lang);
+            hand.app.tab = tab;
+            let at = hand.find(button).unwrap();
+            hand.click(at);
+            match inputs.try_recv() {
+                Ok(Input::Line(said)) => said,
+                _ => panic!("{button} nic neřeklo"),
+            }
+        };
+        for (tab, czech, english) in [
+            (Tab::Overview, "Zkontrolovat", "Run the check"),
+            (
+                Tab::Overview,
+                "Říct týdenní souhrn",
+                "Say the weekly summary",
+            ),
+            (Tab::Memory, "Vyhodnotit teď", "Review now"),
+        ] {
+            let cs = press(Lang::Cs, tab, czech);
+            let en = press(Lang::En, tab, english);
+            assert_eq!(reply::language(&en), Lang::En, "{en}");
+            let meant = crate::mixed::templates::find(&en).unwrap();
+            assert_eq!(meant.to_lowercase(), cs.to_lowercase());
         }
     }
 

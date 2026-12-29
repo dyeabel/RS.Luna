@@ -90,16 +90,20 @@ impl Assistant {
             // Co Luna říká sama, je česky; položka s vlastní řečí ji přebije.
             reply::scope(Lang::Cs, self.look_back()).await;
             let quiet = self.turn.is_none() && !speaking && self.games.playing().is_none();
-            reply::within(Lang::Cs, || self.tools.proton.tick(&self.tools));
+            // Stav Protonu a zálohy ukazuje okno, proto v jazyce aplikace.
+            let lang = self.store.get().jazyk;
+            reply::within(lang, || self.tools.proton.tick(&self.tools));
             self.tools.foreign.tick();
             self.tidy_up(quiet).await;
             self.papers.tick(&self.tools.db, &self.router, quiet).await;
             if quiet && self.tools.backup.is_due(Now::local()) {
                 let tools = Arc::clone(&self.tools);
-                crate::reply::spawn_blocking(move || {
-                    if let Err(e) = tools.backup.keep_up(Now::local()) {
-                        crate::problem!("záloha paměti: {e:#}");
-                    }
+                reply::within(lang, || {
+                    reply::spawn_blocking(move || {
+                        if let Err(e) = tools.backup.keep_up(Now::local()) {
+                            crate::problem!("záloha paměti: {e:#}");
+                        }
+                    })
                 });
             }
             if let Some(owner) = self.ear.take_fresh_owner()

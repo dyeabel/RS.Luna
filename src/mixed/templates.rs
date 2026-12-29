@@ -2382,6 +2382,7 @@ mod tests {
         let add = "add to my calendar a party tomorrow from";
         for (range, wanted) in [
             ("7 to 9 pm", "od 19:00 do 21:00"),
+            ("7 to 7:30 pm", "od 19:00 do 19:30"),
             ("8 to 10 pm", "od 20:00 do 22:00"),
             ("7 to 9 in the evening", "od 19:00 do 21:00"),
             ("2 to 4 in the afternoon", "od 14:00 do 16:00"),

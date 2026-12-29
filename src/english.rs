@@ -837,7 +837,7 @@ impl Reader {
                 till = format!("{b}:{bm:02}");
             }
             // „From 7 to 9 pm“: odpolední je i začátek, „10 to 2 pm“ začíná dopoledne.
-            if (pm || evening) && !start_marked && a < 12 && a % 12 < b % 12 {
+            if (pm || evening) && !start_marked && a < 12 && (a % 12, am) < (b % 12, bm) {
                 a += 12;
                 from = format!("{a}:{am:02}");
             }

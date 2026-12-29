@@ -1312,6 +1312,18 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
     if czech.starts_with("co mi psal") && !value_of("{x}").is_some_and(sender) {
         return None;
     }
+    // „From the clipboard“ za fotkou říká, kde je, jméno souboru to není.
+    let place = |x: &str| {
+        let first = x.split(|c: char| !c.is_alphabetic()).next();
+        [
+            "in", "on", "from", "at", "of", "with", "by", "that", "i", "you",
+        ]
+        .iter()
+        .any(|word| first.is_some_and(|f| f.eq_ignore_ascii_case(word)))
+    };
+    if czech == "co je na fotce {x}" && value_of("{x}").is_some_and(place) {
+        return None;
+    }
     let listed = many
         || [
             "odškrtni",
@@ -1556,6 +1568,28 @@ mod tests {
     use super::*;
     use crate::{clock::Now, local, tools::Action, tools::tests::probe};
     use std::sync::Arc;
+
+    #[test]
+    fn a_place_after_photo_is_not_a_file_name() {
+        for text in [
+            "what's in the photo from the clipboard",
+            "what is in the photo in the clipboard",
+            "what's in the photo on my screen",
+            "What's in the photo On the left?",
+            "what's in the photo at the top",
+            "what's in the photo of grandma",
+            "what's in the photo I've sent",
+            "what's in the photo you took",
+            "what's in the photo with the dog",
+            "what's in the photo that I sent",
+        ] {
+            assert_eq!(crate::mixed::to_czech(text), None, "{text}");
+        }
+        assert_eq!(
+            crate::mixed::to_czech("what's in the photo dovolená").as_deref(),
+            Some("co je na fotce dovolená")
+        );
+    }
 
     #[test]
     fn names_and_searches_stay() {

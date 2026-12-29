@@ -4,7 +4,7 @@
 
 mod filling;
 mod planning;
-mod talk;
+pub(crate) mod talk;
 mod toolbox;
 pub mod wizard;
 
@@ -3245,13 +3245,26 @@ pub mod tests {
         fn collect(shape: &egui::Shape, clip: egui::Rect, all: &mut Drawn) {
             match shape {
                 egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, clip, all)),
-                egui::Shape::Rect(r) => all.1.push(r.rect),
-                egui::Shape::Text(t) => all.0.push(Seen {
-                    text: t.galley.text().into(),
-                    rect: t.galley.rect.translate(t.pos.to_vec2()),
-                    clip,
-                    cut: t.galley.elided,
-                }),
+                // Co je odrolované, na obrazovce není.
+                egui::Shape::Rect(r) if r.rect.intersects(clip) => {
+                    let y = r.rect.y_range().intersection(clip.y_range());
+                    all.1.push(egui::Rect::from_x_y_ranges(r.rect.x_range(), y));
+                }
+                egui::Shape::Text(t) => {
+                    let mut rect = t.galley.rect.translate(t.pos.to_vec2());
+                    // Mezi ostatními na řádku začíná text odsazením, které nic nezakrývá.
+                    let starts = t.galley.rows.iter();
+                    let starts = starts.filter_map(|r| Some(r.pos.x + r.row.glyphs.first()?.pos.x));
+                    if let Some(left) = starts.min_by(f32::total_cmp) {
+                        rect.min.x = rect.min.x.max(t.pos.x + left);
+                    }
+                    all.0.push(Seen {
+                        text: t.galley.text().into(),
+                        rect,
+                        clip,
+                        cut: t.galley.elided,
+                    });
+                }
                 _ => {}
             }
         }
@@ -3430,7 +3443,7 @@ pub mod tests {
         vec![empty, full, tuned, known]
     }
 
-    fn speak(app: &App, lang: Lang) {
+    pub(super) fn speak(app: &App, lang: Lang) {
         app.parts.store.change(|s| s.jazyk = lang).unwrap();
     }
 
@@ -3438,12 +3451,6 @@ pub mod tests {
 
     #[test]
     fn every_tab_speaks_english() {
-        // Tyhle části okna převede úloha 54.
-        let waiting = [include_str!("gui/talk.rs"), include_str!("gui/toolbox.rs")];
-        let waits = |text: &str| {
-            let literal = format!("\"{text}\"");
-            waiting.iter().any(|source| source.contains(&literal))
-        };
         let ctx = egui::Context::default();
         dress(&ctx);
         let all = vec2(1120.0, 9000.0);
@@ -3463,7 +3470,7 @@ pub mod tests {
                     let bare = said.trim_matches(|c: char| !c.is_alphabetic());
                     let same = czech.iter().any(|c| c.text == seen.text);
                     let kept = SAME.contains(&bare) || FIELDS.contains(&seen.text.as_str());
-                    if bare.is_empty() || kept || waits(&seen.text) {
+                    if bare.is_empty() || kept {
                         continue;
                     }
                     if same || reply::tests::czech_left(&said, &[]) {
@@ -3500,6 +3507,43 @@ pub mod tests {
         assert_eq!(hand.app.text, "rozepsaná věta");
     }
 
+    /// Co v okně přesahuje do stran, je zkrácené nebo leží přes jiný text. `fields`: obsah polí.
+    pub(super) fn misfits(
+        app: &mut App,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        fields: &[&str],
+    ) -> Vec<String> {
+        let mut wrong = Vec::new();
+        let (mut all, areas) = drawn(app, ctx, size);
+        all.retain(|s| !s.text.trim().is_empty() && s.clip.intersects(s.rect));
+        for (i, seen) in all.iter().enumerate() {
+            let (rect, clip) = (seen.rect.shrink(1.0), seen.clip);
+            let is_field = fields.contains(&seen.text.as_str());
+            let is_out = rect.left() < clip.left() || rect.right() > clip.right();
+            if (is_out || seen.cut) && !is_field {
+                wrong.push(format!("přesahuje: {}", seen.text));
+            }
+            // Do stran leží text v tlačítku nebo na kartě celý a ukazatele vedle něj se nedotkne.
+            let crossed = |a: &&egui::Rect| {
+                a.width() > 5.0
+                    && a.intersects(rect)
+                    && (a.left() > rect.left() || a.right() < rect.right())
+            };
+            if let Some(area) = areas.iter().find(crossed)
+                && !is_field
+            {
+                wrong.push(format!("přes okraj plochy {area:?}: {}", seen.text));
+            }
+            for other in &all[i + 1..] {
+                if rect.intersects(other.rect.shrink(1.0)) {
+                    wrong.push(format!("přes sebe: {} × {}", seen.text, other.text));
+                }
+            }
+        }
+        wrong
+    }
+
     /// V nejužším okně se nic nepřekrývá a nepřesahuje do stran.
     #[test]
     fn english_fits_the_window() {
@@ -3515,37 +3559,8 @@ pub mod tests {
                 speak(&app, lang);
                 // Nejmenší okno a k němu stejně široké, ve kterém jsou vidět i karty pod okrajem.
                 for size in [vec2(720.0, 460.0), vec2(720.0, 12_000.0)] {
-                    let (mut all, areas) = drawn(&mut app, &ctx, size);
-                    all.retain(|s| !s.text.trim().is_empty() && s.clip.intersects(s.rect));
-                    for (i, seen) in all.iter().enumerate() {
-                        let (rect, clip) = (seen.rect.shrink(1.0), seen.clip);
-                        let is_out = rect.left() < clip.left() || rect.right() > clip.right();
-                        if (is_out || seen.cut) && !FIELDS.contains(&seen.text.as_str()) {
-                            wrong.insert(format!("{lang:?} {tab:?} přesahuje: {}", seen.text));
-                        }
-                        // Do stran leží text v tlačítku nebo na kartě celý a ukazatele vedle něj se nedotkne.
-                        let crossed = |a: &&egui::Rect| {
-                            a.width() > 5.0
-                                && a.intersects(rect)
-                                && (a.left() > rect.left() || a.right() < rect.right())
-                        };
-                        if let Some(area) = areas.iter().find(crossed)
-                            && !FIELDS.contains(&seen.text.as_str())
-                        {
-                            wrong.insert(format!(
-                                "{lang:?} {tab:?} přes okraj plochy {area:?}: {}",
-                                seen.text
-                            ));
-                        }
-                        for other in &all[i + 1..] {
-                            if rect.intersects(other.rect.shrink(1.0)) {
-                                wrong.insert(format!(
-                                    "{lang:?} {tab:?} přes sebe: {} × {}",
-                                    seen.text, other.text
-                                ));
-                            }
-                        }
-                    }
+                    let found = misfits(&mut app, &ctx, size, FIELDS);
+                    wrong.extend(found.into_iter().map(|w| format!("{lang:?} {tab:?} {w}")));
                 }
             }
         }

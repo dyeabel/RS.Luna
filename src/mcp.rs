@@ -994,8 +994,8 @@ impl Foreign {
             *adding = Adding::Trying(first.unwrap_or_default());
         }
         let foreign = Arc::clone(self);
-        // bez odpovědi: výsledek si okno přečte z `adding`
-        std::thread::spawn(move || {
+        let lang = crate::reply::current();
+        let work = move || {
             let (mut added, mut failed) = (Vec::new(), Vec::new());
             for server in servers {
                 let name = server.nazev.clone();
@@ -1009,7 +1009,9 @@ impl Foreign {
                 true => Adding::Added(added.join(", ")),
                 false => Adding::Failed(failed.join("\n")),
             };
-        });
+        };
+        // bez odpovědi: výsledek si okno přečte z `adding`, řeč nese `lang`
+        std::thread::spawn(move || crate::reply::within(lang, work));
     }
 
     fn try_out(&self, mut server: Server) -> Result<()> {

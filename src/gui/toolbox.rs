@@ -47,15 +47,30 @@ impl App {
     pub fn toolbox(&mut self, ui: &mut Ui) {
         let foreign = Arc::clone(&self.parts.tools.foreign);
         let private = self.parts.store.is_anonymous();
-        card(ui, icons::PLUG, "Nástroje", |ui| {
+        card(ui, icons::PLUG, Text("Nástroje", "Tools").now(), |ui| {
             dim(
                 ui,
-                "Tenhle program poběží s vašimi právy. Přidávejte jen ten, kterému věříte.",
+                Text(
+                    "Tenhle program poběží s vašimi právy. Přidávejte jen ten, kterému věříte.",
+                    "This program will run with your rights. Only add one you trust.",
+                )
+                .now(),
             );
-            dim(ui, "Co nástroj vrátí, dostane Claude.");
+            dim(
+                ui,
+                Text(
+                    "Co nástroj vrátí, dostane Claude.",
+                    "What a tool returns goes to Claude.",
+                )
+                .now(),
+            );
             ui.add_space(4.0);
             if private {
-                let text = "V anonymním režimu jsou cizí nástroje vypnuté.";
+                let text = Text(
+                    "V anonymním režimu jsou cizí nástroje vypnuté.",
+                    "In private mode, tools from other programs are off.",
+                )
+                .now();
                 ui.label(RichText::new(text).color(WARN));
             } else {
                 self.new_tools(ui);
@@ -77,8 +92,9 @@ impl App {
             let on = tools.filter(|t| t.zapnuty).count();
             dim(
                 ui,
-                &format!(
-                    "Zapnuto {on} z 30. Každý zapnutý nástroj zdražuje každou otázku na Clauda."
+                &say!(
+                    "Zapnuto {on} z 30. Každý zapnutý nástroj zdražuje každou otázku na Clauda.",
+                    "{on} of 30 turned on. Each one makes every question to Claude cost more."
                 ),
             );
         });
@@ -89,43 +105,61 @@ impl App {
         let [name, command, config] =
             ["nazev", "prikaz", "nastaveni"].map(|f| Id::unique(("mcp", f)));
         let draft = &mut self.tools;
-        let label = ui.label("Název").id;
+        let label = ui.label(Text("Název", "Name").now()).id;
         ui.add(
             TextEdit::singleline(&mut draft.name)
                 .id(name)
-                .hint_text("třeba Soubory")
+                .hint_text(Text("třeba Soubory", "e.g. Files").now())
                 .desired_width(260.0),
         )
         .labelled_by(label);
-        let label = ui.label("Příkaz").id;
+        let label = ui.label(Text("Příkaz", "Command").now()).id;
         ui.add(
             TextEdit::singleline(&mut draft.command)
                 .id(command)
-                .hint_text("npx -y @modelcontextprotocol/server-filesystem C:\\Dokumenty")
+                .hint_text("npx -y @modelcontextprotocol/server-filesystem C:\\Dokumenty") // stejně: příkaz
                 .password(true)
                 .desired_width(f32::INFINITY),
         )
         .labelled_by(label);
-        CollapsingHeader::new("Vložit nastavení z Claude Desktop")
-            .id_salt("mcp-vlozit")
-            .show(ui, |ui| {
-                let label = ui
-                    .label(RichText::new("Klíče patří do části env, tam je umím skrýt.").color(DIM))
-                    .id;
-                ui.add(
-                    TextEdit::multiline(&mut draft.config)
-                        .id(config)
-                        .code_editor()
-                        .hint_text("{ \"mcpServers\": { … } }")
-                        .desired_rows(5)
-                        .desired_width(f32::INFINITY),
+        CollapsingHeader::new(
+            Text(
+                "Vložit nastavení z Claude Desktop",
+                "Paste settings from Claude Desktop",
+            )
+            .now(),
+        )
+        .id_salt("mcp-vlozit")
+        .show(ui, |ui| {
+            let label = ui
+                .label(
+                    RichText::new(
+                        Text(
+                            "Klíče patří do části env, tam je umím skrýt.",
+                            "Keys belong in the env part, there I can hide them.",
+                        )
+                        .now(),
+                    )
+                    .color(DIM),
                 )
-                .labelled_by(label);
-            });
+                .id;
+            ui.add(
+                TextEdit::multiline(&mut draft.config)
+                    .id(config)
+                    .code_editor()
+                    .hint_text("{ \"mcpServers\": { … } }")
+                    .desired_rows(5)
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label);
+        });
         ui.add_space(2.0);
         let trying = matches!(foreign.adding(), Adding::Trying(_));
         let ready = draft.ready() && !trying;
-        if ui.add_enabled(ready, Button::new("Přidat")).clicked() {
+        if ui
+            .add_enabled(ready, Button::new(Text("Přidat", "Add").now()))
+            .clicked()
+        {
             let servers = draft.take();
             // Jinak by text s klíčem vrátilo Ctrl+Z.
             for field in [command, config] {
@@ -145,12 +179,18 @@ impl App {
         };
         let (text, color) = match adding {
             Adding::Idle => return,
-            Adding::Trying(name) => (format!("Zkouším program {name}…"), DIM),
+            Adding::Trying(name) => (
+                say!("Zkouším program {name}…", "Trying the program {name}…"),
+                DIM,
+            ),
             Adding::Added(_) => (
-                "Přidáno. Zapněte nástroje, které má Luna používat.".into(),
+                say!(
+                    "Přidáno. Zapněte nástroje, které má Luna používat.",
+                    "Added. Turn on the tools Luna should use."
+                ),
                 TEXT,
             ),
-            Adding::Failed(why) => (format!("Nejde to: {why}"), BAD),
+            Adding::Failed(why) => (say!("Nejde to: {why}", "It did not work: {why}"), BAD),
         };
         ui.label(RichText::new(text).color(color));
     }
@@ -159,7 +199,11 @@ impl App {
         let foreign = Arc::clone(&self.parts.tools.foreign);
         row(ui, &server.nazev, &server.program(), |ui| {
             let sure = self.removing.as_ref() == Some(&server.nazev);
-            let name = if sure { "Opravdu odebrat?" } else { "Odebrat" };
+            let name = if sure {
+                Text("Opravdu odebrat?", "Really remove?").now()
+            } else {
+                Text("Odebrat", "Remove").now()
+            };
             if !ui.button(name).clicked() {
                 return;
             }
@@ -171,7 +215,11 @@ impl App {
             self.report(foreign.remove(&server.nazev));
         });
         if server.zkraceno {
-            let text = "Program nabízí víc nástrojů, než jich čtu. Ukazuji prvních 200.";
+            let text = Text(
+                "Program nabízí víc nástrojů, než jich čtu. Ukazuji prvních 200.",
+                "The program offers more tools than I read. Showing the first 200.",
+            )
+            .now();
             ui.label(RichText::new(text).color(WARN));
         }
         let inside = Margin {
@@ -186,16 +234,28 @@ impl App {
                 // Co říká Luna, stojí před cizím popisem.
                 let mut about = Vec::new();
                 if tool.zmeneny {
-                    about.push("od minula se změnil".into());
+                    about.push(
+                        Text("od minula se změnil", "changed since last time")
+                            .now()
+                            .into(),
+                    );
                 }
                 if tool.cte {
-                    about.push("jen čte".into());
+                    about.push(Text("jen čte", "only reads").now().into());
                 }
                 if tool.nici || is_risky(&tool.nazev) {
-                    about.push("vždy chce „souhlasím“".into());
+                    about.push(
+                        Text("vždy chce „souhlasím“", "always needs “I agree”")
+                            .now()
+                            .into(),
+                    );
                 }
                 if !tool.fits() {
-                    about.push("Claude ho nepřijme".into());
+                    about.push(
+                        Text("Claude ho nepřijme", "Claude will not accept it")
+                            .now()
+                            .into(),
+                    );
                 }
                 let said = clean(&tool.popis);
                 if !said.is_empty() {
@@ -220,7 +280,7 @@ impl App {
 
 /// Celý popis a schéma. Řádek nahoře ukazuje jen začátek a pokyn může být až za ním.
 fn given(ui: &mut Ui, server: &Server, tool: &Tool) {
-    CollapsingHeader::new("Co dostane Claude")
+    CollapsingHeader::new(Text("Co dostane Claude", "What Claude gets").now())
         .id_salt(("mcp-cely", &server.nazev, &tool.nazev))
         .show(ui, |ui| {
             // Skryjí se jen klíče. Za přihlášení v adrese se dá vydávat i pokyn, Claude ho čte.
@@ -250,7 +310,7 @@ fn dim(ui: &mut Ui, text: &str) {
 mod tests {
     use serde_json::json;
 
-    use super::super::tests::fake_parts;
+    use super::super::tests::{fake_parts, speak};
     use super::*;
     use crate::mcp::Tool;
 
@@ -289,7 +349,9 @@ mod tests {
                 ..Default::default()
             };
             let app = &mut self.app;
-            let mut out = self.ctx.run_ui(input, |ui| app.settings(ui));
+            let mut out = self.ctx.run_ui(input, |ui| {
+                reply::within(app.parts.store.get().jazyk, || app.settings(ui))
+            });
             out.textures_delta.clear();
             let mut all = Vec::new();
             out.shapes.iter().for_each(|s| texts(&s.shape, &mut all));
@@ -508,5 +570,35 @@ mod tests {
         assert!(window.sees("Nejde to: Pošta: "));
         assert!(!window.sees("druhá uvozovka") && !window.sees(KEY));
         assert!(foreign.all().is_empty());
+    }
+
+    /// Program se zkouší ve vlastním vlákně, chyba je přesto v jazyce okna, odkud se přidával.
+    #[test]
+    fn adding_fails_in_the_language_of_the_window() {
+        for (lang, add, why) in [
+            (
+                Lang::En,
+                "Add",
+                "It did not work: Pošta: I did not find the program",
+            ),
+            (Lang::Cs, "Přidat", "Nejde to: Pošta: Program"),
+        ] {
+            let mut window = Window::open("okno-nastroje-jazyk");
+            speak(&window.app, lang);
+            window.app.tools.config =
+                json!({"Pošta": {"command": "Z:\\neni\\luna-neni.exe"}}).to_string();
+            window.frame(Vec::new());
+            let texts = window.frame(Vec::new());
+            let button = texts.iter().find(|(t, _)| t == add).unwrap().1;
+            window.click(button);
+            let foreign = Arc::clone(&window.app.parts.tools.foreign);
+            for _ in 0..200 {
+                if !matches!(foreign.adding(), Adding::Idle | Adding::Trying(_)) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(window.sees(why), "{:?}", foreign.adding());
+        }
     }
 }

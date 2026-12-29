@@ -12,7 +12,7 @@ use crate::{
     local::Local,
     places,
     projects::{self, Board},
-    tasks::{Category, Due, Filter, Priority, Task, today},
+    tasks::{self, Category, Due, Filter, Priority, Task, today},
     tools::Action,
     tracking::{self, Range, short_length, spoken_length},
 };
@@ -99,13 +99,81 @@ fn bar(ui: &mut Ui, width: f32, height: f32, part: f32, color: Color32) -> egui:
     response
 }
 
+/// Anglický čas z pole okna česky, jak ho čtou pravidla. Text, ve kterém čas není, zůstane.
+fn time_in_czech(text: &str, now: Now) -> String {
+    let is_read = |czech: &String| {
+        let said = tasks::read(czech, now);
+        said.due.is_some() || said.every.is_some() || habits::often(czech).0 != *czech
+    };
+    english_time(text)
+        .filter(is_read)
+        .unwrap_or_else(|| text.into())
+}
+
+fn english_time(text: &str) -> Option<String> {
+    match reply::current() {
+        Lang::Cs => None,
+        Lang::En => crate::english::typed_time(text),
+    }
+}
+
+/// Údaj o úkolu česky: „important“, „project Web“, „by Friday“, „rename to …“.
+fn property(part: &str, now: Now) -> String {
+    let part = part.trim();
+    let names = |lang| {
+        reply::within(lang, || {
+            let priorities = Priority::ALL.iter().map(|p| p.name());
+            let categories = Category::ALL.iter().map(|c| c.name());
+            priorities.chain(categories).collect::<Vec<_>>()
+        })
+    };
+    let mut named = names(Lang::En).into_iter().zip(names(Lang::Cs));
+    if let Some((_, czech)) = named.find(|(name, _)| part.eq_ignore_ascii_case(name)) {
+        return czech.into();
+    }
+    // jen česky: slova, která čtou úkoly
+    const LEADS: [(&str, &str); 2] = [("project ", "projekt "), ("rename to ", "přejmenuj na ")];
+    for (english, czech) in LEADS {
+        if let Some((lead, name)) = part.split_at_checked(english.len())
+            && lead.eq_ignore_ascii_case(english)
+        {
+            return format!("{czech}{name}");
+        }
+    }
+    time_in_czech(part, now)
+}
+
+fn task_in_czech(text: &str, now: Now) -> String {
+    let (what, rest) = text.split_once(", ").unwrap_or((text, ""));
+    let mut parts = vec![time_in_czech(what, now)];
+    parts.extend(
+        rest.split(", ")
+            .filter(|p| !p.is_empty())
+            .map(|p| property(p, now)),
+    );
+    parts.join(", ")
+}
+
+/// Kolik úkolů je hotových, i z kolika.
+fn tasks_done(done: usize, all: Option<usize>) -> String {
+    let tasks = reply::count(all.unwrap_or(done), "task", "tasks");
+    match all {
+        // jiné údaje: anglický tvar
+        Some(all) => say!("{done} z {all} úkolů", "{done} of {tasks}"),
+        // jiné údaje: anglický tvar
+        None => say!("{done} úkolů", "{tasks}"),
+    }
+}
+
 impl App {
-    /// Provede změnu z okna. Jde vrátit stejně jako povel.
+    /// Provede změnu z okna. Jde vrátit stejně jako povel, mluví jazykem aplikace.
     fn by_hand(&mut self, work: impl FnOnce(&Tools) -> anyhow::Result<String>) {
-        self.plan.told = Some(match self.parts.tools.by_hand(work) {
+        let done = || match self.parts.tools.by_hand(work) {
             Ok(answer) => (answer, true),
             Err(e) => (format!("{e:#}"), false),
-        });
+        };
+        let told = reply::within(self.parts.store.get().jazyk, done);
+        self.plan.told = Some(told);
     }
 
     fn act(&mut self, action: Action) {
@@ -115,11 +183,11 @@ impl App {
     pub fn planning(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             for (view, name) in [
-                (View::Tasks, "Úkoly"),
-                (View::Agenda, "Kalendář"),
-                (View::Habits, "Návyky"),
-                (View::Projects, "Projekty"),
-                (View::Time, "Čas"),
+                (View::Tasks, Text("Úkoly", "Tasks").now()),
+                (View::Agenda, Text("Kalendář", "Calendar").now()),
+                (View::Habits, Text("Návyky", "Habits").now()),
+                (View::Projects, Text("Projekty", "Projects").now()),
+                (View::Time, Text("Čas", "Time").now()),
             ] {
                 let on = self.plan.view == view;
                 let text = RichText::new(name)
@@ -138,28 +206,44 @@ impl App {
         ui.add_space(6.0);
         let (hint, button) = match self.plan.view {
             View::Tasks => (
-                "Nový úkol, třeba „poslat výkaz každý pátek, důležité, projekt Web“",
-                "Přidat",
+                Text(
+                    "Nový úkol, třeba „poslat výkaz každý pátek, důležité, projekt Web“",
+                    "e.g. “pay rent on Friday, important”",
+                )
+                .now(),
+                Text("Přidat", "Add").now(),
             ),
-            View::Habits => ("Nový návyk, třeba „běhat třikrát týdně“", "Přidat"),
-            View::Projects => ("Nový projekt, třeba „Web do konce března“", "Založit"),
-            View::Time => ("Na čem budete pracovat?", "Měřit čas"),
+            View::Habits => (
+                Text(
+                    "Nový návyk, třeba „běhat třikrát týdně“",
+                    "e.g. “run three times a week”",
+                )
+                .now(),
+                Text("Přidat", "Add").now(),
+            ),
+            View::Projects => (
+                Text(
+                    "Nový projekt, třeba „Web do konce března“",
+                    "e.g. “Web by Friday”",
+                )
+                .now(),
+                Text("Založit", "Create").now(),
+            ),
+            View::Time => (
+                Text("Na čem budete pracovat?", "What will you work on?").now(),
+                Text("Měřit čas", "Track time").now(),
+            ),
             View::Agenda => (
-                "Nová událost, třeba „schůzka s Petrem v úterý ve dvě“",
-                "Přidat",
+                Text(
+                    "Nová událost, třeba „schůzka s Petrem v úterý ve dvě“",
+                    "e.g. “lunch with Petr on Tuesday at two”",
+                )
+                .now(),
+                Text("Přidat", "Add").now(),
             ),
         };
         if let Some(text) = self.adding(ui, hint, button) {
-            if self.plan.view == View::Agenda {
-                self.new_event(&text);
-                return;
-            }
-            self.act(match self.plan.view {
-                View::Tasks => Action::AddTask(text),
-                View::Habits => Action::Habit(habits::Ask::New(text)),
-                View::Projects => Action::Project(projects::Ask::New(text)),
-                View::Time | View::Agenda => Action::Time(tracking::Ask::Start(text)),
-            });
+            self.add(text);
         }
         if let Some((text, fine)) = &self.plan.told {
             small(ui, text, if *fine { DIM } else { BAD });
@@ -178,6 +262,32 @@ impl App {
                 View::Time => self.time(ui, now),
                 View::Agenda => self.agenda(ui, now),
             });
+    }
+
+    /// Založí, co uživatel napsal do pole nahoře.
+    fn add(&mut self, text: String) {
+        let now = Now::local();
+        // Bez opakování by se uložilo jen jednou.
+        if self.plan.view != View::Time && crate::english::has_unread_repeat(&text) {
+            let why = Text(
+                "Tohle opakování neumím, jen každý den, týden, měsíc nebo rok.",
+                "I cannot repeat it like that, only daily, weekly, monthly or yearly.",
+            );
+            return self.refuse(why.now(), &text);
+        }
+        self.act(match self.plan.view {
+            View::Tasks => Action::AddTask(task_in_czech(&text, now)),
+            View::Habits => Action::Habit(habits::Ask::New(time_in_czech(&text, now))),
+            View::Projects => Action::Project(projects::Ask::New(time_in_czech(&text, now))),
+            View::Time => Action::Time(tracking::Ask::Start(text)),
+            View::Agenda => return self.new_event(&text),
+        });
+    }
+
+    /// Řekne, co chybí. Rozepsané nezmizí.
+    fn refuse(&mut self, why: &str, text: &str) {
+        self.plan.told = Some((why.into(), false));
+        self.plan.text[self.plan.view as usize] = text.into();
     }
 
     fn adding(&mut self, ui: &mut Ui, hint: &str, name: &str) -> Option<String> {
@@ -207,11 +317,11 @@ impl App {
     fn filters(&mut self, ui: &mut Ui) {
         let projects = self.parts.tools.projects.all();
         let f = &mut self.plan.filter;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             choice(
                 ui,
                 "kategorie",
-                "Všechny kategorie",
+                Text("Všechny kategorie", "All categories").now(),
                 &mut f.category,
                 &Category::ALL,
                 |c| c.name().into(),
@@ -219,42 +329,53 @@ impl App {
             choice(
                 ui,
                 "priorita",
-                "Každá priorita",
+                Text("Každá priorita", "Any priority").now(),
                 &mut f.priority,
                 &Priority::ALL,
                 |p| p.name().into(),
             );
             let dues = [Due::Today, Due::Week, Due::Late, Due::Never];
-            choice(ui, "termin", "Kdykoli", &mut f.due, &dues, |d| {
-                match d {
-                    Due::Today => "Do dneška",
-                    Due::Week => "Do týdne",
-                    Due::Late => "Po termínu",
-                    Due::Never => "Bez termínu",
-                }
-                .into()
-            });
+            choice(
+                ui,
+                "termin",
+                Text("Kdykoli", "Any time").now(),
+                &mut f.due,
+                &dues,
+                |d| {
+                    match d {
+                        Due::Today => Text("Do dneška", "Due by today").now(),
+                        Due::Week => Text("Do týdne", "Due within a week").now(),
+                        Due::Late => Text("Po termínu", "Overdue").now(),
+                        Due::Never => Text("Bez termínu", "No due date").now(),
+                    }
+                    .into()
+                },
+            );
             if !projects.is_empty() {
                 let names: Vec<String> = projects.iter().map(|p| p.nazev.clone()).collect();
                 choice(
                     ui,
                     "projekt",
-                    "Všechny projekty",
+                    Text("Všechny projekty", "All projects").now(),
                     &mut f.project,
                     &names,
                     |p| p.clone(),
                 );
             }
         });
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut f.repeating, "Opakované");
-            ui.checkbox(&mut f.files, "S přílohou");
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut f.repeating, Text("Opakované", "Recurring").now());
+            ui.checkbox(&mut f.files, Text("S přílohou", "With an attachment").now());
             ui.add(
                 TextEdit::singleline(&mut f.words)
-                    .hint_text("Hledat v úkolech")
+                    .hint_text(Text("Hledat v úkolech", "Search tasks").now())
                     .desired_width(180.0),
             );
-            if !f.is_empty() && ui.button("Zrušit filtr").clicked() {
+            if !f.is_empty()
+                && ui
+                    .button(Text("Zrušit filtr", "Clear the filter").now())
+                    .clicked()
+            {
                 *f = Filter::default();
             }
         });
@@ -273,15 +394,27 @@ impl App {
             match self.plan.open {
                 Some(id) => self.by_hand(|t| t.tasks.attach_id(id, &path)),
                 None => {
-                    let hint = "Nejdřív klikněte na úkol, ke kterému soubor patří.";
+                    let hint = Text(
+                        "Nejdřív klikněte na úkol, ke kterému soubor patří.",
+                        "First click the task the file belongs to.",
+                    )
+                    .now();
                     self.plan.told = Some((hint.into(), false));
                 }
             }
         }
         if list.is_empty() {
             let text = match self.plan.filter.is_empty() {
-                true => "Žádné úkoly. Napište první nahoru, nebo řekněte „Luno, přidej úkol…“.",
-                false => "Filtru neodpovídá žádný úkol.",
+                true => Text(
+                    "Žádné úkoly. Napište první nahoru, nebo řekněte „Luno, přidej úkol…“.",
+                    "No tasks. Write the first one above, or say “Luno, add a task…”.",
+                )
+                .now(),
+                false => Text(
+                    "Filtru neodpovídá žádný úkol.",
+                    "No task matches the filter.",
+                )
+                .now(),
             };
             ui.label(RichText::new(text).color(DIM));
         }
@@ -313,14 +446,18 @@ impl App {
                     .circle_stroke(area.center(), 8.5, Stroke::new(1.6, edge));
                 let title = task.title();
                 tick.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, false, &title));
-                if tick.on_hover_text("Hotovo").clicked() {
+                if tick.on_hover_text(Text("Hotovo", "Done").now()).clicked() {
                     let id = task.od;
                     self.by_hand(|t| t.tasks.finish(id, now));
                 }
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     let name = Label::new(RichText::new(title).size(15.0)).sense(Sense::click());
-                    if ui.add(name).on_hover_text("Upravit").clicked() {
+                    if ui
+                        .add(name)
+                        .on_hover_text(Text("Upravit", "Edit").now())
+                        .clicked()
+                    {
                         self.plan.open = (!open).then_some(task.od);
                         self.plan.change.clear();
                         self.plan.sure = None;
@@ -383,11 +520,11 @@ impl App {
         let id = task.od;
         ui.add_space(6.0);
         let mut change = None;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let mut priority = Some(task.priorita);
             choice(
                 ui,
-                "uprava priority",
+                "uprava-priority",
                 "",
                 &mut priority,
                 &Priority::ALL,
@@ -399,43 +536,65 @@ impl App {
             let mut category = Some(task.kategorie);
             choice(
                 ui,
-                "uprava kategorie",
+                "uprava-kategorie",
                 "",
                 &mut category,
                 &Category::ALL,
                 |c| c.name().into(),
             );
             if let Some(c) = category.filter(|c| *c != task.kategorie) {
-                change = Some(format!("kategorie {}", c.name()));
+                change = Some(c.name().to_string());
             }
             let field = ui.add(
                 TextEdit::singleline(&mut self.plan.change)
-                    .hint_text("do pátku, projekt Web, přejmenuj na …")
+                    .hint_text(
+                        Text(
+                            "do pátku, projekt Web, přejmenuj na …",
+                            "by Friday, project Web, rename to …",
+                        )
+                        .now(),
+                    )
                     .desired_width(260.0),
             );
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            if (ui.button("Změnit").clicked() || enter) && !self.plan.change.trim().is_empty() {
+            if (ui.button(Text("Změnit", "Change").now()).clicked() || enter)
+                && !self.plan.change.trim().is_empty()
+            {
                 change = Some(std::mem::take(&mut self.plan.change));
             }
         });
         if let Some(change) = change {
-            self.by_hand(|t| {
-                let answer = t.tasks.edit_id(id, &change, now)?;
-                t.know_project(&change)?;
-                Ok(answer)
-            });
+            self.change(id, &change, now);
         }
         for path in &task.prilohy {
             self.attachment(ui, id, path);
         }
         ui.horizontal(|ui| {
-            small(ui, "Soubor nebo obrázek připojíte přetažením do okna.", DIM);
+            small(
+                ui,
+                Text(
+                    "Soubor nebo obrázek připojíte přetažením do okna.",
+                    "Drag a file or picture into the window to attach it.",
+                )
+                .now(),
+                DIM,
+            );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.asked_twice(ui, id, "Smazat úkol") {
+                if self.asked_twice(ui, id, Text("Smazat úkol", "Delete the task").now()) {
                     self.by_hand(|t| t.tasks.edit_id(id, "smazat", now));
                     self.plan.open = None;
                 }
             });
+        });
+    }
+
+    fn change(&mut self, id: i64, change: &str, now: Now) {
+        let parts: Vec<String> = change.split(',').map(|p| property(p, now)).collect();
+        let change = parts.join(", ");
+        self.by_hand(|t| {
+            let answer = t.tasks.edit_id(id, &change, now)?;
+            t.know_project(&change)?;
+            Ok(answer)
         });
     }
 
@@ -454,16 +613,19 @@ impl App {
                 }
             }
             ui.label(name).on_hover_text(path);
-            if ui.button("Otevřít").clicked() {
+            if ui.button(Text("Otevřít", "Open").now()).clicked() {
                 self.plan.told = Some(match self.parts.tools.open_attachment(path) {
-                    Ok(()) => (format!("Otevírám {name}."), true),
+                    Ok(()) => (say!("Otevírám {name}.", "Opening {name}."), true),
                     Err(e) => (format!("{e:#}"), false),
                 });
             }
-            if ui.button("Odebrat").clicked() {
+            if ui.button(Text("Odebrat", "Remove").now()).clicked() {
                 self.by_hand(|t| {
                     t.tasks.detach(id, path)?;
-                    Ok(format!("{name} už u úkolu není. Soubor zůstal na disku."))
+                    Ok(say!(
+                        "{name} už u úkolu není. Soubor zůstal na disku.",
+                        "{name} is no longer attached. The file stayed on the disk."
+                    ))
                 });
             }
         });
@@ -492,7 +654,11 @@ impl App {
     /// Mazání chce kliknout dvakrát.
     fn asked_twice(&mut self, ui: &mut Ui, id: i64, name: &str) -> bool {
         let sure = self.plan.sure == Some(id);
-        let text = if sure { "Opravdu smazat?" } else { name };
+        let text = if sure {
+            Text("Opravdu smazat?", "Really delete?").now()
+        } else {
+            name
+        };
         if !ui.button(text).clicked() {
             return false;
         }
@@ -501,13 +667,14 @@ impl App {
     }
 
     fn new_event(&mut self, text: &str) {
-        let said = format!("přidej do kalendáře {text}");
+        // Čas se překládá před českým začátkem, za ním by „at two“ už čas nebyl.
+        let timed = english_time(text).unwrap_or_else(|| text.into());
+        let said = format!("přidej do kalendáře {timed}"); // jen česky: povel
         match crate::local::agenda::new_event(&said, Now::local()) {
             Some(Local::Do(action)) => self.act(action),
             Some(Local::AskWhen { question, .. } | Local::Form { question, .. }) => {
-                self.plan.told = Some((question.into(), false));
-                // Rozepsané nezmizí, stačí doplnit den.
-                self.plan.text[View::Agenda as usize] = text.into();
+                // Stačí doplnit den.
+                self.refuse(question, text);
             }
             _ => {}
         }
@@ -517,7 +684,16 @@ impl App {
         let day = today(now);
         let list = self.parts.tools.agenda.on(day, day + 60);
         if list.is_empty() {
-            ui.label(RichText::new("V příštích dvou měsících v kalendáři nic není.").color(DIM));
+            ui.label(
+                RichText::new(
+                    Text(
+                        "V příštích dvou měsících v kalendáři nic není.",
+                        "There is nothing in the calendar for the next two months.",
+                    )
+                    .now(),
+                )
+                .color(DIM),
+            );
         }
         let mut days: Vec<(i64, Vec<&Item>)> = Vec::new();
         for item in &list {
@@ -539,10 +715,27 @@ impl App {
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button("Uložit pro jiný kalendář (.ics)").clicked() {
+            if ui
+                .button(
+                    Text(
+                        "Uložit pro jiný kalendář (.ics)",
+                        "Save for another calendar (.ics)",
+                    )
+                    .now(),
+                )
+                .clicked()
+            {
                 self.act(Action::Calendar(crate::agenda::Ask::Export));
             }
-            small(ui, "Události z Protonu v souboru nejsou.", DIM);
+            small(
+                ui,
+                Text(
+                    "Události z Protonu v souboru nejsou.",
+                    "Proton events are not in the file.",
+                )
+                .now(),
+                DIM,
+            );
         });
     }
 
@@ -568,15 +761,18 @@ impl App {
                 }
                 let id = item.uid.split('@').next().and_then(|n| n.parse().ok());
                 let name = if item.repeats {
-                    "Smazat řadu"
+                    Text("Smazat řadu", "Delete the series").now()
                 } else {
-                    "Smazat"
+                    Text("Smazat", "Delete").now()
                 };
                 if self.asked_twice(ui, id.unwrap_or(0), name) {
                     let uid = item.uid.clone();
                     self.by_hand(|t| {
                         t.agenda.remove_id(&uid)?;
-                        Ok("Událost je smazaná. Zpátky ji vrátí „vrať to“.".into())
+                        Ok(say!(
+                            "Událost je smazaná. Zpátky ji vrátí „vrať to“.",
+                            "The event is deleted. “Undo that” brings it back."
+                        ))
                     });
                 }
             });
@@ -586,7 +782,16 @@ impl App {
     fn habits(&mut self, ui: &mut Ui, now: Now) {
         let list = self.parts.tools.habits.all();
         if list.is_empty() {
-            ui.label(RichText::new("Zatím žádný návyk nesledujete.").color(DIM));
+            ui.label(
+                RichText::new(
+                    Text(
+                        "Zatím žádný návyk nesledujete.",
+                        "You are not tracking any habit yet.",
+                    )
+                    .now(),
+                )
+                .color(DIM),
+            );
         }
         for habit in &list {
             self.habit(ui, habit, now);
@@ -609,15 +814,24 @@ impl App {
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let id = habit.od;
-                    if self.asked_twice(ui, id, "Smazat") {
+                    if self.asked_twice(ui, id, Text("Smazat", "Delete").now()) {
                         self.by_hand(|t| {
                             t.habits.remove(id)?;
-                            Ok("Návyk je smazaný. Zpátky ho vrátí „vrať to“.".into())
+                            Ok(say!(
+                                "Návyk je smazaný. Zpátky ho vrátí „vrať to“.",
+                                "The habit is deleted. “Undo that” brings it back."
+                            ))
                         });
                     }
                     let (text, fill) = match done {
-                        true => (RichText::new("Dnes splněno").color(TEXT), FIELD),
-                        false => (RichText::new("Splnit dnes").color(BACK), ACCENT),
+                        true => (
+                            RichText::new(Text("Dnes splněno", "Done today").now()).color(TEXT),
+                            FIELD,
+                        ),
+                        false => (
+                            RichText::new(Text("Splnit dnes", "Mark today").now()).color(BACK),
+                            ACCENT,
+                        ),
                     };
                     if ui.add(Button::new(text).fill(fill)).clicked() {
                         toggled = Some(day);
@@ -625,13 +839,18 @@ impl App {
                 });
             });
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
+            let days = |ui: &mut Ui| {
                 if let Some(day) = calendar(ui, habit, day) {
                     toggled = Some(day);
                 }
                 ui.add_space(14.0);
                 badges(ui, habit);
-            });
+            };
+            // V nejužším okně se odznaky vedle kalendáře nevejdou.
+            match ui.available_width() < 500.0 {
+                true => ui.vertical(days),
+                false => ui.horizontal(days),
+            };
         });
         if let Some(day) = toggled {
             let id = habit.od;
@@ -643,8 +862,9 @@ impl App {
                     return t.habits.ask(&habits::Ask::Mark(name), now);
                 }
                 t.habits.toggle(id, day)?;
-                Ok(format!(
+                Ok(say!(
                     "Den {} je změněný.",
+                    "{} is changed.",
                     Now::from_stamp(day * DAY).day_and_month()
                 ))
             });
@@ -657,24 +877,32 @@ impl App {
         let (finished, open): (Vec<_>, Vec<_>) =
             boards.into_iter().partition(|b| b.project.hotovo.is_some());
         if open.is_empty() {
-            ui.label(RichText::new("Žádný rozdělaný projekt.").color(DIM));
+            ui.label(
+                RichText::new(Text("Žádný rozdělaný projekt.", "No project in progress.").now())
+                    .color(DIM),
+            );
         }
         for board in &open {
             self.project(ui, board, now);
         }
         if !finished.is_empty() {
-            card(ui, icons::CHECK, "Dokončené", |ui| {
-                for board in &finished {
-                    ui.horizontal(|ui| {
-                        ui.label(&board.project.nazev);
-                        let mut note = format!("{} úkolů", board.done);
-                        if board.total > 0 {
-                            note += &format!(", {}", spoken_length(board.total));
-                        }
-                        small(ui, note, DIM);
-                    });
-                }
-            });
+            card(
+                ui,
+                icons::CHECK,
+                Text("Dokončené", "Finished").now(),
+                |ui| {
+                    for board in &finished {
+                        ui.horizontal(|ui| {
+                            ui.label(&board.project.nazev);
+                            let mut note = tasks_done(board.done, None);
+                            if board.total > 0 {
+                                note += &format!(", {}", spoken_length(board.total));
+                            }
+                            small(ui, note, DIM);
+                        });
+                    }
+                },
+            );
         }
     }
 
@@ -686,18 +914,33 @@ impl App {
                 ui.label(RichText::new(percent).size(24.0));
                 let width = (ui.available_width() - 180.0).max(120.0);
                 let all = board.done + board.open.len();
-                bar(ui, width, 8.0, part.unwrap_or(0.0), ACCENT)
-                    .on_hover_text(format!("Hotovo {} z {all} úkolů", board.done));
-                small(ui, format!("{} z {all} úkolů", board.done), DIM);
+                bar(ui, width, 8.0, part.unwrap_or(0.0), ACCENT).on_hover_text(say!(
+                    "Hotovo {} z {all} úkolů",
+                    "{} of {all} tasks done",
+                    board.done
+                ));
+                small(ui, tasks_done(board.done, Some(all)), DIM);
             });
             ui.horizontal(|ui| {
-                figure(ui, "Tento týden", &short_length(board.week));
-                figure(ui, "Celkem", &short_length(board.total));
+                figure(
+                    ui,
+                    Text("Tento týden", "This week").now(),
+                    &short_length(board.week),
+                );
+                figure(
+                    ui,
+                    Text("Celkem", "Total").now(),
+                    &short_length(board.total),
+                );
                 if let Some(deadline) = board.deadline(now) {
-                    figure(ui, "Termín", &deadline);
+                    figure(ui, Text("Termín", "Deadline").now(), &deadline);
                 }
                 ui.vertical(|ui| {
-                    small(ui, "Splněné úkoly po týdnech", DIM);
+                    small(
+                        ui,
+                        Text("Splněné úkoly po týdnech", "Tasks done by week").now(),
+                        DIM,
+                    );
                     columns(ui, &board.weeks);
                 });
             });
@@ -713,13 +956,19 @@ impl App {
                 let name = board.project.nazev.clone();
                 let measured = self.parts.tools.tracking.running();
                 if measured.is_some_and(|s| s.co == name) {
-                    if ui.button("Zastavit měření").clicked() {
+                    if ui
+                        .button(Text("Zastavit měření", "Stop tracking").now())
+                        .clicked()
+                    {
                         self.act(Action::Time(tracking::Ask::Stop));
                     }
-                } else if ui.button("Měřit čas").clicked() {
+                } else if ui.button(Text("Měřit čas", "Track time").now()).clicked() {
                     self.act(Action::Time(tracking::Ask::Start(name.clone())));
                 }
-                if ui.button("Ukázat úkoly").clicked() {
+                if ui
+                    .button(Text("Ukázat úkoly", "Show tasks").now())
+                    .clicked()
+                {
                     self.plan.filter = Filter {
                         project: Some(name),
                         ..Filter::default()
@@ -727,13 +976,16 @@ impl App {
                     self.plan.view = View::Tasks;
                 }
                 let id = board.project.od;
-                if ui.button("Dokončit").clicked() {
+                if ui.button(Text("Dokončit", "Finish").now()).clicked() {
                     self.by_hand(|t| t.projects.finish(id, now));
                 }
-                if self.asked_twice(ui, id, "Smazat") {
+                if self.asked_twice(ui, id, Text("Smazat", "Delete").now()) {
                     self.by_hand(|t| {
                         t.projects.remove(id)?;
-                        Ok("Projekt je smazaný, jeho úkoly zůstaly.".into())
+                        Ok(say!(
+                            "Projekt je smazaný, jeho úkoly zůstaly.",
+                            "The project is deleted, its tasks stayed."
+                        ))
                     });
                 }
             });
@@ -748,81 +1000,104 @@ impl App {
                     let seconds = (now.stamp() - running.od).max(0);
                     let clock = format!("{}:{:02}", short_length(seconds), seconds % 60);
                     ui.label(RichText::new(clock).size(28.0));
-                    if ui.button("Zastavit").clicked() {
+                    if ui.button(Text("Zastavit", "Stop").now()).clicked() {
                         self.act(Action::Time(tracking::Ask::Stop));
                     }
                 });
             });
         }
         let range = self.plan.range.unwrap_or(Range::Tyden);
-        card(ui, icons::OVERVIEW, "Na čem jste pracovali", |ui| {
-            ui.horizontal(|ui| {
-                for r in [Range::Dnes, Range::Tyden, Range::Mesic] {
-                    if ui.selectable_label(range == r, r.name()).clicked() {
-                        self.plan.range = Some(r);
-                    }
-                }
-            });
-            let totals = tools.tracking.totals(range.start(now), now);
-            let sum: i64 = totals.iter().map(|(_, s)| s).sum();
-            if sum == 0 {
-                ui.label(RichText::new("Zatím nic.").color(DIM));
-                return;
-            }
-            ui.label(RichText::new(spoken_length(sum)).size(20.0));
-            let most = totals[0].1 as f32;
-            // Co se nevejde, je v posledním řádku dohromady.
-            let mut lines: Vec<(String, i64)> = totals.iter().take(8).cloned().collect();
-            let rest: i64 = totals.iter().skip(8).map(|(_, s)| s).sum();
-            if rest > 0 {
-                lines.push(("ostatní".into(), rest));
-            }
-            for (what, seconds) in lines {
+        card(
+            ui,
+            icons::OVERVIEW,
+            Text("Na čem jste pracovali", "What you worked on").now(),
+            |ui| {
                 ui.horizontal(|ui| {
-                    let size = vec2(150.0, 18.0);
-                    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
-                        ui.set_width(size.x);
-                        ui.add(Label::new(&what).truncate());
-                    });
-                    let width = (ui.available_width() - 70.0).max(80.0);
-                    let share = (seconds * 100 + sum / 2) / sum;
-                    bar(ui, width, 10.0, seconds as f32 / most, ACCENT)
-                        .on_hover_text(format!("{what}: {}, {share} %", spoken_length(seconds)));
-                    small(ui, short_length(seconds), DIM);
+                    for r in [Range::Dnes, Range::Tyden, Range::Mesic] {
+                        if ui.selectable_label(range == r, r.name()).clicked() {
+                            self.plan.range = Some(r);
+                        }
+                    }
                 });
-            }
-        });
+                let totals = tools.tracking.totals(range.start(now), now);
+                let sum: i64 = totals.iter().map(|(_, s)| s).sum();
+                if sum == 0 {
+                    ui.label(RichText::new(Text("Zatím nic.", "Nothing yet.").now()).color(DIM));
+                    return;
+                }
+                ui.label(RichText::new(spoken_length(sum)).size(20.0));
+                let most = totals[0].1 as f32;
+                // Co se nevejde, je v posledním řádku dohromady.
+                let mut lines: Vec<(String, i64)> = totals.iter().take(8).cloned().collect();
+                let rest: i64 = totals.iter().skip(8).map(|(_, s)| s).sum();
+                if rest > 0 {
+                    lines.push((Text("ostatní", "other").now().into(), rest));
+                }
+                for (what, seconds) in lines {
+                    ui.horizontal(|ui| {
+                        let size = vec2(150.0, 18.0);
+                        ui.allocate_ui_with_layout(
+                            size,
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.set_width(size.x);
+                                ui.add(Label::new(&what).truncate());
+                            },
+                        );
+                        let width = (ui.available_width() - 70.0).max(80.0);
+                        let share = (seconds * 100 + sum / 2) / sum;
+                        bar(ui, width, 10.0, seconds as f32 / most, ACCENT).on_hover_text(format!(
+                            "{what}: {}, {share} %",
+                            spoken_length(seconds)
+                        ));
+                        small(ui, short_length(seconds), DIM);
+                    });
+                }
+            },
+        );
         let spans = tools.tracking.all();
         if spans.is_empty() {
             return;
         }
-        card(ui, icons::WEEK, "Poslední záznamy", |ui| {
-            for span in spans.iter().rev().take(12) {
-                ui.horizontal(|ui| {
-                    let from = Now::from_stamp(span.od);
-                    let to = span.konec.map(|k| Now::from_stamp(k).time());
-                    let when = format!(
-                        "{} {}–{}",
-                        from.day_and_month(),
-                        from.time(),
-                        to.unwrap_or("teď".into())
-                    );
-                    small(ui, when, DIM);
-                    ui.label(&span.co);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icon_button(ui, icons::TRASH, "Smazat záznam") {
-                            let id = span.od;
-                            self.by_hand(|t| {
-                                t.tracking.remove(id)?;
-                                Ok("Záznam je smazaný. Zpátky ho vrátí „vrať to“.".into())
-                            });
-                        }
-                        let length = span.konec.unwrap_or(now.stamp()) - span.od;
-                        small(ui, short_length(length.max(0)), DIM);
+        card(
+            ui,
+            icons::WEEK,
+            Text("Poslední záznamy", "Latest entries").now(),
+            |ui| {
+                for span in spans.iter().rev().take(12) {
+                    ui.horizontal(|ui| {
+                        let from = Now::from_stamp(span.od);
+                        let to = span.konec.map(|k| Now::from_stamp(k).time());
+                        let when = format!(
+                            "{} {}–{}",
+                            from.day_and_month(),
+                            from.time(),
+                            to.unwrap_or(Text("teď", "now").now().into())
+                        );
+                        small(ui, when, DIM);
+                        ui.label(&span.co);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if icon_button(
+                                ui,
+                                icons::TRASH,
+                                Text("Smazat záznam", "Delete the entry").now(),
+                            ) {
+                                let id = span.od;
+                                self.by_hand(|t| {
+                                    t.tracking.remove(id)?;
+                                    Ok(say!(
+                                        "Záznam je smazaný. Zpátky ho vrátí „vrať to“.",
+                                        "The entry is deleted. “Undo that” brings it back."
+                                    ))
+                                });
+                            }
+                            let length = span.konec.unwrap_or(now.stamp()) - span.od;
+                            small(ui, short_length(length.max(0)), DIM);
+                        });
                     });
-                });
-            }
-        });
+                }
+            },
+        );
     }
 }
 
@@ -879,9 +1154,9 @@ fn columns(ui: &mut Ui, weeks: &[usize; 8]) {
             let color = if *count > 0 { ACCENT } else { EDGE };
             ui.painter().rect_filled(column, round, color);
             let ago = match 7 - i {
-                0 => "posledních 7 dní".to_string(),
-                1 => "o týden dřív".into(),
-                n => format!("před {n} týdny"),
+                0 => say!("posledních 7 dní", "last 7 days"),
+                1 => say!("o týden dřív", "a week earlier"),
+                n => say!("před {n} týdny", "{n} weeks ago"),
             };
             response.on_hover_text(format!("{ago}: {count}"));
         }
@@ -915,9 +1190,9 @@ fn calendar(ui: &mut Ui, habit: &Habit, today: i64) -> Option<i64> {
         .flatten();
     if let Some(day) = response.hover_pos().and_then(under) {
         let done = if habit.is_done(day) {
-            "splněno"
+            Text("splněno", "done").now()
         } else {
-            "nesplněno"
+            Text("nesplněno", "not done").now()
         };
         let date = Now::from_stamp(day * DAY).date();
         response.on_hover_text_at_pointer(format!("{date}: {done}"));
@@ -928,7 +1203,11 @@ fn calendar(ui: &mut Ui, habit: &Habit, today: i64) -> Option<i64> {
 fn badges(ui: &mut Ui, habit: &Habit) {
     let all = habit.badges();
     let best = habit.best();
-    let unit = if habit.is_daily() { "dní" } else { "týdnů" };
+    let unit = match habit.is_daily() {
+        true => Text("dní", "days"),
+        false => Text("týdnů", "weeks"),
+    }
+    .now();
     ui.vertical(|ui| {
         ui.horizontal(|ui| {
             for badge in &all {
@@ -940,15 +1219,30 @@ fn badges(ui: &mut Ui, habit: &Habit) {
                     small(ui, badge.name, if badge.earned { TEXT } else { DIM });
                 })
                 .response
-                .on_hover_text(format!("{} {unit} v řadě", badge.needed));
+                .on_hover_text(say!(
+                    "{} {unit} v řadě",
+                    "{} {unit} in a row",
+                    badge.needed
+                ));
             }
         });
         if let Some(next) = all.iter().find(|b| !b.earned) {
             bar(ui, 240.0, 6.0, best as f32 / next.needed as f32, WARN);
-            let text = format!("Nejdelší řada {best}, další odznak při {}", next.needed);
+            let text = say!(
+                "Nejdelší řada {best}, další odznak při {}",
+                "Longest streak {best}, next badge at {}",
+                next.needed
+            );
             small(ui, text, DIM);
         } else {
-            small(ui, format!("Všechny odznaky. Nejdelší řada {best}."), DIM);
+            small(
+                ui,
+                say!(
+                    "Všechny odznaky. Nejdelší řada {best}.",
+                    "All badges. Longest streak {best}."
+                ),
+                DIM,
+            );
         }
     });
 }
@@ -1009,4 +1303,225 @@ pub(super) fn sample(tools: &Tools) {
     }
     let ask = tracking::Ask::Start("Nový web".into());
     tools.tracking.ask(&ask, Now::from_stamp(at)).unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{Seen, fake_parts, misfits, speak, texts_in};
+    use super::*;
+    use crate::{reply::tests::czech_left, when::Repeat};
+
+    /// Co do okna vložila ukázka.
+    const DATA: &[&str] = &[
+        "poslat klientovi nabídku",
+        "zaplatit nájem",
+        "koupit mléko a chleba",
+        "vybrat fotky na úvod",
+        "objednat se k zubaři",
+        "napsat texty",
+        "Nový web",
+        "cvičit",
+        "běhat",
+        "schůzka s Petrem",
+        "porada",
+        "dovolená",
+        "faktury",
+        "porady",
+        "ikona.png",
+        "Luno",
+    ];
+    const VIEWS: [View; 5] = [
+        View::Tasks,
+        View::Habits,
+        View::Projects,
+        View::Time,
+        View::Agenda,
+    ];
+
+    fn window(name: &str, lang: Lang) -> (egui::Context, App) {
+        let (parts, _) = fake_parts(name);
+        let ctx = egui::Context::default();
+        dress(&ctx);
+        let mut app = App::new(parts, Arc::default());
+        speak(&app, lang);
+        app.tab = Tab::Plan;
+        (ctx, app)
+    }
+
+    #[test]
+    fn plan_tab_speaks_english() {
+        let (ctx, mut app) = window("okno-plan-anglicky", Lang::En);
+        let mut wrong = std::collections::BTreeSet::new();
+        for full in [false, true] {
+            if full {
+                sample(&app.parts.tools);
+                app.plan.open = Some(app.parts.tools.tasks.all()[0].od);
+            }
+            for view in VIEWS {
+                app.plan.view = view;
+                speak(&app, Lang::Cs);
+                let czech = texts_in(&mut app, &ctx, vec2(1120.0, 9000.0));
+                speak(&app, Lang::En);
+                let english = texts_in(&mut app, &ctx, vec2(1120.0, 9000.0));
+                // Co je vidět v širokém okně, nesmí v nejužším zmizet za okrajem.
+                let narrow = texts_in(&mut app, &ctx, vec2(720.0, 9000.0));
+                for seen in &english {
+                    let is_there = |n: &&Seen| n.text == seen.text && n.clip.intersects(n.rect);
+                    if !narrow.iter().any(|n| is_there(&n)) {
+                        wrong.insert(format!("{view:?} chybí: {}", seen.text));
+                    }
+                }
+                for seen in &english {
+                    let said = DATA
+                        .iter()
+                        .fold(seen.text.clone(), |rest, data| rest.replace(data, " "));
+                    let bare = said.trim_matches(|c: char| !c.is_alphabetic());
+                    let same = czech.iter().any(|c| c.text == seen.text);
+                    let kept = bare.is_empty() || ["Luna", "finance"].contains(&bare);
+                    if !kept && (same || czech_left(&said, &[])) {
+                        wrong.insert(format!("{view:?}: {}", seen.text));
+                    }
+                }
+                for size in [vec2(720.0, 460.0), vec2(720.0, 9000.0)] {
+                    let found = misfits(&mut app, &ctx, size, &[]);
+                    wrong.extend(found.into_iter().map(|w| format!("{view:?} {w}")));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// Připomínka založená z okna se později ohlásí jazykem aplikace.
+    #[test]
+    fn items_made_in_the_window_speak_its_language() {
+        for lang in [Lang::En, Lang::Cs] {
+            let (_, mut app) = window("okno-plan-pripominka", lang);
+            app.act(Action::Remind {
+                at: Now::local().stamp() + 3600,
+                text: "koš".into(),
+                repeat: Repeat::Jednou,
+                home: false,
+            });
+            assert_eq!(app.parts.tools.reminders.all()[0].jazyk, lang);
+            let (told, fine) = app.plan.told.clone().unwrap();
+            assert!(
+                fine && czech_left(&told, &["koš"]) == (lang == Lang::Cs),
+                "{told}"
+            );
+        }
+    }
+
+    /// Příklady z anglických polí udělají totéž co české.
+    #[test]
+    fn english_fields_are_understood() {
+        let now = Now::local();
+        let made = |lang, name: &str, all: &[(View, &str)]| {
+            let (_, mut app) = window(name, lang);
+            for (view, text) in all {
+                app.plan.view = *view;
+                reply::within(lang, || app.add(text.to_string()));
+                let told = app.plan.told.clone().unwrap();
+                assert!(told.1, "{text}: {told:?}");
+            }
+            app
+        };
+        let cs = made(
+            Lang::Cs,
+            "okno-plan-pole-cesky",
+            &[
+                (
+                    View::Tasks,
+                    "poslat výkaz každý pátek, důležité, projekt Web",
+                ),
+                (View::Habits, "běhat třikrát týdně"),
+                (View::Projects, "Dům do pátku"),
+                (View::Agenda, "schůzka s Petrem v úterý ve dvě"),
+            ],
+        );
+        let mut en = made(
+            Lang::En,
+            "okno-plan-pole-anglicky",
+            &[
+                (
+                    View::Tasks,
+                    "send the report every Friday, important, project Web",
+                ),
+                (View::Habits, "run three times a week"),
+                (View::Projects, "Dům by Friday"),
+                (View::Agenda, "meeting with Petr on Tuesday at two"),
+            ],
+        );
+        let task = |app: &App| {
+            let t = app.parts.tools.tasks.all()[0].clone();
+            (t.termin, t.opakovani, t.priorita, t.projekt)
+        };
+        assert_eq!(task(&en), task(&cs));
+        assert_eq!(en.parts.tools.tasks.all()[0].title(), "send the report");
+        let habit = |app: &App| app.parts.tools.habits.all()[0].tydne;
+        assert_eq!((habit(&en), habit(&cs)), (3, 3));
+        let deadline = |app: &App| {
+            let all = app.parts.tools.projects.all();
+            all.iter()
+                .find(|p| p.nazev == "Dům")
+                .unwrap_or_else(|| panic!("{all:?}"))
+                .termin
+        };
+        assert_eq!(deadline(&en), deadline(&cs));
+        let event = |app: &App| {
+            let e = app.parts.tools.agenda.all()[0].clone();
+            (e.zacatek, e.konec, e.cely_den)
+        };
+        assert_eq!(event(&en), event(&cs));
+        assert_eq!(en.parts.tools.agenda.all()[0].nazev, "Meeting with Petr");
+
+        // Změna úkolu, i ta z výběru v okně.
+        let id = en.parts.tools.tasks.all()[0].od;
+        for (change, wanted) in [
+            ("not urgent", Priority::Nizka),
+            ("important", Priority::Vysoka),
+            ("normal", Priority::Bezna),
+        ] {
+            reply::within(Lang::En, || en.change(id, change, now));
+            assert_eq!(en.parts.tools.tasks.all()[0].priorita, wanted, "{change}");
+        }
+        for category in Category::ALL {
+            let name = reply::within(Lang::En, || category.name());
+            reply::within(Lang::En, || en.change(id, name, now));
+            assert_eq!(en.parts.tools.tasks.all()[0].kategorie, category);
+        }
+        reply::within(Lang::En, || {
+            en.change(id, "by Friday, project House, rename to invoice", now)
+        });
+        let task = en.parts.tools.tasks.all()[0].clone();
+        assert_eq!(task.text, "invoice");
+        assert_eq!(task.projekt.as_deref(), Some("House"));
+        assert_eq!(Now::from_stamp(task.termin.unwrap() * DAY).weekday, 5);
+        assert!(
+            en.parts
+                .tools
+                .projects
+                .all()
+                .iter()
+                .any(|p| p.nazev == "House")
+        );
+    }
+
+    /// Nepřečtené opakování se nesmí uložit jako jednorázové.
+    #[test]
+    fn unread_repeat_is_not_saved_once() {
+        let (_, mut app) = window("okno-plan-obden", Lang::En);
+        for (view, text) in [
+            (View::Tasks, "pay rent every other Monday"),
+            (View::Agenda, "yoga every other Monday at six"),
+        ] {
+            app.plan.view = view;
+            reply::within(Lang::En, || app.add(text.into()));
+            let (told, fine) = app.plan.told.clone().unwrap();
+            assert!(!fine && told.contains("cannot repeat"), "{told}");
+            // Rozepsané nezmizí.
+            assert_eq!(app.plan.text[view as usize], text);
+        }
+        assert!(app.parts.tools.tasks.all().is_empty());
+        assert!(app.parts.tools.agenda.all().is_empty());
+    }
 }

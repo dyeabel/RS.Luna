@@ -2188,6 +2188,26 @@ pub(crate) mod tests {
         assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
     }
 
+    /// Věty nabízené na prázdné obrazovce dělají v obou jazycích totéž a odpoví se jejich řečí.
+    #[tokio::test]
+    async fn offered_sentences_work_in_english() {
+        let tools = audit_tools("nabizene-vety");
+        for crate::reply::Text(czech, english) in crate::gui::talk::EXAMPLES {
+            let mut wanted = rules_say(czech, &tools).await;
+            // Na práci se „jak je na tom“ ptá, jen když nějaká běží, jinak věta patří dál.
+            if wanted == "WORK false" {
+                wanted = format!("{:?}", local::find(czech, &tools).unwrap());
+            }
+            let said = rules_say(english, &tools).await;
+            let said = said.replace("a hippo in winter", "hrocha v zimě");
+            assert_eq!(said, wanted, "{english}");
+            // „Co umíš?“ vyřizuje model, ostatní pevná pravidla.
+            assert_eq!(wanted == "-", czech == "Co umíš?", "{czech}: {wanted}");
+            assert_eq!(crate::reply::language(czech), Lang::Cs, "{czech}");
+            assert_eq!(crate::reply::language(english), Lang::En, "{english}");
+        }
+    }
+
     /// Formulář nese pořadí a okamžik vzniku, ty se mezi dvěma větami liší.
     fn unstamped(said: String) -> String {
         let said = match said.split_once("Form { id: ") {

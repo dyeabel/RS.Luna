@@ -897,6 +897,11 @@ pub fn time(text: &str) -> Option<Timed> {
     read_time(text, free, free, true)
 }
 
+/// [`time`] pro pole anglického okna: čas v něm je anglicky, i když je název český.
+pub(crate) fn typed_time(text: &str) -> Option<String> {
+    read_time(text, true, true, true).map(|timed| timed.text)
+}
+
 /// [`time`] pro větu, ve které za časem stojí i obsah: „until six“, „by Friday“ ani „twice a
 /// week“ v něm nepřepisuje.
 pub(crate) fn word_time(text: &str) -> Option<Timed> {

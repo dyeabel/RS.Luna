@@ -40,6 +40,33 @@ fn choice_text(form: &Form, key: &str, at: usize, name: &str, now: Now) -> Strin
     ways.into_iter().find(fits).unwrap_or_else(|| name.into())
 }
 
+/// Čas z [`Form::shown`] v jazyce okna.
+fn time_words(shown: &str) -> String {
+    if reply::current() == Lang::Cs {
+        return shown.into();
+    }
+    // jen česky: podoba z formuláře
+    const WORDS: [(&str, &str); 6] = [
+        ("od ", "from "),
+        (" do ", " to "),
+        (" v ", " at "),
+        (" ráno", " in the morning"),
+        (" na ", " for "),
+        (" minut", " minutes"),
+    ];
+    let english = |said: String, (cs, en): (&str, &str)| said.replace(cs, en);
+    WORDS.into_iter().fold(shown.into(), english)
+}
+
+/// Totéž do pole, které uživatel může upravit: jen podoba, kterou formulář přečte zpátky.
+fn written_time(form: &Form, key: &str, now: Now) -> String {
+    let shown = form.shown(key);
+    let words = time_words(&shown);
+    let mut mine = form.clone();
+    let fits = mine.set(key, &words, now).is_ok() && mine.shown(key) == shown;
+    if fits { words } else { shown }
+}
+
 impl App {
     /// Otevřený formulář. `note` je hláška, proč ho ještě nejde odeslat.
     pub fn filling(&mut self, ui: &mut Ui, form: &Form, note: &str) {
@@ -91,12 +118,17 @@ impl App {
                 if !note.is_empty() {
                     ui.label(RichText::new(note).color(WARN));
                 }
-                ui.horizontal(|ui| {
-                    let done = Button::new(RichText::new("Hotovo").color(BACK)).fill(TEXT);
+                ui.horizontal_wrapped(|ui| {
+                    let done = Button::new(RichText::new(Text("Hotovo", "Done").now()).color(BACK))
+                        .fill(TEXT);
                     submit |= ui.add(done).clicked();
-                    close = ui.button("Zrušit").clicked();
-                    let text = "Hesla ani čísla karet sem nepište.";
-                    ui.label(RichText::new(text).small().color(DIM));
+                    close = ui.button(Text("Zrušit", "Cancel").now()).clicked();
+                    let text = Text(
+                        "Hesla ani čísla karet sem nepište.",
+                        "Don't put passwords or card numbers here.",
+                    )
+                    .now();
+                    ui.add(Label::new(RichText::new(text).small().color(DIM)).extend());
                 });
             });
         ui.add_space(8.0);
@@ -111,9 +143,9 @@ impl App {
     fn field(&mut self, ui: &mut Ui, form: &Form, at: usize) -> Option<String> {
         let field = &form.fields[at];
         let (key, now) = (&field.key, Now::local());
-        let id = Id::unique(("pole formulare", form.id, key));
+        let id = Id::unique(("pole-formulare", form.id, key));
         let name = match field.required {
-            true => format!("{} (povinné)", field.name),
+            true => say!("{} (povinné)", "{} (required)", field.name),
             false => field.name.clone(),
         };
         let draft = self.filling.texts.get(key).cloned();
@@ -121,7 +153,10 @@ impl App {
         let mut mine = form.clone();
         let refused = draft.as_ref().and_then(|d| mine.set(key, d, now).err());
         let known = mine.shown(key);
-        let mut text = draft.clone().unwrap_or_else(|| known.clone());
+        let mut text = draft.clone().unwrap_or_else(|| match &field.kind {
+            Fill::When => written_time(form, key, now),
+            _ => known.clone(),
+        });
         let mut chosen = None;
         let row = ui.horizontal_top(|ui| {
             let label = ui.vertical(|ui| {
@@ -129,21 +164,39 @@ impl App {
                 ui.add_space(5.0);
                 ui.add(Label::new(&name).wrap()).id
             });
-            let line = TextEdit::singleline(&mut text).id(id);
             let response = match &field.kind {
-                Fill::Text | Fill::Number => ui.add(line.desired_width(f32::INFINITY)),
+                Fill::Text | Fill::Number => ui.add(
+                    TextEdit::singleline(&mut text)
+                        .id(id)
+                        .desired_width(f32::INFINITY),
+                ),
                 Fill::When => {
-                    let width = ui.available_width() - TIME - ui.spacing().item_spacing.x;
-                    let line = line.hint_text("třeba v pátek v deset");
-                    let response = ui.add(line.desired_width(width));
-                    if refused.is_none() && known != text {
-                        ui.vertical(|ui| {
-                            ui.add_space(7.0);
-                            let known = RichText::new(&known).small().color(DIM);
-                            ui.add(Label::new(known).wrap());
-                        });
+                    // V nejužším okně by vedle času na pole nezbylo místo, čas je proto pod ním.
+                    let narrow = ui.available_width() < 2.0 * TIME;
+                    let taken = if narrow {
+                        0.0
+                    } else {
+                        TIME + ui.spacing().item_spacing.x
+                    };
+                    let width = ui.available_width() - taken;
+                    let hint = Text("třeba v pátek v deset", "e.g. Friday at ten").now();
+                    let mut both = |ui: &mut Ui| {
+                        let line = TextEdit::singleline(&mut text).id(id);
+                        let line = line.hint_text(hint).desired_width(width);
+                        let response = ui.add(line);
+                        if refused.is_none() && known != text {
+                            ui.vertical(|ui| {
+                                ui.add_space(if narrow { 0.0 } else { 7.0 });
+                                let known = RichText::new(time_words(&known)).small().color(DIM);
+                                ui.add(Label::new(known).wrap());
+                            });
+                        }
+                        response
+                    };
+                    match narrow {
+                        true => ui.vertical(both).inner,
+                        false => both(ui),
                     }
-                    response
                 }
                 Fill::Choice(options) => {
                     let value = mine.fields[at].value.as_ref();
@@ -152,11 +205,11 @@ impl App {
                         _ => None,
                     };
                     let mut now_chosen = before;
-                    let none = (!field.required).then(|| ("Nevybráno".to_string(), None));
+                    let none = (!field.required).then(|| (say!("Nevybráno", "Not chosen"), None));
                     let named = options.iter().cloned().zip((0..).map(Some));
                     let shown = match before {
                         Some(_) => known.as_str(),
-                        None => "Vyberte",
+                        None => Text("Vyberte", "Choose").now(),
                     };
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                     let response = pick(
@@ -182,7 +235,9 @@ impl App {
                         }
                         // Vypnutý přepínač sám neřekne, jestli už je to odpověď.
                         let state = match known.as_str() {
-                            "" => "nevyplněno",
+                            "" => Text("nevyplněno", "not filled in").now(),
+                            "ano" => Text("ano", "yes").now(),
+                            "ne" => Text("ne", "no").now(),
                             known => known,
                         };
                         ui.label(RichText::new(state).color(DIM));
@@ -275,7 +330,7 @@ mod tests {
     use egui::accesskit::{Node, NodeId, TreeUpdate};
     use tokio::sync::mpsc;
 
-    use super::super::tests::fake_parts;
+    use super::super::tests::{fake_parts, misfits, speak};
     use super::*;
     use crate::form::{Field, Value};
 
@@ -673,5 +728,48 @@ mod tests {
             window.press(Key::Tab);
         }
         assert!(window.sees("Údaj 6"));
+    }
+
+    /// Nápověda u času je příklad, který formulář opravdu vezme.
+    #[test]
+    fn english_form_accepts_its_own_hint() {
+        let mut window = Window::open("okno-formular-anglicky", vec2(1120.0, 760.0), form());
+        speak(&window.app, Lang::En);
+        let seen = window.settle();
+        for text in [
+            "Nová událost",
+            "Název (required)",
+            "Choose",
+            "not filled in",
+            "Done",
+            "Cancel",
+        ] {
+            assert!(seen.iter().any(|t| t == text), "{text}: {seen:?}");
+        }
+        for lang in [Lang::En, Lang::Cs] {
+            speak(&window.app, lang);
+            let found = misfits(&mut window.app, &window.ctx, vec2(720.0, 460.0), &[]);
+            assert_eq!(found, [""; 0], "{lang:?}");
+        }
+        speak(&window.app, Lang::En);
+        window.settle();
+        let hint = seen.iter().find(|t| t.starts_with("e.g. ")).unwrap();
+        assert_eq!(hint, "e.g. Friday at ten");
+        let example = hint.trim_start_matches("e.g. ").to_string();
+        window.click("Kdy (required)");
+        window.write(&example);
+        window.press(Key::Tab);
+        assert_eq!(window.sent(), [format!("kdy={example}")]);
+        let Some(Value::When { at, timed, .. }) = window.form.fields[2].value else {
+            panic!("{:?}", window.form.fields[2]);
+        };
+        let at = Now::from_stamp(at);
+        assert_eq!((at.weekday, at.hour, timed), (5, 10, true));
+        // Přepínač posílá údaj, ne text okna.
+        for (sent, shown) in [("cely=ano", "yes"), ("cely=ne", "no")] {
+            window.click("Celý den");
+            assert_eq!(window.sent(), [sent]);
+            assert!(window.settle().iter().any(|t| t == shown), "{shown}");
+        }
     }
 }

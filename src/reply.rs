@@ -566,10 +566,6 @@ pub(crate) mod tests {
 
     /// Soubory, které anglické věty nepotřebují, a proč. `*` na konci bere i podsložku.
     const CZECH_ONLY: &[(&str, &str)] = &[
-        ("gui/filling", "okno, angličtina přijde v části 8"),
-        ("gui/planning", "okno, angličtina přijde v části 8"),
-        ("gui/talk", "okno, angličtina přijde v části 8"),
-        ("gui/toolbox", "okno, angličtina přijde v části 8"),
         ("gui/wizard", "průvodce, angličtina přijde v části 8"),
         ("setup*", "průvodce, angličtina přijde v části 8"),
         ("autostart", "spouštění s Windows, část 8"),
@@ -589,7 +585,16 @@ pub(crate) mod tests {
     ];
 
     /// Soubory s texty okna. Angličtinu v nich má i text bez diakritiky.
-    const WINDOW: &[&str] = &["gui", "hud", "settings", "tray"];
+    const WINDOW: &[&str] = &[
+        "gui",
+        "gui/filling",
+        "gui/planning",
+        "gui/talk",
+        "gui/toolbox",
+        "hud",
+        "settings",
+        "tray",
+    ];
 
     /// Vlastní jména, která jsou v obou řečech stejná.
     const NAMES: &[&str] = &[

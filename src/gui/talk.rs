@@ -4,7 +4,7 @@ use eframe::egui::{KeyboardShortcut, Modifiers, Rect, TextWrapMode, UiBuilder, p
 
 use super::*;
 use crate::{
-    assistant::PlanOrder,
+    assistant::{ANEW, PlanOrder},
     feed::{self, PlanPhase},
     history::{self, Found, Talk, labels},
     plan::State as Step,
@@ -19,6 +19,14 @@ const PICTURE: f32 = 380.0;
 
 /// Kde je v databázi poznamenané, že spouštění po přihlášení už Luna nabídla.
 pub const OFFERED: &str = "nabidka_spousteni";
+
+/// Věty nabízené na prázdné obrazovce. Poslední vyřizuje model, ostatní pevná pravidla.
+pub const EXAMPLES: [Text; 4] = [
+    Text("Co mám dnes v plánu?", "What's my schedule today?"),
+    Text("Jak je na tom počítač?", "System status"),
+    Text("Nakresli hrocha v zimě", "Draw a hippo in winter"),
+    Text("Co umíš?", "What can you do?"),
+];
 
 /// Seznam dřívějších rozhovorů a ten, který je otevřený.
 #[derive(Default)]
@@ -55,17 +63,19 @@ fn said(entries: &[Entry]) -> usize {
 /// Kroky úkolu se stavem. Když je na řadě další nebo se změní výška, seznam se k němu posune.
 fn steps(ui: &mut Ui, plan: &feed::Plan) {
     let current = plan.steps.iter().position(|(_, s)| *s == Step::Running);
-    let id = egui::Id::unique(("krok na rade", plan.id));
+    let id = egui::Id::unique(("krok-na-rade", plan.id));
     let place = (current, ui.clip_rect().height() as i32);
     let seen = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(id), place));
     for (i, (what, state)) in plan.steps.iter().enumerate() {
         let (state, color) = match state {
             Step::Waiting => (String::new(), DIM),
-            Step::Running if plan.phase == PlanPhase::Paused => ("rozdělané".into(), WARN),
-            Step::Running => ("probíhá".into(), ACCENT),
-            Step::Done => ("hotovo".into(), DIM),
-            Step::Unverified => ("neověřeno".into(), WARN),
-            Step::Failed(why) => (format!("nepovedlo se: {why}"), BAD),
+            Step::Running if plan.phase == PlanPhase::Paused => {
+                (Text("rozdělané", "unfinished").now().into(), WARN)
+            }
+            Step::Running => (Text("probíhá", "in progress").now().into(), ACCENT),
+            Step::Done => (Text("hotovo", "done").now().into(), DIM),
+            Step::Unverified => (Text("neověřeno", "not verified").now().into(), WARN),
+            Step::Failed(why) => (say!("nepovedlo se: {why}", "failed: {why}"), BAD),
         };
         let row = ui.horizontal_top(|ui| {
             ui.scope(|ui| {
@@ -138,7 +148,7 @@ impl App {
         }
         self.look_for_talks();
         let field = TextEdit::singleline(&mut self.past.query)
-            .hint_text("Hledat v rozhovorech")
+            .hint_text(Text("Hledat v rozhovorech", "Search conversations").now())
             .margin(Margin::symmetric(10, 6))
             .desired_width(f32::INFINITY);
         ui.add(field);
@@ -150,11 +160,11 @@ impl App {
                 if self.past.talks.is_empty() {
                     ui.add_space(8.0);
                     let why = if !self.past.query.trim().is_empty() {
-                        "Nic takového nezaznělo."
+                        Text("Nic takového nezaznělo.", "Nothing like that was said.").now()
                     } else if self.parts.store.get().zaznam {
-                        "Tady najdete své rozhovory."
+                        Text("Tady najdete své rozhovory.", "You will find your conversations here.").now()
                     } else {
-                        "Rozhovory se neukládají. V nastavení zapněte „Zapisovat, co se dělo“."
+                        Text("Rozhovory se neukládají. V nastavení zapněte „Zapisovat, co se dělo“.", "Conversations are not saved. Turn on “Keep a history” in the settings.").now()
                     };
                     ui.add(Label::new(RichText::new(why).size(12.5).color(DIM)).wrap());
                 }
@@ -173,7 +183,7 @@ impl App {
                 }
                 if self.past.talks.len() > shown {
                     ui.add_space(6.0);
-                    if ui.button("Ukázat starší").clicked() {
+                    if ui.button(Text("Ukázat starší", "Show older").now()).clicked() {
                         self.past.more += AT_ONCE;
                     }
                 }
@@ -253,7 +263,13 @@ impl App {
             ui.painter()
                 .galley(pos2(line.left() + 10.0, line.bottom() - 3.0), text, DIM);
         }
-        menu.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Možnosti rozhovoru"));
+        menu.widget_info(|| {
+            WidgetInfo::labeled(
+                Role::Button,
+                true,
+                Text("Možnosti rozhovoru", "Conversation options").now(),
+            )
+        });
         if over || menu.has_focus() {
             let ink = if menu.hovered() || opened { TEXT } else { DIM };
             for step in [-5.0, 0.0, 5.0] {
@@ -278,9 +294,9 @@ impl App {
         let shown = popup.show(|ui| {
             ui.set_min_width(150.0);
             let pin = if talk.pinned {
-                "Odepnout"
+                Text("Odepnout", "Unpin").now()
             } else {
-                "Připnout nahoru"
+                Text("Připnout nahoru", "Pin to the top").now()
             };
             if ui.button(pin).clicked() {
                 self.label(labels::pin(&self.parts.tools.db, talk, !talk.pinned));
@@ -289,23 +305,37 @@ impl App {
             let live = self.past.live == Some(talk.id());
             if live && !self.parts.phone.phones.list().is_empty() {
                 let button = ui
-                    .button("Pokračovat v telefonu")
-                    .on_hover_text("Stačí i říct „pokračuj v telefonu“.");
+                    .button(Text("Pokračovat v telefonu", "Continue on the phone").now())
+                    .on_hover_text(
+                        Text(
+                            "Stačí i říct „pokračuj v telefonu“.",
+                            "You can also just say “continue on my phone”.",
+                        )
+                        .now(),
+                    );
                 if button.clicked() {
                     self.parts.send(Input::ToPhone);
                     ui.close();
                 }
             }
-            if ui.button("Přejmenovat").clicked() {
+            if ui.button(Text("Přejmenovat", "Rename").now()).clicked() {
                 self.past.renaming = Some((talk.id(), talk.name.clone()));
                 ui.close();
             }
             let sure = self.past.sure == Some(talk.id());
-            let text = if sure { "Opravdu smazat?" } else { "Smazat" };
+            let text = if sure {
+                Text("Opravdu smazat?", "Really delete?").now()
+            } else {
+                Text("Smazat", "Delete").now()
+            };
             let button = Button::new(RichText::new(text).color(BAD));
-            let button = ui
-                .add(button)
-                .on_hover_text("Smaže se i to, co se během něj dělo.");
+            let button = ui.add(button).on_hover_text(
+                Text(
+                    "Smaže se i to, co se během něj dělo.",
+                    "What happened during it is deleted too.",
+                )
+                .now(),
+            );
             if button.clicked() && sure {
                 self.forget_talk(talk);
                 ui.close();
@@ -326,7 +356,7 @@ impl App {
         let id = egui::Id::unique(("nazev-rozhovoru", talk.id()));
         let field = TextEdit::singleline(name)
             .id(id)
-            .hint_text("Název vymyslí Luna")
+            .hint_text(Text("Název vymyslí Luna", "Luna will name it").now())
             .margin(Margin::symmetric(8, 5))
             .desired_width(f32::INFINITY);
         let field = ui.add(field);
@@ -420,7 +450,8 @@ impl App {
             entries.pop();
         }
         // Nová konverzace začíná uprostřed okna.
-        let greets = |e: &Entry| e.kind == Kind::Note || e.text == "Začínáme znovu.";
+        let greets =
+            |e: &Entry| e.kind == Kind::Note || [ANEW.0, ANEW.1].contains(&e.text.as_str());
         if entries.iter().all(greets)
             && question.is_none()
             && plan.is_none()
@@ -479,11 +510,13 @@ impl App {
         };
         let from = Now::from_stamp(open.talk.at);
         let name = RichText::new(&open.talk.name).size(15.0);
-        let when = format!("{} v {}", from.date(), from.time());
+        let when = say!("{} v {}", "{} at {}", from.date(), from.time());
         let mut back = false;
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                back = ui.button("Zpět k současnému").clicked();
+                back = ui
+                    .button(Text("Zpět k současnému", "Back to the current one").now())
+                    .clicked();
                 ui.label(RichText::new(when).size(12.5).color(DIM));
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add(Label::new(name).truncate());
@@ -511,14 +544,21 @@ impl App {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.button("Ne, díky").clicked() {
+                            if ui.button(Text("Ne, díky", "No, thanks").now()).clicked() {
                                 answer = Some(false);
                             }
-                            let yes = Button::new(RichText::new("Zapnout").color(BACK)).fill(TEXT);
+                            let yes = Button::new(
+                                RichText::new(Text("Zapnout", "Turn on").now()).color(BACK),
+                            )
+                            .fill(TEXT);
                             if ui.add(yes).clicked() {
                                 answer = Some(true);
                             }
-                            let text = "Mám se spouštět sama, když se přihlásíte do Windows?";
+                            let text = Text(
+                                "Mám se spouštět sama, když se přihlásíte do Windows?",
+                                "Should I start when you sign in to Windows?",
+                            )
+                            .now();
                             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                 ui.add(Label::new(text).truncate());
                             });
@@ -559,7 +599,11 @@ impl App {
         if let Some(path) = &picture.path {
             let shown = shown
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(format!("{}\nKliknutím otevřete celý.", entry.text));
+                .on_hover_text(say!(
+                    "{}\nKliknutím otevřete celý.",
+                    "{}\nClick to open it in full.",
+                    entry.text
+                ));
             if shown.clicked()
                 && let Err(e) = self.parts.tools.open_place(path)
             {
@@ -574,9 +618,9 @@ impl App {
         column(ui, COLUMN - 60.0, |ui| {
             ui.add_space((ui.available_height() * 0.26).max(16.0));
             let greeting = match Now::local().hour {
-                4..=9 => "Dobré ráno",
-                18..=23 | 0..=3 => "Dobrý večer",
-                _ => "Dobrý den",
+                4..=9 => Text("Dobré ráno", "Good morning").now(),
+                18..=23 | 0..=3 => Text("Dobrý večer", "Good evening").now(),
+                _ => Text("Dobrý den", "Hello").now(),
             };
             let font = FontId::new(34.0, serif_font());
             let text = RichText::new(greeting).font(font.clone());
@@ -594,12 +638,8 @@ impl App {
             self.typing(ui);
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
-                for example in [
-                    "Co mám dnes v plánu?",
-                    "Jak je na tom počítač?",
-                    "Nakresli hrocha v zimě",
-                    "Co umíš?",
-                ] {
+                for example in EXAMPLES {
+                    let example = example.now();
                     let text = RichText::new(example).size(13.5).color(DIM);
                     let chip = Button::new(text).fill(Color32::TRANSPARENT);
                     if ui.add(chip.corner_radius(10)).clicked() {
@@ -620,7 +660,7 @@ impl App {
                 ui.add(egui::Spinner::new().size(14.0).color(ACCENT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let stop = icons::show(ui, icons::STOP, 13.0, TEXT);
-                    let button = Button::image_and_text(stop, "Zastavit");
+                    let button = Button::image_and_text(stop, Text("Zastavit", "Stop").now());
                     if ui.push_id(work.id, |ui| ui.add(button)).inner.clicked() {
                         self.parts.send(Input::StopWork(work.id));
                     }
@@ -646,25 +686,37 @@ impl App {
     /// Úkol na víc kroků: co je na řadě, jak kroky dopadly a tlačítka podle toho, co se děje.
     fn errand(&self, ui: &mut Ui, plan: &feed::Plan) {
         let (title, edge) = match plan.phase {
-            PlanPhase::Offered => ("Plán úkolu", WARN),
-            PlanPhase::Running => ("Pracuji na úkolu", EDGE),
-            PlanPhase::Paused => ("Úkol stojí", WARN),
+            PlanPhase::Offered => (Text("Plán úkolu", "Task plan").now(), WARN),
+            PlanPhase::Running => (Text("Pracuji na úkolu", "Working on the task").now(), EDGE),
+            PlanPhase::Paused => (Text("Úkol stojí", "The task is paused").now(), WARN),
         };
         let main = |text| Button::new(RichText::new(text).color(BACK)).fill(TEXT);
         // Zprava doleva.
         let buttons = match plan.phase {
             PlanPhase::Offered => vec![
-                (Button::new("Zahodit"), PlanOrder::End(plan.id)),
-                (main("Začít"), PlanOrder::Start(plan.id)),
+                (
+                    Button::new(Text("Zahodit", "Discard").now()),
+                    PlanOrder::End(plan.id),
+                ),
+                (
+                    main(Text("Začít", "Start").now()),
+                    PlanOrder::Start(plan.id),
+                ),
             ],
             PlanPhase::Running => {
                 let stop = icons::show(ui, icons::STOP, 13.0, TEXT);
-                let stop = Button::image_and_text(stop, "Zastavit");
+                let stop = Button::image_and_text(stop, Text("Zastavit", "Stop").now());
                 vec![(stop, PlanOrder::End(plan.id))]
             }
             PlanPhase::Paused => vec![
-                (Button::new("Ukončit"), PlanOrder::End(plan.id)),
-                (main("Pokračovat"), PlanOrder::Go(plan.id)),
+                (
+                    Button::new(Text("Ukončit", "End").now()),
+                    PlanOrder::End(plan.id),
+                ),
+                (
+                    main(Text("Pokračovat", "Continue").now()),
+                    PlanOrder::Go(plan.id),
+                ),
             ],
         };
         Frame::new()
@@ -716,7 +768,13 @@ impl App {
                 ui.set_width(ui.available_width());
                 // Dlouhé údaje nesmí vytlačit tlačítka z okna. Posuvník je vidět pořád, ať je
                 // znát, že jich je víc.
-                let height = (ui.ctx().content_rect().height() * 0.3).min(200.0);
+                // V nejužším okně přejde nápověda pod tlačítky na další řádek a ubere místo.
+                let hint_below = if ui.available_width() < 440.0 {
+                    30.0
+                } else {
+                    0.0
+                };
+                let height = (ui.ctx().content_rect().height() * 0.3).min(200.0) - hint_below;
                 ui.scope(|ui| {
                     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
                     ScrollArea::vertical()
@@ -731,13 +789,22 @@ impl App {
                         });
                 });
                 ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    let agree = Button::new(RichText::new("Souhlasím").color(BACK)).fill(TEXT);
+                ui.horizontal_wrapped(|ui| {
+                    let agree =
+                        Button::new(RichText::new(Text("Souhlasím", "I agree").now()).color(BACK))
+                            .fill(TEXT);
                     let mut buttons = vec![(agree, true, false)];
                     if question.can_last {
-                        buttons.push((Button::new("Souhlasím a už se neptej"), true, true));
+                        buttons.push((
+                            Button::new(
+                                Text("Souhlasím a už se neptej", "I agree, and don't ask again")
+                                    .now(),
+                            ),
+                            true,
+                            true,
+                        ));
                     }
-                    buttons.push((Button::new("Ne"), false, false));
+                    buttons.push((Button::new(Text("Ne", "No").now()), false, false));
                     for (button, yes, lasting) in buttons {
                         if ui.add(button).clicked() {
                             self.parts.send(Input::Answer {
@@ -747,7 +814,9 @@ impl App {
                             });
                         }
                     }
-                    ui.label(RichText::new("nebo odpovězte hlasem").small().color(DIM));
+                    let aloud = Text("nebo odpovězte hlasem", "or answer out loud").now();
+                    let aloud = RichText::new(aloud).small().color(DIM);
+                    ui.add(Label::new(aloud).extend());
                 });
             });
         ui.add_space(8.0);
@@ -784,9 +853,9 @@ impl App {
                     .max_height(170.0)
                     .show(ui, |ui| {
                         let hint = if self.past.open.is_some() {
-                            "Navázat na tento rozhovor…"
+                            Text("Navázat na tento rozhovor…", "Continue this conversation…").now()
                         } else {
-                            "Napište Luně…"
+                            Text("Napište Luně…", "Write to Luna…").now()
                         };
                         let field = TextEdit::multiline(&mut self.text)
                             .id(id)
@@ -810,7 +879,13 @@ impl App {
                         let empty = self.text.trim().is_empty();
                         let busy = matches!(state, State::Working | State::Speaking);
                         if busy && empty {
-                            if round_button(ui, icons::STOP, "Zastavit", TEXT, BACK) {
+                            if round_button(
+                                ui,
+                                icons::STOP,
+                                Text("Zastavit", "Stop").now(),
+                                TEXT,
+                                BACK,
+                            ) {
                                 self.parts.send(Input::Stop);
                             }
                         } else {
@@ -818,7 +893,13 @@ impl App {
                                 true => (FIELD, DIM),
                                 false => (ACCENT, BACK),
                             };
-                            send |= round_button(ui, icons::UP, "Odeslat", fill, ink);
+                            send |= round_button(
+                                ui,
+                                icons::UP,
+                                Text("Odeslat", "Send").now(),
+                                fill,
+                                ink,
+                            );
                         }
                     });
                 });
@@ -861,8 +942,14 @@ impl App {
         ui.painter().circle_filled(dot.center(), 4.0, color);
         let s = self.parts.store.get();
         let text = match state {
-            State::Idle if s.poslouchat_osloveni => "Řekněte „Luno“, nebo pište".to_string(),
-            State::Idle => format!("Držte {} a mluvte, nebo pište", key_name(&s.klavesa)),
+            State::Idle if s.poslouchat_osloveni => {
+                say!("Řekněte „Luno“, nebo pište", "Say “Luno”, or type")
+            }
+            State::Idle => say!(
+                "Držte {} a mluvte, nebo pište",
+                "Hold {} and talk, or type",
+                key_name(&s.klavesa)
+            ),
             // Větu, kterou říká, ukazuje už rozhovor.
             State::Working | State::Confirm if !self.parts.hud.text().is_empty() => {
                 format!("{} · {}", state.label(), self.parts.hud.text())
@@ -941,7 +1028,12 @@ fn bubble(ui: &mut Ui, entry: &Entry, id: egui::Id) {
     ui.horizontal(|ui| {
         ui.spacing_mut().interact_size.y = 18.0;
         ui.spacing_mut().button_padding = vec2(0.0, 0.0);
-        let copy = icon_button(ui, icons::COPY, 14.0, "Zkopírovat odpověď");
+        let copy = icon_button(
+            ui,
+            icons::COPY,
+            14.0,
+            Text("Zkopírovat odpověď", "Copy the answer").now(),
+        );
         if copy.clicked() {
             ui.ctx().copy_text(entry.text.clone());
         }
@@ -978,7 +1070,7 @@ fn question_of_user(ui: &mut Ui, entry: &Entry) {
             });
     });
     let from = if entry.kind == Kind::Phone {
-        " z telefonu"
+        Text(" z telefonu", " from the phone").now()
     } else {
         ""
     };
@@ -989,7 +1081,7 @@ fn question_of_user(ui: &mut Ui, entry: &Entry) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::fake_parts;
+    use super::super::tests::{fake_parts, misfits, speak};
     use super::*;
     use crate::feed::{Plan, Work};
 
@@ -1180,6 +1272,116 @@ mod tests {
         feed.set_plan(Some(a_plan(PlanPhase::Running, &steps)));
         for text in ["Zastavit", "Krok 9 ", "Mám to", "Souhlasím", "Napište Luně"] {
             assert!(window.sees(text), "{text}: {:?}", window.texts());
+        }
+    }
+
+    /// Otázka mluví řečí věty, tlačítka u ní řečí aplikace. Klik znamená totéž v obou.
+    #[test]
+    fn frame_and_content_keep_their_own_language() {
+        let (parts, mut inputs) = fake_parts("okno-dve-reci");
+        let feed = parts.feed.clone();
+        let ctx = egui::Context::default();
+        dress(&ctx);
+        let app = App::new(parts, Arc::default());
+        let size = vec2(720.0, 460.0);
+        let mut window = Window { ctx, app, size };
+        let cases = [
+            (
+                Lang::En,
+                "Mám smazat koš?",
+                ["I agree", "I agree, and don't ask again", "No"],
+                "or answer out loud",
+                ["Start", "Discard"],
+                ["Stop", "in progress", "done"],
+                ["Continue", "End", "failed: je otevřený"],
+            ),
+            (
+                Lang::Cs,
+                "Should I delete koš?",
+                ["Souhlasím", "Souhlasím a už se neptej", "Ne"],
+                "nebo odpovězte hlasem",
+                ["Začít", "Zahodit"],
+                ["Zastavit", "probíhá", "hotovo"],
+                ["Pokračovat", "Ukončit", "nepovedlo se: je otevřený"],
+            ),
+        ];
+        for (lang, text, buttons, aloud, offered, running, paused) in cases {
+            speak(&window.app, lang);
+            for (button, wanted) in
+                buttons
+                    .iter()
+                    .zip([(true, false), (true, true), (false, false)])
+            {
+                feed.ask(text, None, true, false);
+                let id = feed.question().unwrap().id;
+                assert!(
+                    window.sees(text) && window.sees(aloud),
+                    "{:?}",
+                    window.texts()
+                );
+                window.click(button);
+                let Ok(Input::Answer {
+                    question,
+                    yes,
+                    lasting,
+                }) = inputs.try_recv()
+                else {
+                    panic!("„{button}“ neodpovědělo");
+                };
+                assert_eq!((question, (yes, lasting)), (id, wanted), "{button}");
+            }
+            // V nejužším okně se vejde otázka i prázdná obrazovka.
+            feed.ask(text, None, true, false);
+            assert_eq!(misfits(&mut window.app, &window.ctx, size, &[]), [""; 0]);
+            feed.settled();
+            assert_eq!(misfits(&mut window.app, &window.ctx, size, &[]), [""; 0]);
+
+            let steps = [
+                ("Najít fakturu", Step::Done),
+                ("Otevřít složku", Step::Failed("je otevřený".into())),
+                ("Uklidit složku", Step::Running),
+            ];
+            for (phase, texts) in [
+                (PlanPhase::Offered, &offered[..]),
+                (PlanPhase::Running, &running),
+                (PlanPhase::Paused, &paused),
+            ] {
+                feed.set_plan(Some(a_plan(phase, &steps)));
+                for text in texts {
+                    assert!(window.sees(text), "{text}: {:?}", window.texts());
+                }
+                assert!(window.sees("Najít fakturu"));
+                assert_eq!(misfits(&mut window.app, &window.ctx, size, &[]), [""; 0]);
+            }
+            window.click(paused[0]);
+            assert!(matches!(
+                inputs.try_recv(),
+                Ok(Input::Plan(PlanOrder::Go(7)))
+            ));
+            feed.set_plan(None);
+        }
+    }
+
+    /// Po „začni znovu“ je obrazovka prázdná, ať to Luna řekla kteroukoli řečí.
+    #[test]
+    fn new_conversation_is_empty_in_both_languages() {
+        for (lang, said, hint) in [
+            (Lang::En, "Začínáme znovu.", "What can you do?"),
+            (Lang::En, "Starting over.", "What can you do?"),
+            (Lang::Cs, "Začínáme znovu.", "Co umíš?"),
+            (Lang::Cs, "Starting over.", "Co umíš?"),
+        ] {
+            let (parts, mut inputs) = fake_parts("okno-znovu");
+            parts.feed.answer(said, false, false);
+            let ctx = egui::Context::default();
+            dress(&ctx);
+            let app = App::new(parts, Arc::default());
+            speak(&app, lang);
+            let size = vec2(1120.0, 760.0);
+            let mut window = Window { ctx, app, size };
+            assert!(!window.sees(said), "{lang:?} {said}");
+            window.click(hint);
+            assert!(matches!(inputs.try_recv(), Ok(Input::Line(t)) if t == hint));
         }
     }
 }

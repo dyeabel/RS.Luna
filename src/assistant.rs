@@ -149,6 +149,8 @@ struct Exchange {
 }
 
 /// Odkud odpověď je, v ukazateli.
+/// Po „začni znovu“. Okno podle ní pozná prázdný rozhovor.
+pub const ANEW: reply::Text = reply::Text("Začínáme znovu.", "Starting over.");
 const LOCALLY: reply::Text = reply::Text("místně", "locally");
 const CLAUDE_CODE: reply::Text = reply::Text("Claude Code", "Claude Code");
 
@@ -1250,7 +1252,7 @@ impl Assistant {
 
     async fn new_conversation(&mut self) {
         self.begin_again().await;
-        self.finish(&say!("Začínáme znovu.", "Starting over."));
+        self.finish(ANEW.now());
     }
 
     async fn begin_again(&mut self) {

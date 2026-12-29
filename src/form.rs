@@ -323,9 +323,18 @@ fn read(kind: &Kind, raw: &str, now: Now, past: bool) -> Result<Value> {
         Kind::Text => Value::Text(raw.into()),
         Kind::Number => Value::Number(number(raw).ok_or_else(|| anyhow!(BAD_NUMBER.now()))?),
         Kind::When => {
-            let (value, rest) = moment(raw, now, past)?;
-            ensure!(rest.is_empty(), BAD_TIME.now());
-            value
+            let whole = |raw: &str| {
+                let (value, rest) = moment(raw, now, past)?;
+                ensure!(rest.is_empty(), BAD_TIME.now());
+                Ok(value)
+            };
+            whole(raw).or_else(|why| {
+                // „Friday at ten“ i bez „on“
+                let words: Vec<&str> = raw.split_whitespace().collect();
+                let czech =
+                    crate::english::when(&words).or_else(|| crate::english::typed_time(raw));
+                czech.and_then(|raw| whole(&raw).ok()).ok_or(why)
+            })?
         }
         Kind::Choice(options) => {
             Value::Choice(choice(options, raw).ok_or_else(|| anyhow!(BAD_CHOICE.now()))?)

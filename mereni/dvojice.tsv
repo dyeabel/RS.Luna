@@ -29,6 +29,7 @@ poznamenej si koupit žárovky	take a note: buy light bulbs	model
 přidej do kalendáře schůzku s Petrem v úterý ve dvě	add a meeting with Petr to my calendar on Tuesday at two	Meeting with Petr=Schůzka s Petrem
 naplánuj schůzku s Janou zítra v půl třetí	schedule a meeting with Jana tomorrow at half past two	Meeting with Jana=Schůzka s Janou
 co mám příští týden v kalendáři	what's on my calendar next week	
+co mám dnes v plánu	what's my schedule today	
 co mám zítra v plánu	what's my schedule tomorrow	
 co mám zítra v plánu	what do I have tomorrow	
 mám v pátek volno?	am I free on Friday?	
@@ -470,6 +471,7 @@ ne Pavlovi, Karlovi	not Pavel, Karel	model
 první	the first one	model
 druhé	the second one	model
 všechny	all of them	model
+co umíš?	what can you do?	model
 Kolik váží hroch?	how much does a hippo weigh?	model
 kdy zemřel Karel Čapek?	when did Karel Čapek die?	model
 Pokračuj na počítači	continue on the computer	

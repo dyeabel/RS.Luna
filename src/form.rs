@@ -330,9 +330,11 @@ fn read(kind: &Kind, raw: &str, now: Now, past: bool) -> Result<Value> {
             };
             whole(raw).or_else(|why| {
                 // „Friday at ten“ i bez „on“
+                // „Monday's at ten“ je tady den, ne přívlastek.
+                let raw = raw.replace("'s ", " ").replace("’s ", " ");
                 let words: Vec<&str> = raw.split_whitespace().collect();
                 let czech =
-                    crate::english::when(&words).or_else(|| crate::english::typed_time(raw));
+                    crate::english::when(&words).or_else(|| crate::english::typed_time(&raw));
                 czech.and_then(|raw| whole(&raw).ok()).ok_or(why)
             })?
         }
@@ -904,6 +906,22 @@ mod tests {
         assert_eq!(f.hear("Done.", now()), Heard::Submit);
         assert_eq!(f.hear("cancel it", now()), Heard::Close);
         assert_eq!(f.hear("Luna, cancel", now()), Heard::Close);
+    }
+
+    /// „Monday's at ten“ je v poli s časem pondělí v deset.
+    #[test]
+    fn english_possessive_day_is_a_time() {
+        use crate::reply::{Lang, within};
+        within(Lang::En, || {
+            let read = |said: &str| super::read(&Kind::When, said, now(), false).ok();
+            for (said, plain) in [
+                ("Monday's at ten", "Monday at ten"),
+                ("tomorrow's at nine", "tomorrow at nine"),
+            ] {
+                assert!(read(plain).is_some(), "{plain}");
+                assert_eq!(read(said), read(plain), "{said}");
+            }
+        });
     }
 
     #[test]

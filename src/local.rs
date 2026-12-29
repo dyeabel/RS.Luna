@@ -1576,7 +1576,7 @@ fn kept_words(text: &str) -> Vec<(String, usize)> {
         .enumerate()
         .flat_map(|(i, raw)| normalize(raw).into_iter().map(move |w| (w, i)))
         .collect();
-    words.retain(|(w, _)| !["luno", "luna", "prosim", "please", "te", "mi"].contains(&w.as_str()));
+    words.retain(|(w, _)| !["luno", "luna", "prosim", "te", "mi"].contains(&w.as_str()));
     let lead = words
         .iter()
         .take_while(|(w, _)| {
@@ -1831,7 +1831,9 @@ fn cancel_reminder(text: &str) -> Option<Local> {
 /// „Zruš ji“, „zruš tu druhou“ nebo „smaž tu zítřejší“ hned po tom, co připomínky zazněly
 fn cancel_mentioned(text: &str, tools: &Tools) -> Option<Local> {
     let ids = tools.mentioned_reminders();
-    let words = kept_words(text);
+    let mut words = kept_words(text);
+    // Jen tady: jinde se „please“ píše do okna i do názvů.
+    words.retain(|(w, _)| w != "please");
     let ((verb, _), rest) = words.split_first()?;
     if ids.is_empty()
         || !["zrus", "zruste", "smaz", "smazte", "cancel", "delete"].contains(&verb.as_str())
@@ -4739,6 +4741,20 @@ pub(crate) mod tests {
         assert_eq!(
             find("zruš všechny připomínky", &tools),
             Some(Local::Do(Action::CancelReminders))
+        );
+    }
+
+    #[test]
+    fn dictated_text_keeps_its_please() {
+        let (tools, _) = fake_tools("nadiktovane-please");
+        let czech = crate::mixed::to_czech("type here please find attached the invoice").unwrap();
+        assert_eq!(
+            find(&czech, &tools),
+            Some(Local::Do(Action::Write {
+                field: None,
+                text: "please find attached the invoice".into(),
+                submit: false,
+            }))
         );
     }
 

@@ -1031,7 +1031,9 @@ impl Said<'_> {
             done.push((name, value));
             Some(done)
         };
-        let i = self.skip(i);
+        // Za „type here“ je „please“ už diktovaný text („please find attached“), ne zdvořilost.
+        let dictated = token == "{x}" && i > 0 && self.at(i - 1) == "here";
+        let i = if dictated { i } else { self.skip(i) };
         if let Some(optional) = token.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
             let taken = optional.split('|').any(|w| w == self.at(i));
             return taken.then(|| next(i + 1)).flatten().or_else(|| next(i));

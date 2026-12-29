@@ -673,6 +673,10 @@ fn mentions(words: &[String], text: &str) -> bool {
 
 /// Je věta úpravou posledního diagramu? `just_shown`: řeč o něm byla naposledy.
 pub fn may_change(text: &str, last: &Diagram, just_shown: bool) -> bool {
+    crate::mixed::either(text, |said| changes(said, last, just_shown).then_some(())).is_some()
+}
+
+fn changes(text: &str, last: &Diagram, just_shown: bool) -> bool {
     // Celá slova po `normalize`, „vyměň“ je „vimen“. „Propojení“ ani „změny“ úpravou nejsou.
     const CHANGE: [&str; 30] = [
         "pridej",
@@ -1250,5 +1254,14 @@ mod tests {
             &network,
             false
         ));
+        // Brain čte větu, jak zazněla.
+        for text in [
+            "add a printer to that diagram",
+            "add a printer to the diagram",
+        ] {
+            assert!(may_change(text, &network, false), "{text}");
+        }
+        assert!(may_change("add a printer to it", &network, true));
+        assert!(!may_change("add a task buy milk", &network, true));
     }
 }

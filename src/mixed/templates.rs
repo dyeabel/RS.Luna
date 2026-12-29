@@ -778,6 +778,7 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("make it|this|that (a) pie chart", "udělej z toho koláč"),
     ("turn it|this|that to portrait", "otoč to na výšku"),
     ("turn it|this|that to landscape", "otoč to na šířku"),
+    ("add {x} to that|the diagram", "přidej do toho diagramu {x}"),
     ("add {x} to it", "přidej tam {x}"),
     ("rename (the) router to {y}", "přejmenuj router na {y}"),
     ("connect (the) {x} to (the) {y}", "spoj {x} s {y}"),

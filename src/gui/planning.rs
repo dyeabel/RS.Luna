@@ -110,8 +110,10 @@ fn czech_time(words: &[&str], word: bool) -> Option<String> {
         "yearly" => Some("ročně"),    // jen česky: čtou to úkoly
         _ => None,
     };
-    let repeat = repeat.filter(|_| word).map(String::from);
-    repeat.or_else(|| crate::english::typed_phrase(&text))
+    match repeat {
+        Some(czech) => word.then(|| czech.into()),
+        None => crate::english::typed_phrase(&text),
+    }
 }
 
 /// Anglický čas z konce názvu, a s `head` i z jeho začátku, česky, pokud ho `read` přečte.
@@ -1399,6 +1401,36 @@ mod tests {
         speak(&app, lang);
         app.tab = Tab::Plan;
         (ctx, app)
+    }
+
+    /// Pole nahoře: opakování v angličtině se přečte, nebo se založení odmítne.
+    #[test]
+    fn english_repeats_in_the_window_fields() {
+        let now = Now::local();
+        reply::within(Lang::En, || {
+            for (typed, czech) in [
+                ("call Petr weekly", "call Petr týdně"),
+                ("call Petr daily", "call Petr denně"),
+                ("call Petr each Monday", "call Petr každé pondělí"),
+                ("call Petr on Mondays", "call Petr každé pondělí"),
+                ("daily standup", "daily standup"),
+                ("send the weekly report", "send the weekly report"),
+            ] {
+                assert_eq!(title_in_czech(typed, now), czech, "{typed}");
+                assert!(!crate::english::has_unread_repeat(typed), "{typed}");
+            }
+            assert_eq!(
+                english_time("meeting with Petr daily at nine").as_deref(),
+                Some("meeting with Petr každý den v 9:00")
+            );
+            for typed in [
+                "clean every weekend",
+                "clean on weekends",
+                "drink twice daily",
+            ] {
+                assert!(crate::english::has_unread_repeat(typed), "{typed}");
+            }
+        });
     }
 
     #[test]

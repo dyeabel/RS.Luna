@@ -1666,7 +1666,7 @@ fn chore(said: &Said, from: usize, time: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{clock::Now, local, tools::Action, tools::tests::probe};
+    use crate::{clock::Now, local, tools::Action, tools::tests::probe, when::Repeat};
     use std::sync::Arc;
 
     #[test]
@@ -1948,6 +1948,86 @@ mod tests {
         ] {
             assert!(english::is_risky(text), "{text}");
         }
+    }
+
+    /// Jméno i opakování, které by povel uložil.
+    fn saved(found: &local::Local) -> Vec<(String, bool)> {
+        use local::Local;
+        let one = |action: &Action| {
+            let read = |said: &str| crate::tasks::read(said, Now::local());
+            match action {
+                Action::Remind { text, repeat, .. } => {
+                    Some((text.clone(), *repeat != Repeat::Jednou))
+                }
+                Action::AddTask(said) => Some((read(said).text, read(said).every.is_some())),
+                Action::Habit(crate::habits::Ask::New(said)) => {
+                    Some((crate::habits::often(said).0, true))
+                }
+                Action::Project(crate::projects::Ask::New(said)) => Some((read(said).text, false)),
+                Action::Calendar(crate::agenda::Ask::Add(event)) => {
+                    Some((event.nazev.clone(), event.opakovat.is_some()))
+                }
+                _ => None,
+            }
+        };
+        match found {
+            Local::Do(action) => one(action).into_iter().collect(),
+            Local::All(actions) => actions.iter().filter_map(one).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// „Daily“, „each Monday“ ani „on Mondays“ se nesmí uložit jen jednou. Co program
+    /// neumí, si vezme model.
+    #[test]
+    fn english_repeats_are_not_saved_once() {
+        let tools = probe("opakovani-anglicky");
+        for (said, name) in [
+            ("remind me daily at nine to take my pills", "take my pills"),
+            ("remind me each Monday at nine to call Petr", "call Petr"),
+            ("remind me on Mondays at nine to call Petr", "call Petr"),
+            (
+                "remind me on Mondays and Fridays at nine to call Petr",
+                "call Petr",
+            ),
+            ("remind me weekly at nine to call Petr", "call Petr"),
+            (
+                "schedule a meeting with Petr daily at nine",
+                "Meeting with Petr",
+            ),
+            ("add a task call Petr weekly", "call Petr"),
+            ("add a task call Petr each week", "call Petr"),
+            ("add a task call Petr monthly", "call Petr"),
+        ] {
+            let found = local::find(said, &tools).map(|f| saved(&f));
+            assert_eq!(found, Some(vec![(name.to_string(), true)]), "{said}");
+        }
+        for said in [
+            "remind me every weekend at ten to clean",
+            "remind me at ten every weekend to clean",
+            "remind me twice daily to drink water",
+            "remind me at nine on weekends to water the plants",
+            "add a task call Petr every weekend",
+            "add a task call Petr twice daily",
+        ] {
+            assert_eq!(local::find(said, &tools), None, "{said}");
+        }
+        let said = "remind me to take pills daily at nine";
+        if let Some(found) = local::find(said, &tools) {
+            assert!(
+                saved(&found).iter().all(|(_, repeats)| *repeats),
+                "{found:?}"
+            );
+        }
+        // Přívlastek k názvu patří a opakování to není.
+        assert_eq!(
+            local::find("add a task send the weekly report", &tools),
+            Some(local::Local::Do(Action::AddTask(
+                "send the weekly report".into()
+            )))
+        );
+        assert!(!english::has_unread_repeat("daily standup"));
+        assert!(!english::has_unread_repeat("move the daily to ten"));
     }
 
     #[test]

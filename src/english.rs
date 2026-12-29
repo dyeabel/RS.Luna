@@ -689,6 +689,60 @@ fn hour_of(said: &str) -> Option<(u32, u32)> {
     Some((hour.parse().ok()?, rest.get(..2)?.parse().ok()?))
 }
 
+/// Opakování jedním slovem a česky; prázdné čtení času neumí.
+const ADVERBS: [(&str, &str); 8] = [
+    ("daily", "každý den"),
+    ("weekly", "každý týden"),
+    ("monthly", "každý měsíc"),
+    ("yearly", "každý rok"),
+    ("annually", "každý rok"),
+    ("hourly", ""),
+    ("nightly", ""),
+    ("fortnightly", ""),
+];
+
+/// „Mondays“: den v množném čísle je opakování.
+fn is_plural_day(word: &str) -> bool {
+    word.strip_suffix('s')
+        .is_some_and(|w| DAYS.iter().any(|(d, ..)| *d == w))
+}
+
+/// Opakování zůstalo ve slovech: „every other Monday“, „on weekends“, „call Petr weekly“.
+fn says_repeat(plain: Vec<String>) -> bool {
+    let read = Reader { plain };
+    let period = |i: usize| {
+        let word = read.at(i).trim_end_matches('s');
+        DAYS.iter().any(|(day, ..)| *day == word)
+            || [
+                "day",
+                "week",
+                "month",
+                "year",
+                "hour",
+                "minute",
+                "weekend",
+                "weekday",
+                "morning",
+                "afternoon",
+                "evening",
+                "night",
+            ]
+            .contains(&word)
+    };
+    (0..read.plain.len()).any(|i| {
+        let word = read.at(i);
+        let nth = match read.at(i + 1) {
+            "other" | "last" => Some((0, 1)),
+            _ => read.number(i + 1).or_else(|| read.ordinal(i + 1)),
+        };
+        ["every", "each"].contains(&word)
+            && (period(i + 1) || nth.is_some_and(|(_, len)| period(i + 1 + len)))
+            || is_plural_day(word)
+            || word == "weekends"
+            || ADVERBS.iter().any(|(a, _)| *a == word) && read.is_adverb(i)
+    })
+}
+
 struct Reader {
     /// Slova malými písmeny a bez interpunkce.
     plain: Vec<String>,
@@ -701,6 +755,62 @@ impl Reader {
 
     fn number(&self, i: usize) -> Option<(u32, usize)> {
         number(self.plain.get(i..)?)
+    }
+
+    /// „Call Petr weekly“ a „a daily meeting“ se opakují, „the weekly report“ je jméno.
+    fn is_adverb(&self, i: usize) -> bool {
+        const AFTER: &[&str] = &[
+            "at", "on", "to", "about", "in", "from", "until", "till", "by", "for", "please", "and",
+            "starting", "before", "after", "today", "tonight", "tomorrow", "every",
+        ];
+        const ARTICLES: &[&str] = &[
+            "the", "a", "an", "my", "our", "your", "his", "her", "their", "this", "that",
+        ];
+        const ITEMS: &[&str] = &[
+            "meeting",
+            "appointment",
+            "event",
+            "reminder",
+            "alarm",
+            "task",
+            "call",
+        ];
+        let prev = i.checked_sub(1).map_or("", |i| self.at(i));
+        let next = self.at(i + 1);
+        match ARTICLES.contains(&prev) {
+            true => ["a", "an"].contains(&prev) && ITEMS.contains(&next),
+            false => {
+                prev == "me"
+                    || next.is_empty()
+                    || AFTER.contains(&next)
+                    || self.number(i + 1).is_some()
+            }
+        }
+    }
+
+    /// „Monday, Wednesday and Friday“ od slova `from`: české opakování a kde výčet končí.
+    fn days_listed(&self, raw: &[&str], from: usize) -> Option<(String, usize)> {
+        let day = |i: usize| {
+            DAYS.iter()
+                .find(|(d, ..)| *d == self.at(i).trim_end_matches('s'))
+        };
+        let (mut said, mut end) = (vec![day(from)?.2.to_string()], from + 1);
+        loop {
+            let joint = usize::from(self.at(end) == "and");
+            let listed = joint == 1 || raw[end - 1].ends_with(',');
+            let Some(next) = listed.then(|| day(end + joint)).flatten() else {
+                break;
+            };
+            let bare = next.1.split_once(' ').map_or(next.1, |(_, day)| day);
+            said.push(bare.into());
+            end += joint + 1;
+        }
+        let last = said.pop().unwrap_or_default();
+        let days = match said.is_empty() {
+            true => last,
+            false => format!("{} a {last}", said.join(", ")),
+        };
+        Some((days, end))
     }
 
     /// „24th“, „the 24th of“, „twenty fourth“
@@ -1100,6 +1210,9 @@ fn read_time(text: &str, at: bool, by: bool, phrase: bool, owned: bool) -> Optio
                 part(word).map(|p| (p.into(), 1, true))
             }
             "this" if part(next).is_some() => Some(("dnes".into(), 1, true)),
+            "on" if is_plural_day(next) => read
+                .days_listed(&raw, i + 1)
+                .map(|(days, end)| (days, end - i, true)),
             "on" if day(i + 1).is_some() => day(i + 1).map(|d| (d.1.into(), 2, true)),
             "next" if at && phrase && next == "week" => Some(("příští týden".into(), 2, true)),
             "next" if day(i + 1).is_some() => day(i + 1).map(|d| {
@@ -1109,7 +1222,7 @@ fn read_time(text: &str, at: bool, by: bool, phrase: bool, owned: bool) -> Optio
                     true,
                 )
             }),
-            "every" => match next {
+            "every" | "each" => match next {
                 "day" => Some(("každý den".into(), 2, true)),
                 "weekday" => Some(("každý všední den".into(), 2, true)),
                 "week" => Some(("každý týden".into(), 2, true)),
@@ -1121,27 +1234,25 @@ fn read_time(text: &str, at: bool, by: bool, phrase: bool, owned: bool) -> Optio
                 "morning" | "afternoon" | "evening" | "night" => {
                     part(next).map(|p| (format!("každý den {p}"), 2, true))
                 }
-                _ => day(i + 1).map(|d| {
-                    let (mut said, mut end) = (vec![d.2.to_string()], i + 2);
-                    // „Every Monday and Wednesday“, „every Monday, Wednesday and Friday“
-                    loop {
-                        let joint = usize::from(read.at(end) == "and");
-                        let listed = joint == 1 || raw[end - 1].ends_with(',');
-                        let Some(next) = listed.then(|| day(end + joint)).flatten() else {
-                            break;
-                        };
-                        let bare = next.1.split_once(' ').map_or(next.1, |(_, day)| day);
-                        said.push(bare.into());
-                        end += joint + 1;
-                    }
-                    let last = said.pop().unwrap_or_default();
-                    let days = match said.is_empty() {
-                        true => last,
-                        false => format!("{} a {last}", said.join(", ")),
-                    };
-                    (days, end - i, true)
-                }),
+                // „Every Monday and Wednesday“, „every Monday, Wednesday and Friday“
+                _ => read
+                    .days_listed(&raw, i + 1)
+                    .map(|(days, end)| (days, end - i, true)),
             },
+            // „Twice daily“ se česky neřekne jedním opakováním, to si vezme model.
+            _ if at
+                && phrase
+                && !["once", "twice", "times"].contains(&read.at(i.wrapping_sub(1)))
+                && ADVERBS
+                    .iter()
+                    .any(|(a, czech)| *a == word && !czech.is_empty())
+                && read.is_adverb(i) =>
+            {
+                ADVERBS
+                    .iter()
+                    .find(|(a, _)| *a == word)
+                    .map(|(_, czech)| ((*czech).into(), 1, true))
+            }
             // „on December 24th“, „on the 24th of December“
             "on" => {
                 let the = usize::from(next == "the");
@@ -1245,7 +1356,7 @@ pub fn short_answer(text: &str) -> Option<String> {
 }
 
 /// Zůstalo po převodu času opakování, které nikdo nepřečetl: „every other Monday“, „every two
-/// weeks“? „Every other day“ převod čte.
+/// weeks“, „every weekend“? „Every other day“ i „daily“ převod čte.
 pub(crate) fn has_unread_repeat(text: &str) -> bool {
     let timed = time(text);
     let raw: Vec<&str> = timed
@@ -1253,33 +1364,12 @@ pub(crate) fn has_unread_repeat(text: &str) -> bool {
         .map_or(text, |t| &t.text)
         .split_whitespace()
         .collect();
-    let read = Reader { plain: plain(&raw) };
-    let period = |i: usize| {
-        let word = read.at(i).trim_end_matches('s');
-        DAYS.iter().any(|(day, ..)| *day == word)
-            || [
-                "day",
-                "week",
-                "month",
-                "year",
-                "hour",
-                "minute",
-                "weekend",
-                "weekday",
-                "morning",
-                "afternoon",
-                "evening",
-                "night",
-            ]
-            .contains(&word)
-    };
-    (0..raw.len()).any(|i| {
-        let nth = match read.at(i + 1) {
-            "other" | "last" => Some((0, 1)),
-            _ => read.number(i + 1).or_else(|| read.ordinal(i + 1)),
-        };
-        read.at(i) == "every" && nth.is_some_and(|(_, len)| period(i + 1 + len))
-    })
+    says_repeat(plain(&raw))
+}
+
+/// Uložené jméno, ve kterém opakování zůstalo slovy: „take pills daily“.
+pub(crate) fn keeps_repeat(name: &str) -> bool {
+    says_repeat(plain(&name.split_whitespace().collect::<Vec<_>>()))
 }
 
 /// Zbyly ve slovech hodiny: „from nine to eleven“, „between 9 and 11“, „9-11“, „until midnight“?

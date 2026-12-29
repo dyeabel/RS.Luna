@@ -1633,6 +1633,11 @@ async fn attachment(
         .into_response()
 }
 
+/// Konec nepřetržitého rozhovoru. Telefon posílá přepis, jak zazněl, i anglický.
+fn ends_talk(text: &str) -> bool {
+    crate::mixed::either(text, |said| crate::wake::is_goodbye(said).then_some(())).is_some()
+}
+
 /// Přepíše nahrávku a rovnou ji vyřídí jako větu.
 async fn recording(Paired(line): Paired, Shared(server): Shared<Server>, wav: Bytes) -> Response {
     match transcribe(&line, &server, wav).await {
@@ -1640,7 +1645,7 @@ async fn recording(Paired(line): Paired, Shared(server): Shared<Server>, wav: By
             if let Some(text) = &text {
                 server.send(line, Order::Text(text.clone()));
             }
-            let end = text.as_deref().is_some_and(crate::wake::is_goodbye);
+            let end = text.as_deref().is_some_and(ends_talk);
             Json(json!({ "text": text, "konec": end })).into_response()
         }
         Err(refusal) => refusal,
@@ -1762,6 +1767,16 @@ async fn record(voice: &Narrator, text: &str, lang: Option<Lang>, parts: usize) 
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn talk_is_ended_in_english_too() {
+        for said in ["that's all", "that's enough", "enough", "to je vše"] {
+            assert!(ends_talk(said), "{said}");
+        }
+        for said in ["that's all I need to buy", "don't stop", "what time is it"] {
+            assert!(!ends_talk(said), "{said}");
+        }
+    }
 
     /// Telefon a zprávy, které mu Luna pošle.
     pub fn fake_phone(name: &str) -> (Line, broadcast::Receiver<Option<Value>>) {

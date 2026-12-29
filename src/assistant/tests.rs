@@ -7025,6 +7025,33 @@ fn request_tools(s: &Setup, at: usize) -> String {
     s.api.requests()[at].json()["tools"].to_string()
 }
 
+/// Claude dostane u anglické prosby o souborech nástroje i poznámku o plánu jako u české.
+#[tokio::test]
+async fn english_file_wishes_reach_claude_like_czech_ones() {
+    const NOTE: &str = "Uživatel chce plán, použij plan_task.";
+    for (name, said, plans) in [
+        (
+            "soubory-anglicky",
+            "find the invoice from the power company in my files",
+            false,
+        ),
+        (
+            "plan-anglicky",
+            "find the last invoice from the power company and rename it by its date",
+            true,
+        ),
+    ] {
+        let s = start(name);
+        s.api.push_message_stream(BetaMessage::mock("Sure."));
+        s.say(said);
+        s.wait_for_text("Sure.").await;
+        assert!(request_tools(&s, 0).contains("find_file"), "{said}");
+        let sent = s.api.requests()[0].json()["messages"].to_string();
+        assert_eq!(sent.contains(NOTE), plans, "{said}: {sent}");
+        s.end().await;
+    }
+}
+
 #[tokio::test]
 async fn diagram_is_drawn_changed_and_copied() {
     let s = start("diagram");

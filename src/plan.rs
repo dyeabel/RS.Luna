@@ -240,6 +240,11 @@ impl Plan {
 
 /// Chce uživatel práci po krocích, kterou naplánuje Claude?
 pub fn is_wanted(text: &str) -> bool {
+    // Anglickou prosbu pravidlo přečte až v českém znění, i s „and rename it“.
+    asks_for_steps(text) || crate::mixed::to_czech(text).is_some_and(|czech| asks_for_steps(&czech))
+}
+
+fn asks_for_steps(text: &str) -> bool {
     const SEPARATORS: &[&str] = &["a", "i", "pak", "potom", "nasledne"];
     const SEARCH: &[&str] = &["najdi", "vihledej", "hledej"];
     const NEXT: &[&str] = &[
@@ -288,8 +293,26 @@ pub fn is_wanted(text: &str) -> bool {
 
 fn is_file_word(word: &str) -> bool {
     const STEMS: &[&str] = &[
-        "soubor", "dokument", "faktur", "smlouv", "uctenk", "priloh", "slozk", "pdf", "stazen",
-        "koncept", "mail",
+        "soubor",
+        "dokument",
+        "faktur",
+        "smlouv",
+        "uctenk",
+        "priloh",
+        "slozk",
+        "pdf",
+        "stazen",
+        "koncept",
+        "mail", // a totéž anglicky, „download“ po úpravě s „v“
+        "file",
+        "document",
+        "invoice",
+        "contract",
+        "receipt",
+        "attachment",
+        "folder",
+        "dovnload",
+        "draft",
     ];
     STEMS.iter().any(|stem| word.starts_with(stem))
 }

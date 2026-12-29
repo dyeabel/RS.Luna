@@ -2131,7 +2131,6 @@ pub(crate) mod tests {
         assert!(missing.is_empty(), "{}", missing.join("\n"));
     }
 
-    /// Sada `mereni/dvojice.tsv`: anglická věta udělá totéž co česká.
     #[test]
     fn the_local_model_is_asked_for_in_english() {
         for said in [
@@ -2145,6 +2144,7 @@ pub(crate) mod tests {
         assert!(!super::wants_local("why does the local variable change"));
     }
 
+    /// Sada `mereni/dvojice.tsv`: anglická věta udělá totéž co česká.
     #[tokio::test]
     async fn pairs_do_the_same() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/mereni/dvojice.tsv");

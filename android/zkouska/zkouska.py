@@ -1074,6 +1074,8 @@ def otevirani():
         snimek(f"13-{zprava['co']}")
         spust()
         najdi("Připojeno")
+    # Časovač by za deset minut překryl nabídku některé z dalších částí. Hodiny v telefonu být nemusí.
+    subprocess.run(["adb", "shell", "pm", "clear", "com.google.android.deskclock"], capture_output=True, timeout=60)
 
 
 def planovani():
@@ -1831,7 +1833,7 @@ def projdi_anglicky():
     print("OK anglicky historie")
 
 
-CASTI = {"venku": mimo_domov, "cekani": cekani, "domu": domu, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vypadek": vypadek, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "pozadi": pozadi, "prilohy": prilohy, "kresleni": kresleni, "otevirani": otevirani, "format": format, "plan": planovani, "historie": drivejsi, "kalendar": kalendar, "restart": restart, "odebrani": odebrani, "anglicky": anglicky}
+CASTI = {"venku": mimo_domov, "cekani": cekani, "domu": domu, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vypadek": vypadek, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "pozadi": pozadi, "prilohy": prilohy, "kresleni": kresleni, "otevirani": otevirani, "format": format, "plan": planovani, "historie": drivejsi, "kalendar": kalendar, "anglicky": anglicky, "restart": restart, "odebrani": odebrani}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

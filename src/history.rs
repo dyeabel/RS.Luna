@@ -621,7 +621,11 @@ mod tests {
         let all = feed.entries();
         let shown = |lang, at: usize| crate::reply::within(lang, || all[at].shown().to_string());
         let (cs, en) = (crate::reply::Lang::Cs, crate::reply::Lang::En);
-        assert!(shown(cs, 0).starts_with("neděle 20. prosince"), "{}", shown(cs, 0));
+        assert!(
+            shown(cs, 0).starts_with("neděle 20. prosince"),
+            "{}",
+            shown(cs, 0)
+        );
         assert!(shown(en, 0).starts_with("Sunday"), "{}", shown(en, 0));
         assert_eq!(shown(en, texts.len() - 2), "Restarted");
         assert_eq!(texts.last().unwrap(), "Claude je připojený.");

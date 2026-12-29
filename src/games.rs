@@ -99,8 +99,8 @@ impl Games {
                 // Sama od sebe mluví jazykem aplikace.
                 let lang = games.0.store.get().jazyk;
                 for problem in games.reload() {
-                    let [cs, en] = [Lang::Cs, Lang::En]
-                        .map(|lang| within(lang, || problem.now().to_string()));
+                    let [cs, en] =
+                        [Lang::Cs, Lang::En].map(|lang| within(lang, || problem.now().to_string()));
                     // jiné údaje: táž chyba v každé řeči
                     crate::problem!("{cs}"; "{en}");
                     hud.set(State::Error, &within(lang, || problem.now().to_string()));
@@ -469,7 +469,10 @@ pub mod tests {
         fs::write(games.0.dir.join("zdvojeny.toml"), PROFILE).unwrap();
         let problems = games.reload();
         let english = reply::within(Lang::En, || problems[0].to_string());
-        assert_eq!(english, "zdvojeny.toml: the program hra.exe already has another profile");
+        assert_eq!(
+            english,
+            "zdvojeny.toml: the program hra.exe already has another profile"
+        );
         assert_eq!(
             problems[0].to_string(),
             "zdvojeny.toml: program hra.exe už má jiný profil"

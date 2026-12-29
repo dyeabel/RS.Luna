@@ -1664,7 +1664,8 @@ fn printer(store: Store, rate: u32) -> impl FnMut(&[f32]) -> anyhow::Result<Opti
         };
         let print = print();
         if let Err(e) = &print {
-            let [error, english] = [Lang::Cs, Lang::En].map(|lang| within(lang, || format!("{e:#}")));
+            let [error, english] =
+                [Lang::Cs, Lang::En].map(|lang| within(lang, || format!("{e:#}")));
             if error != last_error {
                 // jiné údaje: táž chyba v každé řeči
                 crate::problem!("poznávání hlasu: {error}"; "voice recognition: {english}");

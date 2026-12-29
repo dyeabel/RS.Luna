@@ -108,9 +108,7 @@ pub async fn run(parts: Parts) -> [Vec<Finding>; 2] {
     let posted = async {
         let login = tools.proton.login()?;
         Some(match timeout(LONGEST, mail::unread(&login, 1)).await {
-            Ok(done) => done
-                .map(drop)
-                .map_err(|e| Later::new(|| format!("{e:#}"))),
+            Ok(done) => done.map(drop).map_err(|e| Later::new(|| format!("{e:#}"))),
             Err(_) => Err(Later::new(|| {
                 crate::reply::Text("Bridge neodpovídá", "Bridge is not responding")
                     .now()
@@ -132,71 +130,72 @@ pub async fn run(parts: Parts) -> [Vec<Finding>; 2] {
     };
     let (written, posted, coded, ()) = tokio::join!(written, posted, coded, load(&router));
     let judged = || {
-    let mut all = vec![microphone(&s, &ear.microphone(), ear.silent_for())];
-    all.extend(written.as_ref().map(|done| {
-        match done {
-            Ok(()) => good(
-                crate::reply::Text("Přepis řeči", "Speech transcription").now(),
-                crate::reply::Text("Hex běží a má model", "Hex is running and has a model").now(),
+        let mut all = vec![microphone(&s, &ear.microphone(), ear.silent_for())];
+        all.extend(written.as_ref().map(|done| {
+            match done {
+                Ok(()) => good(
+                    crate::reply::Text("Přepis řeči", "Speech transcription").now(),
+                    crate::reply::Text("Hex běží a má model", "Hex is running and has a model")
+                        .now(),
+                ),
+                Err(e) => bad(
+                    crate::reply::Text("Přepis řeči", "Speech transcription").now(),
+                    e.now(),
+                    crate::reply::Text(
+                        "Spusťte Hex, bez něj vám nerozumím.",
+                        "Start Hex, I do not understand you without it.",
+                    )
+                    .now(),
+                ),
+            }
+        }));
+        all.push(match &voice {
+            _ if !s.hlas => off(
+                crate::reply::Text("Můj hlas", "My voice").now(),
+                crate::reply::Text("vypnutý v nastavení", "turned off in settings").now(),
             ),
-            Err(e) => bad(
-                crate::reply::Text("Přepis řeči", "Speech transcription").now(),
+            None => good(
+                crate::reply::Text("Můj hlas", "My voice").now(),
+                crate::reply::Text("mluví", "speaking").now(),
+            ),
+            Some(e) if e.now() == QUIET.now() => off(
+                crate::reply::Text("Můj hlas", "My voice").now(),
+                QUIET.now(),
+            ),
+            Some(e) => bad(
+                crate::reply::Text("Můj hlas", "My voice").now(),
                 e.now(),
                 crate::reply::Text(
-                    "Spusťte Hex, bez něj vám nerozumím.",
-                    "Start Hex, I do not understand you without it.",
+                    "Zkuste v nastavení vybrat hlas znovu nebo mě restartujte.",
+                    "Try choosing the voice again in settings, or restart me.",
                 )
                 .now(),
             ),
-        }
-    }));
-    all.push(match &voice {
-        _ if !s.hlas => off(
-            crate::reply::Text("Můj hlas", "My voice").now(),
-            crate::reply::Text("vypnutý v nastavení", "turned off in settings").now(),
-        ),
-        None => good(
-            crate::reply::Text("Můj hlas", "My voice").now(),
-            crate::reply::Text("mluví", "speaking").now(),
-        ),
-        Some(e) if e.now() == QUIET.now() => off(
-            crate::reply::Text("Můj hlas", "My voice").now(),
-            QUIET.now(),
-        ),
-        Some(e) => bad(
-            crate::reply::Text("Můj hlas", "My voice").now(),
-            e.now(),
-            crate::reply::Text(
-                "Zkuste v nastavení vybrat hlas znovu nebo mě restartujte.",
-                "Try choosing the voice again in settings, or restart me.",
-            )
-            .now(),
-        ),
-    });
-    all.push(model(&s, &router));
-    all.push(files(&s));
-    all.push(match &claude {
-        Some(Ok(())) => good("Claude", crate::reply::Text("připojený", "connected").now()),
-        Some(Err(e)) => bad(
-            "Claude",
-            e.now(),
-            crate::reply::Text(
-                "Místní povely fungují dál. Zkontrolujte internet a přihlášení.",
-                "Local commands still work. Check the internet and the sign-in.",
-            )
-            .now(),
-        ),
-        None => bad(
-            "Claude",
-            crate::reply::Text("nejsem k němu přihlášená", "I am not signed in to it").now(),
-            crate::reply::Text(
-                "Místní povely fungují i bez něj, přihlášení popisuje návod k instalaci.",
-                "Local commands work without it, the installation guide describes signing in.",
-            )
-            .now(),
-        ),
-    });
-    all.extend(coded.as_ref().map(|done| match done {
+        });
+        all.push(model(&s, &router));
+        all.push(files(&s));
+        all.push(match &claude {
+            Some(Ok(())) => good("Claude", crate::reply::Text("připojený", "connected").now()),
+            Some(Err(e)) => bad(
+                "Claude",
+                e.now(),
+                crate::reply::Text(
+                    "Místní povely fungují dál. Zkontrolujte internet a přihlášení.",
+                    "Local commands still work. Check the internet and the sign-in.",
+                )
+                .now(),
+            ),
+            None => bad(
+                "Claude",
+                crate::reply::Text("nejsem k němu přihlášená", "I am not signed in to it").now(),
+                crate::reply::Text(
+                    "Místní povely fungují i bez něj, přihlášení popisuje návod k instalaci.",
+                    "Local commands work without it, the installation guide describes signing in.",
+                )
+                .now(),
+            ),
+        });
+        all.extend(coded.as_ref().map(|done| match done {
         Ok(()) => good("Claude Code", crate::reply::Text("přihlášený k předplatnému", "signed in to the subscription").now()),
         Err(e) => bad(
             "Claude Code",
@@ -204,55 +203,55 @@ pub async fn run(parts: Parts) -> [Vec<Finding>; 2] {
             crate::reply::Text("V terminálu spusťte claude auth login. Do té doby jde programování přes placené API.", "Run claude auth login in a terminal. Until then programming goes through the paid API.").now(),
         ),
     }));
-    all.push(phone(&s, &phones));
-    all.push(calendar(
-        tools.proton.has_calendar(),
-        &tools.proton.status().calendar,
-    ));
-    all.push(match &posted {
-        None => off(
-            crate::reply::Text("Pošta z Protonu", "Proton Mail").now(),
-            crate::reply::Text("nepřipojená", "not connected").now(),
-        ),
-        Some(Ok(())) => good(
-            crate::reply::Text("Pošta z Protonu", "Proton Mail").now(),
-            crate::reply::Text("připojená", "connected").now(),
-        ),
-        Some(Err(e)) => bad(
-            crate::reply::Text("Pošta z Protonu", "Proton Mail").now(),
-            e.now(),
-            crate::reply::Text(
-                "Spusťte Proton Mail Bridge, případně poštu v Přehledu připojte znovu.",
-                "Start Proton Mail Bridge, or connect the mail again in Overview.",
-            )
-            .now(),
-        ),
-    });
-    all.push(match tools.backup.status() {
-        _ if s.zaloh == 0 => off(
-            crate::reply::Text("Záloha", "Backup").now(),
-            crate::reply::Text("vypnutá v nastavení", "turned off in settings").now(),
-        ),
-        Ok(text) => good(crate::reply::Text("Záloha", "Backup").now(), text),
-        Err(e) => bad(
-            crate::reply::Text("Záloha", "Backup").now(),
-            e,
-            crate::reply::Text(
-                "Zkontrolujte v nastavení složku na zálohy a řekněte: zálohuj paměť.",
-                "Check the backup folder in settings and say: zálohuj paměť.",
-            )
-            .now(),
-        ),
-    });
-    #[cfg(windows)]
-    all.push(disks(
-        crate::pc::disks()
-            .iter()
-            .map(|d| (d.letter, d.free, d.total)),
-    ));
-    all
+        all.push(phone(&s, &phones));
+        all.push(calendar(
+            tools.proton.has_calendar(),
+            &tools.proton.status().calendar,
+        ));
+        all.push(match &posted {
+            None => off(
+                crate::reply::Text("Pošta z Protonu", "Proton Mail").now(),
+                crate::reply::Text("nepřipojená", "not connected").now(),
+            ),
+            Some(Ok(())) => good(
+                crate::reply::Text("Pošta z Protonu", "Proton Mail").now(),
+                crate::reply::Text("připojená", "connected").now(),
+            ),
+            Some(Err(e)) => bad(
+                crate::reply::Text("Pošta z Protonu", "Proton Mail").now(),
+                e.now(),
+                crate::reply::Text(
+                    "Spusťte Proton Mail Bridge, případně poštu v Přehledu připojte znovu.",
+                    "Start Proton Mail Bridge, or connect the mail again in Overview.",
+                )
+                .now(),
+            ),
+        });
+        all.push(match tools.backup.status() {
+            _ if s.zaloh == 0 => off(
+                crate::reply::Text("Záloha", "Backup").now(),
+                crate::reply::Text("vypnutá v nastavení", "turned off in settings").now(),
+            ),
+            Ok(text) => good(crate::reply::Text("Záloha", "Backup").now(), text),
+            Err(e) => bad(
+                crate::reply::Text("Záloha", "Backup").now(),
+                e,
+                crate::reply::Text(
+                    "Zkontrolujte v nastavení složku na zálohy a řekněte: zálohuj paměť.",
+                    "Check the backup folder in settings and say: zálohuj paměť.",
+                )
+                .now(),
+            ),
+        });
+        #[cfg(windows)]
+        all.push(disks(
+            crate::pc::disks()
+                .iter()
+                .map(|d| (d.letter, d.free, d.total)),
+        ));
+        all
     };
-    [Lang::Cs, Lang::En].map(|lang| within(lang, &judged))
+    [Lang::Cs, Lang::En].map(|lang| within(lang, judged))
 }
 
 fn microphone(s: &Settings, state: &Microphone, silent: Duration) -> Finding {
@@ -652,7 +651,10 @@ mod tests {
         let text = written(&all);
         // Poznámka v okně má obě řeči, i když prověrka běžela v jedné.
         let english = written(&english);
-        assert!(english.contains("– Proton Mail: not connected"), "{english}");
+        assert!(
+            english.contains("– Proton Mail: not connected"),
+            "{english}"
+        );
         assert!(text.contains("✗ Claude: internet nejde"), "{text}");
         assert!(text.contains("– Pošta z Protonu: nepřipojená"), "{text}");
         assert!(all.len() >= 9, "{text}");

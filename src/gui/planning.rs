@@ -104,7 +104,7 @@ fn bar(ui: &mut Ui, width: f32, height: f32, part: f32, color: Color32) -> egui:
 fn czech_time(words: &[&str], word: bool) -> Option<String> {
     let text = words.join(" ");
     let repeat = match text.trim_end_matches(['.', '!']).to_lowercase().as_str() {
-        "daily" => Some("denně"), // jen česky: čtou to úkoly
+        "daily" => Some("denně"),     // jen česky: čtou to úkoly
         "weekly" => Some("týdně"),    // jen česky: čtou to úkoly
         "monthly" => Some("měsíčně"), // jen česky: čtou to úkoly
         "yearly" => Some("ročně"),    // jen česky: čtou to úkoly
@@ -1585,11 +1585,20 @@ mod tests {
         for text in ["gym every Monday", "swim daily", "read every day"] {
             add(View::Habits, text);
         }
-        add(View::Agenda, "meeting about Monday's report on Friday at two");
+        add(
+            View::Agenda,
+            "meeting about Monday's report on Friday at two",
+        );
         let tasks = app.parts.tools.tasks.all();
         let got: Vec<_> = tasks
             .iter()
-            .map(|t| (t.title(), t.opakovani.map(|e| e.jednotka), t.termin.is_some()))
+            .map(|t| {
+                (
+                    t.title(),
+                    t.opakovani.map(|e| e.jednotka),
+                    t.termin.is_some(),
+                )
+            })
             .collect();
         use crate::tasks::Unit;
         let want = [
@@ -1603,12 +1612,22 @@ mod tests {
         ];
         for (title, every, due) in want {
             let found = got.iter().find(|g| g.0.eq_ignore_ascii_case(title));
-            assert_eq!(found.map(|g| (g.1, g.2)), Some((every, due)), "{title}: {got:?}");
+            assert_eq!(
+                found.map(|g| (g.1, g.2)),
+                Some((every, due)),
+                "{title}: {got:?}"
+            );
         }
         let habits: Vec<_> = app.parts.tools.habits.all();
-        let habits: Vec<_> = habits.iter().map(|h| (h.nazev.to_lowercase(), h.tydne)).collect();
+        let habits: Vec<_> = habits
+            .iter()
+            .map(|h| (h.nazev.to_lowercase(), h.tydne))
+            .collect();
         for want in [("gym every monday", 7), ("swim", 7), ("read", 7)] {
-            assert!(habits.iter().any(|h| (h.0.as_str(), h.1) == want), "{habits:?}");
+            assert!(
+                habits.iter().any(|h| (h.0.as_str(), h.1) == want),
+                "{habits:?}"
+            );
         }
         let event = app.parts.tools.agenda.all()[0].clone();
         assert_eq!(event.nazev, "Meeting about Monday's report");
@@ -1621,7 +1640,10 @@ mod tests {
             let told = app.plan.told.clone().unwrap();
             assert!(told.1, "{change}: {told:?}");
             let task = app.parts.tools.tasks.all();
-            assert!(task.iter().any(|t| t.od == id && t.opakovani.is_some()), "{change}");
+            assert!(
+                task.iter().any(|t| t.od == id && t.opakovani.is_some()),
+                "{change}"
+            );
         }
     }
 

@@ -813,7 +813,10 @@ mod tests {
         let (cs, en) = (said(Lang::Cs), said(Lang::En));
         assert!(cs.starts_with("chyba v "), "{cs}");
         assert!(en.starts_with("an error in "), "{en}");
-        assert!(!crate::english::is_czech(&en.replace(dir.to_str().unwrap(), "")), "{en}");
+        assert!(
+            !crate::english::is_czech(&en.replace(dir.to_str().unwrap(), "")),
+            "{en}"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 

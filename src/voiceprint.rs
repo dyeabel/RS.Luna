@@ -488,7 +488,9 @@ mod tests {
         assert!(en.starts_with("So far I have heard only 0.0 s"), "{en}");
 
         // Důvod, proč nejde model načíst, má v obou větách svou řeč.
-        let missing = Model::load(Path::new("Q:/neni.onnx"), Path::new("Q:/")).err().unwrap();
+        let missing = Model::load(Path::new("Q:/neni.onnx"), Path::new("Q:/"))
+            .err()
+            .unwrap();
         reading.hear(Err(missing), now);
         let (cs, en) = (shown(&reading, Lang::Cs), shown(&reading, Lang::En));
         assert!(cs.ends_with("chybí Q:/neni.onnx"), "{cs}");

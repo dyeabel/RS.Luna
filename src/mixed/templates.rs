@@ -1186,6 +1186,10 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
     {
         return None;
     }
+    // Hodiny před dnem by skončily v názvu celodenní události.
+    if czech.contains("do kalendáře") && value_of("{x}").is_some_and(english::has_hours) {
+        return None;
+    }
     let listed = many
         || [
             "odškrtni",
@@ -1976,6 +1980,27 @@ mod tests {
             "every day feed the cat 8 p.m.",
         ] {
             assert_eq!(local::find(text, &tools), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn hours_before_the_day_are_not_a_title() {
+        let tools = probe("hodiny-pred-dnem");
+        for text in [
+            "add to my calendar a meeting from nine to eleven tomorrow",
+            "add a meeting from nine to eleven tomorrow",
+            "add an event lunch from 9 to 11 to my calendar on Monday",
+        ] {
+            assert_eq!(local::find(text, &tools), None, "{text}");
+        }
+        // Za dnem se hodiny čtou.
+        let text = "add to my calendar a meeting tomorrow from nine to eleven";
+        match local::find(text, &tools) {
+            Some(local::Local::Do(Action::Calendar(crate::agenda::Ask::Add(event)))) => {
+                let length = event.konec - event.zacatek;
+                assert_eq!((event.nazev.as_str(), length), ("Meeting", 7200));
+            }
+            other => panic!("{text}: {other:?}"),
         }
     }
 

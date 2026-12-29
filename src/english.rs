@@ -1200,6 +1200,14 @@ pub fn short_answer(text: &str) -> Option<String> {
     (!short.is_empty() && short != text).then_some(short)
 }
 
+/// Stojí ve slovech hodiny od–do: „a meeting from nine to eleven“?
+pub(crate) fn has_hours(text: &str) -> bool {
+    let read = Reader {
+        plain: plain(&text.split_whitespace().collect::<Vec<_>>()),
+    };
+    (0..read.plain.len()).any(|i| read.at(i) == "from" && read.hours(i).is_some())
+}
+
 /// Jen den nebo datum bez dalších slov: „For Monday“, „the 5th of May“.
 pub(crate) fn is_date(text: &str) -> bool {
     const AROUND: &[&str] = &["for", "on", "next", "this", "the", "of"];

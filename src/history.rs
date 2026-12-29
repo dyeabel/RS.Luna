@@ -13,6 +13,7 @@ use crate::{
     feed::{Entry, Feed, Kind, Picture},
     matcher::normalize,
     reflection::MARK,
+    reply::{Lang, within},
 };
 
 /// Po takové pauze začíná nový rozhovor.
@@ -356,7 +357,11 @@ pub fn show_last(db: &Db, feed: &Feed) {
                 picture: None,
                 english: None,
             };
-            let mut all = vec![note(from.date(), from.time())];
+            let [date, english] = [Lang::Cs, Lang::En].map(|lang| within(lang, || from.date()));
+            let mut all = vec![Entry {
+                english: Some(english),
+                ..note(date, from.time())
+            }];
             all.extend(entries);
             const RESTARTED: crate::reply::Text = crate::reply::Text("Znovu spuštěno", "Restarted");
             all.push(Entry {
@@ -612,6 +617,13 @@ mod tests {
         show_last(&db, &feed);
         let texts: Vec<String> = feed.entries().into_iter().map(|e| e.text).collect();
         assert_eq!(texts[1..3], ["nakresli hrocha", "Hotovo."]);
+        // Datum rozhovoru a poznámka o spuštění mají i anglickou podobu.
+        let all = feed.entries();
+        let shown = |lang, at: usize| crate::reply::within(lang, || all[at].shown().to_string());
+        let (cs, en) = (crate::reply::Lang::Cs, crate::reply::Lang::En);
+        assert!(shown(cs, 0).starts_with("neděle 20. prosince"), "{}", shown(cs, 0));
+        assert!(shown(en, 0).starts_with("Sunday"), "{}", shown(en, 0));
+        assert_eq!(shown(en, texts.len() - 2), "Restarted");
         assert_eq!(texts.last().unwrap(), "Claude je připojený.");
         // Prázdný záznam okno nechá, jak je.
         let feed = Feed::default();

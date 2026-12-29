@@ -1,5 +1,6 @@
 package io.github.dyeabel.jarvis
 
+import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import org.json.JSONObject
@@ -19,8 +20,8 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.thread
 
-/** Luna požadavek odmítla. */
-class Odmitnuto(val stav: Int, duvod: String) : IOException(duvod)
+/** Luna požadavek odmítla. Důvod je z počítače, vlastní důvod telefonu nese [veta]. */
+class Odmitnuto(val stav: Int, duvod: String, val veta: Veta? = null) : IOException(duvod)
 
 /** Žádnou cestou se spojit nedalo, takže počítač určitě nic nedostal. */
 class Nedostupna(proc: Throwable?) : IOException(proc?.message ?: "počítač není v síti", proc)
@@ -71,8 +72,15 @@ data class Pocitac(
     }
 }
 
-/** Šifrované volání Luny. Všechno tu blokuje, volá se mimo hlavní vlákno. */
-class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boolean = { false }) {
+/**
+ * Šifrované volání Luny. Všechno tu blokuje, volá se mimo hlavní vlákno. [jazyk] je `cs` nebo `en`,
+ * počítač v něm vysvětlí odmítnutí a popíše plán.
+ */
+class Spojeni(
+    private val pocitac: Pocitac,
+    private val jazyk: () -> String,
+    private val otviratTady: () -> Boolean = { false },
+) {
     /** Adresa ve vlastní VPN, jak ji počítač řekl naposledy. */
     @Volatile
     var venku = pocitac.venku
@@ -134,6 +142,7 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
                 useCaches = false
                 if (pocitac.klic.isNotEmpty()) setRequestProperty("Authorization", "Bearer ${pocitac.klic}")
                 setRequestProperty("X-Umi", "obrazky,budik")
+                setRequestProperty("X-Jazyk", jazyk())
                 if (pozadi) setRequestProperty("X-Pozadi", "ano")
                 if (otviratTady()) setRequestProperty("X-Otevirat", "telefon")
                 if (telo != null) {
@@ -150,7 +159,8 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
         if (stav !in 200..299) {
             val duvod = spojeni.errorStream?.use { it.readBytes().decodeToString() }.orEmpty()
             spojeni.disconnect()
-            throw Odmitnuto(stav, runCatching { JSONObject(duvod).getString("chyba") }.getOrDefault("chyba $stav"))
+            throw runCatching { Odmitnuto(stav, JSONObject(duvod).getString("chyba")) }
+                .getOrDefault(Odmitnuto(stav, "chyba $stav", Veta(R.string.chyba_cislo, listOf(stav))))
         }
         return spojeni
     }
@@ -211,7 +221,7 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
         throw if (stav?.stav == 404) stary() else e
     }
 
-    private fun stary() = Odmitnuto(404, "Na tohle potřebuje počítač novější verzi Luny")
+    private fun stary() = Odmitnuto(404, "starší Luna", Veta(R.string.stary_pocitac))
 
     /** Namluvená [veta] zprávy. Starší Luna umí jen celou zprávu najednou. */
     fun zvuk(id: Long, veta: Int): Zvuk = try {
@@ -289,11 +299,11 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
     }
 
     companion object {
-        fun sparuj(pozvanka: Pozvanka): Pocitac {
+        fun sparuj(pozvanka: Pozvanka, jazyk: () -> String): Pocitac {
             val nesparovany =
                 Pocitac(pozvanka.adresa, pozvanka.jmeno, pozvanka.port, pozvanka.otisk, "", pozvanka.venku)
             val zadost = JSONObject().put("kod", pozvanka.kod).put("jmeno", Build.MODEL)
-            val klic = Spojeni(nesparovany).posli("/sparovat", zadost).getString("klic")
+            val klic = Spojeni(nesparovany, jazyk).posli("/sparovat", zadost).getString("klic")
             // Přes internet Luna nikoho nespáruje, tak se to tudy ani nezkouší.
             return nesparovany.copy(klic = klic, tunel = pozvanka.tunel)
         }
@@ -301,10 +311,10 @@ class Spojeni(private val pocitac: Pocitac, private val otviratTady: () -> Boole
 }
 
 /** Proč se nepodařilo, na co se telefon ptal. */
-fun proc(chyba: Throwable) = when (chyba) {
-    is Odmitnuto -> chyba.message.orEmpty().replaceFirstChar(Char::uppercase)
-    is IOException -> "Počítač není dostupný"
-    else -> "Odpovědi z počítače nerozumím"
+fun Context.proc(chyba: Throwable): String = when (chyba) {
+    is Odmitnuto -> chyba.veta?.let(::slozVetu) ?: chyba.message.orEmpty().replaceFirstChar(Char::uppercase)
+    is IOException -> slozVetu(Veta(R.string.pocitac_nedostupny))
+    else -> slozVetu(Veta(R.string.nerozumim))
 }
 
 private fun otisk(certifikat: X509Certificate): String =

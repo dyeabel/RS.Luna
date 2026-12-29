@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stejná jména i značky mají values a values-cs, hlídá to JazykTest. -->
+<resources>
+
+    <!-- Tlačítko na ploše, dlaždice a systémové výběry -->
+    <string name="mluvit">Mluvit</string>
+    <string name="mluvit_popis">Otevře Lunu a rovnou poslouchá</string>
+
+    <!-- Společné -->
+    <string name="povolte_v_nastaveni">Povolte to v nastavení telefonu</string>
+    <string name="zpet">Zpět</string>
+    <string name="zrusit">Zrušit</string>
+    <string name="smazat">Smazat</string>
+    <string name="smazat_rozhovor_otazka">Smazat rozhovor?</string>
+    <string name="odepnout">Odepnout</string>
+    <string name="pripnout">Připnout nahoru</string>
+    <string name="prejmenovat">Přejmenovat</string>
+    <string name="smazat_rozhovor">Smazat rozhovor</string>
+    <string name="smazat_vsude">„%1$s“ zmizí z telefonu i z počítače. Vrátit to nejde.</string>
+    <string name="nechat">Nechat</string>
+    <string name="nazev_vymysli">Název vymyslí Luna</string>
+    <string name="prejmenovat_rozhovor">Přejmenovat rozhovor</string>
+    <string name="ulozit">Uložit</string>
+
+    <!-- Nastavení -->
+    <string name="verze">Telefon posílá text i nahrávky šifrovaně jen do vašeho počítače.\nVerze %1$s</string>
+    <string name="nastaveni">Nastavení</string>
+    <string name="vzhled">Vzhled</string>
+    <string name="jazyk_aplikace">Jazyk aplikace</string>
+    <string name="podle_telefonu">Podle telefonu</string>
+    <string name="motiv">Motiv</string>
+    <string name="motiv_tmavy">Tmavý</string>
+    <string name="motiv_svetly">Světlý</string>
+    <string name="barva">Barva</string>
+    <string name="modra">Modrá</string>
+    <string name="zelena">Zelená</string>
+    <string name="fialova">Fialová</string>
+    <string name="ruzova">Růžová</string>
+    <string name="pismo">Písmo v rozhovoru</string>
+    <string name="pismo_male">Malé</string>
+    <string name="pismo_bezne">Běžné</string>
+    <string name="pismo_vetsi">Větší</string>
+    <string name="pismo_velke">Velké</string>
+    <string name="pismo_ukazka">Takhle velké bude písmo.</string>
+    <string name="hlas">Hlas</string>
+    <string name="plynuly">Plynulý rozhovor</string>
+    <string name="plynuly_popis">Po ťuknutí na mikrofon Luna poslouchá i po každé odpovědi. Skončí, když řeknete „to je vše“ nebo chvíli mlčíte.</string>
+    <string name="nahlas">Číst odpovědi nahlas</string>
+    <string name="nahlas_popis">Stejným hlasem, jaký má Luna u počítače.</string>
+    <string name="rychlost">Rychlost řeči</string>
+    <string name="rychlost_08">0,8×</string>
+    <string name="rychlost_12">1,2×</string>
+    <string name="rychlost_14">1,4×</string>
+    <string name="pripominky">Připomínky</string>
+    <string name="zavrena">I se zavřenou aplikací</string>
+    <string name="zavrena_popis">Připomínky a časovače ohlásí sám telefon, i mimo domov.</string>
+    <string name="chybi_oznameni">Telefon zatím nemá povoleno ukazovat oznámení.</string>
+    <string name="povolit_oznameni">Povolit oznámení</string>
+    <string name="chybi_presnost">Bez povolení „Budíky a připomínky“ se můžou o pár minut opozdit.</string>
+    <string name="povolit_presnost">Povolit přesný čas</string>
+    <string name="nic_v_planu">Nic naplánovaného.</string>
+    <string name="dnes">dnes</string>
+    <string name="zitra">zítra</string>
+    <string name="vzor_dne">d. M.</string>
+    <string name="nejblizsi">Nejbližší %1$s v %2$s: %3$s</string>
+    <string name="jednim_tuknutim">Mluvit jedním ťuknutím</string>
+    <string name="jednim_tuknutim_popis">Otevře Lunu a rovnou poslouchá. Konec věty pozná sama.</string>
+    <string name="pridat_na_plochu">Přidat tlačítko na plochu</string>
+    <string name="pridat_dlazdici">Přidat dlaždici k rychlému nastavení</string>
+    <string name="telefon">Telefon</string>
+    <string name="vibrace">Vibrace</string>
+    <string name="vibrace_popis">Při otázce, připomínce a začátku nahrávání.</string>
+    <string name="otevirat_tady">Otevírat odkazy a hudbu tady</string>
+    <string name="otevirat_tady_popis">I bez slov „v telefonu“. Na počítači je pak otevře „na počítači“.</string>
+    <string name="na_pozadi">Zůstat připojená na pozadí</string>
+    <string name="na_pozadi_popis">Odpovědi a otázky přijdou jako oznámení, i když Lunu nemáte otevřenou. Spotřebuje víc baterie.</string>
+    <string name="sporeni">Spoření baterie</string>
+    <string name="nezhasinat">Nezhasínat displej</string>
+    <string name="nezhasinat_popis">Dokud je Luna otevřená. Víc vybíjí baterii.</string>
+    <string name="pocitac">Počítač</string>
+    <string name="pocitac_s_lunou">Počítač s Lunou</string>
+    <string name="obe_cesty">%1$s a %2$s</string>
+    <string name="jen_doma">jen doma</string>
+    <string name="adresa">Adresa %1$s, mimo domov %2$s</string>
+    <string name="smazat_z_telefonu">Smazat rozhovor z telefonu</string>
+    <string name="smazat_z_telefonu_popis">Zmizí jen z telefonu. Co si Luna pamatuje, zůstane v počítači.</string>
+    <string name="rozhovor_smazan">Rozhovor je smazaný</string>
+    <string name="odpojit_od_luny">Odpojit od Luny</string>
+    <string name="odpojit_otazka">Odpojit od Luny?</string>
+    <string name="odpojit_popis">Příště bude potřeba telefon znovu spárovat. Ze seznamu v počítači ho odeberete v okně Luny na záložce Přehled.</string>
+    <string name="odpojit">Odpojit</string>
+
+    <!-- Oznámení -->
+    <string name="neodeslano_text">„%1$s“ čeká už dlouho. Otevřete Lunu a rozhodněte, jestli to ještě platí.</string>
+    <string name="neodeslano">Zpráva zatím neodešla</string>
+    <string name="je_pripojena">Luna je připojená</string>
+    <string name="hledam_lunu">Hledám Lunu</string>
+    <string name="vypnout">Vypnout</string>
+    <string name="pta_se">Luna se ptá</string>
+    <string name="nova_zprava">Luna: nová zpráva</string>
+    <string name="pripominka">Připomínka</string>
+    <plurals name="odlozit">
+        <item quantity="one">Odložit o %1$d minutu</item>
+        <item quantity="few">Odložit o %1$d minuty</item>
+        <item quantity="other">Odložit o %1$d minut</item>
+    </plurals>
+    <string name="kanal_spojeni">Spojení na pozadí</string>
+    <string name="kanal_zpravy">Zprávy od Luny</string>
+    <string name="kanal_prani">Co čeká na ťuknutí</string>
+    <string name="kanal_pripominky">Připomínky a časovače</string>
+    <string name="prani_casovac">Ťuknutím spustíte časovač</string>
+    <string name="prani_budiky">Ťuknutím ukážete budíky</string>
+    <string name="prani_odkaz">Ťuknutím otevřete odkaz</string>
+    <string name="prani_hudba">Ťuknutím pustíte hudbu</string>
+    <string name="prani_budik">Ťuknutím nastavíte budík na %1$s</string>
+    <string name="prani_aplikace">Ťuknutím otevřete %1$s</string>
+
+    <!-- Spojení s počítačem -->
+    <string name="umi_novejsi">Tohle umí až novější verze aplikace</string>
+    <string name="oznameni_vypnuta">Oznámení Luny jsou v telefonu vypnutá</string>
+    <string name="chyba_cislo">Chyba %1$d</string>
+    <string name="stary_pocitac">Na tohle potřebuje počítač novější verzi Luny</string>
+    <string name="pocitac_nedostupny">Počítač není dostupný</string>
+    <string name="nerozumim">Odpovědi z počítače nerozumím</string>
+</resources>

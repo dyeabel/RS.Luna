@@ -119,6 +119,44 @@ class PozadiTest {
     }
 
     @Test
+    fun anglickaPripominkaZazniJednou() {
+        val casovac = "The ten minute timer finished. It was for: The tea."
+        val ohlasene = listOf(Polozka(TED, "Reminder: pills."), Polozka(TED, casovac))
+        fun zaznelo(text: String, zive: Boolean, za: Long) = uzZaznelo(text, zive, TED + za, ohlasene) != null
+        assertTrue(zaznelo("Reminder: pills.", true, 3 * SEKUNDA))
+        assertFalse(zaznelo("Reminder: pills.", true, 24 * HODINA))
+        assertTrue(zaznelo("Missed reminder, today at 8:00: pills.", true, 3 * HODINA))
+        assertTrue(zaznelo("The ten minute timer finished a while ago. It was for: The tea.", true, 3 * HODINA))
+        assertFalse(zaznelo("The ten minute timer finished a while ago. It was for: The tea.", true, 25 * HODINA))
+        assertFalse(zaznelo("Missed reminder, today at 8:00: water.", false, SEKUNDA))
+        assertFalse(zaznelo("The five minute timer finished a while ago.", false, SEKUNDA))
+        // Stejná připomínka v jiné řeči je jiná.
+        assertFalse(zaznelo("Zmeškaná připomínka, dnes v 8:00: pills.", true, SEKUNDA))
+    }
+
+    @Test
+    fun pripominkaSePoznaVObouRecich() {
+        for (text in listOf(
+            "Připomínka: léky.",
+            "Zmeškaná připomínka, dnes v 8:00: léky.",
+            "Časovač na 10 minut skončil.",
+            "Časovač na 10 minut už dávno skončil.",
+            "Reminder: pills.",
+            "Missed reminder, today at 8:00: pills.",
+            "The ten minute timer finished.",
+            "The one hour and five minute timer finished a while ago. It was for: eggs.",
+        )) {
+            assertTrue(text, jePripominka(text))
+        }
+        for (text in listOf("Okno se zavřelo.", "The build finished.", "The window you watch has closed.")) {
+            assertFalse(text, jePripominka(text))
+        }
+        assertEquals("léky.", obsahPripominky("Připomínka: léky."))
+        assertEquals("pills.", obsahPripominky("Reminder: pills."))
+        assertNull(obsahPripominky("The ten minute timer finished."))
+    }
+
+    @Test
     fun ohlaseniStarsiNezDenUzNeumlci() {
         val ohlasene = listOf(Polozka(TED, "Připomínka: léky."), Polozka(TED, "Časovač na 10 minut skončil."))
         fun zaznelo(text: String, zive: Boolean, za: Long) = uzZaznelo(text, zive, TED + za, ohlasene) != null
@@ -139,8 +177,8 @@ class PozadiTest {
 
     @Test
     fun popisPraniRekneCoSeStane() {
-        assertEquals("Ťuknutím nastavíte budík na 7:05", popisPrani("budik", "budíček", 7, 5))
-        assertEquals("Ťuknutím otevřete Mapy", popisPrani("aplikace", "Mapy", -1, -1))
+        assertEquals(Veta(R.string.prani_budik, listOf("7:05")), popisPrani("budik", "budíček", 7, 5))
+        assertEquals(Veta(R.string.prani_aplikace, listOf("Mapy")), popisPrani("aplikace", "Mapy", -1, -1))
         assertNull(popisPrani("nove", "", -1, -1))
     }
 }

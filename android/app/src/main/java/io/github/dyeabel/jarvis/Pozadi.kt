@@ -22,7 +22,37 @@ const val DEN_MS = 24 * 60 * MINUTA_MS
 /** Po kolika vteřinách se na pozadí zkouší spojení. Dál už pořád po té poslední. */
 private val PRODLEVY = listOf(5L, 10L, 30L, 60L, 120L, 300L)
 
-private const val ZMESKANA = "Zmeškaná připomínka, "
+/**
+ * Slova, podle kterých telefon pozná připomínku a časovač. Skládá je `src/reminders.rs` a `src/timers.rs`
+ * v řeči, ve které je uživatel zadal, a shodu hlídá zkouška v `src/phone.rs`.
+ */
+private class Ohlaseni(
+    val pripominka: String,
+    val zmeskana: String,
+    val casovac: String,
+    val vcas: String,
+    val pozde: String,
+) {
+    fun jeCasovac(text: String) = text.startsWith(casovac) && (vcas in text || pozde in text)
+}
+
+private val OHLASENI = listOf(
+    Ohlaseni("Připomínka: ", "Zmeškaná připomínka, ", "Časovač na ", " skončil.", " už dávno skončil."), // protokol
+    Ohlaseni("Reminder: ", "Missed reminder, ", "The ", " timer finished.", " timer finished a while ago."), // protokol
+)
+
+/** Co se má připomenout. Nic, když [text] připomínka není. */
+fun obsahPripominky(text: String): String? =
+    OHLASENI.find { text.startsWith(it.pripominka) }?.let { text.removePrefix(it.pripominka) }
+
+/** Jak by zpráva zněla, kdyby přišla včas. */
+private fun vcasna(text: String): String {
+    for (o in OHLASENI) {
+        if (text.startsWith(o.zmeskana)) return o.pripominka + text.substringAfter(": ")
+        if (o.jeCasovac(text)) return text.replaceFirst(o.pozde, o.vcas)
+    }
+    return text
+}
 
 /** Co s příchozí zprávou, když aplikace není vidět. */
 enum class Ukaz { NIC, ODPOVED, PRIPSAT, OZNAMENI, OTAZKA, ZRUSIT_OTAZKU, PRANI }
@@ -66,29 +96,26 @@ fun uzVPlanu(text: String, ted: Long, plan: List<Polozka>): Polozka? =
  * s celým posledním dnem, živá jen s posledními minutami, jinak by mlčela denní připomínka.
  */
 fun uzZaznelo(text: String, zive: Boolean, ted: Long, ohlasene: List<Polozka>): Polozka? {
-    val vcas = if (text.startsWith(ZMESKANA)) {
-        Upozorneni.PRIPOMINKA + text.substringAfter(": ")
-    } else {
-        text.replaceFirst(" už dávno skončil.", " skončil.")
-    }
+    val vcas = vcasna(text)
     val pozde = !zive || vcas != text
     return ohlasene.find { it.text == vcas && if (pozde) ted - it.kdy < DEN_MS else abs(ted - it.kdy) <= STEJNA_MS }
 }
 
 /** Je zpráva připomínka nebo časovač, a ne třeba hlídané okno? */
-fun jePripominka(text: String) = listOf(Upozorneni.PRIPOMINKA, ZMESKANA, "Časovač na ").any(text::startsWith)
+fun jePripominka(text: String) =
+    OHLASENI.any { text.startsWith(it.pripominka) || text.startsWith(it.zmeskana) || it.jeCasovac(text) }
 
 /** Zodpověděla se [ukazana] otázka, když telefon nebyl ve spojení? [dosla] je ta, která čeká teď. */
 fun otazkaZmizela(ukazana: Long?, dosla: Long?): Boolean = ukazana != null && ukazana != dosla
 
 /** Text oznámení, které na přání čeká. Nic, když ho tahle verze neumí. */
-fun popisPrani(co: String, text: String, hodina: Int, minuta: Int): String? = when (co) {
-    "budik" -> "Ťuknutím nastavíte budík na $hodina:${minuta.toString().padStart(2, '0')}"
-    "casovac" -> "Ťuknutím spustíte časovač"
-    "budiky" -> "Ťuknutím ukážete budíky"
-    "odkaz" -> "Ťuknutím otevřete odkaz"
-    "aplikace" -> "Ťuknutím otevřete $text"
-    "hudba" -> "Ťuknutím pustíte hudbu"
+fun popisPrani(co: String, text: String, hodina: Int, minuta: Int): Veta? = when (co) {
+    "budik" -> Veta(R.string.prani_budik, listOf("$hodina:${minuta.toString().padStart(2, '0')}"))
+    "casovac" -> Veta(R.string.prani_casovac)
+    "budiky" -> Veta(R.string.prani_budiky)
+    "odkaz" -> Veta(R.string.prani_odkaz)
+    "aplikace" -> Veta(R.string.prani_aplikace, listOf(text))
+    "hudba" -> Veta(R.string.prani_hudba)
     else -> null
 }
 

@@ -78,7 +78,11 @@ class PozvankaTest {
 
     @Test
     fun zrusenaPripominkaZahodiIOdlozenou() {
-        val text = "Připomínka: léky."
+        zrusenaZahodiOdlozenou("Připomínka: léky.", "Čaj je hotový.")
+        zrusenaZahodiOdlozenou("Reminder: pills.", "The ten minute timer finished.")
+    }
+
+    private fun zrusenaZahodiOdlozenou(text: String, casovace: String) {
         val odlozena = Polozka(500, text, odlozena = true)
         val zitra = Polozka(900, text)
         val jina = Polozka(300, "Připomínka: zubař.")
@@ -91,7 +95,7 @@ class PozvankaTest {
             // Jednorázová po ohlášení v plánu není a o zrušení to nic neříká.
             assertEquals(listOf(jina, odlozena), plan(listOf(jina), listOf(odlozena)))
             // Časovač se stejným názvem může prostě doběhnout.
-            val casovac = Polozka(500, "Čaj je hotový.", odlozena = true)
+            val casovac = Polozka(500, casovace, odlozena = true)
             assertEquals(listOf(casovac), plan(emptyList(), listOf(casovac, casovac.copy(kdy = 900, odlozena = false))))
         }
         // Odložená, která už měla zaznít, zmizí taky.

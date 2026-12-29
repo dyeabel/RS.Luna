@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
@@ -34,14 +35,18 @@ import org.json.JSONObject
 /** Číslo žádosti o povolení oznámení. */
 const val POVOLIT_UPOZORNENI = 2
 
-enum class Motiv(val jmeno: String) { TMAVY("Tmavý"), SVETLY("Světlý"), TELEFON("Podle telefonu") }
+enum class Motiv(val jmeno: Int) {
+    TMAVY(R.string.motiv_tmavy),
+    SVETLY(R.string.motiv_svetly),
+    TELEFON(R.string.podle_telefonu),
+}
 
 /** Barva, kterou Luna svítí. Na světlém pozadí musí být tmavší, aby šla přečíst. */
-enum class Odstin(val jmeno: String, val natmavem: Int, val nasvetlem: Int) {
-    MODRA("Modrá", 0xFF70BEF0.toInt(), 0xFF0B6E94.toInt()),
-    ZELENA("Zelená", 0xFF5FE3A1.toInt(), 0xFF1B7A4B.toInt()),
-    FIALOVA("Fialová", 0xFFB9A2FF.toInt(), 0xFF6A4FC4.toInt()),
-    RUZOVA("Růžová", 0xFFFF9EC4.toInt(), 0xFFB03A73.toInt()),
+enum class Odstin(val jmeno: Int, val natmavem: Int, val nasvetlem: Int) {
+    MODRA(R.string.modra, 0xFF70BEF0.toInt(), 0xFF0B6E94.toInt()),
+    ZELENA(R.string.zelena, 0xFF5FE3A1.toInt(), 0xFF1B7A4B.toInt()),
+    FIALOVA(R.string.fialova, 0xFFB9A2FF.toInt(), 0xFF6A4FC4.toInt()),
+    RUZOVA(R.string.ruzova, 0xFFFF9EC4.toInt(), 0xFFB03A73.toInt()),
 }
 
 /** Teplé neutrální barvy, stejné jako v okně u počítače (`src/gui.rs`). */
@@ -80,10 +85,16 @@ abstract class Obrazovka : Activity() {
     protected lateinit var barvy: Barvy
         private set
 
+    /** Texty v jazyce aplikace. Platí do dalšího překreslení. */
+    private var texty: Context? = null
+
     /** Podoba, ve které je obrazovka právě nakreslená. */
     private var nakresleno: List<Any>? = null
 
     protected abstract fun ukaz()
+
+    fun veta(id: Int, vararg udaje: Any): String =
+        (texty ?: vJazyce().also { texty = it }).getString(id, *udaje)
 
     @Suppress("DEPRECATION") // Od Androidu 15 to platí samo, starší to potřebují.
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,7 +112,7 @@ abstract class Obrazovka : Activity() {
         if (nakresleno != podoba()) ukaz()
     }
 
-    private fun podoba() = volby.podoba + listOf(jeTmave(), nalezato())
+    private fun podoba() = volby.podoba + listOf(rec(), jeTmave(), nalezato())
 
     protected fun nalezato() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
@@ -116,6 +127,7 @@ abstract class Obrazovka : Activity() {
         val tmave = jeTmave()
         barvy = Barvy(tmave, volby.odstin)
         nakresleno = podoba()
+        texty = vJazyce()
         window.setBackgroundDrawable(ColorDrawable(barvy.pozadi))
         val svetle = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
             WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -158,7 +170,7 @@ abstract class Obrazovka : Activity() {
         try {
             startActivity(co)
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "Povolte to v nastavení telefonu", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, veta(R.string.povolte_v_nastaveni), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -248,7 +260,7 @@ abstract class Obrazovka : Activity() {
             .setTitle(titul)
             .setView(obsah)
             .setPositiveButton(ano, null)
-            .setNegativeButton("Zrušit", null)
+            .setNegativeButton(veta(R.string.zrusit), null)
             .apply { navic?.let { setNeutralButton(it, null) } }
             .show()
         okno.window?.setBackgroundDrawable(InsetDrawable(pozadi(barvy.karta, 24), dp(12)))
@@ -261,14 +273,19 @@ abstract class Obrazovka : Activity() {
     /** Co jde s dřívějším rozhovorem udělat, stejně jako v okně u počítače. */
     protected fun moznostiRozhovoru(ktery: Long, nazev: String, pripnuto: Boolean, zmen: (JSONObject) -> Unit) = nabidka(
         listOf(
-            (if (pripnuto) "Odepnout" else "Připnout nahoru") to {
+            (if (pripnuto) veta(R.string.odepnout) else veta(R.string.pripnout)) to {
                 zmen(JSONObject().put("pripni", JSONObject().put("id", ktery).put("ano", !pripnuto)))
             },
-            "Přejmenovat" to {
+            veta(R.string.prejmenovat) to {
                 prejmenuj(nazev) { zmen(JSONObject().put("prejmenuj", JSONObject().put("id", ktery).put("nazev", it))) }
             },
-            "Smazat rozhovor" to {
-                dotaz("Smazat rozhovor?", "„$nazev“ zmizí z telefonu i z počítače. Vrátit to nejde.", "Smazat", "Nechat") {
+            veta(R.string.smazat_rozhovor) to {
+                dotaz(
+                    veta(R.string.smazat_rozhovor_otazka),
+                    veta(R.string.smazat_vsude, nazev),
+                    veta(R.string.smazat),
+                    veta(R.string.nechat),
+                ) {
                     zmen(JSONObject().put("smaz", ktery))
                 }
             },
@@ -278,7 +295,7 @@ abstract class Obrazovka : Activity() {
     private fun prejmenuj(nazev: String, uloz: (String) -> Unit) {
         val pole = EditText(this).apply {
             setText(nazev)
-            hint = "Název vymyslí Luna"
+            hint = veta(R.string.nazev_vymysli)
             isSingleLine = true
             setTextColor(barvy.text)
             setHintTextColor(barvy.tlumeny)
@@ -289,7 +306,7 @@ abstract class Obrazovka : Activity() {
             setPadding(dp(22), dp(8), dp(22), 0)
             addView(pole, sirka(0))
         }
-        val okno = okno("Přejmenovat rozhovor", obsah, "Uložit", null)
+        val okno = okno(veta(R.string.prejmenovat_rozhovor), obsah, veta(R.string.ulozit), null)
         okno.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             okno.dismiss()
             uloz(pole.text.toString().trim())

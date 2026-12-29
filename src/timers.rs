@@ -60,7 +60,7 @@ impl Timer {
         (self.ends - now.stamp()).max(0) as u32
     }
 
-    fn announced(&self, late: bool) -> String {
+    pub(crate) fn announced(&self, late: bool) -> String {
         reply::within(self.jazyk, || {
             let what = match self.label.trim_end_matches(['.', '!', '?']) {
                 "" => String::new(),

@@ -26,6 +26,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 /** Číslo poslední zprávy v rozhovoru, aby šlo smazat všechno až po ni. */
 const val NASTAVENI_NAPOSLEDY = "naposledy"
@@ -74,7 +75,7 @@ class NastaveniActivity : Obrazovka() {
         pocitac(volbyVsechny)
         volbyVsechny.addView(
             popisek(
-                "Telefon posílá text i nahrávky šifrovaně jen do vašeho počítače.\nVerze ${BuildConfig.VERSION_NAME}",
+                veta(R.string.verze, BuildConfig.VERSION_NAME),
                 13f,
                 barvy.tlumeny,
             ).apply { gravity = Gravity.CENTER },
@@ -84,9 +85,9 @@ class NastaveniActivity : Obrazovka() {
         obsah.addView(
             LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(ikona(R.drawable.zpet, "Zpět", barvy.text) { finish() })
+                addView(ikona(R.drawable.zpet, veta(R.string.zpet), barvy.text) { finish() })
                 addView(
-                    nadpis("Nastavení", 24f),
+                    nadpis(veta(R.string.nastaveni), 24f),
                     LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(8) },
                 )
             },
@@ -101,12 +102,19 @@ class NastaveniActivity : Obrazovka() {
         novy.post { novy.scrollTo(0, kde) }
     }
 
-    private fun vzhled(kam: LinearLayout) = sekce(kam, R.drawable.motiv, "Vzhled") {
-        vyber("Motiv", Motiv.entries.map { it.jmeno to it }, volby.motiv) {
+    private fun vzhled(kam: LinearLayout) = sekce(kam, R.drawable.motiv, veta(R.string.vzhled)) {
+        // Jazyky se jmenují vlastním jménem, najde je i ten, kdo tomu současnému nerozumí.
+        val jazyky = listOf(veta(R.string.podle_telefonu) to Jazyk.TELEFON, "Čeština" to Jazyk.CS, "English" to Jazyk.EN)
+        vyber(veta(R.string.jazyk_aplikace), jazyky, volby.jazyk) {
+            volby.jazyk = it
+            upozorneni.prejmenuj()
+            ukaz()
+        }
+        vyber(veta(R.string.motiv), Motiv.entries.map { veta(it.jmeno) to it }, volby.motiv) {
             volby.motiv = it
             ukaz()
         }
-        addView(popisek("Barva", 16f, barvy.text), sirka(16))
+        addView(popisek(veta(R.string.barva), 16f, barvy.text), sirka(16))
         addView(
             LinearLayout(context).apply {
                 Odstin.entries.forEach { odstin ->
@@ -118,12 +126,18 @@ class NastaveniActivity : Obrazovka() {
             },
             sirka(8),
         )
-        vyber("Písmo v rozhovoru", listOf("Malé" to 0.88f, "Běžné" to 1f, "Větší" to 1.2f, "Velké" to 1.4f), volby.pismo) {
+        val velikosti = listOf(
+            veta(R.string.pismo_male) to 0.88f,
+            veta(R.string.pismo_bezne) to 1f,
+            veta(R.string.pismo_vetsi) to 1.2f,
+            veta(R.string.pismo_velke) to 1.4f,
+        )
+        vyber(veta(R.string.pismo), velikosti, volby.pismo) {
             volby.pismo = it
             ukaz()
         }
         addView(
-            popisek("Takhle velké bude písmo.", 16f * volby.pismo, barvy.text).apply {
+            popisek(veta(R.string.pismo_ukazka), 16f * volby.pismo, barvy.text).apply {
                 background = pozadi(barvy.moje, 16)
                 setPadding(dp(14), dp(8), dp(14), dp(8))
             },
@@ -131,23 +145,29 @@ class NastaveniActivity : Obrazovka() {
         )
     }
 
-    private fun zvuk(kam: LinearLayout) = sekce(kam, R.drawable.hlas, "Hlas") {
+    private fun zvuk(kam: LinearLayout) = sekce(kam, R.drawable.hlas, veta(R.string.hlas)) {
         prepinac(
-            "Plynulý rozhovor",
-            "Po ťuknutí na mikrofon Luna poslouchá i po každé odpovědi. Skončí, když řeknete „to je vše“ nebo chvíli mlčíte.",
+            veta(R.string.plynuly),
+            veta(R.string.plynuly_popis),
             volby.hovor,
         ) { volby.hovor = it }
-        prepinac("Číst odpovědi nahlas", "Stejným hlasem, jaký má Luna u počítače.", volby.nahlas) { volby.nahlas = it }
-        vyber("Rychlost řeči", listOf("0,8×" to 0.8f, "1×" to 1f, "1,2×" to 1.2f, "1,4×" to 1.4f), volby.rychlost) {
+        prepinac(veta(R.string.nahlas), veta(R.string.nahlas_popis), volby.nahlas) { volby.nahlas = it }
+        val rychlosti = listOf(
+            veta(R.string.rychlost_08) to 0.8f,
+            "1×" to 1f,
+            veta(R.string.rychlost_12) to 1.2f,
+            veta(R.string.rychlost_14) to 1.4f,
+        )
+        vyber(veta(R.string.rychlost), rychlosti, volby.rychlost) {
             volby.rychlost = it
             ukaz()
         }
     }
 
-    private fun pripominky(kam: LinearLayout) = sekce(kam, R.drawable.zvonek, "Připomínky") {
+    private fun pripominky(kam: LinearLayout) = sekce(kam, R.drawable.zvonek, veta(R.string.pripominky)) {
         prepinac(
-            "I se zavřenou aplikací",
-            "Připomínky a časovače ohlásí sám telefon, i mimo domov.",
+            veta(R.string.zavrena),
+            veta(R.string.zavrena_popis),
             volby.upozornovat,
         ) {
             volby.upozornovat = it
@@ -156,8 +176,8 @@ class NastaveniActivity : Obrazovka() {
         }
         if (!volby.upozornovat) return@sekce
         val chybi = when {
-            !upozorneni.povolena -> "Telefon zatím nemá povoleno ukazovat oznámení." to "Povolit oznámení"
-            !upozorneni.presna -> "Bez povolení „Budíky a připomínky“ se můžou o pár minut opozdit." to "Povolit přesný čas"
+            !upozorneni.povolena -> veta(R.string.chybi_oznameni) to veta(R.string.povolit_oznameni)
+            !upozorneni.presna -> veta(R.string.chybi_presnost) to veta(R.string.povolit_presnost)
             else -> null
         }
         if (chybi == null) {
@@ -169,26 +189,26 @@ class NastaveniActivity : Obrazovka() {
     }
 
     private fun nejblizsi(): String {
-        val dalsi = upozorneni.nejblizsi ?: return "Nic naplánovaného."
+        val dalsi = upozorneni.nejblizsi ?: return veta(R.string.nic_v_planu)
         val kdy = Instant.ofEpochMilli(dalsi.kdy).atZone(ZoneId.systemDefault())
         val den = when (ChronoUnit.DAYS.between(LocalDate.now(), kdy.toLocalDate())) {
-            0L -> "dnes"
-            1L -> "zítra"
-            else -> "${kdy.dayOfMonth}. ${kdy.monthValue}."
+            0L -> veta(R.string.dnes)
+            1L -> veta(R.string.zitra)
+            else -> kdy.format(DateTimeFormatter.ofPattern(veta(R.string.vzor_dne), Locale.forLanguageTag(rec())))
         }
-        val text = dalsi.text.removePrefix(Upozorneni.PRIPOMINKA)
-        return "Nejbližší $den v ${kdy.format(DateTimeFormatter.ofPattern("H:mm"))}: $text"
+        val text = obsahPripominky(dalsi.text) ?: dalsi.text
+        return veta(R.string.nejblizsi, den, kdy.format(DateTimeFormatter.ofPattern("H:mm")), text)
     }
 
-    private fun rychle(kam: LinearLayout) = sekce(kam, R.drawable.hovor, "Mluvit jedním ťuknutím") {
+    private fun rychle(kam: LinearLayout) = sekce(kam, R.drawable.hovor, veta(R.string.jednim_tuknutim)) {
         addView(
-            popisek("Otevře Lunu a rovnou poslouchá. Konec věty pozná sama.", 14f, barvy.tlumeny),
+            popisek(veta(R.string.jednim_tuknutim_popis), 14f, barvy.tlumeny),
             sirka(8),
         )
         val plocha = getSystemService(AppWidgetManager::class.java)
         if (plocha.isRequestPinAppWidgetSupported) {
             addView(
-                tlacitko("Přidat tlačítko na plochu", barvy.linka) {
+                tlacitko(veta(R.string.pridat_na_plochu), barvy.linka) {
                     plocha.requestPinAppWidget(ComponentName(context, Widget::class.java), null, null)
                 },
                 sirka(12),
@@ -196,7 +216,7 @@ class NastaveniActivity : Obrazovka() {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             addView(
-                tlacitko("Přidat dlaždici k rychlému nastavení", barvy.linka) {
+                tlacitko(veta(R.string.pridat_dlazdici), barvy.linka) {
                     getSystemService(StatusBarManager::class.java).requestAddTileService(
                         ComponentName(context, Dlazdice::class.java),
                         getString(R.string.app),
@@ -209,16 +229,16 @@ class NastaveniActivity : Obrazovka() {
         }
     }
 
-    private fun displej(kam: LinearLayout) = sekce(kam, R.drawable.telefon, "Telefon") {
-        prepinac("Vibrace", "Při otázce, připomínce a začátku nahrávání.", volby.vibrace) { volby.vibrace = it }
+    private fun displej(kam: LinearLayout) = sekce(kam, R.drawable.telefon, veta(R.string.telefon)) {
+        prepinac(veta(R.string.vibrace), veta(R.string.vibrace_popis), volby.vibrace) { volby.vibrace = it }
         prepinac(
-            "Otevírat odkazy a hudbu tady",
-            "I bez slov „v telefonu“. Na počítači je pak otevře „na počítači“.",
+            veta(R.string.otevirat_tady),
+            veta(R.string.otevirat_tady_popis),
             volby.otviratTady,
         ) { volby.otviratTady = it }
         prepinac(
-            "Zůstat připojená na pozadí",
-            "Odpovědi a otázky přijdou jako oznámení, i když Lunu nemáte otevřenou. Spotřebuje víc baterie.",
+            veta(R.string.na_pozadi),
+            veta(R.string.na_pozadi_popis),
             volby.pozadi,
         ) {
             volby.pozadi = it
@@ -228,43 +248,43 @@ class NastaveniActivity : Obrazovka() {
         }
         if (volby.pozadi) {
             addView(
-                tlacitko("Spoření baterie", barvy.linka) {
+                tlacitko(veta(R.string.sporeni), barvy.linka) {
                     otevri(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
                 },
                 sirka(10),
             )
         }
-        prepinac("Nezhasínat displej", "Dokud je Luna otevřená. Víc vybíjí baterii.", volby.nezhasinat) { volby.nezhasinat = it }
+        prepinac(veta(R.string.nezhasinat), veta(R.string.nezhasinat_popis), volby.nezhasinat) { volby.nezhasinat = it }
     }
 
-    private fun pocitac(kam: LinearLayout) = sekce(kam, R.drawable.pocitac, "Počítač") {
+    private fun pocitac(kam: LinearLayout) = sekce(kam, R.drawable.pocitac, veta(R.string.pocitac)) {
         val pocitac = Pocitac.nacti(volby.pamet)
-        addView(popisek(pocitac?.jmeno?.uppercase().orEmpty().ifEmpty { "Počítač s Lunou" }, 16f, barvy.text), sirka(12))
+        addView(popisek(pocitac?.jmeno?.uppercase().orEmpty().ifEmpty { veta(R.string.pocitac_s_lunou) }, 16f, barvy.text), sirka(12))
         pocitac?.let {
-            val venku = it.cestyVenku.joinToString(" a ").ifEmpty { "jen doma" }
-            addView(popisek("Adresa ${it.adresa}, mimo domov $venku", 13f, barvy.tlumeny))
+            val venku = it.cestyVenku.reduceOrNull { a, b -> veta(R.string.obe_cesty, a, b) } ?: veta(R.string.jen_doma)
+            addView(popisek(veta(R.string.adresa, it.adresa, venku), 13f, barvy.tlumeny))
         }
         addView(
-            tlacitko("Smazat rozhovor z telefonu", barvy.linka) {
+            tlacitko(veta(R.string.smazat_z_telefonu), barvy.linka) {
                 dotaz(
-                    "Smazat rozhovor?",
-                    "Zmizí jen z telefonu. Co si Luna pamatuje, zůstane v počítači.",
-                    "Smazat",
-                    "Zrušit",
+                    veta(R.string.smazat_rozhovor_otazka),
+                    veta(R.string.smazat_z_telefonu_popis),
+                    veta(R.string.smazat),
+                    veta(R.string.zrusit),
                 ) {
                     volby.smazanoDo = maxOf(volby.smazanoDo, intent.getLongExtra(NASTAVENI_NAPOSLEDY, 0))
-                    Toast.makeText(context, "Rozhovor je smazaný", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, veta(R.string.rozhovor_smazan), Toast.LENGTH_SHORT).show()
                 }
             },
             sirka(14),
         )
         addView(
-            tlacitko("Odpojit od Luny", barvy.linka) {
+            tlacitko(veta(R.string.odpojit_od_luny), barvy.linka) {
                 dotaz(
-                    "Odpojit od Luny?",
-                    "Příště bude potřeba telefon znovu spárovat. Ze seznamu v počítači ho odeberete v okně Luny na záložce Přehled.",
-                    "Odpojit",
-                    "Zrušit",
+                    veta(R.string.odpojit_otazka),
+                    veta(R.string.odpojit_popis),
+                    veta(R.string.odpojit),
+                    veta(R.string.zrusit),
                 ) {
                     upozorneni.odpoj()
                     finish()
@@ -339,7 +359,7 @@ class NastaveniActivity : Obrazovka() {
 
     private fun kolecko(odstin: Odstin) = View(this).apply {
         val vybrana = odstin == volby.odstin
-        contentDescription = odstin.jmeno
+        contentDescription = veta(odstin.jmeno)
         isSelected = vybrana
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL

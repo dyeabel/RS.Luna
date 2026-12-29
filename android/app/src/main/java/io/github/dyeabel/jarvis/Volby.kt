@@ -52,6 +52,10 @@ class Volby(kde: Context) {
         get() = vyber(pamet.getString("odstin", null), Odstin.MODRA)
         set(v) = pamet.edit().putString("odstin", v.name).apply()
 
+    var jazyk: Jazyk
+        get() = vyber(pamet.getString("jazyk", null), Jazyk.TELEFON)
+        set(v) = pamet.edit().putString("jazyk", v.name).apply()
+
     /** Násobek běžné velikosti písma v rozhovoru. */
     var pismo: Float
         get() = pamet.getFloat("pismo", 1f)

@@ -65,13 +65,13 @@ class PlanActivity : Obrazovka() {
         val cislo = ++dotaz
         thread {
             val vysledek = runCatching {
-                val spojeni = Spojeni(pocitac) { volby.otviratTady }
+                val spojeni = Spojeni(pocitac, ::rec) { volby.otviratTady }
                 if (zmena == null) spojeni.ukoly() else spojeni.posliNove("/ukoly", zmena.toString().toByteArray())
             }
             runOnUiThread {
                 if (zmena != null) meni = false
                 if (isDestroyed) return@runOnUiThread
-                val duvod = vysledek.exceptionOrNull()?.let(::proc)
+                val duvod = vysledek.exceptionOrNull()?.let { proc(it) }
                 if (duvod == null) potom() else jinak(duvod)
                 if (cislo != dotaz) return@runOnUiThread
                 vysledek.onSuccess {

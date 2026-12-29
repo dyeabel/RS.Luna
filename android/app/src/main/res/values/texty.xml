@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stejná jména i značky mají values a values-cs, hlídá to JazykTest. -->
+<resources>
+
+    <!-- Tlačítko na ploše, dlaždice a systémové výběry -->
+    <string name="mluvit">Talk</string>
+    <string name="mluvit_popis">Opens Luna and starts listening right away</string>
+
+    <!-- Společné -->
+    <string name="povolte_v_nastaveni">Allow it in the phone settings</string>
+    <string name="zpet">Back</string>
+    <string name="zrusit">Cancel</string>
+    <string name="smazat">Delete</string>
+    <string name="smazat_rozhovor_otazka">Delete the conversation?</string>
+    <string name="odepnout">Unpin</string>
+    <string name="pripnout">Pin to top</string>
+    <string name="prejmenovat">Rename</string>
+    <string name="smazat_rozhovor">Delete conversation</string>
+    <string name="smazat_vsude">“%1$s” will disappear from the phone and the computer. This cannot be undone.</string>
+    <string name="nechat">Keep</string>
+    <string name="nazev_vymysli">Luna will make up a name</string>
+    <string name="prejmenovat_rozhovor">Rename conversation</string>
+    <string name="ulozit">Save</string>
+
+    <!-- Nastavení -->
+    <string name="verze">The phone sends text and recordings encrypted and only to your computer.\nVersion %1$s</string>
+    <string name="nastaveni">Settings</string>
+    <string name="vzhled">Appearance</string>
+    <string name="jazyk_aplikace">App language</string>
+    <string name="podle_telefonu">Same as phone</string>
+    <string name="motiv">Theme</string>
+    <string name="motiv_tmavy">Dark</string>
+    <string name="motiv_svetly">Light</string>
+    <string name="barva">Color</string>
+    <string name="modra">Blue</string>
+    <string name="zelena">Green</string>
+    <string name="fialova">Purple</string>
+    <string name="ruzova">Pink</string>
+    <string name="pismo">Text size in the conversation</string>
+    <string name="pismo_male">Small</string>
+    <string name="pismo_bezne">Normal</string>
+    <string name="pismo_vetsi">Larger</string>
+    <string name="pismo_velke">Largest</string>
+    <string name="pismo_ukazka">The text will be this big.</string>
+    <string name="hlas">Voice</string>
+    <string name="plynuly">Continuous conversation</string>
+    <string name="plynuly_popis">After you tap the microphone, Luna keeps listening after every answer. She stops when you say “that\'s all” or stay silent for a while.</string>
+    <string name="nahlas">Read answers aloud</string>
+    <string name="nahlas_popis">In the same voice Luna has at the computer.</string>
+    <string name="rychlost">Speech rate</string>
+    <string name="rychlost_08">0.8×</string>
+    <string name="rychlost_12">1.2×</string>
+    <string name="rychlost_14">1.4×</string>
+    <string name="pripominky">Reminders</string>
+    <string name="zavrena">Even when the app is closed</string>
+    <string name="zavrena_popis">The phone itself announces reminders and timers, even away from home.</string>
+    <string name="chybi_oznameni">The phone is not allowed to show notifications yet.</string>
+    <string name="povolit_oznameni">Allow notifications</string>
+    <string name="chybi_presnost">Without the “Alarms &amp; reminders” permission they can be a few minutes late.</string>
+    <string name="povolit_presnost">Allow exact time</string>
+    <string name="nic_v_planu">Nothing planned.</string>
+    <string name="dnes">today</string>
+    <string name="zitra">tomorrow</string>
+    <string name="vzor_dne">\'on\' d MMMM</string>
+    <string name="nejblizsi">Next %1$s at %2$s: %3$s</string>
+    <string name="jednim_tuknutim">Talk with one tap</string>
+    <string name="jednim_tuknutim_popis">Opens Luna and starts listening right away. She recognizes the end of a sentence herself.</string>
+    <string name="pridat_na_plochu">Add a button to the home screen</string>
+    <string name="pridat_dlazdici">Add a tile to Quick Settings</string>
+    <string name="telefon">Phone</string>
+    <string name="vibrace">Vibration</string>
+    <string name="vibrace_popis">For a question, a reminder and the start of a recording.</string>
+    <string name="otevirat_tady">Open links and music here</string>
+    <string name="otevirat_tady_popis">Even without the words “on the phone”. To open them on the computer, say “on the computer”.</string>
+    <string name="na_pozadi">Stay connected in the background</string>
+    <string name="na_pozadi_popis">Answers and questions arrive as notifications even when Luna is not open. Uses more battery.</string>
+    <string name="sporeni">Battery saving</string>
+    <string name="nezhasinat">Keep the screen on</string>
+    <string name="nezhasinat_popis">While Luna is open. Uses more battery.</string>
+    <string name="pocitac">Computer</string>
+    <string name="pocitac_s_lunou">Computer with Luna</string>
+    <string name="obe_cesty">%1$s and %2$s</string>
+    <string name="jen_doma">not available</string>
+    <string name="adresa">Address %1$s, away from home %2$s</string>
+    <string name="smazat_z_telefonu">Delete the conversation from the phone</string>
+    <string name="smazat_z_telefonu_popis">It will disappear only from the phone. What Luna remembers stays in the computer.</string>
+    <string name="rozhovor_smazan">The conversation is deleted</string>
+    <string name="odpojit_od_luny">Disconnect from Luna</string>
+    <string name="odpojit_otazka">Disconnect from Luna?</string>
+    <string name="odpojit_popis">Next time you will have to pair the phone again. To remove it from the list on the computer, open the Overview tab in Luna\'s window.</string>
+    <string name="odpojit">Disconnect</string>
+
+    <!-- Oznámení -->
+    <string name="neodeslano_text">“%1$s” has been waiting for a long time. Open Luna and decide whether it still applies.</string>
+    <string name="neodeslano">The message has not been sent yet</string>
+    <string name="je_pripojena">Luna is connected</string>
+    <string name="hledam_lunu">Looking for Luna</string>
+    <string name="vypnout">Turn off</string>
+    <string name="pta_se">Luna is asking</string>
+    <string name="nova_zprava">Luna: new message</string>
+    <string name="pripominka">Reminder</string>
+    <plurals name="odlozit">
+        <item quantity="one">Snooze for %1$d minute</item>
+        <item quantity="other">Snooze for %1$d minutes</item>
+    </plurals>
+    <string name="kanal_spojeni">Background connection</string>
+    <string name="kanal_zpravy">Messages from Luna</string>
+    <string name="kanal_prani">Waiting for a tap</string>
+    <string name="kanal_pripominky">Reminders and timers</string>
+    <string name="prani_casovac">Tap to start the timer</string>
+    <string name="prani_budiky">Tap to show the alarms</string>
+    <string name="prani_odkaz">Tap to open the link</string>
+    <string name="prani_hudba">Tap to play the music</string>
+    <string name="prani_budik">Tap to set the alarm for %1$s</string>
+    <string name="prani_aplikace">Tap to open %1$s</string>
+
+    <!-- Spojení s počítačem -->
+    <string name="umi_novejsi">Only a newer version of the app can do this</string>
+    <string name="oznameni_vypnuta">Luna\'s notifications are turned off on the phone</string>
+    <string name="chyba_cislo">Error %1$d</string>
+    <string name="stary_pocitac">The computer needs a newer version of Luna for this</string>
+    <string name="pocitac_nedostupny">The computer is not available</string>
+    <string name="nerozumim">I do not understand the answer from the computer</string>
+</resources>

@@ -171,7 +171,7 @@ class MainActivity : SRozhovorem(), Okno {
 
     // Spojení
 
-    private fun spojeniS(pocitac: Pocitac) = Spojeni(pocitac) { volby.otviratTady }
+    private fun spojeniS(pocitac: Pocitac) = Spojeni(pocitac, ::rec) { volby.otviratTady }
 
     private fun sleduj() {
         if (viditelna && spojeni != null) Zpravy.pripoj(applicationContext, this)
@@ -187,7 +187,7 @@ class MainActivity : SRozhovorem(), Okno {
     override fun nejde(chyba: IOException) = when {
         chyba !is Odmitnuto -> hledam()
         chyba.stav == 401 -> odebran()
-        else -> ukazStav(chyba.message.orEmpty(), Ton.CHYBA)
+        else -> ukazStav(proc(chyba), Ton.CHYBA)
     }
 
     override fun zprava(zprava: JSONObject, zive: Boolean) {
@@ -329,7 +329,7 @@ class MainActivity : SRozhovorem(), Okno {
                 vysledek.onSuccess(potom).onFailure { chyba ->
                     when {
                         chyba is Odmitnuto && chyba.stav == 401 -> odebran()
-                        chyba is Odmitnuto -> ukazStav(chyba.message.orEmpty(), Ton.CHYBA)
+                        chyba is Odmitnuto -> ukazStav(proc(chyba), Ton.CHYBA)
                         chyba is Nedostupna -> ukazStav("Neodesláno, Luna není v síti", Ton.CHYBA)
                         else -> ukazStav("Spojení se přerušilo, nevím, jestli to Luna dostala", Ton.CHYBA)
                     }
@@ -380,7 +380,7 @@ class MainActivity : SRozhovorem(), Okno {
             ukazFrontu()
             when (chyba) {
                 null -> Unit
-                is Odmitnuto -> ukazStav(chyba.message.orEmpty(), Ton.CHYBA)
+                is Odmitnuto -> ukazStav(proc(chyba), Ton.CHYBA)
                 else -> ukazStav("Neodesláno, Luna není v síti", Ton.CHYBA)
             }
         }
@@ -564,7 +564,7 @@ class MainActivity : SRozhovorem(), Okno {
             ?: return ukazStav("Tohle není kód od Luny", Ton.CHYBA)
         ukazStav("Páruji…", Ton.PRACUJE)
         prace.execute {
-            val vysledek = runCatching { Spojeni.sparuj(pozvanka) }
+            val vysledek = runCatching { Spojeni.sparuj(pozvanka, ::rec) }
             hlavni.post {
                 if (isDestroyed) return@post
                 vysledek.onSuccess {
@@ -574,10 +574,10 @@ class MainActivity : SRozhovorem(), Okno {
                     volby.videno = 0
                     prejdiNa(spojeniS(it))
                 }.onFailure {
-                    val proc = if (it is Odmitnuto) it.message.orEmpty() else {
+                    val duvod = if (it is Odmitnuto) proc(it) else {
                         "Počítač neodpovídá. Je telefon na stejné Wi‑Fi a povolil Lunu firewall?"
                     }
-                    ukazStav(proc, Ton.CHYBA)
+                    ukazStav(duvod, Ton.CHYBA)
                 }
             }
         }

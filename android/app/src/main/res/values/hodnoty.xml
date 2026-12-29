@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app">Luna</string>
-    <string name="mluvit">Mluvit</string>
-    <string name="mluvit_popis">Otevře Lunu a rovnou poslouchá</string>
+    <string name="app" translatable="false">Luna</string>
     <!-- Jen pro ikonu a chvíli před prvním vykreslením, ostatní barvy jsou ve Vzhled.kt. -->
     <color name="pozadi">#101620</color>
     <color name="zacatek">#262624</color>

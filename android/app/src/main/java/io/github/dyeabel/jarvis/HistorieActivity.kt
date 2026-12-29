@@ -69,14 +69,14 @@ class HistorieActivity : Obrazovka() {
         val cislo = ++dotaz
         val co = hledani
         thread(name = "historie") {
-            val spojeni = Spojeni(pocitac)
+            val spojeni = Spojeni(pocitac, ::rec)
             val vysledek = runCatching { if (zmena == null) spojeni.historie(co) else spojeni.historie(zmena) }
             hlavni.post {
                 if (isDestroyed) return@post
                 if (zmena != null && vysledek.isSuccess) return@post potom()
                 if (cislo != dotaz) return@post
                 vysledek.onSuccess { odpoved = it }
-                chyba = vysledek.exceptionOrNull()?.let(::proc).orEmpty()
+                chyba = vysledek.exceptionOrNull()?.let { proc(it) }.orEmpty()
                 ukazSeznam()
             }
         }
@@ -269,7 +269,7 @@ class RozhovorActivity : SRozhovorem() {
     private fun <T> zavolej(co: (Spojeni) -> T, potom: (T) -> Unit) {
         val pocitac = Pocitac.nacti(volby.pamet) ?: return finish()
         thread(name = "rozhovor") {
-            val vysledek = runCatching { co(Spojeni(pocitac)) }
+            val vysledek = runCatching { co(Spojeni(pocitac, ::rec)) }
             hlavni.post {
                 if (isDestroyed) return@post
                 vysledek.onSuccess(potom).onFailure {

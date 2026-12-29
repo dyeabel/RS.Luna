@@ -44,7 +44,7 @@ class Domov(private val kde: Context) {
         }
         val ted = System.currentTimeMillis()
         val domaci = sit(TRANSPORT_WIFI) ?: sit(TRANSPORT_ETHERNET)
-        val spojeni = Spojeni(pocitac)
+        val spojeni = Spojeni(pocitac, kde::rec)
         when {
             domaci != null && spojeni.jeDoma() -> {
                 if (volby.prycOd > 0 && ted - volby.prycOd >= VYPADEK_MS) {

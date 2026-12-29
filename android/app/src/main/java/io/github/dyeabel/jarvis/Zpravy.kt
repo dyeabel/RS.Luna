@@ -92,7 +92,7 @@ object Zpravy {
     private class Drzeni(private val kde: Context, pocitac: Pocitac, private val okno: Okno?) {
         private val volby = Volby(kde)
         private val upozorneni = Upozorneni(kde)
-        private val pres = Spojeni(pocitac) { volby.otviratTady }
+        private val pres = Spojeni(pocitac, kde::rec) { volby.otviratTady }
         private val site = kde.getSystemService(ConnectivityManager::class.java)
         private val probuzeni = Semaphore(0)
 
@@ -248,10 +248,10 @@ object Zpravy {
             val popis = popisPrani(co, text, zprava.optInt("hodina", -1), zprava.optInt("minuta", -1))
             val duvod = when {
                 co == "klavesa" -> klavesa(kde, text)
-                popis == null -> "Tohle umí až novější verze aplikace"
-                !upozorneni.praniPovolena -> "Oznámení Luny jsou v telefonu vypnutá"
+                popis == null -> kde.slozVetu(Veta(R.string.umi_novejsi))
+                !upozorneni.praniPovolena -> kde.slozVetu(Veta(R.string.oznameni_vypnuta))
                 else -> {
-                    upozorneni.prani(prani.pridej(zprava, System.currentTimeMillis()), popis)
+                    upozorneni.prani(prani.pridej(zprava, System.currentTimeMillis()), kde.slozVetu(popis))
                     null
                 }
             }

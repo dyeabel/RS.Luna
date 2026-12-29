@@ -27,7 +27,7 @@ import java.time.format.DateTimeParseException
 import kotlin.concurrent.thread
 
 /** Na jak dlouho tlačítko v oznámení připomínku odloží. */
-private const val ODKLAD_MINUT = 10L
+private const val ODKLAD_MINUT = 10
 
 /**
  * Připomínka nebo časovač a kdy se má ohlásit (v milisekundách).
@@ -55,7 +55,7 @@ fun kdyJe(zapis: String, zona: ZoneId): Long? = try {
  * nezazněla a z plánu přesto zmizela.
  */
 fun novyPlan(nove: List<Polozka>, stare: List<Polozka>, hotovoDo: Long, ted: Long, naZive: Boolean): List<Polozka> {
-    fun jeZrusena(p: Polozka) = p.odlozena && p.text.startsWith("Připomínka: ") &&
+    fun jeZrusena(p: Polozka) = p.odlozena && obsahPripominky(p.text) != null &&
         stare.any { !it.odlozena && it.kdy > ted && it.text == p.text } && nove.none { it.text == p.text }
     val dluh = stare.filter { !jeZrusena(it) && (it.odlozena || (!naZive && it.kdy <= ted)) }
     return (nove.filter { it.kdy > hotovoDo } + dluh).distinct().sortedBy { it.kdy }
@@ -69,6 +69,14 @@ class Upozorneni(private val kde: Context) {
     private val volby = Volby(kde)
     private val budiky = kde.getSystemService(AlarmManager::class.java)
     private val oznameni = kde.getSystemService(NotificationManager::class.java)
+
+    private fun veta(id: Int, vararg udaje: Any) = kde.slozVetu(Veta(id, udaje.toList()))
+
+    /** Jazyk aplikace se změnil. Kanály tím, že se založí znovu, jen dostanou nové jméno. */
+    fun prejmenuj() {
+        oznameni.notificationChannels.forEach { zalozKanal(it.id) }
+        Pozadi.prekresli(kde)
+    }
 
     /** Smí aplikace oznámení ukazovat? */
     val povolena get() = oznameni.areNotificationsEnabled()
@@ -134,7 +142,7 @@ class Upozorneni(private val kde: Context) {
     /** Oznámení [cislo] zmizí a za chvíli se ozve znovu, i bez spojení s počítačem. */
     fun odloz(text: String, cislo: Int) = synchronized(ZAMEK) {
         oznameni.cancel(cislo)
-        val znovu = Polozka(System.currentTimeMillis() + ODKLAD_MINUT * 60_000, text, odlozena = true)
+        val znovu = Polozka(System.currentTimeMillis() + ODKLAD_MINUT * 60_000L, text, odlozena = true)
         uloz((plan() + znovu).sortedBy { it.kdy })
         naplanuj()
     }
@@ -194,8 +202,8 @@ class Upozorneni(private val kde: Context) {
     @SuppressLint("MissingPermission") // Bez povolení systém oznámení jen zahodí.
     fun neodeslano(popis: String) {
         if (Zpravy.vepredu) return
-        val text = "„$popis“ čeká už dlouho. Otevřete Lunu a rozhodněte, jestli to ještě platí."
-        oznameni.notify(FRONTA, zaklad("Zpráva zatím neodešla", text).build())
+        val text = veta(R.string.neodeslano_text, popis)
+        oznameni.notify(FRONTA, zaklad(veta(R.string.neodeslano), text).build())
     }
 
     /** Aplikace je otevřená, oznámení už nejsou potřeba. Zůstane jen, co [zustane]. */
@@ -211,11 +219,11 @@ class Upozorneni(private val kde: Context) {
     fun trvale(pripojeno: Boolean): Notification {
         val vypnout = Intent(kde, Budik::class.java).setAction(VYPNOUT)
         val zamer = PendingIntent.getBroadcast(kde, 0, vypnout, PendingIntent.FLAG_IMMUTABLE)
-        return zaklad(if (pripojeno) "Luna je připojená" else "Hledám Lunu", "", SPOJENI)
+        return zaklad(if (pripojeno) veta(R.string.je_pripojena) else veta(R.string.hledam_lunu), "", SPOJENI)
             .setOngoing(true)
             .setAutoCancel(false)
             .setShowWhen(false)
-            .addAction(Notification.Action.Builder(null, "Vypnout", zamer).build())
+            .addAction(Notification.Action.Builder(null, veta(R.string.vypnout), zamer).build())
             .build()
     }
 
@@ -228,7 +236,7 @@ class Upozorneni(private val kde: Context) {
     fun otazka(id: Long, text: String) {
         // Stejná po novém spojení nepípne, jiná ano.
         if (ukazanaOtazka() != id) oznameni.cancel(OTAZKA, 0)
-        val otazka = soukrome("Luna se ptá", text, ZPRAVY).setOnlyAlertOnce(true)
+        val otazka = soukrome(veta(R.string.pta_se), text, ZPRAVY).setOnlyAlertOnce(true)
         posli(OTAZKA, 0, otazka.addExtras(Bundle().apply { putLong(OTAZKA, id) }))
     }
 
@@ -261,7 +269,7 @@ class Upozorneni(private val kde: Context) {
     /** Na zamčené obrazovce, která obsah skrývá, řekne jen, že něco přišlo. */
     private fun soukrome(titul: String, text: String, kanal: String) = zaklad(titul, text, kanal)
         .setVisibility(Notification.VISIBILITY_PRIVATE)
-        .setPublicVersion(zaklad("Luna: nová zpráva", "", kanal).build())
+        .setPublicVersion(zaklad(veta(R.string.nova_zprava), "", kanal).build())
 
     @SuppressLint("MissingPermission") // Bez povolení systém oznámení jen zahodí.
     private fun posli(znacka: String, cislo: Int, co: Notification.Builder) = oznameni.notify(znacka, cislo, co.build())
@@ -293,28 +301,29 @@ class Upozorneni(private val kde: Context) {
 
     @SuppressLint("MissingPermission") // Bez povolení systém oznámení jen zahodí.
     private fun ukaz(co: Polozka) {
-        val pripominka = co.text.startsWith(PRIPOMINKA)
-        val text = co.text.removePrefix(PRIPOMINKA)
+        val pripominka = obsahPripominky(co.text)
+        val text = pripominka ?: co.text
         val odlozit = PendingIntent.getBroadcast(
             kde,
             co.hashCode(),
             Intent(kde, Budik::class.java).setAction(ODLOZIT).putExtra("text", co.text).putExtra("cislo", co.hashCode()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val hlaseni = zaklad(if (pripominka) "Připomínka" else "Luna", text)
+        val zaChvili = kde.vJazyce().resources.getQuantityString(R.plurals.odlozit, ODKLAD_MINUT, ODKLAD_MINUT)
+        val hlaseni = zaklad(if (pripominka != null) veta(R.string.pripominka) else "Luna", text)
             .setCategory(Notification.CATEGORY_REMINDER)
             .setWhen(co.kdy)
-            .addAction(Notification.Action.Builder(null, "Odložit o $ODKLAD_MINUT minut", odlozit).build())
+            .addAction(Notification.Action.Builder(null, zaChvili, odlozit).build())
             .build()
         oznameni.notify(co.hashCode(), hlaseni)
     }
 
     private fun zalozKanal(kanal: String) {
         val (jmeno, dulezitost) = when (kanal) {
-            SPOJENI -> "Spojení na pozadí" to NotificationManager.IMPORTANCE_LOW
-            ZPRAVY -> "Zprávy od Luny" to NotificationManager.IMPORTANCE_DEFAULT
-            PRANI -> "Co čeká na ťuknutí" to NotificationManager.IMPORTANCE_HIGH
-            else -> "Připomínky a časovače" to NotificationManager.IMPORTANCE_HIGH
+            SPOJENI -> veta(R.string.kanal_spojeni) to NotificationManager.IMPORTANCE_LOW
+            ZPRAVY -> veta(R.string.kanal_zpravy) to NotificationManager.IMPORTANCE_DEFAULT
+            PRANI -> veta(R.string.kanal_prani) to NotificationManager.IMPORTANCE_HIGH
+            else -> veta(R.string.kanal_pripominky) to NotificationManager.IMPORTANCE_HIGH
         }
         oznameni.createNotificationChannel(NotificationChannel(kanal, jmeno, dulezitost))
     }
@@ -349,7 +358,6 @@ class Upozorneni(private val kde: Context) {
     ).toString()
 
     companion object {
-        const val PRIPOMINKA = "Připomínka: "
         const val ODLOZIT = "odlozit"
         const val VYPNOUT = "vypnout"
 
@@ -402,7 +410,7 @@ class Dohled : JobService() {
                 }
             }
             // Doma nemusí být nikdo nebo počítač spí. Platí pak poslední známý plán.
-            runCatching { Upozorneni(this).prijmi(Spojeni(pocitac).plan(), naZive = false) }
+            runCatching { Upozorneni(this).prijmi(Spojeni(pocitac, ::rec).plan(), naZive = false) }
             Domov(this).over()
             jobFinished(prace, false)
         }
@@ -412,7 +420,7 @@ class Dohled : JobService() {
     /** Vrátí, jestli se to má zkusit znovu. */
     private fun dorucuj(pocitac: Pocitac): Boolean {
         val fronta = Fronta(this)
-        runCatching { fronta.odesli(Spojeni(pocitac)) }
+        runCatching { fronta.odesli(Spojeni(pocitac, ::rec)) }
         val (dal, dlouho) = fronta.vse().partition { it.sama(System.currentTimeMillis()) }
         dlouho.lastOrNull()?.let { Upozorneni(this).neodeslano(it.popis) }
         return dal.isNotEmpty()

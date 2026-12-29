@@ -98,6 +98,8 @@ const OPENS_HERE: &str = "x-otevirat";
 const CAN: &str = "x-umi";
 /// Aplikace drží spojení, i když není vidět. Posílá se jen se zprávami.
 const BACKGROUND: &str = "x-pozadi";
+/// Jazyk aplikace v telefonu, `cs` nebo `en`. Starší aplikace hlavičku neposílá a je česky.
+const LANGUAGE: &str = "x-jazyk";
 /// Kolik obrázků počká, až si je telefon stáhne.
 const PICTURES: usize = 12;
 
@@ -1265,14 +1267,23 @@ fn refuse(status: StatusCode, why: &str) -> Response {
     (status, Json(json!({ "chyba": why }))).into_response()
 }
 
-/// Z internetu se bez klíče nikdo nedozví ani to, které cesty Luna zná. Po prvním špatném
-/// pokusu se spojení zavře.
+/// Celý požadavek se vyřídí v jazyce telefonu, i odmítnutí.
 async fn guard(
     ConnectInfo(visitor): ConnectInfo<Visitor>,
     Shared(server): Shared<Server>,
     request: Request,
     next: Next,
 ) -> Response {
+    let lang = match request.headers().get(LANGUAGE) {
+        Some(asked) if asked == "en" => Lang::En,
+        _ => Lang::Cs,
+    };
+    reply::scope(lang, let_in(visitor, server, request, next)).await
+}
+
+/// Z internetu se bez klíče nikdo nedozví ani to, které cesty Luna zná. Po prvním špatném
+/// pokusu se spojení zavře.
+async fn let_in(visitor: Visitor, server: Server, request: Request, next: Next) -> Response {
     if !visitor.is_away() {
         return next.run(request).await;
     }
@@ -1354,10 +1365,13 @@ async fn pair(
     }
     match server.phones.pair(&asked.kod, &asked.jmeno) {
         Ok(Some((key, name))) => {
-            server.hud.set(
-                State::Done,
-                &crate::say!("Spárován telefon {name}", "Phone {name} is paired"),
-            );
+            // Tohle se ukáže u počítače, jazyk telefonu tu neplatí.
+            reply::within(server.store.get().jazyk, || {
+                server.hud.set(
+                    State::Done,
+                    &crate::say!("Spárován telefon {name}", "Phone {name} is paired"),
+                );
+            });
             #[cfg(all(windows, not(test)))]
             crate::tray::notify(&crate::reply::within(server.store.get().jazyk, || {
                 crate::say!(
@@ -2172,6 +2186,120 @@ pub mod tests {
         store.change(|s| s.telefon = true).unwrap();
         phones.remove(&phones.list()[0].0).unwrap();
         assert_eq!(call(port, &cert, key, "POST /rekni", hello).await.0, 401);
+        tasks.iter().for_each(JoinHandle::abort);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Telefon připomínku a časovač pozná jen podle slov, která tu Luna skutečně řekne.
+    #[test]
+    fn phone_knows_reminders_in_both_languages() {
+        use crate::when::Repeat;
+        let app = concat!(
+            include_str!("../android/app/src/main/java/io/github/dyeabel/jarvis/Pozadi.kt"),
+            include_str!("../android/app/src/main/java/io/github/dyeabel/jarvis/Upozorneni.kt"),
+        );
+        let known: Vec<Vec<&str>> = app
+            .lines()
+            .filter(|line| line.trim_end().ends_with("// protokol"))
+            .map(|line| line.split('"').skip(1).step_by(2).collect())
+            .collect();
+        assert_eq!(known.len(), 2, "{known:?}");
+        let now = Now::parse("2026-12-23 10:00:00").unwrap();
+        for (lang, words) in [Lang::Cs, Lang::En].into_iter().zip(&known) {
+            let [reminder, missed, timer, ended, late] = words[..] else {
+                panic!("{words:?}");
+            };
+            reply::within(lang, || {
+                let (tools, _) = crate::tools::tests::fake_tools(&format!("telefon-vety-{lang:?}"));
+                let at = now.stamp() + 60;
+                let add = |text| tools.reminders.add(at, text, Repeat::Jednou, false, now);
+                add("léky").unwrap();
+                let said = tools.reminders.upcoming(now, 1).remove(0).1;
+                assert_eq!(said, format!("{reminder}léky."));
+                let said = tools
+                    .reminders
+                    .due(Now::from_stamp(at + 5 * 3600))
+                    .remove(0);
+                assert!(said.starts_with(missed), "{said}");
+                assert_eq!(said.split_once(": ").unwrap().1, "léky.");
+                for (seconds, label) in [(600, ""), (3725, "vajíčka")] {
+                    tools.timers.set(seconds, label).unwrap();
+                    let set = tools.timers.all().pop().unwrap();
+                    let (said, said_late) = (set.announced(false), set.announced(true));
+                    assert!(said.starts_with(timer) && said.contains(ended), "{said}");
+                    assert_eq!(said_late.replacen(late, ended, 1), said);
+                    assert_ne!(said_late, said);
+                }
+            });
+        }
+    }
+
+    #[tokio::test]
+    async fn request_answers_in_the_language_of_the_phone() {
+        let dir = std::env::temp_dir().join(format!("luna-jazyk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let phones = Phones::open(&dir).unwrap();
+        let (server, mut received) = bare_server(phones.clone(), "telefon-jazyk");
+        let tools = Arc::clone(&server.tools);
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let tasks = server.serve(listener, false).unwrap();
+        let (cert, _) = identity(&dir.join("telefon")).unwrap();
+        let code = phones.start_pairing().unwrap();
+        let key = phones.pair(&code, "Pixel").unwrap().unwrap().0;
+        tools.tasks.add("zavolat účetní do zítřka").unwrap();
+        // Další hlavička se veze za klíčem.
+        let with = |key: &str, lang: &str| format!("{key}\r\nX-Jazyk: {lang}");
+        for (lang, due, refused, wrong) in [
+            (
+                "en",
+                "tomorrow",
+                "the phone is not paired",
+                "the code is not valid",
+            ),
+            ("cs", "zítra", "telefon není spárovaný", "kód neplatí"),
+            ("de", "zítra", "telefon není spárovaný", "kód neplatí"),
+            ("", "zítra", "telefon není spárovaný", "kód neplatí"),
+        ] {
+            let (known, unknown) = match lang {
+                "" => (key.clone(), "x".into()),
+                lang => (with(&key, lang), with("x", lang)),
+            };
+            let (status, body) = call(port, &cert, &known, "GET /ukoly", "").await;
+            assert_eq!(status, 200, "{body}");
+            let all = serde_json::from_str::<Value>(&body).unwrap();
+            assert_eq!(all["ukoly"][0]["termin"], due, "{lang}");
+            let (status, body) = call(port, &cert, &unknown, "GET /ukoly", "").await;
+            assert_eq!(status, 401);
+            assert!(body.contains(refused), "{lang}: {body}");
+            let pair = r#"{"kod":"x","jmeno":"Cizí"}"#;
+            let (_, body) = call(port, &cert, &unknown, "POST /sparovat", pair).await;
+            assert!(body.contains(wrong), "{lang}: {body}");
+        }
+        // Rozhovor má řeč podle věty a připomínka tu, ve které vznikla.
+        let english = with(&key, "en");
+        phones.line(&phones.list()[0].0).say("Je poledne.");
+        let hello = r#"{"text":"kolik je hodin"}"#;
+        assert_eq!(
+            call(port, &cert, &english, "POST /rekni", hello).await.0,
+            202
+        );
+        let Some(Input::Phone(line, Order::Text(text))) = received.recv().await else {
+            panic!("povel nedorazil");
+        };
+        assert_eq!(text, "kolik je hodin");
+        let id = line.0.kept.lock().unwrap()[0].0;
+        assert_eq!(
+            line.text_of(id).unwrap(),
+            ("Je poledne.".into(), Some(Lang::Cs))
+        );
+        let now = Now::local();
+        tools
+            .reminders
+            .add(now.stamp(), "koš", crate::when::Repeat::Jednou, true, now)
+            .unwrap();
+        let (_, body) = call(port, &cert, &english, "POST /doma", "{}").await;
+        assert_eq!(body, r#"{"pripominky":["Připomínka: koš."]}"#);
         tasks.iter().for_each(JoinHandle::abort);
         std::fs::remove_dir_all(&dir).unwrap();
     }

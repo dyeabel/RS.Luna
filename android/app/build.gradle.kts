@@ -32,10 +32,15 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "pravidla.pro")
         }
     }
+    // Jazyk se přepíná i v aplikaci, obchod proto musí dodat všechny, ne jen ten z telefonu.
+    bundle {
+        language { enableSplit = false }
+    }
     lint {
         warningsAsErrors = true
-        // Aplikace je jen česky a verze knihoven hlídá člověk.
-        disable += setOf("SetTextI18n", "UseKtx", "GradleDependency", "AndroidGradlePluginVersion", "OldTargetApi", "NewerVersionAvailable")
+        // Rozhovor, historie a plán jsou zatím jen česky. Verze knihoven hlídá člověk.
+        // MissingQuantity chce česky i tvar pro desetinná čísla, ta aplikace neskloňuje.
+        disable += setOf("SetTextI18n", "MissingQuantity", "UseKtx", "GradleDependency", "AndroidGradlePluginVersion", "OldTargetApi", "NewerVersionAvailable")
     }
 }
 

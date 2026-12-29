@@ -1426,11 +1426,11 @@ fn chore(said: &Said, from: usize, time: &str) -> Option<String> {
     if clock {
         return Some(format!("připomeň me {time} to {rest}"));
     }
-    // Ráno a večer bez hodiny neumí ani úkol, ani připomínka.
-    let daypart = ["ráno", "odpoledne", "večer"]
+    // Ráno a večer bez hodiny neumí ani úkol, ani připomínka, a po hodině se úkol neopakuje.
+    let unknown = ["ráno", "odpoledne", "večer", "každou hodinu"]
         .iter()
         .any(|w| time.ends_with(w));
-    (!daypart).then(|| format!("přidej úkol {time} {rest}"))
+    (!unknown).then(|| format!("přidej úkol {time} {rest}"))
 }
 
 #[cfg(test)]
@@ -1982,6 +1982,8 @@ mod tests {
             "every Monday take out the trash at 7 pm",
             "every Friday water the plants 6pm",
             "every day feed the cat 8 p.m.",
+            // Úkol se po hodině opakovat neumí.
+            "every hour water the plants",
         ] {
             assert_eq!(local::find(text, &tools), None, "{text}");
         }

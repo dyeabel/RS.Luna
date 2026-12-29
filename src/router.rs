@@ -1422,7 +1422,7 @@ impl Router {
         *self.0.last_code.lock().unwrap() = Instant::now();
         let port = self.ready_port().await?;
         let mut system = DEV_PROMPT.to_string();
-        if normalize(asked).iter().any(|w| w.starts_with("navrh")) {
+        if is_design(asked) {
             system += DESIGN_PROMPT;
         }
         let mut messages = vec![json!({ "role": "system", "content": system })];
@@ -1443,9 +1443,7 @@ impl Router {
             "max_tokens": DEV_ANSWER,
             "id_slot": 1,
         });
-        // „Rychle mi řekni, …“ na rozmýšlení nečeká.
-        let quick = |w: &String| w.starts_with("richl") || w.starts_with("strucn");
-        if !normalize(asked).iter().any(quick) {
+        if !is_quick(asked) {
             body["max_tokens"] = (DEV_THINKING + DEV_ANSWER).into();
             body["chat_template_kwargs"] = json!({ "enable_thinking": true });
             body["thinking_budget_tokens"] = DEV_THINKING.into();
@@ -2712,11 +2710,36 @@ impl Choice {
     }
 }
 
+/// „Rychle mi řekni, …“ na rozmýšlení nečeká.
+fn is_quick(asked: &str) -> bool {
+    // Po [`normalize`] je z „quickly“ „quickli“.
+    let quick = |w: &String| {
+        w.starts_with("richl") || w.starts_with("strucn") || w == "quickli" || w == "briefli"
+    };
+    normalize(asked).iter().any(quick)
+}
+
+/// Chce uživatel od vývojáře návrh?
+fn is_design(asked: &str) -> bool {
+    normalize(asked)
+        .iter()
+        .any(|w| w.starts_with("navrh") || w == "design")
+}
+
 #[cfg(test)]
 pub mod tests {
     use std::io::{Read, Write};
 
     use super::*;
+
+    #[test]
+    fn a_hurry_and_a_design_are_heard_in_english() {
+        assert!(is_quick("quickly, how do I sort a list in Python?"));
+        assert!(is_quick("briefly, what is a closure"));
+        assert!(!is_quick("how do I sort a list in Python?"));
+        assert!(is_design("design an expense app"));
+        assert!(!is_design("explain this code to me"));
+    }
 
     fn read_request(stream: &mut std::net::TcpStream) -> Vec<u8> {
         let (mut data, mut part) = (Vec::new(), [0; 4096]);

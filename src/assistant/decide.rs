@@ -1036,6 +1036,15 @@ pub(super) async fn for_claude_code(
     done.inspect_err(|e| crate::problem!("{e:#}")).ok()
 }
 
+/// Po [`normalize`] je z „locally“ „localli“.
+fn wants_local(asked: &str) -> bool {
+    let words = normalize(asked);
+    words
+        .iter()
+        .any(|w| w.starts_with("mistn") || w == "localli")
+        || words.windows(2).any(|w| w[0] == "local" && w[1] == "model")
+}
+
 /// Otázka z programování, případně i s kódem z projektu nebo ze schránky.
 async fn develop(
     router: &Router,
@@ -1045,8 +1054,8 @@ async fn develop(
     events: &mpsc::UnboundedSender<Event>,
 ) -> Result<Vec<Event>, &'static str> {
     // „Zeptej se místního modelu“ nebo „zkus to místně“ platí i se zapnutým Claude Code.
-    let here = normalize(asked).iter().any(|w| w.starts_with("mistn"));
-    let claude = crate::claude_code::ClaudeCode::is_on(&tools.db.store().get()) && !here;
+    let claude =
+        crate::claude_code::ClaudeCode::is_on(&tools.db.store().get()) && !wants_local(asked);
     if !claude && !router.is_enabled() {
         return Err("místní model je vypnutý"); // jen česky: důvod předání Claudovi
     }
@@ -2123,6 +2132,19 @@ pub(crate) mod tests {
     }
 
     /// Sada `mereni/dvojice.tsv`: anglická věta udělá totéž co česká.
+    #[test]
+    fn the_local_model_is_asked_for_in_english() {
+        for said in [
+            "try it locally and add a test",
+            "try it locally in Python",
+            "ask the local model",
+            "zkus to místně",
+        ] {
+            assert!(super::wants_local(said), "{said}");
+        }
+        assert!(!super::wants_local("why does the local variable change"));
+    }
+
     #[tokio::test]
     async fn pairs_do_the_same() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/mereni/dvojice.tsv");

@@ -506,7 +506,7 @@ pub fn request(text: &str, now: Now) -> Option<Request> {
         }
         let stop = has(&["zrus", "prestan", "ukonci", "vipni"]) && has(&["hlida"]);
         if stop || has(&["nehlidej"]) {
-            let which = named_watch(&words);
+            let which = named_watch(&words)?;
             return Some(match which.is_empty() {
                 true => Request::Cancel,
                 false => Request::CancelOne(which),
@@ -553,25 +553,25 @@ pub(crate) fn is_every(word: &str) -> bool {
 }
 
 /// Co kromě povelu ve větě o rušení hlídání zbylo, tedy které hlídání. „Všechno“ je všechno.
-fn named_watch(words: &[(&str, String)]) -> String {
+/// `None`: „všechno“ s výjimkou, to pravidla nerozhodnou.
+fn named_watch(words: &[(&str, String)]) -> Option<String> {
     const COMMAND: &[&str] = &["zrus", "prestan", "ukonci", "vipni", "hlida", "nehlid"];
     const SMALL: &[&str] = &[
         "to", "ten", "ta", "tu", "toho", "tom", "tim", "tohle", "na", "v", "ve", "se", "me", "dal",
         "s", "z", "k", "o", "u",
     ];
-    if words.iter().any(|(_, w)| is_every(w)) {
-        return String::new();
-    }
+    let every = words.iter().any(|(_, w)| is_every(w));
     let rest: Vec<&str> = words
         .iter()
         .filter(|(_, w)| {
             !COMMAND.iter().any(|c| w.starts_with(c))
+                && !(every && (is_every(w) || ["uz", "moje", "ti"].contains(&w.as_str())))
                 && !SMALL.contains(&w.as_str())
                 && !crate::matcher::is_courtesy(w)
         })
         .map(|(word, _)| word.trim_matches(|c: char| !c.is_alphanumeric()))
         .collect();
-    rest.join(" ")
+    (!every || rest.is_empty()).then(|| rest.join(" "))
 }
 
 /// Co chce uživatel hlídat podle místního modelu. Bez „až“ nebo „hlídej“ se splete snadno.

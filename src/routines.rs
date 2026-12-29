@@ -348,9 +348,18 @@ fn manage(text: &str) -> Option<Request> {
     if has(&["nezrus", "nesmaz"]) || words.len() > 10 {
         return None;
     }
-    if has(&["zrus", "smaz", "vimaz", "odeber", "odstran", "ukonci"]) {
+    const CANCEL: &[&str] = &["zrus", "smaz", "vimaz", "odeber", "odstran", "ukonci"];
+    if has(CANCEL) {
         if has(&["vsech"]) || words[about] == "rutini" && about + 1 == words.len() {
-            return Some(Request::CancelAll);
+            // Výjimka nebo podmínka nesmí skončit smazáním všech.
+            let bare = words.iter().all(|w| {
+                w.starts_with("rutin")
+                    || CANCEL.iter().any(|s| w.starts_with(s))
+                    || wording::is_all(w)
+                    || crate::matcher::is_courtesy(w)
+                    || ["ta", "ten", "tu", "moji"].contains(&w.as_str())
+            });
+            return bare.then_some(Request::CancelAll);
         }
         let which: Vec<&str> = words[about + 1..]
             .iter()
@@ -430,6 +439,41 @@ fn command(rest: &[String]) -> Option<&[String]> {
 
 #[cfg(test)]
 mod tests {
+    /// „Všechny kromě…“ nesmí smazat všechny, ani hlídání.
+    #[test]
+    fn exceptions_never_cancel_everything() {
+        let tools = crate::tools::tests::probe("vsechny-krome");
+        for said in [
+            "zruš všechny rutiny kromě počasí",
+            "zruš všechny rutiny s počasím",
+            "zruš všechny rutiny o víkendu",
+            "kromě počasí zruš rutiny",
+            "přestaň hlídat všechno kromě stahování",
+            "zruš všechno hlídání kromě stahování",
+        ] {
+            let found = format!("{:?}", crate::local::find(said, &tools));
+            for all in ["CancelRoutines", "CancelWatches"] {
+                assert!(!found.contains(all), "{said}: {found}");
+            }
+        }
+        use crate::{local::Local, tools::Action};
+        for (said, wanted) in [
+            ("zruš všechny rutiny", Action::CancelRoutines),
+            ("smaž mi prosím všechny moje rutiny", Action::CancelRoutines),
+            ("zruš všechny rutiny, díky moc", Action::CancelRoutines),
+            ("zruš rutiny", Action::CancelRoutines),
+            ("cancel all routines", Action::CancelRoutines),
+            ("zruš všechno hlídání", Action::CancelWatches),
+            ("už přestaň hlídat všechno", Action::CancelWatches),
+        ] {
+            assert_eq!(
+                crate::local::find(said, &tools),
+                Some(Local::Do(wanted)),
+                "{said}"
+            );
+        }
+    }
+
     use super::*;
     use crate::reminders::Moved;
     use crate::when::tests::now;

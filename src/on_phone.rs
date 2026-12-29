@@ -1075,6 +1075,21 @@ mod tests {
     }
 
     #[test]
+    fn words_of_an_english_query_do_not_put_the_search_off() {
+        for query in [
+            "what to do after a tick bite",
+            "when does the post office open",
+            "what to do before a flight",
+        ] {
+            assert_eq!(
+                wanted(&format!("search the web on my phone for {query}"), true),
+                Some(Open::Link(search_url(query))),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
     fn phone_is_named_in_english() {
         for (text, rest, phone) in [
             ("open it on my phone", "open it", true),

@@ -422,6 +422,7 @@ pub fn is_risky(text: &str) -> bool {
             "neruš mě",
             "soustředím se",
             "najdi na webu",
+            "najdi v telefonu na internetu",
             // „When I say …“ nic nedělá hned a „when did I last …“ se jen ptá.
             "když řeknu",
             "kdy jsem naposledy",
@@ -1569,6 +1570,7 @@ mod tests {
             "write to Claude to fix the tests later",
             "don't send me the second screen",
             "send me the left monitor in five minutes",
+            "don't search the web on my phone for a vánočka recipe",
         ] {
             assert!(is_risky(text), "{text}");
         }

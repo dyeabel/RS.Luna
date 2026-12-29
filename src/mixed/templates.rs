@@ -1990,6 +1990,14 @@ mod tests {
             "add to my calendar a meeting from nine to eleven tomorrow",
             "add a meeting from nine to eleven tomorrow",
             "add an event lunch from 9 to 11 to my calendar on Monday",
+            "add to my calendar a meeting between nine and eleven tomorrow",
+            "add to my calendar a meeting from eleven to midnight tomorrow",
+            "add to my calendar a meeting until midnight tomorrow",
+            "add a meeting 9 to 11 tomorrow",
+            "add a meeting 9-11 tomorrow",
+            // Konec rozsahu si vzal čas, v názvu by zbylo „from nine to“.
+            "add a meeting from nine to eleven o'clock tomorrow",
+            "add a meeting between nine and eleven o'clock tomorrow",
         ] {
             assert_eq!(local::find(text, &tools), None, "{text}");
         }
@@ -2002,6 +2010,11 @@ mod tests {
             }
             other => panic!("{text}: {other:?}"),
         }
+        // „One to one“ hodiny nejsou.
+        assert_eq!(
+            find("add to my calendar a one to one with Petr tomorrow").as_deref(),
+            Some("dej do kalendáře one to one with Petr zítra")
+        );
     }
 
     #[test]

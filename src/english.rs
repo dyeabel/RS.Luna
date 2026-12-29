@@ -1200,12 +1200,44 @@ pub fn short_answer(text: &str) -> Option<String> {
     (!short.is_empty() && short != text).then_some(short)
 }
 
-/// Stojí ve slovech hodiny od–do: „a meeting from nine to eleven“?
+/// Zbyly ve slovech hodiny: „from nine to eleven“, „between 9 and 11“, „9-11“, „until midnight“?
+/// I rozsah, jehož konec si už vzal čas: „from nine to“.
 pub(crate) fn has_hours(text: &str) -> bool {
+    let digit = |w: &str| w.starts_with(|c: char| c.is_ascii_digit());
+    let mut words = Vec::new();
+    for word in text.split_whitespace() {
+        match word.split_once(['-', '–']) {
+            Some((a, b)) if digit(a) && digit(b) => words.extend([a, "to", b]),
+            _ => words.push(word),
+        }
+    }
     let read = Reader {
-        plain: plain(&text.split_whitespace().collect::<Vec<_>>()),
+        plain: plain(&words),
     };
-    (0..read.plain.len()).any(|i| read.at(i) == "from" && read.hours(i).is_some())
+    // Hodina, která končí těsně před slovem `i`.
+    let before = |i: usize| {
+        (i.saturating_sub(3)..i).find_map(|from| {
+            let start = Reader {
+                plain: read.plain[from..i].to_vec(),
+            };
+            let (said, taken) = start.clock(0)?;
+            (taken == i - from).then_some(said)
+        })
+    };
+    (0..read.plain.len()).any(|i| {
+        let after = read.clock(i + 1).map(|(said, _)| said);
+        match read.at(i) {
+            "until" | "till" => after.is_some(),
+            joint @ ("to" | "and") => {
+                (joint == "to" || read.plain[..i].iter().any(|w| w == "between"))
+                    // „One to one“ rozsah není.
+                    && before(i).is_some_and(|from| {
+                        i + 1 == read.plain.len() || after.is_some_and(|till| till != from)
+                    })
+            }
+            _ => false,
+        }
+    })
 }
 
 /// Jen den nebo datum bez dalších slov: „For Monday“, „the 5th of May“.

@@ -172,7 +172,7 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
         languages.contains(w)
             || [
                 "funkc", "skript", "kod", "test", "trid", "program", "dotaz", "function", "script",
-                "code", "class", "queri",
+                "code", "class", "queri", "method", "loop", "modul",
             ]
             .iter()
             .any(|t| w.starts_with(t))
@@ -732,6 +732,8 @@ mod tests {
             "write a loop that prints ten numbers",
             "write a Python decorator that logs calls",
             "write a function that validates an email",
+            "write a method to sort a list that contains nulls",
+            "write a loop to go over the files that changed",
             "what does the new function in main.rs do",
             "what does new do in Java",
         ] {

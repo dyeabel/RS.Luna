@@ -5,7 +5,7 @@ S Lunou můžete mluvit i z telefonu s Androidem, doma na Wi‑Fi, a když to
 
 ## Spárování
 
-1. Řekněte u počítače **„spáruj telefon“**, nebo v okně Luny na záložce Přehled zvolte
+1. Řekněte u počítače **„spáruj telefon“ (*pair my phone*)**, nebo v okně Luny na záložce Přehled zvolte
    **Telefon → Spárovat telefon…** Na obrazovce se ukáže QR kód. Platí jednou a pět minut.
 2. Při prvním zapnutí se Windows zeptají, jestli má Luna přístup k síti. Povolte jí ho pro
    typ sítě, na kterém doma jste.
@@ -76,7 +76,7 @@ ozve první, takže mimo domov nečeká, až ta domácí selže.
 
 - **Zpráva se neztratí.** Zůstane nad polem na psaní a telefon ji odešle, až se k Luně dostane,
   i když aplikaci mezitím zavřete. Odpověď najdete v rozhovoru, až ji otevřete.
-- **Na starší než deset minut se nejdřív zeptá.** „Ztlum hudbu“ z dopoledne už večer platit nemusí.
+- **Na starší než deset minut se nejdřív zeptá.** „Ztlum hudbu“ (*mute the music*) z dopoledne už večer platit nemusí.
   Šipkou ji pošlete, křížkem zahodíte.
 - **Zeptá se i tehdy, když se spojení přerušilo uprostřed** a není jisté, jestli Luna zprávu dostala.
   Nic se tak neudělá dvakrát.
@@ -94,14 +94,14 @@ ozve první, takže mimo domov nečeká, až ta domácí selže.
   [budík a časovač](#budík-a-časovač-v-telefonu).
 - Tlačítko vlevo nahoře otevře nabídku s [dřívějšími rozhovory](#dřívější-rozhovory), plánem a nastavením.
 - V **Plánu** jde úkoly odškrtnout nebo připsat i s termínem
-  („zavolat účetní do pátku“), u návyků označit dnešek a zastavit měření času. V kalendáři
+  („zavolat účetní do pátku“ (*call the accountant by Friday*)), u návyků označit dnešek a zastavit měření času. V kalendáři
   na dva týdny jde událost přidat a ťuknutím upravit nebo smazat, u opakované i jen jeden den.
   Projekty jsou jen k nahlédnutí. Vidět je to jen ve spojení s počítačem.
 - Nad odpovědí je napsané, **kdo ji zpracoval**: místní model v počítači, Claude, nebo
   „bez modelu“ u pevných povelů. Při práci je to vidět i nahoře vedle stavu.
 - Ohlásí připomínky a časovače, i když je aplikace zavřená, počítač vypnutý nebo nejste doma.
 
-Odpověď zazní tam, odkud přišel povel. **Svolení platí jen tam, kde zazněla otázka:** „ano“
+Odpověď zazní tam, odkud přišel povel. **Svolení platí jen tam, kde zazněla otázka:** „ano“ (*yes*)
 z telefonu nepotvrdí, na co se Luna ptala u počítače, ani naopak. U příkazů telefon ukáže
 jejich přesné znění.
 
@@ -117,8 +117,8 @@ nejsou. Co řeknete v anonymním režimu, v historii není.
 
 ### Přechod mezi počítačem a telefonem
 
-Rozhovor je jeden, jen se přesune jinam. Řekněte **„pokračuj v telefonu“**, nebo v telefonu
-**„pokračuj na počítači“**. Totéž je v nabídce telefonu (*Převzít rozhovor z počítače*, *Pokračovat
+Rozhovor je jeden, jen se přesune jinam. Řekněte **„pokračuj v telefonu“ (*continue on my phone*)**, nebo v telefonu
+**„pokračuj na počítači“ (*continue on the computer*)**. Totéž je v nabídce telefonu (*Převzít rozhovor z počítače*, *Pokračovat
 na počítači*) a v okně u rozhovoru pod třemi tečkami.
 
 - Přejde i odpověď, kterou Luna zrovna vymýšlí, a dlouhá práce, třeba kreslení.
@@ -129,7 +129,7 @@ na počítači*) a v okně u rozhovoru pod třemi tečkami.
 
 ### Obrázky od Luny
 
-„Nakresli hrocha v zimě“ řečené do telefonu přijde jako obrázek do rozhovoru. Ťuknutím ho zvětšíte
+„Nakresli hrocha v zimě“ (*draw a hippo in winter*) řečené do telefonu přijde jako obrázek do rozhovoru. Ťuknutím ho zvětšíte
 (dvojí ťuknutí nebo prsty ho přiblíží), uložíte do Obrázky/Luna nebo pošlete dál. V počítači
 zůstane ve stažených souborech. V telefonu je jen do příštího spuštění aplikace, když ho neuložíte.
 
@@ -143,31 +143,31 @@ Telefon vidí jen práce, o které si sám řekl.
 Je to **vypnuté**. Zapnete to jen u počítače, v Nastavení v kartě **Telefon** volbou **Posílat
 snímky obrazovky do telefonu**. Potom do telefonu řekněte:
 
-- „Pošli mi snímky obrazovek“, „pošli mi screenshot“ nebo „ukaž mi, co je na monitorech“: přijde
+- „Pošli mi snímky obrazovek“ (*send me screenshots*), „pošli mi screenshot“ (*send me a screenshot*) nebo „ukaž mi, co je na monitorech“ (*show me what's on the monitors*): přijde
   každý monitor zvlášť v plném rozlišení, s popiskem a časem.
-- „Pošli mi druhou obrazovku“, „pošli mi levý monitor“: přijde jen ten jeden.
-- Hned potom „pošli to podrobněji“: tytéž monitory přijdou po levé a pravé půlce, ať je drobné
+- „Pošli mi druhou obrazovku“ (*send me the second screen*), „pošli mi levý monitor“ (*send me the left monitor*): přijde jen ten jeden.
+- Hned potom „pošli to podrobněji“ (*send it in more detail*): tytéž monitory přijdou po levé a pravé půlce, ať je drobné
   písmo čitelné. Platí to deset minut, jen z téhož telefonu a dokud neřeknete něco jiného.
 
-Věta o snímcích nesmí chtít nic dalšího. „Pošli mi screenshot a ztlum zvuk“ nebo „pošli Petrovi
-screenshot“ snímky do telefonu nepošle.
+Věta o snímcích nesmí chtít nic dalšího. „Pošli mi screenshot a ztlum zvuk“ (*send me a screenshot and mute the sound*) nebo „pošli Petrovi
+screenshot“ (*send Petr a screenshot*) snímky do telefonu nepošle.
 
-Dokud je volba vypnutá nebo aplikace v telefonu obrázky neumí, „ukaž mi, co je na monitorech“
+Dokud je volba vypnutá nebo aplikace v telefonu obrázky neumí, „ukaž mi, co je na monitorech“ (*show me what's on the monitors*)
 obrazovky jen popíše jako dřív.
 
-Po „co se děje na počítači“ se Luna sama zeptá, jestli má poslat i snímky.
+Po „co se děje na počítači“ (*what's happening on my computer*) se Luna sama zeptá, jestli má poslat i snímky.
 
 Na snímku je všechno, co na monitoru je, i hesla a terminál. Snímek dostane jen telefon, který si
 o něj řekl, v počítači se neukládá a v záznamu zůstane jen jejich počet. V telefonu je do příštího
 spuštění aplikace, když si ho sami neuložíte. Zamčený počítač se nevyfotí. Věta „udělej
-screenshot“ dál jen uloží snímek v počítači.
+screenshot“ (*take a screenshot*) dál jen uloží snímek v počítači.
 
 ### Plynulý rozhovor
 
 Na mikrofon jen **ťukněte** a mluvte. Konec věty Luna pozná podle dvou vteřin ticha, odpoví a hned
 zase poslouchá.
 
-- **Skončí**, když řeknete „to je vše“, „stačí“ nebo „dost“, deset vteřin mlčíte, ťuknete na
+- **Skončí**, když řeknete „to je vše“ (*that's all*), „stačí“ (*that's enough*) nebo „dost“ (*enough*), deset vteřin mlčíte, ťuknete na
   **Ukončit rozhovor** nebo z aplikace odejdete.
 - **Skočit do řeči** jí můžete ťuknutím na mikrofon. Hlasem ne, telefon by slyšel i ji.
 - Když už mluvíte, další ťuknutí větu hned odešle a na ticho nečeká.
@@ -178,33 +178,33 @@ zase poslouchá.
 Ťukněte na **plus** vedle psaní, nebo v jiné aplikaci zvolte **Sdílet → Luna**. Nic se neodešle
 samo: příloha počká nad psaním, dokud neřeknete, nenapíšete nebo neťuknete, co s ní.
 
-| Pošlete | A třeba řeknete |
-|---|---|
-| fotku, nejvýš 4 | „Co je na fotce?“, „Přečti, co je tam napsané“ |
-| PDF, Word, Excel, PowerPoint, LibreOffice, text | „Shrň to“, „Do kdy to mám zaplatit?“ |
-| odkaz | „Shrň to“, „Otevři to na počítači“ |
-| text | „Přelož to“, „Dej to do schránky počítače“, „Ulož to do poznámek“ |
-| cokoli jiného | „Ulož to do počítače“ |
+| Pošlete | A třeba řeknete | Anglicky |
+|---|---|---|
+| fotku, nejvýš 4 | „Co je na fotce?“, „Přečti, co je tam napsané“ | *what's in the photo?*, *read what it says there* |
+| PDF, Word, Excel, PowerPoint, LibreOffice, text | „Shrň to“, „Do kdy to mám zaplatit?“ | *summarize it*, *when do I have to pay it by?* |
+| odkaz | „Shrň to“, „Otevři to na počítači“ | *summarize it*, *open it on the computer* |
+| text | „Přelož to“, „Dej to do schránky počítače“, „Ulož to do poznámek“ | *translate it*, *put it in the computer's clipboard*, *save it to my notes* |
+| cokoli jiného | „Ulož to do počítače“ | *save it to the computer* |
 
-- Dál se můžete ptát ještě deset minut: „a co je v tom souboru o ceně?“, „co je na té fotce vlevo?“
+- Dál se můžete ptát ještě deset minut: „a co je v tom souboru o ceně?“ (*and what does the file say about the price?*), „co je na té fotce vlevo?“ (*what's on the left in that photo?*)
 - Čte je **místní model**. Když nestačí, zeptá se, jestli je má ukázat Claudovi. Bez otázky je
-  dostane, jen když řeknete „zeptej se Clauda…“.
+  dostane, jen když řeknete „zeptej se Clauda…“ (*ask Claude…*).
 - Soubory smí mít dohromady 20 MB. Z naskenovaného PDF uvidí Luna první čtyři strany a řekne to.
   Drobné písmo a jména na fotkách může přečíst s chybou.
-- „Ulož to“ dá soubor do stažených. Stávající soubor nepřepíše a program nikdy nespustí. Fotka se
+- „Ulož to“ (*save it*) dá soubor do stažených. Stávající soubor nepřepíše a program nikdy nespustí. Fotka se
   ukládá zmenšená.
 - Stránku za odkazem stahuje počítač. Co je jen po přihlášení, nepřečte.
 
 ### Otevírání v telefonu
 
-Řekněte v povelu „v telefonu“ nebo „na mobilu“:
+Řekněte v povelu „v telefonu“ (*on my phone*) nebo „na mobilu“ (*on my mobile*):
 
-- „otevři v telefonu seznam.cz“, „najdi v telefonu na internetu recept na vánočku“
-- „pusť v telefonu Queen na Spotify“, „další písnička v telefonu“
-- „otevři v telefonu Mapy“
+- „otevři v telefonu seznam.cz“ (*open seznam.cz on my phone*), „najdi v telefonu na internetu recept na vánočku“ (*search the web on my phone for a vánočka recipe*)
+- „pusť v telefonu Queen na Spotify“ (*play Queen on my phone on Spotify*), „další písnička v telefonu“ (*next song on my phone*)
+- „otevři v telefonu Mapy“ (*open Maps on my phone*)
 
-Když v nastavení zapnete **Otevírat odkazy a hudbu tady**, „v telefonu“ u odkazů a hudby říkat
-nemusíte a na počítači je otevře „na počítači“. Funguje to jen z telefonu a s otevřenou aplikací.
+Když v nastavení zapnete **Otevírat odkazy a hudbu tady**, „v telefonu“ (*on my phone*) u odkazů a hudby říkat
+nemusíte a na počítači je otevře „na počítači“ (*on the computer*). Funguje to jen z telefonu a s otevřenou aplikací.
 [Na pozadí](#připojená-i-na-pozadí) místo otevření přijde oznámení, na které ťuknete.
 Jestli hudební aplikace začne hrát hned, nebo jen ukáže hledání, záleží na ní. Když ji v telefonu
 nemáte, otevře se web služby.
@@ -213,11 +213,11 @@ nemáte, otevře se web služby.
 
 Nastaví se přímo v Hodinách telefonu, takže zazní, i když je Luna i počítač vypnutý:
 
-- „nastav v telefonu budík na sedm“, „vzbuď mě v telefonu v šest třicet“
-- „nastav v telefonu budík na sedm každý pracovní den“
-- „nastav v telefonu časovač na deset minut“, nejvýš na 24 hodin
+- „nastav v telefonu budík na sedm“ (*set an alarm on my phone for seven*), „vzbuď mě v telefonu v šest třicet“ (*wake me up on my phone at six thirty*)
+- „nastav v telefonu budík na sedm každý pracovní den“ (*set an alarm on my phone for seven every weekday*)
+- „nastav v telefonu časovač na deset minut“ (*set a ten minute timer on my phone*), nejvýš na 24 hodin
 
-Z telefonu stačí u budíku „nastav budík na sedm“. U počítače se bez slov „v telefonu“ ozve budík
+Z telefonu stačí u budíku „nastav budík na sedm“ (*set an alarm for seven*). U počítače se bez slov „v telefonu“ (*on my phone*) ozve budík
 v počítači a s nimi se nastaví v telefonu, který má Lunu zrovna otevřenou. Časovač bez nich běží
 v Luně i z telefonu.
 
@@ -226,8 +226,8 @@ v Luně i z telefonu.
   potvrdí. Když se do pěti sekund neozve, řekne, ať se do něj podíváte.
 - **Jednorázový budík umí jen na příštích 24 hodin.** Na vzdálenější den vám ho Luna připomene
   sama jako jiné připomínky.
-- **Zrušit se musí v Hodinách**, cizí aplikaci to Android nedovolí. „Zruš budík v telefonu“ nebo
-  „ukaž budíky v telefonu“ jejich seznam otevře. Časovač zrušíte tam také.
+- **Zrušit se musí v Hodinách**, cizí aplikaci to Android nedovolí. „Zruš budík v telefonu“ (*cancel the alarm on my phone*) nebo
+  „ukaž budíky v telefonu“ (*show alarms on my phone*) jejich seznam otevře. Časovač zrušíte tam také.
 - Stopky má Luna vlastní, i když si o ně řeknete z telefonu.
 
 ### Mluvit jedním ťuknutím
@@ -272,8 +272,8 @@ Luna pošle telefonu plán předem a budík si pak nastaví sám telefon. Přež
   odložené oznámení. Jednorázová, která už zazněla, v plánu není, a tak její odložené oznámení
   zazní vždycky.
 
-**„Připomeň mi, až přijdu domů, že mám zalít kytky“** se ozve po návratu, hned jak se telefon
-připojí k domácí síti. „Až přijdu zítra domů“ počká na zítřek.
+**„Připomeň mi, až přijdu domů, že mám zalít kytky“ (*remind me when I get home to water the plants*)** se ozve po návratu, hned jak se telefon
+připojí k domácí síti. „Až přijdu zítra domů“ (*when I get home tomorrow*) počká na zítřek.
 
 - **Polohu Luna nečte a nikam neposílá.** Že jste doma, pozná telefon podle toho, že se dovolal
   počítači v jeho síti. Počítač proto musí být zapnutý.

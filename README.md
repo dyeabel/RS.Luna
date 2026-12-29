@@ -24,9 +24,9 @@ you of a meeting or runs a command in the terminal. Speech, commands and most qu
 - **Written in Rust**, with a native window and an encrypted memory.
 
 > [!NOTE]
-> Luna's window, voice and documentation are in Czech. She also understands many English commands
-> and answers whole English sentences in English, but short status messages stay in Czech and
-> permission is given with Czech words such as “souhlasím” (I agree).
+> Luna's window and documentation are in Czech. Her replies follow your sentence: an English
+> command gets English questions and answers, a Czech one gets Czech. Permission works in both,
+> for example “souhlasím” or “I agree”.
 > [More about mixing languages](docs/pouzivani.md#čeština-s-angličtinou)
 
 ## What Luna can do
@@ -35,6 +35,7 @@ you of a meeting or runs a command in the terminal. Speech, commands and most qu
 |---|---|---|
 | **Apps and windows** | open, close, save and arrange | „dej Word doleva a Excel doprava“<br><sub>put Word on the left and Excel on the right</sub> |
 | **Screen and web** | click, scroll, read and summarise what is on screen | „shrň mi tuhle stránku“<br><sub>summarise this page for me</sub> |
+| **What's going on** | describe what is on your screens and what the computer is doing | „co se děje na počítači?“<br><sub>what is happening on my computer?</sub> |
 | **Terminal** | run commands and explain errors | „spusť v terminálu git status“<br><sub>run git status in the terminal</sub> |
 | **Writing** | rewrite, correct, translate and dictate | „přepiš to slušněji“<br><sub>rewrite this more politely</sub> |
 | **Watching** | tell you when a build or a download finishes | „řekni mi, až doběhne sestavení“<br><sub>tell me when the build is done</sub> |
@@ -137,7 +138,7 @@ card, and only the rest goes to Claude. Every action passes the same rules, whoe
 ## Privacy and safety
 
 - **The program decides what is allowed, not the model.** Risky actions wait for your consent.
-  Shutting down, paying or deleting in a window needs the full word “souhlasím”.
+  Shutting down, paying or deleting in a window needs the full word “souhlasím” or “I agree”.
 - **Your voice is not sent to any cloud service.** Claude receives text, and sees the contents of a
   window only if you allow it.
 - **Passwords and payment cards are off limits.** Luna does not read them or fill them in.

@@ -1934,7 +1934,7 @@ pub(crate) mod tests {
         names.extend(name_day.as_deref());
         let mut wrong = Vec::new();
         for (english, content) in rows {
-            if ["model", "pohled"].contains(&content.as_str()) {
+            if ["model", "pohled", "vývoj"].contains(&content.as_str()) {
                 continue;
             }
             // Jméno podle věty: zkoušky běží souběžně a adresář souborů nesmí být společný.
@@ -2098,6 +2098,30 @@ pub(crate) mod tests {
         assert_eq!(said, ["Task added: buy milk."]);
     }
 
+    /// Sada `mereni/dvojice.tsv` má všechny věty prověrky; „a / b“ v ní jsou dvě.
+    #[test]
+    fn every_audited_pair_is_kept() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let read = |path: &str| std::fs::read_to_string(format!("{root}/{path}")).unwrap();
+        let audit = read("docs/relay/specs/2026-12-27-proverka-anglictiny.md");
+        let pairs = read("mereni/dvojice.tsv");
+        let kept: Vec<&str> = pairs
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .filter_map(|line| line.split('\t').nth(1))
+            .collect();
+        // Řádky 7 až 272; pod nimi jsou odpovědi na otázky.
+        let rows: Vec<&str> = audit.lines().skip(6).take(266).collect();
+        assert_eq!(rows.len(), 266);
+        let missing: Vec<&str> = rows
+            .iter()
+            .flat_map(|row| row.split('|').nth(4).expect(row).split(" / "))
+            .map(|english| english.trim().trim_start_matches('>'))
+            .filter(|english| !kept.contains(english))
+            .collect();
+        assert!(missing.is_empty(), "{}", missing.join("\n"));
+    }
+
     /// Sada `mereni/dvojice.tsv`: anglická věta udělá totéž co česká.
     #[tokio::test]
     async fn pairs_do_the_same() {
@@ -2124,7 +2148,7 @@ pub(crate) mod tests {
             // „Za hodinu“: mezi oběma větami mohla přeskočit sekunda.
             let after = unstamped(rules_say(czech, &tools).await);
             let fits = match content {
-                "model" => wanted == "-" && said == "-",
+                "model" | "vývoj" => wanted == "-" && said == "-",
                 _ => {
                     for pair in content.split(';') {
                         if let Some((from, to)) = pair.split_once('=') {

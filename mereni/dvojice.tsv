@@ -1,5 +1,6 @@
 # Stejná věta česky a anglicky: česky, anglicky, obsah (anglicky=česky, prázdné = stejný výsledek,
-# „model“ = obě mlčí, „pohled“ = pohled na obrazovku).
+# „model“ = obě mlčí, „pohled“ = pohled na obrazovku,
+# „vývoj“ = obě mlčí, otázku na programování si vezme model).
 přidej úkol koupit mléko	add a task buy milk	buy milk=koupit mléko
 přidej úkol koupit mléko	add buy milk to my to-do list	buy milk=koupit mléko
 přidej důležitý úkol zavolat účetní do pátku	add an important task call the accountant by Friday	call the accountant=zavolat účetní
@@ -381,3 +382,206 @@ diktuj do Wordu: Dobrý den, …	dictate into Word: Good morning, …	"Word"="Wo
 místo pondělí napiš úterý	instead of Monday write Tuesday	Monday=pondělí;Tuesday=úterý
 oprav pondělí na úterý	correct Monday to Tuesday	Monday=pondělí;Tuesday=úterý
 nahraď pondělí úterým	replace Monday with Tuesday	Monday=pondělí;Tuesday=úterým;inflect: false=inflect: true
+# Zbylé příklady z návodu.
+dost	enough	
+stačí	that's enough	
+pšt	shush	
+už nic	nothing else	
+nech toho	quiet	
+přestaň	quiet	
+najdi mi recept na…	find me a recipe for…	model
+další písničku	next song	
+otevři Discord	open Discord	model
+Počkej	moment	model
+stop	stop	
+souhlasím	I agree	model
+ne	no	model
+ano	yes	model
+a už se neptej	and don't ask again	model
+přečti úkoly	read my tasks	
+Luno, …	Luna, …	model
+Souhlasím, Luno, udělej to.	I agree, Luna, do it.	model
+Když řeknu …	when I say …	model
+Luno, zkontroluj se	Luna, check yourself	
+začni zkoušku	start the voice test	model
+Dál	next	model
+znovu	again	model
+to bylo špatně	that was wrong	model
+Konec zkoušky	end the test	model
+skipni tenhle song	skip this song	
+mutni to	mute it	
+refreshni stránku	refresh the page	
+nastav timer na deset minut	set a timer for ten minutes	
+close Spotify	close Spotify	
+dej mi vědět za půl hoďky	let me know in half an hour	
+týmsy	Teams	model
+slek	Slack	model
+krom	Chrome	model
+VS Code	VS Code	model
+otevři ten excel s rozpočtem	open the budget spreadsheet	model
+najdi na webu…	search the web for…	model
+přetáhni tři na Koš	drag three to Koš	
+přepni zvuk na Arctis	switch the sound to Arctis	
+teď si nic neukládej	turn on incognito mode	
+smaž první úkol	delete the first task	
+přesuň poradu na středu	move the meeting to Wednesday	schůzku=poradu
+odinstaluj Skype	uninstall Skype	
+napiš v Pythonu funkci, která…	write a Python function that…	vývoj
+co dělá main.rs v projektu Luna	what does main.rs in the Luna project do	vývoj
+navrhni aplikaci na výdaje	design an expense app	vývoj
+klikni na Další a ztlum zvuk	click on Další and mute the sound	model
+přepni na Chrome a obnov stránku	switch to Chrome and refresh the page	
+Smaž fakturu	delete the invoice	model
+hoď do poznámek…	jot down…	model
+co se tam děje	what's going on there	model
+každé ráno otevři Outlook	every morning open Outlook	
+smaž poslední poznámku	delete the last note	
+zruš první rutinu	cancel the first routine	
+smaž připomínku zalít kytky	delete the reminder water the plants	vater the plants=zalit kitki
+přiřaď úkol účetní k projektu Web	assign the task účetní to the project Web	
+zruš zítřejší schůzky	cancel tomorrow's meetings	
+udělej z toho úkol	make a task from it	model
+vrať to	undo that	
+Jak dlouho se ještě soustředím?	how much focus time is left?	
+přelož to do angličtiny	translate it into English	
+Shrň to	summarize it	
+napiš v Rustu funkci, která…	write a Rust function that…	vývoj
+proč se tenhle kód nepřeloží?	why doesn't this code compile?	vývoj
+navrhni mi aplikaci na sledování výdajů	design me an app for tracking expenses	vývoj
+a v Pythonu?	and in Python?	model
+přidej k tomu testy	add tests to it	model
+vysvětli mi tenhle kód	explain this code to me	vývoj
+podívej se na projekt Luna a navrhni, co zlepšit	look at the Luna project and suggest what to improve	model
+rychle	quickly	model
+rychle, jak v Pythonu seřadím seznam?	quickly, how do I sort a list in Python?	vývoj
+a v Kotlinu?	and in Kotlin?	model
+pokračuj	continue	model
+proč padá main.rs v projektu Luna?	why does main.rs in the Luna project crash?	vývoj
+zkus to místně, napiš funkci…	try it locally, write a function…	vývoj
+najdi v dokumentech, kolik platím za bydlení	find in my documents how much I pay for housing	how much I pay for housing=kolik platím za bydlení
+kolik mám zaplatit?	how much do I have to pay?	model
+přepiš ten text	type out that text	model
+ne, hrocha	no, a hippo	model
+hrocha, ne prase	a hippo, not a pig	model
+myslel jsem Brno	I meant Brno	model
+ne Pavlovi, Karlovi	not Pavel, Karel	model
+první	the first one	model
+druhé	the second one	model
+všechny	all of them	model
+Kolik váží hroch?	how much does a hippo weigh?	model
+kdy zemřel Karel Čapek?	when did Karel Čapek die?	model
+Pokračuj na počítači	continue on the computer	
+zruš ten překlad	cancel that translation	model
+přestaň hledat	stop searching	model
+zruš to	cancel it	model
+Najdi poslední fakturu od elektrárny, přejmenuj ji podle data.	find the last invoice from the power company and rename it by its date.	model
+udělej to postupně	do it step by step	model
+naplánuj a udělej	plan it and do it	model
+vynech ten druhý	skip the second one	model
+jen první dva	only the first two	model
+hotovo	done	model
+ukonči úkol	end the task	model
+Nakresli draka nad Prahou	draw a dragon over Prague	a dragon over Prague=draka nad Prahou
+nakresli ještě jeden	draw another one	
+přidej mu brýle	add glasses to him	model
+udělej z toho noc	turn it into night	model
+předělej to na kresbu tužkou	turn it into a pencil drawing	model
+ukaž graf útraty	show the spending chart	model
+graf návyků	habit chart	model
+graf měření času za tenhle týden	time tracking chart for this week	model
+graf splněných úkolů	chart of completed tasks	model
+graf: leden 5, únor 7	chart: January 5, February 7	model
+udělej z té tabulky graf	make a chart from that table	model
+graf z tabulky rozpočet	chart from the spreadsheet rozpočet	model
+graf ze schránky	chart from the clipboard	model
+udělej z toho koláč	make it a pie chart	model
+otoč to na výšku	turn it to portrait	model
+přidej tam březen 300	add March 300 to it	model
+zkopíruj ten graf	copy that chart	model
+udělej schéma, jak probíhá reklamace	make a diagram of how a complaint works	model
+přidej tam tiskárnu	add a printer to it	model
+přejmenuj router na bránu	rename router to gateway	gateway=bránu
+spoj router s počítačem	connect the router to the computer	model
+do toho diagramu	to that diagram	model
+otoč to na šířku	turn it to landscape	model
+zkopíruj ten diagram	copy that diagram	model
+zkopíruj ten diagram jako text	copy that diagram as text	model
+přelož to do němčiny	translate it into German	
+Nový řádek	new line	
+nový odstavec	new paragraph	
+smaž to	delete that	
+smaž poslední slovo	delete the last word	
+smaž posledních pět slov	delete the last five words	
+Upozorni mě, až skončí HandBrake	notify me when HandBrake closes	
+Jaké mám rutiny?	what are my routines?	
+smaž páteční připomínku	delete Friday's reminder	
+smaž připomínky koš a léky	delete the reminders koš and léky	
+smaž první připomínku	delete the first reminder	
+smaž rutiny	delete routines	
+odlož připomínku zubař na pátek	postpone the reminder zubař to Friday	
+druhou	the second one	model
+poslední	the last one	model
+zruš ji	cancel it	model
+zruš tu zítřejší	cancel tomorrow's one	model
+v pátek v deset	on Friday at ten	model
+název porada, kdy zítra v deset	title meeting, when tomorrow at ten	model
+zítra od devíti do jedenácti	tomorrow from nine to eleven	model
+jaké bude zítra počasí v Brně	what's the weather tomorrow in Brno	model
+a v pátek	and on Friday	model
+otevři kalkulačku	open Calculator	model
+tak ji zase zavři	close it again then	model
+kdy hraje Sparta	when does Sparta play	model
+Kam že to nakonec jedeme?	so where are we going in the end?	model
+zeptej se Clauda, co mám ve složce Dokumenty	ask Claude what I have in the Documents folder	model
+podívej se na moje úkoly a navrhni, čím začít	look at my tasks and suggest where to start	model
+rozepiš ten projekt do úkolů v Luně	break that project down into tasks in Luna	model
+napiš sem…	type here…	model
+ulož soubor	save the file	
+kopíruj	copy	
+vlož to sem	paste it here	
+vyber všechno	select everything	
+stiskni windows E	press Windows E	
+otevři Chrome a vlož to	open Chrome and paste it	
+najdi v tomhle obchodě psací stůl	find a desk in this shop	model
+klikni na druhý výsledek	click the second result	model
+klikni na zmenšit mapu	click zoom out the map	zoom out the map=zmenšit mapu
+shrň mi tuhle stránku	summarize this page	model
+Klikni na žlutý trojúhelník	click the yellow triangle	yellow triangle=žlutý trojúhelník
+klikni na Undo History	click Undo History	
+klikni na modrý čtverec a pak na zelený	click the blue square and then the green one	model
+zobraz čísla	show numbers	
+očísluj to	show numbers	
+číslo sedm	number seven	
+klikni na sedm	click seven	
+přetáhni Obrázek na číslo sedm	drag Obrázek to number seven	
+Otevři Chrome a ukaž čísla	open Chrome and show numbers	model
+podívej se do Discordu	look in Discord	model
+Spusť v terminálu testy projektu	run the project tests in the terminal	
+Co je v terminálu?	what's in the terminal?	
+Ztlum hudbu	mute the music	
+zavolat účetní do pátku	call the accountant by Friday	model
+pošli mi screenshot	send me a screenshot	
+Pošli mi screenshot a ztlum zvuk	send me a screenshot and mute the sound	model
+pošli Petrovi screenshot	send Petr a screenshot	model
+udělej screenshot	take a screenshot	
+Co je na fotce?	what's in the photo?	pohled
+Přečti, co je tam napsané	read what it says there	model
+Do kdy to mám zaplatit?	when do I have to pay it by?	model
+Otevři to na počítači	open it on the computer	
+Dej to do schránky počítače	put it in the computer's clipboard	model
+Ulož to do poznámek	save it to my notes	model
+Ulož to do počítače	save it to the computer	model
+a co je v tom souboru o ceně?	and what does the file say about the price?	model
+zeptej se Clauda…	ask Claude…	
+v telefonu	on my phone	model
+na mobilu	on my mobile	model
+další písnička v telefonu	next song on my phone	
+otevři v telefonu Mapy	open Maps on my phone	Maps=Mapy
+na počítači	on the computer	model
+vzbuď mě v telefonu v šest třicet	wake me up on my phone at six thirty	
+Zruš budík v telefonu	cancel the alarm on my phone	
+Až přijdu zítra domů	when I get home tomorrow	model
+přestaň	stop	
+schovej čísla	hide numbers	
+klikni na tužku	click the pencil	pencil=tužku
+klikni na koš	click the bin	bin=koš

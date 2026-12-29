@@ -224,3 +224,30 @@ porovnává konec části.
 `povely-provoz.tsv` má tvar pro `speech_is_understood` (`LUNA_VETY`), skript `cela-cesta.py` ji neumí.
 `povely-druhy.tsv` jsou věty bez slova „úkol“ a „připomeň“, druh u nich rozhoduje model. `pravidla.tsv`
 se neměří: hlídá ji zkouška `rules_match_the_audit` s ostatními.
+
+## Povely česky i anglicky (29. 12. 2026, verze 0.2.1)
+
+Sestavení s anglickými pravidly pro povely z návodu, menší model, klidná karta.
+
+| Sada | správně |
+|---|---|
+| `povely.tsv` | 78 z 80, špatná akce 2 |
+| `povely-kontrola.tsv` | 38 z 39 |
+| `povely-nove.tsv` | 54 z 55 |
+| `povely-kalendar.tsv` | 9 z 9 (výchozí 8), špatná akce 0 |
+| `povely-druhy.tsv` | 13 z 23 (výchozí 12), špatná akce 0 (výchozí 5) |
+| `povely-okna.tsv` | 19 z 21 |
+| `povely-obrazovka.tsv` | 8 z 10 |
+| `povely-den.tsv` | 10 z 11 |
+| `povely-pocitac.tsv` | 12 z 12 |
+| `povely-pripominky.tsv` | 20 z 22 |
+| `povely-navazujici.tsv` | 9 z 9 |
+| `povely-prosinec.tsv` (`speech_is_understood`) | 27 z 28 |
+| `povely-provoz.tsv` (`speech_is_understood`) | 16 z 19 |
+| `anglicky-ladeni.tsv` a `anglicky-kontrola.tsv` | 70 ze 72 |
+
+`prosinec` čeká u „Přestaň hlídat“ zrušení všech hlídání, pravidlo od části 5 zruší jedno. V `provoz`
+se proti výchozím 17 z 19 liší jen „Co se teď děje na počítači?“, na to dnes odpovídá popis počítače.
+Obě čísla jsou stejná jako po části 4.
+
+Skutečný anglický hlas se neměřil, anglické sady jsou napsané věty.

@@ -593,7 +593,9 @@ mod tests {
         for file in std::fs::read_dir(dir).unwrap().flatten() {
             if file.path().extension().is_some_and(|e| e == "tsv") {
                 let text = std::fs::read_to_string(file.path()).unwrap();
-                let said = text.lines().filter_map(|l| l.split('\t').next());
+                // „vývoj“ v `dvojice.tsv` jsou povely z návodu, které k programování patří.
+                let said = text.lines().filter(|l| !l.ends_with("\tvývoj"));
+                let said = said.filter_map(|l| l.split('\t').next());
                 wrong.extend(said.filter(|s| is_about(s, &[])).map(String::from));
             }
         }

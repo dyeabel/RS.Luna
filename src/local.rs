@@ -3186,6 +3186,125 @@ pub(crate) mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// V návodech stojí v uvozovkách i to, co povel není: slova Luny, popisky a příklady slov.
+    const NOT_COMMANDS: &[&str] = &[
+        "Luno",
+        "Luna",
+        "hej Luno",
+        "hey Luna",
+        "Luničko",
+        "lano",
+        "vlna",
+        "Poslouchám",
+        "Přemýšlím",
+        "Řekněte: souhlasím / ne",
+        "hra",
+        "místně",
+        "Claude",
+        "V popředí máte Edge. Dál běží Outlook, Teams a Spotify. Nejvíc počítač zatěžuje Teams, procesor 23 procent, paměť 18 z 32 gigabajtů.",
+        "Na pravé obrazovce…",
+        "Připomínku zalít kytky nemám, je to opakovaný úkol. Mám ho smazat?",
+        "obrázek rocha",
+        "hrocha",
+        "rysa",
+        "krysa",
+        "Myslel jste Zavolat Hrochovi?",
+        "Myslel jste Faktura leden, nebo Faktura únor?",
+        "Je jich víc: zítra v 10:00 zubař; v pátek 25. prosince v 9:00 zubař. Kterou mám zrušit?",
+        "Hroch",
+        "hmotnost",
+        "neověřeno",
+        "nepovedlo se",
+        "nahraď",
+        "(povinné)",
+        "od minula se změnil",
+        "Claude ho nepřijme",
+        "Mám kliknout sem?",
+        "veřejná",
+        "bez modelu",
+        "(+ fotku)",
+        "Luna: nová zpráva",
+        "Anglicky",
+        // Anglické příklady v kapitole „Celá věta anglicky“.
+        "remind me tomorrow at nine to call the dentist",
+        "call the dentist",
+        "draw me a hippo with glasses",
+        "yes",
+        "sure",
+        "go ahead",
+        "I agree",
+        "I confirm",
+        "no",
+        "cancel",
+    ];
+
+    /// Odstavce, odrážky a řádky tabulek návodu, každý na jednom řádku.
+    fn blocks(manual: &str) -> Vec<String> {
+        let mut blocks = vec![String::new()];
+        for line in manual.lines() {
+            let line = line.trim();
+            let item = line.split_once(". ");
+            let item = item.is_some_and(|(n, _)| n.parse::<u8>().is_ok());
+            if line.is_empty() || item || line.starts_with("- ") || line.starts_with('|') {
+                blocks.push(String::new());
+            }
+            let block = blocks.last_mut().unwrap();
+            block.push(' ');
+            block.push_str(line);
+        }
+        blocks
+    }
+
+    /// Každý povel v uvozovkách má v návodu u sebe anglickou podobu ze sady dvojic.
+    #[test]
+    fn manual_has_both_languages() {
+        let mut english = std::collections::HashMap::<String, Vec<String>>::new();
+        let pairs = include_str!("../mereni/dvojice.tsv");
+        for line in pairs.lines().filter(|l| !l.starts_with('#')) {
+            let mut cells = line.split('\t');
+            if let (Some(czech), Some(said)) = (cells.next(), cells.next()) {
+                let said = format!("*{}*", said.to_lowercase());
+                english.entry(czech.to_lowercase()).or_default().push(said);
+            }
+        }
+        let manuals = [
+            ("pouzivani.md", include_str!("../docs/pouzivani.md")),
+            (
+                "obrazovka-a-terminal.md",
+                include_str!("../docs/obrazovka-a-terminal.md"),
+            ),
+            ("telefon.md", include_str!("../docs/telefon.md")),
+        ];
+        let lower = |list: &[&str]| list.iter().map(|s| s.to_lowercase()).collect::<Vec<_>>();
+        let (answers, others) = (lower(ANSWERS), lower(NOT_COMMANDS));
+        let mut left = others.clone();
+        let mut wrong = Vec::new();
+        for (name, manual) in manuals {
+            for block in blocks(manual) {
+                let text = block.split_whitespace().collect::<Vec<_>>().join(" ");
+                let small = text.to_lowercase();
+                for quoted in small.split('„').skip(1) {
+                    let Some((said, _)) = quoted.split_once('“') else {
+                        continue;
+                    };
+                    left.retain(|o| o != said);
+                    if answers.iter().chain(&others).any(|o| o == said) {
+                        continue;
+                    }
+                    match english.get(said) {
+                        None => wrong.push(format!("{name}: bez dvojice: {said}")),
+                        Some(all) if !all.iter().any(|e| small.contains(e)) => {
+                            wrong.push(format!("{name}: chybí anglicky: {said} {all:?}"));
+                        }
+                        Some(_) => {}
+                    }
+                }
+            }
+        }
+        wrong.extend(left.iter().map(|o| format!("v návodu už není: {o}")));
+        assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    }
+
     #[test]
     fn every_long_command_is_known() {
         let (tools, _) = fake_tools("cele-povely");

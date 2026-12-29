@@ -2593,8 +2593,8 @@ fn recognition(ui: &mut Ui, parts: &Parts, s: &mut Settings) {
                     .now(),
                 );
                 ui.label(RichText::new(wanted).size(20.0));
-                if !now.trouble.is_empty() {
-                    ui.label(RichText::new(&now.trouble).color(WARN));
+                if let Some(trouble) = &now.trouble {
+                    ui.label(RichText::new(trouble.now()).color(WARN));
                 } else if now.silent() > Duration::from_secs(20) {
                     ui.label(
                         RichText::new(

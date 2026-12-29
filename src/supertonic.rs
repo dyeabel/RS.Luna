@@ -106,7 +106,7 @@ fn open(dir: &Path) -> Result<Environment> {
     });
     ensure!(
         library.is_file(),
-        crate::say!("chybí {}", "{} is missing", library.display())
+        crate::reply::Later::new(|| crate::say!("chybí {}", "{} is missing", library.display()))
     );
     ort::init_from(&library)
         .map_err(|e| anyhow!("{e}"))?

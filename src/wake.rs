@@ -19,7 +19,7 @@ use crate::{
     hex::{Hex, Voice},
     matcher::normalize,
     pace::Spoken,
-    reply::Later,
+    reply::{Lang, Later, within},
     settings::{Settings, Store},
     speech::Stage,
     supertonic::wav,
@@ -1664,9 +1664,10 @@ fn printer(store: Store, rate: u32) -> impl FnMut(&[f32]) -> anyhow::Result<Opti
         };
         let print = print();
         if let Err(e) = &print {
-            let error = format!("{e:#}");
+            let [error, english] = [Lang::Cs, Lang::En].map(|lang| within(lang, || format!("{e:#}")));
             if error != last_error {
-                crate::problem!("poznávání hlasu: {error}"; "voice recognition: {error}");
+                // jiné údaje: táž chyba v každé řeči
+                crate::problem!("poznávání hlasu: {error}"; "voice recognition: {english}");
                 last_error = error;
             }
         }
@@ -2174,7 +2175,7 @@ mod tests {
         room.ear.recognise(None);
         room.ear.read();
         assert!(room.says(ME, 0.5).0.is_empty());
-        assert!(!room.ear.reading().unwrap().trouble.is_empty());
+        assert!(room.ear.reading().unwrap().trouble.is_some());
         let store = Store::in_memory();
         for _ in 0..Reading::total() {
             assert!(room.says(ME, 3.0).0.is_empty());
@@ -2832,8 +2833,8 @@ mod tests {
             }
             count += 1;
             if let Some(reading) = ear.reading() {
-                println!("{count}: přečteno {} {}", reading.at(), reading.trouble);
-                assert_eq!((reading.at(), reading.trouble.as_str()), (count, ""));
+                println!("{count}: přečteno {} {:?}", reading.at(), reading.trouble);
+                assert_eq!((reading.at(), reading.trouble), (count, None));
             }
             tuned(&store, &ear);
         }

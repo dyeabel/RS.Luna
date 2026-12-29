@@ -13,7 +13,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use ort::{session::Session, value::Tensor};
 use serde::{Deserialize, Serialize};
 
-use crate::reply::Text;
+use crate::reply::{Later, Text};
 
 /// Model zná jen tuhle frekvenci.
 const RATE: usize = 16_000;
@@ -117,8 +117,8 @@ impl Owner {
 #[derive(Clone)]
 pub struct Reading {
     prints: Vec<Print>,
-    /// Proč se poslední věta nepočítala.
-    pub trouble: String,
+    /// Proč se poslední věta nepočítala. Vzniká na vlákně poslechu, řeč se pozná až v okně.
+    pub trouble: Option<Later>,
     active: Instant,
 }
 
@@ -126,7 +126,7 @@ impl Reading {
     pub fn new(now: Instant) -> Self {
         Self {
             prints: Vec::new(),
-            trouble: String::new(),
+            trouble: None,
             active: now,
         }
     }
@@ -160,33 +160,38 @@ impl Reading {
         let print = match print {
             Ok(print) => print,
             Err(e) => {
-                self.trouble = crate::say!(
-                    "Vaše věta je v pořádku, ale poznávání hlasu nefunguje: {e:#}",
-                    "Your sentence is fine, but voice recognition does not work: {e:#}"
-                );
+                self.trouble = Some(Later::new(|| {
+                    crate::say!(
+                        "Vaše věta je v pořádku, ale poznávání hlasu nefunguje: {e:#}",
+                        "Your sentence is fine, but voice recognition does not work: {e:#}"
+                    )
+                }));
                 return false;
             }
         };
         let seconds = print.as_ref().map_or(0.0, |p| p.seconds);
         let Some(print) = print.filter(|_| seconds >= ENOUGH) else {
-            let heard = format!("{seconds:.1}").replace('.', ",");
-            self.trouble = crate::say!(
-                "Zatím jsem slyšela jen {heard} s řeči. Pokračujte, nebo větu přečtěte znovu a blíž k mikrofonu.",
-                "So far I have heard only {heard} s of speech. Continue, or read the sentence again and closer to the microphone."
-            );
+            let heard = format!("{seconds:.1}");
+            self.trouble = Some(Later::new(|| {
+                let czech = heard.replace('.', ",");
+                // jiné údaje: česky s desetinnou čárkou
+                crate::say!(
+                    "Zatím jsem slyšela jen {czech} s řeči. Pokračujte, nebo větu přečtěte znovu a blíž k mikrofonu.",
+                    "So far I have heard only {heard} s of speech. Continue, or read the sentence again and closer to the microphone."
+                )
+            }));
             return true;
         };
         let so_far = common(self.prints.iter().map(|p| p.voice.as_slice()));
         if !self.prints.is_empty() && likeness(&so_far, &print.voice) < SAME {
-            self.trouble = crate::reply::Text(
+            const UNLIKE: Text = Text(
                 "Tahle věta zněla jinak než ty předchozí. Přečtěte ji prosím znovu.",
                 "This sentence sounded different from the previous ones. Please read it again.",
-            )
-            .now()
-            .into();
+            );
+            self.trouble = Some(Later::new(|| UNLIKE.now().into()));
             return false;
         }
-        self.trouble.clear();
+        self.trouble = None;
         self.prints.push(print);
         false
     }
@@ -214,7 +219,7 @@ impl Model {
     pub fn load(file: &Path, library: &Path) -> Result<Self> {
         ensure!(
             file.is_file(),
-            crate::say!("chybí {}", "{} is missing", file.display())
+            Later::new(|| crate::say!("chybí {}", "{} is missing", file.display()))
         );
         let environment = crate::supertonic::environment(library)?;
         let session = Session::builder(&environment)
@@ -249,10 +254,9 @@ impl Model {
             .map_err(|e| anyhow!("{e}"))?;
         let (_, voice) = out
             .get("embs")
-            .context(crate::say!(
-                "model nevrátil otisk",
-                "the model returned no embedding"
-            ))?
+            .context(Later::new(|| {
+                crate::say!("model nevrátil otisk", "the model returned no embedding")
+            }))?
             .try_extract_tensor::<f32>()
             .map_err(|e| anyhow!("{e}"))?;
         Ok(Some(Print {
@@ -466,6 +470,31 @@ mod tests {
             .collect()
     }
 
+    /// Čte se na vlákně poslechu, které žádnou řeč nemá. Řeč se pozná až v okně.
+    #[test]
+    fn reading_trouble_speaks_the_language_of_the_window() {
+        use crate::reply::{Lang, within};
+
+        let now = Instant::now();
+        let mut reading = Reading::new(now);
+        let shown = |r: &Reading, lang| {
+            within(lang, || r.trouble.as_ref().map(ToString::to_string)).unwrap_or_default()
+        };
+        assert!(!reading.hear(Err(anyhow::anyhow!("x")), now));
+        assert!(shown(&reading, Lang::En).starts_with("Your sentence is fine"));
+        assert!(reading.hear(Ok(None), now));
+        let (cs, en) = (shown(&reading, Lang::Cs), shown(&reading, Lang::En));
+        assert!(cs.starts_with("Zatím jsem slyšela jen 0,0 s"), "{cs}");
+        assert!(en.starts_with("So far I have heard only 0.0 s"), "{en}");
+
+        // Důvod, proč nejde model načíst, má v obou větách svou řeč.
+        let missing = Model::load(Path::new("Q:/neni.onnx"), Path::new("Q:/")).err().unwrap();
+        reading.hear(Err(missing), now);
+        let (cs, en) = (shown(&reading, Lang::Cs), shown(&reading, Lang::En));
+        assert!(cs.ends_with("chybí Q:/neni.onnx"), "{cs}");
+        assert!(en.ends_with("Q:/neni.onnx is missing"), "{en}");
+    }
+
     #[test]
     fn resampling_keeps_speech_and_drops_the_rest() {
         let level = |s: &[f32]| {
@@ -532,18 +561,19 @@ mod tests {
         let now = Instant::now();
         let mut reading = Reading::new(now);
         reading.hear(Err(anyhow!("model nejde spustit")), now);
-        assert!(reading.at() == 0 && reading.trouble.contains("model nejde spustit"));
+        let why = reading.trouble.as_ref().unwrap().now();
+        assert!(reading.at() == 0 && why.contains("model nejde spustit"));
         reading.hear(Ok(None), now);
         reading.hear(Ok(Some(print(1.0, 1.0))), now);
-        assert!(reading.at() == 0 && !reading.trouble.is_empty());
+        assert!(reading.at() == 0 && reading.trouble.is_some());
         reading.hear(Ok(Some(print(1.0, 3.0))), now);
         reading.hear(Ok(Some(print(0.1, 3.0))), now);
-        assert!(reading.at() == 1 && !reading.trouble.is_empty());
+        assert!(reading.at() == 1 && reading.trouble.is_some());
         while reading.wanted().is_some() {
             assert!(reading.owner().is_none());
             reading.hear(Ok(Some(print(0.98, 3.0))), now);
         }
-        assert!(reading.trouble.is_empty());
+        assert!(reading.trouble.is_none());
         let owner = reading.owner().unwrap();
         assert!((0.85..=0.9).contains(&owner.obvykle));
         assert_eq!(owner.judge(&print(0.97, 3.0)).0, Whose::Owner);

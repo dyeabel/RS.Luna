@@ -184,7 +184,8 @@ impl App {
                         let line = TextEdit::singleline(&mut text).id(id);
                         let line = line.hint_text(hint).desired_width(width);
                         let response = ui.add(line);
-                        if refused.is_none() && known != text {
+                        // Srovnává se to, co by bylo vidět: anglický čas je v poli přeložený.
+                        if refused.is_none() && time_words(&known) != text {
                             ui.vertical(|ui| {
                                 ui.add_space(if narrow { 0.0 } else { 7.0 });
                                 let known = RichText::new(time_words(&known)).small().color(DIM);
@@ -765,6 +766,10 @@ mod tests {
         };
         let at = Now::from_stamp(at);
         assert_eq!((at.weekday, at.hour, timed), (5, 10, true));
+        // Převzatý čas je nakreslený jen v poli, ne ještě jednou vedle.
+        let seen = window.settle();
+        let drawn = seen.iter().filter(|t| t.contains(" at 10:00")).count();
+        assert_eq!(drawn, 1, "{seen:?}");
         // Přepínač posílá údaj, ne text okna.
         for (sent, shown) in [("cely=ano", "yes"), ("cely=ne", "no")] {
             window.click("Celý den");

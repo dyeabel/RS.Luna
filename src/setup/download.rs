@@ -15,6 +15,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::catalog::{File, Unpack};
+use crate::{
+    reply::{self, Text},
+    say,
+};
 
 /// Kolikrát se po výpadku zkusí navázat, než to uživatel dostane jako chybu.
 const TRIES: u32 = 6;
@@ -26,7 +30,7 @@ pub const CHECKED: &str = "luna-stazeno.json";
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct State {
     /// Co se zrovna dělá, např. „Stahuji“ nebo „Kontroluji“.
-    pub doing: &'static str,
+    pub doing: Text,
     pub file: String,
     pub done: u64,
     pub total: u64,
@@ -88,7 +92,7 @@ impl Progress {
         }
     }
 
-    fn doing(&self, what: &'static str, file: &File) {
+    fn doing(&self, what: Text, file: &File) {
         let mut inner = self.0.lock().unwrap();
         inner.state.doing = what;
         inner.state.file = name(file).into();
@@ -185,8 +189,11 @@ fn stamp(file: &File, folder: &Path, ours: bool) -> Result<Stamp> {
     let meta = fs::metadata(file.proof(folder))?;
     ensure!(
         file.unpack != Unpack::No || meta.len() == file.size,
-        "{} má jinou velikost, než má mít",
-        name(file)
+        say!(
+            "{} má jinou velikost, než má mít",
+            "{} does not have the expected size",
+            name(file)
+        )
     );
     let changed = meta.modified()?.duration_since(SystemTime::UNIX_EPOCH)?;
     Ok(Stamp {
@@ -205,8 +212,8 @@ pub fn start(
     ready: impl Fn() + Send + 'static,
 ) {
     progress.start(files.iter().map(|f| f.size).sum());
-    // bez odpovědi: průvodce
-    std::thread::spawn(move || {
+    let lang = reply::current();
+    let work = move || {
         let work = || -> Result<()> {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -219,7 +226,9 @@ pub fn start(
         }
         progress.end(&done);
         ready();
-    });
+    };
+    // bez odpovědi: jazyk okna si vlákno nese samo
+    std::thread::spawn(move || reply::within(lang, work));
 }
 
 /// Jeden soubor, třeba instalaci Hexu.
@@ -231,8 +240,13 @@ pub async fn one(file: &File, folder: &Path, progress: &Progress) -> Result<()> 
 }
 
 async fn all(files: &[File], folder: &Path, on: &Progress, ready: &dyn Fn()) -> Result<()> {
-    fs::create_dir_all(folder)
-        .with_context(|| format!("složku {} nejde vytvořit", folder.display()))?;
+    fs::create_dir_all(folder).with_context(|| {
+        say!(
+            "složku {} nejde vytvořit",
+            "the folder {} cannot be created",
+            folder.display()
+        )
+    })?;
     let http = reqwest::Client::builder()
         .user_agent("Luna")
         .connect_timeout(Duration::from_secs(20))
@@ -255,9 +269,12 @@ async fn all(files: &[File], folder: &Path, on: &Progress, ready: &dyn Fn()) -> 
         let free = free(folder)?;
         ensure!(
             free >= needs + SPARE,
-            "na disku chybí místo: je potřeba {:.1} GB a volných je {:.1} GB",
-            gb(needs + SPARE),
-            gb(free)
+            say!(
+                "na disku chybí místo: je potřeba {:.1} GB a volných je {:.1} GB",
+                "not enough space on the drive: {:.1} GB is needed and {:.1} GB is free",
+                gb(needs + SPARE),
+                gb(free)
+            )
         );
     }
     for file in missing {
@@ -265,7 +282,7 @@ async fn all(files: &[File], folder: &Path, on: &Progress, ready: &dyn Fn()) -> 
         let fine = match file.unpack {
             Unpack::No => {
                 file.is_there(folder) && {
-                    on.doing("Kontroluji", file);
+                    on.doing(Text("Kontroluji", "Checking"), file);
                     hash(&file.proof(folder), on, before)?.1 == file.sha256
                 }
             }
@@ -319,7 +336,14 @@ fn free(folder: &Path) -> Result<u64> {
             std::ptr::null_mut(),
         )
     };
-    ensure!(done != 0, "nejde zjistit volné místo na disku");
+    ensure!(
+        done != 0,
+        Text(
+            "nejde zjistit volné místo na disku",
+            "the free space on the drive cannot be read",
+        )
+        .now()
+    );
     Ok(free)
 }
 
@@ -343,7 +367,7 @@ fn hash(path: &Path, on: &Progress, before: u64) -> Result<(Sha256, String)> {
     let mut block = vec![0; 4 << 20];
     let mut read = 0;
     loop {
-        ensure!(!on.is_stopped(), "zastaveno");
+        ensure!(!on.is_stopped(), Text("zastaveno", "stopped").now());
         let got = source.read(&mut block)?;
         if got == 0 {
             let whole = hex(sum.clone());
@@ -381,19 +405,26 @@ async fn fetch(
                 // Poprvé za to může i přerušené spojení, podruhé už soubor není ten pravý.
                 ensure!(
                     !std::mem::replace(&mut spoiled, true),
-                    "{} nesouhlasí s kontrolním součtem, proto jsem ho nepoužila",
-                    name(file)
+                    say!(
+                        "{} nesouhlasí s kontrolním součtem, proto jsem ho nepoužila",
+                        "{} does not match its checksum, so I did not use it",
+                        name(file)
+                    )
                 );
             }
             Err(e) => {
-                ensure!(!on.is_stopped(), "zastaveno");
+                ensure!(!on.is_stopped(), Text("zastaveno", "stopped").now());
                 // Dokud něco přibývá, výpadky se nepočítají.
                 let grew = fs::metadata(&part).map_or(0, |m| m.len()) > size;
                 failed = if grew { 1 } else { failed + 1 };
                 if failed >= TRIES || e.is::<Final>() {
-                    return Err(e.context(format!("{} se nepodařilo stáhnout", name(file))));
+                    return Err(e.context(say!(
+                        "{} se nepodařilo stáhnout",
+                        "{} could not be downloaded",
+                        name(file)
+                    )));
                 }
-                on.doing("Čekám na spojení", file);
+                on.doing(Text("Čekám na spojení", "Waiting for a connection"), file);
                 tokio::time::sleep(Duration::from_secs(1 << failed.min(4))).await;
             }
         }
@@ -402,18 +433,25 @@ async fn fetch(
     match file.unpack {
         Unpack::No => fs::rename(&part, &to)?,
         Unpack::All(_) => {
-            on.doing("Rozbaluji", file);
+            on.doing(Text("Rozbaluji", "Unpacking"), file);
             unpack(&part, &to, None, &file.proof(folder))?;
             fs::remove_file(&part)?;
         }
         Unpack::One(wanted) => {
-            on.doing("Rozbaluji", file);
+            on.doing(Text("Rozbaluji", "Unpacking"), file);
             unpack(&part, &to, Some(wanted), &file.proof(folder))?;
             fs::remove_file(&part)?;
         }
     }
     let proof = file.proof(folder);
-    ensure!(proof.is_file(), "v archivu {} chybí program", name(file));
+    ensure!(
+        proof.is_file(),
+        say!(
+            "v archivu {} chybí program",
+            "the program is missing from the archive {}",
+            name(file)
+        )
+    );
     Ok(())
 }
 
@@ -444,7 +482,12 @@ fn alone(part: &Path, append: bool) -> Result<fs::File> {
     match how.open(part) {
         // Sdílení odepřel jiný program.
         Err(e) if e.raw_os_error() == Some(32) => bail!(Final(
-            "už ho stahuje jiné okno průvodce, nechte otevřené jen jedno".into()
+            Text(
+                "už ho stahuje jiné okno průvodce, nechte otevřené jen jedno",
+                "another guide window is already downloading it, keep only one open",
+            )
+            .now()
+            .into()
         )),
         opened => Ok(opened?),
     }
@@ -465,44 +508,75 @@ async fn attempt(
     }
     let mut sum = Sha256::new();
     if have > 0 {
-        on.doing("Navazuji", file);
+        on.doing(Text("Navazuji", "Resuming"), file);
         sum = hash(part, on, before)?.0;
     }
     if have == file.size {
         return Ok(hex(sum));
     }
-    on.doing("Stahuji", file);
+    on.doing(Text("Stahuji", "Downloading"), file);
     let mut asked = http.get(file.url);
     if have > 0 {
         asked = asked.header(header::RANGE, format!("bytes={have}-"));
     }
-    let mut answer = asked.send().await.context("server neodpovídá")?;
+    let mut answer = asked
+        .send()
+        .await
+        .context(Text("server neodpovídá", "the server is not responding").now())?;
     match answer.status() {
         StatusCode::PARTIAL_CONTENT if have > 0 => {}
         // Server navazovat neumí, začne se znovu.
         StatusCode::OK => (have, sum) = (0, Sha256::new()),
         code if code.is_server_error() || code == StatusCode::TOO_MANY_REQUESTS => {
-            bail!("server odpověděl {code}")
+            bail!(say!(
+                "server odpověděl {code}",
+                "the server answered {code}"
+            ))
         }
-        code => bail!(Final(format!("server odpověděl {code}"))),
+        code => bail!(Final(say!(
+            "server odpověděl {code}",
+            "the server answered {code}"
+        ))),
     }
     let mut out = alone(part, have > 0)?;
     // Mezi součtem a otevřením mohl připsat druhý průvodce.
-    ensure!(out.metadata()?.len() == have, "soubor se mezitím změnil");
-    while let Some(piece) = answer.chunk().await.context("spojení se přerušilo")? {
-        ensure!(!on.is_stopped(), "zastaveno");
+    ensure!(
+        out.metadata()?.len() == have,
+        Text(
+            "soubor se mezitím změnil",
+            "the file changed in the meantime"
+        )
+        .now()
+    );
+    while let Some(piece) = answer
+        .chunk()
+        .await
+        .context(Text("spojení se přerušilo", "the connection was lost").now())?
+    {
+        ensure!(!on.is_stopped(), Text("zastaveno", "stopped").now());
         have += piece.len() as u64;
         if have > file.size {
             // Víc než slíbená velikost by jinak mohlo zaplnit disk.
             drop(out);
             fs::remove_file(part)?;
-            bail!(Final("soubor je větší, než má být".into()));
+            bail!(Final(
+                Text(
+                    "soubor je větší, než má být",
+                    "the file is larger than it should be",
+                )
+                .now()
+                .into()
+            ));
         }
-        out.write_all(&piece).context("na disk nejde zapsat")?;
+        out.write_all(&piece)
+            .context(Text("na disk nejde zapsat", "the drive cannot be written to").now())?;
         sum.update(&piece);
         on.at(before + have);
     }
-    ensure!(have == file.size, "spojení se přerušilo");
+    ensure!(
+        have == file.size,
+        Text("spojení se přerušilo", "the connection was lost").now()
+    );
     out.sync_all()?;
     Ok(hex(sum))
 }
@@ -566,7 +640,13 @@ fn unpack(archive: &Path, to: &Path, wanted: Option<&str>, proof: &Path) -> Resu
         if let Some(dir) = target.parent() {
             fs::create_dir_all(dir)?;
         }
-        put(new, target).with_context(|| format!("soubor {} nejde přepsat", target.display()))?;
+        put(new, target).with_context(|| {
+            say!(
+                "soubor {} nejde přepsat",
+                "the file {} cannot be overwritten",
+                target.display()
+            )
+        })?;
     }
     if fresh.exists() {
         fs::remove_dir_all(&fresh)?;
@@ -575,9 +655,18 @@ fn unpack(archive: &Path, to: &Path, wanted: Option<&str>, proof: &Path) -> Resu
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::reply::{Lang, within};
     use std::io::Cursor;
+
+    /// Průběh v daném stavu, jak by ho okno vidělo při stahování.
+    pub(crate) fn showing(state: State) -> Progress {
+        Progress(Arc::new(Mutex::new(Inner {
+            state,
+            ..Inner::default()
+        })))
+    }
 
     fn folder(name: &str) -> PathBuf {
         let dir =
@@ -681,6 +770,31 @@ mod tests {
         let error = one(&file(url, b"kratky", Unpack::No), &dir, &progress).await;
         assert!(format!("{:#}", error.unwrap_err()).contains("větší"));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Vlákno na pozadí mluví jazykem okna, které stahování spustilo.
+    #[test]
+    fn background_problem_keeps_the_language() {
+        for (lang, name, part) in [
+            (Lang::Cs, "chyba-cesky", "kontrolním součtem"),
+            (Lang::En, "chyba-anglicky", "does not match its checksum"),
+        ] {
+            let dir = folder(name);
+            let (url, _) = server(b"podvrh".to_vec(), 0, 0);
+            let files = vec![file(url, b"pravda", Unpack::No)];
+            let progress = Progress::default();
+            within(lang, || {
+                start(files, dir.clone(), progress.clone(), || ());
+            });
+            let since = Instant::now();
+            while progress.get().running {
+                assert!(since.elapsed() < Duration::from_secs(30));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let problem = progress.get().problem.unwrap();
+            assert!(problem.contains(part), "{problem}");
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[tokio::test]

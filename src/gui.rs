@@ -524,7 +524,7 @@ impl App {
     }
 
     fn choices(&mut self, ui: &mut Ui) {
-        self.general(ui);
+        language_card(ui, &mut self.draft.jazyk);
         self.guide(ui);
         self.permissions(ui);
         self.toolbox(ui);
@@ -1237,31 +1237,6 @@ impl App {
         if try_voice {
             self.parts.send(Input::TryVoice);
         }
-    }
-
-    /// Názvy jazyků zůstávají každý ve své řeči, aby je našel i ten, kdo té druhé nerozumí.
-    fn general(&mut self, ui: &mut Ui) {
-        let title = Text("Obecné", "General").now();
-        card(ui, icons::SETTINGS, title, |ui| {
-            row(
-                ui,
-                Text("Jazyk aplikace", "App language").now(),
-                Text(
-                    "Odpovědi se řídí řečí vaší věty.",
-                    "Replies follow the language you speak.",
-                )
-                .now(),
-                |ui| {
-                    let name = |lang| match lang {
-                        Lang::Cs => "Čeština", // jen česky: jazyk pod svým jménem
-                        Lang::En => "English", // stejně: jazyk pod svým jménem
-                    };
-                    let choices = [Lang::Cs, Lang::En].map(|lang| (name(lang), lang));
-                    let jazyk = &mut self.draft.jazyk;
-                    pick(ui, "jazyk", name(*jazyk), choices, jazyk);
-                },
-            );
-        });
     }
 
     /// Co Luna smí bez ptaní. Povolení se dávají jen odpovědí na otázku, tady se dají vzít.
@@ -2317,6 +2292,30 @@ pub fn open_file(store: &Store) {
     }
 }
 
+/// Názvy jazyků zůstávají každý ve své řeči, aby je našel i ten, kdo té druhé nerozumí.
+fn language_card(ui: &mut Ui, jazyk: &mut Lang) {
+    let title = Text("Obecné", "General").now();
+    card(ui, icons::SETTINGS, title, |ui| {
+        row(
+            ui,
+            Text("Jazyk aplikace", "App language").now(),
+            Text(
+                "Odpovědi se řídí řečí vaší věty.",
+                "Replies follow the language you speak.",
+            )
+            .now(),
+            |ui| {
+                let name = |lang| match lang {
+                    Lang::Cs => "Čeština", // jen česky: jazyk pod svým jménem
+                    Lang::En => "English", // stejně: jazyk pod svým jménem
+                };
+                let choices = [Lang::Cs, Lang::En].map(|lang| (name(lang), lang));
+                pick(ui, "jazyk", name(*jazyk), choices, jazyk);
+            },
+        );
+    });
+}
+
 fn styles(ui: &mut Ui, s: &mut Settings) {
     let styles = [
         (Text("Stručný", "Brief").now(), Style::Strucny),
@@ -3240,8 +3239,18 @@ pub mod tests {
     }
 
     /// Texty a plochy v okně. Panely si místo srovnají až během několika snímků.
-    fn drawn(app: &mut App, ctx: &egui::Context, size: egui::Vec2) -> (Vec<Seen>, Vec<egui::Rect>) {
-        type Drawn = (Vec<Seen>, Vec<egui::Rect>);
+    fn drawn(app: &mut App, ctx: &egui::Context, size: egui::Vec2) -> Drawn {
+        drawn_by(ctx, size, |ui| app.whole(ui))
+    }
+
+    pub type Drawn = (Vec<Seen>, Vec<egui::Rect>);
+
+    /// Totéž pro jakékoli okno, `paint` ho nakreslí.
+    pub fn drawn_by(
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        mut paint: impl FnMut(&mut Ui),
+    ) -> Drawn {
         fn collect(shape: &egui::Shape, clip: egui::Rect, all: &mut Drawn) {
             match shape {
                 egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, clip, all)),
@@ -3274,7 +3283,7 @@ pub mod tests {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                 ..Default::default()
             };
-            let mut out = ctx.run_ui(input, |ui| app.whole(ui));
+            let mut out = ctx.run_ui(input, &mut paint);
             out.textures_delta.clear();
             all = Drawn::default();
             for shape in out.shapes {
@@ -3514,8 +3523,11 @@ pub mod tests {
         size: egui::Vec2,
         fields: &[&str],
     ) -> Vec<String> {
+        misfits_among(drawn(app, ctx, size), fields)
+    }
+
+    pub fn misfits_among((mut all, areas): Drawn, fields: &[&str]) -> Vec<String> {
         let mut wrong = Vec::new();
-        let (mut all, areas) = drawn(app, ctx, size);
         all.retain(|s| !s.text.trim().is_empty() && s.clip.intersects(s.rect));
         for (i, seen) in all.iter().enumerate() {
             let (rect, clip) = (seen.rect.shrink(1.0), seen.clip);

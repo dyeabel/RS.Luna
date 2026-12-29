@@ -11,16 +11,18 @@ use std::{
 use anyhow::{Context, Result, ensure};
 
 use super::download::{CHECKED, Checked};
-use crate::{autostart, tray, watchdog};
+use crate::{autostart, reply::Text, say, tray, watchdog};
 
 pub const PROGRAM: &str = "luna.exe";
 /// Minulá verze, kdyby nová zlobila.
 const PREVIOUS: &str = "luna-predchozi.exe";
+// stejně: klíč v registru
 const ENTRY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Luna";
 const EXAMPLE: &str = include_str!("../../profily/ukazka.toml");
 /// Jméno odinstalace v dočasné složce. Podle něj se pozná, že už neběží z místa, které maže.
 pub const REMOVER: &str = "luna-odinstalace.exe";
 
+// stejně: složky Windows
 pub fn default_home() -> PathBuf {
     let local = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
     local.join("Programs").join("Luna")
@@ -28,53 +30,78 @@ pub fn default_home() -> PathBuf {
 
 /// Kde už Luna nainstalovaná je.
 pub fn installed() -> Option<PathBuf> {
-    let home = PathBuf::from(autostart::read(ENTRY, "InstallLocation")?);
+    let home = PathBuf::from(autostart::read(ENTRY, "InstallLocation")?); // stejně: registr
     home.join(PROGRAM).is_file().then_some(home)
 }
 
 /// Dá se do složky instalovat? Vrátí důvod, proč ne.
-pub fn refusal(home: &Path) -> Option<&'static str> {
+pub fn refusal(home: &Path) -> Option<Text> {
     if !home.is_absolute() {
-        return Some("Napište celou cestu, třeba D:\\Luna.");
+        return Some(Text(
+            "Napište celou cestu, třeba D:\\Luna.",
+            "Enter the full path, for example D:\\Luna.",
+        ));
     }
     if home.parent().is_none() {
-        return Some("Vyberte složku, ne celý disk.");
+        return Some(Text(
+            "Vyberte složku, ne celý disk.",
+            "Choose a folder, not a whole drive.",
+        ));
     }
     if home.is_file() {
-        return Some("Tohle je soubor, ne složka.");
+        return Some(Text(
+            "Tohle je soubor, ne složka.",
+            "This is a file, not a folder.",
+        ));
     }
     // Do cizí složky by se namíchaly naše soubory k jejím.
     let foreign = fs::read_dir(home).is_ok_and(|mut inside| inside.next().is_some())
         && !home.join(PROGRAM).exists()
         && !home.join("data/nastaveni.toml").exists();
-    foreign.then_some("Ve složce už něco je. Vyberte prázdnou nebo novou.")
+    foreign.then_some(Text(
+        "Ve složce už něco je. Vyberte prázdnou nebo novou.",
+        "The folder already has something in it. Choose an empty or a new one.",
+    ))
 }
 
 /// Zkopíruje program, založí složku her, zástupce v nabídce Start a záznam pro odinstalaci.
 /// Data a nastavení nechá, jak jsou.
 pub fn install(home: &Path) -> Result<()> {
     if let Some(why) = refusal(home) {
-        anyhow::bail!("{why}");
+        anyhow::bail!(why.now());
     }
     let source = std::env::current_exe()?;
     copy_program(&source, home)?;
-    shortcut(&start_menu()?, &home.join(PROGRAM)).context("zástupce v nabídce Start")?;
+    shortcut(&start_menu()?, &home.join(PROGRAM))
+        .context(Text("zástupce v nabídce Start", "the shortcut in the Start menu").now())?;
     register(ENTRY, home)
 }
 
 fn copy_program(source: &Path, home: &Path) -> Result<()> {
-    fs::create_dir_all(home.join("data"))
-        .with_context(|| format!("složku {} nejde vytvořit", home.display()))?;
+    fs::create_dir_all(home.join("data")).with_context(|| {
+        say!(
+            "složku {} nejde vytvořit",
+            "the folder {} cannot be created",
+            home.display()
+        )
+    })?;
     let target = home.join(PROGRAM);
     let same =
         fs::canonicalize(&target).is_ok_and(|t| fs::canonicalize(source).is_ok_and(|s| s == t));
     if !same {
         let new = home.join("luna-nova.exe");
-        fs::copy(source, &new).context("program nejde zkopírovat")?;
+        fs::copy(source, &new)
+            .context(Text("program nejde zkopírovat", "the program cannot be copied").now())?;
         if target.exists() {
             let old = home.join(PREVIOUS);
             let _ = fs::remove_file(&old);
-            fs::rename(&target, old).context("běžící Lunu nejde vyměnit, ukončete ji")?;
+            fs::rename(&target, old).context(
+                Text(
+                    "běžící Lunu nejde vyměnit, ukončete ji",
+                    "the running Luna cannot be replaced, quit her",
+                )
+                .now(),
+            )?;
         }
         fs::rename(new, target)?;
     }
@@ -87,8 +114,10 @@ fn copy_program(source: &Path, home: &Path) -> Result<()> {
 }
 
 fn start_menu() -> Result<PathBuf> {
-    let roaming = std::env::var_os("APPDATA").context("chybí složka APPDATA")?;
-    Ok(PathBuf::from(roaming).join(r"Microsoft\Windows\Start Menu\Programs\Luna.lnk"))
+    let roaming =
+        std::env::var_os("APPDATA") // stejně: název proměnné
+            .context(Text("chybí složka APPDATA", "the APPDATA folder is missing").now())?;
+    Ok(PathBuf::from(roaming).join(r"Microsoft\Windows\Start Menu\Programs\Luna.lnk")) // stejně: cesta
 }
 
 /// Zástupce programu v nabídce Start.
@@ -104,6 +133,7 @@ fn shortcut(link: &Path, program: &Path) -> Result<()> {
         core::{HSTRING, Interface},
     };
     let (link, program) = (link.to_path_buf(), program.to_path_buf());
+    let about = Text("Hlasová asistentka", "Voice assistant").now();
     // Vlastní vlákno, ať se COM nepere s tím, jak ho používá okno.
     // bez odpovědi: instalace
     let made = std::thread::spawn(move || -> Result<()> {
@@ -117,7 +147,7 @@ fn shortcut(link: &Path, program: &Path) -> Result<()> {
                 if let Some(home) = program.parent() {
                     shell.SetWorkingDirectory(&HSTRING::from(home))?;
                 }
-                shell.SetDescription(&HSTRING::from("Hlasová asistentka"))?;
+                shell.SetDescription(&HSTRING::from(about))?;
                 let file: IPersistFile = shell.cast()?;
                 file.Save(&HSTRING::from(link.as_path()), true)?;
                 Ok(())
@@ -127,13 +157,21 @@ fn shortcut(link: &Path, program: &Path) -> Result<()> {
             made
         }
     });
-    made.join()
-        .map_err(|_| anyhow::anyhow!("zástupce se nepodařilo vytvořit"))?
+    made.join().map_err(|_| {
+        anyhow::anyhow!(
+            Text(
+                "zástupce se nepodařilo vytvořit",
+                "the shortcut could not be created",
+            )
+            .now()
+        )
+    })?
 }
 
 /// Záznam pro Nastavení Windows → Aplikace.
 fn register(key: &str, home: &Path) -> Result<()> {
     let program = home.join(PROGRAM).display().to_string();
+    // stejně: názvy hodnot v registru
     for (name, value) in [
         ("DisplayName", "Luna".into()),
         ("DisplayVersion", env!("CARGO_PKG_VERSION").into()),
@@ -145,7 +183,7 @@ fn register(key: &str, home: &Path) -> Result<()> {
     ] {
         autostart::write(key, name, Some(&value))?;
     }
-    autostart::write_number(key, "NoRepair", 1)
+    autostart::write_number(key, "NoRepair", 1) // stejně: název hodnoty v registru
 }
 
 /// Příkaz, kterým se Luna spouští po přihlášení. Program leží u svých dat, jen při vývoji jinde.
@@ -164,7 +202,7 @@ pub fn launch(home: &Path) -> Result<()> {
     command.current_dir(home);
     watchdog::without_console(&mut command)
         .spawn()
-        .context("Lunu nejde spustit")?;
+        .context(Text("Lunu nejde spustit", "Luna cannot be started").now())?;
     Ok(())
 }
 
@@ -202,8 +240,11 @@ pub struct Remove {
 pub fn uninstall(home: &Path, models: Option<&Path>, what: Remove) -> Result<()> {
     ensure!(
         home.join(PROGRAM).is_file(),
-        "ve složce {} Luna není",
-        home.display()
+        say!(
+            "ve složce {} Luna není",
+            "Luna is not in the folder {}",
+            home.display()
+        )
     );
     remove_files(home, models, what)?;
     let ours = |name: &str| {
@@ -233,7 +274,13 @@ fn remove_files(home: &Path, models: Option<&Path>, what: Remove) -> Result<()> 
             };
             // Seznam i program zůstanou, takže to půjde zkusit znovu.
             gone.or_else(|e| if path.exists() { Err(e) } else { Ok(()) })
-                .with_context(|| format!("{} nejde smazat, něco ho používá", path.display()))?;
+                .with_context(|| {
+                    say!(
+                        "{} nejde smazat, něco ho používá",
+                        "{} cannot be deleted, something is using it",
+                        path.display()
+                    )
+                })?;
             remove_empty(path.parent(), folder);
         }
         let _ = fs::remove_file(folder.join(CHECKED));
@@ -242,7 +289,8 @@ fn remove_files(home: &Path, models: Option<&Path>, what: Remove) -> Result<()> 
     if what.data {
         let data = home.join("data");
         if data.exists() {
-            fs::remove_dir_all(&data).context("data nejde smazat")?;
+            fs::remove_dir_all(&data)
+                .context(Text("data nejde smazat", "the data cannot be deleted").now())?;
         }
     }
     let example = home.join("profily").join("ukazka.toml");
@@ -251,7 +299,13 @@ fn remove_files(home: &Path, models: Option<&Path>, what: Remove) -> Result<()> 
         let _ = fs::remove_dir(home.join("profily"));
     }
     let _ = fs::remove_file(home.join(PREVIOUS));
-    fs::remove_file(home.join(PROGRAM)).context("program nejde smazat, asi ještě běží")?;
+    fs::remove_file(home.join(PROGRAM)).context(
+        Text(
+            "program nejde smazat, asi ještě běží",
+            "the program cannot be deleted, it is probably still running",
+        )
+        .now(),
+    )?;
     let _ = fs::remove_dir(home);
     Ok(())
 }
@@ -274,7 +328,13 @@ pub fn move_out(home: &Path) -> Result<bool> {
         return Ok(false);
     }
     let copy = std::env::temp_dir().join(REMOVER);
-    fs::copy(&me, &copy).context("odinstalaci nejde připravit")?;
+    fs::copy(&me, &copy).context(
+        Text(
+            "odinstalaci nejde připravit",
+            "the uninstall cannot be prepared",
+        )
+        .now(),
+    )?;
     let mut command = Command::new(copy);
     command.args(["odinstaluj", "--odkud"]).arg(home);
     command.current_dir(std::env::temp_dir());
@@ -379,6 +439,24 @@ mod tests {
         let what = Remove { data: true, ..what };
         remove_files(&home, None, what).unwrap();
         assert!(!home.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn shortcut_is_described_in_the_application_language() {
+        use crate::reply::{Lang, within};
+        let dir = folder("popis");
+        write(dir.join(PROGRAM), "program");
+        let link = dir.join("Luna.lnk");
+        for (lang, about) in [
+            (Lang::Cs, "Hlasová asistentka"),
+            (Lang::En, "Voice assistant"),
+        ] {
+            within(lang, || shortcut(&link, &dir.join(PROGRAM))).unwrap();
+            let about: Vec<u8> = about.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let made = fs::read(&link).unwrap();
+            assert!(made.windows(about.len()).any(|w| w == about), "{lang:?}");
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

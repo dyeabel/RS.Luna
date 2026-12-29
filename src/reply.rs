@@ -566,8 +566,6 @@ pub(crate) mod tests {
 
     /// Soubory, které anglické věty nepotřebují, a proč. `*` na konci bere i podsložku.
     const CZECH_ONLY: &[(&str, &str)] = &[
-        ("gui/wizard", "průvodce, angličtina přijde v části 8"),
-        ("setup*", "průvodce, angličtina přijde v části 8"),
         ("autostart", "spouštění s Windows, část 8"),
         ("watchdog", "upozornění Windows, část 8"),
         ("main", "spouštění programu, část 8"),
@@ -591,8 +589,13 @@ pub(crate) mod tests {
         "gui/planning",
         "gui/talk",
         "gui/toolbox",
+        "gui/wizard",
         "hud",
         "settings",
+        "setup",
+        "setup/catalog",
+        "setup/download",
+        "setup/place",
         "tray",
     ];
 

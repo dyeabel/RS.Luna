@@ -278,8 +278,10 @@ fn default_data() -> PathBuf {
 #[cfg(windows)]
 fn install() -> Result<()> {
     let home = place::installed().unwrap_or_else(place::default_home);
+    let data = home.join("data");
     gui::wizard::open(gui::wizard::Start {
-        data: home.join("data"),
+        language: language(&data),
+        data,
         home,
         installs: true,
     })
@@ -291,6 +293,7 @@ fn wizard(data: &std::path::Path) -> Result<()> {
     let data = std::path::absolute(data)?;
     gui::wizard::open(gui::wizard::Start {
         home: data.parent().context("složka s daty nikam nepatří")?.into(),
+        language: language(&data),
         data,
         installs: false,
     })

@@ -16,14 +16,14 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::{hex::Hex, pc, watchdog};
+use crate::{hex::Hex, pc, reply::Text, watchdog};
 use catalog::{GB, Part};
 use download::Progress;
 
 /// Kde průvodce skončil. Leží vedle nastavení, aby šlo pokračovat i po restartu.
 const FILE: &str = "pruvodce.toml";
 /// Proměnná, podle které okno pozná, že už běží bez viditelné konzole.
-pub const HIDDEN: &str = "LUNA_BEZ_KONZOLE";
+pub const HIDDEN: &str = "LUNA_BEZ_KONZOLE"; // stejně: název proměnné
 /// Model řeči, který umí česky a je dost rychlý.
 pub const SPEECH_MODEL: &str = "parakeet_v3";
 
@@ -43,7 +43,8 @@ impl Saved {
 
     pub fn save(&self, data: &Path) -> Result<()> {
         fs::create_dir_all(data)?;
-        fs::write(data.join(FILE), toml::to_string(self)?).context("průběh nejde uložit")
+        fs::write(data.join(FILE), toml::to_string(self)?)
+            .context(Text("průběh nejde uložit", "the progress cannot be saved").now())
     }
 }
 
@@ -115,7 +116,7 @@ impl Machine {
         match best {
             // Do kořene systémového disku obyčejný uživatel psát nesmí.
             Some(d) if !is_system(d.letter) => PathBuf::from(format!(r"{}:\Luna-modely", d.letter)),
-            _ => place::default_home().with_file_name("Luna-modely"),
+            _ => place::default_home().with_file_name("Luna-modely"), // stejně: název složky
         }
     }
 
@@ -126,7 +127,8 @@ impl Machine {
 }
 
 fn is_system(letter: char) -> bool {
-    std::env::var("SystemDrive").is_ok_and(|d| d.starts_with(letter))
+    std::env::var("SystemDrive") // stejně: název proměnné
+        .is_ok_and(|d| d.starts_with(letter))
 }
 
 /// V jakém stavu je přepis řeči.
@@ -162,16 +164,24 @@ pub async fn install_hex(folder: &Path, progress: &Progress) -> Result<()> {
     download::one(&catalog::HEX, folder, progress).await?;
     let installer = catalog::HEX.proof(folder);
     let done = crate::reply::spawn_blocking(move || {
-        let status = Command::new(&installer)
-            .status()
-            .context("instalaci Hexu nejde spustit");
+        let status = Command::new(&installer).status().context(
+            Text(
+                "instalaci Hexu nejde spustit",
+                "the Hex installer cannot be started",
+            )
+            .now(),
+        );
         let _ = fs::remove_file(installer);
         status
     });
     let status = done.await??;
     ensure!(
         status.success() || Hex::new(None).is_installed(),
-        "instalace Hexu se nedokončila"
+        Text(
+            "instalace Hexu se nedokončila",
+            "the Hex installation was not finished",
+        )
+        .now()
     );
     Ok(())
 }
@@ -188,8 +198,11 @@ pub async fn sign_in(folder: &Path, progress: &Progress) -> Result<()> {
     }
     let status = crate::reply::spawn_blocking(move || command.status())
         .await?
-        .context("přihlášení nejde spustit")?;
-    ensure!(status.success(), "přihlášení se nedokončilo");
+        .context(Text("přihlášení nejde spustit", "the sign-in cannot be started").now())?;
+    ensure!(
+        status.success(),
+        Text("přihlášení se nedokončilo", "the sign-in was not finished").now()
+    );
     Ok(())
 }
 
@@ -199,7 +212,7 @@ pub async fn claude(model: &str) -> Result<()> {
     let asked = crate::brain::check(&client, model);
     tokio::time::timeout(Duration::from_secs(20), asked)
         .await
-        .context("Claude neodpovídá")?
+        .context(Text("Claude neodpovídá", "Claude is not responding").now())?
 }
 
 /// Okno Windows na výběr složky. `None`, když ho uživatel zavře.

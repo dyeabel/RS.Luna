@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::settings::{Settings, WINDOWS_VOICE};
+use crate::{
+    reply::Text,
+    settings::{Settings, WINDOWS_VOICE},
+};
 
 pub const GB: u64 = 1 << 30;
 
@@ -60,41 +63,73 @@ impl Part {
         Self::Majitel,
     ];
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> Text {
         match self {
-            Self::Hlas => "Přirozený hlas",
-            Self::Model => "Místní model, větší",
-            Self::Maly => "Místní model, menší",
-            Self::Skeny => "Čtení skenů a fotek papírů",
-            Self::Hledani => "Hledání v dokumentech",
-            Self::Klikani => "Klikání podle obrazu",
-            Self::Preklad => "Překlady",
-            Self::Kresleni => "Kreslení obrázků",
-            Self::Upravy => "Úpravy obrázků",
-            Self::Majitel => "Poznání vašeho hlasu",
+            Self::Hlas => Text("Přirozený hlas", "Natural voice"),
+            Self::Model => Text("Místní model, větší", "Local model, larger"),
+            Self::Maly => Text("Místní model, menší", "Local model, smaller"),
+            Self::Skeny => Text(
+                "Čtení skenů a fotek papírů",
+                "Reading scans and photos of papers",
+            ),
+            Self::Hledani => Text("Hledání v dokumentech", "Searching documents"),
+            Self::Klikani => Text("Klikání podle obrazu", "Clicking by screenshot"),
+            Self::Preklad => Text("Překlady", "Translations"),
+            Self::Kresleni => Text("Kreslení obrázků", "Drawing pictures"),
+            Self::Upravy => Text("Úpravy obrázků", "Editing pictures"),
+            Self::Majitel => Text("Poznání vašeho hlasu", "Recognizing your voice"),
         }
     }
 
-    pub fn about(self) -> &'static str {
+    pub fn about(self) -> Text {
         match self {
-            Self::Hlas => "Deset hlasů Supertonic. Bez nich mluví Jakub z Windows.",
-            Self::Model => "Gemma 4 12B. Rozumí volně řečeným povelům, odpovídá a popíše obrázek.",
-            Self::Maly => {
-                "Gemma 4 E4B. Pro slabší kartu, u silné zaskočí, když je plná. Obrázky nepopíše."
-            }
-            Self::Skeny => "GLM-OCR. Přečte účtenku nebo smlouvu přesněji než běžný model.",
-            Self::Hledani => "EmbeddingGemma 2. Najde dokument podle smyslu, ne jen podle slov.",
-            Self::Klikani => "Deixis 4B. Klikne i v mapě nebo na plátně, kde okno nic neprozradí.",
-            Self::Preklad => "Hy-MT3 7B. Překládá čistší češtinou než běžný model.",
-            Self::Kresleni => "Z-Image Turbo. Nakreslí obrázek podle zadání asi za půl minuty.",
-            Self::Upravy => {
-                "FLUX.2 klein. „Přidej mu brýle“ změní hotový obrázek. Chce i kreslení."
-            }
-            Self::Majitel => "WeSpeaker. Luna pak bez oslovení reaguje jen na vás.",
+            Self::Hlas => Text(
+                "Deset hlasů Supertonic. Bez nich mluví Jakub z Windows.",
+                "Ten Supertonic voices. Without them Jakub from Windows speaks.",
+            ),
+            Self::Model => Text(
+                "Gemma 4 12B. Rozumí volně řečeným povelům, odpovídá a popíše obrázek.",
+                "Gemma 4 12B. Understands free-form commands, answers and describes pictures.",
+            ),
+            Self::Maly => Text(
+                "Gemma 4 E4B. Pro slabší kartu, u silné zaskočí, když je plná. Obrázky nepopíše.",
+                "Gemma 4 E4B. For a weaker card, on a strong one it steps in when the card is \
+                 full. It cannot describe pictures.",
+            ),
+            Self::Skeny => Text(
+                "GLM-OCR. Přečte účtenku nebo smlouvu přesněji než běžný model.",
+                "GLM-OCR. Reads a receipt or a contract more accurately than a general model.",
+            ),
+            Self::Hledani => Text(
+                "EmbeddingGemma 2. Najde dokument podle smyslu, ne jen podle slov.",
+                "EmbeddingGemma 2. Finds a document by meaning, not only by words.",
+            ),
+            Self::Klikani => Text(
+                "Deixis 4B. Klikne i v mapě nebo na plátně, kde okno nic neprozradí.",
+                "Deixis 4B. Clicks even in a map or on a canvas, where the window reveals nothing.",
+            ),
+            Self::Preklad => Text(
+                "Hy-MT3 7B. Překládá čistší češtinou než běžný model.",
+                "Hy-MT3 7B. Translates into cleaner Czech than a general model.",
+            ),
+            Self::Kresleni => Text(
+                "Z-Image Turbo. Nakreslí obrázek podle zadání asi za půl minuty.",
+                "Z-Image Turbo. Draws a picture from your description in about half a minute.",
+            ),
+            Self::Upravy => Text(
+                "FLUX.2 klein. „Přidej mu brýle“ změní hotový obrázek. Chce i kreslení.",
+                "FLUX.2 klein. “Add glasses to him” changes a finished picture. It needs drawing \
+                 too.",
+            ),
+            Self::Majitel => Text(
+                "WeSpeaker. Luna pak bez oslovení reaguje jen na vás.",
+                "WeSpeaker. Without being called by name, Luna then responds only to you.",
+            ),
         }
     }
 
     /// Název licence a kde si ji přečíst.
+    // stejně: názvy licencí
     pub fn license(self) -> (&'static str, &'static str) {
         let apache = "https://www.apache.org/licenses/LICENSE-2.0";
         match self {
@@ -216,7 +251,7 @@ pub fn apply(s: &mut Settings, chosen: &[Part], folder: &Path) {
     if ready(Part::Hlas) {
         // Podruhé už si hlas vybral uživatel.
         if s.hlas_slozka.is_empty() && s.hlas_jmeno == WINDOWS_VOICE {
-            s.hlas_jmeno = "F5".into();
+            s.hlas_jmeno = "F5".into(); // stejně: název hlasu
         }
         s.hlas_slozka = path("hlasy/supertonic-3");
     }

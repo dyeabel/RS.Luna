@@ -1295,13 +1295,8 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
         found.map(|(_, value)| value.as_str())
     };
     // „… every other Monday at six“: den patří k „every“, rozdělené by se uložilo jen jednou.
-    let split_repeat = |x: &str| {
-        let mut last = x.rsplit(' ').map(str::to_ascii_lowercase);
-        let nth = last.next();
-        let every = last.next();
-        every.as_deref() == Some("every")
-            && matches!(nth.as_deref(), Some("other" | "second" | "last"))
-    };
+    // Slovo „week“ tu zastoupí den, co je opakování, ví `has_unread_repeat`.
+    let split_repeat = |x: &str| english::has_unread_repeat(&format!("{x} week"));
     if pattern.contains("{x} {t}") && value_of("{x}").is_some_and(split_repeat) {
         return None;
     }

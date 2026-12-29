@@ -4772,6 +4772,8 @@ pub(crate) mod tests {
             "remind me to water the plants every second Monday at six",
             "remind me about the trash every other Monday at six",
             "remind me to call mum every last Friday at six",
+            "remind me to water the plants every third Monday at six",
+            "remind me to water the plants every 2nd Monday at six",
         ] {
             assert_eq!(find(said, &tools), None, "{said}");
         }

@@ -1053,7 +1053,9 @@ pub fn request(text: &str, last: Option<String>, now: Now) -> Option<Request> {
             || (starts(w, &["vedet"]) && words[..i].iter().any(|w| w == "dej" || w == "dejte"))
     };
     let alarm = words.iter().any(|w| wakes(w));
+    // Takové anglické opakování si vezme model, jinak by připomínka zazněla jen jednou.
     if !(0..words.len()).any(is_trigger)
+        || crate::english::has_unread_repeat(text)
         || words.iter().any(|w| {
             w == "nechci"
                 || (w.starts_with("ne") && starts(&w[2..], &["pripom", "upoz", "bud", "vzbud"]))

@@ -4745,6 +4745,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_repeat_reminders_cannot_read_goes_to_the_model() {
+        let (tools, _) = fake_tools("kazde-druhe");
+        for said in [
+            "remind me every other Monday at six to take out the trash",
+            "remind me every other week on Friday at six to water the plants",
+            "remind me every other Monday take out the trash",
+            "remind me every second Monday at six to take out the trash",
+            "remind me every two weeks on Friday at six to water the plants",
+            "remind me every 3 days at six to water the plants",
+            "připomeň mi every other Monday at six to take out the trash",
+        ] {
+            assert_eq!(find(said, &tools), None, "{said}");
+        }
+        for said in [
+            "remind me every other day at six to water the plants",
+            "remind me every Monday at six to take out the trash",
+            "remind me at six to check every other box",
+        ] {
+            assert!(find(said, &tools).is_some(), "{said}");
+        }
+    }
+
+    #[test]
     fn dictated_text_keeps_its_please() {
         let (tools, _) = fake_tools("nadiktovane-please");
         let czech = crate::mixed::to_czech("type here please find attached the invoice").unwrap();

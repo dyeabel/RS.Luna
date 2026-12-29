@@ -1232,6 +1232,34 @@ pub fn short_answer(text: &str) -> Option<String> {
     (!short.is_empty() && short != text).then_some(short)
 }
 
+/// Zůstalo po převodu času opakování, které nikdo nepřečetl: „every other Monday“, „every two
+/// weeks“? „Every other day“ převod čte.
+pub(crate) fn has_unread_repeat(text: &str) -> bool {
+    let timed = time(text);
+    let raw: Vec<&str> = timed
+        .as_ref()
+        .map_or(text, |t| &t.text)
+        .split_whitespace()
+        .collect();
+    let read = Reader { plain: plain(&raw) };
+    let period = |i: usize| {
+        let word = read.at(i).trim_end_matches('s');
+        DAYS.iter().any(|(day, ..)| *day == word)
+            || [
+                "day", "week", "month", "year", "hour", "minute", "weekend", "weekday", "morning",
+                "afternoon", "evening", "night",
+            ]
+            .contains(&word)
+    };
+    (0..raw.len()).any(|i| {
+        let nth = match read.at(i + 1) {
+            "other" | "last" => Some((0, 1)),
+            _ => read.number(i + 1).or_else(|| read.ordinal(i + 1)),
+        };
+        read.at(i) == "every" && nth.is_some_and(|(_, len)| period(i + 1 + len))
+    })
+}
+
 /// Zbyly ve slovech hodiny: „from nine to eleven“, „between 9 and 11“, „9-11“, „until midnight“?
 /// I rozsah, jehož konec si už vzal čas: „from nine to“.
 pub(crate) fn has_hours(text: &str) -> bool {

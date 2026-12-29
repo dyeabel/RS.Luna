@@ -435,6 +435,10 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
         "zruš připomínku na {t}",
     ),
     (
+        "remind me when i get home tomorrow to|about {x}",
+        "připomeň mi až zítra přijdu domů {x}",
+    ),
+    (
         "remind me when i get home to|about {x}",
         "připomeň mi až přijdu domů {x}",
     ),

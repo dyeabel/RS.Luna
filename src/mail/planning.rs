@@ -106,6 +106,20 @@ pub fn wanted(text: &str, recent: bool) -> Option<Plan> {
     })
 }
 
+/// [`wanted`] pro převod `czech` věty `said`. Anglický vzor mimo poštu nechává obsah anglicky
+/// a jeho „to“ by se četlo jako české zájmeno: „add a task go to the bank“.
+pub fn wanted_after(said: &str, czech: &str, recent: bool) -> Option<Plan> {
+    // jen česky: převody vzorů o poště
+    const STARTS: [&str; 2] = ["udělej z ", "dej schůzku z mailu "];
+    // jen česky: převody vzorů o poště
+    const ENDS: [&str; 2] = ["dej mi to do kalendáře", "dej to do kalendáře"];
+    let other = crate::mixed::templates::find(said).is_some_and(|template| {
+        !STARTS.iter().any(|start| template.starts_with(start))
+            && !ENDS.iter().any(|end| template.ends_with(end))
+    });
+    (!other).then(|| wanted(czech, recent)).flatten()
+}
+
 /// Den, kdy zpráva přišla, a dny po něm. Data model sám počítat neumí.
 // jen česky: zadání modelu
 pub fn asked(sent: i64, letter: &str, text: &str) -> String {

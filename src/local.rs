@@ -345,7 +345,8 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
     let recent = tools.proton.recent().is_some();
     // Anglickou prosbu o úkol nebo událost ze zprávy pozná až český převod.
     let converted = crate::mixed::templates::find(text);
-    if crate::mail::planning::wanted(converted.as_deref().unwrap_or(text), recent).is_some() {
+    let czech = converted.as_deref().unwrap_or(text);
+    if crate::mail::planning::wanted_after(text, czech, recent).is_some() {
         return None;
     }
     // Co platí tak, jak to zaznělo, se nepřekládá. Aplikace se může jmenovat anglicky.

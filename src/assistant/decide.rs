@@ -96,7 +96,8 @@ pub(super) fn is_for_model(tools: &Tools, said: &str) -> bool {
         || crate::drawing::wanted(text).is_some()
         || sight::inside(text).is_some()
         || crate::mail::wanted(text).is_some()
-        || crate::mail::planning::wanted(text, tools.proton.recent().is_some()).is_some()
+        || crate::mail::planning::wanted_after(said, text, tools.proton.recent().is_some())
+            .is_some()
         || sight::wanted(text).is_some()
         || crate::library::wanted(text).is_some()
         || steps::is_for(text)
@@ -159,7 +160,7 @@ pub(super) async fn decide(
         }
     }
     let recent = tools.proton.recent().is_some();
-    if let Some(plan) = crate::mail::planning::wanted(text, recent) {
+    if let Some(plan) = crate::mail::planning::wanted_after(said, text, recent) {
         return Ok(crate::mail::planning::work(tools, router, &plan, events).await);
     }
     if let Some(wish) = crate::mail::wanted(text) {
@@ -2160,6 +2161,42 @@ pub(crate) mod tests {
                 "{english}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn english_content_is_not_a_mail_pronoun() {
+        let tools = audit_tools("to-neni-zajmeno");
+        let letter = crate::mail::Letter {
+            uid: 1,
+            from: "Petr".into(),
+            address: "petr@example.com".into(),
+            subject: "Smlouva".into(),
+            sent: None,
+        };
+        tools.proton.remember(&letter, "Pošli mi prosím smlouvu.");
+        let mut wrong = Vec::new();
+        for said in [
+            "add a task go to the bank",
+            "add a task reply to Petr",
+            "add to my calendar a visit to mum tomorrow",
+        ] {
+            let found = local::find(said, &tools);
+            let own = matches!(
+                &found,
+                Some(local::Local::Do(Action::AddTask(_) | Action::Calendar(_)))
+            );
+            if !own || !is_for_model(&tools, said) {
+                wrong.push(format!("{said}: {found:?}"));
+            }
+        }
+        // Prosby o poštu dál čtou zprávu.
+        for said in ["make a task from it", "put it in my calendar"] {
+            let found = local::find(said, &tools);
+            if found.is_some() || is_for_model(&tools, said) {
+                wrong.push(format!("{said}: {found:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     fn audit_tools(name: &str) -> Arc<Tools> {

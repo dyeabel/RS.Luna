@@ -1571,6 +1571,9 @@ mod tests {
             "don't send me the second screen",
             "send me the left monitor in five minutes",
             "don't search the web on my phone for a vánočka recipe",
+            "open it in Claude Desktop later",
+            "don't play Queen on my phone on Spotify",
+            "don't set an alarm on my phone for seven every weekday",
         ] {
             assert!(is_risky(text), "{text}");
         }

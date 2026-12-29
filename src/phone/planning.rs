@@ -123,7 +123,11 @@ pub fn change(tools: &Tools, change: Change, now: Now) -> Result<String> {
                 text.chars().count() <= LONGEST_TEXT,
                 crate::say!("úkol je příliš dlouhý", "the task is too long")
             );
-            tools.tasks.add(text.trim())
+            let text = text.trim();
+            // „By Friday“ české čtení termínu nepozná. Anglické čtení se použije, jen když ho dá.
+            let dated = |t: &str| crate::tasks::read(t, now).due.is_some();
+            let english = crate::english::time(text).filter(|t| !dated(text) && dated(&t.text));
+            tools.tasks.add(english.as_ref().map_or(text, |t| &t.text))
         }
         Change::Mer(what) if what.trim().is_empty() => {
             if tools.tracking.running().is_none() {
@@ -176,6 +180,27 @@ async fn answer(server: Server, asked: Option<Change>) -> Response {
 mod tests {
     use super::*;
     use crate::{habits, tools::tests::fake_tools};
+
+    #[test]
+    fn an_english_deadline_typed_into_the_plan_is_read() {
+        let (tools, _) = fake_tools("telefon-plan-anglicky");
+        let now = Now::parse("2026-12-23 10:00:00").unwrap();
+        for text in ["call the accountant by Friday", "koupit mléko do pátku"] {
+            change(&tools, Change::Pridej(text.into()), now).unwrap();
+        }
+        // Bez termínu zůstane věta, jak zazněla.
+        change(&tools, Change::Pridej("buy the Today paper".into()), now).unwrap();
+        let all = overview(&tools, now);
+        let tasks = all["ukoly"].as_array().unwrap();
+        let task = |title: &str| {
+            let found = tasks.iter().find(|t| t["text"] == title);
+            found.unwrap_or_else(|| panic!("{title}: {tasks:?}"))
+        };
+        assert_eq!(
+            task("call the accountant")["termin"],
+            task("koupit mléko")["termin"]
+        );
+    }
 
     #[test]
     fn plan_can_be_seen_and_changed() {

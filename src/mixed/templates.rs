@@ -1297,6 +1297,18 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
     {
         return None;
     }
+    // „Create tasks from this email“ ani „add my tasks to the calendar“ nejsou jména úkolů.
+    const NOT_A_NAME: &[&str] = &[
+        "from", "out", "to", "for", "of", "it", "this", "that", "them", "these", "on", "in",
+        "into", "with", "about",
+    ];
+    if czech == "přidej úkoly {x}"
+        && value_of("{x}")
+            .and_then(|x| x.split(' ').next())
+            .is_some_and(|first| NOT_A_NAME.contains(&first.to_lowercase().as_str()))
+    {
+        return None;
+    }
     // „For today“ za druhem, které den číst neumí.
     if pattern.ends_with("{k} {x}")
         && value_of("{x}")
@@ -2325,6 +2337,24 @@ mod tests {
     fn a_to_do_list_stays_out_of_plural_tasks() {
         assert_eq!(
             find("add tasks milk and bread to my to-do list").as_deref(),
+            Some("přidej úkoly milk a bread")
+        );
+    }
+
+    #[test]
+    fn a_source_or_a_target_is_not_a_task_name() {
+        for said in [
+            "create tasks from this email",
+            "make tasks out of it",
+            "add my tasks to the calendar",
+            "create tasks for that",
+            "add tasks into the plan",
+        ] {
+            let czech = crate::mixed::to_czech(said).unwrap_or_default();
+            assert!(!czech.starts_with("přidej úkoly"), "{said}: {czech}");
+        }
+        assert_eq!(
+            find("add tasks milk and bread").as_deref(),
             Some("přidej úkoly milk a bread")
         );
     }

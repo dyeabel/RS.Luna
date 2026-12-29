@@ -537,6 +537,7 @@ zeptej se Clauda, co mám ve složce Dokumenty	ask Claude what I have in the Doc
 podívej se na moje úkoly a navrhni, čím začít	look at my tasks and suggest where to start	model
 rozepiš ten projekt do úkolů v Luně	break that project down into tasks in Luna	model
 napiš sem…	type here…	model
+napiš sem dobrý den	type here good morning	good morning=dobrý den
 ulož soubor	save the file	
 kopíruj	copy	
 vlož to sem	paste it here	

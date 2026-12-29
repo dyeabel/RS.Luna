@@ -58,6 +58,7 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ),
     ("write to claude to {x}", "napiš do Clauda {x}"),
     ("which file has {x}", "v kterém souboru je {x}"),
+    ("type here {x}", "napiš sem {x}"),
     ("press {x}", "zmáčkni {x}"),
     (
         "select all|everything (and) (then) copy it|this|that",

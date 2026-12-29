@@ -96,12 +96,27 @@ pub fn language(text: &str) -> Lang {
             // „Timer“ zná i angličtina.
             || !matches!(word.as_str(), "timer" | "timers") && wording::kind_of(word).is_some()
     });
+    let accented = |word: &str| word.to_lowercase().chars().any(|c| DIACRITICS.contains(c));
     // Za povelem stojí člen, anglický druh nebo jméno, žádné české slovo s diakritikou.
-    let ordered = || {
-        mixed::word_after_order(text)
-            .is_some_and(|word| !word.to_lowercase().chars().any(|c| DIACRITICS.contains(c)))
+    let ordered = || mixed::word_after_order(text).is_some_and(|word| !accented(word));
+    // Česká jména anglickou větu nepřepnou: „when did Karel Čapek die?“. Věta ale anglicky
+    // začíná a slovo s diakritikou v ní není český povel.
+    let around_names = || {
+        let (names, rest): (Vec<&str>, Vec<&str>) =
+            text.split_whitespace().partition(|word| accented(word));
+        let opens = text
+            .split_whitespace()
+            .next()
+            .is_some_and(|first| first.eq_ignore_ascii_case("i") || english::is_english(first));
+        opens
+            && !names.iter().any(|word| crate::guard::is_command(word))
+            && english::is_english(&rest.join(" "))
     };
-    if !czech && (english::is_english(text) || ordered() || mixed::templates::find(text).is_some())
+    if !czech
+        && (english::is_english(text)
+            || ordered()
+            || around_names()
+            || mixed::templates::find(text).is_some())
     {
         Lang::En
     } else {
@@ -546,6 +561,11 @@ pub(crate) mod tests {
             "cancel the meeting with Petr",
             "cancel the timer",
             "what time is it",
+            // Jméno s diakritikou anglickou větu nepřepne.
+            "when did Karel Čapek die?",
+            "did Jiří write to me",
+            "is the task účetní done",
+            "I finished the task koupit mléko",
         ] {
             assert_eq!(language(text), Lang::En, "{text}");
         }
@@ -556,6 +576,10 @@ pub(crate) mod tests {
             "delete rutinu počasí",
             "zavři Spotify",
             "ok",
+            "pusť The Wall",
+            "The Wall mi pusť",
+            "is this účetní, zavři to",
+            "Čtvrtý díl the best of",
         ] {
             assert_eq!(language(text), Lang::Cs, "{text}");
         }

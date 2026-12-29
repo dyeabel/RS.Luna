@@ -818,7 +818,7 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("how much disk space do i have", "kolik mám místa na disku"),
     ("what's running", "co mám otevřené"),
     (
-        "what's happening on (my|the) computer",
+        "what's|what (is) happening on (my|the) computer",
         "co se děje na počítači",
     ),
     ("what computer do i have", "co mám za počítač"),

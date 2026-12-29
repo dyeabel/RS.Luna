@@ -42,7 +42,7 @@ you of a meeting or runs a command in the terminal. Speech, commands and most qu
 | **Planning** | reminders, tasks, habits, projects and time tracking; a short [form](docs/pouzivani.md#formulář) asks for missing details | „zítra v osm mi připomeň zubaře“<br><sub>remind me of the dentist tomorrow at eight</sub> |
 | **Calendar and mail** | its own calendar, plus read-only [Proton Calendar and Mail](docs/pouzivani.md#proton-calendar-a-proton-mail) | „mám v pátek volno?“<br><sub>am I free on Friday?</sub> |
 | **Routines** | run a command at a set time | „každý všední den v osm mi řekni počasí a úkoly“<br><sub>every weekday at eight tell me the weather and my tasks</sub> |
-| **Multi-step tasks** | show a [plan](docs/pouzivani.md#úkoly-na-více-kroků) and start once you agree | „najdi poslední fakturu od elektrárny, přejmenuj ji podle data“<br><sub>find the latest electricity bill and rename it by its date</sub> |
+| **Multi-step tasks** | show a [plan](docs/pouzivani.md#úkoly-na-více-kroků) and start once you agree | „najdi poslední fakturu od elektrárny, přejmenuj ji podle data“<br><sub>find the last invoice from the power company and rename it by its date</sub> |
 | **Pictures** | draw and edit images | „nakresli draka nad Prahou“<br><sub>draw a dragon over Prague</sub> |
 | **Charts and diagrams** | [draw them](docs/pouzivani.md#grafy-a-diagramy) from your data, a table or a description | „udělej z té tabulky graf“<br><sub>make a chart from that table</sub> |
 | **Facts** | look things up in Czech Wikipedia | „kdy zemřel Karel Čapek?“<br><sub>when did Karel Čapek die?</sub> |

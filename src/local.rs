@@ -350,11 +350,17 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         return None;
     }
     // Co platí tak, jak to zaznělo, se nepřekládá. Aplikace se může jmenovat anglicky.
-    find_czech(text, tools).or_else(|| {
+    let found = find_czech(text, tools).or_else(|| {
         // „Close Spotify at ten“ nesmí zavřít hned. Připomínka a časovač s odkladem počítají.
         let czech = crate::mixed::to_czech(text).filter(|_| !crate::english::is_risky(text))?;
         find_czech(&czech, tools)
-    })
+    })?;
+    // Úkol ani událost s „every other Monday“ se neuloží jen jednou, vezme si je model.
+    let saved_once = matches!(
+        found,
+        Local::Do(Action::AddTask(_) | Action::Calendar(crate::agenda::Ask::Add(_)))
+    );
+    (!saved_once || !crate::english::has_unread_repeat(text)).then_some(found)
 }
 
 // jen česky: slova k rozpoznání
@@ -4755,6 +4761,10 @@ pub(crate) mod tests {
             "remind me every two weeks on Friday at six to water the plants",
             "remind me every 3 days at six to water the plants",
             "připomeň mi every other Monday at six to take out the trash",
+            "remind me to water the plants every other Monday at six",
+            "remind me to water the plants every second Monday at six",
+            "remind me about the trash every other Monday at six",
+            "remind me to call mum every last Friday at six",
         ] {
             assert_eq!(find(said, &tools), None, "{said}");
         }
@@ -4764,6 +4774,36 @@ pub(crate) mod tests {
             "remind me at six to check every other box",
         ] {
             assert!(find(said, &tools).is_some(), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_repeat_tasks_and_events_cannot_read_is_not_saved_once() {
+        let (tools, _) = fake_tools("kazde-druhe-ukol");
+        for said in [
+            "add a task to water the plants every other Monday at six",
+            "add a task take out the trash every second Monday at eight",
+            "add a meeting with Peter every other Monday at six",
+            "schedule a meeting with Peter every other Monday at six",
+            "add to my calendar yoga every other Monday at six",
+        ] {
+            let found = find(said, &tools);
+            assert!(!matches!(found, Some(Local::Do(_))), "{said}: {found:?}");
+        }
+        for (said, wanted) in [
+            (
+                "remind me to water the plants every Monday at six",
+                "repeat: Tydne",
+            ),
+            (
+                "remind me to check every other box at six",
+                "repeat: Jednou",
+            ),
+            ("add a task to water the plants every Monday", "AddTask("),
+            ("add a meeting with Peter on Monday at six", "Calendar(Add("),
+        ] {
+            let found = format!("{:?}", find(said, &tools));
+            assert!(found.contains(wanted), "{said}: {found}");
         }
     }
 

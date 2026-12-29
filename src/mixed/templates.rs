@@ -1294,6 +1294,17 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
         let found = captured.iter().find(|(n, _)| *n == name);
         found.map(|(_, value)| value.as_str())
     };
+    // „… every other Monday at six“: den patří k „every“, rozdělené by se uložilo jen jednou.
+    let split_repeat = |x: &str| {
+        let mut last = x.rsplit(' ').map(str::to_ascii_lowercase);
+        let nth = last.next();
+        let every = last.next();
+        every.as_deref() == Some("every")
+            && matches!(nth.as_deref(), Some("other" | "second" | "last"))
+    };
+    if pattern.contains("{x} {t}") && value_of("{x}").is_some_and(split_repeat) {
+        return None;
+    }
     // „Delete old tasks“ není úkol jménem „old“, o takové sadě rozhodne model.
     if pattern.ends_with("{x} {k}") && (many || value_of("{x}").is_some_and(is_qualifier))
         || pattern.ends_with("{k} {x}") && value_of("{x}").is_some_and(is_qualifier)

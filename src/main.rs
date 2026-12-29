@@ -316,9 +316,9 @@ fn main() -> Result<()> {
     match command {
         Cmd::Asistent(args) => {
             let hidden = args.pockej || args.hlidej;
-            #[cfg(windows)]
             let jazyk = language(&args.data);
-            let done = assistant(args);
+            // Chyba při startu vzniká v jazyce aplikace, hlavní smyčka si drží vlastní řeč.
+            let done = within(jazyk, || assistant(args));
             // Bez konzole by uživatel nevěděl, proč se Luna neukázala.
             #[cfg(windows)]
             if hidden && let Err(e) = &done {

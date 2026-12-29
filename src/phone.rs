@@ -931,14 +931,13 @@ impl Server {
                                     "spojení s telefonem: {e:#}";
                                     "connection to the phone: {e:#}"
                                 );
-                                self.hud.set(
-                                    State::Error,
-                                    crate::reply::Text(
-                                        "Spojení s telefonem nejde zapnout",
-                                        "The phone connection cannot be turned on",
-                                    )
-                                    .now(),
+                                let said = crate::reply::Text(
+                                    "Spojení s telefonem nejde zapnout",
+                                    "The phone connection cannot be turned on",
                                 );
+                                let lang = self.store.get().jazyk;
+                                self.hud
+                                    .set(State::Error, reply::within(lang, || said.now()));
                             }
                         }
                     }
@@ -2670,6 +2669,30 @@ pub mod tests {
         while phones.tunnel() != tunnel::State::Off {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        running.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn taken_port_is_told_in_the_application_language() {
+        let held = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = held.local_addr().unwrap().port();
+        let dir = std::env::temp_dir().join(format!("luna-port-{}", std::process::id()));
+        let phones = Phones::open(&dir).unwrap();
+        let (server, _inputs) = bare_server(phones.clone(), "telefon-port");
+        server
+            .store
+            .change(|s| {
+                s.jazyk = Lang::En;
+                (s.telefon_adresa, s.telefon_port) = (Ipv4Addr::LOCALHOST, port);
+            })
+            .unwrap();
+        let hud = server.hud.clone();
+        let running = tokio::spawn(server.run());
+        while hud.text().is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(hud.text(), "The phone connection cannot be turned on");
         running.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }

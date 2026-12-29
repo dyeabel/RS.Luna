@@ -146,10 +146,9 @@ impl Assistant {
             if self.waiting.is_none()
                 && self.game_question.is_none()
                 && matches!(self.hud.state(), State::Idle | State::Open)
-                && let Some(problem) =
-                    reply::within(lang, || self.speaker.as_ref().and_then(Speaker::problem))
+                && let Some(problem) = self.speaker.as_ref().and_then(Speaker::problem)
             {
-                self.fail(&problem);
+                self.fail(&reply::within(lang, || problem.now().to_string()));
             }
         }
         let open = self.ear.is_open();
@@ -317,11 +316,11 @@ impl Assistant {
             voice: speaker.map_or_else(
                 || {
                     let why = if self.quiet {
-                        crate::checkup::QUIET.now()
+                        crate::checkup::QUIET
                     } else {
-                        crate::reply::Text("nejde spustit", "it cannot be started").now()
+                        crate::reply::Text("nejde spustit", "it cannot be started")
                     };
-                    Some(why.into())
+                    Some(Later::new(|| why.now().into()))
                 },
                 Speaker::problem,
             ),
@@ -333,16 +332,16 @@ impl Assistant {
                 let brain = brain.lock().await;
                 let done = tokio::time::timeout(Duration::from_secs(15), brain.check()).await;
                 parts.claude = Some(match done {
-                    Ok(done) => done.map_err(|e| format!("{e:#}")),
-                    Err(_) => Err(say!("neodpovídá", "not responding")),
+                    Ok(done) => done.map_err(|e| Later::new(|| format!("{e:#}"))),
+                    Err(_) => Err(Later::new(|| say!("neodpovídá", "not responding"))),
                 });
             }
             let found = checkup::run(parts).await;
-            let [cs, en] =
-                [Lang::Cs, Lang::En].map(|lang| reply::within(lang, || checkup::written(&found)));
+            let [cs, en] = found.each_ref().map(|all| checkup::written(all));
             // jiné údaje: týž výsledek v každé řeči
             crate::note!("{cs}"; "{en}");
-            let _ = events.send(Event::Local(Local::Say(checkup::spoken(&found))));
+            let said = checkup::spoken(&found[usize::from(reply::current() == Lang::En)]);
+            let _ = events.send(Event::Local(Local::Say(said)));
             Ok(())
         }));
     }

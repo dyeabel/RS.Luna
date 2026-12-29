@@ -9,6 +9,7 @@ use crate::{
     mail,
     phone::Phones,
     proton::Progress,
+    reply::{Lang, Later, within},
     router::{Phase, Router},
     settings::Settings,
     tools::Tools,
@@ -74,13 +75,14 @@ pub struct Parts {
     pub phones: Phones,
     pub hex: Option<Hex>,
     /// Co je s hlasem Luny. `None`, když mluví, jak má.
-    pub voice: Option<String>,
+    pub voice: Option<Later>,
     /// Je Claude dostupný? `None`, když není přihlášený.
-    pub claude: Option<Result<(), String>>,
+    pub claude: Option<Result<(), Later>>,
 }
 
-/// Prověří všechno najednou, trvá to tak dlouho jako nejpomalejší část.
-pub async fn run(parts: Parts) -> Vec<Finding> {
+/// Prověří všechno najednou, trvá to tak dlouho jako nejpomalejší část. Výsledek je dvakrát,
+/// česky a anglicky: poznámka v okně má obě řeči.
+pub async fn run(parts: Parts) -> [Vec<Finding>; 2] {
     let Parts {
         settings: s,
         tools,
@@ -95,23 +97,25 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
         let hex = hex?;
         let checked = crate::reply::spawn_blocking(move || hex.check());
         Some(match timeout(LONGEST, checked).await {
-            Ok(Ok(done)) => done.map_err(|e| format!("{e:#}")),
-            _ => Err(
+            Ok(Ok(done)) => done.map_err(|e| Later::new(|| format!("{e:#}"))),
+            _ => Err(Later::new(|| {
                 crate::reply::Text("Hex neodpovídá", "Hex is not responding")
                     .now()
-                    .into(),
-            ),
+                    .into()
+            })),
         })
     };
     let posted = async {
         let login = tools.proton.login()?;
         Some(match timeout(LONGEST, mail::unread(&login, 1)).await {
-            Ok(done) => done.map(drop).map_err(|e| format!("{e:#}")),
-            Err(_) => Err(
+            Ok(done) => done
+                .map(drop)
+                .map_err(|e| Later::new(|| format!("{e:#}"))),
+            Err(_) => Err(Later::new(|| {
                 crate::reply::Text("Bridge neodpovídá", "Bridge is not responding")
                     .now()
-                    .into(),
-            ),
+                    .into()
+            })),
         })
     };
     let coded = async {
@@ -123,12 +127,13 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
                 .claude_code
                 .ready()
                 .await
-                .map_err(|e| format!("{e:#}")),
+                .map_err(|e| Later::new(|| format!("{e:#}"))),
         )
     };
-    let (written, posted, coded, model) = tokio::join!(written, posted, coded, model(&s, &router));
+    let (written, posted, coded, ()) = tokio::join!(written, posted, coded, load(&router));
+    let judged = || {
     let mut all = vec![microphone(&s, &ear.microphone(), ear.silent_for())];
-    all.extend(written.map(|done| {
+    all.extend(written.as_ref().map(|done| {
         match done {
             Ok(()) => good(
                 crate::reply::Text("Přepis řeči", "Speech transcription").now(),
@@ -136,7 +141,7 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
             ),
             Err(e) => bad(
                 crate::reply::Text("Přepis řeči", "Speech transcription").now(),
-                e,
+                e.now(),
                 crate::reply::Text(
                     "Spusťte Hex, bez něj vám nerozumím.",
                     "Start Hex, I do not understand you without it.",
@@ -145,7 +150,7 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
             ),
         }
     }));
-    all.push(match voice {
+    all.push(match &voice {
         _ if !s.hlas => off(
             crate::reply::Text("Můj hlas", "My voice").now(),
             crate::reply::Text("vypnutý v nastavení", "turned off in settings").now(),
@@ -154,13 +159,13 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
             crate::reply::Text("Můj hlas", "My voice").now(),
             crate::reply::Text("mluví", "speaking").now(),
         ),
-        Some(e) if e == QUIET.0 || e == QUIET.1 => off(
+        Some(e) if e.now() == QUIET.now() => off(
             crate::reply::Text("Můj hlas", "My voice").now(),
             QUIET.now(),
         ),
         Some(e) => bad(
             crate::reply::Text("Můj hlas", "My voice").now(),
-            e,
+            e.now(),
             crate::reply::Text(
                 "Zkuste v nastavení vybrat hlas znovu nebo mě restartujte.",
                 "Try choosing the voice again in settings, or restart me.",
@@ -168,13 +173,13 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
             .now(),
         ),
     });
-    all.push(model);
+    all.push(model(&s, &router));
     all.push(files(&s));
-    all.push(match claude {
+    all.push(match &claude {
         Some(Ok(())) => good("Claude", crate::reply::Text("připojený", "connected").now()),
         Some(Err(e)) => bad(
             "Claude",
-            e,
+            e.now(),
             crate::reply::Text(
                 "Místní povely fungují dál. Zkontrolujte internet a přihlášení.",
                 "Local commands still work. Check the internet and the sign-in.",
@@ -191,11 +196,11 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
             .now(),
         ),
     });
-    all.extend(coded.map(|done| match done {
+    all.extend(coded.as_ref().map(|done| match done {
         Ok(()) => good("Claude Code", crate::reply::Text("přihlášený k předplatnému", "signed in to the subscription").now()),
         Err(e) => bad(
             "Claude Code",
-            e,
+            e.now(),
             crate::reply::Text("V terminálu spusťte claude auth login. Do té doby jde programování přes placené API.", "Run claude auth login in a terminal. Until then programming goes through the paid API.").now(),
         ),
     }));
@@ -204,7 +209,7 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
         tools.proton.has_calendar(),
         &tools.proton.status().calendar,
     ));
-    all.push(match posted {
+    all.push(match &posted {
         None => off(
             crate::reply::Text("Pošta z Protonu", "Proton Mail").now(),
             crate::reply::Text("nepřipojená", "not connected").now(),
@@ -215,7 +220,7 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
         ),
         Some(Err(e)) => bad(
             crate::reply::Text("Pošta z Protonu", "Proton Mail").now(),
-            e,
+            e.now(),
             crate::reply::Text(
                 "Spusťte Proton Mail Bridge, případně poštu v Přehledu připojte znovu.",
                 "Start Proton Mail Bridge, or connect the mail again in Overview.",
@@ -246,6 +251,8 @@ pub async fn run(parts: Parts) -> Vec<Finding> {
             .map(|d| (d.letter, d.free, d.total)),
     ));
     all
+    };
+    [Lang::Cs, Lang::En].map(|lang| within(lang, &judged))
 }
 
 fn microphone(s: &Settings, state: &Microphone, silent: Duration) -> Finding {
@@ -291,18 +298,25 @@ fn microphone(s: &Settings, state: &Microphone, silent: Duration) -> Finding {
     }
 }
 
-async fn model(s: &Settings, router: &Router) -> Finding {
+/// Probudí místní model a počká, až se rozhodne, jestli se načte.
+async fn load(router: &Router) {
+    if !router.is_enabled() {
+        return;
+    }
+    let start = Instant::now();
+    router.wake();
+    while router.phase() == Phase::Loading && start.elapsed() < LOADING {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+fn model(s: &Settings, router: &Router) -> Finding {
     let about = crate::reply::Text("Místní model", "Local model").now();
     if !router.is_enabled() {
         return off(
             about,
             crate::reply::Text("vypnutý v nastavení", "turned off in settings").now(),
         );
-    }
-    let start = Instant::now();
-    router.wake();
-    while router.phase() == Phase::Loading && start.elapsed() < LOADING {
-        tokio::time::sleep(Duration::from_millis(200)).await;
     }
     match router.phase() {
         Phase::Ready if router.is_small() && !s.mistni_model_maly.is_empty() => {
@@ -621,7 +635,7 @@ mod tests {
     #[tokio::test]
     async fn everything_is_checked_at_once() {
         let (tools, _) = crate::tools::tests::fake_tools("kontrola");
-        let all = run(Parts {
+        let [all, english] = run(Parts {
             settings: Settings {
                 mistni_model: false,
                 ..Settings::default()
@@ -632,10 +646,13 @@ mod tests {
             phones: Phones::default(),
             hex: None,
             voice: None,
-            claude: Some(Err("internet nejde".into())),
+            claude: Some(Err(crate::reply::Later::new(|| "internet nejde".into()))),
         })
         .await;
         let text = written(&all);
+        // Poznámka v okně má obě řeči, i když prověrka běžela v jedné.
+        let english = written(&english);
+        assert!(english.contains("– Proton Mail: not connected"), "{english}");
         assert!(text.contains("✗ Claude: internet nejde"), "{text}");
         assert!(text.contains("– Pošta z Protonu: nepřipojená"), "{text}");
         assert!(all.len() >= 9, "{text}");

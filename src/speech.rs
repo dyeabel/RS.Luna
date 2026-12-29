@@ -502,9 +502,8 @@ impl Speaker {
     }
 
     /// Potíž s vybraným hlasem, kterou má uživatel vidět.
-    pub fn problem(&self) -> Option<String> {
-        let problem = self.shared.problem.lock().unwrap().take();
-        problem.map(|p| p.now().into())
+    pub fn problem(&self) -> Option<Later> {
+        self.shared.problem.lock().unwrap().take()
     }
 
     pub fn current(&self) -> Option<String> {

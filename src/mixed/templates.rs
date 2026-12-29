@@ -1391,7 +1391,12 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
             "{x}" | "{y}" if !czech.starts_with("připomeň") && said.orders_more(&value) => {
                 return None;
             }
-            "{x}" | "{p}" if czech.contains(" mail od ") && (is_day(&value) || is_more(&value)) => {
+            "{x}" | "{p}"
+                if [" mail od ", " mailu od "]
+                    .iter()
+                    .any(|s| czech.contains(s))
+                    && (is_day(&value) || is_more(&value)) =>
+            {
                 return None;
             }
             // „Open Spotify and close Word“ jsou dva povely, ne dvě aplikace.
@@ -2301,6 +2306,18 @@ mod tests {
         assert_eq!(
             find("cancel the eggs timer").as_deref(),
             Some("zruš časovač na eggs")
+        );
+    }
+
+    #[test]
+    fn a_day_is_not_a_mail_sender_for_a_meeting() {
+        for day in ["today's", "yesterday's"] {
+            let said = format!("put the meeting from {day} email in my calendar");
+            assert_eq!(find(&said), None, "{said}");
+        }
+        assert_eq!(
+            find("put the meeting from Petr's email in my calendar").as_deref(),
+            Some("dej schůzku z mailu od Petr do kalendáře")
         );
     }
 

@@ -356,10 +356,17 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         find_czech(&czech, tools)
     })?;
     // Úkol ani událost s „every other Monday“ se neuloží jen jednou, vezme si je model.
-    let saved_once = matches!(
-        found,
-        Local::Do(Action::AddTask(_) | Action::Calendar(crate::agenda::Ask::Add(_)))
-    );
+    let saves = |action: &Action| {
+        matches!(
+            action,
+            Action::AddTask(_) | Action::Calendar(crate::agenda::Ask::Add(_))
+        )
+    };
+    let saved_once = match &found {
+        Local::Do(action) => saves(action),
+        Local::All(actions) => actions.iter().any(saves),
+        _ => false,
+    };
     (!saved_once || !crate::english::has_unread_repeat(text)).then_some(found)
 }
 
@@ -4786,9 +4793,11 @@ pub(crate) mod tests {
             "add a meeting with Peter every other Monday at six",
             "schedule a meeting with Peter every other Monday at six",
             "add to my calendar yoga every other Monday at six",
+            "add tasks buy milk, water the plants every other Monday at six",
         ] {
             let found = find(said, &tools);
-            assert!(!matches!(found, Some(Local::Do(_))), "{said}: {found:?}");
+            let saved = matches!(found, Some(Local::Do(_) | Local::All(_)));
+            assert!(!saved, "{said}: {found:?}");
         }
         for (said, wanted) in [
             (

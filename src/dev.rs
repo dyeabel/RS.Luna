@@ -135,22 +135,38 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
         "bank",
         "smerovac",
         "produkt",
+    ]) || is(&[
+        "door",
+        "discount",
+        "promo",
+        "gift",
+        "zip",
+        "postal",
+        "verification",
     ]);
     // Co je nového, ví internet, ne místní model.
-    let news = starts(&["nejnovejs", "novink"])
+    let news = starts(&["nejnovejs", "novink", "latest", "newest"])
+        || is(&["new", "news"]) && is(&["what"])
         || starts(&["verz"]) && is(&["jaka", "ktera", "kdi", "posledni", "aktualni"]);
     if other_code || news {
         return false;
     }
     // „Napiš Petrovi, že ten skript už běží“ je zpráva.
-    let that = words.iter().position(|w| w == "ze").unwrap_or(0);
+    let that = words
+        .iter()
+        .position(|w| w == "ze" || w == "that")
+        .unwrap_or(0);
     let technical = |w: &String| {
         LANGUAGES.contains(&w.as_str())
-            || ["funkc", "skript", "kod", "test", "trid", "program", "dotaz"]
-                .iter()
-                .any(|t| w.starts_with(t))
+            || [
+                "funkc", "skript", "kod", "test", "trid", "program", "dotaz", "function", "script",
+                "code", "class", "queri",
+            ]
+            .iter()
+            .any(|t| w.starts_with(t))
     };
-    if words.first().is_some_and(|w| w == "napis")
+    let opening = plain(&["napis", "write"]);
+    if words.first().is_some_and(|w| opening.contains(w))
         && that > 1
         && !words[..that].iter().any(technical)
     {
@@ -200,6 +216,11 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
         "jak", "proc", "co", "kdi", "jaki", "jaky", "jaka", "jake", "ktera", "ktery", "ci",
     ]);
     let work = work || starts(&["najdi"]) && starts(&["chib"]);
+    // Anglická slova jen celá, „what“ je jako „co“ a „how“ jako „jak“.
+    let english = is(&[
+        "write", "explain", "fix", "review", "debug", "refactor", "improve", "simplify",
+        "optimize", "rewrite", "convert", "check", "design", "how", "why", "what",
+    ]) || is(&["find"]) && is(&["bug"]);
     let program = is(&["kod", "kodu", "kodem", "kodi", "kodech"]);
     let function = is(&["funkce", "funkci", "funkcim", "funkcich", "funkcemi"]);
     let subject = program
@@ -207,6 +228,22 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
         || starts(&[
             "trid", "struktur", "metod", "skript", "promenn", "smyck", "knihovn", "databaz",
             "dotaz", "test", "chib", "vijimk", "vlakn", "modul", "program",
+        ])
+        || is(&[
+            "code",
+            "function",
+            "method",
+            "class",
+            "script",
+            "variable",
+            "loop",
+            "library",
+            "database",
+            "query",
+            "bug",
+            "exception",
+            "thread",
+            "module",
         ]);
     let app = starts(&["aplikac", "web", "hru", "bot"])
         && starts(&[
@@ -219,12 +256,42 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
         ])
         && !is(&["otevri", "zavri", "spust"]);
     let language = is(LANGUAGES);
+    // „How did people react“ nebo „where is my cargo“ o programu nejsou.
+    let meant = LANGUAGES
+        .iter()
+        .filter(|l| !["react", "cargo", "compose"].contains(l));
+    let english_language = is(&meant.copied().collect::<Vec<_>>());
+    // „This code“ nebo „my script“; „the door code“ tak nezní.
+    let pointing = plain(&["this", "that", "my"]);
+    let pointable = plain(&[
+        "code", "function", "script", "method", "class", "query", "module",
+    ]);
+    let pointed = words
+        .windows(2)
+        .any(|w| pointing.contains(&w[0]) && pointable.contains(&w[1]));
+    // „Write a function“, ale „add a task write tests“ je úkol.
+    let written = is(&["write"])
+        && is(&[
+            "function", "script", "method", "class", "program", "query", "module", "test", "tests",
+        ])
+        && !is(&["task", "tasks", "reminder", "note", "calendar"])
+        // „Write to Petr that the script runs“ je zpráva.
+        && !words.windows(2).any(|w| w == plain(&["write", "to"]));
+    let designed = is(&["design", "build", "develop"])
+        && is(&["app", "application", "website", "web", "bot"])
+        && !is(&["open", "close", "launch", "run"]);
     // „Co je v poznamky.txt“ o programu není.
     let file = text
         .split_whitespace()
         .filter_map(code_file)
         .any(|f| !f.ends_with(".txt") && !f.ends_with(".md"));
-    if strong || work && (language || file) || app && work {
+    if strong
+        || work && (language || file)
+        || app && work
+        || english && (english_language || file || pointed)
+        || written
+        || designed
+    {
         return true;
     }
     // Slovo „chyba“ nebo „test“ samo mluví i o něčem jiném.
@@ -371,6 +438,14 @@ fn from_project(home: &Path, text: &str) -> Result<Option<Material>> {
                 "zkontroluj",
                 "projdi",
                 "refaktor",
+                "does",
+                "explain",
+                "fix",
+                "review",
+                "look",
+                "check",
+                "refactor",
+                "crash",
             ]
             .iter()
             .any(|a| w.starts_with(a))
@@ -481,6 +556,10 @@ pub fn material(tools: &Tools, text: &str) -> Result<Option<Material>> {
         "schranki",
         "zkopirovane",
         "zkopirovani",
+        "this",
+        "selected",
+        "clipboard",
+        "copied",
     ]);
     if !here {
         return Ok(None);
@@ -603,6 +682,56 @@ mod tests {
     }
 
     #[test]
+    fn programming_is_recognised_in_english() {
+        let code = vec![(
+            "x".to_string(),
+            "Tady je:\n```python\nx = 1\n```".to_string(),
+        )];
+        let set = include_str!("../mereni/dvojice.tsv");
+        let mut wrong = Vec::new();
+        for line in set.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let cells: Vec<&str> = line.split('\t').collect();
+            let (czech, english) = (cells[0], cells[1]);
+            // U povelů z návodu k programování platí totéž co česky, ostatní sem nepatří.
+            if cells.get(2) == Some(&"vývoj") {
+                for history in [&[][..], &code] {
+                    if is_about(czech, history) != is_about(english, history) {
+                        wrong.push(english);
+                    }
+                }
+            } else if is_about(english, &[]) {
+                wrong.push(english);
+            }
+        }
+        for text in [
+            "find the bug in this code",
+            "fix my script",
+            "write a function which says whether a number is even",
+            "why does main.rs crash",
+        ] {
+            if !is_about(text, &[]) {
+                wrong.push(text);
+            }
+        }
+        for text in [
+            "what is the door code",
+            "what's the discount code",
+            "read the QR code",
+            "open Visual Studio Code",
+            "write to Petr in Teams that the script is already running",
+            "add a task write tests",
+            "what's new in Rust",
+            "how did people react",
+            "find the file invoice.txt",
+        ] {
+            if is_about(text, &[]) {
+                wrong.push(text);
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    #[test]
     fn files_with_secrets_stay_closed() {
         for name in [
             "secrets.py",
@@ -630,6 +759,15 @@ mod tests {
         std::fs::write(home.join("RS.Vydaje/hesla.txt"), "tajne").unwrap();
         std::fs::write(home.join("RS.Vydaje/target/x.rs"), "x").unwrap();
         let find = |text: &str| from_project(&home, text);
+        // Chybějící soubor se hlásí jen u věty, která se na něj ptá.
+        for said in [
+            "what does nikde.rs do",
+            "explain nikde.rs",
+            "why does nikde.rs crash",
+        ] {
+            assert!(find(said).is_err(), "{said}");
+        }
+        assert!(find("how do I name a file nikde.rs").unwrap().is_none());
         let file = find("Co dělá main.rs v projektu Vydaje?").unwrap().unwrap();
         assert_eq!(file.from, "RS.Vydaje/src/main.rs");
         assert_eq!(file.text, "fn main() {}");

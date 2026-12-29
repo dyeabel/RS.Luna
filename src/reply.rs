@@ -32,6 +32,23 @@ pub fn current() -> Lang {
     LANG.try_with(Cell::get).unwrap_or_default()
 }
 
+/// Jazyk aplikace podle čísla jazyka Windows. Slovákovi je bližší čeština.
+pub fn from_windows(id: u16) -> Lang {
+    match id & 0x3ff {
+        0x05 | 0x1b => Lang::Cs,
+        _ => Lang::En,
+    }
+}
+
+/// Jazyk aplikace podle toho, jak mluví Windows přihlášeného uživatele.
+pub fn of_windows() -> Lang {
+    #[cfg(windows)]
+    // SAFETY: funkce nemá parametry a jen vrátí číslo jazyka.
+    return from_windows(unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() });
+    #[cfg(not(windows))]
+    Lang::default()
+}
+
 /// Změní řeč rozhovoru. Mimo [`scope`] a [`within`] nedělá nic.
 pub fn set(lang: Lang) {
     let _ = LANG.try_with(|current| current.set(lang));
@@ -104,7 +121,7 @@ macro_rules! say {
 }
 
 /// Stálá věta v obou řečech, česky a anglicky.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Text(pub &'static str, pub &'static str);
 
 impl Text {
@@ -508,6 +525,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn application_language_follows_windows() {
+        for (id, lang) in [
+            (0x0405, Lang::Cs),
+            (0x041b, Lang::Cs),
+            (0x0409, Lang::En),
+            (0x0809, Lang::En),
+            (0x0407, Lang::En),
+        ] {
+            assert_eq!(from_windows(id), lang, "{id:#06x}");
+        }
+    }
+
+    #[test]
     fn language_follows_the_sentence() {
         for text in [
             "delete the reminder koš",
@@ -540,10 +570,8 @@ pub(crate) mod tests {
         ("setup*", "průvodce, angličtina přijde v části 8"),
         ("settings", "nastavení, část 8"),
         ("autostart", "spouštění s Windows, část 8"),
-        ("tray", "nabídka u hodin, část 8"),
         ("watchdog", "upozornění Windows, část 8"),
         ("main", "spouštění programu, část 8"),
-        ("hud", "ukazatel, část 8"),
         ("alerts", "upozornění Windows, část 8"),
         ("morning", "upozornění Windows, část 8"),
         ("spoken", "slova pro hlas"),
@@ -556,6 +584,21 @@ pub(crate) mod tests {
         ("tuning", "slova k rozpoznání"),
         ("tools/calls", "slova k rozpoznání"),
     ];
+
+    /// Soubory s texty okna. Angličtinu v nich má i text bez diakritiky.
+    const WINDOW: &[&str] = &["hud", "tray"];
+
+    /// Vlastní jména, která jsou v obou řečech stejná.
+    const NAMES: &[&str] = &["Luna", "Claude", "Claude Code", "Hex", "Proton", "Windows"];
+
+    fn is_czech_only(name: &str) -> bool {
+        CZECH_ONLY
+            .iter()
+            .any(|(file, _)| match file.strip_suffix('*') {
+                Some(stem) => name == stem || name.starts_with(&format!("{stem}/")),
+                None => name == *file,
+            })
+    }
 
     #[derive(Debug, PartialEq)]
     enum Token {
@@ -668,14 +711,120 @@ pub(crate) mod tests {
             || text.starts_with(char::is_uppercase) && text.ends_with(['.', '?', '!'])
     }
 
+    /// Text, který v okně uvidí uživatel: diakritika, velké písmeno na začátku nebo víc slov.
+    fn is_shown(text: &str) -> bool {
+        let plain = without_data(text);
+        let words = plain
+            .split_whitespace()
+            .filter(|w| w.contains(char::is_alphabetic));
+        !NAMES.contains(&text)
+            && (needs_english(text) || text.starts_with(char::is_uppercase) || words.count() > 1)
+    }
+
+    /// Údaje vložené do věty, bez formátu za dvojtečkou. Nepojmenované mají pořadí.
+    fn data(text: &str) -> std::collections::BTreeSet<String> {
+        let text = text.replace("{{", "").replace("}}", "");
+        let mut unnamed = 0;
+        text.split('{')
+            .skip(1)
+            .filter_map(|rest| rest.split_once('}'))
+            .map(|(inside, _)| match inside.split(':').next() {
+                None | Some("") => {
+                    unnamed += 1;
+                    unnamed.to_string()
+                }
+                Some(name) => name.to_string(),
+            })
+            .collect()
+    }
+
+    fn without_data(text: &str) -> String {
+        let mut parts = text.split('{');
+        let first = parts.next().unwrap_or_default().to_string();
+        parts.fold(first, |all, rest| {
+            all + rest.split_once('}').map_or(rest, |(_, after)| after)
+        })
+    }
+
+    /// Řádky se značkou, která má důvod.
+    fn marked(tokens: &[(usize, Token)], marks: &[&str]) -> Vec<usize> {
+        let has_reason = |comment: &str| {
+            marks
+                .iter()
+                .filter_map(|mark| comment.strip_prefix(mark))
+                .any(|why| !why.trim().is_empty())
+        };
+        tokens
+            .iter()
+            .filter(|(_, t)| matches!(t, Token::Comment(c) if has_reason(c)))
+            .map(|(line, _)| *line)
+            .collect()
+    }
+
+    /// Řádky, na kterých má české a anglické znění jiné údaje a nemá značku.
+    fn uneven_pairs(source: &str) -> Vec<usize> {
+        let all = tokens(source);
+        let marked = marked(&all, &["// jiné údaje:"]);
+        let code: Vec<(usize, Token)> = all
+            .into_iter()
+            .filter(|(_, t)| !matches!(t, Token::Comment(_)))
+            .collect();
+        let is = |i: usize, name: &str| matches!(&code[i].1, Token::Word(w) if w == name);
+        let mut found = Vec::new();
+        for i in 0..code.len() {
+            let line = code[i].0;
+            let inside = match () {
+                () if is(i, "say") => i + 3,
+                () if is(i, "Text") => i + 2,
+                () => continue,
+            };
+            if let Some(
+                [
+                    (_, Token::Punct('(')),
+                    (_, Token::Text(cs)),
+                    (_, Token::Punct(',')),
+                    (_, Token::Text(en)),
+                ],
+            ) = code.get(inside - 1..inside + 3)
+                && data(cs) != data(en)
+                && !marked.contains(&line)
+                && !marked.contains(&(line - 1))
+            {
+                found.push(line);
+            }
+        }
+        found
+    }
+
     /// Řádky a znění vět bez angličtiny a moduly, které jsou jen pro zkoušky.
     fn unpaired(source: &str) -> (Vec<(usize, String)>, Vec<String>) {
+        scan(
+            source,
+            &["// jen česky:"],
+            &["say", "problem", "note", "println"],
+            needs_english,
+        )
+    }
+
+    /// Texty okna bez angličtiny a bez značky.
+    fn unpaired_in_window(source: &str) -> Vec<(usize, String)> {
+        scan(
+            source,
+            &["// jen česky:", "// stejně:"],
+            &["say", "problem", "note"],
+            is_shown,
+        )
+        .0
+    }
+
+    fn scan(
+        source: &str,
+        marks: &[&str],
+        free_macros: &[&str],
+        needs_pair: fn(&str) -> bool,
+    ) -> (Vec<(usize, String)>, Vec<String>) {
         let all = tokens(source);
-        let marked: Vec<usize> = all
-            .iter()
-            .filter(|(_, t)| matches!(t, Token::Comment(c) if c.starts_with("// jen česky:")))
-            .map(|(line, _)| *line)
-            .collect();
+        let marked = marked(&all, marks);
         let code: Vec<(usize, Token)> = all
             .into_iter()
             .filter(|(_, t)| !matches!(t, Token::Comment(_)))
@@ -723,7 +872,7 @@ pub(crate) mod tests {
                     };
                     // Značka na řádku před seznamem vyjme celý seznam.
                     let listed = punct(i, '[') && marked.contains(&(line - 1));
-                    let free = matches!(macro_name, "say" | "problem" | "note" | "println")
+                    let free = free_macros.contains(&macro_name)
                         || i >= 1 && word(i - 1) == "Text"
                         || listed;
                     open.push(free || open.last() == Some(&true));
@@ -734,7 +883,7 @@ pub(crate) mod tests {
                 Token::Text(text)
                     if open.last() != Some(&true)
                         && !marked.contains(&line)
-                        && needs_english(text) =>
+                        && needs_pair(text) =>
                 {
                     found.push((line, text.clone()));
                 }
@@ -914,13 +1063,7 @@ pub(crate) mod tests {
         let mut missing = Vec::new();
         let mut done = LEFT.to_vec();
         for (name, source) in sources() {
-            let czech_only = CZECH_ONLY
-                .iter()
-                .any(|(file, _)| match file.strip_suffix('*') {
-                    Some(stem) => name == stem || name.starts_with(&format!("{stem}/")),
-                    None => name == *file,
-                });
-            if czech_only {
+            if is_czech_only(&name) {
                 continue;
             }
             let (found, _) = unpaired(&source);
@@ -942,5 +1085,83 @@ pub(crate) mod tests {
             missing.join("\n")
         );
         assert!(done.is_empty(), "v LEFT už nemají co dělat: {done:?}");
+    }
+
+    #[test]
+    fn scanner_sees_window_texts() {
+        let source = r##"
+            const NAME: &str = "Claude Code";
+            fn a(x: &str) {
+                entry("Quit");
+                entry("save nothing");
+                entry(Text("Ukončit", "Quit").now());
+                println!("Quit");
+                let _ = ("hud", "{x} · {x}", "o {x} minut");
+                let _ = "Segoe UI"; // stejně: název písma
+                let _ = "Segoe UI"; // stejně:
+                crate::note!("Quit");
+            }
+        "##;
+        let lines: Vec<usize> = unpaired_in_window(source).iter().map(|f| f.0).collect();
+        assert_eq!(lines, [4, 5, 7, 8, 10]);
+    }
+
+    #[test]
+    fn window_texts_have_english() {
+        let mut missing = Vec::new();
+        let mut seen = Vec::new();
+        for (name, source) in sources() {
+            if WINDOW.contains(&name.as_str()) {
+                assert!(!is_czech_only(&name), "{name} je i v CZECH_ONLY");
+                let found = unpaired_in_window(&source);
+                missing.extend(
+                    found
+                        .iter()
+                        .map(|(line, text)| format!("src/{name}.rs:{line}: {text}")),
+                );
+                seen.push(name);
+            }
+        }
+        assert_eq!(seen, WINDOW);
+        assert!(
+            missing.is_empty(),
+            "bez angličtiny:\n{}",
+            missing.join("\n")
+        );
+    }
+
+    #[test]
+    fn scanner_sees_uneven_pairs() {
+        let source = r##"
+            fn a() {
+                say!("{x:.1} z {y}", "{y} of {x}");
+                say!("{x} z {y}", "{y}");
+                crate::say!("{} a {}", "{}", 1, 2);
+                Text("{x}", "x");
+                // jiné údaje: český tvar
+                say!("{lead} {x}", "at {x}");
+                // jiné údaje:
+                say!("{lead} {x}", "at {x}");
+                say!("{{x}}", "x");
+            }
+        "##;
+        assert_eq!(uneven_pairs(source), [4, 5, 6, 10]);
+    }
+
+    #[test]
+    fn pairs_carry_the_same_data() {
+        let found: Vec<String> = sources()
+            .iter()
+            .flat_map(|(name, source)| {
+                uneven_pairs(source)
+                    .into_iter()
+                    .map(move |line| format!("src/{name}.rs:{line}"))
+            })
+            .collect();
+        assert!(
+            found.is_empty(),
+            "jiné údaje a žádná značka „// jiné údaje:“:\n{}",
+            found.join("\n")
+        );
     }
 }

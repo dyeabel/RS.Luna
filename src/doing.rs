@@ -68,6 +68,7 @@ impl Now {
                 let more = names.len() - most;
                 names.truncate(most);
                 let next = if more < 5 { "další" } else { "dalších" }; // jen česky: český tvar
+                // jiné údaje: český tvar
                 names.push(say!("{more} {next}", "{more} more"));
             }
             let run = if self.front.is_some() {
@@ -96,6 +97,7 @@ impl Now {
                 ),
                 None => say!("Procesor", "Processor"),
             };
+            // jiné údaje: český tvar
             said.push(say!(
                 "{start} {} {percent}, paměť {:.0} z {:.0} gigabajtů.",
                 "{start} {} percent, memory {:.0} of {:.0} gigabytes.",

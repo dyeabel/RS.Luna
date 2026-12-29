@@ -215,7 +215,7 @@ impl Assistant {
 
     /// `asked`: původní věta. Patří jí i pozdější oprava, ne slovu „druhé“.
     pub(super) fn choose(&mut self, answer: Answer, choice: Box<Choice>, asked: String) {
-        self.hud.source(LOCALLY.now());
+        self.hud.source(LOCALLY);
         self.asked = asked;
         match answer {
             Answer::Pick(at) => {

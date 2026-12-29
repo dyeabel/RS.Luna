@@ -185,6 +185,7 @@ impl Assistant {
                             "Provádím, na tohle se ale zeptám pokaždé",
                             "Doing it, but I will ask about this every time"
                         ),
+                        // jiné údaje: výčet je česky pro záznam
                         true if lasting => say!(
                             "Provádím a neptám se: {list}",
                             "Doing it, and I will not ask again"
@@ -347,7 +348,7 @@ impl Assistant {
         }
         self.let_go();
 
-        self.hud.source("");
+        self.hud.source(reply::Text::default());
         self.hud.set(State::Working, &format!("„{text}“"));
         let (events, answers) = mpsc::unbounded_channel();
         self.answers = answers;
@@ -664,7 +665,7 @@ impl Assistant {
 
     /// Ukáže výsledek herního povelu. Povedený stisk je vidět ve hře, tak o něm nemluví.
     pub(super) fn play(&mut self, reply: Reply) {
-        self.hud.source("hra");
+        self.hud.source(crate::games::GAME);
         match reply {
             Reply::Pressed(name) => {
                 crate::note!("Hra: {name}");
@@ -709,7 +710,7 @@ impl Assistant {
 
     /// Vyřídí větu na tomto počítači.
     pub(super) async fn perform(&mut self, local: Local) {
-        self.hud.source(LOCALLY.now());
+        self.hud.source(LOCALLY);
         match local {
             Local::Silence if self.is_dictating() => self.end_dictation(),
             Local::Silence => self.hud.set(State::Idle, ""),

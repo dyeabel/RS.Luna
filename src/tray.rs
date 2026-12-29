@@ -26,6 +26,7 @@ use crate::{
     assistant::Input,
     gui::{Parts, Tab, Window},
     hud::{State, icon},
+    reply::{Text, within},
     settings::Settings,
 };
 
@@ -34,7 +35,7 @@ const OPEN_MENU: u32 = WM_APP + 2;
 const ADD_AGAIN: u32 = WM_APP + 3;
 const OPEN_WINDOW: u32 = WM_APP + 4;
 const QUIT: u32 = WM_APP + 5;
-const CLASS: &str = "JarvisTray";
+const CLASS: &str = "JarvisTray"; // stejně: třída okna
 
 /// Zpráva, kterou Windows ohlásí nový hlavní panel (po pádu Průzkumníka).
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -61,31 +62,62 @@ enum Item {
 
 /// Jen to, co se hodí mít na dvě kliknutí. Zbytek je v okně.
 fn menu(s: &Settings) -> Vec<Item> {
-    let entry = |text, checked, command| Item::Entry {
-        text,
+    within(s.jazyk, || items(s))
+}
+
+fn items(s: &Settings) -> Vec<Item> {
+    let entry = |text: Text, checked, command| Item::Entry {
+        text: text.now(),
         checked,
         command,
     };
     vec![
-        entry("Otevřít Lunu", false, Command::Open(Tab::Talk)),
-        entry("Nastavení", false, Command::Open(Tab::Settings)),
-        entry("Přehled", false, Command::Open(Tab::Overview)),
-        Item::Line,
-        entry("Nová konverzace", false, Command::NewConversation),
         entry(
-            "Poslouchat na „Luno“",
+            Text("Otevřít Lunu", "Open Luna"),
+            false,
+            Command::Open(Tab::Talk),
+        ),
+        entry(
+            Text("Nastavení", "Settings"),
+            false,
+            Command::Open(Tab::Settings),
+        ),
+        entry(
+            Text("Přehled", "Overview"),
+            false,
+            Command::Open(Tab::Overview),
+        ),
+        Item::Line,
+        entry(
+            Text("Nová konverzace", "New conversation"),
+            false,
+            Command::NewConversation,
+        ),
+        entry(
+            Text("Poslouchat na „Luno“", "Listen for “Luno”"),
             s.poslouchat_osloveni,
             Command::ToggleWake,
         ),
-        entry("Hlasové odpovědi", s.hlas, Command::ToggleVoice),
         entry(
-            "Anonymní režim, nic neukládat",
+            Text("Hlasové odpovědi", "Spoken replies"),
+            s.hlas,
+            Command::ToggleVoice,
+        ),
+        entry(
+            Text(
+                "Anonymní režim, nic neukládat",
+                "Anonymous mode, save nothing",
+            ),
             s.anonymni,
             Command::ToggleAnonymous,
         ),
         Item::Line,
-        Item::Label(format!("Mluvit jde i s {}", s.klavesa)),
-        entry("Ukončit Lunu", false, Command::Quit),
+        Item::Label(crate::say!(
+            "Mluvit jde i s {}",
+            "You can also hold {} to talk",
+            s.klavesa
+        )),
+        entry(Text("Ukončit Lunu", "Quit Luna"), false, Command::Quit),
     ]
 }
 
@@ -120,14 +152,15 @@ pub fn quit_running() -> bool {
     }
 }
 
-/// Luna se nespustila a vlastní okno ještě nemá, důvod ukáže okno Windows.
+/// Luna se nespustila a vlastní okno ještě nemá, důvod ukáže okno Windows. Nadpis je v řeči,
+/// ve které se volá.
 pub fn startup_failed(why: &str) {
     // SAFETY: oba texty jsou ukončené nulou a přežijí volání.
     unsafe {
         MessageBoxW(
             null_mut(),
             wide(why).as_ptr(),
-            wide("Luna se nespustila").as_ptr(),
+            wide(Text("Luna se nespustila", "Luna did not start").now()).as_ptr(),
             MB_ICONERROR | MB_SETFOREGROUND,
         );
     }
@@ -161,10 +194,11 @@ fn run(window: &Window) -> Result<()> {
     let Parts {
         store, hud, phone, ..
     } = &window.parts;
+    let show = |state, text: Text| hud.set(state, within(store.get().jazyk, || text.now()));
     // SAFETY: okno, ikonu i nabídku vytváří a používá jen toto vlákno.
     unsafe {
         TASKBAR_CREATED.store(
-            RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
+            RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), // stejně: název zprávy
             Ordering::Relaxed,
         );
         let class = wide(CLASS);
@@ -190,7 +224,7 @@ fn run(window: &Window) -> Result<()> {
             null(),
         );
         if hwnd.is_null() {
-            bail!("okno nejde vytvořit: {}", std::io::Error::last_os_error());
+            bail!("okno nejde vytvořit: {}", std::io::Error::last_os_error()); // jen česky: jen do logu
         }
         let mut pixels = icon(32);
         let mask = [0u8; 32 * 32 / 8];
@@ -212,7 +246,7 @@ fn run(window: &Window) -> Result<()> {
         let tip = wide("Luna");
         data.szTip[..tip.len()].copy_from_slice(&tip);
         if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
-            bail!("Windows ikonu nepřidal");
+            bail!("Windows ikonu nepřidal"); // jen česky: jen do logu
         }
         // Jednou za sekundu se zkontroluje, zda uživatel neupravil soubor.
         SetTimer(hwnd, 1, 1000, None);
@@ -227,14 +261,20 @@ fn run(window: &Window) -> Result<()> {
                         Ok(changed) => {
                             last_error.clear();
                             if changed {
-                                hud.set(State::Done, "Nastavení načteno");
+                                show(State::Done, Text("Nastavení načteno", "Settings loaded"));
                             }
                         }
                         Err(e) => {
                             let text = format!("{e:#}");
                             if text != last_error {
                                 crate::problem!("{text}");
-                                hud.set(State::Error, "V souboru s nastavením je chyba");
+                                show(
+                                    State::Error,
+                                    Text(
+                                        "V souboru s nastavením je chyba",
+                                        "There is an error in the settings file",
+                                    ),
+                                );
                                 last_error = text;
                             }
                         }
@@ -269,10 +309,15 @@ fn run(window: &Window) -> Result<()> {
                             _ => s.hlas = !s.hlas,
                         });
                         match done {
-                            Ok(()) => hud.set(State::Done, "Nastavení uloženo"),
+                            Ok(()) => {
+                                show(State::Done, Text("Nastavení uloženo", "Settings saved"))
+                            }
                             Err(e) => {
                                 crate::problem!("{e:#}");
-                                hud.set(State::Error, "Nastavení nejde uložit");
+                                show(
+                                    State::Error,
+                                    Text("Nastavení nejde uložit", "The settings cannot be saved"),
+                                );
                             }
                         }
                     }
@@ -364,4 +409,63 @@ unsafe fn choose(hwnd: HWND, items: &[Item]) -> Option<Command> {
     commands
         .into_iter()
         .nth(usize::try_from(picked).ok()?.checked_sub(1)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reply::{Lang, tests::czech_left};
+
+    #[test]
+    fn menu_speaks_the_chosen_language() {
+        let items = |jazyk| {
+            menu(&Settings {
+                jazyk,
+                ..Settings::default()
+            })
+        };
+        let texts = |items: &[Item]| -> Vec<String> {
+            items
+                .iter()
+                .map(|item| match item {
+                    Item::Line => String::new(),
+                    Item::Label(text) => text.clone(),
+                    Item::Entry { text, .. } => text.to_string(),
+                })
+                .collect()
+        };
+        let commands = |items: Vec<Item>| -> Vec<Option<(bool, Command)>> {
+            items
+                .into_iter()
+                .map(|item| match item {
+                    Item::Entry {
+                        checked, command, ..
+                    } => Some((checked, command)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let (czech, english) = (items(Lang::Cs), items(Lang::En));
+        assert_eq!(
+            texts(&czech),
+            [
+                "Otevřít Lunu",
+                "Nastavení",
+                "Přehled",
+                "",
+                "Nová konverzace",
+                "Poslouchat na „Luno“",
+                "Hlasové odpovědi",
+                "Anonymní režim, nic neukládat",
+                "",
+                "Mluvit jde i s RCtrl",
+                "Ukončit Lunu",
+            ]
+        );
+        for (czech, english) in texts(&czech).iter().zip(texts(&english)) {
+            assert!(!czech_left(&english, &["Luno"]), "{english}");
+            assert!(english.is_empty() || *czech != english, "{english}");
+        }
+        assert_eq!(commands(czech), commands(english));
+    }
 }

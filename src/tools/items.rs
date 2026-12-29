@@ -504,6 +504,7 @@ fn ordinal_question(deed: Deed, order: Order, item: &Item) -> String {
                     (3, _) => "rd",
                     _ => "th",
                 };
+                // jiné údaje: anglická koncovka
                 say!("{n}.", "{n}{end}")
             }
         },
@@ -536,6 +537,7 @@ fn noun(item: &Item) -> String {
             } else {
                 "a"
             };
+            // jiné údaje: anglický člen
             say!("{one}", "{article} {one}")
         }
     }
@@ -812,6 +814,7 @@ impl Tools {
             }
             .0;
             let what = kind.accusative();
+            // jiné údaje: český tvar
             missing.push(say!("{such} {what} nemám.", "I have no such {what}."));
         }
         let ask = self.batch_question(kind, which, &said, &items, from_list);
@@ -1136,6 +1139,7 @@ impl Tools {
         let (name, noun, it) = (&item.entry.name, noun(&item), words(item.kind).it());
         let what = own.accusative();
         let cs_what = agenda::capital(what);
+        // jiné údaje: český tvar
         let ask = say!(
             "{cs_what} {name} nemám, je to {noun}. Mám {it} smazat?",
             "I have no {what} {name}, it is {noun}. Should I delete {it}?"

@@ -39,7 +39,7 @@ impl Assistant {
             return false;
         }
         self.asked = text.to_string();
-        self.hud.source(LOCALLY.now());
+        self.hud.source(LOCALLY);
         self.router.count(false);
         let drawn = self.tools.drawn.lock().unwrap().clone();
         let picture = drawn.and_then(|d| Some((d.prompt.czech, d.picture?)));
@@ -89,7 +89,7 @@ impl Assistant {
             return false;
         }
         self.asked = text.to_string();
-        self.hud.source(LOCALLY.now());
+        self.hud.source(LOCALLY);
         let Some(phone) = self.phone.clone() else {
             self.finish(&say!(
                 "V telefonu něco otevřu, jen když mi to řeknete přímo z něj.",
@@ -129,7 +129,7 @@ impl Assistant {
             return false;
         };
         self.asked = text.to_string();
-        self.hud.source(LOCALLY.now());
+        self.hud.source(LOCALLY);
         self.router.count(false);
         match wish {
             ClockWish::Open(open) => self.order_on_phone(open),
@@ -254,7 +254,7 @@ impl Assistant {
             return false;
         }
         self.asked = text.to_string();
-        self.hud.source(LOCALLY.now());
+        self.hud.source(LOCALLY);
         self.router.count(false);
         self.order_on_phone(Open::Alarms);
         true
@@ -372,7 +372,7 @@ impl Assistant {
             Wish::Ask => {}
         }
         self.router.wake();
-        self.hud.source("");
+        self.hud.source(reply::Text::default());
         // Stejně jako u [`Event::Long`] níž, ať ukazatel nepřeskakuje mezi řečmi.
         self.hud.set(State::Working, READING.0);
         self.said.clear();

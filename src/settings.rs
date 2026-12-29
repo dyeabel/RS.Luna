@@ -12,7 +12,11 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::{input::PushToTalk, keys::parse_key};
+use crate::{
+    input::PushToTalk,
+    keys::parse_key,
+    reply::{self, Lang},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -102,6 +106,8 @@ pub struct Settings {
     /// Anonymní režim: nic se neukládá. Do souboru nepatří, po spuštění je vždy vypnutý.
     #[serde(skip)]
     pub anonymni: bool,
+    /// Jazyk okna, ukazatele a nabídky. Odpovědi se řídí řečí věty.
+    pub jazyk: Lang,
     pub klavesa: String,
     pub poslouchat_osloveni: bool,
     pub spoustet_hex: bool,
@@ -178,6 +184,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             anonymni: false,
+            jazyk: Lang::Cs,
             klavesa: "RCtrl".into(),
             poslouchat_osloveni: true,
             spoustet_hex: true,
@@ -341,6 +348,9 @@ impl Settings {
             "\
 # Nastavení Luny. Změny se načtou samy krátce po uložení.
 
+# Jazyk aplikace: cs nebo en. Odpovědi se řídí řečí vaší věty.
+jazyk = {}
+
 # Klávesa, kterou držíte při mluvení, např. RCtrl, RShift, F9, F13, ScrollLock
 klavesa = {}
 # Poslouchat na oslovení „Luno“; false = mluvit jen s podrženou klávesou
@@ -483,6 +493,10 @@ poznat_hlas_model = {}
 pst_sirsi = {}
 [muj_hlas]
 {}",
+            text(match self.jazyk {
+                Lang::Cs => "cs",
+                Lang::En => "en",
+            }),
             text(&self.klavesa),
             self.poslouchat_osloveni,
             self.spoustet_hex,
@@ -556,6 +570,20 @@ pst_sirsi = {}
                 .collect::<String>(),
         )
     }
+}
+
+/// Jazyk aplikace dřív, než se nastavení otevře. Nová instalace se řídí Windows, starší
+/// soubor bez řádku `jazyk` zůstává česky.
+pub fn language(file: &Path) -> Lang {
+    let text = match fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return reply::of_windows(),
+        Err(_) => return Lang::Cs,
+    };
+    toml::from_str::<toml::Table>(&text)
+        .ok()
+        .and_then(|mut all| all.remove("jazyk")?.try_into().ok())
+        .unwrap_or_default()
 }
 
 struct Inner {
@@ -704,6 +732,32 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
         s.hlas_slozka.clear();
         assert_eq!(s.voice_dir(), PathBuf::new());
+    }
+
+    #[test]
+    fn application_language_is_chosen_once() {
+        let dir = std::env::temp_dir().join(format!("luna-jazyk-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("nastaveni.toml");
+        let with = |text: &str| {
+            fs::write(&file, text).unwrap();
+            language(&file)
+        };
+        assert_eq!(with("hlas = true"), Lang::Cs);
+        assert_eq!(with("jazyk = \"en\""), Lang::En);
+        assert_eq!(with("jazyk = "), Lang::Cs);
+        assert_eq!(with("jazyk = \"de\""), Lang::Cs);
+        // Chyba na jiném řádku se má ohlásit v jazyce, který si uživatel vybral.
+        assert_eq!(with("jazyk = \"en\"\nhud_velikost = 90"), Lang::En);
+        fs::remove_file(&file).unwrap();
+        assert_eq!(language(&file), crate::reply::of_windows());
+        fs::remove_dir_all(dir).unwrap();
+
+        assert_eq!(Settings::parse("hlas = true").unwrap().jazyk, Lang::Cs);
+        let english = Settings::parse("jazyk = \"en\"").unwrap();
+        assert_eq!(english.jazyk, Lang::En);
+        assert_eq!(Settings::parse(&english.to_toml()).unwrap(), english);
+        assert!(Settings::parse("jazyk = \"de\"").is_err());
     }
 
     #[test]

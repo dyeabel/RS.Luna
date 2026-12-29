@@ -937,6 +937,7 @@ pub fn describe(at: i64, repeat: Repeat, now: Now) -> String {
                 Some((first, last)) => say!("{first} a {last}", "{first} and {last}"),
                 None => names,
             };
+            // jiné údaje: český tvar
             say!("{lead} {names}", "every {names}")
         }
         (_, -1) => say!("včera", "yesterday"),
@@ -950,6 +951,7 @@ pub fn describe(at: i64, repeat: Repeat, now: Now) -> String {
                 "v"
             };
             let (weekday, date) = (t.weekday_4(), t.day_and_month());
+            // jiné údaje: česká předložka
             say!("{lead} {weekday} {date}", "on {weekday} {date}")
         }
     };
@@ -958,6 +960,7 @@ pub fn describe(at: i64, repeat: Repeat, now: Now) -> String {
         _ => "v",
     };
     let time = t.time();
+    // jiné údaje: česká předložka
     say!("{day} {lead} {time}", "{day} at {time}")
 }
 

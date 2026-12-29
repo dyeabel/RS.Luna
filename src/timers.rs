@@ -71,6 +71,7 @@ impl Timer {
                 false => String::new(),
             };
             let (long, before) = (spoken(self.seconds), described(self.seconds));
+            // jiné údaje: anglický tvar
             say!(
                 "Časovač na {long}{late} skončil.{what}",
                 "The {before} timer finished{late}.{what}"
@@ -127,6 +128,7 @@ impl Timers {
         });
         self.store(&timers);
         let (long, before) = (spoken(seconds), described(seconds));
+        // jiné údaje: anglický tvar
         Ok(say!(
             "Časovač na {long} běží.",
             "The {before} timer is running."

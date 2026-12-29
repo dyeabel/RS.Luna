@@ -78,6 +78,7 @@ impl Board {
                 let (done, all) = (self.done, self.done + self.open.len());
                 let percent = (part * 100.0).round();
                 let tasks = count(all, "task", "tasks");
+                // jiné údaje: anglický tvar
                 say!(
                     ": hotovo {done} z {all} úkolů, {percent} procent",
                     ": {done} of {tasks} done, {percent} percent"

@@ -353,6 +353,7 @@ fn hour(at: i64) -> String {
         _ => "v",
     };
     let time = t.time();
+    // jiné údaje: česká předložka
     say!("{lead} {time}", "at {time}")
 }
 
@@ -476,6 +477,7 @@ impl Agenda {
                 (true, _) => {
                     let day = day_words(from, now);
                     let first = capital(&day);
+                    // jiné údaje: jiný slovosled
                     say!(
                         "{first} v kalendáři nic nemáte.",
                         "You have nothing in the calendar {day}."
@@ -573,6 +575,7 @@ impl Agenda {
         }
         if busy.is_empty() {
             let first = capital(&words);
+            // jiné údaje: jiný slovosled
             return say!("{first} máte volno.{note}", "You are free {words}.{note}");
         }
         let (mut from, end) = (day * DAY + WORK.0, day * DAY + WORK.1);
@@ -589,6 +592,7 @@ impl Agenda {
         }
         if gaps.is_empty() {
             let first = capital(&words);
+            // jiné údaje: jiný slovosled
             return say!(
                 "{first} mezi osmou a šestou volno nemáte.",
                 "You have no free time {words} between eight and six."
@@ -603,6 +607,7 @@ impl Agenda {
             .collect();
         let gaps = gaps.join(Text(" a ", " and ").now());
         let first = capital(&words);
+        // jiné údaje: jiný slovosled
         say!(
             "{first} máte volno {gaps}.{note}",
             "You are free {words} {gaps}.{note}"
@@ -687,6 +692,7 @@ impl Agenda {
                 0 => String::new(),
                 n => {
                     let times = count(n, "more time", "more times");
+                    // jiné údaje: anglický tvar
                     say!(
                         " Do dvou měsíců se to stane ještě {n}krát.",
                         " Within two months it happens {times}."
@@ -695,6 +701,7 @@ impl Agenda {
             };
             let words = day_words(day, now);
             let first = capital(&words);
+            // jiné údaje: jiný slovosled
             return say!(
                 " {first} ale v tu dobu máte {names}.{more}",
                 " But {words} you have {names} at that time.{more}"
@@ -1062,11 +1069,13 @@ fn missing(query: &str) -> String {
     // „Schůzku s Petr“ je celá z převodu i se spojkou, ta zůstane, jak je.
     let named = rest.filter(|r| !r.starts_with("s ")).unwrap_or(query);
     if named.is_empty() {
+        // jiné údaje: dotaz je celý z převodu
         return say!(
             "událost „{query}“ v kalendáři nevidím",
             "I don't see that meeting in the calendar"
         );
     }
+    // jiné údaje: bez slova z převodu
     say!(
         "událost „{query}“ v kalendáři nevidím",
         "I don't see the event “{named}” in the calendar"

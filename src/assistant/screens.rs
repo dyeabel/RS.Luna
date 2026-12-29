@@ -190,7 +190,7 @@ impl Assistant {
             return false;
         }
         self.asked = text.to_string();
-        self.hud.source(LOCALLY.now());
+        self.hud.source(LOCALLY);
         self.router.count(false);
         self.send_screens(which, halves);
         true

@@ -337,7 +337,10 @@ impl Tools {
             ));
         }
         let open = Arc::new(AtomicBool::new(true));
-        self.device.show_numbers(&view, &tags, Arc::clone(&open))?;
+        // Název okna s čísly je v jazyce aplikace, ne v řeči věty.
+        crate::reply::within(self.db.store().get().jazyk, || {
+            self.device.show_numbers(&view, &tags, Arc::clone(&open))
+        })?;
         *self.numbered.lock().unwrap() = Some(Numbered {
             view,
             tags,

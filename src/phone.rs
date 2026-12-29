@@ -1120,7 +1120,9 @@ impl Server {
             .map(|c| *c == qrcode::Color::Dark)
             .collect();
         let phones = self.phones.clone();
-        crate::hud::show_code(modules, qr.width(), move || phones.is_pairing(&code));
+        crate::reply::within(self.store.get().jazyk, || {
+            crate::hud::show_code(modules, qr.width(), move || phones.is_pairing(&code));
+        });
         Ok(())
     }
 
@@ -1351,10 +1353,12 @@ async fn pair(
                 &crate::say!("Spárován telefon {name}", "Phone {name} is paired"),
             );
             #[cfg(all(windows, not(test)))]
-            crate::tray::notify(&crate::say!(
-                "Spárován telefon {name}. Odebrat ho můžete v okně Luny.",
-                "Phone {name} is paired. You can remove it in Luna's window."
-            ));
+            crate::tray::notify(&crate::reply::within(server.store.get().jazyk, || {
+                crate::say!(
+                    "Spárován telefon {name}. Odebrat ho můžete v okně Luny.",
+                    "Phone {name} is paired. You can remove it in Luna's window."
+                )
+            }));
             Json(json!({ "klic": key })).into_response()
         }
         Ok(None) => refuse(

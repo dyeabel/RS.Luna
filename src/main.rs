@@ -23,9 +23,10 @@ use luna::{
     phone::{self, Phones},
     profile::Profile,
     reflection,
+    reply::{Lang, Text, within},
     router::{Router, Talk},
     screen::{Element, Kind},
-    settings::Store,
+    settings::{self, Store},
     setup::{self, place},
     speech::{self, Speaker},
     spending::Spending,
@@ -206,11 +207,12 @@ fn start_from_icon() -> Result<()> {
     // Stažený soubor nemá kolem sebe nic, co by k Luně patřilo. Nabídne se k instalaci.
     #[cfg(windows)]
     if home.is_none() || setup::is_installer(&program) {
-        return in_window(install);
+        return in_window(&default_data(), install);
     }
     #[cfg(windows)]
     if let Some(home) = home.filter(|h| setup::is_unfinished(&h.join("data"))) {
-        return in_window(|| wizard(&home.join("data")));
+        let data = home.join("data");
+        return in_window(&data, || wizard(&data));
     }
     let home = home.unwrap_or(&here);
     assistant(Assist {
@@ -228,9 +230,26 @@ fn start_from_icon() -> Result<()> {
     })
 }
 
-/// Průvodce bez konzole. Co se nepovede, ukáže okno Windows.
+/// Jazyk aplikace podle složky s daty, i když v ní nastavení ještě není.
+fn language(data: &std::path::Path) -> Lang {
+    settings::language(&data.join("nastaveni.toml"))
+}
+
+/// Otevře nastavení. Nově založené si hned zapíše jazyk, aby se s Windows už neměnil.
+fn open_settings(data: &std::path::Path) -> Result<Store> {
+    let file = data.join("nastaveni.toml");
+    let (is_new, jazyk) = (!file.exists(), settings::language(&file));
+    let store = Store::open(&file)?;
+    if is_new {
+        store.change(|s| s.jazyk = jazyk)?;
+    }
+    Ok(store)
+}
+
+/// Průvodce bez konzole, v jazyce aplikace podle složky s daty. Co se nepovede, ukáže okno
+/// Windows.
 #[cfg(windows)]
-fn in_window(work: impl FnOnce() -> Result<()>) -> Result<()> {
+fn in_window(data: &std::path::Path, work: impl FnOnce() -> Result<()>) -> Result<()> {
     if std::env::var_os(setup::HIDDEN).is_none() {
         // Skrytou konzoli pak zdědí i Hex a ostatní pomocníci, jinak by jejich okna problikávala.
         let mut again = std::process::Command::new(std::env::current_exe()?);
@@ -240,11 +259,20 @@ fn in_window(work: impl FnOnce() -> Result<()>) -> Result<()> {
         watchdog::without_console(&mut again).spawn()?;
         return Ok(());
     }
-    let done = work();
-    if let Err(e) = &done {
-        tray::startup_failed(&format!("{e:#}"));
-    }
-    done
+    within(language(data), || {
+        let done = work();
+        if let Err(e) = &done {
+            tray::startup_failed(&format!("{e:#}"));
+        }
+        done
+    })
+}
+
+/// Složka s daty nainstalované Luny, jinak místo, kam se nainstaluje.
+#[cfg(windows)]
+fn default_data() -> PathBuf {
+    let home = place::installed().unwrap_or_else(place::default_home);
+    home.join("data")
 }
 
 #[cfg(windows)]
@@ -276,34 +304,44 @@ fn main() -> Result<()> {
     match command {
         Cmd::Asistent(args) => {
             let hidden = args.pockej || args.hlidej;
+            #[cfg(windows)]
+            let jazyk = language(&args.data);
             let done = assistant(args);
             // Bez konzole by uživatel nevěděl, proč se Luna neukázala.
             #[cfg(windows)]
             if hidden && let Err(e) = &done {
-                tray::startup_failed(&format!("{e:#}"));
+                within(jazyk, || tray::startup_failed(&format!("{e:#}")));
             }
             done?;
         }
         #[cfg(windows)]
-        Cmd::Pruvodce { data } => in_window(|| {
+        Cmd::Pruvodce { data } => {
             let beside = std::env::current_exe()?.with_file_name("data");
             match data.or_else(|| beside.is_dir().then_some(beside)) {
-                Some(data) => wizard(&data),
-                None => install(),
+                Some(data) => in_window(&data, || wizard(&data))?,
+                None => in_window(&default_data(), install)?,
             }
-        })?,
+        }
         #[cfg(windows)]
-        Cmd::Odinstaluj { odkud } => in_window(|| {
-            let home = odkud
-                .or_else(place::installed)
-                .context("Luna není nainstalovaná, není co odinstalovat.")?;
-            if place::move_out(&home)? {
-                return Ok(());
-            }
-            gui::wizard::open_uninstaller(home)
-        })?,
+        Cmd::Odinstaluj { odkud } => {
+            let home = odkud.or_else(place::installed);
+            let data = home.as_ref().map_or_else(default_data, |h| h.join("data"));
+            in_window(&data, || {
+                let home = home.context(
+                    Text(
+                        "Luna není nainstalovaná, není co odinstalovat.",
+                        "Luna is not installed, there is nothing to uninstall.",
+                    )
+                    .now(),
+                )?;
+                if place::move_out(&home)? {
+                    return Ok(());
+                }
+                gui::wizard::open_uninstaller(home)
+            })?
+        }
         Cmd::Model { data } => {
-            let store = Store::open(&data.join("nastaveni.toml"))?;
+            let store = open_settings(&data)?;
             let router = Router::new(store.clone(), || false);
             let db = Db::open(&data.join("jarvis.db"), store.clone())?;
             let memory = Memory::new(db.clone())?;
@@ -656,7 +694,7 @@ fn main() -> Result<()> {
         #[cfg(not(windows))]
         Cmd::Mcp => anyhow::bail!("jen ve Windows"),
         Cmd::Hlas { text, soubor, data } => {
-            let store = Store::open(&data.join("nastaveni.toml"))?;
+            let store = open_settings(&data)?;
             std::fs::write(soubor, speech::to_wav(&store, &text)?)?;
         }
         Cmd::Klic { data } => match vault::Key::load(&data.join(vault::FILE)) {
@@ -748,7 +786,11 @@ fn assistant(args: Assist) -> Result<()> {
     #[cfg(windows)]
     if !args.text && !autostart::is_first() {
         tray::open_running();
-        anyhow::bail!("Luna už běží, najdete ji v ikoně u hodin.");
+        let running = Text(
+            "Luna už běží, najdete ji v ikoně u hodin.",
+            "Luna is already running, you will find her icon by the clock.",
+        );
+        anyhow::bail!(within(language(&args.data), || running.now()));
     }
     #[cfg(windows)]
     let startup = autostart::command(&args.data, &args.profily)?;
@@ -758,7 +800,7 @@ fn assistant(args: Assist) -> Result<()> {
     {
         luna::problem!("spouštění po přihlášení: {e}");
     }
-    let store = Store::open(&args.data.join("nastaveni.toml"))?;
+    let store = open_settings(&args.data)?;
     let spending = Spending::open(args.data.join("utrata.json"))?;
     let tools = Arc::new(Tools::new(
         Box::new(device::Windows),

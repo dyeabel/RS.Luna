@@ -111,6 +111,7 @@ impl Plan {
         let steps = crate::reply::count(count, "step", "steps");
         let first = self.steps.first().map_or("", |s| trimmed(&s.what));
         let left = self.left_out.map_or(String::new(), |l| format!("{l} "));
+        // jiné údaje: český tvar
         crate::say!(
             "Mám to na {count} {form}. První: {first}. {left}Mám začít?",
             "I have {steps} for this. First: {first}. {left}Should I start?"

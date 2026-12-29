@@ -150,6 +150,7 @@ struct Exchange {
 
 /// Odkud odpověď je, v ukazateli.
 const LOCALLY: reply::Text = reply::Text("místně", "locally");
+const CLAUDE_CODE: reply::Text = reply::Text("Claude Code", "Claude Code");
 
 const INTERNAL: reply::Text = reply::Text("vnitřní chyba", "internal error");
 
@@ -526,18 +527,15 @@ impl Assistant {
                     Some(Input::Restarted(why)) => {
                         crate::problem!("Luna spadla a znovu se spustila: {why}");
                         self.tools.db.record("chyba", &format!("pád: {why}")); // jen česky: záznam
-                        let _notice = reply::within(Lang::Cs, || {
-                            let notice = say!(
-                                "Omlouvám se, spadla jsem a znovu se spustila. \
-                                 Rozdělaný povel prosím zopakujte.",
-                                "Sorry, I crashed and started again. \
-                                 Please repeat the command you were in the middle of."
-                            );
-                            self.speak_here(&notice);
-                            notice
-                        });
+                        const NOTICE: reply::Text = reply::Text(
+                            "Omlouvám se, spadla jsem a znovu se spustila. \
+                             Rozdělaný povel prosím zopakujte.",
+                            "Sorry, I crashed and started again. \
+                             Please repeat the command you were in the middle of.",
+                        );
+                        reply::within(Lang::Cs, || self.speak_here(NOTICE.now()));
                         #[cfg(all(windows, not(test)))]
-                        crate::tray::notify(&_notice);
+                        crate::tray::notify(reply::within(self.store.get().jazyk, || NOTICE.now()));
                     }
                     Some(Input::Plan(order)) => self.on_plan_order(order).await,
                     Some(Input::Form(input)) => self.on_form(input).await,
@@ -578,21 +576,21 @@ impl Assistant {
                         self.by_claude = true;
                         self.claude_since = Some(Instant::now());
                         self.router.count(true);
-                        self.hud.source("Claude");
+                        self.hud.source(reply::Text("Claude", "Claude"));
                     }
                     Event::AnsweringLocally => {
                         self.router.count(false);
-                        self.hud.source(LOCALLY.now());
+                        self.hud.source(LOCALLY);
                     }
                     Event::FromWikipedia(_) => {
                         self.router.count(false);
                         self.hud
-                            .source(reply::Text("z Wikipedie", "from Wikipedia").now());
+                            .source(reply::Text("z Wikipedie", "from Wikipedia"));
                     }
                     Event::AskingClaudeCode => {
                         self.by_claude_code = true;
                         self.chore = Some(Work::new(Chore::Code, &say!("Ptám se Claude Code", "Asking Claude Code")));
-                        self.hud.source("Claude Code");
+                        self.hud.source(CLAUDE_CODE);
                         self.hud
                             .set(
                                 State::Working,
@@ -607,7 +605,7 @@ impl Assistant {
                         self.feed.drop_draft();
                         self.by_claude_code = false;
                         self.chore = Some(Work::new(Chore::Code, &say!("Promýšlím to", "Thinking it over")));
-                        self.hud.source(LOCALLY.now());
+                        self.hud.source(LOCALLY);
                         self.hud
                             .set(
                                 State::Working,
@@ -623,9 +621,9 @@ impl Assistant {
                         self.by_claude_code = by_claude_code;
                         self.router.count(by_claude_code);
                         self.hud.source(if by_claude_code {
-                            "Claude Code"
+                            CLAUDE_CODE
                         } else {
-                            LOCALLY.now()
+                            LOCALLY
                         });
                         self.turn = None;
                         self.chore = None;
@@ -640,8 +638,9 @@ impl Assistant {
                     }
                     Event::Long(chore, label) => {
                         self.acted = true;
-                        // Ukazatel je česky až do části 8, práce se ale jmenuje řečí odpovědi.
-                        self.hud.set(State::Working, label.0);
+                        // Ukazatel jmenuje práci jazykem aplikace, práce se jmenuje řečí odpovědi.
+                        let shown = reply::within(self.store.get().jazyk, || label.now());
+                        self.hud.set(State::Working, shown);
                         self.chore = Some(Work::new(chore, label.now()));
                     }
                     Event::Drawing(label, progress) => {

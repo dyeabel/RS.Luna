@@ -211,6 +211,7 @@ impl Tools {
             _ => "v",
         };
         *offer = Some(Offer {
+            // jiné údaje: česká předložka
             question: say!(
                 "Mám vás na to {v} {hour}:{minute:02} i upozornit?",
                 "Should I also remind you at {hour}:{minute:02}?"
@@ -966,6 +967,7 @@ impl Tools {
                     .into_iter()
                     .map(|(name, n)| {
                         let times = reply::count(n as usize, "time", "times");
+                        // jiné údaje: anglický tvar
                         say!("{name} {n}krát", "{name} {times}")
                     })
                     .collect();
@@ -1443,6 +1445,7 @@ impl Tools {
                     0 => format!("{}.", shown.join(". ")),
                     n => {
                         let more = reply::count(n, "more thing", "more things");
+                        // jiné údaje: anglický tvar
                         say!(
                             "{}. A ještě {n} dalších věcí.",
                             "{}. And {more}.",

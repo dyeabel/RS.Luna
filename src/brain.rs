@@ -1163,10 +1163,12 @@ impl Brain {
                     shown = Some(crate::say!("Spustit? {command}", "Run it? {command}"));
                 } else {
                     #[cfg(all(windows, not(test)))]
-                    crate::tray::notify(&crate::say!(
-                        "Příkaz ke schválení: {command}",
-                        "Command to approve: {command}"
-                    ));
+                    crate::tray::notify(&crate::reply::within(self.store.get().jazyk, || {
+                        crate::say!(
+                            "Příkaz ke schválení: {command}",
+                            "Command to approve: {command}"
+                        )
+                    }));
                 }
             }
             if let Some((question, firm, scope)) = question {

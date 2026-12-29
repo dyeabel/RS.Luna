@@ -97,6 +97,7 @@ impl Task {
                 } else {
                     "v"
                 };
+                // jiné údaje: česká předložka
                 say!("{v} {name}", "on {name}")
             }
             _ => at.day_and_month(),

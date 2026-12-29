@@ -21,6 +21,7 @@ use tiny_skia::{
 use crate::{
     icons::crescent,
     numbers::Tag,
+    reply::{Text, within},
     settings::{Settings, Store},
 };
 
@@ -52,18 +53,19 @@ impl State {
         }
     }
 
-    /// Stav je poznat i bez barev, podle slova.
+    /// Stav je poznat i bez barev, podle slova v jazyce aplikace.
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Idle => "",
-            Self::Open => "Poslouchám dál",
-            Self::Listening => "Poslouchám",
-            Self::Working => "Přemýšlím",
-            Self::Speaking => "Luna",
-            Self::Confirm => "Řekněte: souhlasím / ne",
-            Self::Done => "Hotovo",
-            Self::Error => "Chyba",
-        }
+        let label = match self {
+            Self::Idle => Text::default(),
+            Self::Open => Text("Poslouchám dál", "Still listening"),
+            Self::Listening => Text("Poslouchám", "Listening"),
+            Self::Working => Text("Přemýšlím", "Thinking"),
+            Self::Speaking => Text("Luna", "Luna"),
+            Self::Confirm => Text("Řekněte: souhlasím / ne", "Say: I agree / no"),
+            Self::Done => Text("Hotovo", "Done"),
+            Self::Error => Text("Chyba", "Error"),
+        };
+        label.now()
     }
 
     /// Jak dlouho zůstane, než se ukazatel vrátí do klidu.
@@ -90,7 +92,7 @@ struct Shown {
     state: State,
     text: String,
     /// Kdo odpovídá: „místně“ nebo „Claude“.
-    source: &'static str,
+    source: Text,
     since: Instant,
 }
 
@@ -121,7 +123,7 @@ impl Hud {
             Arc::new(Mutex::new(Shown {
                 state: State::Idle,
                 text: String::new(),
-                source: "",
+                source: Text::default(),
                 since: Instant::now(),
             })),
             Click::default(),
@@ -163,7 +165,7 @@ impl Hud {
     }
 
     /// Kdo vyřizuje aktuální větu. Platí, dokud se nezmění nebo neskončí.
-    pub fn source(&self, source: &'static str) {
+    pub fn source(&self, source: Text) {
         self.0.lock().unwrap().source = source;
     }
 
@@ -186,7 +188,7 @@ fn current(shown: &Mutex<Shown>) -> Shown {
         *shown = Shown {
             state: State::Idle,
             text: String::new(),
-            source: "",
+            source: Text::default(),
             since: Instant::now(),
         };
     }
@@ -195,7 +197,7 @@ fn current(shown: &Mutex<Shown>) -> Shown {
 
 pub(crate) fn load_font() -> Option<FontVec> {
     ["segoeui.ttf", "arial.ttf"].iter().find_map(|name| {
-        let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into());
+        let dir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into()); // stejně: složka
         FontVec::try_from_vec(std::fs::read(format!(r"{dir}\Fonts\{name}")).ok()?).ok()
     })
 }
@@ -281,10 +283,27 @@ pub fn icon(size: u32) -> Vec<u8> {
         .collect()
 }
 
+/// Horní řádek ukazatele: stav a kdo odpovídá, v jazyce aplikace.
+fn headline(state: State, source: Text, s: &Settings) -> String {
+    within(s.jazyk, || {
+        let label = match state {
+            State::Working | State::Speaking | State::Done if source != Text::default() => {
+                format!("{} · {}", state.label(), source.now())
+            }
+            _ => state.label().to_string(),
+        };
+        if s.anonymni {
+            crate::say!("{label} · anonymně", "{label} · anonymous")
+        } else {
+            label
+        }
+    })
+}
+
 /// Vykreslí celý ukazatel. `t` je čas animace v sekundách.
 fn render(
     state: State,
-    source: &str,
+    source: Text,
     text: &str,
     t: f32,
     scale: f32,
@@ -326,17 +345,7 @@ fn render(
         return map;
     }
 
-    let label = match state {
-        State::Working | State::Speaking | State::Done if !source.is_empty() => {
-            format!("{} · {source}", state.label())
-        }
-        _ => state.label().to_string(),
-    };
-    let label = if s.anonymni {
-        format!("{label} · anonymně")
-    } else {
-        label
-    };
+    let label = headline(state, source, s);
     let lines: Vec<(String, f32, u8)> = match font {
         Some(font) if s.hud_text => {
             let room = WIDTH - 90.0;
@@ -530,6 +539,7 @@ pub(crate) fn fit(font: &FontVec, text: &str, size: f32, room: f32) -> String {
     format!("{}…", short.trim_end())
 }
 
+// jen česky: důvod pro překladač
 #[expect(clippy::too_many_arguments, reason = "jen vnitřní kreslicí pomůcka")]
 pub(crate) fn draw_text(
     map: &mut Pixmap,
@@ -570,17 +580,19 @@ pub(crate) fn draw_text(
 }
 
 /// Ukáže uprostřed obrazovky QR kód, dokud platí `open` nebo dokud na něj uživatel neklikne.
+/// Popisky jsou v řeči, ve které se volá.
 pub fn show_code(modules: Vec<bool>, size: usize, open: impl Fn() -> bool + Send + 'static) {
     let image = code_card(&modules, size, load_font().as_ref());
+    let title = Text("Luna: spárovat telefon", "Luna: pair a phone").now();
     #[cfg(windows)]
     // bez odpovědi: ukazatel
     std::thread::spawn(move || {
-        if let Err(e) = window::show("Luna: spárovat telefon", &image, None, false, open) {
+        if let Err(e) = window::show(title, &image, None, false, open) {
             crate::problem!("QR kód: {e:#}");
         }
     });
     #[cfg(not(windows))]
-    drop((image, open));
+    drop((image, title, open));
 }
 
 fn code_card(modules: &[bool], size: usize, font: Option<&FontVec>) -> Pixmap {
@@ -613,7 +625,11 @@ fn code_card(modules: &[bool], size: usize, font: Option<&FontVec>) -> Pixmap {
         draw_text(
             &mut map,
             font,
-            "Načtěte kód aplikací Luna v telefonu",
+            Text(
+                "Načtěte kód aplikací Luna v telefonu",
+                "Scan the code with the Luna app on your phone",
+            )
+            .now(),
             margin,
             40.0,
             14.0,
@@ -624,7 +640,11 @@ fn code_card(modules: &[bool], size: usize, font: Option<&FontVec>) -> Pixmap {
         draw_text(
             &mut map,
             font,
-            "Platí jednou a 5 minut. Kliknutím ho zavřete.",
+            Text(
+                "Platí jednou a 5 minut. Kliknutím ho zavřete.",
+                "It works once, for 5 minutes. Click it to close.",
+            )
+            .now(),
             margin,
             68.0,
             11.0,
@@ -705,18 +725,20 @@ impl Label {
 }
 
 /// Ukáže čísla u prvků okna, dokud platí `open` a okno je vepředu. Potom `open` zhasne.
+/// Název okna je v řeči, ve které se volá.
 pub fn show_numbers(window: isize, tags: Vec<Tag>, open: Arc<AtomicBool>) {
+    let title = Text("Luna: čísla", "Luna: numbers").now();
     #[cfg(windows)]
     // bez odpovědi: ukazatel
     std::thread::spawn(move || {
-        if let Err(e) = window::numbers(window, tags, &open) {
+        if let Err(e) = window::numbers(window, tags, title, &open) {
             crate::problem!("čísla na obrazovce: {e:#}");
         }
         open.store(false, Ordering::Relaxed);
     });
     #[cfg(not(windows))]
     {
-        drop((window, tags));
+        drop((window, tags, title));
         open.store(false, Ordering::Relaxed);
     }
 }
@@ -763,8 +785,8 @@ mod window {
         // SAFETY: okno vytváří, obsluhuje a používá jen toto vlákno.
         let (hwnd, dpi) = unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let class: Vec<u16> = "LunaHud\0".encode_utf16().collect();
-            let title: Vec<u16> = "Luna\0".encode_utf16().collect();
+            let class: Vec<u16> = "LunaHud\0".encode_utf16().collect(); // stejně: třída okna
+            let title: Vec<u16> = "Luna\0".encode_utf16().collect(); // stejně: jméno
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(DefWindowProcW),
                 hInstance: GetModuleHandleW(null()),
@@ -792,7 +814,7 @@ mod window {
                 null(),
             );
             if hwnd.is_null() {
-                bail!("okno nejde vytvořit: {}", std::io::Error::last_os_error());
+                bail!("okno nejde vytvořit: {}", std::io::Error::last_os_error()); // jen česky: jen do logu
             }
             ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             (hwnd, GetDpiForSystem() as f32 / 96.0)
@@ -886,26 +908,31 @@ mod window {
         }
     }
 
-    pub fn numbers(window: isize, mut tags: Vec<Tag>, open: &AtomicBool) -> Result<()> {
+    pub fn numbers(
+        window: isize,
+        mut tags: Vec<Tag>,
+        title: &str,
+        open: &AtomicBool,
+    ) -> Result<()> {
         // SAFETY: mění jen nastavení tohoto vlákna, neplatné okno vrátí nulu.
         let dpi = unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             GetDpiForWindow(window as _)
         };
-        ensure!(dpi != 0, "okno zmizelo");
+        ensure!(dpi != 0, "okno zmizelo"); // jen česky: jen do logu
         // Prvek posunutý zčásti mimo okno má roh nad ním, štítek patří na jeho viditelný kus.
         let area = crate::sight::area_of(window)?;
         for Tag { at: (x, y), .. } in &mut tags {
             *x = (*x).min(area.right).max(area.left);
             *y = (*y).min(area.bottom).max(area.top);
         }
-        let font = load_font().context("chybí písmo")?;
+        let font = load_font().context("chybí písmo")?; // jen česky: jen do logu
         let Some((image, at)) = numbers_card(&tags, dpi as f32 / 96.0, &font) else {
             return Ok(());
         };
         // SAFETY: jen čte, které okno je vepředu.
         let front = || unsafe { GetForegroundWindow() } as isize == window;
-        show("Luna: čísla", &image, Some(at), true, || {
+        show(title, &image, Some(at), true, || {
             open.load(Ordering::Relaxed) && front()
         })
     }
@@ -922,7 +949,7 @@ mod window {
         // SAFETY: okno vytváří, obsluhuje a ruší jen toto vlákno.
         unsafe {
             SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let class: Vec<u16> = "LunaKod\0".encode_utf16().collect();
+            let class: Vec<u16> = "LunaKod\0".encode_utf16().collect(); // stejně: třída okna
             let title: Vec<u16> = title.encode_utf16().chain([0]).collect();
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(DefWindowProcW),
@@ -951,7 +978,7 @@ mod window {
                 null(),
             );
             if hwnd.is_null() {
-                bail!("okno nejde vytvořit: {}", std::io::Error::last_os_error());
+                bail!("okno nejde vytvořit: {}", std::io::Error::last_os_error()); // jen česky: jen do logu
             }
             SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
             let (x, y) = at.unwrap_or_else(|| {
@@ -1019,7 +1046,7 @@ mod window {
             let bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
             if bitmap.is_null() || bits.is_null() {
                 DeleteDC(dc);
-                bail!("nejde vytvořit bitmapu");
+                bail!("nejde vytvořit bitmapu"); // jen česky: jen do logu
             }
             let out = std::slice::from_raw_parts_mut(bits.cast::<u8>(), (w * h * 4) as usize);
             let pixels = image.data().as_chunks::<4>().0;
@@ -1048,7 +1075,7 @@ mod window {
             DeleteObject(bitmap);
             DeleteDC(dc);
             if ok == 0 {
-                bail!("okno nejde překreslit: {}", std::io::Error::last_os_error());
+                bail!("okno nejde překreslit: {}", std::io::Error::last_os_error()); // jen česky: jen do logu
             }
         }
         Ok(())
@@ -1102,7 +1129,15 @@ mod tests {
     fn settings_change_the_picture() {
         let font = load_font();
         let columns = |s: &Settings| {
-            let map = render(State::Done, "", "Hotovo", 0.0, 1.0, font.as_ref(), s);
+            let map = render(
+                State::Done,
+                Text::default(),
+                "Hotovo",
+                0.0,
+                1.0,
+                font.as_ref(),
+                s,
+            );
             let w = map.width() as usize;
             let xs: Vec<_> = (0..map.pixels().len())
                 .filter(|i| map.pixels()[*i].alpha() > 0)
@@ -1124,14 +1159,71 @@ mod tests {
     }
 
     #[test]
+    fn label_follows_the_application_not_the_sentence() {
+        use crate::reply::Lang;
+
+        let locally = Text("místně", "locally");
+        let app = |jazyk, anonymni| {
+            with(|s| {
+                s.jazyk = jazyk;
+                s.anonymni = anonymni;
+            })
+        };
+        let label = |state, lang| headline(state, locally, &app(lang, false));
+        // Řeč věty, při které se kreslí, na štítek vliv nemá.
+        for sentence in [Lang::Cs, Lang::En] {
+            within(sentence, || {
+                assert_eq!(label(State::Working, Lang::En), "Thinking · locally");
+                assert_eq!(label(State::Working, Lang::Cs), "Přemýšlím · místně");
+                assert_eq!(label(State::Listening, Lang::En), "Listening");
+            });
+        }
+
+        // Kreslí se podle nastavení, i když je druhý řádek jinou řečí.
+        let font = load_font().unwrap();
+        let picture = |sentence, lang| {
+            let draw = || {
+                let s = app(lang, false);
+                let said = "Otevírám Spotify.";
+                render(State::Working, locally, said, 0.0, 1.0, Some(&font), &s)
+            };
+            within(sentence, draw).data().to_vec()
+        };
+        assert_eq!(picture(Lang::Cs, Lang::En), picture(Lang::En, Lang::En));
+        assert_ne!(picture(Lang::Cs, Lang::Cs), picture(Lang::Cs, Lang::En));
+
+        let sources = [
+            locally,
+            Text("z Wikipedie", "from Wikipedia"),
+            Text("Claude Code", "Claude Code"),
+        ];
+        for lang in [Lang::Cs, Lang::En] {
+            for (state, _) in ALL {
+                for source in sources {
+                    let label = headline(state, source, &app(lang, true));
+                    assert_eq!(fit(&font, &label, 12.0, WIDTH - 90.0), label);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn idle_is_small_and_other_states_are_visible() {
         let font = load_font();
         let painted = |s, t| {
-            render(s, "", t, 0.3, 1.0, font.as_ref(), &Settings::default())
-                .pixels()
-                .iter()
-                .filter(|p| p.alpha() > 0)
-                .count()
+            render(
+                s,
+                Text::default(),
+                t,
+                0.3,
+                1.0,
+                font.as_ref(),
+                &Settings::default(),
+            )
+            .pixels()
+            .iter()
+            .filter(|p| p.alpha() > 0)
+            .count()
         };
         let (idle, open) = (painted(State::Idle, ""), painted(State::Open, ""));
         assert!(idle < 150 && open < 150 && idle < open, "{idle} {open}");
@@ -1337,9 +1429,17 @@ mod tests {
             ("hotovo", State::Done, "Otevírám Spotify."),
             ("chyba", State::Error, "nemám spojení s Claudem"),
         ] {
-            render(state, "místně", text, 0.3, 2.0, font.as_ref(), &left)
-                .save_png(std::path::Path::new(&folder).join(format!("{name}.png")))
-                .unwrap();
+            render(
+                state,
+                Text("místně", "locally"),
+                text,
+                0.3,
+                2.0,
+                font.as_ref(),
+                &left,
+            )
+            .save_png(std::path::Path::new(&folder).join(format!("{name}.png")))
+            .unwrap();
         }
     }
 
@@ -1356,7 +1456,7 @@ mod tests {
         for (i, (state, text)) in ALL.iter().enumerate() {
             let image = render(
                 *state,
-                ["Claude", "místně"][i % 2],
+                [Text("Claude", "Claude"), Text("místně", "locally")][i % 2],
                 text,
                 0.3,
                 2.0,

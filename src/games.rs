@@ -23,6 +23,9 @@ use crate::{
     settings::Store,
 };
 
+/// Kdo odpovídá, když větu vyřídila hra.
+pub const GAME: Text = Text("hra", "game");
+
 /// Slabší podoba ještě není pokus o herní povel („otevři Spotify“ a „otevři mapu“).
 const ASK: f64 = 0.65;
 
@@ -101,7 +104,7 @@ impl Games {
                     crate::note!("Hra v popředí: {name}");
                     // Rozdělanou odpověď ukazatel nepřekryje.
                     if hud.state() == State::Idle {
-                        hud.source("hra");
+                        hud.source(GAME);
                         hud.set(State::Done, &name);
                     }
                 }

@@ -38,6 +38,7 @@ use crate::{
     phone::Server,
     problem,
     reflection::{self, Report},
+    reply::{self, Lang},
     router::{Phase, Router},
     settings::{Corner, Settings, Store, Style, WINDOWS_VOICE},
     spending::{Spending, decimal},
@@ -471,6 +472,7 @@ impl App {
     }
 
     fn choices(&mut self, ui: &mut Ui) {
+        self.general(ui);
         self.guide(ui);
         self.permissions(ui);
         self.toolbox(ui);
@@ -846,6 +848,31 @@ impl App {
         if try_voice {
             self.parts.send(Input::TryVoice);
         }
+    }
+
+    /// Názvy jazyků zůstávají každý ve své řeči, aby je našel i ten, kdo té druhé nerozumí.
+    fn general(&mut self, ui: &mut Ui) {
+        let title = reply::Text("Obecné", "General").now();
+        card(ui, icons::SETTINGS, title, |ui| {
+            row(
+                ui,
+                reply::Text("Jazyk aplikace", "App language").now(),
+                reply::Text(
+                    "Odpovědi se řídí řečí vaší věty.",
+                    "Replies follow the language you speak.",
+                )
+                .now(),
+                |ui| {
+                    let name = |lang| match lang {
+                        Lang::Cs => "Čeština",
+                        Lang::En => "English",
+                    };
+                    let choices = [Lang::Cs, Lang::En].map(|lang| (name(lang), lang));
+                    let jazyk = &mut self.draft.jazyk;
+                    pick(ui, "jazyk", name(*jazyk), choices, jazyk);
+                },
+            );
+        });
     }
 
     /// Co Luna smí bez ptaní. Povolení se dávají jen odpovědí na otázku, tady se dají vzít.
@@ -1433,6 +1460,17 @@ impl App {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        reply::within(self.parts.store.get().jazyk, || self.react(ctx));
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.whole(ui);
+    }
+}
+
+impl App {
+    /// Zavření a otevření okna.
+    fn react(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Visible(false));
@@ -1457,13 +1495,12 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        self.whole(ui);
-    }
-}
-
-impl App {
+    /// Celé okno v jazyce aplikace.
     fn whole(&mut self, ui: &mut Ui) {
+        reply::within(self.parts.store.get().jazyk, || self.contents(ui));
+    }
+
+    fn contents(&mut self, ui: &mut Ui) {
         ui.ctx().request_repaint_after(LOOK);
         self.refresh();
         Panel::left("zalozky")
@@ -2277,6 +2314,25 @@ pub mod tests {
         ] {
             assert!(all.iter().any(|t| t.contains(text)), "{text}: {all:?}");
         }
+    }
+
+    #[test]
+    fn language_can_be_switched_in_settings() {
+        let (parts, _inputs) = fake_parts("okno-jazyk");
+        let store = parts.store.clone();
+        let ctx = egui::Context::default();
+        dress(&ctx);
+        let mut app = App::new(parts, Arc::default());
+        app.tab = Tab::Settings;
+        let mut hand = Hand { ctx, app };
+        assert!(hand.find("Jazyk aplikace").is_some());
+        let open = hand.find("Čeština").unwrap();
+        hand.click(open);
+        let english = hand.find("English").unwrap();
+        hand.click(english);
+        assert!(hand.find("App language").is_some());
+        assert!(hand.find("Jazyk aplikace").is_none());
+        assert_eq!(store.get().jazyk, Lang::En);
     }
 
     #[test]

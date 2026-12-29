@@ -1405,6 +1405,14 @@ fn chore(said: &Said, from: usize, time: &str) -> Option<String> {
         .find_map(|pattern| apply(said, from, pattern, "{x}"))?;
     let rest = said.raw[from..].join(" ");
     let rest = rest.trim_end_matches(['.', '!']);
+    // Hodina za úkonem by zůstala v názvu a nic by se v ní neozvalo. „8pm“ bez „at“ taky.
+    let half = |w: &String| {
+        let end = w.trim_start_matches(|c: char| c.is_ascii_digit() || c == ':' || c == '.');
+        ["am", "pm", "a.m", "p.m"].contains(&end)
+    };
+    if english::time(rest).is_some() || said.plain[from..].iter().any(half) {
+        return None;
+    }
     let clock = time.chars().any(|c| c.is_ascii_digit())
         || ["poledne", "půlnoci"].iter().any(|w| time.ends_with(w));
     if clock {
@@ -1956,6 +1964,19 @@ mod tests {
         let (_, text, repeat) =
             done("remind me every Monday and Wednesday at eight about exercise");
         assert_eq!((text.as_str(), repeat), ("exercise", days));
+    }
+
+    #[test]
+    fn chore_with_a_later_hour_is_not_guessed() {
+        let tools = probe("ukon-s-hodinou");
+        for text in [
+            "every day take my pills at eight",
+            "every Monday take out the trash at 7 pm",
+            "every Friday water the plants 6pm",
+            "every day feed the cat 8 p.m.",
+        ] {
+            assert_eq!(local::find(text, &tools), None, "{text}");
+        }
     }
 
     #[test]

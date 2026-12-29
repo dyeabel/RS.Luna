@@ -12,7 +12,7 @@
 
 **Run:** stop: gate · limit-5h: 90 · advisor: off
 
-**Pořadí běhu:** část 5, 1, 2, 3, 4, 7, 6, 9, 8. Nejdřív úlohy 16 až 29, pak 1 až 15, pak 51, pak angličtina 30 až 33, 35 až 45, pak její zbytek 62 až 64, nakonec aplikace anglicky 52 až 58. Čísla úloh se nemění. Rozhodl uživatel 27. 12. 2026: „angličtinu nech nakonec, upřednostni funkčnosti“.
+**Pořadí běhu:** část 5, 1, 2, 3, 4, 7, 6, 9, 10, 8. Nejdřív úlohy 16 až 29, pak 1 až 15, pak 51, pak angličtina 30 až 33, 35 až 45, pak její zbytek 62 až 64 a oprava 66, nakonec aplikace anglicky 52 až 58. Čísla úloh se nemění. Rozhodl uživatel 27. 12. 2026: „angličtinu nech nakonec, upřednostni funkčnosti“.
 
 **Proč víc než 12 úloh:** návrhy mají osm samostatně použitelných částí a každá sahá do jiné vrstvy (pravidla, jádro, Claude, rozhovor, okno), sloučené úlohy by nešlo zkontrolovat odděleně.
 
@@ -109,7 +109,8 @@
 - Task 45 ← Task 32, Task 33, Task 37 (pravidla překladu), Task 39 (uses `english_answers`), Task 40 až 44
 - Task 51 ← Task 1, Task 2, Task 3 (mění `judge` a karty nástrojů), Task 15 (zmínka o formulářích)
 - Task 30 ← Task 51 (pořadí běhu)
-- Task 52 ← Task 64, Task 35 (uses `reply`), Task 45 (`LEFT` je prázdný)
+- Task 66 ← Task 64
+- Task 52 ← Task 66, Task 64, Task 35 (uses `reply`), Task 45 (`LEFT` je prázdný)
 - Task 53 ← Task 52 (uses `Settings.jazyk`, `WINDOW`)
 - Task 54 ← Task 53 (uses `texts_in`)
 - Task 55 ← Task 52 (uses `settings::language`), Task 54 (pořadí, stejný `src/reply.rs`)
@@ -255,6 +256,7 @@
 134. Telefon podle svého jazyka, přepínač v nastavení → Task 57, Task 58
 135. Kontrola nepřeložených textů, údajů a délky → Task 52 až 56 (počítač), Task 57, Task 58 (telefon)
 136. Log a návody česky, krátká poznámka o nastavení → Task 56, Task 58
+137. Nález rozhodčího z části 9, anglické opakování na konci věty → Task 66
 
 ## KNOWN-ISSUES
 
@@ -3087,6 +3089,50 @@ Koncept zkoušek a překladů z prvního pokusu je v `.relay/runs/2026-12-27-nas
 - [ ] **Step 5: Run the tests and measure** `cargo test --target-dir E:/Jarvis/target` → projde. Pak `cargo build --target-dir E:/Jarvis/target`, do vlastní dočasné složky zkopírovat jen `data/nastaveni.toml`, `sh .local/klid.sh` (při chybě platí Global Constraints), `python mereni/cela-cesta.py E:/Jarvis/target/debug/luna.exe <slozka>` se všemi `mereni/povely*.tsv` kromě `povely-prosinec.tsv`; pro ni `LUNA_DATA` na tu složku, `LUNA_VETY` na `mereni/povely-prosinec.tsv` a `cargo test --target-dir E:/Jarvis/target --lib speech_is_understood -- --ignored --nocapture` → 28 z 28. `anglicky-ladeni.tsv` a `anglicky-kontrola.tsv` stejným postupem jako v `mereni/README.md:114-126`. Nic nižšího než dosud, `povely-druhy.tsv` vyšší než na `dd83780`. Čísla a věta, že skutečný anglický hlas se neměřil, do `mereni/README.md`.
 - [ ] **Step 6: Commit** „Povely česky i anglicky v návodu a verze 0.2.1“
 
+## Part 10: Anglické opakování za obsahem věty
+
+Malá část po části 9 a před částí 8: jediný nález, který po třech kolech oprav části 9 zůstal otevřený. Po ní jde angličtina do `main`.
+
+### Task 66: „… every other Monday at six“ na konci věty se neuloží jen jednou
+
+**Files:**
+- Modify: `src/mixed/templates.rs`
+- Modify: `src/english.rs`
+- Modify: `src/local/planning.rs`
+- Modify: `src/local/agenda.rs`
+- Test: `src/local.rs`
+
+**Interfaces:**
+- Consumes: `english::has_unread_repeat(text) -> bool`, `mixed::templates::apply`, `mixed::to_czech`, `local::find`
+- Produces: nic nového
+
+**Risk:** data
+**Layer:** anglictina
+**Verify:** ["cargo","test","--target-dir","E:/Jarvis/target"]
+**Exists already?** `src/english.rs:has_unread_repeat` (úloha 65), volá ho jen `src/reminders.rs:request`
+**Map:**
+- `.relay/runs/2026-12-27-nastroje-kroky-grafy/reviews/judge-task-65-every-other.md` – nález s probou a tabulkou, co která věta dělá teď
+- `src/mixed/templates.rs:1271` – `apply`, místo, kde vzor `{x} {t}` větu rozdělí; vzory „remind me to {x} {t}“ 1082-1087
+- `src/english.rs:1237` – `has_unread_repeat`; `src/reminders.rs:1058` – kde se ptá
+- `src/local.rs:4748` – `a_repeat_reminders_cannot_read_goes_to_the_model`
+**Reach:** všichni, kdo volají `mixed::to_czech` (počítač i telefon); převod po slovech, který větu dostane, když ji vzor odmítne
+**Not doing:** umět opakování „každé druhé pondělí“ uložit; „every weekend“, „every fortnight“ a „every half hour“; poznávání programátorských otázek v `src/dev.rs`
+
+**Steps:**
+- anglická věta s „every other|second|last <den>“ kdekoli → žádné pravidlo ji neuloží jednou → vezme si ji model nebo se Luna zeptá
+
+- [ ] **Step 1: Write the failing test**
+  - `src/local.rs` `a_repeat_reminders_cannot_read_goes_to_the_model`, první seznam navíc: „remind me to water the plants every other Monday at six“, „remind me to water the plants every second Monday at six“, „remind me about the trash every other Monday at six“, „remind me to call mum every last Friday at six“.
+  - `src/local.rs` `a_repeat_tasks_and_events_cannot_read_is_not_saved_once`: „add a task to water the plants every other Monday at six“, „add a task take out the trash every second Monday at eight“, „add a meeting with Peter every other Monday at six“, „schedule a meeting with Peter every other Monday at six“, „add to my calendar yoga every other Monday at six“ → výsledek není uložený úkol ani událost s jedním termínem; smí to být `None` nebo otázka.
+  - Tamtéž věty, které musí fungovat dál jako dosud: „remind me to water the plants every Monday at six“ (každé pondělí), „remind me to check every other box at six“ (jednou v šest), „add a task to water the plants every Monday“, „add a meeting with Peter on Monday at six“.
+- [ ] **Step 2: Run it to make sure it fails** `cargo test --target-dir E:/Jarvis/target --lib a_repeat_` → připomínka se vrátí s `repeat: Jednou`.
+- [ ] **Step 3: Implement**
+  - `apply` vrátí `None`, když za `{x}` stojí `{t}` a `{x}` končí na „every other“, „every second“ nebo „every last“. Den tak zůstane u „every“ a pojistka ho uvidí.
+  - Ověřit, že úkol ani událost pak neuloží jednou jiný vzor nebo převod po slovech. Když ano, zeptat se i tam na `has_unread_repeat` nad původní větou, ne psát druhou pojistku.
+  - Česká věta se nemění.
+- [ ] **Step 4: Run the tests** `cargo test --target-dir E:/Jarvis/target` → projde, dosavadní řádky dvojic beze změny.
+- [ ] **Step 5: Commit** „Every other Monday na konci věty se neuloží jen jednou“
+
 ## Part 7: Dozor nad cizími nástroji, které sahají ven
 
 ### Task 51: „Už se neptej“ jen pro stejné údaje, když nástroj neřekne, že zůstává v počítači
@@ -3154,7 +3200,7 @@ Koncept zkoušek a překladů z prvního pokusu je v `.relay/runs/2026-12-27-nas
 
 ## Part 8: Aplikace v angličtině
 
-Tahle část běží po částech 6 a 9. Úlohy 52 až 56 jsou počítač, 57 a 58 telefon. Nejdřív doběhne `cargo`, teprve potom gradle, a po něm emulátor.
+Tahle část běží po částech 6, 9 a 10. Úlohy 52 až 56 jsou počítač, 57 a 58 telefon. Nejdřív doběhne `cargo`, teprve potom gradle, a po něm emulátor.
 
 **Čím se řídí řeč textu (platí pro celou část):**
 

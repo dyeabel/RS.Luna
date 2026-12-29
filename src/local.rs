@@ -1576,7 +1576,7 @@ fn kept_words(text: &str) -> Vec<(String, usize)> {
         .enumerate()
         .flat_map(|(i, raw)| normalize(raw).into_iter().map(move |w| (w, i)))
         .collect();
-    words.retain(|(w, _)| !["luno", "luna", "prosim", "te", "mi"].contains(&w.as_str()));
+    words.retain(|(w, _)| !["luno", "luna", "prosim", "please", "te", "mi"].contains(&w.as_str()));
     let lead = words
         .iter()
         .take_while(|(w, _)| {
@@ -1834,7 +1834,7 @@ fn cancel_mentioned(text: &str, tools: &Tools) -> Option<Local> {
     let words = kept_words(text);
     let ((verb, _), rest) = words.split_first()?;
     if ids.is_empty()
-        || !["zrus", "zruste", "smaz", "smazte"].contains(&verb.as_str())
+        || !["zrus", "zruste", "smaz", "smazte", "cancel", "delete"].contains(&verb.as_str())
         || crate::guard::is_question(text)
     {
         return None;
@@ -1843,8 +1843,8 @@ fn cancel_mentioned(text: &str, tools: &Tools) -> Option<Local> {
     let cancel = |query: String| Some(Local::Do(Action::CancelReminder(query)));
     match (lead.0.as_str(), rest) {
         // Víc připomínek najde i prázdný dotaz a Luna se zeptá.
-        ("ji", []) if ids.iter().all(|id| *id == ids[0]) => cancel(ids[0].clone()),
-        ("ji", []) => cancel(String::new()),
+        ("ji" | "it", []) if ids.iter().all(|id| *id == ids[0]) => cancel(ids[0].clone()),
+        ("ji" | "it", []) => cancel(String::new()),
         ("tu", [_, ..]) => {
             if let [(word, _)] = rest
                 && let Some(at) = reminders::position(word, ids.len())
@@ -4740,6 +4740,27 @@ pub(crate) mod tests {
             find("zruš všechny připomínky", &tools),
             Some(Local::Do(Action::CancelReminders))
         );
+    }
+
+    #[test]
+    fn cancel_it_means_what_was_just_read() {
+        let (tools, _) = fake_tools("zrus-it");
+        let now = Now::local();
+        let once = crate::when::Repeat::Jednou;
+        let at = now.stamp() + 3600;
+        tools.reminders.add(at, "zubař", once, false, now).unwrap();
+        for text in ["cancel it", "delete it"] {
+            assert_eq!(find(text, &tools), None, "{text}");
+        }
+        let Some(Local::Do(list)) = find("jaké mám připomínky", &tools) else {
+            panic!("list");
+        };
+        tools.run(&list).unwrap();
+        let ids = tools.mentioned_reminders();
+        let wanted = Some(Local::Do(Action::CancelReminder(ids[0].clone())));
+        for text in ["cancel it", "delete it", "Please cancel it.", "zruš ji"] {
+            assert_eq!(find(text, &tools), wanted, "{text}");
+        }
     }
 
     fn is_routine(found: &Option<Local>) -> bool {

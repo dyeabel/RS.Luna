@@ -683,6 +683,12 @@ pub(crate) fn number(words: &[String]) -> Option<(u32, usize)> {
     })
 }
 
+/// Hodina a minuty z „19:00“ nebo „6:00 ráno“.
+fn hour_of(said: &str) -> Option<(u32, u32)> {
+    let (hour, rest) = said.split_once(':')?;
+    Some((hour.parse().ok()?, rest.get(..2)?.parse().ok()?))
+}
+
 struct Reader {
     /// Slova malými písmeny a bez interpunkce.
     plain: Vec<String>,
@@ -816,8 +822,30 @@ impl Reader {
         };
         let (from, taken) = start.clock(0)?;
         let (till, n) = self.clock(to + 1)?;
-        let from = from.strip_prefix("v ")?;
-        let till = till.strip_prefix("v ")?;
+        let mut from = from.strip_prefix("v ")?.to_string();
+        let mut till = till.strip_prefix("v ")?.to_string();
+        if let (Some((mut a, am)), Some((mut b, bm))) = (hour_of(&from), hour_of(&till)) {
+            let marked = |w: &String| w.ends_with("am") || w.ends_with("pm") || w.ends_with(".m");
+            let start_marked = start.plain.iter().any(|w| marked(w) || w == "m");
+            let end = to + 1 + n;
+            let evening = (self.at(end), self.at(end + 1)) == ("in", "the")
+                && ["afternoon", "evening"].contains(&self.at(end + 2));
+            let pm = (to + 1..end).any(|k| ["p", "p.m"].contains(&self.at(k)))
+                || (to + 1..end).any(|k| self.at(k).ends_with("pm"));
+            if evening && b < 12 {
+                b += 12;
+                till = format!("{b}:{bm:02}");
+            }
+            // „From 7 to 9 pm“: odpolední je i začátek, „10 to 2 pm“ začíná dopoledne.
+            if (pm || evening) && !start_marked && a < 12 && a % 12 < b % 12 {
+                a += 12;
+                from = format!("{a}:{am:02}");
+            }
+            // Delší rozsah by české čtení o dvanáct hodin zkrátilo.
+            if (b * 60 + bm).saturating_sub(a * 60 + am) > 12 * 60 {
+                return None;
+            }
+        }
         (taken == to - i - 1).then(|| (format!("od {from} do {till}"), to + 1 + n - i))
     }
 

@@ -2375,6 +2375,28 @@ mod tests {
     }
 
     #[test]
+    fn a_closing_pm_covers_the_start_of_a_range() {
+        let add = "add to my calendar a party tomorrow from";
+        for (range, wanted) in [
+            ("7 to 9 pm", "od 19:00 do 21:00"),
+            ("8 to 10 pm", "od 20:00 do 22:00"),
+            ("7 to 9 in the evening", "od 19:00 do 21:00"),
+            ("2 to 4 in the afternoon", "od 14:00 do 16:00"),
+            ("10 to 2 pm", "od 10:00 do 14:00"),
+            ("12 to 1 pm", "od 12:00 do 13:00"),
+            ("9 to 17", "od 9:00 do 17:00"),
+        ] {
+            let czech = find(&format!("{add} {range}")).unwrap_or_default();
+            assert!(czech.contains(wanted), "{range}: {czech}");
+        }
+        // Přes dvanáct hodin by české čtení dvanáct ubralo, větu si vezme model.
+        let long = format!("{add} 6 am to 8 pm");
+        assert_eq!(find(&long), None);
+        let czech = crate::mixed::to_czech(&long).unwrap_or_default();
+        assert!(!czech.starts_with("dej do kalendáře"), "{czech}");
+    }
+
+    #[test]
     fn whole_sentence_must_fit() {
         for text in [
             "list je na stole",

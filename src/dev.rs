@@ -151,13 +151,19 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
     if other_code || news {
         return false;
     }
-    // „Napiš Petrovi, že ten skript už běží“ je zpráva.
+    // „Napiš Petrovi, že ten skript už běží“ je zpráva. Anglické „that“ bývá i „který“, zprávu
+    // z něj dělá až „to“ nebo „email“ před ním.
+    let addressed = plain(&["to", "message", "email", "mail"]);
     let that = words
         .iter()
-        .position(|w| w == "ze" || w == "that")
+        .enumerate()
+        .position(|(i, w)| {
+            w == "ze" || w == "that" && words[..i].iter().any(|w| addressed.contains(w))
+        })
         .unwrap_or(0);
+    let languages = plain(LANGUAGES);
     let technical = |w: &String| {
-        LANGUAGES.contains(&w.as_str())
+        languages.contains(w)
             || [
                 "funkc", "skript", "kod", "test", "trid", "program", "dotaz", "function", "script",
                 "code", "class", "queri",
@@ -273,6 +279,7 @@ pub fn is_about(text: &str, history: &[(String, String)]) -> bool {
     let written = is(&["write"])
         && is(&[
             "function", "script", "method", "class", "program", "query", "module", "test", "tests",
+            "loop",
         ])
         && !is(&["task", "tasks", "reminder", "note", "calendar"])
         // „Write to Petr that the script runs“ je zpráva.
@@ -708,6 +715,11 @@ mod tests {
             "fix my script",
             "write a function which says whether a number is even",
             "why does main.rs crash",
+            "write a method that reverses a string in Java",
+            "write a regex that matches dates",
+            "write a loop that prints ten numbers",
+            "write a Python decorator that logs calls",
+            "write a function that validates an email",
         ] {
             if !is_about(text, &[]) {
                 wrong.push(text);

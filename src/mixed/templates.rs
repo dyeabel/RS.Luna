@@ -19,6 +19,104 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
         "co je to za chybu v terminálu",
     ),
     ("what's|what (is) in (the) terminal", "co je v terminálu"),
+    // Okna, pohled, pošta, telefon a Claude. Před obecnými vzory níž.
+    ("why did you ask claude", "proč ses ptala Clauda"),
+    ("did i get anything important", "přišlo mi něco důležitého"),
+    ("what did {x} write to me", "co mi psal {x}"),
+    (
+        "open {x} put it on|to (the) left (and) mute (the) (sound)",
+        "otevři {x}, dej ho doleva a ztlum zvuk",
+    ),
+    (
+        "open {x} and put it on|to (the) left",
+        "otevři {x} a dej ho doleva",
+    ),
+    (
+        "open {x} and put it on|to (the) right",
+        "otevři {x} a dej ho doprava",
+    ),
+    (
+        "mute (the) sound and show (the) numbers",
+        "ztlum zvuk a očísluj to",
+    ),
+    ("what's|what (is) the computer doing", "co dělá počítač"),
+    ("what's|what (is) running there", "co tam běží"),
+    ("how far along are you", "jak jsi daleko"),
+    ("are you getting better", "zlepšuješ se"),
+    ("do not disturb (me)", "neruš mě"),
+    ("make this|it|that shorter", "zkrať to"),
+    ("translate this|it|that and shorten it", "přelož to a zkrať"),
+    ("translate this|it|that", "přelož to"),
+    (
+        "fix (the) bug in (the) {x} project in claude code",
+        "oprav v Claude Code chybu v projektu {x}",
+    ),
+    ("run claude code on it|this|that", "pusť na to Claude Code"),
+    (
+        "open it|this|that in claude desktop",
+        "otevři to v Claude Desktop",
+    ),
+    ("write to claude to {x}", "napiš do Clauda {x}"),
+    ("which file has {x}", "v kterém souboru je {x}"),
+    ("press {x}", "zmáčkni {x}"),
+    (
+        "select all|everything (and) (then) copy it|this|that",
+        "označ všechno a zkopíruj to",
+    ),
+    ("right click", "klikni pravým"),
+    (
+        "switch|go to (the) tab with (the) mail|email",
+        "přepni na záložku s poštou",
+    ),
+    (
+        "how much does it|this|that cost on this|the page",
+        "kolik to stojí na téhle stránce",
+    ),
+    (
+        "how much is {x} on this|the page",
+        "kolik stojí {x} na stránce",
+    ),
+    (
+        "look in (the) browser at (the) {x} page",
+        "podívej se do prohlížeče na stránku {x}",
+    ),
+    (
+        "what's|what (is) on the left in that|this|the photo|picture|image",
+        "co je na té fotce vlevo",
+    ),
+    ("what's|what (is) in the photo {x}", "co je na fotce {x}"),
+    (
+        "show me what's|what (is) on (my|the) screens|monitors",
+        "ukaž mi, co je na monitorech",
+    ),
+    (
+        "send (me) (the) second screen|monitor",
+        "pošli mi druhou obrazovku",
+    ),
+    (
+        "send (me) (the) left screen|monitor",
+        "pošli mi levý monitor",
+    ),
+    (
+        "send (me) (the) right screen|monitor",
+        "pošli mi pravý monitor",
+    ),
+    (
+        "search (the) web|internet on (my|the) phone for {x}",
+        "najdi v telefonu na internetu {x}",
+    ),
+    (
+        "play {x} on (my|the) phone on spotify",
+        "pusť v telefonu {x} na Spotify",
+    ),
+    (
+        "play {x} on spotify on (my|the) phone",
+        "pusť v telefonu {x} na Spotify",
+    ),
+    (
+        "set (a|an|the) alarm on (my|the) phone {t} every weekday",
+        "nastav v telefonu budík {t} každý pracovní den",
+    ),
     // Pošta do úkolu a kalendáře, dřív než „make a task …“.
     (
         "make|create|add (a|an) task from|of (that|this|the) email|mail",
@@ -1192,6 +1290,26 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
     }
     // Hodiny před dnem by skončily v názvu celodenní události.
     if czech.contains("do kalendáře") && value_of("{x}").is_some_and(english::has_hours) {
+        return None;
+    }
+    // „Press control c“ má vlastní vzor, tenhle je jen pro F1 až F12.
+    let function_key = |x: &str| {
+        let number = x
+            .strip_prefix(['F', 'f'])
+            .and_then(|n| n.parse::<u8>().ok());
+        number.is_some_and(|n| (1..=12).contains(&n))
+    };
+    if pattern == "press {x}" && !value_of("{x}").is_some_and(function_key) {
+        return None;
+    }
+    // Odesílatel je jméno: „what did he write to me“ ani „my boss“ pošta nenajde.
+    let sender = |x: &str| {
+        !is_day(x)
+            && !is_more(x)
+            && !["He", "She", "They", "It", "You"].contains(&x)
+            && x.starts_with(char::is_uppercase)
+    };
+    if czech.starts_with("co mi psal") && !value_of("{x}").is_some_and(sender) {
         return None;
     }
     let listed = many

@@ -336,3 +336,48 @@ připomeň mi, až přijdu domů, …	remind me when I get home to …
 přidej událost do kalendáře	add an event to my calendar	
 dej mi to do kalendáře	put it in my calendar	
 připomeň mi, až přijdu domů, že mám zalít kytky	remind me when I get home to water the plants	water the plants=zalít kytky
+# Okna, pohled, pošta, telefon, kreslení, diktování a Claude z návodu.
+proč ses ptala Clauda?	why did you ask Claude?	
+přišlo mi něco důležitého?	did I get anything important?	
+otevři Word, dej ho doleva a ztlum hudbu	open Word, put it on the left and mute	
+otevři Chrome a dej ho doleva	open Chrome and put it on the left	
+co dělá počítač	what is the computer doing	
+co tam běží	what's running there	
+co mi psal Petr?	what did Petr write to me?	
+nerušit	do not disturb	
+zkrať to	make it shorter	
+přelož to	translate it	
+přelož to a zkrať	translate it and shorten it	
+oprav v Claude Code chybu v projektu Luna	fix the bug in the Luna project in Claude Code	
+pusť na to Claude Code	run Claude Code on it	
+otevři to v Claude Desktop	open it in Claude Desktop	
+napiš do Clauda, ať…	write to Claude to …	…=ať…
+napiš do Clauda, ať opraví testy	write to Claude to fix the tests	fix the tests=ať opraví testy
+v kterém souboru je záruka na pračku?	which file has the warranty for the washing machine?	the warranty for the washing machine=záruka na pračku
+jak jsi daleko?	how far along are you?	
+vygeneruj tapetu s horami na šířku	generate a landscape wallpaper with mountains	a landscape wallpaper with mountains=tapetu s horami na šířku
+nakresli diagram domácí sítě	draw a diagram of the home network	a diagram of the home network=diagram domácí sítě
+nakresli hrocha v zimě	draw a hippo in winter	a hippo in winter=hrocha v zimě
+zlepšuješ se?	are you getting better?	
+zmáčkni F5	press F5	
+označ všechno a zkopíruj to	select all and copy it	
+klikni pravým	right click	
+přepni na záložku s poštou	switch to the tab with the mail	
+klikni na tužku	click on tužka	tužka=tužku
+klikni na koš	click on Koš	Koš=koš
+ztlum zvuk a očísluj to	mute the sound and show numbers	
+kolik stojí ta židle na stránce	how much is that chair on the page	pohled
+kolik to stojí na téhle stránce?	how much does it cost on this page?	pohled
+podívej se do prohlížeče na stránku Seznam	look in the browser at the Seznam page	pohled
+co je na fotce dovolená	what's in the photo dovolená	pohled
+co je na té fotce vlevo?	what's on the left in that photo?	pohled
+ukaž mi, co je na monitorech	show me what's on the monitors	pohled
+pošli mi druhou obrazovku	send me the second screen	
+pošli mi levý monitor	send me the left monitor	
+najdi v telefonu na internetu recept na vánočku	search the web on my phone for a vánočka recipe	a+v%C3%A1no%C4%8Dka+recipe=recept+na+v%C3%A1no%C4%8Dku
+pusť v telefonu Queen na Spotify	play Queen on my phone on Spotify	
+nastav v telefonu budík na sedm každý pracovní den	set an alarm on my phone for seven every weekday	
+diktuj do Wordu: Dobrý den, …	dictate into Word: Good morning, …	"Word"="Wordu";Good morning=Dobrý den
+místo pondělí napiš úterý	instead of Monday write Tuesday	Monday=pondělí;Tuesday=úterý
+oprav pondělí na úterý	correct Monday to Tuesday	Monday=pondělí;Tuesday=úterý
+nahraď pondělí úterým	replace Monday with Tuesday	Monday=pondělí;Tuesday=úterým;inflect: false=inflect: true

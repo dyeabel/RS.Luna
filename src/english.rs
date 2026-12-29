@@ -1561,6 +1561,14 @@ mod tests {
             "zavři Spotify before the meeting",
             "cancel the alarm in five minutes",
             "delete the reminder later",
+            // Posílání, psaní do cizího programu a Claude Code.
+            "don't run Claude Code on it",
+            "run Claude Code on it later",
+            "fix the bug in the Luna project in Claude Code in an hour",
+            "don't write to Claude to fix the tests",
+            "write to Claude to fix the tests later",
+            "don't send me the second screen",
+            "send me the left monitor in five minutes",
         ] {
             assert!(is_risky(text), "{text}");
         }
@@ -1618,6 +1626,7 @@ mod tests {
             "will", "good", "weekly", "new", "ask", "be", "talk", "my", "quiet", "that's", "right",
             // Výpisy a schůzka řečená jménem, jako „overdue“.
             "tasks", "recurring", "repeating", "meeting", "appointment",
+            "why", "did", "are", "which", "look",
         ];
         use crate::mixed::templates::{INNER, TEMPLATES};
         for (pattern, _) in TEMPLATES.iter().chain(INNER) {

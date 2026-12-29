@@ -37,6 +37,7 @@ pub fn size(text: &str) -> (u32, u32) {
         "na sirku",
         "sirokouhl",
         "tapet",
+        "vallpaper", // „wallpaper“ po [`normalize`]
         "na plochu",
         "pozadi plochi",
     ]) {

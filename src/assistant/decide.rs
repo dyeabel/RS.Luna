@@ -1733,10 +1733,24 @@ pub(crate) mod tests {
             .or_else(|| sight::wanted(czech).map(|s| format!("SIGHT {s:?}")))
             .or_else(|| crate::library::wanted(czech).map(|q| format!("LIBRARY {q:?}")))
             .or_else(|| clipboard::job(czech, true).map(|j| format!("TEXTJOB {j:?}")))
-            .or_else(|| learned::lesson(czech).map(|l| format!("TEACH {l:?}")));
+            .or_else(|| learned::lesson(czech).map(|l| format!("TEACH {l:?}")))
+            // Kreslení rozumí anglicky samo, proto dostane větu, jak zazněla.
+            .or_else(|| crate::drawing::wanted(text).map(|w| format!("DRAW {w:?}")));
         match decided {
             Some(decided) => decided,
-            None => split_say(text, tools).await,
+            None => match split_say(text, tools).await {
+                none if none == "-" => dictated(text).unwrap_or(none),
+                split => split,
+            },
+        }
+    }
+
+    /// Povel k diktátu. Text, který by se jen napsal, povel není, konce řádků ano.
+    fn dictated(text: &str) -> Option<String> {
+        use crate::assistant::dictation::{Said, parse};
+        match parse(text) {
+            Said::Write(out) if out.is_empty() || !out.chars().all(|c| c == '\n') => None,
+            said => Some(format!("DICTATION {said:?}")),
         }
     }
 
@@ -1901,6 +1915,7 @@ pub(crate) mod tests {
             "žárovky",
             "poradu",
             "Dům",
+            "tužka",
             // Soubory zkušebního počítače a jejich složka.
             "faktura březen",
             "faktura",

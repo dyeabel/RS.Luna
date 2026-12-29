@@ -99,15 +99,63 @@ fn bar(ui: &mut Ui, width: f32, height: f32, part: f32, color: Color32) -> egui:
     response
 }
 
-/// Anglický čas z pole okna česky, jak ho čtou pravidla. Text, ve kterém čas není, zůstane.
-fn time_in_czech(text: &str, now: Now) -> String {
-    let is_read = |czech: &String| {
-        let said = tasks::read(czech, now);
-        said.due.is_some() || said.every.is_some() || habits::often(czech).0 != *czech
+/// Úsek, který je celý časem, česky. `word`: smí to být i jedno slovo „daily“ a spol., na
+/// začátku názvu je to spíš jméno: „daily standup“.
+fn czech_time(words: &[&str], word: bool) -> Option<String> {
+    let text = words.join(" ");
+    let repeat = match text.trim_end_matches(['.', '!']).to_lowercase().as_str() {
+        "daily" => Some("denně"), // jen česky: čtou to úkoly
+        "weekly" => Some("týdně"),    // jen česky: čtou to úkoly
+        "monthly" => Some("měsíčně"), // jen česky: čtou to úkoly
+        "yearly" => Some("ročně"),    // jen česky: čtou to úkoly
+        _ => None,
     };
-    english_time(text)
-        .filter(is_read)
-        .unwrap_or_else(|| text.into())
+    let repeat = repeat.filter(|_| word).map(String::from);
+    repeat.or_else(|| crate::english::typed_phrase(&text))
+}
+
+/// Anglický čas z konce názvu, a s `head` i z jeho začátku, česky, pokud ho `read` přečte.
+/// Ostatní slova zůstanou, jak je uživatel napsal.
+fn timed_ends(text: &str, head: bool, read: impl Fn(&str) -> bool) -> String {
+    if reply::current() == Lang::Cs {
+        return text.into();
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let found = |part: &[&str], word| czech_time(part, word).filter(|czech| read(czech));
+    let (mut from, mut to) = (0, words.len());
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    // Od nejdelšího úseku. Aspoň jedno slovo vždy zůstane názvu.
+    while let Some((cut, czech)) =
+        (from + 1..to).find_map(|cut| Some((cut, found(&words[cut..to], true)?)))
+    {
+        after.insert(0, czech);
+        to = cut;
+    }
+    while head
+        && let Some((cut, czech)) = (from + 1..to)
+            .rev()
+            .find_map(|cut| Some((cut, found(&words[from..cut], false)?)))
+    {
+        before.push(czech);
+        from = cut;
+    }
+    if before.is_empty() && after.is_empty() {
+        return text.into();
+    }
+    before.push(words[from..to].join(" "));
+    before.extend(after);
+    before.join(" ")
+}
+
+/// Název úkolu nebo projektu s termínem a opakováním.
+fn title_in_czech(text: &str, now: Now) -> String {
+    timed_ends(text, true, |czech| tasks::is_property(czech, now))
+}
+
+/// Návyk čte jen to, kolikrát se dělá, a to na konci.
+fn habit_in_czech(text: &str) -> String {
+    let read = |czech: &str| habits::often(&format!("x {czech}")).0 == "x";
+    timed_ends(text, false, read)
 }
 
 fn english_time(text: &str) -> Option<String> {
@@ -140,12 +188,17 @@ fn property(part: &str, now: Now) -> String {
             return format!("{czech}{name}");
         }
     }
-    time_in_czech(part, now)
+    let words: Vec<&str> = part.split_whitespace().collect();
+    (reply::current() == Lang::En)
+        .then(|| czech_time(&words, true))
+        .flatten()
+        .filter(|czech| tasks::is_property(czech, now))
+        .unwrap_or_else(|| part.into())
 }
 
 fn task_in_czech(text: &str, now: Now) -> String {
     let (what, rest) = text.split_once(", ").unwrap_or((text, ""));
-    let mut parts = vec![time_in_czech(what, now)];
+    let mut parts = vec![title_in_czech(what, now)];
     parts.extend(
         rest.split(", ")
             .filter(|p| !p.is_empty())
@@ -277,8 +330,8 @@ impl App {
         }
         self.act(match self.plan.view {
             View::Tasks => Action::AddTask(task_in_czech(&text, now)),
-            View::Habits => Action::Habit(habits::Ask::New(time_in_czech(&text, now))),
-            View::Projects => Action::Project(projects::Ask::New(time_in_czech(&text, now))),
+            View::Habits => Action::Habit(habits::Ask::New(habit_in_czech(&text))),
+            View::Projects => Action::Project(projects::Ask::New(title_in_czech(&text, now))),
             View::Time => Action::Time(tracking::Ask::Start(text)),
             View::Agenda => return self.new_event(&text),
         });
@@ -1504,6 +1557,72 @@ mod tests {
                 .iter()
                 .any(|p| p.nazev == "House")
         );
+    }
+
+    /// Anglický čas z pole se přeloží, jen když ho úkol, návyk nebo událost přečte. Slova
+    /// v názvu zůstanou, jak je uživatel napsal.
+    #[test]
+    fn english_title_keeps_its_words() {
+        let now = Now::local();
+        let (_, mut app) = window("okno-plan-nazev", Lang::En);
+        let mut add = |view, text: &str| {
+            app.plan.view = view;
+            reply::within(Lang::En, || app.add(text.into()));
+            let told = app.plan.told.clone().unwrap();
+            assert!(told.1, "{text}: {told:?}");
+        };
+        for text in [
+            "water plants, every day",
+            "feed the cat, every week",
+            "pay the bill, monthly",
+            "check the roof, yearly",
+            "send today's report by Friday",
+            "buy flowers for 10 minutes on Friday",
+            "tomorrow call mum every week",
+        ] {
+            add(View::Tasks, text);
+        }
+        for text in ["gym every Monday", "swim daily", "read every day"] {
+            add(View::Habits, text);
+        }
+        add(View::Agenda, "meeting about Monday's report on Friday at two");
+        let tasks = app.parts.tools.tasks.all();
+        let got: Vec<_> = tasks
+            .iter()
+            .map(|t| (t.title(), t.opakovani.map(|e| e.jednotka), t.termin.is_some()))
+            .collect();
+        use crate::tasks::Unit;
+        let want = [
+            ("water plants", Some(Unit::Den), true),
+            ("feed the cat", Some(Unit::Tyden), true),
+            ("pay the bill", Some(Unit::Mesic), true),
+            ("check the roof", Some(Unit::Rok), true),
+            ("send today's report", None, true),
+            ("buy flowers for 10 minutes", None, true),
+            ("call mum", Some(Unit::Tyden), true),
+        ];
+        for (title, every, due) in want {
+            let found = got.iter().find(|g| g.0.eq_ignore_ascii_case(title));
+            assert_eq!(found.map(|g| (g.1, g.2)), Some((every, due)), "{title}: {got:?}");
+        }
+        let habits: Vec<_> = app.parts.tools.habits.all();
+        let habits: Vec<_> = habits.iter().map(|h| (h.nazev.to_lowercase(), h.tydne)).collect();
+        for want in [("gym every monday", 7), ("swim", 7), ("read", 7)] {
+            assert!(habits.iter().any(|h| (h.0.as_str(), h.1) == want), "{habits:?}");
+        }
+        let event = app.parts.tools.agenda.all()[0].clone();
+        assert_eq!(event.nazev, "Meeting about Monday's report");
+
+        // Změna úkolu rozumí i opakování.
+        app.parts.tools.tasks.add("water the garden").unwrap();
+        let id = app.parts.tools.tasks.all().last().unwrap().od;
+        for change in ["every day", "weekly"] {
+            reply::within(Lang::En, || app.change(id, change, now));
+            let told = app.plan.told.clone().unwrap();
+            assert!(told.1, "{change}: {told:?}");
+            let task = app.parts.tools.tasks.all();
+            assert!(task.iter().any(|t| t.od == id && t.opakovani.is_some()), "{change}");
+        }
     }
 
     /// Nepřečtené opakování se nesmí uložit jako jednorázové.

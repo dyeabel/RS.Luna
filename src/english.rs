@@ -894,24 +894,31 @@ impl Reader {
 /// V české větě bez anglického povelu jen nezaměnitelné obraty: „že by 10 lístků“ hodina není.
 pub fn time(text: &str) -> Option<Timed> {
     let free = !is_czech_sentence(text);
-    read_time(text, free, free, true)
+    read_time(text, free, free, true, true)
 }
 
-/// [`time`] pro pole anglického okna: čas v něm je anglicky, i když je název český.
+/// [`time`] pro pole anglického okna: čas v něm je anglicky, i když je název český. „Today's“
+/// a „Monday's“ tam patří k názvu a zůstanou.
 pub(crate) fn typed_time(text: &str) -> Option<String> {
-    read_time(text, true, true, true).map(|timed| timed.text)
+    read_time(text, true, true, true, false).map(|timed| timed.text)
+}
+
+/// [`typed_time`], jen když čas pokryl všechna slova.
+pub(crate) fn typed_phrase(text: &str) -> Option<String> {
+    let timed = read_time(text, true, true, true, false)?;
+    timed.whole.then_some(timed.text)
 }
 
 /// [`time`] pro větu, ve které za časem stojí i obsah: „until six“, „by Friday“ ani „twice a
 /// week“ v něm nepřepisuje.
 pub(crate) fn word_time(text: &str) -> Option<Timed> {
     let free = !is_czech_sentence(text);
-    read_time(text, free, free, false)
+    read_time(text, free, free, false, true)
 }
 
 /// Má se kvůli anglickým slovům počkat? Jen pro pojistky: „at ten“ platí i v české větě.
 pub fn waits(text: &str) -> bool {
-    read_time(text, true, !is_czech_sentence(text), true).is_some_and(|t| t.waits)
+    read_time(text, true, !is_czech_sentence(text), true, true).is_some_and(|t| t.waits)
 }
 
 fn is_czech_sentence(text: &str) -> bool {
@@ -922,7 +929,7 @@ fn is_czech_sentence(text: &str) -> bool {
 pub(crate) fn when(words: &[&str]) -> Option<String> {
     let text = words.join(" ");
     let text = text.trim_end_matches([',', '.', '!', '?']);
-    if let Some(timed) = read_time(text, true, true, true)
+    if let Some(timed) = read_time(text, true, true, true, true)
         && timed.whole
     {
         return Some(timed.text);
@@ -962,8 +969,8 @@ pub(crate) fn plain(raw: &[&str]) -> Vec<String> {
 }
 
 /// `at`: smí „at“ stát kdekoli, ne jen hned za anglickým dnem. `by`: smí „by“ znamenat hodinu.
-/// `phrase`: čte se celý čas, viz [`phrase_time`].
-fn read_time(text: &str, at: bool, by: bool, phrase: bool) -> Option<Timed> {
+/// `phrase`: čte se celý čas, viz [`phrase_time`]. `owned`: přepisuje i „today's“ a „Monday's“.
+fn read_time(text: &str, at: bool, by: bool, phrase: bool, owned: bool) -> Option<Timed> {
     let raw: Vec<&str> = text.split_whitespace().collect();
     let read = Reader { plain: plain(&raw) };
     let day = |i: usize| {
@@ -1032,9 +1039,9 @@ fn read_time(text: &str, at: bool, by: bool, phrase: bool) -> Option<Timed> {
                 Some((format!("na {one}"), n + 1, false))
             }),
             // V české větě jsou tahle slova z obsahu: „send Monday's report“.
-            "tomorrow's" if at && phrase => Some(("zítřejší".into(), 1, false)),
-            "today's" if at && phrase => Some(("dnešní".into(), 1, false)),
-            _ if at && phrase && day_at_owned(i).is_some() => {
+            "tomorrow's" if at && phrase && owned => Some(("zítřejší".into(), 1, false)),
+            "today's" if at && phrase && owned => Some(("dnešní".into(), 1, false)),
+            _ if at && phrase && owned && day_at_owned(i).is_some() => {
                 day_at_owned(i).map(|d| (DAY_FORMS[d].1.into(), 1, false))
             }
             "once" | "twice" if at && phrase && (next, read.at(i + 2)) == ("a", "week") => {

@@ -1076,7 +1076,8 @@ fn read_time(text: &str, at: bool, by: bool, phrase: bool) -> Option<Timed> {
                 "month" => Some(("každý měsíc".into(), 2, true)),
                 "year" => Some(("každý rok".into(), 2, true)),
                 "hour" => Some(("každou hodinu".into(), 2, true)),
-                "other" => Some(("každý druhý den".into(), 3, true)),
+                // „Every other Monday“ obden není, takové opakování si vezme model.
+                "other" => (read.at(i + 2) == "day").then(|| ("každý druhý den".into(), 3, true)),
                 "morning" | "afternoon" | "evening" | "night" => {
                     part(next).map(|p| (format!("každý den {p}"), 2, true))
                 }

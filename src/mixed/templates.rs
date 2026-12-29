@@ -2360,6 +2360,21 @@ mod tests {
     }
 
     #[test]
+    fn every_other_weekday_is_not_every_other_day() {
+        for said in [
+            "every other Monday take out the trash",
+            "every other week water the plants",
+            "every other month water the plants",
+            "every other Friday at six water the plants",
+        ] {
+            let czech = crate::mixed::to_czech(said).unwrap_or_default();
+            assert!(!czech.contains("druhý den"), "{said}: {czech}");
+        }
+        let czech = find("every other day water the plants").unwrap_or_default();
+        assert!(czech.contains("každý druhý den"), "{czech}");
+    }
+
+    #[test]
     fn whole_sentence_must_fit() {
         for text in [
             "list je na stole",

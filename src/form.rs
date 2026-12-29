@@ -666,11 +666,12 @@ impl Form {
             return Heard::Secret;
         }
         let mut words = normalize(text);
-        words.retain(|w| w != "luno" && w != "prosim");
+        words.retain(|w| !["luno", "luna", "prosim", "please"].contains(&w.as_str()));
         match words.join(" ").as_str() {
             "hotovo" | "odesli" | "odesli to" | "odesli formular" | "odeslat" | "potvrd"
-            | "potvrd to" => return Heard::Submit,
-            "zrus" | "zrus to" | "zrus formular" | "zavri" | "zavri to" | "zavri formular" => {
+            | "potvrd to" | "done" | "submit" | "submit it" => return Heard::Submit,
+            "zrus" | "zrus to" | "zrus formular" | "zavri" | "zavri to" | "zavri formular"
+            | "cancel" | "cancel it" | "close it" => {
                 return Heard::Close;
             }
             _ => {}
@@ -884,6 +885,15 @@ mod tests {
     }
 
     /// Anglická otázka, která začíná názvem pole, do něj nepatří, stejně jako česká.
+    #[test]
+    fn english_words_send_and_close_the_form() {
+        let fields = vec![field("Title", Kind::Text)];
+        let mut f = Form::new("Event", fields).unwrap();
+        assert_eq!(f.hear("Done.", now()), Heard::Submit);
+        assert_eq!(f.hear("cancel it", now()), Heard::Close);
+        assert_eq!(f.hear("Luna, cancel", now()), Heard::Close);
+    }
+
     #[test]
     fn english_question_does_not_lead_with_a_field() {
         let fields = vec![field("What", Kind::Text), field("When", Kind::When)];

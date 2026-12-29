@@ -292,6 +292,7 @@ const VERBS: &[&str] = &[
     "talk",
     "replace",
     "attach",
+    "connect",
 ];
 
 /// Za „and“ bývají z názvu a z obsahu: „Google Chrome“, „go to the post office“.
@@ -317,6 +318,7 @@ const LOOSE_VERBS: &[&str] = &[
     "talk",
     "replace",
     "attach",
+    "connect",
 ];
 
 /// Začíná těmito slovy další povel? U [`LOOSE_VERBS`] jen celý pevný („go back a track“).
@@ -1632,6 +1634,7 @@ mod tests {
             // Výpisy a schůzka řečená jménem, jako „overdue“.
             "tasks", "recurring", "repeating", "meeting", "appointment",
             "why", "did", "are", "which", "look",
+            "chart", "habit", "time", "enough", "shush", "nothing", "plan", "only",
         ];
         use crate::mixed::templates::{INNER, TEMPLATES};
         for (pattern, _) in TEMPLATES.iter().chain(INNER) {

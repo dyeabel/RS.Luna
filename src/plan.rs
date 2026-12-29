@@ -172,7 +172,8 @@ impl Plan {
             "ten", "ta", "to", "te", "krok", "kroki", "kroku", "prosim", "udelej",
         ];
         const AND: &[&str] = &["a", "i"];
-        let words = normalize(text);
+        let czech = crate::mixed::to_czech(text);
+        let words = normalize(czech.as_deref().unwrap_or(text));
         let mut words = words
             .iter()
             .map(String::as_str)
@@ -509,6 +510,15 @@ mod tests {
         let mut two = plan(3).unwrap();
         assert!(two.edit("Jen první dva.").is_some());
         assert_eq!(whats(&two), [FIRST, "krok číslo 1"]);
+
+        for (said, left) in [
+            ("skip the second one", [FIRST, "krok číslo 2"]),
+            ("only the first two", [FIRST, "krok číslo 1"]),
+        ] {
+            let mut english = plan(3).unwrap();
+            assert!(english.edit(said).is_some(), "{said}");
+            assert_eq!(whats(&english), left, "{said}");
+        }
 
         // „Poslední dva“ jsou dva kroky od konce, ne poslední a druhý.
         const OTHERS: [&str; 4] = [

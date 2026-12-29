@@ -757,6 +757,46 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("press windows {x}", "stiskni windows {x}"),
     ("press enter", "stiskni enter"),
     ("press escape", "stiskni escape"),
+    // Graf, diagram, práce po krocích a konec rozhovoru. Pravidla je čtou až česky.
+    ("show (me) (the) spending chart", "ukaž graf útraty"),
+    ("habit chart", "graf návyků"),
+    (
+        "time tracking chart for this week",
+        "graf měření času za tenhle týden",
+    ),
+    ("chart of completed tasks", "graf splněných úkolů"),
+    ("chart from the clipboard", "graf ze schránky"),
+    ("chart from (the) spreadsheet {x}", "graf z tabulky {x}"),
+    ("chart {x}", "graf: {x}"),
+    ("make (a) chart from that table", "udělej z té tabulky graf"),
+    ("make (a) diagram of {x}", "udělej schéma {x}"),
+    ("make it|this|that (a) pie chart", "udělej z toho koláč"),
+    ("turn it|this|that to portrait", "otoč to na výšku"),
+    ("turn it|this|that to landscape", "otoč to na šířku"),
+    ("add {x} to it", "přidej tam {x}"),
+    ("rename (the) router to {y}", "přejmenuj router na {y}"),
+    ("connect (the) {x} to (the) {y}", "spoj {x} s {y}"),
+    ("copy that|this|the chart", "zkopíruj ten graf"),
+    (
+        "copy that|this|the diagram as text",
+        "zkopíruj ten diagram jako text",
+    ),
+    ("copy that|this|the diagram", "zkopíruj ten diagram"),
+    ("do it step by step", "udělej to postupně"),
+    ("plan it and do it", "naplánuj a udělej"),
+    (
+        "find (the) last invoice from {x} and rename it by its date",
+        "najdi poslední fakturu od {x}, přejmenuj ji podle data",
+    ),
+    ("enough", "dost"),
+    ("that's enough", "stačí"),
+    ("shush", "pšt"),
+    ("nothing else", "už nic"),
+    ("what's|what (is) going on there", "co se tam děje"),
+    ("open {x} and paste it", "otevři {x} a vlož to"),
+    ("save the file", "ulož soubor"),
+    ("copy", "kopíruj"),
+    ("paste it|that here", "vlož to sem"),
     ("show (the) numbers", "ukaž čísla"),
     ("hide (the) numbers", "schovej čísla"),
     ("find in (the) window", "hledej v okně"),
@@ -784,6 +824,8 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("what computer do i have", "co mám za počítač"),
     ("what are my pc specs", "co mám za počítač"),
     ("cancel (the) shutdown", "zruš vypnutí"),
+    ("skip (the) second one", "vynech ten druhý"),
+    ("only (the) first two", "jen první dva"),
     // Soubory a web
     ("rename (the|my) {x} to {y}", "přejmenuj {x} na {y}"),
     (
@@ -1658,6 +1700,72 @@ mod tests {
         ] {
             assert_eq!(find(said).as_deref(), Some(czech), "{said}");
         }
+    }
+
+    /// Povely z návodu, které nevyřídí pravidla sady dvojic, ale graf, diagram, plán a spol.
+    #[test]
+    fn manual_rules_outside_the_pairs_read_english() {
+        use crate::{chart, diagram, plan};
+        let czech = |said: &str| find(said).unwrap_or_else(|| said.into());
+        for (said, wanted) in [
+            ("show the spending chart", "ukaž graf útraty"),
+            ("habit chart", "graf návyků"),
+            (
+                "time tracking chart for this week",
+                "graf měření času za tenhle týden",
+            ),
+            ("chart of completed tasks", "graf splněných úkolů"),
+            ("chart: January 5, February 7", "graf: leden 5, únor 7"),
+            ("make a chart from that table", "udělej z té tabulky graf"),
+            (
+                "chart from the spreadsheet rozpočet",
+                "graf z tabulky rozpočet",
+            ),
+            ("chart from the clipboard", "graf ze schránky"),
+        ] {
+            let chart = chart::wanted(&czech(said));
+            assert!(chart.is_some(), "{said}");
+            assert_eq!(chart, chart::wanted(wanted), "{said}");
+        }
+        let said = czech("make a diagram of how a complaint works");
+        assert!(diagram::wanted(&said), "{said}");
+        for said in [
+            "do it step by step",
+            "plan it and do it",
+            "find the last invoice from the power company and rename it by its date.",
+        ] {
+            assert!(plan::is_wanted(&czech(said)), "{said}");
+        }
+        for (said, wanted) in [
+            ("make it a pie chart", "udělej z toho koláč"),
+            ("turn it to portrait", "otoč to na výšku"),
+            ("turn it to landscape", "otoč to na šířku"),
+            ("add March 300 to it", "přidej tam March 300"),
+            ("add a printer to it", "přidej tam a printer"),
+            ("rename router to gateway", "přejmenuj router na gateway"),
+            (
+                "connect the router to the computer",
+                "spoj router s computer",
+            ),
+            ("copy that chart", "zkopíruj ten graf"),
+            ("copy that diagram", "zkopíruj ten diagram"),
+            (
+                "copy that diagram as text",
+                "zkopíruj ten diagram jako text",
+            ),
+            ("enough", "dost"),
+            ("that's enough", "stačí"),
+            ("shush", "pšt"),
+            ("nothing else", "už nic"),
+            ("what's going on there", "co se tam děje"),
+            ("open Chrome and paste it", "otevři Chrome a vlož to"),
+            ("save the file", "ulož soubor"),
+            ("copy", "kopíruj"),
+            ("paste it here", "vlož to sem"),
+        ] {
+            assert_eq!(find(said).as_deref(), Some(wanted), "{said}");
+        }
+        assert!(crate::doing::wanted("what's going on there", true));
     }
 
     #[test]

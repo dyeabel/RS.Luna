@@ -88,7 +88,7 @@ class HistorieActivity : Obrazovka() {
         obsah.addView(
             LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(ikona(R.drawable.zpet, "Zpět", barvy.text) { finish() })
+                addView(ikona(R.drawable.zpet, veta(R.string.zpet), barvy.text) { finish() })
                 addView(
                     nadpis("Luna", 24f),
                     LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(8) },
@@ -96,15 +96,15 @@ class HistorieActivity : Obrazovka() {
             },
         )
         val vse = sloupec().apply { setPadding(0, 0, 0, dp(16)) }
-        vse.addView(cesta(R.drawable.nova, "Nová konverzace") {
+        vse.addView(cesta(R.drawable.nova, veta(R.string.nova_konverzace)) {
             zeptejSe(JSONObject().put("nova", JSONObject())) { navrat(this) }
         }, sirka(4))
         // Zpět z plánu i z nastavení vede do rozhovoru, nabídka by tu jen překážela.
-        vse.addView(cesta(R.drawable.plan, "Plán") {
+        vse.addView(cesta(R.drawable.plan, veta(R.string.plan)) {
             startActivity(Intent(this, PlanActivity::class.java))
             finish()
         }, sirka(0))
-        vse.addView(cesta(R.drawable.nastaveni, "Nastavení") {
+        vse.addView(cesta(R.drawable.nastaveni, veta(R.string.nastaveni)) {
             startActivity(
                 Intent(this, NastaveniActivity::class.java)
                     .putExtra(NASTAVENI_NAPOSLEDY, intent.getLongExtra(NASTAVENI_NAPOSLEDY, 0)),
@@ -140,7 +140,7 @@ class HistorieActivity : Obrazovka() {
     }
 
     private fun pole() = EditText(this).apply {
-        hint = "Hledat v rozhovorech"
+        hint = veta(R.string.hledat_v_rozhovorech)
         setText(hledani)
         textSize = 16f
         setTextColor(barvy.text)
@@ -174,11 +174,11 @@ class HistorieActivity : Obrazovka() {
         if (chyba.isNotEmpty()) zprava(chyba, barvy.chyba)
         val vse = odpoved ?: return
         if (hledani.isEmpty() && vse.optBoolean("tady")) {
-            seznam.addView(cesta(R.drawable.pocitac, "Pokračovat na počítači") {
+            seznam.addView(cesta(R.drawable.pocitac, veta(R.string.pokracovat_na_pocitaci)) {
                 zeptejSe(JSONObject().put("predej", JSONObject())) { navrat(this) }
             }, sirka(8))
         } else if (hledani.isEmpty() && vse.has("ziva") && !vse.isNull("ziva")) {
-            seznam.addView(cesta(R.drawable.telefon, "Převzít rozhovor z počítače") {
+            seznam.addView(cesta(R.drawable.telefon, veta(R.string.prevzit_z_pocitace)) {
                 zeptejSe(JSONObject().put("navaz", vse.getLong("ziva"))) { navrat(this) }
             }, sirka(8))
         }
@@ -194,11 +194,11 @@ class HistorieActivity : Obrazovka() {
             cast.forEachIndexed { i, r -> seznam.addView(radek(r), sirka(if (i == 0) 4 else 0)) }
         }
         when {
-            rozhovory.isNotEmpty() -> if (vse.optInt("dalsich") > 0) zprava("Starší rozhovory najdete hledáním.", barvy.tlumeny)
-            hledani.isNotEmpty() -> zprava("Nic takového v rozhovorech není.", barvy.tlumeny)
+            rozhovory.isNotEmpty() -> if (vse.optInt("dalsich") > 0) zprava(veta(R.string.starsi_hledanim), barvy.tlumeny)
+            hledani.isNotEmpty() -> zprava(veta(R.string.nic_takoveho), barvy.tlumeny)
             !vse.optBoolean("uklada", true) ->
-                zprava("Rozhovory se neukládají. Zapnout to jde v nastavení Luny u počítače.", barvy.tlumeny)
-            chyba.isEmpty() -> zprava("Zatím tu žádný rozhovor není.", barvy.tlumeny)
+                zprava(veta(R.string.neukladaji_se), barvy.tlumeny)
+            chyba.isEmpty() -> zprava(veta(R.string.zadny_rozhovor), barvy.tlumeny)
         }
     }
 
@@ -248,11 +248,12 @@ class HistorieActivity : Obrazovka() {
 class RozhovorActivity : SRozhovorem() {
     private val ktery by lazy { intent.getLongExtra(KTERY, 0) }
     private var zpravy: List<Zprava>? = null
-    private var hlaska = "Načítám"
+    private var hlaska = ""
     private lateinit var stav: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        hlaska = veta(R.string.nacitam)
         ukaz()
         zavolej({ it.rozhovor(ktery) }) {
             zpravy = zpravyZHistorie(it, 0)
@@ -296,7 +297,7 @@ class RozhovorActivity : SRozhovorem() {
         obsah.addView(
             LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(ikona(R.drawable.zpet, "Zpět", barvy.text) { finish() })
+                addView(ikona(R.drawable.zpet, veta(R.string.zpet), barvy.text) { finish() })
                 addView(
                     nadpis(nazev, 18f).apply {
                         maxLines = 1
@@ -304,7 +305,7 @@ class RozhovorActivity : SRozhovorem() {
                     },
                     LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(8) },
                 )
-                addView(ikona(R.drawable.moznosti, "Další možnosti", barvy.tlumeny) {
+                addView(ikona(R.drawable.moznosti, veta(R.string.dalsi_moznosti), barvy.tlumeny) {
                     moznostiRozhovoru(ktery, nazev, intent.getBooleanExtra(PRIPNUTO, false), ::zmen)
                 })
             },
@@ -318,7 +319,7 @@ class RozhovorActivity : SRozhovorem() {
         pripravRozhovor()
         obsah.addView(posuvnik, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         obsah.addView(
-            tlacitko("Pokračovat v rozhovoru", barvy.zare) {
+            tlacitko(veta(R.string.pokracovat_v_rozhovoru), barvy.zare) {
                 zavolej({ it.historie(JSONObject().put("navaz", ktery)) }) { navrat(this) }
             },
             sirka(8),

@@ -104,10 +104,11 @@ class NastaveniActivity : Obrazovka() {
 
     private fun vzhled(kam: LinearLayout) = sekce(kam, R.drawable.motiv, veta(R.string.vzhled)) {
         // Jazyky se jmenují vlastním jménem, najde je i ten, kdo tomu současnému nerozumí.
-        val jazyky = listOf(veta(R.string.podle_telefonu) to Jazyk.TELEFON, "Čeština" to Jazyk.CS, "English" to Jazyk.EN)
+        val jazyky = listOf(veta(R.string.podle_telefonu) to Jazyk.TELEFON, "Čeština" to Jazyk.CS, "English" to Jazyk.EN) // vnitřní: jazyk pod svým jménem
         vyber(veta(R.string.jazyk_aplikace), jazyky, volby.jazyk) {
             volby.jazyk = it
             upozorneni.prejmenuj()
+            Widget.prekresli(this@NastaveniActivity)
             ukaz()
         }
         vyber(veta(R.string.motiv), Motiv.entries.map { veta(it.jmeno) to it }, volby.motiv) {

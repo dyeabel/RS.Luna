@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -37,6 +38,7 @@ class Dlazdice : TileService() {
     override fun onStartListening() {
         qsTile?.run {
             state = Tile.STATE_INACTIVE
+            label = slozVetu(Veta(R.string.mluvit))
             updateTile()
         }
     }
@@ -56,7 +58,19 @@ class Dlazdice : TileService() {
 class Widget : AppWidgetProvider() {
     override fun onUpdate(kde: Context, spravce: AppWidgetManager, ktere: IntArray) {
         val vzhled = RemoteViews(kde.packageName, R.layout.widget)
+        vzhled.setContentDescription(R.id.widget, kde.slozVetu(Veta(R.string.mluvit_popis)))
         vzhled.setOnClickPendingIntent(R.id.widget, mluvitZvenku(kde))
         spravce.updateAppWidget(ktere, vzhled)
+    }
+
+    companion object {
+        /**
+         * Popis tlačítka pro čtečku obrazovky podle právě zvoleného jazyka.
+         * shortcut: změnu jazyka celého telefonu pozná až příští překreslení, hlídat ji, až to bude vadit.
+         */
+        fun prekresli(kde: Context) {
+            val spravce = AppWidgetManager.getInstance(kde) ?: return
+            Widget().onUpdate(kde, spravce, spravce.getAppWidgetIds(ComponentName(kde, Widget::class.java)))
+        }
     }
 }

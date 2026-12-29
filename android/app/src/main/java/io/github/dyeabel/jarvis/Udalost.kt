@@ -10,12 +10,12 @@ import java.util.Locale
 import org.json.JSONObject
 
 /** Jak se nová událost opakuje. */
-enum class Opakovani(val jmeno: String, val klic: String?) {
-    NE("Neopakuje se", null),
-    DENNE("Každý den", "denne"),
-    TYDNE("Každý týden", "tydne"),
-    MESICNE("Každý měsíc", "mesicne"),
-    ROCNE("Každý rok", "rocne"),
+enum class Opakovani(val jmeno: Int, val klic: String?) {
+    NE(R.string.neopakuje_se, null),
+    DENNE(R.string.kazdy_den, "denne"),
+    TYDNE(R.string.kazdy_tyden, "tydne"),
+    MESICNE(R.string.kazdy_mesic, "mesicne"),
+    ROCNE(R.string.kazdy_rok, "rocne"),
 }
 
 /** Rozepsaná událost. Časy jsou podle hodin počítače, telefon je nepřepočítává. */
@@ -105,9 +105,9 @@ data class Udalost(
 
 private fun LocalDateTime.sekundy() = toEpochSecond(ZoneOffset.UTC)
 
-private val DEN = DateTimeFormatter.ofPattern("EEEE d. M. yyyy", Locale.forLanguageTag("cs"))
 private val HODINA = DateTimeFormatter.ofPattern("H:mm")
 
-fun LocalDate.slovy(): String = format(DEN)
+fun LocalDate.slovy(jazyk: Locale): String =
+    format(DateTimeFormatter.ofPattern(if (jazyk.language == "cs") "EEEE d. M. yyyy" else "EEEE, d MMMM yyyy", jazyk)) // vnitřní: vzor dne
 
 fun LocalTime.slovy(): String = format(HODINA)

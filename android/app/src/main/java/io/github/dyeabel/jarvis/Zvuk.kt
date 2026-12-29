@@ -94,7 +94,7 @@ class Nahravka(cekat: Int = 70) {
             format,
             maxOf(nejmene, VZORKU),
         )
-        check(mikrofon.state == AudioRecord.STATE_INITIALIZED) { "mikrofon není volný" }
+        check(mikrofon.state == AudioRecord.STATE_INITIALIZED) { "mikrofon není volný" } // vnitřní: obrazovka řekne vlastní důvod
         mikrofon.startRecording()
         vlakno = thread(name = "nahravka") {
             val kus = ByteArray(3200)

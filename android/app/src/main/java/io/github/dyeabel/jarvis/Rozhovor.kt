@@ -85,7 +85,7 @@ abstract class SRozhovorem : Obrazovka() {
         val vlozeno = when {
             zprava.vlozeno.isEmpty() -> ""
             jeOdkaz(zprava.vlozeno) -> "\n${zprava.vlozeno}"
-            else -> "\n„${zprava.vlozeno.take(120)}${if (zprava.vlozeno.length > 120) "…" else ""}“"
+            else -> "\n" + veta(R.string.citace, zprava.vlozeno.take(120) + if (zprava.vlozeno.length > 120) "…" else "")
         }
         val soubory = zprava.soubory.joinToString("") { "\n📄 $it" }
         // Po novém spuštění už telefon náhledy nemá.
@@ -147,7 +147,7 @@ abstract class SRozhovorem : Obrazovka() {
             clipToOutline = true
             adjustViewBounds = true
             minimumHeight = dp(160)
-            contentDescription = "Stahuji obrázek: ${zprava.text}"
+            contentDescription = veta(R.string.stahuji_obrazek, zprava.text)
         }
         rozhovor.gravity = Gravity.BOTTOM
         rozhovor.addView(
@@ -160,7 +160,7 @@ abstract class SRozhovorem : Obrazovka() {
         dolu()
         stahni(zprava.obrazek) { obrazek ->
             obraz.setImageBitmap(obrazek)
-            obraz.contentDescription = "Obrázek: ${zprava.text}"
+            obraz.contentDescription = veta(R.string.obrazek, zprava.text)
             obraz.setOnClickListener { zvetsi(zprava, obrazek) }
             dolu()
         }
@@ -176,9 +176,9 @@ abstract class SRozhovorem : Obrazovka() {
             LinearLayout(this).apply {
                 setPadding(dp(12), dp(12), dp(12), dp(12))
                 listOf(
-                    tukatko("Zavřít") {},
-                    tukatko("Uložit") { ulozObrazek(zprava) },
-                    tukatko("Sdílet") { sdilejObrazek(zprava) },
+                    tukatko(veta(R.string.zavrit)) {},
+                    tukatko(veta(R.string.ulozit)) { ulozObrazek(zprava) },
+                    tukatko(veta(R.string.sdilet)) { sdilejObrazek(zprava) },
                 ).forEachIndexed { i, co ->
                     addView(co, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) leftMargin = dp(8) })
                 }
@@ -188,14 +188,14 @@ abstract class SRozhovorem : Obrazovka() {
 
     private fun ulozObrazek(zprava: Zprava) = thread(name = "ulozeni") {
         val slo = runCatching { obrazky.uloz(zprava.obrazek, zprava.text) }.isSuccess
-        val rekni = if (slo) "Uloženo do Obrázky/Luna" else "Obrázek se nepodařilo uložit"
+        val rekni = if (slo) veta(R.string.obrazek_ulozen) else veta(R.string.obrazek_neulozen)
         hlavni.post { if (!isDestroyed) Toast.makeText(this, rekni, Toast.LENGTH_LONG).show() }
     }
 
     private fun sdilejObrazek(zprava: Zprava) = try {
         startActivity(obrazky.sdileni(FileProvider.getUriForFile(this, "$packageName.fotka", obrazky.soubor(zprava.obrazek))))
     } catch (_: ActivityNotFoundException) {
-        Toast.makeText(this, "Obrázek nemá kdo převzít", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, veta(R.string.obrazek_neprevzat), Toast.LENGTH_LONG).show()
     }
 
     protected fun odpoved(zprava: Zprava) = slozOdpoved(zprava.kusy, barvy, ::dp)

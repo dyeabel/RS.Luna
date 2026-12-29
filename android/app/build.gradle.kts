@@ -38,7 +38,7 @@ android {
     }
     lint {
         warningsAsErrors = true
-        // Rozhovor, historie a plán jsou zatím jen česky. Verze knihoven hlídá člověk.
+        // Texty natvrdo v kódu hlídá JazykTest (zadnyTextNezustalVKodu). Verze knihoven hlídá člověk.
         // MissingQuantity chce česky i tvar pro desetinná čísla, ta aplikace neskloňuje.
         disable += setOf("SetTextI18n", "MissingQuantity", "UseKtx", "GradleDependency", "AndroidGradlePluginVersion", "OldTargetApi", "NewerVersionAvailable")
     }

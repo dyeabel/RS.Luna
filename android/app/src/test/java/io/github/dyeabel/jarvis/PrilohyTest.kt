@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 class PrilohyTest {
     @Test
@@ -45,12 +46,13 @@ class PrilohyTest {
     @Test
     fun souborSePopise() {
         listOf(1 to "1 kB", 2048 to "2 kB", 20 * 1024 * 1024 to "20,0 MB", 1_600_000 to "1,5 MB").forEach { (kolik, popis) ->
-            assertEquals(popis, velikost(kolik))
+            assertEquals(popis, velikost(kolik, Locale.forLanguageTag("cs")))
+            assertEquals(popis.replace(',', '.'), velikost(kolik, Locale.ENGLISH))
         }
         assertTrue(jdeCist("Smlouva.PDF"))
         listOf("hra.apk", "pdf", "").forEach { assertFalse(it, jdeCist(it)) }
-        assertEquals("Shrň to", napady(listOf(Priloha.Soubor("a.docx", ByteArray(1)))).first())
-        assertEquals("Ulož to do počítače", napady(listOf(Priloha.Soubor("a.zip", ByteArray(1)))).first())
+        assertEquals(R.string.napad_shrn, napady(listOf(Priloha.Soubor("a.docx", ByteArray(1)))).first())
+        assertEquals(R.string.napad_uloz, napady(listOf(Priloha.Soubor("a.zip", ByteArray(1)))).first())
     }
 
     @Test

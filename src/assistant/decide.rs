@@ -2214,6 +2214,66 @@ pub(crate) mod tests {
             assert_eq!(crate::reply::language(czech), Lang::Cs, "{czech}");
             assert_eq!(crate::reply::language(english), Lang::En, "{english}");
         }
+        // Aplikace v telefonu nabízí vlastní věty, posílá je stejně.
+        let offered = |xml: &str| -> Vec<(String, String)> {
+            xml.lines()
+                .filter_map(|line| line.trim().strip_prefix("<string name=\"napad_"))
+                .map(|rest| rest.strip_suffix("</string>").unwrap())
+                .map(|rest| rest.split_once("\">").unwrap())
+                .map(|(name, text)| (name.into(), text.replace("\\'", "'")))
+                .collect()
+        };
+        let czech = offered(include_str!(
+            "../../android/app/src/main/res/values-cs/texty.xml"
+        ));
+        let english = offered(include_str!(
+            "../../android/app/src/main/res/values/texty.xml"
+        ));
+        assert!(czech.len() > 10);
+        let attached = [
+            ("https://a.cz", "", false),
+            ("Sejdeme se v pět.", "", false),
+            ("", "a.pdf", false),
+            ("", "a.zip", false),
+            ("", "", true),
+        ]
+        .map(|(text, file, photo)| crate::attached::Attached {
+            text: text.into(),
+            files: (!file.is_empty())
+                .then(|| crate::attached::file(file, "QQ==").unwrap())
+                .into_iter()
+                .collect(),
+            photos: photo.then(|| vec![0xFF, 0xD8, 0xFF]).into_iter().collect(),
+            ..Default::default()
+        });
+        assert_eq!(czech.len(), english.len());
+        let mut wrong = Vec::new();
+        for ((name, czech), (same, english)) in czech.iter().zip(&english) {
+            assert_eq!(name, same);
+            let wanted = rules_say(czech, &tools).await;
+            let said = rules_say(english, &tools).await;
+            if said != wanted {
+                wrong.push(format!("{czech}: {wanted}\n{english}: {said}"));
+            }
+            // S přílohou rozhoduje o větě ona, a co s textem, poznává se až pak.
+            let meant = |text: &str| {
+                let wishes = attached.each_ref().map(|a| a.wish(text));
+                let order = crate::mixed::to_czech(text).unwrap_or_else(|| text.into());
+                let reads = (
+                    crate::scan::wants_text(&order),
+                    crate::scan::is_verbatim(&order),
+                );
+                let to = crate::translating::target(&order, "Good evening, everyone.");
+                format!("{wishes:?} {reads:?} {to:?}")
+            };
+            if meant(english) != meant(czech) {
+                let (cs, en) = (meant(czech), meant(english));
+                wrong.push(format!("{czech}: {cs}\n{english}: {en}"));
+            }
+            assert_eq!(crate::reply::language(czech), Lang::Cs, "{czech}");
+            assert_eq!(crate::reply::language(english), Lang::En, "{english}");
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
     }
 
     /// Formulář nese pořadí a okamžik vzniku, ty se mezi dvěma větami liší.

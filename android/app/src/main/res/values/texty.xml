@@ -39,8 +39,8 @@
     <string name="pismo">Text size in the conversation</string>
     <string name="pismo_male">Small</string>
     <string name="pismo_bezne">Normal</string>
-    <string name="pismo_vetsi">Larger</string>
-    <string name="pismo_velke">Largest</string>
+    <string name="pismo_vetsi">Large</string>
+    <string name="pismo_velke">Huge</string>
     <string name="pismo_ukazka">The text will be this big.</string>
     <string name="hlas">Voice</string>
     <string name="plynuly">Continuous conversation</string>
@@ -121,4 +121,196 @@
     <string name="stary_pocitac">The computer needs a newer version of Luna for this</string>
     <string name="pocitac_nedostupny">The computer is not available</string>
     <string name="nerozumim">I do not understand the answer from the computer</string>
+
+    <!-- Rozhovor -->
+    <string name="pracuji">Working</string>
+    <string name="ceka_na_odpoved">Waiting for your answer</string>
+    <string name="pripojeno">Connected</string>
+    <string name="hledam_v_siti">Looking for Luna on the network…</string>
+    <string name="upozorneni_titul">Reminders even when the app is closed</string>
+    <string name="upozorneni_popis">The phone can announce them even when Luna is not open or you are away from home. It needs permission to show notifications and, to be on time, also “Alarms &amp; reminders”.</string>
+    <string name="povolit">Allow</string>
+    <string name="ted_ne">Not now</string>
+    <string name="neodeslano_sit">Not sent, Luna is not on the network</string>
+    <string name="prerusilo_nevim">The connection dropped, I do not know if Luna got it</string>
+    <string name="prerusilo_rozhodnete">The connection dropped, decide about the message</string>
+    <string name="zprava_pocka">Luna is not on the network, the message will wait</string>
+    <string name="ukoncit_rozhovor">End conversation</string>
+    <string name="nabidka_a_rozhovory">Menu and conversations</string>
+    <string name="nova_konverzace">New conversation</string>
+    <string name="vypnout_hlas">Turn voice off</string>
+    <string name="zapnout_hlas">Turn voice on</string>
+    <string name="poslat">Send</string>
+    <string name="napiste">Write to Luna</string>
+    <string name="odesilam">Sending</string>
+    <string name="zastavit_co">Stop: %1$s</string>
+    <string name="pracuji_na_tom">Working on it</string>
+    <string name="odejde">Will be sent when Luna is back</string>
+    <string name="plati_jeste">From %1$s, does it still apply?</string>
+    <string name="mozna_dorazila">From %1$s, it may have arrived already. Send again?</string>
+    <string name="poslat_cekajici">Send the waiting message</string>
+    <string name="zahodit_cekajici">Discard the waiting message</string>
+    <string name="prani_neplati">This request is no longer valid, tell me again</string>
+    <string name="co_udelat">What can I do for you?</string>
+    <string name="potrebuje_svoleni">Luna needs permission</string>
+    <string name="ne">No</string>
+    <string name="ano">Yes</string>
+    <string name="potvrzuji">I agree</string>
+    <string name="citace">“%1$s”</string>
+    <string name="stahuji_obrazek">Downloading picture: %1$s</string>
+    <string name="obrazek">Picture: %1$s</string>
+    <string name="zavrit">Close</string>
+    <string name="sdilet">Share</string>
+    <string name="obrazek_ulozen">Saved to Pictures/Luna</string>
+    <string name="obrazek_neulozen">The picture could not be saved</string>
+    <string name="obrazek_neprevzat">No app can take the picture</string>
+
+    <!-- Mikrofon -->
+    <string name="mikrofon_jinde">Another app is using the microphone</string>
+    <string name="nic_nezaslechla">I did not hear anything</string>
+    <string name="mikrofon_titul">Microphone for talking to Luna</string>
+    <string name="mikrofon_popis">The app records only while you hold the button or after you tap it to start a conversation. That ends by itself when you stay silent for a while or leave the app. The recording goes encrypted straight to your computer, where it is turned into text and deleted. It is not sent to anyone else.</string>
+    <string name="pokracovat">Continue</string>
+    <string name="mikrofon_prestal">The microphone stopped recording</string>
+    <string name="prepisuji">Transcribing</string>
+    <string name="nahravka">Recording, %1$d s</string>
+    <string name="neodeslano_spojeni">Not sent, cannot connect to Luna</string>
+    <string name="nahravka_neodesla">The recording was not sent</string>
+    <string name="nahravka_neodesla_popis">Cannot connect to the computer. The recording and the attachments will wait here until you send them again.</string>
+    <string name="zkusit_znovu">Try again</string>
+    <string name="zahodit_nahravku">Discard recording</string>
+    <string name="posloucham">Listening…</string>
+    <string name="po_odpovedi">After I answer, I will listen again</string>
+    <string name="podrzte_nebo_tuknete">Hold and speak, tap to start a conversation</string>
+    <string name="podrzte">Hold and speak</string>
+    <string name="posloucham_konec">Listening… I will recognize the end of the sentence</string>
+    <string name="posloucham_pustte">Listening… release or tap</string>
+
+    <!-- Párování -->
+    <string name="ctecka_neni">The code scanner is not ready, try again in a moment</string>
+    <string name="neni_kod">This is not a code from Luna</string>
+    <string name="paruji">Pairing…</string>
+    <string name="neodpovida">The computer is not responding. Is the phone on the same Wi‑Fi, and does the firewall allow Luna?</string>
+    <string name="odebran">The phone no longer has access, pair it again</string>
+    <string name="nejdriv_sparujte">Pair the phone with the computer first</string>
+    <string name="mluvte_z_telefonu">Talk to her from your phone</string>
+    <string name="krok_sit">Connect the phone to the same Wi‑Fi as the computer.</string>
+    <string name="krok_kod">Say “pair my phone” at the computer, or choose it in Luna\'s window on the Overview tab.</string>
+    <string name="krok_nacist">Scan the code on the screen.</string>
+    <string name="nacist_kod">Scan code</string>
+
+    <!-- Přílohy -->
+    <string name="pridat_prilohu">Add a photo, file, text or link</string>
+    <string name="co_s_tim">What should I do with it?</string>
+    <string name="vyfotit">Take a photo</string>
+    <string name="vybrat_fotky">Choose photos</string>
+    <string name="vybrat_soubor">Choose a file</string>
+    <string name="vlozit_zkopirovane">Paste copied</string>
+    <string name="fotoaparat_nejde">The camera cannot be opened</string>
+    <string name="fotky_nejdou">Photos cannot be chosen</string>
+    <string name="soubor_nejde">A file cannot be chosen</string>
+    <string name="nic_zkopirovaneho">You have nothing copied</string>
+    <string name="text_dlouhy">The text is too long</string>
+    <string name="fotka_neotevrena">The photo could not be opened</string>
+    <string name="soubor_neotevren">The file could not be opened</string>
+    <string name="soubory_velke">Files can have at most 20 MB in total</string>
+    <string name="odebrat_fotku">Remove photo</string>
+    <string name="odebrat_soubor">Remove file</string>
+    <string name="odebrat_odkaz">Remove link</string>
+    <string name="odebrat_text">Remove text</string>
+    <plurals name="priloh">
+        <item quantity="one">%1$d attachment</item>
+        <item quantity="other">%1$d attachments</item>
+    </plurals>
+    <plurals name="nejvic_fotek">
+        <item quantity="one">I can send at most %1$d photo at once</item>
+        <item quantity="other">I can send at most %1$d photos at once</item>
+    </plurals>
+    <plurals name="nejvic_souboru">
+        <item quantity="one">I can send at most %1$d file at once</item>
+        <item quantity="other">I can send at most %1$d files at once</item>
+    </plurals>
+    <plurals name="znaku">
+        <item quantity="one">%1$d character</item>
+        <item quantity="other">%1$d characters</item>
+    </plurals>
+
+    <!-- Nabízené věty. Posílají se Luně, v obou jazycích musí udělat totéž, hlídá to offered_sentences_work_in_english -->
+    <string name="napad_co_umis">What can you do?</string>
+    <string name="napad_co_me_ceka">What\'s my schedule today?</string>
+    <string name="napad_kolik_je_hodin">What time is it?</string>
+    <string name="napad_shrn">Summarize it</string>
+    <string name="napad_preloz">Translate it into Czech</string>
+    <string name="napad_uloz">Save it to the computer</string>
+    <string name="napad_otevri">Open it on the computer</string>
+    <string name="napad_co_je_na_fotce">What is in the photo?</string>
+    <string name="napad_precti">Read what it says</string>
+    <string name="napad_schranka">Copy it to the computer clipboard</string>
+    <string name="napad_poznamky">Save it to my notes</string>
+
+    <!-- Dřívější rozhovory -->
+    <string name="hledat_v_rozhovorech">Search conversations</string>
+    <string name="pokracovat_na_pocitaci">Continue on the computer</string>
+    <string name="prevzit_z_pocitace">Take over the conversation from the computer</string>
+    <string name="starsi_hledanim">Search to find older conversations.</string>
+    <string name="nic_takoveho">There is nothing like that in the conversations.</string>
+    <string name="neukladaji_se">Conversations are not saved. You can turn it on in Luna\'s settings on the computer.</string>
+    <string name="zadny_rozhovor">There is no conversation here yet.</string>
+    <string name="nacitam">Loading</string>
+    <string name="dalsi_moznosti">More options</string>
+    <string name="pokracovat_v_rozhovoru">Continue the conversation</string>
+
+    <!-- Plán -->
+    <string name="plan">Plan</string>
+    <string name="pridat_ukol_treba">Add a task, e.g. “call the accountant by Friday”</string>
+    <string name="pridat_ukol">Add task</string>
+    <string name="kalendar">Calendar</string>
+    <string name="dva_tydny_volno">You are free for the next two weeks.</string>
+    <string name="pridat_udalost">Add event</string>
+    <string name="upravit_co">Edit: %1$s, %2$s</string>
+    <string name="nazev">Title</string>
+    <string name="misto">Place</string>
+    <string name="opakuje_se">It repeats, the change applies to all days.</string>
+    <string name="cely_den">All day</string>
+    <string name="od">From</string>
+    <string name="den">Day</string>
+    <string name="do_dne">To</string>
+    <string name="zacatek">Start</string>
+    <string name="konec">End</string>
+    <string name="opakovani">Repeat</string>
+    <string name="neopakuje_se">Never</string>
+    <string name="kazdy_den">Every day</string>
+    <string name="kazdy_tyden">Every week</string>
+    <string name="kazdy_mesic">Every month</string>
+    <string name="kazdy_rok">Every year</string>
+    <string name="nova_udalost">New event</string>
+    <string name="upravit_udalost">Edit event</string>
+    <string name="napiste_nazev">Enter a title</string>
+    <string name="smazat_tenhle_den">Delete only this day</string>
+    <string name="smazat_vsechny_dny">Delete all days</string>
+    <string name="smazat_udalost_otazka">Delete the event?</string>
+    <string name="ukoly">Tasks</string>
+    <string name="zadny_ukol">No task is waiting.</string>
+    <string name="ukoly_dnes">Today</string>
+    <string name="ukoly_potom">Later</string>
+    <string name="dulezite">important</string>
+    <string name="splnit">Complete: %1$s</string>
+    <string name="navyky">Habits</string>
+    <string name="dnes_splneno">Done today: %1$s</string>
+    <string name="dnes_splnit">Mark today: %1$s</string>
+    <string name="cas_dnes">Time today</string>
+    <string name="prestat_merit">Stop tracking: %1$s</string>
+    <string name="merit">Track: %1$s</string>
+    <string name="projekty">Projects</string>
+    <string name="bez_ukolu">no tasks yet</string>
+    <string name="hotovo_z">done: %1$d of %2$d</string>
+
+    <!-- Otevírání v telefonu -->
+    <string name="bez_hodin">The phone has no clock app that can do this</string>
+    <string name="spatny_cas">I cannot set this time</string>
+    <string name="odkaz_neotevru">I will not open this link</string>
+    <string name="odkaz_nema_co">Nothing on the phone can open the link</string>
+    <string name="aplikaci_nevidim">I do not see %1$s on the phone</string>
+    <string name="nejde_otevrit">%1$s cannot be opened</string>
+    <string name="bez_hudby">I do not see a music app on the phone</string>
 </resources>

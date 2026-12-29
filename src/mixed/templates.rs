@@ -86,6 +86,7 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
         "co je na té fotce vlevo",
     ),
     ("what's|what (is) in the photo {x}", "co je na fotce {x}"),
+    ("read (me) what it says", "přečti, co je tam napsané"),
     (
         "show me what's|what (is) on (my|the) screens|monitors",
         "ukaž mi, co je na monitorech",

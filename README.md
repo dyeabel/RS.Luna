@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>A Czech-speaking voice assistant for Windows that does most of its work on your own computer.</b>
+  <b>A voice assistant for Windows that speaks Czech and English and does most of its work on your own computer.</b>
 </p>
 
 <p align="center">
@@ -24,9 +24,9 @@ you of a meeting or runs a command in the terminal. Speech, commands and most qu
 - **Written in Rust**, with a native window and an encrypted memory.
 
 > [!NOTE]
-> Luna's window and documentation are in Czech. Her replies follow your sentence: an English
-> command gets English questions and answers, a Czech one gets Czech. Permission works in both,
-> for example “souhlasím” or “I agree”.
+> The Windows and Android apps are available in Czech and English. The documentation is in Czech.
+> Her replies follow your sentence: an English command gets English questions
+> and answers, a Czech one gets Czech. Permission works in both, for example “souhlasím” or “I agree”.
 > [More about mixing languages](docs/pouzivani.md#čeština-s-angličtinou)
 
 ## What Luna can do

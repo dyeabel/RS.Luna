@@ -11,6 +11,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -30,7 +31,7 @@ import org.json.JSONObject
 /** Úkoly, návyky, projekty a měření času z počítače. */
 class PlanActivity : Obrazovka() {
     private var plan: JSONObject? = null
-    private var hlaska = "Načítám"
+    private var hlaska = ""
     private var chyba = false
 
     /** Odpovědi mohou přijít v jiném pořadí, než se ptalo. Platí ta poslední. */
@@ -43,6 +44,7 @@ class PlanActivity : Obrazovka() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        hlaska = veta(R.string.nacitam)
         ukaz()
         vstup?.setText(savedInstanceState?.getString(ROZEPSANE).orEmpty())
     }
@@ -92,9 +94,9 @@ class PlanActivity : Obrazovka() {
         obsah.addView(
             LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(ikona(R.drawable.zpet, "Zpět", barvy.text) { finish() })
+                addView(ikona(R.drawable.zpet, veta(R.string.zpet), barvy.text) { finish() })
                 addView(
-                    nadpis("Plán", 24f),
+                    nadpis(veta(R.string.plan), 24f),
                     LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(8) },
                 )
             },
@@ -132,7 +134,7 @@ class PlanActivity : Obrazovka() {
         background = pozadi(barvy.karta, 26, barvy.linka)
         setPadding(dp(16), 0, dp(4), 0)
         val pole = EditText(context).apply {
-            hint = "Přidat úkol, třeba „zavolat účetní do pátku“"
+            hint = veta(R.string.pridat_ukol_treba)
             setText(rozepsano)
             textSize = 16f
             setTextColor(barvy.text)
@@ -152,7 +154,7 @@ class PlanActivity : Obrazovka() {
         vstup = pole
         pole.setOnEditorActionListener { _, akce, _ -> (akce == EditorInfo.IME_ACTION_DONE).also { if (it) pridej() } }
         addView(pole, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-        addView(ikona(R.drawable.plus, "Přidat úkol", barvy.zare) { pridej() })
+        addView(ikona(R.drawable.plus, veta(R.string.pridat_ukol), barvy.zare) { pridej() })
     }
 
     private fun kalendar(kam: LinearLayout, plan: JSONObject) {
@@ -160,14 +162,14 @@ class PlanActivity : Obrazovka() {
         // Starší Luna kalendář měnit neumí, den ještě neposílá.
         val umi = plan.has("dnes")
         if (vse.isEmpty() && !umi) return
-        skupina(kam, "Kalendář") {
-            if (vse.isEmpty()) addView(popisek("Dva týdny máte volno.", 15f, barvy.tlumeny), sirka(12))
+        skupina(kam, veta(R.string.kalendar)) {
+            if (vse.isEmpty()) addView(popisek(veta(R.string.dva_tydny_volno), 15f, barvy.tlumeny), sirka(12))
             vse.groupBy { it.optString("den") }.forEach { (den, udalosti) ->
                 addView(popisek(den, 13f, barvy.tlumeny), sirka(12))
                 udalosti.forEach { addView(udalost(it), sirka(2)) }
             }
             if (umi) {
-                addView(tlacitko("Přidat událost", barvy.pozadi) { uprav(Udalost.nova(LocalDateTime.now())) }, sirka(12))
+                addView(tlacitko(veta(R.string.pridat_udalost), barvy.pozadi) { uprav(Udalost.nova(LocalDateTime.now())) }, sirka(12))
             }
         }
     }
@@ -181,7 +183,7 @@ class PlanActivity : Obrazovka() {
         Udalost.nacti(z)?.let { ktera ->
             minimumHeight = dp(48)
             background = tukaci(Color.TRANSPARENT, 12)
-            contentDescription = "Upravit: $nazev, ${z.optString("cas")}"
+            contentDescription = veta(R.string.upravit_co, nazev, z.optString("cas"))
             setOnClickListener { uprav(ktera) }
         }
     }
@@ -189,8 +191,8 @@ class PlanActivity : Obrazovka() {
     /** Okno s událostí. Zavře se, až když ji počítač přijme. */
     private fun uprav(puvodni: Udalost) {
         var ted = puvodni
-        val nazev = pole("Název", puvodni.nazev)
-        val misto = pole("Místo", puvodni.misto)
+        val nazev = pole(veta(R.string.nazev), puvodni.nazev)
+        val misto = pole(veta(R.string.misto), puvodni.misto)
         val problem = popisek("", 14f, barvy.chyba).apply {
             visibility = View.GONE
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -200,37 +202,37 @@ class PlanActivity : Obrazovka() {
             casy.removeAllViews()
             fun volba(popis: String, hodnota: String, akce: () -> Unit) =
                 casy.addView(tlacitko("$popis: $hodnota", barvy.pozadi, akce), sirka(8))
-            fun den(popis: String, jaky: LocalDate, zmen: (LocalDate) -> Unit) = volba(popis, jaky.slovy()) {
-                DatePickerDialog(this, druhOkna, { _, r, m, d ->
+            fun den(popis: String, jaky: LocalDate, zmen: (LocalDate) -> Unit) = volba(popis, jaky.slovy(jazyk)) {
+                DatePickerDialog(vOkne(), { _, r, m, d ->
                     zmen(LocalDate.of(r, m + 1, d))
                     prekresli()
                 }, jaky.year, jaky.monthValue - 1, jaky.dayOfMonth).show()
             }
             fun hodina(popis: String, jaka: LocalTime, zmen: (LocalTime) -> Unit) = volba(popis, jaka.slovy()) {
-                TimePickerDialog(this, druhOkna, { _, h, m ->
+                TimePickerDialog(vOkne(), { _, h, m ->
                     zmen(LocalTime.of(h, m))
                     prekresli()
                 }, jaka.hour, jaka.minute, true).show()
             }
             // Den a celodennost řady určuje její opakování.
             if (ted.opakujeSe) {
-                casy.addView(popisek("Opakuje se, změna platí pro všechny dny.", 14f, barvy.tlumeny), sirka(12))
+                casy.addView(popisek(veta(R.string.opakuje_se), 14f, barvy.tlumeny), sirka(12))
             } else {
-                casy.addView(prepinac("Celý den", ted.celyDen) {
+                casy.addView(prepinac(veta(R.string.cely_den), ted.celyDen) {
                     ted = ted.sCelymDnem(it)
                     prekresli()
                 }, sirka(8))
-                den(if (ted.celyDen) "Od" else "Den", ted.od.toLocalDate()) { ted = ted.sDnem(it) }
-                if (ted.celyDen) den("Do", ted.posledniDen) { ted = ted.sPoslednimDnem(it) }
+                den(if (ted.celyDen) veta(R.string.od) else veta(R.string.den), ted.od.toLocalDate()) { ted = ted.sDnem(it) }
+                if (ted.celyDen) den(veta(R.string.do_dne), ted.posledniDen) { ted = ted.sPoslednimDnem(it) }
             }
             if (!ted.celyDen) {
-                hodina("Začátek", ted.od.toLocalTime()) { ted = ted.sZacatkem(it) }
-                hodina("Konec", ted.konec.toLocalTime()) { ted = ted.sKoncem(it) }
+                hodina(veta(R.string.zacatek), ted.od.toLocalTime()) { ted = ted.sZacatkem(it) }
+                hodina(veta(R.string.konec), ted.konec.toLocalTime()) { ted = ted.sKoncem(it) }
             }
             if (ted.uid == null) {
-                volba("Opakování", ted.opakovani.jmeno) {
+                volba(veta(R.string.opakovani), veta(ted.opakovani.jmeno)) {
                     nabidka(Opakovani.entries.map { jak ->
-                        jak.jmeno to {
+                        veta(jak.jmeno) to {
                             ted = ted.copy(opakovani = jak)
                             prekresli()
                         }
@@ -247,10 +249,10 @@ class PlanActivity : Obrazovka() {
             addView(problem, sirka(10))
         }
         val okno = okno(
-            if (ted.uid == null) "Nová událost" else "Upravit událost",
+            if (ted.uid == null) veta(R.string.nova_udalost) else veta(R.string.upravit_udalost),
             ScrollView(this).apply { addView(obsah) },
-            "Uložit",
-            if (ted.uid == null) null else "Smazat",
+            veta(R.string.ulozit),
+            if (ted.uid == null) null else veta(R.string.smazat),
         )
         fun posli(zmena: JSONObject) = zeptejSe(zmena, { duvod ->
             problem.text = duvod
@@ -258,21 +260,24 @@ class PlanActivity : Obrazovka() {
         }) { okno.dismiss() }
         okno.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             ted = ted.copy(nazev = nazev.text.toString(), misto = misto.text.toString())
-            if (ted.nazev.isBlank()) nazev.error = "Napište název" else posli(ted.zmena())
+            if (ted.nazev.isBlank()) nazev.error = veta(R.string.napiste_nazev) else posli(ted.zmena())
         }
         okno.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
             if (puvodni.opakujeSe) {
                 nabidka(
                     listOf(
-                        "Smazat jen tenhle den" to { posli(puvodni.zruseni(false)) },
-                        "Smazat všechny dny" to { posli(puvodni.zruseni(true)) },
+                        veta(R.string.smazat_tenhle_den) to { posli(puvodni.zruseni(false)) },
+                        veta(R.string.smazat_vsechny_dny) to { posli(puvodni.zruseni(true)) },
                     ),
                 )
             } else {
-                dotaz("Smazat událost?", puvodni.nazev, "Smazat", "Nechat") { posli(puvodni.zruseni(true)) }
+                dotaz(veta(R.string.smazat_udalost_otazka), puvodni.nazev, veta(R.string.smazat), veta(R.string.nechat)) { posli(puvodni.zruseni(true)) }
             }
         }
     }
+
+    /** Výběr dne a hodiny píše Android sám, bez tohohle by to bylo v jazyce telefonu. */
+    private fun vOkne() = ContextThemeWrapper(this, druhOkna).apply { applyOverrideConfiguration(podobaJazyka()) }
 
     private fun pole(popis: String, obsah: String) = EditText(this).apply {
         hint = popis
@@ -290,21 +295,21 @@ class PlanActivity : Obrazovka() {
     private fun ukoly(kam: LinearLayout, vse: List<JSONObject>) {
         val (ted, potom) = vse.partition { it.optBoolean("dnes") }
         if (vse.isEmpty()) {
-            skupina(kam, "Úkoly") { addView(popisek("Žádný úkol nečeká.", 15f, barvy.tlumeny), sirka(12)) }
+            skupina(kam, veta(R.string.ukoly)) { addView(popisek(veta(R.string.zadny_ukol), 15f, barvy.tlumeny), sirka(12)) }
         }
-        for ((jmeno, cast) in listOf("Dnes" to ted, "Potom" to potom)) {
+        for ((jmeno, cast) in listOf(veta(R.string.ukoly_dnes) to ted, veta(R.string.ukoly_potom) to potom)) {
             if (cast.isEmpty()) continue
             skupina(kam, jmeno) {
                 cast.forEach { ukol ->
                     val text = ukol.optString("text")
                     val podrobnosti = listOf(
-                        if (ukol.optString("priorita") == "vysoka") "důležité" else "",
+                        if (ukol.optString("priorita") == "vysoka") veta(R.string.dulezite) else "",
                         ukol.optString("termin"),
                         ukol.slovo("projekt"),
                         ukol.optString("kategorie"),
                     ).filter { it.isNotEmpty() }.joinToString(" · ")
                     val barva = if (ukol.optBoolean("pozde")) barvy.chyba else barvy.tlumeny
-                    radek(text, podrobnosti, barva, false, "Splnit: $text") {
+                    radek(text, podrobnosti, barva, false, veta(R.string.splnit, text)) {
                         val ktery = JSONObject().put("id", ukol.getLong("id")).put("den", ukol.opt("den"))
                         zeptejSe(JSONObject().put("hotovo", ktery))
                     }
@@ -315,12 +320,12 @@ class PlanActivity : Obrazovka() {
 
     private fun navyky(kam: LinearLayout, vse: List<JSONObject>) {
         if (vse.isEmpty()) return
-        skupina(kam, "Návyky") {
+        skupina(kam, veta(R.string.navyky)) {
             vse.forEach { navyk ->
                 val jmeno = navyk.optString("nazev")
                 val dnes = navyk.optBoolean("dnes")
                 val popis = "${navyk.optString("jak")} · ${navyk.optString("serie")}"
-                radek(jmeno, popis, barvy.tlumeny, dnes, if (dnes) "Dnes splněno: $jmeno" else "Dnes splnit: $jmeno") {
+                radek(jmeno, popis, barvy.tlumeny, dnes, veta(if (dnes) R.string.dnes_splneno else R.string.dnes_splnit, jmeno)) {
                     zeptejSe(JSONObject().put("navyk", navyk.getLong("id")))
                 }
             }
@@ -331,7 +336,7 @@ class PlanActivity : Obrazovka() {
         val meri = plan.slovo("meri")
         val dnes = plan.polozky("cas")
         if (meri.isEmpty() && dnes.isEmpty()) return
-        skupina(kam, "Čas dnes") {
+        skupina(kam, veta(R.string.cas_dnes)) {
             dnes.forEach {
                 addView(
                     LinearLayout(context).apply {
@@ -343,8 +348,8 @@ class PlanActivity : Obrazovka() {
             }
             val posledni = dnes.firstOrNull()?.optString("co")
             when {
-                meri.isNotEmpty() -> tlacitko("Přestat měřit: $meri", barvy.zare) { zeptejSe(JSONObject().put("mer", "")) }
-                posledni != null -> tlacitko("Měřit: $posledni", barvy.pozadi) { zeptejSe(JSONObject().put("mer", posledni)) }
+                meri.isNotEmpty() -> tlacitko(veta(R.string.prestat_merit, meri), barvy.zare) { zeptejSe(JSONObject().put("mer", "")) }
+                posledni != null -> tlacitko(veta(R.string.merit, posledni), barvy.pozadi) { zeptejSe(JSONObject().put("mer", posledni)) }
                 else -> null
             }?.let { addView(it, sirka(12)) }
         }
@@ -352,12 +357,12 @@ class PlanActivity : Obrazovka() {
 
     private fun projekty(kam: LinearLayout, vse: List<JSONObject>) {
         if (vse.isEmpty()) return
-        skupina(kam, "Projekty") {
+        skupina(kam, veta(R.string.projekty)) {
             vse.forEach { projekt ->
                 addView(popisek(projekt.optString("nazev"), 16f, barvy.text), sirka(12))
                 val hotovo = projekt.optInt("hotovo")
                 val vsech = hotovo + projekt.optInt("zbyva")
-                val stav = if (vsech == 0) "zatím bez úkolů" else "hotovo $hotovo z $vsech"
+                val stav = if (vsech == 0) veta(R.string.bez_ukolu) else veta(R.string.hotovo_z, hotovo, vsech)
                 val popis = listOf(stav, projekt.slovo("termin")).filter { it.isNotEmpty() }.joinToString(" · ")
                 addView(popisek(popis, 13f, barvy.tlumeny), sirka(2))
                 if (vsech > 0) {

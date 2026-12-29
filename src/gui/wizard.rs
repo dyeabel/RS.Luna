@@ -2865,12 +2865,18 @@ mod tests {
         }
         let dir = PathBuf::from(std::env::var("LUNA_OKNO").unwrap());
         let home = folder("obrazky");
-        let mut app = wizard(&home, true);
+        // S `LUNA_JAZYK=en` anglicky, pro README.
+        let english = std::env::var("LUNA_JAZYK").is_ok_and(|l| l == "en");
+        let language = if english { Lang::En } else { Lang::Cs };
+        let said = |czech: &'static str, en| if english { en } else { czech };
+        let mut app = wizard_in(language, &home, true);
         app.machine.disks.retain(|d| d.letter != 'C');
         app.speech = Speech::Ready;
         app.speech_at = Some(Instant::now());
-        app.claude = Some(Err("chybí přihlášení".into()));
-        app.heard = Some(Ok("Luno, kolik je hodin?".into()));
+        app.claude = Some(Err(said("chybí přihlášení", "sign-in is missing").into()));
+        app.heard = Some(Ok(
+            said("Luno, kolik je hodin?", "Luna, what time is it?").into()
+        ));
         let mut options = options();
         options.viewport = options
             .viewport

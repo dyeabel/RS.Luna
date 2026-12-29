@@ -285,6 +285,7 @@ připojí k domácí síti. „Až přijdu zítra domů“ (*when I get home tom
 
 Otevřete ho z nabídky vlevo nahoře. Změny platí hned a zůstávají jen v telefonu.
 
+- **Jazyk aplikace:** podle telefonu, čeština nebo angličtina.
 - **Vzhled:** tmavý, světlý nebo podle telefonu, čtyři barvy a velikost písma v rozhovoru.
 - **Hlas:** plynulý rozhovor, čtení odpovědí nahlas a rychlost řeči. Víc odpovědí se přečte
   po sobě. Umlčíte je tím, že začnete mluvit nebo něco pošlete, případně reproduktorem nahoře.

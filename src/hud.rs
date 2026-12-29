@@ -1418,16 +1418,50 @@ mod tests {
         sheet
             .save_png(std::path::Path::new(&folder).join("cisla.png"))
             .unwrap();
-        let left = with(|s| s.hud_umisteni = crate::settings::Corner::VlevoDole);
+        // S `LUNA_JAZYK=en` anglicky, pro README.
+        let english = std::env::var("LUNA_JAZYK").is_ok_and(|l| l == "en");
+        let said = |czech: &'static str, en| if english { en } else { czech };
+        let left = with(|s| {
+            s.hud_umisteni = crate::settings::Corner::VlevoDole;
+            if english {
+                s.jazyk = crate::reply::Lang::En;
+            }
+        });
         for (name, state, text) in [
             ("ceka", State::Idle, ""),
             ("rozhovor", State::Open, ""),
             ("posloucha", State::Listening, ""),
-            ("premysli", State::Working, "„spusť v terminálu git status“"),
-            ("potvrdit", State::Confirm, "Mám spustit příkaz git status?"),
-            ("mluvi", State::Speaking, "Hotovo, výsledek je v terminálu."),
-            ("hotovo", State::Done, "Otevírám Spotify."),
-            ("chyba", State::Error, "nemám spojení s Claudem"),
+            (
+                "premysli",
+                State::Working,
+                said(
+                    "„spusť v terminálu git status“",
+                    "“run git status in the terminal”",
+                ),
+            ),
+            (
+                "potvrdit",
+                State::Confirm,
+                said("Mám spustit příkaz git status?", "Should I run git status?"),
+            ),
+            (
+                "mluvi",
+                State::Speaking,
+                said(
+                    "Hotovo, výsledek je v terminálu.",
+                    "Done, the result is in the terminal.",
+                ),
+            ),
+            (
+                "hotovo",
+                State::Done,
+                said("Otevírám Spotify.", "Opening Spotify."),
+            ),
+            (
+                "chyba",
+                State::Error,
+                said("nemám spojení s Claudem", "no connection to Claude"),
+            ),
         ] {
             render(
                 state,

@@ -45,6 +45,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.text.DateFormat
+import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
@@ -200,11 +202,11 @@ class MainActivity : SRozhovorem(), Okno {
                 when (zprava.optString("stav")) {
                     "pracuji" -> {
                         val kdo = zprava.optString("kdo")
-                        ukazStav(text.ifEmpty { "Pracuji" } + if (kdo.isEmpty()) "" else " · $kdo", Ton.PRACUJE)
+                        ukazStav(text.ifEmpty { veta(R.string.pracuji) } + if (kdo.isEmpty()) "" else " · $kdo", Ton.PRACUJE)
                     }
-                    "ceka" -> ukazStav("Čeká na vaši odpověď", Ton.CEKA)
+                    "ceka" -> ukazStav(veta(R.string.ceka_na_odpoved), Ton.CEKA)
                     "chyba" -> ukazStav(text, Ton.CHYBA)
-                    else -> ukazStav("Připojeno", Ton.KLID)
+                    else -> ukazStav(veta(R.string.pripojeno), Ton.KLID)
                 }
             }
             "plan" -> {
@@ -301,11 +303,10 @@ class MainActivity : SRozhovorem(), Okno {
         if (upozorneni.nejblizsi == null || nahravka != null || otazka != null) return
         volby.zeptanoUpozorneni = true
         dotaz(
-            "Připomínky i se zavřenou aplikací",
-            "Telefon vám je může ohlásit, i když Lunu zrovna nemáte otevřenou nebo nejste doma. " +
-                "Potřebuje povolit oznámení, a aby se ozval přesně, i „Budíky a připomínky“.",
-            "Povolit",
-            "Teď ne",
+            veta(R.string.upozorneni_titul),
+            veta(R.string.upozorneni_popis),
+            veta(R.string.povolit),
+            veta(R.string.ted_ne),
         ) { povolUpozorneni() }
     }
 
@@ -330,8 +331,8 @@ class MainActivity : SRozhovorem(), Okno {
                     when {
                         chyba is Odmitnuto && chyba.stav == 401 -> odebran()
                         chyba is Odmitnuto -> ukazStav(proc(chyba), Ton.CHYBA)
-                        chyba is Nedostupna -> ukazStav("Neodesláno, Luna není v síti", Ton.CHYBA)
-                        else -> ukazStav("Spojení se přerušilo, nevím, jestli to Luna dostala", Ton.CHYBA)
+                        chyba is Nedostupna -> ukazStav(veta(R.string.neodeslano_sit), Ton.CHYBA)
+                        else -> ukazStav(veta(R.string.prerusilo_nevim), Ton.CHYBA)
                     }
                     if (hovor != null && vysledek.isFailure) ukonciHovor()
                 }
@@ -367,8 +368,8 @@ class MainActivity : SRozhovorem(), Okno {
             if (odpoved != null) return@naPozadi potom(odpoved)
             if (hovor != null) ukonciHovor()
             ukazFrontu()
-            if (!jista) return@naPozadi ukazStav("Spojení se přerušilo, rozhodněte o zprávě", Ton.CHYBA)
-            ukazStav("Luna není v síti, zpráva počká", Ton.MIMO)
+            if (!jista) return@naPozadi ukazStav(veta(R.string.prerusilo_rozhodnete), Ton.CHYBA)
+            ukazStav(veta(R.string.zprava_pocka), Ton.MIMO)
             upozorneni.odesliPozdeji()
         }
     }
@@ -381,7 +382,7 @@ class MainActivity : SRozhovorem(), Okno {
             when (chyba) {
                 null -> Unit
                 is Odmitnuto -> ukazStav(proc(chyba), Ton.CHYBA)
-                else -> ukazStav("Neodesláno, Luna není v síti", Ton.CHYBA)
+                else -> ukazStav(veta(R.string.neodeslano_sit), Ton.CHYBA)
             }
         }
     }
@@ -428,7 +429,7 @@ class MainActivity : SRozhovorem(), Okno {
         } catch (_: IllegalStateException) {
             hovor = null
             popisMikrofon()
-            return ukazStav("Mikrofon používá jiná aplikace", Ton.CHYBA)
+            return ukazStav(veta(R.string.mikrofon_jinde), Ton.CHYBA)
         }
         zavibruj(mikrofon, HapticFeedbackConstants.VIRTUAL_KEY)
         poznaKonec = sama
@@ -444,7 +445,7 @@ class MainActivity : SRozhovorem(), Okno {
                 Odmlka.Stav.DOMLUVENO -> domluveno(true)
                 Odmlka.Stav.NIC -> {
                     ukonciHovor()
-                    ukazStav("Nic jsem nezaslechla", Ton.KLID)
+                    ukazStav(veta(R.string.nic_nezaslechla), Ton.KLID)
                 }
             }
         }, 100)
@@ -453,13 +454,10 @@ class MainActivity : SRozhovorem(), Okno {
     /** Google Play chce vysvětlení dřív, než se systém zeptá na povolení. */
     private fun vysvetliMikrofon() {
         dotaz(
-            "Mikrofon pro mluvení s Lunou",
-            "Aplikace nahrává, jen když držíte tlačítko nebo jste ťuknutím začali rozhovor. " +
-                "Ten skončí sám, když chvíli nic neřeknete nebo aplikaci opustíte. " +
-                "Nahrávka jde šifrovaně rovnou do vašeho počítače, kde se přepíše na text a smaže. " +
-                "Nikomu dalšímu se neposílá.",
-            "Pokračovat",
-            "Teď ne",
+            veta(R.string.mikrofon_titul),
+            veta(R.string.mikrofon_popis),
+            veta(R.string.pokracovat),
+            veta(R.string.ted_ne),
         ) { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }
     }
 
@@ -492,7 +490,7 @@ class MainActivity : SRozhovorem(), Okno {
 
     private fun prepsano(odpoved: JSONObject) {
         val prazdne = odpoved.isNull("text")
-        if (prazdne) ukazStav("Nic jsem nezaslechla", Ton.KLID)
+        if (prazdne) ukazStav(veta(R.string.nic_nezaslechla), Ton.KLID)
         if (hovor?.prepsano(prazdne, odpoved.optBoolean("konec")) == false) ukonciHovor()
     }
 
@@ -506,13 +504,13 @@ class MainActivity : SRozhovorem(), Okno {
             // V rozhovoru by se jinak nahrávalo pořád znovu.
             if (hovor == null) return
             ukonciHovor()
-            return ukazStav("Mikrofon přestal nahrávat", Ton.CHYBA)
+            return ukazStav(veta(R.string.mikrofon_prestal), Ton.CHYBA)
         }
-        ukazStav("Přepisuji", Ton.PRACUJE)
+        ukazStav(veta(R.string.prepisuji), Ton.PRACUJE)
         hovor?.odeslano()
         if (prilohy.isNotEmpty()) return prepis(wav)
         // 16 kHz po dvou bajtech.
-        val popis = "Nahrávka, ${wav.size / 32_000} s"
+        val popis = veta(R.string.nahravka, wav.size / 32_000)
         posliNeboPockej("/nahravka", wav, "audio/wav", popis, jedina = true, potom = ::prepsano)
     }
 
@@ -527,15 +525,15 @@ class MainActivity : SRozhovorem(), Okno {
     }) { odpoved ->
         if (odpoved == null) {
             ukonciHovor()
-            ukazStav("Neodesláno, spojení s Lunou nejde", Ton.CHYBA)
+            ukazStav(veta(R.string.neodeslano_spojeni), Ton.CHYBA)
             // shortcut: nahrávka čeká jen v paměti, ukládat ji i s přílohami, až se bude ztrácet se zavřením aplikace.
             return@naPozadi dotaz(
-                "Nahrávka neodešla",
-                "Spojení s počítačem nejde. Nahrávka i přílohy tu počkají, dokud je znovu nepošlete.",
-                "Zkusit znovu",
-                "Zahodit nahrávku",
+                veta(R.string.nahravka_neodesla),
+                veta(R.string.nahravka_neodesla_popis),
+                veta(R.string.zkusit_znovu),
+                veta(R.string.zahodit_nahravku),
             ) {
-                ukazStav("Přepisuji", Ton.PRACUJE)
+                ukazStav(veta(R.string.prepisuji), Ton.PRACUJE)
                 prepis(wav)
             }
         }
@@ -550,7 +548,7 @@ class MainActivity : SRozhovorem(), Okno {
             .setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
         val nejde = { chyba: Throwable ->
             Log.w("Luna", "čtečka kódů", chyba)
-            ukazStav("Čtečka kódů není připravená, zkuste to za chvíli", Ton.CHYBA)
+            ukazStav(veta(R.string.ctecka_neni), Ton.CHYBA)
         }
         runCatching {
             GmsBarcodeScanning.getClient(this, moznosti).startScan()
@@ -561,8 +559,8 @@ class MainActivity : SRozhovorem(), Okno {
 
     private fun sparuj(kod: String) {
         val pozvanka = Pozvanka.precti(kod)
-            ?: return ukazStav("Tohle není kód od Luny", Ton.CHYBA)
-        ukazStav("Páruji…", Ton.PRACUJE)
+            ?: return ukazStav(veta(R.string.neni_kod), Ton.CHYBA)
+        ukazStav(veta(R.string.paruji), Ton.PRACUJE)
         prace.execute {
             val vysledek = runCatching { Spojeni.sparuj(pozvanka, ::rec) }
             hlavni.post {
@@ -575,7 +573,7 @@ class MainActivity : SRozhovorem(), Okno {
                     prejdiNa(spojeniS(it))
                 }.onFailure {
                     val duvod = if (it is Odmitnuto) proc(it) else {
-                        "Počítač neodpovídá. Je telefon na stejné Wi‑Fi a povolil Lunu firewall?"
+                        veta(R.string.neodpovida)
                     }
                     ukazStav(duvod, Ton.CHYBA)
                 }
@@ -586,7 +584,7 @@ class MainActivity : SRozhovorem(), Okno {
     private fun odebran() {
         upozorneni.odpoj()
         prejdiNa(null)
-        ukazStav("Telefon už nemá přístup, spárujte ho znovu", Ton.CHYBA)
+        ukazStav(veta(R.string.odebran), Ton.CHYBA)
     }
 
     private fun prejdiNa(nove: Spojeni?) {
@@ -625,7 +623,7 @@ class MainActivity : SRozhovorem(), Okno {
         obsah.addView(kruh, LayoutParams(dp(150), dp(150)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         obsah.addView(nadpis("Luna", 34f).apply { gravity = Gravity.CENTER }, sirka(4))
         obsah.addView(
-            popisek("Mluvte s ní z telefonu", 16f, barvy.tlumeny).apply { gravity = Gravity.CENTER },
+            popisek(veta(R.string.mluvte_z_telefonu), 16f, barvy.tlumeny).apply { gravity = Gravity.CENTER },
             sirka(2),
         )
         val postup = sloupec().apply {
@@ -633,9 +631,9 @@ class MainActivity : SRozhovorem(), Okno {
             setPadding(dp(16), dp(6), dp(16), dp(16))
         }
         listOf(
-            "Buďte s telefonem na stejné Wi‑Fi jako počítač.",
-            "Řekněte u počítače „spáruj telefon“, nebo to zvolte v okně Luny na záložce Přehled.",
-            "Načtěte kód z obrazovky.",
+            veta(R.string.krok_sit),
+            veta(R.string.krok_kod),
+            veta(R.string.krok_nacist),
         ).forEachIndexed { i, krok ->
             postup.addView(
                 LinearLayout(this).apply {
@@ -656,7 +654,7 @@ class MainActivity : SRozhovorem(), Okno {
             )
         }
         obsah.addView(postup, sirka(24))
-        obsah.addView(tlacitko("Načíst kód", barvy.zare) { nactiKod() }, sirka(20))
+        obsah.addView(tlacitko(veta(R.string.nacist_kod), barvy.zare) { nactiKod() }, sirka(20))
         obsah.addView(stav.apply { gravity = Gravity.CENTER }, sirka(14))
         odsad(
             ScrollView(this).apply {
@@ -689,7 +687,7 @@ class MainActivity : SRozhovorem(), Okno {
         prilozeno = sloupec()
         obsah.addView(prilozeno, sirka(0))
         ukazPrilohy()
-        konecHovoru = popisek("Ukončit rozhovor", 15f, barvy.zare).apply {
+        konecHovoru = popisek(veta(R.string.ukoncit_rozhovor), 15f, barvy.zare).apply {
             gravity = Gravity.CENTER
             minHeight = dp(48)
             isClickable = true
@@ -706,7 +704,7 @@ class MainActivity : SRozhovorem(), Okno {
 
     private fun hlavicka() = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
-        addView(ikona(R.drawable.nabidka, "Nabídka a rozhovory", barvy.text) {
+        addView(ikona(R.drawable.nabidka, veta(R.string.nabidka_a_rozhovory), barvy.text) {
             startActivity(Intent(context, HistorieActivity::class.java).putExtra(NASTAVENI_NAPOSLEDY, naposledy))
         })
         kruh = Reaktor(context, barvy)
@@ -719,7 +717,7 @@ class MainActivity : SRozhovorem(), Okno {
             LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(10) },
         )
         addView(hlasitost())
-        addView(ikona(R.drawable.nova, "Nová konverzace", barvy.tlumeny) {
+        addView(ikona(R.drawable.nova, veta(R.string.nova_konverzace), barvy.tlumeny) {
             naPozadi({ it.historie(JSONObject().put("nova", JSONObject())) }) {}
         })
     }
@@ -729,7 +727,7 @@ class MainActivity : SRozhovorem(), Okno {
         fun popis() {
             tlacitko.setImageResource(if (volby.nahlas) R.drawable.hlas else R.drawable.ticho)
             tlacitko.imageTintList = ColorStateList.valueOf(if (volby.nahlas) barvy.zare else barvy.tlumeny)
-            tlacitko.contentDescription = if (volby.nahlas) "Vypnout hlas" else "Zapnout hlas"
+            tlacitko.contentDescription = if (volby.nahlas) veta(R.string.vypnout_hlas) else veta(R.string.zapnout_hlas)
         }
         popis()
         tlacitko.setOnClickListener {
@@ -770,8 +768,8 @@ class MainActivity : SRozhovorem(), Okno {
             setOnEditorActionListener { _, akce, _ -> (akce == EditorInfo.IME_ACTION_SEND).also { if (it) odesliText() } }
         }
         vstup = pole
-        val plus = ikona(R.drawable.plus, "Přidat fotku, soubor, text nebo odkaz", barvy.tlumeny) { pridat() }
-        poslat = ikona(R.drawable.poslat, "Poslat", barvy.naZare) { odesliText() }.apply {
+        val plus = ikona(R.drawable.plus, veta(R.string.pridat_prilohu), barvy.tlumeny) { pridat() }
+        poslat = ikona(R.drawable.poslat, veta(R.string.poslat), barvy.naZare) { odesliText() }.apply {
             // Kolečko je menší než místo, na které se dá ťuknout.
             background = InsetDrawable(tukaci(barvy.zare, 24), dp(3))
         }
@@ -804,9 +802,9 @@ class MainActivity : SRozhovorem(), Okno {
     private fun ukazNapovedu() {
         val pole = vstup ?: return
         pole.hint = when {
-            nahravka != null -> "Poslouchám…"
-            prilohy.isNotEmpty() -> "Co s tím?"
-            else -> "Napište Luně"
+            nahravka != null -> veta(R.string.posloucham)
+            prilohy.isNotEmpty() -> veta(R.string.co_s_tim)
+            else -> veta(R.string.napiste)
         }
         pole.setHintTextColor(if (nahravka != null) barvy.pozor else barvy.tlumeny)
     }
@@ -856,11 +854,11 @@ class MainActivity : SRozhovorem(), Okno {
         if (!::konecHovoru.isInitialized) return
         val posloucha = nahravka != null
         val popis = when {
-            !posloucha && hovor != null -> "Až odpovím, budu zase poslouchat"
-            !posloucha && volby.hovor -> "Podržte a mluvte, ťuknutím začnete rozhovor"
-            !posloucha -> "Podržte a mluvte"
-            poznaKonec -> "Poslouchám… konec věty poznám"
-            else -> "Poslouchám… pusťte nebo ťukněte"
+            !posloucha && hovor != null -> veta(R.string.po_odpovedi)
+            !posloucha && volby.hovor -> veta(R.string.podrzte_nebo_tuknete)
+            !posloucha -> veta(R.string.podrzte)
+            poznaKonec -> veta(R.string.posloucham_konec)
+            else -> veta(R.string.posloucham_pustte)
         }
         // Tlačítko mluví za sebe, popis je jen pro čtečku obrazovky.
         mikrofon.contentDescription = popis
@@ -895,8 +893,8 @@ class MainActivity : SRozhovorem(), Okno {
 
     private fun odesliPrilohy(text: String) {
         val poslane = prilohy.toList()
-        ukazStav("Odesílám", Ton.PRACUJE)
-        val popis = listOf(text, "příloh: ${poslane.size}").filter { it.isNotEmpty() }.joinToString(", ")
+        ukazStav(veta(R.string.odesilam), Ton.PRACUJE)
+        val popis = listOf(text, pocet(R.plurals.priloh, poslane.size)).filter { it.isNotEmpty() }.joinToString(", ")
         posliNeboPockej("/prilohy", zprava(text, poslane), "application/json", popis, prevzato = {
             smazVstup(text)
             prilohy.removeAll(poslane)
@@ -933,7 +931,7 @@ class MainActivity : SRozhovorem(), Okno {
                         },
                         LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f),
                     )
-                    addView(ikona(R.drawable.zavrit, "Zastavit: ${prace.text}", barvy.tlumeny) {
+                    addView(ikona(R.drawable.zavrit, veta(R.string.zastavit_co, prace.text), barvy.tlumeny) {
                         posli("/zastav", JSONObject().put("id", prace.id))
                     })
                 }
@@ -943,7 +941,7 @@ class MainActivity : SRozhovorem(), Okno {
         bezi.forEachIndexed { i, prace ->
             val popisky = (bezici.getChildAt(i) as LinearLayout).getChildAt(0) as LinearLayout
             (popisky.getChildAt(0) as TextView).text = prace.text
-            (popisky.getChildAt(1) as TextView).text = prace.postup.ifEmpty { "Pracuji na tom" }
+            (popisky.getChildAt(1) as TextView).text = prace.postup.ifEmpty { veta(R.string.pracuji_na_tom) }
         }
         bezici.visibility = viditelne(bezi.isNotEmpty())
     }
@@ -954,16 +952,15 @@ class MainActivity : SRozhovorem(), Okno {
         cekajici.removeAllViews()
         val ted = System.currentTimeMillis()
         fronta.vse().forEach { zprava ->
-            val cas = if (DateUtils.isToday(zprava.id)) {
-                DateFormat.getTimeInstance(DateFormat.SHORT).format(zprava.id)
-            } else {
-                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(zprava.id)
+            val hodina = Instant.ofEpochMilli(zprava.id).atZone(ZoneId.systemDefault()).toLocalTime().slovy()
+            val cas = if (DateUtils.isToday(zprava.id)) hodina else {
+                "${DateFormat.getDateInstance(DateFormat.MEDIUM, jazyk).format(zprava.id)} $hodina"
             }
             val sama = zprava.sama(ted)
             val stav = when {
-                sama -> "Odejde, až se Luna ozve"
-                zprava.jista -> "Z $cas, ještě to platí?"
-                else -> "Z $cas, možná už dorazila. Poslat znovu?"
+                sama -> veta(R.string.odejde)
+                zprava.jista -> veta(R.string.plati_jeste, cas)
+                else -> veta(R.string.mozna_dorazila, cas)
             }
             val radek = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -976,8 +973,8 @@ class MainActivity : SRozhovorem(), Okno {
                     },
                     LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f),
                 )
-                if (!sama) addView(ikona(R.drawable.poslat, "Poslat čekající zprávu", barvy.zare) { posliFrontu(zprava.id) })
-                addView(ikona(R.drawable.zavrit, "Zahodit čekající zprávu", barvy.tlumeny) {
+                if (!sama) addView(ikona(R.drawable.poslat, veta(R.string.poslat_cekajici), barvy.zare) { posliFrontu(zprava.id) })
+                addView(ikona(R.drawable.zavrit, veta(R.string.zahodit_cekajici), barvy.tlumeny) {
                     fronta.zahod(zprava.id)
                     ukazFrontu()
                 })
@@ -991,10 +988,10 @@ class MainActivity : SRozhovorem(), Okno {
 
     private fun pridat() = nabidka(
         listOf(
-            "Vyfotit" to ::vyfot,
-            "Vybrat fotky" to ::vyberFotky,
-            "Vybrat soubor" to ::vyberSoubor,
-            "Vložit zkopírované" to ::vlozZeSchranky,
+            veta(R.string.vyfotit) to ::vyfot,
+            veta(R.string.vybrat_fotky) to ::vyberFotky,
+            veta(R.string.vybrat_soubor) to ::vyberSoubor,
+            veta(R.string.vlozit_zkopirovane) to ::vlozZeSchranky,
         ),
     )
 
@@ -1006,7 +1003,7 @@ class MainActivity : SRozhovorem(), Okno {
             clipData = ClipData.newRawUri("", kam)
             addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        spustPro(fotak, VYFOTIT, "Fotoaparát se otevřít nedá")
+        spustPro(fotak, VYFOTIT, veta(R.string.fotoaparat_nejde))
     }
 
     /** Výběr fotek patří telefonu, aplikace vidí jen ty vybrané a povolení nepotřebuje. */
@@ -1017,14 +1014,14 @@ class MainActivity : SRozhovorem(), Okno {
             Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
                 .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
-        spustPro(vyber, VYBRAT, "Fotky se vybrat nedají")
+        spustPro(vyber, VYBRAT, veta(R.string.fotky_nejdou))
     }
 
     private fun vyberSoubor() = spustPro(
         Intent(Intent.ACTION_GET_CONTENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true),
         VYBRAT_SOUBOR,
-        "Soubor se vybrat nedá",
+        veta(R.string.soubor_nejde),
     )
 
     private fun spustPro(co: Intent, kod: Int, jinak: String) = try {
@@ -1055,14 +1052,14 @@ class MainActivity : SRozhovorem(), Okno {
         when {
             obrazky.isNotEmpty() -> pridejFotky(obrazky)
             text.isNotBlank() -> prilozText(text)
-            else -> ukazStav("Zkopírovaného nic nemáte", Ton.CHYBA)
+            else -> ukazStav(veta(R.string.nic_zkopirovaneho), Ton.CHYBA)
         }
     }
 
     /** Uživatel ťukl na oznámení s přáním. Stav nahoře by za chvíli přepsalo „Připojeno“. */
     private fun splnPrani(cislo: Int) {
         val prani = Zpravy.vezmiPrani(cislo)
-        val duvod = if (prani == null) "Tohle přání už neplatí, řekněte mi to znovu" else otevirani.proved(prani)
+        val duvod = if (prani == null) veta(R.string.prani_neplati) else otevirani.proved(prani)
         duvod?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
     }
 
@@ -1081,7 +1078,7 @@ class MainActivity : SRozhovorem(), Okno {
         }
         val text = co.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
         co.action = null
-        if (spojeni == null) return ukazStav("Nejdřív telefon spárujte s počítačem", Ton.CHYBA)
+        if (spojeni == null) return ukazStav(veta(R.string.nejdriv_sparujte), Ton.CHYBA)
         if (soubory.isNotEmpty()) pridejSoubory(soubory)
         if (text.isNotBlank()) prilozText(text)
     }
@@ -1094,7 +1091,7 @@ class MainActivity : SRozhovorem(), Okno {
 
     private fun prilozText(text: String): Boolean {
         if (text.length > NEJDELSI_TEXT) {
-            ukazStav("Text je moc dlouhý", Ton.CHYBA)
+            ukazStav(veta(R.string.text_dlouhy), Ton.CHYBA)
             return false
         }
         prilohy.removeAll { it is Priloha.Text }
@@ -1113,8 +1110,8 @@ class MainActivity : SRozhovorem(), Okno {
                 val dobre = nove.mapNotNull { it.getOrNull() }
                 prilohy += dobre.take(misto)
                 ukazPrilohy()
-                if (nove.any { it.isFailure }) ukazStav("Fotku se nepodařilo otevřít", Ton.CHYBA)
-                if (dobre.size > misto || kde.size > NEJVIC_FOTEK) ukazStav("Najednou pošlu nejvýš $NEJVIC_FOTEK fotky", Ton.CHYBA)
+                if (nove.any { it.isFailure }) ukazStav(veta(R.string.fotka_neotevrena), Ton.CHYBA)
+                if (dobre.size > misto || kde.size > NEJVIC_FOTEK) ukazStav(pocet(R.plurals.nejvic_fotek, NEJVIC_FOTEK), Ton.CHYBA)
             }
         }
     }
@@ -1138,9 +1135,9 @@ class MainActivity : SRozhovorem(), Okno {
                 val chyby = nove.mapNotNull { it.exceptionOrNull() }
                 chyby.forEach { Log.w("Luna", "soubor", it) }
                 when {
-                    chyby.any { it is PrilisVelky } -> ukazStav("Soubory smí mít dohromady nejvýš 20 MB", Ton.CHYBA)
-                    chyby.isNotEmpty() -> ukazStav("Soubor se nepodařilo otevřít", Ton.CHYBA)
-                    ostatni.size > misto -> ukazStav("Najednou pošlu nejvýš $NEJVIC_SOUBORU soubory", Ton.CHYBA)
+                    chyby.any { it is PrilisVelky } -> ukazStav(veta(R.string.soubory_velke), Ton.CHYBA)
+                    chyby.isNotEmpty() -> ukazStav(veta(R.string.soubor_neotevren), Ton.CHYBA)
+                    ostatni.size > misto -> ukazStav(pocet(R.plurals.nejvic_souboru, NEJVIC_SOUBORU), Ton.CHYBA)
                 }
             }
         }
@@ -1160,7 +1157,7 @@ class MainActivity : SRozhovorem(), Okno {
         )
         prilozeno.addView(
             posuvny {
-                napady(prilohy).forEach { napad ->
+                napady(prilohy).map { veta(it) }.forEach { napad ->
                     addView(
                         popisek(napad, 14f, barvy.text).apply {
                             gravity = Gravity.CENTER
@@ -1185,12 +1182,12 @@ class MainActivity : SRozhovorem(), Okno {
 
     private fun nahledPrilohy(co: Priloha): View {
         val (vzhled, popis) = when (co) {
-            is Priloha.Fotka -> obrazek(co.nahled) to "Odebrat fotku"
-            is Priloha.Soubor -> stitek("${zkrat(co.jmeno)}\n${velikost(co.data.size)}") to "Odebrat soubor"
+            is Priloha.Fotka -> obrazek(co.nahled) to veta(R.string.odebrat_fotku)
+            is Priloha.Soubor -> stitek("${zkrat(co.jmeno)}\n${velikost(co.data.size, jazyk)}") to veta(R.string.odebrat_soubor)
             is Priloha.Text -> if (co.odkaz) {
-                stitek(co.popis) to "Odebrat odkaz"
+                stitek(co.popis) to veta(R.string.odebrat_odkaz)
             } else {
-                stitek("${co.popis}\n${co.text.length} znaků") to "Odebrat text"
+                stitek("${co.popis}\n${pocet(R.plurals.znaku, co.text.length)}") to veta(R.string.odebrat_text)
             }
         }
         return FrameLayout(this).apply {
@@ -1229,20 +1226,20 @@ class MainActivity : SRozhovorem(), Okno {
             )
         }
         rozhovor.addView(
-            nadpis("Co pro vás můžu udělat?", 26f).apply {
+            nadpis(veta(R.string.co_udelat), 26f).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, 0, 0, dp(8))
             },
             sirka(12),
         )
-        listOf("Co umíš?", "Co mě dnes čeká?", "Kolik je hodin?").forEach { veta ->
+        listOf(veta(R.string.napad_co_umis), veta(R.string.napad_co_me_ceka), veta(R.string.napad_kolik_je_hodin)).forEach { napad ->
             rozhovor.addView(
-                popisek(veta, 16f, barvy.text).apply {
+                popisek(napad, 16f, barvy.text).apply {
                     gravity = Gravity.CENTER
                     minHeight = dp(48)
                     background = tukaci(barvy.karta, 24, barvy.linka)
                     setPadding(dp(20), dp(10), dp(20), dp(10))
-                    setOnClickListener { odesli(veta) }
+                    setOnClickListener { odesli(napad) }
                 },
                 LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
@@ -1271,7 +1268,7 @@ class MainActivity : SRozhovorem(), Okno {
         val barva = if (o.pevna) barvy.pozor else barvy.zare
         karta.removeAllViews()
         karta.background = pozadi(barvy.karta, 22, barva)
-        karta.addView(popisek("Luna potřebuje svolení", 13f, barva))
+        karta.addView(popisek(veta(R.string.potrebuje_svoleni), 13f, barva))
         karta.addView(popisek(o.text, 17f * volby.pismo, barvy.text), sirka(4))
         if (o.detail != null) {
             karta.addView(
@@ -1286,9 +1283,9 @@ class MainActivity : SRozhovorem(), Okno {
         }
         karta.addView(
             LinearLayout(this).apply {
-                addView(tlacitko("Ne", barvy.linka) { odpovez(o.id, false) }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+                addView(tlacitko(veta(R.string.ne), barvy.linka) { odpovez(o.id, false) }, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
                 addView(
-                    tlacitko(if (o.pevna) "Potvrzuji" else "Ano", barva) { odpovez(o.id, true) },
+                    tlacitko(if (o.pevna) veta(R.string.potvrzuji) else veta(R.string.ano), barva) { odpovez(o.id, true) },
                     LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = dp(10) },
                 )
             },
@@ -1309,7 +1306,7 @@ class MainActivity : SRozhovorem(), Okno {
         karta.visibility = View.GONE
     }
 
-    private fun hledam() = ukazStav("Hledám Lunu v síti…", Ton.MIMO)
+    private fun hledam() = ukazStav(veta(R.string.hledam_v_siti), Ton.MIMO)
 
     private fun ukazStav(text: String, jaky: Ton) {
         hlaseni = text

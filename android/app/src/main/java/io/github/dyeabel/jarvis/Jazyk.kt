@@ -25,11 +25,11 @@ fun Context.rec(): String {
 }
 
 /** Mění jen jazyk. Nulová velikost písma znamená tu, která je nastavená v telefonu. */
-fun Context.vJazyce(): Context = createConfigurationContext(
-    Configuration().apply {
-        setLocale(Locale.forLanguageTag(rec()))
-        fontScale = 0f
-    },
-)
+fun Context.podobaJazyka() = Configuration().apply {
+    setLocale(Locale.forLanguageTag(rec()))
+    fontScale = 0f
+}
+
+fun Context.vJazyce(): Context = createConfigurationContext(podobaJazyka())
 
 fun Context.slozVetu(veta: Veta): String = vJazyce().getString(veta.id, *veta.udaje.toTypedArray())

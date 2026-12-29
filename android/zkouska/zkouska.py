@@ -2,7 +2,7 @@
 
 Potřebuje běžící emulátor, `adb` a `openssl`. Snímky uloží do složky z prvního argumentu,
 druhý je APK. Dál jde vyjmenovat části: rozhovor, nastaveni, fronta, vety,
-mluvit, hovor, pripominky, pozadi, restart, odebrani, prilohy, kresleni, otevirani, format.
+mluvit, hovor, pripominky, pozadi, restart, odebrani, prilohy, kresleni, otevirani, format, anglicky.
 """
 import atexit
 import contextlib
@@ -378,16 +378,24 @@ def posun(kam):
     time.sleep(0.7)
 
 
-def sparuj():
+def vymaz(jazyk="CS"):
+    """Aplikace jako po instalaci, jen s jazykem. Texty se tak najdou na telefonu v jakémkoli."""
     adb("shell", "pm", "clear", BALIK)
+    volby = f"<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map><string name=\"jazyk\">{jazyk}</string></map>\n"
+    subprocess.run(["adb", "shell", f"run-as {BALIK} sh -c 'mkdir -p shared_prefs && cat > shared_prefs/jarvis.xml'"],
+                   input=volby.encode(), check=True, capture_output=True, timeout=60)
+
+
+def sparuj(jazyk="CS", pripojeno="Připojeno"):
+    vymaz(jazyk)
     zpravy.clear()
     plan["polozky"], plan["doma"] = [], False
     spust("--es", "kod", pozvanka(otisk))
-    najdi("Připojeno")
+    najdi(pripojeno)
 
 
 def rozhovor():
-    adb("shell", "pm", "clear", BALIK)
+    vymaz()
     spust()
     najdi("Načíst kód")
     snimek("1-uvod")
@@ -1301,7 +1309,7 @@ adb("install", "-r", APK)
 def mimo_domov():
     """Domácí adresa neodpovídá, k počítači vede jen ta z VPN."""
     global venku, tunel, server
-    adb("shell", "pm", "clear", BALIK)
+    vymaz()
     zpravy.clear()
     venku = "10.0.2.2"
     # Adresa z rozsahu pro příklady, nikdy nikomu nepatří.
@@ -1327,7 +1335,7 @@ def mimo_domov():
     najdi("mimo domov jen doma")
     print("OK jen doma")
     # Z internetu: jiné jméno i port než doma.
-    adb("shell", "pm", "clear", BALIK)
+    vymaz()
     zpravy.clear()
     sparuj()
     tunel = f"10.0.2.2:{PORT + 1}"
@@ -1634,7 +1642,196 @@ def domu():
     print("OK příchod domů")
 
 
-CASTI = {"venku": mimo_domov, "cekani": cekani, "domu": domu, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vypadek": vypadek, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "pozadi": pozadi, "prilohy": prilohy, "kresleni": kresleni, "otevirani": otevirani, "format": format, "plan": planovani, "historie": drivejsi, "kalendar": kalendar, "restart": restart, "odebrani": odebrani}
+# Data, která by jinak na anglickou obrazovku přinesla češtinu z téhle zkoušky.
+ANGLICKE_UKOLY = {
+    "zprava": "", "dnes": 20812, "meri": "invoices",
+    "kalendar": [
+        {"den": "Today", "cas": "all day", "nazev": "Christmas Eve", "misto": ""},
+        {"den": "Monday, 28 December", "cas": "14:00–15:00", "nazev": "Meeting with Peter", "misto": "Brno",
+         "uid": "5@luna", "zacatek": 1798466400, "konec": 1798470000, "cely_den": False, "opakuje": False},
+        {"den": "Monday, 28 December", "cas": "18:00–19:00", "nazev": "Yoga", "misto": "",
+         "uid": "6@luna", "zacatek": 1798480800, "konec": 1798484400, "cely_den": False, "opakuje": True},
+    ],
+    "ukoly": [
+        UKOL | {"id": 1, "den": 20444, "text": "Call the accountant", "termin": "overdue since 22 December", "pozde": True, "dnes": True,
+                "priorita": "vysoka", "kategorie": "finance", "projekt": "Taxes"},
+        UKOL | {"id": 2, "text": "Clean the garage", "termin": "on Sunday", "kategorie": "home"},
+    ],
+    "navyky": [{"id": 3, "nazev": "Running", "dnes": False, "jak": "3× a week", "serie": "2 weeks in a row"}],
+    "projekty": [{"nazev": "New website", "cast": 0.75, "termin": "12 days left", "hotovo": 3, "zbyva": 1}],
+    "cas": [{"co": "invoices", "delka": "1:20"}, {"co": "meetings", "delka": "0:45"}],
+}
+
+
+def texty(slozka):
+    """Texty aplikace, i jednotlivé tvary množného čísla."""
+    cesta = pathlib.Path(__file__).parent.parent / f"app/src/main/res/{slozka}/texty.xml"
+    tvary = [t for prvek in ET.parse(cesta).getroot() for t in (prvek if prvek.tag == "plurals" else [prvek])]
+    return {(t.text or "").replace("\\'", "'").replace("\\n", "\n") for t in tvary}
+
+
+def bez_cestiny(kde):
+    """Na obrazovce aplikace není české slovo. Vrátí, co na ní je."""
+    # Do vět s údajem se dosazuje, stačí porovnat, čím začínají.
+    cesky = {t.split("%")[0].strip() for t in texty("values-cs") - texty("values")} - {""}
+    videt = [t for u in okno() if u.get("package") == BALIK for t in (u.get("text", ""), u.get("content-desc", "")) if t]
+    snimek(f"60-{kde}")
+    spatne = [t for t in videt if t != "Čeština" and (
+        re.search("[áčďéěíňóřšťúůýž]", t.lower()) or t in cesky or any(len(c) > 6 and t.startswith(c) for c in cesky))]
+    assert videt and not spatne, f"{kde}: česky zůstalo {spatne}"
+    return videt
+
+
+def anglicky():
+    """Aplikace v angličtině na nejužším telefonu s velkým písmem, a přepnutí jazyka s rozepsanou větou."""
+    puvodni = dict(ukoly)
+    # 1080 bodů při 540 bodech na palec je 320 dp.
+    adb("shell", "wm", "density", "540")
+    adb("shell", "settings", "put", "system", "font_scale", "1.3")
+    try:
+        ukoly.update(json.loads(json.dumps(ANGLICKE_UKOLY)))
+        projdi_anglicky()
+    finally:
+        ukoly.clear()
+        ukoly.update(puvodni)
+        historie.clear()
+        misto["ziva"] = None
+        adb("shell", "wm", "density", "reset")
+        adb("shell", "settings", "put", "system", "font_scale", "1.0")
+
+
+def projdi_anglicky():
+    vymaz("EN")
+    spust()
+    najdi("Talk to her from your phone")
+    bez_cestiny("uvod")
+    sparuj("EN", "Connected")
+    najdi("What can I do for you?")
+    bez_cestiny("prazdny")
+    tukni("What's my schedule today?")
+    assert json.loads(dostal("/rekni"))["text"] == "What's my schedule today?"
+    rekni("vy", text="Push the changes to GitHub")
+    otazka = rekni("otazka", text="Should I run this command in the terminal?", detail="git push", pevne=True)
+    najdi("Luna needs permission")
+    najdi("I agree")
+    time.sleep(1)
+    bez_cestiny("otazka-pevna")
+    tukni("I agree")
+    assert json.loads(dostal("/odpovez")) == {"id": otazka, "ano": True}
+    rekni("vyrizeno", id=otazka)
+    otazka = rekni("otazka", text="Should I open Spotify?", detail=None, pevne=False)
+    najdi("Should I open Spotify?")
+    time.sleep(1)
+    videt = bez_cestiny("otazka")
+    assert "Yes" in videt and "No" in videt, videt
+    tukni("Yes")
+    assert json.loads(dostal("/odpovez")) == {"id": otazka, "ano": True}
+    rekni("vyrizeno", id=otazka)
+    rekni("jarvis", text="Done, the changes are on GitHub.")
+    rekni("oznameni", text="Reminder: call the accountant.")
+    najdi("call the accountant")
+    rekni("prace", prace=[{"id": 7, "text": "Drawing a picture: a hippo", "postup": "step 2 of 8"},
+                          {"id": 9, "text": "Searching documents", "postup": ""}])
+    najdi("Working on it")
+    time.sleep(1)
+    bez_cestiny("rozhovor")
+    rekni("prace", prace=[])
+    print("OK anglicky rozhovor a otázky")
+
+    # Rozepsaná věta a příloha přežijí přepnutí jazyka tam i zpátky.
+    sdilej("text/plain", "--es", "android.intent.extra.TEXT", "https://a.cz")
+    najdi("Remove link")
+    time.sleep(1)
+    bez_cestiny("priloha")
+    tukni("What should I do with it?")
+    time.sleep(1.5)
+    dopis("read it later")
+    # Bez klávesnice na obrazovce by Zpět zavřelo aplikaci.
+    if b"mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+        adb("shell", "input", "keyevent", "KEYCODE_BACK")
+
+    def rozepsano(odebrat):
+        najdi(odebrat)
+        pole = [u.get("text") for u in okno() if u.get("class", "").endswith("EditText")]
+        assert pole == ["read it later"], pole
+
+    rozepsano("Remove link")
+    tukni("Menu and conversations")
+    tukni("Settings")
+    najdi("App language")
+    tukni("Čeština")
+    najdi("Jazyk aplikace")
+    snimek("60-prepnuto-cesky")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    rozepsano("Odebrat odkaz")
+    najdi("Připojeno")
+    snimek("60-rozepsano-cesky")
+    nabidka("Nastavení")
+    najdi("Jazyk aplikace")
+    tukni("English")
+    najdi("App language")
+    assert ulozeno()["jazyk"] == "EN"
+    for i in range(6):
+        bez_cestiny(f"nastaveni-{i}")
+        posun(1100)
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    rozepsano("Remove link")
+    najdi("Connected")
+    bez_cestiny("rozepsano")
+    tukni("Remove link")
+    print("OK přepnutí jazyka nechá rozepsanou větu i přílohu")
+
+    tukni("Menu and conversations")
+    tukni("Plan")
+    najdi("Calendar")
+    for i in range(4):
+        bez_cestiny(f"plan-{i}")
+        posun(1000)
+    for _ in range(4):
+        posun(-1100)
+    tukni("Edit: Meeting with Peter")
+    najdi("Edit event")
+    najdi("Day: Monday, 28 December 2026")
+    bez_cestiny("udalost")
+    tukni("Day: Monday")
+    time.sleep(1.5)
+    bez_cestiny("vyber-dne")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    najdi("Edit event")
+    tukni("Cancel")
+    tukni("Edit: Yoga")
+    najdi("applies to all days")
+    bez_cestiny("udalost-opakovana")
+    tukni("Delete")
+    najdi("Delete only this day")
+    bez_cestiny("smazat-den")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    tukni("Cancel")
+    print("OK anglicky plán")
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    najdi("Connected")
+
+    historie.clear()
+    tukni("Menu and conversations")
+    najdi("There is no conversation here yet.")
+    bez_cestiny("historie-prazdna")
+    tukni("Back")
+    historie[5] = {"nazev": "How to get the changes from git", "skupina": "Today", "kdy": "10:15", "pripnuto": False,
+                   "zpravy": [{"typ": "vy", "text": "How do I get the changes?"}, {"typ": "jarvis", "text": "Run git pull."}]}
+    misto["ziva"] = 5
+    tukni("Menu and conversations")
+    najdi("How to get the changes from git")
+    bez_cestiny("historie")
+    tukni("How to get the changes from git")
+    najdi("Run git pull.")
+    bez_cestiny("drivejsi")
+    tukni("More options")
+    najdi("Pin to top")
+    bez_cestiny("moznosti")
+    print("OK anglicky historie")
+
+
+CASTI = {"venku": mimo_domov, "cekani": cekani, "domu": domu, "rozhovor": rozhovor, "nastaveni": nastaveni, "fronta": fronta, "vypadek": vypadek, "vety": vety, "mluvit": mluvit, "hovor": hovor, "pripominky": pripominky, "pozadi": pozadi, "prilohy": prilohy, "kresleni": kresleni, "otevirani": otevirani, "format": format, "plan": planovani, "historie": drivejsi, "kalendar": kalendar, "restart": restart, "odebrani": odebrani, "anglicky": anglicky}
 for cast in sys.argv[3:] or CASTI:
     CASTI[cast]()
 pady = adb("logcat", "-d", "-b", "crash").decode("utf8", "replace")

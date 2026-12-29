@@ -25,6 +25,7 @@ Sestavíte ho příkazem `.\instalace\sestav.ps1`, výsledek je v `target\Luna-i
 | Chování | Spouštění po přihlášení, ranní přehled, terminál, telefon |
 | Hotovo | Shrne, co funguje a co chybí, a spustí Lunu |
 
+- **Jazyk** se nastaví podle Windows a jde změnit na první stránce.
 - **Později** ho otevřete v Nastavení tlačítkem „Otevřít průvodce“, třeba když chcete přidat kreslení.
   Co už máte, nechá být.
 - **Nová verze:** spusťte nový `Luna-instalace.exe`. Vymění program, data, nastavení a modely nechá.

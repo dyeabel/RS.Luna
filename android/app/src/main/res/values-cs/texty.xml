@@ -122,4 +122,200 @@
     <string name="stary_pocitac">Na tohle potřebuje počítač novější verzi Luny</string>
     <string name="pocitac_nedostupny">Počítač není dostupný</string>
     <string name="nerozumim">Odpovědi z počítače nerozumím</string>
+
+    <!-- Rozhovor -->
+    <string name="pracuji">Pracuji</string>
+    <string name="ceka_na_odpoved">Čeká na vaši odpověď</string>
+    <string name="pripojeno">Připojeno</string>
+    <string name="hledam_v_siti">Hledám Lunu v síti…</string>
+    <string name="upozorneni_titul">Připomínky i se zavřenou aplikací</string>
+    <string name="upozorneni_popis">Telefon vám je může ohlásit, i když Lunu zrovna nemáte otevřenou nebo nejste doma. Potřebuje povolit oznámení, a aby se ozval přesně, i „Budíky a připomínky“.</string>
+    <string name="povolit">Povolit</string>
+    <string name="ted_ne">Teď ne</string>
+    <string name="neodeslano_sit">Neodesláno, Luna není v síti</string>
+    <string name="prerusilo_nevim">Spojení se přerušilo, nevím, jestli to Luna dostala</string>
+    <string name="prerusilo_rozhodnete">Spojení se přerušilo, rozhodněte o zprávě</string>
+    <string name="zprava_pocka">Luna není v síti, zpráva počká</string>
+    <string name="ukoncit_rozhovor">Ukončit rozhovor</string>
+    <string name="nabidka_a_rozhovory">Nabídka a rozhovory</string>
+    <string name="nova_konverzace">Nová konverzace</string>
+    <string name="vypnout_hlas">Vypnout hlas</string>
+    <string name="zapnout_hlas">Zapnout hlas</string>
+    <string name="poslat">Poslat</string>
+    <string name="napiste">Napište Luně</string>
+    <string name="odesilam">Odesílám</string>
+    <string name="zastavit_co">Zastavit: %1$s</string>
+    <string name="pracuji_na_tom">Pracuji na tom</string>
+    <string name="odejde">Odejde, až se Luna ozve</string>
+    <string name="plati_jeste">Z %1$s, ještě to platí?</string>
+    <string name="mozna_dorazila">Z %1$s, možná už dorazila. Poslat znovu?</string>
+    <string name="poslat_cekajici">Poslat čekající zprávu</string>
+    <string name="zahodit_cekajici">Zahodit čekající zprávu</string>
+    <string name="prani_neplati">Tohle přání už neplatí, řekněte mi to znovu</string>
+    <string name="co_udelat">Co pro vás můžu udělat?</string>
+    <string name="potrebuje_svoleni">Luna potřebuje svolení</string>
+    <string name="ne">Ne</string>
+    <string name="ano">Ano</string>
+    <string name="potvrzuji">Potvrzuji</string>
+    <string name="citace">„%1$s“</string>
+    <string name="stahuji_obrazek">Stahuji obrázek: %1$s</string>
+    <string name="obrazek">Obrázek: %1$s</string>
+    <string name="zavrit">Zavřít</string>
+    <string name="sdilet">Sdílet</string>
+    <string name="obrazek_ulozen">Uloženo do Obrázky/Luna</string>
+    <string name="obrazek_neulozen">Obrázek se nepodařilo uložit</string>
+    <string name="obrazek_neprevzat">Obrázek nemá kdo převzít</string>
+
+    <!-- Mikrofon -->
+    <string name="mikrofon_jinde">Mikrofon používá jiná aplikace</string>
+    <string name="nic_nezaslechla">Nic jsem nezaslechla</string>
+    <string name="mikrofon_titul">Mikrofon pro mluvení s Lunou</string>
+    <string name="mikrofon_popis">Aplikace nahrává, jen když držíte tlačítko nebo jste ťuknutím začali rozhovor. Ten skončí sám, když chvíli nic neřeknete nebo aplikaci opustíte. Nahrávka jde šifrovaně rovnou do vašeho počítače, kde se přepíše na text a smaže. Nikomu dalšímu se neposílá.</string>
+    <string name="pokracovat">Pokračovat</string>
+    <string name="mikrofon_prestal">Mikrofon přestal nahrávat</string>
+    <string name="prepisuji">Přepisuji</string>
+    <string name="nahravka">Nahrávka, %1$d s</string>
+    <string name="neodeslano_spojeni">Neodesláno, spojení s Lunou nejde</string>
+    <string name="nahravka_neodesla">Nahrávka neodešla</string>
+    <string name="nahravka_neodesla_popis">Spojení s počítačem nejde. Nahrávka i přílohy tu počkají, dokud je znovu nepošlete.</string>
+    <string name="zkusit_znovu">Zkusit znovu</string>
+    <string name="zahodit_nahravku">Zahodit nahrávku</string>
+    <string name="posloucham">Poslouchám…</string>
+    <string name="po_odpovedi">Až odpovím, budu zase poslouchat</string>
+    <string name="podrzte_nebo_tuknete">Podržte a mluvte, ťuknutím začnete rozhovor</string>
+    <string name="podrzte">Podržte a mluvte</string>
+    <string name="posloucham_konec">Poslouchám… konec věty poznám</string>
+    <string name="posloucham_pustte">Poslouchám… pusťte nebo ťukněte</string>
+
+    <!-- Párování -->
+    <string name="ctecka_neni">Čtečka kódů není připravená, zkuste to za chvíli</string>
+    <string name="neni_kod">Tohle není kód od Luny</string>
+    <string name="paruji">Páruji…</string>
+    <string name="neodpovida">Počítač neodpovídá. Je telefon na stejné Wi‑Fi a povolil Lunu firewall?</string>
+    <string name="odebran">Telefon už nemá přístup, spárujte ho znovu</string>
+    <string name="nejdriv_sparujte">Nejdřív telefon spárujte s počítačem</string>
+    <string name="mluvte_z_telefonu">Mluvte s ní z telefonu</string>
+    <string name="krok_sit">Buďte s telefonem na stejné Wi‑Fi jako počítač.</string>
+    <string name="krok_kod">Řekněte u počítače „spáruj telefon“, nebo to zvolte v okně Luny na záložce Přehled.</string>
+    <string name="krok_nacist">Načtěte kód z obrazovky.</string>
+    <string name="nacist_kod">Načíst kód</string>
+
+    <!-- Přílohy -->
+    <string name="pridat_prilohu">Přidat fotku, soubor, text nebo odkaz</string>
+    <string name="co_s_tim">Co s tím?</string>
+    <string name="vyfotit">Vyfotit</string>
+    <string name="vybrat_fotky">Vybrat fotky</string>
+    <string name="vybrat_soubor">Vybrat soubor</string>
+    <string name="vlozit_zkopirovane">Vložit zkopírované</string>
+    <string name="fotoaparat_nejde">Fotoaparát se otevřít nedá</string>
+    <string name="fotky_nejdou">Fotky se vybrat nedají</string>
+    <string name="soubor_nejde">Soubor se vybrat nedá</string>
+    <string name="nic_zkopirovaneho">Zkopírovaného nic nemáte</string>
+    <string name="text_dlouhy">Text je moc dlouhý</string>
+    <string name="fotka_neotevrena">Fotku se nepodařilo otevřít</string>
+    <string name="soubor_neotevren">Soubor se nepodařilo otevřít</string>
+    <string name="soubory_velke">Soubory smí mít dohromady nejvýš 20 MB</string>
+    <string name="odebrat_fotku">Odebrat fotku</string>
+    <string name="odebrat_soubor">Odebrat soubor</string>
+    <string name="odebrat_odkaz">Odebrat odkaz</string>
+    <string name="odebrat_text">Odebrat text</string>
+    <plurals name="priloh">
+        <item quantity="one">příloh: %1$d</item>
+        <item quantity="few">příloh: %1$d</item>
+        <item quantity="other">příloh: %1$d</item>
+    </plurals>
+    <plurals name="nejvic_fotek">
+        <item quantity="one">Najednou pošlu nejvýš %1$d fotku</item>
+        <item quantity="few">Najednou pošlu nejvýš %1$d fotky</item>
+        <item quantity="other">Najednou pošlu nejvýš %1$d fotek</item>
+    </plurals>
+    <plurals name="nejvic_souboru">
+        <item quantity="one">Najednou pošlu nejvýš %1$d soubor</item>
+        <item quantity="few">Najednou pošlu nejvýš %1$d soubory</item>
+        <item quantity="other">Najednou pošlu nejvýš %1$d souborů</item>
+    </plurals>
+    <plurals name="znaku">
+        <item quantity="one">%1$d znak</item>
+        <item quantity="few">%1$d znaky</item>
+        <item quantity="other">%1$d znaků</item>
+    </plurals>
+
+    <!-- Nabízené věty. Posílají se Luně, v obou jazycích musí udělat totéž, hlídá to offered_sentences_work_in_english -->
+    <string name="napad_co_umis">Co umíš?</string>
+    <string name="napad_co_me_ceka">Co mě dnes čeká?</string>
+    <string name="napad_kolik_je_hodin">Kolik je hodin?</string>
+    <string name="napad_shrn">Shrň to</string>
+    <string name="napad_preloz">Přelož to do češtiny</string>
+    <string name="napad_uloz">Ulož to do počítače</string>
+    <string name="napad_otevri">Otevři to na počítači</string>
+    <string name="napad_co_je_na_fotce">Co je na fotce?</string>
+    <string name="napad_precti">Přečti, co je tam napsané</string>
+    <string name="napad_schranka">Dej to do schránky počítače</string>
+    <string name="napad_poznamky">Ulož to do poznámek</string>
+
+    <!-- Dřívější rozhovory -->
+    <string name="hledat_v_rozhovorech">Hledat v rozhovorech</string>
+    <string name="pokracovat_na_pocitaci">Pokračovat na počítači</string>
+    <string name="prevzit_z_pocitace">Převzít rozhovor z počítače</string>
+    <string name="starsi_hledanim">Starší rozhovory najdete hledáním.</string>
+    <string name="nic_takoveho">Nic takového v rozhovorech není.</string>
+    <string name="neukladaji_se">Rozhovory se neukládají. Zapnout to jde v nastavení Luny u počítače.</string>
+    <string name="zadny_rozhovor">Zatím tu žádný rozhovor není.</string>
+    <string name="nacitam">Načítám</string>
+    <string name="dalsi_moznosti">Další možnosti</string>
+    <string name="pokracovat_v_rozhovoru">Pokračovat v rozhovoru</string>
+
+    <!-- Plán -->
+    <string name="plan">Plán</string>
+    <string name="pridat_ukol_treba">Přidat úkol, třeba „zavolat účetní do pátku“</string>
+    <string name="pridat_ukol">Přidat úkol</string>
+    <string name="kalendar">Kalendář</string>
+    <string name="dva_tydny_volno">Dva týdny máte volno.</string>
+    <string name="pridat_udalost">Přidat událost</string>
+    <string name="upravit_co">Upravit: %1$s, %2$s</string>
+    <string name="nazev">Název</string>
+    <string name="misto">Místo</string>
+    <string name="opakuje_se">Opakuje se, změna platí pro všechny dny.</string>
+    <string name="cely_den">Celý den</string>
+    <string name="od">Od</string>
+    <string name="den">Den</string>
+    <string name="do_dne">Do</string>
+    <string name="zacatek">Začátek</string>
+    <string name="konec">Konec</string>
+    <string name="opakovani">Opakování</string>
+    <string name="neopakuje_se">Neopakuje se</string>
+    <string name="kazdy_den">Každý den</string>
+    <string name="kazdy_tyden">Každý týden</string>
+    <string name="kazdy_mesic">Každý měsíc</string>
+    <string name="kazdy_rok">Každý rok</string>
+    <string name="nova_udalost">Nová událost</string>
+    <string name="upravit_udalost">Upravit událost</string>
+    <string name="napiste_nazev">Napište název</string>
+    <string name="smazat_tenhle_den">Smazat jen tenhle den</string>
+    <string name="smazat_vsechny_dny">Smazat všechny dny</string>
+    <string name="smazat_udalost_otazka">Smazat událost?</string>
+    <string name="ukoly">Úkoly</string>
+    <string name="zadny_ukol">Žádný úkol nečeká.</string>
+    <string name="ukoly_dnes">Dnes</string>
+    <string name="ukoly_potom">Potom</string>
+    <string name="dulezite">důležité</string>
+    <string name="splnit">Splnit: %1$s</string>
+    <string name="navyky">Návyky</string>
+    <string name="dnes_splneno">Dnes splněno: %1$s</string>
+    <string name="dnes_splnit">Dnes splnit: %1$s</string>
+    <string name="cas_dnes">Čas dnes</string>
+    <string name="prestat_merit">Přestat měřit: %1$s</string>
+    <string name="merit">Měřit: %1$s</string>
+    <string name="projekty">Projekty</string>
+    <string name="bez_ukolu">zatím bez úkolů</string>
+    <string name="hotovo_z">hotovo %1$d z %2$d</string>
+
+    <!-- Otevírání v telefonu -->
+    <string name="bez_hodin">V telefonu nejsou hodiny, které to umí</string>
+    <string name="spatny_cas">Tenhle čas nastavit neumím</string>
+    <string name="odkaz_neotevru">Tenhle odkaz neotevřu</string>
+    <string name="odkaz_nema_co">Odkaz nemá co otevřít</string>
+    <string name="aplikaci_nevidim">Aplikaci %1$s v telefonu nevidím</string>
+    <string name="nejde_otevrit">%1$s se otevřít nedá</string>
+    <string name="bez_hudby">Hudební aplikaci v telefonu nevidím</string>
 </resources>

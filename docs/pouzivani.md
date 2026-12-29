@@ -95,6 +95,9 @@ Otevře se po spuštění a kliknutím na ikonu u hodin. Křížek ho jen schov�
   - Jsou v zašifrované databázi v tomto počítači, nejdéle rok. Anonymní režim v nich není a co
     Luna četla z okna nebo z vašeho kódu, je tam jen jako poznámka.
 - **Nastavení** má všechny volby, změny platí hned.
+  - **Jazyk aplikace** přepne okno, ukazatel, nabídku u hodin a upozornění mezi češtinou a
+    angličtinou. Odpovědí se netýká, ty se řídí řečí vaší věty. Co Luna řekne sama, třeba o baterii,
+    má jazyk aplikace.
 - **Paměť** ukazuje, co o vás Luna ví. Co nemá vědět, tam zapomene.
 - **Přehled** má útratu za Clauda, stav místního modelu, jak dlouho čekáte na odpověď a co ji
   zdržuje, připomínky a telefon.

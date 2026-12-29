@@ -3,6 +3,7 @@ package io.github.dyeabel.jarvis
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -14,6 +15,13 @@ class UdalostTest {
         assertEquals(LocalDateTime.of(2026, 12, 25, 14, 0), porada.od)
         assertEquals(LocalDateTime.of(2026, 12, 26, 9, 0), Udalost.nova(LocalDateTime.of(2026, 12, 25, 22, 40)).od)
         assertEquals(LocalDateTime.of(2026, 12, 25, 9, 0), Udalost.nova(LocalDateTime.of(2026, 12, 25, 2, 5)).od)
+    }
+
+    @Test
+    fun den_je_v_jazyce_aplikace() {
+        val den = LocalDate.of(2026, 1, 2)
+        assertEquals("pátek 2. 1. 2026", den.slovy(Locale.forLanguageTag("cs")))
+        assertEquals("Friday, 2 January 2026", den.slovy(Locale.forLanguageTag("en")))
     }
 
     @Test

@@ -31,6 +31,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONObject
+import java.util.Locale
 
 /** Číslo žádosti o povolení oznámení. */
 const val POVOLIT_UPOZORNENI = 2
@@ -93,8 +94,14 @@ abstract class Obrazovka : Activity() {
 
     protected abstract fun ukaz()
 
-    fun veta(id: Int, vararg udaje: Any): String =
-        (texty ?: vJazyce().also { texty = it }).getString(id, *udaje)
+    private fun texty() = texty ?: vJazyce().also { texty = it }
+
+    fun veta(id: Int, vararg udaje: Any): String = texty().getString(id, *udaje)
+
+    /** Věta s číslem ve správném tvaru. */
+    protected fun pocet(id: Int, kolik: Int): String = texty().resources.getQuantityString(id, kolik, kolik)
+
+    protected val jazyk: Locale get() = Locale.forLanguageTag(rec())
 
     @Suppress("DEPRECATION") // Od Androidu 15 to platí samo, starší to potřebují.
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -45,7 +45,7 @@ class Obrazky(private val kde: Context) {
             // Přerušené stahování nesmí nechat půl obrázku.
             val cast = File(slozka, "luna-$cislo.cast")
             cast.writeBytes(stahni(cislo))
-            if (!cast.renameTo(soubor)) throw IOException("obrázek se nepodařilo uložit")
+            if (!cast.renameTo(soubor)) throw IOException("obrázek se nepodařilo uložit") // vnitřní: obrazovka řekne vlastní důvod
         }
         return ImageDecoder.decodeBitmap(ImageDecoder.createSource(soubor)) { dekoder, o, _ ->
             val (sirka, vyska) = zmensi(o.size.width, o.size.height, NEJDELSI_OBRAZEK)
@@ -63,9 +63,9 @@ class Obrazky(private val kde: Context) {
         }
         val spravce: ContentResolver = kde.contentResolver
         val kam = spravce.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, udaje)
-            ?: throw IOException("telefon obrázek nepřijal")
+            ?: throw IOException("telefon obrázek nepřijal") // vnitřní: obrazovka řekne vlastní důvod
         try {
-            val ven = spravce.openOutputStream(kam) ?: throw IOException("telefon obrázek nepřijal")
+            val ven = spravce.openOutputStream(kam) ?: throw IOException("telefon obrázek nepřijal") // vnitřní: obrazovka řekne vlastní důvod
             ven.use { soubor(cislo).inputStream().use { obrazek -> obrazek.copyTo(it) } }
             spravce.update(kam, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
         } catch (e: IOException) {
@@ -88,7 +88,7 @@ class Obrazky(private val kde: Context) {
 fun jmenoObrazku(popis: String): String {
     val jmeno = popis.map { if (it.isLetterOrDigit() || it in " -") it else ' ' }.joinToString("")
         .split(' ').filter { it.isNotEmpty() }.joinToString(" ").take(60).trim()
-    return if (jmeno.isEmpty()) "Luna" else "Luna $jmeno"
+    return if (jmeno.isEmpty()) "Luna" else "Luna $jmeno" // vnitřní: jméno souboru
 }
 
 /** Obrázek přes celou obrazovku. Prsty ho zvětší, dvojí ťuknutí přiblíží a zase oddálí. */

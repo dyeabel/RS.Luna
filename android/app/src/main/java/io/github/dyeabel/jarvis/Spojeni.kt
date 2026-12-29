@@ -24,7 +24,7 @@ import kotlin.concurrent.thread
 class Odmitnuto(val stav: Int, duvod: String, val veta: Veta? = null) : IOException(duvod)
 
 /** Žádnou cestou se spojit nedalo, takže počítač určitě nic nedostal. */
-class Nedostupna(proc: Throwable?) : IOException(proc?.message ?: "počítač není v síti", proc)
+class Nedostupna(proc: Throwable?) : IOException(proc?.message ?: "počítač není v síti", proc) // vnitřní: jen do logu
 
 /** O kolik dřív smí začít lepší cesta, než se k ní přidá další. */
 private const val NASKOK_MS = 250L
@@ -140,7 +140,7 @@ class Spojeni(
                 connectTimeout = 4_000
                 readTimeout = cekat
                 useCaches = false
-                if (pocitac.klic.isNotEmpty()) setRequestProperty("Authorization", "Bearer ${pocitac.klic}")
+                if (pocitac.klic.isNotEmpty()) setRequestProperty("Authorization", "Bearer ${pocitac.klic}") // protokol
                 setRequestProperty("X-Umi", "obrazky,budik")
                 setRequestProperty("X-Jazyk", jazyk())
                 if (pozadi) setRequestProperty("X-Pozadi", "ano")
@@ -221,7 +221,7 @@ class Spojeni(
         throw if (stav?.stav == 404) stary() else e
     }
 
-    private fun stary() = Odmitnuto(404, "starší Luna", Veta(R.string.stary_pocitac))
+    private fun stary() = Odmitnuto(404, "starší Luna", Veta(R.string.stary_pocitac)) // vnitřní: uživatel vidí větu vedle
 
     /** Namluvená [veta] zprávy. Starší Luna umí jen celou zprávu najednou. */
     fun zvuk(id: Long, veta: Int): Zvuk = try {
@@ -326,12 +326,12 @@ private fun otisk(certifikat: X509Certificate): String =
 private class JenLuna(private val otisk: String) : X509TrustManager {
     override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
         if (chain.isEmpty() || otisk(chain[0]) != otisk) {
-            throw CertificateException("tohle není spárovaná Luna")
+            throw CertificateException("tohle není spárovaná Luna") // vnitřní: jen do logu
         }
     }
 
     override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
-        throw CertificateException("telefon žádná spojení nepřijímá")
+        throw CertificateException("telefon žádná spojení nepřijímá") // vnitřní: jen do logu
 
     override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 }

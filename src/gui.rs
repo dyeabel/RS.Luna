@@ -3666,38 +3666,93 @@ pub mod tests {
     fn window_is_painted() {
         let dir = std::path::PathBuf::from(std::env::var("LUNA_OKNO").unwrap());
         let (mut parts, _inputs) = fake_parts("okno-obrazky");
+        // S `LUNA_JAZYK=en` anglicky, pro README.
+        let english = std::env::var("LUNA_JAZYK").is_ok_and(|l| l == "en");
+        let said =
+            move |czech: &'static str, english_text| if english { english_text } else { czech };
+        if english {
+            parts.store.change(|s| s.jazyk = Lang::En).unwrap();
+        }
         let feed = parts.feed.clone();
-        feed.push(Kind::Note, "Claude je připojený (claude-sonnet-5-6).");
-        feed.push(Kind::User, "Kolik je hodin?");
-        feed.answer("Je 14:32.", false, false);
-        feed.push(Kind::Phone, "Připomeň mi večer popelnice");
-        feed.answer("Připomenu dnes v 19:00: popelnice.", false, false);
-        feed.push(Kind::User, "Naplánuj mi třídenní cestu do Itálie autem, nechci řídit víc než pět hodin denně a rád bych viděl moře.");
-        feed.push(Kind::Note, "Předávám Claudovi: delší plánování");
-        feed.answer("První den dojeďte do Villachu, je to asi pět hodin. Druhý den pokračujte do Benátek a odpoledne na pláž v Lidu. Třetí den zbývá Rimini, kde se dá koupat hned u hotelu.", true, false);
+        feed.push(
+            Kind::Note,
+            said(
+                "Claude je připojený (claude-sonnet-5-6).",
+                "Claude is connected (claude-sonnet-5-6).",
+            ),
+        );
+        feed.push(Kind::User, said("Kolik je hodin?", "What time is it?"));
+        feed.answer(said("Je 14:32.", "It is 14:32."), false, false);
+        feed.push(
+            Kind::Phone,
+            said(
+                "Připomeň mi večer popelnice",
+                "Remind me about the bins tonight",
+            ),
+        );
+        feed.answer(
+            said(
+                "Připomenu dnes v 19:00: popelnice.",
+                "I will remind you today at 19:00: the bins.",
+            ),
+            false,
+            false,
+        );
+        feed.push(Kind::User, said("Naplánuj mi třídenní cestu do Itálie autem, nechci řídit víc než pět hodin denně a rád bych viděl moře.", "Plan a three-day trip to Italy by car. I do not want to drive more than five hours a day and I would like to see the sea."));
+        feed.push(
+            Kind::Note,
+            said(
+                "Předávám Claudovi: delší plánování",
+                "Passing it to Claude: longer planning",
+            ),
+        );
+        feed.answer(said("První den dojeďte do Villachu, je to asi pět hodin. Druhý den pokračujte do Benátek a odpoledne na pláž v Lidu. Třetí den zbývá Rimini, kde se dá koupat hned u hotelu.", "On the first day drive to Villach, about five hours. On the second day continue to Venice and spend the afternoon on the Lido beach. The third day is for Rimini, where you can swim right by the hotel."), true, false);
         feed.push(
             Kind::Problem,
-            "Hex neběží. Zatím můžete psát, hlas se připojí sám.",
+            said(
+                "Hex neběží. Zatím můžete psát, hlas se připojí sám.",
+                "Hex is not running. You can type for now, voice will connect by itself.",
+            ),
         );
-        feed.push(Kind::User, "Jak si vezmu změny z gitu?");
-        for piece in markdown::pieces(
+        feed.push(
+            Kind::User,
+            said(
+                "Jak si vezmu změny z gitu?",
+                "How do I get the changes from git?",
+            ),
+        );
+        for piece in markdown::pieces(said(
             "Stačí **dva kroky**, víc je v [návodu](https://git-scm.com/docs):\n\n1. Otevřete složku projektu.\n\
              2. Spusťte `git pull`\n   - s čistou složkou\n\n```powershell\ncd Z:\\Projekt\ngit pull\n```\n\n\
              | Příkaz | Co udělá |\n|---|---|\n| fetch | jen stáhne |\n| pull | stáhne a *sloučí* |\n\n\
              > Rozdělanou práci nejdřív uložte.",
-        ) {
+            "**Two steps** are enough, there is more in the [manual](https://git-scm.com/docs):\n\n1. Open the project folder.\n\
+                 2. Run `git pull`\n   - with a clean folder\n\n```powershell\ncd Z:\\Project\ngit pull\n```\n\n\
+                 | Command | What it does |\n|---|---|\n| fetch | only downloads |\n| pull | downloads and *merges* |\n\n\
+                 > Save your unfinished work first.",
+        )) {
             let follows = feed.entries().last().is_some_and(|e| e.kind == Kind::Luna);
             feed.reply(&piece, true, follows);
         }
-        feed.push(Kind::User, "Smaž dočasné soubory");
-        feed.answer("Mám spustit příkaz?", true, false);
+        feed.push(
+            Kind::User,
+            said("Smaž dočasné soubory", "Delete the temporary files"),
+        );
+        feed.answer(
+            said("Mám spustit příkaz?", "Should I run the command?"),
+            true,
+            false,
+        );
         feed.ask(
-            "Mám spustit příkaz?",
+            said("Mám spustit příkaz?", "Should I run the command?"),
             Some("Remove-Item $env:TEMP\\* -Recurse"),
             true,
             true,
         );
-        parts.hud.set(State::Confirm, "smazat dočasné soubory");
+        parts.hud.set(
+            State::Confirm,
+            said("smazat dočasné soubory", "delete the temporary files"),
+        );
         let close = crate::tools::Action::CloseApp("discord".into());
         let scope = crate::consent::Scope::of(&close, Some("Discord"), false);
         parts
@@ -3708,7 +3763,13 @@ pub mod tests {
         parts
             .tools
             .memory
-            .remember("Uživatel má rád kávu bez cukru.", &[])
+            .remember(
+                said(
+                    "Uživatel má rád kávu bez cukru.",
+                    "The user likes coffee without sugar.",
+                ),
+                &[],
+            )
             .unwrap();
         let lesson = Report {
             at: Now::local().stamp(),
@@ -3755,21 +3816,51 @@ pub mod tests {
             (
                 12,
                 &[
-                    "Luno, jak se vaří svíčková?",
-                    "Hovězí se naloží do zeleniny a den odpočívá.",
+                    said(
+                        "Luno, jak se vaří svíčková?",
+                        "Luna, how do you cook a sirloin?",
+                    ),
+                    said(
+                        "Hovězí se naloží do zeleniny a den odpočívá.",
+                        "Marinate the beef with vegetables and let it rest for a day.",
+                    ),
                 ][..],
             ),
-            (3, &["Napiš mi vtip o hrochovi", "Hroch jde k zubaři…"]),
+            (
+                3,
+                &[
+                    said("Napiš mi vtip o hrochovi", "Tell me a joke about a hippo"),
+                    said("Hroch jde k zubaři…", "A hippo goes to the dentist…"),
+                ],
+            ),
             (
                 1,
                 &[
-                    "Jaké bude zítra počasí v Brně?",
-                    "Zítra bude v Brně polojasno, ráno minus dva stupně a odpoledne kolem čtyř.",
-                    "a v neděli",
-                    "V neděli se zatáhne a večer začne sněžit.",
+                    said(
+                        "Jaké bude zítra počasí v Brně?",
+                        "What will the weather be in Brno tomorrow?",
+                    ),
+                    said(
+                        "Zítra bude v Brně polojasno, ráno minus dva stupně a odpoledne kolem čtyř.",
+                        "Tomorrow will be partly cloudy in Brno, minus two in the morning and about four in the afternoon.",
+                    ),
+                    said("a v neděli", "and on Sunday"),
+                    said(
+                        "V neděli se zatáhne a večer začne sněžit.",
+                        "On Sunday it will cloud over and start snowing in the evening.",
+                    ),
                 ],
             ),
-            (0, &["Přelož mi do angličtiny: dobrou noc", "Good night."]),
+            (
+                0,
+                &[
+                    said(
+                        "Přelož mi do angličtiny: dobrou noc",
+                        "Translate into Czech: good night",
+                    ),
+                    said("Good night.", "Dobrou noc."),
+                ],
+            ),
         ] {
             for (i, text) in talk.iter().enumerate() {
                 let at = Now::local().stamp() - days * crate::clock::DAY - 7200 + i as i64;
@@ -3805,7 +3896,9 @@ pub mod tests {
             }
         });
         let history = parts.tools.db.clone();
-        let found = crate::history::talks(&history, "Brně").unwrap().remove(0);
+        let found = crate::history::talks(&history, said("Brně", "Brno"))
+            .unwrap()
+            .remove(0);
         parts.startup = "luna.exe".into();
         let ear = parts.ear.clone();
         let shared = Arc::new(Shared {
@@ -3839,13 +3932,17 @@ pub mod tests {
             feed.works(vec![
                 crate::feed::Work {
                     id: 1,
-                    label: "Kreslím obrázek: hroch v řece při západu slunce".into(),
-                    progress: "krok 5 z 8".into(),
+                    label: said(
+                        "Kreslím obrázek: hroch v řece při západu slunce",
+                        "Drawing a picture: a hippo in a river at sunset",
+                    )
+                    .into(),
+                    progress: said("krok 5 z 8", "step 5 of 8").into(),
                     seconds: 23,
                 },
                 crate::feed::Work {
                     id: 2,
-                    label: "Hledám v dokumentech".into(),
+                    label: said("Hledám v dokumentech", "Searching the documents").into(),
                     progress: String::new(),
                     seconds: 71,
                 },
@@ -3879,7 +3976,7 @@ pub mod tests {
             *remote.past.lock().unwrap() = Some(1);
             shot("starsi");
             crate::history::labels::pin(&history, &found, true).unwrap();
-            *remote.query.lock().unwrap() = Some("poča".into());
+            *remote.query.lock().unwrap() = Some(said("poča", "wea").into());
             *remote.menu.lock().unwrap() = true;
             shot("hledani");
             *remote.query.lock().unwrap() = Some(String::new());

@@ -266,20 +266,23 @@ impl Attached {
             .iter()
             .map(|p| sight::data_url(kind(p), p))
             .collect();
-        let paper = if self.scanned || !photos.is_empty() && scan::wants_text(asked) {
+        // Přepis a překlad poznávají jen české povely, model dostane větu, jak zazněla.
+        let order = crate::mixed::to_czech(asked);
+        let order = order.as_deref().unwrap_or(asked);
+        let paper = if self.scanned || !photos.is_empty() && scan::wants_text(order) {
             scan::read(router, &photos).await
         } else {
             None
         };
         if let Some(paper) = &paper
-            && scan::is_verbatim(asked)
+            && scan::is_verbatim(order)
         {
             return Ok(paper.clone());
         }
         let written = paper.as_deref().unwrap_or(&self.text);
         if (paper.is_some() || self.photos.is_empty())
             && (1..=TRANSLATED).contains(&written.chars().count())
-            && let Some(to) = translating::target(asked, written)
+            && let Some(to) = translating::target(order, written)
         {
             match router.translate(written, to).await {
                 Ok(Some(done)) => return Ok(done),

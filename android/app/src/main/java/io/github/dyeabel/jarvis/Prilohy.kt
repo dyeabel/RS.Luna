@@ -11,6 +11,8 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.text.DecimalFormatSymbols
+import java.util.Locale
 
 /** Delší strana fotky pro model. Větší by si zmenšil sám. */
 private const val NEJDELSI = 1568
@@ -43,7 +45,7 @@ fun jeOdkaz(text: String) = Regex("https?://[^\\s/]+\\S*").matches(text.trim())
 /** Zmenší fotku a otočí ji podle značky v souboru. Poloha a ostatní údaje se tím zahodí. */
 fun nactiFotku(odkud: ContentResolver, kde: Uri): Priloha.Fotka {
     // Jiná aplikace nesmí podstrčit soubor, ke kterému má přístup jen Luna.
-    if (kde.scheme != "content") throw IOException("tohle není fotka")
+    if (kde.scheme != "content") throw IOException("tohle není fotka") // vnitřní: jen do logu
     val fotka = ImageDecoder.decodeBitmap(ImageDecoder.createSource(odkud, kde)) { dekoder, o, _ ->
         val (sirka, vyska) = zmensi(o.size.width, o.size.height, NEJDELSI)
         dekoder.setTargetSize(sirka, vyska)
@@ -56,11 +58,11 @@ fun nactiFotku(odkud: ContentResolver, kde: Uri): Priloha.Fotka {
 
 /** Přečte soubor, dokud nepřekročí [nejvic] bajtů. */
 fun nactiSoubor(odkud: ContentResolver, kde: Uri, nejvic: Int): Priloha.Soubor {
-    if (kde.scheme != "content") throw IOException("tohle není soubor")
+    if (kde.scheme != "content") throw IOException("tohle není soubor") // vnitřní: jen do logu
     val jmeno = odkud.query(kde, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null
     }
-    val data = odkud.openInputStream(kde)?.use { nejvys(it, nejvic + 1) } ?: throw IOException("soubor nejde otevřít")
+    val data = odkud.openInputStream(kde)?.use { nejvys(it, nejvic + 1) } ?: throw IOException("soubor nejde otevřít") // vnitřní: jen do logu
     if (data.size > nejvic) throw PrilisVelky()
     return Priloha.Soubor(jmeno ?: kde.lastPathSegment ?: "soubor", data)
 }
@@ -77,11 +79,14 @@ private fun nejvys(proud: InputStream, kolik: Int): ByteArray {
     return data.toByteArray()
 }
 
-class PrilisVelky : IOException("soubor je moc velký")
+class PrilisVelky : IOException("soubor je moc velký") // vnitřní: jen do logu
 
-fun velikost(bajtu: Int) = when {
+fun velikost(bajtu: Int, jazyk: Locale) = when {
     bajtu < 1024 * 1024 -> "${(bajtu + 1023) / 1024} kB"
-    else -> "${bajtu / (1024 * 1024)},${bajtu % (1024 * 1024) * 10 / (1024 * 1024)} MB"
+    else -> {
+        val carka = DecimalFormatSymbols.getInstance(jazyk).decimalSeparator
+        "${bajtu / (1024 * 1024)}$carka${bajtu % (1024 * 1024) * 10 / (1024 * 1024)} MB"
+    }
 }
 
 /** Umí z něj Luna něco vyčíst? Ostatní jde jen uložit do počítače. */
@@ -119,16 +124,16 @@ fun zprava(text: String, prilohy: List<Priloha>): ByteArray {
     return telo.toByteArray()
 }
 
-/** Co se dá s přílohou udělat jedním ťuknutím. */
-fun napady(prilohy: List<Priloha>): List<String> {
+/** Co se dá s přílohou udělat jedním ťuknutím, čísla vět v `texty.xml`. */
+fun napady(prilohy: List<Priloha>): List<Int> {
     val text = prilohy.filterIsInstance<Priloha.Text>().firstOrNull()
     val soubory = prilohy.filterIsInstance<Priloha.Soubor>()
     return when {
-        soubory.any { !jdeCist(it.jmeno) } -> listOf("Ulož to do počítače", "Otevři to na počítači")
-        soubory.isNotEmpty() -> listOf("Shrň to", "Přelož to do češtiny", "Ulož to do počítače", "Otevři to na počítači")
-        prilohy.any { it is Priloha.Fotka } -> listOf("Co je na fotce?", "Přečti, co je tam napsané", "Přelož to do češtiny", "Ulož to do počítače")
+        soubory.any { !jdeCist(it.jmeno) } -> listOf(R.string.napad_uloz, R.string.napad_otevri)
+        soubory.isNotEmpty() -> listOf(R.string.napad_shrn, R.string.napad_preloz, R.string.napad_uloz, R.string.napad_otevri)
+        prilohy.any { it is Priloha.Fotka } -> listOf(R.string.napad_co_je_na_fotce, R.string.napad_precti, R.string.napad_preloz, R.string.napad_uloz)
         text == null -> emptyList()
-        text.odkaz -> listOf("Shrň to", "Otevři to na počítači", "Dej to do schránky počítače")
-        else -> listOf("Shrň to", "Přelož to do češtiny", "Dej to do schránky počítače", "Ulož to do poznámek")
+        text.odkaz -> listOf(R.string.napad_shrn, R.string.napad_otevri, R.string.napad_schranka)
+        else -> listOf(R.string.napad_shrn, R.string.napad_preloz, R.string.napad_schranka, R.string.napad_poznamky)
     }
 }

@@ -1,6 +1,5 @@
 package io.github.dyeabel.jarvis
 
-import android.app.Activity
 import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -18,7 +17,7 @@ import java.text.Normalizer
 private val NA_WEBU = mapOf(
     "Spotify" to ("https://open.spotify.com" to "https://open.spotify.com/search/"),
     "YouTube" to ("https://www.youtube.com" to "https://www.youtube.com/results?search_query="),
-    "YouTube Music" to ("https://music.youtube.com" to "https://music.youtube.com/search?q="),
+    "YouTube Music" to ("https://music.youtube.com" to "https://music.youtube.com/search?q="), // vnitřní: jméno služby
 )
 
 /** Bez velikosti písmen, háčků a mezer, jméno aplikace přišlo z přepisu řeči. */
@@ -40,16 +39,13 @@ fun platnyBudik(hodina: Int, minuta: Int, dny: List<Int>): Boolean =
 /** Nejvýš den, víc neumí ani Luna. */
 fun platnyCasovac(sekund: Int): Boolean = sekund in 1..86_400
 
-private const val BEZ_HODIN = "V telefonu nejsou hodiny, které to umí"
-private const val SPATNY_CAS = "Tenhle čas nastavit neumím"
-
 /** Tlačítko přehrávače. Okno k němu není potřeba, jde i na pozadí. Vrátí, proč to nejde, nebo nic. */
 fun klavesa(kde: Context, ktera: String): String? {
     val kod = when (ktera) {
         "play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
         "next" -> KeyEvent.KEYCODE_MEDIA_NEXT
         "previous" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
-        else -> return "Tohle umí až novější verze aplikace"
+        else -> return kde.slozVetu(Veta(R.string.umi_novejsi))
     }
     val zvuk = kde.getSystemService(AudioManager::class.java)
     listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { zvuk.dispatchMediaKeyEvent(KeyEvent(it, kod)) }
@@ -57,7 +53,7 @@ fun klavesa(kde: Context, ktera: String): String? {
 }
 
 /** Otevírá odkazy a aplikace, o které si uživatel u Luny řekl. */
-class Otevirani(private val kde: Activity) {
+class Otevirani(private val kde: Obrazovka) {
     /** Vrátí, proč to nejde, nebo nic. */
     fun proved(zprava: JSONObject): String? {
         val text = zprava.optString("text")
@@ -68,16 +64,16 @@ class Otevirani(private val kde: Activity) {
             "klavesa" -> klavesa(kde, text)
             "budik" -> budik(zprava, text)
             "casovac" -> casovac(zprava.optInt("sekund"))
-            "budiky" -> spust(Intent(AlarmClock.ACTION_SHOW_ALARMS), BEZ_HODIN)
-            else -> "Tohle umí až novější verze aplikace"
+            "budiky" -> spust(Intent(AlarmClock.ACTION_SHOW_ALARMS), kde.veta(R.string.bez_hodin))
+            else -> kde.veta(R.string.umi_novejsi)
         }
     }
 
     private fun odkaz(adresa: String): String? {
         val kam = Uri.parse(adresa)
         // Jiné druhy odkazů umí v telefonu i volat nebo měnit nastavení.
-        if (kam.scheme != "https" && kam.scheme != "http") return "Tenhle odkaz neotevřu"
-        return spust(Intent(Intent.ACTION_VIEW, kam).addCategory(Intent.CATEGORY_BROWSABLE), "Odkaz nemá co otevřít")
+        if (kam.scheme != "https" && kam.scheme != "http") return kde.veta(R.string.odkaz_neotevru)
+        return spust(Intent(Intent.ACTION_VIEW, kam).addCategory(Intent.CATEGORY_BROWSABLE), kde.veta(R.string.odkaz_nema_co))
     }
 
     private fun najdi(jmeno: String): ResolveInfo? {
@@ -88,9 +84,9 @@ class Otevirani(private val kde: Activity) {
 
     private fun aplikace(jmeno: String): String? {
         val balik = najdi(jmeno)?.activityInfo?.packageName
-            ?: return NA_WEBU[jmeno]?.let { odkaz(it.first) } ?: "Aplikaci $jmeno v telefonu nevidím"
-        val okno = kde.packageManager.getLaunchIntentForPackage(balik) ?: return "$jmeno se otevřít nedá"
-        return spust(okno, "$jmeno se otevřít nedá")
+            ?: return NA_WEBU[jmeno]?.let { odkaz(it.first) } ?: kde.veta(R.string.aplikaci_nevidim, jmeno)
+        val okno = kde.packageManager.getLaunchIntentForPackage(balik) ?: return kde.veta(R.string.nejde_otevrit, jmeno)
+        return spust(okno, kde.veta(R.string.nejde_otevrit, jmeno))
     }
 
     private fun hudba(co: String, kym: String?): String? {
@@ -101,7 +97,7 @@ class Otevirani(private val kde: Activity) {
         if (kym == null) {
             // Když přehrávačů umí hledat víc, nechá vybrat telefon.
             if (spust(prehraj, "") == null) return null
-            return if (co.isEmpty()) "Hudební aplikaci v telefonu nevidím" else hledejNaWebu("YouTube", co)
+            return if (co.isEmpty()) kde.veta(R.string.bez_hudby) else hledejNaWebu("YouTube", co)
         }
         val balik = najdi(kym)?.activityInfo?.packageName
         if (balik != null) {
@@ -113,7 +109,7 @@ class Otevirani(private val kde: Activity) {
 
     /** Odkaz služby otevře její aplikace, a když v telefonu není, prohlížeč. */
     private fun hledejNaWebu(sluzba: String, co: String): String? {
-        val (uvod, hledani) = NA_WEBU[sluzba] ?: return "Aplikaci $sluzba v telefonu nevidím"
+        val (uvod, hledani) = NA_WEBU[sluzba] ?: return kde.veta(R.string.aplikaci_nevidim, sluzba)
         return odkaz(if (co.isEmpty()) uvod else hledani + Uri.encode(co))
     }
 
@@ -122,22 +118,22 @@ class Otevirani(private val kde: Activity) {
         val hodina = zprava.optInt("hodina", -1)
         val minuta = zprava.optInt("minuta", -1)
         val dny = zprava.optJSONArray("dny").let { vse -> List(vse?.length() ?: 0) { vse!!.optInt(it) } }
-        if (!platnyBudik(hodina, minuta, dny)) return SPATNY_CAS
+        if (!platnyBudik(hodina, minuta, dny)) return kde.veta(R.string.spatny_cas)
         val budik = Intent(AlarmClock.ACTION_SET_ALARM)
             .putExtra(AlarmClock.EXTRA_HOUR, hodina)
             .putExtra(AlarmClock.EXTRA_MINUTES, minuta)
             .putExtra(AlarmClock.EXTRA_MESSAGE, popis)
             .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
         if (dny.isNotEmpty()) budik.putIntegerArrayListExtra(AlarmClock.EXTRA_DAYS, ArrayList(dny))
-        return spust(budik, BEZ_HODIN)
+        return spust(budik, kde.veta(R.string.bez_hodin))
     }
 
     private fun casovac(sekund: Int): String? {
-        if (!platnyCasovac(sekund)) return SPATNY_CAS
+        if (!platnyCasovac(sekund)) return kde.veta(R.string.spatny_cas)
         val casovac = Intent(AlarmClock.ACTION_SET_TIMER)
             .putExtra(AlarmClock.EXTRA_LENGTH, sekund)
             .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-        return spust(casovac, BEZ_HODIN)
+        return spust(casovac, kde.veta(R.string.bez_hodin))
     }
 
     private fun spust(co: Intent, jinak: String): String? = try {

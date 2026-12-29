@@ -2030,6 +2030,88 @@ mod tests {
         assert!(!english::has_unread_repeat("move the daily to ten"));
     }
 
+    /// Druhý den ani druhý čas se z věty neztratí a neskončí v názvu.
+    #[test]
+    fn a_second_day_is_never_dropped() {
+        let tools = probe("druhy-den");
+        for said in [
+            "připomeň mi zítra v osm zubaře a v pátek vynést koš",
+            "připomeň mi v pondělí, ve středu a v pátek v šest zavolat Petrovi",
+            "naplánuj schůzku s Petrem v pondělí a ve středu v devět",
+            "připomeň mi v osm zubaře a v pět koš",
+            "remind me to call Petr on Monday, Wednesday and Friday at six",
+            "schedule a meeting with Petr on Monday and Wednesday at nine",
+            "remind me at nine and at five to call Petr",
+            "add a task call Petr on Monday and Wednesday",
+        ] {
+            assert_eq!(local::find(said, &tools), None, "{said}");
+        }
+        // Rozsah, opakování a jeden den řečený dvakrát jsou jedna položka.
+        for said in [
+            "naplánuj dovolenou od pondělí do pátku",
+            "schedule a vacation from Monday to Friday",
+        ] {
+            assert!(!crate::when::several_moments(said), "{said}");
+        }
+        for said in [
+            "připomeň mi zítra v pondělí v osm zavolat Petrovi",
+            "připomeň mi v pátek, 1. ledna v osm zavolat Petrovi",
+            "připomeň mi každé pondělí a středu v osm cvičit",
+            "připomeň mi v osm, že mám v pět schůzku",
+            "remind me every Monday and Wednesday at eight about exercise",
+            "remind me on Friday, January 1st at eight to call Petr",
+        ] {
+            assert!(local::find(said, &tools).is_some(), "{said}");
+        }
+    }
+
+    /// Do uloženého názvu se z anglické věty nedostane slovo, které uživatel neřekl.
+    #[test]
+    fn english_names_keep_only_said_words() {
+        let tools = probe("jen-recena-slova");
+        let words = |text: &str| -> Vec<String> {
+            text.to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .map(String::from)
+                .collect()
+        };
+        for said in [
+            "add a task read every morning",
+            "add a task water the plants every evening",
+            "add a habit run every Monday and Wednesday",
+            "add a habit meditate every morning",
+            "remind me twice a week to run",
+            "remind me to call Petr tomorrow at nine",
+            "add a task call my mother by Friday",
+            "create a project garden by the end of March",
+            "create a project garden by Friday",
+            "schedule a meeting with Petr tomorrow at nine",
+        ] {
+            let Some(found) = local::find(said, &tools) else {
+                continue;
+            };
+            for (name, _) in saved(&found) {
+                let told = words(said);
+                let foreign: Vec<String> = words(&name)
+                    .into_iter()
+                    .filter(|w| !told.contains(w))
+                    .collect();
+                assert!(foreign.is_empty(), "{said}: {name}");
+            }
+        }
+        // Budíku dává jméno program.
+        assert!(local::find("set an alarm at seven", &tools).is_some());
+        for said in [
+            "remind me to call Petr tomorrow at nine",
+            "add a task call my mother by Friday",
+            // Termín do konce měsíce čtenář umí, v názvu nezůstane.
+            "create a project garden by the end of March",
+        ] {
+            assert!(local::find(said, &tools).is_some(), "{said}");
+        }
+    }
+
     #[test]
     fn content_is_not_translated() {
         let tools = probe("obsah-anglicky");

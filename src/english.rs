@@ -1412,6 +1412,19 @@ pub(crate) fn has_hours(text: &str) -> bool {
     })
 }
 
+pub(crate) fn is_weekday(word: &str) -> bool {
+    DAYS.iter().any(|(d, ..)| *d == word)
+}
+
+/// „5“, „24.“, „24th“, „fifth“
+pub(crate) fn is_day_number(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_digit()) || ORDINALS.contains(&word)
+}
+
+pub(crate) fn is_month(word: &str) -> bool {
+    MONTHS.iter().any(|(m, _)| *m == word)
+}
+
 /// Jen den nebo datum bez dalších slov: „For Monday“, „the 5th of May“.
 pub(crate) fn is_date(text: &str) -> bool {
     const AROUND: &[&str] = &["for", "on", "next", "this", "the", "of"];

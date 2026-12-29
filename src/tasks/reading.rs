@@ -478,6 +478,16 @@ fn date_of(words: &str, now: Now) -> Option<i64> {
             return Some(Now::days(year, month, Now::days_in(year, month)));
         }
         ["konce", "roku"] => return Some(Now::days(year, 12, 31)),
+        // „Do konce března“: letošního, a když už byl, dalšího.
+        ["konce", named] if crate::when::MONTHS.contains(&named) => {
+            let month = crate::when::MONTHS.iter().position(|m| *m == named)? as u32 + 1;
+            let end = |year| Now::days(year, month, Now::days_in(year, month));
+            return Some(
+                Some(end(year))
+                    .filter(|d| *d >= day)
+                    .unwrap_or(end(year + 1)),
+            );
+        }
         ["vanoc"] => {
             let this = Now::days(year, 12, 24);
             return Some(if this >= day {
@@ -987,6 +997,8 @@ mod tests {
             ),
             ("uklidit do konce týdne", "uklidit", Some("2026-12-27")),
             ("uzávěrka do konce měsíce", "uzávěrka", Some("2026-12-31")),
+            ("web do konce března", "web", Some("2027-03-31")),
+            ("web do konce prosince", "web", Some("2026-12-31")),
             (
                 "vrátit knihy za tři dny",
                 "vrátit knihy",

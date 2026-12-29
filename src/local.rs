@@ -355,6 +355,10 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         let czech = crate::mixed::to_czech(text).filter(|_| !crate::english::is_risky(text))?;
         find_czech(&czech, tools)
     })?;
+    // Co by z věty uložilo jen část nebo cizí slova, si vezme model.
+    if loses_a_part(text, &found) {
+        return None;
+    }
     // Úkol ani událost s „every other Monday“ se neuloží jen jednou, vezme si je model.
     let saves = |action: &Action| {
         matches!(
@@ -368,6 +372,50 @@ pub fn find(text: &str, tools: &Tools) -> Option<Local> {
         _ => false,
     };
     (!saved_once || !crate::english::has_unread_repeat(text)).then_some(found)
+}
+
+/// Založila by se jedna položka z víc jmenovaných dnů, nebo z anglické věty jméno se slovy,
+/// která uživatel neřekl („read každý den ráno“), či s nepřečteným opakováním?
+pub(crate) fn loses_a_part(text: &str, found: &Local) -> bool {
+    let now = Now::local();
+    let name = |action: &Action| match action {
+        Action::Remind { text, .. } => Some(text.clone()),
+        Action::Timer { label, .. } => Some(label.clone()),
+        Action::AddTask(said) => Some(crate::tasks::read(said, now).text),
+        Action::Habit(crate::habits::Ask::New(said)) => Some(crate::habits::often(said).0),
+        Action::Project(crate::projects::Ask::New(said)) => {
+            Some(crate::tasks::read(said, now).text)
+        }
+        Action::Calendar(crate::agenda::Ask::Add(event)) => Some(event.nazev.clone()),
+        _ => None,
+    };
+    let names: Vec<String> = match found {
+        Local::Do(action) => name(action).into_iter().collect(),
+        Local::All(actions) => actions.iter().filter_map(name).collect(),
+        _ => Vec::new(),
+    };
+    // „Nastav budík na sedm a na osm“ založí všechny, jedna položka ne.
+    let one = matches!(found, Local::AskWhen { .. })
+        || matches!(found, Local::Do(_)) && !names.is_empty();
+    if one && crate::when::several_moments(text) {
+        return true;
+    }
+    if crate::reply::language(text) != crate::reply::Lang::En {
+        return false;
+    }
+    let words = |text: &str| -> Vec<String> {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let said = words(text);
+    names.iter().any(|name| {
+        // „Budíček“ dává budíku program.
+        let foreign = |w: &String| w != "budíček" && !said.contains(w); // jen česky: ukládá se
+        words(name).iter().any(foreign) || crate::english::keeps_repeat(name)
+    })
 }
 
 // jen česky: slova k rozpoznání

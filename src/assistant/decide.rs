@@ -677,10 +677,11 @@ async fn special(
             Some(on_picture(router, tools, text, Some(sight::Source::Window), events).await)
         }
         Need::Okno => Some(steps::work(router, tools, text, events).await),
-        // Bez dne to událost není, jen se o ní mluví.
+        // Bez dne to událost není, jen se o ní mluví. A s druhým dnem si ji vezme Claude.
         Need::Udalost => {
             let local = local::agenda::new_event(text, Now::local())?;
-            matches!(local, Local::Do(_)).then(|| Ok(vec![Event::Local(local)]))
+            let whole = matches!(local, Local::Do(_)) && !local::loses_a_part(text, &local);
+            whole.then(|| Ok(vec![Event::Local(local)]))
         }
         Need::Kalendar => {
             let local = local::agenda::read_days(text, tools, Now::local())?;
@@ -1621,6 +1622,25 @@ pub(crate) mod tests {
         path::Path,
         sync::atomic::{AtomicUsize, Ordering},
     };
+
+    /// Událost, kterou poznal model, nesmí uložit jen jeden ze dvou dnů.
+    #[tokio::test]
+    async fn model_event_does_not_keep_one_day_of_two() {
+        let (tools, _) = fake_tools("udalost-dva-dny");
+        let tools = Arc::new(tools);
+        let router = Router::new(tools.db.store(), || false);
+        let (events, _kept) = mpsc::unbounded_channel();
+        let talk = Talk::default();
+        let event =
+            async |said: &str| special(&router, &tools, said, Need::Udalost, &talk, &events).await;
+        for said in [
+            "naplánuj schůzku s Petrem v pondělí a ve středu v devět",
+            "schedule a meeting with Petr on Monday and Wednesday at nine",
+        ] {
+            assert!(event(said).await.is_none(), "{said}");
+        }
+        assert!(event("v úterý ve dvě mám schůzku").await.is_some());
+    }
 
     #[tokio::test]
     async fn each_monitor_is_described_alone() {

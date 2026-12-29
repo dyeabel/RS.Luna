@@ -793,6 +793,118 @@ fn search(s: &mut Scan, now: Now, alarm: bool) -> Found {
     Found::At(when)
 }
 
+/// Jmenuje věta víc dnů nebo časů? Jedna založená položka by ostatní ztratila, ať už v češtině,
+/// nebo v angličtině. Rozsah („od pondělí do pátku“), dny opakování („každé pondělí a středu“)
+/// a dvojí pojmenování téhož („zítra ve čtvrtek“, „v pátek 1. ledna“) platí za jeden.
+pub fn several_moments(text: &str) -> bool {
+    two_days(text) || two_clocks(text)
+}
+
+/// Čím věta jmenuje den: dnem v týdnu, slovem jako „zítra“, nebo datem.
+#[derive(Clone, Copy, PartialEq)]
+enum Named {
+    Weekday,
+    Relative,
+    Date,
+}
+
+fn two_days(text: &str) -> bool {
+    // Druhé pády po „od“ a „do“.
+    const TO: &[&str] = &["stredi", "ctvrtka", "patku", "soboti"];
+    const RELATIVE: &[&str] = &[
+        "zitra", "zejtra", "dnes", "dneska", "pozitri", "pozejtri", "tomorrow", "today", "tonight",
+    ];
+    const RANGE: &[&str] = &["do", "az", "to", "until", "till", "-"];
+    let raw: Vec<&str> = text.split_whitespace().collect();
+    let czech: Vec<String> = raw.iter().map(|w| normalize(w).concat()).collect();
+    let english = crate::english::plain(&raw);
+    let at = |i: usize| czech.get(i).map_or("", String::as_str);
+    let number = |i: usize| {
+        english
+            .get(i)
+            .is_some_and(|w| crate::english::is_day_number(w))
+    };
+    // Začátek, konec a druh.
+    let mut found: Vec<(usize, usize, Named)> = Vec::new();
+    for i in 0..raw.len() {
+        let lead = if i == 0 { "" } else { at(i - 1) };
+        let listed =
+            !found.is_empty() && (["a", "i"].contains(&lead) || i > 0 && raw[i - 1].ends_with(','));
+        let weekday = WEEKDAYS.iter().any(|d| d.contains(&at(i))) || TO.contains(&at(i));
+        let month = MONTHS.contains(&at(i)) && i > 0 && number(i - 1);
+        let english_month = crate::english::is_month(&english[i])
+            && (i > 0 && number(i - 1) || i > 1 && number(i - 2) || number(i + 1));
+        if weekday
+            && (["v", "ve", "na", "od", "do"].contains(&lead)
+                || lead.starts_with("prist")
+                || listed)
+            || crate::english::is_weekday(&english[i])
+        {
+            found.push((i, i + 1, Named::Weekday));
+        } else if RELATIVE.contains(&at(i)) || RELATIVE.contains(&english[i].as_str()) {
+            found.push((i, i + 1, Named::Relative));
+        } else if month {
+            found.push((i - 1, i + 1, Named::Date));
+        } else if english_month {
+            let from = if number(i + 1) {
+                i
+            } else {
+                i - 1 - usize::from(!number(i - 1))
+            };
+            found.push((from, i + 1 + usize::from(number(i + 1)), Named::Date));
+        }
+    }
+    let repeated = |from: usize| {
+        (from.saturating_sub(2)..from)
+            // `normalize` dělá z „every“ jiné slovo, angličtina se čte z prostých slov.
+            .any(|i| at(i).starts_with("kazd") || ["every", "each"].contains(&english[i].as_str()))
+    };
+    let mut days = 0;
+    let mut repeating = false;
+    let mut last: Option<(usize, Named)> = None;
+    for (from, to, named) in found {
+        let joined = last.is_some_and(|(end, before)| {
+            let between: Vec<&str> = (end..from.max(end)).map(at).collect();
+            let only = |any: &[&str]| between.iter().all(|w| any.contains(w));
+            between.iter().any(|w| RANGE.contains(w))
+                || only(&["v", "ve", "the", "on", "of"]) && before != named
+                || repeating && only(&["a", "i", "and", "v", "ve", ""])
+        });
+        if !joined {
+            days += 1;
+            repeating = repeated(from);
+        }
+        last = Some((to, named));
+    }
+    days > 1
+}
+
+/// „V osm zubaře a v pět koš“, „at nine and at five“
+fn two_clocks(text: &str) -> bool {
+    let timed = crate::english::time(text);
+    let text = timed.as_ref().map_or(text, |t| &t.text);
+    let words: Vec<String> = text.split_whitespace().flat_map(normalize).collect();
+    let numbers = Scan {
+        used: vec![false; words.len()],
+        word: (0..words.len()).collect(),
+        words: Vec::new(),
+        tokens: words,
+        day: None,
+        timed: false,
+        clock: None,
+        part: None,
+    };
+    let clock = |i: usize| {
+        matches!(numbers.at(i), "v" | "ve" | "at")
+            && (numbers.number(i + 1).is_some() || numbers.hour_ordinal(i + 1).is_some())
+    };
+    (0..numbers.tokens.len()).any(|i| {
+        clock(i) && (0..i.saturating_sub(1)).any(clock) && {
+            matches!(numbers.at(i - 1), "a" | "and")
+        }
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Part {
     Morning,

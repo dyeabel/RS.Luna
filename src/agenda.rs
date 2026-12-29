@@ -1186,6 +1186,24 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_event_has_no_czech_word_in_english() {
+        for (query, answer) in [
+            (
+                "schůzku dentist",
+                "I don't see the event “dentist” in the calendar",
+            ),
+            ("schůzku", "I don't see that meeting in the calendar"),
+            (
+                "schůzku s Petr",
+                "I don't see the event “schůzku s Petr” in the calendar",
+            ),
+        ] {
+            let said = crate::reply::within(crate::reply::Lang::En, || missing(query));
+            assert_eq!(said, answer, "{query}");
+        }
+    }
+
+    #[test]
     fn time_of_an_event_is_understood() {
         for (text, expected) in [
             (

@@ -205,7 +205,10 @@ impl Tools {
             }
             Kind::Note => {
                 let all = self.notes.last(usize::MAX).unwrap_or_else(|e| {
-                    crate::problem!("poznámky nejdou přečíst: {e:#}");
+                    crate::problem!(
+                        "poznámky nejdou přečíst: {e:#}";
+                        "the notes cannot be read: {e:#}"
+                    );
                     Vec::new()
                 });
                 all.into_iter()

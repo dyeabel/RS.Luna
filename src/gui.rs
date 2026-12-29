@@ -143,7 +143,7 @@ impl Window {
             std::thread::spawn(move || {
                 let hud = parts.hud.clone();
                 if let Err(e) = run(parts, shared, options()) {
-                    problem!("okno Luny: {e}");
+                    problem!("okno Luny: {e}"; "Luna's window: {e}");
                     let text = Text(
                         "Okno se nepodařilo otevřít",
                         "The window could not be opened",
@@ -1405,7 +1405,7 @@ impl App {
                                 return;
                             }
                             if let Err(e) = self.parts.tools.memory.forget(fact) {
-                                problem!("paměť: {e:#}");
+                                problem!("paměť: {e:#}"; "memory: {e:#}");
                             }
                             self.forgetting = None;
                             self.slow.at = None;
@@ -2288,7 +2288,7 @@ pub fn open_file(store: &Store) {
     };
     // Poznámkový blok je vždy po ruce, .toml často nemá přiřazený program.
     if let Err(e) = std::process::Command::new("notepad.exe").arg(path).spawn() {
-        problem!("Poznámkový blok: {e}");
+        problem!("Poznámkový blok: {e}"; "Notepad: {e}");
     }
 }
 
@@ -2492,7 +2492,10 @@ fn tuning(ui: &mut Ui, parts: &Parts, s: &Settings) {
                 if left != mine {
                     ear.learn(left.clone());
                     if let Err(e) = parts.store.change(|s| left.save(s)) {
-                        problem!("doladění hlasu nejde uložit: {e:#}");
+                        problem!(
+                            "doladění hlasu nejde uložit: {e:#}";
+                            "the voice tuning cannot be saved: {e:#}"
+                        );
                     }
                 }
                 return;
@@ -2724,7 +2727,10 @@ fn recognition(ui: &mut Ui, parts: &Parts, s: &mut Settings) {
                         ear.recognise(None);
                         s.poznat_hlas = false;
                         if let Err(e) = parts.tools.db.erase(voiceprint::LIST) {
-                            problem!("otisk hlasu nejde smazat: {e:#}");
+                            problem!(
+                                "otisk hlasu nejde smazat: {e:#}";
+                                "the voiceprint cannot be deleted: {e:#}"
+                            );
                         }
                     }
                 },

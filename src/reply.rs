@@ -566,11 +566,6 @@ pub(crate) mod tests {
 
     /// Soubory, které anglické věty nepotřebují, a proč. `*` na konci bere i podsložku.
     const CZECH_ONLY: &[(&str, &str)] = &[
-        ("autostart", "spouštění s Windows, část 8"),
-        ("watchdog", "upozornění Windows, část 8"),
-        ("main", "spouštění programu, část 8"),
-        ("alerts", "upozornění Windows, část 8"),
-        ("morning", "upozornění Windows, část 8"),
         ("spoken", "slova pro hlas"),
         ("mixed", "slova k rozpoznání"),
         ("mixed/templates", "slova k rozpoznání"),
@@ -792,19 +787,21 @@ pub(crate) mod tests {
         let mut found = Vec::new();
         for i in 0..code.len() {
             let line = code[i].0;
-            let inside = match () {
-                () if is(i, "say") => i + 3,
-                () if is(i, "Text") => i + 2,
+            let (inside, between) = match () {
+                () if is(i, "say") => (i + 3, ','),
+                () if is(i, "Text") => (i + 2, ','),
+                () if is(i, "problem") || is(i, "note") => (i + 3, ';'),
                 () => continue,
             };
             if let Some(
                 [
                     (_, Token::Punct('(')),
                     (_, Token::Text(cs)),
-                    (_, Token::Punct(',')),
+                    (_, Token::Punct(sep)),
                     (_, Token::Text(en)),
                 ],
             ) = code.get(inside - 1..inside + 3)
+                && *sep == between
                 && data(cs) != data(en)
                 && !marked.contains(&line)
                 && !marked.contains(&(line - 1))
@@ -820,20 +817,14 @@ pub(crate) mod tests {
         scan(
             source,
             &["// jen česky:"],
-            &["say", "problem", "note", "println"],
+            &["say", "println"],
             needs_english,
         )
     }
 
     /// Texty okna bez angličtiny a bez značky.
     fn unpaired_in_window(source: &str) -> Vec<(usize, String)> {
-        scan(
-            source,
-            &["// jen česky:", "// stejně:"],
-            &["say", "problem", "note"],
-            is_shown,
-        )
-        .0
+        scan(source, &["// jen česky:", "// stejně:"], &["say"], is_shown).0
     }
 
     fn scan(
@@ -881,6 +872,30 @@ pub(crate) mod tests {
                     i = item_end(&code, i);
                     continue;
                 }
+            }
+            // `problem!` a `note!`: obě znění, nebo jediné bez písmen mimo závorky.
+            if matches!(word(i), "problem" | "note") && punct(i + 1, '!') && punct(i + 2, '(') {
+                let text = |at: usize| match code.get(at).map(|t| &t.1) {
+                    Some(Token::Text(text)) => Some(text),
+                    _ => None,
+                };
+                let paired = text(i + 3).is_some() && punct(i + 4, ';') && text(i + 5).is_some();
+                let only = text(i + 3).filter(|t| !without_data(t).contains(char::is_alphabetic));
+                if paired {
+                    i += 7;
+                    continue;
+                }
+                if only.is_some() && punct(i + 4, ')') {
+                    i += 5;
+                    continue;
+                }
+                if !marked.contains(&line) {
+                    found.push((line, text(i + 3).cloned().unwrap_or_default()));
+                }
+                // Vypsané je, uvnitř závorky se znovu nehlásí.
+                open.push(true);
+                i += 3;
+                continue;
             }
             match &code[i].1 {
                 Token::Punct('(' | '[' | '{') => {
@@ -1056,10 +1071,14 @@ pub(crate) mod tests {
                 }
             }
             fn d(c: char) -> &'static str {
-                let _ = (c == '"', say!("Ano, {x}.", "Yes, {x}."), crate::note!("Šum"));
+                let _ = (c == '"', say!("Ano, {x}.", "Yes, {x}."), crate::note!("Šum"; "Noise"));
                 let _ = "Řeč"; // jen česky: zkouška
                 let _ = r#"Done."#;
                 "bez hacku."
+            }
+            fn f(e: u8) {
+                problem!("{e:#}");
+                crate::note!("Bez překladu {e}");
             }
             #[cfg(test)]
             mod tests;
@@ -1073,7 +1092,15 @@ pub(crate) mod tests {
             .iter()
             .map(|(line, text)| (*line, text.as_str()))
             .collect();
-        assert_eq!(found, [(2, "Žába"), (14, "Želva"), (20, "Done.")]);
+        assert_eq!(
+            found,
+            [
+                (2, "Žába"),
+                (14, "Želva"),
+                (20, "Done."),
+                (25, "Bez překladu {e}")
+            ]
+        );
         assert_eq!(modules, ["tests"]);
     }
 
@@ -1122,7 +1149,7 @@ pub(crate) mod tests {
             }
         "##;
         let lines: Vec<usize> = unpaired_in_window(source).iter().map(|f| f.0).collect();
-        assert_eq!(lines, [4, 5, 7, 8, 10]);
+        assert_eq!(lines, [4, 5, 7, 8, 10, 11]);
     }
 
     #[test]
@@ -1162,9 +1189,11 @@ pub(crate) mod tests {
                 // jiné údaje:
                 say!("{lead} {x}", "at {x}");
                 say!("{{x}}", "x");
+                crate::note!("{x}"; "y");
+                problem!("{x} z"; "of {x}");
             }
         "##;
-        assert_eq!(uneven_pairs(source), [4, 5, 6, 10]);
+        assert_eq!(uneven_pairs(source), [4, 5, 6, 10, 12]);
     }
 
     #[test]

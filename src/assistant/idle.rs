@@ -87,11 +87,10 @@ impl Assistant {
             };
             self.wait = self.store.get().wait();
             self.router.tick();
-            // Co Luna říká sama, je česky; položka s vlastní řečí ji přebije.
-            reply::scope(Lang::Cs, self.look_back()).await;
-            let quiet = self.turn.is_none() && !speaking && self.games.playing().is_none();
-            // Stav Protonu a zálohy ukazuje okno, proto v jazyce aplikace.
+            // Co Luna říká sama, je v jazyce aplikace; položka s vlastní řečí ho přebije.
             let lang = self.store.get().jazyk;
+            reply::scope(lang, self.look_back()).await;
+            let quiet = self.turn.is_none() && !speaking && self.games.playing().is_none();
             reply::within(lang, || self.tools.proton.tick(&self.tools));
             self.tools.foreign.tick();
             self.tidy_up(quiet).await;
@@ -101,7 +100,7 @@ impl Assistant {
                 reply::within(lang, || {
                     reply::spawn_blocking(move || {
                         if let Err(e) = tools.backup.keep_up(Now::local()) {
-                            crate::problem!("záloha paměti: {e:#}");
+                            crate::problem!("záloha paměti: {e:#}"; "memory backup: {e:#}");
                         }
                     })
                 });
@@ -109,13 +108,16 @@ impl Assistant {
             if let Some(owner) = self.ear.take_fresh_owner()
                 && let Err(e) = self.tools.db.save(crate::voiceprint::LIST, &[owner])
             {
-                crate::problem!("otisk hlasu nejde uložit: {e:#}");
+                crate::problem!(
+                    "otisk hlasu nejde uložit: {e:#}";
+                    "the voiceprint cannot be saved: {e:#}"
+                );
             }
             self.run_routine().await;
             self.watch_dictation();
             self.greet();
             self.offer_conversion();
-            reply::within(Lang::Cs, || self.alert());
+            reply::within(lang, || self.alert());
             if self.tools.watches.is_due()
                 && self.watching.as_ref().is_none_or(JoinHandle::is_finished)
             {
@@ -127,7 +129,7 @@ impl Assistant {
                 let tools = Arc::clone(&self.tools);
                 crate::reply::spawn_blocking(move || tools.check_focus());
             }
-            if let Some(upcoming) = reply::within(Lang::Cs, || self.tools.upcoming()) {
+            if let Some(upcoming) = reply::within(lang, || self.tools.upcoming()) {
                 // Telefon si plán čte sám, řeč mu neposíláme.
                 let upcoming: Vec<_> = upcoming
                     .into_iter()
@@ -144,7 +146,8 @@ impl Assistant {
             if self.waiting.is_none()
                 && self.game_question.is_none()
                 && matches!(self.hud.state(), State::Idle | State::Open)
-                && let Some(problem) = self.speaker.as_ref().and_then(Speaker::problem)
+                && let Some(problem) =
+                    reply::within(lang, || self.speaker.as_ref().and_then(Speaker::problem))
             {
                 self.fail(&problem);
             }
@@ -156,7 +159,8 @@ impl Assistant {
         let shown = self.hud.state();
         // Do nahrávání časovač nemluví, počká na jeho konec.
         if shown != State::Listening {
-            for (notice, hidden, lang) in reply::within(Lang::Cs, || self.tools.due()) {
+            let own = self.store.get().jazyk;
+            for (notice, hidden, lang) in reply::within(own, || self.tools.due()) {
                 if !hidden {
                     self.tools.db.record("Luna", &notice);
                 }
@@ -175,9 +179,11 @@ impl Assistant {
                     crate::tray::notify(&notice);
                 }
             }
-            if let Err(e) = self.tools.power_off_if_due() {
-                self.fail(&format!("{e:#}"));
-            }
+            reply::within(own, || {
+                if let Err(e) = self.tools.power_off_if_due() {
+                    self.fail(&format!("{e:#}"));
+                }
+            });
         }
         if self
             .game_question
@@ -262,7 +268,7 @@ impl Assistant {
             return;
         }
         if let Some((sentence, lang)) = self.tools.routines.due_in(Now::local()) {
-            crate::note!("Rutina: {sentence}");
+            crate::note!("Rutina: {sentence}"; "Routine: {sentence}");
             // Odpověď i případná otázka patří k počítači, ne telefonu z minulého povelu.
             self.phone = None;
             reply::set(lang);
@@ -332,7 +338,10 @@ impl Assistant {
                 });
             }
             let found = checkup::run(parts).await;
-            crate::note!("{}", checkup::written(&found));
+            let [cs, en] =
+                [Lang::Cs, Lang::En].map(|lang| reply::within(lang, || checkup::written(&found)));
+            // jiné údaje: týž výsledek v každé řeči
+            crate::note!("{cs}"; "{en}");
             let _ = events.send(Event::Local(Local::Say(checkup::spoken(&found))));
             Ok(())
         }));
@@ -346,7 +355,7 @@ impl Assistant {
             let said = match done.await {
                 Ok(Ok(Some(report))) => {
                     for new in &report.nove {
-                        crate::note!("Poučila jsem se: {new}");
+                        crate::note!("Poučila jsem se: {new}"; "I have learned: {new}");
                         self.tools.db.record("učení", new); // jen česky: druh záznamu
                     }
                     report.sentence()
@@ -361,14 +370,14 @@ impl Assistant {
                     )
                 }
                 Ok(Err(e)) => {
-                    crate::problem!("poučení: {e:#}");
+                    crate::problem!("poučení: {e:#}"; "learning: {e:#}");
                     say!(
                         "Rozhovory se mi projít nepovedlo.",
                         "I could not go over the conversations."
                     )
                 }
                 Err(e) => {
-                    crate::problem!("poučení: {e}");
+                    crate::problem!("poučení: {e}"; "learning: {e}");
                     say!(
                         "Rozhovory se mi projít nepovedlo.",
                         "I could not go over the conversations."

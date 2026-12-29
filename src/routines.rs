@@ -148,7 +148,7 @@ impl Routines {
         let sentence = (routine.veta.clone(), routine.jazyk);
         // Bez zápisu by se po restartu provedla znovu.
         if let Err(e) = self.save(&mut list, next) {
-            crate::problem!("rutiny nejdou uložit: {e:#}");
+            crate::problem!("rutiny nejdou uložit: {e:#}"; "the routines cannot be saved: {e:#}");
             return None;
         }
         (now.stamp() - planned <= LATE).then_some(sentence)

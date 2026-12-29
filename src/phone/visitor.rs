@@ -96,7 +96,8 @@ impl Brake {
         if reported.is_none_or(|at| at.elapsed() > REPORTED) {
             *reported = Some(Instant::now());
             crate::note!(
-                "z adresy {ip} se někdo z internetu dobýval k telefonu, na čtvrt hodiny je zablokovaná"
+                "z adresy {ip} se někdo z internetu dobýval k telefonu, na čtvrt hodiny je zablokovaná";
+                "someone from the internet at {ip} tried to break into the phone connection, the address is blocked for a quarter of an hour"
             );
         }
     }

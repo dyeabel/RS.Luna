@@ -105,7 +105,7 @@ impl Morning {
         let mut said = self.said.lock().unwrap();
         said[at] = what;
         if let Err(e) = self.db.save(TABLE, &said) {
-            crate::problem!("ranní přehled: {e:#}");
+            crate::problem!("ranní přehled: {e:#}"; "morning briefing: {e:#}");
         }
     }
 }

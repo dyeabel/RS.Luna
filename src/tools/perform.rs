@@ -47,7 +47,7 @@ impl Tools {
         match found {
             Ok(Ok(Ok(found))) => found,
             Ok(Ok(Err(e))) => {
-                crate::problem!("hledání podle významu: {e:#}");
+                crate::problem!("hledání podle významu: {e:#}"; "search by meaning: {e:#}");
                 Vec::new()
             }
             _ => Vec::new(),
@@ -540,7 +540,7 @@ impl Tools {
             }
         };
         if let Err(e) = self.device.set_output(&outputs[at].id) {
-            crate::problem!("přepnutí zvuku: {e:#}");
+            crate::problem!("přepnutí zvuku: {e:#}"; "switching the sound: {e:#}");
             self.device.open_sound_settings()?;
             bail!(Told(say!(
                 "Přepnout to nešlo, otevřela jsem nastavení zvuku.",

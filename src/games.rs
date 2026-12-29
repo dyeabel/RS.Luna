@@ -96,12 +96,14 @@ impl Games {
         // bez odpovědi: hlídá hry, nic neříká
         std::thread::spawn(move || {
             loop {
-                for problem in games.reload() {
+                // Sama od sebe mluví jazykem aplikace.
+                let lang = games.0.store.get().jazyk;
+                for problem in crate::reply::within(lang, || games.reload()) {
                     crate::problem!("{problem}");
                     hud.set(State::Error, &problem);
                 }
                 if let Some(name) = games.newly_seen() {
-                    crate::note!("Hra v popředí: {name}");
+                    crate::note!("Hra v popředí: {name}"; "Game in the foreground: {name}");
                     // Rozdělanou odpověď ukazatel nepřekryje.
                     if hud.state() == State::Idle {
                         hud.source(GAME);

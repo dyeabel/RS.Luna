@@ -222,7 +222,7 @@ pub fn start(
         };
         let done = work();
         if let (Err(e), false) = (&done, progress.is_stopped()) {
-            crate::problem!("stahování: {e:#}");
+            crate::problem!("stahování: {e:#}"; "download: {e:#}");
         }
         progress.end(&done);
         ready();

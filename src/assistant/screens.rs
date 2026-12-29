@@ -142,7 +142,7 @@ fn capture(tools: &Tools, which: Which, halves: bool) -> (Pictures, Vec<String>)
         let shot = match tools.monitor_shot(monitors[i].area) {
             Ok(shot) => shot,
             Err(e) => {
-                crate::problem!("snímek monitoru: {e:#}");
+                crate::problem!("snímek monitoru: {e:#}"; "monitor screenshot: {e:#}");
                 missing.push(cannot_capture(place));
                 continue;
             }

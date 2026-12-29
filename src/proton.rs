@@ -189,7 +189,10 @@ impl Proton {
             }
         });
         if let Err(e) = trusted {
-            crate::problem!("certifikát Bridge nejde uložit: {e:#}");
+            crate::problem!(
+                "certifikát Bridge nejde uložit: {e:#}";
+                "the Bridge certificate cannot be saved: {e:#}"
+            );
         }
     }
 
@@ -242,7 +245,7 @@ impl Proton {
                 (Progress::Downloaded { at, count }, REFRESH)
             }
             Err(e) => {
-                crate::problem!("kalendář z Protonu: {e:#}");
+                crate::problem!("kalendář z Protonu: {e:#}"; "calendar from Proton: {e:#}");
                 (Progress::Failed(format!("{e:#}")), RETRY)
             }
         };

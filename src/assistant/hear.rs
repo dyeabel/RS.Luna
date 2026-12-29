@@ -427,7 +427,7 @@ impl Assistant {
                         meant = router.complete_sentence(&text, &talk).await;
                     }
                     if let Some(full) = &meant {
-                        crate::note!("Rozumím tomu jako: {full}");
+                        crate::note!("Rozumím tomu jako: {full}"; "I understand it as: {full}");
                         decide::learn_slip(&tools, &talk, &text, full);
                         let _ = events.send(Event::Understood(full.clone()));
                     }
@@ -464,7 +464,7 @@ impl Assistant {
                     Err(why) => why,
                 }
             };
-            crate::note!("Předávám Claudovi: {why}");
+            crate::note!("Předávám Claudovi: {why}"; "Handing over to Claude: {why}");
             tools.db.record(db::HANDOFF, &format!("{why}: {text}"));
             let refusal = match brain {
                 Some(_) if over_limit => Event::Refused {
@@ -601,7 +601,7 @@ impl Assistant {
                 .collect(),
             private: coding.iter().any(|e| e.private),
             facts: self.tools.memory.relevant(text).unwrap_or_else(|e| {
-                crate::problem!("paměť: {e:#}");
+                crate::problem!("paměť: {e:#}"; "memory: {e:#}");
                 Vec::new()
             }),
             examples: self.tools.learned.similar(text),
@@ -668,7 +668,7 @@ impl Assistant {
         self.hud.source(crate::games::GAME);
         match reply {
             Reply::Pressed(name) => {
-                crate::note!("Hra: {name}");
+                crate::note!("Hra: {name}"; "Game: {name}");
                 self.tools.undo.begin();
                 self.tools.undo.push(Step::Never(crate::reply::Text(
                     "co se stalo ve hře, vrátíte jen tam",
@@ -1033,7 +1033,7 @@ impl Assistant {
                 && !learned::refers_back(&asked)
                 && let Ok(true) = tools.learned.teach(&asked, actions.clone())
             {
-                crate::note!("Naučila jsem se: {asked}");
+                crate::note!("Naučila jsem se: {asked}"; "I have learned: {asked}");
             }
             let firm = rules.iter().any(|(r, _)| matches!(r, Rule::Firm(_)));
             let mut about = Vec::new();

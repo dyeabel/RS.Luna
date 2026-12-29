@@ -1640,7 +1640,7 @@ fn writer(hex: Hex, rate: u32) -> impl FnMut(&[f32]) -> Option<String> {
             Err(e) => {
                 let error = format!("{e:#}");
                 if error != last_error {
-                    crate::problem!("poslech: {error}");
+                    crate::problem!("poslech: {error}"; "listening: {error}");
                     last_error = error;
                 }
                 None
@@ -1666,7 +1666,7 @@ fn printer(store: Store, rate: u32) -> impl FnMut(&[f32]) -> anyhow::Result<Opti
         if let Err(e) = &print {
             let error = format!("{e:#}");
             if error != last_error {
-                crate::problem!("poznávání hlasu: {error}");
+                crate::problem!("poznávání hlasu: {error}"; "voice recognition: {error}");
                 last_error = error;
             }
         }
@@ -1738,7 +1738,10 @@ pub fn listen(hex: &Hex, store: &Store, ear: &Ear, mut on: impl FnMut(Voice) -> 
                     let error = format!("{e:#}");
                     ear.set_microphone(Microphone::Broken(Later::new(|| format!("{e:#}"))));
                     if error != last_error {
-                        crate::problem!("mikrofon pro oslovení: {error}");
+                        crate::problem!(
+                            "mikrofon pro oslovení: {error}";
+                            "microphone for the wake word: {error}"
+                        );
                         last_error = error;
                     }
                     std::thread::sleep(Duration::from_secs(3));
@@ -1762,7 +1765,10 @@ fn tuned(store: &Store, ear: &Ear) {
             ear.recognise(Some(owner.clone()));
             *ear.0.fresh.lock().unwrap() = Some(owner);
             if let Err(e) = store.change(|s| s.poznat_hlas = true) {
-                crate::problem!("poznávání hlasu nejde zapnout: {e:#}");
+                crate::problem!(
+                    "poznávání hlasu nejde zapnout: {e:#}";
+                    "voice recognition cannot be turned on: {e:#}"
+                );
             }
         }
     }
@@ -1776,7 +1782,10 @@ fn tuned(store: &Store, ear: &Ear) {
     if mine != *ear.0.mine.lock().unwrap() {
         ear.learn(mine.clone());
         if let Err(e) = store.change(|s| mine.save(s)) {
-            crate::problem!("doladění hlasu nejde uložit: {e:#}");
+            crate::problem!(
+                "doladění hlasu nejde uložit: {e:#}";
+                "the voice tuning cannot be saved: {e:#}"
+            );
         }
     }
 }

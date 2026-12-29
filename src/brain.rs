@@ -543,7 +543,7 @@ impl Brain {
         }
         // Jen fakta k věci, a každé jednou za rozhovor.
         let facts = self.tools.memory.relevant(text).unwrap_or_else(|e| {
-            crate::problem!("paměť: {e:#}");
+            crate::problem!("paměť: {e:#}"; "memory: {e:#}");
             Vec::new()
         });
         let facts: Vec<_> = facts
@@ -884,7 +884,7 @@ impl Brain {
         let said = match done.await {
             Ok(Ok(said) | Err(said)) => said,
             Err(e) => {
-                crate::problem!("diagram: {e}");
+                crate::problem!("diagram: {e}"; "diagram: {e}");
                 Text(
                     "Diagram se nepodařilo nakreslit.",
                     "The diagram could not be drawn.",
@@ -907,7 +907,7 @@ impl Brain {
             .map(|c| Action::from_call(&c.name, &serde_json::json!(c.input)))
             .collect();
         match actions.and_then(|actions| self.tools.learned.learn(text, actions)) {
-            Ok(true) => crate::note!("Naučila jsem se: {text}"),
+            Ok(true) => crate::note!("Naučila jsem se: {text}"; "I have learned: {text}"),
             Ok(false) => {}
             Err(e) => crate::problem!("{e:#}"),
         }

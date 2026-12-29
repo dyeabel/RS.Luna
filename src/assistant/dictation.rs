@@ -260,7 +260,7 @@ impl Assistant {
                     target = Some(Target { name, program });
                 }
                 Ok(Err(e)) => {
-                    crate::problem!("diktování: {e:#}");
+                    crate::problem!("diktování: {e:#}"; "dictation: {e:#}");
                     said = say!(
                         "Okno {app} jsem nenašla. Klikněte, kam mám psát, a diktujte.",
                         "I did not find the {app} window. Click where I should type and dictate."

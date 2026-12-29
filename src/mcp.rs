@@ -656,7 +656,12 @@ impl Link {
             // SAFETY: handle patří `child`, který žije spolu s úlohou.
             let handle = unsafe { std::os::windows::io::BorrowedHandle::borrow_raw(handle) };
             crate::job::Job::with(handle)
-                .inspect_err(|e| crate::problem!("cizí program po pádu Luny zůstane běžet: {e}"))
+                .inspect_err(|e| {
+                    crate::problem!(
+                        "cizí program po pádu Luny zůstane běžet: {e}";
+                        "the external program will keep running if Luna crashes: {e}"
+                    )
+                })
                 .ok()
         });
         let mut link = Self {

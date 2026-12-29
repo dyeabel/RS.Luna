@@ -42,7 +42,7 @@ pub(super) async fn recollected(
     match tokio::time::timeout(LONGEST, found).await {
         Ok(Ok(found)) => found,
         Ok(Err(e)) => {
-            crate::problem!("hledání podle významu: {e:#}");
+            crate::problem!("hledání podle významu: {e:#}"; "search by meaning: {e:#}");
             Vec::new()
         }
         Err(_) => Vec::new(),
@@ -297,7 +297,10 @@ pub(crate) async fn by_encyclopedia(
     let page = match encyclopedia::find(&topic).await {
         Ok(page) => page,
         Err(e) => {
-            crate::note!("Ve Wikipedii teď nic neověřím: {e:#}");
+            crate::note!(
+                "Ve Wikipedii teď nic neověřím: {e:#}";
+                "I cannot check anything on Wikipedia now: {e:#}"
+            );
             return None;
         }
     };
@@ -314,7 +317,8 @@ pub(crate) async fn by_encyclopedia(
     let encyclopedia::Reading::Answer(answer) = answer else {
         return Some(None);
     };
-    crate::note!("Ověřeno ve Wikipedii, článek {}.", page.title);
+    let title = &page.title;
+    crate::note!("Ověřeno ve Wikipedii, článek {title}."; "Checked on Wikipedia, article {title}.");
     // Příště odpoví rovnou z paměti.
     if store.get().uceni
         && let Err(e) = tools.knowledge.learn(text, &answer)
@@ -334,7 +338,10 @@ pub(super) fn learn_slip(tools: &Tools, talk: &Talk, text: &str, full: &str) {
         return;
     }
     if let Some((heard, meant)) = misheard::slip(before, text, full) {
-        crate::note!("Přeslech „{heard}“ je {meant}, budu si to pamatovat.");
+        crate::note!(
+            "Přeslech „{heard}“ je {meant}, budu si to pamatovat.";
+            "The mishearing “{heard}” is {meant}, I will remember that."
+        );
         if let Err(e) = tools.learned.misheard((heard, meant)) {
             crate::problem!("{e:#}");
         }
@@ -818,7 +825,8 @@ async fn draw(
         if fits {
             break;
         }
-        crate::note!("Na obrázku není {}.", main.join(" / "));
+        let missed = main.join(" / ");
+        crate::note!("Na obrázku není {missed}."; "The picture does not show {missed}.");
         if attempt == 0 {
             english = format!("{}. {english}", main[0]);
             let sentence = say!(
@@ -1303,7 +1311,7 @@ async fn monitors_said(
         said.push(match view {
             None => say!("{on} je jen plocha.", "{on} there is only the desktop."),
             Some(Err(e)) => {
-                crate::problem!("snímek monitoru: {e:#}");
+                crate::problem!("snímek monitoru: {e:#}"; "monitor screenshot: {e:#}");
                 screens::cannot_capture(place)
             }
             Some(Ok((pictures, page))) => {
@@ -1413,7 +1421,7 @@ pub(super) async fn on_text(
     ));
     let translated = match crate::translating::target(order, &text) {
         Some(to) => router.translate(&text, to).await.unwrap_or_else(|e| {
-            crate::problem!("překlad: {e:#}");
+            crate::problem!("překlad: {e:#}"; "translation: {e:#}");
             None
         }),
         None => None,

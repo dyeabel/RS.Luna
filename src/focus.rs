@@ -72,7 +72,10 @@ impl Focus {
             return;
         }
         if let Err(e) = self.db.save(TABLE, &[state]) {
-            crate::problem!("soustředění nejde uložit: {e:#}");
+            crate::problem!(
+                "soustředění nejde uložit: {e:#}";
+                "the focus session cannot be saved: {e:#}"
+            );
         }
     }
 
@@ -191,8 +194,13 @@ impl Focus {
         let before = state.ztlumene.clone();
         let mute = |app: &str, on| {
             let done = device.mute(app, on);
-            done.inspect_err(|e| crate::problem!("zvuk aplikace: {e:#}"))
-                .unwrap_or_default()
+            done.inspect_err(|e| {
+                crate::problem!(
+                    "zvuk aplikace: {e:#}";
+                    "application sound: {e:#}"
+                )
+            })
+            .unwrap_or_default()
         };
         if state.konec.is_none() {
             // Zavřená aplikace počká, až se zase ozve.

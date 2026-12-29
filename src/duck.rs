@@ -97,7 +97,7 @@ impl<M: Mixer> Ducker<M> {
             fs::write(&self.file, json)
         };
         if let Err(e) = done {
-            crate::problem!("ztišení hudby: {e}");
+            crate::problem!("ztišení hudby: {e}"; "lowering the music: {e}");
         }
     }
 

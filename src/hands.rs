@@ -323,8 +323,12 @@ mod os {
             // bez odpovědi: jen poslouchá myš a klávesnici
             let handle = std::thread::spawn(move || listen(&state, hands, &ready));
             let started = started.recv().context("vlákno skončilo").flatten(); // jen česky: do logu
-            let started =
-                started.inspect_err(|e| crate::problem!("sáhnutí na myš nepoznám: {e:#}"));
+            let started = started.inspect_err(|e| {
+                crate::problem!(
+                    "sáhnutí na myš nepoznám: {e:#}";
+                    "I cannot tell when the mouse is touched: {e:#}"
+                )
+            });
             let (thread, id) = started.ok().flatten()?;
             Some(Self {
                 thread,

@@ -39,7 +39,7 @@ pub async fn read(router: &Router, pages: &[String]) -> Option<String> {
     match router.read_pages(pages).await {
         Ok(text) => text.filter(|t| !t.trim().is_empty()),
         Err(e) => {
-            crate::problem!("čtení skenu: {e:#}");
+            crate::problem!("čtení skenu: {e:#}"; "reading the scan: {e:#}");
             None
         }
     }

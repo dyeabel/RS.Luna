@@ -28,7 +28,7 @@ pub fn look_up(text: &str) -> Vec<Entry> {
 fn unpack() -> String {
     let mut all = String::new();
     if let Err(e) = flate2::read::GzDecoder::new(DATA).read_to_string(&mut all) {
-        crate::problem!("slovník: {e}");
+        crate::problem!("slovník: {e}"; "dictionary: {e}");
         return String::new();
     }
     all

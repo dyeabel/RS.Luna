@@ -520,14 +520,17 @@ impl Assistant {
                     }
                     Some(Input::StopWork(id)) => self.stop_work(id).await,
                     // Rozdělanou odpověď ukázka nepřeruší.
-                    Some(Input::TryVoice) => reply::within(Lang::Cs, || {
+                    Some(Input::TryVoice) => reply::within(self.store.get().jazyk, || {
                         self.speak_here(&say!(
                             "Dobrý den. Takhle teď budu znít.",
                             "Hello. This is how I will sound now."
                         ))
                     }),
                     Some(Input::Restarted(why)) => {
-                        crate::problem!("Luna spadla a znovu se spustila: {why}");
+                        crate::problem!(
+                            "Luna spadla a znovu se spustila: {why}";
+                            "Luna crashed and started again: {why}"
+                        );
                         self.tools.db.record("chyba", &format!("pád: {why}")); // jen česky: záznam
                         const NOTICE: reply::Text = reply::Text(
                             "Omlouvám se, spadla jsem a znovu se spustila. \
@@ -535,13 +538,15 @@ impl Assistant {
                             "Sorry, I crashed and started again. \
                              Please repeat the command you were in the middle of.",
                         );
-                        reply::within(Lang::Cs, || self.speak_here(NOTICE.now()));
+                        reply::within(self.store.get().jazyk, || self.speak_here(NOTICE.now()));
                         #[cfg(all(windows, not(test)))]
                         crate::tray::notify(reply::within(self.store.get().jazyk, || NOTICE.now()));
                     }
                     Some(Input::Plan(order)) => self.on_plan_order(order).await,
                     Some(Input::Form(input)) => self.on_form(input).await,
-                    Some(Input::Unfinished) => self.tell_unfinished(),
+                    Some(Input::Unfinished) => {
+                        reply::within(self.store.get().jazyk, || self.tell_unfinished())
+                    }
                     Some(Input::Quit) => return Ok(()),
                     Some(Input::End) | None => ending = true,
                 },
@@ -818,7 +823,7 @@ impl Assistant {
             return;
         }
         self.switch_to(None).await;
-        reply::set(Lang::Cs);
+        reply::set(self.store.get().jazyk);
         // Minulou odpověď by konec otázky zapsal znovu, i tu z anonymního režimu.
         self.said.clear();
         self.asked.clear();
@@ -1047,7 +1052,7 @@ impl Assistant {
         let free = !self.is_quiet() && !self.tools.focus.is_on();
         if due && self.store.get().ranni_prehled && free {
             // Výsledek ohlásí smyčka až později, řeč proto zůstane nastavená.
-            reply::set(Lang::Cs);
+            reply::set(self.store.get().jazyk);
             self.phone = None;
             self.correcting = None;
             self.asked.clear();
@@ -1076,8 +1081,8 @@ impl Assistant {
         if found.is_empty() {
             return;
         }
-        // Ptá se sama od sebe, česky, a otázka se skládá až po tomhle.
-        reply::set(Lang::Cs);
+        // Ptá se sama od sebe, jazykem aplikace, a otázka se skládá až po tomhle.
+        reply::set(self.store.get().jazyk);
         let question = match found.as_slice() {
             [(_, actions)] => {
                 let what = match actions.first() {
@@ -1097,7 +1102,7 @@ impl Assistant {
         };
         // Bez zápisu by se ptala po každém spuštění.
         if let Err(e) = self.tools.db.save(ASKED, &[true]) {
-            crate::problem!("převod rutin: {e:#}");
+            crate::problem!("převod rutin: {e:#}"; "converting routines: {e:#}");
             return;
         }
         self.correcting = None;

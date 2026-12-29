@@ -724,7 +724,10 @@ impl Form {
             Ok(None) => return Heard::Nothing,
             Err(_) => {
                 // Chyba může citovat obsah polí.
-                crate::problem!("formulář: místní model neodpověděl");
+                crate::problem!(
+                    "formulář: místní model neodpověděl";
+                    "form: the local model did not answer"
+                );
                 return Heard::Nothing;
             }
         };

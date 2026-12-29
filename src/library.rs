@@ -157,7 +157,10 @@ fn papers(folder: &Path) -> Result<Vec<Paper>> {
                 changed: changed.map_or(0, |t| t.as_millis() as i64),
             });
             if found.len() == FILES {
-                crate::note!("Dokumentů je víc než {FILES}, hledám jen v části.");
+                crate::note!(
+                    "Dokumentů je víc než {FILES}, hledám jen v části.";
+                    "There are more than {FILES} documents, I search only some of them."
+                );
                 return Ok(found);
             }
         }
@@ -455,7 +458,7 @@ impl Upkeep {
                 Ok(Ok(0)) => 30 * 60,
                 Ok(Ok(_)) => 30,
                 Ok(Err(e)) => {
-                    crate::problem!("hledání podle významu: {e:#}");
+                    crate::problem!("hledání podle významu: {e:#}"; "search by meaning: {e:#}");
                     60 * 60
                 }
                 Err(_) => 60 * 60,

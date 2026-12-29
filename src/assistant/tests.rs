@@ -8023,6 +8023,51 @@ async fn own_notices_stay_czech_after_english() {
     s.end().await;
 }
 
+#[tokio::test]
+async fn own_notices_follow_the_application() {
+    let s = start_prepared("rec-hlaseni-aplikace", None, |a| {
+        a.computer = || crate::alerts::Status {
+            battery: Some(10),
+            ..Default::default()
+        };
+        a.last_alert = Instant::now() - Duration::from_secs(61);
+        a.store.change(|s| s.jazyk = Lang::En).unwrap();
+    });
+    assert_eq!(voiced(&s, "battery").await.1, Some(Lang::En));
+
+    let now = Now::local();
+    let event = crate::ics::Event {
+        nazev: "porada".into(),
+        zacatek: now.stamp() + 15 * 60 + 2,
+        konec: now.stamp() + 3600,
+        ..Default::default()
+    };
+    crate::reply::within(Lang::Cs, || {
+        let (at, repeat) = (now.stamp() + 2, crate::when::Repeat::Jednou);
+        s.tools
+            .reminders
+            .add(at, "koš", repeat, false, now)
+            .unwrap();
+        s.tools.focus.start(now.stamp() + 2, now, &s.fake).unwrap();
+    });
+    let add = crate::agenda::Ask::Add(event);
+    s.tools.agenda.ask(&add, now).unwrap();
+    assert_eq!(voiced(&s, "porada").await.1, Some(Lang::En));
+    assert_eq!(voiced(&s, "Focus").await.1, Some(Lang::En));
+    assert_eq!(voiced(&s, "Připomínka: koš.").await.1, Some(Lang::Cs));
+
+    let before = s.voiced.lock().unwrap().len();
+    s.tools.morning.arrive();
+    let _ = s.input.send(Input::Stop);
+    until("ranní přehled", || {
+        s.voiced.lock().unwrap().len() > before
+    })
+    .await;
+    let morning = s.voiced.lock().unwrap()[before].clone();
+    assert_eq!(morning.1, Some(Lang::En), "{}", morning.0);
+    s.end().await;
+}
+
 /// Text delší, než aby ho Luna po úpravě řekla: zazní jen věta, že je ve schránce.
 const LONG_FIXED: &str = "Dobrý den, posílám fakturu za minulý měsíc a k ní i přehled všech \
      odpracovaných hodin. Prosím o její úhradu do konce příštího týdne na účet, který je \

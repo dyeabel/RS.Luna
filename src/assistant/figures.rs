@@ -393,7 +393,7 @@ pub(super) async fn on_figure(
 }
 
 fn failed(e: tokio::task::JoinError) -> String {
-    crate::problem!("graf: {e}");
+    crate::problem!("graf: {e}"; "chart: {e}");
     crate::reply::Text(
         "Graf se nepodařilo nakreslit.",
         "I could not draw the chart.",

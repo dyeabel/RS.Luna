@@ -140,7 +140,7 @@ impl From<io::Error> for Trouble {
             Some(32 | 33) => Self::Busy,
             Some(2 | 3) => Self::Gone,
             _ => {
-                crate::problem!("soubor: {error}");
+                crate::problem!("soubor: {error}"; "file: {error}");
                 Self::Other(say!(
                     "Windows to nedovolily, nic jsem nezměnila.",
                     "Windows did not allow it, I changed nothing."
@@ -443,7 +443,7 @@ fn settle(before: Identity, from: &Path, to: &Path) -> Result<(), Trouble> {
         return Ok(());
     }
     if let Err(error) = fs::remove_file(to) {
-        crate::problem!("kopie souboru: {error}");
+        crate::problem!("kopie souboru: {error}"; "file copy: {error}");
         return Err(Trouble::Other(say!(
             "Soubor zůstal na svém místě a jeho kopii v nové složce smazat nejde.",
             "The file stayed where it was and its copy in the new folder cannot be deleted."
@@ -521,7 +521,7 @@ pub fn recycle(places: &[Place], file: &Path) -> Result<Recycled, Trouble> {
         return Err(Trouble::Busy);
     }
     if !seen.refused {
-        crate::problem!("koš: {codes:?}");
+        crate::problem!("koš: {codes:?}"; "recycle bin: {codes:?}");
     }
     Err(Trouble::NoBin)
 }
@@ -562,7 +562,10 @@ pub fn restore(gone: &Recycled) -> Result<(), Trouble> {
     if let Some(rest) = name.strip_prefix("$R")
         && let Err(error) = fs::remove_file(gone.bin.with_file_name(format!("$I{rest}")))
     {
-        crate::problem!("popis souboru v koši: {error}");
+        crate::problem!(
+            "popis souboru v koši: {error}";
+            "description of the file in the recycle bin: {error}"
+        );
     }
     Ok(())
 }

@@ -426,7 +426,7 @@ impl Assistant {
 
     fn erase_saved(&self) {
         if let Err(e) = self.tools.db.erase(SAVED) {
-            crate::problem!("rozdělaný úkol: {e:#}");
+            crate::problem!("rozdělaný úkol: {e:#}"; "unfinished task: {e:#}");
         }
     }
 
@@ -446,7 +446,7 @@ impl Assistant {
             cas: Now::local().stamp(),
         };
         if let Err(e) = self.tools.db.save(SAVED, &[saved]) {
-            crate::problem!("rozdělaný úkol: {e:#}");
+            crate::problem!("rozdělaný úkol: {e:#}"; "unfinished task: {e:#}");
         }
     }
 
@@ -456,7 +456,7 @@ impl Assistant {
             return;
         }
         let saved: Vec<Saved> = self.tools.db.load(SAVED).unwrap_or_else(|e| {
-            crate::problem!("rozdělaný úkol: {e:#}");
+            crate::problem!("rozdělaný úkol: {e:#}"; "unfinished task: {e:#}");
             Vec::new()
         });
         self.erase_saved();

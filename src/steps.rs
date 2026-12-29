@@ -272,7 +272,12 @@ async fn follow(
             Err(e) => Err(anyhow::anyhow!("snímek okna: {e:#}")), // jen česky: do logu
         };
         let found = found
-            .inspect_err(|e| crate::problem!("hledání na snímku: {e:#}"))
+            .inspect_err(|e| {
+                crate::problem!(
+                    "hledání na snímku: {e:#}";
+                    "searching the screenshot: {e:#}"
+                )
+            })
             .ok()
             .flatten();
         let on_screen = |(x, y)| shot.as_ref().ok()?.0.place(x, y).ok();

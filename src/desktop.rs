@@ -114,15 +114,21 @@ async fn handle(call: Call, tools: &Arc<Tools>, inputs: &mpsc::UnboundedSender<I
         );
         let action = Action::from_call(&call.name, &call.input)?;
         let (judge, judged) = (Arc::clone(tools), action.clone());
-        let rule = crate::reply::spawn_blocking(move || judge.rule(&judged, !is_planning(&judged)))
-            .await?;
+        // Na svolení se Luna ptá sama, jazykem aplikace.
+        let lang = tools.db.store().get().jazyk;
+        let rule = crate::reply::scope(lang, async move {
+            crate::reply::spawn_blocking(move || judge.rule(&judged, !is_planning(&judged))).await
+        })
+        .await?;
         if let Rule::Ask(question) | Rule::Firm(question) = &rule {
             let (answer, reply) = oneshot::channel();
             let asking = Asking {
-                question: crate::say!(
-                    "Žádá o to Claude Desktop. {question}",
-                    "Claude Desktop is asking for this. {question}"
-                ),
+                question: crate::reply::within(lang, || {
+                    crate::say!(
+                        "Žádá o to Claude Desktop. {question}",
+                        "Claude Desktop is asking for this. {question}"
+                    )
+                }),
                 note: action.consent_note(question),
                 firm: matches!(rule, Rule::Firm(_)),
                 answer,
@@ -208,7 +214,10 @@ pub async fn listen(store: Store, tools: Arc<Tools>, inputs: mpsc::UnboundedSend
                 Ok(pipe) => pipe,
                 Err(e) => {
                     if !failed {
-                        crate::problem!("propojení s Claude Desktop: {e}");
+                        crate::problem!(
+                            "propojení s Claude Desktop: {e}";
+                            "connection to Claude Desktop: {e}"
+                        );
                     }
                     failed = true;
                     tokio::time::sleep(Duration::from_secs(5)).await;
@@ -231,7 +240,10 @@ pub async fn listen(store: Store, tools: Arc<Tools>, inputs: mpsc::UnboundedSend
                 // bez odpovědi: server pro Claude Desktop
                 tokio::spawn(async move {
                     if let Err(e) = talk(pipe, tools, inputs).await {
-                        crate::problem!("volání z Claude Desktop: {e:#}");
+                        crate::problem!(
+                            "volání z Claude Desktop: {e:#}";
+                            "call from Claude Desktop: {e:#}"
+                        );
                     }
                 });
             }

@@ -311,7 +311,13 @@ impl Voices {
     }
 
     fn report(&mut self, problem: Later) {
-        crate::problem!("{problem}\n  Mluví náhradní hlas z Windows.");
+        let [cs, en] = [Lang::Cs, Lang::En]
+            .map(|lang| crate::reply::within(lang, || problem.now().to_string()));
+        // jiné údaje: tatáž chyba v každé řeči
+        crate::problem!(
+            "{cs}\n  Mluví náhradní hlas z Windows.";
+            "{en}\n  A backup Windows voice is speaking."
+        );
         self.problem = Some(problem);
     }
 
@@ -384,7 +390,7 @@ impl Speaker {
                     Job::Record(text, lang, done) => {
                         match voices.synthesize(&text, lang, &settings.get()) {
                             Ok(wav) => drop(done.send(wav)),
-                            Err(e) => crate::problem!("hlas: {e:#}"),
+                            Err(e) => crate::problem!("hlas: {e:#}"; "voice: {e:#}"),
                         }
                         continue;
                     }
@@ -392,7 +398,10 @@ impl Speaker {
                 let valid = || state.generation.load(Ordering::SeqCst) == generation;
                 let wav = valid()
                     .then(|| voices.synthesize(&text, lang, &settings.get()))
-                    .and_then(|r| r.inspect_err(|e| crate::problem!("hlas: {e:#}")).ok())
+                    .and_then(|r| {
+                        r.inspect_err(|e| crate::problem!("hlas: {e:#}"; "voice: {e:#}"))
+                            .ok()
+                    })
                     .filter(|_| valid());
                 if let Some(problem) = voices.problem.take() {
                     *state.problem.lock().unwrap() = Some(problem);

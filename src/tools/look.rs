@@ -138,7 +138,7 @@ impl Tools {
                 now.cpu = load.cpu.round() as u32;
                 now.memory = (load.used, load.total);
             }
-            Err(e) => crate::problem!("zátěž počítače: {e:#}"),
+            Err(e) => crate::problem!("zátěž počítače: {e:#}"; "computer load: {e:#}"),
         }
         now
     }
@@ -236,7 +236,12 @@ impl Tools {
         let shot = self.device.shot(Frame::Sharp)?;
         // Bez nápisů se hledá jen podle obrázku.
         let read = self.device.read(&shot.picture);
-        let read = read.inspect_err(|e| crate::problem!("nápisy na snímku: {e:#}"));
+        let read = read.inspect_err(|e| {
+            crate::problem!(
+                "nápisy na snímku: {e:#}";
+                "labels on the screenshot: {e:#}"
+            )
+        });
         let view = self.device.view(false);
         let elements = view.map(|v| v.elements).unwrap_or_default();
         let labels = labels::join(read.unwrap_or_default(), &elements, &shot);

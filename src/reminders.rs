@@ -722,7 +722,10 @@ impl Reminders {
         next.sort_by_key(Reminder::next_at);
         *list = next;
         if let Err(e) = self.db.save(TABLE, &list) {
-            crate::problem!("připomínky nejdou uložit: {e:#}");
+            crate::problem!(
+                "připomínky nejdou uložit: {e:#}";
+                "the reminders cannot be saved: {e:#}"
+            );
         }
         said
     }

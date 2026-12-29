@@ -145,7 +145,7 @@ impl Hud {
             // bez odpovědi: ukazatel
             std::thread::spawn(move || {
                 if let Err(e) = window::run(&shown, &click, &store) {
-                    crate::problem!("HUD: {e:#}");
+                    crate::problem!("HUD: {e:#}"; "HUD: {e:#}");
                 }
             });
         }
@@ -588,7 +588,7 @@ pub fn show_code(modules: Vec<bool>, size: usize, open: impl Fn() -> bool + Send
     // bez odpovědi: ukazatel
     std::thread::spawn(move || {
         if let Err(e) = window::show(title, &image, None, false, open) {
-            crate::problem!("QR kód: {e:#}");
+            crate::problem!("QR kód: {e:#}"; "QR code: {e:#}");
         }
     });
     #[cfg(not(windows))]
@@ -732,7 +732,7 @@ pub fn show_numbers(window: isize, tags: Vec<Tag>, open: Arc<AtomicBool>) {
     // bez odpovědi: ukazatel
     std::thread::spawn(move || {
         if let Err(e) = window::numbers(window, tags, title, &open) {
-            crate::problem!("čísla na obrazovce: {e:#}");
+            crate::problem!("čísla na obrazovce: {e:#}"; "numbers on the screen: {e:#}");
         }
         open.store(false, Ordering::Relaxed);
     });

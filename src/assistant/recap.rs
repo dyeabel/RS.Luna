@@ -110,7 +110,7 @@ impl Assistant {
                 }
                 Ok(Done::Named(true)) => {}
                 Ok(Done::Named(false)) => self.named_at = Some(Instant::now()),
-                Err(e) if e.is_panic() => crate::problem!("souhrn: {e}"),
+                Err(e) if e.is_panic() => crate::problem!("souhrn: {e}"; "summary: {e}"),
                 Err(_) => {}
             }
         }
@@ -141,7 +141,7 @@ impl Assistant {
             self.tidying = Some(crate::reply::spawn(async move {
                 let named = history::labels::name_next(&db, &router).await;
                 Done::Named(named.unwrap_or_else(|e| {
-                    crate::problem!("název rozhovoru: {e:#}");
+                    crate::problem!("název rozhovoru: {e:#}"; "conversation title: {e:#}");
                     false
                 }))
             }));

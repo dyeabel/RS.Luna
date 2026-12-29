@@ -292,7 +292,16 @@ fn install() -> Result<()> {
 fn wizard(data: &std::path::Path) -> Result<()> {
     let data = std::path::absolute(data)?;
     gui::wizard::open(gui::wizard::Start {
-        home: data.parent().context("složka s daty nikam nepatří")?.into(),
+        home: data
+            .parent()
+            .with_context(|| {
+                let missing = Text(
+                    "složka s daty nikam nepatří",
+                    "the data folder is not inside any folder",
+                );
+                within(language(&data), || missing.now())
+            })?
+            .into(),
         language: language(&data),
         data,
         installs: false,
@@ -476,14 +485,14 @@ fn main() -> Result<()> {
                         let to = luna::translating::target(order, text);
                         let start = std::time::Instant::now();
                         let said = router
-                            .translate(text, to.context("to není překlad")?)
+                            .translate(text, to.context("to není překlad")?) // jen česky: vývojářský příkaz
                             .await?;
                         println!("{line}\t{to:?}\t{:.1?}\t{said:?}", start.elapsed());
                         continue;
                     }
                     // „namet: obrázek“ je zadání bez kreslení.
                     if let Some(text) = line.strip_prefix("namet: ") {
-                        let wish = luna::drawing::wanted(text).context("to není obrázek")?;
+                        let wish = luna::drawing::wanted(text).context("to není obrázek")?; // jen česky: vývojářský příkaz
                         let start = std::time::Instant::now();
                         let prompt = router.picture_prompt(&wish.what, &[], &[]).await;
                         let (took, czech, english) =
@@ -555,7 +564,7 @@ fn main() -> Result<()> {
                     if let Some(all) = line.strip_prefix("zmen: ") {
                         let parts: Vec<&str> = all.split(" => ").collect();
                         let [czech, english, said] = parts[..] else {
-                            anyhow::bail!("čekám tři části");
+                            anyhow::bail!("čekám tři části"); // jen česky: vývojářský příkaz
                         };
                         let last = luna::drawing::Prompt {
                             czech: czech.into(),
@@ -584,7 +593,7 @@ fn main() -> Result<()> {
                     }
                     // „kresli: přání“ nakreslí obrázek vedle nastavení.
                     if let Some(wish) = line.strip_prefix("kresli: ") {
-                        let wish = luna::drawing::wanted(wish).context("to není obrázek")?;
+                        let wish = luna::drawing::wanted(wish).context("to není obrázek")?; // jen česky: vývojářský příkaz
                         let start = std::time::Instant::now();
                         let settings = store.get();
                         let prompt = router.picture_prompt(&wish.what, &[], &[]).await;
@@ -712,12 +721,25 @@ fn main() -> Result<()> {
         },
         Cmd::Obnov { zaloha, data } => {
             #[cfg(windows)]
-            anyhow::ensure!(autostart::is_first(), "Nejdřív ukončete Lunu.");
+            anyhow::ensure!(
+                autostart::is_first(),
+                within(language(&data), || Text(
+                    "Nejdřív ukončete Lunu.",
+                    "Quit Luna first."
+                )
+                .now())
+            );
             let from = match zaloha {
                 Some(from) => from,
                 None => backup::folder_in(&data)
                     .and_then(|f| Some(backup::all(&f).pop()?.1))
-                    .context("Žádnou zálohu jsem nenašla, zadejte její složku.")?,
+                    .with_context(|| {
+                        let none = Text(
+                            "Žádnou zálohu jsem nenašla, zadejte její složku.",
+                            "I found no backup, give me its folder.",
+                        );
+                        within(language(&data), || none.now())
+                    })?,
             };
             let aside = backup::restore(&data, &from, Now::local(), ask_key)?;
             println!(
@@ -729,7 +751,7 @@ fn main() -> Result<()> {
         Cmd::Usi { soubory } => {
             for file in soubory {
                 let data = std::fs::read(&file)?;
-                anyhow::ensure!(data.len() > 44, "{} není WAV", file.display());
+                anyhow::ensure!(data.len() > 44, "{} není WAV", file.display()); // jen česky: vývojářský příkaz
                 let rate = u32::from_le_bytes(data[24..28].try_into()?);
                 let samples: Vec<f32> = data[44..]
                     .as_chunks::<2>()
@@ -801,7 +823,7 @@ fn assistant(args: Assist) -> Result<()> {
     if !args.text
         && let Err(e) = autostart::take_over(&startup)
     {
-        luna::problem!("spouštění po přihlášení: {e}");
+        luna::problem!("spouštění po přihlášení: {e}"; "starting at sign-in: {e}");
     }
     let store = open_settings(&args.data)?;
     let spending = Spending::open(args.data.join("utrata.json"))?;
@@ -829,7 +851,10 @@ fn assistant(args: Assist) -> Result<()> {
             Arc::clone(&tools),
         )),
         Err(e) => {
-            luna::problem!("přihlášení ke Claudovi je špatně nastavené: {e}");
+            luna::problem!(
+                "přihlášení ke Claudovi je špatně nastavené: {e}";
+                "signing in to Claude is set up wrong: {e}"
+            );
             None
         }
     };
@@ -837,7 +862,12 @@ fn assistant(args: Assist) -> Result<()> {
         None
     } else {
         Speaker::start(store.clone())
-            .inspect_err(|e| luna::problem!("hlas nefunguje: {e:#}"))
+            .inspect_err(|e| {
+                luna::problem!(
+                    "hlas nefunguje: {e:#}";
+                    "the voice does not work: {e:#}"
+                )
+            })
             .ok()
     };
     // Vstup se ověří dřív, než se objeví HUD, který by tvrdil, že je Luna připravená.
@@ -873,14 +903,17 @@ fn assistant(args: Assist) -> Result<()> {
                     opens = false;
                     match hex.open() {
                         Ok(()) => {
-                            luna::note!("Spustila jsem Hex.");
+                            luna::note!("Spustila jsem Hex."; "I have started Hex.");
                             continue;
                         }
                         Err(e) => luna::problem!("{e:#}"),
                     }
                 }
                 if patience == 0 {
-                    luna::problem!("{e:#} Zatím můžete psát, hlas se připojí sám.");
+                    luna::problem!(
+                        "{e:#} Zatím můžete psát, hlas se připojí sám.";
+                        "{e:#} You can type for now, the voice will connect by itself."
+                    );
                 }
                 patience -= 1;
                 std::thread::sleep(std::time::Duration::from_secs(5));
@@ -947,19 +980,28 @@ fn assistant(args: Assist) -> Result<()> {
         ));
         if let Ok(client) = client {
             let (hud, model) = (hud.clone(), store.get().model);
+            // Hlásí se sama, jazykem aplikace.
+            let lang = store.get().jazyk;
             // bez odpovědi: spouštění programu
-            tokio::spawn(async move {
+            tokio::spawn(luna::reply::scope(lang, async move {
                 match brain::check(&client, &model).await {
                     Ok(()) => {
-                        luna::note!("Claude je připojený ({model}).");
-                        hud.set(State::Done, "Luna je připravená");
+                        luna::note!(
+                            "Claude je připojený ({model}).";
+                            "Claude is connected ({model})."
+                        );
+                        let ready = Text("Luna je připravená", "Luna is ready");
+                        hud.set(State::Done, ready.now());
                     }
                     Err(e) => {
-                        luna::problem!("{e}. Místní povely fungují i bez Clauda.");
+                        luna::problem!(
+                            "{e}. Místní povely fungují i bez Clauda.";
+                            "{e}. Local commands work without Claude too."
+                        );
                         hud.set(State::Error, &e.to_string());
                     }
                 }
-            });
+            }));
         }
         if let Some(why) = args.po_padu {
             let _ = restarted.send(Input::Restarted(why));

@@ -199,7 +199,7 @@ impl App {
         }
         match history::listed(db, &made_for.1) {
             Ok(talks) => self.past.talks = talks,
-            Err(e) => problem!("historie: {e:#}"),
+            Err(e) => problem!("historie: {e:#}"; "history: {e:#}"),
         }
         let place = |talk: &Talk| {
             let found = history::found(db, talk, &made_for.1);
@@ -373,7 +373,7 @@ impl App {
 
     fn label(&mut self, done: anyhow::Result<()>) {
         if let Err(e) = done {
-            problem!("historie: {e:#}");
+            problem!("historie: {e:#}"; "history: {e:#}");
         }
         self.past.made_for = None;
     }
@@ -395,7 +395,10 @@ impl App {
                     said: said(&running),
                 });
             }
-            Err(e) => problem!("rozhovor nejde otevřít: {e:#}"),
+            Err(e) => problem!(
+                "rozhovor nejde otevřít: {e:#}";
+                "the conversation cannot be opened: {e:#}"
+            ),
         }
     }
 
@@ -403,7 +406,10 @@ impl App {
         let db = &self.parts.tools.db;
         let live = self.past.live == Some(talk.id());
         if let Err(e) = history::forget(db, talk) {
-            return problem!("rozhovor nejde smazat: {e:#}");
+            return problem!(
+                "rozhovor nejde smazat: {e:#}";
+                "the conversation cannot be deleted: {e:#}"
+            );
         }
         self.past.sure = None;
         self.past.made_for = None;
@@ -607,7 +613,7 @@ impl App {
             if shown.clicked()
                 && let Err(e) = self.parts.tools.open_place(path)
             {
-                problem!("obrázek nejde otevřít: {e:#}");
+                problem!("obrázek nejde otevřít: {e:#}"; "the picture cannot be opened: {e:#}");
             }
         }
         ui.label(RichText::new(&entry.time).small().color(DIM));
@@ -1002,7 +1008,7 @@ fn thumbnail(png: &[u8]) -> Option<egui::ColorImage> {
 fn bubble(ui: &mut Ui, entry: &Entry, id: egui::Id) {
     if matches!(entry.kind, Kind::Note | Kind::Problem) {
         let color = if entry.kind == Kind::Note { DIM } else { BAD };
-        let text = RichText::new(format!("{}  {}", entry.time, entry.text)).small();
+        let text = RichText::new(format!("{}  {}", entry.time, entry.shown())).small();
         ui.add(Label::new(text.color(color)).selectable(true));
         ui.add_space(4.0);
         return;

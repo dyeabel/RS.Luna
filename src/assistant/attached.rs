@@ -398,7 +398,7 @@ impl Assistant {
                 None => text.clone(),
             };
             if let Err(e) = attached.prepare().await {
-                crate::problem!("příloha z telefonu: {e:#}");
+                crate::problem!("příloha z telefonu: {e:#}"; "attachment from the phone: {e:#}");
                 let _ = events.send(Event::Refused {
                     shown: crate::reply::Text(
                         "přílohu se nepodařilo přečíst",
@@ -445,7 +445,7 @@ impl Assistant {
                         return Ok(());
                     }
                     Err(why) => {
-                        crate::note!("Předávám Claudovi: {why}");
+                        crate::note!("Předávám Claudovi: {why}"; "Handing over to Claude: {why}");
                         tools.db.record(db::HANDOFF, &format!("{why}: {text}"));
                     }
                 }

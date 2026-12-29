@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex, MutexGuard},
 };
 
-use crate::{clock::Now, form::Form, plan};
+use crate::{clock::Now, form::Form, plan, reply::Lang};
 
 const MOST: usize = 500;
 /// Kolik posledních obrázků zůstane v paměti. Na disku jsou všechny.
@@ -58,6 +58,18 @@ pub struct Entry {
     /// Odpověď od modelu, značky v ní jsou formátování. Jinde patří k textu.
     pub formatted: bool,
     pub picture: Option<Picture>,
+    /// Anglické znění poznámky a chyby. Ostatní záznamy ho nemají.
+    pub english: Option<String>,
+}
+
+impl Entry {
+    /// Znění v současné řeči, bez anglického znění to uložené.
+    pub fn shown(&self) -> &str {
+        match (crate::reply::current(), &self.english) {
+            (Lang::En, Some(english)) => english,
+            _ => &self.text,
+        }
+    }
 }
 
 /// Otázka na svolení, kterou jde potvrdit i tlačítkem.
@@ -167,10 +179,15 @@ impl Feed {
     }
 
     pub fn push(&self, kind: Kind, text: &str) {
-        self.add(kind, text, false);
+        self.add(kind, text, false, None);
     }
 
-    fn add(&self, kind: Kind, text: &str, by_claude: bool) {
+    /// Poznámka nebo chyba v obou jazycích.
+    pub fn both(&self, kind: Kind, text: &str, english: &str) {
+        self.add(kind, text, false, Some(english.trim().into()));
+    }
+
+    fn add(&self, kind: Kind, text: &str, by_claude: bool, english: Option<String>) {
         let mut inner = self.lock();
         let text = text.trim();
         // Stejná chyba se umí opakovat každou vteřinu.
@@ -189,6 +206,7 @@ impl Feed {
             by_claude,
             formatted: false,
             picture: None,
+            english,
         });
         inner.count += 1;
         if inner.entries.len() > MOST {
@@ -236,7 +254,7 @@ impl Feed {
             last.text = format!("{} {}", last.text, text.trim());
             return;
         }
-        self.add(Kind::Luna, text, by_claude);
+        self.add(Kind::Luna, text, by_claude, None);
     }
 
     /// Kus odpovědi od modelu, viz [`crate::markdown::Pieces`].
@@ -248,7 +266,7 @@ impl Feed {
                 .back()
                 .is_none_or(|last| last.kind != Kind::Luna)
         {
-            self.add(Kind::Luna, piece, by_claude);
+            self.add(Kind::Luna, piece, by_claude, None);
         } else if let Some(last) = self.lock().entries.back_mut() {
             last.text = crate::markdown::add(&last.text, piece);
         }
@@ -365,23 +383,34 @@ impl Feed {
     }
 }
 
-/// Chyba do konzole i do okna.
+/// Chyba do konzole i do okna: `problem!("česky {e:#}"; "English {e:#}")`. Konzole dostane
+/// češtinu. Jediné znění smí mít jen text bez písmen mimo závorky.
 #[macro_export]
 macro_rules! problem {
-    ($($part:tt)*) => {{
-        let text = format!($($part)*);
+    ($only:literal) => {{
+        let text = format!($only);
         eprintln!("! {text}");
         $crate::feed::shared().push($crate::feed::Kind::Problem, &text);
     }};
+    ($cs:literal; $en:literal) => {{
+        let text = format!($cs);
+        eprintln!("! {text}");
+        $crate::feed::shared().both($crate::feed::Kind::Problem, &text, &format!($en));
+    }};
 }
 
-/// Poznámka do konzole i do okna.
+/// Poznámka do konzole i do okna, tvary jako [`problem!`].
 #[macro_export]
 macro_rules! note {
-    ($($part:tt)*) => {{
-        let text = format!($($part)*);
+    ($only:literal) => {{
+        let text = format!($only);
         println!("{text}");
         $crate::feed::shared().push($crate::feed::Kind::Note, &text);
+    }};
+    ($cs:literal; $en:literal) => {{
+        let text = format!($cs);
+        println!("{text}");
+        $crate::feed::shared().both($crate::feed::Kind::Note, &text, &format!($en));
     }};
 }
 
@@ -401,6 +430,30 @@ mod tests {
         let said = "Stačí dva kroky: Otevřete složku. ";
         assert!(feed.formatted(said).unwrap().contains("**dva kroky**"));
         assert_eq!(feed.formatted("Přečetla jsem vám zprávu."), None);
+    }
+
+    #[test]
+    fn note_is_logged_in_czech_and_shown_in_both() {
+        use crate::reply::{Lang, within};
+        let n = 7;
+        crate::note!("Zkouška obou znění {n}."; "Both languages, test {n}.");
+        let entries = shared().entries();
+        let note = entries.iter().find(|e| e.text == "Zkouška obou znění 7.");
+        let note = note.expect("poznámka v záznamu");
+        assert_eq!(note.english.as_deref(), Some("Both languages, test 7."));
+        assert_eq!(note.shown(), "Zkouška obou znění 7.");
+        within(Lang::En, || {
+            assert_eq!(note.shown(), "Both languages, test 7.")
+        });
+        // Stejná chyba po sobě se dál zahodí.
+        let feed = Feed::default();
+        feed.both(Kind::Problem, "nejde to", "it fails");
+        feed.both(Kind::Problem, "nejde to", "it fails");
+        assert_eq!(texts(&feed), ["nejde to"]);
+        // Poznámka ze starší historie se ukáže, jak byla uložená.
+        feed.push(Kind::Note, "Znovu spuštěno");
+        let old = feed.entries().pop().unwrap();
+        within(Lang::En, || assert_eq!(old.shown(), "Znovu spuštěno"));
     }
 
     #[test]

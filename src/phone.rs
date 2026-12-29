@@ -925,7 +925,10 @@ impl Server {
                             let why = Later::new(|| format!("{e:#}"));
                             *self.phones.0.problem.lock().unwrap() = Some(why);
                             if !known {
-                                crate::problem!("spojení s telefonem: {e:#}");
+                                crate::problem!(
+                                    "spojení s telefonem: {e:#}";
+                                    "connection to the phone: {e:#}"
+                                );
                                 self.hud.set(
                                     State::Error,
                                     crate::reply::Text(
@@ -987,7 +990,10 @@ impl Server {
             };
             // Tailscale se po startu počítače přihlásí až za chvíli, proto se zkouší dál.
             if Some(&failed) != known.as_ref() {
-                crate::problem!("spojení z internetu: {failed}");
+                crate::problem!(
+                    "spojení z internetu: {failed}";
+                    "connection from the internet: {failed}"
+                );
             }
             self.phones
                 .set_tunnel(tunnel::State::Failed(failed.clone()));
@@ -1370,7 +1376,7 @@ async fn pair(
             .now(),
         ),
         Err(e) => {
-            crate::problem!("párování telefonu: {e:#}");
+            crate::problem!("párování telefonu: {e:#}"; "pairing the phone: {e:#}");
             refuse(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 crate::reply::Text(

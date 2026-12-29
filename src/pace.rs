@@ -148,7 +148,7 @@ impl Pace {
         let old = turns.len().saturating_sub(KEPT);
         turns.drain(..old);
         if let Err(e) = self.db.save(LIST, &turns) {
-            crate::problem!("měření rychlosti: {e:#}");
+            crate::problem!("měření rychlosti: {e:#}"; "speed measurement: {e:#}");
         }
     }
 

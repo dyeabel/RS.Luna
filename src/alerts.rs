@@ -5,6 +5,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::say;
+
 /// Po takové přestávce se sezení počítá znovu.
 const BREAK: Duration = Duration::from_secs(5 * 60);
 const SITTING: Duration = Duration::from_secs(2 * 60 * 60);
@@ -55,13 +57,19 @@ impl Alerts {
         if let Some(percent) = status.battery.filter(|b| *b <= 15)
             && self.first(now, "baterie")
         {
-            let text = format!("Baterie má už jen {percent} procent, připojte nabíječku.");
+            let text = say!(
+                "Baterie má už jen {percent} procent, připojte nabíječku.",
+                "The battery is down to {percent} percent, plug in the charger."
+            );
             return Some((About::Battery, text));
         }
         for (letter, free, total) in &status.disks {
             if *free < 10 * GB && free * 20 < *total && self.first(now, &format!("disk {letter}")) {
                 let left = free / GB;
-                let text = format!("Na disku {letter} dochází místo, zbývá {left} gigabajtů.");
+                let text = say!(
+                    "Na disku {letter} dochází místo, zbývá {left} gigabajtů.",
+                    "Drive {letter} is running out of space, {left} gigabytes are left."
+                );
                 return Some((About::Disk, text));
             }
         }
@@ -70,8 +78,11 @@ impl Alerts {
             .is_some_and(|s| now.duration_since(s) >= SITTING)
         {
             self.sitting_since = Some(now);
-            let text = "Sedíte tu už dvě hodiny v kuse. Krátké protažení by neškodilo.";
-            return Some((About::Sitting, text.into()));
+            let text = say!(
+                "Sedíte tu už dvě hodiny v kuse. Krátké protažení by neškodilo.",
+                "You have been sitting here for two hours straight. A short stretch would do you good."
+            );
+            return Some((About::Sitting, text));
         }
         None
     }

@@ -51,7 +51,7 @@ fn reason(log: &str, code: Option<i32>) -> String {
         let what = lines.get(at + 1).copied().unwrap_or_default();
         return format!("{what} ({})", place.trim_end_matches(':'));
     }
-    format!("kód {:#X}", code.unwrap_or_default() as u32)
+    format!("kód {:#X}", code.unwrap_or_default() as u32) // jen česky: důvod pádu, je v řeči, ve které vznikl
 }
 
 /// Spouští Lunu, dokud padá. `start` dostane důvod posledního pádu.
@@ -74,8 +74,8 @@ pub fn run(data: &Path, mut start: impl FnMut(Stdio, Option<&str>) -> Result<Chi
         crashes.retain(|at| at.elapsed() < PERIOD);
         crashes.push(Instant::now());
         if crashes.len() > MOST {
-            note(data, "padá pořád dokola, znovu se nespustí");
-            anyhow::bail!("Luna několikrát po sobě spadla: {what}");
+            note(data, "padá pořád dokola, znovu se nespustí"); // jen česky: zápis pádů a konec hlídače do logu
+            anyhow::bail!("Luna několikrát po sobě spadla: {what}"); // jen česky: konec hlídače do logu
         }
         why = Some(what);
         thread::sleep(Duration::from_secs(2));
@@ -99,7 +99,7 @@ pub fn is_watched() {
     WATCHED.store(true, Ordering::Relaxed);
     std::panic::set_hook(Box::new(|info| {
         let place = info.location().map(ToString::to_string).unwrap_or_default();
-        let what = info.payload_as_str().unwrap_or("neznámá chyba");
+        let what = info.payload_as_str().unwrap_or("neznámá chyba"); // jen česky: log
         eprintln!("panicked at {place}:\n{}", without_content(what));
     }));
 }
@@ -126,7 +126,10 @@ pub fn vital(name: &'static str, work: impl FnOnce() + Send + 'static) {
             if WATCHED.load(Ordering::Relaxed) {
                 std::process::exit(BROKEN);
             }
-            crate::problem!("{name} přestal fungovat, spusťte Lunu znovu");
+            crate::problem!(
+                "{name} přestal fungovat, spusťte Lunu znovu";
+                "{name} stopped working, start Luna again"
+            );
         }
     };
     let _ = thread::Builder::new().name(name.into()).spawn(run);

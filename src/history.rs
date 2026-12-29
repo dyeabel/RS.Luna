@@ -257,6 +257,7 @@ fn read_part(db: &Db, (from, to): (i64, i64)) -> Result<Vec<Entry>> {
             by_claude: kind == "Claude",
             formatted: false,
             picture: None,
+            english: None,
             text,
         };
         match (entry.kind, shown) {
@@ -330,7 +331,7 @@ pub fn show_last(db: &Db, feed: &Feed) {
     let tidied =
         talks(db, "").and_then(|all| labels::keep_only(db, |id| all.iter().any(|t| t.id() == id)));
     if let Err(e) = tidied {
-        crate::problem!("historie: {e:#}");
+        crate::problem!("historie: {e:#}"; "history: {e:#}");
     }
     if db.is_anonymous() {
         return;
@@ -353,20 +354,20 @@ pub fn show_last(db: &Db, feed: &Feed) {
                 by_claude: false,
                 formatted: false,
                 picture: None,
+                english: None,
             };
             let mut all = vec![note(from.date(), from.time())];
             all.extend(entries);
-            all.push(note(
-                crate::reply::Text("Znovu spuštěno", "Restarted")
-                    .now()
-                    .into(),
-                Now::local().time(),
-            ));
+            const RESTARTED: crate::reply::Text = crate::reply::Text("Znovu spuštěno", "Restarted");
+            all.push(Entry {
+                english: Some(RESTARTED.1.into()),
+                ..note(RESTARTED.0.into(), Now::local().time())
+            });
             all.extend(now);
             feed.restore(all);
         }
         Ok(None) => {}
-        Err(e) => crate::problem!("historie: {e:#}"),
+        Err(e) => crate::problem!("historie: {e:#}"; "history: {e:#}"),
     }
 }
 
@@ -387,7 +388,7 @@ pub fn begin(db: &Db, older: Option<&Talk>) {
         db.save(STARTS, &starts)
     });
     if let Err(e) = done {
-        crate::problem!("historie: {e:#}");
+        crate::problem!("historie: {e:#}"; "history: {e:#}");
     }
 }
 

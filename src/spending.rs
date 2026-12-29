@@ -166,7 +166,7 @@ impl Spending {
         inner.months.retain(|k, _| !is_day(k) || *k >= old);
         *inner.months.entry(month()).or_default() += dollars;
         if let Err(e) = inner.save() {
-            crate::problem!("útratu nejde uložit: {e:#}");
+            crate::problem!("útratu nejde uložit: {e:#}"; "the spending cannot be saved: {e:#}");
         }
     }
 

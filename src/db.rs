@@ -215,7 +215,7 @@ impl Db {
             params![at, kind, text, shown],
         );
         if let Err(e) = written {
-            crate::problem!("záznam: {e}");
+            crate::problem!("záznam: {e}"; "log: {e}");
         }
     }
 

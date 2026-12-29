@@ -673,7 +673,7 @@ impl Router {
                 if router.phase() != Phase::Loading {
                     return;
                 }
-                crate::problem!("místní model: {e:#}");
+                crate::problem!("místní model: {e:#}"; "local model: {e:#}");
                 if code {
                     let failed = (settings.mistni_model_soubor.clone(), Instant::now());
                     *router.0.bad_code.lock().unwrap() = Some(failed);
@@ -1002,7 +1002,12 @@ impl Router {
         said += &format!("\nKliknout na: {what}");
         let grammar = r#"root ::= "0" | [1-9] [0-9]? [0-9]?"#;
         let picked = self.pick_with(prompt, &said, grammar).await;
-        let picked = picked.inspect_err(|e| crate::problem!("výběr nápisu: {e:#}"));
+        let picked = picked.inspect_err(|e| {
+            crate::problem!(
+                "výběr nápisu: {e:#}";
+                "choosing the label: {e:#}"
+            )
+        });
         let n: usize = picked.ok()??.trim().parse().ok()?;
         n.checked_sub(1).filter(|n| *n < texts.len())
     }
@@ -1029,7 +1034,12 @@ impl Router {
             serde_json::from_str::<Vec<Move>>(&text)
                 .with_context(|| format!("nečekaný postup „{text}“")) // jen česky: jen do logu
         });
-        let plan = plan.inspect_err(|e| crate::problem!("místní model: {e:#}"));
+        let plan = plan.inspect_err(|e| {
+            crate::problem!(
+                "místní model: {e:#}";
+                "local model: {e:#}"
+            )
+        });
         // „Klikni na hotel a rezervuj mi pokoj“ o psaní nemluví.
         let writes = guard::has(
             asked,
@@ -1087,7 +1097,7 @@ impl Router {
             match self.complete(port, &body, TEXT_TIMEOUT).await {
                 Ok((said, _)) => prompt = Prompt::read(&said).or(prompt),
                 Err(e) => {
-                    crate::problem!("místní model: {e:#}");
+                    crate::problem!("místní model: {e:#}"; "local model: {e:#}");
                     break;
                 }
             }
@@ -1129,7 +1139,7 @@ impl Router {
         let said = match self.complete(port, &body, TEXT_TIMEOUT).await {
             Ok((said, _)) => said,
             Err(e) => {
-                crate::problem!("místní model: {e:#}");
+                crate::problem!("místní model: {e:#}"; "local model: {e:#}");
                 return Prompt::plain(what);
             }
         };
@@ -1155,7 +1165,7 @@ impl Router {
         match self.complete(port, &body, CHOICE_TIMEOUT).await {
             Ok((said, _)) => encyclopedia::Topic::read(&said),
             Err(e) => {
-                crate::problem!("místní model: {e:#}");
+                crate::problem!("místní model: {e:#}"; "local model: {e:#}");
                 None
             }
         }
@@ -1205,7 +1215,7 @@ impl Router {
             }
             Ok(_) => Reading::Doubtful,
             Err(e) => {
-                crate::problem!("místní model: {e:#}");
+                crate::problem!("místní model: {e:#}"; "local model: {e:#}");
                 Reading::Doubtful
             }
         }
@@ -1232,7 +1242,7 @@ impl Router {
         match self.complete(port, &body, TEXT_TIMEOUT).await {
             Ok((said, _)) => said.trim() == "yes",
             Err(e) => {
-                crate::problem!("kontrola odpovědi: {e:#}");
+                crate::problem!("kontrola odpovědi: {e:#}"; "checking the answer: {e:#}");
                 false
             }
         }
@@ -1268,7 +1278,7 @@ impl Router {
         match self.complete(port, &body, TEXT_TIMEOUT).await {
             Ok((said, _)) => Change::read(&said),
             Err(e) => {
-                crate::problem!("místní model: {e:#}");
+                crate::problem!("místní model: {e:#}"; "local model: {e:#}");
                 None
             }
         }
@@ -1303,7 +1313,7 @@ impl Router {
         match self.complete(port, &body, TEXT_TIMEOUT).await {
             Ok((said, _)) => Some(said.trim() == "yes"),
             Err(e) => {
-                crate::problem!("kontrola obrázku: {e:#}");
+                crate::problem!("kontrola obrázku: {e:#}"; "checking the picture: {e:#}");
                 None
             }
         }
@@ -1343,14 +1353,16 @@ impl Router {
         );
         let change = self.0.space.lock().unwrap().change(card::free, big, small);
         if let Some(small) = change {
-            crate::note!(
-                "Místní model: {}.",
-                if small {
-                    "karta je plná, beru menší"
-                } else {
-                    "na kartě je zase místo, beru větší"
-                }
-            );
+            match small {
+                true => crate::note!(
+                    "Místní model: karta je plná, beru menší.";
+                    "Local model: the graphics card is full, taking the smaller one."
+                ),
+                false => crate::note!(
+                    "Místní model: na kartě je zase místo, beru větší.";
+                    "Local model: there is room on the graphics card again, taking the larger one."
+                ),
+            }
             self.0.phase.send_replace(Phase::Loading);
             *self.0.server.lock().unwrap() = None;
             self.spawn(settings, small);
@@ -1370,12 +1382,16 @@ impl Router {
     /// Načte místo běžného modelu ten na vývoj, nebo zpátky běžný. Oba najednou se do karty
     /// nevejdou.
     fn switch(&self, settings: Settings, code: bool) {
-        let what = if code {
-            "na vývoj" // jen česky: log
-        } else {
-            "na běžné věci" // jen česky: log
-        };
-        crate::note!("Místní model: beru ten {what}.");
+        match code {
+            true => crate::note!(
+                "Místní model: beru ten na vývoj.";
+                "Local model: taking the one for development."
+            ),
+            false => crate::note!(
+                "Místní model: beru ten na běžné věci.";
+                "Local model: taking the one for everyday things."
+            ),
+        }
         self.0.phase.send_replace(Phase::Loading);
         *self.0.server.lock().unwrap() = None;
         self.0.space.lock().unwrap().code = code;
@@ -1465,7 +1481,7 @@ impl Router {
                 ))
             }
             Err(e) => {
-                crate::problem!("místní model: {e:#}");
+                crate::problem!("místní model: {e:#}"; "local model: {e:#}");
                 None
             }
         }
@@ -1591,7 +1607,10 @@ impl Router {
         match answer {
             Ok((answer, _)) => crate::context::completed(text, history, &whole(START, &answer)),
             Err(e) => {
-                crate::problem!("návaznost věty: {e:#}");
+                crate::problem!(
+                    "návaznost věty: {e:#}";
+                    "linking the sentence to the previous one: {e:#}"
+                );
                 None
             }
         }
@@ -1658,7 +1677,7 @@ impl Router {
         let slow = verdict.as_ref().is_err_and(is_timeout);
         let again = self.0.was_slow.swap(slow, Ordering::Relaxed);
         verdict.unwrap_or_else(|e| {
-            crate::problem!("místní model: {e:#}");
+            crate::problem!("místní model: {e:#}"; "local model: {e:#}");
             if !slow || again {
                 self.fail();
             }
@@ -1685,7 +1704,7 @@ impl Router {
         });
         let answer = self.complete(port, &body, ANSWER_TIMEOUT).await;
         let (said, whole) = answer
-            .inspect_err(|e| crate::problem!("místní model: {e:#}"))
+            .inspect_err(|e| crate::problem!("místní model: {e:#}"; "local model: {e:#}"))
             .ok()?;
         let plain = normalize(&said).join(" ");
         let lost = ["nevim", "v poznamkach", "poznamky ne"];
@@ -1725,7 +1744,7 @@ impl Router {
             serde_json::from_str(&text).with_context(|| format!("nečekaný druh „{text}“")) // jen česky: jen do logu
         });
         kind.unwrap_or_else(|e| {
-            crate::problem!("místní model: {e:#}");
+            crate::problem!("místní model: {e:#}"; "local model: {e:#}");
             Need::Nic
         })
     }
@@ -1992,7 +2011,7 @@ impl Router {
         let step = answer.and_then(|(text, _)| {
             serde_json::from_str(&text).with_context(|| format!("nečekaný krok „{text}“")) // jen česky: jen do logu
         });
-        step.inspect_err(|e| crate::problem!("místní model: {e:#}"))
+        step.inspect_err(|e| crate::problem!("místní model: {e:#}"; "local model: {e:#}"))
             .ok()
     }
 
@@ -2080,7 +2099,7 @@ n ::= [1-9] [0-9]?"#;
             "grammar": SPEAKABLE,
         });
         let done = self.complete(port, &body, ANSWER_TIMEOUT).await;
-        done.inspect_err(|e| crate::problem!("místní model: {e:#}"))
+        done.inspect_err(|e| crate::problem!("místní model: {e:#}"; "local model: {e:#}"))
             .ok()
             .map(|(text, whole)| {
                 // Useknutá věta by říkala něco jiného.
@@ -2110,7 +2129,7 @@ n ::= [1-9] [0-9]?"#;
             Ok((done, true)) if !done.trim().is_empty() => Some(done.trim().into()),
             Ok(_) => None,
             Err(e) => {
-                crate::problem!("místní model: {e:#}");
+                crate::problem!("místní model: {e:#}"; "local model: {e:#}");
                 None
             }
         }
@@ -2165,7 +2184,7 @@ n ::= [1-9] [0-9]?"#;
             Ok((said, _)) if said.trim().is_empty() || said.contains("CLAUDE") => None,
             Ok((said, _)) => Some(said.replace(['*', '#', '`'], "").trim().into()),
             Err(e) => {
-                crate::problem!("místní model: {e:#}");
+                crate::problem!("místní model: {e:#}"; "local model: {e:#}");
                 None
             }
         }
@@ -2196,7 +2215,7 @@ n ::= [1-9] [0-9]?"#;
             Ok((said, true)) if !said.trim().is_empty() => said.trim().into(),
             Ok(_) => text.into(),
             Err(e) => {
-                crate::problem!("místní model: {e:#}");
+                crate::problem!("místní model: {e:#}"; "local model: {e:#}");
                 text.into()
             }
         }
@@ -2478,7 +2497,12 @@ fn launch(mut command: Command, port: u16) -> Result<Server> {
     )?;
     #[cfg(windows)]
     let job = crate::job::Job::with(std::os::windows::io::AsHandle::as_handle(&child))
-        .inspect_err(|e| crate::problem!("místní model po pádu Luny zůstane běžet: {e}"))
+        .inspect_err(|e| {
+            crate::problem!(
+                "místní model po pádu Luny zůstane běžet: {e}";
+                "the local model will keep running if Luna crashes: {e}"
+            )
+        })
         .ok();
     Ok(Server {
         child: Some(child),

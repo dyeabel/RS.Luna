@@ -99,7 +99,7 @@ impl Timers {
     fn store(&self, timers: &[Timer]) {
         let kept: Vec<&Timer> = timers.iter().filter(|t| !t.anonymous).collect();
         if let Err(e) = self.db.save(TABLE, &kept) {
-            crate::problem!("časovače nejdou uložit: {e:#}");
+            crate::problem!("časovače nejdou uložit: {e:#}"; "the timers cannot be saved: {e:#}");
         }
     }
 

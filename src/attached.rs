@@ -284,7 +284,7 @@ impl Attached {
             match router.translate(written, to).await {
                 Ok(Some(done)) => return Ok(done),
                 Ok(None) => {}
-                Err(e) => crate::problem!("překlad: {e:#}"),
+                Err(e) => crate::problem!("překlad: {e:#}"; "translation: {e:#}"),
             }
         }
         router.loaded().await;

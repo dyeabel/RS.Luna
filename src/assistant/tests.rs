@@ -7025,6 +7025,46 @@ fn request_tools(s: &Setup, at: usize) -> String {
     s.api.requests()[at].json()["tools"].to_string()
 }
 
+/// Povely z návodu o grafech a diagramech jdou Claudovi, ne modelu obrázků.
+#[tokio::test]
+async fn english_diagram_is_drawn_by_claude() {
+    let s = start("diagram-anglicky");
+    s.api
+        .push_message_stream(diagram_call(&["Router", "Počítač"]));
+    draws(&s, "draw a diagram of the home network", 1).await;
+    assert_eq!(s.api.requests().len(), 1);
+    assert!(request_tools(&s, 0).contains("draw_diagram"));
+    s.end().await;
+}
+
+#[test]
+fn charts_and_diagrams_are_not_pictures() {
+    let czech = |said: &str| crate::mixed::to_czech(said).unwrap_or_else(|| said.into());
+    for said in [
+        "draw a chart: rent 500, food 300",
+        "draw a bar chart of my spending",
+        "draw a flowchart of how a complaint works",
+        "draw a diagram of the home network",
+    ] {
+        assert_eq!(crate::english::picture(said), None, "{said}");
+    }
+    for said in [
+        "draw a chart: rent 500, food 300",
+        "draw a bar chart of my spending",
+        "make a chart from that table",
+    ] {
+        assert!(crate::chart::wanted(&czech(said)).is_some(), "{said}");
+    }
+    for said in [
+        "draw a flowchart of how a complaint works",
+        "draw a diagram of the home network",
+    ] {
+        assert!(crate::diagram::wanted(&czech(said)), "{said}");
+    }
+    assert!(crate::english::picture("draw a cat").is_some());
+    assert!(crate::english::picture("draw a picture of a chart").is_some());
+}
+
 /// Claude dostane u anglické prosby o souborech nástroje i poznámku o plánu jako u české.
 #[tokio::test]
 async fn english_file_wishes_reach_claude_like_czech_ones() {

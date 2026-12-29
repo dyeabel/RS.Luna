@@ -1751,8 +1751,12 @@ pub(crate) mod tests {
             .or_else(|| crate::library::wanted(czech).map(|q| format!("LIBRARY {q:?}")))
             .or_else(|| clipboard::job(czech, true).map(|j| format!("TEXTJOB {j:?}")))
             .or_else(|| learned::lesson(czech).map(|l| format!("TEACH {l:?}")))
-            // Kreslení rozumí anglicky samo, proto dostane větu, jak zazněla.
-            .or_else(|| crate::drawing::wanted(text).map(|w| format!("DRAW {w:?}")));
+            // Kreslení rozumí anglicky samo, proto dostane větu, jak zazněla. Diagram má stejně
+            // jako v asistentovi přednost.
+            .or_else(|| {
+                let drawn = (!crate::diagram::wanted(czech)).then(|| crate::drawing::wanted(text));
+                drawn.flatten().map(|w| format!("DRAW {w:?}"))
+            });
         match decided {
             Some(decided) => decided,
             None => match split_say(text, tools).await {

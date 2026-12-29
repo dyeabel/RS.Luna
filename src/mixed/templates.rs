@@ -774,8 +774,27 @@ pub(crate) const TEMPLATES: &[(&str, &str)] = &[
     ("chart from the clipboard", "graf ze schránky"),
     ("chart from (the) spreadsheet {x}", "graf z tabulky {x}"),
     ("chart {x}", "graf: {x}"),
-    ("make (a) chart from that table", "udělej z té tabulky graf"),
-    ("make (a) diagram of {x}", "udělej schéma {x}"),
+    (
+        "make|draw (a) chart from that table",
+        "udělej z té tabulky graf",
+    ),
+    (
+        "make|draw (a) chart of my|the spending",
+        "nakresli graf útraty",
+    ),
+    (
+        "make|draw (a) bar chart of my|the spending",
+        "nakresli sloupcový graf útraty",
+    ),
+    (
+        "make|draw (a) pie chart of my|the spending",
+        "nakresli koláčový graf útraty",
+    ),
+    ("make|draw (a) chart {x}", "graf: {x}"),
+    (
+        "make|draw (a) diagram|flowchart|schema of {x}",
+        "udělej schéma {x}",
+    ),
     ("make it|this|that (a) pie chart", "udělej z toho koláč"),
     ("turn it|this|that to portrait", "otoč to na výšku"),
     ("turn it|this|that to landscape", "otoč to na šířku"),
@@ -1299,6 +1318,13 @@ fn apply(said: &Said, from: usize, pattern: &'static str, czech: &str) -> Option
     // Slovo „week“ tu zastoupí den, co je opakování, ví `has_unread_repeat`.
     let split_repeat = |x: &str| english::has_unread_repeat(&format!("{x} week"));
     if pattern.contains("{x} {t}") && value_of("{x}").is_some_and(split_repeat) {
+        return None;
+    }
+    // „Draw a chart from my spreadsheet“ nejsou vyjmenované hodnoty.
+    let values = |x: &str| {
+        !x.starts_with("from ") && !x.starts_with("of ") && x.contains(|c: char| c.is_ascii_digit())
+    };
+    if pattern == "make|draw (a) chart {x}" && !value_of("{x}").is_some_and(values) {
         return None;
     }
     // „Delete old tasks“ není úkol jménem „old“, o takové sadě rozhodne model.

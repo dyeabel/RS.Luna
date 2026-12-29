@@ -1383,6 +1383,18 @@ pub fn picture(text: &str) -> Option<String> {
     }
     // „A nice picture of…“: přívlastek k obrázku patří do zadání, tak zůstane.
     let named = (at..plain.len().min(at + 5)).find(|&i| is(i, PICTURE));
+    // Graf a diagram kreslí Claude, ne model obrázků: „a flow chart“, „a diagram of …“.
+    const FIGURE: &[&str] = &[
+        "chart",
+        "graph",
+        "diagram",
+        "flowchart",
+        "schema",
+        "schematic",
+    ];
+    if named.is_none() && (at..at + 4).any(|i| is(i, FIGURE)) {
+        return None;
+    }
     let of = named.filter(|&i| is(i + 1, &["of", "with", "showing"]));
     // „Make the picture smaller“ ani „I want the photo“ není nové kreslení.
     if !draws && of.is_none() {

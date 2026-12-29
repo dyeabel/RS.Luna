@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     input::PushToTalk,
     keys::parse_key,
-    reply::{self, Lang},
+    reply::{self, Lang, Later},
     say,
 };
 
@@ -714,10 +714,12 @@ impl Inner {
             return Ok(false);
         }
         let text = fs::read_to_string(path)?;
-        let settings = self
-            .settings
-            .merge(&text)
-            .with_context(|| say!("chyba v {}", "an error in {}", path.display()));
+        let read = || {
+            self.settings
+                .merge(&text)
+                .with_context(|| say!("chyba v {}", "an error in {}", path.display()))
+        };
+        let settings = read();
         // Stejnou chybu stačí ohlásit jednou, změna z okna by ale soubor přepsala.
         match settings {
             Ok(settings) => {
@@ -725,7 +727,10 @@ impl Inner {
                 self.settings = settings;
                 Ok(true)
             }
-            Err(e) => Err(e),
+            // Soubor hlídá i vlákno bez řeči, chyba proto nese obě a pozná se až při čtení.
+            Err(_) => Err(anyhow::Error::msg(Later::new(|| {
+                read().err().map_or_else(String::new, |e| format!("{e:#}"))
+            }))),
         }
     }
 }
@@ -794,6 +799,22 @@ mod tests {
         assert_eq!(english.jazyk, Lang::En);
         assert_eq!(Settings::parse(&english.to_toml()).unwrap(), english);
         assert!(Settings::parse("jazyk = \"de\"").is_err());
+    }
+
+    /// Chyba v souboru zazní řečí toho, kdo ji čte, ne vlákna, které soubor načetlo.
+    #[test]
+    fn file_error_is_worded_by_who_reads_it() {
+        let dir = std::env::temp_dir().join(format!("luna-chyba-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("nastaveni.toml");
+        fs::write(&file, "jazyk = \"en\"\nhud_velikost = 90").unwrap();
+        let error = Store::open(&file).err().unwrap();
+        let said = |lang| reply::within(lang, || format!("{error:#}"));
+        let (cs, en) = (said(Lang::Cs), said(Lang::En));
+        assert!(cs.starts_with("chyba v "), "{cs}");
+        assert!(en.starts_with("an error in "), "{en}");
+        assert!(!crate::english::is_czech(&en.replace(dir.to_str().unwrap(), "")), "{en}");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

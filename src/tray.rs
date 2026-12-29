@@ -26,7 +26,7 @@ use crate::{
     assistant::Input,
     gui::{Parts, Tab, Window},
     hud::{State, icon},
-    reply::{Text, within},
+    reply::{Lang, Text, within},
     settings::Settings,
 };
 
@@ -267,7 +267,7 @@ fn run(window: &Window) -> Result<()> {
                         Err(e) => {
                             let text = format!("{e:#}");
                             if text != last_error {
-                                crate::problem!("{text}");
+                                note_problem(&e);
                                 show(
                                     State::Error,
                                     Text(
@@ -304,16 +304,20 @@ fn run(window: &Window) -> Result<()> {
                         let _ = phone.inputs.send(Input::Anonymous(!store.is_anonymous()));
                     }
                     Some(command @ (Command::ToggleWake | Command::ToggleVoice)) => {
-                        let done = store.change(|s| match command {
-                            Command::ToggleWake => s.poslouchat_osloveni = !s.poslouchat_osloveni,
-                            _ => s.hlas = !s.hlas,
+                        let done = within(store.get().jazyk, || {
+                            store.change(|s| match command {
+                                Command::ToggleWake => {
+                                    s.poslouchat_osloveni = !s.poslouchat_osloveni;
+                                }
+                                _ => s.hlas = !s.hlas,
+                            })
                         });
                         match done {
                             Ok(()) => {
                                 show(State::Done, Text("Nastavení uloženo", "Settings saved"))
                             }
                             Err(e) => {
-                                crate::problem!("{e:#}");
+                                note_problem(&e);
                                 show(
                                     State::Error,
                                     Text("Nastavení nejde uložit", "The settings cannot be saved"),
@@ -337,6 +341,13 @@ static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Pošle text do oznámení Windows.
 pub fn notify(text: &str) {
     NOTICES.lock().unwrap().push(text.into());
+}
+
+/// Chyba nastavení do logu česky, do okna v obou řečech.
+fn note_problem(e: &anyhow::Error) {
+    let [cs, en] = [Lang::Cs, Lang::En].map(|lang| within(lang, || format!("{e:#}")));
+    // jiné údaje: táž chyba v každé řeči
+    crate::problem!("{cs}"; "{en}");
 }
 
 fn show_notices(icon: &NOTIFYICONDATAW) {
